@@ -616,100 +616,104 @@ def _connect(db_path: StrPath) -> sqlite3.Connection:
     # 由下方幂等自愈序列原样重建。既有库仍保持默认 FULL，行为不变。
     creating = not os.path.exists(db_path)
     conn = sqlite3.connect(db_path)
-    with _MIGRATE_LOCK:  # 连接初始化与自愈迁移序列进程内串行（跨进程由写事务串行）
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        if creating:
-            conn.execute("PRAGMA synchronous=NORMAL")
-        # 稳态快路径：本进程已完成该库的自愈迁移且 schema cookie 未变
-        # （PRAGMA schema_version 只随 DDL 变化，数据写入不影响）时跳过全部
-        # DDL——读操作不再抢 SQLite 写锁。任何外部 schema 改动（含测试模拟
-        # 旧库的 DROP TABLE）都会抬高 cookie，自动回到完整自愈序列。
-        path = Path(db_path).resolve()
-        try:
-            schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
-        except (sqlite3.Error, TypeError, IndexError):
-            schema_version = None
-        if schema_version is not None and _MIGRATED_SCHEMAS.get(path) == schema_version:
-            # S1a（§13.6）：cookie 快路径同样对本次连接执行账本结构/约束/
-            # 六触发器定义验证，不凭 cookie/meta 单行宣称成功；_LEDGER_READY
-            # 仅是安装成本缓存。installed→照常快返回；broken→清 READY、记
-            # 警告（不修、不沿用旧 library_id），个人用途继续，team 可信
-            # 消费 fail-closed；absent→同路径换库或从未安装，失效 cookie
-            # 缓存并走下方完整自愈（含账本安装）。
+    try:
+        with _MIGRATE_LOCK:  # 连接初始化与自愈迁移序列进程内串行（跨进程由写事务串行）
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            if creating:
+                conn.execute("PRAGMA synchronous=NORMAL")
+            # 稳态快路径：本进程已完成该库的自愈迁移且 schema cookie 未变
+            # （PRAGMA schema_version 只随 DDL 变化，数据写入不影响）时跳过全部
+            # DDL——读操作不再抢 SQLite 写锁。任何外部 schema 改动（含测试模拟
+            # 旧库的 DROP TABLE）都会抬高 cookie，自动回到完整自愈序列。
+            path = Path(db_path).resolve()
+            try:
+                schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+            except (sqlite3.Error, TypeError, IndexError):
+                schema_version = None
+            if schema_version is not None and _MIGRATED_SCHEMAS.get(path) == schema_version:
+                # S1a（§13.6）：cookie 快路径同样对本次连接执行账本结构/约束/
+                # 六触发器定义验证，不凭 cookie/meta 单行宣称成功；_LEDGER_READY
+                # 仅是安装成本缓存。installed→照常快返回；broken→清 READY、记
+                # 警告（不修、不沿用旧 library_id），个人用途继续，team 可信
+                # 消费 fail-closed；absent→同路径换库或从未安装，失效 cookie
+                # 缓存并走下方完整自愈（含账本安装）。
+                try:
+                    _tv_state = team_vote_ledger.ledger_state(conn)
+                except sqlite3.Error:
+                    _tv_state = "broken"
+                if _tv_state == "installed":
+                    _LEDGER_READY.add(path)
+                    return conn
+                if _tv_state == "broken":
+                    _LEDGER_READY.discard(path)
+                    team_vote_ledger.note_broken_once(path)
+                    return conn
+                _MIGRATED_SCHEMAS.pop(path, None)
+                _LEDGER_READY.discard(path)
+            _ensure_tags_column(conn)  # 旧库自愈（幂等）：补齐 decisions.tags 列
+            conn.executescript(_TITLE_DUPLICATE_SCHEMA)
+            _ensure_stage2_tables(conn)  # 旧库自愈（幂等）：补建复筛三表（SPEC §14）
+            # S1a：持久票版本账本（team 专用）。两票表齐才装（本行之后两表均
+            # 已保证存在；decisions 由 init_db 的 _SCHEMA 建，新库路径在此为
+            # absent 无操作，由 init_db 挂点在 _SCHEMA 之后安装）。局部 catch
+            # 仅包账本安装/验证调用（sqlite3.Error + VoteLedgerUnavailable，
+            # §13.6），不吞 _SCHEMA/其他必要迁移/业务 SQL/连接所有权违约；
+            # 失败清 READY、不标成功，个人用途照旧，team 可信消费 fail-closed，
+            # 后续连接自动重试；broken 不自动修复、不沿用旧 library_id。
             try:
                 _tv_state = team_vote_ledger.ledger_state(conn)
-            except sqlite3.Error:
-                _tv_state = "broken"
-            if _tv_state == "installed":
-                _LEDGER_READY.add(path)
-                return conn
-            if _tv_state == "broken":
+                if _tv_state == "installed":
+                    _LEDGER_READY.add(path)
+                elif _tv_state == "absent":
+                    if team_vote_ledger.both_decision_tables_present(conn):
+                        _tv_library_id = team_vote_ledger.install(conn)
+                        if _tv_library_id:
+                            _LEDGER_READY.add(path)
+                else:  # broken
+                    _LEDGER_READY.discard(path)
+                    team_vote_ledger.note_broken_once(path)
+            except (sqlite3.Error, team_vote_ledger.VoteLedgerUnavailable) as exc:
                 _LEDGER_READY.discard(path)
-                team_vote_ledger.note_broken_once(path)
-                return conn
-            _MIGRATED_SCHEMAS.pop(path, None)
-            _LEDGER_READY.discard(path)
-        _ensure_tags_column(conn)  # 旧库自愈（幂等）：补齐 decisions.tags 列
-        conn.executescript(_TITLE_DUPLICATE_SCHEMA)
-        _ensure_stage2_tables(conn)  # 旧库自愈（幂等）：补建复筛三表（SPEC §14）
-        # S1a：持久票版本账本（team 专用）。两票表齐才装（本行之后两表均
-        # 已保证存在；decisions 由 init_db 的 _SCHEMA 建，新库路径在此为
-        # absent 无操作，由 init_db 挂点在 _SCHEMA 之后安装）。局部 catch
-        # 仅包账本安装/验证调用（sqlite3.Error + VoteLedgerUnavailable，
-        # §13.6），不吞 _SCHEMA/其他必要迁移/业务 SQL/连接所有权违约；
-        # 失败清 READY、不标成功，个人用途照旧，team 可信消费 fail-closed，
-        # 后续连接自动重试；broken 不自动修复、不沿用旧 library_id。
-        try:
-            _tv_state = team_vote_ledger.ledger_state(conn)
-            if _tv_state == "installed":
-                _LEDGER_READY.add(path)
-            elif _tv_state == "absent":
-                if team_vote_ledger.both_decision_tables_present(conn):
-                    _tv_library_id = team_vote_ledger.install(conn)
-                    if _tv_library_id:
-                        _LEDGER_READY.add(path)
-            else:  # broken
-                _LEDGER_READY.discard(path)
-                team_vote_ledger.note_broken_once(path)
-        except (sqlite3.Error, team_vote_ledger.VoteLedgerUnavailable) as exc:
-            _LEDGER_READY.discard(path)
-            logging.getLogger(__name__).warning(
-                "db._connect(%s): 团队票版本账本安装/验证失败，已降级跳过"
-                "（个人用途继续，team 消费保持拒绝；后续连接将自动重试）：%r",
-                db_path, exc)
-        _ensure_coding_tables(conn)  # 旧库自愈（幂等）：补建编码四表（SPEC §15.1）
-        conn.executescript(_ANALYSIS_SCHEMA)
-        conn.executescript(_GRADE_SCHEMA)  # 旧库自愈（幂等）：补建 GRADE 评估表（衍生产品规格 §0.5）
-        _ensure_effect_schema(conn)
-        from coscreen.analysis_storage import ensure_analysis_storage
-        ensure_analysis_storage(conn)
-        from coscreen.rob_storage import ensure_rob_storage
-        ensure_rob_storage(conn)
-        _add_column_if_missing(
-            conn, "review_dose_curves", "input_json",
-            "ALTER TABLE review_dose_curves ADD COLUMN input_json TEXT NOT NULL DEFAULT '{}'",
-        )
-        # 旧库自愈（幂等）：highlights 补 rects_json 列（SPEC §16 页面级标注）。
-        # 函数所有者在 coscreen.fulltext（合同位置）；此处延迟导入以打破
-        # 循环依赖（fulltext 反向复用本模块的连接工厂）。db -> review_workflow
-        # 无环（后者仅依赖标准库），同样延迟导入以备将来引入反向依赖。
-        from coscreen.fulltext import _ensure_rects_column  # noqa: PLC0415
-        from coscreen.review_workflow import note_freshly_created  # noqa: PLC0415
+                logging.getLogger(__name__).warning(
+                    "db._connect(%s): 团队票版本账本安装/验证失败，已降级跳过"
+                    "（个人用途继续，team 消费保持拒绝；后续连接将自动重试）：%r",
+                    db_path, exc)
+            _ensure_coding_tables(conn)  # 旧库自愈（幂等）：补建编码四表（SPEC §15.1）
+            conn.executescript(_ANALYSIS_SCHEMA)
+            conn.executescript(_GRADE_SCHEMA)  # 旧库自愈（幂等）：补建 GRADE 评估表（衍生产品规格 §0.5）
+            _ensure_effect_schema(conn)
+            from coscreen.analysis_storage import ensure_analysis_storage
+            ensure_analysis_storage(conn)
+            from coscreen.rob_storage import ensure_rob_storage
+            ensure_rob_storage(conn)
+            _add_column_if_missing(
+                conn, "review_dose_curves", "input_json",
+                "ALTER TABLE review_dose_curves ADD COLUMN input_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            # 旧库自愈（幂等）：highlights 补 rects_json 列（SPEC §16 页面级标注）。
+            # 函数所有者在 coscreen.fulltext（合同位置）；此处延迟导入以打破
+            # 循环依赖（fulltext 反向复用本模块的连接工厂）。db -> review_workflow
+            # 无环（后者仅依赖标准库），同样延迟导入以备将来引入反向依赖。
+            from coscreen.fulltext import _ensure_rects_column  # noqa: PLC0415
+            from coscreen.review_workflow import note_freshly_created  # noqa: PLC0415
 
-        _ensure_rects_column(conn)
-        if creating:
-            # 登记「本进程新建的库」：workflow 迁移链据此跳过空库升级前备份
-            # 与首建期逐事务 fsync（按文件身份生效，删除替换后自动失效）。
-            note_freshly_created(path)
-        if schema_version is not None:
-            try:
-                _MIGRATED_SCHEMAS[path] = int(
-                    conn.execute("PRAGMA schema_version").fetchone()[0]
-                )
-            except (sqlite3.Error, TypeError, IndexError):
-                pass
-    return conn
+            _ensure_rects_column(conn)
+            if creating:
+                # 登记「本进程新建的库」：workflow 迁移链据此跳过空库升级前备份
+                # 与首建期逐事务 fsync（按文件身份生效，删除替换后自动失效）。
+                note_freshly_created(path)
+            if schema_version is not None:
+                try:
+                    _MIGRATED_SCHEMAS[path] = int(
+                        conn.execute("PRAGMA schema_version").fetchone()[0]
+                    )
+                except (sqlite3.Error, TypeError, IndexError):
+                    pass
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _require_borrowed_write_conn(conn) -> sqlite3.Connection:

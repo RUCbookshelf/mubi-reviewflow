@@ -19,7 +19,7 @@ custom_backend/research_trace_api.py:382#跨库 UNION ALL 分支数随 store 数
 #   归属 1426，自 568d6b9 起即为死条目，I+L 包在 stale=0 的硬约束下删除；
 #   1426 的命中本身按同口径于 2026-11-20 重新登记，见下方 SQLGATE 段）；
 #   557→563（M-04 整表重建 DDL 平移）。】
-coscreen/db.py:832#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取自本库 sqlite_master（内部元数据，非外部输入）
+coscreen/db.py:836#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取自本库 sqlite_master（内部元数据，非外部输入）
 coscreen/review_workflow.py:160#executescript 不支持参数绑定；脚本由模块内固定 _SCHEMA 常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- review67（2026-11-12）：两处新命中皆非外部输入 ——
 coscreen/db.py:563#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
@@ -42,7 +42,7 @@ custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固
 # ---- coscreen/coding_consensus.py：固定 schema 常量 ----
 coscreen/coding_consensus.py:162#executescript 不支持参数绑定；脚本为模块级固定 _SCHEMA 字面量常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- coscreen/db.py：超长键迁移（表/列来自本库 sqlite_master 内部元数据）----
-coscreen/db.py:1426#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
+coscreen/db.py:1430#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
 # ---- coscreen/research_trace.py：固定必备列映射 ----
 coscreen/research_trace.py:366#PRAGMA 表名取自模块级固定 _PREPARED_REQUIRED_COLUMNS 映射（SQLite 标识符不能绑定），非外部输入
 # ---- coscreen/screening_arbitration.py：固定子句片段 ----

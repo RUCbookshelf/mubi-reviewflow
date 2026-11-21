@@ -165,10 +165,10 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/research_trace_api.py", 324),
     ("custom_backend/research_trace_api.py", 360),
     ("custom_backend/research_trace_api.py", 382),
-    # ---- 2.1.5 + review67 + 2.1.6 波次（coscreen/db.py：563 / 832 / 1426）----
+    # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行 ----
     ("coscreen/db.py", 563),
-    ("coscreen/db.py", 832),
-    ("coscreen/db.py", 1426),
+    ("coscreen/db.py", 836),
+    ("coscreen/db.py", 1430),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 517),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
