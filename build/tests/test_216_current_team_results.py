@@ -714,6 +714,11 @@ class RawExportsAndGenericLatestUnchangedTests(P22Base):
     @staticmethod
     def _function_ast(module_source, name):
         tree = ast.parse(module_source)
+        # Python 3.12 adds empty type_params to function nodes; preserve
+        # non-empty parameters while comparing against the Python 3.11 anchor.
+        for node in ast.walk(tree):
+            if getattr(node, "type_params", None) == []:
+                delattr(node, "type_params")
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and node.name == name:
                 return ast.dump(node)
