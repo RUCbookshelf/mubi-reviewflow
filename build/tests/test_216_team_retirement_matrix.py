@@ -38,6 +38,7 @@ import hashlib
 import importlib
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -570,6 +571,47 @@ class ReinviteRestoreTests(P2RetirementMatrixBase):
             kept = conn.execute(
                 "SELECT x FROM p2_marker").fetchone()
         self.assertEqual(kept[0], "keep-me", "旧库工作数据必须原样回来")
+
+    def test_r2_reinvite_restores_committed_wal_pages(self):
+        self._make_task()
+        added = self._add_member("bob")
+        old_library = added["result"]["writer"]["source_registration"][
+            "source_library_id"]
+        removed = self._manage(action="remove", target="bob",
+                               payload={"role": "coder"})
+        self.assertEqual(removed["outcome"], "committed")
+        original = self.user_paths["bob"]
+        quarantined = original.with_name(original.name + ".revoked-20261121-000000")
+        original.rename(quarantined)
+
+        # Model an archived database with committed pages left by an interrupted
+        # writer. An ordinary connection close could checkpoint them for us.
+        subprocess.run([sys.executable, "-I", "-B", "-c", """
+import os
+import sqlite3
+import sys
+
+conn = sqlite3.connect(sys.argv[1])
+assert conn.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
+conn.execute('PRAGMA wal_autocheckpoint=0')
+conn.execute('BEGIN')
+conn.execute('CREATE TABLE p2_wal_marker (value TEXT)')
+conn.execute("INSERT INTO p2_wal_marker VALUES ('committed')")
+conn.commit()
+os._exit(0)
+""", str(quarantined)], check=True, timeout=15)
+        wal = quarantined.with_name(quarantined.name + "-wal")
+        self.assertGreater(wal.stat().st_size, 0)
+
+        readded = self._manage(action="add", target="bob",
+                               payload={"role": "coder", "username": "bob"})
+        self.assertEqual(readded["outcome"], "committed")
+        registration = readded["result"]["writer"]["source_registration"]
+        self.assertTrue(registration.get("restore", {}).get("restored"), registration)
+        self.assertEqual(registration["source_library_id"], old_library)
+        with closing(sqlite3.connect(original)) as conn:
+            self.assertEqual(conn.execute("SELECT value FROM p2_wal_marker").fetchone(),
+                             ("committed",))
 
     def test_r2_identity_unconfirmed_gets_guidance(self):
         self._make_task()

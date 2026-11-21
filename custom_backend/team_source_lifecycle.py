@@ -77,6 +77,7 @@ import os
 import sqlite3
 import stat
 from collections.abc import Mapping
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -1946,10 +1947,11 @@ def _restore_retired_member_library(inputs, *, instance: str, uid: int,
 
     固定序：枚举 ``{slug}.db.revoked-*``（mtime 新→旧）→ retired F2 行的
     ``source_library_id`` 集合 → 逐候选 ``library_identity_header_on`` 实际
-    身份 → 一致才 ``os.replace`` 恢复到 ``{slug}.db``。身份不可核/无 retired
+    身份 → 一致才合并隔离库的 WAL，再 ``os.replace`` 恢复到 ``{slug}.db``。
+    身份不可核/无 retired
     行/改名失败 → ``restored: False`` + issue + recovery 指引（邀请继续走
     新库路径，旧库文件原地保留——绝不静默复用、绝不销毁）。恢复动作是
-    文件系统收尾（非 DB 写），镜像 main.py 隔离收尾语义。
+    文件系统收尾，只整理已提交的数据，镜像 main.py 隔离收尾语义。
     """
     recovery_missing = retirement_recovery_payload("member_library_missing")
     if path is None:
@@ -1959,7 +1961,8 @@ def _restore_retired_member_library(inputs, *, instance: str, uid: int,
     try:
         candidates = sorted(
             (p for p in Path(path).parent.iterdir()
-             if p.name.startswith(prefix) and p.is_file()),
+             if p.name.startswith(prefix) and p.is_file()
+             and not p.name.endswith(("-wal", "-shm", "-journal"))),
             key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         candidates = []
@@ -1987,8 +1990,16 @@ def _restore_retired_member_library(inputs, *, instance: str, uid: int,
                     "recovery": recovery_identity,
                     "candidate": candidate.name}
         try:
+            wal_path = candidate.with_name(candidate.name + "-wal")
+            if wal_path.is_file():
+                # The main file alone may predate committed pages in the WAL.
+                uri = candidate.resolve().as_uri() + "?mode=rw"
+                with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as conn:
+                    checkpoint = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if checkpoint != (0, 0, 0):
+                        raise sqlite3.OperationalError("retired library WAL checkpoint incomplete")
             os.replace(candidate, path)
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
             return {"restored": False, "issue": "restore_rename_failed",
                     "recovery": retirement_recovery_payload(
                         "restore_rename_failed"),
