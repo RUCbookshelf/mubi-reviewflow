@@ -470,11 +470,8 @@ def _actor_participant(participants: list[dict], actor_user_id: int) -> dict:
                     participant=actor_user_id,
                 )
             return entry
-    _fail(
-        "identity_unconfirmed",
-        "actor is not a current team participant",
-        participant=actor_user_id,
-    )
+    # Both callers have validated the current collaboration binding and roster.
+    raise HTTPException(status_code=403, detail="Task access denied.")
 
 
 def _owner_catalog_revision(owner_conn: sqlite3.Connection) -> int:

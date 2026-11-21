@@ -23,8 +23,8 @@ review_role_fix_r1_ds.md / review_role_fix_r1_sol.md 的真实缺口证据：
   最终 API 必须按既有修库合同映射 409（而非 503「稍后重试」），server 维持
   fail-closed 503；Unavailable（非损坏暂时故障）恒 503 不回归。
 
-- B3/P2-P3（_screening_responsibility_gate 同类父类捕获）：外层 owner/fast
-  gate 真实通过，仅**锁内**职责查询（caller 定点注入 + 调用轨迹落盘）抛
+- B3/P2-P3（团队写窗属主查询的同类父类捕获）：外层 owner/fast
+  gate 真实通过，仅**锁内**查属主（caller 定点注入 + 调用轨迹落盘）抛
   Corrupt 时，desktop 最终 409 / server 503；不能用外层拒绝冒充锁内验证；
   Unavailable 仍 503；无注入对照 200。
 
@@ -48,7 +48,7 @@ import tempfile
 import threading
 import traceback
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -180,6 +180,10 @@ class _R2FixtureBase(unittest.TestCase):
         cls._patch = mock.patch.object(main_mod, "DATA_DIR", cls._root)
         cls._patch.start()
         cls.addClassCleanup(cls._patch.stop)
+        runtime = app.state.review_workflow
+        runtime_root = mock.patch.object(runtime, "data_dir", cls._root)
+        runtime_root.start()
+        cls.addClassCleanup(runtime_root.stop)
         cls.client = TestClient(app, raise_server_exceptions=False)
         cls.client.__enter__()
         cls.addClassCleanup(cls.client.__exit__, None, None, None)
@@ -299,11 +303,19 @@ class TeamRoleFixR2HighlightRevocationTests(_R2FixtureBase):
         assert toggle.status_code == 200, toggle.text
 
         # 每个参与者个人库建库 + 文章播种（高亮外键依赖）。
-        for member in (cls.owner, cls.m_pos, cls.m_add, cls.m_add2,
-                       cls.m_del, cls.m_del2, cls.m_switch, cls.m_recon):
+        participants = (cls.m_pos, cls.m_add, cls.m_add2, cls.m_del,
+                        cls.m_del2, cls.m_switch, cls.m_recon, cls.owner)
+        for member in participants:
             db = _screener_db(_task_or_404(cls.team), member["username"])
             _seed_article(db, "Z1", "r2 seed one")
             _seed_article(db, "Z2", "r2 seed two")
+        # Close stage one through actual decisions before exercising full-text edits.
+        # The owner casts the last vote so the upstream seal stays with the owner.
+        for member in participants:
+            vote = cls.client.post(f"/api/tasks/{cls.team}/decisions",
+                                   json={"zotero_key": "Z1", "decision": "include"},
+                                   headers=member["headers"])
+            assert vote.status_code == 200, vote.text
         pdb = _screener_db(_task_or_404(cls.personal), cls.owner["username"])
         _seed_article(pdb, "Z1", "r2 personal seed")
         ldb = _screener_db(_task_or_404(cls.legacy), cls.owner["username"])
@@ -641,7 +653,7 @@ class TeamRoleFixR2HighlightRevocationTests(_R2FixtureBase):
         body = outcome.get("body") or {}
         detail = body.get("detail") if isinstance(body, dict) else None
         if isinstance(detail, dict):
-            return detail.get("error_code")
+            return detail.get("code")
         return None
 
 
@@ -778,15 +790,15 @@ class TeamRoleFixR2CorruptUnavailableClassificationTests(_R2FixtureBase):
 
 
 class TeamRoleFixR2ScreeningGateCorruptTests(_R2FixtureBase):
-    """B3：``_screening_responsibility_gate``（锁内职责复查）Corrupt 子类保真。
+    """B3：团队写窗锁内查属主时保留 Corrupt 子类。
 
     外层 owner/可见性/快速职责门全部**真实通过**（无注入对照 200 佐证），
-    仅 caller 定点注入使锁内 ``team_screening_permission`` 抛 Corrupt/Unavailable
+    仅 caller 定点注入使锁内 ``get_owner`` 抛 Corrupt/Unavailable
     ——调用轨迹全部落盘，证明 4xx/5xx 来自锁内缝隙而非上游拒绝冒充。
     desktop 最终 409 / server 503；Unavailable 恒 503；注入窗口内零落盘。
     """
 
-    INNER_GATE = "_screening_responsibility_gate"
+    INNER_GATE = "retained_team_write_inputs"
     OUTER_GATE = "_screening_gate"
 
     @classmethod
@@ -816,20 +828,27 @@ class TeamRoleFixR2ScreeningGateCorruptTests(_R2FixtureBase):
         assert resp.status_code == 200, resp.text
         cls.owner_db = odb
 
+    @contextmanager
     def _inject_inner(self, calls: list, exc: Exception):
-        """caller 定点注入：仅当调用方为锁内职责门时抛给定异常；外层快门与
+        """caller 定点注入：仅当锁内写窗查属主时抛给定异常；外层快门与
         其他调用全部透传真实实现。每笔调用的 caller/行为记录进 calls 落盘。"""
         real_tsp = collaboration_mod.team_screening_permission
+        real_owner = collaboration_mod.get_owner
 
-        def gated(store, **kw):
+        def fast_gate(store, **kw):
+            calls.append((sys._getframe(1).f_code.co_name, "passthrough"))
+            return real_tsp(store, **kw)
+
+        def get_owner(store, **kw):
             caller = sys._getframe(1).f_code.co_name
             if caller == self.INNER_GATE:
                 calls.append((caller, "raise", type(exc).__name__))
                 raise exc
-            calls.append((caller, "passthrough"))
-            return real_tsp(store, **kw)
+            return real_owner(store, **kw)
 
-        return mock.patch.object(collaboration_mod, "team_screening_permission", gated)
+        with mock.patch.object(collaboration_mod, "team_screening_permission", fast_gate), \
+                mock.patch.object(collaboration_mod, "get_owner", get_owner):
+            yield
 
     def _decisions_count(self) -> int:
         return _scalar(self.owner_db, "SELECT COUNT(*) FROM decisions")
