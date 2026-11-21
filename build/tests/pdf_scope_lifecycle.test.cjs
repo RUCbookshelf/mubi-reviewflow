@@ -87,3 +87,13 @@ for (const [reader, status] of [['openFtPdf', '#pdfEmptyText'], ['openBenchPdf',
     }
   });
 }
+
+test('full-text annotations load when the selected paper has no PDF', async () => {
+  const scene = readerScene('openFtPdf');
+  const opened = scene.open();
+  scene.responses[0].reject(Object.assign(Error('PDF does not exist'), { status: 404 }));
+  await opened;
+  assert.deepEqual(scene.rendered, []);
+  assert.deepEqual(scene.refreshes, ['highlights']);
+  assert.equal(scene.elements.get('#pdfEmptyText').textContent, 'taskPackage.fulltext.recovery');
+});

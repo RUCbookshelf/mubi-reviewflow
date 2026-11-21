@@ -7696,16 +7696,17 @@ async function openFtPdf() {
     if (!current()) return;
     const libs = await loadPdfLibs();
     if (!current()) return;
-    if (!libs) { FtPdf.openFallback(blob); $('#pdfEmpty').style.display = 'none'; loadHighlights(); return; }
+    if (!libs) { FtPdf.openFallback(blob); emptyBox.style.display = 'none'; return; }
     emptyText.textContent = T('正在渲染 PDF…');
     wrap.hidden = false;   /* 先让容器有尺寸，pdf.js 依可视区域渲染 */
     await FtPdf.showDocument(blob);
     if (!current()) return;
     emptyBox.style.display = 'none';
-    await loadHighlights();
   } catch (e) {
     if (!current()) return;
     emptyText.textContent = e.status === 404 ? T('taskPackage.fulltext.recovery') : (T('载入失败：') + e.message);
+  } finally {
+    if (current()) await loadHighlights();
   }
 }
 $('#ftPrevDoc').addEventListener('click', async () => { if (!await WorkflowControls.guard()) return; if (S.ftQueue.length) { S.ftIdx = (S.ftIdx - 1 + S.ftQueue.length) % S.ftQueue.length; renderFtDoc(); openFtPdf(); } });
@@ -10386,7 +10387,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261113-ui-approved2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261122-pdf-recovery"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261113-ui-approved2">

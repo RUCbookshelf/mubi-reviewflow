@@ -118,7 +118,15 @@
   qa('.ann-item',list).forEach((item,index)=>{
    const row=S.ftHl?.[index];if(!row||q('.rfa-item-actions',item))return;
    const actions=track(node('div','rfa-item-actions'));
-   actions.append(button(row.note?'编辑批注':'添加批注',row.note?'Edit comment':'Add comment',()=>openComment(row)),button('定位原文','Go to passage',()=>{FtPdf.viewer().currentPageNumber=row.page;const page=q('#pdfViewerEl .page[data-page-number="'+row.page+'"]');page?.scrollIntoView({block:'start'});closePopup();}));
+   const hasPdf=()=>FtPdf.doc()&&!q('#pdfWrap').hidden;
+   const locate=button('定位原文','Go to passage',()=>{
+    if(!hasPdf())return;
+    FtPdf.viewer().currentPageNumber=row.page;
+    const page=q('#pdfViewerEl .page[data-page-number="'+row.page+'"]');
+    page?.scrollIntoView({block:'start'});closePopup();
+   });
+   locate.disabled=!hasPdf();
+   actions.append(button(row.note?'编辑批注':'添加批注',row.note?'Edit comment':'Add comment',()=>openComment(row)),locate);
    item.append(actions);
   });
   for(const editor of qa('#pdfViewerEl .highlightEditor')){
