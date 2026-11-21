@@ -565,6 +565,11 @@ class DecisionSemaphorePins(unittest.TestCase):
         self.assertEqual(calls["n"], 1, "busy 不重试（重试只会把闸位占得更久）")
 
     def test_decision_within_limit_works_and_slot_returned_on_error(self):
+        # The transport now validates DNS before using the injected opener. Keep
+        # this semaphore test offline with the same deterministic public pin.
+        dns = mock.patch.object(ai_keys, "_resolve_host", return_value=[PUBLIC_IP])
+        dns.start()
+        self.addCleanup(dns.stop)
         opener = _RecordingOpener(
             json.dumps({"model": "m", "answers": {"ping": {"type": "choice",
                                                            "choice": "ok"}},
