@@ -434,6 +434,71 @@ class TeamTraceHistoryTests(unittest.TestCase):
              self._receipt_count(owner_db, self.task_seal, s2)), before)
 
     # ------------------------------------------------------------------
+    # Read projections for the history UI use the same protection facts.
+    # ------------------------------------------------------------------
+    def test_adjudication_lock_is_visible_in_trace_and_undo_reads(self):
+        self._team_task("history-ui", ("p21owner", "p21s1", "p21s2"),
+                        (KEY_ARB, KEY_OPEN1), completed=())
+        task_id = self.task_id
+        base = f"/api/tasks/{task_id}"
+        headers = self._auth("p21s1")
+        version = self._get_settings(task_id, "p21s1")["version"]
+        started = self._put_settings(task_id, "p21s1", {
+            "status": "recording", "stages": ["screen", "fulltext"],
+            "expected_version": version,
+        })
+        self.assertEqual(started.status_code, 200, started.text)
+
+        def save(key):
+            response = self.client.post(f"{base}/decisions", headers=headers, json={
+                "zotero_key": key, "decision": "include", "reason": "",
+                "notes": "Updated screening note", "tags": None,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+
+        def read(path, actor="p21s1", **params):
+            response = self.client.get(path, headers=self._auth(actor), params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        def screening_event(path, key, actor="p21s1"):
+            events = read(path, actor, subject_id=key, stage="screen")["events"]
+            return next(event for event in reversed(events) if event["source"] == "manual")
+
+        save(KEY_ARB)
+        undo_path = f"{base}/undo/screen"
+        events_path = f"{base}/trace/events"
+        available = read(undo_path)
+        self.assertTrue(available["undo_available"], available)
+        self.assertEqual(available["latest"]["zotero_key"], KEY_ARB)
+        event = screening_event(events_path, KEY_ARB)
+        detail_path = f"{events_path}/{event['event_id']}"
+        self.assertTrue(event["actions"]["can_undo"], event)
+
+        self._seed_adjudicated(self.collab_path, task_id, KEY_ARB)
+        reason = "history_read_only_after_arbitration"
+        for mode in ("server", "desktop"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"REVIEWFLOW_MODE": mode}):
+                locked = read(undo_path)
+                self.assertFalse(locked["undo_available"], locked)
+                self.assertFalse(locked["latest"]["undo_available"], locked)
+                self.assertEqual(locked["latest"]["entry_id"], available["latest"]["entry_id"])
+                self.assertEqual(locked["latest"]["reason"], reason)
+                for event in (screening_event(events_path, KEY_ARB), read(detail_path)):
+                    self.assertEqual(event["subject_id"], KEY_ARB)
+                    self.assertEqual(event["actions"]["reason"], reason)
+                    self.assertFalse(event["actions"]["writable"])
+                    self.assertFalse(event["actions"]["can_open"])
+                    self.assertFalse(event["actions"]["can_undo"])
+                    self.assertIsNone(event["actions"]["work_item_url"])
+
+        save(KEY_OPEN1)
+        self.assertTrue(read(undo_path)["undo_available"])
+        self.assertTrue(screening_event(events_path, KEY_OPEN1)["actions"]["can_undo"])
+        sealed = screening_event(f"/api/tasks/{self.task_seal}/trace/events", KEY_SEAL, "p21s2")
+        self.assertNotEqual(sealed["actions"]["reason"], reason)
+
+    # ------------------------------------------------------------------
     # 3. same-physical-store dedup + cross-uid alias denial
     # ------------------------------------------------------------------
     def test_same_physical_store_dedup_and_alias_denial(self):

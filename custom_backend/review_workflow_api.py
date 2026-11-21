@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 
 from coscreen import binary_reset, coding, coding_evidence, review_workflow as store, task_collaboration, tasks
 from coscreen.models import Article
+from coscreen.screening_arbitration import ArbitrationAttestationStoreUnavailable
+from coscreen.team_history_guard import TeamHistoryReadOnlyError, adjudicated_history_keys_on
 from custom_backend.events import BUS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime coupling
@@ -70,6 +72,29 @@ class WorkflowContext:
     #: yield 值）。仅在该请求存活期内非 None（服务侧 try/finally 恢复），
     #: 离开请求必为 None——读取通道不串请求。solo/legacy 恒 None。
     team_read_scope: "TeamReadScope | None" = None
+
+
+def adjudicated_history_by_stage(ctx: WorkflowContext, stages) -> dict[str, frozenset[str]]:
+    """Read the exact item/stage locks enforced by the team history write guard."""
+    stages = {"screen", "fulltext"}.intersection(stages)
+    if ctx.task_kind != "team" or not stages:
+        return {}
+    try:
+        with closing(store.connect(ctx.collaboration_db, read_only=True)) as conn:
+            # The borrowed reader needs an explicit transaction. Both stages then
+            # use one snapshot, with no migrations or changes to the store.
+            conn.execute("BEGIN")
+            return {stage: adjudicated_history_keys_on(
+                conn, task_id=ctx.info.task_id, stage=stage) for stage in stages}
+    except sqlite3.ProgrammingError:
+        raise
+    except (ArbitrationAttestationStoreUnavailable, sqlite3.DatabaseError, OSError) as exc:
+        raise HTTPException(503, {
+            "error_code": "team.flow.unavailable",
+            "message_key": "team.flow.unavailable",
+            "params": {"reason": "collab_unreadable"},
+            "message": "任务团队读取暂时不可用，请稍后重试。",
+        }) from exc
 
 
 def _require_read_conn(conn: sqlite3.Connection, *, api: str) -> None:
@@ -884,6 +909,8 @@ class WorkflowRuntime:
         task_id = self.task_lookup(task_id).task_id  # R6-C3：锁键/journal 查询用规范 id
         with self.lock(task_id):
             ctx = self.context(task_id, user)
+            history_protected = adjudicated_history_by_stage(
+                ctx, (event.get('stage') for event in events if event.get('subject_id')))
             context = TraceContext(task_id=task_id, actor_id=user['user_id'])
             can_submit = self.can_submit_coding(ctx)
             # S2 调用点收口（§2.8 mapping/field_rows 站）：坏库 → typed 503。
@@ -929,7 +956,12 @@ class WorkflowRuntime:
                         can_open = bool(not imported and document_action and stage in store.STAGES and (own or canonical_exists))
                         if canonical_access:
                             can_open = can_open and can_submit and canonical_exists
-                        if canonical_access and not can_submit:
+                        adjudicated = (not imported and document_action and
+                                       key in history_protected.get(stage, ()))
+                        if adjudicated:
+                            can_open = False
+                            reason = TeamHistoryReadOnlyError.code
+                        elif canonical_access and not can_submit:
                             reason = 'coding_submission_access_denied'
                         else:
                             reason = self.writable_reason(ctx, stage, key, canonical_only=canonical_access) if can_open else 'unlinked_subject'

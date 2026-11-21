@@ -16,6 +16,8 @@ from coscreen import coding, coding_evidence, tasks, workspace_undo
 from coscreen import review_workflow as workflow_store
 from contextlib import closing
 from coscreen.research_trace import TraceContext
+from coscreen.team_history_guard import TeamHistoryReadOnlyError
+from custom_backend.review_workflow_api import adjudicated_history_by_stage
 
 Stage = Literal["screen", "fulltext", "coding"]
 
@@ -448,10 +450,16 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
             return {"latest": None, "undo_available": True}
         # 只读上下文：不建库、不跑迁移/ensure_fields（修复前 context() 会让成员
         # 请求顺带创建属主库并灌入整套表，且把删掉的列/表自愈补回）。
-        if app.state.review_workflow.readonly_context(info.task_id, user).actor_db.resolve() != db.resolve():
+        workspace = app.state.review_workflow.readonly_context(info.task_id, user)
+        if workspace.actor_db.resolve() != db.resolve():
             raise HTTPException(403, 'Undo is limited to your own workspace.')
         context = TraceContext(task_id=info.task_id, actor_id=user["user_id"])
         latest = workspace_undo.latest(db, context, stage)
+        if latest is not None:
+            protected = adjudicated_history_by_stage(workspace, (stage,)).get(stage, ())
+            if latest['zotero_key'] in protected:
+                return {"latest": {**latest, "reason": TeamHistoryReadOnlyError.code,
+                                   "undo_available": False}, "undo_available": False}
         available = bool(latest.get('undo_available', True)) if latest else True
         if latest is not None and available:
             # R6-U5/#23：只读守卫预检——与 POST restore 的 snapshot_matches 拒绝
