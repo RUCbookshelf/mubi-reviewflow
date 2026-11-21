@@ -762,12 +762,10 @@ def register_retraction_routes(app, require_user, task_lookup, task_visible,
         except Exception:            # noqa: BLE001  设置文件损毁 → 用默认端点
             base_url = pdf_fetch_api.DEFAULT_CROSSREF_BASE
 
-        inserted = 0
         unknown_delta = 0
-        failed: list[dict] = []
+        failed_dois: list[str] = []
         #: 同一批内同一 DOI 只出站一次（重复题录共享一次查询，发现落到每篇名下）。
         memo: dict[str, tuple[list[dict], str | None]] = {}
-        outbound_done = False
         for item in batch:
             doi = item.get("doi")
             if not doi:
@@ -775,35 +773,14 @@ def register_retraction_routes(app, require_user, task_lookup, task_visible,
                 continue
             low = doi.lower()
             if low not in memo:
-                if outbound_done:
+                if memo:
                     _pace()
-                outbound_done = True
                 memo[low] = _check_one(base_url, doi, checked_dois)
-            findings, reason = memo[low]
-            if reason is not None:
-                failed.append({"key": item["key"], "doi": doi, "reason": reason})
-                continue
-            for finding in findings:
-                for key in keys_by_doi.get(finding["doi"], ()):
-                    inserted += _insert_finding(conn, run_id, key, finding)
+            if memo[low][1] is not None:
+                failed_dois.append(low)
 
-        # 失败条目里若本 run 已有发现（例如由另一条记录的通告解析得到），
-        # 就不重复计入 unknown——它其实已被核实。
-        if failed:
-            known = {str(r["doi"]).lower() for r in conn.execute(
-                "SELECT DISTINCT doi FROM retraction_findings WHERE run_id=?",
-                (run_id,))}
-            unknown_delta += sum(1 for item in failed
-                                 if item["doi"].lower() not in known)
-
-        # review67 L-28：游标的读-改-写必须与出站（可达数分钟）隔离后原子
-        # 落库。此前直接按**出站前的陈旧基线** UPDATE+commit：并发续跑同一
-        # run 会各自重复出站同一批、迟到提交把 cursor_pos 写回旧值（进度
-        # 回归），旧 run 已 done 时迟到 UPDATE 置回 running 还会撞部分唯一
-        # 索引（idx_retraction_runs_active）被外层误映射成 503 伪存储故障。
-        # 现在先提交本批发现（INSERT OR IGNORE 幂等，重放安全），再
-        # BEGIN IMMEDIATE 抢写锁并**重读** run 行，按最新游标决定回写或跳过。
-        conn.commit()
+        # 所有出站请求完成后才取写锁。重读游标后将发现和进度一并提交，
+        # 避免并发续跑时迟到的写入让明细与累计数不一致。
         conn.execute("BEGIN IMMEDIATE")
         baseline = int(row["cursor_pos"])
         intended = baseline + len(batch)
@@ -817,6 +794,20 @@ def register_retraction_routes(app, require_user, task_lookup, task_visible,
             conn.rollback()
             return _progress_payload(fresh_lock or row, processed_delta=0,
                                      findings_delta=0, unknown_delta=0)
+
+        inserted = 0
+        for findings, reason in memo.values():
+            if reason is None:
+                for finding in findings:
+                    for key in keys_by_doi.get(finding["doi"], ()):
+                        inserted += _insert_finding(conn, run_id, key, finding)
+        # 另一条 DOI 的更新通告也可能已经核实失败条目。
+        if failed_dois:
+            known = {str(r["doi"]).lower() for r in conn.execute(
+                "SELECT DISTINCT doi FROM retraction_findings WHERE run_id=?",
+                (run_id,))}
+            unknown_delta += sum(doi not in known for doi in failed_dois)
+
         new_offset = intended
         done = new_offset >= int(fresh_lock["total_count"])
         finished_at = _now() if done else None

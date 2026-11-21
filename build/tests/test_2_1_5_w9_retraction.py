@@ -587,6 +587,27 @@ class DegradeAndCursorPins(W9Base):
         self.assertEqual(body["found_count"], 1)     # 另一条照常出结果
         self.assertEqual(body["processed"], 3)
 
+    def test_batch_does_not_hold_write_lock_during_next_lookup(self):
+        self.seed(2, stage2=("include",))
+        first_doi = "10.1000/w9k001"
+        original = w9._check_one
+
+        def check_while_writable(base_url, doi, checked_dois):
+            if doi != first_doi:
+                with closing(sqlite3.connect(w9._store_path(self.info), timeout=0)) as probe:
+                    probe.execute("BEGIN IMMEDIATE")
+                    probe.rollback()
+            return original(base_url, doi, checked_dois)
+
+        stub = CrossrefStub().route("w9k001", updated_by(
+            first_doi, "10.1000/notice", "retraction"))
+        with mock.patch.object(pdf_fetch_api, "_OPENER", stub), \
+                mock.patch.object(w9, "_check_one", side_effect=check_while_writable):
+            response = self.check({"scope": "stage2_include"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["done"])
+        self.assertEqual(response.json()["found_count"], 1)
+
     def test_storage_fault_is_503_not_500(self):
         """筛选员库被锁/IO 失败 → 503 结构化错误（r2 复审 HIGH：曾有 NameError→500）。"""
         self.seed(2, stage2=("include",))

@@ -556,6 +556,21 @@ class EricEndpointTests(unittest.TestCase):
                 self.assertIn("endpoint", resp.json()["detail"])
         self.assertEqual(self._batches()["total"], 0)
 
+    def test_deep_and_nonfinite_responses_keep_structured_error(self):
+        payloads = (
+            b'{"response":{"numFound":0,"docs":[]},"extra":' + b"[" * 1500 + b"0" + b"]" * 1500 + b"}",
+            b'{"response":{"numFound":1e1000,"docs":[]}}',
+        )
+        for endpoint in ("search", "import"):
+            for payload in payloads:
+                with self.subTest(endpoint=endpoint, payload_length=len(payload)), \
+                        mock.patch.object(eric, "_open", return_value=payload):
+                    response = self.client.post(f"{self.base}/{endpoint}", headers=self.auth,
+                                                json={"query": "reading", "rows": 5})
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"]["code"], "eric_bad_response")
+        self.assertEqual(self._batches()["total"], 0)
+
     def test_preview_query_error_is_422(self):
         payload = json.dumps({"error": {"msg": "undefined field doi",
                                         "code": 400}}).encode("utf-8")
