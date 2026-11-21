@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -28,9 +28,14 @@ from coscreen import coding_evidence as ce  # noqa: E402
 from coscreen import db as dbm  # noqa: E402
 from coscreen import review_workflow as wf  # noqa: E402
 from coscreen import task_collaboration as collab  # noqa: E402
+from coscreen.team_flow_types import TeamOperation  # noqa: E402
+from coscreen.team_terminal_registry import register_protocol_on  # noqa: E402
+from coscreen.team_vote_ledger import library_identity_header_on  # noqa: E402
 from custom_backend import review_workflow_api as api  # noqa: E402
 from custom_backend import team_screening_runtime as tsr  # noqa: E402
+from custom_backend.team_keyed_inputs import build_keyed_read_plan  # noqa: E402
 from custom_backend.team_screening_write import TeamWriteInputs  # noqa: E402
+from custom_backend.team_source_lifecycle import prepare_team_protocol_storage  # noqa: E402
 
 TASK_ID = "task-c1-read"
 USERS = {"owner": 1, "alice": 2, "bob": 3}
@@ -257,6 +262,7 @@ class WorkflowConnectionReadTests(unittest.TestCase):
             owner_conn=fx.conns[fx.team.owner_db], actor_conn=actor_conn,
             target_conn=actor_conn,
             connections=tuple(fx.conns.values()), roster=(),
+            operation=fx.plan.operation, item_keys=fx.plan.item_keys, plan=fx.plan,
             _reserved=SimpleNamespace(cleanup_errors=()))
 
     @contextmanager
@@ -264,31 +270,41 @@ class WorkflowConnectionReadTests(unittest.TestCase):
         team = self._make_team(conflict=conflict)
         paths = (team.users_db, team.collab_db, team.owner_db,
                  team.alice_db, team.bob_db)
-        conns = {path: _open_conn(path) for path in paths}
-        info = SimpleNamespace(task_id=team.task_id, dir=team.task_dir)
-        scope = tsr.borrowed_team_read_scope(
-            info, accounts_path=team.users_db, collab_path=team.collab_db,
-            owner_path=team.owner_db,
-            member_paths={USERS["alice"]: team.alice_db, USERS["bob"]: team.bob_db},
-            connections=conns, missing_members=frozenset())
-        fx = SimpleNamespace(team=team, conns=conns, scope=scope,
-                             owner_conn=conns[team.owner_db],
-                             alice_conn=conns[team.alice_db],
-                             bob_conn=conns[team.bob_db])
-        fx.owner_ctx = self._ctx(team, USERS["owner"], "owner", team.owner_db)
-        fx.alice_ctx = self._ctx(team, USERS["alice"], "alice", team.alice_db)
-        fx.bob_ctx = self._ctx(team, USERS["bob"], "bob", team.bob_db)
-        for ctx in (fx.owner_ctx, fx.alice_ctx, fx.bob_ctx):
-            ctx.write_inputs = self._inputs(ctx, fx)
-        try:
+        prepare_team_protocol_storage(collab_path=team.collab_db, source_paths=())
+        with ExitStack() as stack:
+            conns = {path: stack.enter_context(closing(_open_conn(path)))
+                     for path in paths}
+            info = SimpleNamespace(task_id=team.task_id, dir=team.task_dir)
+            collab_conn = conns[team.collab_db]
+            owner_conn = conns[team.owner_db]
+            # The fixture has only live votes, so no seal holders are registered.
+            # Register the protocol on the same connection the helpers borrow.
+            register_protocol_on(
+                collab_conn, task_id=team.task_id,
+                task_instance_id=f"{team.task_id}-borrowed",
+                owner_user_id=USERS["owner"],
+                owner_library_id=library_identity_header_on(owner_conn).library_id,
+                creation_path="trusted_new_task")
+            scope = tsr.borrowed_team_read_scope(
+                info, accounts_path=team.users_db, collab_path=team.collab_db,
+                owner_path=team.owner_db,
+                member_paths={USERS["alice"]: team.alice_db, USERS["bob"]: team.bob_db},
+                connections=conns, missing_members=frozenset())
+            fx = SimpleNamespace(team=team, conns=conns, scope=scope,
+                                 owner_conn=owner_conn,
+                                 alice_conn=conns[team.alice_db],
+                                 bob_conn=conns[team.bob_db])
+            fx.owner_ctx = self._ctx(team, USERS["owner"], "owner", team.owner_db)
+            fx.alice_ctx = self._ctx(team, USERS["alice"], "alice", team.alice_db)
+            fx.bob_ctx = self._ctx(team, USERS["bob"], "bob", team.bob_db)
+            fx.plan = build_keyed_read_plan(
+                fx.alice_ctx, collab_conn=collab_conn,
+                operation=TeamOperation(name="member_coding", stage="coding"),
+                item_keys=("K1", "K2"))
+            scope.attach_keyed_plan(fx.plan)
+            for ctx in (fx.owner_ctx, fx.alice_ctx, fx.bob_ctx):
+                ctx.write_inputs = self._inputs(ctx, fx)
             yield fx
-        finally:
-            for conn in reversed(list(conns.values())):
-                try:
-                    if conn.in_transaction:
-                        conn.rollback()
-                finally:
-                    conn.close()
 
     # -- 1. context / retained-input contract ------------------------------
     def test_01_write_inputs_contract_and_no_path_fallback(self):
@@ -609,7 +625,8 @@ class WorkflowConnectionReadTests(unittest.TestCase):
     # -- 9. real TSR coding chain -> coding_result progress ----------------
     def test_09_team_coding_result_uses_real_tsr_coding_queue(self):
         with self._open_team() as fx:
-            chain = tsr.team_chain_view(fx.scope, "coding")
+            chain = tsr.team_chain_view(
+                fx.scope, "coding", item_keys=fx.plan.item_keys)
             self.assertEqual(chain.stage1.statuses["K1"].status, "final_include")
             self.assertEqual(chain.stage2.statuses["K1"].status, "final_include")
             self.assertTrue(chain.chain["K1"].cleared)
