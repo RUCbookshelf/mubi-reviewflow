@@ -1074,6 +1074,9 @@ def resolve_fulltext_raw(
 # 迁移：平铺库扫描与整理
 # ---------------------------------------------------------------------------
 
+_MIGRATION_STATE_LOCK = threading.Lock()
+
+
 @dataclass
 class MigrationItem:
     """一个待迁移的平铺库（data/*.db）。"""
@@ -1399,14 +1402,15 @@ def apply_migration(
             _organize_pdfs(item, moved_db, info.dir, root, entry)
             touch_task(info.task_id, data_dir=root, throttle=0)
         results.append(entry)
-    state = _read_state(root)
-    known = _done_db_names(root)
-    ok_results = [e for e in results if e.get("ok")]
-    for entry in ok_results:
-        known.add(entry["db"])
-    merged = [e for e in state.get("items", []) if isinstance(e, dict)
-              and e.get("db") not in known]
-    state["items"] = merged + ok_results  # 只记成功项：失败项留给下次扫描重试
-    state["applied_at"] = _now_iso()
-    _write_state(root, state)
+    with _MIGRATION_STATE_LOCK:
+        state = _read_state(root)
+        registered = {
+            str(entry["db"]): entry for entry in state.get("items", [])
+            if isinstance(entry, dict) and entry.get("db")
+        }
+        # Failed items must remain eligible for a retry without erasing a prior success.
+        registered.update({entry["db"]: entry for entry in results if entry.get("ok")})
+        state["items"] = list(registered.values())
+        state["applied_at"] = _now_iso()
+        _write_state(root, state)
     return {"backup": backup, "results": results}
