@@ -475,10 +475,7 @@ class High1EScenarioTests(unittest.TestCase):
             self._decision_row("h1a", KEY_UNDO_POST)[0], "include")
 
     # ------------------------------------------------------------------
-    # E1c (runs LAST: the trace-clear rejection path on an unprepared
-    # partition holds the owner-db connection open in the app layer -- a
-    # pre-existing product quirk independent of HIGH#1 -- so the scenario
-    # executes after the other main-task writes to avoid lock contention)
+    # E1c: a trace-clear rejection must release the owner database immediately.
     # ------------------------------------------------------------------
     def test_e08_e1c_trace_clear_after_seal_structured_409(self):
         seals_before = len(self._seals(stage="stage1", key=KEY_CLEAR))
@@ -494,6 +491,9 @@ class High1EScenarioTests(unittest.TestCase):
         self.assertNotEqual(detail.get("status"), "partial", detail)
         self.assertEqual(
             len(self._seals(stage="stage1", key=KEY_CLEAR)), seals_before)
+        with closing(sqlite3.connect(self.user_db["main"]["h1owner"], timeout=0)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.rollback()
 
     # ------------------------------------------------------------------
     # E2: adjudicated stage1 seal -> stage2 writes pass; complete -> 409

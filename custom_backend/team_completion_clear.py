@@ -321,9 +321,11 @@ def _open_targets(targets: list[dict[str, Any]], *, task_id: str,
     opened: list[dict[str, Any]] = []
     try:
         for entry in targets:
+            target = dict(entry, conn=None)
+            opened.append(target)
             try:
-                conn = _open_rw_begin(entry["path"])
-                settings = _borrowed_settings(conn, task_id, actor_id)
+                target["conn"] = _open_rw_begin(target["path"])
+                target["settings"] = _borrowed_settings(target["conn"], task_id, actor_id)
             except (FileNotFoundError, RuntimeError, sqlite3.Error, OSError) as exc:
                 raise TeamTraceClearRejected({
                     "error_code": "trace_partition_unavailable",
@@ -332,8 +334,6 @@ def _open_targets(targets: list[dict[str, Any]], *, task_id: str,
                     "partitions": list(entry["names"]),
                     "details": type(exc).__name__,
                 }) from exc
-            entry = dict(entry, conn=conn, settings=settings)
-            opened.append(entry)
     except BaseException:
         for entry in opened:
             _close_quietly(entry.get("conn"))
