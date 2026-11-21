@@ -289,8 +289,11 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await ready(p);
   await p.waitForFunction(()=>{
    const sheet=window.RFNavigationSheet,toggle=document.getElementById('rfSidebarToggle');
-   return !!sheet&&!!toggle&&toggle.getAttribute('aria-expanded')!==null;
-  },null,{timeout:15000});
+   const taskSelector=document.getElementById('taskSel');
+   return S.page==='home' && taskSelector && !taskSelector.disabled
+     && !!sheet && !!toggle && toggle.hasAttribute('aria-expanded');
+  },null,{timeout:30000});
+  await p.locator('#appMain section.page.on[data-p="home"]').waitFor({state:'visible'});
   /* 登录收尾的 go()/任务上下文落定还会各派发一次 workspace-changed，每次都会按
      「路由变了就收起」的规则关掉抽屉。等这些收尾事件停稳，再验证「导航才收起、
      不导航不收起」，否则对照组测到的是收尾事件而不是本条行为。 */
