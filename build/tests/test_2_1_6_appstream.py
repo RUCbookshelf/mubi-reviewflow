@@ -81,9 +81,9 @@ def test_metainfo_parses_as_desktop_application_component():
 def test_id_launchable_name_summary_match_the_desktop_entry():
     root = _parse_metainfo()
     entry = _desktop_entry()
-    # AppStream convention: <id> is the desktop file id (reviewflow.desktop
-    # -> reviewflow); <launchable type="desktop-id"> names the desktop file.
-    assert root.findtext("id") == "reviewflow"
+    # AppStream requires a reverse-DNS component id. The existing desktop
+    # filename remains linked explicitly through launchable.
+    assert root.findtext("id") == "io.github.RUCbookshelf.ReviewFlow"
     launchable = root.find("launchable")
     assert launchable is not None and launchable.get("type") == "desktop-id"
     assert launchable.text == "reviewflow.desktop"

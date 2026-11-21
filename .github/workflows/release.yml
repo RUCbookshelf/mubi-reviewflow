@@ -79,6 +79,18 @@ jobs:
       - name: Build Linux AppImage
         if: matrix.command == 'linux'
         run: bash build/build_linux.sh
+      - name: Verify Linux packaged PNG export
+        if: matrix.command == 'linux'
+        shell: bash
+        run: |
+          # The build host has native Cairo and cannot detect missing packaged dependencies.
+          docker run --rm --network none \
+            --volume "$PWD/build/dist/ReviewFlow-x86_64.AppImage:/reviewflow.AppImage:ro" \
+            ubuntu@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 \
+            sh -ec '
+              test -z "$(ldconfig -p | sed -n "/libcairo/p")"
+              env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 /reviewflow.AppImage --check-rasterizer
+            '
       - name: Collect release file
         shell: bash
         run: |

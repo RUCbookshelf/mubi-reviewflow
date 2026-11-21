@@ -400,6 +400,12 @@ if errorlevel 1 goto :fail_validators
 set "REVIEWFLOW_VALIDATION_DEPENDENCIES="
 if exist "%SRCDIR%\validator_deps" rmdir /s /q "%SRCDIR%\validator_deps" >nul 2>nul
 
+rem Dependency test sources remain importable; keep application/runtime bytecode
+rem warm and retain every offline repair wheel. Only source-backed test caches
+rem are omitted, then the smoke gate checks the resulting staged runtime.
+"%STAGING%\runtime\python.exe" "%SRCDIR%\prune_runtime_bytecode.py" "%STAGING%" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_depcheck
+
 call :log "[5/6] smoke test"
 echo [5/6] smoke test ...
 pushd "%STAGING%"

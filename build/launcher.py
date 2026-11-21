@@ -649,7 +649,7 @@ def main(process_lock=None) -> int:
 
 
 if __name__ == "__main__":
-    if sys.platform == "darwin" and sys.argv[1:] == ["--check-rasterizer"]:
+    if sys.argv[1:] == ["--check-rasterizer"]:
         from coscreen.svg_render import svg_to_png
 
         png = svg_to_png(

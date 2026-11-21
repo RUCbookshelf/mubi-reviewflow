@@ -433,7 +433,18 @@ class EvidenceMapperDependencyTests(unittest.TestCase):
     """b05·F4-28：请求期懒导入的依赖必须被后端清单声明，且缺失时可诊断。"""
 
     def test_后端清单声明与打包清单同版本口径(self):
-        backend = (REPO / "custom_backend" / "requirements.txt").read_text(encoding="utf-8")
+        def expand(path, parents=()):
+            path = path.resolve()
+            if path in parents:
+                raise AssertionError(f"cyclic requirements include: {path}")
+            lines = []
+            for line in path.read_text(encoding="utf-8").splitlines():
+                include = re.match(r"^\s*(?:-r|--requirement)\s+([^#]+?)\s*$", line)
+                lines.append(expand(path.parent / include[1].strip(), parents + (path,))
+                             if include else line)
+            return "\n".join(lines)
+
+        backend = expand(REPO / "custom_backend" / "requirements.txt")
         packed = (REPO / "build" / "requirements-app.txt").read_text(encoding="utf-8")
 
         def pins(text):

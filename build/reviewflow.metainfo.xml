@@ -14,7 +14,7 @@
      entries are ever added, update the policy nail in
      test_2_1_6_appstream.py deliberately. -->
 <component type="desktop-application">
-  <id>reviewflow</id>
+  <id>io.github.RUCbookshelf.ReviewFlow</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>ReviewFlow</name>

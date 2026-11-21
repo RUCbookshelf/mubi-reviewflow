@@ -85,6 +85,23 @@ node "$BUILD/validate_evidence_locale_static.cjs"
   "$BUILD/launcher.py" --distpath "$WORK/dist" --workpath "$WORK/pyinstaller"
 
 cp -a "$WORK/dist/ReviewFlow/." "$APPDIR/usr/bin/"
+# PyInstaller excludes libxcb.so.1 by default. This AppImage renders PNG
+# on systems without X11, where the bundled Cairo still links against it.
+runtime="$APPDIR/usr/bin/_internal"
+if [ -f "$runtime/libcairo.so.2" ] && [ ! -e "$runtime/libxcb.so.1" ]; then
+  xcb="$(ldd "$runtime/libcairo.so.2" | awk '$1 == "libxcb.so.1" && $2 == "=>" { print $3 }')"
+  if [ -n "$xcb" ]; then
+    if [ ! -f "$xcb" ]; then
+      echo "ERROR: bundled Cairo requires libxcb.so.1, but the build host could not resolve it." >&2
+      exit 1
+    fi
+    cp -L "$xcb" "$runtime/libxcb.so.1"
+    mkdir -p "$APPDIR/usr/share/doc/libxcb"
+    xcb_notice=/usr/share/doc/libxcb1/copyright
+    [ -r "$xcb_notice" ] || xcb_notice="$BUILD/libxcb.COPYING"
+    cp "$xcb_notice" "$APPDIR/usr/share/doc/libxcb/copyright"
+  fi
+fi
 cp "$ROOT/build/icon_256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/reviewflow.png"
 cp "$ROOT/build/icon_256.png" "$APPDIR/.DirIcon"
 cp "$ROOT/build/icon_256.png" "$APPDIR/reviewflow.png"
