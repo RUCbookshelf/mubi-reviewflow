@@ -152,7 +152,9 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   const p2=await page(token);
   await p2.goto(url+'/#workspace/analysis',{waitUntil:'domcontentloaded'});
   await ready(p2);
-  await p2.waitForTimeout(800);
+  // Authentication readiness precedes task loading and initial route application.
+  await p2.waitForFunction(()=>S.page==='analysis' && document.querySelector('section[data-p=analysis].on')?.getClientRects().length > 0, null, {timeout:30000});
+  assert.equal(await p2.evaluate(()=>location.hash),'#workspace/analysis','正常深链片段不得改变');
   assert.equal(await p2.evaluate(()=>[...document.querySelectorAll('.toast')].some(n=>n.textContent.includes('未识别的链接'))),false,'正常深链不得误报');
   assert.equal(await p2.evaluate(()=>S.page),'analysis');
   await close(p2);
