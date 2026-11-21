@@ -527,8 +527,16 @@ def prisma_flow_svg(counts: dict) -> str:
          str(int(counts.get("identified") or 0) - int(counts.get("duplicates_removed") or 0))
          if counts.get("identified") is not None else "—"),
         ("Records screened", n("records_screened")),
-        ("Reports assessed for eligibility / included", n("records_included")),
     ]
+    if counts.get("stage2_assessed"):
+        main_rows.extend([
+            ("Reports assessed at second stage", n("stage2_assessed")),
+            ("Reports included at second stage", n("stage2_included")),
+        ])
+    else:
+        label = ("Records included at title/abstract screening"
+                 if counts.get("stage2_assessed") == 0 else "Records recorded as included")
+        main_rows.append((label, n("records_included")))
     side_rows = [
         ("Duplicate records removed", n("duplicates_removed")),
         ("Records excluded at screening", n("records_excluded")),
@@ -660,10 +668,9 @@ def _section_methods_search(data: dict) -> dict:
     if not (isinstance(strategies, list) and strategies):
         return _missing("from_protocol_search")
     paragraphs = [
-        "Electronic searches were designed for the PICO elements of the protocol "
-        "(concept groups joined with AND; synonyms and subject headings joined with "
-        "OR within each group). The following search strategies were generated and "
-        "executed by the review authors:"]
+        "The protocol records the following search strategies:",
+        "[Report the databases, platforms, dates and final queries actually searched "
+        "by the review authors — fill in manually.]"]
     preformatted = []
     for strategy in strategies:
         if not isinstance(strategy, dict):
@@ -691,14 +698,20 @@ def _section_methods_screening(data: dict) -> dict:
         f"{int(counts.get('duplicates_removed') or 0)} duplicate records were removed "
         "before screening.",
         f"{int(counts.get('records_screened') or 0)} records were screened on title and "
-        f"abstract, of which {int(counts.get('records_excluded') or 0)} were excluded.",
-        f"{int(counts.get('records_included') or 0)} records were included after "
-        "full-text assessment."]
+        f"abstract, of which {int(counts.get('records_excluded') or 0)} were excluded."]
     stage2_assessed = counts.get("stage2_assessed")
-    if stage2_assessed is not None:
+    if stage2_assessed:
         sentences.append(
             f"{int(stage2_assessed)} reports were assessed at the second screening stage; "
             f"{int(counts.get('stage2_included') or 0)} were included.")
+    elif stage2_assessed == 0:
+        sentences.append(
+            f"{int(counts.get('records_included') or 0)} records were included at "
+            "title/abstract screening; no second-stage decisions were recorded.")
+    else:
+        sentences.append(
+            f"{int(counts.get('records_included') or 0)} records were recorded as included; "
+            "the assessment stage was not supplied.")
     return _ok([" ".join(sentences),
                 "[Describe the screening process, dual screening and arbitration as "
                 "actually performed — fill in manually.]"])

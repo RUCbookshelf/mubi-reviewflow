@@ -177,7 +177,13 @@ def _escaped(label: str) -> str:
     ``other``/``unknown`` 与哨兵同串时返回 ``"other (literal)"`` 形态；
     其余取值原样返回（无同名真实值时输出逐位不变）。
     """
-    if label in (OTHER_LABEL, UNKNOWN_LABEL):
+    # Escape the entire suffix chain, so the mapping is injective: a real
+    # "unknown (literal)" must not merge with the escaped real "unknown".
+    # Nonreserved names retain their original display text.
+    root = label
+    while root.endswith(LITERAL_SUFFIX):
+        root = root[:-len(LITERAL_SUFFIX)]
+    if root in (OTHER_LABEL, UNKNOWN_LABEL):
         return label + LITERAL_SUFFIX
     return label
 

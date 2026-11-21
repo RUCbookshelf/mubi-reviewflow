@@ -38,6 +38,8 @@ MEASURES = RATIOS | {"RD", "MD", "SMD", "FISHER_Z", "LOG_ROM", "PAIRED_OR", "PAI
 # w²（以及 Σw²）超出 float64 上限。此域由 save_effect 的合法小 se（<~2.7e-78）
 # 触发，字面 c=Σw−Σw²/Σw 会因 Σw²=inf 而变负，τ² 被静默钳 0。
 _W_SQUARE_OVERFLOW_LIMIT = math.sqrt(sys.float_info.max)
+# Below this SD, its square loses normal float precision before pooling.
+_SD_SQUARE_UNDERFLOW_LIMIT = math.sqrt(sys.float_info.min)
 
 
 def binary_effect(events_t: int, total_t: int, events_c: int, total_c: int, measure: str) -> dict:
@@ -77,12 +79,10 @@ def continuous_effect(n_t: int, mean_t: float, sd_t: float,
        any(not math.isfinite(x) for x in (mean_t, sd_t, mean_c, sd_c)) or min(sd_t, sd_c) < 0:
         raise ValueError("each arm needs n >= 2, finite mean and nonnegative SD")
     diff = mean_t-mean_c
-    # b14·F4-100：:91 的门只做 isfinite，合法有限但极大的臂级 SD（IPD 的
-    # ±1.5e308 参与者值经 stdev 得 1.73e308）在下面的 ``sd_t**2`` 处抛
-    # OverflowError(34)（CPython 的幂运算先抛错，``x*x`` 才是 inf）。该异常
-    # 不在端点 ``except ValueError`` 覆盖内 → HTTP 500。算式逐字保留（正常
-    # 输入的估计与 SE 逐位不变），只在外面把溢出翻译成同一条 ValueError 契约；
-    # 乘法路径溢出成 inf 的中间量由随后的有限性判定接住。
+    # Keep the established arithmetic in the ordinary range. SMD is invariant
+    # to measurement units: overflowing an intermediate pooled variance must
+    # not turn a nonzero difference into a zero effect (diff / inf).
+    pooled_sd = None
     try:
         if measure == "MD":
             estimate, variance = diff, sd_t**2/n_t + sd_c**2/n_c
@@ -90,15 +90,48 @@ def continuous_effect(n_t: int, mean_t: float, sd_t: float,
             total = n_t+n_c
             df = total-2
             pooled_sd = math.sqrt(((n_t-1)*sd_t**2+(n_c-1)*sd_c**2)/df)
-            if pooled_sd == 0:
+            if pooled_sd == 0 and max(sd_t, sd_c) == 0:
                 raise ValueError("SMD needs a positive pooled SD")
             correction = 1-3/(4*df-1)
-            d = diff/pooled_sd
+            d = diff/pooled_sd if pooled_sd else math.nan
             estimate = correction*d
             variance = correction**2 * (total/(n_t*n_c) + d**2/(2*total))
-    except OverflowError as exc:
-        raise ValueError("arm summaries are too large to represent: the sampling variance "
-                         "exceeds the finite range") from exc
+    except OverflowError:
+        estimate, variance = math.nan, math.nan
+    if measure == "SMD" and (not math.isfinite(estimate) or not math.isfinite(variance)
+                              or pooled_sd is None or not math.isfinite(pooled_sd)
+                              or pooled_sd == 0
+                              or (sd_t < _SD_SQUARE_UNDERFLOW_LIMIT
+                                  and sd_c < _SD_SQUARE_UNDERFLOW_LIMIT)):
+        # Scale only in the exceptional range; the dimensionless pooled SD
+        # stays in [0, 1], even if squaring the original SD over/underflows.
+        sd_scale = max(sd_t, sd_c)
+        if sd_scale == 0:
+            raise ValueError("SMD needs a positive pooled SD")
+        total = n_t + n_c
+        df = total - 2
+        correction = 1 - 3 / (4 * df - 1)
+        scaled_pool = math.hypot((sd_t / sd_scale) * math.sqrt((n_t - 1) / df),
+                                 (sd_c / sd_scale) * math.sqrt((n_c - 1) / df))
+        if math.isfinite(diff):
+            scaled_diff = diff / sd_scale
+            # Divide first when representable (including subnormal units).
+            # If d would overflow, multiplying by J first may still recover
+            # a representable g. J is at most 1, so no new overflow occurs.
+            corrected_diff = (correction * scaled_diff if math.isfinite(scaled_diff)
+                              else (correction * diff) / sd_scale)
+        else:
+            corrected_diff = ((correction * mean_t) / sd_scale
+                              - (correction * mean_c) / sd_scale)
+        estimate = corrected_diff / scaled_pool
+        se = math.hypot(correction * math.sqrt(total / (n_t * n_c)),
+                        estimate / math.sqrt(2 * total))
+        if not math.isfinite(estimate) or not math.isfinite(se) or se <= 0:
+            raise ValueError("arm summaries are outside the finite effect/SE range")
+        return {"measure": measure, "estimate": estimate, "se": se, "se_scale": "natural"}
+    if measure == "MD" and (not math.isfinite(estimate) or not math.isfinite(variance)):
+        raise ValueError("arm summaries are too large to represent: the effect or sampling "
+                         "variance exceeds the finite range")
     if variance <= 0:
         raise ValueError("zero sampling variance: this result needs a different method")
     return {"measure": measure, "estimate": estimate, "se": math.sqrt(variance), "se_scale": "natural"}

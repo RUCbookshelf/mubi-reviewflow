@@ -387,8 +387,14 @@ class IpdExtremeFiniteValueTests(unittest.TestCase, _AppFixture):
             response = self.client.post(f"/api/tasks/{task}/analysis/ipd/study",
                                         json=self._body(measure, extreme),
                                         headers=self.headers)
-            self.assertEqual(response.status_code, 400,
-                             f"{measure} 极端有限值必须以 400 拒绝，实际 {response.status_code}：{response.text}")
+            if measure == "MD":
+                self.assertEqual(response.status_code, 400, response.text)
+            else:
+                # SMD is dimensionless: scaling by the largest arm SD now
+                # recovers this finite result without squaring 1.73e308.
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["estimate"], 0.0)
+                self.assertAlmostEqual(response.json()["se"], (1 - 3 / 23) * (0.5 ** 0.5))
 
     def test_普通参与者值对照逐位不变(self):
         task = self._task_with_link("r9lx-f100b")
