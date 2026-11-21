@@ -16,9 +16,10 @@ from pydantic import BaseModel, Field
 
 from coscreen import binary_reset, coding, coding_evidence, review_workflow as store, task_collaboration, tasks
 from coscreen.models import Article
-from coscreen.screening_arbitration import ArbitrationAttestationStoreUnavailable
-from coscreen.team_history_guard import TeamHistoryReadOnlyError, adjudicated_history_keys_on
+from coscreen.team_history_guard import TeamHistoryReadOnlyError
 from custom_backend.events import BUS
+# Preserve the historical import path for callers outside this module.
+from custom_backend.team_history_read import adjudicated_history_by_stage
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime coupling
     from collections.abc import Callable, Mapping  # P15 mutate 注解专用
@@ -72,29 +73,6 @@ class WorkflowContext:
     #: yield 值）。仅在该请求存活期内非 None（服务侧 try/finally 恢复），
     #: 离开请求必为 None——读取通道不串请求。solo/legacy 恒 None。
     team_read_scope: "TeamReadScope | None" = None
-
-
-def adjudicated_history_by_stage(ctx: WorkflowContext, stages) -> dict[str, frozenset[str]]:
-    """Read the exact item/stage locks enforced by the team history write guard."""
-    stages = {"screen", "fulltext"}.intersection(stages)
-    if ctx.task_kind != "team" or not stages:
-        return {}
-    try:
-        with closing(store.connect(ctx.collaboration_db, read_only=True)) as conn:
-            # The borrowed reader needs an explicit transaction. Both stages then
-            # use one snapshot, with no migrations or changes to the store.
-            conn.execute("BEGIN")
-            return {stage: adjudicated_history_keys_on(
-                conn, task_id=ctx.info.task_id, stage=stage) for stage in stages}
-    except sqlite3.ProgrammingError:
-        raise
-    except (ArbitrationAttestationStoreUnavailable, sqlite3.DatabaseError, OSError) as exc:
-        raise HTTPException(503, {
-            "error_code": "team.flow.unavailable",
-            "message_key": "team.flow.unavailable",
-            "params": {"reason": "collab_unreadable"},
-            "message": "任务团队读取暂时不可用，请稍后重试。",
-        }) from exc
 
 
 def _require_read_conn(conn: sqlite3.Connection, *, api: str) -> None:

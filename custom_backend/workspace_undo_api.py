@@ -17,7 +17,7 @@ from coscreen import review_workflow as workflow_store
 from contextlib import closing
 from coscreen.research_trace import TraceContext
 from coscreen.team_history_guard import TeamHistoryReadOnlyError
-from custom_backend.review_workflow_api import adjudicated_history_by_stage
+from custom_backend.team_history_read import adjudicated_history_by_stage
 
 Stage = Literal["screen", "fulltext", "coding"]
 
