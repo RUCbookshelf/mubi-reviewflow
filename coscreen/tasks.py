@@ -99,6 +99,7 @@ __all__ = [
     "touch_task",
     "trash_root",
     "trash_ttl_days",
+    "update_task_metadata",
     "sweep_trash",
     "purge_task",
     "migrate_scan",
@@ -193,11 +194,18 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
     """原子写 JSON：同目录临时文件 + ``os.replace``（进程崩溃不留半截文件）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{uuid.uuid4().hex[:6]}")
-    tmp.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning("Unable to remove temporary JSON file %s", tmp, exc_info=True)
+        raise
 
 
 def _write_task_json(task_dir: Path, payload: dict) -> None:
@@ -431,15 +439,35 @@ def _mutate_task(
 
 def rename_task(task_id: str, new_name: str, data_dir: str | Path = "data") -> TaskInfo:
     """重命名任务：只改 task.json 的 display_name（目录与 taskId 不变）。"""
-    clean = (new_name or "").strip()
-    if not clean:
-        raise ValueError("任务名不能为空。")
-    for info in list_tasks(data_dir, include_archived=True):
-        if info.task_id != task_id and info.display_name.strip() == clean:
-            raise ValueError(f"已有同名任务：{info.display_name}")
-    return _mutate_task(
-        task_id, data_dir, lambda info: setattr(info, "display_name", clean)
-    )
+    return update_task_metadata(task_id, data_dir, name=new_name or "")
+
+
+def update_task_metadata(
+    task_id: str,
+    data_dir: str | Path = "data",
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    archived: bool | None = None,
+) -> TaskInfo:
+    """Apply the selected metadata fields in one atomic task.json replacement."""
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise ValueError("任务名不能为空。")
+        for other in list_tasks(data_dir, include_archived=True):
+            if other.task_id != task_id and other.display_name.strip() == name:
+                raise ValueError(f"已有同名任务：{other.display_name}")
+
+    def apply(info: TaskInfo) -> None:
+        if name is not None:
+            info.display_name = name
+        if description is not None:
+            info.description = description.strip()
+        if archived is not None:
+            info.archived = archived
+
+    return _mutate_task(task_id, data_dir, apply)
 
 
 def archive_task(

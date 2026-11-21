@@ -2561,7 +2561,7 @@ def list_all_tasks(
                     visible.append(info)
                     degraded_ids.add(info.task_id)
                 continue
-        payload = {"tasks": [_task_payload(i, degraded=i.task_id in degraded_ids)
+        payload = {"tasks": [_task_payload(i, degraded=i.degraded or i.task_id in degraded_ids)
                              for i in visible]}
     finally:
         if entered:
@@ -4133,25 +4133,15 @@ def collaboration_set_business_role(task_id: str, target_user_id: int,
 def update_task(
     task_id: str, body: TaskUpdateIn, user: dict = Depends(require_user)
 ) -> dict:
-    _require_task_owner(task_id, user)
+    info = _require_task_owner(task_id, user)
     try:
-        if body.name is not None:
-            tasks_mod.rename_task(task_id, body.name, DATA_DIR)
-        if body.description is not None:
-            # review67 M-01+M-02（2026-11-12 评审 verified×2，同根同修）：收敛到
-            # _mutate_task 锁定合并骨架——此前 find_task→_json_payload 整盘重写
-            # 会静默丢弃其他模块读-改-写进 task.json 的扩展键（protocol/
-            # living_review_auto 等），且是绕过 _task_json_lock 的无锁读改写，
-            # 与并发 touch/register_screener/protocol 保存交错时整盘覆盖丢更新。
-            # 与 rename/archive/register_screener/touch 同一写路径不变式。
-            tasks_mod._mutate_task(  # noqa: SLF001  锁定+扩展键合并骨架（rename 族写路径）
-                task_id, DATA_DIR,
-                lambda info: setattr(info, "description", body.description.strip()))
-        if body.archived is not None:
-            tasks_mod.archive_task(task_id, DATA_DIR, archived=body.archived)
+        if any(field is not None for field in (body.name, body.description, body.archived)):
+            info = tasks_mod.update_task_metadata(
+                task_id, DATA_DIR, name=body.name, description=body.description,
+                archived=body.archived)
     except ValueError as exc:
         raise _bad(str(exc), 409) from exc
-    return _task_payload(tasks_mod.find_task(task_id, DATA_DIR))
+    return _task_payload(info)
 
 
 def _sweep_trash_logged() -> None:
