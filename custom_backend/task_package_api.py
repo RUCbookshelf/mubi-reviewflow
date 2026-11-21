@@ -2162,7 +2162,8 @@ def _import_team_provenance(task_dir: Path, task_id: str, owner_id: int,
 def _prepare_imported_team_storage(task_dir: Path, task_id: str,
                                    owner_name: str,
                                    member_slugs: Iterable[str],
-                                   provenance: Mapping[str, Any]) -> dict[str, Any]:
+                                   provenance: Mapping[str, Any], *,
+                                   _prepare_invited_member_storage: Callable[[Any, dict], dict]) -> dict[str, Any]:
     """E7/P3（GAP_DESIGN_SURVEY 2026-11-20 §2 E7+§7 P3）：导入后团队存储
     准备对齐（owner+成员库 schema 准备、F2 旧 source 行身份对齐）。
 
@@ -2196,7 +2197,6 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
     如实 typed 上抛（import 失败清场）。
     """
     from types import SimpleNamespace as _ShimInfo
-    from custom_backend import main as main_mod
     from custom_backend import team_source_lifecycle as team_lifecycle
     from custom_backend.appraisal_api import prepare_appraisal_storage_for
     from coscreen import team_terminal_registry as _registry
@@ -2231,7 +2231,7 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
         if tasks_mod.slugify_screener(slug) == slug:
             # 常规路径：邀请流程产品函数整函数复用（username→slug 恒等，
             # 路径解析/collab 撞名守卫与邀请逐字一致）。
-            result = main_mod._prepare_invited_member_storage(
+            result = _prepare_invited_member_storage(
                 shim, {"username": slug})
             if not result.get("library_prepared"):
                 raise TaskPackageError("import_failed", params={
@@ -2339,7 +2339,8 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
 
 
 def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
-                  user: Mapping[str, Any], data_dir: str | Path) -> dict[str, Any]:
+                  user: Mapping[str, Any], data_dir: str | Path,
+                  _prepare_invited_member_storage: Callable[[Any, dict], dict]) -> dict[str, Any]:
     """在临时目录完整落盘后整体改名（失败清理，不留半成品任务）。"""
     tasks_root = Path(tasks_mod.tasks_root(data_dir)).resolve()
     tasks_root.mkdir(parents=True, exist_ok=True)
@@ -2423,7 +2424,8 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
             team_provenance["storage_prepared"] = \
                 _prepare_imported_team_storage(
                     temp_dir, new_id, owner_name,
-                    tuple(slug_map.values()), team_provenance)
+                    tuple(slug_map.values()), team_provenance,
+                    _prepare_invited_member_storage=_prepare_invited_member_storage)
 
             restored = 0
             covered_paths: dict[str, str] = {}
@@ -2658,6 +2660,7 @@ def register_task_package_routes(
     server_mode: Callable[[], bool] | None = None,
     data_dir: str | Path = "data",
     upload_rules: list | None = None,
+    *, _prepare_invited_member_storage: Callable[[Any, dict], dict],
 ) -> None:
     """在 ``app`` 上注册 W5 端点（main.py 注册区一行调用）。"""
 
@@ -2926,7 +2929,8 @@ def register_task_package_routes(
                 if preview_sha256.lower() != parsed["package_sha256"]:
                     raise TaskPackageError("package_preview_mismatch", status=409)
             result = await run_in_threadpool(
-                _apply_import, parsed, upload_path, user=user, data_dir=data_dir)
+                _apply_import, parsed, upload_path, user=user, data_dir=data_dir,
+                _prepare_invited_member_storage=_prepare_invited_member_storage)
         except TaskPackageError as exc:
             raise _error(exc) from exc
         finally:

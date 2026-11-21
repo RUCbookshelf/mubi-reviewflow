@@ -655,6 +655,19 @@ def test_gate3_prepare_family_call_site_whitelist():
         "闸3/prepare 族纯调用白名单失配。\n" + "\n".join(problems))
 
 
+def test_package_import_does_not_depend_on_main():
+    """Package imports must not depend directly on the application host."""
+    tree = ast.parse((_REPO_ROOT / "custom_backend/task_package_api.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(a.name != "custom_backend.main" and not a.name.startswith("custom_backend.main.") for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert not (node.level == 0 and (node.module == "custom_backend.main" or (node.module or "").startswith("custom_backend.main.")))
+            assert not (node.level == 0 and node.module == "custom_backend" and any(a.name == "main" for a in node.names))
+            assert not (node.level == 1 and node.module == "main")
+            assert not (node.level == 1 and node.module is None and any(a.name == "main" for a in node.names))
+
+
 # ======================================================================
 # 逐文件直跑入口（python -I -B test_...py 时给出可读结论）
 # ======================================================================
@@ -665,7 +678,8 @@ if __name__ == "__main__":
     for gate in (test_gate1_entry_routes_reach_prepare_trigger,
                  test_gate2_typed_team_http_covers_union_families,
                  test_gate2_except_surface_covers_union_families,
-                 test_gate3_prepare_family_call_site_whitelist):
+                 test_gate3_prepare_family_call_site_whitelist,
+                 test_package_import_does_not_depend_on_main):
         try:
             gate()
         except AssertionError as exc:
