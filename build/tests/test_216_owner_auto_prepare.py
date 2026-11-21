@@ -21,8 +21,8 @@ storage``），属主自身无触发点；属主首次团队操作两次 503（b
 8. 复审 D2：就绪检查只读查询异常 → typed 503（不逃逸全局 500）。
 
 夹具配方移植 test_216_management_routes.py=cf421e35（真实 HTTP/真实建任务；
-产品导入推迟到 setUpClass，``python -I -B`` 可载；env 白名单
-``COBOOKSHELF_DATA_DIR`` + ``REVIEWFLOW_MODE=server`` 由 conftest 钉）。每个
+产品导入推迟到 setUpClass，``python -I -B`` 可载；conftest 提供隔离数据目录，
+测试类只在自身生命周期内启用服务器模式）。每个
 用例经真实 ``POST /api/tasks`` 建新任务——server 建任务只准备 collab/协议行
 （``source_paths=()``），属主成员库天然停留在缺口态（等价桌面建任务切服后的
 实测态），无需手工 DROP 表。
@@ -30,6 +30,7 @@ storage``），属主自身无触发点；属主首次团队操作两次 503（b
 from __future__ import annotations
 
 import importlib
+import os
 import sqlite3
 import unittest
 import uuid
@@ -65,12 +66,12 @@ class _RecordingRuntime:
 class OwnerAutoPrepareTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         from fastapi.testclient import TestClient
         from custom_backend import auth as auth_mod
         from custom_backend import main as main_mod
 
-        cls.client = TestClient(main_mod.app)
-        cls.client.__enter__()
+        cls.client = cls.enterClassContext(TestClient(main_mod.app))
         cls.main_mod = main_mod
         cls.users = {}
         for name in (OWNER, MEMBER, MEMBER2):
@@ -80,10 +81,6 @@ class OwnerAutoPrepareTests(unittest.TestCase):
                 "token": auth_mod.create_access_token(
                     user["id"], user["username"])}
         cls.tasks_mod = importlib.import_module("coscreen.tasks")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
 
     @classmethod
     def _auth(cls, name):
