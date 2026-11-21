@@ -1227,6 +1227,10 @@ def list_screening_flags(
         raise OwnerUnavailableError(f"screening permission lookup failed: {exc}") from exc
 
 
+class ScreeningTargetNotReconciler(ValueError):
+    """The target has no reconciler role for screening participation."""
+
+
 def set_member_screening(
     store: str | Path,
     *,
@@ -1236,12 +1240,8 @@ def set_member_screening(
     task_id: str | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> dict[str, object]:
-    """设置 reconciler 成员的筛选参与权；仅属主可写，写操作留痕。
-
-    与 grant_role 同口径（属主校验、task_id 必传、异常契约）：属主校验失败抛
-    PermissionError（HTTP 403）；目标无 reconciler 授权抛 ValueError（HTTP 400）；
-    锁超时/读失败 -> OwnerUnavailableError（503）；永久损坏 ->
-    CollaborationStoreCorruptError（409/503）。
+    """属主设置裁决员参与权并记录变更，通用异常契约与 grant_role 相同。
+    目标无裁决员授权时抛出 ScreeningTargetNotReconciler（ValueError）。
     """
     actor_user_id = _user_id(actor_user_id, "actor_user_id")
     user_id = _user_id(user_id)
@@ -1290,7 +1290,7 @@ def set_member_screening(
                     resolution = _resolve_business_role_in_conn(
                         db, owner_user_id, user_id, main_only=borrowed_conn)
                 if not (resolution["is_owner"] and resolution["role"] == "reconciler"):
-                    raise ValueError("target user has no reconciler role")
+                    raise ScreeningTargetNotReconciler("target user has no reconciler role")
             now = _now()
             settings_sql = (
                 "INSERT INTO "

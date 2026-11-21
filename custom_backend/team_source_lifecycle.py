@@ -1598,10 +1598,13 @@ def run_team_management(
                         raise TeamManagementError(
                             "invalid_payload",
                             "toggle requires payload.enabled bool")
-                    writer_result = task_collaboration.set_member_screening(
-                        store, actor_user_id=owner_id, user_id=target_user_id,
-                        enabled=enabled, task_id=task_id,
-                        conn=inputs.collab_conn)
+                    try:
+                        writer_result = task_collaboration.set_member_screening(
+                            store, actor_user_id=owner_id, user_id=target_user_id,
+                            enabled=enabled, task_id=task_id,
+                            conn=inputs.collab_conn)
+                    except task_collaboration.ScreeningTargetNotReconciler as exc:
+                        raise TeamManagementError("invalid_target", str(exc)) from exc
                 elif action == "business_role":
                     writer_result = task_collaboration.set_business_role(
                         store, actor_user_id=owner_id, user_id=target_user_id,
