@@ -201,6 +201,11 @@ class BinaryScreeningTests(unittest.TestCase):
                 json={"username": self.users[index]["username"], "role": "coder"},
                 headers=self.auth())
             self.assertEqual(invited.status_code, 201, invited.text)
+        owner_id = self.users[0]["user_id"]
+        role = self.client.put(
+            f"/api/tasks/{self.task}/collaboration/business-role/{owner_id}",
+            json={"business_role": "coder"}, headers=self.auth())
+        self.assertEqual(role.status_code, 200, role.text)
         for index in (0, 1, 2):
             self.assert_maybe_rejected("K1", index=index)
 
