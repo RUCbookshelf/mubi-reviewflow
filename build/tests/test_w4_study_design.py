@@ -456,7 +456,7 @@ class StudyDesignEndpointNails(unittest.TestCase):
         cls.client.__enter__()
         cls.user = auth_mod.create_user("w4owner@example.test", "W4-Study-2026")
         cls.token = auth_mod.create_access_token(cls.user["id"], cls.user["username"])
-        cls.outsider = auth_mod.create_user("w4outsider@example.test", "W4-Study-2026")
+        cls.outsider = auth_mod.create_user("w4studyoutsider@example.test", "W4-Study-2026")
         cls.outsider_token = auth_mod.create_access_token(cls.outsider["id"], cls.outsider["username"])
         cls.task_id = cls.client.post(
             "/api/tasks", json={"name": "w4-study-design"},

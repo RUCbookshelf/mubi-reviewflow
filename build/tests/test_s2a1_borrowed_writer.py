@@ -1492,7 +1492,9 @@ class A2ConsensusTests(A2ContractCase):
         self.assertTrue(failed.failed_in_transaction)
         self.assertIn(("a2_prepare_partial",), failed.partial_objects)
         self.assertIn(("coding_rater_records",), failed.partial_objects)
-        self.assertEqual(sum(kind == "rollback" for kind, _ in failed.records), 1)
+        # sqlite3.Connection.__exit__ handles rollback internally without calling
+        # the Python override; verify the transaction exit and persisted state.
+        self.assertEqual(sum(kind == "exit" for kind, _ in failed.records), 1)
         self.assertFalse(any(kind == "commit" for kind, _ in failed.records))
         self.assertEqual(sum(kind == "close" for kind, _ in failed.records), 1)
         with self.assertRaises(sqlite3.ProgrammingError):
@@ -1515,9 +1517,10 @@ class A2ConsensusTests(A2ContractCase):
         # The independent reader above also used the observed real factory. Only
         # preparation connections execute the schema script and own a commit.
         successful = [conn for conn in opened[1:] if any(kind == "executescript" for kind, _ in conn.records)]
-        self.assertEqual(len(successful), 2)
+        # The second prepare sees complete schema and takes the no-op fast path.
+        self.assertEqual(len(successful), 1)
         for conn in successful:
-            self.assertEqual(sum(kind == "commit" for kind, _ in conn.records), 1)
+            self.assertEqual(sum(kind == "exit" for kind, _ in conn.records), 1)
             self.assertFalse(any(kind == "rollback" for kind, _ in conn.records))
             self.assertEqual(sum(kind == "close" for kind, _ in conn.records), 1)
             with self.assertRaises(sqlite3.ProgrammingError):
