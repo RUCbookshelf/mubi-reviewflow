@@ -51,6 +51,12 @@ from numbers import Integral, Real
 
 import numpy as np
 
+from coscreen.meta_regression_model import (
+    _REML_XATOL,
+    _reml_needs_log_search,
+    _reml_tau2_from_log,
+)
+
 MODELS = ("fixed", "dl", "reml")
 INTERVAL_TYPES = ("percentile", "basic")
 METHODS = {
@@ -91,7 +97,6 @@ _RANGE_MESSAGE = "study standard errors or effect scales are outside the support
 _MAX_CHUNK_CELLS = 2_000_000
 
 _INVPHI = (math.sqrt(5.0) - 1.0) / 2.0  # 1 / golden ratio, golden-section step
-_REML_XATOL = 1e-12  # same scaled tolerance as coscreen.meta_regression_model
 _REML_BOUNDARY = 1e-6  # same "fit at bracket edge" test as the house REML
 _REML_MAX_ROUNDS = 40  # same bracket-doubling budget as the house REML
 
@@ -202,13 +207,10 @@ def _reml_objective_rows(y: np.ndarray, v: np.ndarray, tau2: np.ndarray) -> np.n
 def _reml_tau2_rows(y: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Profile-REML tau-squared for a batch of intercept-only replications.
 
-    The objective, the variance rescaling ``max(var(y), mean(v), max(v))``,
-    the bracket doubling and the tau2 = 0 boundary test replicate
-    ``coscreen.meta_regression_model._reml_tau2`` formula by formula; the
-    scalar Brent search is replaced by a vectorized golden-section search with
-    the same scaled tolerance, so every replicate of a chunk is optimized
-    simultaneously. Returns the tau-squared estimates and a boolean validity
-    mask (a replicate is invalid only if its optimization failed numerically).
+    The objective, variance scaling and zero-boundary check follow the scalar
+    REML fit. Vectorized golden-section search replaces scalar Brent search.
+    For disparate scales, compare the linear and logarithmic search results.
+    Return tau-squared estimates and a validity mask for the refits.
     """
     n_rows = y.shape[0]
     scale = np.maximum(
@@ -217,9 +219,33 @@ def _reml_tau2_rows(y: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarra
     if not np.all(np.isfinite(scale)) or np.any(scale <= 0):
         return np.zeros(n_rows), np.zeros(n_rows, dtype=bool)
 
-    lo = np.zeros(n_rows)
-    hi = np.ones(n_rows)
-    active = np.arange(n_rows)
+    min_variance = float(np.min(v))
+    tau2, objective = _reml_search_rows(y, v, scale)
+    alternate_rows = np.flatnonzero(_reml_needs_log_search(scale, min_variance))
+    if alternate_rows.size:
+        alternate_tau2, alternate_objective = _reml_search_rows(
+            y[alternate_rows], v, scale[alternate_rows], log_min_variance=math.log(min_variance)
+        )
+        better = alternate_objective < objective[alternate_rows]
+        improved_rows = alternate_rows[better]
+        tau2[improved_rows] = alternate_tau2[better]
+        objective[improved_rows] = alternate_objective[better]
+    return tau2, np.isfinite(objective)
+
+
+def _reml_search_rows(y: np.ndarray, v: np.ndarray, scale: np.ndarray, *,
+                      log_min_variance: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Search a batch in one coordinate and return estimates and objectives."""
+    lo = np.zeros(y.shape[0])
+    hi = (np.ones(y.shape[0]) if log_min_variance is None
+          else np.logaddexp(0.0, np.log(scale) - log_min_variance))
+
+    def to_tau2(positions: np.ndarray, indices: np.ndarray | slice = slice(None)) -> np.ndarray:
+        if log_min_variance is not None:
+            return _reml_tau2_from_log(positions, log_min_variance)
+        return positions * scale[indices]
+
+    active = np.arange(y.shape[0])
     for _ in range(_REML_MAX_ROUNDS):
         if active.size == 0:
             break
@@ -227,8 +253,8 @@ def _reml_tau2_rows(y: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarra
         b = hi[active].copy()
         x1 = b - _INVPHI * (b - a)
         x2 = a + _INVPHI * (b - a)
-        f1 = _reml_objective_rows(y[active], v, x1 * scale[active])
-        f2 = _reml_objective_rows(y[active], v, x2 * scale[active])
+        f1 = _reml_objective_rows(y[active], v, to_tau2(x1, active))
+        f2 = _reml_objective_rows(y[active], v, to_tau2(x2, active))
         for _ in range(200):
             if float(np.max(b - a)) < _REML_XATOL:
                 break
@@ -240,9 +266,9 @@ def _reml_tau2_rows(y: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarra
             # Golden-section bookkeeping: one interior point is always carried
             # over (with its objective value), the mirrored one is new.
             f1_new = np.where(
-                left, _reml_objective_rows(y[active], v, x1_new * scale[active]), f2
+                left, _reml_objective_rows(y[active], v, to_tau2(x1_new, active)), f2
             )
-            f2_new = np.where(left, f1, _reml_objective_rows(y[active], v, x2_new * scale[active]))
+            f2_new = np.where(left, f1, _reml_objective_rows(y[active], v, to_tau2(x2_new, active)))
             a, b, x1, x2, f1, f2 = a_new, b_new, x1_new, x2_new, f1_new, f2_new
         x_hat = (a + b) / 2
         at_edge = x_hat >= hi[active] * (1.0 - _REML_BOUNDARY)
@@ -251,15 +277,18 @@ def _reml_tau2_rows(y: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarra
         if not at_edge.any():
             break
         expand = active[at_edge]
-        hi[expand] *= 10.0
+        if log_min_variance is None:
+            hi[expand] *= 10.0
+        else:
+            hi[expand] += math.log(10.0)
         active = expand
 
-    tau2 = (lo + hi) / 2 * scale
+    tau2 = to_tau2((lo + hi) / 2)
     f_min = _reml_objective_rows(y, v, tau2)
-    f_zero = _reml_objective_rows(y, v, np.zeros(n_rows))
+    f_zero = _reml_objective_rows(y, v, np.zeros(y.shape[0]))
     tau2 = np.where(f_zero <= f_min, 0.0, tau2)
     valid = np.isfinite(tau2) & np.isfinite(f_min)
-    return np.where(valid, tau2, 0.0), valid
+    return np.where(valid, tau2, 0.0), np.where(valid, np.minimum(f_zero, f_min), np.inf)
 
 
 def _fit_pooled(y: np.ndarray, v: np.ndarray, model: str) -> dict:

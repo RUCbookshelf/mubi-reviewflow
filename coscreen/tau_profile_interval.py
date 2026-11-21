@@ -14,7 +14,12 @@ import numpy as np
 from scipy.optimize import brentq
 from scipy.stats import chi2
 
-from coscreen.meta_regression_model import _profile_objective, profile_reml_tau2
+from coscreen.meta_regression_model import (
+    _REML_XATOL,
+    _profile_objective,
+    _reml_needs_log_search,
+    profile_reml_tau2,
+)
 
 
 def profile_likelihood_tau2_interval(
@@ -58,10 +63,14 @@ def profile_likelihood_tau2_interval(
         return objective - threshold if math.isfinite(objective) else math.inf
 
     tau2_hat_scaled = tau2_hat / scale
+    # At disparate scales the LR crossings can lie below the ordinary scaled
+    # absolute tolerance. Let the solver's relative tolerance resolve them.
+    root_xtol = (math.ulp(0.0) if _reml_needs_log_search(scale, float(np.min(vi)))
+                 else _REML_XATOL)
     try:
         at_zero = delta(0.0)
         lower = 0.0 if at_zero <= 0 else brentq(
-            delta, 0.0, tau2_hat_scaled, xtol=1e-12,
+            delta, 0.0, tau2_hat_scaled, xtol=root_xtol,
             rtol=4 * sys.float_info.epsilon, maxiter=1000,
         ) * scale
 
@@ -82,7 +91,7 @@ def profile_likelihood_tau2_interval(
                 "upper_unbounded": True,
             }
         upper = brentq(
-            delta, tau2_hat_scaled, right, xtol=1e-12,
+            delta, tau2_hat_scaled, right, xtol=root_xtol,
             rtol=4 * sys.float_info.epsilon, maxiter=1000,
         ) * scale
     except (ValueError, RuntimeError, OverflowError, FloatingPointError) as exc:
