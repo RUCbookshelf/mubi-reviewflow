@@ -557,14 +557,19 @@ class EricEndpointTests(unittest.TestCase):
         self.assertEqual(self._batches()["total"], 0)
 
     def test_deep_and_nonfinite_responses_keep_structured_error(self):
-        payloads = (
-            b'{"response":{"numFound":0,"docs":[]},"extra":' + b"[" * 1500 + b"0" + b"]" * 1500 + b"}",
-            b'{"response":{"numFound":1e1000,"docs":[]}}',
+        # Trigger the parser's error at the ERIC boundary. Fixed payload depths
+        # depend on the interpreter and call stack.
+        recursive_decoder = mock.Mock()
+        recursive_decoder.loads.side_effect = RecursionError
+        cases = (
+            ("recursion", b"{}", recursive_decoder),
+            ("nonfinite", b'{"response":{"numFound":1e1000,"docs":[]}}', json),
         )
         for endpoint in ("search", "import"):
-            for payload in payloads:
-                with self.subTest(endpoint=endpoint, payload_length=len(payload)), \
-                        mock.patch.object(eric, "_open", return_value=payload):
+            for case, payload, decoder in cases:
+                with self.subTest(endpoint=endpoint, case=case), \
+                        mock.patch.object(eric, "_open", return_value=payload), \
+                        mock.patch.object(eric, "json", decoder):
                     response = self.client.post(f"{self.base}/{endpoint}", headers=self.auth,
                                                 json={"query": "reading", "rows": 5})
                     self.assertEqual(response.status_code, 409, response.text)
