@@ -8593,6 +8593,7 @@ register_review_import_routes(app, require_user, parse_upload=_parse_upload_to_a
 
 
 register_workspace_undo_routes(app, require_user, _task_or_404, _screener_db, _trace_context, DATA_DIR,
+                               member_mutate_notified=_member_mutate_notified,
                                screening_allowed=_screening_allowed,
                                screening_disabled_error=_screening_disabled_error)
 

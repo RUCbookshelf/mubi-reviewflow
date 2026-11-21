@@ -110,12 +110,8 @@ def _storage_unavailable(exc: Exception) -> HTTPException:
 # （P15 契约：旧 solo 路由继续直接走 write_guard，P24 负责最终接线与无漏网
 # 检查）。
 #
-# P24 修轮 D1 → 包 B 缺口 2 收口：四入口全部换接 main.py
-# ``_member_mutate_notified``（values-batch 先行，evidence uploads/
-# submission-evidence/restore 本包补齐）——unknown 信封→409
-# ``team_flow_unknown_outcome``、成功 commit 且锁释后 postcommit SSE、
-# P15 信封头（X-Request-Id/X-Receipt-Id/X-Idempotent-Replay）透传真实
-# HTTP 响应；``member_mutate`` 保留供延迟导入环规避前的兼容引用。
+# 应用注册四个路由时提供共享事务处理器。处理器将 unknown 转为 409，
+# 在事务提交和释放锁后发出通知，并返回用于 HTTP 响应的幂等回执头。
 # ---------------------------------------------------------------------------
 
 def member_request_fingerprint(request_id: str | None, payload: dict) -> tuple[str, str]:
@@ -229,7 +225,8 @@ def borrowed_target_conn(ctx):
 
 
 def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, trace_context, data_dir,
-                                   screening_allowed=None, screening_disabled_error=None) -> None:
+                                   *, member_mutate_notified, screening_allowed=None,
+                                   screening_disabled_error=None) -> None:
     async def upload_evidence(task_id: str, zotero_key: str, dim_id: int, file: UploadFile,
                               user: dict, *, canonical_only: bool = False,
                               expected_version: int | None = None,
@@ -265,12 +262,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                     return coding_evidence.stage_upload(
                         ctx.actor_db, task_id, user['user_id'], zotero_key,
                         dim_id, data, conn=conn)
-                # P24 修轮 D1 同款接线（包 B 缺口 2）：evidence uploads 与
-                # main.py 六路由/values-batch 同款信封感知——unknown→409
-                # team_flow_unknown_outcome、锁外 postcommit SSE、S3 信封头
-                # 透传（延迟导入避免 main→本模块的环）。
-                from custom_backend.main import _member_mutate_notified
-                result, member_headers = _member_mutate_notified(
+                result, member_headers = member_mutate_notified(
                     runtime, info, user, op_name="member_coding",
                     stage="coding", key=zotero_key,
                     expected_version=expected_version,
@@ -355,12 +347,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                     result['access_context'] = workspace_undo.SUBMISSION_EVIDENCE
                     result['submission_evidence'] = runtime.submission_evidence_capability(ctx)
                     return result
-                # P24 修轮 D1 同款接线（包 B 缺口 2）：submission-evidence
-                # 换接 _member_mutate_notified——unknown→409
-                # team_flow_unknown_outcome、锁外 postcommit SSE、S3 信封头
-                # 透传（延迟导入避免 main→本模块的环）。
-                from custom_backend.main import _member_mutate_notified
-                result, member_headers = _member_mutate_notified(
+                result, member_headers = member_mutate_notified(
                     runtime, info, user, op_name="member_coding",
                     stage="coding", key=body.zotero_key,
                     expected_version=body.expected_policy_version,
@@ -542,12 +529,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                         # snapshots already reject changed downstream work.
                         return workspace_undo.undo(db, context, stage,
                                                    body.entry_id, conn=conn)
-                    # P24 修轮 D1 同款接线（包 B 缺口 2）：restore（member_undo）
-                    # 换接 _member_mutate_notified——unknown→409
-                    # team_flow_unknown_outcome、锁外 postcommit SSE、S3 信封头
-                    # 透传（延迟导入避免 main→本模块的环）。
-                    from custom_backend.main import _member_mutate_notified
-                    result, member_headers = _member_mutate_notified(
+                    result, member_headers = member_mutate_notified(
                         runtime, info, user, op_name="member_undo",
                         stage=stage, key=entry[0],
                         expected_version=body.expected_policy_version,
@@ -605,11 +587,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                         evidence=_evidence_intents(body.evidence),
                         trace_context=context, conn=conn)
                     return runtime.coding_result(ctx, body.zotero_key, body.draft)
-                # P24 修轮 D1：values-batch 与 main.py 六路由同款信封感知
-                # 接线——unknown→409 team_flow_unknown_outcome、锁外 postcommit
-                # SSE、S3 信封头透传（延迟导入避免 main→本模块的环）。
-                from custom_backend.main import _member_mutate_notified
-                result, member_headers = _member_mutate_notified(
+                result, member_headers = member_mutate_notified(
                     runtime, info, user, op_name="member_coding",
                     stage="coding", key=body.zotero_key,
                     expected_version=body.expected_policy_version,
