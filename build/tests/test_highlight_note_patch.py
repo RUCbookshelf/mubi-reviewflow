@@ -2,7 +2,8 @@
 
 Run this file in an isolated pytest process. RF_PRODUCT_ROOT and
 RF_BACKEND_CANDIDATE optionally select a staged backend before integration.
-Authentication decoding uses synthetic identities; no users or secrets are saved.
+Team setup uses synthetic accounts in the temporary data directory.
+Authentication decoding uses fixture tokens and no JWT secret is saved.
 """
 from __future__ import annotations
 
@@ -22,14 +23,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-USERS = {
-    "owner": {"user_id": 71001, "username": "note_owner"},
-    "peer": {"user_id": 71002, "username": "note_peer"},
-    "outsider": {"user_id": 71003, "username": "note_outsider"},
-    "reconciler": {"user_id": 71004, "username": "note_reconciler"},
-}
-
-
 @pytest.fixture(scope="module")
 def backend(tmp_path_factory):
     root = Path(os.environ.get("RF_PRODUCT_ROOT", Path(__file__).resolve().parents[2]))
@@ -45,38 +38,54 @@ def backend(tmp_path_factory):
         patch.setitem(sys.modules, module_name, module)
         spec.loader.exec_module(module)
 
+        users = {}
+        for who in ("owner", "peer", "outsider", "reconciler"):
+            account = module.auth.create_user(f"note_{who}", "Note-fixture-pass-2026")
+            users[who] = {"user_id": account["id"], "username": account["username"]}
+
         def decode(token):
-            user = USERS.get(token)
+            user = users.get(token)
             return {"sub": str(user["user_id"]), "username": user["username"]} if user else None
 
         patch.setattr(module.auth, "decode_access_token", decode)
-        patch.setattr(module.auth, "screener_storage_conflict", lambda _name: False)
-        yield module
+        yield module, users
         assert not list(data.rglob(".jwt_secret"))
-        assert not list(data.rglob("users.db"))
 
 
 @pytest.fixture
-def sample(backend):
+def sample(backend, request):
     from coscreen import db, tasks, task_collaboration, fulltext
     from coscreen.models import Article
 
-    task = tasks.create_task("note " + uuid.uuid4().hex[:8], data_dir=backend.DATA_DIR)
-    task_collaboration.initialize_task_store(
-        task.dir, task_id=task.task_id, owner_user_id=USERS["owner"]["user_id"],
-        owner_username=USERS["owner"]["username"],
-    )
+    backend, users = backend
+    client = TestClient(backend.app)
+    request.addfinalizer(client.close)
+    owner_headers = {"Authorization": "Bearer owner"}
+    created = client.post("/api/tasks", json={"name": "note " + uuid.uuid4().hex[:8]},
+                          headers=owner_headers)
+    assert created.status_code == 201, created.text
+    task = tasks.find_task(created.json()["task_id"], backend.DATA_DIR)
+    assert task is not None
     store = task_collaboration.shared_store_path(task.dir)
+    collaboration_url = f"/api/tasks/{task.task_id}/collaboration"
+
+    def choose_role(who, role):
+        response = client.put(f"{collaboration_url}/business-role/{users[who]['user_id']}",
+                              json={"business_role": role}, headers=owner_headers)
+        assert response.status_code == 200, response.text
+
+    choose_role("owner", "coder")
     for who, role in (("peer", "coder"), ("reconciler", "reconciler")):
-        task_collaboration.grant_role(
-            store, actor_user_id=USERS["owner"]["user_id"],
-            user_id=USERS[who]["user_id"], role=role, task_id=task.task_id,
-        )
+        invited = client.post(f"{collaboration_url}/invite",
+                              json={"username": users[who]["username"], "role": role},
+                              headers=owner_headers)
+        assert invited.status_code == 201, invited.text
+        choose_role(who, role)
+
     runtime = backend.app.state.review_workflow
     databases = {}
     for who in ("owner", "peer", "reconciler"):
-        tasks.register_screener(task.task_id, USERS[who]["username"], backend.DATA_DIR)
-        ctx = runtime.context(task.task_id, USERS[who])
+        ctx = runtime.context(task.task_id, users[who])
         databases[who] = ctx.actor_db
         db.upsert_articles(ctx.actor_db, [Article(zotero_key="HK1", title="First article"),
                                            Article(zotero_key="HK2", title="Second article")], [])
@@ -88,7 +97,7 @@ def sample(backend):
             {"kind": "highlight", "page": 1, "text": "second phrase", "note": "second note",
              "color": "amber", "rects": [[0.5, 0.6, 0.7, 0.8]]},
         ])
-    ctx = runtime.context(task.task_id, USERS["owner"])
+    ctx = runtime.context(task.task_id, users["owner"])
     runtime.sync_catalog(ctx)
 
     def rows(who="owner"):
@@ -96,7 +105,6 @@ def sample(backend):
             conn.row_factory = sqlite3.Row
             return [dict(row) for row in conn.execute("SELECT * FROM highlights ORDER BY id")]
 
-    client = TestClient(backend.app)
     url = f"/api/tasks/{task.task_id}/highlights"
 
     def edit(note="edited note", expected="first note", *, who="owner", key="HK1",
@@ -107,9 +115,8 @@ def sample(backend):
         return client.patch(f"{url}/{highlight_id}{query}", json=body,
                             headers={"Authorization": f"Bearer {who}"})
 
-    yield SimpleNamespace(backend=backend, client=client, task=task, db=databases,
-                          rows=rows, edit=edit, url=url, context=ctx, store=store)
-    client.close()
+    return SimpleNamespace(backend=backend, client=client, task=task, db=databases,
+                           rows=rows, edit=edit, url=url, context=ctx, store=store)
 
 
 @pytest.mark.parametrize("who", ["owner", "peer"])
@@ -210,10 +217,17 @@ def test_expected_workflow_version_and_initial_eligibility(sample):
     conflict = sample.edit(extra={"expected_policy_version": state["version"] + 1})
     assert conflict.status_code == 409
     assert conflict.json()["detail"]["code"] == "workflow_version_conflict"
+
     db.save_decision(sample.db["owner"], "HK1", "exclude", exclusion_reason="Outside scope")
+    disagreement = sample.edit()
+    assert disagreement.status_code == 409, disagreement.text
+    assert disagreement.json()["detail"]["code"] == "team_item_upstream_stage1_awaiting_arbitration"
+    assert sample.rows() == before
+
+    db.save_decision(sample.db["peer"], "HK1", "exclude", exclusion_reason="Outside scope")
     excluded = sample.edit()
-    assert excluded.status_code == 409
-    assert excluded.json()["detail"]["code"] == "article_not_eligible"
+    assert excluded.status_code == 409, excluded.text
+    assert excluded.json()["detail"]["code"] == "team_item_upstream_stage1_final_exclude"
     assert sample.rows() == before
 
 
