@@ -894,6 +894,27 @@ class ZoteroLocalApiNails(unittest.TestCase):
                       json.loads(articles["ITEM0001"].to_dict()["raw_json"]),
                       "受保护管线的来源文件溯源必须生效")
 
+    def test_import_keeps_editors_and_translators_out_of_chapter_authors(self):
+        chapter = _item(
+            "ROLES001", "bookSection", title="Synthetic chapter on reading",
+            creators=(
+                {"creatorType": "editor", "name": "Book Editor"},
+                {"creatorType": "author", "name": "Chapter Writer"},
+                {"creatorType": "translator", "name": "Chapter Translator"},
+            ), date="2024")
+        task = self._task()
+        with mock.patch.object(zotero, "fetch_collections",
+                               return_value=[{"key": "ROLES", "name": "Creators"}]), \
+                mock.patch.object(zotero, "fetch_collection_items", return_value=[chapter]):
+            response = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                        json={"collection_keys": ["ROLES"]}, headers=self.auth())
+        self.assertEqual(response.status_code, 200, response.text)
+        article = self._articles(task)["ROLES001"]
+        self.assertEqual(article.authors, "Chapter Writer")
+        raw = json.loads(article.to_dict()["raw_json"])
+        self.assertEqual(raw["secondary_authors"], ["Book Editor"])
+        self.assertEqual(raw["subsidiary_authors"], ["Chapter Translator"])
+
     def test_reimport_is_idempotent_exact_dedup(self):
         """重导同一集合走精确去重：零新增行（去重管线白得）。"""
         task = self._task()
@@ -1023,6 +1044,23 @@ class ZoteroLocalApiNails(unittest.TestCase):
                     kwargs["json"] = body
                 r = getattr(client, method)(path, **kwargs)
                 self.assertEqual(r.status_code, 403, r.text)
+
+    def test_import_checks_write_permission_before_reading_zotero(self):
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}):
+            task = self._task()
+            member = auth_mod.create_user(
+                "synthetic-zotero-member@example.test", "Synthetic-Zotero-member")
+            invited = self.client.post(
+                f"/api/tasks/{task}/collaboration/invite",
+                json={"username": member["username"], "role": "coder"}, headers=self.auth())
+            self.assertEqual(invited.status_code, 201, invited.text)
+            token = auth_mod.create_access_token(member["id"], member["username"])
+            headers = {"Authorization": "Bearer " + token}
+            with mock.patch.object(zotero, "_fetch_json", side_effect=fake_fetch_json) as upstream:
+                denied = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                          json={"collection_keys": ["COLL001"]}, headers=headers)
+            self.assertEqual(denied.status_code, 403, denied.text)
+            upstream.assert_not_called()
 
     def test_production_registration_passes_visibility_gate(self):
         """生产注册行必须注入 _task_visible_to（不传 = 门禁静默失效）。"""
