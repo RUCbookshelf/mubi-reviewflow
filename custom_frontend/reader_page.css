@@ -1,0 +1,227 @@
+/* Full-page readers share the screening card, metadata and abstract typography. */
+#appMain .rf-review-reader-page.on {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  min-width: 0;
+}
+
+#appShell [data-nav="arbitration"][hidden],
+#mergeSession[hidden] {
+  display: none;
+}
+
+.rf-reader-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block-end: 12px;
+  min-width: 0;
+}
+
+.rf-reader-bar[hidden] {
+  display: none;
+}
+
+.rf-reader-bar > select {
+  width: auto;
+  max-width: 100%;
+}
+
+.rf-reader-bar .rf-reader-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.rf-reader-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#appMain .rf-reader-card .rf-reader-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px 12px;
+}
+
+.rf-reader-card .rf-reader-meta > span {
+  max-width: 100%;
+}
+
+#appMain .rf-reader-card .scr-title {
+  font-size: calc(var(--fs-view) * 1.45);
+  line-height: 1.35;
+}
+
+.rf-reader-card .rf-reader-abstract {
+  max-height: none;
+  white-space: pre-wrap;
+  margin-block: 0 8px;
+}
+
+.rf-reader-card .rf-reader-abstract.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.rf-reader-footer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: auto;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.rf-reader-footer[hidden] {
+  display: none;
+}
+
+#appMain > .view:has(> #rf-arbitration-reader.on) {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: 8px;
+  overflow: hidden;
+}
+
+#appMain #rf-arbitration-reader.on {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+#rf-arbitration-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+body[data-workspace="arbitration"] > .footer {
+  display: none;
+}
+
+#rf-arbitration-reader > .rf-reader-bar {
+  flex: none;
+}
+
+#rf-arbitration-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+#rf-arbitration-reader > .rf-reader-footer {
+  flex: none;
+  position: static;
+}
+
+#rf-arbitration-reader .rf-reader-progress {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: min(270px, 100%);
+}
+
+#rf-arbitration-reader progress {
+  flex: 1;
+  min-width: 64px;
+  height: 6px;
+  appearance: none;
+  accent-color: var(--primary);
+  border: 0;
+  border-radius: 8px;
+  background: var(--primary-light);
+  overflow: hidden;
+}
+
+#rf-arbitration-reader progress::-webkit-progress-bar { background: var(--primary-light); }
+#rf-arbitration-reader progress::-webkit-progress-value { background: var(--primary); }
+#rf-arbitration-reader progress::-moz-progress-bar { background: var(--primary); }
+
+#rf-arbitration-reader .rf-arbitration-pdf {
+  margin-block: 8px;
+  min-height: min(72dvh, 800px);
+}
+
+#rf-arbitration-reader .rf-arbitration-pdf iframe {
+  display: block;
+  width: 100%;
+  height: min(72dvh, 800px);
+  background: #525659;
+  border: 0;
+}
+
+#rf-arbitration-abstract-toggle {
+  margin-inline-end: 8px;
+}
+
+#rf-arbitration-reveal {
+  margin-block-start: 14px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border);
+}
+
+#rf-arbitration-reveal > ul {
+  padding-inline-start: 20px;
+  margin-block: 4px 10px;
+}
+
+@media (max-width: 760px) {
+  #rf-arbitration-reader .rf-arbitration-decisions .btn,
+  #rf-arbitration-reader .rf-reader-footer .btn {
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  #rf-arbitration-reader .rf-reader-progress {
+    order: 2;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  #rf-arbitration-reader .rf-reader-bar > select.input {
+    width: auto;
+  }
+
+  #rf-arbitration-reader .rf-reader-pagination .btn {
+    white-space: normal;
+  }
+
+  body.rf-mobile-app-preview .rf-reader-footer {
+    inset-block-end: var(--rfma-nav, 0px);
+  }
+
+  body.rf-mobile-app-preview.rfma-keyboard .rf-reader-footer {
+    inset-block-end: 0;
+  }
+
+  body.rf-mobile-app-preview[data-workspace="arbitration"] #appMain > .view {
+    padding-block-end: calc(var(--rfma-nav) + 6px) !important;
+  }
+
+  body.rf-mobile-app-preview.rfma-keyboard[data-workspace="arbitration"] #appMain > .view {
+    padding-block-end: 6px !important;
+  }
+}

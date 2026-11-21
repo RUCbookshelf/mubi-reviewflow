@@ -130,17 +130,45 @@ const range=node('section',null,{class:'trace-panel trace-range'});range.append(
   const menu=node('span',null,{role:'menu',hidden:''});
   function populate(resolved){
     menu.replaceChildren();
-    const action=(label,fn)=>{const control=button(label,async()=>{close();if(!valid())return;try{await fn();}catch(e){if(valid())error(e);}},'btn b-out sm');control.setAttribute('role','menuitem');menu.append(control);};
+    const historyKey = 'team.history.read_only_after_arbitration';
+    const historyReason = 'history_read_only_after_arbitration';
+    const showReadOnly = async () => {
+      if (!valid()) return;
+      await load();
+      if (current === actorScope() && S.page === 'trace') error({message:T(historyKey)});
+    };
+    const action=(label,fn)=>{const control=button(label,async()=>{
+      close();if(!valid())return;
+      try { await fn(); }
+      catch(e) {
+        if (!valid()) return;
+        if (e.status === 409 && (e.errorCode || e.code) === historyReason) await showReadOnly();
+        else error(e);
+      }
+    },'btn b-out sm');control.setAttribute('role','menuitem');menu.append(control);};
     action('View change',()=>detail(resolved));
+    if (resolved.actions?.reason === historyReason) {
+      menu.append(node('button',historyKey,{type:'button',role:'menuitem',disabled:'',class:'btn b-out sm'}));
+      return;
+    }
     if(resolved.actions?.can_open)action('Open article to correct',async()=>{
+      const latest = await authoritativeEvent(resolved);
+      if (!valid()) return;
+      if (latest.actions?.reason === historyReason) { await showReadOnly(); return; }
+      if (!latest.actions?.can_open) { await load(); return; }
+      resolved = latest;
       const stage=resolved.stage,key=resolved.subject_id,access=resolved.actions.access_context||'personal';
       const expected=taskApi()+(access==='coding_submission_evidence'?'/coding/submission-evidence/':'/work-items/'+stage+'/')+encodeURIComponent(key);
       if(resolved.actions.work_item_url&&resolved.actions.work_item_url!==expected)throw Error(T('This history record cannot be linked to the current task.'));
       if(await window.WorkspaceUndo?.reopenCurrent(stage,key,access,resolved.field ? (resolved.actions.current_field || {}) : null))document.querySelector('.trace-drawer')?.remove();
     });
-    if(resolved.actions?.can_undo&&resolved.actions.undo_entry_id!=null)action('Undo this save',async()=>{await window.WorkspaceUndo?.undoEntry(resolved.stage,resolved.actions.undo_entry_id);if(S.page!=='trace')document.querySelector('.trace-drawer')?.remove();});
+    if(resolved.actions?.can_undo&&resolved.actions.undo_entry_id!=null)action('Undo this save',async()=>{
+      const result = await window.WorkspaceUndo?.undoEntry(resolved.stage,resolved.actions.undo_entry_id);
+      if (result === historyReason) await showReadOnly();
+      else if(S.page!=='trace')document.querySelector('.trace-drawer')?.remove();
+    });
   }
-  wrap.append(toggle,menu);wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();toggle.focus();}if(['ArrowDown','ArrowUp'].includes(e.key)){const items=[...menu.querySelectorAll('button')],index=items.indexOf(document.activeElement);e.preventDefault();items[(index+(e.key==='ArrowDown'?1:items.length-1))%items.length]?.focus();}});
+  wrap.append(toggle,menu);wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();toggle.focus();}if(['ArrowDown','ArrowUp'].includes(e.key)){const items=[...menu.querySelectorAll('button:not(:disabled)')],index=items.indexOf(document.activeElement);e.preventDefault();items[(index+(e.key==='ArrowDown'?1:items.length-1))%items.length]?.focus();}});
   wrap.addEventListener('focusout',e=>{if(!wrap.contains(e.relatedTarget))close();});return wrap;
  }
  document.addEventListener('click',e=>{document.querySelectorAll('.wf-trace-menu').forEach(wrap=>{if(!wrap.contains(e.target)){wrap.wfClose?.();}});});
@@ -168,7 +196,14 @@ const range=node('section',null,{class:'trace-panel trace-range'});range.append(
    if(requested!==actorScope())return;
    state.clearResult=result;
    if(state.clearResult.status!=='partial')state.pendingClear=null;await load();
-  }catch(e){if(requested===actorScope())error(e);}finally{if(requested===actorScope())state.clearing=false;}
+  } catch (e) {
+   if (requested !== actorScope()) return;
+   if (e.status === 409 && (e.errorCode || e.code) === 'history_read_only_after_arbitration') {
+    state.pendingClear = null;
+    await load();
+    if (requested === actorScope() && S.page === 'trace') error({message:T('team.history.read_only_after_arbitration')});
+   } else error(e);
+  } finally {if(requested===actorScope())state.clearing=false;}
  }
  function exportPreviewContent(preview, host) {
   host.replaceChildren(node('h3','导出预览'));

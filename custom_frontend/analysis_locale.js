@@ -350,10 +350,7 @@
     "人数或人时",
     "People or person-time"
   ],
-  [
-    "对照组总人数",
-    "Control total people"
-  ],
+  ["对照组总人数", "Control total people", "Effectif total du groupe témoin", "Всего участников в контрольной группе", "Total del grupo control", "対照群の総人数", "Total do grupo controle", "Gesamtzahl der Kontrollgruppe", "Укупно у контролној групи", "대조군 전체 인원"],
   [
     "仅用于独立组。方向为治疗组风险减去对照组风险；正值表示治疗组事件更多，不一定有益。Newcombe 方法 10 使用未作连续性校正的 Wilson 界限，属于近似而非精确区间。接近零事件或全事件时 Wald 可能低估不确定性；两组方差均为零时拒绝计算。",
     "Independent groups only. Direction is treatment risk minus control risk; a positive value means more events under treatment, not necessarily benefit. Newcombe method 10 uses Wilson limits without continuity correction; it is an approximation, not an exact interval. Wald can understate uncertainty near zero or all events and is rejected when both arm variances are zero."
@@ -505,10 +502,7 @@
     "选择区间方法",
     "Choose interval method"
   ],
-  [
-    "比较完整样本与排除后样本",
-    "Compare all vs excluded judgments"
-  ],
+  ["比较完整样本与排除后样本", "Compare the full and post-exclusion samples", "Comparer avant et après exclusion", "Сравнить полную выборку с выборкой после исключения", "Comparar antes y después de la exclusión", "全研究と判定に基づく除外後を比較", "Comparar antes e após a exclusão", "Vollständige Stichprobe mit der Stichprobe nach Ausschlüssen vergleichen", "Упоредити потпуни узорак са узорком након искључења", "전체 연구와 판단별 제외 후 비교"],
   [
     "偏倚风险判断不是数值化质量权重。偏倚评价与敏感性分析请核对 Cochrane Handbook 第 8、10 章；引用评价框架、合并方法和研究报告。排除研究会改变分析样本，不能据此确证偏倚导致了结果。",
     "Risk-of-bias judgments are not numeric quality weights. See Cochrane Handbook ch. 8 and ch. 10 for risk-of-bias assessment and sensitivity analysis; verify the original guidance and cite the assessment framework, synthesis method and study reports. Exclusion changes the analysis set and cannot establish that bias caused a result."
@@ -537,10 +531,7 @@
     "仅供探索性比较：分别合并两种似然比会忽略相关，可能产生不相容的汇总。优先采用上方双变量汇总点推导的似然比。请明确指定当前检验、目标疾病、阈值及参照标准。",
     "Exploratory comparison only: separate LR pooling ignores their correlation and can produce incompatible summaries. Prefer LR derived at the bivariate summary point above. Uses the selected index test, target condition, threshold and reference standard; specify all four."
   ],
-  [
-    "固定效应逆方差",
-    "Fixed inverse variance"
-  ],
+  ["固定效应逆方差", "Fixed-effect inverse variance", "Effet fixe avec pondération par l’inverse de la variance", "Модель с фиксированным эффектом и обратными дисперсионными весами", "Efecto fijo con ponderación por varianza inversa", "固定効果の逆分散法", "Efeito fixo com ponderação pelo inverso da variância", "Inverse-Varianz-Modell mit festem Effekt", "Модел фиксног ефекта са пондерима обрнуте варијансе", "고정 효과 역분산법"],
   [
     "随机效应（DerSimonian–Laird）",
     "Random effects (DerSimonian–Laird)"
@@ -628,18 +619,9 @@
     "未找到匹配的方法",
     "No matching methods"
   ],
-  [
-    "合并分析",
-    "Synthesis"
-  ],
-  [
-    "合并结果",
-    "Pooled results"
-  ],
-  [
-    "效应量与合并分析",
-    "Effect sizes and synthesis"
-  ],
+  ["合并分析", "Meta-analysis", "Méta-analyse", "Метаанализ", "Metaanálisis", "メタ解析", "Metanálise", "Metaanalyse", "Метаанализа", "메타분석"],
+  ["合并结果", "Pooled results", "Résultat regroupé", "Объединённый результат", "Resultado combinado", "統合結果", "Resultado combinado", "Gepooltes Ergebnis", "Обједињени резултат", "통합 결과"],
+  ["效应量与合并分析", "Effect sizes and synthesis", "Effets et synthèse", "Эффекты и объединённый анализ", "Efectos y síntesis", "効果量と統合解析", "Efeitos e síntese", "Effekte und Synthese", "Ефекти и синтеза", "효과크기와 통합 분석"],
   [
     "结果",
     "Results"
@@ -814,7 +796,15 @@
   ],
   [
     "结局",
-    "Outcome"
+    "Outcomes",
+    "Critères de jugement",
+    "Исходы",
+    "Desenlaces",
+    "アウトカム",
+    "Desfechos",
+    "Endpunkte",
+    "Исходи",
+    "연구 결과 변수"
   ],
   [
     "时间点",
@@ -903,10 +893,7 @@
   [
     "查看完整来源", "View full sources", "Afficher toutes les informations sur la source", "Показать полные сведения об источнике", "Ver toda la información de la fuente", "出典情報をすべて表示", "Ver todas as informações da fonte", "Vollständige Quellenangaben anzeigen", "Прикажи све податке о извору", "전체 출처 정보 보기"
   ],
-  [
-    "研究间方差估计比较",
-    "Compare heterogeneity estimators"
-  ],
+  ["研究间方差估计比较", "Compare between-study variance estimators", "Comparer les estimateurs d’hétérogénéité", "Сравнить методы оценки межисследовательской дисперсии", "Comparar estimadores de heterogeneidad", "研究間分散の推定量を比較", "Comparar estimadores de heterogeneidade", "Schätzer der Zwischenstudienvarianz vergleichen", "Упореди методе за процену варијансе између студија", "연구 간 분산 추정량 비교"],
   [
     "比较 DL、PM 和 REML",
     "Compare DL, PM and REML"
@@ -915,18 +902,12 @@
     "τ² 区间",
     "τ² intervals"
   ],
-  [
-    "计算 τ² 的 95% REML 轮廓区间",
-    "Calculate the 95% REML profile interval for τ²"
-  ],
+  ["计算 τ² 的 95% REML 轮廓区间", "Calculate the 95% REML profile interval for τ²", "Calculer l'intervalle de profil REML à 95 % pour τ²", "Рассчитать 95% профильный интервал REML для τ²", "Calcular intervalo de perfil REML del 95 % para τ²", "τ² の 95% REML プロファイル区間を計算", "Calcular intervalo de perfil REML de 95% para τ²", "95%-REML-Profilintervall für τ² berechnen", "Израчунај 95% REML профилни интервал за τ²", "τ²의 95% REML 프로파일 구간 계산"],
   [
     "效应与区间方法",
     "Effect & interval methods"
   ],
-  [
-    "比较模型与区间方法的敏感性",
-    "Compare model and interval sensitivity"
-  ],
+  ["比较模型与区间方法的敏感性", "Compare model and interval sensitivity", "Comparer la sensibilité des modèles et méthodes d'intervalle", "Сравнить чувствительность моделей и методов интервалов", "Comparar la sensibilidad entre modelos y métodos de intervalo", "モデルと区間法による感度を比較", "Comparar a sensibilidade entre modelos e métodos de intervalo", "Sensitivität zwischen Modellen und Intervallmethoden vergleichen", "Упореди осетљивост модела и метода интервала", "모형과 구간 방법별 민감도 비교"],
   [
     "运行方法比较", "Run method comparison", "Lancer la comparaison des méthodes", "Сравнить методы", "Ejecutar la comparación de métodos", "方法の比較を実行", "Executar a comparação de métodos", "Methodenvergleich ausführen", "Покрени поређење метода", "방법 비교 실행"
   ],
@@ -934,10 +915,7 @@
     "敏感性分析应依据预先规定的比较，不根据显著性挑选结果。",
     "Use prespecified sensitivity comparisons; do not select a result based on significance."
   ],
-  [
-    "留一法分析",
-    "Leave-one-study-out"
-  ],
+  ["留一法分析", "Leave-one-study-out", "Analyse par retrait d'une étude", "Анализ с исключением по одному", "Análisis de exclusión uno a uno", "1研究除外解析", "Análise de exclusão um a um", "Leave-one-out-Analyse", "Анализа изостављањем једне студије", "한 연구씩 제외 분석"],
   [
     "研究影响诊断",
     "Study influence diagnostics"
@@ -1035,60 +1013,30 @@
   [
     "τ² 表示 {0} 分析尺度上的研究间方差。三次拟合均使用固定逆方差 Q={1}（自由度 {2}），但 τ² 估计方法不同。", "τ² is the between-study variance on the {0} analysis scale. All three fits use the same inverse-variance weighted fixed-effect Q={1} (df {2}); the τ² estimators differ.", "τ² est la variance inter-études sur l’échelle d’analyse {0}. Les trois ajustements utilisent le Q du modèle à effet fixe, pondéré par l’inverse de la variance d’échantillonnage, Q={1} (df {2}) ; les estimateurs de τ² diffèrent.", "τ² — межисследовательская дисперсия на аналитической шкале {0}. Во всех трёх моделях используется одно и то же Q={1} модели с фиксированным эффектом и весами, обратными выборочным дисперсиям (df {2}); методы оценки τ² различаются.", "τ² es la varianza entre estudios en la escala de análisis {0}. Los tres ajustes usan el Q del modelo de efectos fijos, ponderado por el inverso de la varianza de muestreo, Q={1} (gl {2}); los estimadores de τ² difieren.", "τ² は {0} 解析尺度上の研究間分散です。3つの適合はいずれも固定効果の逆分散重み付き Q={1}（自由度 {2}）を用いますが、τ² の推定方法は異なります。", "τ² é a variância entre estudos na escala de análise {0}. Os três ajustes usam o Q do modelo de efeitos fixos, ponderado pelo inverso da variância amostral, Q={1} (gl {2}); os estimadores de τ² diferem.", "τ² ist die Varianz zwischen Studien auf der Analyseskala {0}. Alle drei Anpassungen verwenden dasselbe Q={1} aus einem Fixed-Effect-Modell mit inverser Varianzgewichtung (df {2}); die τ²-Schätzer unterscheiden sich.", "τ² је варијанса између студија на аналитичкој скали {0}. Сва три прилагођавања користе исто Q={1} из модела са фиксним ефектом и тежинама обрнуто пропорционалним варијансама узорковања (df {2}); процењивачи τ² се разликују.", "τ²는 {0} 분석 척도에서의 연구 간 분산입니다. 세 적합 모두 고정효과 역분산 가중 Q={1}(자유도 {2})를 사용하지만 τ² 추정 방법은 서로 다릅니다."
   ],
-  [
-    "自然尺度",
-    "natural"
-  ],
-  [
-    "对数尺度",
-    "log"
-  ],
-  [
-    "Fisher z 尺度",
-    "fisher_z"
-  ],
+  ["自然尺度", "Natural scale", "Échelle naturelle", "Естественная шкала", "Escala natural", "自然尺度", "Escala natural", "Natürliche Skala", "Природна скала", "자연 척도"],
+  ["对数尺度", "log", "Échelle logarithmique", "Логарифмическая шкала", "Escala logarítmica", "対数尺度", "Escala logarítmica", "Logarithmische Skala", "Логаритамска скала", "로그 척도"],
+  ["Fisher z 尺度", "fisher_z", "Échelle z de Fisher", "Шкала z Фишера", "Escala z de Fisher", "Fisher z 尺度", "Escala z de Fisher", "Fisher-z-Skala", "Фишерова z скала", "Fisher z 척도"],
   [
     "logit 尺度", "logit", "logit", "Шкала logit", "logit", "ロジット尺度", "logit", "Logit-Skala", "Логит скала", "로짓 척도"
   ],
   [
     "正态 95% 区间（分析尺度上估计值 ± 1.96 × SE）", "normal 95% (estimate ± 1.96 × SE on analysis scale)", "Intervalle normal à 95 % (estimation ± 1,96 × ET sur l’échelle d’analyse)", "Нормальный 95%-й интервал (оценка ± 1,96 × стандартная ошибка на аналитической шкале)", "Intervalo normal del 95 % (estimación ± 1,96 × EE en la escala de análisis)", "正規近似による95%区間（解析尺度での推定値 ± 1.96 × SE）", "Intervalo normal de 95% (estimativa ± 1,96 × EP na escala de análise)", "Normales 95%-Intervall (Schätzwert ± 1,96 × SE auf der Analyseskala)", "Нормални интервал од 95% (процена ± 1,96 × стандардна грешка на аналитичкој скали)", "정규근사 95% 구간(분석 척도의 추정치 ± 1.96 × SE)"
   ],
-  [
-    "固定效应逆方差模型",
-    "fixed-effect inverse variance"
-  ],
-  [
-    "DerSimonian–Laird 随机效应",
-    "DerSimonian-Laird random effects"
-  ],
-  [
-    "REML 随机效应",
-    "restricted maximum likelihood random effects"
-  ],
+  ["固定效应逆方差模型", "fixed-effect inverse variance", "Modèle à effet fixe par variance inverse", "Модель с фиксированным эффектом и весами, обратными выборочным дисперсиям", "Modelo de efecto fijo por varianza inversa", "固定効果逆分散モデル", "Modelo de efeito fixo por variância inversa", "Fixed-Effect-Modell mit inverser Varianzgewichtung", "Модел са фиксним ефектом и тежинама обрнуто пропорционалним варијансама узорковања", "역분산 고정 효과 모형"],
+  ["DerSimonian–Laird 随机效应", "DerSimonian-Laird random effects", "Effets aléatoires de DerSimonian–Laird", "Случайные эффекты DerSimonian–Laird", "Efectos aleatorios de DerSimonian–Laird", "DerSimonian–Laird ランダム効果", "Efeitos aleatórios de DerSimonian–Laird", "DerSimonian–Laird-Random-Effects", "Случајни ефекти DerSimonian–Laird", "DerSimonian–Laird 무작위 효과"],
+  ["REML 随机效应", "restricted maximum likelihood random effects", "Effets aléatoires REML", "Случайные эффекты REML", "Efectos aleatorios REML", "REML ランダム効果", "Efeitos aleatórios REML", "REML-Random-Effects", "REML случајни ефекти", "REML 무작위 효과"],
   [
     "Wald 正态区间",
     "Wald normal interval"
   ],
-  [
-    "修正 Hartung–Knapp–Sidik–Jonkman t 区间",
-    "modified Hartung-Knapp-Sidik-Jonkman t interval"
-  ],
+  ["修正 Hartung–Knapp–Sidik–Jonkman t 区间", "modified Hartung-Knapp-Sidik-Jonkman t interval", "Intervalle t de Hartung–Knapp–Sidik–Jonkman modifié", "Модифицированный t-интервал Hartung–Knapp–Sidik–Jonkman", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "修正 Hartung–Knapp–Sidik–Jonkman t 区間", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "Modifiziertes Hartung–Knapp–Sidik–Jonkman-t-Intervall", "Модификовани Hartung–Knapp–Sidik–Jonkman t интервал", "수정 Hartung–Knapp–Sidik–Jonkman t 구간"],
   [
     "Higgins 型预测区间",
     "Higgins-type prediction interval"
   ],
-  [
-    "最大似然随机效应",
-    "Maximum-likelihood random-effects model"
-  ],
-  [
-    "合并效应 ML 轮廓似然区间",
-    "pooled-effect ML profile likelihood interval"
-  ],
-  [
-    "可用",
-    "Available"
-  ],
+  ["最大似然随机效应", "Maximum-likelihood random-effects model", "Effets aléatoires par maximum de vraisemblance", "Модель случайных эффектов, оценённая методом максимального правдоподобия", "Efectos aleatorios de máxima verosimilitud", "最尤ランダム効果", "Efeitos aleatórios de máxima verossimilhança", "Random-Effects-Modell mit Maximum-Likelihood-Schätzung", "Модел случајних ефеката процењен методом максималне веродостојности", "최대우도 무작위 효과"],
+  ["合并效应 ML 轮廓似然区间", "pooled-effect ML profile likelihood interval", "Intervalle de vraisemblance profilée ML de l’effet combiné", "ML профильный интервал правдоподобия объединённого эффекта", "Intervalo de verosimilitud perfilada ML del efecto combinado", "統合効果 ML プロファイル尤度区間", "Intervalo de verossimilhança perfilada ML do efeito combinado", "ML-Profil-Likelihood-Intervall des gepoolten Effekts", "ML профилски интервал веродостојности обједињеног ефекта", "통합 효과 ML 프로파일 우도 구간"],
+  ["可用", "Available", " disponibles", " доступны", " disponibles", " が使用可能", " disponíveis", " verfügbar", " су доступни", "사용 가능"],
   [
     "未收敛。",
     "Did not converge."
@@ -1096,10 +1044,7 @@
   [
     "没有返回结果", "no result returned", "Aucun résultat renvoyé", "Результат не получен", "No se devolvieron resultados", "結果が返されませんでした", "Nenhum resultado retornado", "Kein Ergebnis zurückgegeben", "Није добијен резултат", "결과가 반환되지 않았습니다"
   ],
-  [
-    "至少需要三项研究。",
-    "needs at least three studies"
-  ],
+  ["至少需要三项研究。", "needs at least three studies", "Au moins trois études sont nécessaires.", "Требуется не менее трёх исследований.", "Se requieren al menos tres estudios.", "少なくとも 3 件の研究が必要です。", "São necessários pelo menos três estudos.", "Mindestens drei Studien sind erforderlich.", "Потребне су најмање три студије.", "최소 3개 연구가 필요합니다."],
   [
     "上限不可用；该区间不是有限区间。",
     "Upper bound unavailable; not a finite interval."
@@ -1193,10 +1138,7 @@
   [
     "所选模型与区间不兼容。", "The selected model and interval method are incompatible.", "Le modèle sélectionné et la méthode d’intervalle sont incompatibles.", "Выбранная модель несовместима с методом построения интервала.", "El modelo seleccionado y el método de intervalo son incompatibles.", "選択したモデルと区間法は併用できません。", "O modelo selecionado e o método de intervalo são incompatíveis.", "Das ausgewählte Modell und das Intervallverfahren sind nicht miteinander vereinbar.", "Изабрани модел није компатибилан са методом за интервал.", "선택한 모형과 구간 방법은 함께 사용할 수 없습니다."
   ],
-  [
-    "方法学参考与引用提示（请查阅原书核对）",
-    "Method references and citation guidance (check the original sources)"
-  ],
+  ["方法学参考与引用提示（请查阅原书核对）", "Method references and citation guidance (check the original sources)", "Références et conseils de citation (vérifiez les ouvrages)", "Методические источники и рекомендации по цитированию (сверьте с книгами)", "Referencias y guía de citas (consulte los libros)", "方法論の参考文献と引用案内（原著を確認）", "Referências e orientação de citação (consulte os livros)", "Methodische Quellen und Zitierhinweise (Originalbücher prüfen)", "Методолошки извори и упутство за цитирање (проверите књиге)", "방법론 참고문헌 및 인용 안내(원서 확인)"],
   [
     "异质性：I²={0}%，固定逆方差 Q={1}（自由度 {2}）。τ²={3}；分析尺度：{4}。", "Heterogeneity: I²={0}%, fixed-effect Q={1} with inverse sampling-variance weights (df {2}). τ²={3}; analysis scale: {4}.", "Hétérogénéité : I²={0} %, Q du modèle à effet fixe, pondéré par l’inverse de la variance d’échantillonnage, Q={1} (df {2}). τ²={3} ; échelle d’analyse : {4}.", "Гетерогенность: I²={0}%, Q={1} модели с фиксированным эффектом и весами, обратными выборочным дисперсиям (df {2}). τ²={3}; аналитическая шкала: {4}.", "Heterogeneidad: I²={0} %, Q del modelo de efectos fijos, ponderado por el inverso de la varianza de muestreo, Q={1} (gl {2}). τ²={3}; escala de análisis: {4}.", "異質性：I²={0}%、固定効果の逆分散重み付き Q={1}（自由度 {2}）。τ²={3}；解析尺度：{4}。", "Heterogeneidade: I²={0}%, Q do modelo de efeitos fixos, ponderado pelo inverso da variância amostral, Q={1} (gl {2}). τ²={3}; escala de análise: {4}.", "Heterogenität: I²={0} %, Q={1} aus dem Fixed-Effect-Modell mit inverser Varianzgewichtung (df {2}). τ²={3}; Analyseskala: {4}.", "Хетерогеност: I²={0}%, Q={1} из модела са фиксним ефектом и тежинама обрнуто пропорционалним варијансама узорковања (df {2}). τ²={3}; аналитичка скала: {4}.", "이질성: I²={0}%, 고정효과 역분산 가중 Q={1}(자유도 {2}). τ²={3}; 분석 척도: {4}."
   ],
@@ -1217,38 +1159,20 @@
   [
     "参照模型", "Reference model", "Modèle de référence", "Референсная модель", "Modelo de referencia", "参照モデル", "Modelo de referência", "Referenzmodell", "Референтни модел", "기준 모형"
   ],
-  [
-    "固定效应逆方差模型",
-    "fixed-effect inverse variance"
-  ],
-  [
-    "DerSimonian–Laird 随机效应",
-    "DerSimonian-Laird random effects"
-  ],
-  [
-    "REML 随机效应",
-    "restricted maximum likelihood random effects"
-  ],
+  ["固定效应逆方差模型", "fixed-effect inverse variance", "Modèle à effet fixe par variance inverse", "Модель с фиксированным эффектом и весами, обратными выборочным дисперсиям", "Modelo de efecto fijo por varianza inversa", "固定効果逆分散モデル", "Modelo de efeito fixo por variância inversa", "Fixed-Effect-Modell mit inverser Varianzgewichtung", "Модел са фиксним ефектом и тежинама обрнуто пропорционалним варијансама узорковања", "역분산 고정 효과 모형"],
+  ["DerSimonian–Laird 随机效应", "DerSimonian-Laird random effects", "Effets aléatoires de DerSimonian–Laird", "Случайные эффекты DerSimonian–Laird", "Efectos aleatorios de DerSimonian–Laird", "DerSimonian–Laird ランダム効果", "Efeitos aleatórios de DerSimonian–Laird", "DerSimonian–Laird-Random-Effects", "Случајни ефекти DerSimonian–Laird", "DerSimonian–Laird 무작위 효과"],
+  ["REML 随机效应", "restricted maximum likelihood random effects", "Effets aléatoires REML", "Случайные эффекты REML", "Efectos aleatorios REML", "REML ランダム効果", "Efeitos aleatórios REML", "REML-Random-Effects", "REML случајни ефекти", "REML 무작위 효과"],
   [
     "Wald 正态区间",
     "Wald normal interval"
   ],
-  [
-    "修正 Hartung–Knapp–Sidik–Jonkman t 区间",
-    "modified Hartung-Knapp-Sidik-Jonkman t interval"
-  ],
+  ["修正 Hartung–Knapp–Sidik–Jonkman t 区间", "modified Hartung-Knapp-Sidik-Jonkman t interval", "Intervalle t de Hartung–Knapp–Sidik–Jonkman modifié", "Модифицированный t-интервал Hartung–Knapp–Sidik–Jonkman", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "修正 Hartung–Knapp–Sidik–Jonkman t 区間", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "Modifiziertes Hartung–Knapp–Sidik–Jonkman-t-Intervall", "Модификовани Hartung–Knapp–Sidik–Jonkman t интервал", "수정 Hartung–Knapp–Sidik–Jonkman t 구간"],
   [
     "Higgins 型预测区间",
     "Higgins-type prediction interval"
   ],
-  [
-    "最大似然随机效应",
-    "Maximum-likelihood random-effects model"
-  ],
-  [
-    "合并效应 ML 轮廓似然区间",
-    "pooled-effect ML profile likelihood interval"
-  ],
+  ["最大似然随机效应", "Maximum-likelihood random-effects model", "Effets aléatoires par maximum de vraisemblance", "Модель случайных эффектов, оценённая методом максимального правдоподобия", "Efectos aleatorios de máxima verosimilitud", "最尤ランダム効果", "Efeitos aleatórios de máxima verossimilhança", "Random-Effects-Modell mit Maximum-Likelihood-Schätzung", "Модел случајних ефеката процењен методом максималне веродостојности", "최대우도 무작위 효과"],
+  ["合并效应 ML 轮廓似然区间", "pooled-effect ML profile likelihood interval", "Intervalle de vraisemblance profilée ML de l’effet combiné", "ML профильный интервал правдоподобия объединённого эффекта", "Intervalo de verosimilitud perfilada ML del efecto combinado", "統合効果 ML プロファイル尤度区間", "Intervalo de verossimilhança perfilada ML do efeito combinado", "ML-Profil-Likelihood-Intervall des gepoolten Effekts", "ML профилски интервал веродостојности обједињеног ефекта", "통합 효과 ML 프로파일 우도 구간"],
   [
     "研究数较少或 τ² 处于边界时，渐近似然比界限可能不准确。",
     "Asymptotic likelihood-ratio limits can be inaccurate with few studies or a boundary tau-squared estimate."
@@ -1262,26 +1186,11 @@
   [
     "跨越无效值", "Crosses the null value", "recoupe la valeur nulle", "Интервал охватывает значение, соответствующее отсутствию эффекта", "incluye el valor nulo", "無効果の基準値をまたぐ", "inclui o valor nulo", "Das Intervall umfasst den Wert ohne Effekt", "Интервал обухвата вредност која означава одсуство ефекта", "효과 없음 기준값을 포함함"
   ],
-  [
-    "修正 HKSJ 区间用于随机效应模型；主合并分析不接受固定效应 + HKSJ。此处仅供并列敏感性比较。",
-    "The modified HKSJ interval is designed for random-effects models; coscreen.review_analysis.synthesize rejects fixed + HKSJ for primary synthesis. Shown here for side-by-side sensitivity comparison only."
-  ],
-  [
-    "固定效应模型将 τ² 设为 0，因此该预测区间只反映同质性假设下新研究的抽样误差；报告时应使用随机效应预测区间。",
-    "The fixed-effect model sets tau-squared to 0, so this prediction interval covers only the sampling variation of a new study under homogeneity; random-effect prediction intervals are the reportable ones."
-  ],
-  [
-    "预测区间至少需要三项研究（t 分位数自由度为 k−2）。",
-    "prediction intervals need at least three studies (t quantile with k - 2 df)"
-  ],
-  [
-    "至少需要三项研究。",
-    "needs at least three studies"
-  ],
-  [
-    "REML τ² 轮廓区间目前仅支持 95% 水平。",
-    "profile REML tau-squared interval is implemented at level 0.95 only"
-  ],
+  ["修正 HKSJ 区间用于随机效应模型；主合并分析不接受固定效应 + HKSJ。此处仅供并列敏感性比较。", "The modified HKSJ interval is designed for random-effects models; primary synthesis does not accept a fixed-effect model paired with HKSJ. Shown here only for side-by-side sensitivity comparison.", "L’intervalle HKSJ modifié est conçu pour les modèles à effets aléatoires ; l’analyse principale n’accepte pas effet fixe + HKSJ. Affiché ici uniquement pour une comparaison de sensibilité.", "Модифицированный интервал HKSJ предназначен для моделей со случайными эффектами; в основном анализе не допускается сочетание модели с фиксированным эффектом и метода HKSJ. Здесь он показан только для сравнения чувствительности.", "El intervalo HKSJ modificado se diseñó para modelos de efectos aleatorios; el análisis principal no admite efecto fijo + HKSJ. Aquí se muestra solo para comparar sensibilidad.", "修正 HKSJ 区間はランダム効果モデル向けです。主解析では固定効果 + HKSJ を受け付けません。ここでは感度比較用に表示します。", "O intervalo HKSJ modificado foi concebido para modelos de efeitos aleatórios; a síntese principal não aceita efeito fixo + HKSJ. Aqui é mostrado apenas para comparação de sensibilidade.", "Das modifizierte HKSJ-Intervall ist für Random-Effects-Modelle vorgesehen; die Hauptsynthese akzeptiert kein Fixed-Effect-Modell in Verbindung mit HKSJ. Hier nur zum Sensitivitätsvergleich.", "Модификовани HKSJ интервал је намењен моделима са случајним ефектима; главна синтеза не прихвата комбинацију модела са фиксним ефектом и методе HKSJ. Овде је приказан само ради поређења осетљивости.", "수정 HKSJ 구간은 무작위 효과 모형용입니다. 주 합성은 고정 효과 + HKSJ를 허용하지 않으며, 여기서는 민감도 비교용으로만 표시합니다."],
+  ["固定效应模型将 τ² 设为 0，因此该预测区间只反映同质性假设下新研究的抽样误差；报告时应使用随机效应预测区间。", "The fixed-effect model sets tau-squared to 0, so this prediction interval covers only the sampling variation of a new study under homogeneity; random-effect prediction intervals are the reportable ones.", "Le modèle à effet fixe fixe τ² à 0 ; cet intervalle ne couvre donc que l’erreur d’échantillonnage d’une nouvelle étude sous homogénéité. Rapportez les intervalles de prédiction à effets aléatoires.", "Модель с фиксированным эффектом задаёт τ²=0, поэтому интервал отражает только выборочную вариацию новой работы при однородности. Для отчёта используйте предиктивные интервалы случайных эффектов.", "El modelo de efecto fijo fija τ² en 0; este intervalo solo refleja la variación muestral de un nuevo estudio bajo homogeneidad. Informe los intervalos predictivos de efectos aleatorios.", "固定効果モデルでは τ²=0 となるため、この予測区間は同質性の下での新規研究の標本誤差のみを扱います。報告にはランダム効果の予測区間を用いてください。", "O modelo de efeito fixo define τ²=0; este intervalo cobre apenas a variação amostral de um novo estudo sob homogeneidade. Relate intervalos de predição de efeitos aleatórios.", "Das Fixed-Effect-Modell setzt τ² auf 0; dieses Vorhersageintervall umfasst daher nur die Stichprobenvariation einer neuen Studie unter Homogenität. Berichten Sie Random-Effects-Vorhersageintervalle.", "Модел са фиксним ефектом поставља τ²=0, па овај интервал обухвата само узорачку варијацију нове студије уз хомогеност. Прикажите предиктивне интервале случајних ефеката.", "고정 효과 모형은 τ²를 0으로 두므로 이 예측 구간은 동질성 가정하의 새 연구 표본 변동만 포함합니다. 무작위 효과 예측 구간을 보고하세요."],
+  ["预测区间至少需要三项研究（t 分位数自由度为 k−2）。", "prediction intervals need at least three studies (t quantile with k - 2 df)", "Les intervalles de prédiction exigent au moins trois études (quantile t à k−2 degrés de liberté).", "Для предиктивных интервалов нужно не менее трёх исследований (квантиль t с df=k−2).", "Los intervalos de predicción requieren al menos tres estudios (cuantil t con k−2 grados de libertad).", "予測区間には少なくとも 3 件の研究が必要です（t 分位数の自由度は k−2）。", "Intervalos de predição requerem pelo menos três estudos (quantil t com k−2 graus de liberdade).", "Vorhersageintervalle benötigen mindestens drei Studien (t-Quantil mit k−2 Freiheitsgraden).", "За предиктивне интервале потребне су најмање три студије (t квантил са k−2 степена слободе).", "예측 구간에는 최소 3개 연구가 필요합니다 (t 분위수 자유도 k−2)."],
+  ["至少需要三项研究。", "needs at least three studies", "Au moins trois études sont nécessaires.", "Требуется не менее трёх исследований.", "Se requieren al menos tres estudios.", "少なくとも 3 件の研究が必要です。", "São necessários pelo menos três estudos.", "Mindestens drei Studien sind erforderlich.", "Потребне су најмање три студије.", "최소 3개 연구가 필요합니다."],
+  ["REML τ² 轮廓区间目前仅支持 95% 水平。", "profile REML tau-squared interval is implemented at level 0.95 only", "L’intervalle profilé REML de τ² n’est disponible qu’au niveau de 95 %.", "Профильный интервал REML для τ² доступен только на уровне 95 %.", "El intervalo de perfil REML de τ² solo está disponible al 95 %.", "REML τ² プロファイル区間は現在 95% のみ対応しています。", "O intervalo de perfil REML de τ² está disponível apenas a 95%.", "Das REML-Profilintervall für τ² ist derzeit nur für 95 % verfügbar.", "REML профилски интервал за τ² тренутно је доступан само на нивоу од 95%.", "REML τ² 프로파일 구간은 현재 95% 수준만 지원합니다."],
   [
     "上限不可用；该区间不是有限区间。",
     "Upper bound unavailable; not a finite interval."
@@ -1290,14 +1199,8 @@
     "未收敛。",
     "Did not converge."
   ],
-  [
-    "可用",
-    "Available"
-  ],
-  [
-    "H 与 I² 转换区间至少需要三项研究。",
-    "H and I-squared transformed intervals need at least three studies"
-  ],
+  ["可用", "Available", " disponibles", " доступны", " disponibles", " が使用可能", " disponíveis", " verfügbar", " су доступни", "사용 가능"],
+  ["H 与 I² 转换区间至少需要三项研究。", "H and I-squared transformed intervals need at least three studies", "Les intervalles transformés H et I² exigent au moins trois études.", "Для преобразованных интервалов H и I² нужно не менее трёх исследований.", "Los intervalos transformados H e I² requieren al menos tres estudios.", "H と I² の変換区間には少なくとも 3 件の研究が必要です。", "Intervalos transformados H e I² requerem pelo menos três estudos.", "Transformierte H- und I²-Intervalle benötigen mindestens drei Studien.", "За трансформисане интервале H и I² потребне су најмање три студије.", "H 및 I² 변환 구간에는 최소 3개 연구가 필요합니다."],
   [
     "不同区间对是否跨越无效值的结论不一致。",
     "Intervals disagree on whether they cross the null. ",
@@ -1326,18 +1229,9 @@
     "固定逆方差 Q 的非中心卡方反演（近似；DL 点估计）",
     "Noncentral chi-square inversion of fixed-effect Q using inverse sampling-variance weights (approximate; DL point estimate)"
   ],
-  [
-    "Viechtbauer（2007）τ² Q-profile 区间",
-    "Viechtbauer (2007) Q-profile interval for tau-squared"
-  ],
-  [
-    "Higgins 与 Thompson（2002）τ² 转换区间（H 界限经典型方差 (k−1)/C 映射）",
-    "Higgins & Thompson (2002) transformed interval for tau-squared (H limits mapped through the typical variance (k-1)/C)"
-  ],
-  [
-    "Higgins 与 Thompson（2002）τ² 转换区间",
-    "Higgins & Thompson (2002) transformed interval for tau-squared"
-  ],
+  ["Viechtbauer（2007）τ² Q-profile 区间", "Viechtbauer (2007) Q-profile interval for tau-squared", "Intervalle Q-profile de τ² de Viechtbauer (2007)", "Q-profile интервал для τ² по Viechtbauer (2007)", "Intervalo Q-profile de τ² de Viechtbauer (2007)", "Viechtbauer（2007）τ² Q-profile 区間", "Intervalo Q-profile de τ² de Viechtbauer (2007)", "Viechtbauer-(2007)-Q-Profilintervall für τ²", "Viechtbauer (2007) Q-profile интервал за τ²", "Viechtbauer(2007) τ² Q-profile 구간"],
+  ["Higgins 与 Thompson（2002）τ² 转换区间（H 界限经典型方差 (k−1)/C 映射）", "Higgins & Thompson (2002) transformed interval for tau-squared (H limits mapped through the typical variance (k-1)/C)", "Intervalle transformé de τ² de Higgins et Thompson (2002) (limites H converties via la variance typique (k−1)/C)", "Преобразованный интервал τ² Higgins и Thompson (2002) (границы H отображены через типичную дисперсию (k−1)/C)", "Intervalo transformado de τ² de Higgins y Thompson (2002) (límites H mapeados mediante varianza típica (k−1)/C)", "Higgins と Thompson（2002）τ² 変換区間（H 限界を典型分散 (k−1)/C で写像）", "Intervalo transformado de τ² de Higgins e Thompson (2002) (limites H mapeados pela variância típica (k−1)/C)", "Transformiertes τ²-Intervall nach Higgins und Thompson (2002) (H-Grenzen über typische Varianz (k−1)/C abgebildet)", "Трансформисани τ² интервал Higgins и Thompson (2002) (H границе мапиране преко типичне варијансе (k−1)/C)", "Higgins와 Thompson(2002) τ² 변환 구간 (H 한계를 전형적 분산 (k−1)/C로 변환)"],
+  ["Higgins 与 Thompson（2002）τ² 转换区间", "Higgins & Thompson (2002) transformed interval for tau-squared", "Intervalle transformé de τ² de Higgins et Thompson (2002)", "Преобразованный интервал τ² Higgins и Thompson (2002)", "Intervalo transformado de τ² de Higgins y Thompson (2002)", "Higgins と Thompson（2002）τ² 変換区間", "Intervalo transformado de τ² de Higgins e Thompson (2002)", "Transformiertes τ²-Intervall nach Higgins und Thompson (2002)", "Трансформисани τ² интервал Higgins и Thompson (2002)", "Higgins와 Thompson(2002) τ² 변환 구간"],
   [
     "Higgins 与 Thompson（2002）转换区间",
     "Higgins & Thompson (2002) transformed interval"
@@ -1396,10 +1290,7 @@
     "随机效应 · PM",
     "Random effects · PM"
   ],
-  [
-    "自然尺度",
-    "Natural scale"
-  ],
+  ["自然尺度", "Natural scale", "Échelle naturelle", "Естественная шкала", "Escala natural", "自然尺度", "Escala natural", "Natürliche Skala", "Природна скала", "자연 척도"],
   [
     "至", "to", "à", "до", "a", "～", "a", "bis", "до", "~"
   ],
@@ -1537,10 +1428,7 @@
   [
     "所选结果在比较过程中发生变化，请重新运行。", "Selected results changed during comparison; run it again.", "Les résultats sélectionnés ont changé pendant la comparaison ; relancez l’analyse.", "Во время сравнения выбранные результаты изменились. Запустите сравнение ещё раз.", "Los resultados seleccionados cambiaron durante la comparación; vuelva a ejecutar el análisis.", "比較中に選択した結果が変更されました。もう一度実行してください。", "Os resultados selecionados mudaram durante a comparação; execute a análise novamente.", "Die ausgewählten Ergebnisse haben sich während des Vergleichs geändert. Führen Sie den Vergleich erneut aus.", "Изабрани резултати су се променили током поређења. Поново покрените поређење.", "비교 중 선택한 결과가 변경되었습니다. 다시 실행하세요."
   ],
-  [
-    "分析",
-    "analysis"
-  ],
+  ["分析", "Analysis", "Analyse", "Анализ", "Análisis", "分析", "Análise", "Analyse", "Анализа", "분석"],
   [
     "来源", "Source", "Source", "Источник", "Fuente", "出典", "Fonte", "Quelle", "Извор", "출처"
   ],
@@ -1929,7 +1817,7 @@
     "Moderada",
     "中",
     "Moderada",
-    "Moderat",
+    "Mittel",
     "Умерена",
     "중간"
   ],
@@ -3659,9 +3547,9 @@
   [
     "{0} 篇",
     "{0} records",
-    "{0} références",
+    "{0} entrées bibliographiques",
     "{0} записей",
-    "{0} referencias",
+    "{0} entradas bibliográficas",
     "{0} 件",
     "{0} registros",
     "{0} Einträge",

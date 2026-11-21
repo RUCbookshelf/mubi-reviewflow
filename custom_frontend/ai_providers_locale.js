@@ -30,7 +30,7 @@
     ["选择 API 格式","Choose API format","Choisir le format d’API","Выберите формат API","Elegir formato de API","API 形式を選択","Escolher formato da API","API-Format auswählen","Изаберите API формат","API 형식 선택"],
     ["后端暂不支持此格式","Server does not support this format","Le serveur ne prend pas ce format en charge","Сервер не поддерживает этот формат","El servidor no admite este formato","サーバーはこの形式に未対応です","O servidor não aceita este formato","Server unterstützt dieses Format nicht","Сервер не подржава овај формат","서버에서 지원하지 않는 형식"],
     ["仅桌面版","Desktop only","Version bureau uniquement","Только настольная версия","Solo escritorio","デスクトップ版のみ","Apenas no desktop","Nur Desktop-Version","Само десктоп верзија","데스크톱 전용"],
-    ["测试中…","Testing…","Test en cours…","Проверка…","Probando…","テスト中…","Testando…","Test läuft…","Тестирање…","테스트 중…"],
+    ["测试中…","Testing…","Test en cours…","Выполняется тест…","Probando…","テスト中…","Testando…","Test läuft…","Тестирање…","테스트 중…"],
     ["管理员配置","Managed by administrator","Géré par l’administrateur","Настроено администратором","Configurado por el administrador","管理者が設定","Configurado pelo administrador","Vom Administrator verwaltet","Подесио администратор","관리자 설정"],
     ["调用 {0} 次 · 累计 {1} tokens","{0} calls · {1} total tokens","{0} appels · {1} jetons au total","Вызовы: {0} · всего токенов: {1}","{0} llamadas · {1} tokens en total","呼び出し {0} 回 · 合計 {1} トークン","{0} chamadas · {1} tokens no total","{0} Aufrufe · {1} Token insgesamt","Позиви: {0} · укупно токена: {1}","호출 {0}회 · 누적 토큰 {1}개"],
     ["最近使用 {0}","Last used {0}","Dernière utilisation {0}","Последнее использование: {0}","Último uso: {0}","最終使用 {0}","Último uso: {0}","Zuletzt verwendet: {0}","Последња употреба: {0}","최근 사용: {0}"],

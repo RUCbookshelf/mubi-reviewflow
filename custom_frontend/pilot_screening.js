@@ -16,6 +16,7 @@
     '.rf-pilot-card :is(details p,summary~p){white-space:pre-wrap}',
     '.rf-pilot-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:8px 0}',
     '.rf-pilot-fields label{display:grid;gap:4px}',
+    '.rf-pilot-pending{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
     '.rf-pilot-pool{display:grid;gap:4px;max-height:250px;overflow:auto;margin:8px 0}',
     '.rf-pilot-pool label{display:flex;align-items:flex-start;gap:8px}',
     '.rf-pilot-borderline>.chip{background:color-mix(in srgb,var(--accent) 18%,var(--surface));color:var(--ink)}',
@@ -34,7 +35,8 @@
   const screenEntry = button('pilot.entry', () => open(), { id: 'rfPilotEntry', hidden: true });
   document.querySelector('.page[data-p="screen"] .scr-status')?.append(screenEntry);
   const field = (key, input) => el('label', {}, tr('span', key), input);
-  const decisionKey = decision => ({ include: '纳入', exclude: '排除', maybe: 'pilot.decision_maybe' }[decision]);
+  const decisionKey = decision => ({ include: '纳入', exclude: '排除', maybe: 'pilot.historical_maybe' }[decision]);
+  const isAnswer = decision => decision === 'include' || decision === 'exclude';
   const verdictKey = verdict => ({ pass: 'pilot.verdict_pass', borderline: 'pilot.verdict_borderline', fail: 'pilot.verdict_fail' }[verdict]);
   const statusKey = status => ({
     draft: 'pilot.status_draft', published: 'pilot.status_published', archived: 'pilot.status_archived',
@@ -42,7 +44,7 @@
   }[status]);
   const number = (value, digits = 3) => Number.isFinite(value)
     ? new Intl.NumberFormat(RFLang.get(), { maximumFractionDigits: digits }).format(value) : '—';
-  const errorText = error => window.RFServerMessage?.(error.messageKey, error.params) || error.message;
+  const errorText = error => window.RFServerMessage?.(error.messageKey || `pilot.${error.errorCode}`, error.params) || error.message;
   let capability = null;
   let active = null;
   let discovery = 0;
@@ -234,7 +236,7 @@
         thresholds(set.thresholds), set.note ? literal('p', set.note) : null);
       if (manages) {
         card.append(row(
-          chip('pilot.gold_progress', { count: set.gold_count, total: set.item_count }),
+          chip('pilot.gold_progress', { count: set.gold_effective_count ?? set.gold_count, total: set.item_count }),
           chip('pilot.attempt_total', { n: set.attempt_count }),
           set.gold_complete ? chip('pilot.gold_complete') : null));
       } else {
@@ -253,7 +255,8 @@
             await session.call('/sets/' + set.id + '/attempts', 'POST', {});
             if (session.live) await loadAttempt(session, set.id);
           })) : null,
-        set.status !== 'draft' ? button('pilot.first_result', () => session.run(() => loadResult(session, set.id))) : null,
+        set.status !== 'draft' && submitted
+          ? button('pilotReview.results', () => session.run(() => loadResult(session, set.id))) : null,
         manages && set.status !== 'archived' ? button('pilot.archive', () => session.run(async () => {
           if (!await RFConfirm(T('pilot.archive_confirm'))) return;
           if (!session.live) return;
@@ -379,18 +382,19 @@
       article.abstract ? el('details', { class: 'rf-plain-disclosure' }, tr('summary', '摘要'), literal('p', article.abstract)) : null);
   }
 
-  function answerForm(item, readonly, save) {
+  function answerForm(item, readonly, save, skip = null) {
+    const decisions = readonly && item.decision === 'maybe' ? ['maybe'] : ['include', 'exclude'];
     const decision = el('select', { class: 'input', disabled: readonly ? '' : null },
       tr('option', 'pilot.choose_decision', undefined, { value: '' }),
-      ['include', 'exclude', 'maybe'].map(value => tr('option', decisionKey(value), undefined, { value })));
+      decisions.map(value => tr('option', decisionKey(value), undefined, { value })));
     const reason = el('textarea', { class: 'input', rows: '2', disabled: readonly ? '' : null });
-    decision.value = item.decision || '';
+    decision.value = readonly || isAnswer(item.decision) ? item.decision || '' : '';
     reason.value = item.reason || '';
     const submit = button('保存', () => save(decision.value, reason.value));
     submit.disabled = !decision.value;
     decision.onchange = () => { submit.disabled = !decision.value; };
     return el('div', {}, el('div', { class: 'rf-pilot-fields' },
-      field('pilot.decision', decision), field('pilot.reason', reason)), readonly ? null : submit);
+      field('pilot.decision', decision), field('pilot.reason', reason)), readonly ? null : row(submit, skip));
   }
 
   function itemNav(index, total, move) {
@@ -409,12 +413,14 @@
     if (!session.live) return;
     const { set, items } = data;
     const byKey = new Map(catalogue.map(article => [article.zotero_key, article]));
-    let index = requestedIndex ?? Math.max(0, items.findIndex(item => !item.gold));
+    const effectiveGold = set.gold_effective_count ?? items.filter(item => isAnswer(item.gold?.decision)).length;
+    let index = requestedIndex ?? Math.max(0, items.findIndex(item => !isAnswer(item.gold?.decision)));
     const readonly = set.status !== 'draft';
     const draw = () => {
       view(session, 'pilot.gold_badge');
       session.body.append(thresholds(set.thresholds),
-        hint('pilot.gold_progress', { count: set.gold_count, total: set.item_count }));
+        hint('pilot.gold_progress', { count: effectiveGold, total: set.item_count }));
+      if (items.some(item => item.gold?.decision === 'maybe')) session.body.append(hint('pilot.gold_incomplete_maybe'));
       if (!readonly) {
         const publish = button('pilot.publish', () => session.run(async () => {
           await session.call(path + '/publish', 'POST', {});
@@ -422,7 +428,7 @@
         }, refreshIfLocked));
         publish.disabled = !set.gold_complete;
         session.body.append(publish,
-          set.gold_complete ? nullNode() : hint('pilot.gold_incomplete', { missing: set.item_count - set.gold_count }));
+          set.gold_complete ? nullNode() : hint('pilot.gold_incomplete', { missing: set.item_count - effectiveGold }));
       }
       const item = items[index];
       if (!item) return;
@@ -441,18 +447,29 @@
     draw();
   }
 
-  async function loadAttempt(session, setId, requestedIndex) {
+  async function loadAttempt(session, setId, requestedIndex, showPending = false) {
     const path = '/sets/' + setId + '/my-attempt';
-    const { attempt, set, items, progress } = await session.call(path);
+    const { attempt, set, items } = await session.call(path);
     if (!session.live) return;
-    let index = requestedIndex ?? Math.max(0, items.findIndex(item => !item.answer));
+    const nextPending = () => items.findIndex(item => !isAnswer(item.answer));
+    let index = requestedIndex ?? Math.max(0, nextPending());
     const draw = () => {
       view(session, 'pilot.set_name', { id: setId });
+      const pending = items.filter(item => !isAnswer(item.answer));
       session.body.append(thresholds(set.thresholds),
-        hint('pilot.answered', { answered: progress.answered, total: progress.total }));
+        hint('pilot.answered', { answered: items.length - pending.length, total: items.length }));
       const item = items[index];
       if (item) {
         const card = articleCard(item);
+        const skip = button('pilot.decision_skip', () => session.run(async () => {
+          await session.call(path + '/skip', 'POST', { zotero_key: item.zotero_key, attempt_id: attempt.id });
+          if (session.live) await loadAttempt(session, setId, undefined, showPending);
+        }, error => {
+          if (error.errorCode === 'item_already_answered') return loadAttempt(session, setId, undefined, showPending);
+        }));
+        // A legacy answer is still stored and must be replaced with a real decision.
+        skip.disabled = item.answer != null;
+        if (item.answer === 'maybe') card.append(hint('pilot.reanswer_maybe'));
         card.append(answerForm({ decision: item.answer, reason: item.reason }, false, (decision, reason) =>
           session.run(async () => {
             const payload = { zotero_key: item.zotero_key, decision, reason, attempt_id: attempt.id };
@@ -460,22 +477,41 @@
             if (!session.live) return;
             item.answer = response.answer.decision;
             item.reason = response.answer.reason;
-            Object.assign(progress, response.progress);
-            index = Math.min(index + 1, items.length - 1);
+            const next = items.findIndex((item, position) => position > index && !isAnswer(item.answer));
+            const firstPending = nextPending();
+            if (next >= 0) index = next;
+            else if (firstPending >= 0) index = firstPending;
             draw();
-          })));
+          }), skip));
         window.RFCriteriaPanel?.mount(card, { training: true });
         session.body.append(itemNav(index, items.length, delta => { index += delta; draw(); }), card);
       }
-      session.body.append(row(button('pilot.submit', () => session.run(async () => {
-        const { result } = await session.call(path + '/submit', 'POST', {});
-        if (!session.live) return;
-        if (result.practice) practiceResults.set(result.attempt_id, result);
-        renderResult(session, result, new Map(items.map(item => [item.zotero_key, item.title])));
-      }, error => {
-        if (error.messageKey !== 'pilot.attempt_not_answered') return;
-        return loadAttempt(session, setId);
-      })), button('pilot.pause', () => session.run(() => loadList(session)))));
+      if (showPending && pending.length) {
+        const skipped = pending.filter(item => item.skip_seq != null).length;
+        const jump = button('workflow.skip_next', () => {
+          index = nextPending();
+          draw();
+          session.body.querySelector('.rf-pilot-fields select')?.focus();
+        }, { 'data-pilot-pending-jump':'' });
+        session.body.append(el('div', {class:'rf-pilot-pending'},
+          tr('span', 'workflow.skip_pending', {pending:pending.length, skipped}, {class:'hint', role:'status'}), jump));
+      }
+      session.body.append(row(button('pilot.submit', () => {
+        if (pending.length) {
+          showPending = true;
+          draw();
+          session.body.querySelector('[data-pilot-pending-jump]')?.focus();
+          return;
+        }
+        return session.run(async () => {
+          const { result } = await session.call(path + '/submit', 'POST', {});
+          if (!session.live) return;
+          if (result.practice) practiceResults.set(result.attempt_id, result);
+          renderResult(session, result, new Map(items.map(item => [item.zotero_key, item.title])));
+        }, error => {
+          if (error.errorCode === 'attempt_not_answered') return loadAttempt(session, setId, undefined, true);
+        });
+      }), button('pilot.pause', () => session.run(() => loadList(session)))));
     };
     draw();
   }
@@ -512,7 +548,7 @@
         chip(statusKey(attempt.set_status)), attemptRow(attempt));
       if (attempt.status === 'submitted') {
         card.append(metricRow(attempt));
-        if (attempt.counts_for_clearance) card.append(button('pilot.first_result',
+        if (attempt.counts_for_clearance) card.append(button('pilotReview.results',
           () => session.run(() => loadResult(session, attempt.set_id))));
         else if (practice) card.append(button('pilot.view_result', () => renderResult(session, practice)));
         else card.append(hint('pilot.practice_detail_unavailable'));
@@ -533,10 +569,24 @@
   }
 
   function renderResult(session, result, titles = new Map()) {
-    view(session, result.practice ? 'pilot.view_result' : 'pilot.first_result');
+    view(session, result.practice ? 'pilot.view_result' : 'pilotReview.results');
     session.body.append(row(chip(verdictKey(result.verdict)), practiceBadge(result),
       result.entered_by_discussion ? chip('pilot.discussion_recorded') : null),
       metricRow(result.metrics), hint('pilot.kappa_hint'), thresholds(result.thresholds));
+    if (result.counts_for_clearance && !result.practice) {
+      const openReview = () => session.run(() => window.RFPilotReview.open({
+        setId: result.set_id,
+        base: session.base,
+        isCurrent: () => session.live,
+        closeResult: () => session.dialog.close(),
+        async reopenResult() {
+          if (active?.dialog.open) return;
+          const next = active = makeSession();
+          await next.run(() => loadResult(next, result.set_id));
+        },
+      }));
+      session.body.append(row(button('pilotReview.title', openReview)));
+    }
     if (result.discussion_note) session.body.append(literal('p', result.discussion_note));
     if (result.counts_for_clearance && result.verdict === 'borderline' && !result.entered_by_discussion) {
       const note = el('textarea', { class: 'input', rows: '2' });

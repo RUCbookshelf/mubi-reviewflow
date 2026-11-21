@@ -41,9 +41,11 @@ test('AIUX registers ten nonempty locales with consistent interpolation', () => 
 test('the catalog and localization load before either AI key surface', () => {
   const html = readFileSync(path.join(frontend, 'index.html'), 'utf8');
   const loadIndex = file => {
-    const index = html.search(new RegExp('(?:src|data-rf-app-src)="\\./' + file.replaceAll('.', '\\.') + '\\?v=20261112-(?:aiux|ui-polish)"'));
-    assert.ok(index >= 0, 'missing AIUX script: ' + file);
-    return index;
+    const source = file.replaceAll('.', '\\.');
+    const matches = [...html.matchAll(new RegExp('<script\\b[^>]*\\ssrc="\\./' + source + '\\?v=(\\d{8})-[\\w-]+"', 'g'))];
+    assert.equal(matches.length, 1, 'expected one versioned AIUX script: ' + file);
+    assert.ok(Number(matches[0][1]) >= 20261112, 'stale AIUX script cache token: ' + file);
+    return matches[0].index;
   };
   const consumers = ['import_review_ai.js', 'ai_suggest.js'].map(loadIndex);
   for (const file of [...localeFiles, 'ai_providers_catalog.js']) {

@@ -344,143 +344,20 @@ EXPECTED_WINNERS = {
     "来源范围": "Source scope",
     "重试": "Retry",                # “重试加载”拆键后通用键只余 Retry
     "确认重复": "Confirm duplicate",  # 状态概念由“已确认重复”承担
+    "合并分析": "Meta-analysis",
+    "对照组总人数": "Control total people",
+    "留一法分析": "Leave-one-study-out",
+    "批注面板已收起": "Annotations panel closed",
+    "单组总人数": "Group total",
 }
 
-# 措辞类冲突白名单：同一概念的不同英文措辞/大小写/单复数（胜者=script 顺序，语义均成立）。
-# 白名单必须与回放结果精确相等：新冲突即红（要求修复或登记），条目失效也红（防白名单腐烂）。
-# 措辞类保留计数登记值（收敛后须同步下调并移除条目）：147 - 11 概念级 = 136
-# r10-U2（批准单 §五 F46）：同一 zh 键「启用已核验记录」曾分别注册为
-#   'Activate reviewed records'（import_export_locale）与 'Activate resolved records'
-#   （import_review_refined_locale）。F46 修复后该键只剩一条注册（并改名为
-#   「加入任务 / Add to task」），冲突消除 → 计数 136 → 135，白名单同步移除该条目。
-EXPECTED_WORDING_CONFLICT_COUNT = 121
-WORDING_ALLOWLIST = frozenset((
-    "Begg 检验的常规渐近 p 值可能校准不佳。漏斗图不对称或失效安全数不能证明发表偏倚，也不能解释研究缺失原因。",
-    "CER 是从输入效应值以外取得的假设；更换 CER 会改变换算后的 NNT。",
-    "Card 书中算例使用原始 r；FISHER_Z 分析的目标值和假定缺失值必须用 Fisher z，不能直接套用书中的 r 阈值。",
-    "DL τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。",
-    "DerSimonian–Laird 随机效应",
-    "Fisher z 尺度",
-    "H 与 I² 转换区间至少需要三项研究。",
-    "Higgins 与 Thompson（2002）τ² 转换区间",
-    "Higgins 与 Thompson（2002）τ² 转换区间（H 界限经典型方差 (k−1)/C 映射）",
-    "N>5k+10 是任意的经验阈值，不是有效性标准（Rosenthal 1991；见 Rosenberg 2005，第 466 页）。",
-    "NNT 取决于输入的对照组事件风险（CER）；使用前请按目标人群实际 CER 重新计算。",
-    "PET 将效应对 SE 回归；PEESE 将效应对 SE² 回归；两者均使用 1/SE² 权重。",
-    "Profile REML τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。",
-    "RD 为治疗组风险减对照组风险；正值表示事件风险增加（伤害，NNTH），负值表示风险降低（获益，NNTB）。",
-    "REML τ² 轮廓区间目前仅支持 95% 水平。",
-    "REML 随机效应",
-    "Viechtbauer（2007）τ² Q-profile 区间",
-    "netmeta::rankogram / netrank(method=\"SUCRA\") 从拟合协方差矩阵的对角线抽取独立正态效应，并使用 netmeta 自身的 τ² 口径；本模块从 network_random 完整的参考组编码协方差中抽样。只有拟合相关性可忽略时，两者才会在蒙特卡洛误差范围内一致。",
-    "一个不一致配对格为零，Wald 方差依据的信息很少；Bonett–Price 和 Newcombe 区间更适合此类表格。",
-    "一个不一致配对格为零，已对两个不一致格各加 0.5。校正结果仅供敏感性分析，不应作为主要结果。",
-    "一个不一致配对格为零，配对优势比可用的信息很少；该区间可能不可靠。合并时优先考虑精确条件区间。",
-    "两组均无事件或均为全事件；根据 Cochrane 方法，这类表格不能为相对效应提供信息。任何校正后数值仅供敏感性分析。",
-    "亚组差异检验在各亚组内共用一个 DL τ²。亚组应在综述方案中预先定义，且每项研究只能归入一个亚组（Cochrane Handbook §10.11）。",
-    "优势比不可折叠；即使 OR 不变，NNT 仍随 CER 改变。只应对目标人群适用的 CER 报告 NNT。",
-    "估计值有限，但抽样方差为零，无法用于逆方差加权。",
-    "使用固定效应临界值：z 选项采用双侧标准正态分位数（metafor 惯例）；t 选项采用 Rosenberg 的 Student t 分位数，并迭代求解自由度 k+N−1。",
-    "修正 HKSJ 区间用于随机效应模型；主合并分析不接受固定效应 + HKSJ。此处仅供并列敏感性比较。",
-    "修正 Hartung–Knapp–Sidik–Jonkman t 区间",
-    "修正 Knapp–Hartung 使用 max(1，残差 Q/自由度) 调整尺度，并采用 t 分布。",
-    "假定每项缺失研究的 Z 值恰为 0；显著性水平为双侧 α=0.05。",
-    "假定每项缺失研究的效应值都等于所填的缺失研究平均效应值；目标值和假定值都使用分析尺度。",
-    "假定缺失研究的平均效应恰为零、平均权重为 Σw/k；该数值以双侧 α 为目标（Rosenberg 2005，式 10 后）。",
-    "共用 τ² 截断为零；此时共用 τ² 的随机效应结果与固定效应结果一致。",
-    "分析",
-    "区间两端分别按同一公式换算（Daly 代入法）；输入的置信水平只作记录，不重新推算；所得 NNT 区间未计入假定 CER 的不确定性。",
-    "协变量类别样本稀少或变量接近共线时，系数估计可能不稳定。",
-    "单组总人数",
-    "原始比值效应在计算前取对数；FISHER_Z 输入已是 Fisher z；其他效应保持自然尺度。",
-    "原始表中有零格，已对四格均加 0.5；请与不校正结果比较。",
-    "原始表中有零格，未应用连续性校正。",
-    "参考标准",
-    "双侧渐近 Kendall τ-b 检验，已调整并列秩。",
-    "可用",
-    "合并分析",
-    "合并效应 ML 轮廓似然区间",
-    "合并结果",
-    "同一结局与时间点下，每项独立研究只取一个效应值；模型未处理研究内协方差。",
-    "固定效应模型将 τ² 设为 0，因此该预测区间只反映同质性假设下新研究的抽样误差；报告时应使用随机效应预测区间。",
-    "固定效应逆方差",
-    "固定效应逆方差模型",
-    "在研究相互独立的假设下，按 Stouffer 非加权方法合并已观察研究的 Z 值。",
-    "多选",
-    "失效安全数不能证明发表偏倚，也不能估计实际缺失研究数或解释缺失原因。",
-    "对数尺度",
-    "对照组总人数",
-    "导入来源",
-    "小样本研究效应模式也可能来自异质性、偶然因素或研究设计差异。本拟合不能证明发表偏倚或结局报告偏倚，也不能给出因果解释。",
-    "已知抽样方差的 WLS 正态 95% Wald 区间。",
-    "当前计算无法得到有限的对数比值；估计值和标准误不可用。",
-    "待评价试验",
-    "截距是外推至 SE=0 时的拟合效应；区间使用已知抽样方差计算。",
-    "所有效应值和标准误须使用同一分析尺度（比值取对数，相关系数用 Fisher z）；上游零单元格或连续性校正也会改变失效安全数。",
-    "所有效应值对应同一比较、结局、时间点和指标；每行是一项独立研究。",
-    "所选区间是渐近近似，实际覆盖率可能偏离标称水平，区间通常也不以原始观察值为中心。",
-    "批注面板已收起",
-    "报告的事件数",
-    "按公式估算的均值和 SD 不是观测数据；普通效应量标准误未计入重建不确定性。",
-    "排名以拟合得到的共同 τ² 和正态近似为条件，不传播异质性估计的不确定性，并沿用一致性模型的传递性假设。",
-    "操作",
-    "效应值以逆方差加权均值为中心，按校正后的方差标准化；检验使用渐近零假设近似。",
-    "效应量与合并分析",
-    "数据保存在本机",
-    "文献初筛",
-    "方法学参考与引用提示（请查阅原书核对）",
-    "最大似然随机效应",
-    "来源：",
-    "标准误与所分析的效应值使用同一尺度，并用于计算抽样方差。",
-    "标准误会检查为有限正数，但不参与 Orwin 公式计算。",
-    "此区间仅描述单项研究的配对表；不提供标准误，也不能从区间端点反推标准误用于合并。Meta 分析仍应使用已有的 RD 与标准误。",
-    "此处仅实现固定效应版本；原文随机效应版本需迭代按 1/(SE²+合并 τ²) 重新加权，且经常退化为固定效应结果（式 11–13）。",
-    "此敏感性指标不能估计实际未发表研究数，也不能证明发表偏倚。",
-    "此敏感性指标不能证明发表偏倚、估计实际未发表研究数，也不能校正已存在的发表偏倚（Rosenberg 2005，第 467 页）。",
-    "每个亚组分别估计 DL τ²；每组研究较少时估计不精确。每组少于约 10–20 项研究时通常宜共用 τ²（Borenstein 2021，第 21 章）。",
-    "每行是一项独立研究，按抽样方差的倒数加权：w=1/SE²（Rosenberg 2005，式 3–4）。",
-    "每行是一项独立研究，计算已观察效应值的算术平均值时各研究权重相同。",
-    "比值估计在对数尺度分析，标准误也须已在该尺度；FISHER_Z 保持 Fisher z 尺度。",
-    "比值类效应的标准误必须在对数比值尺度输入；程序不会从原始比值尺度自动换算。",
-    "比较完整样本与排除后样本",
-    "比较模型与区间方法的敏感性",
-    "治疗组总人数",
-    "点估计值不在输入的置信区间内，请核对原始数据。",
-    "留一法分析",
-    "研究少于 10 项时请谨慎解读：回归效能和校准可能有限。10 项只是经验参考，不是有效性门槛。",
-    "研究数少于 10：亚组分析效能低，τ² 估计不精确（Cochrane Handbook §10.11.5.1）。",
-    "研究数少于 10：检验效能和校准可能不足，请谨慎解读；10 只是经验提醒，不是有效性门槛。",
-    "研究数较少时，正态 Wald 区间可能低估不确定性。",
-    "研究来源：{0}",
-    "研究间方差估计比较",
-    "稳健推断只改变标准误、检验和区间；点估计值与 τ² 与模型拟合结果相同。",
-    "空模型 τ² 大于零时，解释的异质性 R²*=max(0, 1−τ²模型/τ²空模型)；空模型 τ² 为零时该指标不可计算。",
-    "算术平均值未考虑研究精度、异质性或研究间依赖；每项独立研究只取一个效应值。",
-    "结局为二分类，且两组采用相同的事件定义。",
-    "结局测量",
-    "置信区间",
-    "置信区间端点超出风险差的可取范围 [−1, 1]，已截断到边界。",
-    "自然尺度",
-    "至少一个边际比例为 0/n 或 n/n，相应 Wilson 区间退化，故该方法得出零宽区间。",
-    "至少一个边际计数为零；按 Newcombe 方法本身的定义，相关系数 ψ 设为 0。",
-    "至少一项研究的杠杆值与 1 相差不超过 1e−12；其 CR2 调整按 clubSandwich 约定设为零。",
-    "至少需要 10 项研究、满秩设计矩阵和正的残差自由度。",
-    "至少需要三项研究。",
-    "计算 τ² 的 95% REML 轮廓区间",
-    "请先选择任务",
-    "请明确选择 Hozo、Wan 或 Luo；Luo 均值搭配 Wan SD。请比较纳入与排除估算研究的结果，并引用所用方法。",
-    "请选择效应方向与比较组的对应关系。",
-    "这里的稳健推断不同于 Knapp–Hartung：KH 按残差异质性调整模型协方差；本工具的三明治估计将每项研究作为独立簇，在方差设定错误时仍可保持一致性。簇稳健文献更推荐小样本使用 CR2 与 Satterthwaite 自由度（Pustejovsky 与 Tipton 2018；Imbens 与 Kolesar 2016）。",
-    "零效应值与标准误均在分析尺度上：比值类为对数尺度，相关系数为 Fisher z，其余为自然尺度。",
-    "预测区间至少需要三项研究（t 分位数自由度为 k−2）。",
-    "风险差区间的一端恰为零，相应 NNT 边界为无穷大，按单侧无界区间报告。",
-    "风险差区间跨越零，NNT 区间因此无界，包含获益和伤害两侧；按 Altman（1998）的双分支形式报告。",
-    "首页 & 设置",
-))
+# 2.1.6 统一措辞后，同一个中文键不再允许竞争的英文翻译。
+EXPECTED_WORDING_CONFLICT_COUNT = 0
+WORDING_ALLOWLIST = frozenset()
 
 
 
-def _bracket_match(s, i):
+def _bracket_match(s, i, opening="[", closing="]"):
     depth = 0
     j = i
     instr = None
@@ -495,9 +372,9 @@ def _bracket_match(s, i):
         else:
             if c in "\"'`":
                 instr = c
-            elif c == "[":
+            elif c == opening:
                 depth += 1
-            elif c == "]":
+            elif c == closing:
                 depth -= 1
                 if depth == 0:
                     return j
@@ -557,6 +434,7 @@ const input = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const languages = Array.from({ length: 10 }, () => [0, 0]);
 const dictionary = new Map();
 const registrations = new Map();   // zh -> [{source, en}]
+const slotConflicts = [];
 let source = 'seed';
 function note(zh, en) {
   if (!registrations.has(zh)) registrations.set(zh, []);
@@ -569,7 +447,14 @@ function register(pairs) {
     const previous = dictionary.get(zh) || dictionary.get(en);
     const row = languages.map((_, index) => entry[index] || previous?.[index] || en);
     note(zh, row[1]);
-    for (const value of row) if (value) dictionary.set(value, row);
+    row.forEach((value, slot) => {
+      if (!value) return;
+      const previousOwner = dictionary.get(value);
+      if (slot > 1 && previousOwner && previousOwner[0] !== zh && previousOwner[1] !== row[1]) {
+        slotConflicts.push({ source, slot, value, keys: [previousOwner[0], zh] });
+      }
+      dictionary.set(value, row);
+    });
     dictionary.set(zh, row); dictionary.set(en, row);
     for (const alias of entry.aliases || []) dictionary.set(alias, row);
   }
@@ -604,7 +489,7 @@ for (const [zh, regs] of registrations) {
 const winners = {};
 for (const zh of Object.keys(input.named)) winners[zh] = (dictionary.get(zh) || [null, null])[1];
 process.stdout.write(JSON.stringify({
-  conflictKeys: conflictKeys.sort(), winners, errors,
+  conflictKeys: conflictKeys.sort(), slotConflicts, winners, errors,
   named_registrations: Object.fromEntries(
     Object.entries(input.named).map(([zh]) => [zh, registrations.get(zh) || []])),
 }));
@@ -615,9 +500,14 @@ def _replay_dictionary():
     """按 index.html 真实加载顺序回放全部词典注册，返回回放结果 dict。"""
     html = INDEX.read_text(encoding="utf-8")
     seed_srcs = [_extract_array(html, n) for n in ("rows", "APP_ROWS", "PRISMA_ROWS")]
-    scripts = re.findall(r'<script src="\./([^"?]+)\?v=', html)
+    eager, workspace = [], []
+    for attrs in re.findall(r'''<script\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>''', html):
+        match = re.search(r'''(?:^|\s)src\s*=\s*["']\./([^"'?]+)\?v=[^"']*["']''', attrs)
+        if match:
+            queue = workspace if re.search(r"(?:^|\s)data-rf-app(?:\s|=|$)", attrs) else eager
+            queue.append(match.group(1))
     regs = []
-    for fname in scripts:
+    for fname in eager + workspace:
         p = FRONTEND / fname
         if not p.is_file():
             continue
@@ -632,7 +522,7 @@ def _replay_dictionary():
             if js[k] == "[":
                 regs.append({"file": fname, "kind": "literal", "src": js[k:_bracket_match(js, k) + 1]})
             else:
-                end = js.index(")", k)
+                end = _bracket_match(js, m.end() - 1, "(", ")")
                 regs.append({"file": fname, "kind": "prefix", "src": js[:end + 1] + "\n})();"})
     payload = json.dumps({
         "seed_srcs": seed_srcs, "regs": regs,
@@ -661,6 +551,7 @@ class DictionaryConceptConflictTests(unittest.TestCase):
     def test_no_concept_level_english_conflicts(self):
         result = _replay_dictionary()
         self.assertEqual(result["errors"], [], "词典回放本身不得出错")
+        self.assertEqual(result["slotConflicts"], [], "不同概念不得覆盖相同的外文槽位")
         conflicts = set(result["conflictKeys"])
 
         concept_leak = sorted(conflicts & CONCEPT_KEYS)
@@ -730,6 +621,7 @@ function register(pairs) __REGISTER__
 register([['页码', 'Page number', 'x1'], ['说明', 'Note', 'y1']]);
 register([['页码', 'Pages', 'x2']]);      // 冲突：同 zh 键不同行 → 必须告警
 register([['说明', 'Note', 'y1']]);        // 内容完全一致 → 不得告警
+register([['说明', 'Note', 'y2']]);        // 英文一致的措辞孪生 → 不得告警
 register([['新键', 'Fresh', 'f1']]);       // 全新键 → 不得告警
 process.stdout.write(JSON.stringify({ warnings,
   renders: [dictionary.get('页码')[1], dictionary.get('说明')[1]] }));

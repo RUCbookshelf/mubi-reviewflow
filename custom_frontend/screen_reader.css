@@ -139,7 +139,8 @@ body.rf-screen-focus.fp-screen .view{padding:12px}
 #wf-binary-reset>p:first-child{color:var(--primary-dark);font-weight:600}
 #wf-binary-reset>p+p,#wf-binary-reset>ul{margin-block-start:4px}
 #wf-binary-reset>ul{padding-inline-start:1.2em}
-#wf-binary-reset-training{margin-block-start:8px;white-space:normal}
+#wf-binary-reset>.row{margin-block:8px 0}
+#wf-binary-reset>.row button{white-space:normal}
 /* F08：无理由按「3」时的就地微文案（不抢焦点，2 秒淡出）。 */
 .scr-reason-error{margin:0 0 6px;font-size:12px;line-height:1.5;color:var(--danger);font-weight:600}
 .scr-reason-error[hidden]{display:none!important}

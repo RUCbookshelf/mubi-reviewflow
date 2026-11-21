@@ -5,7 +5,7 @@
   const registry=window.RFNavigation,shell=document.getElementById('appShell'),main=document.getElementById('appMain');
   if(!registry||!shell||!main)return;
   const top=main.querySelector('.top');
-  const stageLast={};let navigating=false,lastRenderKey='',openNode=null,closeTimer=null,hoverTimer=null,pinned=false,suppressed=null;
+  const stageLast={};let navigating=false,lastRenderKey='',lastArbitrationAvailable=false,openNode=null,closeTimer=null,hoverTimer=null,pinned=false,suppressed=null;
   const crumb=el('nav',{class:'rf-breadcrumb','aria-label':T('当前位置')});
   const trail=el('ol',{class:'rf-breadcrumb-list'});crumb.append(trail);
   const taskContext=el('button',{id:'rfTaskContext',class:'rf-task-context',type:'button'});
@@ -124,7 +124,7 @@
     for(const page of registry.pages){
       shell.querySelector('[data-rf-nav-label="'+page.id+'"]')?.replaceChildren(document.createTextNode(T(page.label)));
       const section=main.querySelector('section.page[data-p="'+page.id+'"]');
-      const heading=page.id==='home'?homeHeading:section.querySelector(':scope>h2,:scope>.an-page-header>h2,:scope>.page-cap>b');
+      const heading=page.id==='home'?homeHeading:section?.querySelector(':scope>h2,:scope>.an-page-header>h2,:scope>.page-cap>b');
       if(heading)heading.textContent=T(page.label);
       const button=shell.querySelector('[data-nav="'+page.id+'"]');button?.setAttribute('title',T(page.label));
     }
@@ -142,8 +142,11 @@
        go() 先派发 workspace-changed 触发一次 refresh，之后才写 stageLast，只按
        [route, lang] 记忆会让这次 refresh 提前返回、标题停在旧目的地，直到再换一次页
        才追上。把 stageLast 快照并入渲染键，阶段记忆一变就重画。 */
+    const arbitrationAvailable=window.RFArbitrationReader?.available() === true;
+    if(!arbitrationAvailable&&stageLast.screening==='arbitration')delete stageLast.screening;
     const key=JSON.stringify([route,RFLang.get(),stageLast]);
-    if(key===lastRenderKey)return;
+    if(key===lastRenderKey&&arbitrationAvailable===lastArbitrationAvailable)return;
+    lastArbitrationAvailable=arbitrationAvailable;
     lastRenderKey=key;close();syncVocabulary();trail.replaceChildren();
     if(page.stage){
       const stage=registry.stage(page.stage);
@@ -152,7 +155,7 @@
         return {label:item.label,route:{page:target.id},current:item.id===stage.id,title:T('将前往：{0}',T(target.label))};
       })});
     }
-    const siblings=page.stage?registry.siblings(page.id):[];
+    const siblings=page.stage?registry.siblings(page.id).filter(item=>item.id!=='arbitration'||arbitrationAvailable):[];
     makeLevel({id:'page',label:page.label,route:{page:page.id},current:!route.group,menuLabel:'切换同级页面',items:siblings.length>1?siblings.map(item=>({label:item.label,route:{page:item.id},current:item.id===page.id})):null});
     if(page.id==='analysis'&&route.group){
       const group=registry.group(route.group);
@@ -170,6 +173,10 @@
     if(!candidate?.page)return;
     const parsed=registry.parse(registry.href(candidate));if(!parsed)return;
     const route={...parsed,...(candidate.anchor?{anchor:candidate.anchor}:{})};
+    if(route.page==='arbitration'&&!window.RFArbitrationReader?.canEnter()){
+      if(options.history===false)history.replaceState({workspace:S.page},'',registry.href(currentRoute()));
+      return;
+    }
     if(window.WorkflowControls && !await WorkflowControls.guard()) {
       if(options.history===false&&S.page)history.replaceState({workspace:S.page},'',registry.href(currentRoute()));
       return;

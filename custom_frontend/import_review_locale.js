@@ -147,25 +147,25 @@
   [
     "有变化",
     "Changed",
-    "Modifié",
-    "Изменено",
+    "Changements détectés",
+    "Есть изменения",
     "Modificado",
     "変更あり",
     "Alterado",
     "Geändert",
-    "Измењено",
+    "Има измена",
     "변경됨"
   ],
   [
     "未提供",
     "Not provided",
     "Non renseigné",
-    "Не указано",
+    "Не предоставлено",
     "No proporcionado",
     "提供されていません",
     "Não informado",
-    "Nicht angegeben",
-    "Није наведено",
+    "Nicht bereitgestellt",
+    "Није достављено",
     "미제공"
   ],
   [
@@ -402,9 +402,9 @@
     "等待核验",
     "Waiting for review",
     "En attente de vérification",
-    "Ожидает проверки",
+    "В очереди на проверку",
     "Esperando revisión",
-    "確認待ち",
+    "検証待ち",
     "Aguardando revisão",
     "Wartet auf Prüfung",
     "Чека проверу",
@@ -440,7 +440,7 @@
     "Activées",
     "Активированы",
     "Activados",
-    "有効化済み",
+    "有効になりました",
     "Ativados",
     "Aktiviert",
     "Активирани",
@@ -464,11 +464,11 @@
     "Modifications de métadonnées proposées",
     "Предлагаемые изменения метаданных",
     "Propuestas de metadatos",
-    "メタデータ変更案",
+    "書誌情報の変更提案",
     "Propostas de metadados",
     "Metadatenvorschläge",
     "Предлози измена метаподатака",
-    "메타데이터 변경 제안"
+    "서지 정보 변경 제안"
   ],
   [
     "尚未核验的当前与导入书目信息差异。",
@@ -820,4 +820,4 @@
     "Проверите извештај о увозу и поново отпремите изворну датотеку.",
     "가져오기 보고서를 확인하고 원본 파일을 다시 업로드하세요."
   ]
-]);RFLang.register([["打开关联导入", "Open linked import", "Ouvrir l’import lié", "Открыть связанный импорт", "Abrir importación vinculada", "関連する取り込みを開く", "Abrir importação vinculada", "Verknüpften Import öffnen", "Отвори повезани увоз", "연결된 가져오기 열기"]]);RFLang.register([["标题", "Title", "Titre", "Заглавие", "Título", "タイトル", "Título", "Titel", "Наслов", "제목"], ["摘要", "Abstract", "Résumé", "Аннотация", "Resumen", "要旨", "Resumo", "Zusammenfassung", "Сажетак", "초록"], ["记录类型", "Record type", "Type de notice", "Тип записи", "Tipo de registro", "レコード種別", "Tipo de registro", "Datensatztyp", "Врста записа", "기록 유형"]]);RFLang.register([["标题核验：已解决 {0}/{1} 组", "Title checks: {0}/{1} groups resolved", "Titres : {0}/{1} groupes résolus", "Проверка заглавий: разрешено {0}/{1} групп", "Títulos: {0}/{1} grupos resueltos", "タイトル確認：{0}/{1} 組解決済み", "Títulos: {0}/{1} grupos resolvidos", "Titelprüfung: {0}/{1} Gruppen geklärt", "Провера наслова: решено {0}/{1} група", "제목 검토: {0}/{1}개 그룹 해결"]]);})();
+]);RFLang.register([["打开关联导入", "Open linked import", "Ouvrir l’import lié", "Открыть связанный импорт", "Abrir importación vinculada", "関連する取り込みを開く", "Abrir importação vinculada", "Verknüpften Import öffnen", "Отвори повезани увоз", "연결된 가져오기 열기"]]);RFLang.register([["标题", "Title", "Titre", "Заглавие", "Título", "タイトル", "Título", "Titel", "Наслов", "제목"], ["摘要", "Abstract", "Résumé", "Аннотация", "Resumen del artículo", "要旨", "Resumo", "Zusammenfassung", "Сажетак", "초록"], ["记录类型", "Record type", "Type de notice", "Тип записи", "Tipo de registro", "レコード種別", "Tipo de registro", "Datensatztyp", "Врста записа", "기록 유형"]]);RFLang.register([["标题核验：已解决 {0}/{1} 组", "Title checks: {0}/{1} groups resolved", "Titres : {0}/{1} groupes résolus", "Проверка заглавий: разрешено {0}/{1} групп", "Títulos: {0}/{1} grupos resueltos", "タイトル確認：{0}/{1} 組解決済み", "Títulos: {0}/{1} grupos resolvidos", "Titelprüfung: {0}/{1} Gruppen geklärt", "Провера наслова: решено {0}/{1} група", "제목 검토: {0}/{1}개 그룹 해결"]]);})();

@@ -65,14 +65,15 @@
  body.rf-mobile-app-preview #appMain :is(#pdfHiMode,#cpHiMode){order:6}
  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-container{top:44px!important}
  body.rf-mobile-app-preview #appMain :is(.ft-decide,.scr-decisions,.rf-mobile-coding-footer){position:fixed!important;inset:auto 0 var(--rfma-nav)!important;margin:0!important;padding:8px 12px!important;border:0;border-top:1px solid var(--border);border-radius:0!important;background:var(--surface);z-index:60;box-shadow:none!important;}
- body.rf-mobile-app-preview #appMain .ft-decide>.row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
- body.rf-mobile-app-preview #appMain .ft-decide .btn,body.rf-mobile-app-preview #appMain .scr-decisions>.btn{min-height:44px!important;padding:7px 10px;font-size:14px}
+ body.rf-mobile-app-preview #appMain .ft-decide>.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ body.rf-mobile-app-preview #appMain .ft-decide .btn,body.rf-mobile-app-preview #appMain .scr-decisions>.btn{min-height:44px!important;padding:7px 6px;font-size:14px;white-space:normal;overflow-wrap:anywhere}
  body.rf-mobile-app-preview #appMain .ft-decide>.row>.hint{display:none}
  body.rf-mobile-app-preview #appMain .ft-decide:not(.rfma-reason-open) :is(#ftReason,#ftCustomReason,.wf-custom-reason-row){display:none!important}
  body.rf-mobile-app-preview #appMain .ft-decide:not(.rfma-reason-open) [data-wf-save-reason-action],body.rf-mobile-app-preview #appMain .scr-decisions.rf-reason-collapsed [data-wf-save-reason-action]{display:none!important}
  body.rf-mobile-app-preview #appMain :is(.ft-decide,.scr-decisions) [data-wf-save-reason-action]{grid-column:1/-1}
  body.rf-mobile-app-preview #appMain .ft-decide #ftReason,body.rf-mobile-app-preview #appMain .ft-decide #ftCustomReason{grid-column:1/-1;max-width:none!important;width:100%!important}
- body.rf-mobile-app-preview #appMain .scr-decisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ body.rf-mobile-app-preview #appMain .scr-decisions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ @media (pointer:coarse){body.rf-mobile-app-preview #appMain :is(#excReasonKeys,#ftReasonKeys){display:none}}
  body.rf-mobile-app-preview #appMain .scr-decisions>:not(.btn):not([hidden]){grid-column:1/-1}
  body.rf-mobile-app-preview #appMain #scrCard{padding:0 2px 14px!important;border:0;background:transparent;margin:0!important}
  body.rf-mobile-app-preview #appMain .scr-title{font:600 19px/1.45 var(--font-body);margin:10px 0 8px}

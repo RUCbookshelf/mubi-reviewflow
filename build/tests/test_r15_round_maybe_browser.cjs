@@ -5,7 +5,7 @@
  * 新钉（W1）：
  *   1) 初筛卡不再显示「2 暂不确定」（btnMay 不存在或 hidden），
  *      work item maybe_allowed=false；
- *   2) 初筛按键盘 2 不产生 POST /decisions；
+ *   2) 初筛按键盘 2 将文献沉底，不产生 POST /decisions；
  *   3) 复筛卡不再显示「暂不确定」（ftMay 不存在或 hidden）；
  *   4) 轮次条 #wf-round-controls 不存在或 hidden（整块移除）；
  *   5) work-queue 载荷不再含 screening_round / remaining_uncertain。
@@ -27,7 +27,7 @@ const artifacts = process.env.REVIEWFLOW_R15_ARTIFACTS || (process.env.RF_R9_TMP
 fs.mkdirSync(artifacts, { recursive: true });
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ channel: 'chromium', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -82,7 +82,8 @@ fs.mkdirSync(artifacts, { recursive: true });
   const screenReady = async () => {
     await page.waitForFunction(() => {
       return Array.isArray(S.articles) && S.articles.length > 0
-        && S.articles[S.scrIdx] && S.articles[S.scrIdx].zotero_key === 'K1';
+        && S.articles[S.scrIdx]?.zotero_key === 'K1'
+        && WorkflowControls.activeItem('screen')?.key === 'K1';
     }, null, { timeout: 15000 });
   };
 
@@ -102,13 +103,28 @@ fs.mkdirSync(artifacts, { recursive: true });
     assert.equal(state.maybeAllowed, false, 'work item 必须 maybe_allowed=false');
   });
 
-  // ---- 2. 按键盘 2 不保存 ----
-  await check('keyboard 2 does not save a decision', async () => {
+  await check('focused reason permits keyboard 2 to skip without saving a decision', async () => {
     decisionPosts = 0;
-    await page.evaluate(() => { document.activeElement?.blur(); });
+    await page.locator('#excReason').focus();
+    await page.keyboard.press('1');
+    const writing = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/work-queue/screen/skip'));
     await page.keyboard.press('2');
-    await page.waitForTimeout(500);
+    assert.equal((await writing).status(), 200);
+    await page.waitForFunction(() => WorkflowControls.activeItem('screen')?.key === 'K2' && !WorkspaceUndo.isBusy());
     assert.equal(decisionPosts, 0, '按 2 不得发出 POST /decisions');
+    assert.deepEqual(await page.evaluate(() => S.articles.map(article => article.zotero_key)), ['K2','K1']);
+    assert.equal(await page.locator('[data-p="screen"] .wf-skip-pending').isVisible(), true);
+  });
+
+  await check('reason slide updates the select and Escape restores its original value', async () => {
+    const select = page.locator('#excReason');
+    await select.focus();
+    const original = await select.inputValue();
+    await page.keyboard.press('Shift+ArrowDown');
+    assert.notEqual(await select.inputValue(), original);
+    await page.keyboard.press('Escape');
+    assert.equal(await select.inputValue(), original);
+    assert.equal(decisionPosts, 0);
   });
 
   // ---- 3. 复筛：同样没有暂不确定 ----
@@ -120,7 +136,7 @@ fs.mkdirSync(artifacts, { recursive: true });
       await WorkflowControls.refresh('reload').catch(() => {});
       await go('fulltext');
     });
-    await page.waitForFunction(() => Array.isArray(S.ftQueue) && S.ftQueue.length > 0,
+    await page.waitForFunction(() => WorkflowControls.activeItem('fulltext')?.key === 'K1' && !$('#ftSkip').disabled,
       null, { timeout: 25000 });
     const state = await page.evaluate(() => {
       const button = document.getElementById('ftMay');
@@ -131,6 +147,24 @@ fs.mkdirSync(artifacts, { recursive: true });
     });
     assert.equal(state.visible, false, '复筛卡不得再显示暂不确定按钮');
     assert.equal(state.maybeAllowed, false, '复筛 work item 必须 maybe_allowed=false');
+  });
+
+  await check('full-text Skip button advances and Shift+Enter excludes with the selected reason', async () => {
+    const before = decisionPosts;
+    await page.locator('#ftSkip').click();
+    await page.waitForFunction(() => WorkflowControls.activeItem('fulltext')?.key === 'K2' && !WorkspaceUndo.isBusy());
+    assert.equal(decisionPosts, before);
+    assert.deepEqual(await page.evaluate(() => S.ftQueue.map(article => article.zotero_key)), ['K2','K1']);
+    const reason = page.locator('#ftReason');
+    await reason.focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    const selected = await reason.inputValue();
+    const writing = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/stage2/decisions'));
+    await page.keyboard.press('Shift+Enter');
+    const response = await writing;
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().postDataJSON().reason, selected);
+    await page.waitForFunction(() => WorkflowControls.activeItem('fulltext')?.key === 'K1' && !WorkspaceUndo.isBusy());
   });
 
   // ---- 4. 轮次条整块移除 ----

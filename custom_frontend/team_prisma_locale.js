@@ -99,7 +99,7 @@
   rows.push(['导出指标记录 CSV','Export metric records CSV','Exporter les notices des indicateurs en CSV','Экспорт записей показателей в CSV','Exportar registros de métricas CSV','指標レコードCSVを出力','Exportar registros das métricas CSV','Kennzahldatensätze als CSV exportieren','Извези записе показатеља у CSV','지표 기록 CSV 내보내기']);
   // Preserve old wording as aliases so cached controls and historical labels translate.
   const uncertaintyBefore=['需复核','Needs review','À revoir','Требует повторного рассмотрения','Por revisar','要再検討','Revisão necessária','Zu prüfen','Потребна провера','검토 필요'];
-  const uncertaintyNow=['暂不确定','Not Sure Now','Incertain pour l’instant','Пока не уверен','No estoy seguro aún','今は判断できない','Ainda não tenho certeza','Im Moment unsicher','Тренутно нисам сигуран','아직 확신 없음'];
+  const uncertaintyNow=['暂不确定',"Uncertain","Incertain","Пока не определено","Incierto","未確定","Ainda por determinar","Noch offen","Неизвесно","불확실"];
   for(const row of rows){
     const aliases=[...row,...(row.aliases||[])];
     for(let i=0;i<10;i++)row[i]=row[i].replaceAll(uncertaintyBefore[i],uncertaintyNow[i]);

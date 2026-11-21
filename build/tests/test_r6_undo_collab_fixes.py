@@ -354,8 +354,9 @@ class StaticGuardTests(unittest.TestCase):
         # 新增键盘提示词条一条，令牌上调 20261110-arbitration ->
         # 20261120-arb-reasons-kbd；当时漏更新本钉对（守卫 18ab3c7 起红，
         # S4 波次复核定位），现按既定约定补钉。
-        pinned_token = '20261120-arb-reasons-kbd'
-        pinned_sha256 = '986bdf3f583792cbf8f847ba1d5678f2c27d90c29e1fc8324d6b60a8908bf65a'
+        # 2.1.6 词典统一、全页盲裁决与历史只读提示。
+        pinned_token = '20261121-dictionary'
+        pinned_sha256 = 'b510d21ab5af2444098f61a269d2060a8749a7a4342622249bd63eb386821a4b'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

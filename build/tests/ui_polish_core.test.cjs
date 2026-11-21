@@ -9,17 +9,18 @@ const html = fs.readFileSync(path.join(repo,'custom_frontend/index.html'),'utf8'
 const between = (start,end,from=0) => { const at=html.indexOf(start,from); assert.ok(at>=0,start);const to=html.indexOf(end,at);assert.ok(to>at,end);return html.slice(at,to); };
 
 test('screen and fulltext numeric shortcuts cannot submit beneath a native or app modal',()=>{
-  const code=between("document.addEventListener('keydown', e => {",'/* ---------- 登录',html.indexOf('/* ---------- 全局键盘快捷键'));
+  const code=between('const reasonSlideStart =','/* ---------- 登录',html.indexOf('/* ---------- 全局键盘快捷键'));
   let handler,native=false,modal=false;const writes=[];
-  const context={window:{RFModalActive:()=>modal},document:{addEventListener:(_,fn)=>handler=fn,querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value])};
+  const context={window:{RFModalActive:()=>modal},document:{addEventListener:(_,fn)=>handler=fn,querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value]),skipFormalScreening:stage=>writes.push([stage,'skip'])};
   vm.runInNewContext(code,context);
-  for(const page of ['screen','fulltext']) for(const key of ['1','3']) {
-    context.S.page=page;const event={key,target:{tagName:'BODY'},preventDefault(){}};
-    modal=true;native=false;handler(event);modal=false;native=true;handler(event);
-    assert.equal(writes.length,0);
+  for(const page of ['screen','fulltext']) for(const [key,action] of [['1','include'],['2','skip'],['3','exclude']]) {
+    context.S.page=page;const event={key,code:`Digit${key}`,target:{tagName:'BODY'},preventDefault(){}};
+    modal=true;native=false;handler(event);
+    modal=false;native=true;handler(event);
+    assert.deepEqual(writes,[]);
+    native=false;handler(event);
+    assert.deepEqual(writes.splice(0),[[page,action]]);
   }
-  native=modal=false;context.S.page='screen';handler({key:'1',target:{tagName:'BODY'}});
-  assert.deepEqual(writes,[['screen','include']]);
 });
 
 function confirmHarness() {
@@ -104,7 +105,7 @@ test('fulltext and coding loaders use the target source memory, then prefer live
       workspacePositionKey:()=> 'target-source',workspacePositions:new Map([['target-source',{key:'target-source-memory'}]]),$ :()=>({style:{},append(){},replaceChildren(){}}),
       api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshScreeningState:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
     vm.createContext(context);
-    const source=kind==='fulltext'?between('async function loadFulltext()', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
+    const source=kind==='fulltext'?between('async function loadFulltext(', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
     vm.runInContext(source,context);
     const load=kind==='fulltext'?context.loadFulltext:context.loadBench;
     const index=kind==='fulltext'?'ftIdx':'cbIdx';

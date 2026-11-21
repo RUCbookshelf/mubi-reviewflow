@@ -25,10 +25,10 @@ fields_required|请填写结果范围、判定和来源。|Complete the result s
 framework_required|请选择支持的偏倚风险工具。|Choose a supported risk-of-bias tool.|Choisissez un outil de biais pris en charge.|Выберите поддерживаемый инструмент оценки смещения.|Elige una herramienta de sesgo compatible.|対応するバイアスリスクツールを選択してください。|Escolha um instrumento de viés suportado.|Wählen Sie ein unterstütztes Verzerrungsrisiko-Werkzeug.|Изаберите подржани алат за ризик пристрасности.|지원되는 비뚤림 위험 도구를 선택하세요.
 overall_invalid|请选择此工具允许的总体判定。|Choose an overall judgment allowed by this tool.|Choisissez un jugement global autorisé par cet outil.|Выберите допустимое общее суждение.|Elige un juicio global permitido por la herramienta.|このツールで使用可能な総合判定を選択してください。|Escolha um julgamento global permitido pelo instrumento.|Wählen Sie ein zulässiges Gesamturteil.|Изаберите дозвољен укупни суд.|도구에서 허용하는 전체 판정을 선택하세요.
 study_id|研究|Study|Étude|Исследование|Estudio|研究|Estudo|Studie|Студија|연구
-outcome|结局|Outcome|Résultat|Исход|Resultado|結局|Resultado|Ergebnis|Исход|결과
-timepoint|时间点|Time point|Temps|Время|Momento|時点|Momento|Zeitpunkt|Време|시점
-framework|评价工具|Assessment tool|Outil d’évaluation|Инструмент оценки|Herramienta de evaluación|評価ツール|Instrumento de avaliação|Bewertungswerkzeug|Алат за процену|평가 도구
+outcome|结局|Outcomes|Critères de jugement|Исходы|Desenlaces|アウトカム|Desfechos|Endpunkte|Исходи|연구 결과 변수
+timepoint|时间点|Time point|Temps|Момент времени|Momento|時点|Momento|Zeitpunkt|Временска тачка|시점
+framework|评价工具|Appraisal tool|Outil d’évaluation|Инструмент оценки|Herramienta de evaluación|評価ツール|Ferramenta de avaliação|Bewertungsinstrument|Алат за оцену|평가 도구
 source_key,source|来源报告与位置|Source report and locator|Rapport source et emplacement|Отчёт и место источника|Informe de origen y ubicación|出所の報告と位置|Relatório de origem e localização|Quellbericht und Fundstelle|Изворни извештај и место|출처 보고서 및 위치
-overall|总体判定|Overall judgment|Jugement global|Общее суждение|Juicio global|総合判定|Julgamento global|Gesamturteil|Укупни суд|전체 판정
+overall|总体判定|Overall judgment|Décision d’ensemble|Общее суждение|Juicio global|総合判定|Julgamento global|Gesamturteil|Укупни суд|전체 판정
 overall_rationale|总体判定依据|Overall rationale|Justification globale|Общее обоснование|Justificación global|総合判定の根拠|Justificação global|Gesamtbegründung|Укупно образложење|전체 판정 근거
 dta_records|诊断数据与来源记录|Diagnostic data and sources|Données diagnostiques et sources|Диагностические данные и источники|Datos diagnósticos y fuentes|診断データと出所|Dados diagnósticos e fontes|Diagnosedaten und Quellen|Дијагностички подаци и извори|진단 데이터 및 출처`.split('\n').map(line=>{const [key,...values]=line.split('|');return Object.assign(values,{aliases:key.split(',').map(k=>'robEditor.'+k)});});RFLang.register(rows);})();

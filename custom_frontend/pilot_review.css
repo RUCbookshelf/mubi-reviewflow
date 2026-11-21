@@ -1,0 +1,129 @@
+.rf-pilot-review {
+  max-width: 70rem;
+  margin-inline: auto;
+}
+
+.rf-pilot-review :is(.rf-pilot-review-stats, .rf-pilot-review-groups, .rf-pilot-review-markers) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .5rem .75rem;
+}
+
+.rf-pilot-review-stats progress {
+  accent-color: var(--primary);
+  width: min(12rem, 100%);
+}
+
+.rf-pilot-review-groups [aria-current="true"] {
+  background: var(--surface);
+  box-shadow: inset 0 -2px var(--primary);
+}
+
+.rf-pilot-review :is(.rf-pilot-review-summary, .rf-pilot-review-flags) > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.rf-pilot-review-patterns {
+  display: grid;
+  gap: .45rem;
+  padding-inline-start: 1.25rem;
+  margin-block: .65rem 0;
+  max-block-size: min(17rem, 40dvh);
+  overflow: auto;
+}
+
+.rf-pilot-review-patterns li {
+  overflow-wrap: anywhere;
+}
+
+.rf-pilot-review-patterns button {
+  margin: .2rem .45rem;
+  white-space: normal;
+}
+
+.rf-pilot-review .rf-reader-card {
+  scroll-margin-block-start: .75rem;
+}
+
+.rf-pilot-review .scr-title:focus {
+  outline: none;
+}
+
+.rf-pilot-review-abstract {
+  margin-block: .5rem .75rem;
+}
+
+.rf-pilot-review-abstract summary {
+  cursor: pointer;
+}
+
+.rf-pilot-review :is(.rf-pilot-review-answer p, .rf-reader-abstract, .rf-reader-meta) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rf-pilot-review-compare {
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block-start: .75rem;
+}
+
+.rf-pilot-review-answer {
+  border: 1px solid var(--border);
+  border-radius: var(--radius, .5rem);
+  padding: .75rem;
+  margin: 0;
+}
+
+.rf-pilot-review-answer h4 {
+  margin-block: 0 .5rem;
+}
+
+.rf-pilot-review-answer p {
+  margin-block: .35rem 0;
+}
+
+.rf-pilot-review-flag {
+  margin-block: .75rem 0;
+}
+
+.rf-pilot-review-pager,
+.rf-pilot-review-export-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: .65rem;
+  row-gap: .35rem;
+}
+
+.rf-pilot-review-export-slot {
+  justify-content: end;
+}
+
+.rf-pilot-review .rf-pilot-review-export {
+  border-color: transparent;
+  font-weight: 400;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+@media (max-width: 560px) {
+  .rf-pilot-review-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rf-pilot-review-pager,
+  .rf-pilot-review-export-slot {
+    justify-content: center;
+  }
+
+  .rf-pilot-review .rf-pilot-review-footer {
+    position: static;
+    justify-content: center;
+  }
+}

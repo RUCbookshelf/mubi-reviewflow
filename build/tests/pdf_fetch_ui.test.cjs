@@ -454,8 +454,9 @@ test('review67 L-18: rapid clicks and a replaced screening card share one pendin
   assert.equal(secondRow.children.find(child => child.attrs.role === 'status').textContent, '未找到开放获取的 PDF。');
 });
 
-test('index.html loads the module with the UI polish cache token', () => {
+test('index.html loads the module with a current cache token', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'index.html'), 'utf8');
-  assert.ok(html.includes('./pdf_fetch.js?v=20261112-ui-polish'),
-    'index.html 必须以 ?v=20261112-ui-polish 令牌加载 pdf_fetch.js');
+  const matches = [...html.matchAll(/<script\b[^>]*\ssrc="\.\/pdf_fetch\.js\?v=(\d{8})-[\w-]+"/g)];
+  assert.equal(matches.length, 1, 'index.html 必须加载一个带版本令牌的 pdf_fetch.js');
+  assert.ok(Number(matches[0][1]) >= 20261112, 'pdf_fetch.js 缓存令牌早于 UI polish 版本');
 });

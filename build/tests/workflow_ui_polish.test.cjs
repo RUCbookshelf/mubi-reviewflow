@@ -62,11 +62,22 @@ test('registered workspace drafts participate without being erased by task setup
   assert.equal(vm.runInNewContext('extraDirty()',c),true);unregister();assert.equal(vm.runInNewContext('extraDirty()',c),false);
 });
 
-test('workflow and training prose has genuine Chinese and translated note/maybe labels',()=>{
-  const rows=[],RFLang={register:r=>rows.push(...r)};for(const name of ['workflow_locale.js','pilot_screening_locale.js'])vm.runInNewContext(fs.readFileSync(path.join(front,name),'utf8'),{window:{RFLang},RFLang});
+test('workflow and training prose translates skip controls and preserves historical unsure labels',()=>{
+  const rows=[],RFLang={register:r=>rows.push(...r)};
+  for(const name of ['workflow_locale.js','screening_skip_locale.js','pilot_screening_locale.js'])
+    vm.runInNewContext(fs.readFileSync(path.join(front,name),'utf8'),{window:{RFLang},RFLang});
   assert.equal(rows.some(row=>row[0]===row[1]&&row[0].length>=4),false);
   assert.equal(rows.find(row=>row.aliases?.includes('pilot.note'))[1],'Notes');
-  assert.equal(rows.find(row=>row.aliases?.includes('pilot.decision_maybe'))[1],'Not Sure Now');
+  const skip = rows.find(row=>row.aliases?.includes('pilot.decision_skip'));
+  assert.equal(skip[1], 'Skip for now');
+  assert.ok(skip.aliases.includes('pilot.decision_maybe'));
+  assert.equal(rows.find(row=>row.aliases?.includes('pilot.historical_maybe'))[1],'Not Sure Now');
+  const pending = rows.find(row=>row.aliases?.includes('workflow.skip_pending'));
+  assert.equal(pending.length,10);
+  for(const locale of pending) {
+    assert.match(locale,/\{pending\}/);
+    assert.match(locale,/\{skipped\}/);
+  }
   assert.equal(rows.find(row=>row[0]==='页码')[1],'Page number');
 });
 

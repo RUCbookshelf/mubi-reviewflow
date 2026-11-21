@@ -34,7 +34,13 @@
     more=node('dialog','rfma-more');more.setAttribute('aria-label',text(4));const head=node('header','rfma-sheet-heading');head.append(node('h2','',text(4)),button(text(6),()=>more.close()));more.append(head);
     const links=node('div','rfma-more-links');
     const training=button(tr('筛选训练'),()=>{more.close();q('#rfPilotEntry')?.click();},'btn b-out rfma-training-proxy');links.append(training);
-    for(const info of window.RFNavigation?.pages||[]){if(['home','screen','fulltext','bench'].includes(info.id))continue;links.append(button(tr(info.label),()=>{more.close();go(info.id);}));}
+    for(const info of window.RFNavigation?.pages||[]){
+      if(info.menu===false||['home','screen','fulltext','bench'].includes(info.id))continue;
+      const entry=button(tr(info.label),()=>{more.close();go(info.id);});
+      entry.dataset.rfmaRoute=info.id;
+      if(info.id==='arbitration')entry.hidden=!window.RFArbitrationReader?.available();
+      links.append(entry);
+    }
     links.append(button(tr('工作区与账号'),()=>{more.close();window.RFNavigationSheet?.setOpen(true,{immediate:true});}));
     more.append(links);const prefs=node('div','rfma-preferences');more.append(prefs);
     for(const n of [q('#themeBtn'),q('#rf-app-language'),q('#rf-restart-button')])move(n,prefs);
