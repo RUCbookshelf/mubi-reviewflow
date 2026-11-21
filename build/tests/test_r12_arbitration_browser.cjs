@@ -74,7 +74,15 @@ AU  - Cal
 DO  - 10.9999/r12b.3
 PY  - 2022
 ER  -
+
+TY  - JOUR
+TI  - Study Delta
+AU  - Dee
+DO  - 10.9999/r12b.4
+PY  - 2023
+ER  -
 `;
+const ARTICLE_COUNT = 4;
 
 const failures = [];
 let checks = 0;
@@ -137,6 +145,11 @@ async function prepareInstance(base, { owner, taskName }) {
   let task = (tasks.tasks || []).find(item => item.name === taskName);
   if (!task) task = await requireOk(base, '/api/tasks', { method: 'POST', token, body: { name: taskName } });
   const taskId = task.task_id;
+  if ((await requireOk(base, '/api/runtime')).mode === 'server') {
+    await requireOk(base, `/api/tasks/${taskId}/collaboration/business-role/${account.user.id}`, {
+      method: 'PUT', token, body: { business_role: 'reconciler' },
+    });
+  }
   let articles = await requireOk(base, `/api/tasks/${taskId}/articles`, { token });
   if (!articles.articles || !articles.articles.length) {
     const form = new FormData();
@@ -145,12 +158,12 @@ async function prepareInstance(base, { owner, taskName }) {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       articles = await requireOk(base, `/api/tasks/${taskId}/articles`, { token });
-      if ((articles.articles || []).length >= 3) break;
+      if ((articles.articles || []).length >= ARTICLE_COUNT) break;
       await new Promise(resolve => setTimeout(resolve, 200));
     }
   }
   const keys = (articles.articles || []).map(item => item.zotero_key).sort();
-  if (keys.length < 3) throw new Error(`文献准备不足：${JSON.stringify(articles).slice(0, 300)}`);
+  assert.equal(keys.length, ARTICLE_COUNT, '隔离任务必须恰有四篇合成文献');
   return { token, taskId, keys, userId: account.user && account.user.id };
 }
 
@@ -414,8 +427,8 @@ let TASK_ID = '';
   const s1 = await registerOrLogin(SERVER, 'r12bs1');
   const s2 = await registerOrLogin(SERVER, 'r12bs2');
   const adj = await registerOrLogin(SERVER, 'r12badj');
-  const keys = server.keys;              // 排好序的三篇
-  const K0 = keys[0], K1 = keys[1], K2 = keys[2];
+  const keys = server.keys;
+  const [K0, K1, K2, K3] = keys;
 
   const browser = await chromium.launch({ headless: true });
   let adjPage = null;
@@ -448,8 +461,9 @@ let TASK_ID = '';
     /* ===== 2. 裁决员初筛/复筛页引导 + 结构化 403 ===== */
     await check('2 裁决员初筛页显示引导说明（非裸 403/空白）', async () => {
       adjPage = await openAs(browser, SERVER, adj.token, 'workspace/screen');
-      await waitFor(adjPage, expected => document.querySelector('#scrBody')?.textContent.includes(expected)
-        && S.articles?.length >= 3, '裁决员初筛队列与权限引导就绪', { timeout: 25000, arg: GUIDANCE_ZH });
+      await waitFor(adjPage, expected => document.querySelector('#scrBody')?.textContent.includes(expected.guidance)
+        && S.articles?.length >= expected.count, '裁决员初筛队列与权限引导就绪',
+        { timeout: 25000, arg: { count: ARTICLE_COUNT, guidance: GUIDANCE_ZH } });
       const body = (await adjPage.locator('#scrBody').innerText()).trim();
       assert.ok(body.length > 20, '初筛页不能是空白：' + JSON.stringify(body));
       assert.equal(await adjPage.evaluate(() => S.screeningEnabled), false);
@@ -498,26 +512,27 @@ let TASK_ID = '';
     await check('3 两名筛选员经页面点击做出含冲突的初筛与复筛决定', async () => {
       const s1Page = await openAs(browser, SERVER, s1.token, 'workspace/screen');
       const s2Page = await openAs(browser, SERVER, s2.token, 'workspace/screen');
-      await decideScreenPlan(s1Page, { [K0]: 'include', [K1]: 'include', [K2]: 'include' });
-      await decideScreenPlan(s2Page, { [K0]: 'exclude', [K1]: 'include', [K2]: 'include' });
+      await decideScreenPlan(s1Page, { [K0]: 'include', [K1]: 'include', [K2]: 'include', [K3]: 'include' });
+      await decideScreenPlan(s2Page, { [K0]: 'exclude', [K1]: 'include', [K2]: 'include', [K3]: 'include' });
       const counts = {
         s1: await s1Page.evaluate(() => Object.keys(S.decisions).sort()),
         s2: await s2Page.evaluate(() => Object.keys(S.decisions).sort()),
       };
-      assert.deepEqual(counts.s1, [K0, K1, K2].sort());
-      assert.deepEqual(counts.s2, [K0, K1, K2].sort());
-      /* 独立筛选包含两个阶段：复筛决定也要在「暂停」前完成，否则暂停后
-         复筛按钮只读，stage2 的仲裁路径就无从验证。 */
+      assert.deepEqual(counts.s1, keys);
+      assert.deepEqual(counts.s2, keys);
+      /* K0 初筛有冲突，不能进入复筛。K3 双方初筛纳入，留作单人复筛项。
+         复筛也必须在暂停之前完成。 */
       await nav(s1Page, 'fulltext');
-      await decideFulltextPlan(s1Page, { [K0]: 'include', [K1]: 'exclude', [K2]: 'include' });
+      await decideFulltextPlan(s1Page, { [K1]: 'exclude', [K2]: 'include', [K3]: 'include' });
       await nav(s2Page, 'fulltext');
       await decideFulltextPlan(s2Page, { [K1]: 'include', [K2]: 'exclude' });
-      const ftCounts = {
-        s1: await s1Page.evaluate(() => Object.keys(S.ftDec).sort()),
-        s2: await s2Page.evaluate(() => Object.keys(S.ftDec).sort()),
-      };
-      assert.deepEqual(ftCounts.s1, [K0, K1, K2].sort());
-      assert.deepEqual(ftCounts.s2, [K1, K2].sort());
+      for (const [page, account, expected] of [[s1Page, s1, [K1, K2, K3]], [s2Page, s2, [K1, K2]]]) {
+        const queue = await page.evaluate(() => S.ftQueue.map(item => item.zotero_key).sort());
+        assert.deepEqual(queue, [K1, K2, K3], '复筛队列只应包含初筛终局纳入的文献');
+        assert.deepEqual(await page.evaluate(() => Object.keys(S.ftDec).sort()), expected);
+        const persisted = await requireOk(SERVER, `/api/tasks/${TASK_ID}/stage2/decisions`, { token: account.token });
+        assert.deepEqual(persisted.decisions.map(row => row.zotero_key).sort(), expected);
+      }
       await s1Page.context().close();
       await s2Page.context().close();
     });
@@ -561,7 +576,7 @@ let TASK_ID = '';
       assert.ok(/κ/.test(metrics), '必须显示 κ：' + metrics);
       const body = await adjPage.locator('#confBody').innerText();
       assert.ok(body.includes(K0), '冲突表必须逐条列出文献键');
-      assert.equal(await adjPage.locator('#confBody select').count(), 1, '两名筛选员在三篇上应恰有一条冲突');
+      assert.equal(await adjPage.locator('#confBody select').count(), 1, '两名筛选员在初筛应恰有一条冲突');
       await adjPage.screenshot({ path: path.join(ARTIFACTS, 'r12-merge-loaded.png'), fullPage: true });
     });
 
@@ -592,7 +607,7 @@ let TASK_ID = '';
       const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
       assert.equal(payload.id, stage1RecordId);
       assert.equal(payload.stage, 'stage1');
-      assert.ok(Array.isArray(payload.records) && payload.records.length === 3);
+      assert.deepEqual(payload.records.map(row => row.zotero_key).sort(), keys);
     });
 
     await check('4 刷新后仲裁页状态正确（加载/最近记录仍可用）', async () => {
@@ -622,12 +637,15 @@ let TASK_ID = '';
       await adjPage.locator('#mergeSave').click();
       await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已保存'), 'stage2 保存提示');
       const saved = await adjPage.locator('#mergeSaveStatus').innerText();
-      /* stage2：K1/K2 两处冲突已仲裁；K0 只有 s1 复筛（单人已筛，既非 agree
-         也不可选仲裁）沿用产品既有口径计入「待仲裁」，故剩 1 条。 */
+      /* 两个冲突都已裁决，单人复筛的 K3 仍未决。 */
       assert.match(saved, /仲裁记录 #\d+ 已保存；1 条仍待仲裁/);
       await adjPage.locator('#mergeLatest').click();
       await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('最近记录'), 'stage2 最近记录');
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /最近记录 #\d+：/);
+      const latest = await requireOk(SERVER, `/api/tasks/${TASK_ID}/screening-arbitrations/latest?stage=stage2`,
+        { token: adj.token });
+      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), new RegExp(`最近记录 #${latest.id}：3 条，1 条待仲裁`));
+      assert.deepEqual(Object.fromEntries(latest.records.map(row => [row.zotero_key, row.arbitration_status])),
+        { [K1]: 'adjudicated', [K2]: 'adjudicated', [K3]: 'unresolved' });
       assert.equal(await adjPage.locator('#mergeDownload').evaluate(node => node.hidden), false);
     });
 

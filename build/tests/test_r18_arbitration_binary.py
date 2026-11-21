@@ -82,6 +82,11 @@ class ArbitrationBinaryContractTests(unittest.TestCase):
             "/api/tasks", json={"name": self._testMethodName},
             headers=self.auth()).json()["task_id"]
         self.info = tasks_mod.find_task(self.task, DATA_DIR)
+        owner_id = self.users[0]["user_id"]
+        role_choice = self.client.put(
+            f"/api/tasks/{self.task}/collaboration/business-role/{owner_id}",
+            json={"business_role": "reconciler"}, headers=self.auth())
+        self.assertEqual(role_choice.status_code, 200, role_choice.text)
         for index, role in ((1, "reconciler"), (2, "coder")):
             r = self.client.post(
                 f"/api/tasks/{self.task}/collaboration/invite",
@@ -101,9 +106,8 @@ class ArbitrationBinaryContractTests(unittest.TestCase):
         path = self._screener_db(index)
         if not path.exists():
             path.write_bytes(_TEMPLATE_DB_BYTES)
-        if index == 0:
-            db_mod.upsert_articles(
-                path, [Article(zotero_key=key, title=f"Study {key}") for key in SOCIAL_KEYS], [])
+        db_mod.upsert_articles(
+            path, [Article(zotero_key=key, title=f"Study {key}") for key in SOCIAL_KEYS], [])
         for key, decision in decisions.items():
             db_mod.save_decision(
                 path, key, decision,

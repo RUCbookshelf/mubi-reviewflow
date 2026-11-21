@@ -110,8 +110,8 @@ async function token() {
     catch (error) { console.log('FAIL', name); throw error; }
   };
 
-  const open = async (width) => {
-    const page = await browser.newPage({ viewport: { width, height: HEIGHT } });
+  const open = async (width, options = {}) => {
+    const page = await browser.newPage({ viewport: { width, height: HEIGHT }, ...options });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(sessionToken => sessionStorage.setItem('rf_token', sessionToken),
@@ -192,19 +192,21 @@ async function token() {
 
   await check('F37 复筛页移动端不再常驻桌面键盘提示', async () => {
     for (const width of WIDTHS) {
-      const { page } = await open(width);
-      await gotoPage(page, 'fulltext');
-      const hint = await page.evaluate(() => {
-        const node = [...document.querySelectorAll('.ft-decide .hint')]
-          .find(candidate => candidate.textContent.includes('键盘'));
-        if (!node) return { present: false };
-        return { present: true, display: getComputedStyle(node).display,
-                 visible: node.offsetParent !== null };
-      });
-      assert.equal(hint.visible, false,
-        'F37：' + width + 'px 复筛页仍显示桌面键盘提示（display=' + hint.display + '）');
+      const { page } = await open(width, { hasTouch: true, isMobile: true });
+      await gotoPage(page, 'fulltext', '#ftInc');
+      const hint = page.locator('#ftReasonKeys');
+      await hint.waitFor({ state: 'attached' });
+      assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true,
+        `F37：${width}px 应使用触屏输入条件`);
+      assert.equal(await hint.isVisible(), false, `F37：${width}px 复筛页不得显示桌面键盘提示`);
       await page.close();
     }
+    const { page } = await open(1280);
+    await gotoPage(page, 'fulltext', '#ftInc');
+    const desktopHint = page.locator('#ftReasonKeys');
+    await desktopHint.waitFor({ state: 'visible' });
+    assert.match(await desktopHint.innerText(), /Shift/, 'F37：桌面复筛仍应提示快捷键');
+    await page.close();
   });
 
   /* ---------------- F38 ---------------- */

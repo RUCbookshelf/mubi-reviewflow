@@ -208,7 +208,7 @@ class TestDecisionLabelRendering:
         """旧词「待定」不得成为任何语言里的**可见**结果。
 
         做法：取 DEC_LABEL 的源串与三处被改写的源串，用真引擎语义解析；中文槽
-        必须是规范词，英语槽必须是 Not Sure Now（与同屏「2 Not Sure Now」一致）。
+        必须是规范词，决策标签的英文槽必须是现行的 Uncertain。
         """
         result = _resolve([
             "待定", "2 待定", "待定 {0}", "◐ 待定《{0}》",
@@ -221,9 +221,9 @@ class TestDecisionLabelRendering:
                 f"F23：{probe!r} 的中文槽仍含旧词「待定」：{row['slots'][0]!r}"
             assert "Maybe" not in (row["slots"][1] or ""), \
                 f"F23：{probe!r} 的英文槽仍是旧措辞 Maybe：{row['slots'][1]!r}"
-        # 决策标签本身：中文「暂不确定」、英文 Not Sure Now
+        # 决策标签本身：中文「暂不确定」、英文 Uncertain
         assert result["待定"]["slots"][0] == "暂不确定"
-        assert result["待定"]["slots"][1] == "Not Sure Now"
+        assert result["待定"]["slots"][1] == "Uncertain"
         assert result["2 待定"]["slots"][0] == "2 暂不确定"
 
     def test_rewritten_rows_are_ten_language_complete(self):
