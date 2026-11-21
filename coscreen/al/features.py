@@ -121,16 +121,6 @@ def _is_cjk(ch: str) -> bool:
     )
 
 
-def _is_mark(ch: str) -> bool:
-    """单个字符是否为组合记号（Unicode 类别 ``M*``，含 Mn/Mc/Me）。"""
-    return unicodedata.category(ch)[0] == "M"
-
-
-def _is_word_char(ch: str) -> bool:
-    """单个字符是否为保留字符（Unicode 字母 L* 或数字 N*）。"""
-    return unicodedata.category(ch)[0] in ("L", "N")
-
-
 def _raw_segments(text: str) -> list[str]:
     """把文本切成有序的原始段：英文/数字词（已小写）与 CJK 连续段。
 
@@ -148,20 +138,23 @@ def _raw_segments(text: str) -> list[str]:
                 buf = []
             buf_is_cjk = True
             buf.append(ch)
-        elif _is_mark(ch):
+            continue
+
+        category = unicodedata.category(ch)[0]
+        if category == "M":
             # r9（b03·F2-4）：组合记号不是词边界——NFC 已尽量合并（如
             # "café"），但仍有合法形态留下游离记号（"İ".lower() →
             # "i"+U+0307、NFC 不合并的脚本）。有前文时粘附到当前词元
             # 末尾；孤立记号（无前文）仍作边界丢弃。
             if buf:
                 buf.append(ch)
-        elif _is_word_char(ch):
+        elif category in ("L", "N"):
             if buf and buf_is_cjk:
                 segments.append("".join(buf))
                 buf = []
             buf_is_cjk = False
             buf.append(ch)
-        elif unicodedata.category(ch)[0] in ("P", "S"):
+        elif category in ("P", "S"):
             continue  # 标点/符号：删除、不切词（"co-teaching"→"coteaching"）
         else:
             if buf:  # 空白/控制字符等：切分边界
