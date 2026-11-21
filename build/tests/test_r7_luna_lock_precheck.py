@@ -27,7 +27,7 @@ from pathlib import Path
 import httpx
 
 REPO = Path(__file__).resolve().parents[2]
-PORT_RANGE = range(18810, 18821)  # 任务书指定的空闲端口段
+START_ATTEMPTS = 11
 READY_TIMEOUT = 45.0
 
 #: 属主有效 POST /decisions 体（DecisionIn 最小合法形状）
@@ -40,14 +40,9 @@ OUTSIDER_BODY = json.dumps({"zotero_key": "L01KEY",
 
 
 def _free_port() -> int:
-    for port in PORT_RANGE:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            try:
-                probe.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
-    raise unittest.SkipTest("18810-18820 无空闲端口（双进程探针不可启动）")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 class _SlowBody:
@@ -105,9 +100,9 @@ class LunaLockPrecheckDualProcessTests(unittest.TestCase):
 
     @classmethod
     def _start_uvicorn(cls, env) -> tuple[subprocess.Popen, int, httpx.Client]:
-        """在 18810-18820 段选空闲端口起一个 uvicorn；进程早死/端口被抢则换口重试。"""
+        """选择系统分配的空闲端口启动 uvicorn；进程早死/端口被抢则换口重试。"""
         last_err = ""
-        for _attempt in range(len(list(PORT_RANGE))):
+        for _attempt in range(START_ATTEMPTS):
             port = _free_port()
             errfile = tempfile.NamedTemporaryFile(
                 prefix="rf_luna_l01_uv_", suffix=".log", delete=False)
@@ -118,7 +113,7 @@ class LunaLockPrecheckDualProcessTests(unittest.TestCase):
                 cwd=str(REPO), env=env,
                 stdout=subprocess.DEVNULL, stderr=errfile)
             client = httpx.Client(base_url=f"http://127.0.0.1:{port}",
-                                  timeout=10)
+                                  timeout=10, trust_env=False)
             deadline = time.monotonic() + READY_TIMEOUT
             while True:
                 if proc.poll() is not None:
@@ -130,7 +125,9 @@ class LunaLockPrecheckDualProcessTests(unittest.TestCase):
                     proc.terminate()
                     proc.wait(timeout=10)
                     errfile.close()
-                    last_err = f"uvicorn 端口 {port} {READY_TIMEOUT}s 未就绪"
+                    detail = Path(errfile.name).read_text(
+                        encoding="utf-8", errors="replace")[-1500:]
+                    last_err = f"uvicorn 端口 {port} {READY_TIMEOUT}s 未就绪: {detail}"
                     break
                 try:
                     if client.get("/api/health").status_code == 200:
@@ -149,11 +146,15 @@ class LunaLockPrecheckDualProcessTests(unittest.TestCase):
         env = {**os.environ,
                "COBOOKSHELF_DATA_DIR": cls.data_dir,
                "PYTHONDONTWRITEBYTECODE": "1"}
-        for _ in range(2):
-            proc, port, client = cls._start_uvicorn(env)
-            cls.procs.append(proc)
-            cls.ports.append(port)
-            cls.clients.append(client)
+        try:
+            for _ in range(2):
+                proc, port, client = cls._start_uvicorn(env)
+                cls.procs.append(proc)
+                cls.ports.append(port)
+                cls.clients.append(client)
+        except BaseException:
+            cls.tearDownClass()
+            raise
         # 注册属主与非参与者（开放注册即可取得有效 JWT——攻击者模型同复审）
         cls.tokens = {}
         for name in ("lunaowner1", "lunaoutsider1"):
