@@ -347,9 +347,16 @@ rem setuptools and wheel are installed above; build pure-Python svglib in place.
 rem Keep the exact release dependencies and offline repair wheels.
 "%STAGING%\runtime\python.exe" -m pip check >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_depcheck
-"%STAGING%\runtime\python.exe" -m pip freeze >"%STAGING%\runtime-lock.txt" 2>>"%LOG%"
+rem pip freeze preserves direct file:// origins for bootstrap wheels, which
+rem point at the build machine after installation. List installed versions
+rem instead; pip itself is part of the runtime, not the repair overlay.
+"%STAGING%\runtime\python.exe" -m pip list --format=freeze --exclude pip --disable-pip-version-check >"%STAGING%\runtime-lock.txt" 2>>"%LOG%"
 if errorlevel 1 goto :fail_depcheck
 "%STAGING%\runtime\python.exe" -m pip wheel --no-build-isolation --prefer-binary -r "%STAGING%\runtime-lock.txt" -w "%STAGING%\wheelhouse" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_pip
+rem Verify the actual bundled wheels can resolve every pinned dependency without
+rem consulting installed packages or a package index, as offline repair does.
+"%STAGING%\runtime\python.exe" -m pip install --dry-run --ignore-installed --no-index --find-links "%STAGING%\wheelhouse" -r "%STAGING%\runtime-lock.txt" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_pip
 rem Keep corresponding source for LGPL SVG components alongside their wheels.
 mkdir "%STAGING%\third_party_sources" 2>nul

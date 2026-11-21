@@ -2129,8 +2129,10 @@ def _import_team_provenance(task_dir: Path, task_id: str, owner_id: int,
         from coscreen import db as _cdb
         slug = tasks_mod.slugify_screener(owner_name)
         owner_db = task_dir / f"{slug}.db"
-        if not owner_db.is_file():
-            _cdb.init_db(owner_db)
+        # Existing packages may contain a pre-ledger owner database.  Apply
+        # the same idempotent migration used for a newly created database
+        # before reading its identity.
+        _cdb.init_db(owner_db)
         own = sqlite3.connect(str(owner_db), timeout=15)
         try:
             own.row_factory = sqlite3.Row  # C02 借用合同
