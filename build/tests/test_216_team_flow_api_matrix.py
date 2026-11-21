@@ -35,6 +35,7 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 _UPSERT_LIBRARY = (
     "INSERT INTO team_vote_revision_meta (singleton, format_version,"
@@ -481,6 +482,7 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # M01 mode x role matrix
     # ------------------------------------------------------------------
+    @mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "desktop"})
     def test_m01_mode_and_role_matrix(self):
         uid = self.users
         # (a) desktop team (default mode): task_kind derives from latch/grants.

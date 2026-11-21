@@ -111,7 +111,7 @@ def test_r26i_real_child_flags():
     assert flags["utf8_mode"] == int(os.environ["RF_PROBE_EXPECT_UTF8"]), "utf8_mode"
 '''
 
-VALIDATOR_EXIT3_SOURCE = '''\
+VALIDATOR_EXIT3_SOURCE = b'''\
 """R26-I validator-kind child probe: prints its entry argv[0], then exits 3."""
 import sys
 
