@@ -173,6 +173,13 @@ async function runViewport(browser, origin, viewport) {
     assert.equal(headerAfter.transform, '', `${viewport.width}px：关闭后 header 的内联 transform 必须还原为空`);
     assert.ok(headerAfter.top < headerBefore.top, `${viewport.width}px：关闭后 header 必须回到上方原位`);
 
+    await page.setViewportSize({ ...viewport, width: viewport.width === 1280 ? 390 : 1280 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('#rfOfflineSnapshotBanner').count(), 0,
+      '关闭提示条后跨断点缩放不得重新显示');
+    assert.equal(await page.locator('#authScreen .site-header').evaluate(header => header.style.transform), '',
+      '关闭提示条后跨断点缩放不得再次移动 header');
+
     assert.deepEqual(errors, [], `${viewport.width}px：页面不得有运行时错误`);
   } finally {
     await page.close();
@@ -212,26 +219,52 @@ async function runResize(browser, origin) {
 }
 
 async function runAppLayer(browser, origin) {
-  /* 应用态：条同样压在 #appShell 与 #appMain 的 .top 控制条上。这里直接切换
-     两个层的 display（与 enterApp/logout 的真实写法一致），让模块的观察器
-     与 relayout 走真身，再断言两处顶部控件不被覆盖、关闭后内联 padding 复原。 */
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  async function assertRestored(label) {
+    const restored = await page.evaluate(() => ({
+      shellPad: document.getElementById('appShell').style.paddingTop,
+      mainPad: document.getElementById('appMain').style.paddingTop,
+      sheetTop: document.getElementById('rfNavigationSheet').style.top,
+      bar: !!document.getElementById('rfOfflineSnapshotBanner'),
+    }));
+    assert.deepEqual(restored, { shellPad: '', mainPad: '', sheetTop: '', bar: false }, label);
+  }
   try {
-    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#authScreen', { state: 'visible' });
-    await page.waitForTimeout(200);
-    await page.evaluate(deliverSnapshot);
-    await page.waitForTimeout(120);
-
-    await page.evaluate(() => {
-      document.getElementById('authScreen').style.display = 'none';
-      document.getElementById('appShell').style.display = '';
-      document.getElementById('appMain').style.display = '';
-      document.querySelector('.footer').style.display = '';
+    await page.addInitScript(() => {
+      window.bannerRegistrations = { anchor: 0, resize: 0, online: 0 };
+      window.MutationObserver = class extends window.MutationObserver {
+        observe(target, options) {
+          if (target.id === 'rfNavigationSheet' && options.attributeFilter?.includes('hidden')) {
+            window.bannerRegistrations.anchor++;
+          }
+          return super.observe(target, options);
+        }
+      };
+      const add = window.addEventListener;
+      window.addEventListener = function (type, callback, options) {
+        if (type === 'resize' && callback?.name === 'relayout') window.bannerRegistrations.resize++;
+        if (type === 'online' && callback?.name === 'clearOfflineUi') window.bannerRegistrations.online++;
+        return add.call(this, type, callback, options);
+      };
     });
-    await page.waitForTimeout(150);
+    await page.route(/\/api\/auth\/me$/, route => route.fulfill({
+      json: { username: 'synthetic-pwa-user' },
+    }));
+    await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({
+      json: { tasks: [] },
+    }));
+    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
+    const auth = page.locator('#authScreen');
+    const banner = page.locator('#rfOfflineSnapshotBanner');
+    const sheet = page.locator('#rfNavigationSheet');
+    await auth.waitFor({ state: 'visible' });
+    assert.equal(await sheet.count(), 0, '登录前侧栏开关尚未加载');
+    await page.evaluate(deliverSnapshot);
+    await banner.waitFor({ state: 'visible' });
+    await page.evaluate(() => enterApp());
+    await sheet.waitFor({ state: 'visible' });
 
     const app = await page.evaluate(() => {
       const bar = document.getElementById('rfOfflineSnapshotBanner');
@@ -263,16 +296,7 @@ async function runAppLayer(browser, origin) {
       assert.equal(info.covered, false, `应用态：${id} 不得被提示条盖住`);
     }
 
-    /* 侧栏开关（#rfNavigationSheet）是 fixed;top:8px 的圆钮，层级低于条——
-       同一类「可点入口被盖」缺陷。这里把它也纳进断言：中心点不被条覆盖，
-       且命中测试落回开关本身（= 真实可点）。注意本文件是静态托管、没有登录
-       会话，sidebar_sheet.js 的 setOpen() 会因 loggedIn() 为假而拒绝展开，
-       所以这里不点它、只钉「没被条挡住」这一几何事实。
-       另外：先显出来、等一拍再量——真实路径里 sidebar_sheet.js 的 refresh()
-       也是异步把 hidden 摘掉的，模块靠 MutationObserver 补让位。同 tick 测量
-       会读到让位之前的几何。 */
-    await page.evaluate(() => { document.getElementById('rfNavigationSheet').hidden = false; });
-    await page.waitForTimeout(120);
+    /* 延迟加载的侧栏开关必须由真实可见性切换触发让位。 */
     const fab = await page.evaluate(() => {
       const sheet = document.getElementById('rfNavigationSheet');
       const r = sheet.getBoundingClientRect();
@@ -286,27 +310,43 @@ async function runAppLayer(browser, origin) {
         covered: !!(hit && hit.closest && hit.closest('#rfOfflineSnapshotBanner')),
         centerHitId: hit ? (hit.id || hit.tagName) : null,
         toggleCovered: !!(thit && thit.closest && thit.closest('#rfOfflineSnapshotBanner')),
-        toggleHitId: thit ? (thit.id || thit.tagName) : null,
+        toggleHit: !!(thit && toggle.contains(thit)),
       };
     });
     assert.ok(fab.top >= app.barBottom,
       `应用态：侧栏开关 top=${fab.top} 必须让到条底 ${app.barBottom} 之下`);
     assert.equal(fab.covered, false, '应用态：侧栏开关（#rfNavigationSheet）不得被提示条盖住');
     assert.equal(fab.toggleCovered, false, '应用态：侧栏开关内部按钮不得被提示条盖住');
-    assert.ok(fab.toggleHitId && fab.toggleHitId !== 'rfOfflineSnapshotBanner',
-      `应用态：侧栏开关中心必须命中开关本身（实际命中 ${fab.toggleHitId}）`);
+    assert.equal(fab.toggleHit, true, '应用态：侧栏开关中心必须命中开关本身');
+    assert.deepEqual(await page.evaluate(() => window.bannerRegistrations),
+      { anchor: 1, resize: 1, online: 1 }, '首次离线登录只监听一次');
 
-    await page.evaluate(() => document.getElementById('rfOfflineSnapshotBannerClose').click());
-    const restored = await page.evaluate(() => ({
-      shellPad: document.getElementById('appShell').style.paddingTop,
-      mainPad: document.getElementById('appMain').style.paddingTop,
-      sheetTop: document.getElementById('rfNavigationSheet').style.top,
-      bar: !!document.getElementById('rfOfflineSnapshotBanner'),
+    await page.locator('#rfOfflineSnapshotBannerClose').click();
+    await assertRestored('主动关闭后恢复原布局');
+    await page.evaluate(() => logout(undefined, { force: true }));
+    await auth.waitFor({ state: 'visible' });
+    await sheet.waitFor({ state: 'hidden' });
+    await page.evaluate(deliverSnapshot);
+    await banner.waitFor({ state: 'visible' });
+    await page.evaluate(() => enterApp());
+    await sheet.waitFor({ state: 'visible' });
+    const repeat = await page.evaluate(() => ({
+      top: document.getElementById('rfNavigationSheet').getBoundingClientRect().top,
+      barBottom: document.getElementById('rfOfflineSnapshotBanner').getBoundingClientRect().bottom,
+      registrations: window.bannerRegistrations,
     }));
-    assert.equal(restored.bar, false, '应用态：关闭后提示条必须消失');
-    assert.equal(restored.shellPad, '', '应用态：关闭后侧栏内边距必须还原');
-    assert.equal(restored.mainPad, '', '应用态：关闭后主区内边距必须还原');
-    assert.equal(restored.sheetTop, '', '应用态：关闭后侧栏开关的内联 top 必须还原');
+    assert.ok(repeat.top >= repeat.barBottom, '重新登录后侧栏开关仍在条底下方');
+    assert.deepEqual(repeat.registrations, { anchor: 1, resize: 1, online: 1 }, '重新登录不重复监听');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await assertRestored('恢复联网后恢复原布局');
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await auth.waitFor({ state: 'visible' });
+    await page.evaluate(() => enterApp());
+    await sheet.waitFor({ state: 'visible' });
+    await assertRestored('全新在线登录无需布局偏移');
+    assert.deepEqual(await page.evaluate(() => window.bannerRegistrations),
+      { anchor: 0, resize: 1, online: 1 }, '首次在线登录不监听浮层偏移');
 
     assert.deepEqual(errors, [], '应用态：页面不得有运行时错误');
   } finally {

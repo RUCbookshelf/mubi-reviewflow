@@ -102,6 +102,8 @@
      层级低于条，展开侧栏的入口会被整块盖住——与登录三控件是同一类缺陷。 */
   var TOP_ANCHORED = ['rfNavigationSheet'];
   var topAnchoredBase = {}; /* id -> 原内联 top（通常是空串，位置来自 CSS） */
+  var anchoredObserver = null;
+  var observedAnchors = new WeakSet();
 
   function show() {
     if (typeof document === 'undefined' || !document.body) return;
@@ -236,6 +238,11 @@
       var el = document.getElementById(id);
       if (!el || !el.style) continue;
       if (on) {
+        /* 应用模块延迟创建浮层，浮层可能还隐藏。出现时由同一个观察器补让位。 */
+        if (anchoredObserver && !observedAnchors.has(el)) {
+          anchoredObserver.observe(el, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+          observedAnchors.add(el);
+        }
         if (typeof el.getBoundingClientRect !== 'function') continue;
         var rect = el.getBoundingClientRect();
         if (!rect || !rect.height) continue;      /* 隐藏时不预留 */
@@ -436,20 +443,8 @@
         else { if (snapshotDelivered) showLoginNote(); relayout(); }
       }).observe(host, { attributes: true, attributeFilter: ['style'] });
     }
-    /* 顶部贴合浮层（侧栏开关）常常在条之后才出现/变大（sidebar_sheet.js 的
-       refresh()/rebuild() 会改它的 hidden 与尺寸）：出现时补一次让位，否则
-       它会在条下面露头。自身写 top 也会触发本观察器，但 reserve() 幂等
-       （hasOwnProperty 守卫），不会来回抖。 */
     if (typeof MutationObserver === 'function') {
-      for (var i = 0; i < TOP_ANCHORED.length; i++) {
-        var anchoredEl = document.getElementById(TOP_ANCHORED[i]);
-        if (!anchoredEl) continue;
-        try {
-          new MutationObserver(relayout).observe(anchoredEl, {
-            attributes: true, attributeFilter: ['hidden', 'style', 'class'],
-          });
-        } catch (e) { /* 观察失败不影响其它让位路径 */ }
-      }
+      anchoredObserver = new MutationObserver(relayout);
     }
     if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
     navigator.serviceWorker.addEventListener('message', onMessage);

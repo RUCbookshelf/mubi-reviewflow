@@ -214,7 +214,7 @@ def test_index_v_token_accounting_keeps_mm5_01_green():
     missing = [a for a in per_asset if not (FRONTEND / a).is_file()]
     assert not missing, f"index.html 引用了不存在的文件：{missing!r}"
     assert ("manifest.webmanifest", TOKEN) in pairs, "manifest 链接令牌形态漂移"
-    assert ("offline_banner.js", TOKEN) in pairs, "offline_banner.js 引用令牌形态漂移"
+    assert ("offline_banner.js", "20261122-pwa-banner") in pairs, "offline_banner.js 引用令牌形态漂移"
 
 
 # ---------------------------------------------------------------- manifest 形态

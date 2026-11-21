@@ -52,7 +52,7 @@ const FRONTEND = process.env.RF_W5_FRONTEND
 const VERSION = '20261030-r8-W5PWA1';
 const RUNTIME_CACHE = 'rf-runtime-' + VERSION;
 const SHELL_CACHE = 'rf-shell-' + VERSION;
-const VERSIONED_ASSET = 'offline_banner.js?v=' + VERSION;
+const VERSIONED_ASSET = 'offline_banner.js?v=20261122-pwa-banner';
 const SUBPATH = '/reviewflow/';
 
 const MIME = {
