@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -105,3 +107,119 @@ def test_task_update_reports_and_persists_all_fields(task_client):
     assert body["description"] == persisted["description"] == "New description"
     assert body["archived"] is persisted["archived"] is True
     assert persisted["protocol"] == {"version": 1}
+
+
+@pytest.mark.parametrize("occupied", ["registered", "legacy"])
+def test_create_task_retries_occupied_directory(task_client, monkeypatch, occupied):
+    task_root = tasks.tasks_root(main.DATA_DIR)
+    existing_id = "Conflictingname-0000"
+    if occupied == "registered":
+        monkeypatch.setattr(tasks, "new_task_id", lambda _name: existing_id)
+        created_id, existing_json = _create_task(task_client, "Conflicting name")
+        assert created_id == existing_id
+        original = existing_json.read_bytes()
+    else:
+        existing_json = task_root / existing_id / "task.json"
+        existing_json.parent.mkdir(parents=True)
+        original = None
+    marker = existing_json.with_name("existing.txt")
+    marker.write_bytes(b"existing task content")
+    free_id = "Conflictingname-0001"
+    identifiers = iter((existing_id, free_id))
+    monkeypatch.setattr(tasks, "new_task_id", lambda _name: next(identifiers))
+
+    new_id, new_json = _create_task(task_client, "Conflictingname")
+
+    assert marker.read_bytes() == b"existing task content"
+    if original is None:
+        assert not existing_json.exists()
+    else:
+        assert existing_json.read_bytes() == original
+    assert new_id == free_id
+    assert json.loads(new_json.read_text(encoding="utf-8"))["display_name"] == "Conflictingname"
+
+
+def test_concurrent_same_name_creation_commits_one_task(task_client, monkeypatch):
+    first_at_allocation = Event()
+    second_at_allocation = Event()
+    release_first = Event()
+    original = tasks.new_task_id
+
+    def next_id(name):
+        if first_at_allocation.is_set():
+            second_at_allocation.set()
+        else:
+            first_at_allocation.set()
+            assert release_first.wait(timeout=8)
+        return original(name)
+
+    monkeypatch.setattr(tasks, "new_task_id", next_id)
+    request = {"name": "Same concurrent task"}
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        first = worker.submit(task_client.post, "/api/tasks", json=request)
+        try:
+            assert first_at_allocation.wait(timeout=6)
+            second = worker.submit(task_client.post, "/api/tasks", json=request)
+            second_at_allocation.wait(timeout=1)
+        finally:
+            release_first.set()
+        responses = [first.result(timeout=8), second.result(timeout=8)]
+
+    assert sorted(item.status_code for item in responses) == [201, 409]
+    assert len(tasks.list_tasks(main.DATA_DIR)) == 1
+
+
+def test_create_and_rename_cannot_commit_same_name(task_client, monkeypatch):
+    existing_id, original_path = _create_task(task_client, "Existing task")
+    original_file = original_path.read_bytes()
+    creating_at_allocation = Event()
+    rename_at_write = Event()
+    release_create = Event()
+    original_new_id = tasks.new_task_id
+    original_write = tasks._write_task_json
+
+    def next_id(name):
+        creating_at_allocation.set()
+        assert release_create.wait(timeout=8)
+        return original_new_id(name)
+
+    def track_write(directory, payload):
+        if directory == original_path.parent and payload["display_name"] == "Contested task":
+            rename_at_write.set()
+        return original_write(directory, payload)
+
+    monkeypatch.setattr(tasks, "new_task_id", next_id)
+    monkeypatch.setattr(tasks, "_write_task_json", track_write)
+    request = {"name": "Contested task"}
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        create = worker.submit(task_client.post, "/api/tasks", json=request)
+        try:
+            assert creating_at_allocation.wait(timeout=6)
+            rename = worker.submit(task_client.put, f"/api/tasks/{existing_id}", json=request)
+            rename_at_write.wait(timeout=1)
+        finally:
+            release_create.set()
+        assert create.result(timeout=8).status_code == 201
+        assert rename.result(timeout=8).status_code == 409
+
+    assert original_path.read_bytes() == original_file
+    assert sum(task.display_name == request["name"] for task in tasks.list_tasks(main.DATA_DIR)) == 1
+
+
+def test_create_task_failed_metadata_write_releases_new_directory(task_client, monkeypatch):
+    task_root = tasks.tasks_root(main.DATA_DIR)
+    task_path = task_root / "Retrytask-0000"
+    monkeypatch.setattr(tasks, "new_task_id", lambda _name: task_path.name)
+    original = os.replace
+
+    def refuse_task_json(source, target):
+        if Path(target) == task_path / "task.json":
+            raise PermissionError("Unable to create task metadata")
+        return original(source, target)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(os, "replace", refuse_task_json)
+        response = task_client.post("/api/tasks", json={"name": "Retry task"})
+    assert response.status_code == 500
+    assert not task_path.exists()
+    assert _create_task(task_client, "Retry task")[0] == task_path.name

@@ -362,6 +362,11 @@ def similar_task_names(
 # 注册表 CRUD
 # ---------------------------------------------------------------------------
 
+# Name checks and publication must be serialized across tasks in the backend process.
+_TASK_REGISTRY_LOCK = threading.Lock()
+_TASK_ID_ALLOCATION_ATTEMPTS = 16
+
+
 def create_task(
     name: str, description: str = "", data_dir: str | Path = "data"
 ) -> TaskInfo:
@@ -374,22 +379,42 @@ def create_task(
     clean = (name or "").strip()
     if not clean or not sanitize_component(clean, ""):
         raise ValueError("任务名不能为空。")
-    for info in list_tasks(data_dir, include_archived=True):
-        if info.display_name.strip() == clean:
-            raise ValueError(f"已有同名任务：{info.display_name}")
-    task_id = new_task_id(clean)
-    task_dir = tasks_root(data_dir) / task_id
-    task_dir.mkdir(parents=True, exist_ok=True)
-    info = TaskInfo(
-        task_id=task_id,
-        dir=task_dir,
-        display_name=clean,
-        description=(description or "").strip(),
-        created_at=_now_iso(),
-        last_used_at=_now_iso(),
-    )
-    _write_task_json(task_dir, _json_payload(info))
-    return info
+    clean_description = (description or "").strip()
+    with _TASK_REGISTRY_LOCK:
+        for other in list_tasks(data_dir, include_archived=True):
+            if other.display_name.strip() == clean:
+                raise ValueError(f"已有同名任务：{other.display_name}")
+
+        root = tasks_root(data_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        for _ in range(_TASK_ID_ALLOCATION_ATTEMPTS):
+            task_id = new_task_id(clean)
+            task_dir = root / task_id
+            try:
+                task_dir.mkdir()
+            except FileExistsError:
+                continue
+            break
+        else:
+            raise FileExistsError("Could not allocate a unique task directory")
+
+        try:
+            info = TaskInfo(
+                task_id=task_id,
+                dir=task_dir,
+                display_name=clean,
+                description=clean_description,
+                created_at=_now_iso(),
+                last_used_at=_now_iso(),
+            )
+            _write_task_json(task_dir, _json_payload(info))
+        except BaseException:
+            try:
+                task_dir.rmdir()
+            except OSError:
+                _LOG.warning("Unable to remove empty task directory %s", task_dir, exc_info=True)
+            raise
+        return info
 
 
 def _json_payload(info: TaskInfo) -> dict:
@@ -451,13 +476,6 @@ def update_task_metadata(
     archived: bool | None = None,
 ) -> TaskInfo:
     """Apply the selected metadata fields in one atomic task.json replacement."""
-    if name is not None:
-        name = name.strip()
-        if not name:
-            raise ValueError("任务名不能为空。")
-        for other in list_tasks(data_dir, include_archived=True):
-            if other.task_id != task_id and other.display_name.strip() == name:
-                raise ValueError(f"已有同名任务：{other.display_name}")
 
     def apply(info: TaskInfo) -> None:
         if name is not None:
@@ -467,7 +485,17 @@ def update_task_metadata(
         if archived is not None:
             info.archived = archived
 
-    return _mutate_task(task_id, data_dir, apply)
+    if name is None:
+        return _mutate_task(task_id, data_dir, apply)
+
+    name = name.strip()
+    if not name:
+        raise ValueError("任务名不能为空。")
+    with _TASK_REGISTRY_LOCK:
+        for other in list_tasks(data_dir, include_archived=True):
+            if other.task_id != task_id and other.display_name.strip() == name:
+                raise ValueError(f"已有同名任务：{other.display_name}")
+        return _mutate_task(task_id, data_dir, apply)
 
 
 def archive_task(
