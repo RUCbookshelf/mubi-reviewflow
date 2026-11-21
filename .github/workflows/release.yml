@@ -45,6 +45,8 @@ jobs:
           # L-03：构建/测试作业不需要凭据——不把令牌留进本地 git 配置
           #（后续 pip 安装/pytest/校验器执行的代码一律拿不到写凭据）。
           persist-credentials: false
+          # Static validators compare selected behavior with pinned historical Git objects.
+          fetch-depth: 0
       - name: Read application version
         shell: bash
         run: echo "APP_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"

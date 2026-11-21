@@ -4,10 +4,8 @@ Five P23-named tests over the **real** app routes: real HTTP via TestClient,
 real team building (移植 test_216_member_write_routes.py=1993c128 的真实建队
 配方：业务角色单选/P04 ledger/F1 facts/F2 registry+真 source token/协议行
 create_task hook——零 mock), real member_vote seeding through the P15/P16
-mutate routes. The product under test is the box candidate
-custom_backend/review_workflow_api.py (P15 基线 62e203fd + P23 keyed 读服务),
-loaded via sys.modules pre-registration (P03 candidate4 装载协议) before
-custom_backend.main imports it.
+mutate routes. The application loads the checked-out P23 keyed reader through
+its normal imports.
 
 工单锚（逐字）：assert set(payload['items_by_key']) | set(payload['item_errors'])
 == set(requested_keys)。
@@ -19,11 +17,9 @@ from __future__ import annotations
 import importlib
 import json
 import sqlite3
-import sys
 import unittest
 import uuid
 from contextlib import closing
-from pathlib import Path
 
 K_DONE = "P23DONE"      # 双必需筛选人 screen+fulltext 双 include → 编码开闸
 K_OPEN = "P23OPEN"      # 双必需筛选人 screen include（stage1 完成）、fulltext 开放
@@ -53,26 +49,13 @@ def _close_quietly(conn):
 class TeamReadRoutesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # 装载协议（P03 candidate4）：候选 review_workflow_api 先注册进
-        # sys.modules，再 import custom_backend.main——主模块 from-import 绑定
-        # 到候选字节（主仓其余消费面按集成版解析）。
-        import custom_backend  # noqa: F401  (package init first)
-        cand = Path(__file__).resolve().parents[2] / "candidate" / \
-            "custom_backend" / "review_workflow_api.py"
-        cls._cand_path = cand
-        spec = importlib.util.spec_from_file_location(
-            "custom_backend.review_workflow_api", cand)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["custom_backend.review_workflow_api"] = module
-        spec.loader.exec_module(module)
-        cls.rwf = module
-
         from fastapi.testclient import TestClient
         from custom_backend import auth as auth_mod
         from custom_backend import main as main_mod
 
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
+        cls.addClassCleanup(cls.client.__exit__, None, None, None)
         cls.main_mod = main_mod
         cls.users = {}
         for name in ("p23owner", "p23screener", "p23coder"):
@@ -83,10 +66,6 @@ class TeamReadRoutesTests(unittest.TestCase):
                     user["id"], user["username"])}
         cls._team_task()
         cls._solo_task()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
 
     @classmethod
     def _auth(cls, name):

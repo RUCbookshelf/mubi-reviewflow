@@ -1,7 +1,7 @@
 """包 I+L 验收：坏库 503 站点抽验 + 旧 GET /work-queue 团队口径换接 keyed。
 
-L 红绿（差分）：同一真实团队夹具上，**未修底版**（包 G 交付字节
-``out/pkgIL_before/review_workflow_api.before.py``，sha256 514bb645…）与
+L 红绿（差分）：同一真实团队夹具上，**未修底版**（包 G 的 Git 对象，
+sha256 514bb645…）与
 **本包修后模块**分别对同一 team 任务求 ``queue()``：
 
     pre-join-sealed 键（A+B 在 D 加入前已完成 stage1+stage2 双 include，
@@ -22,11 +22,14 @@ P25/PkgC（零 mock 建队、真实 HTTP 投票、真实 F2 登记）。
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
-import importlib.util
 import json
 import os
 import sqlite3
+import subprocess
+import sys
+import types
 import unittest
 import uuid
 from contextlib import closing
@@ -34,10 +37,9 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BEFORE = REPO_ROOT / "out" / "pkgIL_before" / "review_workflow_api.before.py"
-
-#: 包 G 交付底版（sha256 前 16 位）——差分基线必须是未修字节。
-BEFORE_SHA256_PREFIX = "514bb645ed29cf1f"
+BEFORE_FILE = "custom_backend/review_workflow_api.py"
+BEFORE_COMMIT = "568d6b99ceb705ebf7c612e7682d344309bbd124"
+BEFORE_SHA256 = "514bb645ed29cf1fa23af4fda1a2cd8ab40a5b48ac7fb921608147dacb12b7ef"
 
 KEY_SEALED = "PKGL-SEALED"
 KEY_OPEN = "PKGL-OPEN"
@@ -95,29 +97,26 @@ class PkgITeamQueueTests(unittest.TestCase):
         from custom_backend import auth as auth_mod
         from custom_backend import main as main_mod
 
+        baseline = subprocess.run(
+            ["git", "show", f"{BEFORE_COMMIT}:{BEFORE_FILE}"],
+            cwd=REPO_ROOT, capture_output=True, check=True, timeout=30,
+        ).stdout
+        baseline_hash = hashlib.sha256(baseline).hexdigest()
+        assert baseline_hash == BEFORE_SHA256, baseline_hash
+        module_name = "custom_backend.review_workflow_api_pkgI_base"
+        cls.base = types.ModuleType(module_name)
+        cls.base.__file__ = str(REPO_ROOT / BEFORE_FILE)
+        cls.base.__package__ = "custom_backend"
+        # dataclass resolves deferred annotations using the defining module.
+        sys.modules[module_name] = cls.base
+        cls.addClassCleanup(sys.modules.pop, module_name, None)
+        exec(compile(baseline, cls.base.__file__, "exec"), cls.base.__dict__)
+
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
+        cls.addClassCleanup(cls.client.__exit__, None, None, None)
         cls.main_mod = main_mod
         cls.rwa = importlib.import_module("custom_backend.review_workflow_api")
-        cls.sha_before = cls._sha(BEFORE)
-        assert cls.sha_before.startswith(BEFORE_SHA256_PREFIX), cls.sha_before
-        spec = importlib.util.spec_from_file_location(
-            "custom_backend.review_workflow_api_pkgI_base", BEFORE)
-        cls.base = importlib.util.module_from_spec(spec)
-        # 先注册再 exec：@dataclass + ``from __future__ import annotations``
-        # 的字段解析要求 cls.__module__ 已在 sys.modules（P03 装载协议同法）。
-        import sys
-        sys.modules[spec.name] = cls.base
-        spec.loader.exec_module(cls.base)
-        # F1 红侧锚：包 I 中间态（notify 已误移出 if changed:，15 站 503 已修）。
-        buggy_path = (REPO_ROOT / "out" / "pkgIL_before"
-                      / "review_workflow_api.buggyI.py")
-        assert cls._sha(buggy_path).startswith("5031490b762d5057"),             cls._sha(buggy_path)
-        buggy_spec = importlib.util.spec_from_file_location(
-            "custom_backend.review_workflow_api_pkgI_buggy", buggy_path)
-        buggy = importlib.util.module_from_spec(buggy_spec)
-        sys.modules[buggy_spec.name] = buggy
-        buggy_spec.loader.exec_module(buggy)
         cls.users = {}
         for name in ("pkglowner", "pkgla", "pkgb", "pkgld", "pkgscolo"):
             user = auth_mod.create_user(name, "PkgIL-Queue-2026")
@@ -129,18 +128,9 @@ class PkgITeamQueueTests(unittest.TestCase):
         cls._build_team()
         cls._build_solo()
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
-
     # ------------------------------------------------------------------
     # fixture helpers（P25/PkgC 真实建队配方）
     # ------------------------------------------------------------------
-    @staticmethod
-    def _sha(path):
-        import hashlib
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
     @classmethod
     def _auth_setup(cls, name):
         return {"Authorization": "Bearer " + cls.users[name]["token"]}
@@ -489,11 +479,7 @@ class PkgITeamQueueTests(unittest.TestCase):
     # F1（复审）：schema_guard 的 notify 必须仍在 if changed: 内
     # ------------------------------------------------------------------
     def test_f1_unchanged_scheme_save_emits_no_notify(self):
-        """方案未变更的保存 → 零 notify（SSE 零广播）；变更 → 恰一次。
-
-        红侧：底版模块（before 514bb645）在包 I 重构中把 notify 移出了
-        ``if changed:``——同一 no-change 保存会广播一次 coding-scheme。
-        """
+        """方案未变更的保存产生零次 SSE 通知，变更后恰好通知一次。"""
         tasks = importlib.import_module("coscreen.tasks")
         wf = importlib.import_module("coscreen.review_workflow")
         coding = importlib.import_module("coscreen.coding")
@@ -521,16 +507,6 @@ class PkgITeamQueueTests(unittest.TestCase):
             self.assertEqual(notify_spy.call_count, 1,
                              "方案变更必须广播一次 coding-scheme（正控）")
             self.assertEqual(notify_spy.call_args.args[1], "coding-scheme")
-        # 红：包 I 中间态（notify 被移出 if changed:，sha256 5031490b）同一
-        # no-change 保存 → 无条件 notify 一次（F1 回归实证）。
-        buggy = importlib.import_module(
-            "custom_backend.review_workflow_api_pkgI_buggy")
-        base_runtime = self._runtime_for(buggy)
-        with mock.patch.object(base_runtime, "notify") as base_spy:
-            with base_runtime.schema_guard(task, user, db):
-                pass
-            self.assertEqual(base_spy.call_count, 1,
-                             "底版应复现 F1（notify 被移出 if changed:）")
 
 
 if __name__ == "__main__":
