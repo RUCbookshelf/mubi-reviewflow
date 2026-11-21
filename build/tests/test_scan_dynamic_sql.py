@@ -161,7 +161,7 @@ SCANNER = _load_scanner()
 #:   re-key 流程随正（这两文件当前无白名单条目，若落地后新增命中需另行 triage）。
 EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
-    ("custom_backend/import_review_actions.py", 163),
+    ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 324),
     ("custom_backend/research_trace_api.py", 360),
     ("custom_backend/research_trace_api.py", 382),

@@ -5,7 +5,7 @@
 # 2026-11-20 SQLGATE 对齐包起：白名单内登记即视为「定性依据在册」——历史条目
 # 对应源码处另有注释；本包新增的 52 条按「不触产品 .py」约束只在此处逐条写
 # 定性依据（源码注释随下次触碰该文件时补记）。
-custom_backend/import_review_actions.py:163#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:324#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:360#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
 custom_backend/research_trace_api.py:382#跨库 UNION ALL 分支数随 store 数变化且分支内 schema 为 ATTACH 标识符；数据过滤值全部为 ? 参数
