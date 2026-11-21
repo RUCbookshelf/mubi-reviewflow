@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import uuid
 from contextlib import closing
 from typing import Any, Callable
@@ -230,6 +231,18 @@ def _team_typed_unavailable_http(exc: Exception) -> HTTPException | None:
     return None
 
 
+def _prepare_team_coding_storage(path) -> None:
+    """Prepare the authorized target before the retained transaction borrows it."""
+    from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+
+    try:
+        coding_consensus.prepare_coding_consensus_storage(path, existing_only=True)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        unavailable = TeamFlowUnavailableError(
+            "collab_unreadable", detail="Cannot prepare the team's coding storage.")
+        raise _team_typed_unavailable_http(unavailable) from exc
+
+
 def _freeze_item_keys_prewindow(path, consensus_ids) -> tuple[str, ...]:
     """freeze 的纯读预解析（窗口外，只读连接）：consensus ID → 条目键域。
 
@@ -377,6 +390,7 @@ def register_coding_consensus_routes(
 
         operation = TeamOperation(name="coding_rater_submit", stage="coding",
                                   expected_version=body.expected_policy_version)
+        _prepare_team_coding_storage(path)
 
         def writer(ctx):
             inputs = ctx.write_inputs
@@ -390,11 +404,20 @@ def register_coding_consensus_routes(
                 raise HTTPException(409, {'code': 'coding_evidence_required',
                     'missing_evidence': evidence['missing_evidence'], 'mapping_issues': evidence['mapping_issues'],
                     'workflow_settings': runtime.settings(ctx)})
+            trace = trace_context_factory(info, user) if trace_context_factory else None
+            if trace is not None:
+                from coscreen.research_trace import is_recording
+
+                # The Trace settings endpoint controls the shared owner store. An
+                # existing collaboration recorder must also be active for this actor.
+                if not (is_recording(inputs.owner_conn, trace, "coding")
+                        and is_recording(inputs.collab_conn, trace, "coding")):
+                    trace = None
             return coding_consensus.append_rater_record(
                 path, item_key=body.item_key, field_key=body.field_key, rater_id=actor_id,
                 value=body.value, source={**body.source, "_reviewflow_field": field} if field else body.source,
                 rationale=body.rationale,
-                trace_context=trace_context_factory(info, user) if trace_context_factory else None,
+                trace_context=trace,
                 conn=inputs.collab_conn)  # 与检查/提交目标同一保留连接，不重连
 
         try:
@@ -477,6 +500,7 @@ def register_coding_consensus_routes(
 
             operation = TeamOperation(name="coding_consensus_append",
                                       stage="coding")
+            _prepare_team_coding_storage(path)
 
             def writer(ctx):
                 inputs = ctx.write_inputs

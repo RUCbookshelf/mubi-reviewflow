@@ -179,7 +179,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
     # coscreen/coding_consensus.py（固定 _SCHEMA 常量）
-    ("coscreen/coding_consensus.py", 162),
+    ("coscreen/coding_consensus.py", 174),
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
     ("coscreen/research_trace.py", 366),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）

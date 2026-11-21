@@ -102,6 +102,15 @@ BEFORE DELETE ON coding_freezes BEGIN
 END;
 """
 
+_CODING_TABLES = (
+    "coding_rater_records", "coding_consensus_records", "coding_consensus_sources", "coding_freezes",
+)
+_CODING_SCHEMA_OBJECTS = (
+    {("table", name) for name in _CODING_TABLES}
+    | {("trigger", f"{name}_no_{verb}") for name in _CODING_TABLES for verb in ("update", "delete")}
+    | {("index", "idx_coding_rater_records_cell"), ("index", "idx_coding_consensus_cell")}
+)
+
 
 def _connect(path: StrPath) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=30)
@@ -150,21 +159,19 @@ def _write(path: StrPath) -> Iterator[sqlite3.Connection]:
             raise
 
 
-def prepare_coding_consensus_storage(db: StrPath) -> None:
-    """Prepare the original schema in a short owned connection before the write window."""
-    with closing(sqlite3.connect(db, timeout=30)) as conn:
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA journal_mode=WAL")
-        try:
-            # executescript ends any pending transaction before running its text;
-            # BEGIN must be in that text so all original DDL shares this transaction.
-            conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
-            conn.commit()
-        except BaseException:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
+def prepare_coding_consensus_storage(
+    db: StrPath, *, existing_only: bool = False,
+) -> None:
+    """Prepare the schema before the write window without owning its transaction."""
+    target = Path(db).resolve().as_uri() + "?mode=rw" if existing_only else db
+    with closing(sqlite3.connect(target, timeout=30, uri=existing_only)) as conn:
+        objects = set(conn.execute("SELECT type,name FROM sqlite_master"))
+        if not _CODING_SCHEMA_OBJECTS.issubset(objects):
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA journal_mode=WAL")
+            with conn:
+                # executescript commits a pending transaction before running its text.
+                conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
 
 
 @contextmanager

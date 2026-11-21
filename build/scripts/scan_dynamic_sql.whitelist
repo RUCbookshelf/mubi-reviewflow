@@ -40,7 +40,7 @@ custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固
 # 若其后续落地产生新命中，按届时时点另行 triage）。
 # ============================================================================
 # ---- coscreen/coding_consensus.py：固定 schema 常量 ----
-coscreen/coding_consensus.py:162#executescript 不支持参数绑定；脚本为模块级固定 _SCHEMA 字面量常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
+coscreen/coding_consensus.py:174#executescript 不支持参数绑定；脚本为模块级固定 _SCHEMA 字面量常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- coscreen/db.py：超长键迁移（表/列来自本库 sqlite_master 内部元数据）----
 coscreen/db.py:1430#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
 # ---- coscreen/research_trace.py：固定必备列映射 ----
