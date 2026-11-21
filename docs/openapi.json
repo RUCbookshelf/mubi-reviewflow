@@ -910,6 +910,20 @@
         "title": "BulkItem",
         "type": "object"
       },
+      "BusinessRoleIn": {
+        "description": "单一有效业务角色配置（2.1.6 FLOW II-A；属主管理门下 PUT）。\n\nfix-r1 R11：非法字符串（空串/空白/超长/未知值）一律由端点返回 400\n``team.role.invalid``，不设 Literal/min/max 让 pydantic 提前 422；非字符串/\n缺失＝畸形载荷仍 422（StrictStr）。",
+        "properties": {
+          "business_role": {
+            "title": "Business Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "business_role"
+        ],
+        "title": "BusinessRoleIn",
+        "type": "object"
+      },
       "CandidateBody": {
         "properties": {
           "ai_suggestion_id": {
@@ -3531,6 +3545,24 @@
           "key"
         ],
         "title": "KeyPutIn",
+        "type": "object"
+      },
+      "KeyedItemsIn": {
+        "description": "P23 统一 keyed 读服务请求体（队列/详情/计数同一入口）。\n\n不新增任意接受域上限（C02）：服务端按 200 键/块分页派生。",
+        "properties": {
+          "zotero_keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Zotero Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "zotero_keys"
+        ],
+        "title": "KeyedItemsIn",
         "type": "object"
       },
       "LivingReviewAutoIn": {
@@ -7718,6 +7750,106 @@
         "title": "TaskUpdateIn",
         "type": "object"
       },
+      "TeamDecideIn": {
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "",
+            "title": "Decision"
+          },
+          "expected_key_version": {
+            "maxLength": 128,
+            "minLength": 0,
+            "title": "Expected Key Version",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "stage": {
+            "enum": [
+              "stage1",
+              "stage2"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "zotero_key": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Zotero Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "zotero_key",
+          "expected_key_version"
+        ],
+        "title": "TeamDecideIn",
+        "type": "object"
+      },
+      "TeamFinishIn": {
+        "properties": {
+          "expected_key_versions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Key Versions"
+          },
+          "item_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Keys"
+          },
+          "stage": {
+            "enum": [
+              "stage1",
+              "stage2"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "TeamFinishIn",
+        "type": "object"
+      },
       "TitleDuplicateDecisionIn": {
         "properties": {
           "decision": {
@@ -8445,6 +8577,31 @@
         "title": "SettingsIn",
         "type": "object"
       },
+      "custom_backend__pilot_screening_api__SkipIn": {
+        "description": "训练「暂时跳过」请求体（裁定 #2/#3）：条目键 + 可选前值校验。",
+        "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "zotero_key": {
+            "title": "Zotero Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zotero_key"
+        ],
+        "title": "SkipIn",
+        "type": "object"
+      },
       "custom_backend__report_evidence_api__UndoIn": {
         "additionalProperties": false,
         "properties": {
@@ -8486,6 +8643,22 @@
           "stages"
         ],
         "title": "SettingsIn",
+        "type": "object"
+      },
+      "custom_backend__review_workflow_api__SkipIn": {
+        "description": "「暂时跳过」端点请求体（正式筛选；zotero_key 约束与 DecisionIn 一致）。",
+        "properties": {
+          "zotero_key": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Zotero Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zotero_key"
+        ],
+        "title": "SkipIn",
         "type": "object"
       },
       "custom_backend__workspace_undo_api__UndoIn": {
@@ -22032,6 +22205,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -22799,6 +22989,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -22862,6 +23069,23 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23015,6 +23239,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -23094,6 +23335,23 @@
                 }
               ],
               "title": "Screener"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23232,6 +23490,158 @@
         "summary": "Coding Values For"
       }
     },
+    "/api/tasks/{task_id}/collaboration/business-role": {
+      "get": {
+        "description": "单一有效业务角色清单（2.1.6 FLOW II-A；属主管理门，纯读不建表）。\n\n属主与全部当前 grant 持有者逐人给出有效角色派生（choice/grant/未配置/\n冲突）与 grants 来源；已移除者的残留 choice 不出现（choice 不授成员权）。",
+        "operationId": "collaboration_business_roles_api_tasks__task_id__collaboration_business_role_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Collaboration Business Roles Api Tasks  Task Id  Collaboration Business Role Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collaboration Business Roles"
+      }
+    },
+    "/api/tasks/{task_id}/collaboration/business-role/{target_user_id}": {
+      "put": {
+        "description": "配置单一有效业务角色（属主管理门；单事务原子互斥 + append-only 审计）。\n\n- 目标须为属主本人或当前 grant 持有者——choice 不授予已移除/未知账号\n  成员权（400 team.role.invalid，params.participant 区分）；\n- 成员切换到尚无 grant 的角色=本次显式授权：同一事务补齐 grant+choice+\n  审计，旧 grant 保留为历史但不再绕过有效单选；\n- 属主选择 reconciler 后可经成员参与开关端点配置自己的开关（同角色同权）；\n- SSE 向全部参与者广播 team-role-changed（canonical task_id）；\n- fix-r1 R7：desktop 已确认 team 可达（desktop_team_ok）；fix-r1 R11：\n  非法 business_role 字符串（空串/空白/超长/未知值）端点 400\n  ``team.role.invalid``（回显截断至 64 字符），非字符串/缺失 422。\n- P18：team 任务统一经 P14 协调器（business-role→business_role 归并）；\n  owner 未选业务角色时配置仍可用（协调器不要求既有 choice）；旧路径对\n  非 team 任务原样保留。",
+        "operationId": "collaboration_set_business_role_api_tasks__task_id__collaboration_business_role__target_user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_user_id",
+            "required": true,
+            "schema": {
+              "title": "Target User Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessRoleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Collaboration Set Business Role Api Tasks  Task Id  Collaboration Business Role  Target User Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collaboration Set Business Role"
+      }
+    },
     "/api/tasks/{task_id}/collaboration/invite": {
       "post": {
         "operationId": "collaboration_invite_api_tasks__task_id__collaboration_invite_post",
@@ -23243,6 +23653,23 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23301,7 +23728,7 @@
     },
     "/api/tasks/{task_id}/collaboration/members/{target_user_id}/screening": {
       "put": {
-        "description": "负责人按成员开关裁决员的初筛/复筛参与权（R2）。\n\n仅属主可写（`_collaboration_owner_store`：非属主 403、desktop 404、\nlegacy 409）；目标无 reconciler 授权 -> 400。写操作留痕（updated_by/\nupdated_at）。异常口径对齐协作模块：锁/读失败 503、永久损坏交全局处理器。",
+        "description": "负责人按成员开关裁决员的初筛/复筛参与权（R2）。\n\n仅属主可写（`_collaboration_owner_store`：非属主 403、legacy 409；\nfix-r1 R7：desktop 已确认 team 可达；desktop 非 team 404）；目标无\nreconciler 授权 -> 400。写操作留痕（updated_by/updated_at）。fix-r1 R5：\n写入与筛选业务写共享 canonical task 锁（write_guard 同锁），消灭\n\"检查后关参与、在途筛选写仍落盘\"窗口。异常口径对齐协作模块：锁/读失败\n503、永久损坏交全局处理器。\n\nP18：team 任务统一经 P14 协调器（screening-toggle→toggle 归并）；旧维护\n路径对非 team 任务原样保留。",
         "operationId": "collaboration_set_member_screening_api_tasks__task_id__collaboration_members__target_user_id__screening_put",
         "parameters": [
           {
@@ -23320,6 +23747,23 @@
             "schema": {
               "title": "Target User Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23502,6 +23946,146 @@
         "summary": "Collaboration Repair Store"
       }
     },
+    "/api/tasks/{task_id}/collaboration/repair/force-remove": {
+      "post": {
+        "description": "R3：证据不可确认的强制移除（confirm 危险操作 + 零伪造审计）。",
+        "operationId": "repair_force_remove_api_tasks__task_id__collaboration_repair_force_remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Repair Force Remove Api Tasks  Task Id  Collaboration Repair Force Remove Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repair Force Remove"
+      }
+    },
+    "/api/tasks/{task_id}/collaboration/repair/seal-conflict": {
+      "post": {
+        "description": "R6：冲突 seal 修复（选权威 seal 归档另一枚 + receipt 审计）。",
+        "operationId": "repair_seal_conflict_api_tasks__task_id__collaboration_repair_seal_conflict_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Repair Seal Conflict Api Tasks  Task Id  Collaboration Repair Seal Conflict Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repair Seal Conflict"
+      }
+    },
     "/api/tasks/{task_id}/collaboration/roles": {
       "get": {
         "operationId": "collaboration_roles_api_tasks__task_id__collaboration_roles_get",
@@ -23568,6 +24152,23 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23657,6 +24258,23 @@
               ],
               "title": "Role",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -23859,6 +24477,23 @@
                 }
               ],
               "title": "Screener"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -25394,6 +26029,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -25486,6 +26138,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -25563,6 +26232,23 @@
                 }
               ],
               "title": "Screener"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
             }
           },
           {
@@ -28644,6 +29330,82 @@
         "summary": "Pilot My Attempt Item"
       }
     },
+    "/api/tasks/{task_id}/pilot/sets/{set_id}/my-attempt/skip": {
+      "post": {
+        "operationId": "pilot_my_attempt_skip_api_tasks__task_id__pilot_sets__set_id__my_attempt_skip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/custom_backend__pilot_screening_api__SkipIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pilot My Attempt Skip Api Tasks  Task Id  Pilot Sets  Set Id  My Attempt Skip Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pilot My Attempt Skip"
+      }
+    },
     "/api/tasks/{task_id}/pilot/sets/{set_id}/my-attempt/submit": {
       "post": {
         "operationId": "pilot_my_attempt_submit_api_tasks__task_id__pilot_sets__set_id__my_attempt_submit_post",
@@ -28850,6 +29612,136 @@
           }
         },
         "summary": "Pilot My Result Enter"
+      }
+    },
+    "/api/tasks/{task_id}/pilot/sets/{set_id}/my-review": {
+      "get": {
+        "description": "复盘载荷：门槛/可见性完全沿用 my-result 口径（只认本人首次交卷，\n未交卷 409；参与者读权限；成员互不可见——载荷只含本人数据）。",
+        "operationId": "pilot_my_review_api_tasks__task_id__pilot_sets__set_id__my_review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pilot My Review Api Tasks  Task Id  Pilot Sets  Set Id  My Review Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pilot My Review"
+      }
+    },
+    "/api/tasks/{task_id}/pilot/sets/{set_id}/my-review/export": {
+      "get": {
+        "description": "复盘报告导出（docx 流）：门槛同 my-review；只读零写。",
+        "operationId": "pilot_my_review_export_api_tasks__task_id__pilot_sets__set_id__my_review_export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pilot My Review Export"
       }
     },
     "/api/tasks/{task_id}/pilot/sets/{set_id}/publish": {
@@ -30565,7 +31457,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/server-merge": {
       "get": {
-        "description": "联网团队模式：一键读取任务目录内全部筛选员的决策，直接进入 κ+冲突仲裁。\n\n- 权限与保存端点同口径（属主或 consensus:write 裁决员；legacy 409）。\n- 双盲守卫：team 任务且任一阶段未暂停 -> 409；响应只有引导文案，绝不含\n  任何成员判定内容。\n- 返回体与 POST /api/merge/decisions 完全同形（前端复用同一渲染）。\n- 仅服务器模式开放（desktop/离线团队协作入口 404，CSV 上传流程保留）。",
+        "description": "联网团队模式：一键读取任务目录内全部筛选员的决策，直接进入 κ+冲突仲裁。\n\n- 权限：现取合并**视图**是纯读——R-1 属主保留查看（读门），team 成员须\n  当前有效 reconciler；legacy 409。保存仍走 _arbitration_store 写门。\n- 双盲守卫：team 任务且任一阶段未暂停 -> 409（不因读能力放松）；响应只有\n  引导文案，绝不含任何成员判定内容。\n- 返回体与 POST /api/merge/decisions 完全同形（前端复用同一渲染）。\n- 仅服务器模式开放（desktop/离线团队协作入口 404，CSV 上传流程保留）。",
         "operationId": "server_merge_screening_arbitration_api_tasks__task_id__screening_arbitrations_server_merge_get",
         "parameters": [
           {
@@ -33094,6 +33986,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -33534,6 +34443,358 @@
           }
         },
         "summary": "Tables Sof Judgment"
+      }
+    },
+    "/api/tasks/{task_id}/team-arbitration/session": {
+      "get": {
+        "description": "只读 ready preview：per-key 版本 + finished/pending；不隐式 open。",
+        "operationId": "get_team_arbitration_session_api_tasks__task_id__team_arbitration_session_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "stage1",
+              "enum": [
+                "stage1",
+                "stage2"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Team Arbitration Session Api Tasks  Task Id  Team Arbitration Session Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Arbitration Session"
+      }
+    },
+    "/api/tasks/{task_id}/team-arbitration/session/finish": {
+      "post": {
+        "description": "五工件（generic+attestation+F1+session+receipt）一次 collab commit。",
+        "operationId": "finish_team_arbitration_keys_api_tasks__task_id__team_arbitration_session_finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamFinishIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Finish Team Arbitration Keys Api Tasks  Task Id  Team Arbitration Session Finish Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Finish Team Arbitration Keys"
+      }
+    },
+    "/api/tasks/{task_id}/team-arbitration/session/item": {
+      "post": {
+        "description": "首次合法 decide POST 在同次 collab 事务 open 后 decide。",
+        "operationId": "decide_team_arbitration_item_api_tasks__task_id__team_arbitration_session_item_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamDecideIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Decide Team Arbitration Item Api Tasks  Task Id  Team Arbitration Session Item Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Team Arbitration Item"
+      }
+    },
+    "/api/tasks/{task_id}/team-arbitration/session/reveal": {
+      "get": {
+        "description": "reveal：只读；已裁决才返回该键结论+人票（只含本键，先判后示）。",
+        "operationId": "get_team_arbitration_reveal_api_tasks__task_id__team_arbitration_session_reveal_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "stage1",
+              "enum": [
+                "stage1",
+                "stage2"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "zotero_key",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Zotero Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_key_version",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 0,
+              "title": "Expected Key Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Team Arbitration Reveal Api Tasks  Task Id  Team Arbitration Session Reveal Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Arbitration Reveal"
       }
     },
     "/api/tasks/{task_id}/team-progress": {
@@ -34792,6 +36053,23 @@
           },
           {
             "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -34842,6 +36120,88 @@
           }
         },
         "summary": "Restore"
+      }
+    },
+    "/api/tasks/{task_id}/work-items/{stage}/keyed": {
+      "post": {
+        "description": "P23 统一 keyed 读服务（队列/详情/计数同一后端；只读可部分成功：\nA 可用/B 域外或来源坏 → 200 + items_by_key{A} + item_errors{B}）。",
+        "operationId": "work_items_keyed_api_tasks__task_id__work_items__stage__keyed_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "enum": [
+                "screen",
+                "fulltext",
+                "coding"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyedItemsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Work Items Keyed Api Tasks  Task Id  Work Items  Stage  Keyed Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Work Items Keyed"
       }
     },
     "/api/tasks/{task_id}/work-items/{stage}/{key}": {
@@ -35096,6 +36456,87 @@
           }
         },
         "summary": "Queue"
+      }
+    },
+    "/api/tasks/{task_id}/work-queue/{stage}/skip": {
+      "post": {
+        "description": "「暂时跳过」（2026-11-18 裁定 #1-#8，正式筛选侧）。\n\n权限/锁/上下文与决策保存同路径：write_guard（canonical task 锁 +\ncontext + 筛选职责门 + sync_catalog + writable_reason——与\nmain.save_decision/save_stage2_decision 的保存保护窗口同一方\n法）。不写决策表，只写跳过覆盖层（裁定 #2/#7）；返回当前阶段\n（全部允许来源，与 work-queue 默认口径一致）的\n{pending, skipped_pending} 供前端推进与完成门引导（裁定 #6）。\n已决策文献 → 结构化 409（带 pending/skipped_pending 计数）。",
+        "operationId": "skip_queue_item_api_tasks__task_id__work_queue__stage__skip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "enum": [
+                "screen",
+                "fulltext"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/custom_backend__review_workflow_api__SkipIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Skip Queue Item Api Tasks  Task Id  Work Queue  Stage  Skip Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Skip Queue Item"
       }
     },
     "/api/tasks/{task_id}/workflow-settings": {
