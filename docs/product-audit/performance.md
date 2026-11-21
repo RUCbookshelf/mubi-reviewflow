@@ -34,6 +34,24 @@
 
 启动变化未在两轮重复出现。1,200 条主动学习首次排序的候选三次为 139 至 144 ms，基线为 106 至 109 ms。随后独立四对分段复测，排序函数中位数为 116.059 和 116.072 ms，完整 JSON 的八份摘要完全一致，HTTP 耗时区间重叠。当前证据支持保留排序实现。工作集为 Windows 报告的独立进程峰值之和。分段测量见 `out/product-audit/science-al-rank-review.md`。
 
+后续独立优化 `7392fc5` 让每个非 CJK 码点只分类一次。对照全部 1,114,112 个 Unicode 码点的字面分段，152 项回归及 126 个子用例通过。相同 1,200 条题录七对完整排序结果相同，内核中位数由 69.82 降到 57.55 ms，下降 17.6%。本次测量范围是排序内核。成品端到端复测仍需使用包含该提交的新包。
+
+仅用该提交及其父提交的两份干净工作树做五对 1,200 条源码 HTTP 复测。首次排序两组中位数均约为 104.4 ms，逐对差值中位数为 −2.4 ms。当前端到端差异低于主机波动，源码 HTTP 样本见 `out/product-audit/http-paired-al-7392fc5.json`。
+
+回放性能另做探索测量。`d5db6a4` 使用 120 条合成中英文题录，三种策略各运行一对。基线实际分词 5,130 至 5,780 次，分词耗时约占 76% 至 77%。进程内临时缓存的实际分词为 120 次，三种策略的最终返回数据逐字段一致。由于每种策略只测一对且全量门禁同时运行，结果只能定位重复分词。缓存上线前还要控制不同文本长度下的峰值内存，并逐轮核对分数和队列。测量见 `out/product-audit/timed-20261122-0500/terra-sim-profile.log`。
+
+全量测试结束后，用干净的 `b1e9d01` 与 `586655c` 分别对 160 条和 1,200 条合成题录各交错运行三对 Windows 源码 HTTP 测试。各对的 RIS 输入摘要相同，12 次工作流断言均通过。
+
+| 指标中位数 | 160 条基线 → 候选 | 1,200 条基线 → 候选 |
+|---|---:|---:|
+| 冷进程启动到首页可读 | 3,623 → 3,619 ms | 3,629 → 3,622 ms |
+| 首次 RIS 导入 | 355 → 355 ms | 817 → 814 ms |
+| 首次主动学习排序 | 51.17 → 52.71 ms | 107.95 → 99.03 ms |
+| 保存筛选决定 | 118.93 → 119.02 ms | 123.03 → 123.16 ms |
+| 传输同一 PDF | 34.23 → 34.96 ms | 34.49 → 34.21 ms |
+
+1,200 条的首次排序在三对中各下降 6.11 至 9.09 ms。160 条的变化方向不一致，其他指标接近。PDF 仅测 HTTP 传输，浏览器渲染及本轮峰值内存仍缺实测。输入摘要、依赖、全部指标和采样区间见 `out/product-audit/timed-20261122-0500/paired-http-586655c.json`。
+
 ## 成品
 
 | 平台与口径 | 基线成品字节 | 候选成品字节 | 变化 |
@@ -45,3 +63,20 @@
 Windows 删除 2,522 个已有对应源码的第三方测试缓存，所有共同文件的摘要一致。Linux 新增 XCB 动态库与发行包版权，断网 Ubuntu 容器通过 PNG 渲染、健康接口和首页。平台实际构建、逐文件差异、测试结果及摘要在 `out/product-audit/packaging-v2.md`。这些数据来自试制包。原生 macOS arm64 成品体积及完整运行当前待测。
 
 同一生产候选 `8dca395` 的 Linux AppImage 为 177,904,120 字节，解包后 448,688,527 字节。成品在无系统 Cairo 与 XCB 的环境通过合成任务的导入去重、筛选、PDF、排序、PM/HKSJ、Office 报告及 PNG 轨迹。Ubuntu 源码部署同提交通过合成团队、权限与 Nginx TLS 入口。构建、文件验证和功能日志在 `out/product-audit/final-packaging/8dca395efef962da34170d5951708619c66f5b58/`。
+
+该提交的 Windows x64 EXE 为 218,681,256 字节。实际解开安装包并校验 493 个应用文件，从包内解释器通过启动、RIS 导入去重、筛选、PDF、主题排序、PM/HKSJ、Office 报告和轨迹 PNG。干净 Windows 虚拟机上的安装流程、系统注册与卸载仍待验收。
+
+`62853f4` 新构建的 Windows x64 安装包为 218,675,082 字节，Linux x64 AppImage 为 177,908,216 字节。Windows 验证了 493 个列入成品清单的文件以及实际 HTTP 功能。Linux 在干净离线容器验证主要功能，并在 Ubuntu 检查 systemd 及独立 nginx TLS 入口。该 Windows 安装包换机后的离线修复复现了绝对构建路径问题。修复后候选为 `cedf66b`，新成品数据单独登记。原始结果见 `out/product-audit/final-packaging/62853f444d6f9954664f5399be0a83994396c28d/resume/`。
+
+| 同一候选 `cedf66b` | 下载字节 | 实测验收 |
+|---|---:|---|
+| Windows x64 安装包 | 218,664,843 | 官方解包、493 个文件校验、运行时和实际 HTTP。生产修复入口使用包内 54 个锁定版本，将离线依赖安装至隔离空间并通过修复后探测。修复测试由夹具确认对话并截住最终启动。 |
+| Linux x64 AppImage | 177,908,216 | 313 个文件及 173 个冻结项，断网容器主要 HTTP 功能和 2.1.5 旧包的 PDF 恢复，另验 Ubuntu 服务和 nginx TLS。 |
+
+Linux 成品摘要和验证日志见 `out/product-audit/final-packaging/cedf66b170d783691a862be28c8873f0ce9ee59e/`，Windows 记录见 `out/product-audit/timed-20261122-0500/windows-cedf66b/acceptance.md`。Windows 图形安装注册及卸载、macOS arm64 干净设备运行仍需验收。
+
+后续生产修改 `c17908c` 重新构建两个平台。Windows 安装包为 218,668,406 字节，SHA-256 为 `3c0c155fc1d1b2946c6f778ae3ce78146ffce378ffdde75621f3b6a11aa2653b`，通过包内离线修复、实际 HTTP 旧包导入和 493 个应用文件比对。Linux AppImage 为 177,908,216 字节，SHA-256 为 `c8d65bd36b77eec5a8729b4cac063f8107aaa24f8ae52129f6de932e65f7b40a`，通过断网功能矩阵、旧包 PDF 恢复，以及另一个含团队历史包的重绑与成员存储准备。Windows 证据见 `out/product-audit/timed-20261122-0500/windows-c17908c/acceptance.md`，Linux 证据见 `out/product-audit/final-packaging/c17908c858f31887fa7ac29e281294abd4458fa0/resume/linux/`。
+
+生产提交 `586655c` 的 Linux x64 AppImage 为 177,908,216 字节，SHA-256 为 `f7b43679662032ba6f68975e547cfb555f30e781a81fe1c1bce13bbb9b466608`。断网成品通过功能矩阵、跨秒重复保存关键词设置、2.1.5 旧包 PDF 恢复及团队历史包导入。冻结内容有 313 个应用文件及 173 个冻结项。证据见 `out/product-audit/final-packaging/586655cfcb8dba40596f2f1483ca298654249cef/resume/linux/`。
+
+同一提交的 Windows x64 安装包为 218,666,827 字节，SHA-256 为 `ef8516d40a1401aecd719baeccb604010a089faa035c70f1517821cd3ccbfcf9`。从官方解包工具提取后，493 个应用文件与候选匹配，真实运行时通过跨秒重复保存、旧包恢复和离线修复。Windows 证据见 `out/product-audit/timed-20261122-0500/windows-586655c/acceptance.md`。图形安装与卸载、修复对话框与修复后启动，以及原生 macOS arm64 仍待验收。
