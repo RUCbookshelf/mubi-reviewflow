@@ -75,6 +75,12 @@ class EvidenceTests(unittest.TestCase):
         state['links']=[{'id':'L1','a':'R1','b':'R2','type':'study','same':True,'evidence':'Report explicitly states shared interviews','locator':'p.4','status':'mine'}]
         return state
 
+    def owner_reconciler(self):
+        # Team ownership is management authority, not an implicit business role.
+        task_collaboration.set_business_role(
+            self.ctx.collaboration_db, actor_user_id=self.users[0]['user_id'],
+            user_id=self.users[0]['user_id'], business_role='reconciler', task_id=self.task)
+
     def test_save_reload_and_version_conflict(self):
         s=self.link(self.state());r=self.save(s)
         self.assertEqual(r.status_code,200,r.text)
@@ -102,6 +108,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_team_isolation_and_paused_adjudication(self):
         task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[1]['user_id'],role='coder',task_id=self.task)
+        self.owner_reconciler()
         self.save(self.link(self.state()),actor=1)
         owner=self.client.get(self.base,headers=self.auth()).json();self.assertNotIn('proposals',owner);self.assertEqual(owner['state']['links'],[])
         body={'expected_revision':0,'actor_id':str(self.users[1]['user_id']),'link_id':'L1','action':'confirm'}
@@ -161,16 +168,18 @@ class EvidenceTests(unittest.TestCase):
         # 回归（P1 证据API-2）：两成员用相同 link id 提交不同关系并被先后确认后，unlink 只解除目标关系。
         # 共享 id 与提案保持一致（不改写、不注入提案人 user id），unlink 按 (id, actor_id) 定位目标。
         task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[1]['user_id'],role='coder',task_id=self.task)
+        task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[2]['user_id'],role='coder',task_id=self.task)
+        self.owner_reconciler()
         db.upsert_articles(self.ctx.owner_db,[Article(zotero_key='R3',title='Third')],[])
-        s0=self.state();s0['links']=[{'id':'L1','a':'R1','b':'R3','type':'study','same':False,'evidence':'Owner pair','locator':'p.1','status':'mine'}]
-        self.assertEqual(self.save(s0).status_code,200)
+        s0=self.state();s0['links']=[{'id':'L1','a':'R1','b':'R3','type':'study','same':False,'evidence':'Second coder pair','locator':'p.1','status':'mine'}]
+        self.assertEqual(self.save(s0,actor=2).status_code,200)
         s1=self.state();s1['links']=[{'id':'L1','a':'R1','b':'R2','type':'sample','same':True,'evidence':'Coder pair','locator':'p.2','status':'mine'}]
         self.assertEqual(self.save(s1,actor=1).status_code,200)
         with closing(review_workflow.connect(self.ctx.owner_db)) as c,c:
             row=c.execute('SELECT stages_json FROM workflow_state').fetchone();stages=json.loads(row[0])
             for stage in stages.values():stage['mode']='paused'
             c.execute('UPDATE workflow_state SET stages_json=?',(json.dumps(stages),))
-        owner=str(self.users[0]['user_id']);coder=str(self.users[1]['user_id'])
+        other_coder=str(self.users[2]['user_id']);coder=str(self.users[1]['user_id'])
         body={'expected_revision':0,'actor_id':coder,'link_id':'L1','action':'confirm'}
         base=len(self.trace_changed_events())  # 此前两次个人保存的轨迹事件数
         self.assertEqual(self.client.post(self.base+'/relations',json=body,headers=self.auth()).status_code,200)
@@ -183,19 +192,21 @@ class EvidenceTests(unittest.TestCase):
             blob=json.dumps(e,ensure_ascii=False)
             self.assertNotIn('Coder pair',blob)  # 提案人私有文本按哈希摘要脱敏
             self.assertIn(hashlib.sha256('Coder pair'.encode()).hexdigest(),blob)
-        body.update(expected_revision=1,actor_id=owner)
+        body.update(expected_revision=1,actor_id=other_coder)
         r=self.client.post(self.base+'/relations',json=body,headers=self.auth());self.assertEqual(r.status_code,200,r.text)
-        confirm2=self.trace_changed_events()[base+len(confirm1):]  # 第二次确认（owner 同 id 提案）留痕
+        confirm2=self.trace_changed_events()[base+len(confirm1):]  # 第二名 coder 的同 id 提案
         self.assertEqual(sorted(e['subject_id'] for e in confirm2),['R1','R3'])
         for e in confirm2:
             links=e['after']['changes']['links']
-            self.assertEqual(len(links),1);self.assertEqual(links[0]['actor_id'],owner)
-            self.assertIn('Owner pair',json.dumps(e,ensure_ascii=False))  # 本人提案不脱敏
+            self.assertEqual(len(links),1);self.assertEqual(links[0]['actor_id'],other_coder)
+            blob=json.dumps(e,ensure_ascii=False)
+            self.assertNotIn('Second coder pair',blob)
+            self.assertIn(hashlib.sha256('Second coder pair'.encode()).hexdigest(),blob)
         confirmed=r.json()['confirmed']
         self.assertEqual(len(confirmed),2)
         self.assertEqual([l['id'] for l in confirmed],['L1','L1'])  # id 与提案一致，未注入提案人 user id
         dropped=next(l for l in confirmed if l['actor_id']==coder)
-        kept=next(l for l in confirmed if l['actor_id']==owner)
+        kept=next(l for l in confirmed if l['actor_id']==other_coder)
         self.assertEqual({dropped['a'],dropped['b']},{'R1','R2'});self.assertEqual({kept['a'],kept['b']},{'R1','R3'})
         body.update(expected_revision=2,link_id=dropped['id'],actor_id=dropped['actor_id'],action='unlink')
         r=self.client.post(self.base+'/relations',json=body,headers=self.auth());self.assertEqual(r.status_code,200,r.text)
@@ -207,7 +218,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(e['after']['changes']['links'],[])
         rest=r.json()['confirmed']
         self.assertEqual(len(rest),1)  # 只解除目标关系，另一条保留
-        self.assertEqual(rest[0]['id'],'L1');self.assertEqual(rest[0]['actor_id'],owner)
+        self.assertEqual(rest[0]['id'],'L1');self.assertEqual(rest[0]['actor_id'],other_coder)
         self.assertEqual({rest[0]['a'],rest[0]['b']},{'R1','R3'})
 
     def _preset_shared_links(self,links):
@@ -322,6 +333,7 @@ class EvidenceTests(unittest.TestCase):
     def test_confirm_trace_redacts_other_member_private_text(self):
         # 回归#4 隐私：裁决确认/解除/撤销不把提案人私有依据与位置写入裁决人轨迹，公开导出只含哈希摘要。
         task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[1]['user_id'],role='coder',task_id=self.task)
+        self.owner_reconciler()
         secret='Coder-only field notes quote';proposer=str(self.users[1]['user_id'])
         s=self.state();s['links']=[{'id':'L1','a':'R1','b':'R2','type':'study','same':True,'evidence':secret,'locator':'p.4','status':'mine'}]
         self.assertEqual(self.save(s,actor=1).status_code,200)
@@ -382,6 +394,7 @@ class EvidenceTests(unittest.TestCase):
     def test_confirm_rejects_proposal_after_proposer_role_revoked(self):
         # 回归（F04）：提案人被撤销编码角色后，其遗留提案不得经确认进入共享库；重新授权后可确认。
         task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[1]['user_id'],role='coder',task_id=self.task)
+        self.owner_reconciler()
         self.save(self.link(self.state()),actor=1)
         with closing(review_workflow.connect(self.ctx.owner_db)) as c,c:
             row=c.execute('SELECT stages_json FROM workflow_state').fetchone();stages=json.loads(row[0])
@@ -402,6 +415,7 @@ class EvidenceTests(unittest.TestCase):
         # （杜绝确认没看过的关系）；相符 → 200。缺省不携带=旧客户端行为不变
         # （上一测已钉无摘要 200 路径）。
         task_collaboration.grant_role(self.ctx.collaboration_db,actor_user_id=self.users[0]['user_id'],user_id=self.users[1]['user_id'],role='coder',task_id=self.task)
+        self.owner_reconciler()
         self.save(self.link(self.state()),actor=1)  # 提案 L1 = R1–R2
         with closing(review_workflow.connect(self.ctx.owner_db)) as c,c:
             row=c.execute('SELECT stages_json FROM workflow_state').fetchone();stages=json.loads(row[0])

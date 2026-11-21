@@ -1490,7 +1490,12 @@ def register_pdf_fetch_routes(app, require_user, task_lookup, screener_db,
             settings = _require_enabled(info)
             db = screener_db(info, screener or user["username"])
             pdfs_dir = pdfs_dir_for(info)
-        except HTTPException:
+        except HTTPException as exc:
+            # Workflow context can already translate SQLite failures into HTTP
+            # 503. Preserve this endpoint's batch/zero-executed error contract.
+            if exc.status_code == 503:
+                corrupt = isinstance(exc.detail, dict) and exc.detail.get("retryable") is False
+                raise _batch_prepare_http_error(exc, corrupt=corrupt) from None
             raise               # 404/403/422（未启用、非成员）语义原样保留
         except (sqlite3.Error, OSError) as exc:
             raise _batch_prepare_http_error(exc) from None

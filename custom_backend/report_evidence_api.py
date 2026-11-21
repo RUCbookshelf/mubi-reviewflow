@@ -565,8 +565,6 @@ def validate(state, report_keys):
     if set(state) - set(DEFAULT):
         raise HTTPException(422, "Unknown workspace fields.")
     value = {**json.loads(json.dumps(DEFAULT)), **state}
-    if len(json.dumps(value, ensure_ascii=False).encode()) > LIMIT:
-        raise HTTPException(413, "Workspace exceeds 2 MB; export and split the evidence set.")
     def bounded(v, depth=0):
         if depth > 8:
             raise HTTPException(422, "Workspace nesting is too deep.")
@@ -583,9 +581,18 @@ def validate(state, report_keys):
         elif v is not None and not isinstance(v, (bool, int)):
             raise HTTPException(422, "Workspace values must be text, integer, boolean or containers.")
     bounded(value)
-    if value["review"] not in {"quant", "qual", "mixed"} or value["method"] not in {"jbi", "thematic", "framework", "ethno"}:
+    try:
+        encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeError:
+        raise HTTPException(422, "Workspace text must contain valid Unicode.") from None
+    if len(encoded) > LIMIT:
+        raise HTTPException(413, "Workspace exceeds 2 MB; export and split the evidence set.")
+
+    if (not isinstance(value["review"], str) or not isinstance(value["method"], str)
+            or value["review"] not in {"quant", "qual", "mixed"}
+            or value["method"] not in {"jbi", "thematic", "framework", "ethno"}):
         raise HTTPException(422, "Unknown review path or method.")
-    if value["appraisalTool"] not in {"jbi", "casp"}:
+    if not isinstance(value["appraisalTool"], str) or value["appraisalTool"] not in {"jbi", "casp"}:
         raise HTTPException(422, "Unknown appraisal tool.")
     for field in ("links", "drafts"):
         if not isinstance(value[field], list): raise HTTPException(422, "Expected workspace list.")
@@ -594,6 +601,10 @@ def validate(state, report_keys):
             if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", entry["id"]) or entry["id"] in ids:
                 raise HTTPException(422, "Every entry needs a unique ID.")
             ids.add(entry["id"])
+            # Validate scalar shapes before set membership or catalogue lookup;
+            # arbitrary JSON containers must become 422 rather than TypeError.
+            if any(k != "same" and not isinstance(v, str) for k, v in entry.items()):
+                raise HTTPException(422, "Entry fields must be text.")
             if field == "links":
                 if set(entry) - {"id", "a", "b", "type", "same", "evidence", "locator", "status"}:
                     raise HTTPException(422, "Unknown relation fields.")
@@ -611,17 +622,13 @@ def validate(state, report_keys):
                     raise HTTPException(422, "Invalid finding credibility.")
     for name in ("interpretations", "confidence", "duplicatePairs", "question", "appraisals", "analysisChoices"):
         if not isinstance(value[name], dict): raise HTTPException(422, "Expected workspace map.")
-    for name in ("links", "drafts"):
-        for entry in value[name]:
-            for k, v in entry.items():
-                if k != "same" and not isinstance(v, str): raise HTTPException(422, "Entry fields must be text.")
     draft_ids = {d["id"] for d in value["drafts"]}
     for pair, choice in value["duplicatePairs"].items():
         ids = pair.split("|")
-        if len(ids) != 2 or not all(i in draft_ids for i in ids) or choice not in {"same", "different", "uncertain"}:
+        if len(ids) != 2 or not all(i in draft_ids for i in ids) or not isinstance(choice, str) or choice not in {"same", "different", "uncertain"}:
             raise HTTPException(422, "Evidence comparison refers to missing findings.")
     for key, assessment in value["confidence"].items():
-        if key.split("|", 1)[0] not in {"jbi", "thematic", "framework", "ethno"} or not isinstance(assessment, dict) or assessment.get("overall", "") not in {"", "high", "moderate", "low", "verylow"}:
+        if key.split("|", 1)[0] not in {"jbi", "thematic", "framework", "ethno"} or not isinstance(assessment, dict) or not isinstance(assessment.get("overall", ""), str) or assessment.get("overall", "") not in {"", "high", "moderate", "low", "verylow"}:
             raise HTTPException(422, "Invalid confidence method or judgment.")
     for key, assessment in value["appraisals"].items():
         parts = key.split("|", 1)
@@ -631,7 +638,7 @@ def validate(state, report_keys):
             raise HTTPException(422, "Appraisal items must be a map.")
         for index, item in assessment.get("items", {}).items():
             allowed = {"", "yes", "no", "unclear", "na"} if parts[0] == "jbi" else {"", "yes", "no", "unclear"}
-            if index not in {str(i) for i in range(10)} or not isinstance(item, dict) or item.get("judgment", "") not in allowed:
+            if index not in {str(i) for i in range(10)} or not isinstance(item, dict) or not isinstance(item.get("judgment", ""), str) or item.get("judgment", "") not in allowed:
                 raise HTTPException(422, "Invalid appraisal item or judgment.")
     return value
 

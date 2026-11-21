@@ -441,8 +441,13 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
         用 AST 判导入，而不是子串匹配：文档/注释里提到模块名不算调用方。
         """
         callers: list[str] = []
-        for path in sorted(self.ROOT.rglob("*.py")):
-            if "build" in path.parts or path.name == "retraction_watch_api.py":
+        # Inspect runtime source trees and launch entries, excluding archived
+        # copies under out/ without overlooking nested product packages.
+        paths = list(self.ROOT.glob("*.py")) + [self.ROOT / "build" / "launcher.py"]
+        for folder in ("custom_backend", "coscreen"):
+            paths.extend((self.ROOT / folder).rglob("*.py"))
+        for path in sorted(paths):
+            if path.name == "retraction_watch_api.py":
                 continue
             try:
                 with warnings.catch_warnings():
