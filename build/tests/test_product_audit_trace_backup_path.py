@@ -1,0 +1,35 @@
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from coscreen import research_trace
+
+
+def test_trace_schema_backup_uses_short_sibling_temporary_file(tmp_path, monkeypatch):
+    database = tmp_path / "member.db"
+    original_mkstemp = research_trace.tempfile.mkstemp
+    temporary_files = []
+
+    def track_temporary_file(*args, **kwargs):
+        fd, filename = original_mkstemp(*args, **kwargs)
+        temporary_files.append(Path(filename))
+        return fd, filename
+
+    monkeypatch.setattr(research_trace.tempfile, "mkstemp", track_temporary_file)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE retained (note TEXT)")
+        connection.execute("INSERT INTO retained VALUES ('synthetic data')")
+        connection.commit()
+        research_trace.ensure_schema(connection)
+
+    temporary_file, = temporary_files
+    assert temporary_file.parent == database.parent
+    assert len(temporary_file.name) <= 30
+    assert temporary_file.suffix == ".tmp"
+    assert not temporary_file.exists()
+
+    backup, = database.parent.glob(".member.db.research-trace-initial-v1-pre-migration-*.bak")
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("SELECT note FROM retained").fetchone() == ("synthetic data",)
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name = 'trace_store'").fetchone() is None
