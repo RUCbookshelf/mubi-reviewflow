@@ -346,9 +346,10 @@ class UploadSecurityTests(unittest.TestCase):
         import threading
         from unittest import mock
         entered, holder, install, restore = self._holding_read_setup()
-        # 快照在读请求进入前拍（任务锁文件由中间件创建/释放，属簿记而非数据）
+        # Locks and SQLite shared-memory sidecars can disappear when the held
+        # read closes. Check the persisted task files.
         before = sorted(p.name for p in self.info.dir.iterdir()
-                        if not p.name.endswith(".lock"))
+                        if not p.name.endswith((".lock", ".db-wal", ".db-shm")))
         worker = None
         install()
         try:

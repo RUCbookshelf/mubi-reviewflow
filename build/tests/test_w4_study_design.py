@@ -81,7 +81,6 @@ BADGE_JS = "study_design_badge.js"
 # 2.1.5-appraisal 契约 §10 把徽标类别面从七类扩为「七加四为十一」（新增
 # qualitative/mixed_methods/survey/discourse 词条与配色），study_design_badge.js
 # 内容变更，index.html 的 ?v= 令牌按惯例上调（20261030-r8-w4sd1 -> 20261110-215）。
-TOKEN = "20261110-215"
 
 DESIGN_LABELS = ("meta_analysis", "systematic_review", "rct", "cohort",
                  "case_control", "cross_sectional", "diagnostic")
@@ -616,14 +615,14 @@ class WiringStaticGuardNails(unittest.TestCase):
         self.assertLess(prefill, clean, "预填必须在 markDecisionClean 之前（预填值进入干净基线）")
 
     def test_index_script_token_and_w5_tail_untouched(self):
-        # 2026-11-13 随正名：preview19 把徽章脚本改为 workspace 模块加载器形态
-        # （type="application/x-reviewflow-workspace" data-rf-app）——受保护
-        # 可观察面不变=令牌引用恰一次且位于 SW 注册行之前；锚点改形态无关
-        # 的 src 引用串。
-        tag = f'./{BADGE_JS}?v={TOKEN}'
-        self.assertEqual(self.html.count(tag), 1, "script 令牌必须恰一次")
+        # Track the script reference and cache token without tying the guard to
+        # one release's token text.
+        scripts = list(re.finditer(
+            rf"""\bsrc=(["'])\./{re.escape(BADGE_JS)}([^"']*)\1""", self.html))
+        self.assertEqual(len(scripts), 1, "研究设计脚本必须恰好注册一次")
+        self.assertRegex(scripts[0][2], r"^\?v=[\w.-]+$")
         sw = self.html.index("navigator.serviceWorker.register")
-        self.assertLess(self.html.index(tag), sw, "W5 的 SW 注册行必须保持在文档最末")
+        self.assertLess(scripts[0].start(), sw, "W5 的 SW 注册行必须保持在文档最末")
 
     def test_index_exclusion_option_value_exists(self):
         self.assertIn("'研究设计不符'", self.html, "预填目标选项值必须存在于初筛排除理由下拉")
