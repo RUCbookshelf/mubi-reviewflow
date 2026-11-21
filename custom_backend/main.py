@@ -2982,13 +2982,11 @@ def collaboration_rebind_owner(task_id: str, body: CollaborationRebindIn,
     return {"task_id": info.task_id, "owner": registered}
 
 
-#: 邀请/按 user_id 授权的目标用户名与 collaboration.db 保留名冲突时的 409 文案
-#: （U4-P2 复审 #29/#34：注册口已拒绝，存量撞名账号仍可被拉入协作——其个人库
-#: 与任务权限库同文件，成员侧队列 500、权限库被灌入整套表）。已注册
-#: interface_locale.js 十语言双键。
-COLLABORATION_RESERVED_NAME_MESSAGE = (
-    "该用户名与任务协作数据库保留文件名冲突，无法邀请其参与协作；"
-    "请对方更换用户名后再试。")
+# Keep these names available from the application for existing callers.
+from custom_backend.team_http_errors import (
+    COLLABORATION_RESERVED_NAME_MESSAGE,
+    SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+)
 
 
 #: 裁决员「参与筛选」开关关闭时的 403 引导文案（team.screening_not_enabled）。
@@ -2996,12 +2994,6 @@ COLLABORATION_RESERVED_NAME_MESSAGE = (
 #: interface_locale.js，前端 errOf 按 message_key 渲染。
 SCREENING_NOT_ENABLED_MESSAGE = (
     "你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。")
-
-
-#: 补扫修复：某个筛选员个人库被外部进程持锁/暂时不可读时的 503 文案。
-#: 十语言词条已注册 interface_locale.js（前端把 HTTPException.detail 交 T() 渲染）。
-SCREENER_LIBRARY_UNAVAILABLE_MESSAGE = (
-    "筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。")
 
 
 def _coding_evidence_read(fn, *args, **kwargs):

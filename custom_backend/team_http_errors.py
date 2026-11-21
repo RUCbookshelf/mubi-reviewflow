@@ -41,16 +41,25 @@ __all__ = [
     "retirement_recovery",
     "typed_unprepared_envelope",
     "CONTRACT_OF_BREACH_REASON",
+    "COLLABORATION_RESERVED_NAME_MESSAGE",
     "RETIREMENT_BLOCKED_MESSAGE",
     "OWNER_BUSINESS_ROLE_UNCONFIGURED_MESSAGE",
     "OWNER_BUSINESS_ROLE_UNCONFIGURED_MESSAGE_KEY",
     "OWNER_BUSINESS_ROLE_UNCONFIGURED_CODE",
     "RETIREMENT_RECOVERY_UNKNOWN_MESSAGE",
+    "SCREENER_LIBRARY_UNAVAILABLE_MESSAGE",
 ]
 
 #: 借用连接合同违约的 reason 字面量（P15-D1 口径：编程错误，原样上抛，
 #: 不伪装业务态）。三消费方（成员写/仲裁/管理）共用同一常量，防词表漂移。
 CONTRACT_OF_BREACH_REASON = "connection_contract"
+
+# Shared with the invite and workflow routes and translated by interface_locale.js.
+COLLABORATION_RESERVED_NAME_MESSAGE = (
+    "该用户名与任务协作数据库保留文件名冲突，无法邀请其参与协作；"
+    "请对方更换用户名后再试。")
+SCREENER_LIBRARY_UNAVAILABLE_MESSAGE = (
+    "筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。")
 
 #: R4 的稳定 error_code。
 OWNER_BUSINESS_ROLE_UNCONFIGURED_CODE = "team_owner_business_role_unconfigured"

@@ -248,12 +248,12 @@ class WorkflowRuntime:
     def _screener_library_503() -> HTTPException:
         """属主筛选库不可读的统一 503（包 G）。
 
-        词条 = ``main.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE``（tables_api 各
-        端点「个人库不可读 503」同一承诺口径，前端 interface_locale.js 已
-        注册）。懒 import：main 在注册期才 import 本模块，模块级反向
-        import 成环（先例：COLLABORATION_RESERVED_NAME_MESSAGE）。
+        属主库暂时不可读时，各工作流读写入口使用同一条错误提示。
+        该提示与表格接口共用，等待中的客户端可以按 503 重试。
+        响应保留字符串 detail，前端由 interface_locale.js 翻译，
+        也供从已有客户端直接调用这些接口时显示。
         """
-        from custom_backend.main import SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
         return HTTPException(503, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
 
     @staticmethod
@@ -1027,7 +1027,7 @@ class WorkflowRuntime:
             except ReservedScreenerCollisionError:
                 # r6 #29：升级前已存在的撞名授权成员的目录同步收敛为 409 撞名
                 # 改名指引（修复前裸 ValueError -> work-queue/articles 500）。
-                from custom_backend.main import COLLABORATION_RESERVED_NAME_MESSAGE
+                from custom_backend.team_http_errors import COLLABORATION_RESERVED_NAME_MESSAGE
                 raise HTTPException(409, {"error_code": "collaboration_reserved_name",
                                           "message_key": "coding.collaboration_reserved_name", "params": {},
                                           "details": "Username collides with the reserved collaboration database filename",
