@@ -38,12 +38,11 @@ def synthesize(db: DbPath, index_test: str, target_condition: str,
     surrounding whitespace before they are matched against the stored study
     IDs (r9 L6a / b14·F4-16).
 
-    When a study's several stored threshold texts parse to the *same* numeric
-    value (``"0.5"`` and ``"0.50"``), the selection is deterministic rather
-    than contradictory: the rows are ordered by their stored threshold text and
-    the first one is used, whether the threshold is chosen explicitly or left
-    to the automatic path (r9 L6a / b14·F4-17).  ``studies[].threshold`` in the
-    result reports which text was used, so the choice is auditable.
+    When several stored texts parse to the same numeric value, a string can
+    select the exact stored label. For a numeric or automatic selection, use
+    the first label in text order when the tables agree and require an exact
+    label when the counts differ. ``studies[].threshold`` records the chosen
+    label.
 
     The model assumes a linear association between threshold and both logit
     sensitivity and logit specificity, with correlated normal study random
@@ -105,20 +104,24 @@ def synthesize(db: DbPath, index_test: str, target_condition: str,
         if unknown:
             raise ValueError("threshold_by_study contains unknown study IDs")
 
-    def _pick(study_id: str, candidates: list[dict]) -> dict:
-        """同一研究多行解析为同一数值时的确定性选择（r9 L6a / b14·F4-17）。
+    def _pick(study_id: str, candidates: list[dict], exact_label: str | None = None) -> dict:
+        """Resolve rows that represent the same numeric threshold for one study."""
+        exact_matches = [row for row in candidates if row["threshold"] == exact_label]
+        if len(exact_matches) == 1:
+            return exact_matches[0]
 
-        两行 threshold 文本（如 ``"0.5"`` 与 ``"0.50"``）可解析为同一数值，
-        原先「不选 → 400 multiple thresholds」「选了 → 400 must match exactly
-        one result」互为死路，只能删改库才能恢复。这里按存储文本排序取第一条，
-        结果稳定可复现，并在 warnings 里记下实际用了哪条文本。数值确实不同
-        （真正的多阈值）时仍要求用户选择。
-        """
         ordered = sorted(candidates, key=lambda row: row["threshold"])
         chosen = ordered[0]
-        if len({row["threshold"] for row in ordered}) > 1:
+        labels = list(dict.fromkeys(row["threshold"] for row in ordered))
+        tables = {tuple(row[key] for key in ("tp", "fp", "fn", "tn")) for row in ordered}
+        if len(tables) > 1:
+            raise ValueError(
+                f"Study {study_id} has conflicting result tables at the same numeric threshold. "
+                "Use the exact stored threshold label as a JSON string in threshold_by_study "
+                f"({', '.join(repr(label) for label in labels)}).")
+        if len(labels) > 1:
             selection_warnings.append(
-                f"Study {study_id}: thresholds {', '.join(repr(row['threshold']) for row in ordered)} "
+                f"Study {study_id}: thresholds {', '.join(repr(label) for label in labels)} "
                 f"all parse to the same numeric value; {chosen['threshold']!r} was used "
                 "(deterministic choice by stored threshold text).")
         return chosen
@@ -137,7 +140,6 @@ def synthesize(db: DbPath, index_test: str, target_condition: str,
                 if len(parsed) != len(study_rows) or len({value for value, _ in parsed}) != 1:
                     raise ValueError(
                         f"study {study_id} has multiple thresholds; select one in threshold_by_study")
-                # 所有行解析为同一数值：确定性选择，不再陷入不可解状态。
                 row = _pick(study_id, [candidate for _, candidate in parsed])
                 row["threshold_value"] = _number(row["threshold"], "threshold")
                 selected.append(row)
@@ -158,7 +160,8 @@ def synthesize(db: DbPath, index_test: str, target_condition: str,
                 matches.append(row)
         if not matches:
             raise ValueError(f"selected threshold for study {study_id} must match exactly one result")
-        selected.append(_pick(study_id, matches) if len(matches) > 1 else matches[0])
+        exact_label = choice.strip() if isinstance(choice, str) else None
+        selected.append(_pick(study_id, matches, exact_label) if len(matches) > 1 else matches[0])
 
     if len(selected) < 10:
         raise ValueError("threshold meta-regression requires at least 10 independent studies")

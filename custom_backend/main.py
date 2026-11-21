@@ -1378,7 +1378,7 @@ class DtaThresholdIn(BaseModel):
     index_test: str = Field(min_length=1, max_length=300)
     target_condition: str = Field(min_length=1, max_length=300)
     reference_standard: str | None = Field(default=None, max_length=300)
-    threshold_by_study: dict[str, float] | None = None
+    threshold_by_study: dict[str, float | str] | None = None
 
 
 class RobSensitivityIn(BaseModel):

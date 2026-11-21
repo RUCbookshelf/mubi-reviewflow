@@ -713,8 +713,8 @@ class F417DuplicateNumericThresholds(unittest.TestCase):
 
     修前实测：无选择 → ``study S1 has multiple thresholds``；传 0.5 →
     ``must match exactly one result``——两条路径互斥且无出口，只能删改库。
-    修法（R2：不得拒绝合法输入）按存储文本排序取第一条，并在 warnings 说明；
-    threshold 数值确实不同的多阈值仍要求用户选择。
+    同数值且结果表一致时按存储文本排序取第一条，并在 warnings 说明。
+    结果表冲突时要求精确选择已存储的阈值文本。
     """
 
     @classmethod
@@ -722,7 +722,7 @@ class F417DuplicateNumericThresholds(unittest.TestCase):
         cls.db = _fresh_db("f417")
         studies = [(f"S{i}", [(str(round(0.1 * i, 1)), 10 + i, 5, 2 + (i % 4), 20 + i)])
                    for i in range(1, 12)]
-        studies.append(("S1", [("0.10", 12, 5, 3, 21)]))
+        studies.append(("S1", [("0.10", 11, 5, 3, 21)]))
         _seed(cls.db, studies)
 
     def test_automatic_selection_is_deterministic(self):
@@ -847,7 +847,7 @@ class HttpF417DuplicateThresholds(_DtaEndpointBase):
     def test_threshold_regression_reaches_the_fit(self):
         studies = [(f"S{i}", [(str(round(0.1 * i, 1)), 10 + i, 5, 2 + (i % 4), 20 + i)])
                    for i in range(1, 12)]
-        studies.append(("S1", [("0.10", 12, 5, 3, 21)]))
+        studies.append(("S1", [("0.10", 11, 5, 3, 21)]))
         _seed(self.db, studies)
         response = self.client.post(
             self._base() + "/analysis/dta/threshold-meta-regression",
@@ -860,6 +860,24 @@ class HttpF417DuplicateThresholds(_DtaEndpointBase):
         self.assertEqual(11, body["n_studies"])
         self.assertEqual("0.1", [row for row in body["studies"]
                                  if row["study_id"] == "S1"][0]["threshold"])
+
+        dta_analysis.save_result(self.db, "S1", "IT", "TC", "0.10", "RS",
+                                 1, 15, 30, 3, "R_S1")
+        endpoint = self._base() + "/analysis/dta/threshold-meta-regression"
+        request = {"index_test": "IT", "target_condition": "TC", "reference_standard": "RS"}
+        for choice in (None, {"S1": 0.1}, {"S1": "0.100"}):
+            with self.subTest(choice=choice):
+                ambiguous = self.client.post(endpoint, json={**request, "threshold_by_study": choice},
+                                             headers=self.headers)
+                self.assertEqual(400, ambiguous.status_code, ambiguous.text[:300])
+                self.assertIn("conflicting", ambiguous.json()["detail"])
+        for label, tp in (("0.1", 11), ("0.10", 1)):
+            with self.subTest(label=label):
+                explicit = self.client.post(endpoint, json={**request, "threshold_by_study": {"S1": label}},
+                                            headers=self.headers)
+                self.assertEqual(200, explicit.status_code, explicit.text[:300])
+                selected = next(row for row in explicit.json()["studies"] if row["study_id"] == "S1")
+                self.assertEqual((label, tp), (selected["threshold"], selected["tp"]))
 
 
 if __name__ == "__main__":
