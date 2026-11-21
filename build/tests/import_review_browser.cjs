@@ -16,10 +16,8 @@ const manifest=loadScriptManifest(root);
 assert.ok(manifest.includes('unified_import_workspace.js'),'online manifest must load unified_import_workspace.js');
 const workspace=findWorkspaceModule(root,manifest);
 const workspaceSource=fs.readFileSync(path.join(frontend,workspace),'utf8');
-// Globals this harness stubs itself (see page.evaluate below); their defining
-// modules are deliberately NOT injected - the same isolation the refined
-// harness uses. ImportExportWorkspace keeps its real helper prefix (sliced
-// below), because the panel builds its DOM through those helpers.
+// Keep the fixture's workflow policy and registry. The panel also uses the
+// real DOM helpers and modal predicate from their owning modules.
 const stubbed=new Set(['WorkflowControls','ImportExportWorkspace','RFLang']);
 const dependencies=[...new Set([...workspaceSource.match(/\b[A-Z][A-Za-z0-9_]*\b/g)||[]]
   .filter(name=>name.length>1&&!stubbed.has(name))
@@ -29,11 +27,14 @@ const guides=manifestModulesMatching(root,manifest,[/window\.WorkflowImports/,/i
 assert.equal(guides.length,1,'expected exactly one online guide module owning #rfImportGuide: '+guides.join(', '));
 const exportHelpers=manifestModuleDefining(root,manifest,'ImportExportWorkspace');
 assert.ok(exportHelpers,'ImportExportWorkspace helpers must come from an online module');
+const modalModule=manifestModuleDefining(root,manifest,'RFModalActive');
+assert.ok(modalModule,'RFModalActive must come from an online module');
 const injected=[...new Set([...dependencies,workspace,...guides])]
   .sort((a,b)=>manifest.indexOf(a)-manifest.indexOf(b));
-// Stability tripwire: if the live panel's online dependency set drifts, this
-// fails and the list is updated consciously - never silently re-pointed.
-assert.deepEqual([...injected].sort(),['import_guide.js','import_review_loading.js','import_review_model.js','import_review_updates.js',workspace].sort(),'injected live modules: '+injected.join(', '));
+assert.deepEqual(injected,[
+ 'import_review_model.js','import_guide.js','workflow_controls.js','import_review_loading.js',
+ 'import_review_updates.js','import_review_ai.js',workspace,
+],'injected live modules in manifest order');
 const locales=manifestFiles(manifest,['interface_locale.js','workflow_locale.js','import_review_locale.js','import_export_locale.js','import_export_help_locale.js','import_review_refined_locale.js','import_guide_locale.js']);
 (async()=>{
  const browser=await chromium.launch({headless:true});
@@ -67,6 +68,7 @@ const locales=manifestFiles(manifest,['interface_locale.js','workflow_locale.js'
      version++;return{...summary(),review_updates:{records:[structuredClone(record)],candidates:[],review_counts:reviewCounts()}};}
     throw Error('Fixture: unexpected POST '+url);
    }
+   if(url.endsWith('/import-review/ai-assist/settings'))return {enabled:false,has_key:false};
    if(url.includes('import-review-summary'))return summary();
    if(url.includes('/import-history'))return{pending_import_records:recordData.filter(r=>r.state==='staged').length,imports:[{result:{imported:8}}]};
    if(url.includes('title-duplicate'))return{groups:[],total:0,undo_available:false,progress:{candidate_groups:8,pending_groups:3}};
@@ -84,10 +86,28 @@ const locales=manifestFiles(manifest,['interface_locale.js','workflow_locale.js'
  await page.addScriptTag({content:ui.slice(0,ui.indexOf(' UI.tabs='))+'})();'});
  await page.evaluate(()=>{ImportExportWorkspace.reviewHost=document.getElementById('review');ImportExportWorkspace.importPolicy=()=>{};ImportExportWorkspace.showImport=()=>{};});
  for(const file of ['import_review.css','import_export_workspace.css','import_guide.css'])await page.addStyleTag({path:path.join(frontend,file)});
- for(const file of injected)await page.addScriptTag({path:path.join(frontend,file)});
+ for(const file of injected){
+  if(file===modalModule){
+   const source=fs.readFileSync(path.join(frontend,file),'utf8');
+   const predicate=source.match(/^\s*window\.RFModalActive\s*=[\s\S]*?;\s*$/m)?.[0];
+   assert.ok(predicate,'could not extract the online modal predicate');
+   await page.addScriptTag({content:predicate});
+  }else await page.addScriptTag({path:path.join(frontend,file)});
+ }
+ assert.deepEqual(await page.evaluate(()=>{
+  const dialog=document.createElement('dialog');
+  document.body.append(dialog);
+  const before=RFModalActive();
+  dialog.showModal();
+  const during=RFModalActive();
+  dialog.close();
+  dialog.remove();
+  return [before,during,RFModalActive()];
+ }),[false,true,false],'online modal predicate tracks the fixture dialog');
  // Open the live panel on the fixture batch and check its tab bar.
  await page.evaluate(()=>WorkflowImports.open('fixture-batch'));
  await page.waitForSelector('#wf-import-review nav.tabs [role=tab]');
+ await page.waitForFunction(()=>calls.some(call=>call.url.endsWith('/import-review/ai-assist/settings')&&call.method==='GET'));
  assert.equal(await page.locator('#wf-import-review nav.tabs [role=tab]').count(),5);
  await page.getByRole('tab',{name:'Information differences'}).click();
  await page.waitForSelector('.wf-metadata-table');

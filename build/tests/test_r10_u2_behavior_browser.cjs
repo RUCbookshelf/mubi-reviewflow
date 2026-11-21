@@ -61,9 +61,9 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
     ];
     // 101 个 DOI 一致的候选组：批量弹窗必然触发「前 100 项」如实提示。
     window.groupData = Array.from({ length: 101 }, (_, i) => ({
-      review_id: 'g' + i, status: 'pending', kind: 'title',
+      review_id: 'g' + i, status: 'pending', kind: 'title', bulk_eligible: true, bulk_ineligible_reason: null,
       members: [0, 1].map(j => ({ ref_type: 'record', ref_id: 'g' + i + '-' + j,
-        record: { record_id: 'g' + i + '-' + j, state: 'staged', article: { title: 'Group ' + i, doi: '10.test/group' + i } } })),
+        record: { record_id: 'g' + i + '-' + j, state: 'staged', article: { title: 'Group ' + i, doi: '10.1234/group-' + i } } })),
     }));
     // 任务级 legacy 组（真实形状：成员只有 RIS 字段，无 ref_type/record）
     window.legacyGroups = [{ review_id: 'L1', status: 'pending', normalized_title: 'legacy pair',
@@ -82,7 +82,11 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
         undoAvailable = true;
         const id = decodeURIComponent(url.split('/').pop());
         const group = groupData.find(g => g.review_id === id);
-        if (group) { group.status = options.body.status || 'duplicate'; }
+        if (group) {
+          group.status = options.body.status || 'duplicate';
+          group.bulk_eligible = ['pending', 'undecided'].includes(group.status);
+          group.bulk_ineligible_reason = group.bulk_eligible ? null : 'status';
+        }
         // 裁决后成员记录转入 ready（与后端 review_projection 同义），并把它们
         // 并入 recordData 供后续页签/计数渲染。
         const changed = [];

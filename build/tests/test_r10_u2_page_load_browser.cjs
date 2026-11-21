@@ -50,6 +50,8 @@ const manifest = loadScriptManifest(root);
   /* 全部后端请求桩成空对象：本钉子只关心前端模块装载与控制台错误。 */
   await page.route('**/api/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.goto('http://r10u2.test/', { waitUntil: 'load' });
+  // Run the production workspace loader before checking its exports.
+  await page.evaluate(() => window.RFAppModules.ready());
   await page.waitForTimeout(800);
 
   assert.deepEqual(errors, [], '整页装载不得抛未捕获脚本错误（TDZ/初始化顺序类崩溃）：' + JSON.stringify(errors));

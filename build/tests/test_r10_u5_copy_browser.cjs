@@ -93,7 +93,7 @@ const ORIGIN = 'http://r10u5copy.test';
     const en = await snapshot('en');
     assert.equal(en.counts, '(Included: 1 · Excluded: 1)');
     assert.deepEqual(en.labels, [
-      'Fixture included · Included', 'Fixture excluded · Excluded', 'Fixture legacy · Not Sure Now',
+      'Fixture included · Included', 'Fixture excluded · Excluded', 'Fixture legacy · Uncertain',
     ]);
     assert.deepEqual(en.roleOptions, ['Coder', 'Adjudicator']);
     assert.ok(!en.pageText.includes('Reconciler'), 'F47：内部授权标识不得上屏');
