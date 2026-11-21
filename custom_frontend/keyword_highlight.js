@@ -78,10 +78,13 @@
     return fragment;
   }
   function restore(surface) {
-    for (const {node, plain, label} of surface.fields) {
+    for (const {node, plain, label, placeholder} of surface.fields) {
       node.replaceChildren();
       if (label) node.append(el('span', {text: T(label)}));
-      node.append(el('span', {text: plain, translate: 'no'}));
+      // Missing-abstract feedback belongs to the interface, while article text
+      // stays verbatim. Keeping the UI placeholder under translate=no froze it
+      // in whichever language rendered before the next item request settled.
+      node.append(el('span', placeholder ? {text:T(placeholder)} : {text:plain, translate:'no'}));
     }
   }
   async function compute(surface) {
@@ -139,7 +142,7 @@
     const fields = [
       {node: nodes.title, plain: nodes.title.textContent, text: article.title || ''},
       {node: nodes.abstract, plain: article.abstract || nodes.abstract.textContent, text: article.abstract || '',
-        label: article.abstract ? '摘要：' : null},
+        label: article.abstract ? '摘要：' : null, placeholder: article.abstract ? null : '（无摘要）'},
     ];
     current = {fields, legend};
     compute(current);

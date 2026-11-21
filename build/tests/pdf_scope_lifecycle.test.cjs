@@ -1,0 +1,40 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=process.env.RF_CORE_REPO||path.join(__dirname,'../..');
+const html=fs.readFileSync(path.join(root,'custom_frontend/index.html'),'utf8');
+const source=html.slice(html.indexOf('function createPdfStage(opt)'),html.indexOf('/* ---- 两个阅读器实例'));
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
+const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+function scene(){
+  const pages=[],tasks=[],saved=[],notices=[];let manager,callbacks,saveFlight=null;
+  class EventBus{constructor(){this.events={};}on(name,fn){this.events[name]=fn;}off(name){delete this.events[name];}}
+  class PDFViewer{constructor({eventBus}){this.eventBus=eventBus;}setDocument(doc){if(doc){manager={updateParams(){},addToAnnotationStorage(){}};this.eventBus.events.annotationeditoruimanager({uiManager:manager});}}update(){}}
+  const context={S:{task:{task_id:'A'},taskVersion:1,screener:'alice',article:{zotero_key:'SHARED'}},AUTH_TOKEN:'token-A',FT_HL_PALETTE:'',FT_HL_COLORS:{},HL_LABEL:{jade:'jade'},Uint8Array,Promise,requestAnimationFrame:fn=>fn(),toast:(...args)=>notices.push(args),T:(text,...args)=>text.replace(/\{(\d+)\}/g,(_,n)=>args[n])};
+  context.taskApi=()=>'/api/tasks/'+context.S.task.task_id;context.scrQ=()=>'?screener='+context.S.screener;
+  context.pdfLibs={pdfjs:{AnnotationEditorType:{NONE:0},AnnotationEditorParamsType:{},getDocument(){const doc={numPages:1,destroy(){},getPage(){const d=deferred();pages.push(d);return d.promise;}};const task={promise:Promise.resolve(doc),destroyed:false,destroy(){this.destroyed=true;}};tasks.push(task);return task;}},pdfjsViewer:{EventBus,PDFViewer,PDFLinkService:class{setViewer(){}}}};
+  vm.runInNewContext(source+'\nthis.factory=createPdfStage;',context);
+  const stage=context.factory({getArticle:()=>context.S.article,saveRow:async(article,row,scope)=>{saved.push({article,row,scope});if(saveFlight)await saveFlight.promise;},onSaved:()=>{callbacks=(callbacks||0)+1;}});
+  const editor={id:'E',editorType:'highlight',serialize:()=>({pageIndex:0,rect:[0,0,20,20]}),div:{getAttribute:()=> 'Original private text'}};
+  return{context,stage,pages,tasks,saved,notices,open:()=>stage.showDocument({arrayBuffer:async()=>new ArrayBuffer(1)}),capture(){manager.addToAnnotationStorage(editor);},resolvePage(index=0,tag='old'){pages[index].resolve({getViewport:()=>({tag,convertToViewportPoint:(x,y)=>[x,y]})});},pendingSave(){saveFlight=deferred();return saveFlight;},get callbackCount(){return callbacks||0;}};
+}
+test('native PDF highlights stop after task, screener, token or document invalidation',async()=>{
+  for(const invalidate of [s=>{s.context.S.task={task_id:'B'};s.context.S.taskVersion++;s.stage.close();},s=>{s.context.S.screener='bob';},s=>{s.context.AUTH_TOKEN='token-B';},s=>s.stage.close()]){
+    const s=scene();await s.open();s.capture();await settle();invalidate(s);s.resolvePage();await settle();assert.equal(s.saved.length,0);assert.deepEqual(s.notices,[]);assert.equal(s.callbackCount,0);
+  }
+});
+test('live PDF highlight saves once with immutable task and screener endpoint context',async()=>{
+  const s=scene();await s.open();s.capture();await settle();s.resolvePage();await settle();
+  assert.equal(s.saved.length,1);assert.equal(s.saved[0].scope.base,'/api/tasks/A');assert.equal(s.saved[0].scope.query,'?screener=alice');assert.equal(s.saved[0].row.text,'Original private text');assert.equal(s.callbackCount,1);
+});
+test('a saved old-document request cannot announce success or refresh the new document',async()=>{
+  const s=scene();await s.open();const flight=s.pendingSave();s.capture();await settle();s.resolvePage();await settle();assert.equal(s.saved.length,1);s.stage.close();flight.resolve();await settle();assert.deepEqual(s.notices,[]);assert.equal(s.callbackCount,0);
+});
+test('late viewport results are returned only to their caller and never cache into a new PDF',async()=>{
+  const s=scene();await s.open();const old=s.stage.viewport1(1);s.stage.close();await s.open();s.resolvePage(0,'old');await old;const latest=s.stage.viewport1(1);await settle();assert.equal(s.pages.length,2);s.resolvePage(1,'new');assert.equal((await latest).tag,'new');
+});
+test('closing during blob decoding prevents stale PDF work from starting',async()=>{
+  const s=scene(),blob=deferred();const flight=s.stage.showDocument({arrayBuffer:()=>blob.promise});s.stage.close();blob.resolve(new ArrayBuffer(1));await flight;assert.equal(s.tasks.length,0);
+});
+test('replacing a PDF cancels the previous loading task',async()=>{
+  const s=scene();await s.open();assert.equal(s.tasks[0].destroyed,false);await s.open();assert.equal(s.tasks[0].destroyed,true);assert.equal(s.tasks[1].destroyed,false);
+});

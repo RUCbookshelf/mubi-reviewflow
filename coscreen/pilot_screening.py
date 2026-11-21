@@ -898,6 +898,17 @@ def _latest_attempt(conn: sqlite3.Connection, set_id: int,
     return dict(row) if row is not None else None
 
 
+def _complete_gold(conn: sqlite3.Connection, set_id: int) -> dict[str, dict[str, Any]]:
+    """Validate effective answers in the same transaction as starting or scoring."""
+    keys = _item_keys(conn, set_id)
+    gold = _gold_map(conn, set_id)
+    missing = sum(1 for key in keys
+                  if gold.get(key, {}).get("decision") not in ("include", "exclude"))
+    if not keys or missing:
+        raise PilotScreeningError("gold_incomplete", params={"missing": missing})
+    return gold
+
+
 def start_attempt(conn: sqlite3.Connection, set_id: int, *,
                   user_id: int) -> dict[str, Any]:
     """开始/恢复训练：有在途尝试就恢复，否则新开一份独立档案（S6）。"""
@@ -906,6 +917,7 @@ def start_attempt(conn: sqlite3.Connection, set_id: int, *,
         data = _set_row(conn, set_id)
         existing = _open_attempt(conn, set_id, user_id)
         if existing is not None:
+            _complete_gold(conn, set_id)
             return {"attempt": _attempt_payload(existing), "resumed": True,
                     "set": {key: data[key] for key in
                             ("id", "status", "size", "sampling", "note", "thresholds")}}
@@ -913,6 +925,7 @@ def start_attempt(conn: sqlite3.Connection, set_id: int, *,
             raise PilotScreeningError("set_archived")
         if data["status"] != "published":
             raise PilotScreeningError("not_published", params={"status": data["status"]})
+        _complete_gold(conn, set_id)
         cursor = conn.execute(
             "INSERT INTO pilot_attempts(set_id, trainee_user_id, status, started_at)"
             " VALUES(?, ?, 'in_progress', ?)",
@@ -1128,7 +1141,7 @@ def submit_attempt(conn: sqlite3.Connection, set_id: int, *,
         if missing:
             raise PilotScreeningError("attempt_not_answered",
                                       params={"missing": len(missing)})
-        gold = _gold_map(conn, set_id)
+        gold = _complete_gold(conn, set_id)
         snapshot = evaluate(gold, answers, data["thresholds"],
                             order=keys, sampling=data["sampling"])
         snapshot["set_id"] = int(set_id)
@@ -1557,8 +1570,13 @@ def enforce_blocked(conn: sqlite3.Connection, *, user_id: int,
     if owner_user_id is not None and int(user_id) == int(owner_user_id):
         return False, None
     row = conn.execute(
-        "SELECT id FROM pilot_sets WHERE status = 'published'"
-        " ORDER BY id DESC LIMIT 1").fetchone()
+        "SELECT s.id FROM pilot_sets s WHERE s.status = 'published'"
+        " AND EXISTS (SELECT 1 FROM pilot_items i WHERE i.set_id=s.id)"
+        " AND NOT EXISTS (SELECT 1 FROM pilot_items i"
+        " LEFT JOIN pilot_gold g ON g.set_id=i.set_id AND g.zotero_key=i.zotero_key"
+        " WHERE i.set_id=s.id AND (g.decision IS NULL"
+        " OR g.decision NOT IN ('include','exclude')))"
+        " ORDER BY s.id DESC LIMIT 1").fetchone()
     if row is None:
         return False, None
     if cleared(conn, user_id=user_id):

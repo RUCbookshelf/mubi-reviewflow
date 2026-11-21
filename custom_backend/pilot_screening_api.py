@@ -473,6 +473,7 @@ def register_pilot_screening_routes(
                     "created_at", "published_at", "archived_at", "thresholds",
                     "item_count")}
         payload["can_manage"] = False
+        payload["training_available"] = data["gold_complete"]
         return payload
 
     # ---- 设置（S1/S2） ---------------------------------------------------

@@ -225,6 +225,7 @@
       sets.length ? document.createDocumentFragment() : hint('No records yet.'));
     let focusCard;
     for (const set of sets) {
+      const available = (set.training_available ?? set.gold_complete) !== false;
       const memberAttempts = historyRows.filter(attempt => attempt.set_id === set.id);
       const pending = set.attempt_status === 'in_progress' || memberAttempts.some(attempt => attempt.status === 'in_progress');
       const submitted = memberAttempts.some(attempt => attempt.status === 'submitted');
@@ -234,6 +235,8 @@
         row(chip(statusKey(set.status)), chip('pilot.sample_count', { n: set.item_count }),
           chip('pilot.sampling_' + set.sampling), set.seed == null ? null : chip('pilot.seed_value', { seed: set.seed })),
         thresholds(set.thresholds), set.note ? literal('p', set.note) : null);
+      if (set.status !== 'draft' && !available)
+        card.append(hint('pilot.gold_replacement_required'));
       if (manages) {
         card.append(row(
           chip('pilot.gold_progress', { count: set.gold_effective_count ?? set.gold_count, total: set.item_count }),
@@ -250,7 +253,7 @@
       card.append(row(
         manages ? button('pilot.gold_badge', () => session.run(() => loadGold(session, set.id))) : null,
         manages ? button('pilot.board', () => session.run(() => loadBoard(session, set.id))) : null,
-        (set.status === 'published' || pending) ? button(pending ? 'pilot.resume' : submitted ? 'pilot.practice_start' : 'pilot.start',
+        (set.status === 'published' || pending) && available ? button(pending ? 'pilot.resume' : submitted ? 'pilot.practice_start' : 'pilot.start',
           () => session.run(async () => {
             await session.call('/sets/' + set.id + '/attempts', 'POST', {});
             if (session.live) await loadAttempt(session, set.id);
@@ -420,7 +423,8 @@
       view(session, 'pilot.gold_badge');
       session.body.append(thresholds(set.thresholds),
         hint('pilot.gold_progress', { count: effectiveGold, total: set.item_count }));
-      if (items.some(item => item.gold?.decision === 'maybe')) session.body.append(hint('pilot.gold_incomplete_maybe'));
+      if (items.some(item => item.gold?.decision === 'maybe'))
+        session.body.append(hint(readonly ? 'pilot.gold_replacement_required' : 'pilot.gold_incomplete_maybe'));
       if (!readonly) {
         const publish = button('pilot.publish', () => session.run(async () => {
           await session.call(path + '/publish', 'POST', {});
