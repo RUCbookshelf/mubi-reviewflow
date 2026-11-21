@@ -7680,9 +7680,13 @@ const CbPdf = createPdfStage({
   },
   onSaved: () => loadBenchHighlights()
 });
+let ftPdfOpenVersion = 0;
 async function openFtPdf() {
   const cur = curFt();
-  const version = S.taskVersion, current = () => version === S.taskVersion && curFt()?.zotero_key === cur?.zotero_key;
+  const ticket = ++ftPdfOpenVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
+  const current = () => ticket === ftPdfOpenVersion && version === S.taskVersion &&
+    token === AUTH_TOKEN && screener === S.screener && curFt()?.zotero_key === cur?.zotero_key;
   const wrap = $('#pdfWrap'), frame = $('#pdfFrame'), emptyBox = $('#pdfEmpty'), emptyText = $('#pdfEmptyText');
   if (!cur) { wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex'; emptyText.textContent = T('队列为空'); return; }
   wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex';
@@ -9201,9 +9205,13 @@ async function loadBenchHighlights() {   /* 编码页高亮回显（与复筛页
   } catch (e) { if (version !== S.taskVersion) return; S.cbHl = []; }
   CbPdf.paintAll();
 }
+let benchPdfOpenVersion = 0;
 async function openBenchPdf() {
   const cur = S.cbQueue[S.cbIdx];
-  const version = S.taskVersion, current = () => version === S.taskVersion && S.cbQueue[S.cbIdx]?.zotero_key === cur?.zotero_key;
+  const ticket = ++benchPdfOpenVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
+  const current = () => ticket === benchPdfOpenVersion && version === S.taskVersion &&
+    token === AUTH_TOKEN && screener === S.screener && S.cbQueue[S.cbIdx]?.zotero_key === cur?.zotero_key;
   const wrap = $('#cbPdfWrap'), frame = $('#cbPdfFrame'), emptyBox = $('#cbPdfEmpty'), emptyText = $('#cbPdfEmptyText');
   frame.hidden = true;
   S.cbHl = [];

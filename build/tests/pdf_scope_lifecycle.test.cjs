@@ -38,3 +38,52 @@ test('closing during blob decoding prevents stale PDF work from starting',async(
 test('replacing a PDF cancels the previous loading task',async()=>{
   const s=scene();await s.open();assert.equal(s.tasks[0].destroyed,false);await s.open();assert.equal(s.tasks[0].destroyed,true);assert.equal(s.tasks[1].destroyed,false);
 });
+
+function readerScene(name) {
+  const article = { zotero_key: 'K1' };
+  const elements = new Map();
+  const responses = [];
+  const rendered = [];
+  const refreshes = [];
+  const stage = { showDocument: async blob => rendered.push(blob) };
+  const refresh = async () => refreshes.push('highlights');
+  const context = {
+    S: { taskVersion: 1, task: { task_id: 'A' }, screener: 'alice', cbQueue: [article], cbIdx: 0 },
+    AUTH_TOKEN: 'token-A', ftPdfOpenVersion: 0, benchPdfOpenVersion: 0,
+    curFt: () => article, taskApi: () => '/api/tasks/A', scrQ: () => '', T: value => value,
+    $: id => {
+      if (!elements.has(id)) elements.set(id, { hidden: false, style: {}, textContent: '' });
+      return elements.get(id);
+    },
+    api: () => {
+      const response = deferred();
+      responses.push(response);
+      return response.promise;
+    },
+    loadPdfLibs: async () => ({}), FtPdf: stage, CbPdf: stage,
+    loadHighlights: refresh, loadBenchHighlights: refresh,
+  };
+  const start = html.indexOf(`async function ${name}(`);
+  const end = html.indexOf('\n}', start) + 2;
+  vm.runInNewContext(`${html.slice(start, end)}\nthis.openReader = ${name};`, context);
+  return { open: context.openReader, responses, rendered, refreshes, elements };
+}
+
+for (const [reader, status] of [['openFtPdf', '#pdfEmptyText'], ['openBenchPdf', '#cbPdfEmptyText']]) {
+  test(`${reader} ignores late successes and failures for the current key`, async () => {
+    for (const rejects of [false, true]) {
+      const scene = readerScene(reader);
+      const older = scene.open();
+      const newer = scene.open();
+      scene.responses[1].resolve('new PDF');
+      await newer;
+      const currentMessage = scene.elements.get(status).textContent;
+      if (rejects) scene.responses[0].reject(Error('old failure'));
+      else scene.responses[0].resolve('old PDF');
+      await older;
+      assert.deepEqual(scene.rendered, ['new PDF']);
+      assert.deepEqual(scene.refreshes, ['highlights']);
+      assert.equal(scene.elements.get(status).textContent, currentMessage);
+    }
+  });
+}
