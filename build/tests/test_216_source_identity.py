@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""P06 可信历史路径定位（source identity）独立测试候选 —— 静态撰写，作者未运行。
+"""
+
+2026-11-21 integrated execution contract: tests load canonical modules from
+this checkout, relative to this file, without candidate copies or hard-coded
+repository paths. Independent fixture constants and behavioral expectations
+remain authoritative. Historical authoring notes below describe the earlier
+pre-integration sandbox only; their candidate-loading and unexecuted status
+statements no longer describe this integrated suite.
+P06 可信历史路径定位（source identity）独立测试候选 —— 静态撰写，作者未运行。
 
 目标产品候选（本文件唯一针对的实现）：
 - E:/rf216-scratch/p06-source-id-20261118T151608Z-1482/candidate/team_source_lifecycle.py
@@ -112,7 +120,7 @@ raw/（共 21 项，每次 CLI 前经 ps 门确认无其他 gitnexus 作业）�
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import importlib
 import json
 import os
 import sqlite3
@@ -123,18 +131,11 @@ import unittest
 from pathlib import Path
 
 _P06_BOX_ROOT = Path(__file__).resolve().parents[2]
-_P06_CANDIDATE = _P06_BOX_ROOT / "candidate" / "team_source_lifecycle.py"
-_P06_REPO_ROOT = Path("E:/mubi-reviewflow")
-if not _P06_REPO_ROOT.is_dir():
-    raise RuntimeError(
-        "P06 测试需要主仓 E:/mubi-reviewflow（候选 import coscreen P03/P04）；"
-        "主仓缺位时本文件拒绝静默降级")
+_P06_REPO_ROOT = _P06_BOX_ROOT
+_P06_CANDIDATE = _P06_REPO_ROOT / "custom_backend" / "team_source_lifecycle.py"
 if str(_P06_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_P06_REPO_ROOT))
-_P06_SPEC = importlib.util.spec_from_file_location(
-    "team_source_lifecycle", _P06_CANDIDATE)
-tsl = importlib.util.module_from_spec(_P06_SPEC)
-_P06_SPEC.loader.exec_module(tsl)
+from custom_backend import team_source_lifecycle as tsl
 
 #: 冻结候选 SHA-256（运行时打印实测值供核对，不做硬断言：候选后续修订经
 #: 复审后 SHA 自然变化，硬断言会制造假红）。

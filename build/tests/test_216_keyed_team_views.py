@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""P09 keyed team views + 受保护只读 scope 测试候选 —— 静态撰写，作者未运行。
+"""
+
+2026-11-21 integrated execution contract: tests load canonical modules from
+this checkout, relative to this file, without candidate copies or hard-coded
+repository paths. Independent fixture constants and behavioral expectations
+remain authoritative. Historical authoring notes below describe the earlier
+pre-integration sandbox only; their candidate-loading and unexecuted status
+statements no longer describe this integrated suite.
+P09 keyed team views + 受保护只读 scope 测试候选 —— 静态撰写，作者未运行。
 
 目标产品候选（本文件唯一针对的实现，冻结版本 SHA 已在箱外独立核验一致）：
 - E:/rf216-scratch/p09-keyed-views-20261118T231348Z-8840/candidate/
@@ -161,7 +169,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import importlib.util
+import importlib
 import json
 import os
 import sqlite3
@@ -171,47 +179,18 @@ import unittest
 from pathlib import Path
 
 _P09_BOX_ROOT = Path(__file__).resolve().parents[2]
-_P09_RUNTIME_SOURCE = _P09_BOX_ROOT / "candidate" / "team_screening_runtime.py"
-_P09_READS_SOURCE = _P09_BOX_ROOT / "candidate" / "team_keyed_reads.py"
-_P09_REPO_ROOT = Path("E:/mubi-reviewflow")
-if not _P09_REPO_ROOT.is_dir():
-    raise RuntimeError(
-        "P09 测试需要主仓 E:/mubi-reviewflow（候选 import coscreen 全族与 "
-        "custom_backend P00/P06/S1b/review_workflow_api/auth）；主仓缺位时"
-        "本文件拒绝静默降级")
-if not _P09_RUNTIME_SOURCE.is_file() or not _P09_READS_SOURCE.is_file():
-    raise RuntimeError(
-        "P09 测试需要箱内候选副本（箱根/candidate/team_screening_runtime.py 与 "
-        "team_keyed_reads.py）。对主仓基线运行时本文件在模块加载期诚实红："
-        "主仓尚无 P09 候选版，本文件不冒充行为红证（集成时由协调者迁移加载路径）")
+_P09_REPO_ROOT = _P09_BOX_ROOT
+_P09_RUNTIME_SOURCE = _P09_REPO_ROOT / "custom_backend" / "team_screening_runtime.py"
+_P09_READS_SOURCE = _P09_REPO_ROOT / "custom_backend" / "team_keyed_reads.py"
 if str(_P09_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_P09_REPO_ROOT))
 
 
 def _p09_load_candidate_module(stem, path):
-    """P03 candidate4 装载配方（两文件同用）：exec_module 前注册 sys.modules
-    ＋identity-guard 回滚。
-
-    dataclass/`from X import Y` 在未注册 stem 下 exec 会因模块对象不在
-    sys.modules 而炸（P11 教训），故先注册；执行失败时回滚注册（仅当仍为
-    本模块对象——identity guard）再原样上抛。同名已注册＝装配错误，拒绝
-    静默顶替（候选必须先于任何 custom_backend.* 导入装载）。
-    """
-    previous = sys.modules.get(stem)
-    if previous is not None:
-        raise RuntimeError(
-            "P09 loader collision: %s already registered (%r)" % (stem, previous))
-    spec = importlib.util.spec_from_file_location(stem, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("P09 spec load failed: %s" % path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[stem] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        if sys.modules.get(stem) is module:
-            del sys.modules[stem]
-        raise
+    """Load the current checkout's canonical module, reusing the product singleton."""
+    module = importlib.import_module(stem)
+    if Path(module.__file__).resolve() != Path(path).resolve():
+        raise RuntimeError("P09 module loaded outside the current checkout: %s" % module.__file__)
     return module
 
 

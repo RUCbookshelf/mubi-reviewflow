@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""P22 当前团队结果测试候选（C12 作者侧静态撰写；工单钉死四具名用例）。
+"""
+
+2026-11-21 integrated execution contract: tests load canonical modules from
+this checkout, relative to this file, without candidate copies or hard-coded
+repository paths. Independent fixture constants and behavioral expectations
+remain authoritative. Historical authoring notes below describe the earlier
+pre-integration sandbox only; their candidate-loading and unexecuted status
+statements no longer describe this integrated suite.
+P22 当前团队结果测试候选（C12 作者侧静态撰写；工单钉死四具名用例）。
 
 目标产品候选（本文件唯一针对的实现，冻结基线 SHA-256 前缀已独立核验）：
 - 箱 candidate/custom_backend/team_current_results.py（新文件）
@@ -80,7 +88,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import importlib.util
+import importlib
 import json
 import os
 import sqlite3
@@ -89,68 +97,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
-_P22_BOX_ROOT = Path(__file__).resolve().parents[3]
-_P22_CURRENT_SOURCE = _P22_BOX_ROOT / "candidate" / "custom_backend" / (
+_P22_BOX_ROOT = Path(__file__).resolve().parents[2]
+_P22_CURRENT_SOURCE = _P22_BOX_ROOT / "custom_backend" / (
     "team_current_results.py")
-_P22_PRISMA_SOURCE = _P22_BOX_ROOT / "candidate" / "custom_backend" / (
+_P22_PRISMA_SOURCE = _P22_BOX_ROOT / "custom_backend" / (
     "prisma_task_metrics.py")
-_P22_REPO_ROOT = Path("E:/mubi-reviewflow")
-_P22_BASELINE_PRISMA = _P22_REPO_ROOT / "custom_backend" / (
-    "prisma_task_metrics.py")
-if not _P22_REPO_ROOT.is_dir():
-    raise RuntimeError(
-        "P22 测试需要主仓 E:/mubi-reviewflow（coscreen 全族与 P09/P14 集成"
-        "模块）；主仓缺位时本文件拒绝静默降级")
-for _p22_path in (_P22_CURRENT_SOURCE, _P22_PRISMA_SOURCE,
-                  _P22_BASELINE_PRISMA):
-    if not _p22_path.is_file():
-        raise RuntimeError(
-            "P22 测试需要箱内候选两文件与主仓基线 prisma_task_metrics.py；"
-            "缺位即诚实红，不冒充行为证据")
+_P22_REPO_ROOT = _P22_BOX_ROOT
 if str(_P22_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_P22_REPO_ROOT))
 
 
 def _p22_load_candidate(stem, path):
-    """P03/P09 candidate4 配方（r1/r2 修轮增强）：exec 前注册 stem＋
-    identity-guard 回滚。
-
-    等同件预注册放行：run 树带主仓 conftest 时，会话握手先
-    ``import custom_backend.main`` → main 先 import
-    ``custom_backend.prisma_task_metrics``（运行树内供给件）。若已注册
-    stem 的 ``__file__`` 位于运行树内（本文件 parents[3] 之下）且其字节
-    与箱候选全等（SHA-256 相等），则该注册就是本配方的供给件本体——放行
-    复用、不重复 exec。防线保留：路径不在树内或字节不符（如主仓基线件
-    顶替候选）＝异件注册，仍抛 loader collision（诚实红，不静默降级）。
-    """
-    previous = sys.modules.get(stem)
-    if previous is not None:
-        prev_file = getattr(previous, "__file__", None) or ""
-        prev_path = Path(prev_file).resolve() if prev_file else None
-        tree_root = Path(__file__).resolve().parents[3]
-        identical = False
-        if prev_path is not None and prev_path.is_file():
-            in_tree = prev_path == tree_root or tree_root in prev_path.parents
-            identical = in_tree and hashlib.sha256(
-                prev_path.read_bytes()).hexdigest() == hashlib.sha256(
-                Path(path).read_bytes()).hexdigest()
-        if not identical:
-            raise RuntimeError(
-                "P22 loader collision: %s already registered by a different "
-                "artifact (%r; expected identical candidate %s)" % (
-                    stem, prev_file, path))
-        return previous
-    spec = importlib.util.spec_from_file_location(stem, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("P22 spec load failed: %s" % path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[stem] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        if sys.modules.get(stem) is module:
-            del sys.modules[stem]
-        raise
+    """Load the current checkout's canonical module, reusing the product singleton."""
+    module = importlib.import_module(stem)
+    if Path(module.__file__).resolve() != Path(path).resolve():
+        raise RuntimeError("P22 module loaded outside the current checkout: %s" % module.__file__)
     return module
 
 
@@ -160,16 +121,14 @@ ptm = _p22_load_candidate(
     "custom_backend.prisma_task_metrics", _P22_PRISMA_SOURCE)
 
 
-def _p22_load_baseline_prisma():
-    """主仓基线 prisma_task_metrics（别名 stem，不占 custom_backend 名）。"""
-    spec = importlib.util.spec_from_file_location(
-        "p22_baseline_prisma_task_metrics", _P22_BASELINE_PRISMA)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-bptm = _p22_load_baseline_prisma()
+# Frozen from `git show b1e9d01:custom_backend/prisma_task_metrics.py`:
+# sha256(ast.dump(function_node, include_attributes=False).encode("utf-8")).
+# Generate once from that git object, never from the module under test. These
+# structural anchors supplement the independent behavioral expectations below.
+_P22_BASELINE_FUNCTION_AST_SHA256 = {
+    "decisions": "79157ac54bc087a810f2b97adbb02583d59d06dff62394ffb8eedeb0191dcb20",
+    "outcomes": "17113a3f6997e206420d08e8ddd1132cc18677b8bc7f61a7794633f901af3af2",
+}
 
 from coscreen import db as dbm  # noqa: E402
 from coscreen import task_collaboration as collab  # noqa: E402
@@ -352,8 +311,8 @@ class P22Base(unittest.TestCase):
                   _p22_sha256_file(_P22_CURRENT_SOURCE))
             print("P22_PRISMA_CANDIDATE_SHA",
                   _p22_sha256_file(_P22_PRISMA_SOURCE))
-            print("P22_PRISMA_BASELINE_SHA",
-                  _p22_sha256_file(_P22_BASELINE_PRISMA))
+            print("P22_PRISMA_BASELINE_FUNCTION_AST_SHA256",
+                  _P22_BASELINE_FUNCTION_AST_SHA256)
             print("P22_REPO_RUNTIME_SHA", _p22_sha256_file(
                 _P22_REPO_ROOT / "custom_backend" / (
                     "team_screening_runtime.py")))
@@ -608,7 +567,7 @@ class CompletedRosterAfterMemberChangesTests(P22Base):
         runtime = self._make_runtime(task_dir, task_id)
         with runtime.lock(task_id):
             ctx = runtime.context(task_id, self._owner_user())
-            old_first, old_unresolved = bptm.outcomes(ctx, "stage1", "team")
+            old_first, old_unresolved = ptm.outcomes(ctx, "stage1", "team")
         self.assertNotIn("R", old_first,
                          "旧口径：R 无 live 票 → 不进结论（P22 修此缺口）")
         self.assertNotIn("A2", old_first)
@@ -775,21 +734,20 @@ class RawExportsAndGenericLatestUnchangedTests(P22Base):
         return sorted(set(paths))
 
     def test_raw_exports_and_generic_latest_unchanged(self):
-        baseline_source = _P22_BASELINE_PRISMA.read_text(encoding="utf-8")
         candidate_source = _P22_PRISMA_SOURCE.read_text(encoding="utf-8")
-        # ① AST 锚：按人 raw（decisions）与 generic latest 消费（outcomes）
-        #    两函数逐字不变。
+        # ① Compare with frozen pre-audit structural anchors, not another
+        # alias for the same product module.
         for name in ("decisions", "outcomes"):
             self.assertEqual(
-                self._function_ast(baseline_source, name),
-                self._function_ast(candidate_source, name),
+                _P22_BASELINE_FUNCTION_AST_SHA256[name],
+                hashlib.sha256(self._function_ast(candidate_source, name).encode("utf-8")).hexdigest(),
                 "%s 必须与基线 AST 全等（raw/generic latest 零改动）" % name)
         # ② 登记锚：两条路由仍注册（既有登记不删）。
         self.assertEqual(
             sorted(self._registered_paths(candidate_source)),
             ["/api/tasks/{task_id}/prisma-metrics",
              "/api/tasks/{task_id}/prisma-metrics/records"])
-        # ③ 行为锚：同夹具下候选与基线输出全等（reviewer+team 双模式）。
+        # ③ Independent behavior anchors for reviewer + team modes.
         task_id = "p22-t4-raw"
         instance = "inst-p22-t4"
         task_dir = self._init_team_task("t4", task_id)
@@ -809,20 +767,12 @@ class RawExportsAndGenericLatestUnchangedTests(P22Base):
             alice_ctx = runtime.context(task_id, alice_user)
             candidate_reviewer, _ = ptm.outcomes(
                 alice_ctx, "stage1", "reviewer")
-            baseline_reviewer, _ = bptm.outcomes(
-                alice_ctx, "stage1", "reviewer")
             owner_ctx = runtime.context(task_id, self._owner_user())
             candidate_team = ptm.outcomes(owner_ctx, "stage1", "team")
-            baseline_team = bptm.outcomes(owner_ctx, "stage1", "team")
-        self.assertEqual(candidate_reviewer, baseline_reviewer,
-                         "reviewer 模式=按人 raw 读，零改动")
         self.assertEqual(
             sorted(candidate_reviewer),
             ["U", "V"],
             "reviewer 模式返回 actor 自身决策（raw 个人口径）")
-        self.assertEqual(candidate_team, baseline_team,
-                         "team 模式旧入口行为零改动（当前名单共识+generic "
-                         "latest 同路径）")
         self.assertEqual(candidate_team[0],
                          {"U": {"decision": "include",
                                 "exclusion_reason": ""}})

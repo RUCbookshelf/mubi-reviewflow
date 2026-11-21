@@ -1,5 +1,13 @@
 # -*- coding: utf-8 -*-
-"""P10（2.1.6 单次 reserve 写窗）keyed write window 测试候选。
+"""
+
+2026-11-21 integrated execution contract: tests load canonical modules from
+this checkout, relative to this file, without candidate copies or hard-coded
+repository paths. Independent fixture constants and behavioral expectations
+remain authoritative. Historical authoring notes below describe the earlier
+pre-integration sandbox only; their candidate-loading and unexecuted status
+statements no longer describe this integrated suite.
+P10（2.1.6 单次 reserve 写窗）keyed write window 测试候选。
 
 candidate6（c5 全量继承＋run3 3F/0E 定因修；主控指令三项）。run3 实况：
 T1 采样器 seen=None（2793 样本零 BUSY）、S2/T4b 停点双检出但 ok=True。
@@ -251,7 +259,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import hashlib
-import importlib.util
+import importlib
 import inspect
 import json
 import os
@@ -265,46 +273,19 @@ import unittest
 from pathlib import Path
 
 _P10_BOX_ROOT = Path(__file__).resolve().parents[2]
-_P10_WRITE_SOURCE = _P10_BOX_ROOT / "candidate" / "team_screening_write.py"
-_P10_RUNTIME_SOURCE = _P10_BOX_ROOT / "candidate" / "team_screening_runtime.py"
-_P10_READS_SOURCE = _P10_BOX_ROOT / "candidate" / "team_keyed_reads.py"
-_P10_REPO_ROOT = Path("E:/mubi-reviewflow")
-if not _P10_REPO_ROOT.is_dir():
-    raise RuntimeError(
-        "P10 测试需要主仓 E:/mubi-reviewflow（候选 import coscreen 全族与 "
-        "custom_backend 依赖）；主仓缺位时本文件拒绝静默降级")
-for _p10_source in (_P10_WRITE_SOURCE, _P10_RUNTIME_SOURCE, _P10_READS_SOURCE):
-    if not _p10_source.is_file():
-        raise RuntimeError(
-            "P10 测试需要箱内候选副本（箱根/candidate/ 三文件）。缺位时本文件"
-            "在模块加载期诚实红（集成时由协调者迁移加载路径）")
+_P10_REPO_ROOT = _P10_BOX_ROOT
+_P10_WRITE_SOURCE = _P10_REPO_ROOT / "custom_backend" / "team_screening_write.py"
+_P10_RUNTIME_SOURCE = _P10_REPO_ROOT / "custom_backend" / "team_screening_runtime.py"
+_P10_READS_SOURCE = _P10_REPO_ROOT / "custom_backend" / "team_keyed_reads.py"
 if str(_P10_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_P10_REPO_ROOT))
 
 
 def _p10_load_candidate_module(stem, path):
-    """P03 candidate4 装载配方（三文件同用）：exec_module 前注册 sys.modules
-    ＋identity-guard 回滚。
-
-    dataclass/``from X import Y`` 在未注册 stem 下 exec 会因模块对象不在
-    sys.modules 而炸（P11 教训），故先注册；执行失败时回滚注册（仅当仍为本
-    模块对象——identity guard）再原样上抛。同名已注册＝装配错误，拒绝静默
-    顶替（候选必须先于任何 custom_backend.* 导入装载）。"""
-    previous = sys.modules.get(stem)
-    if previous is not None:
-        raise RuntimeError(
-            "P10 loader collision: %s already registered (%r)" % (stem, previous))
-    spec = importlib.util.spec_from_file_location(stem, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("P10 spec load failed: %s" % path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[stem] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        if sys.modules.get(stem) is module:
-            del sys.modules[stem]
-        raise
+    """Load the current checkout's canonical module, reusing the product singleton."""
+    module = importlib.import_module(stem)
+    if Path(module.__file__).resolve() != Path(path).resolve():
+        raise RuntimeError("P10 module loaded outside the current checkout: %s" % module.__file__)
     return module
 
 
@@ -899,21 +880,45 @@ class _P10TaskLookup:
         return self._info
 
 
+class _P10ObservedRuntime(WorkflowRuntime):
+    """Pause at a real retry boundary, preserving all product reads and writes."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pause_before_retry = False
+        self.first_catalog_synced = threading.Event()
+        self.retry_catalog_synced = threading.Event()
+        self.release_retry = threading.Event()
+        self._catalog_sync_calls = 0
+
+    def sync_catalog(self, ctx):
+        result = super().sync_catalog(ctx)
+        self._catalog_sync_calls += 1
+        if self._catalog_sync_calls == 1:
+            self.first_catalog_synced.set()
+        if self.pause_before_retry and self._catalog_sync_calls == 2:
+            self.retry_catalog_synced.set()
+            if not self.release_retry.wait(30):
+                raise RuntimeError("P10 retry observer was not released")
+        return result
+
+
 class P10WriteWindowBase(unittest.TestCase):
-    """公共基座：类级真实 users.db（auth 建号，箱根 adata/——排序前提）＋
+    """公共基座：类级真实 users.db（auth 建号，临时根 adata/——排序前提）＋
     用例级真实任务夹具（TemporaryDirectory＋真实产品 API 构造），零 mock。"""
 
     maxDiff = None
 
     @classmethod
     def setUpClass(cls):
-        cls._users_root = _P10_BOX_ROOT / "adata"
-        # 自愈（run_216 定因修复 1③）：上一类/上一跑的残留 users.db 会令
-        # auth.create_user 撞重名 AuthError——先非静默硬清再建。
-        _p10_cleanup_users_root(cls._users_root)
-        cls._users_root.mkdir(parents=True, exist_ok=True)
-        # 连接先关（各用例 finally 已 join worker）再删目录；失败显式红。
-        cls.addClassCleanup(_p10_cleanup_users_root, cls._users_root)
+        cls._fixture_root_obj = tempfile.TemporaryDirectory(prefix="rf216_p10_class_")
+        cls.addClassCleanup(cls._fixture_root_obj.cleanup)
+        cls._fixture_root = Path(cls._fixture_root_obj.name)
+        cls._users_root = cls._fixture_root / "adata"
+        cls._users_root.mkdir()
+        # B1 sorts the other inputs by canonical absolute path. Keep accounts
+        # before task databases in one temporary tree so the accounts gate is
+        # reached before opening holders on every drive and TEMP configuration.
         cls.users_root = cls._users_root
         previous = os.environ.get("COBOOKSHELF_DATA_DIR")
         cls.addClassCleanup(_p10_restore_env, "COBOOKSHELF_DATA_DIR", previous)
@@ -950,7 +955,7 @@ class P10WriteWindowBase(unittest.TestCase):
             print("P10_SQLITE_VERSION", sqlite3.sqlite_version)
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(prefix="rf216_p10_case_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="tasks_", dir=self._fixture_root)
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
         self.op = TeamOperation(name="p10-window", stage="screen")
@@ -967,9 +972,11 @@ class P10WriteWindowBase(unittest.TestCase):
         sync_catalog；task_lookup 返回夹具任务真实 TaskInfo；screener_db 为
         复刻生产语义的真实装配。"""
         info = self._task_info(task_dir, task_id)
-        return WorkflowRuntime(_P10TaskLookup(task_id, info),
-                               _p10_screener_db, self.users_root,
-                               _p10_visible_true)
+        runtime = _P10ObservedRuntime(_P10TaskLookup(task_id, info),
+                                     _p10_screener_db, self.users_root,
+                                     _p10_visible_true)
+        self._p10_runtime = runtime
+        return runtime
 
     def _init_team_task(self, name, task_id):
         """真实 initialize_task_store 建协作库＋属主 reconciler 显式选择。"""
@@ -1097,7 +1104,7 @@ class P10WriteWindowBase(unittest.TestCase):
         finally:
             _p10_close_quietly(writer)
 
-    def _p10_wait_park(self, owner_db, users_db, *, fresh, tag):
+    def _p10_wait_park(self, owner_db, users_db, *, fresh, tag, runtime=None):
         """停点检出原语（c6 修法 1；T2/T4b/T5/S1/S2 统一）：锚定 accounts
         门本身，禁用 collab busy 作检出信号（manager __enter__ 即持、恒真
         全窗口）。
@@ -1115,11 +1122,19 @@ class P10WriteWindowBase(unittest.TestCase):
           ＝停点成因核验；门在持期间恒 BUSY，故只作锚不作相位信号）。
         检出后 sleep 0.15 让「已过 owner、停在 accounts」的状态稳定。
         """
+        runtime = runtime or self._p10_runtime
+        # context preparation can itself hold owner RESERVED. It is not the
+        # reserve phase under test: require the real first sync to finish before
+        # accepting any owner-BUSY observation as the accounts-gate stop point.
+        self.assertTrue(runtime.first_catalog_synced.wait(30),
+                        "%s: real first catalog sync must precede reserve observation" % tag)
         if fresh:
             self.assertTrue(
                 _p10_poll_until(_P10ProbeCall(owner_db, "free"), 30.0),
                 "%s: 上一 attempt 的 owner 保留连接必须先释放（free→busy "
                 "转移的前半）" % tag)
+            self.assertIsNotNone(runtime, "retry observation requires the real runtime")
+            runtime.release_retry.set()
         self.assertTrue(
             _p10_poll_until(_P10ProbeCall(owner_db, "busy"), 30.0),
             "%s: 本 attempt reserve 必须到达 owner（accounts 门停点的"
@@ -1129,22 +1144,15 @@ class P10WriteWindowBase(unittest.TestCase):
                         "reserve 内 accounts 的 BEGIN IMMEDIATE 处）" % tag)
         time.sleep(0.15)
 
-    def _p10_rearm_accounts_gate(self, users_db, tag):
-        """accounts 门重臂原语（c6 修法 1 的 park2 前置；T4b/S1/S2）。
+    def _p10_rearm_accounts_gate(self, users_db, tag, runtime):
+        """Rearm after real retry sync, before its manager opens any DB handles.
 
-        c5 的「释放后立即自旋重抢」会在 worker 尚停于旧门上时抢先重抢→
-        worker 永远停在 attempt-1、park2 的 owner free→busy 永不出现。序
-        列化：① 观测 users BUSY（worker 的 busy retry 抢回 attempt-1 的
-        accounts——证明 worker 已在 attempt-1 尾段推进）；② 观测 users
-        FREE（attempt-1 清理逆序关闭已闭 accounts；owner/collab 随后毫秒
-        级释放）；③ 自旋重抢 E_a——attempt-2 到达 accounts 前必经
-        sync＋enter＋plan＋prepare＋owner reserve（数百 ms 路径余量，
-        park_probe/复跑实测），主线程 1ms 自旋稳定先到。
+        The original timing assumption (hundreds of ms before attempt 2) was
+        false on fast runs. The observer only pauses scheduling after the real
+        sync_catalog call; SQLite locks and drift decisions remain unmodified.
         """
-        self.assertTrue(
-            _p10_poll_until(_P10ProbeCall(users_db, "busy"), 30.0, 0.001),
-            "%s: worker 必须先抢回 attempt-1 的 accounts（busy retry）"
-            % tag)
+        self.assertTrue(runtime.retry_catalog_synced.wait(30),
+                        "%s: real attempt-2 catalog sync must have completed" % tag)
         self.assertTrue(
             _p10_poll_until(_P10ProbeCall(users_db, "free"), 30.0, 0.001),
             "%s: attempt-1 清理必须先释放 accounts（重臂窗口 opened）" % tag)
@@ -1669,6 +1677,7 @@ class RetainedFileReplacementTests(P10WriteWindowBase):
                 collab_path, task_dir, instance, USERS["bob"], library,
                 holder, "reg-p10-t4b-bob")
             runtime = self._make_runtime(task_dir, task_id)
+            runtime.pause_before_retry = True
             e_accounts = _p10_open_reserved_gate(
                 self.users_root / "users.db")
             thread, outcome = _p10_start_window(
@@ -1695,7 +1704,7 @@ class RetainedFileReplacementTests(P10WriteWindowBase):
                 # accounts（busy）再观测清理释放（free）再重抢；c5 释放后
                 # 立即重抢会令 worker 永停旧门、park2 永不出现）。
                 e_accounts = self._p10_rearm_accounts_gate(
-                    self.users_root / "users.db", "T4b-rearm")
+                    self.users_root / "users.db", "T4b-rearm", runtime)
                 try:
                     # 停点 2：owner free→busy 转移＝attempt-2 的新 reserve
                     # （c5 此处命中 attempt-1 残留 owner BUSY→v3 换入过早→
@@ -1703,7 +1712,7 @@ class RetainedFileReplacementTests(P10WriteWindowBase):
                     # T4b 无 409 的直接根因）。
                     self._p10_wait_park(
                         owner_db, self.users_root / "users.db",
-                        fresh=True, tag="T4b-park2")
+                        fresh=True, tag="T4b-park2", runtime=runtime)
                     self.assertTrue(_p10_replaceable(holder),
                                     "T4b: 停点 2 holder 尚未 reserve")
                     park_count += 1
@@ -1872,6 +1881,7 @@ class MarkerDriftSharedRestartTests(P10WriteWindowBase):
             _p10_member_library_id(USERS["carol"]), carol_holder,
             "reg-p10-s1-carol")
         runtime = self._make_runtime(task_dir, task_id)
+        runtime.pause_before_retry = True
 
         # c6 修法 1/3：停点改 accounts 门（E_a）＋注入改 marker 侧偏移——
         # c5 的「E_b plan 门＋collab busy 检出（恒真）＋bump owner」三重错相：
@@ -1899,11 +1909,11 @@ class MarkerDriftSharedRestartTests(P10WriteWindowBase):
             # 重臂（c6 修法 1 序列化原语）：worker 抢回 attempt-1 accounts→
             # 清理释放→重抢 E_a；尝试 2 停点证明重算真实发生。
             e_accounts = self._p10_rearm_accounts_gate(
-                self.users_root / "users.db", "S1-rearm")
+                self.users_root / "users.db", "S1-rearm", runtime)
             try:
                 self._p10_wait_park(
                     owner_db, self.users_root / "users.db",
-                    fresh=True, tag="S1-park2")
+                    fresh=True, tag="S1-park2", runtime=runtime)
                 _p10_diag("S1-park2-detected",
                           "marker=%r" % (self._read_marker(bob_db, owner_db),),
                           "owner_rev=%s"
@@ -1978,6 +1988,7 @@ class CatalogSyncStale409Tests(P10WriteWindowBase):
             _p10_member_library_id(USERS["carol"]), carol_holder,
             "reg-p10-s2-carol")
         runtime = self._make_runtime(task_dir, task_id)
+        runtime.pause_before_retry = True
         bob_db = task_dir / ("%s.db" % tasks_mod.slugify_screener("bob"))
 
         # c6 修法 1/3（与 S1 同构；差异仅第二次注入→耗尽 409）：accounts 门
@@ -2004,11 +2015,11 @@ class CatalogSyncStale409Tests(P10WriteWindowBase):
             finally:
                 _p10_close_quietly(e_accounts)
             e_accounts = self._p10_rearm_accounts_gate(
-                self.users_root / "users.db", "S2-rearm")
+                self.users_root / "users.db", "S2-rearm", runtime)
             try:
                 self._p10_wait_park(
                     owner_db, self.users_root / "users.db",
-                    fresh=True, tag="S2-park2")
+                    fresh=True, tag="S2-park2", runtime=runtime)
                 _p10_diag("S2-park2-detected",
                           "marker=%r" % (self._read_marker(bob_db, owner_db),),
                           "owner_rev=%s"
@@ -2049,8 +2060,9 @@ class TeamWriteInputsShapeTests(P10WriteWindowBase):
         signature = inspect.signature(helper)
         self.assertEqual(list(signature.parameters), [
             "runtime", "info", "user", "target_kind", "operation",
-            "item_keys"], "S3: 签名参数序（P10 新参数钉定）")
-        for name in ("target_kind", "operation", "item_keys"):
+            "item_keys", "extra_reserve_paths"], "S3: P10 参数与已集成退休归档扩展")
+        self.assertEqual(signature.parameters["extra_reserve_paths"].default, ())
+        for name in ("target_kind", "operation", "item_keys", "extra_reserve_paths"):
             self.assertIs(signature.parameters[name].kind,
                           inspect.Parameter.KEYWORD_ONLY,
                           "S3: %s 必须为 keyword-only" % name)
@@ -2059,8 +2071,11 @@ class TeamWriteInputsShapeTests(P10WriteWindowBase):
         self.assertEqual(fields, [
             "ctx", "scope", "collab_conn", "owner_conn", "actor_conn",
             "target_conn", "connections", "roster", "operation", "item_keys",
-            "plan"], "S3: TeamWriteInputs 字段序（P10 新字段 operation/"
-            "item_keys/plan 钉定）")
+            "plan", "retirement_extra_paths", "retirement_missing_paths"],
+            "S3: TeamWriteInputs 字段与已集成退休归档扩展")
+        for field in dataclasses.fields(tws.TeamWriteInputs):
+            if field.name in {"retirement_extra_paths", "retirement_missing_paths"}:
+                self.assertEqual(field.default, ())
         self.assertTrue(dataclasses.is_dataclass(tws.TeamWriteInputs))
         self.assertTrue(tws.TeamWriteInputs.__dataclass_params__.frozen)
         self.assertIsInstance(tws.TeamWriteInputs.cleanup_errors, property)
