@@ -7,6 +7,24 @@ WORK="$BUILD/work-linux"
 DIST="$BUILD/dist"
 APPDIR="$WORK/AppDir"
 
+# Resolve the requested AppImage architecture before taking the build lock
+# or clearing the previous build. Pin the tool and its digest for each target.
+APPIMAGE_ARCH="${APPIMAGE_ARCH:-x86_64}"
+case "$APPIMAGE_ARCH" in
+  x86_64)
+    APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+    APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    ;;
+  aarch64)
+    APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"
+    APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    ;;
+  *)
+    echo "ERROR: unsupported APPIMAGE_ARCH '$APPIMAGE_ARCH' (supported: x86_64, aarch64)" >&2
+    exit 1
+    ;;
+esac
+
 # F1-3: two builds from the same checkout share $WORK and $DIST (build_macos.sh
 # writes into the same $DIST), and one instance's `rm -rf` used to delete the
 # other's tree mid-build. `mkdir` is atomic on Linux and macOS alike, so it is
@@ -161,26 +179,9 @@ fi
 # USE") - and verify the exact sha256 (the digest GitHub publishes for this
 # release asset) BEFORE executing anything. A mismatch aborts the build via
 # set -e before the downloaded file is ever run.
-# F1-4/F1-6: the tool architecture is parameterized (the same 1.9.1 release
-# publishes x86_64 and aarch64 builds with pinned digests; x86_64 stays the
-# default so existing callers are unaffected), and APPIMAGE_EXTRACT_AND_RUN=1
-# makes the Type-2 AppImage extract itself instead of dlopen-ing libfuse.so.2,
+# F1-4/F1-6: APPIMAGE_EXTRACT_AND_RUN=1 makes the Type-2 AppImage extract itself
+# instead of dlopen-ing libfuse.so.2,
 # so the build also works on hosts/containers without FUSE2.
-APPIMAGE_ARCH="${APPIMAGE_ARCH:-x86_64}"
-case "$APPIMAGE_ARCH" in
-  x86_64)
-    APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
-    APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
-    ;;
-  aarch64)
-    APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"
-    APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
-    ;;
-  *)
-    echo "ERROR: unsupported APPIMAGE_ARCH '$APPIMAGE_ARCH' (supported: x86_64, aarch64)" >&2
-    exit 1
-    ;;
-esac
 APPIMAGETOOL="$WORK/appimagetool-${APPIMAGE_ARCH}.AppImage"
 curl -fL --retry 3 "$APPIMAGETOOL_URL" -o "$APPIMAGETOOL"
 printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$APPIMAGETOOL" | sha256sum --check --strict -

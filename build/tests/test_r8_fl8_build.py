@@ -594,6 +594,29 @@ def test_f1_4_6_linux_uses_extract_and_run_and_pinned_arch_table():
 
 
 @pytest.mark.skipif(BASH is None, reason="bash not found")
+def test_linux_rejects_invalid_arch_before_resetting_build_outputs(tmp_path):
+    script = _stub(tmp_path, "build/build_linux.sh", _read(LINUX))
+    artifact = _stub(tmp_path, "build/dist/ReviewFlow-x86_64.AppImage", "last build")
+    work_file = _stub(tmp_path, "build/work-linux/previous-build.txt", "last build")
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "python3", "#!/usr/bin/env bash\necho 'unexpected Python setup' >&2\nexit 88\n")
+    env = dict(os.environ)
+    env["PATH"] = str(stubs) + os.pathsep + env["PATH"]
+    env["APPIMAGE_ARCH"] = "unsupported"
+
+    proc = subprocess.run(
+        [BASH, str(script)], cwd=tmp_path, env=env,
+        capture_output=True, text=True, timeout=30,
+    )
+
+    assert proc.returncode == 1
+    assert "unsupported APPIMAGE_ARCH 'unsupported'" in proc.stderr
+    assert artifact.read_text(encoding="utf-8") == "last build"
+    assert work_file.read_text(encoding="utf-8") == "last build"
+    assert not (tmp_path / "build/.build-dist.lock").exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not found")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_4_6_appimagetool_receives_extract_and_run_env(tmp_path):
     """Behaviour: the executed tool sees APPIMAGE_EXTRACT_AND_RUN=1 and the
