@@ -1364,7 +1364,11 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     </div>
     <div id="prMissing" role="alert" aria-live="assertive" tabindex="-1" hidden></div>
     <div id="prIssues"></div>
-    <div class="prisma-view" id="prView" hidden></div>
+    <!-- data-rf-verbatim：流程图内全部文字在 prismaDotToSvg/prRenderResult 里已显式
+         本地化（prLocDotLabel + T()），不得再经语言引擎的 DOM 自动翻译——否则第三
+         阶段的英文行 Included 恰是词典键，会被回译成「纳入」；图中的来源名/排除理由
+         等用户文本同理会误改。用户 2026-11-23 报告后加此标记。 -->
+    <div class="prisma-view" id="prView" data-rf-verbatim hidden></div>
   </div>
 </section>
 
@@ -8797,15 +8801,23 @@ const PR_MSG_RULES = [
    "数据库列「未获取到的报告」为 {0}：已从图中隐藏该框"],
   [/^筛前移除三行均为 0：/, "筛前移除三行均为 0：按官方灰框规则已从图中隐藏「筛前移除的记录」框"],
 ];
-/* 参数先过一遍字典：来源类型（数据库/注册库/网站/机构/引文检索/其他）、预设排除理由
-   等若是词条则一并本地化；用户自由文本查不到词条则原样保留。 */
+/* 参数默认原样保留（用户文本）；只有受控词表的参数位才本地化——见 prLocTpl。 */
 function prLocArg(value) {
   const s = String(value);
   return window.RFLang ? RFLang.t(s) : s;
 }
+/* 用户 2026-11-23 报告：旧实现对每个参数都过一遍字典（map(prLocArg)），把用户文本
+   也一起本地化——来源名恰为词典键（例：来源名叫 "Included"）时被误译成「纳入」，
+   其他原因备注同理。现在按模板声明哪些参数位是**用户文本**（原样输出），其余参数位
+   保持既有行为（受控词表：来源类型、预设排除理由等仍随界面语言本地化）。
+   表放在函数内，便于测试从 index.html 原样抽取本函数单独回放（无需额外常量）。 */
 function prLocTpl(tpl, args) {
   if (!window.RFLang) return tpl;
-  return RFLang.t(tpl, ...(args || []).map(prLocArg));
+  const verbatim = {
+    "· {0}（{1}，n = {2}）": [0],          /* 0=来源名称（用户自由文本）；1=来源类型（枚举） */
+    "其他原因移除（n = {0}）：{1}": [1]     /* 1=其他原因备注（用户自由文本） */
+  }[tpl] || [];
+  return RFLang.t(tpl, ...(args || []).map((value, index) => (verbatim.includes(index) ? String(value) : prLocArg(value))));
 }
 /* 单行标签 → 当前语言；未命中规则的（用户来源名 / 理由 / 备注等）原样返回 */
 function prLocDotLine(line) {

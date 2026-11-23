@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""用户 2026-11-23 报告的 PRISMA 向导两处缺陷：静态/契约钉 + 纯 JS 行为钉。
+
+背景（见 docs/maintenance/USER_REPORTED_PRISMA_FIXES_20261123.md）：
+- 缺陷 A：``prMissingItems()`` 无条件 push 每个必填字段，生成入口「清单非空即拦截」，
+  于是已填项也被当成缺项 →「校验并生成流程图」永远提示「纳入研究数 · 未填写」。
+- 缺陷 B：语言引擎的 MutationObserver 会把新增文本节点按词典回译，流程图标签已由
+  ``prLocDotLabel`` 本地化却未标记原样 → 第三阶段英文行 ``Included`` 被回译成
+  「纳入」；同一机制也会改写图中的用户文本。
+
+本文件三层守护：
+1. 源码契约：``prMissingItems`` 必须过滤 ``empty || invalid``；生成入口那两行原文
+   不得改动（``test_r10_u6_contract.py`` F07 逐字钉住次序）。
+2. 源码契约：流程图容器 ``#prView`` 必须带 ``data-rf-verbatim``（原样文本豁免自动翻译）。
+3. 行为级（node 抽取真实函数回放，本机无 node 时跳过，静态守护仍然生效）：
+   - 已填齐 → 清单为空；清空必填项 → 清单只列该项；
+   - ``prLocTpl`` 保留来源名（用户文本），但来源类型/预设排除理由仍随语言本地化。
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+INDEX = REPO / "custom_frontend" / "index.html"
+
+
+def _node_exe() -> str | None:
+    for exe in (r"C:\Users\16073\AppData\Local\hermes\node\node.exe", shutil.which("node")):
+        if exe and Path(exe).is_file():
+            return str(exe)
+    return None
+
+
+def _extract_js_func(html: str, name: str) -> str:
+    match = re.search(r"\nfunction " + re.escape(name) + r"\([^)]*\) \{.*?\n\}", html, re.S)
+    if not match:
+        raise AssertionError(f"index.html 中未找到函数 {name}")
+    return match.group(0)
+
+
+def _extract_js_const(html: str, name: str, tail: str = r"\];") -> str:
+    match = re.search(r"\nconst " + re.escape(name) + r" = .*?" + tail, html, re.S)
+    if not match:
+        raise AssertionError(f"index.html 中未找到 {name} 定义")
+    return match.group(0)
+
+
+def _run_node(script: str, timeout: int = 60) -> dict:
+    exe = _node_exe()
+    if exe is None:
+        raise unittest.SkipTest("本机无 node 可执行文件（行为级验证跳过，静态守护已跑）")
+    with tempfile.TemporaryDirectory(prefix="rf_prisma_wizard_") as tmp:
+        path = Path(tmp) / "probe.cjs"
+        path.write_text(script, encoding="utf-8", newline="\n")
+        proc = subprocess.run([exe, str(path)], capture_output=True, text=True,
+                              encoding="utf-8", timeout=timeout, cwd=tmp)
+    if proc.returncode != 0:
+        raise AssertionError("node 退出码 %d：%s" % (proc.returncode, proc.stderr[-2000:]))
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+class PrismaWizardSourceContractTests(unittest.TestCase):
+    """源码契约：两处修复的存在性与不可回退点。"""
+
+    def setUp(self):
+        self.html = INDEX.read_text(encoding="utf-8")
+
+    # ---- 缺陷 A ----
+    def test_missing_items_filters_filled_entries(self):
+        body = _extract_js_func(self.html, "prMissingItems")
+        # 过滤必须在返回处（而不是调用方）：契约钉要求生成入口两行原文不变。
+        self.assertIn("return items.filter(item => item.empty || item.invalid);", body,
+                      "prMissingItems 未过滤已填项（修复前无条件返回全部候选 → 生成永远被拦）")
+        self.assertNotIn("\n  return items;\n", body,
+                         "prMissingItems 仍在返回未过滤的候选清单")
+
+    def test_generate_guard_source_lines_unchanged(self):
+        # test_r10_u6_contract.py F07 逐字钉住这两行；本修复不得改动它们。
+        generate = self.html.split("$('#prGenerate').addEventListener('click', async () => {", 1)[1]
+        generate = generate.split("\n});", 1)[0]
+        self.assertIn("const missing = prMissingItems();", generate)
+        self.assertIn("if (missing.length) { prShowMissing(missing); return; }", generate)
+        # 次序仍是「先清单、后逐项拦截」
+        self.assertGreater(generate.find("PrismaTaskUI.completeForm(form)"),
+                           generate.find("const missing = prMissingItems();"))
+
+    # ---- 缺陷 B ----
+    def test_prisma_view_marked_verbatim(self):
+        match = re.search(r'<div class="prisma-view" id="prView"[^>]*>', self.html)
+        self.assertIsNotNone(match, "未找到流程图容器 #prView")
+        self.assertIn("data-rf-verbatim", match.group(0),
+                      "流程图容器未标记原样文本（缺陷 B：Included 被自动翻译回译为「纳入」）")
+
+    def test_language_engine_honours_verbatim(self):
+        # 保护前提：标记确实被语言引擎豁免（若引擎改了豁免属性名，上面的钉会变成死钉）。
+        self.assertIn('[translate="no"], [data-rf-verbatim]', self.html,
+                      "语言引擎不再识别 data-rf-verbatim，流程图标记将失效")
+
+    def test_user_text_args_stay_verbatim(self):
+        body = _extract_js_func(self.html, "prLocTpl")
+        self.assertIn("· {0}（{1}，n = {2}）", body,
+                      "prLocTpl 未声明识别来源行的用户文本参数位")
+        self.assertIn("prLocArg(value)", body,
+                      "prLocTpl 不再本地化受控词表参数（来源类型/预设理由会丢译文）")
+
+
+class PrismaWizardBehaviourTests(unittest.TestCase):
+    """行为级：抽取真实函数在 node 中回放。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = INDEX.read_text(encoding="utf-8")
+
+    def test_missing_items_only_returns_truly_missing(self):
+        func = _extract_js_func(self.html, "prMissingItems")
+        required = _extract_js_const(self.html, "PR_REQUIRED", r"\};")
+        script = (
+            "const FIELDS = {};\n"
+            "let DB_ROWS = [];\n"
+            "function field(id, value, valid) { return { value, checkValidity: () => valid,\n"
+            "  parentElement: { querySelector: () => ({ textContent: id }) } }; }\n"
+            "function $(sel) {\n"
+            "  if (sel === '#prMode') return { value: 'new' };\n"
+            "  if (sel === '#prScope') return { value: 'db_reg' };\n"
+            "  if (sel === '#prRowsDb') return { children: DB_ROWS };\n"
+            "  if (sel === '#prRowsOther') return { children: [] };\n"
+            "  return FIELDS[sel.slice(1)] || null;\n"
+            "}\n"
+            "function T(text) { return text; }\n"
+            + required + "\n"
+            + func + "\n"
+            + "const out = {};\n"
+            # 识别来源：给一行有名称的行（与已填的必填项同时存在 → 全齐）
+            "DB_ROWS = [{ _collect: () => ({ name: 'WOS', n: 100 }) }];\n"
+            "FIELDS.prIncluded = field('prIncluded', '84', true);\n"
+            "out.filled = prMissingItems();\n"
+            # 情形 2：清空必填项 → 只列该项
+            "FIELDS.prIncluded = field('prIncluded', '', true);\n"
+            "out.emptyRequired = prMissingItems();\n"
+            # 情形 3：格式非法 → 列为 invalid
+            "FIELDS.prIncluded = field('prIncluded', 'abc', false);\n"
+            "out.invalidRequired = prMissingItems();\n"
+            # 情形 4：识别来源为空 → 列为缺项（原有门槛必须保留）
+            "DB_ROWS = [];\n"
+            "FIELDS.prIncluded = field('prIncluded', '84', true);\n"
+            "out.noSource = prMissingItems();\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        out = _run_node(script)
+        self.assertEqual(out["filled"], [],
+                         "已填齐仍返回缺项（缺陷 A）：%r" % (out["filled"],))
+        self.assertEqual([item["id"] for item in out["emptyRequired"]], ["prIncluded"],
+                         "清空必填项后应且只应列出它：%r" % (out["emptyRequired"],))
+        self.assertTrue(out["emptyRequired"][0]["empty"])
+        self.assertEqual([item["id"] for item in out["invalidRequired"]], ["prIncluded"])
+        self.assertTrue(out["invalidRequired"][0]["invalid"])
+        # 原有「至少一行有名称的识别来源」门槛必须保留（不得因过滤而整条丢失）
+        self.assertEqual([item["id"] for item in out["noSource"]], ["prRowsDb"],
+                         "识别来源为空时未列出（原有 R1 门槛被过滤掉了）：%r" % (out["noSource"],))
+
+    def test_loc_tpl_keeps_user_text_but_localizes_enums(self):
+        funcs = "\n".join(
+            _extract_js_func(self.html, name)
+            for name in ("prLocArg", "prLocTpl")
+        )
+        script = (
+            "const DICT = new Map([\n"
+            "  ['数据库', ['数据库', 'Database']],\n"
+            "  ['组织', ['组织', 'Organisation']],\n"
+            "  ['纳入', ['纳入', 'Included']],\n"
+            "  ['研究设计不符', ['研究设计不符', 'Study design mismatch']],\n"
+            "  ['· {0}（{1}，n = {2}）', ['· {0}（{1}，n = {2}）', '· {0} ({1}, n = {2})']],\n"
+            "  ['其他原因移除（n = {0}）：{1}', ['其他原因移除（n = {0}）：{1}', 'Removed for other reasons (n = {0}): {1}']],\n"
+            "  ['· {0}（n = {1}）', ['· {0}（n = {1}）', '· {0} (n = {1})']],\n"
+            "]);\n"
+            "let LANG = 1;\n"
+            "const LANG_API = { t(tpl, ...args) {\n"
+            "  const row = DICT.get(String(tpl));\n"
+            "  const base = row ? row[LANG] : String(tpl);\n"
+            "  if (!args.length) return base;\n"
+            "  return base.replace(/\\{(\\d+)\\}/g, (tok, n) => args[+n] === undefined ? tok : String(args[+n]));\n"
+            "} };\n"
+            "globalThis.RFLang = LANG_API;\n"
+            "globalThis.window = { RFLang: LANG_API };\n"
+            + funcs + "\n"
+            + "const out = {};\n"
+            # 识别来源行：参数 0=来源名（用户文本）→ 保留；参数 1=来源类型（枚举）→ 本地化
+            "out.ident = prLocTpl('· {0}（{1}，n = {2}）', ['Included', '数据库', '100']);\n"
+            # 预设排除理由行：整段是受控词表 → 仍本地化
+            "out.reason = prLocTpl('· {0}（n = {1}）', ['研究设计不符', '60']);\n"
+            # 其他原因备注：参数 1=用户文本 → 保留
+            "out.note = prLocTpl('其他原因移除（n = {0}）：{1}', ['5', 'Included']);\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        out = _run_node(script)
+        self.assertIn("Included", out["ident"], "来源名 Included 被本地化：%r" % (out["ident"],))
+        self.assertNotIn("· 纳入", out["ident"], "来源名被回译成「纳入」：%r" % (out["ident"],))
+        self.assertIn("Database", out["ident"], "来源类型未本地化（枚举参数位应随语言变化）：%r" % (out["ident"],))
+        self.assertIn("Study design mismatch", out["reason"],
+                      "预设排除理由未本地化（受控词表参数位应保留译文）：%r" % (out["reason"],))
+        self.assertIn("Included", out["note"], "其他原因备注（用户文本）被本地化：%r" % (out["note"],))
+
+
+if __name__ == "__main__":
+    unittest.main()
