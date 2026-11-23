@@ -1366,8 +1366,10 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <div id="prIssues"></div>
     <!-- data-rf-verbatim：流程图内全部文字在 prismaDotToSvg/prRenderResult 里已显式
          本地化（prLocDotLabel + T()），不得再经语言引擎的 DOM 自动翻译——否则第三
-         阶段的英文行 Included 恰是词典键，会被回译成「纳入」；图中的来源名/排除理由
-         等用户文本同理会误改。用户 2026-11-23 报告后加此标记。 -->
+         阶段的英文行 Included 恰是词典键，会被回译成「纳入」。此标记只挡 DOM 自动
+         翻译，管不到拼 SVG 字符串**之前**的 prLocTpl 参数本地化；用户文本（来源名、
+         其他原因备注、非预设的排除理由）由 prLocTpl 的表单独声明原样。用户
+         2026-11-23 报告后加此标记。 -->
     <div class="prisma-view" id="prView" data-rf-verbatim hidden></div>
   </div>
 </section>
@@ -8809,15 +8811,49 @@ function prLocArg(value) {
 /* 用户 2026-11-23 报告：旧实现对每个参数都过一遍字典（map(prLocArg)），把用户文本
    也一起本地化——来源名恰为词典键（例：来源名叫 "Included"）时被误译成「纳入」，
    其他原因备注同理。现在按模板声明哪些参数位是**用户文本**（原样输出），其余参数位
-   保持既有行为（受控词表：来源类型、预设排除理由等仍随界面语言本地化）。
-   表放在函数内，便于测试从 index.html 原样抽取本函数单独回放（无需额外常量）。 */
+   保持既有行为（受控词表：来源类型等仍随界面语言本地化）。
+   排除理由另按「预设词表 / 自由文本」分流：预设理由照旧翻译；用户自己填写、从
+   「常用理由库」带入或由任务指标导入的自定义 exclusion_reason 原样输出——它与来源名
+   一样是用户文本，恰好等于词典键（Included / Other / 数据库…）时不得被改写。图中两条
+   理由模板（· 前缀 / 无前缀兜底）与校验文案的三条理由模板同口径。
+   预设词表不另抄一份：直接取页面两个「排除理由」下拉的 <option value>（中文源串，不随
+   界面语言变化；全文 #ftReason =「全文无法获取」+ 初筛 #excReason 的 10 条，两份清单的
+   关系由 build/tests/test_r9_lx_cross_boundary.py 逐项钉住）。取两者并集，日后改词表只
+   改下拉，判据不会与下拉分叉。运行时「常用理由库」插入的 option（带 data-library）
+   属于用户文本，必须排除。
+   表放在函数内，便于测试从 index.html 原样抽取本函数单独回放（无 DOM 时按无预设
+   词表处理：宁可少译，也不改写用户文本）。 */
 function prLocTpl(tpl, args) {
   if (!window.RFLang) return tpl;
+  /* 无条件原样：用户自由文本参数位。 */
   const verbatim = {
     "· {0}（{1}，n = {2}）": [0],          /* 0=来源名称（用户自由文本）；1=来源类型（枚举） */
     "其他原因移除（n = {0}）：{1}": [1]     /* 1=其他原因备注（用户自由文本） */
   }[tpl] || [];
-  return RFLang.t(tpl, ...(args || []).map((value, index) => (verbatim.includes(index) ? String(value) : prLocArg(value))));
+  /* 按词表分流：参数位是排除理由——预设理由翻译，其余原样。 */
+  const reasons = {
+    "· {0}（n = {1}）": [0],                                    /* 初筛侧框：逐条理由 */
+    "{0}（n = {1}）": [0],                                      /* 全文侧框兜底：逐条理由 */
+    "初筛排除理由重复：{0}": [0],                               /* R13 行级：理由文本 */
+    "数据库列排除理由重复：{0}": [0],                           /* R8 行级：理由文本 */
+    "初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）": [1]    /* 1=理由文本（或「（空）」） */
+  }[tpl] || [];
+  /* 预设理由集合：只解析一次（结果挂在函数上缓存）。 */
+  if (!prLocTpl.presets) {
+    const presets = new Set();
+    try {
+      document.querySelectorAll('#ftReason option, #excReason option').forEach(option => {
+        const value = option.value;
+        if (value && value !== '__custom__' && value !== '__save_reason__' && !option.hasAttribute('data-library')) presets.add(value);
+      });
+    } catch (error) { /* 无 DOM（node 抽取回放）：按无预设词表处理 */ }
+    prLocTpl.presets = presets;
+  }
+  return RFLang.t(tpl, ...(args || []).map((value, index) => {
+    if (verbatim.includes(index)) return String(value);
+    if (reasons.includes(index) && !prLocTpl.presets.has(String(value))) return String(value);
+    return prLocArg(value);
+  }));
 }
 /* 单行标签 → 当前语言；未命中规则的（用户来源名 / 理由 / 备注等）原样返回 */
 function prLocDotLine(line) {

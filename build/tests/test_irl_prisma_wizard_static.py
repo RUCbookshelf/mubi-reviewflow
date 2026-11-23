@@ -14,7 +14,10 @@
 2. 源码契约：流程图容器 ``#prView`` 必须带 ``data-rf-verbatim``（原样文本豁免自动翻译）。
 3. 行为级（node 抽取真实函数回放，本机无 node 时跳过，静态守护仍然生效）：
    - 已填齐 → 清单为空；清空必填项 → 清单只列该项；
-   - ``prLocTpl`` 保留来源名（用户文本），但来源类型/预设排除理由仍随语言本地化。
+   - ``prLocTpl`` 保留来源名（用户文本），但来源类型仍随语言本地化；
+   - 排除理由按词表分流：预设理由（下拉里的 10 条）仍翻译，用户自由文本
+     （含恰好等于词典键的 Included/Other）原样输出——图中两条理由模板与校验文案
+     的三条理由模板都覆盖。
 """
 from __future__ import annotations
 
@@ -104,10 +107,29 @@ class PrismaWizardSourceContractTests(unittest.TestCase):
 
     def test_user_text_args_stay_verbatim(self):
         body = _extract_js_func(self.html, "prLocTpl")
-        self.assertIn("· {0}（{1}，n = {2}）", body,
-                      "prLocTpl 未声明识别来源行的用户文本参数位")
+        # 声明为**无条件原样**的模板：少一条就会红（防止只删一行仍全绿）。
+        for tpl in (
+            "· {0}（{1}，n = {2}）",      # 0=来源名称
+            "其他原因移除（n = {0}）：{1}",  # 1=其他原因备注
+        ):
+            self.assertIn(tpl, body,
+                          "prLocTpl 未声明用户文本参数位：%s" % tpl)
+        # 声明为**按词表分流**的排除理由模板（预设翻译 / 自由文本原样）。
+        for tpl in (
+            "· {0}（n = {1}）",                                   # 初筛侧框
+            "{0}（n = {1}）",                                     # 全文侧框兜底
+            "初筛排除理由重复：{0}",                                # R13 行级
+            "数据库列排除理由重复：{0}",                             # R8 行级
+            "初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）",     # R13 行级（理由在 {1}）
+        ):
+            self.assertIn(tpl, body,
+                          "prLocTpl 未声明排除理由参数位：%s" % tpl)
         self.assertIn("prLocArg(value)", body,
                       "prLocTpl 不再本地化受控词表参数（来源类型/预设理由会丢译文）")
+        # 预设词表的来源必须是页面下拉，而不是另抄一份清单。
+        self.assertRegex(self.html,
+                         r"document\.querySelectorAll\('#ftReason option, #excReason option'\)",
+                         "prLocTpl 的预设词表未取自排除理由下拉（会与下拉分叉）")
 
 
 class PrismaWizardBehaviourTests(unittest.TestCase):
@@ -173,11 +195,24 @@ class PrismaWizardBehaviourTests(unittest.TestCase):
             "const DICT = new Map([\n"
             "  ['数据库', ['数据库', 'Database']],\n"
             "  ['组织', ['组织', 'Organisation']],\n"
+            # 正向键（预设理由 → 译文）与反向键（译文本身也能被词典改写）都放进 mock：
+            # 缺反向键时 prLocArg('Included') 原样返回，原样位断言会恒真（复审指出的
+            # 测试判别力缺口）。
             "  ['纳入', ['纳入', 'Included']],\n"
+            "  ['Included', ['纳入', 'Included']],\n"
+            "  ['其他', ['其他', 'Other']],\n"
+            "  ['Other', ['其他', 'Other']],\n"
             "  ['研究设计不符', ['研究设计不符', 'Study design mismatch']],\n"
+            "  ['重复文献', ['重复文献', 'Duplicate reference']],\n"
             "  ['· {0}（{1}，n = {2}）', ['· {0}（{1}，n = {2}）', '· {0} ({1}, n = {2})']],\n"
             "  ['其他原因移除（n = {0}）：{1}', ['其他原因移除（n = {0}）：{1}', 'Removed for other reasons (n = {0}): {1}']],\n"
             "  ['· {0}（n = {1}）', ['· {0}（n = {1}）', '· {0} (n = {1})']],\n"
+            "  ['{0}（n = {1}）', ['{0}（n = {1}）', '{0} (n = {1})']],\n"
+            "  ['初筛排除理由重复：{0}', ['初筛排除理由重复：{0}', 'Duplicate screening exclusion reason: {0}']],\n"
+            "  ['数据库列排除理由重复：{0}', ['数据库列排除理由重复：{0}', 'Duplicate full-text exclusion reason: {0}']],\n"
+            "  ['初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）',\n"
+            "   ['初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）',"
+            " 'Screening exclusion reason row {0} \"{1}\": n must be >= {2} (got {3})']],\n"
             "]);\n"
             "let LANG = 1;\n"
             "const LANG_API = { t(tpl, ...args) {\n"
@@ -188,23 +223,75 @@ class PrismaWizardBehaviourTests(unittest.TestCase):
             "} };\n"
             "globalThis.RFLang = LANG_API;\n"
             "globalThis.window = { RFLang: LANG_API };\n"
+            # 预设词表来自页面下拉：这里 stub 成与 coscreen.config 一致的 11 条，
+            # 其中「研究设计不符」是预设、「Included」/「Other」不是。
+            "const PRESETS = ['全文无法获取','人群不符','干预不符','主题不符合','领域不符合',\n"
+            "  '研究设计不符','非目标语言','发表类型不符','重复文献','结局指标不符','非实证研究'];\n"
+            "globalThis.document = { querySelectorAll(sel) {\n"
+            "  if (!/ftReason|excReason/.test(sel)) return [];\n"
+            "  return PRESETS.map(value => ({ value, hasAttribute: () => false }));\n"
+            "} };\n"
             + funcs + "\n"
             + "const out = {};\n"
+            # 同一条模板在两种界面语言下各跑一遍：mock 词典把每个槽位都登记为键
+            # （与 RFLang 一致），所以「反向键」只在目标语言 ≠ 该词所在槽位时才改写
+            # ——用户在中文界面上填 Included，旧实现就会回译成「纳入」。只在 en 下
+            # 断言会让断言恒真（复审指出的判别力缺口）。
+            + "const run = (lang, tpl, args) => { LANG = lang; return prLocTpl(tpl, args); };\n"
             # 识别来源行：参数 0=来源名（用户文本）→ 保留；参数 1=来源类型（枚举）→ 本地化
-            "out.ident = prLocTpl('· {0}（{1}，n = {2}）', ['Included', '数据库', '100']);\n"
-            # 预设排除理由行：整段是受控词表 → 仍本地化
-            "out.reason = prLocTpl('· {0}（n = {1}）', ['研究设计不符', '60']);\n"
+            "out.ident = run(1, '· {0}（{1}，n = {2}）', ['Included', '数据库', '100']);\n"
+            "out.identZh = run(0, '· {0}（{1}，n = {2}）', ['Included', '数据库', '100']);\n"
+            # 预设排除理由行：在词表里 → 仍本地化（en 出译文、zh 保持源串）
+            "out.presetReason = run(1, '· {0}（n = {1}）', ['研究设计不符', '60']);\n"
+            "out.presetReasonZh = run(0, '· {0}（n = {1}）', ['研究设计不符', '60']);\n"
+            # 自定义排除理由：不在词表 → 原样（Included / Other 都是词典键，旧实现会误译）
+            "out.customReason = run(1, '· {0}（n = {1}）', ['Included', '60']);\n"
+            "out.customReasonZh = run(0, '· {0}（n = {1}）', ['Included', '60']);\n"
+            "out.customReasonOtherZh = run(0, '· {0}（n = {1}）', ['Other', '60']);\n"
+            # 全文侧框兜底模板（无前缀）同样按词表分流
+            "out.fallbackPreset = run(1, '{0}（n = {1}）', ['研究设计不符', '15']);\n"
+            "out.fallbackCustomZh = run(0, '{0}（n = {1}）', ['Included', '15']);\n"
+            # 校验文案三条理由模板
+            "out.msgDuplicateZh = run(0, '初筛排除理由重复：{0}', ['Other']);\n"
+            "out.msgDuplicatePreset = run(1, '初筛排除理由重复：{0}', ['重复文献']);\n"
+            "out.msgDbDuplicateZh = run(0, '数据库列排除理由重复：{0}', ['Included']);\n"
+            "out.msgRowN = run(1, '初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）', ['1', 'Other', '1', '0']);\n"
+            "out.msgRowNPreset = run(1, '初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）', ['1', '重复文献', '1', '0']);\n"
             # 其他原因备注：参数 1=用户文本 → 保留
-            "out.note = prLocTpl('其他原因移除（n = {0}）：{1}', ['5', 'Included']);\n"
+            "out.note = run(0, '其他原因移除（n = {0}）：{1}', ['5', 'Included']);\n"
             "console.log(JSON.stringify(out));\n"
         )
         out = _run_node(script)
         self.assertIn("Included", out["ident"], "来源名 Included 被本地化：%r" % (out["ident"],))
-        self.assertNotIn("· 纳入", out["ident"], "来源名被回译成「纳入」：%r" % (out["ident"],))
+        self.assertNotIn("纳入", out["ident"], "来源名被回译成「纳入」：%r" % (out["ident"],))
+        self.assertNotIn("纳入", out["identZh"], "来源名（zh）被回译成「纳入」：%r" % (out["identZh"],))
         self.assertIn("Database", out["ident"], "来源类型未本地化（枚举参数位应随语言变化）：%r" % (out["ident"],))
-        self.assertIn("Study design mismatch", out["reason"],
-                      "预设排除理由未本地化（受控词表参数位应保留译文）：%r" % (out["reason"],))
+        self.assertIn("Study design mismatch", out["presetReason"],
+                      "预设排除理由未本地化（受控词表参数位应保留译文）：%r" % (out["presetReason"],))
+        self.assertIn("研究设计不符", out["presetReasonZh"],
+                      "预设排除理由在中文界面被改写：%r" % (out["presetReasonZh"],))
+        # 用户自由文本理由：即便恰好是词典键，也必须原样（不得回译成 纳入/其他）
+        for key in ("customReason", "customReasonZh", "customReasonOtherZh", "fallbackCustomZh"):
+            self.assertNotIn("纳入", out[key], "自定义理由被回译：%s=%r" % (key, out[key]))
+            self.assertNotIn("其他 (n", out[key], "自定义理由被回译：%s=%r" % (key, out[key]))
+        self.assertIn("Included", out["customReason"])
+        self.assertIn("Included", out["customReasonZh"])
+        self.assertIn("Other", out["customReasonOtherZh"])
+        self.assertIn("Included", out["fallbackCustomZh"])
+        # 兜底模板的预设理由仍翻译（防「整条模板一律原样」的过度修复）
+        self.assertIn("Study design mismatch", out["fallbackPreset"],
+                      "兜底模板的预设理由未本地化：%r" % (out["fallbackPreset"],))
+        # 校验文案：自由理由原样，预设理由仍翻译
+        self.assertIn("Other", out["msgDuplicateZh"], "校验文案里的自定义理由被回译：%r" % (out["msgDuplicateZh"],))
+        self.assertNotIn("其他", out["msgDuplicateZh"])
+        self.assertIn("Included", out["msgDbDuplicateZh"], "数据库列校验文案里的自定义理由被回译：%r" % (out["msgDbDuplicateZh"],))
+        self.assertIn("Other", out["msgRowN"], "行级校验文案里的自定义理由被回译：%r" % (out["msgRowN"],))
+        self.assertIn("Duplicate reference", out["msgDuplicatePreset"],
+                      "校验文案里的预设理由未本地化：%r" % (out["msgDuplicatePreset"],))
+        self.assertIn("Duplicate reference", out["msgRowNPreset"],
+                      "行级校验文案里的预设理由未本地化：%r" % (out["msgRowNPreset"],))
         self.assertIn("Included", out["note"], "其他原因备注（用户文本）被本地化：%r" % (out["note"],))
+        self.assertNotIn("纳入", out["note"], "其他原因备注（用户文本）被回译：%r" % (out["note"],))
 
 
 if __name__ == "__main__":
