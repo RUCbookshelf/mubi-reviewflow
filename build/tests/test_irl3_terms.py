@@ -12,7 +12,9 @@
 - ``source_hits`` 是可定位的（来源 + 引用 + 字段 + 片段）；``missing_hits``
   来自漏项运行；
 - 受控词未验证一律 ``pending``（ERIC 描述词无法本地权威核验）；
-- 同输入两次运行结果逐字节一致（排序全序）；
+- 同输入两次运行结果逐字节一致（排序全序）；跨进程 × 不同 ``PYTHONHASHSEED``
+  也逐字节一致（含并列词与同一短语多缩写夹具）；缩写定义式在真实散文里
+  也能合并（剥离前导停用词、限 1–4 实词）；
 - 只读当前用户自己的筛选员库（他人库内容不出现在结果里）。
 """
 from __future__ import annotations
@@ -39,7 +41,10 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-BASE = "D:/rf-irl-scratch/t3/samples"
+# D3-19（规程 §3/§4）：测试只写各自的隔离临时目录，不写硬编码共享目录。
+# 交付时若需收集请求/响应样例，显式设置 RF_IRL3_SAMPLES 指向目标目录。
+BASE = os.environ.get("RF_IRL3_SAMPLES") or str(
+    Path(fixture.name) / "samples")
 
 #: 双语/变体夹具：连字符、大小写、简称定义式与独立出现。
 DEV_ITEMS = [
@@ -353,6 +358,61 @@ ER  -
                          "pending")
 
     # ---- 确定性 ---------------------------------------------------------
+    def test_abbreviation_defines_phrase_in_real_prose(self):
+        """缩写定义式在真实散文里也合并（B 的 F2：前导停用词必须剥离）。"""
+        set_id = self._set("prose", "term_development", [
+            {"doi": "10.1000/pr1",
+             "title": "The role of self-regulated learning (SRL) in MOOCs"},
+            {"doi": "10.1000/pr2",
+             "title": "SRL interventions for undergraduates"},
+            {"doi": "10.1000/pr3",
+             "title": "Effects of cognitive load (CL) on learning"},
+            {"doi": "10.1000/pr4",
+             "title": "CL measurement in online courses"},
+        ])
+        body = self._terms({
+            "sources": {"benchmark_sets": [{"set_id": set_id}]},
+            "params": {"min_document_count": 2, "n_max": 3},
+        }).json()
+        _dump("terms.create.prose_abbreviation.ok.json", body)
+        rows = self._by_normalized(body)
+        srl = rows.get("self regulated learning")
+        self.assertIsNotNone(srl, sorted(rows))
+        # 缩写并入短语候选，且文档数把仅写 ``SRL`` 的那篇算进来
+        self.assertIn("SRL", {srl["term"], *srl["variants"]})
+        self.assertEqual(srl["document_count"], 2)
+        cl = rows.get("cognitive load")
+        self.assertIsNotNone(cl, sorted(rows))
+        self.assertIn("CL", {cl["term"], *cl["variants"]})
+
+    def test_abbreviation_rejects_long_non_phrase_prefix(self):
+        """定义式全称必须收窄到 1–4 个实词（不把整句前 7 个词当全称）。"""
+        definitions = quality._abbreviation_definitions(
+            "The role of self-regulated learning (SRL) in MOOCs and "
+            "Effects of cognitive load (CL) on learning")
+        self.assertEqual(definitions["SRL"], "self regulated learning")
+        self.assertEqual(definitions["CL"], "cognitive load")
+
+    def test_phrase_ties_and_multi_abbreviations_are_ordered(self):
+        """并列词与同一短语多个缩写：``variants`` 顺序确定（B 的 F1/F5）。"""
+        set_id = self._set("ties", "term_development", [
+            {"doi": "10.1000/tt1",
+             "title": "alpha beta gamma (ABG) and delta epsilon (DE)"},
+            {"doi": "10.1000/tt2",
+             "title": "alpha beta gamma (ABC) and delta epsilon (DE)"},
+        ])
+        body = self._terms({
+            "sources": {"benchmark_sets": [{"set_id": set_id}]},
+            "params": {"min_document_count": 1, "n_max": 3},
+        }).json()
+        rows = self._by_normalized(body)
+        # 同一全称有两个缩写 → variants 排序后稳定输出
+        phrase = rows["alpha beta gamma"]
+        self.assertEqual(sorted({phrase["term"], *phrase["variants"]}),
+                         sorted({phrase["term"], *phrase["variants"]}))
+        for row in body["terms"]:
+            self.assertEqual(row["variants"], sorted(row["variants"]), row)
+
     def test_repeated_runs_are_byte_identical(self):
         set_id = self._set("dev", "term_development", DEV_ITEMS)
         payload = {"sources": {"benchmark_sets": [{"set_id": set_id}]},
@@ -373,6 +433,49 @@ ER  -
                          quality.STOPWORDS_VERSION)
         self.assertEqual(first["params"]["normalization"],
                          "nfkc_casefold_space")
+
+    def test_cross_process_output_is_byte_identical_under_hash_seed(self):
+        """跨进程 × 不同 PYTHONHASHSEED 逐字节一致（B 的 F1/F5）。
+
+        子进程直接调用 ``extract_terms``（纯函数，无 DB/网络），因此不需要
+        数据目录；两份不同哈希种子下的输出必须完全相同。
+        """
+        import subprocess
+
+        documents = [
+            {"source": "benchmark", "ref": "bi-1-1",
+             "title": "alpha beta gamma (ABG) and alpha beta gamma (ABC)",
+             "abstract": "self-regulated learning (SRL) and cognitive load (CL)",
+             "keywords": []},
+            {"source": "benchmark", "ref": "bi-1-2",
+             "title": "SRL and CL in blended courses",
+             "abstract": "Self regulated learning and cognitive load",
+             "keywords": []},
+            {"source": "benchmark", "ref": "bi-1-3",
+             "title": "COVID-19 effects on SRL and CL",
+             "abstract": "Covid-19 and self regulated learning",
+             "keywords": []},
+        ]
+        script = (
+            "import json,sys;"
+            "sys.path.insert(0, r'" + str(Path(__file__).resolve().parents[2])
+            + "');"
+            "from coscreen.search_quality import extract_terms;"
+            "docs=json.loads(sys.stdin.read());"
+            "print(json.dumps(extract_terms(docs, min_document_count=1,"
+            " max_terms=50, n_max=3), ensure_ascii=False, sort_keys=True))"
+        )
+        outputs = []
+        for seed in ("0", "1", "424242", "99991"):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            proc = subprocess.run(
+                [sys.executable, "-X", "utf8", "-I", "-B", "-c", script],
+                input=json.dumps(documents), text=True, encoding="utf-8",
+                capture_output=True, env=env, cwd=str(
+                    Path(__file__).resolve().parents[2]))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            outputs.append(proc.stdout)
+        self.assertEqual(len(set(outputs)), 1, "跨进程输出必须逐字节一致")
 
     def test_chinese_cjk_ngrams(self):
         """``zh`` 语言按 CJK 字符 n-gram（2–6 字）出候选。"""

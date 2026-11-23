@@ -304,8 +304,16 @@ def register_search_quality_routes(
         can_write = _is_manage(info, user)
         # D3-2：同行复核需要「另一个参与者」；单人任务如实给 false。
         peer = _peer_possible(info, user)
+        # 库 schema 版本（旧库/空库也能看到，前端据此判断「库未升级」）。
+        store_schema = 0
+        try:
+            with closing(_library(task_id, user)) as conn:
+                store_schema = quality.store_schema_version(conn)
+        except HTTPException:
+            store_schema = 0
         return {
             "contract_version": CONTRACT_VERSION,
+            "store_schema": store_schema,
             "actions": {"read": True, "write": bool(can_write),
                         "peer_review": bool(peer)},
             "modules": {
@@ -333,15 +341,10 @@ def register_search_quality_routes(
         purpose: str | None = Query(default=None),
         user: dict = Depends(require_user),
     ) -> dict:
-        offset = 0
-        if cursor:
-            try:
-                offset = int(cursor)
-            except (TypeError, ValueError):
-                raise _error(409, "stale_cursor", {"reason": "malformed"}) from None
+        """分页列出基准集（游标绑定筛选与数据快照；过期 → 409 stale_cursor）。"""
         with closing(_library(task_id, user)) as conn:
             return _run(quality.list_benchmark_sets, conn,
-                        limit=limit, purpose=purpose, offset=offset)
+                        limit=limit, purpose=purpose, cursor=cursor)
 
     @app.post("/api/tasks/{task_id}/search-strategy/quality/benchmark-sets",
               status_code=201)
@@ -400,10 +403,13 @@ def register_search_quality_routes(
                 check_extension(filename, TEXT_EXTENSIONS)
                 check_text_bytes(data_bytes)
             except UploadRejected as exc:
+                # F-6：信封必须自洽——413（超限）给 export_too_large，415
+                # （类型/编码不符）给 export_unreadable，message_key 恒为
+                # "search_quality." + error_code。
+                code = "export_too_large" if exc.status == 413 else "export_unreadable"
                 raise HTTPException(exc.status, {
-                    "error_code": "export_unreadable" if exc.status == 415
-                    else "run_upload_required",
-                    "message_key": "search_quality.export_unreadable",
+                    "error_code": code,
+                    "message_key": "search_quality." + code,
                     "params": {"reason": str(exc)},
                 }) from None
             import tempfile
@@ -457,14 +463,9 @@ def register_search_quality_routes(
         set_id: int | None = Query(default=None),
         user: dict = Depends(require_user),
     ) -> dict:
-        offset = 0
-        if cursor:
-            try:
-                offset = int(cursor)
-            except (TypeError, ValueError):
-                raise _error(409, "stale_cursor", {"reason": "malformed"}) from None
+        """分页列出运行（游标绑定筛选与数据快照；过期 → 409 stale_cursor）。"""
         with closing(_library(task_id, user)) as conn:
-            return _run(quality.list_runs, conn, limit=limit, offset=offset,
+            return _run(quality.list_runs, conn, limit=limit, cursor=cursor,
                         strategy_id=strategy_id, set_id=set_id)
 
     @app.get("/api/tasks/{task_id}/search-strategy/quality/runs/{quality_run_id}")
@@ -551,12 +552,14 @@ def register_search_quality_routes(
                     raise _error(400, "benchmark_items_invalid",
                                  {"field": "sources.benchmark_sets"})
                 try:
-                    set_id = int(entry.get("set_id"))
-                except (TypeError, ValueError):
-                    raise _error(400, "benchmark_items_invalid",
-                                 {"field": "sources.benchmark_sets"}) from None
+                    set_id = quality._as_int(entry.get("set_id"),
+                                             field="sources.benchmark_sets.set_id")
+                except quality.QualityError as exc:
+                    raise _quality_error(exc) from None
                 revision = entry.get("revision")
-                revision = int(revision) if revision not in (None, "") else None
+                revision = (quality._as_int(
+                    revision, field="sources.benchmark_sets.revision")
+                    if revision not in (None, "") else None)
                 payload = _run(quality.get_benchmark_set, conn, set_id,
                                revision=revision)
                 if payload["purpose"] == "independent_validation":
@@ -664,15 +667,9 @@ def register_search_quality_routes(
         cursor: str | None = Query(default=None),
         user: dict = Depends(require_user),
     ) -> dict:
-        offset = 0
-        if cursor:
-            try:
-                offset = int(cursor)
-            except (TypeError, ValueError):
-                raise _error(409, "stale_cursor", {"reason": "malformed"}) from None
         with closing(_library(task_id, user)) as conn:
             return _run(quality.list_press_reviews, conn, limit=limit,
-                        offset=offset, strategy_id=strategy_id,
+                        cursor=cursor, strategy_id=strategy_id,
                         version=version, current=current)
 
     @app.post("/api/tasks/{task_id}/search-strategy/quality/press-reviews",

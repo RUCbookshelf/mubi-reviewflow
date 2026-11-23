@@ -10,6 +10,8 @@
 - 分页 ``limit`` 边界与越界 422；
 - 旧库（v1，质检表不存在）读端点返回空列表 + ``store_schema``，不 500、
   不建库、不写盘；
+- 能力位公布 ``store_schema``（前端据此判断库未升级）；
+- 既有旧库首次升级前留可验证 ``.bak``（D3-18），新建库不留备份；
 - M2/M3/M4 路由已注册（T3-B）；
 - OpenAPI 可从实际 app 导出且包含新路径。
 """
@@ -37,7 +39,10 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-BASE = "D:/rf-irl-scratch/t3/samples"
+# D3-19（规程 §3/§4）：测试只写各自的隔离临时目录，不写硬编码共享目录。
+# 交付时若需收集请求/响应样例，显式设置 RF_IRL3_SAMPLES 指向目标目录。
+BASE = os.environ.get("RF_IRL3_SAMPLES") or str(
+    Path(fixture.name) / "samples")
 
 
 def _make_user(prefix: str) -> tuple[dict, dict]:
@@ -108,6 +113,8 @@ class CapabilitiesContractPins(unittest.TestCase):
         self.assertTrue(body["modules"]["m3_query_lint"])
         self.assertTrue(body["modules"]["m4_press_review"])
         self.assertEqual(body["parser_backend"], "builtin")
+        # 库 schema 版本随能力位公布（前端据此判断「库未升级」）
+        self.assertEqual(body["store_schema"], core.SCHEMA_VERSION)
         self.assertEqual(
             {entry["dialect"] for entry in body["dialects"]},
             {"pubmed", "wos", "eric", "ebscohost"})
@@ -281,6 +288,50 @@ class CapabilitiesContractPins(unittest.TestCase):
             tables = {row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertNotIn("search_quality_benchmark_sets", tables)
+
+    # ---- D3-18：升级前留可验证备份 --------------------------------------
+    def test_first_upgrade_leaves_verifiable_backup(self):
+        """既有旧库 1→新版本首次升级前留 ``.bak-v<旧版本>`` 并双向校验 SHA-256（D3-18）。"""
+        import hashlib
+
+        legacy = self.task_dir / core.DB_FILENAME
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.executescript(
+                "CREATE TABLE search_strategies (id INTEGER PRIMARY KEY"
+                " AUTOINCREMENT, title TEXT NOT NULL, database TEXT NOT NULL,"
+                " query_text TEXT NOT NULL);"
+                "CREATE TABLE search_strategy_meta (key TEXT PRIMARY KEY,"
+                " value TEXT NOT NULL);"
+                "INSERT INTO search_strategy_meta (key, value)"
+                " VALUES ('schema_version', '1');")
+            conn.commit()
+        source_sha = hashlib.sha256(legacy.read_bytes()).hexdigest()
+        created = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "after-upgrade", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/up", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(created.status_code, 201, created.text)
+        backup = legacy.with_name(legacy.name + ".bak-v1")
+        self.assertTrue(backup.is_file(), "首次升级前必须留备份")
+        self.assertEqual(hashlib.sha256(backup.read_bytes()).hexdigest(),
+                         source_sha, "备份必须与升级前源文件逐字节一致")
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.row_factory = sqlite3.Row
+            path = core._meta_get(conn, core._SCHEMA_BACKUP_PATH_KEY)
+            sha = core._meta_get(conn, core._SCHEMA_BACKUP_SHA_KEY)
+        self.assertEqual(path, backup.name)
+        self.assertEqual(sha, source_sha)
+
+    def test_fresh_library_gets_no_backup_file(self):
+        """本进程新建的库没有旧版本，不应产生多余 ``.bak``（D3-18 的范围）。"""
+        created = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "fresh", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/f", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(sorted(self.task_dir.glob("*.bak*")), [])
 
     # ---- T3-B：M2/M3/M4 路由已注册（不再视为范围外） --------------------
     def test_m2_m3_m4_routes_are_registered(self):

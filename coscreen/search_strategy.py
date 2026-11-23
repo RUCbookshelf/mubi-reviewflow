@@ -322,6 +322,17 @@ CREATE INDEX IF NOT EXISTS search_quality_runs_strategy_idx
   ON search_quality_runs (strategy_id, strategy_version);
 CREATE INDEX IF NOT EXISTS search_quality_press_events_idx
   ON search_quality_press_events (review_id, created_at);
+-- IRL-3 整改（D3-16）：每次回测运行时解析结果集的记录身份。人工把条目改成
+-- matched 时，证据必须命中这里的某条记录；基准条目自身的标识永远不入选。
+CREATE TABLE IF NOT EXISTS search_quality_run_records (
+  run_id     INTEGER NOT NULL,
+  record_ref TEXT NOT NULL,
+  doi        TEXT NOT NULL DEFAULT '',
+  pmid       TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (run_id, record_ref)
+);
+CREATE INDEX IF NOT EXISTS search_quality_run_records_idx
+  ON search_quality_run_records (run_id, doi);
 """
 
 #: 不可变防线（触发器）：内容列禁改禁删；定稿/历史禁删、禁回草稿。
@@ -400,9 +411,13 @@ def connect(path: str | Path, *, readonly: bool = False,
     return conn
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA_MARKER_KEY = "schema_version"
+#: 升级前可验证备份的留痕键（D3-18：仓库既有「.bak + SHA-256 双向校验」模式）。
+_SCHEMA_BACKUP_PATH_KEY = "schema_backup_path"
+_SCHEMA_BACKUP_SHA_KEY = "schema_backup_sha256"
+_SCHEMA_BACKUP_FROM_KEY = "schema_backup_from_version"
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -420,6 +435,45 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         _meta_set(conn, _SCHEMA_MARKER_KEY, str(SCHEMA_VERSION))
     except sqlite3.DatabaseError as exc:
         raise SearchStrategyError("storage_unavailable", str(exc)) from exc
+
+
+def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
+    """升级前留一份可验证备份（D3-18；本进程新建的库除外）。
+
+    口径与 ``migrate_legacy_saved_searches`` 的既有备份纪律一致：先复制成
+    ``<库名>.bak-v<旧版本>``，再对副本与源文件双向核对 SHA-256；不一致直接
+    失败（``storage_unavailable``），绝不带着不可验证的备份升级。已在目标版本
+    或库内没有版本标记（新建/空库）时不做任何事。
+    """
+    try:
+        current = _meta_get(conn, _SCHEMA_MARKER_KEY)
+    except sqlite3.DatabaseError:
+        return  # 空库/未初始化：没有需要保护的内容
+    if current is None or current == str(SCHEMA_VERSION):
+        return
+    try:
+        old_version = int(current)
+    except (TypeError, ValueError):
+        return
+    backup = path.with_name(f"{path.name}.bak-v{old_version}")
+    try:
+        if not backup.is_file():
+            shutil.copyfile(path, backup)
+        copy_sha = _sha256_bytes(backup.read_bytes())
+        source_sha = _sha256_bytes(path.read_bytes())
+    except OSError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
+    if copy_sha != source_sha:
+        raise SearchStrategyError("storage_unavailable",
+                                  "schema_backup_failed: checksum_mismatch")
+    try:
+        _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, backup.name)
+        _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, copy_sha)
+        _meta_set(conn, _SCHEMA_BACKUP_FROM_KEY, str(old_version))
+    except sqlite3.DatabaseError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -452,6 +506,9 @@ def ensure_library(task_dir: str | Path, *, migrate_legacy: bool = True,
         return conn
     conn = connect(path, readonly=readonly)
     if not readonly:
+        # D3-18：既有库升级前先留可验证备份（本进程新建的库没有版本标记，
+        # 备份函数会直接返回，不会产生多余文件）。
+        _backup_store_before_upgrade(conn, path)
         _ensure_schema(conn)
     if migrate_legacy and not readonly:
         try:

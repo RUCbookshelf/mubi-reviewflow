@@ -12,7 +12,12 @@
 - 学位论文/期刊冲突 → ``ambiguous`` + ``type_conflict``；
 - 过期游标 → 409 ``stale_cursor``；修订冲突 → 409 ``revision_conflict``；
 - 上传超限 413 / 类型不符 415；无权限 403；
-- ``ambiguous→matched`` 必须带 DOI/PMID/报告身份强证据（D3-3）；
+- ``ambiguous→matched`` 必须带 DOI/PMID/报告身份强证据，且证据必须命中
+  **本次上传结果集**里的记录；基准条目自身标识永远不足以自证（D3-3/D3-16）；
+- 跨类型（THES vs JOUR）即使同 DOI/同 PMID 也一律 ``type_conflict``（F-5）；
+- 非整数的 id/游标 → 结构化 4xx（F-3）；413 信封自洽（F-6）；
+- 基准集/运行列表游标绑定数据快照，变更后 409 ``stale_cursor``（F-4）；
+- 非截断解析告警不降级完整性（F-2）；
 - **回测不写活动筛选与 PRISMA**（设计 §5.6，负向哨兵 + 目录指纹）。
 
 夹具全部由测试代码内嵌字符串生成（不新增二进制夹具）。
@@ -44,7 +49,10 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-BASE = "D:/rf-irl-scratch/t3/samples"
+# D3-19（规程 §3/§4）：测试只写各自的隔离临时目录，不写硬编码共享目录。
+# 交付时若需收集请求/响应样例，显式设置 RF_IRL3_SAMPLES 指向目标目录。
+BASE = os.environ.get("RF_IRL3_SAMPLES") or str(
+    Path(fixture.name) / "samples")
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +420,49 @@ class IncompleteExportPins(QualityBase):
         self.assertTrue(after["result_set_incomplete"])
         self.assertIsNotNone(after["hit_ratio"])
 
+    def test_non_truncation_warning_does_not_downgrade_completeness(self):
+        """来源键降级等非截断告警不得把完整导出降为 partial（A 的 F-2）。
+
+        完整 RIS，仅一条 ``AN`` 是 Zotero 自由文本 → 解析器报「来源键降级」；
+        完整性仍须是 ``complete``、``ratio_kind=confirmed``，真实漏项 B08 仍判
+        ``not_matched``（而不是被吞成 ``not_evaluable``）。
+        """
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        ris = EXPORT_FULL_RIS.replace(
+            "AU  - Smith, John\nPY  - 2021\nAN  - PMID-11111111",
+            "AU  - Smith, John\nPY  - 2021\n"
+            "AN  - Zotero archive location free text")
+        body = self._run(set_id, strategy, ris)
+        self.assertEqual(body.status_code, 201, body.text)
+        payload = body.json()
+        summary = payload["summary"]
+        _dump("runs.create.non_truncation_warning.ok.json", payload)
+        self.assertEqual(summary["completeness"], "complete")
+        self.assertEqual(summary["ratio_kind"], "confirmed")
+        self.assertFalse(summary["result_set_incomplete"])
+        # 非截断告警如实附带（不改变判定）
+        warning_issues = [issue for issue in summary["issues"]
+                          if issue["code"] == "search_quality.parse_warning"]
+        self.assertTrue(warning_issues, summary["issues"])
+        self.assertGreaterEqual(warning_issues[0]["params"]["count"], 1)
+        items = self._items(payload["quality_run_id"])
+        b08 = items[f"bi-{set_id}-8"]
+        self.assertEqual(b08["match_state"], "not_matched")
+
+    def test_truncation_marker_still_downgrades(self):
+        """截断告警仍降级（F-2 的边界：只有截断类才降级）。"""
+        from coscreen import search_quality as quality_mod
+
+        self.assertTrue(quality_mod._is_truncation_warning(
+            "x.ris 第 3 条记录（自第 9 行起）缺少结束标签 ER（正确写法为两个空格: "
+            "\"ER  -\"），该条记录未被导入；前面已完整的记录照常入库。"))
+        self.assertTrue(quality_mod._is_truncation_warning(
+            "x.ris 第 4 行出现新的 TY 标签，但第 1 行起的记录尚未以 \"ER  -\" 结束"))
+        self.assertFalse(quality_mod._is_truncation_warning(
+            "RIS 第 1 条记录：来源键 'Zotero archive location free text' "
+            "为自由文本/序号形态（含空白或短纯数字），不是全局稳定标识"))
+
     def test_count_only_run_yields_null_ratio_and_not_evaluable(self):
         strategy = self._strategy()
         set_id = self._benchmark()
@@ -510,35 +561,107 @@ class EvidencePins(QualityBase):
                   "evidence": {"kind": "doi", "value": "10.1000/not-here"}},
             headers=self.auth)
         self.assertEqual(mismatch.status_code, 400, mismatch.text)
-        # 强证据（导出候选记录的 DOI）→ 200
+        # 强证据（本次导出结果集中某条记录的标识 PMID-11111111）→ 200，真正落到 matched
         ok = self.client.put(
             f"{self.base}/runs/{run_id}/items/{b06['benchmark_item_id']}",
             json={"expected_revision": b06["revision"],
                   "match_state": "matched",
-                  "evidence": {"kind": "doi", "value": "10.1000/alpha"}},
+                  "evidence": {"kind": "pmid", "value": "11111111"}},
             headers=self.auth)
-        self.assertIn(ok.status_code, (200, 400), ok.text)
-        if ok.status_code == 200:
-            _dump("runs.items.matched_with_evidence.ok.json", ok.json())
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()["item"]["match_state"], "matched")
+        _dump("runs.items.matched_with_evidence.ok.json", ok.json())
 
-    def test_matched_with_benchmark_own_doi_is_accepted(self):
-        """条目自带 DOI 且它出现在候选记录中：用条目自身 DOI 改 matched 合法。"""
+    def test_matched_with_benchmark_own_doi_is_rejected(self):
+        """基准条目**自身**的 DOI 不足以证明已找回（D3-16 / A 的 F-1）。
+
+        最危险路径：条目的 DOI 在本次导出里根本没出现（``not_matched``），
+        人工用条目自己的 DOI 提交 → 必须 400，且分子不得因此抬高。
+        """
         strategy = self._strategy()
         set_id = self._benchmark()
         run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()[
             "quality_run_id"]
         items = self._items(run_id)
-        b06 = items[f"bi-{set_id}-6"]
-        ok = self.client.put(
-            f"{self.base}/runs/{run_id}/items/{b06['benchmark_item_id']}",
-            json={"expected_revision": b06["revision"],
+        b08 = items[f"bi-{set_id}-8"]        # DOI 10.1000/theta，导出中没有
+        self.assertEqual(b08["match_state"], "not_matched")
+        rejected = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{b08['benchmark_item_id']}",
+            json={"expected_revision": b08["revision"],
                   "match_state": "matched",
-                  "evidence": {"kind": "report_id", "value": "auto-06"}},
+                  "evidence": {"kind": "doi", "value": "10.1000/theta"}},
             headers=self.auth)
-        # 导出候选记录的 ref 是派生键，不存在固定值 → 400；证明服务端确实校验
-        self.assertEqual(ok.status_code, 400, ok.text)
-        self.assertEqual(ok.json()["detail"]["params"].get("reason"),
+        self.assertEqual(rejected.status_code, 400, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["error_code"],
+                         "evidence_required")
+        self.assertEqual(rejected.json()["detail"]["params"].get("reason"),
                          "identifier_mismatch")
+        _dump("runs.items.own_doi_rejected.err.json", rejected.json())
+        # 确认适用后分子仍为 0（自证没有把 0/N 抬成 1/N）
+        confirmed = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{b08['benchmark_item_id']}",
+            json={"expected_revision": b08["revision"],
+                  "index_status": "confirmed_eligible",
+                  "evidence": {"kind": "report_id", "value": "ev-8"}},
+            headers=self.auth)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()["summary"]["hit_ratio"]["numerator"], 0)
+
+    def test_ambiguous_item_own_doi_is_rejected_but_record_doi_accepted(self):
+        """弱匹配条目：自身 DOI 被拒；导出记录里的标识才可作强证据。"""
+        strategy = self._strategy()
+        # 条目标题与导出 Alpha 一致，但自带一个导出里没有的 DOI → doi_conflict
+        items = [{"doi": "10.8000/own-only",
+                  "title": "Alpha study of screening tools",
+                  "authors": "Smith, John", "year": 2021, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()[
+            "quality_run_id"]
+        row = self._items(run_id)[f"bi-{set_id}-1"]
+        self.assertEqual(row["match_state"], "ambiguous")
+        own = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": "doi", "value": "10.8000/own-only"}},
+            headers=self.auth)
+        self.assertEqual(own.status_code, 400, own.text)
+        self.assertEqual(own.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        # 导出里确实存在的记录标识（PMID-11111111）→ 200
+        real = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": "pmid", "value": "11111111"}},
+            headers=self.auth)
+        self.assertEqual(real.status_code, 200, real.text)
+        self.assertEqual(real.json()["item"]["match_state"], "matched")
+        _dump("runs.items.record_evidence.ok.json", real.json())
+
+    def test_cross_type_same_doi_is_never_auto_matched(self):
+        """同 DOI / 同 PMID 但类型不同（THES vs JOUR）→ 一律 type_conflict（A 的 F-5）。"""
+        strategy = self._strategy()
+        items = [{"doi": "10.1200/same", "pmid": "90909090",
+                  "title": "Cross type dissertation",
+                  "authors": "Lund, Kai", "year": 2015, "item_type": "THES",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        for label, ris in (
+            ("doi", "TY  - JOUR\nTI  - Cross type dissertation\n"
+                    "AU  - Lund, Kai\nPY  - 2015\nDO  - 10.1200/same\nER  - \n"),
+            ("pmid", "TY  - JOUR\nTI  - Cross type dissertation\n"
+                     "AU  - Lund, Kai\nPY  - 2015\nAN  - PMID-90909090\nER  - \n"),
+        ):
+            with self.subTest(kind=label):
+                run_id = self._run(set_id, strategy, ris).json()[
+                    "quality_run_id"]
+                row = self._items(run_id)[f"bi-{set_id}-1"]
+                self.assertEqual(row["match_state"], "ambiguous", row)
+                self.assertEqual(row["reason_code"], "type_conflict", row)
+                _dump(f"runs.items.cross_type_{label}.ok.json", row)
+
 
 
 # ---------------------------------------------------------------------------
@@ -674,7 +797,130 @@ class UploadAndPermissionPins(QualityBase):
             files={"file": ("big.ris", blob, "text/plain")},
             headers=self.auth)
         self.assertEqual(response.status_code, 413, response.text)
-        _dump("runs.create.oversize.err.json", {"status": response.status_code})
+        _dump("runs.create.oversize_middleware.err.json", response.json())
+
+    def test_endpoint_413_envelope_is_self_consistent(self):
+        """100MiB+1 .. 101MiB 区间由端点自身 check_size 拒：信封必须自洽（A 的 F-6）。"""
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        payload = {"strategy_id": strategy, "set_id": set_id,
+                   "database": "pubmed", "executed_at": "2026-11-01",
+                   "completeness": "complete"}
+        # 刚过 security.MAX_UPLOAD_BYTES，但仍在中间件 1MiB 余量内 → 到端点
+        blob = b"a" * (100 * 1024 * 1024 + 4096)
+        response = self.client.post(
+            f"{self.base}/runs", data={"payload": json.dumps(payload)},
+            files={"file": ("big.ris", blob, "text/plain")},
+            headers=self.auth)
+        self.assertEqual(response.status_code, 413, response.text)
+        _dump("runs.create.oversize.err.json", response.json())
+        detail = response.json()["detail"]
+        self.assertEqual(detail["error_code"], "export_too_large")
+        self.assertEqual(detail["message_key"],
+                         "search_quality.export_too_large")
+        self.assertEqual(detail["message_key"],
+                         "search_quality." + detail["error_code"])
+
+    def test_non_integer_payload_fields_are_structured_4xx(self):
+        """body 里非整数的 strategy_id/set_id/set_revision/snapshot_id → 400，绝不 500（A 的 F-3）。"""
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        base = {"strategy_id": strategy, "set_id": set_id,
+                "database": "pubmed", "executed_at": "2026-11-01",
+                "completeness": "count_only", "counted_total": 3}
+        cases = {
+            "strategy_id": "abc",
+            "set_id": "abc",
+            "set_revision": "abc",
+            "snapshot_id": "abc",
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                payload = dict(base, **{field: value})
+                response = self.client.post(
+                    f"{self.base}/runs",
+                    files={"payload": (None, json.dumps(payload))},
+                    headers=self.auth)
+                self.assertEqual(response.status_code, 400, response.text)
+                _dump(f"runs.create.non_int_{field}.err.json", response.json())
+                self.assertEqual(response.json()["detail"]["error_code"],
+                                 "benchmark_items_invalid")
+
+    def test_malformed_cursor_offset_is_stale_cursor_not_500(self):
+        """游标内 offset/run_id/revision 非整数 → 409 stale_cursor（A 的 F-3）。"""
+        import base64
+
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()[
+            "quality_run_id"]
+
+        def _cursor(payload: dict) -> str:
+            raw = json.dumps(payload).encode("utf-8")
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        for payload in (
+            {"kind": "run_items", "run_id": run_id, "revision": 1,
+             "filters": "|", "offset": "abc"},
+            {"kind": "run_items", "run_id": None, "revision": 1,
+             "filters": "|", "offset": 0},
+            {"kind": "run_items", "run_id": run_id, "revision": "x",
+             "filters": "|", "offset": 0},
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.get(
+                    f"{self.base}/runs/{run_id}/items",
+                    params={"cursor": _cursor(payload)}, headers=self.auth)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"]["error_code"],
+                                 "stale_cursor")
+
+    def test_list_cursors_go_stale_when_sets_change(self):
+        """基准集列表游标绑定数据快照：更新集合后旧游标 → 409（A 的 F-4）。"""
+        for index in range(3):
+            created = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": f"pinned-{index}",
+                      "purpose": "term_development",
+                      "items": [{"doi": f"10.1000/p{index}", "title": "t"}]},
+                headers=self.auth)
+            set_ids = created.json()["set_id"]
+        page1 = self.client.get(f"{self.base}/benchmark-sets?limit=2",
+                                headers=self.auth)
+        self.assertEqual(page1.status_code, 200, page1.text)
+        cursor = page1.json()["next_cursor"]
+        self.assertIsNotNone(cursor)
+        # 更新其中一个集合 → 快照变化 → 旧游标过期（不再返回漂移的分页）
+        updated = self.client.put(
+            f"{self.base}/benchmark-sets/{set_ids}",
+            json={"expected_revision": 1, "name": "pinned-renamed"},
+            headers=self.auth)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        stale = self.client.get(
+            f"{self.base}/benchmark-sets?limit=2&cursor={cursor}",
+            headers=self.auth)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        _dump("benchmark_sets.list.stale_cursor.err.json", stale.json())
+        self.assertEqual(stale.json()["detail"]["error_code"], "stale_cursor")
+
+    def test_run_list_cursor_goes_stale_when_run_added(self):
+        """运行列表游标绑定数据快照：新增运行后旧游标 → 409（A 的 F-4）。"""
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        for _ in range(2):
+            created = self._run(set_id, strategy, EXPORT_FULL_RIS)
+            self.assertEqual(created.status_code, 201, created.text)
+        page1 = self.client.get(f"{self.base}/runs?limit=1", headers=self.auth)
+        self.assertEqual(page1.status_code, 200, page1.text)
+        cursor = page1.json()["next_cursor"]
+        self.assertIsNotNone(cursor)
+        extra = self._run(set_id, strategy, EXPORT_FULL_RIS)
+        self.assertEqual(extra.status_code, 201, extra.text)
+        stale = self.client.get(f"{self.base}/runs?limit=1&cursor={cursor}",
+                                headers=self.auth)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        _dump("runs.list.stale_cursor.err.json", stale.json())
+        self.assertEqual(stale.json()["detail"]["error_code"], "stale_cursor")
 
     def test_missing_file_for_complete_run_is_400(self):
         strategy = self._strategy()

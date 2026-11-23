@@ -13,7 +13,8 @@
 - 附录仅在存在回执时追加复核段（无回执时逐字节不变）；
 - 回执明细导出（CSV/JSON）；
 - 单人任务能力位 ``peer_review:false``；
-- 伪造操作者字段被忽略（服务端确定 user_id/username，D3-10）。
+- 伪造操作者字段被忽略（服务端确定 user_id/username，D3-10）；
+- 评审人不得覆盖作者写的回复（两账号真实走查，D3-2/D3-13）。
 """
 from __future__ import annotations
 
@@ -37,7 +38,10 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-BASE = "D:/rf-irl-scratch/t3/samples"
+# D3-19（规程 §3/§4）：测试只写各自的隔离临时目录，不写硬编码共享目录。
+# 交付时若需收集请求/响应样例，显式设置 RF_IRL3_SAMPLES 指向目标目录。
+BASE = os.environ.get("RF_IRL3_SAMPLES") or str(
+    Path(fixture.name) / "samples")
 
 DIMENSIONS = list(quality.PRESS_DIMENSIONS)
 
@@ -302,6 +306,59 @@ class PressPins(unittest.TestCase):
         self.assertEqual(respond_events[-1]["actor"]["role"], "author")
         self.assertEqual(respond_events[-1]["actor"]["user_id"],
                          self.owner["id"])
+
+    def test_reviewer_cannot_overwrite_author_response(self):
+        """评审人不得覆盖作者写的回复（D3-2/D3-13，B 的 F3；两账号真实走查）。"""
+        strategy = self._strategy()
+        self._invite()
+        review = self._review(strategy, mode="peer",
+                              headers=self.member_auth).json()
+        # 评审人置 comment
+        updated = self._put(review["review_id"], {
+            "expected_revision": review["revision"],
+            "checks": [{"dimension": DIMENSIONS[2], "state": "comment",
+                        "comment": "主题词不够", "locator": {
+                            "kind": "line", "start_line": 2}}]},
+            headers=self.member_auth).json()
+        # 作者写回复
+        responded = self._put(updated["review_id"], {
+            "expected_revision": updated["revision"],
+            "checks": [{"dimension": DIMENSIONS[2],
+                        "response": "作者答复：已补 MeSH"}]},
+            headers=self.auth)
+        self.assertEqual(responded.status_code, 200, responded.text)
+        body = responded.json()
+        check = next(row for row in body["checks"]
+                     if row["dimension"] == DIMENSIONS[2])
+        self.assertEqual(check["response"], "作者答复：已补 MeSH")
+        self.assertEqual(check["response_by"], "author")
+        # 评审人再 PUT 改写回复 → 403 not_review_owner，且原文未被抹掉
+        overwrite = self._put(body["review_id"], {
+            "expected_revision": body["revision"],
+            "checks": [{"dimension": DIMENSIONS[2],
+                        "response": "reviewer overwrote"}]},
+            headers=self.member_auth)
+        self.assertEqual(overwrite.status_code, 403, overwrite.text)
+        detail = overwrite.json()["detail"]
+        self.assertEqual(detail["error_code"], "not_review_owner")
+        self.assertEqual(detail["params"]["reason"],
+                         "response_owned_by_author")
+        _dump("press.update.response_owned_by_author.err.json",
+              overwrite.json())
+        reread = self.client.get(
+            f"{self.base}/press-reviews/{body['review_id']}",
+            headers=self.auth)
+        self.assertEqual(reread.status_code, 200, reread.text)
+        kept = next(row for row in reread.json()["checks"]
+                    if row["dimension"] == DIMENSIONS[2])
+        self.assertEqual(kept["response"], "作者答复：已补 MeSH")
+        # 作者自己可更新自己的回复（不是越权）
+        again = self._put(body["review_id"], {
+            "expected_revision": body["revision"],
+            "checks": [{"dimension": DIMENSIONS[2],
+                        "response": "作者补充：再改一版"}]},
+            headers=self.auth)
+        self.assertEqual(again.status_code, 200, again.text)
 
     def test_outsider_cannot_read_reviews(self):
         strategy = self._strategy()

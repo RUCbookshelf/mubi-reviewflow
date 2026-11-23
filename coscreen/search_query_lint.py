@@ -125,6 +125,11 @@ def capability_entry(dialect: str) -> dict[str, Any]:
                  "contract_version": LINT_CONTRACT_VERSION},
         "translate_to": targets,
         "translate_limits": limits,
+        # D3-17：全角括号 ``（）`` 按括号等效处理（不再静默当普通词元）。
+        "limits": {
+            "fullwidth_parentheses": "equivalent",
+            "scope": "符号级检查（无完整语法树）",
+        },
     }
 
 
@@ -172,6 +177,15 @@ def _issue(text: str, code: str, severity: str, offset: int, *,
     }
 
 
+#: 全角括号 → 半角（D3-17：中文输入法常用 ``（）``，按括号等效处理）。
+_FULLWIDTH_PARENS = str.maketrans({"\uff08": "(", "\uff09": ")"})
+
+
+def _paren_equivalent(text: str) -> str:
+    """把全角括号换成半角再参与括号类检查（长度不变，偏移可直接映射）。"""
+    return text.translate(_FULLWIDTH_PARENS)
+
+
 def _quoted_mask(text: str) -> list[bool]:
     """每个字符是否位于双引号内（含引号本身）。"""
     mask = [False] * len(text)
@@ -190,8 +204,10 @@ def _quoted_mask(text: str) -> list[bool]:
 def _check_parentheses(text: str) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     stack: list[int] = []
-    mask = _quoted_mask(text)
-    for index, char in enumerate(text):
+    # 全角括号按半角等效处理（D3-17）；``translate`` 不改长度，偏移仍指向原文。
+    normalized = _paren_equivalent(text)
+    mask = _quoted_mask(normalized)
+    for index, char in enumerate(normalized):
         if mask[index] and char != '"':
             continue
         if char == "(":
@@ -256,10 +272,11 @@ def _tokens(text: str) -> list[tuple[str, str, int]]:
     """粗粒度词元 ``(kind, token, offset)``：``lparen``/``rparen``/``term``。
 
     引号短语是一个词元（原有引号），字段标签 ``[..]`` 紧随词条时为独立词元，
-    由调用方自行决定是否并入前一操作数。
+    由调用方自行决定是否并入前一操作数。扫描前把全角括号等效为半角
+    （D3-17；长度不变，偏移仍指向原文）。
     """
     tokens: list[tuple[str, str, int]] = []
-    for match in _TOKEN_RE.finditer(text):
+    for match in _TOKEN_RE.finditer(_paren_equivalent(text)):
         token = match.group(0)
         if token == "(":
             tokens.append(("lparen", token, match.start()))
@@ -535,6 +552,41 @@ _WARNING_CODES = {
 }
 
 
+#: 派生警告码 → 源文本里的定位线索（字段标签/取值形态）。转译器对
+#: ``mesh_unmapped`` 只带 ``database``，必须按 ``[mh]``/``mesh`` 反查原文。
+_WARNING_LOCATORS: dict[str, tuple[str, ...]] = {
+    "mesh_unmapped_semantics": ("[mh]", "[mesh]", "[Mesh]", "mesh:"),
+    "field_unmapped_semantics": (),
+    "field_value_unmapped": (),
+    "implicit_phrase_ambiguous": (),
+    "field_tag_malformed": (),
+}
+
+
+def _warning_offset(text: str, code: str, params: dict) -> int:
+    """转译器派生警告在**源文本**里的真实偏移（T3-C 整改 F4）。
+
+    优先按字段标签定位（``[mh]`` / ``[tiab]`` 等），其次按值定位（``[dp]``
+    的年份等）；都找不到才退回 0（行 1 列 1），此时 issue 仍带原始 params
+    供前端定位，绝不硬编码成假的精确位置。
+    """
+    field = str(params.get("field") or "").strip()
+    value = str(params.get("value") or "").strip()
+    candidates: list[str] = []
+    if field:
+        candidates += [f"[{field}]", f"[{field}:", f"{field}:"]
+    if value:
+        candidates += [value, f"[{value}]"]
+    candidates += list(_WARNING_LOCATORS.get(code, ()))
+    for candidate in candidates:
+        if not candidate:
+            continue
+        found = text.find(candidate)
+        if found >= 0:
+            return found
+    return 0
+
+
 def _translate(text: str, source: str, target: str,
                existing: list[dict[str, Any]] | None = None,
                ) -> tuple[dict[str, Any] | None, list[dict[str, Any]],
@@ -576,18 +628,14 @@ def _translate(text: str, source: str, target: str,
             continue
         if _key(issue_code, params) in seen:
             continue  # 源级检查已报同一问题（有更精确的行列）
-        issues.append({
-            "code": issue_code,
-            "severity": severity,
-            "line": 1,
-            "column": 1,
-            "end_line": 1,
-            "end_column": 1,
-            "line_text": _line_text(text, 0),
-            "suggestion": "该语义在目标库没有等价表达，草案已降级保留原文片段",
-            "manual_action": "人工核对目标库语法与检索范围",
-            "params": params,
-        })
+        # F4：按字段/取值在源文本里定位真实偏移，而不是一律 1:1。
+        offset = _warning_offset(text, issue_code, params)
+        issue = _issue(
+            text, issue_code, severity, offset,
+            suggestion="该语义在目标库没有等价表达，草案已降级保留原文片段",
+            manual_action="人工核对目标库语法与检索范围")
+        issue["params"] = params
+        issues.append(issue)
         manual.append(issue_code)
     draft = {
         "query_text": entry.get("query_text") or "",

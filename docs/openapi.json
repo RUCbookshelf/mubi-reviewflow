@@ -33313,6 +33313,7 @@
     },
     "/api/tasks/{task_id}/search-strategy/quality/benchmark-sets": {
       "get": {
+        "description": "分页列出基准集（游标绑定筛选与数据快照；过期 → 409 stale_cursor）。",
         "operationId": "quality_benchmark_sets_list_api_tasks__task_id__search_strategy_quality_benchmark_sets_get",
         "parameters": [
           {
@@ -34094,6 +34095,7 @@
     },
     "/api/tasks/{task_id}/search-strategy/quality/runs": {
       "get": {
+        "description": "分页列出运行（游标绑定筛选与数据快照；过期 → 409 stale_cursor）。",
         "operationId": "quality_runs_list_api_tasks__task_id__search_strategy_quality_runs_get",
         "parameters": [
           {

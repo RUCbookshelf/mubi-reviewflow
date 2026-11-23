@@ -113,16 +113,6 @@ def normalize_pmid(value: object) -> str:
     return str(int(text))
 
 
-def _raw_pmid_candidates(article: Any) -> Iterable[object]:
-    raw = getattr(article, "raw", None)
-    if isinstance(raw, Mapping):
-        for key in ("pmid", "PMID", "AN", "ID", "accession_number"):
-            if key in raw:
-                yield raw[key]
-    yield getattr(article, "zotero_key", "")
-    yield getattr(article, "url", "")
-
-
 def extract_pmid(article: Any) -> str:
     """从 Article 提取 PMID（设计 §5.2 的取值序：raw → zotero_key → AN/ID → url）。
 
@@ -214,25 +204,32 @@ def _evaluate_candidate(item: Mapping[str, Any],
                         record: Mapping[str, Any]) -> tuple[str, str] | None:
     """单条 (基准条目, 导出记录) 的判定；返回 ``(match_state, reason_code)``。
 
-    判定顺序按设计 §5.3，但把**类型冲突**提到弱匹配之前：同题但一学位论文
-    一期刊记录必须先报 ``type_conflict``（任务书 §1「跨类型/冲突不得被自动视为
-    同一报告」，验收也要求该 reason_code），不能被「标题+作者+年份」弱匹配
-    先行吞掉。这是对设计表格行序的显式澄清，语义不变。
+    判定顺序按设计 §5.3，但把**类型冲突**提到所有强标识之前：跨类型（学位
+    论文 vs 期刊等）**一律不得自动视为同一报告**（任务书 §1、设计 §5.3 硬约束；
+    T3-C 整改 F-5）。即使 DOI/PMID 完全相同也只进 ``ambiguous`` +
+    ``type_conflict``——同一标识下的学位论文与期刊是两份报告，不能靠标识相等
+    自动合并。
     """
     pmid_a, pmid_b = item["pmid"], record["pmid"]
     doi_a, doi_b = item["doi"], record["doi"]
     title_equal = bool(item["title"]) and item["title"] == record["title"]
+    same_pmid = bool(pmid_a) and pmid_a == pmid_b
+    same_doi = bool(doi_a) and doi_a == doi_b
+    same_ref = (bool(item["ref"]) and item["ref"] == record["ref"])
+    type_conflict = _thesis_conflict(item["item_type"], record["item_type"])
 
-    if pmid_a and pmid_b and pmid_a == pmid_b:
-        return "matched", "pmid_equal"
-    if doi_a and doi_b and doi_a == doi_b:
-        return "matched", "doi_equal"
-    if (item["ref"] and record["ref"]
-            and item["ref"] == record["ref"]):
+    if same_pmid or same_doi or same_ref:
+        # 跨类型即使标识完全相同也不算同一报告（F-5）。
+        if type_conflict:
+            return "ambiguous", "type_conflict"
+        if same_pmid:
+            return "matched", "pmid_equal"
+        if same_doi:
+            return "matched", "doi_equal"
         return "matched", "report_id_equal"
     if pmid_a and pmid_b and pmid_a != pmid_b:
         return "ambiguous", "pmid_conflict"
-    if title_equal and _thesis_conflict(item["item_type"], record["item_type"]):
+    if type_conflict and title_equal:
         return "ambiguous", "type_conflict"
     if title_equal and doi_a and doi_b and doi_a != doi_b:
         return "ambiguous", "doi_conflict"
@@ -305,20 +302,24 @@ def evaluate_item(item: Mapping[str, Any],
 
 def compute_summary(items: list[Mapping[str, Any]], *,
                     completeness: str,
-                    counted_total: int | None = None) -> dict[str, Any]:
+                    counted_total: int | None = None,
+                    parse_warnings: Iterable[str] | None = None,
+                    ) -> dict[str, Any]:
     """按逐篇最新行重算 summary（平铺任务书要求的四键）。
 
     口径（设计 §5.5）：``matched/not_matched/ambiguous/not_evaluable`` 只在
     **已确认适用**（``confirmed_eligible``）的分母内计数；``ineligible`` 与
     ``unknown`` 是另外两个独立桶，四者合起来覆盖全部条目。因此 10 项夹具
     得到 ``matched=7 + not_matched=1 + ineligible=1 + unknown=1 = 10``。
+
+    ``parse_warnings`` 只作**如实附带**（T3-C 整改 F-2）：与截断无关的解析
+    告警（例如来源键降级）不会改变 ``completeness``/``ratio_kind``，只有
+    截断类告警才由 ``create_run`` 把声明完整的导出降为 ``partial``。
     """
     eligible_rows = [row for row in items
                      if row["index_status"] == "confirmed_eligible"]
     matched = sum(1 for row in eligible_rows if row["match_state"] == "matched")
     ambiguous = sum(1 for row in items if row["match_state"] == "ambiguous")
-    eligible_ambiguous = sum(1 for row in eligible_rows
-                             if row["match_state"] == "ambiguous")
     not_matched = sum(1 for row in eligible_rows
                       if row["match_state"] == "not_matched")
     not_evaluable = sum(1 for row in eligible_rows
@@ -328,8 +329,18 @@ def compute_summary(items: list[Mapping[str, Any]], *,
     unknown = sum(1 for row in items if row["index_status"] == "unknown")
     eligible = sum(1 for row in eligible_rows
                    if row["match_state"] != "not_evaluable")
-    # pending 按设计 §5.5 原文：unknown 行 + ambiguous 行 + 已适用但不可评估。
+    # pending 按设计 §5.5 原文（D3-12 保持）：unknown 行 + ambiguous 行 +
+    # 已适用但不可评估。``index_status=unknown`` 与 ``ambiguous`` 可能落在
+    # 同一行（同一条目既待确认适用又是弱匹配），因此 ``pending`` 是「需人工
+    # 处理的桶数之和」，可能大于条目数——另给 ``pending_distinct``（去重条目
+    # 数）供前端显示「待核 N 项」时与条目总数对齐。
     pending = unknown + ambiguous + not_evaluable
+    pending_distinct = sum(
+        1 for row in items
+        if row["index_status"] == "unknown"
+        or row["match_state"] == "ambiguous"
+        or (row["index_status"] == "confirmed_eligible"
+            and row["match_state"] == "not_evaluable"))
 
     issues: list[dict[str, Any]] = []
     if completeness == "count_only":
@@ -346,10 +357,17 @@ def compute_summary(items: list[Mapping[str, Any]], *,
     if not_evaluable:
         issues.append({"code": "search_quality.evidence_insufficient",
                        "params": {}})
+    # F-2：非截断解析告警如实附带，但**不**改变完整性判定与 ratio_kind。
+    warning_list = [str(item) for item in (parse_warnings or []) if str(item)]
+    if warning_list:
+        issues.append({"code": "search_quality.parse_warning",
+                       "params": {"count": len(warning_list),
+                                  "messages": warning_list}})
     return {
         "matched": matched,
         "eligible": eligible,
         "pending": pending,
+        "pending_distinct": pending_distinct,
         "unknown": unknown,
         "not_matched": not_matched,
         "ambiguous": ambiguous,
@@ -406,6 +424,27 @@ def _clean_name(value: object) -> str:
         raise QualityError("benchmark_items_invalid", field="name",
                            max=MAX_SET_NAME)
     return name
+
+
+def _as_int(value: object, *, field: str,
+            code: str = "benchmark_items_invalid",
+            reason: str = "malformed") -> int:
+    """把入参/游标值转成整数；非整数一律结构化 4xx（T3-C 整改 F-3，绝不 500）。
+
+    ``bool`` 不是整数（``True`` 会被 ``int()`` 静默接受）；字符串必须是纯
+    数字形态。失败抛 ``QualityError(code, field=..., reason=...)``，由 API 层
+    映射为 400（请求体）或 409（游标）。
+    """
+    if value is None or value == "" or isinstance(value, bool):
+        raise QualityError(code, field=field, reason=reason)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text and (text.isdigit() or (text[0] in "+-" and text[1:].isdigit())):
+            return int(text)
+        raise QualityError(code, field=field, reason=reason)
+    raise QualityError(code, field=field, reason=reason)
 
 
 def _clean_purpose(value: object) -> str:
@@ -624,17 +663,41 @@ def get_benchmark_set(conn: sqlite3.Connection, set_id: int, *,
     return result
 
 
+def _sets_snapshot(conn: sqlite3.Connection, purpose: str | None) -> str:
+    """基准集列表的分页快照坐标（T3-C 整改 F-4：游标绑定数据状态）。
+
+    取全部匹配行的 ``(id, current_revision, updated_at)`` 摘要：新增/删除集合
+    或任一集合被修订（``current_revision`` 前进）都会让它变，旧游标随即 409
+    ``stale_cursor``——分页既不会漏项也不会重项。用修订号而非时间戳做键，
+    避免同一秒内的两次更新因时间戳分辨率相同而漏检。
+    """
+    rows = conn.execute(
+        "SELECT id, current_revision, updated_at"
+        " FROM search_quality_benchmark_sets"
+        " WHERE (? IS NULL OR purpose = ?) ORDER BY id",
+        (purpose, purpose)).fetchall()
+    return content_sha256([[int(row["id"]), int(row["current_revision"]),
+                            str(row["updated_at"])] for row in rows])
+
+
 def list_benchmark_sets(conn: sqlite3.Connection, *, limit: int = 20,
                         purpose: str | None = None,
-                        offset: int = 0) -> dict[str, Any]:
+                        offset: int = 0,
+                        cursor: str | None = None) -> dict[str, Any]:
     """分页列出基准集（头表行 + 当前修订条目数）。
 
-    常量 SQL + 三元过滤（``? IS NULL OR purpose = ?``），无动态拼接。
+    常量 SQL + 三元过滤（``? IS NULL OR purpose = ?``），无动态拼接。游标绑定
+    ``(kind, filters, snapshot, offset)``：集合被新增/修订后旧游标 409
+    ``stale_cursor``（T3-C 整改 F-4，与 ``runs/{id}/items`` 同一套解法）。
     """
     if not quality_tables_ready(conn):
         return {"items": [], "next_cursor": None, "store_schema":
                 store_schema_version(conn)}
     purpose_filter = purpose or None
+    snapshot = _sets_snapshot(conn, purpose_filter)
+    offset = _paged_offset(cursor, kind="benchmark_sets",
+                           filters=f"purpose:{purpose_filter or ''}",
+                           snapshot=snapshot)
     rows = conn.execute(
         "SELECT id, name, purpose, current_revision, created_by, created_at,"
         " updated_at FROM search_quality_benchmark_sets"
@@ -654,7 +717,12 @@ def list_benchmark_sets(conn: sqlite3.Connection, *, limit: int = 20,
         header["item_count"] = int(count["item_count"]) if count else 0
         items.append(header)
     return {"items": items,
-            "next_cursor": str(int(offset) + int(limit)) if has_more else None,
+            "next_cursor": (
+                encode_cursor({"kind": "benchmark_sets",
+                               "filters": f"purpose:{purpose_filter or ''}",
+                               "snapshot": snapshot,
+                               "offset": int(offset) + int(limit)})
+                if has_more else None),
             "store_schema": store_schema_version(conn)}
 
 
@@ -724,6 +792,18 @@ def _clean_database(value: object) -> str:
     if database not in _core.DATABASES:
         raise QualityError("database_invalid", database=database)
     return database
+
+
+#: 截断/丢记录类解析告警的特征串（``coscreen/parsers/ris_parser.py`` 的两种
+#: 文件级告警）。只有命中这些的告警才允许把声明完整的导出降为 ``partial``；
+#: 其余告警（来源键降级、身份补全、编码回退）只是信息，不改变完整性判定。
+_TRUNCATION_WARNING_MARKERS = ("缺少结束标签 ER", "出现新的 TY 标签")
+
+
+def _is_truncation_warning(message: str) -> bool:
+    """该解析告警是否证明结果集被截断/丢记录（T3-C 整改 F-2）。"""
+    text = str(message or "")
+    return any(marker in text for marker in _TRUNCATION_WARNING_MARKERS)
 
 
 def _clean_executed_at(value: object) -> str:
@@ -806,16 +886,26 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
 
     ``completeness=count_only`` 时无逐篇结果：全部 ``not_evaluable`` +
     ``result_set_not_provided``，``counted_total`` 必填（D3-6）。
+
+    T3-C 整改：
+    - F-3：``strategy_id``/``set_id``/``set_revision``/``snapshot_id`` 非整数
+      一律结构化 4xx（绝不 500）；
+    - F-2：只有**截断/丢记录**类解析告警才把声明完整的导出降为 ``partial``，
+      其余告警原样附在 summary 里但不改变完整性判定；
+    - D3-16：把本次解析结果集的记录身份写进 ``search_quality_run_records``，
+      供人工改 ``matched`` 时做服务端复核（基准条目自身标识不入池）。
     """
     _require_ready_write(conn)
     now = now or _core._now()
     try:
-        strategy = _core.get_strategy(conn, int(data.get("strategy_id") or 0))
+        strategy = _core.get_strategy(
+            conn, _as_int(data.get("strategy_id"), field="strategy_id"))
     except _core.SearchStrategyError as exc:
         raise QualityError(exc.code, **exc.params) from None
-    set_id = int(data.get("set_id") or 0)
+    set_id = _as_int(data.get("set_id"), field="set_id")
     set_revision = data.get("set_revision")
-    set_revision = int(set_revision) if set_revision not in (None, "") else None
+    set_revision = (_as_int(set_revision, field="set_revision")
+                    if set_revision not in (None, "") else None)
     benchmark = get_benchmark_set(conn, set_id, revision=set_revision)
     database = _clean_database(data.get("database"))
     executed_at = _clean_executed_at(data.get("executed_at"))
@@ -834,6 +924,9 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
         counted_total = None
 
     warnings = [str(item) for item in (parse_warnings or [])]
+    # F-2：只有「截断/丢记录」类告警才降级完整性；其余（来源键降级、编码
+    # 回退、身份补全等）如实附带，绝不把声明完整的导出误判为 partial。
+    truncation = [item for item in warnings if _is_truncation_warning(item)]
     if completeness == "count_only":
         if counted_total is None:
             raise QualityError("counted_total_required")
@@ -846,10 +939,9 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
         if counted_total is not None and completeness == "complete":
             # 有逐篇结果时 counted_total 不参与比例，仅作展示，保留。
             pass
-        if completeness == "complete" and warnings:
+        if completeness == "complete" and truncation:
             # 解析器已证明文件被截断：绝不把它当完整结果集。
             completeness = "partial"
-            warnings.append("declared_complete_but_truncated")
 
     limits = data.get("limits")
     if limits is None:
@@ -858,7 +950,7 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
         raise QualityError("benchmark_items_invalid", field="limits")
     strategy_snapshot = strategy.get("snapshot_id")
     if data.get("snapshot_id") not in (None, ""):
-        snapshot_id = int(data["snapshot_id"])
+        snapshot_id = _as_int(data.get("snapshot_id"), field="snapshot_id")
         try:
             _core.get_snapshot(conn, snapshot_id)
         except _core.SearchStrategyError as exc:
@@ -867,6 +959,15 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
         snapshot_id = strategy_snapshot
 
     identities = [article_identity(article) for article in (records or [])]
+    # D3-16：解析结果集的记录身份（去重后）随运行落库，作为人工改 matched
+    # 时唯一合法的强证据池。
+    result_records: dict[str, dict[str, str]] = {}
+    for identity in identities:
+        ref = identity.get("ref") or ""
+        if not ref:
+            continue
+        result_records.setdefault(ref, {"doi": identity.get("doi") or "",
+                                        "pmid": identity.get("pmid") or ""})
     evaluated: list[dict[str, Any]] = []
     for entry in benchmark["items"]:
         if completeness == "count_only":
@@ -894,7 +995,8 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     summary = compute_summary(
         [{"match_state": row["match_state"], "index_status": row["index_status"]}
          for row in evaluated],
-        completeness=completeness, counted_total=counted_total)
+        completeness=completeness, counted_total=counted_total,
+        parse_warnings=warnings)
     export_name = str(data.get("export_name") or "")
     export_sha256 = str(data.get("export_sha256") or "")
     export_bytes = int(data.get("export_bytes") or 0)
@@ -936,6 +1038,12 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
                 " (run_id, revision, summary_json, created_by, created_at)"
                 " VALUES (?, 1, ?, ?, ?)",
                 (run_id, canonical_json(summary), actor, now))
+            for ref in sorted(result_records):
+                conn.execute(
+                    "INSERT OR REPLACE INTO search_quality_run_records"
+                    " (run_id, record_ref, doi, pmid) VALUES (?, ?, ?, ?)",
+                    (run_id, ref, result_records[ref]["doi"],
+                     result_records[ref]["pmid"]))
             _core._commit(conn)
         except Exception:
             _core._rollback(conn)
@@ -972,15 +1080,40 @@ def get_run(conn: sqlite3.Connection, run_id: int, *,
     return result
 
 
+def _runs_snapshot(conn: sqlite3.Connection, strategy_id: int | None,
+                   set_id: int | None) -> str:
+    """运行列表的分页快照坐标（T3-C 整改 F-4）。
+
+    取全部匹配行的 ``(id, revision)`` 摘要：新增运行或任一运行被人工修订
+    （``revision`` 前进）都会让它变，旧游标随即 409。
+    """
+    rows = conn.execute(
+        "SELECT id, revision FROM search_quality_runs"
+        " WHERE (? IS NULL OR strategy_id = ?)"
+        "   AND (? IS NULL OR set_id = ?) ORDER BY id",
+        (strategy_id, strategy_id, set_id, set_id)).fetchall()
+    return content_sha256([[int(row["id"]), int(row["revision"])]
+                           for row in rows])
+
+
 def list_runs(conn: sqlite3.Connection, *, limit: int = 20,
               offset: int = 0, strategy_id: int | None = None,
-              set_id: int | None = None) -> dict[str, Any]:
-    """分页列出运行（常量 SQL + 三元过滤，无动态拼接）。"""
+              set_id: int | None = None,
+              cursor: str | None = None) -> dict[str, Any]:
+    """分页列出运行（常量 SQL + 三元过滤，无动态拼接）。
+
+    游标绑定 ``(kind, filters, snapshot, offset)``；运行被新增/修订后旧游标
+    409 ``stale_cursor``（T3-C 整改 F-4）。
+    """
     if not quality_tables_ready(conn):
         return {"items": [], "next_cursor": None,
                 "store_schema": store_schema_version(conn)}
     strategy_filter = int(strategy_id) if strategy_id is not None else None
     set_filter = int(set_id) if set_id is not None else None
+    signature = f"strategy:{strategy_filter}|set:{set_filter}"
+    snapshot = _runs_snapshot(conn, strategy_filter, set_filter)
+    offset = _paged_offset(cursor, kind="runs", filters=signature,
+                           snapshot=snapshot)
     rows = conn.execute(
         "SELECT * FROM search_quality_runs"
         " WHERE (? IS NULL OR strategy_id = ?)"
@@ -991,7 +1124,11 @@ def list_runs(conn: sqlite3.Connection, *, limit: int = 20,
     has_more = len(rows) > int(limit)
     rows = rows[:int(limit)]
     return {"items": [_run_row(row, None) for row in rows],
-            "next_cursor": str(int(offset) + int(limit)) if has_more else None,
+            "next_cursor": (
+                encode_cursor({"kind": "runs", "filters": signature,
+                               "snapshot": snapshot,
+                               "offset": int(offset) + int(limit)})
+                if has_more else None),
             "store_schema": store_schema_version(conn)}
 
 
@@ -1010,6 +1147,26 @@ def decode_cursor(value: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise QualityError("stale_cursor", reason="malformed")
     return payload
+
+
+def _paged_offset(cursor: str | None, *, kind: str, filters: str,
+                  snapshot: str) -> int:
+    """解出列表分页偏移；游标绑定 ``(kind, filters, snapshot)``（F-4）。
+
+    任一部分不匹配 → 409 ``stale_cursor``（带 ``reason``），``offset`` 非整
+    数同样 → 409（F-3，绝不 500）。
+    """
+    if not cursor:
+        return 0
+    payload = decode_cursor(cursor)
+    if payload.get("kind") != kind:
+        raise QualityError("stale_cursor", reason="kind")
+    if str(payload.get("filters") or "") != filters:
+        raise QualityError("stale_cursor", reason="filters")
+    if str(payload.get("snapshot") or "") != snapshot:
+        raise QualityError("stale_cursor", reason="revision")
+    return max(0, _as_int(payload.get("offset"), field="offset",
+                          code="stale_cursor"))
 
 
 def _filter_signature(match_state: str | None,
@@ -1035,14 +1192,18 @@ def list_run_items(conn: sqlite3.Connection, run_id: int, *,
         payload = decode_cursor(cursor)
         if payload.get("kind") != "run_items":
             raise QualityError("stale_cursor", reason="kind")
-        if int(payload.get("run_id", -1)) != int(run_id):
+        # F-3：游标里的 run_id/revision/offset 一律按整数严格解析（非整数 → 409）。
+        if _as_int(payload.get("run_id"), field="run_id",
+                   code="stale_cursor") != int(run_id):
             raise QualityError("stale_cursor", reason="run")
-        if int(payload.get("revision", -1)) != current_revision:
+        if _as_int(payload.get("revision"), field="revision",
+                   code="stale_cursor") != current_revision:
             raise QualityError("stale_cursor", reason="revision")
         if str(payload.get("filters", "")) != _filter_signature(
                 match_state, index_status):
             raise QualityError("stale_cursor", reason="filters")
-        offset = int(payload.get("offset", 0))
+        offset = max(0, _as_int(payload.get("offset", 0), field="offset",
+                                code="stale_cursor"))
     rows = _latest_item_rows(conn, run_id)
     if match_state:
         rows = [row for row in rows if row["match_state"] == match_state]
@@ -1062,9 +1223,12 @@ def list_run_items(conn: sqlite3.Connection, run_id: int, *,
 
 
 def _evidence_values(item_row: Mapping[str, Any]) -> set[str]:
+    """该条目**已候选**的导出记录身份（不含基准条目自身字段）。
+
+    ``run_items.report_id`` 是基准条目自带的报告号，**不能**入池——否则
+    条目可以「用自己的标识自证已找回」（T3-C 整改 F-1，D3-16）。
+    """
     values: set[str] = set()
-    if item_row.get("report_id"):
-        values.add(f"report_id:{item_row['report_id']}")
     for ref in item_row.get("candidate_refs") or []:
         if not isinstance(ref, Mapping):
             continue
@@ -1077,40 +1241,26 @@ def _evidence_values(item_row: Mapping[str, Any]) -> set[str]:
     return values
 
 
-def _benchmark_evidence_values(conn: sqlite3.Connection, run_id: int,
-                               benchmark_item_id: str) -> set[str]:
-    """该运行所固定的基准集修订里，这条条目自身的 DOI/PMID/报告身份。
+def _result_record_values(conn: sqlite3.Connection, run_id: int) -> set[str]:
+    """本次运行解析结果集里的**全部记录**身份（D3-16 的强证据池）。
 
-    人工把 ``ambiguous`` 改成 ``matched`` 时，用户提供的强证据既可来自已
-    候选的导出记录，也可来自基准条目本身（例如条目只带 DOI、导出只带
-    PMID 而两者已人工核对为同一文献）。两者都属「服务端可验证身份」。
+    这些行在建运行时由解析产物写入；基准条目自身的 DOI/PMID 永远不会进来，
+    所以「把自己的 DOI 再填一遍」无法把 ``not_matched`` 抬成 ``matched``。
     """
-    row = conn.execute(
-        "SELECT r.set_id AS set_id, r.set_revision AS set_revision,"
-        " b.items_json AS items_json FROM search_quality_runs r"
-        " JOIN search_quality_benchmark_set_revisions b"
-        "   ON b.set_id = r.set_id AND b.revision = r.set_revision"
-        " WHERE r.id = ?", (int(run_id),)).fetchone()
-    if row is None:
-        return set()
     try:
-        items = json.loads(row["items_json"] or "[]")
-    except ValueError:
+        rows = conn.execute(
+            "SELECT record_ref, doi, pmid FROM search_quality_run_records"
+            " WHERE run_id = ?", (int(run_id),)).fetchall()
+    except sqlite3.OperationalError:
         return set()
     values: set[str] = set()
-    for entry in items:
-        if not isinstance(entry, Mapping):
-            continue
-        if str(entry.get("benchmark_item_id") or "") != str(benchmark_item_id):
-            continue
-        if entry.get("report_id"):
-            values.add(f"report_id:{entry['report_id']}")
-        identity_doi = _identity_doi(str(entry.get("doi") or ""))
-        if identity_doi:
-            values.add(f"doi:{identity_doi}")
-        identity_pmid = normalize_pmid(entry.get("pmid"))
-        if identity_pmid:
-            values.add(f"pmid:{identity_pmid}")
+    for row in rows:
+        if row["record_ref"]:
+            values.add(f"report_id:{row['record_ref']}")
+        if row["doi"]:
+            values.add(f"doi:{row['doi']}")
+        if row["pmid"]:
+            values.add(f"pmid:{normalize_pmid(row['pmid'])}")
     return values
 
 
@@ -1147,7 +1297,10 @@ def _validate_evidence(evidence: object, item_row: Mapping[str, Any], *,
         pool = {entry.split(":", 1)[1] for entry in known
                 if entry.startswith(f"{kind}:")}
         if not pool or normalized not in pool:
-            # 服务端校验用户声称的身份确实属于该条目或已候选记录（D3-3）。
+            # 服务端校验用户声称的身份**确实出现在本次运行的结果集里**
+            # （候选记录或解析出的任意一条记录；D3-16）。基准条目自身的
+            # 报告号/DOI/PMID 不在池内，所以「把自己的 DOI 再填一遍」
+            # 永远无法把条目抬成 matched。
             raise QualityError("evidence_required", kind=kind,
                                reason="identifier_mismatch")
     return dict(evidence)
@@ -1192,8 +1345,10 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
                  and index_status in ("confirmed_eligible",
                                       "confirmed_ineligible"))
     if requires_strong or needs_any or evidence is not None:
+        # D3-16：强证据池只来自**本次运行解析结果集**里的记录（候选引用或
+        # 该记录的标识）；基准条目自身的报告号/DOI/PMID 永远不入选。
         known = (_evidence_values(current_dict)
-                 | _benchmark_evidence_values(conn, run_id, str(benchmark_item_id)))
+                 | _result_record_values(conn, run_id))
         evidence = _validate_evidence(
             evidence or {}, current_dict, known=known,
             requires_strong=bool(requires_strong))
@@ -1425,10 +1580,32 @@ def _zh_ngrams(text: str) -> list[tuple[str, int, int, list[str]]]:
 
 
 def _abbreviation_definitions(text: str) -> dict[str, str]:
-    """``多词短语 (ABC)`` → ``{ABC: normalized_phrase}``（设计 §6.1）。"""
+    """``多词短语 (ABC)`` → ``{ABC: normalized_phrase}``（设计 §6.1）。
+
+    真实散文里定义式前面常带冠词/介词（``The role of self-regulated learning
+    (SRL)``）：先剥离前导停用词；若仍超过 4 个词，再从**末尾**取最多 4 个
+    连续实词（缩写全称几乎总是紧贴括号的那一段）。不这样做会把整句前 7 个
+    任意词当成「全称」，它不在候选 n-gram 表里，缩写永远合并不上（T3-C
+    整改 F2）。
+    """
     definitions: dict[str, str] = {}
     for match in _ABBR_DEF_RE.finditer(text):
-        phrase = normalize_term(match.group("phrase"))
+        words = normalize_term(match.group("phrase")).split()
+        while words and words[0] in _EN_STOPWORDS:
+            words.pop(0)
+        if not words:
+            continue
+        if len(words) > 4:
+            # 从末尾向前取连续实词，遇停用词即止（最多 4 个）。
+            tail: list[str] = []
+            for word in reversed(words):
+                if word in _EN_STOPWORDS or len(tail) >= 4:
+                    break
+                tail.append(word)
+            words = list(reversed(tail))
+        if not words or len(words) > 4:
+            continue
+        phrase = " ".join(words)
         abbr = match.group("abbr")
         if not phrase or phrase in _EN_STOPWORDS:
             continue
@@ -1518,14 +1695,31 @@ def extract_terms(
                                              "snippet": _snippet(text, start, end)})
 
     # 独立出现的全大写缩写：并作首字母匹配短语候选的变体。
+    # 遍历顺序必须确定（T3-C 整改 F1：``set`` 迭代序受哈希种子影响，同一语料
+    # 重启进程会得到不同的 ``variants`` 顺序）。
+    #
+    # 定义式里的「全称」是散文片段（``the role of self regulated learning``）：
+    # 在候选表里按**最长后缀**匹配（``self regulated learning``），这样缩写
+    # 才能真正并到短语候选上（T3-C 整改 F2）。
+    def _resolve_phrase(phrase: str) -> str:
+        if phrase in entries:
+            return phrase
+        words = phrase.split()
+        for size in range(min(4, len(words) - 1), 0, -1):
+            candidate = " ".join(words[-size:])
+            if candidate in entries:
+                return candidate
+        return ""
+
     phrase_for_abbr: dict[str, str] = {}
-    for phrase, abbrs in abbreviations.items():
-        if phrase not in entries:
+    for phrase in sorted(abbreviations):
+        target_phrase = _resolve_phrase(phrase)
+        if not target_phrase:
             continue
-        for abbr in abbrs:
-            phrase_for_abbr[abbr] = phrase
-            if abbr not in entries[phrase]["spellings"]:
-                entries[phrase]["spellings"].append(abbr)
+        for abbr in sorted(abbreviations[phrase]):
+            phrase_for_abbr[abbr] = target_phrase
+            if abbr not in entries[target_phrase]["spellings"]:
+                entries[target_phrase]["spellings"].append(abbr)
     for normalized, entry in list(entries.items()):
         if " " in normalized:
             continue
@@ -1590,7 +1784,9 @@ def extract_terms(
         if not entry.get("manual") and document_count < min_document_count:
             continue
         spelling = entry["spellings"][0] if entry["spellings"] else normalized
-        variants = [value for value in entry["spellings"] if value != spelling]
+        # 变体顺序必须与哈希种子无关（F1）：排序后输出，``term`` 仍取首个拼写。
+        variants = sorted({value for value in entry["spellings"]
+                           if value and value != spelling})
         vocab = controlled.get(normalized) or {}
         terms.append({
             "term": spelling,
@@ -1605,6 +1801,9 @@ def extract_terms(
             "verification": vocab.get("verification", "unverified"),
             "source_hits": entry["hits"][:MAX_HITS],
             "missing_hits": entry["missing"][:MAX_HITS],
+            # 证据列表按设计只保留前 5 条，另给总命中数（避免前端误以为「只有 5 条」）。
+            "source_hits_total": len(entry["hits"]),
+            "missing_hits_total": len(entry["missing"]),
             "first_seen": entry["first_seen"],
         })
     # 全序排序：出现报告数 → 出现次数 → 规范化词 → 首次出现位置。
@@ -1627,9 +1826,15 @@ def _candidate_row(row: sqlite3.Row) -> dict[str, Any]:
     variants = _json_or(row["variants_json"], [])
     abbreviation = False
     spellings = variants
+    source_total = None
+    missing_total = None
     if isinstance(variants, Mapping):
         spellings = list(variants.get("spellings") or [])
         abbreviation = bool(variants.get("abbreviation"))
+        source_total = variants.get("source_hits_total")
+        missing_total = variants.get("missing_hits_total")
+    source_hits = _json_or(row["source_hits_json"], [])
+    missing_hits = _json_or(row["missing_hits_json"], [])
     return {
         "ordinal": int(row["ordinal"]),
         "term": row["term"],
@@ -1640,8 +1845,14 @@ def _candidate_row(row: sqlite3.Row) -> dict[str, Any]:
         "abbreviation": abbreviation,
         "controlled_source": row["controlled_source"],
         "verification": row["verification"],
-        "source_hits": _json_or(row["source_hits_json"], []),
-        "missing_hits": _json_or(row["missing_hits_json"], []),
+        # 证据列表按设计只保留前 5 条，``*_total`` 给出总命中数（B 的建议）。
+        "source_hits": source_hits,
+        "missing_hits": missing_hits,
+        "source_hits_total": (int(source_total)
+                              if source_total is not None else len(source_hits)),
+        "missing_hits_total": (int(missing_total)
+                               if missing_total is not None
+                               else len(missing_hits)),
     }
 
 
@@ -1673,7 +1884,13 @@ def create_term_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
                      row["normalized"], int(row["document_count"]),
                      int(row["occurrence_count"]),
                      canonical_json({"spellings": row["variants"],
-                                     "abbreviation": row["abbreviation"]}),
+                                     "abbreviation": row["abbreviation"],
+                                     "source_hits_total":
+                                         int(row.get("source_hits_total")
+                                             or len(row["source_hits"])),
+                                     "missing_hits_total":
+                                         int(row.get("missing_hits_total")
+                                             or len(row["missing_hits"]))}),
                      canonical_json(row["source_hits"]),
                      canonical_json(row["missing_hits"]),
                      row["controlled_source"], row["verification"]))
@@ -1797,6 +2014,9 @@ def _blank_checks() -> list[dict[str, Any]]:
                     "concept_key": ""},
         "comment": "",
         "response": "",
+        # D3-2/D3-13：回复的归属（"author"/"reviewer"/"self"）。评审人不得
+        # 覆盖作者写的回复（T3-C 整改 F3）。
+        "response_by": "",
         "confirmed_by": "",
         "confirmed_at": "",
         "revision": 0,
@@ -1851,9 +2071,23 @@ def _clean_locator(value: object) -> dict[str, Any]:
 
 
 def _clean_checks(value: object,
-                  previous: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """按维度合并入参；未提及的维度保留既有状态。"""
+                  previous: list[Mapping[str, Any]],
+                  *, role: str = "") -> list[dict[str, Any]]:
+    """按维度合并入参；未提及的维度保留既有状态。
+
+    ``role`` 是服务端判定的操作者角色（``reviewer``/``author``/``self``）：
+    - 写 ``response`` 时记录归属 ``response_by``（D3-2/D3-13）；
+    - **评审人不得覆盖作者写的回复**（``reason="response_owned_by_author"``，
+      T3-C 整改 F3）；作者写回复只允许作者/自查角色。
+    """
     current = {str(check["dimension"]): dict(check) for check in previous}
+    # 旧记录没有 ``response_by``：按既有非空回执回填为作者，避免历史数据
+    # 里作者写的回复被评审人静默改写。
+    for entry in current.values():
+        if "response_by" not in entry:
+            entry["response_by"] = ("author"
+                                    if str(entry.get("response") or "").strip()
+                                    else "")
     if not isinstance(value, list):
         raise QualityError("check_dimension_invalid", field="checks")
     seen: set[str] = set()
@@ -1879,7 +2113,25 @@ def _clean_checks(value: object,
         if "comment" in item:
             entry["comment"] = str(item.get("comment") or "")
         if "response" in item:
-            entry["response"] = str(item.get("response") or "")
+            new_response = str(item.get("response") or "")
+            owner = str(entry.get("response_by") or "")
+            changed = new_response != entry.get("response")
+            # 归属口径：自查里同一个人的两种角色等价（self ≈ reviewer）。
+            effective_role = "reviewer" if role in ("reviewer", "self") else role
+            effective_owner = ("reviewer" if owner in ("reviewer", "self")
+                               else owner)
+            # 任何人不得覆盖**别人**写的回复（D3-2/D3-13；评审人尤其不得
+            # 抹掉作者的答复，T3-C 整改 F3）。作者可改写自己的回复。
+            if (changed and effective_owner
+                    and effective_owner != effective_role):
+                raise QualityError(
+                    "not_review_owner", dimension=dimension,
+                    reason=("response_owned_by_author"
+                            if effective_owner == "author"
+                            else "response_owned_by_reviewer"))
+            entry["response"] = new_response
+            entry["response_by"] = (role if role and new_response
+                                    else owner if new_response else "")
     return [current[dimension] for dimension in PRESS_DIMENSIONS]
 
 
@@ -1976,21 +2228,22 @@ def create_press_review(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     """
     _require_ready_write(conn)
     now = now or _core._now()
-    strategy_id = int(data.get("strategy_id") or 0)
+    strategy_id = _as_int(data.get("strategy_id"), field="strategy_id")
     strategy = _strategy_for_review(conn, strategy_id)
     version = data.get("strategy_version")
-    version = int(version) if version not in (None, "") else int(strategy["version"])
+    version = (_as_int(version, field="strategy_version")
+               if version not in (None, "") else int(strategy["version"]))
     if int(strategy["version"]) != version:
         raise QualityError("strategy_version_mismatch",
                            strategy_id=strategy_id, version=version,
                            actual_version=int(strategy["version"]))
     snapshot_id = data.get("snapshot_id")
     if snapshot_id not in (None, ""):
+        snapshot_id = _as_int(snapshot_id, field="snapshot_id")
         try:
-            _core.get_snapshot(conn, int(snapshot_id))
+            _core.get_snapshot(conn, snapshot_id)
         except _core.SearchStrategyError as exc:
             raise QualityError(exc.code, **exc.params) from None
-        snapshot_id = int(snapshot_id)
     else:
         snapshot_id = strategy.get("snapshot_id")
     mode = str(data.get("mode") or "").strip().lower()
@@ -2070,8 +2323,13 @@ def _current_final_pairs(conn: sqlite3.Connection) -> set[tuple[int, int]]:
 def list_press_reviews(conn: sqlite3.Connection, *, limit: int = 20,
                        offset: int = 0, strategy_id: int | None = None,
                        version: int | None = None,
-                       current: bool = False) -> dict[str, Any]:
-    """列出回执（含已 ``superseded`` 的旧记录；列表视图不返回全量 checks）。"""
+                       current: bool = False,
+                       cursor: str | None = None) -> dict[str, Any]:
+    """列出回执（含已 ``superseded`` 的旧记录；列表视图不返回全量 checks）。
+
+    游标绑定 ``(kind, filters, snapshot, offset)``，回执被写入/修订后旧游标
+    409 ``stale_cursor``（与基准集/运行列表同一套解法）。
+    """
     if not quality_tables_ready(conn):
         return {"items": [], "next_cursor": None, "total": 0,
                 "store_schema": store_schema_version(conn)}
@@ -2090,6 +2348,14 @@ def list_press_reviews(conn: sqlite3.Connection, *, limit: int = 20,
                 if (int(row["strategy_id"]), int(row["strategy_version"]))
                 in pairs]
     total = len(rows)
+    signature = (f"strategy:{strategy_filter}|version:{version_filter}"
+                 f"|current:{bool(current)}")
+    # 快照坐标：去重后的 (行数, 最新更新时刻)。任何回执写入都会推进
+    # ``updated_at``，因此旧游标必然失配。
+    snapshot = content_sha256([[int(row["id"]), int(row["revision"])]
+                               for row in rows])
+    offset = _paged_offset(cursor, kind="press_reviews", filters=signature,
+                           snapshot=snapshot) if cursor else 0
     page = rows[int(offset):int(offset) + int(limit) + 1]
     has_more = len(page) > int(limit)
     items = []
@@ -2098,7 +2364,11 @@ def list_press_reviews(conn: sqlite3.Connection, *, limit: int = 20,
         review.pop("checks", None)
         items.append(review)
     return {"items": items,
-            "next_cursor": (str(int(offset) + int(limit)) if has_more else None),
+            "next_cursor": (
+                encode_cursor({"kind": "press_reviews", "filters": signature,
+                               "snapshot": snapshot,
+                               "offset": int(offset) + int(limit)})
+                if has_more else None),
             "total": total, "store_schema": store_schema_version(conn)}
 
 
@@ -2123,11 +2393,17 @@ def update_press_review(conn: sqlite3.Connection, review_id: int,
     before_checks = _json_or(row["checks_json"], [])
     if not isinstance(before_checks, list) or not before_checks:
         before_checks = _blank_checks()
-    after_checks = _clean_checks(data.get("checks") or [], before_checks)
+    actor_role = str(actor.get("role") or "")
+    # D3-2/D3-13：字段级分权由 ``_clean_checks`` 按角色执行（评审人不得覆盖
+    # 作者的回复）；作者/自查写回复时归属记为 author。
+    check_role = ("author" if actor_role == "author"
+                  else "self" if str(row["mode"]) == "self"
+                  else "reviewer")
+    after_checks = _clean_checks(data.get("checks") or [], before_checks,
+                                 role=check_role)
     submit = bool(data.get("submit"))
 
     actor_username = str(actor.get("username") or "")
-    actor_role = str(actor.get("role") or "")
     events: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for before, after in zip(before_checks, after_checks):
         dimension = after["dimension"]

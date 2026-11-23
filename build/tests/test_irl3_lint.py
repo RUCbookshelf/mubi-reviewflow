@@ -11,7 +11,9 @@
 另有：``original_query`` 原样回传（含换行/前后空白）；未知方言 400
 ``dialect_invalid``；能力位 ``full_parse:false`` / ``parser_backend:"builtin"``
 且各库如实公布检查项；草案仅在无致命错误时给出且带降级与人工复核点；
-同一输入两次调用逐字节相同；零第三方依赖（断言模块顶层无外部 import）。
+同一输入两次调用逐字节相同；零第三方依赖（断言模块顶层无外部 import）；
+转译器派生警告按字段定位真实行列；全角括号 ``（）`` 按括号等效处理并
+在能力位 ``limits`` 注明（D3-17）。
 """
 from __future__ import annotations
 
@@ -35,7 +37,10 @@ from coscreen import search_query_lint as lint  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import app  # noqa: E402
 
-BASE = "D:/rf-irl-scratch/t3/samples"
+# D3-19（规程 §3/§4）：测试只写各自的隔离临时目录，不写硬编码共享目录。
+# 交付时若需收集请求/响应样例，显式设置 RF_IRL3_SAMPLES 指向目标目录。
+BASE = os.environ.get("RF_IRL3_SAMPLES") or str(
+    Path(fixture.name) / "samples")
 
 #: 任务书点名的四类用例（每方言一组；``pubmed`` 的邻近用例需要目标方言）。
 CASES: dict[str, dict[str, str]] = {
@@ -173,6 +178,39 @@ class LintPureFunctionPins(unittest.TestCase):
         self.assertIn("mesh_unmapped_semantics", draft["manual_review"])
         self.assertTrue(any(issue["code"] == "mesh_unmapped_semantics"
                             for issue in result["issues"]))
+
+    def test_translator_warnings_point_at_real_offsets(self):
+        """转译器派生警告按字段位置定位，不再恒为 1:1（B 的 F4）。"""
+        result = lint.lint_query("cancer[mh] AND 2010:2020[dp]", "pubmed", "wos")
+        issue = next(i for i in result["issues"]
+                     if i["code"] == "mesh_unmapped_semantics")
+        self.assertEqual(issue["column"],
+                         "cancer[mh] AND 2010:2020[dp]".index("[mh]") + 1)
+        multi = lint.lint_query("x AND cancer[mh] AND y[mh]", "pubmed", "wos")
+        mesh = [i for i in multi["issues"]
+                if i["code"] == "mesh_unmapped_semantics"]
+        self.assertTrue(mesh, multi["issues"])
+        for warning in mesh:
+            self.assertNotEqual((warning["line"], warning["column"]), (1, 1),
+                                "派生警告必须指向真实字段位置")
+
+    def test_fullwidth_parentheses_are_equivalent(self):
+        """全角括号按括号等效处理（D3-17）：不配对时明确报错并指向真实位置。"""
+        unbalanced = lint.lint_query("cancer AND （therapy OR side effects",
+                                     "pubmed")
+        self.assertTrue(unbalanced["fatal"], unbalanced["issues"])
+        issue = next(i for i in unbalanced["issues"]
+                     if i["code"] == "unbalanced_parentheses")
+        self.assertEqual(issue["line"], 1)
+        self.assertEqual(issue["column"],
+                         "cancer AND （therapy OR side effects".index("（") + 1)
+        # 全角括号成对时不应产生括号错误
+        balanced = lint.lint_query("（cancer AND therapy）", "pubmed")
+        self.assertFalse(any(i["code"] == "unbalanced_parentheses"
+                             for i in balanced["issues"]), balanced["issues"])
+        # 能力位注明全角括号等效
+        entry = lint.capability_entry("pubmed")
+        self.assertEqual(entry["limits"]["fullwidth_parentheses"], "equivalent")
 
     def test_unsupported_translation_pair_keeps_lint_only(self):
         result = lint.lint_query("TS=(x)", "wos", "eric")
