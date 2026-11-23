@@ -29,18 +29,25 @@ import math
 __all__ = [
     "TOLERANCE_PROFILES",
     "compare_branch",
+    "compare_driver",
     "compare_hksj_crosscheck",
     "compare_results",
     "compare_rebuild",
     "compare_rows",
+    "profile_for",
     "read_csv_rows",
     "read_json",
     "normalise_r_results",
     "summarise",
 ]
 
-#: 容差档。``abs`` 与 ``rel`` 都是「任一满足即通过」（与包内 comparison.csv
-#: 同口径）：接近 0 的量用绝对差，远离 0 的量用相对差。
+#: 容差档（**单一事实源**，主控 D2-26）。``abs`` 与 ``rel`` 都是「任一满足即
+#: 通过」：接近 0 的量用绝对差，远离 0 的量用相对差。
+#:
+#: 包内 ``run_analysis.R`` 写 ``comparison.csv`` 时**不另存一张表**：模板里的
+#: 分档值与 item→档映射都在渲染时由本模块的 ``TOLERANCE_PROFILES`` 和
+#: ``profile_for()`` 生成（见 ``coscreen/reproduction.render_script``），因此
+#: 同一份包的两张比较表对同一 item 不可能用不同门槛。
 TOLERANCE_PROFILES: dict[str, dict] = {
     "closed_form": {
         "abs": 1e-12, "rel": 1e-9,
@@ -60,13 +67,19 @@ TOLERANCE_PROFILES: dict[str, dict] = {
                   "point estimate and its interval inherit that root difference. "
                   "Relaxed from the design's 1e-6 for intervals because the interval "
                   "contains tau-squared: measured worst case among promoted profiles is "
-                  "1.54e-6 (pm-normal ci_low). The 1.96-versus-qnorm(0.975) branch would "
-                  "move ci_low by 4.8e-5 or more in these cases, i.e. above this band, "
-                  "and compare_branch() pins that choice explicitly per case.",
+                  "1.54e-6 (pm-normal ci_low), i.e. a 6.5x margin. The 1.96-versus-"
+                  "qnorm(0.975) branch would move ci_low by 4.8e-5 or more in these "
+                  "cases, i.e. above this band, and compare_branch() pins that choice "
+                  "explicitly per case. The R side rebuilds the PM root with "
+                  "uniroot(tol=1e-12) and REML with metafor threshold=1e-12, so the "
+                  "residual is the product's own saved iteration root, not the "
+                  "comparison baseline.",
     },
     "prediction_interval": {
         "abs": 1e-6, "rel": 1e-6,
-        "reason": "t(k-2) spread carries tau-squared and the standard error actually used.",
+        "reason": "t(k-2) spread carries tau-squared and the standard error actually used. "
+                  "Used for closed-form models only: PM/REML prediction intervals "
+                  "inherit estimator_root because they contain tau-squared.",
     },
     "rebuild_effect": {
         "abs": 1e-12, "rel": 1e-9,
@@ -89,6 +102,14 @@ _ITEM_PROFILES = {
     "pi_low": "prediction_interval",
     "pi_high": "prediction_interval",
     "n_studies": "closed_form_heterogeneity",
+}
+
+#: 独立驱动重算与包内 ``r_results.csv`` 的逐项比较。驱动的值与包内脚本是两条
+#: 独立实现路径，闭式量应逐位一致；PM/REML 的 τ² 根差用估计器档。
+_DRIVER_ITEMS = {
+    "pooled": "pooled", "ci_low": "ci_low", "ci_high": "ci_high", "se": "se",
+    "tau2": "tau2", "q": "q", "q_df": "q_df", "i2_percent": "i2_percent",
+    "pi_low": "pi_low", "pi_high": "pi_high",
 }
 
 _ESTIMATOR_MODELS = frozenset({"random_pm", "random_reml"})
@@ -180,7 +201,12 @@ def normalise_r_results(text: str) -> dict[str, dict]:
     return result
 
 
-def _profile_for(item: str, model: str, ci_method: str) -> str:
+def profile_for(item: str, model: str, ci_method: str) -> str:
+    """item 在给定模型/区间口径下应使用的容差档（单一事实源）。
+
+    ``run_analysis.R`` 的 ``comparison.csv`` 在渲染时读同一函数，因此 R 侧与
+    Python 侧不会各存一张表（D2-26）。
+    """
     estimator = model in _ESTIMATOR_MODELS
     if item in {"pooled", "ci_low", "ci_high"}:
         # PM/REML point estimates and their intervals contain tau-squared, so
@@ -193,8 +219,14 @@ def _profile_for(item: str, model: str, ci_method: str) -> str:
     if item in {"tau2"}:
         return "estimator_root" if estimator else "closed_form_heterogeneity"
     if item in {"pi_low", "pi_high"}:
+        # The prediction interval carries tau-squared: PM/REML inherit the root
+        # tolerance (measured pm-normal pi_low rel=9.6e-7), closed-form models
+        # keep the dedicated prediction-interval band.
         return "estimator_root" if estimator else "prediction_interval"
     return _ITEM_PROFILES.get(item, "closed_form")
+
+
+_profile_for = profile_for
 
 
 def compare_results(pilot_result: dict, r_results_text: str,
@@ -242,14 +274,14 @@ def compare_results(pilot_result: dict, r_results_text: str,
             })
             continue
         rows.append(_diff_row(item, _float(python_value), r_value,
-                              _profile_for(item, model, ci_method), method))
+                              profile_for(item, model, ci_method), method))
     saved_pi = saved.get("prediction_interval_analysis_95")
     if isinstance(saved_pi, list) and len(saved_pi) == 2:
         for item, python_value in (("pi_low", saved_pi[0]), ("pi_high", saved_pi[1])):
             r_row = r_values.get(item)
             rows.append(_diff_row(item, _float(python_value),
                                   r_row["analysis"] if r_row else None,
-                                  "prediction_interval",
+                                  profile_for(item, model, ci_method),
                                   r_row["method"] if r_row else "missing_in_r_results"))
     saved_n = saved.get("n_studies")
     r_row = r_values.get("n_studies")
@@ -322,6 +354,48 @@ def compare_hksj_crosscheck(driver: dict, *, model: str = "random") -> list[dict
         r_value = _float(metafor.get(metafor_key))
         independent = _float(values.get(independent_key))
         rows.append(_diff_row(item, independent, r_value, profile, note))
+    return rows
+
+
+def compare_driver(driver: dict, r_results_text: str, *,
+                   model: str, ci_method: str) -> list[dict]:
+    """独立驱动重算（``independent_values``）与包内脚本结果（``r_results.csv``）逐项比较。
+
+    ``run_analysis.R`` 与 ``compare_driver.R`` 是两条独立实现路径，同一口径下
+    应逐位一致；因此这是「驱动器自己写出的值是否真的被用上」的闸门：
+    驱动器的数值若被偏移（例如 ``pooled`` 差 0.01），这里必须判失败（复审
+    发现 V4/V6/V7 当时全绿——驱动器的值只被回显、不参与判定）。
+    """
+    values = driver.get("independent_values")
+    if not isinstance(values, dict):
+        return [{
+            "item": "driver_values_unavailable", "python_value": None, "r_value": None,
+            "abs_diff": None, "rel_diff": None, "tolerance_profile": "none",
+            "tolerance_abs": None, "tolerance_rel": None, "pass": False,
+            "status": "not_comparable",
+            "method_note": "independent_check.json has no independent_values object",
+        }]
+    bundle_values = normalise_r_results(r_results_text)
+    rows = []
+    for driver_key, bundle_item in _DRIVER_ITEMS.items():
+        if bundle_item == "tau2" and model == "fixed":
+            # A fixed-effect model has no tau-squared: the driver writes NA and
+            # the bundle writes 0. Same meaning; not a discrepancy.
+            rows.append({
+                "item": "driver_tau2", "python_value": None, "r_value": None,
+                "abs_diff": None, "rel_diff": None,
+                "tolerance_profile": "closed_form_heterogeneity",
+                "tolerance_abs": None, "tolerance_rel": None, "pass": True,
+                "status": "not_applicable",
+                "method_note": "fixed-effect model does not estimate tau-squared",
+            })
+            continue
+        r_row = bundle_values.get(bundle_item)
+        r_value = r_row["analysis"] if r_row else None
+        rows.append(_diff_row(
+            f"driver_{driver_key}", _float(values.get(driver_key)), r_value,
+            profile_for(bundle_item, model, ci_method),
+            "independent driver vs bundled run_analysis.R"))
     return rows
 
 

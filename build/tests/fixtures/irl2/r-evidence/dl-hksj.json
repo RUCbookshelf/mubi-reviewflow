@@ -123,13 +123,106 @@
     "rebuild_mismatches": [],
     "schema": "reviewflow.reproduction.independent_check/1"
   },
+  "driver_items": [
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pooled",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "hksj"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "hksj"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "hksj"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_se",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_tau2",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q_df",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_i2_percent",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pi_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "prediction_interval"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pi_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "prediction_interval"
+    }
+  ],
+  "driver_summary": {
+    "failed_items": [],
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0,
+    "n_compared": 10,
+    "n_failed": 0,
+    "n_not_comparable": 0,
+    "n_rows": 10,
+    "not_comparable_items": [],
+    "passed": true
+  },
   "environment": {
     "locale": "en_US.UTF-8",
     "metafor": "5.0.1",
-    "os": "Windows (ucrt)",
+    "os": "Windows (AMD64)",
     "r": "R version 4.6.1 (2026-06-24 ucrt)"
   },
-  "generated_at": "2026-11-23T15:52:46.026250+00:00",
+  "generated_at": "2026-11-23T18:42:22.597162+00:00",
   "hksj_crosscheck": [
     {
       "abs_diff": 2.7755575615628914e-17,
@@ -267,11 +360,17 @@
   ],
   "measure": "MD",
   "model": "random",
+  "promoted": true,
+  "rebuild_formulas": [],
   "rebuild_script_version": null,
   "rebuild_summary": null,
-  "run_id": "406be4d6-3a0f-4483-9bd9-e0acea8f7569",
+  "run_id": "17705c92-f278-4392-b339-477af4344ba5",
   "schema": "reviewflow.reproduction.evidence/1",
   "script_version": "reviewflow.reproduction.r.v1",
+  "shape": {
+    "smd_j": "n/a",
+    "zero_cell_correction": "n/a"
+  },
   "snapshot_hash": "00712b767eb96b648d32cc521bca0380597171b6ed400bf48ea3f2b5e9db5cae",
   "status": "passed",
   "summary": {
@@ -285,5 +384,5 @@
     "not_comparable_items": [],
     "passed": true
   },
-  "support_level": "r_starter"
+  "support_level": "reproducible_pilot"
 }

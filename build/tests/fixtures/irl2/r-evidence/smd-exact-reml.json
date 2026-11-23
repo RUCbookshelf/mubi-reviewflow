@@ -123,13 +123,106 @@
     "rebuild_mismatches": [],
     "schema": "reviewflow.reproduction.independent_check/1"
   },
+  "driver_items": [
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pooled",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_se",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_tau2",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q_df",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_i2_percent",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pi_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pi_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "estimator_root"
+    }
+  ],
+  "driver_summary": {
+    "failed_items": [],
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0,
+    "n_compared": 10,
+    "n_failed": 0,
+    "n_not_comparable": 0,
+    "n_rows": 10,
+    "not_comparable_items": [],
+    "passed": true
+  },
   "environment": {
     "locale": "en_US.UTF-8",
     "metafor": "5.0.1",
-    "os": "Windows (ucrt)",
+    "os": "Windows (AMD64)",
     "r": "R version 4.6.1 (2026-06-24 ucrt)"
   },
-  "generated_at": "2026-11-23T15:52:54.571642+00:00",
+  "generated_at": "2026-11-23T18:42:33.873773+00:00",
   "hksj_crosscheck": null,
   "items": [
     {
@@ -218,9 +311,9 @@
       "pass": true,
       "rel_diff": 0.0,
       "status": "compared",
-      "tolerance_abs": 1e-06,
-      "tolerance_profile": "prediction_interval",
-      "tolerance_rel": 1e-06
+      "tolerance_abs": 1e-09,
+      "tolerance_profile": "estimator_root",
+      "tolerance_rel": 1e-05
     },
     {
       "abs_diff": 0.0,
@@ -228,9 +321,9 @@
       "pass": true,
       "rel_diff": 0.0,
       "status": "compared",
-      "tolerance_abs": 1e-06,
-      "tolerance_profile": "prediction_interval",
-      "tolerance_rel": 1e-06
+      "tolerance_abs": 1e-09,
+      "tolerance_profile": "estimator_root",
+      "tolerance_rel": 1e-05
     },
     {
       "abs_diff": 0.0,
@@ -245,6 +338,10 @@
   ],
   "measure": "SMD",
   "model": "random_reml",
+  "promoted": true,
+  "rebuild_formulas": [
+    "smd_exact_j_ls2"
+  ],
   "rebuild_script_version": "reviewflow.reproduction.rebuild.r.v1",
   "rebuild_summary": {
     "failed_items": [],
@@ -257,9 +354,13 @@
     "not_comparable_items": [],
     "passed": true
   },
-  "run_id": "6a55b6a1-cc73-4c89-8b92-fe83320e86cf",
+  "run_id": "6020e5a6-067a-48dc-8a65-34188c52e0e8",
   "schema": "reviewflow.reproduction.evidence/1",
   "script_version": "reviewflow.reproduction.r.v1",
+  "shape": {
+    "smd_j": "exact_gamma_ratio",
+    "zero_cell_correction": "n/a"
+  },
   "snapshot_hash": "f0187af758674d5588c3cb056771051c889346d7fcf6404a8e1b771d4662e39d",
   "status": "passed",
   "summary": {
@@ -273,5 +374,5 @@
     "not_comparable_items": [],
     "passed": true
   },
-  "support_level": "r_starter"
+  "support_level": "reproducible_pilot"
 }

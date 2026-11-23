@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import math
+from pathlib import Path
 
 from coscreen.measure_registry import MEASURE_REGISTRY
 from coscreen.pool_compatibility import NON_DIRECTIONAL_MEASURES as _NON_DIRECTIONAL
@@ -51,6 +52,8 @@ __all__ = [
     "support_level",
     "build_plan",
     "build_bundle",
+    "run_shape",
+    "task_ref",
 ]
 
 #: 模板版本即包合同版本；改脚本必须新增版本键，旧运行继续用旧模板。
@@ -62,53 +65,92 @@ PHASE1_MEASURES = frozenset({"SMD", "MD", "OR", "RR"})
 PHASE1_MODELS = frozenset({"fixed", "random", "random_pm", "random_reml"})
 PHASE1_CI_METHODS = frozenset({"normal", "hksj"})
 
-#: 已验证 profile 注册表。每个条目的键是
-#: ``(algorithm_version, measure, model, ci_method, script_version, r_version,
-#: metafor_version, tolerance_profile, evidence_ref, max_relative_difference)``。
-#: 只有配对的 A4 证据文件（``build/tests/fixtures/irl2/r-evidence/``）实测
-#: 通过、且该条目被主控复跑抽检后才会在这里出现；本表**不自动扫描证据目录**。
+#: 已验证 profile 注册表。每个条目的前 7 项是**匹配键**，后 5 项是引用信息：
 #:
-#: 注意：key 的前 5 项不区分「零格校正」「SMD 精确/近似 J」——这些差异体现在
-#: 包内 ``source_inputs.csv`` 与 ``rebuild_effects.R`` 的口径里，已由
-#: ``VERIFIED_REBUILD_FORMULAS`` 单独把关；合并内核本身对它们一视同仁。
+#:   (algorithm_version, measure, model, ci_method, script_version,
+#:    zero_cell_correction, smd_j,
+#:    r_version, metafor_version, tolerance_profile, evidence_ref,
+#:    max_relative_difference)
+#:
+#: 键的粒度必须**不粗于**证据的形状（主控 D2-24）：
+#:
+#: - ``zero_cell_correction`` ∈ {``"none"``, ``"0.5"``, ``"n/a"``, ``"mixed"``}：
+#:   二分类效应是「不带零格校正」还是「0.5 连续性校正（add=0.5, to=only0）」；
+#:   ``"n/a"`` 用于连续效应；混合口径的键永远不匹配（如实回落 ``r_starter``）。
+#: - ``smd_j`` ∈ {``"exact_gamma_ratio"``, ``"approximate_1_minus_3_over_4df_minus_1"``,
+#:   ``"reported_g_no_recorrection"``, ``"none"``, ``"n/a"``, ``"mixed"``}：
+#:   SMD 的小样本修正公式；非 SMD 一律 ``"n/a"``。
+#:
+#: 每条只引用**同形状**的证据文件（``build/tests/fixtures/irl2/r-evidence/``），
+#: 由 ``test_profile_promotion_is_shape_complete`` 逐条校验。本表**不自动扫描
+#: 证据目录**：晋升是人工复核后的代码 review 事件。
 _R_EVIDENCE = "build/tests/fixtures/irl2/r-evidence/"
 _R_VERSION = "4.6.1"
 _METAFOR_VERSION = "5.0.1"
 
+_SHAPE_NA = "n/a"
+_SHAPE_NONE = "none"
+_SHAPE_HALF = "0.5"
+
 VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = (
-    (PHASE1_ALGORITHM, "MD", "fixed", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "fixed", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "closed_form", _R_EVIDENCE + "fixed-normal.json",
      "2.070455658813546e-16"),
-    (PHASE1_ALGORITHM, "MD", "random", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "closed_form", _R_EVIDENCE + "dl-normal.json",
      "1.3553038121063604e-14"),
-    (PHASE1_ALGORITHM, "MD", "random_pm", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random_pm", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "pm-normal.json",
      "1.5388910934191034e-06"),
-    (PHASE1_ALGORITHM, "MD", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random_reml", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "reml-normal.json",
      "1.775300704595013e-08"),
-    (PHASE1_ALGORITHM, "MD", "random", "hksj", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random", "hksj", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "hksj", _R_EVIDENCE + "dl-hksj.json",
      "1.3553038121063604e-14"),
-    (PHASE1_ALGORITHM, "MD", "random_pm", "hksj", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random_pm", "hksj", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "pm-hksj.json",
      "1.2116744598887023e-06"),
-    (PHASE1_ALGORITHM, "MD", "random_reml", "hksj", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "MD", "random_reml", "hksj", SCRIPT_VERSION,
+     _SHAPE_NA, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "reml-hksj.json",
      "1.4108691001668623e-08"),
-    (PHASE1_ALGORITHM, "SMD", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+    # SMD 的精确 Γ 比 J 与近似 J 是两个形状，各用自己的证据晋升（D2-24）。
+    (PHASE1_ALGORITHM, "SMD", "random_reml", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, "exact_gamma_ratio", _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "smd-exact-reml.json",
      "3.8231825170708616e-16"),
-    (PHASE1_ALGORITHM, "OR", "random", "hksj", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "SMD", "random_reml", "normal", SCRIPT_VERSION,
+     _SHAPE_NA, "approximate_1_minus_3_over_4df_minus_1", _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "smd-approx-reml.json",
+     "1.911559527203456e-16"),
+    # 二分类：0.5 零格校正（add=0.5, to=only0）与「无校正且无零格」分开。
+    (PHASE1_ALGORITHM, "OR", "random", "hksj", SCRIPT_VERSION,
+     _SHAPE_HALF, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "hksj", _R_EVIDENCE + "or-zero-cell-dl-hksj.json",
      "2.7037617196781995e-16"),
-    (PHASE1_ALGORITHM, "OR", "random_pm", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "OR", "random_pm", "normal", SCRIPT_VERSION,
+     _SHAPE_HALF, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "or-zero-cell-pm-normal.json",
      "2.7037617196781995e-16"),
-    (PHASE1_ALGORITHM, "RR", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+    (PHASE1_ALGORITHM, "OR", "random", "hksj", SCRIPT_VERSION,
+     _SHAPE_NONE, _SHAPE_NA, _R_VERSION,
+     _METAFOR_VERSION, "hksj", _R_EVIDENCE + "or-no-zero-cell-dl-hksj.json",
+     "1.196405620673129e-16"),
+    (PHASE1_ALGORITHM, "RR", "random_reml", "normal", SCRIPT_VERSION,
+     _SHAPE_HALF, _SHAPE_NA, _R_VERSION,
      _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "rr-zero-cell-reml-normal.json",
      "1.67984611310037e-12"),
+    (PHASE1_ALGORITHM, "RR", "random_reml", "normal", SCRIPT_VERSION,
+     _SHAPE_NONE, _SHAPE_NA, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "rr-no-zero-cell-reml-normal.json",
+     "8.02470100994861e-16"),
 )
 
 #: 效应重建公式注册表（``rebuild_effects.R`` 的逐条口径）。
@@ -133,15 +175,17 @@ REBUILD_FORMULAS: dict[str, dict] = {
 #: 已独立对照通过的重建公式 id（每个都能追到
 #: ``build/tests/fixtures/irl2/r-evidence/`` 里的重建摘要）。
 #:
+#: - ``binary_or_iv`` / ``binary_rr_iv``：``escalc(add=0, to="none")`` 与
+#:   ``binary_effect`` 逐位一致（or-no-zero-cell-dl-hksj、
+#:   rr-no-zero-cell-reml-normal；T2-X3 补的独立对照）。
 #: - ``binary_or_add_half`` / ``binary_rr_add_half``：``escalc(add=0.5,to="only0")``
 #:   与 ``zero_cell_effects`` 逐位一致（or-zero-cell-*、rr-zero-cell-*）。
 #: - ``md_summary_arms``：``escalc(measure="MD")``（md-summary-arms-reml）。
 #: - ``smd_exact_j_ls2``：``escalc(measure="SMD", vtype="LS2")``（smd-exact-reml）。
 #: - ``smd_approx_j_ls2``：手写近似 J + LS2 方差（smd-approx-reml）。
-#:
-#: **未晋升** ``binary_or_iv`` / ``binary_rr_iv``：本期没有「无校正且无零格」的
-#: 独立重建记录，按「没有通过记录的不得晋升」如实留空。
 VERIFIED_REBUILD_FORMULAS: tuple[str, ...] = (
+    "binary_or_iv",
+    "binary_rr_iv",
     "binary_or_add_half",
     "binary_rr_add_half",
     "md_summary_arms",
@@ -461,20 +505,88 @@ def assess_run(run: dict) -> dict:
     return assessment
 
 
-def _profile_entry(assessment: dict) -> tuple[str, ...] | None:
-    """返回匹配的已验证 profile 条目（含证据引用与容差档），无则 ``None``。"""
+def _shape_zero_cell(effects: list[dict], measure: str | None) -> str:
+    """零格口径形状：``none`` / ``0.5`` / ``n/a``；行间不一致时 ``mixed``。
+
+    只有二分类比值量（OR/RR）才有零格问题；连续量一律 ``n/a``。**声明了 0.5
+    的运行只认 0.5 的证据**（保守方向：不会把「带零格校正」的运行按「无校正」
+    证据晋升）。缺 ``input_data`` 的旧行无法判定，按 ``unknown``（不匹配任何
+    晋升键，回落 ``r_starter``）。
+    """
+    if measure not in {"OR", "RR"}:
+        return "n/a"
+    labels: set[str] = set()
+    for row in effects:
+        data = row.get("input_data")
+        if not isinstance(data, dict):
+            return "unknown"
+        correction = _nested_input(data, "correction")
+        if correction is None or (isinstance(correction, str) and not correction.strip()):
+            labels.add("none")
+        else:
+            labels.add(str(correction).strip())
+    if len(labels) != 1:
+        return "mixed"
+    label = labels.pop()
+    return label if label in {_SHAPE_NONE, _SHAPE_HALF} else label
+
+
+def _shape_smd_j(effects: list[dict], measure: str | None) -> str:
+    """SMD 小样本修正形状（读 ``estimator_metadata.small_sample_correction``）。
+
+    非 SMD 一律 ``n/a``；行间不一致或元数据缺失时 ``mixed`` / ``unknown``，
+    两者都不匹配任何晋升键。
+    """
+    if measure != "SMD":
+        return "n/a"
+    labels: set[str] = set()
+    for row in effects:
+        data = _input_data(row)
+        metadata = data.get("estimator_metadata")
+        if not isinstance(metadata, dict):
+            return "unknown"
+        label = metadata.get("small_sample_correction")
+        if not isinstance(label, str) or not label.strip():
+            return "unknown"
+        labels.add(label.strip())
+    return labels.pop() if len(labels) == 1 else "mixed"
+
+
+def _profile_shape(assessment: dict, effects: list[dict]) -> tuple[str, str]:
+    measure = assessment.get("measure")
+    return (_shape_zero_cell(effects, measure), _shape_smd_j(effects, measure))
+
+
+def run_shape(run: dict) -> dict:
+    """运行的**证据形状**：``{"zero_cell_correction": ..., "smd_j": ...}``。
+
+    晋升键必须不粗于证据形状（D2-24）；证据生成工具与晋升校验都读这里，
+    避免两边各写一份判定。
+    """
+    assessment = assess_run(run)
+    zero, smd = _profile_shape(assessment, _effects(run.get("input_snapshot")))
+    return {"zero_cell_correction": zero, "smd_j": smd}
+
+
+def _profile_entry(assessment: dict, effects: list[dict]) -> tuple[str, ...] | None:
+    """返回匹配的已验证 profile 条目（含证据引用与容差档），无则 ``None``。
+
+    匹配键是前 7 项：算法、度量、模型、区间、脚本版本、零格口径、SMD 的 J
+    形状（D2-24）。缺任一形状（``unknown``/``mixed``）的运行**不晋升**。
+    """
     if not VERIFIED_PROFILES:
         return None
     key = (assessment.get("algorithm_version"), assessment.get("measure"),
-           assessment.get("model"), assessment.get("ci_method"), SCRIPT_VERSION)
+           assessment.get("model"), assessment.get("ci_method"), SCRIPT_VERSION,
+           *_profile_shape(assessment, effects))
     for candidate in VERIFIED_PROFILES:
-        if tuple(candidate[:5]) == key:
+        if tuple(candidate[:7]) == key:
             return candidate
     return None
 
 
-def _profile_matches(assessment: dict) -> bool:
-    return _profile_entry(assessment) is not None
+def _profile_matches(assessment: dict, effects: list[dict]) -> bool:
+    return _profile_entry(assessment, effects) is not None
 
 
 def _reason(code: str, detail: str) -> dict:
@@ -485,6 +597,7 @@ def support_level(run: dict, assessment: dict | None = None) -> tuple[str, list[
     """四档支持等级 + 可读理由（对外稳定码）。"""
     assessment = assessment or assess_run(run)
     reasons: list[dict] = []
+    effects = _effects(run.get("input_snapshot"))
 
     if assessment["unreadable"]:
         labels = ", ".join(assessment["unreadable"])
@@ -539,7 +652,7 @@ def support_level(run: dict, assessment: dict | None = None) -> tuple[str, list[
                                "The saved result JSON is unreadable; comparison output is "
                                "unavailable."))
 
-    verified = _profile_matches(assessment)
+    verified = _profile_matches(assessment, effects)
     if verified:
         reasons.append(_reason("profile_verified",
                                "This profile has an independent R comparison record."))
@@ -885,8 +998,22 @@ def _model_label(model: str | None) -> str:
             "random_reml": "REML"}.get(model, "not_applicable")
 
 
+def task_ref(task_id: object) -> str:
+    """任务规范 ID 的不可逆引用（SHA-256 截断 16 位十六进制）。
+
+    下载包内任何文件都不得出现由任务名派生的可读值（06 §2 隐私清单、主控
+    D2-23）。任务在 HTTP 路由里以 slug 出现，而 slug 直接由用户填写的任务名
+    派生，因此它等同于任务名，不能落进包。归属校验仍在服务端用原始
+    ``project_id`` 完成；包内只带这个不透明引用。
+    """
+    text = str(task_id) if task_id is not None else ""
+    if not text:
+        return ""
+    return hashlib.sha256(("reviewflow.task:" + text).encode("utf-8")).hexdigest()[:16]
+
+
 def _specification(assessment: dict, run: dict, effects: list[dict],
-                   scope_verified: bool) -> dict:
+                   scope_verified: bool, project_ref: str) -> dict:
     specification = run["specification"]
     snapshot = run["input_snapshot"]
     measure = assessment["measure"]
@@ -900,7 +1027,10 @@ def _specification(assessment: dict, run: dict, effects: list[dict],
             "created_at": run.get("created_at"),
             "software_version": run.get("software_version"),
             "snapshot_hash": assessment["snapshot_hash"],
-            "project_id": specification.get("project_id"),
+            # 任务归属键（原 ``project_id``）已替换为不可逆引用：任务名不得
+            # 出现在下载包内（D2-23）。服务端用原值完成归属校验后才生成包。
+            "task_ref": project_ref,
+            "project_id_replaced": True,
             "project_id_present": bool(specification.get("project_id")),
             "scope_verified": scope_verified,
             "analysis_type": specification.get("analysis_type"),
@@ -1143,8 +1273,10 @@ ci_method_used <- if (ci_mode == "hksj") {
 }
 
 hksj_scale <- NA_real_
+hksj_s2 <- NA_real_
 if (ci_mode == "hksj") {
   s2 <- sum(w_random * (yi - pooled)^2) / df
+  hksj_s2 <- s2
   hksj_scale <- sqrt(max(1, s2))
   se_used <- se * hksj_scale
 }
@@ -1154,11 +1286,12 @@ ci_high <- pooled + critical * se_used
 pi_low <- NA_real_
 pi_high <- NA_real_
 pi_method <- "none"
+pi_spread <- NA_real_
 if (pi_mode == "t_k_minus_2" && model_code != "FE" && k >= 3) {
   pi_critical <- stats::qt(1 - alpha / 2, k - 2)
-  spread <- pi_critical * sqrt(tau2 + se_used^2)
-  pi_low <- pooled - spread
-  pi_high <- pooled + spread
+  pi_spread <- pi_critical * sqrt(tau2 + se_used^2)
+  pi_low <- pooled - pi_spread
+  pi_high <- pooled + pi_spread
   pi_method <- "reviewflow_t_k_minus_2"
 }
 
@@ -1240,6 +1373,18 @@ add_row("ci_low", ci_low, ci_method_used, ref_ci_low, ref_method, "")
 add_row("ci_high", ci_high, ci_method_used, ref_ci_high, ref_method, "")
 add_row("se", se_used, if (ci_mode == "hksj") "reviewflow_hksj_adhoc" else "reviewflow_normal",
         ref_se, ref_method, "analysis-scale standard error actually used for the interval")
+# The two HKSJ quantities that are easy to get wrong silently: the upward
+# scaling (s2 > 1 only) and the fact that the prediction interval uses the
+# SCALED standard error. Both are exported so an offline checker can assert
+# the branch actually ran instead of coinciding with the unscaled value.
+add_row("se_unscaled", se, "reviewflow_inverse_variance", NA_real_, "",
+        "standard error before HKSJ scaling")
+add_row("hksj_s2", hksj_s2, "reviewflow_hksj_s2", NA_real_, "",
+        "s2 = sum(w*(y-pooled)^2)/(k-1); scale=sqrt(max(1,s2))")
+add_row("hksj_scale", hksj_scale, "reviewflow_hksj_scale", NA_real_, "",
+        "sqrt(max(1,s2)); NA when the interval rule is not HKSJ")
+add_row("pi_spread", pi_spread, pi_method, NA_real_, "",
+        "half-width of the prediction interval (uses se_used)")
 add_row("tau2", tau2, tau2_method, as.numeric(fit$tau2), "metafor", "")
 add_row("q", q_value, "reviewflow_fixed_Q", as.numeric(fit$QE), "metafor_QE", "")
 add_row("q_df", q_df, "k_minus_1", as.numeric(fit$k) - 1, "k_minus_1", "")
@@ -1255,8 +1400,20 @@ utils::write.table(results, results_path, sep = ",", row.names = FALSE,
                    quote = TRUE, fileEncoding = "UTF-8")
 
 # comparison.csv: item-level differences against the saved ReviewFlow result.
+# The tolerance for each item comes from the SAME table the Python comparator
+# uses (coscreen.reproduction_compare.TOLERANCE_PROFILES): the block below is
+# generated from it at render time, so a bundle cannot carry two different
+# thresholds for the same item (主控 D2-26).
+__TOLERANCE_BLOCK__
+
 comparison_rows <- list()
-add_comparison <- function(item, reviewflow, recomputed, tolerance, note) {
+format_tolerance <- function(value) {
+  if (is.null(value) || length(value) != 1 || is.na(value)) return("")
+  sprintf("%.1e", as.numeric(value))
+}
+add_comparison <- function(item, reviewflow, recomputed, note) {
+  abs_tol <- tolerance_abs[[item]]
+  rel_tol <- tolerance_rel[[item]]
   numeric_ok <- !is.null(reviewflow) && length(reviewflow) == 1 && is.finite(reviewflow) &&
     !is.null(recomputed) && length(recomputed) == 1 && is.finite(recomputed)
   abs_diff <- if (numeric_ok) abs(recomputed - reviewflow) else NA_real_
@@ -1265,10 +1422,8 @@ add_comparison <- function(item, reviewflow, recomputed, tolerance, note) {
   } else {
     NA_real_
   }
-  passed <- if (!numeric_ok) "" else if (!is.na(rel_diff)) {
-    (abs_diff <= tolerance) || (rel_diff <= tolerance)
-  } else {
-    abs_diff <= tolerance
+  passed <- if (!numeric_ok) NA else {
+    (abs_diff <= abs_tol) || (!is.na(rel_diff) && rel_diff <= rel_tol)
   }
   comparison_rows[[length(comparison_rows) + 1]] <<- data.frame(
     item = item,
@@ -1276,7 +1431,9 @@ add_comparison <- function(item, reviewflow, recomputed, tolerance, note) {
     r_recomputed = format_number(recomputed),
     abs_diff = format_number(abs_diff),
     rel_diff = format_number(rel_diff),
-    tolerance = sprintf("%.1e", tolerance),
+    tolerance_abs = format_tolerance(abs_tol),
+    tolerance_rel = format_tolerance(rel_tol),
+    tolerance_profile = item_profiles[[item]],
     pass = if (is.na(passed)) "" else if (passed) "true" else "false",
     note = note,
     stringsAsFactors = FALSE)
@@ -1285,32 +1442,24 @@ add_comparison <- function(item, reviewflow, recomputed, tolerance, note) {
 if (file.exists(pilot_path) && requireNamespace("jsonlite", quietly = TRUE)) {
   pilot <- jsonlite::fromJSON(pilot_path, simplifyVector = FALSE)
   saved <- pilot$reviewflow_result
-  tolerance_unstable <- if (model_code %in% c("PM", "REML")) 1e-5 else 1e-9
-  # tau2 comes from a different optimiser, so the interval inherits that
-  # tolerance whenever the interval is not a closed-form function of the data.
-  tolerance_ci <- max(if (ci_mode == "hksj") 1e-8 else 1e-6, tolerance_unstable)
   add_comparison("pooled", as.numeric(saved$pooled_analysis), pooled,
-                 tolerance_unstable, "estimator convergence differences are expected")
-  add_comparison("ci_low", as.numeric(saved$ci_analysis_low), ci_low, tolerance_ci,
+                 "estimator convergence differences are expected")
+  add_comparison("ci_low", as.numeric(saved$ci_analysis_low), ci_low,
                  "interval rule declared in specification.json")
-  add_comparison("ci_high", as.numeric(saved$ci_analysis_high), ci_high, tolerance_ci,
+  add_comparison("ci_high", as.numeric(saved$ci_analysis_high), ci_high,
                  "interval rule declared in specification.json")
   saved_tau2 <- saved$tau2
   if (!is.null(saved_tau2) && length(saved_tau2) == 1 && is.finite(as.numeric(saved_tau2))) {
-    add_comparison("tau2", as.numeric(saved_tau2), tau2,
-                   if (model_code == "DL") 1e-9 else 1e-5, "tau-squared estimator")
+    add_comparison("tau2", as.numeric(saved_tau2), tau2, "tau-squared estimator")
   }
-  add_comparison("q", as.numeric(saved$q), q_value, 1e-9, "fixed inverse-variance Q")
-  add_comparison("i2_percent", as.numeric(saved$i2_percent), i2_percent, 1e-9,
+  add_comparison("q", as.numeric(saved$q), q_value, "fixed inverse-variance Q")
+  add_comparison("i2_percent", as.numeric(saved$i2_percent), i2_percent,
                  "percent, fixed Q basis")
   saved_pi <- saved$prediction_interval_analysis_95
   if (!is.null(saved_pi) && length(saved_pi) == 2) {
-    # The prediction interval carries tau2, so it inherits the estimator
-    # tolerance; a PM/REML root differs from metafor's optimiser by ~1e-5.
-    tolerance_pi <- max(1e-6, tolerance_unstable)
-    add_comparison("pi_low", as.numeric(saved_pi[[1]]), pi_low, tolerance_pi,
+    add_comparison("pi_low", as.numeric(saved_pi[[1]]), pi_low,
                    "t(k-2) with the used standard error")
-    add_comparison("pi_high", as.numeric(saved_pi[[2]]), pi_high, tolerance_pi,
+    add_comparison("pi_high", as.numeric(saved_pi[[2]]), pi_high,
                    "t(k-2) with the used standard error")
   }
   comparison <- do.call(rbind, comparison_rows)
@@ -1318,7 +1467,8 @@ if (file.exists(pilot_path) && requireNamespace("jsonlite", quietly = TRUE)) {
   comparison <- data.frame(
     item = "pilot_result_unavailable",
     reviewflow = "", r_recomputed = "", abs_diff = "", rel_diff = "",
-    tolerance = "", pass = "", note = "pilot_result.json could not be read",
+    tolerance_abs = "", tolerance_rel = "", tolerance_profile = "", pass = "",
+    note = "pilot_result.json could not be read",
     stringsAsFactors = FALSE)
 }
 utils::write.table(comparison, comparison_path, sep = ",", row.names = FALSE,
@@ -1726,6 +1876,33 @@ def render_rebuild_script(measure: str) -> str:
 _METHOD_TO_R = {"fixed": "FE", "random": "DL", "random_pm": "PM", "random_reml": "REML"}
 
 
+def _tolerance_block(model: str, ci_method: str) -> str:
+    """把 Python 侧唯一的容差表译成 R 字面量（渲染时生成，R 侧不另存）。
+
+    覆盖 ``comparison.csv`` 会写出的每个 item；值直接取
+    ``coscreen.reproduction_compare``（D2-26）。这也让 R 侧对 PM/REML 的
+    预测区间使用与 Python 侧相同的 ``estimator_root`` 档。
+    """
+    from coscreen.reproduction_compare import TOLERANCE_PROFILES, profile_for
+
+    items = ("pooled", "ci_low", "ci_high", "tau2", "q", "i2_percent",
+             "pi_low", "pi_high")
+    abs_values, rel_values, profiles = [], [], []
+    for item in items:
+        profile = profile_for(item, model, ci_method)
+        tolerance = TOLERANCE_PROFILES[profile]
+        abs_values.append(f'  {item} = {tolerance["abs"]!r}')
+        rel_values.append(f'  {item} = {tolerance["rel"]!r}')
+        profiles.append(f'  {item} = "{profile}"')
+    return (
+        "# Generated from coscreen.reproduction_compare.TOLERANCE_PROFILES -- the same\n"
+        "# table the offline Python comparator uses. Do not edit here.\n"
+        "tolerance_abs <- c(\n" + ",\n".join(abs_values) + "\n)\n"
+        "tolerance_rel <- c(\n" + ",\n".join(rel_values) + "\n)\n"
+        "item_profiles <- c(\n" + ",\n".join(profiles) + "\n)\n"
+    )
+
+
 def render_script(measure: str, model: str, ci_method: str, k: int) -> str:
     """从固定模板渲染 R 脚本：只替换枚举字面量，无自由文本插值。"""
     if measure not in PHASE1_MEASURES:
@@ -1742,6 +1919,7 @@ def render_script(measure: str, model: str, ci_method: str, k: int) -> str:
         "__CI_MODE__": ci_method,
         "__PI_MODE__": pi_mode,
         "__ALPHA__": "0.05",
+        "__TOLERANCE_BLOCK__": _tolerance_block(model, ci_method),
     }
     script = SCRIPT_TEMPLATES[SCRIPT_VERSION]
     for token, value in tokens.items():
@@ -1768,6 +1946,8 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
         f"- Support level: **{_LEVEL_TEXT[plan['support_level']]}** "
         f"(`{plan['support_level']}`)",
         f"- Run: `{plan['run_id']}`",
+        f"- Task reference: `{plan['task_ref']}` (irreversible 16-character SHA-256 "
+        "prefix of the task identifier; task names never appear in this bundle)",
         f"- Script template: `{plan['script_version']}`",
         f"- ReviewFlow software version: `{plan['software_version']}`",
         "",
@@ -1825,8 +2005,34 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
             "## Verification environment",
             "",
             f"- R {environment['r']}, metafor {environment['metafor']}",
+            f"- Profile shape: zero-cell correction "
+            f"`{plan['verification']['shape']['zero_cell_correction']}`, "
+            f"SMD J `{plan['verification']['shape']['smd_j']}`",
+            f"- Tolerance profile: `{plan['verification']['tolerance_profile']}`",
+            f"- Evidence: `{Path(plan['verification']['evidence_ref']).name}`",
             f"- Maximum relative difference: {plan['verification']['max_relative_difference']}",
         ]
+    lines += [
+        "",
+        "## Verified matrix",
+        "",
+        "This bundle's profile is matched on "
+        "`(measure, model, interval, zero-cell correction, SMD J formula)`. "
+        "The first-phase promotion table covers:",
+        "",
+    ]
+    for entry in VERIFIED_PROFILES:
+        lines.append(f"- {entry[1]} / {entry[2]} / {entry[3]} / zero-cell "
+                     f"`{entry[5]}` / J `{entry[6]}` -> `{Path(entry[10]).name}`")
+    lines += [
+        "",
+        "Any other combination, including SMD or binary effects whose zero-cell or "
+        "J shape is not listed above, is exported as an **R starting script** "
+        "(`r_starter`): the data, settings and reference script are complete, but "
+        "the model has no independent R comparison for that exact shape yet. "
+        "Shapes with a different zero-cell correction or a different J formula are "
+        "never counted as verified by this bundle's evidence.",
+    ]
     lines += ["", "## Files and SHA-256", "",
               "| File | Role | SHA-256 | Bytes |", "|---|---|---|---|"]
     for entry in file_entries:
@@ -1893,7 +2099,7 @@ def _manifest(plan: dict, entries: list[dict], generated_at: str) -> bytes:
             "software_version": plan["software_version"],
             "created_at": plan["created_at"],
         },
-        "task": {"task_id": plan["task_id"]},
+        "task": {"task_ref": plan["task_ref"]},
         "environment": (plan["verification"]["environment"]
                         if plan["verification"] else {}),
         "files": entries,
@@ -1935,27 +2141,31 @@ def _limitations(assessment: dict, effects: list[dict]) -> list[str]:
     if assessment["input_status"] == "partial":
         limitations.append("The input snapshot is partial; the script uses the stored "
                            "effect values only.")
-    if not VERIFIED_PROFILES:
-        limitations.append("No profile has been promoted to verified yet; this is an R "
-                           "starting point, not a reproduced result.")
+    if not _profile_matches(assessment, effects):
+        shape = _profile_shape(assessment, effects)
+        limitations.append(
+            "No independent R comparison record exists for this exact profile shape "
+            f"(zero-cell correction: {shape[0]}, SMD J: {shape[1]}); this is an R "
+            "starting point, not a reproduced result.")
     return limitations
 
 
-def _verification(assessment: dict) -> dict | None:
+def _verification(assessment: dict, effects: list[dict]) -> dict | None:
     """已验证 profile 的引用信息（供响应、README、manifest 复用）。
 
-    条目形状（``VERIFIED_PROFILES``）：``(algorithm, measure, model, ci_method,
-    script_version, r_version, metafor_version, tolerance_profile, evidence_ref,
+    条目形状（``VERIFIED_PROFILES``）：前 7 项是匹配键 ``(algorithm, measure,
+    model, ci_method, script_version, zero_cell_correction, smd_j)``，后 5 项是
+    ``(r_version, metafor_version, tolerance_profile, evidence_ref,
     max_relative_difference)``。未晋升的 profile 返回 ``None``（不是空壳对象）。
     """
-    entry = _profile_entry(assessment)
+    entry = _profile_entry(assessment, effects)
     if entry is None:
         return None
-    r_version = entry[5] if len(entry) > 5 else None
-    metafor = entry[6] if len(entry) > 6 else None
-    tolerance = entry[7] if len(entry) > 7 else None
-    evidence = entry[8] if len(entry) > 8 else None
-    max_relative = entry[9] if len(entry) > 9 else None
+    r_version = entry[7] if len(entry) > 7 else None
+    metafor = entry[8] if len(entry) > 8 else None
+    tolerance = entry[9] if len(entry) > 9 else None
+    evidence = entry[10] if len(entry) > 10 else None
+    max_relative = entry[11] if len(entry) > 11 else None
     return {
         "status": "verified",
         "checked_at": None,
@@ -1963,6 +2173,7 @@ def _verification(assessment: dict) -> dict | None:
             "r": f"R version {r_version}" if r_version else None,
             "metafor": metafor,
         },
+        "shape": {"zero_cell_correction": entry[5], "smd_j": entry[6]},
         "tolerance_profile": tolerance,
         "max_relative_difference": max_relative,
         "evidence_ref": evidence,
@@ -2016,7 +2227,10 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
             and model in PHASE1_MODELS and ci_method in PHASE1_CI_METHODS:
         script = render_script(measure, model, ci_method, len(effects))
 
-    spec_doc = _specification(assessment, run, effects, scope_verified)
+    # 包内只带不可逆的任务引用（D2-23）：归属校验用原始 project_id，在服务端
+    # 完成；随后产生的每个包里都不得出现任何由任务名派生的可读值。
+    project_ref = task_ref(project_id)
+    spec_doc = _specification(assessment, run, effects, scope_verified, project_ref)
     files: dict[str, bytes] = {}
     files["analysis_input.csv"] = _csv_bytes(
         _ANALYSIS_HEADER, _analysis_rows(run_id, effects, measure, snapshot_hash))
@@ -2069,7 +2283,9 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         },
         "limitations": limitations,
         "can_download": level != "unavailable",
-        "verification": _verification(assessment),
+        "verification": _verification(assessment, effects),
+        "task_ref": project_ref,
+        # 供 API 层做归属判定（不回填进任何包内文件）；包内只有 ``task_ref``。
         "task_id": task_id,
         "assessment": assessment,
         "rebuild_script_version": REBUILD_SCRIPT_VERSION if rebuild_script else None,

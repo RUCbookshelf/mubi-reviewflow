@@ -221,6 +221,128 @@ class TestRebuildBundleStructure:
             assert set(decisions.values()) == {"smd_exact_j_ls2"}
 
 
+def _unscaled_se(values: list[tuple[float, float]]) -> float:
+    """DL 随机效应下未做 HKSJ 缩放的 SE（与包内脚本同一加权和）。"""
+    w_fixed = [1 / vi for _, vi in values]
+    total = sum(w_fixed)
+    pooled = sum(w * yi for w, (yi, _) in zip(w_fixed, values)) / total
+    q = sum(w * (yi - pooled) ** 2 for w, (yi, _) in zip(w_fixed, values))
+    df = len(values) - 1
+    c = total - sum(w * w for w in w_fixed) / total
+    tau2 = max(0.0, (q - df) / c) if c else 0.0
+    weights = [1 / (vi + tau2) for _, vi in values]
+    return (1 / sum(weights)) ** 0.5
+
+
+def _r_results_rows(text: str) -> dict[str, dict]:
+    import csv
+
+    return {row["item"]: row for row in csv.DictReader(io.StringIO(text.lstrip("\ufeff")))}
+
+
+def _hksj_upward_scaling_failures(rows: dict[str, dict], k: int) -> list[str]:
+    """HKSJ 的两处判别点（复审 FAIL-4 / 主控 D2-24 复核点）。
+
+    1. ``s2 > 1`` 时必须**向上放大**：``hksj_scale == sqrt(s2) > 1`` 且
+       ``se > se_unscaled``；把 ``max(1, s2)`` 改成封顶 1（或 ``sqrt(pmin(1,s2))``）
+       时这些断言不成立。
+    2. 预测区间的半宽必须用**缩放后**的 SE：``pi_spread == qt(0.975,k-2) *
+       sqrt(tau2 + se^2)``，且明显大于用未缩放 SE 算出的半宽。
+    """
+    failures: list[str] = []
+    try:
+        s2 = float(rows["hksj_s2"]["value_analysis"])
+        scale = float(rows["hksj_scale"]["value_analysis"])
+        se = float(rows["se"]["value_analysis"])
+        unscaled = float(rows["se_unscaled"]["value_analysis"])
+        tau2 = float(rows["tau2"]["value_analysis"])
+        spread = abs(float(rows["pi_spread"]["value_analysis"]))
+    except (KeyError, TypeError, ValueError) as exc:  # pragma: no cover - 诊断用
+        return [f"missing HKSJ columns: {exc}"]
+    if not s2 > 1.0:
+        failures.append(f"sample does not exercise s2>1 (s2={s2})")
+    expected_scale = s2 ** 0.5
+    if abs(scale - max(1.0, expected_scale)) > 1e-9:
+        failures.append(f"hksj_scale={scale} != sqrt(max(1,s2))={expected_scale}")
+    if not scale > 1.0:
+        failures.append(f"hksj_scale={scale} is not an upward scaling")
+    if not se > unscaled * (1 + 1e-9):
+        failures.append(f"se_used={se} not scaled above se={unscaled}")
+    from math import sqrt
+
+    # t(0.975, k-2) is only used for k>=3; evaluate with a wide bracket.
+    pi_critical = _t_quantile(0.975, k - 2)
+    expected_spread = pi_critical * sqrt(tau2 + se ** 2)
+    unscaled_spread = pi_critical * sqrt(tau2 + unscaled ** 2)
+    if abs(spread - expected_spread) > 1e-9 * max(1.0, abs(expected_spread)):
+        failures.append(f"pi_spread={spread} != t(k-2)*sqrt(tau2+se_used^2)="
+                        f"{expected_spread}")
+    if not abs(spread - unscaled_spread) > 1e-9:
+        failures.append("prediction interval is insensitive to the scaled standard error")
+    return failures
+
+
+def _t_quantile(p: float, df: int) -> float:
+    """Student-t 分位数（0.975 用二分反解 CDF；不引入 scipy 依赖）。
+
+    t 分布 CDF：``P(T<=t) = 1 - I_{df/(df+t^2)}(df/2, 1/2)/2``（t>0）。
+    """
+    def cdf(t: float) -> float:
+        x = df / (df + t * t)
+        tail = 0.5 * _betainc(df / 2, 0.5, x)
+        return 1 - tail if t > 0 else tail
+
+    low, high = 1.0, 20.0
+    for _ in range(200):
+        mid = (low + high) / 2
+        if cdf(mid) < p:
+            low = mid
+        else:
+            high = mid
+    return (low + high) / 2
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    import math
+
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    ln_front = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+                + a * math.log(x) + b * math.log1p(-x))
+    front = math.exp(ln_front)
+    if x < (a + 1) / (a + b + 2):
+        return front * _betacf(a, b, x) / a
+    return 1 - front * _betacf(b, a, 1 - x) / b
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    tiny = 1e-30
+    qab, qap, qam = a + b, a + 1, a - 1
+    c, d = 1.0, 1 - qab * x / qap
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 200):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1 + aa * d
+        d = 1 / (d if abs(d) > tiny else tiny)
+        c = 1 + aa / c
+        c = c if abs(c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1 + aa * d
+        d = 1 / (d if abs(d) > tiny else tiny)
+        c = 1 + aa / c
+        c = c if abs(c) > tiny else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < 1e-15:
+            break
+    return h
+
+
 # ---------------------------------------------------------------------------
 # 需要 R：逐项数值对照（无 R 时 skip）
 # ---------------------------------------------------------------------------
@@ -381,6 +503,74 @@ class TestIndependentRComparison:
             assert rebuild and rebuild["n_failed"] == 0
             assert rebuild["max_abs_diff"] < 1e-12
 
+    def test_hksj_upward_scaling_and_scaled_prediction_interval(self):
+        """s2>1 的高异质样本：HKSJ 必须向上放大，预测区间用缩放后的 SE。
+
+        这是复审 FAIL-4 的判别力用例：此前所有 HKSJ 用例的 s2<1，封底
+        ``max(1,s2)`` 让「缩放」与「不缩放」、「PI 用 se_used」与「PI 用 se」
+        数值恒等，两处口径各自变异后 96 个用例仍全绿。
+        """
+        _require_r()
+        # DL 权重下 s2≈5.35 (>1)，缩放≈2.31：封底 1 与真正放大的数值明显不同。
+        values = [(0.0, 0.1), (0.2, 0.1), (0.4, 0.15), (0.6, 0.2), (4.0, 0.6)]
+        with tempfile.TemporaryDirectory(prefix="rf_a4_hetero_") as tmp:
+            db_path = _new_db(tmp)
+            for i, (est, se) in enumerate(values, 1):
+                review_analysis.save_effect(
+                    db_path, f"s{i}", "C", "O", "T", "MD", est, se, f"k{i}",
+                    {"effect_direction": "first_vs_second"}, entry_method="manual")
+            run = _run(db_path, model="random", ci_method="hksj")
+            workspace = Path(tmp) / "ws"
+            workspace.mkdir()
+            result = harness.run_r_comparison(_bundle(run), workspace=workspace,
+                                              keep=True)
+            assert result["status"] == "passed", result
+            rows = _r_results_rows(
+                (Path(result["bundle_dir"]) / "r_results.csv").read_text(
+                    encoding="utf-8"))
+            failures = _hksj_upward_scaling_failures(rows, len(values))
+            assert not failures, failures
+            # 独立驱动与 metafor 的 adhoc 也必须体现同一放大。
+            driver = result["driver"]
+            unscaled = _unscaled_se(values)
+            assert float(driver["metafor"]["hksj_se"]) > unscaled * (1 + 1e-6)
+            assert float(driver["independent_values"]["se"]) > unscaled * (1 + 1e-6)
+
+    def test_hksj_scaling_assertion_rejects_unscaled_variants(self):
+        """变异自证：把 R 结果列改成「从不放大」或「PI 用未缩放 SE」，判别必红。
+
+        直接对判定函数喂两份人造行：一份 ``hksj_scale=1``（等价于
+        ``hksj_scale <- 1`` 变异），一份 ``pi_spread`` 用未缩放 SE 算。两种都必须
+        被报出失败——这证明上面的真实 R 用例不是恒真。
+        """
+        values = [(0.0, 0.1), (0.2, 0.1), (0.4, 0.15), (0.6, 0.2), (4.0, 0.6)]
+        # 真实 R 数值：tau2≈0.2408, se_unscaled≈0.24257, s2≈5.3539, scale≈2.3138。
+        tau2 = 0.24084507042253525
+        se_unscaled = 0.24256878396091652
+        s2 = 5.353859340228431
+        se_scaled = se_unscaled * max(1.0, s2 ** 0.5)
+        critical = _t_quantile(0.975, len(values) - 2)
+        def row(value):
+            return {"value_analysis": repr(value)}
+        good = {
+            "hksj_s2": row(s2), "hksj_scale": row(max(1.0, s2 ** 0.5)),
+            "se": row(se_scaled), "se_unscaled": row(se_unscaled),
+            "tau2": row(tau2),
+            "pi_spread": row(critical * (tau2 + se_scaled ** 2) ** 0.5),
+        }
+        assert not _hksj_upward_scaling_failures(good, len(values))
+        never_scale = dict(good, hksj_scale=row(1.0), se=row(se_unscaled))
+        assert any("hksj_scale" in item
+                   for item in _hksj_upward_scaling_failures(never_scale, len(values)))
+        capped = dict(good, hksj_scale=row(min(1.0, s2 ** 0.5)),
+                      se=row(se_unscaled * min(1.0, s2 ** 0.5)))
+        assert any("hksj_scale" in item
+                   for item in _hksj_upward_scaling_failures(capped, len(values)))
+        unscaled_pi = dict(
+            good, pi_spread=row(critical * (tau2 + se_unscaled ** 2) ** 0.5))
+        assert any("pi_spread" in item or "prediction interval" in item
+                   for item in _hksj_upward_scaling_failures(unscaled_pi, len(values)))
+
     def test_cjk_bundle_runs_with_utf8_locale(self):
         _require_r()
         with tempfile.TemporaryDirectory(prefix="rf_a4_cjk_") as tmp:
@@ -408,6 +598,105 @@ class TestIndependentRComparison:
                     archive.extractall(target)
                 analysis = harness.run_analysis(target, Path(root))
                 assert analysis["status"] == "ok", analysis
+
+
+class TestDriverValuesParticipateInJudgment:
+    """复审须修-6（V4/V6/V7）：独立驱动器的重算值必须参与判定。
+
+    驱动器此前只把 ``independent_values``/``own_r_results`` 回显；把 pooled 偏移
+    0.01 后 96 个用例仍全绿。这里用**不需要 R** 的方式：构造一份完整的包目录，
+    把 ``independent_check.json`` 的独立值偏移，断言判定为 ``failed``。
+    """
+
+    @staticmethod
+    def _fake_bundle(root: Path, *, pooled_offset: float = 0.0) -> Path:
+        bundle = root / "bundle"
+        bundle.mkdir(parents=True, exist_ok=True)
+        spec = {"design": {"measure": "MD", "model": "random", "ci_method": "normal",
+                           "comparison": "C", "outcome": "O", "timepoint": "T"},
+                "run": {"run_id": "r1", "task_ref": "abcd"}}
+        values = {"pooled": 0.5389599830881521 + pooled_offset,
+                  "ci_low": 0.22399455686856085, "ci_high": 0.8539254093077426,
+                  "se": 0.16069959892324454, "tau2": 0.15204944680419735,
+                  "q": 351.8284103603252, "q_df": 5, "i2_percent": 98.57885268705866,
+                  "pi_low": -0.6759548486866233, "pi_high": 1.7538748148629275}
+        results = [("pooled", 0.5389599830881521), ("ci_low", 0.22399455686856085),
+                   ("ci_high", 0.8539254093077426), ("se", 0.16069959892324454),
+                   ("tau2", 0.15204944680419735), ("q", 351.8284103603252),
+                   ("q_df", 5.0), ("i2_percent", 98.57885268705866),
+                   ("pi_low", -0.6759548486866233),
+                   ("pi_high", 1.7538748148629275), ("n_studies", 6)]
+        lines = ["item,value_analysis,value_display,method,r_reference_analysis,"
+                 "r_reference_display,r_reference_method,notes"]
+        for item, value in results:
+            lines.append(f"{item},{value!r},{value!r},m,,,,")
+        pilot = {"reviewflow_result": {
+            "pooled_analysis": 0.5389599830881521, "ci_analysis_low": 0.22399455686856085,
+            "ci_analysis_high": 0.8539254093077426, "tau2": 0.15204944680419735,
+            "q": 351.8284103603252, "q_df": 5, "q_p": 1e-73,
+            "i2_percent": 98.57885268705866,
+            "prediction_interval_analysis_95": [-0.6759548486866233,
+                                                1.7538748148629275],
+            "n_studies": 6}}
+        driver = {
+            "schema": "reviewflow.reproduction.independent_check/1",
+            "measure": "MD", "model": "random", "ci_method": "normal", "k": 6,
+            "r_version": "R version 4.6.1", "metafor_version": "5.0.1",
+            "locale": "en_US.UTF-8",
+            "independent_values": values,
+            "own_r_results": {},
+            "branch_check": {"declared": "d", "uses_196": True,
+                             "normal_196": 1.96, "normal_exact": 1.959963984540054,
+                             "gap": abs(1.96 - 1.959963984540054),
+                             "distinguishable": True},
+            "metafor": {"se": 0.16069959892324454, "hksj_se": None},
+        }
+        (bundle / "specification.json").write_text(
+            __import__("json").dumps(spec), encoding="utf-8")
+        (bundle / "pilot_result.json").write_text(
+            __import__("json").dumps(pilot), encoding="utf-8")
+        (bundle / "analysis_input.csv").write_text("result_id,yi,vi\n1,0.5,0.02\n",
+                                                   encoding="utf-8")
+        (bundle / "r_results.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (bundle / "independent_check.json").write_text(
+            __import__("json").dumps(driver), encoding="utf-8")
+        return bundle
+
+    def test_driver_offset_fails_the_comparison(self):
+        with tempfile.TemporaryDirectory(prefix="rf_a4_driver_") as tmp:
+            good = harness.compare_bundle(self._fake_bundle(Path(tmp) / "good"))
+            assert good["driver_summary"]["n_failed"] == 0, good["driver"]
+            assert harness.verdict(good) == "passed"
+            bad = harness.compare_bundle(
+                self._fake_bundle(Path(tmp) / "bad", pooled_offset=0.01))
+            assert bad["driver_summary"]["n_failed"] > 0, bad["driver"]
+            assert "driver_pooled" in bad["driver_summary"]["failed_items"]
+            assert harness.verdict(bad) == "failed"
+
+    def test_driver_ci_and_tau2_offsets_fail(self):
+        for key, offset in (("ci_low", 0.01), ("tau2", 0.01), ("pi_low", 0.01)):
+            with tempfile.TemporaryDirectory(prefix="rf_a4_driver2_") as tmp:
+                bundle = self._fake_bundle(Path(tmp))
+                path = bundle / "independent_check.json"
+                driver = json.loads(path.read_text(encoding="utf-8"))
+                driver["independent_values"][key] += offset
+                path.write_text(json.dumps(driver), encoding="utf-8")
+                comparison = harness.compare_bundle(bundle)
+                assert harness.verdict(comparison) == "failed", key
+                assert any(item.startswith(f"driver_{key}")
+                           for item in comparison["driver_summary"]["failed_items"]), key
+
+    def test_indistinguishable_branch_fails(self):
+        """分支不可分辨的样本必须判失败，而不是「通过」（报告字段变闸门）。"""
+        with tempfile.TemporaryDirectory(prefix="rf_a4_branch_") as tmp:
+            bundle = self._fake_bundle(Path(tmp))
+            path = bundle / "independent_check.json"
+            driver = json.loads(path.read_text(encoding="utf-8"))
+            driver["branch_check"]["distinguishable"] = False
+            path.write_text(json.dumps(driver), encoding="utf-8")
+            comparison = harness.compare_bundle(bundle)
+            assert comparison["branch"]["distinguishable"] is False
+            assert harness.verdict(comparison) == "failed"
 
 
 # ---------------------------------------------------------------------------

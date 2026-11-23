@@ -114,6 +114,7 @@ def compare_bundle(bundle_dir: Path) -> dict:
     """用纯函数比较器比较 R 写出的结果与保存的试算结果。"""
     from coscreen.reproduction_compare import (
         compare_branch,
+        compare_driver,
         compare_hksj_crosscheck,
         compare_rebuild,
         compare_results,
@@ -124,27 +125,54 @@ def compare_bundle(bundle_dir: Path) -> dict:
     spec = read_json((bundle_dir / "specification.json").read_text(encoding="utf-8"))
     pilot = read_json((bundle_dir / "pilot_result.json").read_text(encoding="utf-8"))
     r_results = (bundle_dir / "r_results.csv").read_text(encoding="utf-8")
-    rows = compare_results(pilot, r_results,
-                           model=spec["design"]["model"],
-                           ci_method=spec["design"]["ci_method"])
+    model = spec["design"]["model"]
+    ci_method = spec["design"]["ci_method"]
+    rows = compare_results(pilot, r_results, model=model, ci_method=ci_method)
+    # The independent driver recomputes the same quantities on a second path;
+    # its values must agree with the bundle's own script, otherwise a drifted
+    # driver would silently still "pass" (审核发现 V4/V6/V7).
+    driver_rows = compare_driver(
+        read_json((bundle_dir / "independent_check.json").read_text(encoding="utf-8")),
+        r_results, model=model, ci_method=ci_method)
     rebuild_rows = []
     rebuild_path = bundle_dir / "rebuild_comparison.csv"
     if rebuild_path.is_file():
         rebuild_rows = compare_rebuild(rebuild_path.read_text(encoding="utf-8"),
                                        (bundle_dir / "analysis_input.csv").read_text(
                                            encoding="utf-8"))
+    driver = read_json((bundle_dir / "independent_check.json").read_text(encoding="utf-8"))
     return {
         "results": rows,
+        "driver": driver_rows,
         "rebuild": rebuild_rows,
         "summary": summarise(rows),
+        "driver_summary": summarise(driver_rows),
         "rebuild_summary": summarise(rebuild_rows) if rebuild_rows else None,
-        "hksj_crosscheck": (compare_hksj_crosscheck(
-            read_json((bundle_dir / "independent_check.json").read_text(encoding="utf-8")),
-            model=spec["design"]["model"])
-            if spec["design"]["ci_method"] == "hksj" else None),
-        "branch": compare_branch(read_json(
-            (bundle_dir / "independent_check.json").read_text(encoding="utf-8"))),
+        "hksj_crosscheck": (compare_hksj_crosscheck(driver, model=model)
+                            if ci_method == "hksj" else None),
+        "branch": compare_branch(driver),
     }
+
+
+def verdict(comparison: dict) -> str:
+    """把比较结果压成一个稳定判定；**驱动器的值参与判定**（复审 V4/V6/V7）。
+
+    ``passed`` 要求：逐项结果无失败、独立驱动重算至少有一项被比较且无失败、
+    分支可分辨（不能靠容差掩盖 1.96 与精确分位数的差异）、重建逐行无失败。
+    """
+    summary = comparison.get("summary") or {}
+    driver = comparison.get("driver_summary") or {}
+    branch = comparison.get("branch") or {}
+    rebuild = comparison.get("rebuild_summary") or {}
+    if summary.get("n_failed", 0) > 0:
+        return "failed"
+    if driver.get("n_failed", 0) > 0 or driver.get("n_compared", 0) == 0:
+        return "failed"
+    if not branch.get("distinguishable"):
+        return "failed"
+    if rebuild and rebuild.get("n_failed", 0) > 0:
+        return "failed"
+    return "passed"
 
 
 def run_r_comparison(bundle: bytes | Path, *, workspace: Path | None = None,
@@ -194,11 +222,8 @@ def run_r_comparison(bundle: bytes | Path, *, workspace: Path | None = None,
             return {"status": "error", "stage": "driver", **driver}
 
         comparison = compare_bundle(bundle_dir)
-        failed = comparison["summary"]["n_failed"] > 0
-        rebuild_failed = bool(comparison["rebuild_summary"]
-                              and comparison["rebuild_summary"]["n_failed"] > 0)
         payload = {
-            "status": "failed" if (failed or rebuild_failed) else "passed",
+            "status": verdict(comparison),
             "analysis": {key: analysis[key] for key in ("status", "returncode")},
             "rebuild": {key: rebuild[key] for key in
                         ("status", "returncode", "reason") if key in rebuild},

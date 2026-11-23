@@ -198,10 +198,6 @@ items <- list(
   tau2 = if (model == "fixed") NA_real_ else tau2, q = q_value,
   q_df = df, i2_percent = i2, pi_low = pi_low, pi_high = pi_high
 )
-recomputed <- lapply(items, function(value) {
-  computed <- own_value(names(items)[[1]])
-  value
-})
 diff_rows <- lapply(names(items), function(item) {
   expected <- own_value(item)
   value <- pretty(items[[item]])

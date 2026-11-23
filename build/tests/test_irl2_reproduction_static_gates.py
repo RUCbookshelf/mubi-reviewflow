@@ -221,22 +221,129 @@ class TestSpecContract:
             assert fragment in source, fragment
 
     def test_verified_profiles_are_fully_qualified(self):
-        """已晋升 profile 必须带 script/R/metafor 版本、容差档与证据引用。"""
+        """已晋升 profile 必须带形状、script/R/metafor 版本、容差档与证据引用。
+
+        条目形状：前 7 项是匹配键 ``(algorithm, measure, model, ci_method,
+        script_version, zero_cell_correction, smd_j)``，后 5 项是
+        ``(r_version, metafor_version, tolerance_profile, evidence_ref,
+        max_relative_difference)``（D2-24：键不得粗于证据形状）。
+        """
         source = REPRO.read_text(encoding="utf-8")
         assert "VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = (" in source
         for entry in reproduction.VERIFIED_PROFILES:
-            assert len(entry) >= 10, entry
+            assert len(entry) == 12, entry
             assert entry[0] == reproduction.PHASE1_ALGORITHM, entry
             assert entry[1] in reproduction.PHASE1_MEASURES, entry
             assert entry[2] in reproduction.PHASE1_MODELS, entry
             assert entry[3] in reproduction.PHASE1_CI_METHODS, entry
             assert entry[4] == reproduction.SCRIPT_VERSION, entry
-            assert entry[5] and entry[6] and entry[7], entry
-            assert entry[8].endswith(".json"), entry
-            float(entry[9])
+            assert entry[5] in {"none", "0.5", "n/a", "mixed"}, entry
+            assert entry[6] in {"exact_gamma_ratio",
+                                "approximate_1_minus_3_over_4df_minus_1",
+                                "reported_g_no_recorrection", "none", "n/a",
+                                "mixed"}, entry
+            if entry[1] == "SMD":
+                assert entry[6] not in {"n/a", "none", "reported_g_no_recorrection",
+                                        "mixed"}, entry
+            else:
+                assert entry[6] == "n/a", entry
+            if entry[1] in {"OR", "RR"}:
+                assert entry[5] in {"none", "0.5"}, entry
+            else:
+                assert entry[5] == "n/a", entry
+            assert entry[7] and entry[8] and entry[9], entry
+            assert entry[10].endswith(".json"), entry
+            float(entry[11])
         # 每条 profile 的证据文件必须存在（晋级引用可追）。
         for entry in reproduction.VERIFIED_PROFILES:
-            assert (REPO / entry[8]).is_file(), entry[8]
+            assert (REPO / entry[10]).is_file(), entry[10]
+
+
+class TestToleranceSingleSource:
+    """主控 D2-26：R 侧与 Python 侧不得各存一张容差表。
+
+    包内 ``run_analysis.R`` 的 ``comparison.csv`` 门槛以前是 R 模板里的本地
+    常量（PM/REML 的 PI 用 ``max(1e-6, 1e-5)``），Python 侧另一张表写 1e-6，
+    同一 item 两张门槛不一致。现在模板只留 ``__TOLERANCE_BLOCK__`` 占位符，
+    渲染时从 ``reproduction_compare.TOLERANCE_PROFILES`` 生成。
+    """
+
+    def test_template_has_no_local_tolerance_constants(self):
+        source = REPRO.read_text(encoding="utf-8")
+        start = source.index("_R_TEMPLATE = r'''")
+        end = source.index("'''\n\n\nSCRIPT_TEMPLATES")
+        template = source[start:end]
+        assert "__TOLERANCE_BLOCK__" in template
+        # R 模板里不得再出现独立的比较门槛常量。
+        for literal in ("tolerance_unstable", "tolerance_ci", "tolerance_pi"):
+            assert literal not in template, literal
+        import re as _re
+
+        # 只检查 comparison 段：数值迭代容差（threshold/tol）不属于比较门槛。
+        comparison_start = template.index("__TOLERANCE_BLOCK__")
+        comparison_end = template.index("digest_lines <- character(0)")
+        comparison = template[comparison_start:comparison_end]
+        numeric = _re.findall(r"1e-[0-9]+", comparison)
+        assert numeric == [], numeric
+
+    def test_rendered_tolerance_matches_python_table(self):
+        from coscreen.reproduction_compare import TOLERANCE_PROFILES, profile_for
+
+        for model in ("fixed", "random", "random_pm", "random_reml"):
+            for ci in ("normal", "hksj"):
+                script = reproduction.render_script("MD", model, ci, 5)
+                for item in ("pooled", "ci_low", "ci_high", "tau2", "q", "i2_percent",
+                             "pi_low", "pi_high"):
+                    profile = profile_for(item, model, ci)
+                    tolerance = TOLERANCE_PROFILES[profile]
+                    assert f"{item} = {tolerance['abs']!r}" in script, (model, ci, item)
+                    assert f"{item} = {tolerance['rel']!r}" in script, (model, ci, item)
+                    assert f'{item} = "{profile}"' in script, (model, ci, item)
+
+    def test_pm_and_reml_prediction_interval_inherit_estimator_root(self):
+        """PM/REML 的 PI 用估计器根档（不再是只有 4% 余量的 1e-6）。"""
+        from coscreen.reproduction_compare import profile_for
+
+        for model in ("random_pm", "random_reml"):
+            for ci in ("normal", "hksj"):
+                assert profile_for("pi_low", model, ci) == "estimator_root"
+                assert profile_for("pi_high", model, ci) == "estimator_root"
+        for model in ("fixed", "random"):
+            assert profile_for("pi_low", model, "normal") == "prediction_interval"
+
+    def test_python_compare_results_uses_same_profile_for_pi(self):
+        """Python 比较器对 PI 的分档与 R 侧同源（旧代码硬写 prediction_interval）。"""
+        from coscreen import reproduction_compare as compare
+
+        pilot = {"reviewflow_result": {
+            "pooled_analysis": 0.5, "ci_analysis_low": 0.2, "ci_analysis_high": 0.8,
+            "tau2": 0.15, "q": 10.0, "q_df": 5, "q_p": 0.07, "i2_percent": 50.0,
+            "prediction_interval_analysis_95": [0.0, 1.0], "n_studies": 6}}
+        text = ("item,value_analysis,value_display,method,r_reference_analysis,"
+                "r_reference_display,r_reference_method,notes\n"
+                f"pi_low,{0.0!r},,m,,,,\npi_high,{1.0!r},,m,,,,\n")
+        rows = {row["item"]: row for row in compare.compare_results(
+            pilot, text, model="random_pm", ci_method="normal")}
+        assert rows["pi_low"]["tolerance_profile"] == "estimator_root"
+        assert rows["pi_low"]["tolerance_rel"] == 1e-5
+
+
+class TestPMPredictionIntervalMargin:
+    """PM 的 PI 不再依赖 1e-6 的窄余量（实测最坏 9.6e-7，只差 4%）。"""
+
+    def test_pm_normal_prediction_interval_has_wide_margin(self):
+        import json
+
+        evidence = (REPO / "build" / "tests" / "fixtures" / "irl2" / "r-evidence"
+                    / "pm-normal.json")
+        payload = json.loads(evidence.read_text(encoding="utf-8"))
+        items = {row["item"]: row for row in payload["items"]}
+        for item in ("pi_low", "pi_high"):
+            row = items[item]
+            assert row["tolerance_profile"] == "estimator_root", item
+            # 余量 = 门槛 / 实测；放宽后必须 >= 10x（此前 1e-6 / 9.6e-7 = 1.04x）。
+            margin = row["tolerance_rel"] / row["rel_diff"]
+            assert margin >= 10, (item, margin, row["rel_diff"])
 
 
 def _find_rscript() -> str | None:

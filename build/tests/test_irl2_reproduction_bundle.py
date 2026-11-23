@@ -108,9 +108,11 @@ class SupportLevelTests(_DbCase):
         """把该 profile 临时登记进已验证表，完整运行才升为 ``reproducible_pilot``。"""
         run = _run_from_db(self.db)
         assessment = reproduction.assess_run(run)
+        shape = reproduction.run_shape(run)
         key = (assessment["algorithm_version"], assessment["measure"],
                assessment["model"], assessment["ci_method"],
-               reproduction.SCRIPT_VERSION)
+               reproduction.SCRIPT_VERSION, shape["zero_cell_correction"],
+               shape["smd_j"])
         saved = reproduction.VERIFIED_PROFILES
         try:
             reproduction.VERIFIED_PROFILES = (key,)
@@ -215,6 +217,7 @@ class SupportLevelTests(_DbCase):
         spec = json.loads(plan["bundle_files"]["specification.json"])
         self.assertFalse(spec["run"]["scope_verified"])
         self.assertFalse(spec["run"]["project_id_present"])
+        self.assertEqual("", spec["run"]["task_ref"])
 
     def test_unsupported_language_rejected(self):
         run = _run_from_db(self.db)
@@ -458,9 +461,11 @@ class MutationGuardTests(_DbCase):
         assessment = reproduction.assess_run(run)
         self.assertEqual("absent", assessment["digest_status"])
         self.assertEqual("partial", assessment["input_status"])
+        shape = reproduction.run_shape(run)
         key = (assessment["algorithm_version"], assessment["measure"],
                assessment["model"], assessment["ci_method"],
-               reproduction.SCRIPT_VERSION)
+               reproduction.SCRIPT_VERSION, shape["zero_cell_correction"],
+               shape["smd_j"])
         saved = reproduction.VERIFIED_PROFILES
         try:
             reproduction.VERIFIED_PROFILES = (key,)
@@ -509,6 +514,163 @@ class MutationGuardTests(_DbCase):
             self.assertIn(repr(float(saved[key])), json.dumps(mirror[key]))
         self.assertEqual(saved["tau2"], mirror["tau2"])
         self.assertEqual(saved["effects"], mirror["effects"])
+
+
+class ShapeGranularityTests(_DbCase):
+    """复审 FAIL-2 / 主控 D2-24：晋升的粒度不得粗于证据形状。
+
+    近似 J 的 SMD、无零格的 OR/RR 都曾以「可复现本次试算」晋级却引用另一形状
+    的证据。这里从产品入口（``support_level``）逐形状钉住：错形状回落
+    ``r_starter``、同形状证据才晋升。
+    """
+
+    def _smd_run(self, *, approximate: bool) -> dict:
+        db = os.path.join(self._tmp.name, "smd_%s.db" % ("approx" if approximate else "exact"))
+        init_db(db)
+        with closing(_connect(db)) as conn, conn:
+            for i in (1, 2, 3):
+                conn.execute("INSERT INTO review_studies(id,label) VALUES (?,?)",
+                             (f"d{i}", f"D{i}"))
+                conn.execute("INSERT INTO articles(zotero_key,title) VALUES (?,?)",
+                             (f"dk{i}", f"T{i}"))
+                conn.execute("INSERT INTO review_reports(zotero_key,study_id) VALUES (?,?)",
+                             (f"dk{i}", f"d{i}"))
+        arms = [(10, 10.0, 2.0, 10, 8.0, 2.0), (12, 11.0, 2.4, 12, 9.0, 2.1),
+                (30, 12.0, 3.0, 28, 10.5, 2.7)]
+        for i, arm in enumerate(arms, 1):
+            if approximate:
+                effect = review_analysis.continuous_effect(*arm, "SMD")
+                review_analysis.save_effect(
+                    db, f"d{i}", "C", "O", "T", "SMD", effect["estimate"],
+                    effect["se"], f"dk{i}",
+                    {"effect_direction": "first_vs_second", "n_t": arm[0],
+                     "mean_t": arm[1], "sd_t": arm[2], "n_c": arm[3],
+                     "mean_c": arm[4], "sd_c": arm[5]},
+                    entry_method="continuous arms")
+            else:
+                from coscreen.smd_contract import calculate_hedges_g
+                effect = calculate_hedges_g(
+                    "independent_summary_stats",
+                    {"n_t": arm[0], "mean_t": arm[1], "sd_t": arm[2],
+                     "n_c": arm[3], "mean_c": arm[4], "sd_c": arm[5]},
+                    effect_direction="first_vs_second")
+                review_analysis.save_effect(db, f"d{i}", "C", "O", "T", "SMD",
+                                            effect["estimate"], effect["se"],
+                                            f"dk{i}", effect["input_data"],
+                                            entry_method=effect["entry_method"])
+        return _run_from_db(db, {"comparison": "C", "outcome": "O", "timepoint": "T",
+                                 "measure": "SMD", "model": "random_reml",
+                                 "ci_method": "normal"})
+
+    def _binary_run(self, db_name: str, measure: str, corrected: bool) -> dict:
+        db = os.path.join(self._tmp.name, db_name)
+        init_db(db)
+        with closing(_connect(db)) as conn, conn:
+            for i in (1, 2, 3, 4):
+                conn.execute("INSERT INTO review_studies(id,label) VALUES (?,?)",
+                             (f"b{i}", f"B{i}"))
+                conn.execute("INSERT INTO articles(zotero_key,title) VALUES (?,?)",
+                             (f"bk{i}", f"T{i}"))
+                conn.execute("INSERT INTO review_reports(zotero_key,study_id) VALUES (?,?)",
+                             (f"bk{i}", f"b{i}"))
+        plain = [(5, 20, 3, 18), (8, 25, 4, 21), (11, 30, 7, 28), (6, 22, 2, 20)]
+        zeroed = [(0, 20, 5, 15), (2, 20, 3, 17), (1, 25, 4, 25)]
+        if corrected:
+            from coscreen.zero_cell_effects import calculate_zero_cell_effect
+            for i, table in enumerate(zeroed, 1):
+                result = calculate_zero_cell_effect(*table, measure, 0.5,
+                                                    source_key=f"bk{i}")
+                review_analysis.save_effect(db, f"b{i}", "C", "O", "T", measure,
+                                            result["estimate"], result["se"],
+                                            f"bk{i}", result,
+                                            entry_method="zero_cell_binary")
+        else:
+            for i, (a, n1, c, n2) in enumerate(plain, 1):
+                review_analysis.save_arm_effect(
+                    db, f"b{i}", "C", "O", "T", measure, f"bk{i}",
+                    {"events_t": a, "total_t": n1, "events_c": c, "total_c": n2},
+                    effect_direction="first_vs_second")
+        return _run_from_db(db, {"comparison": "C", "outcome": "O", "timepoint": "T",
+                                 "measure": measure, "model": "random",
+                                 "ci_method": "hksj"})
+
+    def test_smd_approximate_j_uses_its_own_evidence_not_the_exact_one(self):
+        exact = self._smd_run(approximate=False)
+        approx = self._smd_run(approximate=True)
+        exact_plan = reproduction.build_plan(exact, "r", "task-1")
+        approx_plan = reproduction.build_plan(approx, "r", "task-1")
+        self.assertEqual({"zero_cell_correction": "n/a",
+                          "smd_j": "exact_gamma_ratio"},
+                         exact_plan["verification"]["shape"])
+        self.assertEqual({"zero_cell_correction": "n/a",
+                          "smd_j": "approximate_1_minus_3_over_4df_minus_1"},
+                         approx_plan["verification"]["shape"])
+        self.assertEqual("smd-exact-reml.json",
+                         exact_plan["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        self.assertEqual("smd-approx-reml.json",
+                         approx_plan["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        self.assertEqual("reproducible_pilot", exact_plan["support_level"])
+        self.assertEqual("reproducible_pilot", approx_plan["support_level"])
+
+    def test_smd_shape_without_matching_evidence_stays_r_starter(self):
+        """把近似 J 的晋升临时撤掉：近似 J 运行必须回落 ``r_starter``。"""
+        run = self._smd_run(approximate=True)
+        saved = reproduction.VERIFIED_PROFILES
+        try:
+            reproduction.VERIFIED_PROFILES = tuple(
+                entry for entry in saved
+                if not (entry[1] == "SMD"
+                        and entry[6] == "approximate_1_minus_3_over_4df_minus_1"))
+            level, reasons = reproduction.support_level(run)
+            self.assertEqual("r_starter", level)
+            self.assertIn("profile_not_verified", {r["code"] for r in reasons})
+        finally:
+            reproduction.VERIFIED_PROFILES = saved
+
+    def test_uncorrected_or_uses_no_zero_cell_evidence(self):
+        corrected = self._binary_run("or_zero.db", "OR", True)
+        plain = self._binary_run("or_plain.db", "OR", False)
+        corrected_plan = reproduction.build_plan(corrected, "r", "task-1")
+        plain_plan = reproduction.build_plan(plain, "r", "task-1")
+        self.assertEqual("0.5", corrected_plan["verification"]["shape"]
+                         ["zero_cell_correction"])
+        self.assertEqual("none", plain_plan["verification"]["shape"]
+                         ["zero_cell_correction"])
+        self.assertEqual("or-zero-cell-dl-hksj.json",
+                         corrected_plan["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        self.assertEqual("or-no-zero-cell-dl-hksj.json",
+                         plain_plan["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        self.assertEqual("reproducible_pilot", plain_plan["support_level"])
+
+    def test_uncorrected_or_without_evidence_stays_r_starter(self):
+        run = self._binary_run("or_plain2.db", "OR", False)
+        saved = reproduction.VERIFIED_PROFILES
+        try:
+            reproduction.VERIFIED_PROFILES = tuple(
+                entry for entry in saved
+                if not (entry[1] == "OR" and entry[5] == "none"))
+            level, reasons = reproduction.support_level(run)
+            self.assertEqual("r_starter", level)
+            self.assertIn("profile_not_verified", {r["code"] for r in reasons})
+        finally:
+            reproduction.VERIFIED_PROFILES = saved
+            # 反向：带零格校正的旧条目不得被无零格的运行借用（原复审缺陷）。
+            cross = [entry for entry in saved
+                     if entry[1] == "OR" and entry[5] == "0.5"]
+            self.assertTrue(cross, "the OR+0.5 promotions must still exist")
+
+    def test_mixed_zero_cell_shapes_never_promote(self):
+        """同一运行里既有零格校正又有无校正行：``mixed`` 形状不匹配任何键。"""
+        run = self._binary_run("or_mixed.db", "OR", True)
+        effects = run["input_snapshot"]["effects"]
+        # 把最后一行改为「无校正」（仍可导出），形状变成 mixed。
+        effects[-1]["input_data"] = {
+            "events_t": 5, "total_t": 20, "events_c": 3, "total_c": 18,
+            "effect_direction": "first_vs_second"}
+        self.assertEqual("mixed", reproduction.run_shape(run)["zero_cell_correction"])
+        level, reasons = reproduction.support_level(run)
+        self.assertEqual("r_starter", level)
+        self.assertIn("profile_not_verified", {r["code"] for r in reasons})
 
 
 if __name__ == "__main__":

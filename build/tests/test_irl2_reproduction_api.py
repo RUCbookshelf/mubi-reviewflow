@@ -36,7 +36,7 @@ os.environ["REVIEWFLOW_MODE"] = "server"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from coscreen import db as db_mod  # noqa: E402
-from coscreen import review_analysis, tasks as tasks_mod  # noqa: E402
+from coscreen import reproduction, review_analysis, tasks as tasks_mod  # noqa: E402
 from coscreen.analysis_storage import save_analysis_run  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as backend_main  # noqa: E402
@@ -122,14 +122,14 @@ class ReproductionApiTests(unittest.TestCase):
                     "can_download", "verification"):
             self.assertIn(key, payload)
         self.assertEqual("r", payload["language"])
-        # 该用例的 OR profile 未晋升时是 r_starter；晋升后升为
-        # reproducible_pilot 且 verification 指向证据文件。
-        self.assertIn(payload["support_level"], {"r_starter", "reproducible_pilot"})
-        if payload["support_level"] == "r_starter":
-            self.assertIsNone(payload["verification"])
-        else:
-            self.assertEqual("verified", payload["verification"]["status"])
-            self.assertTrue(payload["verification"]["evidence_ref"].endswith(".json"))
+        # 该用例是 MD / DL / normal（零格与 J 形状均为 n/a），已有同形状证据，
+        # 因此精确期望 ``reproducible_pilot``（不再接受「晋升前后都成立」）。
+        self.assertEqual("reproducible_pilot", payload["support_level"])
+        self.assertEqual("verified", payload["verification"]["status"])
+        self.assertEqual("dl-normal.json",
+                         payload["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        self.assertEqual({"zero_cell_correction": "n/a", "smd_j": "n/a"},
+                         payload["verification"]["shape"])
         self.assertTrue(payload["can_download"])
         self.assertEqual("reviewflow.reproduction.r.v1", payload["script_version"])
         self.assertIn("metafor", payload["script"])
@@ -177,12 +177,21 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(404, response.status_code)
 
     def test_non_participant_cannot_read(self):
+        """非参与者被既有鉴权闸挡住：精确断言 403（不泄露运行存在性）。
+
+        实际实现经 ``_task_or_404`` 判「非参与者」返回 403「当前账号不是该任务
+        的参与者」；此前的 ``assertIn((403, 404))`` 过宽（复审建议-10），这里钉住
+        唯一期望值，同时确认不返回运行内容。
+        """
         task = self._new_task(self.owner, "irl2-scope")
         self._seed(task, self.owner)
         run_id = self._create_run(task, self.owner)
         response = self._preview(task, run_id, self.other)
-        self.assertIn(response.status_code, (403, 404))
-        self.assertNotEqual(200, response.status_code)
+        self.assertEqual(403, response.status_code, response.text)
+        self.assertNotIn("script", response.json())
+        bundle = self._bundle(task, run_id, self.other)
+        self.assertEqual(403, bundle.status_code, bundle.text)
+        self.assertNotEqual(b"PK", bundle.content[:2])
 
     def test_run_is_invisible_inside_another_users_task(self):
         """筛选员库物理隔离：同一 run_id 在他人任务里查不到（不泄露存在性）。"""
@@ -422,7 +431,7 @@ class ReproductionApiTests(unittest.TestCase):
                          response.headers["x-package-sha256"])
         self.assertEqual(str(len(response.content)), response.headers["content-length"])
         self.assertIn(response.headers["x-reproduction-support-level"],
-                      {"r_starter", "reproducible_pilot"})
+                      {"reproducible_pilot"})
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             names = set(archive.namelist())
             self.assertEqual(
@@ -432,10 +441,49 @@ class ReproductionApiTests(unittest.TestCase):
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual("reviewflow.reproduction.bundle/1", manifest["schema"])
             self.assertEqual(run_id, manifest["run"]["run_id"])
-            self.assertEqual(task, manifest["task"]["task_id"])
+            self.assertEqual(reproduction.task_ref(task), manifest["task"]["task_ref"])
+            self.assertNotIn("task_id", manifest["task"])
             for entry in manifest["files"]:
                 self.assertEqual(hashlib.sha256(archive.read(entry["path"])).hexdigest(),
                                  entry["sha256"], entry["path"])
+            # 包内任何文件都不得出现任务名（D2-23）：任务 slug 直接由用户填写的
+            # 任务名派生，因此它同样属于任务名。
+            self.assertNotIn(task.encode("utf-8"), response.content)
+            self.assertNotIn(task.encode("utf-8"),
+                             archive.read("manifest.json") + archive.read(
+                                 "specification.json") + archive.read("README.md"))
+            spec = json.loads(archive.read("specification.json"))
+            self.assertEqual(reproduction.task_ref(task), spec["run"]["task_ref"])
+            self.assertNotIn("project_id", spec["run"])
+            self.assertTrue(spec["run"]["project_id_replaced"])
+
+    def test_bundle_never_leaks_a_chinese_task_name(self):
+        """醒目中文任务名：全量扫描包内每个文件，逐字节断言零出现（D2-23）。"""
+        secret = "高度机密 阿尔茨海默 试验"
+        task = self._new_task(self.owner, secret)
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        preview = self._preview(task, run_id, self.owner)
+        self.assertEqual(200, preview.status_code, preview.text)
+        # 预览本身是对已鉴权调用者的回显，允许出现任务标识；下载包不允许。
+        response = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, response.status_code, response.text)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            names = archive.namelist()
+            self.assertTrue(names)
+            raw_secret_variants = {secret, secret.replace(" ", ""), task}
+            for name in names:
+                payload = archive.read(name)
+                for variant in raw_secret_variants:
+                    self.assertNotIn(variant.encode("utf-8"), payload,
+                                     f"{name} leaks the task name")
+                text = payload.decode("utf-8-sig", errors="replace")
+                for variant in raw_secret_variants:
+                    self.assertNotIn(variant, text, f"{name} leaks the task name")
+        # README 明写任务引用是哈希，且任务名不进包。
+        readme = zipfile.ZipFile(io.BytesIO(response.content)).read("README.md").decode()
+        self.assertIn("task names never appear in this bundle", readme)
+        self.assertIn(reproduction.task_ref(task), readme)
 
     def test_specification_is_identical_across_two_downloads(self):
         """``specification.json`` 与内容摘要跨次稳定；ZIP 字节只随 generated_at 变。"""
