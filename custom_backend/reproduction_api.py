@@ -106,6 +106,11 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
             "files": plan["files"],
             "can_download": plan["can_download"],
             "verification": plan["verification"],
+            "rebuild": {
+                "script_version": plan["rebuild_script_version"],
+                "available": plan["rebuild_script_version"] is not None,
+                "rows": plan["rebuild_rows"],
+            },
         }
         return Response(
             content=json.dumps(payload, ensure_ascii=False,

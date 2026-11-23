@@ -122,8 +122,14 @@ class ReproductionApiTests(unittest.TestCase):
                     "can_download", "verification"):
             self.assertIn(key, payload)
         self.assertEqual("r", payload["language"])
-        self.assertEqual("r_starter", payload["support_level"])
-        self.assertIsNone(payload["verification"])
+        # 该用例的 OR profile 未晋升时是 r_starter；晋升后升为
+        # reproducible_pilot 且 verification 指向证据文件。
+        self.assertIn(payload["support_level"], {"r_starter", "reproducible_pilot"})
+        if payload["support_level"] == "r_starter":
+            self.assertIsNone(payload["verification"])
+        else:
+            self.assertEqual("verified", payload["verification"]["status"])
+            self.assertTrue(payload["verification"]["evidence_ref"].endswith(".json"))
         self.assertTrue(payload["can_download"])
         self.assertEqual("reviewflow.reproduction.r.v1", payload["script_version"])
         self.assertIn("metafor", payload["script"])
@@ -189,7 +195,162 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(404, response.status_code)
         self.assertEqual("analysis_run_not_found", response.json()["detail"]["error_code"])
 
+    def test_read_only_team_member_can_preview_and_download(self):
+        """团队角色范围：被邀请的只读成员可预览/下载，但看不到属主私人运行。"""
+        from coscreen import task_collaboration as collab
+
+        task = self._new_task(self.owner, "irl2-team")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        info = tasks_mod.find_task(task, backend_main.DATA_DIR)
+        store = collab.shared_store_path(info.dir)
+        collab.grant_role(store, actor_user_id=self.owner["user_id"],
+                          user_id=self.other["user_id"], role="coder",
+                          task_id=task)
+        # 属主私人的筛选员库仍隔离：成员看不到属主的 run。
+        blocked = self._preview(task, run_id, self.other)
+        self.assertEqual(404, blocked.status_code)
+        # 成员自己的运行在属主端点仍可读（团队可见性），下载同一权限。
+        self._seed(task, self.other)
+        own_run = self._create_run(task, self.other)
+        visible = self._preview(task, own_run, self.other)
+        self.assertEqual(200, visible.status_code, visible.text)
+        bundle = self._bundle(task, own_run, self.other)
+        self.assertEqual(200, bundle.status_code)
+        self.assertEqual(own_run, bundle.headers["x-reproduction-run-id"])
+
     # -- error envelopes ----------------------------------------------------
+    def test_corrupt_snapshot_report_replay_is_409(self):
+        """P1①：损坏快照经 ``/analysis/report?run_id=`` 回放不得 500。"""
+        task = self._new_task(self.owner, "irl2-corrupt-report")
+        seeded = self._seed(task, self.owner)
+        run_id = "22222222-3333-4444-5555-666666666666"
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            conn.execute(
+                "INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)",
+                (run_id, "2026-01-01T00:00:00+00:00", json.dumps(dict(SPEC, project_id=task)),
+                 "{broken", json.dumps({"pooled_analysis": 1.0,
+                                        "ci_analysis_low": 0.5,
+                                        "ci_analysis_high": 1.5,
+                                        "effects": []}),
+                 "2.1.5"))
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/report",
+            params={**SPEC, "format": "docx", "run_id": run_id},
+            headers=self.owner["headers"])
+        self.assertEqual(409, response.status_code, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_run_input_unreadable", detail["error_code"])
+        self.assertEqual(["input_snapshot"], detail["params"]["unreadable"])
+
+    def test_non_numeric_estimate_is_409_on_both_endpoints(self):
+        """P1②：效应行 ``estimate`` 非数字时不得 500，降级为 409。"""
+        task = self._new_task(self.owner, "irl2-badnum")
+        seeded = self._seed(task, self.owner)
+        effects = [dict(result_id=str(i), study_id=f"s{i}", source_key="k1",
+                        measure="MD", estimate=1.0, se=0.2,
+                        comparison="C", outcome="O", timepoint="T",
+                        input_data={"effect_direction": "first_vs_second"})
+                   for i in range(1, 4)]
+        effects[1]["estimate"] = "not-a-number"
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            run_id = save_analysis_run(
+                conn, dict(SPEC, project_id=task),
+                {"effects": effects, "n_effects": 3},
+                {"pooled_analysis": 1.0, "ci_analysis_low": 0.5,
+                 "ci_analysis_high": 1.5}, "2.1.5")
+        preview = self._preview(task, run_id, self.owner)
+        self.assertEqual(409, preview.status_code, preview.text)
+        detail = preview.json()["detail"]
+        self.assertEqual("analysis_run_input_unreadable", detail["error_code"])
+        self.assertIn("2", detail["params"]["unreadable_effects"])
+        bundle = self._bundle(task, run_id, self.owner)
+        self.assertEqual(409, bundle.status_code, bundle.text)
+        self.assertEqual("analysis_run_input_unreadable",
+                         bundle.json()["detail"]["error_code"])
+
+    def test_complex_models_return_data_only_bundles_not_500(self):
+        """P0：真实 GLS 与多层 REML 运行必须稳定给 ``data_only`` 包。"""
+        task = self._new_task(self.owner, "irl2-complex")
+        path = self._seed(task, self.owner)["path"]
+        for run_id in (self._create_gls_run(task, path),
+                       self._create_multilevel_run(task, path)):
+            preview = self._preview(task, run_id, self.owner)
+            self.assertEqual(200, preview.status_code, preview.text)
+            payload = preview.json()
+            self.assertEqual("data_only", payload["support_level"])
+            self.assertIsNone(payload["script"])
+            bundle = self._bundle(task, run_id, self.owner)
+            self.assertEqual(200, bundle.status_code, bundle.text)
+            with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+                names = set(archive.namelist())
+                self.assertIn("analysis_input.csv", names)
+                self.assertNotIn("run_analysis.R", names)
+
+    # -- complex-run fixtures (真实保存入口，非手拼 JSON) --------------------
+    def _effect_versions(self, path: Path, result_ids) -> dict:
+        with closing(db_mod._connect(path)) as conn:
+            return {result_id: conn.execute(
+                "SELECT effect_version_id FROM review_effect_versions WHERE result_id=? "
+                "ORDER BY revision DESC LIMIT 1", (result_id,)).fetchone()[0]
+                for result_id in result_ids}
+
+    def _create_gls_run(self, task: str, path: Path) -> str:
+        from coscreen.analysis_storage import set_effect_design
+        from coscreen.dependent_runs import create_dependent_gls_run
+        with closing(db_mod._connect(path)) as conn:
+            result_ids = [row[0] for row in conn.execute(
+                "SELECT result_id FROM review_effects ORDER BY result_id").fetchall()]
+        for index, result_id in enumerate(result_ids, 1):
+            with closing(db_mod._connect(path)) as conn, conn:
+                set_effect_design(conn, result_id, f"c{index}", f"p{index}", "independent")
+        versions = self._effect_versions(path, result_ids)
+        body = {"construct_confirmed": True, "measure": "MD",
+                "effect_refs": [{"result_id": result_id,
+                                 "effect_version_id": versions[result_id]}
+                                for result_id in result_ids],
+                "design_effect_ids": [str(result_id) for result_id in result_ids],
+                "design_matrix": [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+                "design_columns": ["intercept", "grp"]}
+        return create_dependent_gls_run(path, task, body)["run_id"]
+
+    def _create_multilevel_run(self, task: str, path: Path) -> str:
+        from coscreen.analysis_storage import set_effect_design
+        from coscreen.multilevel_runs import create_multilevel_run
+        # 多层 REML 需要至少三个研究各贡献多个效应（同研究同 cluster）。
+        with closing(db_mod._connect(path)) as conn, conn:
+            for index in (1, 2, 3):
+                conn.execute("INSERT OR IGNORE INTO review_studies(id,label) VALUES (?,?)",
+                             (f"ml{index}", f"ML study {index}"))
+                conn.execute("INSERT OR IGNORE INTO articles(zotero_key,title) VALUES (?,?)",
+                             (f"km{index}", f"ML report {index}"))
+                conn.execute("INSERT OR IGNORE INTO review_reports(zotero_key,study_id) "
+                             "VALUES (?,?)", (f"km{index}", f"ml{index}"))
+        for index, arms in ((1, 2), (2, 2), (3, 1)):
+            for arm in range(1, arms + 1):
+                # 同一研究的不同效应必须落在不同层（comparison），否则会被
+                # save_effect 的「同层覆盖」语义替换掉。
+                review_analysis.save_effect(
+                    path, f"ml{index}", f"C{index}-{arm}", "O", "T", "MD",
+                    1.0 + 0.2 * index + 0.1 * arm, 0.2, f"km{index}",
+                    {"effect_direction": "first_vs_second"}, entry_method="manual")
+        with closing(db_mod._connect(path)) as conn:
+            result_ids = [row[0] for row in conn.execute(
+                "SELECT result_id FROM review_effects WHERE study_id LIKE 'ml%' "
+                "ORDER BY result_id").fetchall()]
+        for result_id in result_ids:
+            with closing(db_mod._connect(path)) as conn, conn:
+                study = conn.execute("SELECT study_id FROM review_effects WHERE result_id=?",
+                                     (result_id,)).fetchone()[0]
+                set_effect_design(conn, result_id, study, study, "shared sample within study")
+        versions = self._effect_versions(path, result_ids)
+        body = {"construct_confirmed": True, "measure": "MD",
+                "effect_refs": [{"result_id": result_id,
+                                 "effect_version_id": versions[result_id]}
+                                for result_id in result_ids],
+                "moderators": [], "inference": {}}
+        return create_multilevel_run(path, task, body)["run_id"]
+
     def test_scope_mismatch_is_409(self):
         task = self._new_task(self.owner, "irl2-mismatch")
         seeded = self._seed(task, self.owner)
@@ -260,7 +421,8 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(response.content).hexdigest(),
                          response.headers["x-package-sha256"])
         self.assertEqual(str(len(response.content)), response.headers["content-length"])
-        self.assertEqual("r_starter", response.headers["x-reproduction-support-level"])
+        self.assertIn(response.headers["x-reproduction-support-level"],
+                      {"r_starter", "reproducible_pilot"})
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             names = set(archive.namelist())
             self.assertEqual(

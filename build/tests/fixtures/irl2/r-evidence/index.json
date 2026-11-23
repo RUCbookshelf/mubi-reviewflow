@@ -1,0 +1,244 @@
+{
+  "schema": "reviewflow.reproduction.evidence-index/1",
+  "generated_at": "2026-11-23T15:53:20.006093+00:00",
+  "cases": [
+    {
+      "case": "fixed-normal",
+      "path": "fixed-normal.json",
+      "sha256": "9fa2dca3f2d074830f3e6110d41a0f188faa650a4bcf2527f4a8df4b42664e60",
+      "status": "passed",
+      "summary": {
+        "n_rows": 9,
+        "n_compared": 8,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 2.7755575615628914e-17,
+        "max_rel_diff": 2.070455658813546e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "dl-normal",
+      "path": "dl-normal.json",
+      "sha256": "e485abe023bb18b684ab3d81e59a9393cc8b31e70d4ba7a3d3b1161f5d5530fb",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 9.582550444261162e-88,
+        "max_rel_diff": 1.3553038121063604e-14,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "pm-normal",
+      "path": "pm-normal.json",
+      "sha256": "17ff85dd7104fc17f3ba73b97ce7d8b751b78f2bc98b37fe4d3028d86342e85c",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 8.807641995733917e-07,
+        "max_rel_diff": 1.5388910934191034e-06,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "reml-normal",
+      "path": "reml-normal.json",
+      "sha256": "6aa70b4d1b77502baa53b0c4c5acf206939d2e065e9dae90e5dde1f05bcd9407",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 1.0229226798941227e-08,
+        "max_rel_diff": 1.775300704595013e-08,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "dl-hksj",
+      "path": "dl-hksj.json",
+      "sha256": "860550ecddfe234567b3ffa6c1196646aa1248189f6967c7f7a067b3b479a586",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 1.3553038121063604e-14,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "pm-hksj",
+      "path": "pm-hksj.json",
+      "sha256": "66aca02b339820f0995e2c0e97b569a00d488ac610e26f50a7115f0558077aaf",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 7.558775572125143e-07,
+        "max_rel_diff": 1.2116744598887023e-06,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "reml-hksj",
+      "path": "reml-hksj.json",
+      "sha256": "b005f404ae70bf22eaa660c78fcc58bb3d84671820598596fe3b26fb222535af",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 8.775669968486e-09,
+        "max_rel_diff": 1.4108691001668623e-08,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "smd-exact-reml",
+      "path": "smd-exact-reml.json",
+      "sha256": "8bf06afd189a34f2ac1b90c6837df40c7390bc1c91ead2f152016a9e84ca12c2",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 3.8231825170708616e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "smd-approx-reml",
+      "path": "smd-approx-reml.json",
+      "sha256": "98ab3d328dbd89ffcb4da59a4e459712e1ea0d733d4d8a8c90c97ab4b6596786",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 1.911559527203456e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "or-zero-cell-dl-hksj",
+      "path": "or-zero-cell-dl-hksj.json",
+      "sha256": "f60e51a1b4e2855b6c41b496bffa27396d12d83d505ed0ade4d9c60eefd6fa8c",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.7037617196781995e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "or-zero-cell-pm-normal",
+      "path": "or-zero-cell-pm-normal.json",
+      "sha256": "f4bd4b923e96d3f6c9d77ef8ac274a278bcadbfbef831785d536dae17241ad56",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.7037617196781995e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "rr-zero-cell-reml-normal",
+      "path": "rr-zero-cell-reml-normal.json",
+      "sha256": "c0114c45d695069dd9bb7d39b798c5e3d806051df997dc61b509bd0fd92b7711",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 7.928768752663018e-12,
+        "max_rel_diff": 1.67984611310037e-12,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "md-summary-arms-reml",
+      "path": "md-summary-arms-reml.json",
+      "sha256": "2ff29aa8007126923fd4e8953b3be8c112acc5ff856007b5f4a231c5e8fce8d9",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 2.5010384293566363e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    },
+    {
+      "case": "cjk-md-reml",
+      "path": "cjk-md-reml.json",
+      "sha256": "288b319be414ef0f429dfa6099c52451e60d98d6abe0e4e3bbf10ca9eee610ee",
+      "status": "passed",
+      "summary": {
+        "n_rows": 11,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.876119536254981e-16,
+        "passed": true,
+        "failed_items": [],
+        "not_comparable_items": []
+      }
+    }
+  ]
+}

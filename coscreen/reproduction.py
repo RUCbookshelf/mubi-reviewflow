@@ -62,10 +62,40 @@ PHASE1_MEASURES = frozenset({"SMD", "MD", "OR", "RR"})
 PHASE1_MODELS = frozenset({"fixed", "random", "random_pm", "random_reml"})
 PHASE1_CI_METHODS = frozenset({"normal", "hksj"})
 
-#: 已验证 profile 注册表。键 = (algorithm_version, measure, model, ci_method,
-#: script_version, r_version, metafor_version, tolerance_profile)。
-#: **本阶段为空表**：只有 A4 独立 R 对照记录通过并经主控确认后才晋升。
+#: 已验证 profile 注册表。每个条目的键是
+#: ``(algorithm_version, measure, model, ci_method, script_version, r_version,
+#: metafor_version, tolerance_profile, evidence_ref, max_relative_difference)``。
+#: 只有配对的 A4 证据文件（``build/tests/fixtures/irl2/r-evidence/``）实测
+#: 通过、且该条目被主控复跑抽检后才会在这里出现；本表**不自动扫描证据目录**。
+#:
+#: **本提交为空表**：通过 A4 对照的 profile 在紧随其后的 `feat(irl-2)` 提交里
+#: 晋升，以便回退时能单独撤回晋级而不牵动修复。条目形状见
+#: ``_verification`` 的说明（前 5 项参与匹配，后 5 项只作引用与说明）。
 VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = ()
+
+#: 效应重建公式注册表（``rebuild_effects.R`` 的逐条口径）。
+#: 键是稳定的公式 id；值为该公式对 ``source_inputs.csv`` 字段的要求与 R 侧实现。
+#: 只有登记在 ``VERIFIED_REBUILD_FORMULAS`` 里的公式才会生成重建脚本，且只有
+#: 通过独立 R 对照（见 ``build/tests/fixtures/irl2/r-evidence/``）后才可登记。
+REBUILD_FORMULAS: dict[str, dict] = {
+    "binary_or_iv": {"measure": "OR", "kind": "binary", "correction": "none"},
+    "binary_rr_iv": {"measure": "RR", "kind": "binary", "correction": "none"},
+    "binary_or_add_half": {"measure": "OR", "kind": "binary", "correction": "0.5"},
+    "binary_rr_add_half": {"measure": "RR", "kind": "binary", "correction": "0.5"},
+    "md_summary_arms": {"measure": "MD", "kind": "summary", "correction": "none"},
+    "smd_exact_j_ls2": {"measure": "SMD", "kind": "summary",
+                        "small_sample_correction": "exact_gamma_ratio",
+                        "variance_method": "metafor_vtype_LS2"},
+    "smd_approx_j_ls2": {"measure": "SMD", "kind": "summary",
+                         "small_sample_correction":
+                             "approximate_1_minus_3_over_4df_minus_1",
+                         "variance_method": "LS2_formula_with_approximate_J"},
+}
+
+#: 已独立对照通过的重建公式 id。**本提交为空表**：通过 A4 对照的公式在紧随
+#: 其后的 `feat(irl-2)` 提交里逐项开通（每个都能追到
+#: ``build/tests/fixtures/irl2/r-evidence/`` 里的重建摘要）。
+VERIFIED_REBUILD_FORMULAS: tuple[str, ...] = ()
 
 #: 输入侧包体保护上限（与 DESIGN §4.2.3 一致）。
 MAX_EFFECTS = 2000
@@ -90,6 +120,7 @@ _FILE_ROLES = {
     "specification.json": "specification",
     "pilot_result.json": "result",
     "run_analysis.R": "script",
+    "rebuild_effects.R": "script",
 }
 
 
@@ -234,16 +265,24 @@ def _effect_scalars_ok(row: dict) -> bool:
         return False
     if not isinstance(row.get("measure"), str) or not row["measure"].strip():
         return False
-    try:
-        estimate = float(row.get("estimate"))
-        se = float(row.get("se"))
-    except (TypeError, ValueError):
-        return False
-    if se <= 0:
-        return False
-    if not (estimate == estimate) or estimate in (float("inf"), float("-inf")):
-        return False
-    return se == se and se not in (float("inf"), float("-inf"))
+    return _effect_scalar_values(row) is not None
+
+
+def _unreadable_effect_ids(effects: list[dict], measure: str | None) -> list[str]:
+    """``estimate/se`` 不足以落到分析尺度的行键（供 409 的 ``unreadable_effects``）。
+
+    与 ``assess_run`` 的 ``partial`` 不同，这里只收「数值本身不可用」的行：
+    ``estimate``/``se`` 非数、非有限、``se<=0``，或比值类度量在 log 尺度上
+    ``estimate<=0``（``math.log`` 会直接抛错）。键缺行另按 ``missing`` 处理，
+    两件事的对外语义不同。
+    """
+    unreadable = []
+    for row in effects:
+        values = _effect_scalar_values(row)
+        if values is None or (measure in _RATIOS and values[0] <= 0):
+            identity = _key_text(row.get("result_id")) or _key_text(row.get("source_key"))
+            unreadable.append(identity or "unknown")
+    return unreadable
 
 
 def _direction_confirmed(effects: list[dict], measure: str) -> bool:
@@ -370,12 +409,20 @@ def assess_run(run: dict) -> dict:
     return assessment
 
 
-def _profile_matches(assessment: dict) -> bool:
+def _profile_entry(assessment: dict) -> tuple[str, ...] | None:
+    """返回匹配的已验证 profile 条目（含证据引用与容差档），无则 ``None``。"""
     if not VERIFIED_PROFILES:
-        return False
+        return None
     key = (assessment.get("algorithm_version"), assessment.get("measure"),
            assessment.get("model"), assessment.get("ci_method"), SCRIPT_VERSION)
-    return any(tuple(candidate[:5]) == key for candidate in VERIFIED_PROFILES)
+    for candidate in VERIFIED_PROFILES:
+        if tuple(candidate[:5]) == key:
+            return candidate
+    return None
+
+
+def _profile_matches(assessment: dict) -> bool:
+    return _profile_entry(assessment) is not None
 
 
 def _reason(code: str, detail: str) -> dict:
@@ -477,6 +524,22 @@ def _analysis_effect(row: dict, measure: str) -> float:
     return math.log(estimate) if measure in _RATIOS else estimate
 
 
+def _effect_scalar_values(row: dict) -> tuple[float, float] | None:
+    """把一行的 ``estimate/se`` 解析成有限浮点；不可读返回 ``None``。
+
+    ``assess_run`` 与包体渲染共用这一入口：判定为 ``partial`` 的行若仍被渲染，
+    会在 CSV/脚本里生成 ``nan``/``inf`` 或直接抛类型错误（复算端点 500）。
+    """
+    try:
+        estimate = float(row.get("estimate"))
+        se = float(row.get("se"))
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(estimate) and math.isfinite(se)) or se <= 0:
+        return None
+    return estimate, se
+
+
 def _input_data(row: dict) -> dict:
     data = row.get("input_data")
     return data if isinstance(data, dict) else {}
@@ -494,38 +557,65 @@ _INPUT_FIELDS = {
     "correction": "correction",
 }
 
+#: 提取模板把字段放在 ``input_data["values"]``；零格计算器放在
+#: ``input_data["original_counts"]``。两处都要看，否则模板行与零格行会被
+#: 误判成 ``no_raw_inputs``（重建脚本就不会生成）。
+_NESTED_INPUT_KEYS = ("values", "original_counts")
+
+
+def _nested_input(data: dict, key: str) -> object:
+    """按顶层 → 嵌套(``values``/``original_counts``) → ``estimated_summary_arms`` 取值。"""
+    if key in data:
+        return data.get(key)
+    for nested_key in _NESTED_INPUT_KEYS:
+        nested = data.get(nested_key)
+        if isinstance(nested, dict) and key in nested:
+            return nested.get(key)
+    arms = data.get("estimated_summary_arms")
+    if isinstance(arms, dict) and key in arms:
+        return arms.get(key)
+    return None
+
+
+def _field_present(value: object) -> bool:
+    return value is not None and not (isinstance(value, str) and not value.strip())
+
+
+def _source_values(row: dict) -> dict:
+    data = _input_data(row)
+    return {column: _nested_input(data, key) for column, key in _INPUT_FIELDS.items()}
+
+
+def _source_status(row: dict) -> str:
+    data = _input_data(row)
+    values = _source_values(row)
+    arms = data.get("estimated_summary_arms")
+    arms = arms if isinstance(arms, dict) else {}
+    binary = all(_field_present(values[key]) for key in
+                 ("events_t", "total_t", "events_c", "total_c"))
+    continuous = all(_field_present(values[key]) for key in
+                     ("n_t", "mean_t", "sd_t", "n_c", "mean_c", "sd_c"))
+    if not continuous and all(_field_present(arms.get(key)) for key in
+                              ("n_t", "mean_t", "sd_t", "n_c", "mean_c", "sd_c")):
+        continuous = True
+    reported = any(_field_present(data.get(key)) for key in
+                   ("estimate_reported", "ci_low", "ci_high", "p", "hr", "r"))
+    if binary:
+        return "arm_counts_present"
+    if continuous:
+        return "summary_arms_present"
+    if reported:
+        return "reported_effect_only"
+    return "no_raw_inputs"
+
 
 def _source_row(run_id: str, row: dict) -> list[object]:
     data = _input_data(row)
-    arms = data.get("estimated_summary_arms")
-    arms = arms if isinstance(arms, dict) else {}
     metadata = data.get("estimator_metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
-    values = {}
-    for column, key in _INPUT_FIELDS.items():
-        if key in data:
-            values[column] = data.get(key)
-        elif key in arms:
-            values[column] = arms.get(key)
-        else:
-            values[column] = None
-    binary = all(data.get(key) is not None
-                 for key in ("events_t", "total_t", "events_c", "total_c"))
-    continuous = all(data.get(key) is not None
-                     for key in ("n_t", "mean_t", "sd_t", "n_c", "mean_c", "sd_c"))
-    if not continuous and all(arms.get(key) is not None
-                              for key in ("n_t", "mean_t", "sd_t", "n_c", "mean_c", "sd_c")):
-        continuous = True
-    reported = any(data.get(key) is not None for key in
-                   ("estimate_reported", "ci_low", "ci_high", "p", "hr", "r"))
-    if binary:
-        status = "arm_counts_present"
-    elif continuous:
-        status = "summary_arms_present"
-    elif reported:
-        status = "reported_effect_only"
-    else:
-        status = "no_raw_inputs"
+    values = _source_values(row)
+    status = _source_status(row)
+    arms = data.get("estimated_summary_arms")
     consumed = set(_INPUT_FIELDS.values()) | {"estimator_metadata", "effect_direction",
                                               "estimated_summary", "estimated_summary_arms"}
     extra = {key: value for key, value in data.items() if key not in consumed}
@@ -609,6 +699,54 @@ _DATA_DICTIONARY = (
      "none", "Remaining input keys, verbatim, so nothing is dropped."),
 )
 
+#: ``source_inputs.csv`` 的逐列说明（除上面已列出的三列外全部覆盖）。
+#: 40 列全部有字典行，避免「字典只解释 3 列」的合同偏差。
+_SOURCE_COLUMN_NOTES = {
+    "run_id": "Saved analysis run key.",
+    "result_id": "Effect key as text; joins to analysis_input.csv.",
+    "study_id": "Study key as stored in the run snapshot.",
+    "source_key": "Report key as stored in the run snapshot.",
+    "entry_method": "Extraction path that produced the effect.",
+    "template_id": "Extraction template id when the row came from a template.",
+    "events_t": "Treatment arm event count (binary measures).",
+    "total_t": "Treatment arm total (binary measures).",
+    "events_c": "Control arm event count (binary measures).",
+    "total_c": "Control arm total (binary measures).",
+    "n_t": "Treatment arm sample size (continuous measures).",
+    "mean_t": "Treatment arm mean; reconstructed values are flagged in "
+              "estimated_summary.",
+    "sd_t": "Treatment arm standard deviation.",
+    "n_c": "Control arm sample size.",
+    "mean_c": "Control arm mean.",
+    "sd_c": "Control arm standard deviation.",
+    "r": "Correlation coefficient (correlation inputs).",
+    "n": "Sample size for the correlation input.",
+    "hr": "Hazard ratio as reported.",
+    "estimate_reported": "Effect exactly as reported by the source.",
+    "ci_low": "Reported confidence interval lower bound.",
+    "ci_high": "Reported confidence interval upper bound.",
+    "confidence_level": "Level of the reported interval.",
+    "ci_method": "Interval method declared with the reported CI.",
+    "ci_scale": "Scale of the reported interval: natural or log.",
+    "p": "Reported p-value.",
+    "events_rate_t": "Treatment events for rate measures.",
+    "time_t": "Treatment person-time for rate measures.",
+    "events_rate_c": "Control events for rate measures.",
+    "time_c": "Control person-time for rate measures.",
+    "correction": "Continuity correction actually used (0.5) or none.",
+    "standardizer": "SMD standardiser declared in estimator metadata.",
+    "bias_correction": "Small-sample correction declared in estimator metadata.",
+    "variance_method": "Variance formula declared in estimator metadata.",
+    "effect_direction": "Direction of the effect; empty means never confirmed.",
+    "source_locator": "Where in the report the value came from.",
+    "estimator_metadata_json": "Full estimator metadata, canonical JSON.",
+}
+
+_DATA_DICTIONARY = _DATA_DICTIONARY + tuple(
+    ("source_inputs.csv", column, "string", "", "", "run input_snapshot", "none", note)
+    for column, note in _SOURCE_COLUMN_NOTES.items()
+)
+
 
 def _analysis_rows(run_id: str, effects: list[dict], measure: str,
                    snapshot_hash: str) -> list[list[object]]:
@@ -680,14 +818,19 @@ def _zero_cell_policy(effects: list[dict]) -> str:
     return "none (no correction in this run)"
 
 
-def _tau2_estimator(model: str) -> str:
+def _tau2_estimator(model: str | None) -> str:
+    """τ² 估计器标签。复杂模型（GLS/多层）的 spec 没有 ``model`` 键。
+
+    ``data_only`` 档必须稳定交付数据与参数，不得因缺键 500；未知/缺失一律
+    ``not_applicable``，与 DESIGN §4.2.4 的“复杂模型只导出数据与设置”一致。
+    """
     return {"fixed": "none", "random": "DL", "random_pm": "PM",
-            "random_reml": "REML"}[model]
+            "random_reml": "REML"}.get(model, "not_applicable")
 
 
-def _model_label(model: str) -> str:
+def _model_label(model: str | None) -> str:
     return {"fixed": "FE", "random": "DL", "random_pm": "PM",
-            "random_reml": "REML"}[model]
+            "random_reml": "REML"}.get(model, "not_applicable")
 
 
 def _specification(assessment: dict, run: dict, effects: list[dict],
@@ -819,6 +962,32 @@ session_path <- file.path(script_dir, "sessionInfo.txt")
 stopifnot(file.exists(input_path), file.exists(spec_path))
 if (!requireNamespace("metafor", quietly = TRUE)) {
   stop("metafor is required: install.packages('metafor')")
+}
+
+# specification.json is read (not eval'd) and used as a consistency check: the
+# enums baked into this script must match the declared design. Unknown/missing
+# fields only warn, so a bundle can still be inspected.
+if (requireNamespace("jsonlite", quietly = TRUE)) {
+  spec_doc <- tryCatch(jsonlite::fromJSON(spec_path, simplifyVector = TRUE),
+                       error = function(e) NULL)
+  if (!is.null(spec_doc) && !is.null(spec_doc$design)) {
+    declared <- spec_doc$design
+    # specification.json stores the ReviewFlow model family; the script carries
+    # the R method code. Compare through the same mapping used to render it.
+    declared_model <- switch(as.character(declared$model),
+                             "fixed" = "FE", "random" = "DL", "random_pm" = "PM",
+                             "random_reml" = "REML", as.character(declared$model))
+    for (pair in list(list("measure", measure_code, declared$measure),
+                      list("model", model_code, declared_model),
+                      list("ci_method", ci_mode, declared$ci_method))) {
+      field <- pair[[1]]
+      expected <- pair[[2]]
+      actual <- pair[[3]]
+      if (!is.null(actual) && !identical(as.character(actual), expected)) {
+        stop(paste("specification.json disagrees with the script on", field, ":", actual))
+      }
+    }
+  }
 }
 
 read_char_table <- function(path) {
@@ -969,6 +1138,8 @@ if (ci_mode == "hksj") {
   }
 }
 
+# Display transform applies to the effect scale only: the pooled estimate, its
+# interval and the prediction interval. Never to se/tau2/q/q_df/q_p/i2/n.
 display_value <- function(value) {
   if (!is.finite(value)) {
     return(NA_real_)
@@ -986,15 +1157,28 @@ format_number <- function(value) {
   sprintf("%.17g", as.numeric(value))
 }
 
+# Items whose value lives on the effect scale (ratio measures are logged before
+# pooling, so their display form is exp(x)). Everything else is reported as-is.
+effect_scale_items <- c("pooled", "ci_low", "ci_high", "pi_low", "pi_high")
+display_for <- function(item, value) {
+  if (item %in% effect_scale_items) {
+    return(display_value(value))
+  }
+  if (!is.finite(value)) {
+    return(NA_real_)
+  }
+  value
+}
+
 rows <- list()
 add_row <- function(item, value, method, ref_value, ref_method_value, notes) {
   rows[[length(rows) + 1]] <<- data.frame(
     item = item,
     value_analysis = format_number(value),
-    value_display = format_number(display_value(value)),
+    value_display = format_number(display_for(item, value)),
     method = method,
     r_reference_analysis = format_number(ref_value),
-    r_reference_display = format_number(display_value(ref_value)),
+    r_reference_display = format_number(display_for(item, ref_value)),
     r_reference_method = ref_method_value,
     notes = notes,
     stringsAsFactors = FALSE)
@@ -1094,8 +1278,20 @@ digest_lines <- c(digest_lines, paste("locale:", Sys.getlocale("LC_CTYPE")))
 digest_lines <- c(digest_lines, paste("R:", R.version.string))
 digest_lines <- c(digest_lines, paste("metafor:", as.character(utils::packageVersion("metafor"))))
 digest_lines <- c(digest_lines, capture.output(utils::sessionInfo()))
-if (requireNamespace("tools", quietly = TRUE)) {
-  digest_lines <- c(digest_lines, paste("analysis_input.csv md5:", tools::md5sum(input_path)))
+# sha256 first (DESIGN §4.3 step 6); md5 is only a fallback and the line says so.
+sha256_text <- NULL
+if (requireNamespace("tools", quietly = TRUE) &&
+    !is.null(get0("sha256sum", envir = asNamespace("tools")))) {
+  sha256_text <- tryCatch(as.character(tools::sha256sum(input_path)),
+                          error = function(e) NULL)
+}
+if (!is.null(sha256_text) && !is.na(sha256_text) && nzchar(sha256_text)) {
+  digest_lines <- c(digest_lines, paste("analysis_input.csv sha256:", sha256_text))
+} else if (requireNamespace("tools", quietly = TRUE)) {
+  digest_lines <- c(digest_lines, paste("analysis_input.csv md5 (sha256 unavailable):",
+                                        tools::md5sum(input_path)))
+} else {
+  digest_lines <- c(digest_lines, "analysis_input.csv digest: unavailable")
 }
 writeLines(digest_lines, session_path, useBytes = TRUE)
 
@@ -1104,6 +1300,376 @@ cat("ReviewFlow reproduction finished:", results_path, "\n")
 
 
 SCRIPT_TEMPLATES = {SCRIPT_VERSION: _R_TEMPLATE}
+
+# ---------------------------------------------------------------------------
+# 可选 rebuild_effects.R：从 source_inputs.csv 独立重算效应后再复算
+# ---------------------------------------------------------------------------
+#
+# 设计依据 DESIGN §4.3：只有该行的 ``input_status`` 有原始字段、且该行的公式
+# 口径在 ``VERIFIED_REBUILD_FORMULAS`` 里时才生成。逐行按 ``estimator_metadata``
+# 选公式（SMD 精确 J 与近似 J 必须分开），不按 measure=SMD 猜。无法重建的行
+# 只写状态，绝不臆造。
+
+REBUILD_SCRIPT_VERSION = "reviewflow.reproduction.rebuild.r.v1"
+
+
+def rebuild_formula(row: dict) -> str | None:
+    """返回该行可用的重建公式 id；不可重建时返回 ``None``。
+
+    判定顺序固定：先看输入完整度（``no_raw_inputs``/``reported_effect_only``
+    一律不可重建），再按 measure + 元数据匹配。SMD 必须读
+    ``small_sample_correction``/``variance_method`` 才能区分精确/近似 J。
+    """
+    status = _source_status(row)
+    if status not in {"arm_counts_present", "summary_arms_present"}:
+        return None
+    measure = str(row.get("measure") or "")
+    data = _input_data(row)
+    metadata = data.get("estimator_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    correction = _nested_input(data, "correction")
+    correction_label = str(correction).strip() if correction is not None else "none"
+    if measure in {"OR", "RR"} and status == "arm_counts_present":
+        formula = ("binary_" + measure.lower()
+                   + ("_add_half" if correction_label == "0.5" else "_iv"))
+        return formula if formula in REBUILD_FORMULAS else None
+    if measure == "MD" and status == "summary_arms_present":
+        return "md_summary_arms"
+    if measure == "SMD" and status == "summary_arms_present":
+        small = str(metadata.get("small_sample_correction") or "")
+        variance = str(metadata.get("variance_method") or "")
+        if small == "exact_gamma_ratio" and variance == "metafor_vtype_LS2":
+            return "smd_exact_j_ls2"
+        if small == "approximate_1_minus_3_over_4df_minus_1" and \
+                variance == "LS2_formula_with_approximate_J":
+            return "smd_approx_j_ls2"
+        return None
+    return None
+
+
+def rebuild_rows(effects: list[dict]) -> list[dict]:
+    """逐行决定重建状态（不改数据；供脚本渲染与响应说明复用）。"""
+    rows = []
+    for row in effects:
+        formula = rebuild_formula(row)
+        status = _source_status(row)
+        entry_method = str(row.get("entry_method") or "")
+        if formula is None:
+            if status in {"no_raw_inputs", "reported_effect_only"}:
+                reason = "cannot_rebuild_no_raw_inputs"
+            elif entry_method.startswith("estimated_summary_arms"):
+                reason = "cannot_rebuild_estimated_summary"
+            elif str(row.get("measure") or "") == "SMD":
+                reason = "cannot_rebuild_smd_formula_unconfirmed"
+            elif entry_method in {"manual", "living_review", "ipd_two_stage", "binary arms"}:
+                reason = "cannot_rebuild_source_kind"
+            else:
+                reason = "cannot_rebuild_formula_unconfirmed"
+        else:
+            reason = "rebuildable" if formula in VERIFIED_REBUILD_FORMULAS \
+                else "formula_not_verified_in_this_environment"
+        rows.append({
+            "result_id": row.get("result_id"),
+            "study_id": row.get("study_id"),
+            "input_status": status,
+            "entry_method": entry_method,
+            "formula": formula,
+            "status": reason,
+        })
+    return rows
+
+
+def rebuild_available(effects: list[dict]) -> bool:
+    """只要有一行可重建（公式已登记）就生成重建脚本。"""
+    return any(row["status"] == "rebuildable" for row in rebuild_rows(effects))
+
+
+_REBUILD_TEMPLATE = r'''#!/usr/bin/env Rscript
+# ReviewFlow rebuild of effect sizes from extracted source fields.
+# Template __REBUILD_VERSION__.
+#
+# This script exists only when the run carries raw extracted fields and the
+# effect formula for those rows has an independent R comparison record. It
+# recomputes yi/vi from source_inputs.csv, compares them with analysis_input.csv
+# row by row, then re-runs the same pooled model so you can see whether the
+# saved effects and the raw extraction fields agree.
+#
+# ReviewFlow results are exploratory. Use this as a check on the handoff data,
+# not as a formal analysis.
+
+options(stringsAsFactors = FALSE, warn = 1)
+
+rebuild_version <- "__REBUILD_VERSION__"
+measure_code <- "__MEASURE__"
+
+locale_candidates <- c("en_US.UTF-8", "English_United States.utf8", "C.UTF-8", "UTF-8")
+locale_ok <- FALSE
+for (candidate in locale_candidates) {
+  attempt <- tryCatch(Sys.setlocale("LC_CTYPE", candidate), error = function(e) "")
+  if (!is.na(attempt) && nzchar(attempt) && attempt != "C") {
+    locale_ok <- TRUE
+    break
+  }
+}
+if (!locale_ok) {
+  warning("Could not set a UTF-8 LC_CTYPE; non-ASCII paths or fields may fail.")
+}
+
+script_dir <- local({
+  args <- commandArgs(trailingOnly = FALSE)
+  file_arg <- grep("^--file=", args, value = TRUE)
+  if (length(file_arg) > 0) {
+    return(dirname(normalizePath(sub("^--file=", "", file_arg[[1]]), mustWork = FALSE)))
+  }
+  normalizePath(getwd())
+})
+
+source_path <- file.path(script_dir, "source_inputs.csv")
+input_path <- file.path(script_dir, "analysis_input.csv")
+comparison_path <- file.path(script_dir, "rebuild_comparison.csv")
+results_path <- file.path(script_dir, "rebuild_results.csv")
+run_script_path <- file.path(script_dir, "run_analysis.R")
+
+stopifnot(file.exists(source_path), file.exists(input_path))
+if (!requireNamespace("metafor", quietly = TRUE)) {
+  stop("metafor is required: install.packages('metafor')")
+}
+
+read_char_table <- function(path) {
+  if (requireNamespace("readr", quietly = TRUE)) {
+    return(as.data.frame(readr::read_csv(
+      path, col_types = readr::cols(.default = "c"),
+      na = character(), progress = FALSE)))
+  }
+  utils::read.csv(path, colClasses = "character", fileEncoding = "UTF-8-BOM",
+                  check.names = FALSE, na.strings = character())
+}
+
+number_or_na <- function(value) {
+  if (is.null(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
+    return(NA_real_)
+  }
+  suppressWarnings(as.numeric(value))
+}
+
+format_number <- function(value) {
+  if (is.null(value) || length(value) != 1 || is.na(value) || !is.finite(value)) {
+    return("")
+  }
+  sprintf("%.17g", as.numeric(value))
+}
+
+source <- read_char_table(source_path)
+input <- read_char_table(input_path)
+required_source <- c("result_id", "input_status", "standardizer",
+                     "bias_correction", "variance_method")
+missing_source <- setdiff(required_source, names(source))
+if (length(missing_source) > 0) {
+  stop(paste("source_inputs.csv is missing columns:",
+             paste(missing_source, collapse = ", ")))
+}
+if (nrow(source) != nrow(input)) {
+  stop("source_inputs.csv and analysis_input.csv row counts differ")
+}
+if (any(source$result_id != input$result_id)) {
+  stop("source_inputs.csv and analysis_input.csv result_id order differs")
+}
+
+# Row-level formula choice mirrors the generator: exact/approximate SMD must be
+# distinguished by metadata, never inferred from measure=SMD.
+rebuild_one <- function(index, row, measure_code) {
+  status <- row$input_status
+  if (is.na(status) || !(status %in% c("arm_counts_present", "summary_arms_present"))) {
+    return(list(yi = NA_real_, vi = NA_real_, status = "cannot_rebuild_no_raw_inputs",
+                note = paste("input_status:", status)))
+  }
+  if (status == "arm_counts_present") {
+    ai <- number_or_na(row$events_t)
+    bi <- number_or_na(row$total_t) - ai
+    ci <- number_or_na(row$events_c)
+    di <- number_or_na(row$total_c) - ci
+    if (any(is.na(c(ai, bi, ci, di)))) {
+      return(list(yi = NA_real_, vi = NA_real_, status = "cannot_rebuild_no_raw_inputs",
+                  note = "arm counts incomplete"))
+    }
+    correction <- if (is.na(row$correction) || !nzchar(row$correction)) "none" else row$correction
+    if (measure_code %in% c("OR", "RR")) {
+      add <- if (identical(correction, "0.5")) 0.5 else 0
+      to <- if (add > 0) "only0" else "none"
+      es <- metafor::escalc(measure = measure_code, ai = ai, bi = bi, ci = ci, di = di,
+                            add = add, to = to, data = data.frame(ai = ai, bi = bi,
+                                                                  ci = ci, di = di))
+      return(list(yi = as.numeric(es$yi), vi = as.numeric(es$vi), status = "rebuilt",
+                  note = paste("escalc add=", add, " to=", to, sep = "")))
+    }
+    return(list(yi = NA_real_, vi = NA_real_, status = "cannot_rebuild_formula_unconfirmed",
+                note = paste("binary measure not rebuildable:", measure_code)))
+  }
+  # summary_arms_present
+  n1 <- number_or_na(row$n_t)
+  m1 <- number_or_na(row$mean_t)
+  s1 <- number_or_na(row$sd_t)
+  n2 <- number_or_na(row$n_c)
+  m2 <- number_or_na(row$mean_c)
+  s2 <- number_or_na(row$sd_c)
+  if (any(is.na(c(n1, m1, s1, n2, m2, s2)))) {
+    return(list(yi = NA_real_, vi = NA_real_, status = "cannot_rebuild_no_raw_inputs",
+                note = "summary arms incomplete"))
+  }
+  if (measure_code == "MD") {
+    es <- metafor::escalc(measure = "MD", m1i = m1, sd1i = s1, n1i = n1,
+                          m2i = m2, sd2i = s2, n2i = n2,
+                          data = data.frame(m1i = m1, sd1i = s1, n1i = n1,
+                                            m2i = m2, sd2i = s2, n2i = n2))
+    return(list(yi = as.numeric(es$yi), vi = as.numeric(es$vi), status = "rebuilt",
+                note = "escalc measure=MD"))
+  }
+  if (measure_code == "SMD") {
+    correction <- if (is.na(row$standardizer) || !nzchar(row$standardizer)) "" else row$standardizer
+    small <- if (is.na(row$bias_correction) || !nzchar(row$bias_correction)) "" else row$bias_correction
+    variance <- if (is.na(row$variance_method) || !nzchar(row$variance_method)) "" else row$variance_method
+    if (identical(small, "exact_gamma_ratio") && identical(variance, "metafor_vtype_LS2")) {
+      es <- metafor::escalc(measure = "SMD", m1i = m1, sd1i = s1, n1i = n1,
+                            m2i = m2, sd2i = s2, n2i = n2, vtype = "LS2",
+                            data = data.frame(m1i = m1, sd1i = s1, n1i = n1,
+                                              m2i = m2, sd2i = s2, n2i = n2))
+      return(list(yi = as.numeric(es$yi), vi = as.numeric(es$vi), status = "rebuilt",
+                  note = "escalc measure=SMD vtype=LS2 (exact gamma J)"))
+    }
+    if (identical(small, "approximate_1_minus_3_over_4df_minus_1") &&
+        identical(variance, "LS2_formula_with_approximate_J")) {
+      # metafor has no switch for the approximate J; write the ReviewFlow
+      # formula directly (J = 1 - 3/(4df-1); LS2 variance with that J).
+      total <- n1 + n2
+      df <- total - 2
+      pooled_sd <- sqrt(((n1 - 1) * s1^2 + (n2 - 1) * s2^2) / df)
+      j <- 1 - 3 / (4 * df - 1)
+      d <- (m1 - m2) / pooled_sd
+      yi <- j * d
+      vi <- j^2 * (total / (n1 * n2) + d^2 / (2 * total))
+      return(list(yi = yi, vi = vi, status = "rebuilt",
+                  note = "hand-written approximate J (LS2 variance)"))
+    }
+    return(list(yi = NA_real_, vi = NA_real_,
+                status = "cannot_rebuild_smd_formula_unconfirmed",
+                note = paste("small_sample_correction:", small, "; variance_method:", variance)))
+  }
+  list(yi = NA_real_, vi = NA_real_, status = "cannot_rebuild_formula_unconfirmed",
+       note = paste("summary measure not rebuildable:", measure_code))
+}
+
+yi_input <- suppressWarnings(as.numeric(input$yi))
+vi_input <- suppressWarnings(as.numeric(input$vi))
+rows <- vector("list", nrow(source))
+for (index in seq_len(nrow(source))) {
+  rebuilt <- rebuild_one(index, source[index, , drop = FALSE], measure_code)
+  rebuilt_yi <- rebuilt$yi
+  rebuilt_vi <- rebuilt$vi
+  abs_diff <- if (is.finite(rebuilt_yi) && is.finite(yi_input[index])) {
+    abs(rebuilt_yi - yi_input[index])
+  } else {
+    NA_real_
+  }
+  rel_diff <- if (is.finite(abs_diff)) {
+    if (yi_input[index] == 0) abs_diff else abs_diff / abs(yi_input[index])
+  } else {
+    NA_real_
+  }
+  rows[[index]] <- data.frame(
+    result_id = source$result_id[index],
+    study_id = source$study_id[index],
+    status = rebuilt$status,
+    yi_input = format_number(yi_input[index]),
+    vi_input = format_number(vi_input[index]),
+    yi_rebuilt = format_number(rebuilt_yi),
+    vi_rebuilt = format_number(rebuilt_vi),
+    abs_diff = format_number(abs_diff),
+    rel_diff = format_number(rel_diff),
+    note = rebuilt$note,
+    stringsAsFactors = FALSE)
+}
+rebuild_comparison <- do.call(rbind, rows)
+utils::write.table(rebuild_comparison, comparison_path, sep = ",", row.names = FALSE,
+                   quote = TRUE, fileEncoding = "UTF-8")
+
+rebuilt_rows <- rebuild_comparison$status == "rebuilt"
+summary_rows <- list()
+summary_rows[[length(summary_rows) + 1]] <- data.frame(
+  item = "n_rows", value = nrow(rebuild_comparison), note = "",
+  stringsAsFactors = FALSE)
+summary_rows[[length(summary_rows) + 1]] <- data.frame(
+  item = "n_rebuilt", value = sum(rebuilt_rows), note = "", stringsAsFactors = FALSE)
+max_abs <- suppressWarnings(max(as.numeric(rebuild_comparison$abs_diff), na.rm = TRUE))
+if (is.finite(max_abs)) {
+  summary_rows[[length(summary_rows) + 1]] <- data.frame(
+    item = "max_abs_yi_difference", value = sprintf("%.17g", max_abs),
+    note = "analysis scale", stringsAsFactors = FALSE)
+}
+rebuild_summary <- do.call(rbind, summary_rows)
+utils::write.table(rebuild_summary, results_path, sep = ",", row.names = FALSE,
+                   quote = TRUE, fileEncoding = "UTF-8")
+
+if (all(rebuilt_rows) && file.exists(run_script_path)) {
+  cat("All rows rebuilt; re-running the pooled model with rebuilt yi/vi.\n")
+  # Reuse the tested model script instead of duplicating its formulas: copy the
+  # bundle into a scratch directory, swap in the rebuilt analysis input, and run
+  # run_analysis.R there. The child run is the same script the bundle ships.
+  rebuilt_input <- input
+  rebuilt_input$yi <- rebuild_comparison$yi_rebuilt
+  rebuilt_input$vi <- rebuild_comparison$vi_rebuilt
+  rebuilt_input$sei <- sprintf("%.17g", sqrt(as.numeric(rebuild_comparison$vi_rebuilt)))
+  child_dir <- tempfile("reviewflow-rebuild-")
+  dir.create(child_dir, recursive = TRUE)
+  for (name in c("specification.json", "pilot_result.json", "source_inputs.csv",
+                 "data_dictionary.csv", "selection.csv", "manifest.json")) {
+    source_file <- file.path(script_dir, name)
+    if (file.exists(source_file)) {
+      file.copy(source_file, file.path(child_dir, name), overwrite = TRUE)
+    }
+  }
+  file.copy(run_script_path, file.path(child_dir, "run_analysis.R"), overwrite = TRUE)
+  utils::write.table(rebuilt_input, file.path(child_dir, "analysis_input.csv"),
+                     sep = ",", row.names = FALSE, quote = TRUE, fileEncoding = "UTF-8")
+  rscript <- file.path(R.home("bin"), "Rscript")
+  if (!file.exists(rscript)) {
+    rscript <- "Rscript"
+  }
+  child_output <- tryCatch(
+    system2(rscript, c("--vanilla", shQuote(file.path(child_dir, "run_analysis.R"))),
+            stdout = TRUE, stderr = TRUE),
+    error = function(e) paste("child run failed:", conditionMessage(e)))
+  child_results <- file.path(child_dir, "r_results.csv")
+  if (file.exists(child_results)) {
+    pooled <- read_char_table(child_results)
+    pooled_path <- file.path(script_dir, "rebuild_pooled_results.csv")
+    utils::write.table(pooled, pooled_path, sep = ",", row.names = FALSE,
+                       quote = TRUE, fileEncoding = "UTF-8")
+    cat("Rebuilt pooled model written to", pooled_path, "\n")
+  } else {
+    cat("The rebuilt pooled model could not be run:\n")
+    cat(paste(child_output, collapse = "\n"), "\n")
+  }
+  unlink(child_dir, recursive = TRUE)
+} else if (!all(rebuilt_rows)) {
+  cat("Not every row could be rebuilt; the pooled re-run is skipped.\n")
+} else {
+  cat("run_analysis.R is absent; the pooled re-run is skipped.\n")
+}
+
+cat("ReviewFlow rebuild finished:", comparison_path, "\n")
+'''
+
+
+def render_rebuild_script(measure: str) -> str:
+    """渲染 ``rebuild_effects.R``：只替换枚举（measure）与固定模板版本。"""
+    if measure not in PHASE1_MEASURES:
+        raise ReproductionError(f"measure outside the first-phase set: {measure}")
+    script = _REBUILD_TEMPLATE
+    for token, value in (("__REBUILD_VERSION__", REBUILD_SCRIPT_VERSION),
+                         ("__MEASURE__", measure)):
+        script = script.replace(token, value)
+    return script
+
 
 _METHOD_TO_R = {"fixed": "FE", "random": "DL", "random_pm": "PM", "random_reml": "REML"}
 
@@ -1177,12 +1743,27 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
             "Run the command inside the extracted folder. The script writes "
             "`r_results.csv`, `comparison.csv` and `sessionInfo.txt` next to the "
             "inputs. It reads only files from its own folder, uses relative paths, "
-            "and requires `metafor`.",
+            "and requires `metafor` (tested with 5.0-1).",
             "",
             "If the folder path contains non-ASCII characters, make sure the R "
             "session uses a UTF-8 locale; the script tries several locale names "
             "before giving up.",
         ]
+        if plan.get("rebuild_script_version"):
+            lines += [
+                "",
+                "This bundle also carries `rebuild_effects.R`. It recomputes `yi`/`vi` "
+                "from the raw extracted fields in `source_inputs.csv` for the rows "
+                "whose formula has an independent comparison record, writes "
+                "`rebuild_comparison.csv`, and then lets you pool the rebuilt effects:",
+                "",
+                "```",
+                "Rscript rebuild_effects.R",
+                "```",
+                "",
+                "Rows that cannot be rebuilt are marked in `rebuild_comparison.csv` "
+                "instead of being guessed.",
+            ]
     if plan["verification"] is None:
         lines += ["", "No independent R comparison record exists for this profile yet."]
     else:
@@ -1201,8 +1782,14 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
                      f"{entry['bytes']} |")
     lines += [
         "",
-        "`manifest.json` lists every file including this one; it is the only file "
-        "with a generation timestamp, so the remaining files stay byte-stable.",
+        "`manifest.json` lists every bundle file except itself: a file cannot carry "
+        "its own SHA-256, and it is the only file with a generation timestamp, so the "
+        "remaining files stay byte-stable.",
+        "",
+        "The digest covers every bundle file except `manifest.json` itself: a file "
+        "cannot contain its own SHA-256, and `manifest.json` is the only file that "
+        "carries `generated_at`. `content_sha256` is the SHA-256 over the sorted "
+        "`path:sha256` lines of the other files, so `README.md` is covered too.",
         "",
         "## Method mapping",
         "",
@@ -1258,9 +1845,15 @@ def _manifest(plan: dict, entries: list[dict], generated_at: str) -> bytes:
         "environment": (plan["verification"]["environment"]
                         if plan["verification"] else {}),
         "files": entries,
+        "digest_scope": ("content_sha256 covers every file except manifest.json "
+                         "(a file cannot hash itself); README.md is covered."),
         "content_sha256": content,
         "limitations": list(plan["limitations"]),
     }
+    if plan.get("rebuild_script_version"):
+        manifest["rebuild_script_version"] = plan["rebuild_script_version"]
+    if plan.get("rebuild_rows"):
+        manifest["rebuild_rows"] = plan["rebuild_rows"]
     return _json_bytes(manifest)
 
 
@@ -1297,14 +1890,30 @@ def _limitations(assessment: dict, effects: list[dict]) -> list[str]:
 
 
 def _verification(assessment: dict) -> dict | None:
-    if not _profile_matches(assessment):
+    """已验证 profile 的引用信息（供响应、README、manifest 复用）。
+
+    条目形状（``VERIFIED_PROFILES``）：``(algorithm, measure, model, ci_method,
+    script_version, r_version, metafor_version, tolerance_profile, evidence_ref,
+    max_relative_difference)``。未晋升的 profile 返回 ``None``（不是空壳对象）。
+    """
+    entry = _profile_entry(assessment)
+    if entry is None:
         return None
+    r_version = entry[5] if len(entry) > 5 else None
+    metafor = entry[6] if len(entry) > 6 else None
+    tolerance = entry[7] if len(entry) > 7 else None
+    evidence = entry[8] if len(entry) > 8 else None
+    max_relative = entry[9] if len(entry) > 9 else None
     return {
         "status": "verified",
         "checked_at": None,
-        "environment": {"r": None, "metafor": None},
-        "max_relative_difference": None,
-        "evidence_ref": None,
+        "environment": {
+            "r": f"R version {r_version}" if r_version else None,
+            "metafor": metafor,
+        },
+        "tolerance_profile": tolerance,
+        "max_relative_difference": max_relative,
+        "evidence_ref": evidence,
     }
 
 
@@ -1337,6 +1946,14 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
             limit_effects=MAX_EFFECTS, total_effects=len(effects))
 
     measure = assessment["measure"]
+    unreadable_effects = _unreadable_effect_ids(effects, measure)
+    if unreadable_effects:
+        # 硬约束：异常输入不得 500。数值不可用的行无法渲染成可校验的
+        # analysis_input.csv（``yi`` 会是 nan 或直接抛错），故降级为明确的 409。
+        raise ReproductionUnavailable(
+            "stored analysis run has effect rows whose estimate or standard error "
+            "cannot be used",
+            {"unreadable_effects": unreadable_effects})
     model = assessment["model"]
     ci_method = assessment["ci_method"]
     snapshot_hash = assessment["snapshot_hash"] or ""
@@ -1370,6 +1987,13 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
     if script is not None:
         files["run_analysis.R"] = script.encode("utf-8")
 
+    rebuild_decisions = rebuild_rows(effects)
+    rebuild_script = None
+    if script is not None and any(row["status"] == "rebuildable"
+                                  for row in rebuild_decisions):
+        rebuild_script = render_rebuild_script(measure)
+        files["rebuild_effects.R"] = rebuild_script.encode("utf-8")
+
     limitations = _limitations(assessment, effects)
     plan = {
         "language": "r",
@@ -1396,16 +2020,21 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         "verification": _verification(assessment),
         "task_id": task_id,
         "assessment": assessment,
+        "rebuild_script_version": REBUILD_SCRIPT_VERSION if rebuild_script else None,
+        "rebuild_rows": rebuild_decisions,
     }
 
     content_entries = [_file_entry(path, payload) for path, payload in files.items()]
     content_entries.sort(key=lambda item: item["path"])
-    plan["files"] = content_entries
 
     readme = _readme(plan, content_entries)
     files["README.md"] = readme
     all_entries = content_entries + [_file_entry("README.md", readme)]
     all_entries.sort(key=lambda item: item["path"])
+    # 预览的 ``files`` 必须与 manifest 一致（DESIGN §4.2.2）：README 在正文里
+    # 才渲染出来，所以先构造 manifest 条目，再把同一份列表同时给预览与 manifest。
+    # manifest.json 自身不入列表：文件无法包含自己的 SHA-256。
+    plan["files"] = all_entries
     files["manifest.json"] = _manifest(plan, all_entries,
                                        generated_at or "1970-01-01T00:00:00+00:00")
     plan["bundle_files"] = {path: files[path] for path in sorted(files)}

@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -87,16 +88,21 @@ class SupportLevelTests(_DbCase):
     """四档等级 + 理由码。"""
 
     def test_complete_run_without_verified_profile_is_r_starter(self):
-        """``VERIFIED_PROFILES`` 本阶段为空：即使输入完整也只能是 R 起步脚本。"""
+        """未晋升的 profile：即使输入完整也只能是 R 起步脚本。"""
         run = _run_from_db(self.db)
         assessment = reproduction.assess_run(run)
         self.assertEqual("complete", assessment["input_status"])
         self.assertEqual("verified", assessment["digest_status"])
-        level, reasons = reproduction.support_level(run, assessment)
-        self.assertEqual("r_starter", level)
-        codes = {reason["code"] for reason in reasons}
-        self.assertIn("profile_not_verified", codes)
-        self.assertIn("digest_verified", codes)
+        saved = reproduction.VERIFIED_PROFILES
+        try:
+            reproduction.VERIFIED_PROFILES = ()
+            level, reasons = reproduction.support_level(run, assessment)
+            self.assertEqual("r_starter", level)
+            codes = {reason["code"] for reason in reasons}
+            self.assertIn("profile_not_verified", codes)
+            self.assertIn("digest_verified", codes)
+        finally:
+            reproduction.VERIFIED_PROFILES = saved
 
     def test_verified_profile_promotes_only_complete_runs(self):
         """把该 profile 临时登记进已验证表，完整运行才升为 ``reproducible_pilot``。"""
@@ -223,11 +229,19 @@ class BundleContractTests(_DbCase):
     def test_required_files_and_roles(self):
         run = _run_from_db(self.db)
         plan = reproduction.build_plan(run, "r", "task-1")
-        self.assertEqual(
-            {"README.md", "manifest.json", "analysis_input.csv", "source_inputs.csv",
-             "data_dictionary.csv", "selection.csv", "specification.json",
-             "pilot_result.json", "run_analysis.R"},
-            set(plan["bundle_files"]))
+        required = {"README.md", "manifest.json", "analysis_input.csv", "source_inputs.csv",
+                    "data_dictionary.csv", "selection.csv", "specification.json",
+                    "pilot_result.json", "run_analysis.R"}
+        # 重建脚本是可选件：只有该运行的公式已通过独立对照才出现。
+        optional = {"rebuild_effects.R"}
+        self.assertTrue(required <= set(plan["bundle_files"]))
+        self.assertTrue(set(plan["bundle_files"]) <= required | optional)
+        if "rebuild_effects.R" in plan["bundle_files"]:
+            self.assertTrue(any(row["status"] == "rebuildable"
+                                for row in plan["rebuild_rows"]))
+        else:
+            self.assertFalse(any(row["status"] == "rebuildable"
+                                 for row in plan["rebuild_rows"]))
         roles = {entry["path"]: entry["role"] for entry in plan["files"]}
         self.assertEqual("data", roles["analysis_input.csv"])
         self.assertEqual("script", roles["run_analysis.R"])
@@ -415,13 +429,86 @@ class DeterministicZipTests(unittest.TestCase):
         self.assertEqual(8 * 1024 * 1024, MAX_BUNDLE_BYTES)
 
     def test_path_escape_rejected(self):
-        for bad in ("../evil.txt", "/abs.txt", "a/../../b"):
-            with self.assertRaises(ValueError):
+        for bad in ("../evil.txt", "/abs.txt", "a/../../b", "C:/evil.txt", "c:\\evil.txt",
+                    "README.md:stream"):
+            with self.assertRaises(ValueError, msg=bad):
                 build_bundle({bad: b"x"})
 
     def test_non_bytes_rejected(self):
         with self.assertRaises(TypeError):
             build_bundle({"a.txt": "text"})
+
+
+class MutationGuardTests(_DbCase):
+    """T2-A 复审变异实验 M1–M4b 的钉子。
+
+    每一例对应复审者做过的、当时测试仍全绿的变异；这里断言**可观测的失败
+    形态**，使同类变异一经落地就变红：
+
+    - M1：缺 ``data_sha256`` 的运行即便 profile 已登记也不得被视为已验证；
+    - M2：R 模板的 HKSJ 交叉核对必须是 ``test = "adhoc"`` 字面量；
+    - M3：包内每个文本文件都不得含本机绝对路径 / 驱动器号；
+    - M4 / M4b：``pilot_result.json`` 逐字保留保存结果（键序、浮点全精度、
+      warnings 列表），不得重新序列化或四舍五入。
+    """
+
+    def test_m1_digest_absent_never_promotes_even_with_verified_profile(self):
+        run = _run_from_db(self.db)
+        run["input_snapshot"].pop("data_sha256", None)
+        assessment = reproduction.assess_run(run)
+        self.assertEqual("absent", assessment["digest_status"])
+        self.assertEqual("partial", assessment["input_status"])
+        key = (assessment["algorithm_version"], assessment["measure"],
+               assessment["model"], assessment["ci_method"],
+               reproduction.SCRIPT_VERSION)
+        saved = reproduction.VERIFIED_PROFILES
+        try:
+            reproduction.VERIFIED_PROFILES = (key,)
+            level, reasons = reproduction.support_level(run, assessment)
+            self.assertEqual("r_starter", level)
+            self.assertIn("digest_absent", {r["code"] for r in reasons})
+        finally:
+            reproduction.VERIFIED_PROFILES = saved
+
+    def test_m2_hksj_crosscheck_uses_adhoc_literal(self):
+        """``adhoc`` 被换成 ``knha`` 时测试必须变红（本样本 s2<1 可区分）。"""
+        source = (Path(__file__).resolve().parents[2] / "coscreen"
+                  / "reproduction.py").read_text(encoding="utf-8")
+        start = source.index("_R_TEMPLATE = r'''")
+        end = source.index("'''\n\n\nSCRIPT_TEMPLATES")
+        template = source[start:end]
+        self.assertIn('test = "adhoc"', template)
+        self.assertNotIn('test = "knha"', template)
+        # 规范文件也把 R 等价实现写成 adhoc，避免只改一处时断言漏检。
+        self.assertIn("metafor::rma(test='adhoc')", source)
+        spec = json.loads(reproduction.build_plan(_run_from_db(self.db), "r", "task-1")
+                          ["bundle_files"]["specification.json"])
+        self.assertIn("adhoc", spec["method"]["hksj_r_equivalent"])
+
+    def test_m3_bundle_contains_no_absolute_local_path(self):
+        plan = reproduction.build_plan(_run_from_db(self.db), "r", "task-1")
+        # 驱动器号必须出现在边界上（避免把 ``https://`` 的 ``s:/`` 当成盘符）。
+        pattern = re.compile(r"(?:^|[\s\"'(=])(?:[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+\\"
+                             r"|/Users/|/home/)")
+        for name, payload in plan["bundle_files"].items():
+            text = payload.decode("utf-8-sig")
+            self.assertIsNone(pattern.search(text), f"{name} leaks an absolute path")
+
+    def test_m4_pilot_result_preserves_saved_values_verbatim(self):
+        run = _run_from_db(self.db)
+        saved = run["result"]
+        payload = json.loads(reproduction.build_plan(
+            run, "r", "task-1")["bundle_files"]["pilot_result.json"])
+        mirror = payload["reviewflow_result"]
+        # M4：键集合完整（曾删掉 warnings 仍全绿）。
+        self.assertEqual(set(saved), set(mirror))
+        self.assertEqual(saved["warnings"], mirror["warnings"])
+        # M4b：浮点全精度（曾四舍五入到 6 位仍全绿）。
+        for key in ("pooled_analysis", "ci_analysis_low", "ci_analysis_high"):
+            self.assertEqual(saved[key], mirror[key], key)
+            self.assertIn(repr(float(saved[key])), json.dumps(mirror[key]))
+        self.assertEqual(saved["tau2"], mirror["tau2"])
+        self.assertEqual(saved["effects"], mirror["effects"])
 
 
 if __name__ == "__main__":

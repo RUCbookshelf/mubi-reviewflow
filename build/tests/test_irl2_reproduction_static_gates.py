@@ -93,21 +93,56 @@ class TestTemplateIsolation:
         assert "parse(text" not in template
         assert "assign(" not in template
         assert template.count("readr::read_csv") == 1
-        # 脚本里没有从规格/数据拼出可执行代码的通道；规格 JSON 只作为
-        # 文件存在性校验与 manifest 记录，从不 eval 成变量。
-        assert "fromJSON(spec_path" not in template
-        assert "spec_path)," in template or "file.exists(spec_path)" in template
+        # 脚本里没有从规格/数据拼出可执行代码的通道：specification.json 只被
+        # 解析成值并与脚本内枚举比较（DESIGN §4.3 第 2 步），不以任何形式 eval。
+        assert template.count("fromJSON(spec_path") == 1
+        assert "eval(" not in template
+        for line in template.splitlines():
+            if "fromJSON(spec_path" in line:
+                assert "simplifyVector" in line, line
         assert repro_source  # 保持变量被使用
+
+    def test_display_transform_only_touches_effect_scale_items(self):
+        """P2：``exp()`` 只能作用于效应量及其区间，不得作用于 se/τ²/Q/I² 等。"""
+        source = REPRO.read_text(encoding="utf-8")
+        start = source.index("_R_TEMPLATE = r'''")
+        end = source.index("'''\n\n\nSCRIPT_TEMPLATES")
+        template = source[start:end]
+        assert 'effect_scale_items <- c("pooled", "ci_low", "ci_high", "pi_low", "pi_high")' \
+            in template
+        # 每一处 display 取值都必须经过按 item 的白名单，不得直接 display_value(value)。
+        assert template.count("display_for(item,") == 2
+        assert "format_number(display_value(value))" not in template
+        assert "format_number(display_value(ref_value))" not in template
 
     def test_bundle_paths_are_fixed_names(self):
         allowed = {"README.md", "manifest.json", "analysis_input.csv",
                    "source_inputs.csv", "data_dictionary.csv", "selection.csv",
-                   "specification.json", "pilot_result.json", "run_analysis.R"}
+                   "specification.json", "pilot_result.json", "run_analysis.R",
+                   "rebuild_effects.R"}
         source = REPRO.read_text(encoding="utf-8")
         written = set(re.findall(r'files\["([^"]+)"\]\s*=', source))
         assert written <= allowed, written - allowed
         assert {"analysis_input.csv", "source_inputs.csv", "data_dictionary.csv",
                 "selection.csv", "specification.json"} <= written
+
+    def test_rebuild_template_has_no_free_text_channel(self):
+        """``rebuild_effects.R`` 模板同样只替换枚举；数据只从 CSV 读。"""
+        source = REPRO.read_text(encoding="utf-8")
+        start = source.index("_REBUILD_TEMPLATE = r'''")
+        end = source.index("'''\n\n\ndef render_rebuild_script")
+        template = source[start:end]
+        assert "eval(parse(" not in template
+        assert "parse(text" not in template
+        assert "assign(" not in template
+        assert "get(" not in template
+        # 唯一允许的 system2 调用是「用同一脚本复跑重建后的输入」，且路径来自
+        # R.home()/script_dir，不来自任何用户文本。
+        assert template.count("system2(") == 1
+        assert 'shQuote(file.path(child_dir, "run_analysis.R"))' in template
+        # 模板里只有两个占位符（版本与 measure）。
+        assert set(re.findall(r"__[A-Za-z_]+__", template)) == {"__REBUILD_VERSION__",
+                                                               "__MEASURE__"}
 
 
 class TestRouteRegistration:
@@ -144,16 +179,19 @@ class TestRouteRegistration:
         for name in ("analysis_synthesis", "analysis_synthesis_report"):
             node = _function(tree, name)
             args = {arg.arg: arg for arg in node.args.args}
-            assert "run_id" in args, name
-            assert "run_id" in [arg.arg for arg in node.args.kwonlyargs] or True
+            kwonly = [arg.arg for arg in node.args.kwonlyargs]
+            assert "run_id" in args or "run_id" in kwonly, name
+            # ``run_id`` 必须是普通形参（与 FastAPI 查询参数一致），而不是被
+            # 挪进 keyword-only 区掩盖默认值检查。
+            assert "run_id" not in kwonly, (name, kwonly)
             assert args["run_id"].annotation is not None
             # 默认值 None = 旧行为不变
             defaults = node.args.defaults
             offset = len(node.args.args) - len(defaults)
             index = [a.arg for a in node.args.args].index("run_id") - offset
-            if index >= 0:
-                default = defaults[index]
-                assert isinstance(default, ast.Constant) and default.value is None
+            assert index >= 0, name
+            default = defaults[index]
+            assert isinstance(default, ast.Constant) and default.value is None
 
     def test_audit_response_not_imported_by_new_endpoints(self):
         for path in (API, REPRO):
@@ -182,11 +220,23 @@ class TestSpecContract:
                          "1.96"):
             assert fragment in source, fragment
 
-    def test_verified_profiles_is_empty_in_this_phase(self):
-        """T2-A 不得宣告任何已验证 profile（A4 之后才晋升）。"""
-        assert reproduction.VERIFIED_PROFILES == ()
+    def test_verified_profiles_are_fully_qualified(self):
+        """已晋升 profile 必须带 script/R/metafor 版本、容差档与证据引用。"""
         source = REPRO.read_text(encoding="utf-8")
-        assert "VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = ()" in source
+        assert "VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = (" in source
+        for entry in reproduction.VERIFIED_PROFILES:
+            assert len(entry) >= 10, entry
+            assert entry[0] == reproduction.PHASE1_ALGORITHM, entry
+            assert entry[1] in reproduction.PHASE1_MEASURES, entry
+            assert entry[2] in reproduction.PHASE1_MODELS, entry
+            assert entry[3] in reproduction.PHASE1_CI_METHODS, entry
+            assert entry[4] == reproduction.SCRIPT_VERSION, entry
+            assert entry[5] and entry[6] and entry[7], entry
+            assert entry[8].endswith(".json"), entry
+            float(entry[9])
+        # 每条 profile 的证据文件必须存在（晋级引用可追）。
+        for entry in reproduction.VERIFIED_PROFILES:
+            assert (REPO / entry[8]).is_file(), entry[8]
 
 
 def _find_rscript() -> str | None:

@@ -6657,7 +6657,15 @@ def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timep
             "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
             "measure": measure, "model": model, "ci_method": ci_method})
         result = dict(run["result"])
-        source_articles = (run.get("input_snapshot") or {}).get("source_articles") or {}
+        snapshot = run.get("input_snapshot")
+        if not isinstance(snapshot, dict):
+            # 快照不可解析时不回放、也不重算冒充：与复算端点同码 409。
+            raise HTTPException(409, {"error_code": "analysis_run_input_unreadable",
+                                      "message_key": "analysis.reproduction.analysis_run_input_unreadable",
+                                      "params": {"unreadable": ["input_snapshot"]},
+                                      "details": "stored analysis run has unparsable input snapshot",
+                                      "message": "stored analysis run has unparsable input snapshot"})
+        source_articles = snapshot.get("source_articles") or {}
         result["effects"] = [dict(effect) for effect in result.get("effects") or []]
         for effect in result["effects"]:
             source = source_articles.get(effect.get("source_key")) or {}

@@ -52,7 +52,11 @@ def build_bundle(files: dict[str, bytes], *, limit_bytes: int = MAX_BUNDLE_BYTES
     for path, payload in files.items():
         if not isinstance(path, str) or not path or path != path.strip():
             raise ValueError("bundle entry paths must be non-empty strings")
-        if path.startswith(("/", "\\")) or ".." in path.replace("\\", "/").split("/"):
+        normalized = path.replace("\\", "/")
+        if (path.startswith(("/", "\\")) or ".." in normalized.split("/")
+                or ":" in path):
+            # ``:`` 同时拦住 Windows 驱动器号（``C:/x``）与 NTFS 数据流
+            # （``README.md:x``）；文件名在当前代码里全是常量，这条守卫是纵深防御。
             raise ValueError(f"bundle entry path escapes the archive root: {path!r}")
         if not isinstance(payload, (bytes, bytearray)):
             raise TypeError(f"bundle entry {path!r} must hold bytes")
