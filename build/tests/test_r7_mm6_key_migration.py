@@ -239,6 +239,72 @@ class OverlongKeyMigrationTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 复合键布局下的超长键迁移（B3a）：同报告跨两研究（两行同 zotero_key）
+# ---------------------------------------------------------------------------
+class CompositeLayoutOverlongKeyTests(unittest.TestCase):
+    """DESIGN-B3「没有查到」第 7 条的补测：复合键 + 两行同一键。
+
+    升级到 ``PRIMARY KEY(study_id,zotero_key)`` 后，``migrate_overlong_keys``
+    由列名驱动仍能发现 ``review_reports.zotero_key``；``UPDATE ... SET
+    zotero_key=?`` 会把该报告的两行一起改成新键，两行仍互不相同（不存在唯一
+    冲突），``foreign_key_check`` 干净、PK 仍是复合。
+    """
+
+    def test_composite_two_rows_same_key_migrate_without_conflict(self):
+        from coscreen import review_report_links as links_mod
+
+        with tempfile.TemporaryDirectory(prefix="rf_mm6_composite_") as tmp:
+            db = str(Path(tmp) / "composite.db")
+            db_mod.init_db(db)
+            legacy_b = _legacy_key("B" * 300, "mm6-composite-b")
+            self.assertEqual(len(legacy_b), 313)
+            db_mod.upsert_articles(db, [
+                Article(zotero_key="A" * 300, title="Control A"),
+                Article(zotero_key=legacy_b, title="Legacy B"),
+            ], [])
+            with closing(review_links_conn(db)) as conn:
+                links_mod.ensure_composite(conn, db)
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("INSERT INTO review_studies(id,label) VALUES('s1','S1')")
+                conn.execute("INSERT INTO review_studies(id,label) VALUES('s2','S2')")
+                conn.execute(
+                    "INSERT INTO review_reports(zotero_key,study_id) VALUES(?,?)",
+                    (legacy_b, "s1"))
+                conn.execute(
+                    "INSERT INTO review_reports(zotero_key,study_id) VALUES(?,?)",
+                    (legacy_b, "s2"))
+            with closing(sqlite3.connect(db)) as conn:
+                pk = [row[1] for row in sorted(
+                    conn.execute("PRAGMA table_info(review_reports)").fetchall(),
+                    key=lambda row: row[5]) if row[5] > 0]
+                self.assertEqual(pk, ["study_id", "zotero_key"])
+
+            self.assertEqual(db_mod.migrate_overlong_keys(db), 1)
+            expected_new = compliant_key_for_overlong(legacy_b)
+            with closing(sqlite3.connect(db)) as conn:
+                rows = conn.execute(
+                    "SELECT study_id,zotero_key FROM review_reports "
+                    "ORDER BY study_id").fetchall()
+                self.assertEqual(rows, [("s1", expected_new), ("s2", expected_new)],
+                                 "同报告两行必须一起改成新键且互不相同")
+                self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+                pk = [row[1] for row in sorted(
+                    conn.execute("PRAGMA table_info(review_reports)").fetchall(),
+                    key=lambda row: row[5]) if row[5] > 0]
+                self.assertEqual(pk, ["study_id", "zotero_key"], "PK 必须仍是复合")
+            # 幂等：第二次零改动
+            self.assertEqual(db_mod.migrate_overlong_keys(db), 0)
+
+
+def review_links_conn(db: str):
+    """升级用的读写连接（review_reports 升级由写入口显式调用）。"""
+    conn = sqlite3.connect(db, timeout=15)
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+# ---------------------------------------------------------------------------
 # 合规键公式单元钉子：截断+哈希后缀形态（现行公式）
 # ---------------------------------------------------------------------------
 class CompliantKeyFormulaTests(unittest.TestCase):
