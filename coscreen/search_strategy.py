@@ -192,6 +192,136 @@ CREATE TABLE IF NOT EXISTS search_strategy_migrations (
   migrated_at    TEXT NOT NULL,
   detail_json    TEXT NOT NULL DEFAULT '{}'
 );
+-- IRL-3 检索质检（M1–M4）：与策略同库，随 SCHEMA_VERSION=2 追加；旧版程序
+-- 打开时只是多跑一次幂等 DDL（见模块 docstring）。读端点须容忍表不存在。
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_sets (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT NOT NULL,
+  purpose          TEXT NOT NULL,
+  current_revision INTEGER NOT NULL DEFAULT 1,
+  created_by       TEXT NOT NULL DEFAULT '',
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_set_revisions (
+  set_id         INTEGER NOT NULL,
+  revision       INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  purpose        TEXT NOT NULL,
+  items_json     TEXT NOT NULL,
+  item_count     INTEGER NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  created_by     TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  PRIMARY KEY (set_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_runs (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  query_sha256         TEXT NOT NULL,
+  query_copy           TEXT NOT NULL,
+  set_id               INTEGER NOT NULL,
+  set_revision         INTEGER NOT NULL,
+  database             TEXT NOT NULL,
+  executed_at          TEXT NOT NULL,
+  limits_json          TEXT NOT NULL DEFAULT '{}',
+  export_name          TEXT NOT NULL DEFAULT '',
+  export_sha256        TEXT NOT NULL DEFAULT '',
+  export_bytes         INTEGER NOT NULL DEFAULT 0,
+  completeness         TEXT NOT NULL,
+  counted_total        INTEGER,
+  search_run_id        TEXT,
+  summary_json         TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_by           TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_summaries (
+  run_id       INTEGER NOT NULL,
+  revision     INTEGER NOT NULL,
+  summary_json TEXT NOT NULL,
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (run_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_items (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id              INTEGER NOT NULL,
+  benchmark_item_id   TEXT NOT NULL,
+  revision            INTEGER NOT NULL DEFAULT 1,
+  match_state         TEXT NOT NULL,
+  index_status        TEXT NOT NULL,
+  report_id           TEXT NOT NULL DEFAULT '',
+  candidate_refs_json TEXT NOT NULL DEFAULT '[]',
+  evidence_json       TEXT NOT NULL DEFAULT '{}',
+  reason_code         TEXT NOT NULL DEFAULT '',
+  resolved_by         TEXT NOT NULL DEFAULT '',
+  resolved_at         TEXT NOT NULL DEFAULT '',
+  created_at          TEXT NOT NULL,
+  UNIQUE (run_id, benchmark_item_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_runs (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  sources_json  TEXT NOT NULL,
+  params_json   TEXT NOT NULL,
+  excluded_json TEXT NOT NULL DEFAULT '{}',
+  created_by    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_candidates (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id            INTEGER NOT NULL,
+  ordinal           INTEGER NOT NULL,
+  term              TEXT NOT NULL,
+  normalized        TEXT NOT NULL,
+  document_count    INTEGER NOT NULL,
+  occurrence_count  INTEGER NOT NULL,
+  variants_json     TEXT NOT NULL DEFAULT '[]',
+  source_hits_json  TEXT NOT NULL DEFAULT '[]',
+  missing_hits_json TEXT NOT NULL DEFAULT '[]',
+  controlled_source TEXT NOT NULL DEFAULT '',
+  verification      TEXT NOT NULL DEFAULT 'unverified'
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_reviews (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  author_user_id       INTEGER NOT NULL,
+  author_username      TEXT NOT NULL DEFAULT '',
+  mode                 TEXT NOT NULL,
+  reviewer_user_id     INTEGER NOT NULL,
+  reviewer_username    TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT 'draft',
+  checks_json          TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_events (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  review_id      INTEGER NOT NULL,
+  action         TEXT NOT NULL,
+  actor_user_id  INTEGER NOT NULL,
+  actor_username TEXT NOT NULL DEFAULT '',
+  actor_role     TEXT NOT NULL,
+  before_json    TEXT NOT NULL DEFAULT '{}',
+  after_json     TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS search_quality_bsetrev_idx
+  ON search_quality_benchmark_set_revisions (set_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_idx
+  ON search_quality_run_items (run_id, benchmark_item_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_state_idx
+  ON search_quality_run_items (run_id, match_state);
+CREATE INDEX IF NOT EXISTS search_quality_runs_strategy_idx
+  ON search_quality_runs (strategy_id, strategy_version);
+CREATE INDEX IF NOT EXISTS search_quality_press_events_idx
+  ON search_quality_press_events (review_id, created_at);
 """
 
 #: 不可变防线（触发器）：内容列禁改禁删；定稿/历史禁删、禁回草稿。
@@ -270,7 +400,7 @@ def connect(path: str | Path, *, readonly: bool = False,
     return conn
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_MARKER_KEY = "schema_version"
 

@@ -705,6 +705,9 @@ _UPLOAD_SIZE_RULES: list[tuple[re.Pattern[str], int, int]
      _CODING_EVIDENCE_MAX_BYTES + _UPLOAD_SLACK_BYTES, 1),
     (re.compile(r"^/api/tasks/[^/]+/trace/imports/(preview|commit)$"),
      _TRACE_BODY_MAX_BYTES, 1),
+    # IRL-3 检索质检：基准回测运行的 RIS/CSV 导入（与任务上传同限）
+    (re.compile(r"^/api/tasks/[^/]+/search-strategy/quality/runs$"),
+     MAX_UPLOAD_BYTES + _UPLOAD_SLACK_BYTES, 1),
 ]
 
 app.add_middleware(
@@ -8722,6 +8725,10 @@ register_highlight_routes(app, require_user, _task_or_404, _task_visible_to, _sc
 # 一次性并入）。写权限=属主/can_manage，读=参与者。
 from custom_backend.search_strategy_api import register_search_strategy_routes
 register_search_strategy_routes(app, require_user, _task_or_404, _task_visible_to, _server_mode)
+
+# IRL-3 检索质检（M1–M4）：数据落策略库（search_strategies.sqlite3，SCHEMA_VERSION=2）。
+from custom_backend.search_quality_api import register_search_quality_routes
+register_search_quality_routes(app, require_user, _task_or_404, _task_visible_to, _server_mode)
 
 # W1 二选一存量重置摘要（2.1.5 W1）：只读端点；迁移本体在 coscreen.binary_reset
 # （一次性、幂等、.pre-binary-reset.bak + 轨迹留痕）。属主读全员，成员只读本人。
