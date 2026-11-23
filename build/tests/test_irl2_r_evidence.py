@@ -220,7 +220,7 @@ def test_approved_shapes_are_exactly_the_evidenced_shapes():
     assert promoted <= evidenced, "promotion without matching evidence shape"
 
 
-def test_unreferenced_shape_would_break_the_table(monkeypatch):
+def test_unreferenced_shape_would_break_the_table():
     """把一个**没有证据**的形状塞进晋升表必须让校验变红（证明闸门有效）。
 
     变异自证：临时追加一条形状为 ``zero_cell_correction="0.5"`` 的 MD 晋升
@@ -239,7 +239,7 @@ def test_unreferenced_shape_would_break_the_table(monkeypatch):
     assert not _shape_completeness_failures(reproduction.VERIFIED_PROFILES, by_file)
 
 
-def test_swapped_smd_j_evidence_would_be_caught(monkeypatch):
+def test_swapped_smd_j_evidence_would_be_caught():
     """近似 J 的键引用精确 J 的证据必须被形状校验发现（复审 FAIL-2 原形）。"""
     by_file = _by_file()
     swapped = []
