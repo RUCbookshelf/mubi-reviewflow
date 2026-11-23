@@ -36,9 +36,16 @@ from coscreen import review_identity, review_imports as store, review_workflow a
 
 CONTRACT_VERSION = 1
 
-_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
-            'preview_split_report', 'preview_purge_original',
-            'preview_purge_withdrawn')
+#: 写能力：每一项都对应一个**已注册**的写端点（能力位不得虚报）。
+_WRITE_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
+                  'preview_split_report', 'preview_purge_original',
+                  'preview_purge_withdrawn', 'commit', 'retry_cleanup',
+                  'recovery_occurrence')
+
+#: 读能力：任何能打开任务的参与者都可读（成员/历史筛选员都能读自己的范围）。
+_READ_ACTIONS = ('read_capabilities', 'read_occurrences',
+                 'read_preview_details', 'read_operations',
+                 'read_operation_detail')
 
 
 class CommandBody(BaseModel):
@@ -85,11 +92,36 @@ def _decode_cursor(value: str) -> dict:
     padding = '=' * (-len(value) % 4)
     try:
         payload = json.loads(base64.urlsafe_b64decode(value + padding))
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, UnicodeDecodeError) as exc:
         raise _error(422, 'invalid_command', {'field': 'cursor'}) from exc
     if not isinstance(payload, dict) or 'v' not in payload:
         raise _error(422, 'invalid_command', {'field': 'cursor'})
     return payload
+
+
+def _occurrence_after(payload: dict) -> list:
+    """从游标解出稳定排序键；任何畸形输入一律 422（不得 500、不得错页）。"""
+    try:
+        file_index = int(payload['fi'])
+        row_index = int(payload['ri'])
+        occurrence_id = payload['oc']
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _error(422, 'invalid_command', {'field': 'cursor'}) from exc
+    if not isinstance(occurrence_id, str) or not occurrence_id:
+        raise _error(422, 'invalid_command', {'field': 'cursor'})
+    return [file_index, row_index, occurrence_id]
+
+
+def _cursor_after(payload: dict) -> tuple[str, str]:
+    """operations 游标：``(created_at, operation_id)``；畸形输入 422。"""
+    try:
+        created_at = payload['c']
+        operation_id = payload['o']
+    except (KeyError, TypeError) as exc:
+        raise _error(422, 'invalid_command', {'field': 'cursor'}) from exc
+    if not isinstance(created_at, str) or not created_at             or not isinstance(operation_id, str) or not operation_id:
+        raise _error(422, 'invalid_command', {'field': 'cursor'})
+    return created_at, operation_id
 
 
 def register_review_corrections_routes(app, require_user, task_lookup, **dependencies):
@@ -130,15 +162,25 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 provenance = review_identity.provenance_summary(conn)
-                manage = bool(ctx.can_manage and not ctx.info.degraded)
-                actions = {name: manage for name in _ACTIONS}
-                actions['commit'] = manage
+                # 写能力：只对属主/导入管理身份开放，且任务非只读。
+                writable = bool(ctx.can_manage and not ctx.info.degraded)
+                # 读能力：本函数能走到这里即已通过任务可见性校验。
+                readable = True
+                read_actions = {name: readable for name in _READ_ACTIONS}
+                write_actions = {name: writable for name in _WRITE_ACTIONS}
+                # 兼容契约 §1 的单一 ``actions`` 映射：读能力按真实可读性给值，
+                # 写能力按权限给值（两侧分开表达，S4）。
+                actions = {**read_actions, **write_actions}
                 return {
                     'contract_version': CONTRACT_VERSION,
                     'context_version': _context_version(conn, ctx)['token'],
                     'task_read_only': bool(ctx.info.degraded),
                     'can_manage': bool(ctx.can_manage),
+                    'can_read': readable,
+                    'can_write': writable,
                     'actions': actions,
+                    'read_actions': read_actions,
+                    'write_actions': write_actions,
                     'provenance_status': provenance['status'],
                     'provenance': provenance,
                     'pending_identity_review': conn.execute(
@@ -174,7 +216,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     if payload.get('f') != expected:
                         raise _error(409, 'stale_cursor', {'context_version': version,
                                                           'reason': 'filter_changed'})
-                    after = [int(payload['fi']), int(payload['ri']), str(payload['oc'])]
+                    after = _occurrence_after(payload)
                 items = review_identity.occurrence_rows(
                     conn, batch_id, file_id=file_id, disposition=disposition, q=q,
                     limit=limit, after=after)
@@ -289,7 +331,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     if payload.get('p') != preview_id or payload.get('v') != row['context_version']:
                         raise _error(409, 'stale_cursor',
                                      {'context_version': row['context_version']})
-                    after = int(payload.get('n') or 0)
+                    try:
+                        after = int(payload['n'])
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise _error(422, 'invalid_command',
+                                     {'field': 'cursor'}) from exc
                 items = [dict(item) for item in conn.execute(
                     '''SELECT seq,object_kind,object_id,effect,label
                        FROM review_correction_preview_details WHERE preview_id=? AND seq>?
@@ -413,7 +459,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     expected = {'batch_id': batch_id, 'kind': kind}
                     if payload.get('v') != version or payload.get('f') != expected:
                         raise _error(409, 'stale_cursor', {'context_version': version})
-                    after = (str(payload['c']), str(payload['o']))
+                    after = _cursor_after(payload)
                 rows = conn.execute(
                     '''SELECT * FROM review_correction_operations
                        WHERE task_id=? AND (? IS NULL OR actor_id=?)

@@ -517,6 +517,60 @@ class CommandTests(Helpers, unittest.TestCase):
                                     "WHERE operation_id=?", (operation_id,))
         self.assertTrue(all(row["state"] == "done" for row in queued), queued)
 
+    # S1/S4：能力位必须与真实存在且本身份可调用的端点逐项一致；读写分开。
+    def test_capabilities_match_real_endpoints(self):
+        task, base = self.new_task("irl-caps-real")
+        uploaded = self.upload(base, "caps.ris",
+                               ris("JOUR", "Caps synthetic report", "Journal C",
+                                   source_key="K1"))
+        caps = self.client.get(base + "/review-corrections/capabilities",
+                               headers=self.headers).json()
+        self.assertTrue(caps["can_read"])
+        self.assertTrue(caps["can_write"])
+        # 读能力：真实 GET 端点必须 200。
+        self.assertEqual(self.client.get(base + "/review-corrections/capabilities",
+                                         headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(
+            f"{base}/import-batches/{uploaded['batch_id']}/occurrences",
+            headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(base + "/review-corrections/operations",
+                                         headers=self.headers).status_code, 200)
+        for name in ('read_capabilities', 'read_occurrences',
+                     'read_preview_details', 'read_operations',
+                     'read_operation_detail'):
+            self.assertTrue(caps["read_actions"][name], caps)
+        # 写能力：每一项都对应一个真实预览端点（不得 404/405）。
+        for kind, action in (("withdraw", "preview_withdraw"),
+                             ("replace", "preview_replace"),
+                             ("restore", "preview_restore"),
+                             ("split_report", "preview_split_report"),
+                             ("purge_original", "preview_purge_original"),
+                             ("purge_withdrawn", "preview_purge_withdrawn")):
+            self.assertTrue(caps["write_actions"][action], caps)
+            scope = {"report_id": "missing"} if kind == "split_report" else                 {"file_ids": ["missing"]} if kind in ("purge_original", "purge_withdrawn") else                 {"file_ids": ["missing"]}
+            response = self.preview(base, {"kind": kind, "scope": scope, "options": {
+                "acknowledged": True} if kind in ("purge_original", "purge_withdrawn") else {}})
+            # 路由本身必须存在：实体 404 带结构化 code，路由缺失是纯文本
+            # "Not Found"，据此区分（不把「对象不存在」误判成「端点不存在」）。
+            self.assertNotEqual(response.status_code, 405, (kind, response.text))
+            if response.status_code == 404:
+                self.assertIsInstance(response.json().get("detail"), dict, (kind, response.text))
+        # commit / retry-cleanup / recovery 的真实端点存在（方法不匹配即 405）。
+        for path, method in (
+                (base + "/review-corrections/commit", "post"),
+                # retry-cleanup 对未知命令返回结构化 404（路由存在、对象不存在）；
+                # 与纯文本路由缺失 "Not Found" 区分。
+                (base + "/review-corrections/recovery-occurrences", "post")):
+            response = getattr(self.client, method)(path, headers=self.headers, json={})
+            # 422 参数校验 / 结构化 4xx 都证明路由存在（纯文本 404 = 路由缺失）。
+            self.assertNotEqual(response.status_code, 405, (path, response.text))
+            self.assertNotEqual(response.text.strip(), '{"detail":"Not Found"}', response.text)
+        retry = self.client.post(
+            base + "/review-corrections/operations/unknown-op/retry-cleanup",
+            headers=self.headers)
+        self.assertEqual(retry.status_code, 404, retry.text)
+        self.assertEqual(retry.json()["detail"]["code"], "not_found")
+
     # 契约 §2：越界范围 413，未知字段 422；合法但不能提交 200 + can_commit:false。
     def test_scope_limits_and_invalid_command(self):
         task, base = self.new_task("irl-invalid")

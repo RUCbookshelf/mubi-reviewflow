@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import base64
 import gc
 import json
 import os
@@ -44,10 +45,15 @@ THESIS_TITLE = "Sampling frame in synthetic learning studies"
 
 
 def ris(kind: str, title: str, journal: str, *, doi: str = "", authors: str = "Tanner, Mei",
-        year: str = "2024", source_key: str | None = None) -> bytes:
+        year: str = "2024", source_key: str | None = None, volume: str = "",
+        pages: str = "") -> bytes:
     lines = [f"TY  - {kind}", f"TI  - {title}", f"AU  - {authors}", f"PY  - {year}", f"JO  - {journal}"]
     if doi:
         lines.append(f"DO  - {doi}")
+    if volume:
+        lines.append(f"VL  - {volume}")
+    if pages:
+        lines.append(f"SP  - {pages}")
     if source_key:
         lines.append(f"ID  - {source_key}")
     return ("\n".join(lines) + "\nER  - \n").encode("utf-8")
@@ -307,6 +313,21 @@ class ImportIdentityTests(IdentityBase):
         again = self.upload(base, "two.ris", ris("JOUR", title, "Journal Press", authors="Tanner, Mei",
                                                  year="2024"))
         self.assertEqual(again["identity_summary"]["confirmed_duplicate_count"], 0, again)
+        # 覆盖缺口 C3：**不同字节**的重导（文件名与摘要都变）才真正走到
+        # confirmed_different 门；必须同样不被合并、不被覆写。
+        different_bytes = self.upload(
+            base, "two-corrected.ris",
+            ris("JOUR", title, "Journal Press", authors="Tanner, Mei", year="2024",
+                source_key="CORRECTED-1"))
+        self.assertEqual(different_bytes["identity_summary"]["confirmed_duplicate_count"], 0,
+                         different_bytes)
+        self.assertEqual(different_bytes["identity_summary"]["awaiting_identity_review_count"],
+                         1, different_bytes)
+        gate_events = self.db_rows(
+            task, "SELECT reason_codes FROM workflow_import_identity_events "
+                  "WHERE action='awaiting_identity_review'")
+        self.assertTrue(any('confirmed_different_report' in row["reason_codes"]
+                            for row in gate_events), gate_events)
         confirmed = self.db_rows(
             task, "SELECT COUNT(*) AS n FROM workflow_import_identity_events "
                   "WHERE action='confirmed_different_report'")
@@ -446,6 +467,160 @@ class SearchRunBindingTests(IdentityBase):
         self.assertEqual(batch["search_run_id"], "run-43", batch)
         plain = self.upload(base, "plain.ris", ris("JOUR", "Plain report", "J1", source_key="P1"))
         self.assertIsNone(plain["search_run_id"], plain)
+
+
+class ReviewRegressionTests(IdentityBase):
+    """B1 独立复审缺陷回归（F1/F2/N2/N3/S2/S3 + 覆盖缺口 C1/C3）。"""
+
+    # F1：无 DOI 时「题名+作者+年+刊」相同的两条独立文献（卷页不同）不得自动合并。
+    def test_same_bibliography_different_volume_not_merged(self):
+        task, base = self.new_task("irl-f1-editorial")
+        # 不带 ID/DOI：解析器把题录内容摘要（_record_id，不含卷页）当作生成键
+        # 线索，两条由此共用同一生成键——正是复审实测的缺陷路径。
+        self.upload(base, "editorial-12.ris",
+                    ris("JOUR", "Editorial", "Journal of Synthetic Work",
+                        volume="12", pages="3"))
+        second = self.upload(base, "editorial-13.ris",
+                             ris("JOUR", "Editorial", "Journal of Synthetic Work",
+                                 volume="13", pages="41"))
+        self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 0, second)
+        self.assertEqual(second["identity_summary"]["awaiting_identity_review_count"], 1, second)
+        occurrences = self.occurrences(task, second["batch_id"])
+        self.assertEqual(occurrences[0]["disposition"], "awaiting_identity_review", occurrences)
+        with closing(sqlite3.connect(self.owner_db(task))) as conn:
+            rows = conn.execute(
+                "SELECT zotero_key,is_duplicate_of FROM articles").fetchall()
+        self.assertEqual(len(rows), 1, "第二条不得被并进同一报告或另立报告")
+        self.assertIsNone(rows[0][1], rows)
+
+    # F2：待核行的来路状态不得写 complete；unknown/partial 计数如实。
+    def test_awaiting_occurrence_provenance_not_complete(self):
+        task, base = self.new_task("irl-f2-prov")
+        self.upload(base, "thesis.ris", ris("THES", THESIS_TITLE, "University Theses"))
+        second = self.upload(base, "journal.ris", ris("JOUR", THESIS_TITLE, "Synthetic Journal"))
+        items = self.occurrences(task, second["batch_id"])
+        self.assertEqual(items[0]["disposition"], "awaiting_identity_review", items)
+        self.assertEqual(items[0]["provenance_status"], "partial", items[0])
+        detail = self.client.get(f"{base}/import-batches/{second['batch_id']}",
+                                 headers=self.headers).json()
+        self.assertGreaterEqual(detail["files"][0]["unknown_provenance_count"], 1,
+                                detail["files"][0])
+
+    # N2：held 批的同内容被不带 hold 重传成新批次后，普通 /activate 必须拒绝。
+    def test_held_content_cannot_be_activated_via_reimport(self):
+        task, base = self.new_task("irl-n2-held")
+        payload = ris("JOUR", "Held synthetic report", "Journal H", source_key="H1")
+        held = self.upload(base, "held.ris", payload, hold_for_replacement="true")
+        self.assertEqual(str(held.get("status", "")), "held", held)
+        # 同一文件名 + 同一字节：解析出同一来源行（record 跨批共享），这是复审
+        # 描述的「重传同一文件」路径。
+        replay = self.upload(base, "held.ris", payload)
+        version = self.client.get(base + "/workflow-settings", headers=self.headers).json()["version"]
+        blocked = self.client.post(f"{base}/import-batches/{replay['batch_id']}/activate",
+                                   headers=self.headers,
+                                   json={"expected_policy_version": version})
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        body = blocked.json()
+        detail = body.get("detail") if isinstance(body.get("detail"), dict) else body
+        self.assertEqual(detail.get("error_code"), "import_merge_held_for_replacement", body)
+        self.assertEqual(self.article_titles(task), [], "held 内容不得经重导激活")
+
+    # N3：确认「同一报告」后 occurrence 处置与待核计数立即刷新。
+    def test_identity_decision_refreshes_disposition_and_counts(self):
+        task, base = self.new_task("irl-n3-refresh")
+        shared = "10.99999/irl.n3"
+        self.upload(base, "a.ris", ris("JOUR", THESIS_TITLE, "Journal N3",
+                                       doi=shared, source_key="N3A"))
+        # 同 DOI 但类型不同 → 出版冲突 → 待核候选（B1 口径）。
+        second = self.upload(base, "b.ris", ris("THES", THESIS_TITLE, "Journal N3",
+                                                doi=shared, source_key="N3B"))
+        candidates = self.candidates(task, second["batch_id"])
+        pending = next(c for c in candidates if c["kind"] == "identity_conflict")
+        caps_before = self.client.get(base + "/review-corrections/capabilities",
+                                      headers=self.headers).json()
+        self.assertEqual(caps_before["pending_identity_review"], 1, caps_before)
+        active_member = next(m for m in pending["members"] if m["ref_type"] == "active")
+        decided = self.decide(base, second["batch_id"], pending["id"], "duplicate",
+                              keeper_key=active_member["ref_id"])
+        self.assertEqual(decided.status_code, 200, decided.text)
+        caps_after = self.client.get(base + "/review-corrections/capabilities",
+                                     headers=self.headers).json()
+        self.assertEqual(caps_after["pending_identity_review"], 0, caps_after)
+        detail = self.client.get(f"{base}/import-batches/{second['batch_id']}",
+                                 headers=self.headers).json()
+        self.assertEqual(detail["disposition_counts"]["awaiting_identity_review"], 0, detail)
+
+    # N4：畸形游标一律结构化 4xx，不得 500、不得静默错页。
+    def test_malformed_cursor_is_structured_error(self):
+        task, base = self.new_task("irl-n4-cursor")
+        batch = self.upload_batch(base, [
+            ("c1.ris", ris("JOUR", "Cursor one", "J1", source_key="C1")),
+            ("c2.ris", ris("JOUR", "Cursor two", "J1", source_key="C2")),
+        ])
+        first = self.client.get(
+            f"{base}/import-batches/{batch['batch_id']}/occurrences?limit=1",
+            headers=self.headers).json()
+        token = first["next_cursor"]
+        payload = json.loads(base64.urlsafe_b64decode(token + '=' * (-len(token) % 4)))
+        variants = []
+        for broken in ({k: v for k, v in payload.items() if k != 'ri'},
+                       dict(payload, ri='abc'),
+                       dict(payload, fi='1.5'),
+                       dict(payload, oc=None),
+                       dict(payload, oc='')):
+            variants.append(base64.urlsafe_b64encode(
+                json.dumps(broken).encode()).decode().rstrip('='))
+        variants.append('not-base64-')
+        for cursor in variants:
+            response = self.client.get(
+                f"{base}/import-batches/{batch['batch_id']}/occurrences?limit=1&cursor={cursor}",
+                headers=self.headers)
+            self.assertNotEqual(response.status_code, 500, (cursor, response.text))
+            self.assertIn(response.status_code, (409, 422), (cursor, response.text))
+            self.assertIn(response.json()["detail"]["code"],
+                          ("invalid_command", "stale_cursor"), response.text)
+
+    # S2：人工确认保留依据自由文本、准则版本与保留者报告 ID。
+    def test_identity_decision_records_basis_and_keeper(self):
+        task, base = self.new_task("irl-s2-basis")
+        shared = "10.99999/irl.s2"
+        self.upload(base, "k1.ris", ris("JOUR", THESIS_TITLE, "Journal S2",
+                                        doi=shared, source_key="S2A"))
+        second = self.upload(base, "k2.ris", ris("THES", THESIS_TITLE, "Journal S2",
+                                                 doi=shared, source_key="S2B"))
+        candidates = self.candidates(task, second["batch_id"])
+        conflict = next(c for c in candidates if c["kind"] == "identity_conflict")
+        active_member = next(m for m in conflict["members"] if m["ref_type"] == "active")
+        decided = self.decide(base, second["batch_id"], conflict["id"], "duplicate",
+                              keeper_key=active_member["ref_id"],
+                              basis="两库同 DOI，人工核对为同一报告")
+        self.assertEqual(decided.status_code, 200, decided.text)
+        events = self.db_rows(
+            task, "SELECT action,basis,reason_codes,policy_version FROM "
+                  "workflow_import_identity_events WHERE action='confirmed_same_report'")
+        self.assertTrue(events, events)
+        row = events[-1]
+        self.assertIn("两库同 DOI", row["basis"], row)
+        self.assertGreaterEqual(row["policy_version"], 1)
+        self.assertTrue(any(code.startswith("keeper_report:")
+                            for code in json.loads(row["reason_codes"])), row)
+
+    # S3：非拉丁检索词的 occurrence 搜索与 Python casefold 口径一致。
+    def test_occurrence_search_matches_non_latin(self):
+        task, base = self.new_task("irl-s3-cjk")
+        batch = self.upload_batch(base, [
+            ("zh.ris", ris("JOUR", "合成教育研究样本", "教育学报", source_key="ZH1")),
+            ("other.ris", ris("JOUR", "Unrelated synthetic report", "J1", source_key="EN1")),
+        ])
+        found = self.client.get(
+            f"{base}/import-batches/{batch['batch_id']}/occurrences?q=教育",
+            headers=self.headers).json()
+        titles = [item["title"] for item in found["items"]]
+        self.assertEqual(titles, ["合成教育研究样本"], found)
+        upper = self.client.get(
+            f"{base}/import-batches/{batch['batch_id']}/occurrences?q=EDUCATION",
+            headers=self.headers)
+        self.assertEqual(upper.status_code, 200, upper.text)
 
 
 if __name__ == "__main__":

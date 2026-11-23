@@ -698,12 +698,48 @@ def refresh_statuses(conn: sqlite3.Connection) -> None:
         identity.sync_occurrence_dispositions(conn)
 
 
+class HeldForReplacementError(MergeError):
+    """暂存批（或其共享源记录）只能经更正提交启用（结构化 409）。"""
+
+    def __init__(self, message: str, *, params: dict | None = None):
+        super().__init__(message, 'import_merge.held_for_replacement',
+                         params=params, status=409)
+
+
+def _held_batches_for_records(conn: sqlite3.Connection, record_ids) -> list[str]:
+    """引用这些源记录、且仍处于 hold_for_replacement 的批次。"""
+    if not workflow.has_table(conn, 'workflow_import_batch_meta'):
+        return []
+    held = []
+    for record_id in record_ids:
+        row = conn.execute('''SELECT COUNT(*) FROM workflow_import_members m
+            JOIN workflow_import_batch_meta bm ON bm.batch_id=m.batch_id
+            WHERE m.record_id=? AND bm.hold_for_replacement=1''', (record_id,)).fetchone()
+        if row and row[0]:
+            held.append(record_id)
+    return held
+
+
 def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
     """Activate only resolved records in this batch; repeated calls add no work."""
     from coscreen import review_identity as identity
     if identity.held_for_replacement(conn, batch_id):
         # 契约 §2：替换暂存批只能经更正提交启用（或用户显式撤回该暂存批）。
-        raise ValueError('This batch is held for replacement; activate it through a replacement correction.')
+        raise HeldForReplacementError(
+            'This batch is held for replacement; activate it through a replacement correction.',
+            params={'reason': 'batch_held'})
+    # 源记录以 (source_id,digest,row_index) 跨批共享：同一内容被另一次（不带
+    # hold 的）重导引用时，held 语义仍必须生效，否则普通激活会间接放行暂存
+    # 内容（复审 N2）。此处按共享记录拦截并给出专门错误码。
+    staged_ids = [row[0] for row in conn.execute(
+        "SELECT DISTINCT r.id FROM workflow_source_records r "
+        "JOIN workflow_import_members m ON m.record_id=r.id "
+        "WHERE m.batch_id=? AND r.state='staged'", (batch_id,))]
+    if _held_batches_for_records(conn, staged_ids):
+        raise HeldForReplacementError(
+            'A record of this batch is held by a pending replacement; activate it '
+            'through the replacement correction.',
+            params={'reason': 'records_held'})
     records = conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id
                              WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,r.row_index''', (batch_id,)).fetchall()
     if not records:
@@ -957,7 +993,8 @@ def _candidate_merged_members(conn: sqlite3.Connection, members: list[dict],
 def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: str,
                      actor: str, keeper_key: str | None, keeper_record_id: str | None,
                      *, conflict_picks: dict | None = None,
-                     ai_suggestion_id: str | None = None) -> dict | None:
+                     ai_suggestion_id: str | None = None,
+                     basis: str | None = None) -> dict | None:
     candidate = candidate_row(conn, batch_id, cid)
     members = candidate['members']
     record_ids = {m['ref_id'] for m in members if m['ref_type'] == 'record'}
@@ -1035,7 +1072,12 @@ def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: 
     conn.execute('UPDATE workflow_import_candidates SET status=?,keeper_key=?,keeper_record_id=?,decided_by=?,updated_at=? WHERE id=?',
                  (status, keeper_key if status == 'duplicate' else None, keeper_record_id if status == 'duplicate' else None, actor, now(), cid))
     _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, keeper_key,
-                              keeper_record_id)
+                              keeper_record_id, basis=basis)
+    # 人工判定后立即刷新 occurrence 处置投影（复审 N3）：能力位/计数与真实状态
+    # 一致，否则待核数会一直多报 1。
+    from coscreen import review_identity as identity
+    if workflow.has_table(conn, 'workflow_import_occurrences'):
+        identity.sync_occurrence_dispositions(conn, batch_id)
     if status == 'duplicate' and fill and any(
             fill.get(key) for key in ('articles', 'fields', 'doi_collision', 'skipped')):
         return {'merge_fill': fill}
@@ -1043,7 +1085,7 @@ def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: 
 
 
 def _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, keeper_key,
-                              keeper_record_id) -> None:
+                              keeper_record_id, *, basis: str | None = None) -> None:
     """人工身份确认持久化（D1-2/I07）：依据、准则版本、报告 ID 与来源映射。
 
     只写 ``confirmed_different_report`` / ``confirmed_same_report`` 两类事件；
@@ -1060,6 +1102,13 @@ def _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, ke
     keeper_ref = keeper_key or None
     if keeper_record_id:
         keeper_ref, _root = record_target(conn, keeper_record_id)
+    # 任务书 §3.1 第 5 条：保留每次确认的依据、准则版本、报告 ID 与来源映射。
+    # keeper 报告 ID 记在 identity_token 的第二段（report:<key>），自由文本依据
+    # 走事件表新增的 basis 列（缺省为人工确认口径的固定文本）。
+    reason_codes = ['human_identity_confirmation']
+    if keeper_ref:
+        reason_codes.append('keeper_report:%s' % keeper_ref)
+    basis_text = (basis or '').strip() or 'human_identity_confirmation'
     for rid in sorted(record_ids):
         row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (rid,)).fetchone()
         if row is None:
@@ -1076,7 +1125,8 @@ def _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, ke
                 conn, action=action, occurrence_id=(occurrence[0] if occurrence else None),
                 batch_id=batch_id, record_id=rid, identity_token=token,
                 peer_record_id=keeper_record_id, actor_id=actor,
-                reason_codes=['human_identity_confirmation'],
+                basis=basis_text,
+                reason_codes=reason_codes,
                 conflict_fields=json.loads(conn.execute(
                     'SELECT conflict_fields FROM workflow_import_candidates WHERE id=?',
                     (cid,)).fetchone()[0] or '[]'))

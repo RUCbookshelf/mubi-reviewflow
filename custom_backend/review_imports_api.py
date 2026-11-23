@@ -56,6 +56,8 @@ class CandidateBody(VersionBody):
     conflict_picks: dict[str, str] | None = None
     #: 仅存储用于审计关联 AI 预填与人的最终选择。
     ai_suggestion_id: str | None = None
+    #: 人工确认的依据自由文本（任务书 §3.1 第 5 条；可选）。
+    basis: str | None = Field(default=None, max_length=2000)
 
 
 class MetadataBody(VersionBody):
@@ -758,7 +760,8 @@ def register_review_import_routes(app, require_user, **dependencies):
     def decide(task_id: str, batch_id: str, review_id: str, body: CandidateBody, user: dict=Depends(require_user)):
         return mutate(task_id,batch_id,user,body,lambda conn,ctx:store.decide_candidate(conn,batch_id,review_id,body.status,
             str(user['user_id']),body.keeper_key,body.keeper_record_id,
-            conflict_picks=body.conflict_picks, ai_suggestion_id=body.ai_suggestion_id),'import-candidate-reviewed','candidate',review_id)
+            conflict_picks=body.conflict_picks, ai_suggestion_id=body.ai_suggestion_id,
+            basis=body.basis),'import-candidate-reviewed','candidate',review_id)
 
     @app.post('/api/tasks/{task_id}/import-batches/{batch_id}/metadata/{record_id}')
     def metadata(task_id: str,batch_id: str,record_id: str,body: MetadataBody,user: dict=Depends(require_user)):

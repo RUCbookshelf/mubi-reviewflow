@@ -969,6 +969,18 @@
             ],
             "title": "Ai Suggestion Id"
           },
+          "basis": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
           "conflict_picks": {
             "anyOf": [
               {

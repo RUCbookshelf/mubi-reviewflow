@@ -389,12 +389,19 @@ def record_identity_tokens(record: dict, incoming_key: str | None = None) -> lis
 
 
 def legacy_disposition(state: str, outcome: str, canonical, target) -> tuple[str, str]:
-    """由既有记录状态派生 occurrence 处置（v10 回填与查询兜底共用）。"""
+    """由既有记录状态派生 occurrence 处置（v10 回填与查询兜底共用）。
+
+    人工确认「同一报告」后记录仍是 ``state='staged'``，但 ``outcome`` 已写
+    ``confirmed_duplicate`` 且 ``canonical_key`` 指向保留者——这种行必须派生成
+    ``confirmed_duplicate``，否则 occurrence 会一直停在待核（复审 N3）。
+    """
     if state == 'active':
         if target or outcome in ('exact_doi', 'exact_key', 'exact_staged', 'metadata',
                                  'confirmed_duplicate'):
             return 'confirmed_duplicate', 'legacy_exact_match'
         return 'active', ''
+    if outcome == 'confirmed_duplicate' and canonical:
+        return 'confirmed_duplicate', 'legacy_confirmed_same_report'
     if outcome == 'identity_conflict':
         return 'awaiting_identity_review', 'legacy_identity_conflict'
     return 'staged', ''
@@ -411,13 +418,30 @@ def _identity_tokens_of_raw(raw) -> set[str]:
 
 
 def same_source_record(raw_a, raw_b) -> bool:
-    """双方是否共享来源行身份（``_record_id`` / ``_fallback_id``）。
+    """双方是否共享**来源行身份**（只认 ``_fallback_id``）。
 
-    这是 2.1.3 重导幂等与「同一源记录=同一报告」的唯一免 DOI 证据；生成键、
-    规范化题名本身**不**构成该证据。
+    ``_fallback_id`` 是 ``sha256(整文件字节):行号``——同一文件重导时逐字相同，
+    不同来源/不同文件永远不会相同，因此它是「同一源记录=同一报告」的唯一免
+    DOI 证据（2.1.3 重导幂等依赖它）。
+
+    ``_record_id`` 是解析器按题录字段（题名/作者/年/刊/URL）生成的**内容摘要**
+    ——不同来源的两条独立文献只要题录字段一致就会共享它（例如同刊两篇社论），
+    所以它只能作候选提示（``content_identity_hint``），不构成自动合并证据。
     """
-    shared = _identity_tokens_of_raw(raw_a) & _identity_tokens_of_raw(raw_b)
-    return bool(shared)
+    if not isinstance(raw_a, dict) or not isinstance(raw_b, dict):
+        return False
+    a = str(raw_a.get('_fallback_id') or '').strip()
+    b = str(raw_b.get('_fallback_id') or '').strip()
+    return bool(a) and a == b
+
+
+def content_identity_hint(raw_a, raw_b) -> bool:
+    """双方共享题录内容摘要（``_record_id``）——只是候选提示，不放行合并。"""
+    if not isinstance(raw_a, dict) or not isinstance(raw_b, dict):
+        return False
+    a = str(raw_a.get('_record_id') or '').strip()
+    b = str(raw_b.get('_record_id') or '').strip()
+    return bool(a) and a == b
 
 
 def hinted_review(raw) -> dict | None:
@@ -444,8 +468,22 @@ def ensure_occurrence(conn: sqlite3.Connection, *, batch_id: str, file_index: in
          disposition,disposition_reason,legacy_outcome,provenance_status,disposition_at,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (occurrence_id, batch_id, file_index, record_id, row_index, source_id or '',
-         search_run_id, disposition, reason, legacy_outcome, 'complete', now(), now()))
+         search_run_id, disposition, reason, legacy_outcome,
+         _provenance_for(conn, record_id, disposition), now(), now()))
     return occurrence_id
+
+
+def _provenance_for(conn: sqlite3.Connection, record_id: str, disposition: str) -> str:
+    """按 DESIGN §9.3 派生来路状态：只有 active 且有 canonical 才 complete。
+
+    待核/暂存/重复来源一律 partial（有源记录但无自己的 canonical），
+    绝不把待人工的行写成 complete。
+    """
+    if disposition != 'active':
+        return 'partial'
+    row = conn.execute('SELECT canonical_key FROM workflow_source_records WHERE id=?',
+                       (record_id,)).fetchone()
+    return 'complete' if row is not None and row[0] else 'partial'
 
 
 def held_for_replacement(conn: sqlite3.Connection, batch_id: str) -> bool:
@@ -490,19 +528,33 @@ def write_occurrence(conn: sqlite3.Connection, *, batch_id: str, file_index: int
          disposition,disposition_reason,legacy_outcome,provenance_status,disposition_at,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (occurrence_id, batch_id, file_index, record_id, row_index, source_id or '',
-         search_run_id, disposition, reason, legacy_outcome, 'complete', now(), now()))
+         search_run_id, disposition, reason, legacy_outcome,
+         _provenance_for(conn, record_id, disposition), now(), now()))
     return occurrence_id
 
 
 def write_event(conn: sqlite3.Connection, *, action: str, occurrence_id=None, batch_id=None,
                 record_id=None, identity_token=None, peer_record_id=None,
-                reason_codes=None, conflict_fields=None, actor_id=None) -> None:
-    conn.execute('''INSERT INTO workflow_import_identity_events
-        (occurrence_id,batch_id,record_id,action,identity_token,peer_record_id,reason_codes,
-         conflict_fields,policy_version,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-        (occurrence_id, batch_id, record_id, action, identity_token, peer_record_id,
-         json.dumps(sorted(set(reason_codes or []))), json.dumps(sorted(set(conflict_fields or []))),
-         IDENTITY_POLICY_VERSION, actor_id, now()))
+                reason_codes=None, conflict_fields=None, actor_id=None,
+                basis: str | None = None) -> None:
+    # ``basis``（迁移 14 追加的可空列）：人工确认的依据自由文本；旧库不含该
+    # 列时省略该列写入，保持向后兼容。
+    columns = {row[1] for row in conn.execute(
+        'PRAGMA table_info(workflow_import_identity_events)')}
+    payload = (occurrence_id, batch_id, record_id, action, identity_token, peer_record_id,
+               json.dumps(sorted(set(reason_codes or []))),
+               json.dumps(sorted(set(conflict_fields or []))),
+               IDENTITY_POLICY_VERSION, actor_id, now())
+    if 'basis' in columns:
+        conn.execute('''INSERT INTO workflow_import_identity_events
+            (occurrence_id,batch_id,record_id,action,identity_token,peer_record_id,reason_codes,
+             conflict_fields,policy_version,actor_id,created_at,basis)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''', payload + (basis or '',))
+    else:
+        conn.execute('''INSERT INTO workflow_import_identity_events
+            (occurrence_id,batch_id,record_id,action,identity_token,peer_record_id,reason_codes,
+             conflict_fields,policy_version,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+            payload)
 
 
 def write_provenance(conn: sqlite3.Connection, record_id: str, status: str = 'complete') -> None:
@@ -527,6 +579,10 @@ def sync_occurrence_dispositions(conn: sqlite3.Connection, batch_id: str | None 
         disposition, reason = legacy_disposition(row[3], row[4], row[5], row[6])
         if disposition == 'staged' and row[1] == 'awaiting_identity_review':
             disposition, reason = 'awaiting_identity_review', row[2] or 'identity_review'
+        # 已撤回/已清理的处置是更正命令的权威状态，重算不得把它们改回
+        # active/staged（复审 N3 的对称面）。
+        if row[1] in ('withdrawn', 'purged') and disposition != row[1]:
+            continue
         if (disposition, reason) != (row[1], row[2]):
             conn.execute('''UPDATE workflow_import_occurrences SET disposition=?,disposition_reason=?,
                 disposition_at=? WHERE occurrence_id=?''', (disposition, reason, stamp, row[0]))
@@ -640,7 +696,9 @@ def file_summaries(conn: sqlite3.Connection, batch_id: str) -> list[dict]:
                 WHERE batch_id=? AND file_index=? GROUP BY disposition,provenance_status''',
                 (batch_id, row[0])):
             counts[occ[0]] = counts.get(occ[0], 0) + int(occ[2])
-            if occ[1] == 'unknown':
+            # 未知来路如实计数：unknown（无任何源记录）与 partial（有源记录但
+            # 无自己的 canonical，含待人工的行）都算「来路待核」。
+            if occ[1] in ('unknown', 'partial'):
                 unknown += int(occ[2])
         identified = (counts['active'] + counts['confirmed_duplicate'] + counts['staged']
                       + counts['awaiting_identity_review'])
@@ -671,7 +729,7 @@ def occurrence_rows(conn: sqlite3.Connection, batch_id: str, *, file_id=None, di
     ``after`` 是上一页末条的排序键三元组（不透明游标解析后传入）。
     """
     after_file, after_row, after_occ = (after if after is not None else (None, None, None))
-    like = ('%' + q.casefold() + '%') if q else None
+    needle = (' '.join(str(q).split())).casefold() if q else None
     rows = conn.execute('''
         SELECT o.* FROM workflow_import_occurrences o
         JOIN workflow_source_records r ON r.id=o.record_id
@@ -680,17 +738,26 @@ def occurrence_rows(conn: sqlite3.Connection, batch_id: str, *, file_id=None, di
         WHERE o.batch_id=?
           AND (? IS NULL OR fm.file_id=?)
           AND (? IS NULL OR o.disposition=?)
-          AND (? IS NULL OR LOWER(json_extract(r.article_json,'$.title')) LIKE ?
-                        OR LOWER(COALESCE(json_extract(r.article_json,'$.doi'),'')) LIKE ?)
           AND (? IS NULL OR (o.file_index,o.row_index,o.occurrence_id) > (?,?,?))
-        ORDER BY o.file_index,o.row_index,o.occurrence_id LIMIT ?''',
-        (batch_id, file_id, file_id, disposition, disposition, like, like, like,
-         after_occ, after_file, after_row, after_occ, int(limit))).fetchall()
+        ORDER BY o.file_index,o.row_index,o.occurrence_id''',
+        (batch_id, file_id, file_id, disposition, disposition,
+         after_occ, after_file, after_row, after_occ)).fetchall()
+    # 检索词在 Python 侧用 casefold 归一后在候选集上过滤：SQLite 的 LOWER/LIKE
+    # 只折叠 ASCII，非拉丁检索词（如中文、带变音符的拉丁文）在 SQL 侧匹配不到，
+    # 与 Python 侧 casefold 口径不一致（复审 S3）。排序键保持
+    # (file_index,row_index,occurrence_id)，分页语义不变。
     result = []
     for row in rows:
         item = occurrence_item(conn, row)
         item['_file_index'] = row['file_index']
+        if needle is not None:
+            haystack = (' '.join(str(item.get('title') or '').split())).casefold()
+            doi_text = str(item.get('doi') or '').casefold()
+            if needle not in haystack and needle not in doi_text:
+                continue
         result.append(item)
+        if len(result) >= int(limit):
+            break
     return result
 
 

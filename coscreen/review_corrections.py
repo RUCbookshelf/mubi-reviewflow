@@ -218,6 +218,13 @@ def apply_versions(conn: sqlite3.Connection, versions: list[int]) -> list[int]:
             for statement in _SCHEMA.split(';'):
                 if statement.strip():
                     conn.execute(statement)
+            # 复审 S2：人工确认的依据自由文本（任务书 §3.1 第 5 条）。缺列才加，
+            # 旧库与其他泳道已建的同一表保持兼容。
+            columns = {row[1] for row in conn.execute(
+                'PRAGMA table_info(workflow_import_identity_events)')}
+            if 'basis' not in columns:
+                conn.execute("ALTER TABLE workflow_import_identity_events "
+                             "ADD COLUMN basis TEXT NOT NULL DEFAULT ''")
         conn.execute('INSERT INTO workflow_migrations VALUES(?,?)', (version, now()))
         written.append(version)
     return written
