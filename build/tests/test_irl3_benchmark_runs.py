@@ -1088,6 +1088,32 @@ class UploadAndPermissionPins(QualityBase):
                 self.assertGreaterEqual(response.status_code, 400)
                 self.assertIsInstance(response.json()["detail"], dict)
 
+    def test_negative_offset_cursor_is_stale_409(self):
+        """D3-27/N5：负 offset 游标 → 409 stale_cursor（不再静默钳 0）。"""
+        import base64
+
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()[
+            "quality_run_id"]
+
+        def _cursor(payload: dict) -> str:
+            raw = json.dumps(payload).encode("utf-8")
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        # 运行逐篇列表
+        items_cursor = _cursor({"kind": "run_items", "run_id": run_id,
+                                "revision": 1, "filters": "|", "offset": -3})
+        response = self.client.get(
+            f"{self.base}/runs/{run_id}/items",
+            params={"cursor": items_cursor}, headers=self.auth)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["error_code"],
+                         "stale_cursor")
+        self.assertEqual(response.json()["detail"]["params"].get("reason"),
+                         "offset")
+        _dump("runs.items.negative_offset.err.json", response.json())
+
     def test_malformed_cursor_offset_is_stale_cursor_not_500(self):
         """游标内 offset/run_id/revision 非整数 → 409 stale_cursor（A 的 F-3）。"""
         import base64

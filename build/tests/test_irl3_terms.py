@@ -406,12 +406,44 @@ ER  -
             "params": {"min_document_count": 1, "n_max": 3},
         }).json()
         rows = self._by_normalized(body)
-        # 同一全称有两个缩写 → variants 排序后稳定输出
+        # 同一全称有两个缩写 → variants 实值可断言（N4：原自反断言恒真）。
         phrase = rows["alpha beta gamma"]
-        self.assertEqual(sorted({phrase["term"], *phrase["variants"]}),
-                         sorted({phrase["term"], *phrase["variants"]}))
+        self.assertEqual(phrase["variants"], ["ABC", "ABG"])
+        self.assertEqual(
+            [phrase["term"], *phrase["variants"]],
+            ["alpha beta gamma", "ABC", "ABG"])
         for row in body["terms"]:
             self.assertEqual(row["variants"], sorted(row["variants"]), row)
+
+    def test_abbreviation_definition_inner_stopword_is_stripped(self):
+        """D3-28/N7：全称内部的功能词不应挡住缩写合并。
+
+        ``Effects of cognitive load (CL)`` 的规范全称是 ``cognitive load``；
+        候选表里只会出现 ``cognitive load``（没有 ``effects of`` 前缀），
+        合并不应依赖「最长后缀恰好命中」以外的偶然。
+        """
+        definitions = quality._abbreviation_definitions(
+            "Effects of cognitive load (CL) on learning")
+        self.assertEqual(definitions["CL"], "cognitive load")
+        # 合法含 of 的全称不得被截坏（``quality of life`` 不是 ``life``）
+        self.assertEqual(
+            quality._abbreviation_definitions("quality of life (QOL)"),
+            {"QOL": "quality of life"})
+        # 端到端：两篇文档，一篇只有 CL，另一篇有全称 → 合并后文档数 2
+        set_id = self._set("inner", "term_development", [
+            {"doi": "10.1000/in1",
+             "title": "Effects of cognitive load (CL) on learning"},
+            {"doi": "10.1000/in2", "title": "CL measurement in courses"},
+        ])
+        body = self._terms({
+            "sources": {"benchmark_sets": [{"set_id": set_id}]},
+            "params": {"min_document_count": 1, "n_max": 3},
+        }).json()
+        rows = self._by_normalized(body)
+        cl = rows.get("cognitive load")
+        self.assertIsNotNone(cl, sorted(rows))
+        self.assertIn("CL", {cl["term"], *cl["variants"]})
+        self.assertEqual(cl["document_count"], 2)
 
     def test_repeated_runs_are_byte_identical(self):
         set_id = self._set("dev", "term_development", DEV_ITEMS)

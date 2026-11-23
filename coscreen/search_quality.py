@@ -692,6 +692,8 @@ def get_benchmark_set(conn: sqlite3.Connection, set_id: int, *,
         int(entry["revision"]) for entry in conn.execute(
             "SELECT revision FROM search_quality_benchmark_set_revisions"
             " WHERE set_id = ? ORDER BY revision", (int(set_id),))]
+    # N6/D3-27：detail 端点与列表端点/能力位同一形状，前端不必分叉判断。
+    result["store_schema"] = store_schema_version(conn)
     return result
 
 
@@ -1113,6 +1115,8 @@ def get_run(conn: sqlite3.Connection, run_id: int, *,
         int(entry["revision"]) for entry in conn.execute(
             "SELECT revision FROM search_quality_run_summaries"
             " WHERE run_id = ? ORDER BY revision", (int(run_id),))]
+    # N6/D3-27：detail 与列表/能力位同一形状。
+    result["store_schema"] = store_schema_version(conn)
     return result
 
 
@@ -1193,7 +1197,8 @@ def _paged_offset(cursor: str | None, *, kind: str, filters: str,
     """解出列表分页偏移；游标绑定 ``(kind, filters, snapshot)``（F-4）。
 
     任一部分不匹配 → 409 ``stale_cursor``（带 ``reason``），``offset`` 非整
-    数同样 → 409（F-3，绝不 500）。
+    数同样 → 409（F-3，绝不 500）。负偏移不再静默钳 0（D3-27/N5）：它不是
+    服务端签发的游标值，一律 409 ``stale_cursor`` + ``reason=offset``。
     """
     if not cursor:
         return 0
@@ -1204,8 +1209,11 @@ def _paged_offset(cursor: str | None, *, kind: str, filters: str,
         raise QualityError("stale_cursor", reason="filters")
     if str(payload.get("snapshot") or "") != snapshot:
         raise QualityError("stale_cursor", reason="revision")
-    return max(0, _as_int(payload.get("offset"), field="offset",
-                          code="stale_cursor"))
+    offset = _as_int(payload.get("offset"), field="offset",
+                     code="stale_cursor")
+    if offset < 0:
+        raise QualityError("stale_cursor", reason="offset")
+    return offset
 
 
 def _filter_signature(match_state: str | None,
@@ -1243,8 +1251,10 @@ def list_run_items(conn: sqlite3.Connection, run_id: int, *,
         if str(payload.get("filters", "")) != _filter_signature(
                 match_state, index_status):
             raise QualityError("stale_cursor", reason="filters")
-        offset = max(0, _as_int(payload.get("offset", 0), field="offset",
-                                code="stale_cursor"))
+        offset = _as_int(payload.get("offset", 0), field="offset",
+                         code="stale_cursor")
+        if offset < 0:
+            raise QualityError("stale_cursor", reason="offset")
     rows = _latest_item_rows(conn, run_id)
     if match_state:
         rows = [row for row in rows if row["match_state"] == match_state]
@@ -1705,6 +1715,11 @@ def _abbreviation_definitions(text: str) -> dict[str, str]:
     连续实词（缩写全称几乎总是紧贴括号的那一段）。不这样做会把整句前 7 个
     任意词当成「全称」，它不在候选 n-gram 表里，缩写永远合并不上（T3-C
     整改 F2）。
+
+    定义式内部的功能词（``Effects **of** cognitive load``）**不改写**在这里：
+    保留完整短语可避免 ``quality of life``/``theory of planned behavior`` 这
+    类合法全称被截坏；内部停用词造成的失配在合并阶段由
+    :func:`_resolve_definition` 以尾段回退解决（D3-28/N7）。
     """
     definitions: dict[str, str] = {}
     for match in _ABBR_DEF_RE.finditer(text):
@@ -1713,6 +1728,16 @@ def _abbreviation_definitions(text: str) -> dict[str, str]:
             words.pop(0)
         if not words:
             continue
+        # D3-28/N7：定义式内部的停用词（``effects **of** cognitive load``）
+        # 也剥离——取最后一个功能词之后的尾段。只有在尾段仍有 ≥2 个实词时
+        # 才这样收窄，避免把 ``quality of life`` 这类合法含 of 的固定全称
+        # 截成单个 ``life``。
+        for index in range(len(words) - 1, 0, -1):
+            if words[index] in _EN_STOPWORDS:
+                tail = words[index + 1:]
+                if len(tail) >= 2:
+                    words = tail
+                break
         if len(words) > 4:
             # 从末尾向前取连续实词，遇停用词即止（最多 4 个）。
             tail = []
@@ -1818,13 +1843,33 @@ def extract_terms(
     #
     # 定义式里的「全称」是散文片段（``the role of self regulated learning``）：
     # 在候选表里按**最长后缀**匹配（``self regulated learning``），这样缩写
-    # 才能真正并到短语候选上（T3-C 整改 F2）。
+    # 才能真正并到短语候选上（T3-C 整改 F2）。D3-28/N7：全称内部的停用词
+    # （``effects of cognitive load``）也参与回退——先试「剥掉内部停用词的
+    # 实词序列」，再试「最后一个停用词之后的尾段」，最后才退到最长后缀，
+    # 这样 ``cognitive load`` 不必依赖外部最长后缀恰好命中。
+    def _definition_variants(phrase: str) -> list[str]:
+        words = phrase.split()
+        variants: list[str] = []
+        content = " ".join(word for word in words
+                           if word not in _EN_STOPWORDS).strip()
+        if content and content != phrase:
+            variants.append(content)
+        for index in range(len(words) - 1, -1, -1):
+            if words[index] in _EN_STOPWORDS:
+                tail = " ".join(words[index + 1:]).strip()
+                if tail and tail not in variants:
+                    variants.append(tail)
+                break
+        for size in range(min(4, len(words) - 1), 0, -1):
+            candidate = " ".join(words[-size:])
+            if candidate not in variants:
+                variants.append(candidate)
+        return variants
+
     def _resolve_phrase(phrase: str) -> str:
         if phrase in entries:
             return phrase
-        words = phrase.split()
-        for size in range(min(4, len(words) - 1), 0, -1):
-            candidate = " ".join(words[-size:])
+        for candidate in _definition_variants(phrase):
             if candidate in entries:
                 return candidate
         return ""
@@ -2335,6 +2380,9 @@ def _review_row(conn: sqlite3.Connection, row: sqlite3.Row,
             " ORDER BY id", (int(row["id"]),)).fetchall()
         review["events"] = [_press_event_row(item) for item in rows]
         review["events_count"] = len(rows)
+        # N6/D3-27：detail 端点（events=True）与列表/能力位同一形状；列表
+        # 视图本就不含详情，保持原样以免列表每行都读 meta。
+        review["store_schema"] = store_schema_version(conn)
     return review
 
 

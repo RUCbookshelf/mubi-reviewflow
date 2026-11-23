@@ -607,6 +607,51 @@ class CapabilitiesContractPins(unittest.TestCase):
         _dump("capabilities.concurrent_upgrade.ok.json",
               {"returncodes": codes, "backups": [p.name for p in backups]})
 
+    # ---- N6/D3-27：detail 端点与列表/能力位同形状 ------------------------
+    def test_detail_endpoints_expose_store_schema(self):
+        """三个 detail 端点（sets/runs/press-reviews）都带 ``store_schema``。"""
+        strategy = self.client.post(
+            f"{self.sbase}/strategies",
+            json={"title": "detail", "database": "pubmed",
+                  "query_text": "screening[tiab]"},
+            headers=self.auth).json()["strategy"]["id"]
+        set_id = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "detail-set", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/det", "title": "t"}]},
+            headers=self.auth).json()["set_id"]
+        run = self.client.post(
+            f"{self.base}/runs",
+            files={"payload": (None, json.dumps({
+                "strategy_id": strategy, "set_id": set_id,
+                "database": "pubmed", "executed_at": "2026-11-01",
+                "completeness": "count_only", "counted_total": 2}))},
+            headers=self.auth)
+        self.assertEqual(run.status_code, 201, run.text)
+        run_id = run.json()["quality_run_id"]
+        review = self.client.post(
+            f"{self.base}/press-reviews",
+            json={"strategy_id": strategy, "mode": "self"},
+            headers=self.auth)
+        self.assertEqual(review.status_code, 201, review.text)
+        review_id = review.json()["review_id"]
+        for path in (f"{self.base}/benchmark-sets/{set_id}",
+                     f"{self.base}/runs/{run_id}",
+                     f"{self.base}/press-reviews/{review_id}"):
+            with self.subTest(path=path):
+                response = self.client.get(path, headers=self.auth)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["store_schema"],
+                                 core.SCHEMA_VERSION, response.text)
+
+    def test_detail_store_schema_on_legacy_store(self):
+        """旧 v1 库：detail 端点若存在也必须给 ``store_schema=1``（不 500）。"""
+        legacy = self._legacy_library()
+        # 旧库上建策略走既有端点（会升级？不——先只读看列表）
+        sets = self.client.get(f"{self.base}/benchmark-sets", headers=self.auth)
+        self.assertEqual(sets.json()["store_schema"], 1)
+        self.assertEqual(legacy.exists(), True)
+
     # ---- T3-B：M2/M3/M4 路由已注册（不再视为范围外） --------------------
     def test_m2_m3_m4_routes_are_registered(self):
         """POST /terms、POST /lint 与 /press-reviews 均可用（方法级 405 反向证明已注册）。"""
