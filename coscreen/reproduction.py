@@ -68,10 +68,48 @@ PHASE1_CI_METHODS = frozenset({"normal", "hksj"})
 #: 只有配对的 A4 证据文件（``build/tests/fixtures/irl2/r-evidence/``）实测
 #: 通过、且该条目被主控复跑抽检后才会在这里出现；本表**不自动扫描证据目录**。
 #:
-#: **本提交为空表**：通过 A4 对照的 profile 在紧随其后的 `feat(irl-2)` 提交里
-#: 晋升，以便回退时能单独撤回晋级而不牵动修复。条目形状见
-#: ``_verification`` 的说明（前 5 项参与匹配，后 5 项只作引用与说明）。
-VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = ()
+#: 注意：key 的前 5 项不区分「零格校正」「SMD 精确/近似 J」——这些差异体现在
+#: 包内 ``source_inputs.csv`` 与 ``rebuild_effects.R`` 的口径里，已由
+#: ``VERIFIED_REBUILD_FORMULAS`` 单独把关；合并内核本身对它们一视同仁。
+_R_EVIDENCE = "build/tests/fixtures/irl2/r-evidence/"
+_R_VERSION = "4.6.1"
+_METAFOR_VERSION = "5.0.1"
+
+VERIFIED_PROFILES: tuple[tuple[str, ...], ...] = (
+    (PHASE1_ALGORITHM, "MD", "fixed", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "closed_form", _R_EVIDENCE + "fixed-normal.json",
+     "2.070455658813546e-16"),
+    (PHASE1_ALGORITHM, "MD", "random", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "closed_form", _R_EVIDENCE + "dl-normal.json",
+     "1.3553038121063604e-14"),
+    (PHASE1_ALGORITHM, "MD", "random_pm", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "pm-normal.json",
+     "1.5388910934191034e-06"),
+    (PHASE1_ALGORITHM, "MD", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "reml-normal.json",
+     "1.775300704595013e-08"),
+    (PHASE1_ALGORITHM, "MD", "random", "hksj", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "hksj", _R_EVIDENCE + "dl-hksj.json",
+     "1.3553038121063604e-14"),
+    (PHASE1_ALGORITHM, "MD", "random_pm", "hksj", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "pm-hksj.json",
+     "1.2116744598887023e-06"),
+    (PHASE1_ALGORITHM, "MD", "random_reml", "hksj", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "reml-hksj.json",
+     "1.4108691001668623e-08"),
+    (PHASE1_ALGORITHM, "SMD", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "smd-exact-reml.json",
+     "3.8231825170708616e-16"),
+    (PHASE1_ALGORITHM, "OR", "random", "hksj", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "hksj", _R_EVIDENCE + "or-zero-cell-dl-hksj.json",
+     "2.7037617196781995e-16"),
+    (PHASE1_ALGORITHM, "OR", "random_pm", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "or-zero-cell-pm-normal.json",
+     "2.7037617196781995e-16"),
+    (PHASE1_ALGORITHM, "RR", "random_reml", "normal", SCRIPT_VERSION, _R_VERSION,
+     _METAFOR_VERSION, "estimator_root", _R_EVIDENCE + "rr-zero-cell-reml-normal.json",
+     "1.67984611310037e-12"),
+)
 
 #: 效应重建公式注册表（``rebuild_effects.R`` 的逐条口径）。
 #: 键是稳定的公式 id；值为该公式对 ``source_inputs.csv`` 字段的要求与 R 侧实现。
@@ -92,10 +130,24 @@ REBUILD_FORMULAS: dict[str, dict] = {
                          "variance_method": "LS2_formula_with_approximate_J"},
 }
 
-#: 已独立对照通过的重建公式 id。**本提交为空表**：通过 A4 对照的公式在紧随
-#: 其后的 `feat(irl-2)` 提交里逐项开通（每个都能追到
+#: 已独立对照通过的重建公式 id（每个都能追到
 #: ``build/tests/fixtures/irl2/r-evidence/`` 里的重建摘要）。
-VERIFIED_REBUILD_FORMULAS: tuple[str, ...] = ()
+#:
+#: - ``binary_or_add_half`` / ``binary_rr_add_half``：``escalc(add=0.5,to="only0")``
+#:   与 ``zero_cell_effects`` 逐位一致（or-zero-cell-*、rr-zero-cell-*）。
+#: - ``md_summary_arms``：``escalc(measure="MD")``（md-summary-arms-reml）。
+#: - ``smd_exact_j_ls2``：``escalc(measure="SMD", vtype="LS2")``（smd-exact-reml）。
+#: - ``smd_approx_j_ls2``：手写近似 J + LS2 方差（smd-approx-reml）。
+#:
+#: **未晋升** ``binary_or_iv`` / ``binary_rr_iv``：本期没有「无校正且无零格」的
+#: 独立重建记录，按「没有通过记录的不得晋升」如实留空。
+VERIFIED_REBUILD_FORMULAS: tuple[str, ...] = (
+    "binary_or_add_half",
+    "binary_rr_add_half",
+    "md_summary_arms",
+    "smd_exact_j_ls2",
+    "smd_approx_j_ls2",
+)
 
 #: 输入侧包体保护上限（与 DESIGN §4.2.3 一致）。
 MAX_EFFECTS = 2000
