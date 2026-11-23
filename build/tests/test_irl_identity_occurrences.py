@@ -622,6 +622,112 @@ class ReviewRegressionTests(IdentityBase):
             headers=self.headers)
         self.assertEqual(upper.status_code, 200, upper.text)
 
+    def mark_researched(self, task_id: str) -> None:
+        """把任务切到 researched（受保护）状态，后续导入不再自动激活。"""
+        from coscreen import db as db_mod
+        ctx = app.state.review_workflow.context(task_id, self.user)
+        db_mod.init_db(ctx.owner_db)
+        store.migrate(ctx.owner_db)
+        with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+            conn.execute("UPDATE workflow_import_state SET researched=1 WHERE singleton=1")
+
+    def workflow_version(self, base: str) -> int:
+        response = self.client.get(base + "/workflow-settings", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["version"]
+
+    def test_confirmed_duplicate_counted_on_plain_path(self):
+        """未受保护路径：同 DOI 的第二次导入旧字段如实计 1（基线口径）。"""
+        task, base = self.new_task("irl-ndup-plain")
+        shared = "10.99999/irl.ndup.01"
+        first = self.upload(base, "db1.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                                 doi=shared, source_key="ND1"))
+        self.assertEqual(first.get("n_duplicates", 0), 0, first)
+        second = self.upload(base, "db2.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                                  doi=shared, source_key="ND2"))
+        self.assertEqual(second.get("n_duplicates"), 1, second)
+        self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 1, second)
+        self.assertEqual(self.occurrences(task, second["batch_id"])[0]["disposition"],
+                         "confirmed_duplicate")
+
+    def test_confirmed_duplicate_counted_on_researched_path(self):
+        """受保护路径：已确认重复的重导，旧字段与 identity_summary 一致。
+
+        这是本轮整改的口径统一点（不是回归修复）：改动前受保护路径恒为 0，
+        而 occurrence 处置已正确给 ``confirmed_duplicate``。
+        """
+        task, base = self.new_task("irl-ndup-researched")
+        shared = "10.99999/irl.ndup.02"
+        self.upload(base, "db1.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                         doi=shared, source_key="ND1"))
+        # 第二条（同 DOI、独立来源键）在原路径上被自动确认为同一报告的重复。
+        duplicate = self.upload(base, "db2.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                                     doi=shared, source_key="ND2"))
+        self.assertEqual(duplicate.get("n_duplicates"), 1, duplicate)
+        self.mark_researched(task)
+        # 受保护路径重导那条已被确认为重复的来源：不跑 initial_save，
+        # 旧字段必须仍从 occurrence 处置派生为 1（不是缺省 0）。
+        again = self.upload(base, "db2.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                                 doi=shared, source_key="ND2"))
+        self.assertEqual(again.get("n_duplicates"), 1, again)
+        self.assertEqual(again.get("exact_duplicates"), 1, again)
+        self.assertEqual(again["identity_summary"]["confirmed_duplicate_count"], 1, again)
+
+    def test_researched_path_staged_batch_is_not_a_duplicate_yet(self):
+        """受保护路径的暂存批不是「已确认重复」：旧字段如实为 0。
+
+        受保护路径只解析/比对、不激活，暂存 occurrence 的处置是 ``staged``
+        （同批同 DOI 的重复行也是 ``staged``）。把它们计成 ``n_duplicates``
+        会伪造「已确认」，因此旧字段必须保持 0，而重复线索由
+        ``exact_match_hits`` / ``duplicates_against_db`` 表达。
+        """
+        task, base = self.new_task("irl-ndup-batch")
+        shared = "10.99999/irl.ndup.03"
+        first = self.upload(base, "db1.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup",
+                                                 doi=shared, source_key="ND1"))
+        self.assertEqual(
+            self.client.post(f"{base}/import-batches/{first['batch_id']}/activate",
+                             headers=self.headers,
+                             json={"expected_policy_version": self.workflow_version(base)}).status_code,
+            200)
+        self.mark_researched(task)
+        batch = self.upload_batch(base, [
+            ("db2.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup", doi=shared, source_key="ND2")),
+            ("new.ris", ris("JOUR", "A brand new synthetic report", "Journal Ndup",
+                            doi="10.99999/irl.ndup.03b", source_key="ND3")),
+        ])
+        self.assertTrue(batch["staged"], batch)
+        self.assertEqual(batch.get("n_duplicates"), 0, batch)
+        self.assertEqual(batch.get("exact_duplicates"), 0, batch)
+        self.assertEqual(batch["identity_summary"]["confirmed_duplicate_count"], 0, batch)
+        self.assertGreaterEqual(batch["exact_match_hits"], 1, batch)
+
+    def test_awaiting_identity_review_not_counted_as_duplicate(self):
+        """身份待核不是已确认重复：n_duplicates 保持 0，待核计数如实。"""
+        task, base = self.new_task("irl-ndup-awaiting")
+        self.mark_researched(task)
+        first = self.upload(base, "a.ris", ris("JOUR", THESIS_TITLE, "Journal Ndup"))
+        self.assertEqual(first.get("n_duplicates", 0), 0, first)
+        second = self.upload(base, "b.ris", ris("THES", THESIS_TITLE, "University Theses"))
+        self.assertEqual(second.get("n_duplicates"), 0, second)
+        self.assertEqual(second.get("exact_duplicates"), 0, second)
+        self.assertEqual(second["identity_summary"]["awaiting_identity_review_count"], 1, second)
+        self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 0, second)
+
+    def test_brand_new_record_reports_zero_duplicates(self):
+        """全新记录：两条路径都报 0（不得伪计数）。"""
+        task, base = self.new_task("irl-ndup-new")
+        plain = self.upload(base, "one.ris", ris("JOUR", "First new report", "J1",
+                                                 doi="10.99999/irl.ndup.04"))
+        self.assertEqual(plain.get("n_duplicates", 0), 0, plain)
+        self.assertEqual(plain["identity_summary"]["confirmed_duplicate_count"], 0, plain)
+        self.mark_researched(task)
+        protected = self.upload(base, "two.ris", ris("JOUR", "Second new report", "J1",
+                                                      doi="10.99999/irl.ndup.05"))
+        self.assertEqual(protected.get("n_duplicates", 0), 0, protected)
+        self.assertEqual(protected["identity_summary"]["confirmed_duplicate_count"], 0, protected)
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

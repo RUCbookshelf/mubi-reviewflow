@@ -540,6 +540,15 @@ class ImportRuntime:
             'staged_count': counts.get('staged', 0),
             'parse_failed_count': summary.get('parse_failed_count'),
         }
+        # 旧字段 `n_duplicates` 保持兼容（02 契约 §1、旧版导入历史页读它）。
+        # 受保护（researched）路径不跑 `initial_save`，`activation` 里根本没有
+        # `n_duplicates`，旧字段只能落缺省 0——但本批 occurrence 的处置投影仍是
+        # 权威事实。这里仅在受保护路径（`legacy is None`）按
+        # `disposition_counts.confirmed_duplicate` 派生同一个旧字段，使两条路径
+        # 的语义一致；旧（非保护）路径的计数保持原样，不做任何改写。
+        # 待核（awaiting_identity_review）不计入重复。
+        protected_path = legacy is None
+        confirmed_duplicates = int(counts.get('confirmed_duplicate', 0) or 0)
         if legacy:
             metric_report = legacy['within'] if batch else legacy['report']
             incoming_keys = {a.zotero_key for a in legacy['incoming']}
@@ -569,13 +578,23 @@ class ImportRuntime:
             result.update(files=[{'name': f['name'], 'parsed': len(f['articles']), 'duplicates_within': within_counts[i],
                                   'source_id': f['source_id'], 'sha256': f['digest']} for i,f in enumerate(files)],
                           total_parsed=parsed, cross_file_duplicates=cross,
-                          exact_duplicates=within.total-within.unique if within else max(0,parsed-summary['canonical_unique']),
+                          exact_duplicates=(within.total-within.unique if within
+                                            else max(0,parsed-summary['canonical_unique'])),
                           unique_after_dedup=within.unique if within else summary['canonical_unique'],
                           imported=activation.get('n_imported',0), new=n_new, existing=existing_count)
+            if protected_path:
+                # 受保护路径：旧字段从 occurrence 处置派生（同族字段一并如实）。
+                result['n_duplicates'] = confirmed_duplicates
+                result['exact_duplicates'] = max(int(result.get('exact_duplicates') or 0),
+                                                 confirmed_duplicates)
         else:
             result.update(n_parsed=parsed, n_imported=activation.get('n_imported',0),
-                          n_duplicates=activation.get('n_duplicates',0), n_new=n_new, n_existing=existing_count,
+                          n_duplicates=(confirmed_duplicates if protected_path
+                                        else activation.get('n_duplicates', 0)),
+                          n_new=n_new, n_existing=existing_count,
                           unique_after_exact_dedup=max(0, parsed-result['exact_duplicate_excess']) if legacy else summary['canonical_unique'])
+            if protected_path:
+                result['exact_duplicates'] = confirmed_duplicates
         return result
 
 
