@@ -28,6 +28,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from coscreen import search_strategy as _core
@@ -35,13 +36,20 @@ from coscreen.dedup import _first_author_token, _identity_doi, normalize_title_c
 
 __all__ = [
     "BENCHMARK_PURPOSES", "COMPLETENESS_VALUES", "EVIDENCE_KINDS",
-    "INDEX_STATUSES", "MATCH_STATES", "MAX_BENCHMARK_ITEMS",
-    "QualityError", "article_identity", "canonical_json", "compute_summary",
-    "content_sha256", "create_benchmark_set", "create_run", "decode_cursor",
-    "encode_cursor", "entry_identity", "evaluate_item", "export_run_items",
-    "extract_pmid", "get_benchmark_set", "get_run", "list_benchmark_sets",
-    "list_run_items", "list_runs", "normalize_pmid", "quality_tables_ready",
-    "store_schema_version", "update_benchmark_set", "update_run_item",
+    "INDEX_STATUSES", "MATCH_STATES", "MAX_BENCHMARK_ITEMS", "MAX_TERMS",
+    "PRESS_CHECK_STATES", "PRESS_DIMENSION_LABELS", "PRESS_DIMENSIONS",
+    "PRESS_MODES", "PRESS_STATUSES", "QualityError", "STOPWORDS_VERSION",
+    "TERM_LANGUAGES", "TERM_NORMALIZATIONS", "appendix_receipt_lines",
+    "article_identity", "benchmark_documents", "canonical_json",
+    "compute_summary", "content_sha256", "create_benchmark_set",
+    "create_press_review", "create_run", "create_term_run", "decode_cursor",
+    "encode_cursor", "entry_identity", "evaluate_item", "export_press_reviews",
+    "export_run_items", "extract_pmid", "extract_terms", "get_benchmark_set",
+    "get_press_review", "get_run", "get_term_run", "list_benchmark_sets",
+    "list_press_reviews", "list_run_items", "list_runs",
+    "load_library_articles", "normalize_pmid", "normalize_term",
+    "press_review_status", "quality_tables_ready", "store_schema_version",
+    "update_benchmark_set", "update_press_review", "update_run_item",
     "validate_benchmark_items",
 ]
 
@@ -1278,4 +1286,1016 @@ def export_run_items(conn: sqlite3.Connection, run_id: int,
             ";".join(str(ref.get("ref") or ref.get("doi") or "")
                      for ref in candidates if isinstance(ref, Mapping)),
             item["revision"])])
+    return "\ufeff" + out.getvalue()
+
+# ---------------------------------------------------------------------------
+# M2 本地候选词（设计 §6）
+# ---------------------------------------------------------------------------
+
+#: 支持的语言（``en`` 词/n-gram；``zh`` CJK 字符 n-gram）。
+TERM_LANGUAGES = ("en", "zh")
+#: 支持的规范化口径（只有一种，显式入参以便将来演进不静默变更结果）。
+TERM_NORMALIZATIONS = ("nfkc_casefold_space",)
+#: 内置停用词表版本（同版本同输出；改动必须升版本号）。
+STOPWORDS_VERSION = 1
+
+MAX_TERMS = 200
+MAX_TERM_LEN = 120
+MAX_SNIPPET = 160
+MAX_HITS = 5
+
+#: 英文停用词（保守小表：只去掉纯功能词，保留领域词）。
+_EN_STOPWORDS = frozenset("""
+a about above after again against all am an and any are as at be because been
+before being below between both but by can cannot could did do does doing down
+during each few for from further had has have having he her here hers herself
+him himself his how i if in into is it its itself just me more most my myself no
+nor not now of off on once only or other our ours ourselves out over own same she
+should so some such than that the their theirs them themselves then there these
+they this those through to too under until up very was we were what when where
+which while who whom why will with would you your yours yourself yourselves
+also may might must shall via per among within without upon whose
+""".split())
+#: 中文停用词。
+_ZH_STOPWORDS = frozenset("""
+的 了 和 与 及 或 在 是 对 为 中 上 下 之 其 这 那 有 无 不 也 就 都 而 等 从 到
+我们 他们 她们 它们 一个 一种 一些 可以 以及 但是 因为 所以 如果 通过 进行
+研究 结果 方法 目的 结论 分析 影响 关联 相关
+""".split())
+
+_EN_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'\u2019\-]*")
+_CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_ABBR_DEF_RE = re.compile(
+    r"(?P<phrase>[A-Za-z][A-Za-z0-9'\u2019\-]*(?:\s+[A-Za-z0-9'\u2019\-]+){0,6})"
+    r"\s*\((?P<abbr>[A-Z]{2,6})\)")
+_CAPS_TOKEN_RE = re.compile(r"^[A-Z]{2,6}$")
+
+#: 六维中文名（附录回执段使用）。
+PRESS_DIMENSION_LABELS = {
+    "question_translation": "问题转译",
+    "boolean_proximity": "布尔与邻近算符",
+    "subject_terms": "主题词",
+    "free_text": "自由词",
+    "spelling_syntax_lines": "拼写/语法/行号",
+    "limits_filters": "限制与过滤器",
+}
+
+
+def normalize_term(text: object) -> str:
+    """NFKC + casefold + 连字符/下划线归空格 + 折叠空白（``en`` 口径）。"""
+    import unicodedata
+
+    value = unicodedata.normalize("NFKC", str(text or ""))
+    value = value.casefold()
+    value = re.sub(r"[\u2010-\u2015\u2212_\-]+", " ", value)
+    return " ".join(value.split())
+
+
+def _snippet(text: str, start: int, end: int) -> str:
+    left = max(0, start - 60)
+    right = min(len(text), end + 60)
+    snippet = " ".join(text[left:right].split())
+    if len(snippet) > MAX_SNIPPET:
+        snippet = snippet[:MAX_SNIPPET]
+    return snippet
+
+
+def _field_texts(document: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """文档 → ``[(字段名, 文本)]``；关键词字段单独成项。"""
+    parts: list[tuple[str, str]] = []
+    for field in ("title", "abstract"):
+        value = str(document.get(field) or "").strip()
+        if value:
+            parts.append((field, value))
+    keywords = document.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keywords]
+    for index, keyword in enumerate(keywords):
+        value = str(keyword or "").strip()
+        if value:
+            parts.append((f"keyword[{index}]", value))
+    return parts
+
+
+def _en_ngrams(text: str, n_max: int,
+               ) -> list[tuple[str, int, int, list[str]]]:
+    """英文 n-gram：``(normalized, start, end, [原拼写...])``。
+
+    连字符/空格差异在规范化阶段合并，原拼写逐次保留（``self-regulated``
+    与 ``self regulated`` 归一到同一 ``normalized``，两种拼写都进 variants）。
+    """
+    tokens = [(match.group(0), match.start(), match.end())
+              for match in _EN_TOKEN_RE.finditer(text)]
+    found: list[tuple[str, int, int, list[str]]] = []
+    for size in range(1, n_max + 1):
+        for index in range(0, len(tokens) - size + 1):
+            window = tokens[index:index + size]
+            words = [normalize_term(token[0]) for token in window]
+            if any(not word for word in words):
+                continue
+            normalized = " ".join(words)
+            if size == 1 and normalized in _EN_STOPWORDS:
+                continue
+            if size > 1 and (words[0] in _EN_STOPWORDS
+                             or words[-1] in _EN_STOPWORDS):
+                # 首尾是功能词的 n-gram（``and covid 19``）不是有意义的候选。
+                continue
+            if size > 1 and all(word in _EN_STOPWORDS for word in words):
+                continue
+            if len(normalized) > MAX_TERM_LEN:
+                continue
+            found.append((normalized, window[0][1], window[-1][2],
+                          [token[0] for token in window]))
+    return found
+
+
+def _zh_ngrams(text: str) -> list[tuple[str, int, int, list[str]]]:
+    """CJK 字符 n-gram（2–6 字），按连续汉字段切分。"""
+    found: list[tuple[str, int, int, list[str]]] = []
+    for run_match in _CJK_RUN_RE.finditer(text):
+        value = run_match.group(0)
+        base = run_match.start()
+        for size in range(2, 7):
+            for index in range(0, len(value) - size + 1):
+                gram = value[index:index + size]
+                if gram in _ZH_STOPWORDS:
+                    continue
+                found.append((gram, base + index, base + index + size, [gram]))
+    return found
+
+
+def _abbreviation_definitions(text: str) -> dict[str, str]:
+    """``多词短语 (ABC)`` → ``{ABC: normalized_phrase}``（设计 §6.1）。"""
+    definitions: dict[str, str] = {}
+    for match in _ABBR_DEF_RE.finditer(text):
+        phrase = normalize_term(match.group("phrase"))
+        abbr = match.group("abbr")
+        if not phrase or phrase in _EN_STOPWORDS:
+            continue
+        definitions.setdefault(abbr, phrase)
+    return definitions
+
+
+def extract_terms(
+    documents: list[Mapping[str, Any]],
+    *,
+    language: str = "en",
+    normalization: str = "nfkc_casefold_space",
+    min_document_count: int = 2,
+    max_terms: int = MAX_TERMS,
+    n_max: int = 3,
+    manual_terms: list[str] | None = None,
+    controlled_vocabulary: list[Mapping[str, Any]] | None = None,
+    missing_refs: set[str] | None = None,
+) -> dict[str, Any]:
+    """从文档集合提取候选词（确定性；同输入同输出）。
+
+    ``documents`` 每项：``{source, ref, title, abstract, keywords}``。
+    ``missing_refs`` 是已知漏项的基准条目引用集合；命中这些条目的候选额外
+    列出 ``missing_hits`` 证据（设计 §6.1 漏项诊断）。
+
+    计数口径严格区分：``document_count`` = 出现该词（含变体）的**不同报告
+    数**；``occurrence_count`` = 所有选定字段中的**总出现次数**。
+    """
+    if language not in TERM_LANGUAGES:
+        raise QualityError("term_language_invalid", language=language)
+    if normalization not in TERM_NORMALIZATIONS:
+        raise QualityError("term_normalization_invalid",
+                           normalization=normalization)
+    try:
+        min_document_count = int(min_document_count)
+        max_terms = int(max_terms)
+        n_max = int(n_max)
+    except (TypeError, ValueError):
+        raise QualityError("term_params_invalid") from None
+    if min_document_count < 1 or max_terms < 1 or not 1 <= n_max <= 6:
+        raise QualityError("term_params_invalid")
+    if max_terms > MAX_TERMS:
+        raise QualityError("term_params_invalid", max_terms=MAX_TERMS)
+
+    entries: dict[str, dict[str, Any]] = {}
+    order = 0
+    abbreviations: dict[str, set[str]] = {}
+
+    def _ensure(normalized: str, spelling: str) -> dict[str, Any]:
+        nonlocal order
+        entry = entries.get(normalized)
+        if entry is None:
+            entry = {"normalized": normalized, "spellings": [],
+                     "documents": set(), "occurrences": 0, "hits": [],
+                     "missing": [], "first_seen": order}
+            entries[normalized] = entry
+            order += 1
+        if spelling and spelling not in entry["spellings"]:
+            entry["spellings"].append(spelling)
+        return entry
+
+    # 先扫缩写定义：定义里出现的短语是候选的「主拼写」参考。
+    for document in documents:
+        for _field, text in _field_texts(document):
+            for abbr, phrase in _abbreviation_definitions(text).items():
+                abbreviations.setdefault(phrase, set()).add(abbr)
+
+    for document in documents:
+        ref = str(document.get("ref") or "")
+        source = str(document.get("source") or "")
+        identity = ref or f"{source}:{id(document)}"
+        for field, text in _field_texts(document):
+            tokens = (_zh_ngrams(text) if language == "zh"
+                      else _en_ngrams(text, n_max))
+            for normalized, start, end, spellings in tokens:
+                spelling = " ".join(spellings)
+                entry = _ensure(normalized, spelling)
+                entry["occurrences"] += 1
+                entry["documents"].add(identity)
+                if len(entry["hits"]) < MAX_HITS:
+                    entry["hits"].append({
+                        "source": source, "ref": ref, "field": field,
+                        "snippet": _snippet(text, start, end),
+                    })
+                if missing_refs and ref and ref in missing_refs:
+                    entry["missing"].append({"ref": ref,
+                                             "snippet": _snippet(text, start, end)})
+
+    # 独立出现的全大写缩写：并作首字母匹配短语候选的变体。
+    phrase_for_abbr: dict[str, str] = {}
+    for phrase, abbrs in abbreviations.items():
+        if phrase not in entries:
+            continue
+        for abbr in abbrs:
+            phrase_for_abbr[abbr] = phrase
+            if abbr not in entries[phrase]["spellings"]:
+                entries[phrase]["spellings"].append(abbr)
+    for normalized, entry in list(entries.items()):
+        if " " in normalized:
+            continue
+        spellings = [value for value in entry["spellings"] if value]
+        if not spellings or not all(_CAPS_TOKEN_RE.match(value)
+                                    for value in spellings):
+            continue
+        target = phrase_for_abbr.get(spellings[0])
+        target_entry = entries.get(target or "")
+        if target_entry is None or target_entry is entry:
+            continue
+        target_entry["occurrences"] += entry["occurrences"]
+        target_entry["documents"] |= entry["documents"]
+        for hit in entry["hits"]:
+            if len(target_entry["hits"]) < MAX_HITS:
+                target_entry["hits"].append(hit)
+        target_entry["missing"] += entry["missing"]
+        entries.pop(normalized, None)
+
+    for term in manual_terms or []:
+        text = str(term).strip()
+        if not text:
+            continue
+        entry = _ensure(normalize_term(text), text)
+        entry["manual"] = True
+
+    controlled: dict[str, dict[str, Any]] = {}
+    for item in controlled_vocabulary or []:
+        if not isinstance(item, Mapping):
+            continue
+        term = str(item.get("term") or "").strip()
+        if not term:
+            continue
+        vocabulary = str(item.get("vocabulary") or "").strip().lower()
+        if vocabulary not in ("mesh", "eric", "manual"):
+            vocabulary = "manual"
+        verified = bool(item.get("verified"))
+        key = normalize_term(term)
+        if not key:
+            continue
+        existing = controlled.get(key)
+        if existing is None:
+            controlled[key] = {
+                "controlled_source": vocabulary,
+                # 无法验证的受控词一律 pending——绝不冒充已验证（设计 §6.1）。
+                "verification": "verified" if verified else "pending",
+            }
+        else:
+            if vocabulary != existing["controlled_source"]:
+                existing["controlled_source"] += "," + vocabulary
+            existing["verification"] = (
+                "verified" if existing["verification"] == "verified" and verified
+                else "pending")
+        # 受控词本身也是候选来源之一（手工提供的表/描述词可能未在题录里出现）。
+        entry = _ensure(key, term)
+        entry["manual"] = True
+        entry["controlled"] = True
+
+    terms: list[dict[str, Any]] = []
+    for normalized, entry in entries.items():
+        document_count = len(entry["documents"])
+        if not entry.get("manual") and document_count < min_document_count:
+            continue
+        spelling = entry["spellings"][0] if entry["spellings"] else normalized
+        variants = [value for value in entry["spellings"] if value != spelling]
+        vocab = controlled.get(normalized) or {}
+        terms.append({
+            "term": spelling,
+            "normalized": normalized,
+            "document_count": document_count,
+            "occurrence_count": entry["occurrences"],
+            "variants": variants,
+            "abbreviation": (" " in normalized
+                             and any(_CAPS_TOKEN_RE.match(value)
+                                     for value in entry["spellings"])),
+            "controlled_source": vocab.get("controlled_source", ""),
+            "verification": vocab.get("verification", "unverified"),
+            "source_hits": entry["hits"][:MAX_HITS],
+            "missing_hits": entry["missing"][:MAX_HITS],
+            "first_seen": entry["first_seen"],
+        })
+    # 全序排序：出现报告数 → 出现次数 → 规范化词 → 首次出现位置。
+    terms.sort(key=lambda row: (-row["document_count"], -row["occurrence_count"],
+                                row["normalized"], row["first_seen"]))
+    terms = terms[:max_terms]
+    for ordinal, row in enumerate(terms):
+        row["ordinal"] = ordinal
+        row.pop("first_seen", None)
+    return {
+        "terms": terms,
+        "params": {"language": language, "normalization": normalization,
+                   "min_document_count": min_document_count,
+                   "max_terms": max_terms, "n_max": n_max,
+                   "stopwords_version": STOPWORDS_VERSION},
+    }
+
+
+def _candidate_row(row: sqlite3.Row) -> dict[str, Any]:
+    variants = _json_or(row["variants_json"], [])
+    abbreviation = False
+    spellings = variants
+    if isinstance(variants, Mapping):
+        spellings = list(variants.get("spellings") or [])
+        abbreviation = bool(variants.get("abbreviation"))
+    return {
+        "ordinal": int(row["ordinal"]),
+        "term": row["term"],
+        "normalized": row["normalized"],
+        "document_count": int(row["document_count"]),
+        "occurrence_count": int(row["occurrence_count"]),
+        "variants": spellings,
+        "abbreviation": abbreviation,
+        "controlled_source": row["controlled_source"],
+        "verification": row["verification"],
+        "source_hits": _json_or(row["source_hits_json"], []),
+        "missing_hits": _json_or(row["missing_hits_json"], []),
+    }
+
+
+def create_term_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
+                    actor: str, now: str | None = None) -> dict[str, Any]:
+    """落库一次候选词运行（``data`` 含 ``result``/``sources_used``/``excluded``）。"""
+    _require_ready_write(conn)
+    now = now or _core._now()
+    result = data["result"]
+    with _core._WRITE_LOCK:
+        _core._begin(conn)
+        try:
+            cursor = conn.execute(
+                "INSERT INTO search_quality_term_runs"
+                " (sources_json, params_json, excluded_json, created_by,"
+                " created_at) VALUES (?, ?, ?, ?, ?)",
+                (canonical_json(dict(data.get("sources_used") or {})),
+                 canonical_json(dict(result["params"])),
+                 canonical_json(dict(data.get("excluded") or {})), actor, now))
+            run_id = int(cursor.lastrowid)
+            for row in result["terms"]:
+                conn.execute(
+                    "INSERT INTO search_quality_term_candidates"
+                    " (run_id, ordinal, term, normalized, document_count,"
+                    " occurrence_count, variants_json, source_hits_json,"
+                    " missing_hits_json, controlled_source, verification)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (run_id, int(row["ordinal"]), row["term"],
+                     row["normalized"], int(row["document_count"]),
+                     int(row["occurrence_count"]),
+                     canonical_json({"spellings": row["variants"],
+                                     "abbreviation": row["abbreviation"]}),
+                     canonical_json(row["source_hits"]),
+                     canonical_json(row["missing_hits"]),
+                     row["controlled_source"], row["verification"]))
+            _core._commit(conn)
+        except Exception:
+            _core._rollback(conn)
+            raise
+    return get_term_run(conn, run_id)
+
+
+def get_term_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+    if not quality_tables_ready(conn):
+        raise QualityError("term_run_not_found", run_id=int(run_id))
+    row = conn.execute(
+        "SELECT * FROM search_quality_term_runs WHERE id = ?",
+        (int(run_id),)).fetchone()
+    if row is None:
+        raise QualityError("term_run_not_found", run_id=int(run_id))
+    candidates = [_candidate_row(item) for item in conn.execute(
+        "SELECT * FROM search_quality_term_candidates WHERE run_id = ?"
+        " ORDER BY ordinal", (int(run_id),))]
+    return {
+        "run_id": int(row["id"]),
+        "sources_used": _json_or(row["sources_json"], {}),
+        "params": _json_or(row["params_json"], {}),
+        "excluded": _json_or(row["excluded_json"], {}),
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+        "terms": candidates,
+    }
+
+
+def _raw_keywords(raw: Mapping[str, Any]) -> list[str]:
+    keywords: list[str] = []
+    for field in ("KW", "JK", "keyword", "keywords", "DE"):
+        value = raw.get(field)
+        if isinstance(value, (list, tuple)):
+            keywords.extend(str(item) for item in value if str(item))
+        elif value:
+            keywords.append(str(value))
+    return keywords
+
+
+def load_library_articles(db_path: str | Path,
+                          keys: Iterable[str] | None = None,
+                          ) -> list[dict[str, Any]]:
+    """只读加载**当前用户自己的**筛选员库题录（D3-5：不读他人库）。
+
+    库文件不存在返回空列表；``no such table``（尚未筛选的空库）同样按空集
+    处理；真正的数据库损坏向上抛，由 API 层映射 503。
+    """
+    path = Path(db_path)
+    if not path.is_file():
+        return []
+    wanted = {str(key) for key in (keys or []) if str(key)}
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
+                           timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT zotero_key, title, abstract, raw_json FROM articles"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+    articles: list[dict[str, Any]] = []
+    for row in rows:
+        key = str(row["zotero_key"] or "")
+        if wanted and key not in wanted:
+            continue
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except ValueError:
+            raw = {}
+        articles.append({
+            "source": "article", "ref": key,
+            "title": str(row["title"] or ""),
+            "abstract": str(row["abstract"] or ""),
+            "keywords": _raw_keywords(raw if isinstance(raw, Mapping) else {}),
+        })
+    return articles
+
+
+def benchmark_documents(entries: Iterable[Mapping[str, Any]],
+                        source: str = "benchmark") -> list[dict[str, Any]]:
+    """基准条目 → 挖词文档（题名 + 来历；基准条目无摘要字段）。"""
+    documents: list[dict[str, Any]] = []
+    for entry in entries:
+        documents.append({
+            "source": source,
+            "ref": str(entry.get("benchmark_item_id") or ""),
+            "title": str(entry.get("title") or ""),
+            "abstract": "",
+            "keywords": [],
+        })
+    return documents
+
+# ---------------------------------------------------------------------------
+# M4 PRESS 复核（设计 §8）
+# ---------------------------------------------------------------------------
+
+#: 六维固定顺序（``checks`` 的维度键）。
+PRESS_DIMENSIONS = ("question_translation", "boolean_proximity", "subject_terms",
+                    "free_text", "spelling_syntax_lines", "limits_filters")
+#: 单项状态。
+PRESS_CHECK_STATES = ("not_started", "in_progress", "comment", "confirmed",
+                      "not_applicable")
+#: 回执状态。
+PRESS_STATUSES = ("draft", "submitted", "confirmed", "superseded")
+#: 自查 / 同行。
+PRESS_MODES = ("self", "peer")
+_PRESS_DONE_STATES = ("confirmed", "not_applicable")
+
+
+def _blank_checks() -> list[dict[str, Any]]:
+    return [{
+        "dimension": dimension,
+        "state": "not_started",
+        "locator": {"kind": "line", "start_line": None, "end_line": None,
+                    "concept_key": ""},
+        "comment": "",
+        "response": "",
+        "confirmed_by": "",
+        "confirmed_at": "",
+        "revision": 0,
+    } for dimension in PRESS_DIMENSIONS]
+
+
+def press_review_status(checks: Iterable[Mapping[str, Any]]) -> str:
+    """六维 → 回执状态（``draft`` / ``submitted`` / ``confirmed``）。
+
+    只有 ``confirmed`` 与 ``not_applicable`` 计入「已完成」；``comment`` 表示
+    有未解决意见（待修改），因此整条回执不能是 ``confirmed``。
+    """
+    states = [str((check or {}).get("state") or "not_started")
+              for check in checks]
+    if not states:
+        return "draft"
+    if any(state == "comment" for state in states):
+        return "submitted" if all(state != "not_started" for state in states) \
+            else "draft"
+    if all(state in _PRESS_DONE_STATES for state in states):
+        return "confirmed"
+    if all(state != "not_started" for state in states):
+        return "submitted"
+    return "draft"
+
+
+def _clean_locator(value: object) -> dict[str, Any]:
+    locator = value if isinstance(value, Mapping) else {}
+    kind = str(locator.get("kind") or "line")
+    if kind not in ("line", "concept_block"):
+        raise QualityError("check_locator_invalid", kind=kind)
+    result: dict[str, Any] = {"kind": kind, "concept_key":
+                              str(locator.get("concept_key") or "").strip()}
+    for name in ("start_line", "end_line"):
+        item = locator.get(name)
+        if item in (None, ""):
+            result[name] = None
+            continue
+        if isinstance(item, bool):
+            raise QualityError("check_locator_invalid", field=name)
+        try:
+            number = int(item)
+        except (TypeError, ValueError):
+            raise QualityError("check_locator_invalid", field=name) from None
+        if number < 1:
+            raise QualityError("check_locator_invalid", field=name)
+        result[name] = number
+    if (result["start_line"] is not None and result["end_line"] is not None
+            and result["end_line"] < result["start_line"]):
+        raise QualityError("check_locator_invalid", field="end_line")
+    return result
+
+
+def _clean_checks(value: object,
+                  previous: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """按维度合并入参；未提及的维度保留既有状态。"""
+    current = {str(check["dimension"]): dict(check) for check in previous}
+    if not isinstance(value, list):
+        raise QualityError("check_dimension_invalid", field="checks")
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise QualityError("check_dimension_invalid", field="checks")
+        dimension = str(item.get("dimension") or "").strip()
+        if dimension not in PRESS_DIMENSIONS:
+            raise QualityError("check_dimension_invalid", dimension=dimension)
+        if dimension in seen:
+            raise QualityError("check_dimension_invalid", dimension=dimension,
+                               reason="duplicate")
+        seen.add(dimension)
+        entry = current[dimension]
+        if "state" in item:
+            state = str(item.get("state") or "").strip()
+            if state not in PRESS_CHECK_STATES:
+                raise QualityError("check_state_invalid", dimension=dimension,
+                                   state=state)
+            entry["state"] = state
+        if "locator" in item:
+            entry["locator"] = _clean_locator(item.get("locator"))
+        if "comment" in item:
+            entry["comment"] = str(item.get("comment") or "")
+        if "response" in item:
+            entry["response"] = str(item.get("response") or "")
+    return [current[dimension] for dimension in PRESS_DIMENSIONS]
+
+
+def _strategy_for_review(conn: sqlite3.Connection,
+                         strategy_id: int) -> dict[str, Any]:
+    try:
+        return _core.get_strategy(conn, int(strategy_id))
+    except _core.SearchStrategyError as exc:
+        raise QualityError(exc.code, **exc.params) from None
+
+
+def _strategy_superseded(conn: sqlite3.Connection, strategy_id: int,
+                         version: int) -> bool:
+    """策略链上是否存在更高版本（存在 → 旧回执对当前版失效，但可回看）。"""
+    seen = {int(strategy_id)}
+    frontier = [int(strategy_id)]
+    while frontier:
+        current = frontier.pop()
+        rows = conn.execute(
+            "SELECT id, version FROM search_strategies WHERE prev_id = ?",
+            (current,)).fetchall()
+        for row in rows:
+            row_id = int(row["id"])
+            if row_id in seen:
+                continue
+            seen.add(row_id)
+            if int(row["version"]) > int(version):
+                return True
+            frontier.append(row_id)
+    return False
+
+
+def _press_event_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "event_id": int(row["id"]),
+        "action": row["action"],
+        "actor": {"user_id": int(row["actor_user_id"]),
+                  "username": row["actor_username"], "role": row["actor_role"]},
+        "before": _json_or(row["before_json"], {}),
+        "after": _json_or(row["after_json"], {}),
+        "created_at": row["created_at"],
+    }
+
+
+def _review_row(conn: sqlite3.Connection, row: sqlite3.Row,
+                *, events: bool = False) -> dict[str, Any]:
+    checks = _json_or(row["checks_json"], [])
+    if not isinstance(checks, list) or len(checks) != len(PRESS_DIMENSIONS):
+        checks = _blank_checks()
+    superseded = _strategy_superseded(conn, int(row["strategy_id"]),
+                                      int(row["strategy_version"]))
+    stored_status = str(row["status"])
+    review = {
+        "review_id": int(row["id"]),
+        "strategy_ref": {"strategy_id": int(row["strategy_id"]),
+                         "version": int(row["strategy_version"]),
+                         "snapshot_id": row["strategy_snapshot_id"]},
+        "mode": row["mode"],
+        "status": "superseded" if superseded else stored_status,
+        "stored_status": stored_status,
+        "author": {"user_id": int(row["author_user_id"]),
+                   "username": row["author_username"]},
+        "reviewer": {"user_id": int(row["reviewer_user_id"]),
+                     "username": row["reviewer_username"]},
+        "checks": checks,
+        "progress": {
+            "done": sum(1 for check in checks
+                        if check.get("state") in _PRESS_DONE_STATES),
+            "total": len(checks),
+            "changes_requested": sum(1 for check in checks
+                                     if check.get("state") == "comment"),
+        },
+        "revision": int(row["revision"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if events:
+        rows = conn.execute(
+            "SELECT * FROM search_quality_press_events WHERE review_id = ?"
+            " ORDER BY id", (int(row["id"]),)).fetchall()
+        review["events"] = [_press_event_row(item) for item in rows]
+        review["events_count"] = len(rows)
+    return review
+
+
+def create_press_review(conn: sqlite3.Connection, data: Mapping[str, Any], *,
+                        author: Mapping[str, Any], reviewer: Mapping[str, Any],
+                        now: str | None = None,
+                        ) -> tuple[dict[str, Any], bool]:
+    """新建回执；同一 ``(strategy, version, reviewer, mode)`` 幂等返回既有行。
+
+    作者与评审人身份都由调用方（API 层，服务端解析 JWT/策略行）给出，**不**
+    接受客户端自报。返回 ``(review, created)``。
+    """
+    _require_ready_write(conn)
+    now = now or _core._now()
+    strategy_id = int(data.get("strategy_id") or 0)
+    strategy = _strategy_for_review(conn, strategy_id)
+    version = data.get("strategy_version")
+    version = int(version) if version not in (None, "") else int(strategy["version"])
+    if int(strategy["version"]) != version:
+        raise QualityError("strategy_version_mismatch",
+                           strategy_id=strategy_id, version=version,
+                           actual_version=int(strategy["version"]))
+    snapshot_id = data.get("snapshot_id")
+    if snapshot_id not in (None, ""):
+        try:
+            _core.get_snapshot(conn, int(snapshot_id))
+        except _core.SearchStrategyError as exc:
+            raise QualityError(exc.code, **exc.params) from None
+        snapshot_id = int(snapshot_id)
+    else:
+        snapshot_id = strategy.get("snapshot_id")
+    mode = str(data.get("mode") or "").strip().lower()
+    if mode not in PRESS_MODES:
+        raise QualityError("press_mode_invalid", mode=mode)
+
+    reviewer_id = int(reviewer["user_id"])
+    existing = conn.execute(
+        "SELECT * FROM search_quality_press_reviews"
+        " WHERE strategy_id = ? AND strategy_version = ?"
+        "   AND reviewer_user_id = ? AND mode = ?",
+        (strategy_id, version, reviewer_id, mode)).fetchone()
+    if existing is not None:
+        return _review_row(conn, existing, events=True), False
+
+    checks = _blank_checks()
+    with _core._WRITE_LOCK:
+        _core._begin(conn)
+        try:
+            cursor = conn.execute(
+                "INSERT INTO search_quality_press_reviews"
+                " (strategy_id, strategy_version, strategy_snapshot_id,"
+                " author_user_id, author_username, mode, reviewer_user_id,"
+                " reviewer_username, status, checks_json, revision,"
+                " created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?)",
+                (strategy_id, version, snapshot_id,
+                 int(author.get("user_id") or 0),
+                 str(author.get("username") or ""), mode, reviewer_id,
+                 str(reviewer.get("username") or ""), canonical_json(checks),
+                 now, now))
+            review_id = int(cursor.lastrowid)
+            conn.execute(
+                "INSERT INTO search_quality_press_events"
+                " (review_id, action, actor_user_id, actor_username, actor_role,"
+                " before_json, after_json, created_at)"
+                " VALUES (?, 'create', ?, ?, ?, '{}', ?, ?)",
+                (review_id, reviewer_id, str(reviewer.get("username") or ""),
+                 mode, canonical_json({"checks": checks}), now))
+            _core._commit(conn)
+        except Exception:
+            _core._rollback(conn)
+            raise
+    row = conn.execute("SELECT * FROM search_quality_press_reviews"
+                       " WHERE id = ?", (review_id,)).fetchone()
+    return _review_row(conn, row, events=True), True
+
+
+def get_press_review(conn: sqlite3.Connection, review_id: int) -> dict[str, Any]:
+    if not quality_tables_ready(conn):
+        raise QualityError("press_review_not_found", review_id=int(review_id))
+    row = conn.execute(
+        "SELECT * FROM search_quality_press_reviews WHERE id = ?",
+        (int(review_id),)).fetchone()
+    if row is None:
+        raise QualityError("press_review_not_found", review_id=int(review_id))
+    return _review_row(conn, row, events=True)
+
+
+def _current_final_pairs(conn: sqlite3.Connection) -> set[tuple[int, int]]:
+    """逐库当前定稿行 ``{(strategy_id, version)}``（``_final_rows`` 已按序）。"""
+    try:
+        rows = _core._final_rows(conn)
+    except sqlite3.Error:
+        return set()
+    pairs: set[tuple[int, int]] = set()
+    seen: set[str] = set()
+    for row in rows:  # database, version DESC, id DESC
+        database = str(row["database"])
+        if database in seen:
+            continue
+        seen.add(database)
+        pairs.add((int(row["id"]), int(row["version"])))
+    return pairs
+
+
+def list_press_reviews(conn: sqlite3.Connection, *, limit: int = 20,
+                       offset: int = 0, strategy_id: int | None = None,
+                       version: int | None = None,
+                       current: bool = False) -> dict[str, Any]:
+    """列出回执（含已 ``superseded`` 的旧记录；列表视图不返回全量 checks）。"""
+    if not quality_tables_ready(conn):
+        return {"items": [], "next_cursor": None, "total": 0,
+                "store_schema": store_schema_version(conn)}
+    strategy_filter = int(strategy_id) if strategy_id is not None else None
+    version_filter = int(version) if version is not None else None
+    rows = conn.execute(
+        "SELECT * FROM search_quality_press_reviews"
+        " WHERE (? IS NULL OR strategy_id = ?)"
+        "   AND (? IS NULL OR strategy_version = ?)"
+        " ORDER BY updated_at DESC, id DESC",
+        (strategy_filter, strategy_filter, version_filter,
+         version_filter)).fetchall()
+    if current:
+        pairs = _current_final_pairs(conn)
+        rows = [row for row in rows
+                if (int(row["strategy_id"]), int(row["strategy_version"]))
+                in pairs]
+    total = len(rows)
+    page = rows[int(offset):int(offset) + int(limit) + 1]
+    has_more = len(page) > int(limit)
+    items = []
+    for row in page[:int(limit)]:
+        review = _review_row(conn, row)
+        review.pop("checks", None)
+        items.append(review)
+    return {"items": items,
+            "next_cursor": (str(int(offset) + int(limit)) if has_more else None),
+            "total": total, "store_schema": store_schema_version(conn)}
+
+
+def update_press_review(conn: sqlite3.Connection, review_id: int,
+                        data: Mapping[str, Any], *, actor: Mapping[str, Any],
+                        now: str | None = None) -> dict[str, Any]:
+    """按 ``expected_revision`` 写入逐项状态；每处变化留一条前后态事件。
+
+    操作者与角色由调用方（API 层）从 JWT 与回执本身确定，本函数只记录。
+    """
+    _require_ready_write(conn)
+    now = now or _core._now()
+    expected = _require_revision(data.get("expected_revision"))
+    row = conn.execute(
+        "SELECT * FROM search_quality_press_reviews WHERE id = ?",
+        (int(review_id),)).fetchone()
+    if row is None:
+        raise QualityError("press_review_not_found", review_id=int(review_id))
+    if expected != int(row["revision"]):
+        raise QualityError("revision_conflict", expected_revision=expected,
+                           actual_revision=int(row["revision"]))
+    before_checks = _json_or(row["checks_json"], [])
+    if not isinstance(before_checks, list) or not before_checks:
+        before_checks = _blank_checks()
+    after_checks = _clean_checks(data.get("checks") or [], before_checks)
+    submit = bool(data.get("submit"))
+
+    actor_username = str(actor.get("username") or "")
+    actor_role = str(actor.get("role") or "")
+    events: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for before, after in zip(before_checks, after_checks):
+        dimension = after["dimension"]
+        changes = {key: [before.get(key), after.get(key)]
+                   for key in ("state", "locator", "comment", "response")
+                   if before.get(key) != after.get(key)}
+        if not changes:
+            continue
+        if "state" in changes and after["state"] == "confirmed":
+            action = "confirm"
+            after["confirmed_by"] = actor_username
+            after["confirmed_at"] = now
+        elif "response" in changes:
+            action = "respond"
+        elif "comment" in changes:
+            action = "add_comment"
+        else:
+            action = "set_check"
+        after["revision"] = int(before.get("revision") or 0) + 1
+        events.append((action, {"dimension": dimension, "check": before},
+                       {"dimension": dimension, "changes": changes,
+                        "check": after}))
+
+    status = press_review_status(after_checks)
+    if submit and status == "draft":
+        # 显式提交但六维仍有未开始项：不伪造 ``submitted``，按 draft 保存。
+        raise QualityError("press_submit_incomplete",
+                           remaining=[check["dimension"] for check in after_checks
+                                      if check.get("state") == "not_started"])
+    if submit:
+        events.append(("submit", {"status": row["status"]},
+                       {"status": status}))
+    if not events:
+        # 无任何变化的空写：不推进 revision（否则并发控制失去意义）。
+        return _review_row(conn, row, events=True)
+
+    new_revision = int(row["revision"]) + 1
+    with _core._WRITE_LOCK:
+        _core._begin(conn)
+        try:
+            conn.execute(
+                "UPDATE search_quality_press_reviews SET checks_json = ?,"
+                " status = ?, revision = ?, updated_at = ? WHERE id = ?",
+                (canonical_json(after_checks), status, new_revision, now,
+                 int(review_id)))
+            for action, before, after in events:
+                conn.execute(
+                    "INSERT INTO search_quality_press_events"
+                    " (review_id, action, actor_user_id, actor_username,"
+                    " actor_role, before_json, after_json, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (int(review_id), action, int(actor.get("user_id") or 0),
+                     actor_username, actor_role, canonical_json(before),
+                     canonical_json(after), now))
+            _core._commit(conn)
+        except Exception:
+            _core._rollback(conn)
+            raise
+    updated = conn.execute(
+        "SELECT * FROM search_quality_press_reviews WHERE id = ?",
+        (int(review_id),)).fetchone()
+    return _review_row(conn, updated, events=True)
+
+
+def appendix_receipt_lines(conn: sqlite3.Connection, strategy_id: int,
+                           version: int) -> list[str]:
+    """某策略版本的复核回执段（无回执 → 空列表，附录逐字节不变）。
+
+    旧库（v1，无质检表）上 ``sqlite3.OperationalError`` 视为零回执——绝不
+    让老任务导出从 200 变 503（设计 §8.4 旧库守卫）。
+    """
+    try:
+        rows = conn.execute(
+            "SELECT * FROM search_quality_press_reviews"
+            " WHERE strategy_id = ? AND strategy_version = ?"
+            " ORDER BY mode DESC, id", (int(strategy_id), int(version))
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    if not rows:
+        return []
+    label = {"self": "自查", "peer": "同行"}
+    lines: list[str] = [f"### 复核回执（版本 {int(version)}）"]
+    unfinished: list[str] = []
+    for row in rows:
+        checks = _json_or(row["checks_json"], [])
+        if not isinstance(checks, list) or not checks:
+            checks = _blank_checks()
+        done = sum(1 for check in checks
+                   if check.get("state") in _PRESS_DONE_STATES)
+        changes = sum(1 for check in checks
+                      if check.get("state") == "comment")
+        who = label.get(str(row["mode"]), str(row["mode"]))
+        if str(row["mode"]) == "peer":
+            who = f"同行（评审人：{row['reviewer_username']}）"
+        status = ("已完成" if done == len(checks)
+                  else f"{done}/{len(checks)} 已完成")
+        extra = f"，{changes} 项待修改" if changes else ""
+        lines.append(f"- {who}：{status}{extra}")
+        for check in checks:
+            if check.get("state") in _PRESS_DONE_STATES:
+                continue
+            name = PRESS_DIMENSION_LABELS.get(str(check.get("dimension")),
+                                              str(check.get("dimension")))
+            locator = check.get("locator") or {}
+            where = ""
+            if locator.get("kind") == "line" and locator.get("start_line"):
+                where = f"（第 {locator['start_line']} 行）"
+            elif locator.get("kind") == "concept_block":
+                concept = str(locator.get("concept_key") or "")
+                where = f"（概念块 {concept}）" if concept else "（概念块）"
+            item = f"{name}{where}"
+            if item not in unfinished:
+                unfinished.append(item)
+    if unfinished:
+        lines.append("- 未完成项：" + "；".join(unfinished))
+    lines.append("")
+    return lines
+
+_PRESS_CSV_COLUMNS = ("review_id", "strategy_id", "strategy_version", "mode",
+                      "status", "reviewer", "dimension", "state", "locator",
+                      "comment", "response", "confirmed_by", "confirmed_at",
+                      "revision")
+
+
+def export_press_reviews(conn: sqlite3.Connection, *, fmt: str = "csv",
+                         strategy_id: int | None = None,
+                         version: int | None = None) -> str:
+    """回执明细导出（CSV 带 BOM + 公式注入防护；json 为结构化数组）。"""
+    import csv
+    import io
+
+    rows: list[sqlite3.Row] = []
+    if quality_tables_ready(conn):
+        strategy_filter = int(strategy_id) if strategy_id is not None else None
+        version_filter = int(version) if version is not None else None
+        rows = conn.execute(
+            "SELECT * FROM search_quality_press_reviews"
+            " WHERE (? IS NULL OR strategy_id = ?)"
+            "   AND (? IS NULL OR strategy_version = ?)"
+            " ORDER BY strategy_id, strategy_version, id",
+            (strategy_filter, strategy_filter, version_filter,
+             version_filter)).fetchall()
+    if fmt == "json":
+        return json.dumps(
+            {"reviews": [_review_row(conn, row) for row in rows]},
+            ensure_ascii=False, sort_keys=True, indent=2)
+    if fmt != "csv":
+        raise QualityError("export_format_invalid", format=fmt)
+    out = io.StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(list(_PRESS_CSV_COLUMNS))
+    for row in rows:
+        review = _review_row(conn, row)
+        for check in review["checks"]:
+            locator = check.get("locator") or {}
+            where = ""
+            if locator.get("kind") == "line" and locator.get("start_line"):
+                where = (f"line:{locator['start_line']}-"
+                         f"{locator.get('end_line')}")
+            elif locator.get("kind") == "concept_block":
+                where = f"concept:{locator.get('concept_key') or ''}"
+            writer.writerow([_csv_safe(value) for value in (
+                review["review_id"], review["strategy_ref"]["strategy_id"],
+                review["strategy_ref"]["version"], review["mode"],
+                review["status"], review["reviewer"]["username"],
+                check.get("dimension"), check.get("state"), where,
+                check.get("comment"), check.get("response"),
+                check.get("confirmed_by"), check.get("confirmed_at"),
+                review["revision"])])
     return "\ufeff" + out.getvalue()

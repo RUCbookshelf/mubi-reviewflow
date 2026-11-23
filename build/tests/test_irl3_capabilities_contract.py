@@ -4,13 +4,13 @@
 覆盖：
 
 - ``GET capabilities`` 形状与版本（contract_version/actions/modules/dialects/
-  limits，M1 可用、M2–M4 预留为 false）；
+  limits，M1–M4 全部可用；同行能力按参与者数如实给出）；
 - 错误信封统一为 ``{error_code, message_key, params}`` 且 ``message_key``
   以 ``search_quality.`` 为前缀；
 - 分页 ``limit`` 边界与越界 422；
 - 旧库（v1，质检表不存在）读端点返回空列表 + ``store_schema``，不 500、
   不建库、不写盘；
-- 未注册 M2/M3/M4 路由（本阶段范围外）；
+- M2/M3/M4 路由已注册（T3-B）；
 - OpenAPI 可从实际 app 导出且包含新路径。
 """
 from __future__ import annotations
@@ -102,19 +102,23 @@ class CapabilitiesContractPins(unittest.TestCase):
         self.assertTrue(body["actions"]["read"])
         self.assertTrue(body["actions"]["write"])
         self.assertFalse(body["actions"]["peer_review"])
+        # M1–M4 全部可用（T3-B 起不再把 M2–M4 标成 false）
         self.assertTrue(body["modules"]["m1_benchmark_runs"])
-        # T3-A 范围外模块如实为 false（不冒充能力）
-        self.assertFalse(body["modules"]["m2_term_candidates"])
-        self.assertFalse(body["modules"]["m3_query_lint"])
-        self.assertFalse(body["modules"]["m4_press_review"])
+        self.assertTrue(body["modules"]["m2_term_candidates"])
+        self.assertTrue(body["modules"]["m3_query_lint"])
+        self.assertTrue(body["modules"]["m4_press_review"])
         self.assertEqual(body["parser_backend"], "builtin")
         self.assertEqual(
             {entry["dialect"] for entry in body["dialects"]},
             {"pubmed", "wos", "eric", "ebscohost"})
         for entry in body["dialects"]:
             self.assertFalse(entry["lint"]["full_parse"])
+            # 各方言如实公布实际支持的检查（不再是空表冒充能力）
+            self.assertTrue(entry["lint"]["checks"])
         self.assertEqual(body["limits"]["benchmark_items"], 1000)
+        self.assertEqual(body["limits"]["terms"], 200)
         self.assertEqual(body["limits"]["run_items_page"], 100)
+        self.assertEqual(body["limits"]["press_dimensions"], 6)
         self.assertIn(".ris", body["upload"]["extensions"])
         self.assertEqual(body["upload"]["max_files"], 1)
 
@@ -127,6 +131,8 @@ class CapabilitiesContractPins(unittest.TestCase):
         body = self.client.get(f"{self.base}/capabilities",
                                headers=self.member_auth).json()
         self.assertFalse(body["actions"]["write"])
+        # 有另一个参与者的任务：同行复核可用（成员视角）
+        self.assertTrue(body["actions"]["peer_review"])
 
     # ---- 错误信封 -------------------------------------------------------
     def test_unknown_benchmark_set_is_structured_404(self):
@@ -276,12 +282,21 @@ class CapabilitiesContractPins(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertNotIn("search_quality_benchmark_sets", tables)
 
-    # ---- 范围外的 M2/M3/M4 路由不存在 ------------------------------------
-    def test_out_of_scope_routes_are_not_registered(self):
-        for suffix in ("terms", "lint", "press-reviews"):
-            response = self.client.get(f"{self.base}/{suffix}", headers=self.auth)
-            self.assertIn(response.status_code, (404, 405),
-                          f"{suffix} 不应在 T3-A 注册：{response.status_code}")
+    # ---- T3-B：M2/M3/M4 路由已注册（不再视为范围外） --------------------
+    def test_m2_m3_m4_routes_are_registered(self):
+        """POST /terms、POST /lint 与 /press-reviews 均可用（方法级 405 反向证明已注册）。"""
+        lint_response = self.client.post(
+            f"{self.base}/lint", json={"query": "x[tiab]", "dialect": "pubmed"},
+            headers=self.auth)
+        self.assertEqual(lint_response.status_code, 200, lint_response.text)
+        # GET 未定义的写路由 → 405（已注册该路径，只是方法不符）
+        get_lint = self.client.get(f"{self.base}/lint", headers=self.auth)
+        self.assertEqual(get_lint.status_code, 405, get_lint.text)
+        get_terms = self.client.get(f"{self.base}/terms", headers=self.auth)
+        self.assertEqual(get_terms.status_code, 405, get_terms.text)
+        press = self.client.get(f"{self.base}/press-reviews", headers=self.auth)
+        self.assertEqual(press.status_code, 200, press.text)
+        self.assertEqual(press.json()["items"], [])
 
     # ---- OpenAPI ---------------------------------------------------------
     def test_openapi_contains_quality_paths(self):
@@ -295,6 +310,12 @@ class CapabilitiesContractPins(unittest.TestCase):
             "/items",
             "/api/tasks/{task_id}/search-strategy/quality/runs/{quality_run_id}"
             "/export",
+            "/api/tasks/{task_id}/search-strategy/quality/terms",
+            "/api/tasks/{task_id}/search-strategy/quality/lint",
+            "/api/tasks/{task_id}/search-strategy/quality/press-reviews",
+            "/api/tasks/{task_id}/search-strategy/quality/press-reviews"
+            "/{review_id}",
+            "/api/tasks/{task_id}/search-strategy/quality/appendix-quality",
         ]
         for path in expected:
             self.assertIn(path, paths, f"OpenAPI 缺少 {path}")

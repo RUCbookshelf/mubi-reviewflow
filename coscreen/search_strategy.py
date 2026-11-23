@@ -1477,7 +1477,19 @@ def appendix_text(conn: sqlite3.Connection) -> str:
         if row["note"]:
             lines.append(f"备注：{row['note']}")
         lines.append("")
+        # IRL-3 M4（D3-4）：仅当该策略版本存在 PRESS 回执时才追加复核段；
+        # 无回执时输出与基线逐字节一致。旧库（v1，无质检表）在 helper 内
+        # 按零回执处理，绝不把附录导出从 200 变 503（设计 §8.4）。
+        lines += _appendix_receipt_lines(conn, row["id"], row["version"])
     return "\n".join(lines).strip() + "\n"
+
+
+def _appendix_receipt_lines(conn: sqlite3.Connection, strategy_id: int,
+                            version: int) -> list[str]:
+    """延后导入质检模块（避免 ``search_quality`` ↔ ``search_strategy`` 循环）。"""
+    from coscreen import search_quality as _quality
+
+    return _quality.appendix_receipt_lines(conn, int(strategy_id), int(version))
 
 
 def _csv_safe(value: object) -> object:
