@@ -28,6 +28,10 @@ from coscreen.models import Article
 #: 4/5 import_sources、6 screening_rounds、7 coding_evidence、8 binary_reset。
 #: G5 的字段留痕表取 9——绝不能复用 3（曾误用，遗留库会因 3 已存在而早退、
 #: 永不建新表，首次确认重复即 500）。
+#: IRL-1（2026-11-23）新增：10 workflow_import_occurrences（occurrence 模型）、
+#: 11 身份候选列 + workflow_import_identity_events、13 provenance 回填；
+#: 皆由 ``coscreen.review_identity`` 拥有，本模块的 migrate 在同一
+#: BEGIN IMMEDIATE 序列里按序应用。
 MIGRATION_VERSION = 9
 METADATA_FIELDS = ('item_type', 'title', 'authors', 'journal', 'year', 'doi', 'abstract', 'url')
 _SCHEMA = '''
@@ -210,14 +214,21 @@ class StorageUnavailable(sqlite3.DatabaseError):
 def migrate(db: str | Path) -> None:
     try:
         workflow.migrate(db)
-        with closing(workflow.connect(db)) as conn, conn:
+        # IRL-1 B1：版本 10/11/13 的建表与回填与 v9 同处一条有序迁移链。
+        # 独立判定（不依赖 v9 是否已存在），真实旧库先写可验证备份。
+        from coscreen import review_identity as identity
+        missing = identity.missing_versions(db)
+        if missing:
+            identity.prepare_backups(db, missing)
+        with closing(workflow.connect_for_initial_migration(db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
-            if conn.execute('SELECT 1 FROM workflow_migrations WHERE version=?', (MIGRATION_VERSION,)).fetchone():
-                return
-            for statement in _SCHEMA.split(';'):
-                if statement.strip():
-                    conn.execute(statement)
-            conn.execute('INSERT INTO workflow_migrations VALUES(?,?)', (MIGRATION_VERSION, now()))
+            # v9 先建本模块 8 张表：v10 的 occurrence/meta 旁表以它们为外键。
+            if not conn.execute('SELECT 1 FROM workflow_migrations WHERE version=?', (MIGRATION_VERSION,)).fetchone():
+                for statement in _SCHEMA.split(';'):
+                    if statement.strip():
+                        conn.execute(statement)
+                conn.execute('INSERT INTO workflow_migrations VALUES(?,?)', (MIGRATION_VERSION, now()))
+            identity.apply_versions(conn, missing)
     except sqlite3.DatabaseError as exc:
         raise StorageUnavailable('import review storage unavailable: %s' % exc) from exc
 
@@ -287,6 +298,21 @@ def metadata(article: dict) -> dict:
     return {field: article.get(field) for field in METADATA_FIELDS}
 
 
+def _raw_of(record) -> dict:
+    """已入库行的原始 raw（dict 行或 sqlite Row）；坏 JSON 降级为空 dict。"""
+    try:
+        value = record['raw_json'] if not isinstance(record, dict) else record.get('raw_json')
+    except (KeyError, TypeError, IndexError):
+        value = None
+    if isinstance(value, dict):
+        return value
+    try:
+        parsed = json.loads(value or '{}')
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def active_rows(conn: sqlite3.Connection) -> list[dict]:
     return [dict(row) for row in conn.execute('SELECT * FROM articles ORDER BY import_order,zotero_key')]
 
@@ -312,23 +338,53 @@ def proposal(conn: sqlite3.Connection, record_id: str, key: str) -> None:
                      (record_id, key, dumps(current), dumps(incoming)))
 
 
-def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: str) -> str:
+def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: str, *,
+                  reason_codes=None, conflict_fields=None) -> str:
     signature = hashlib.sha256(dumps(sorted(refs)).encode()).hexdigest()
     row = conn.execute('SELECT id FROM workflow_import_candidates WHERE signature=?', (signature,)).fetchone()
     if row:
         return row[0]
     cid = uuid.uuid4().hex
-    conn.execute('INSERT INTO workflow_import_candidates(id,signature,kind,created_at,updated_at) VALUES(?,?,?,?,?)',
-                 (cid, signature, kind, now(), now()))
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(workflow_import_candidates)')}
+    if {'match_reason_codes', 'conflict_fields', 'match_policy_version'} <= columns:
+        from coscreen import review_identity as identity
+        conn.execute('''INSERT INTO workflow_import_candidates
+            (id,signature,kind,created_at,updated_at,match_reason_codes,conflict_fields,match_policy_version)
+            VALUES(?,?,?,?,?,?,?,?)''',
+            (cid, signature, kind, now(), now(),
+             dumps(sorted(set(reason_codes or []))), dumps(sorted(set(conflict_fields or []))),
+             identity.IDENTITY_POLICY_VERSION))
+    else:
+        conn.execute('INSERT INTO workflow_import_candidates(id,signature,kind,created_at,updated_at) VALUES(?,?,?,?,?)',
+                     (cid, signature, kind, now(), now()))
     conn.executemany('INSERT INTO workflow_import_candidate_members VALUES(?,?,?)', [(cid, kind_, rid) for kind_, rid in refs])
     return cid
 
 
 def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, history_id: str,
-            owner_id: str, import_type: str, protected: bool, title_groups, progress_callback) -> dict:
-    """Retain every parsed row, assign canonical targets, then reuse legacy fuzzy/title mechanics."""
+            owner_id: str, import_type: str, protected: bool, title_groups, progress_callback,
+            search_run_id: str | None = None, hold_for_replacement: bool = False) -> dict:
+    """Retain every parsed row, assign canonical targets, then reuse legacy fuzzy/title mechanics.
+
+    IRL-1 B1：键/DOI 命中不再隐式等同「同一报告」。每个命中都要过一次显式
+    证据门（``review_identity.identity_evidence``）：
+
+    * 证据成立（DOI 双方非空且相等，或共享来源行身份）且无出版冲突 →
+      ``confirmed_duplicate``：沿用既有 exact_* 行为（链接/提案/激活）；
+    * 证据不足或有冲突（类型/载体/年份/题名/作者/DOI）→
+      ``awaiting_identity_review``：不写 canonical_key、不激活，只登记
+      ``identity_conflict`` 候选（带 match_reason_codes/conflict_fields）与
+      ``workflow_import_identity_events`` 事件。其他独立题录照常激活。
+    """
+    from coscreen import review_identity as identity
     conn.execute('INSERT INTO workflow_import_batches VALUES(?,?,?,?,?,?,?)',
                  (batch_id, str(owner_id), history_id, import_type, int(protected), 'staged', now()))
+    identity.upsert_batch_meta(conn, batch_id, search_run_id=search_run_id,
+                               hold_for_replacement=hold_for_replacement)
+    if hold_for_replacement:
+        # 契约 §2 replace 前置：暂存批在被更正提交启用前不得被普通激活接口
+        # 激活（activate() 会拒）。状态值 'held' 只用于本批次自有语义。
+        conn.execute("UPDATE workflow_import_batches SET status='held' WHERE id=?", (batch_id,))
     rows = active_rows(conn)
     by_key = {r['zotero_key']: r for r in rows}
     by_doi = {}
@@ -340,18 +396,21 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         if doi and not is_journal_pattern_doi(doi):
             by_doi.setdefault(doi, canonical(conn, row['zotero_key']))
     pending = [dict(r) for r in conn.execute("SELECT * FROM workflow_source_records ORDER BY created_at,id")]
-    pending_keys, pending_dois = {}, {}
+    pending_keys, pending_dois, by_staged_key = {}, {}, {}
     for r in pending:
         pending_keys.setdefault(r['incoming_key'], []).append(r)
+        by_staged_key.setdefault(r['staged_key'], r)
         doi = _norm_doi(json.loads(r['article_json']).get('doi'))
         if doi and not is_journal_pattern_doi(doi):
             pending_dois.setdefault(doi, r)
     new_ids, conflicts, incoming_articles = [], [], []
+    awaiting_ids: list[str] = []
     used = set(by_key) | {r['staged_key'] for r in pending}
     for file_index, file in enumerate(files):
         sid, digest = file['source_id'], file['digest']
         source_ids = file.get('source_ids') or [sid] * len(file['articles'])
         conn.execute('INSERT INTO workflow_import_files VALUES(?,?,?,?,?)', (batch_id, file_index, file['name'], digest, sid))
+        identity.upsert_file_meta(conn, batch_id, file_index, search_run_id=search_run_id)
         for row_index, art in enumerate(file['articles'], 1):
             sid = source_ids[row_index - 1]
             original = file['originals'][row_index - 1]
@@ -360,6 +419,18 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             if existing:
                 rid = existing[0]
                 conn.execute('INSERT OR IGNORE INTO workflow_import_members VALUES(?,?,?)', (batch_id, rid, file_index))
+                # 重导同一文件：不新增源记录，只登记本次批次的 occurrence
+                # 证据（契约 §2：重试只增加操作证据），处置按记录当前状态。
+                _row = conn.execute('SELECT state,outcome,canonical_key,target_record_id '
+                                    'FROM workflow_source_records WHERE id=?', (rid,)).fetchone()
+                _disposition, _reason = identity.legacy_disposition(
+                    _row[0], _row[1], _row[2], _row[3])
+                if _disposition == 'staged' and _row[1] == 'identity_conflict':
+                    _disposition, _reason = 'awaiting_identity_review', 'identity_review'
+                identity.ensure_occurrence(
+                    conn, batch_id=batch_id, file_index=file_index, record_id=rid,
+                    row_index=row_index, source_id=sid, search_run_id=search_run_id,
+                    disposition=_disposition, reason=_reason, legacy_outcome=_row[1] or '')
                 continue
             rid = uuid.uuid4().hex
             data = art.to_dict()
@@ -371,6 +442,19 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             key_priors = pending_keys.get(key, [])
             key_refs = set()
             conflicting = False
+            tokens = identity.record_identity_tokens(data, incoming_key=key)
+            prior_key, prior_action = identity.prior_report_for_record_tokens(conn, tokens)
+            # 已由人工确认「不同报告」：重导不得自动合并/覆写确认，一律重新
+            # 交人工（同一文件重导已在上面 existing 分支按记录幂等返回）。
+            confirmed_different = prior_action == 'confirmed_different_report'
+            hint = identity.hinted_review(art.raw)
+            hint_ref = None
+            if hint:
+                hint_key = hint['key']
+                if hint_key in by_key:
+                    hint_ref = ('active', canonical(conn, hint_key))
+                elif hint_key in by_staged_key:
+                    hint_ref = ('record', by_staged_key[hint_key]['id'])
             if key_row:
                 key_refs.add(('active', canonical(conn, key)))
                 # U1-P3（web）：同键链接前校验 DOI/标题冲突，与去重层
@@ -384,30 +468,94 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             for prior_row in key_priors:
                 conflicting = conflicting or not _key_merge_confirmed(
                     Article.from_dict(json.loads(prior_row['article_json'])), art)
-                prior_key, prior_root = record_target(conn, prior_row['id'])
-                key_refs.add(('active', prior_key) if prior_key else ('record', prior_root))
+                prior_key_row, prior_root = record_target(conn, prior_row['id'])
+                key_refs.add(('active', prior_key_row) if prior_key_row else ('record', prior_root))
             prior = pending_dois.get(doi_identity) if doi_identity else None
             doi_ref = None
             if doi_identity and doi_identity in by_doi:
                 doi_ref = ('active', by_doi[doi_identity])
             elif prior:
-                prior_key, prior_root = record_target(conn, prior['id'])
-                doi_ref = ('active', prior_key) if prior_key else ('record', prior_root)
+                prior_key_row, prior_root = record_target(conn, prior['id'])
+                doi_ref = ('active', prior_key_row) if prior_key_row else ('record', prior_root)
+            # 显式身份证据：键命中/DOI 命中都必须过证据门。共享来源行身份
+            # （_record_id/_fallback_id）是 2.1.3 重导与同批重复行的唯一免
+            # DOI 证据；生成键/规范化题名只作线索。
+            target_row = None
+            if doi_ref and doi_ref[0] == 'active':
+                target_row = by_key.get(doi_ref[1])
+            elif key_refs:
+                first_ref = next(iter(key_refs))
+                if first_ref[0] == 'active':
+                    target_row = by_key.get(first_ref[1])
+            source_same = False
+            if target_row is not None:
+                source_same = identity.same_source_record(target_row.get('raw_json') and _raw_of(target_row), art.raw)
+            evidence_ok, reason_codes, conflict_fields = (False, [], [])
+            if target_row is not None:
+                evidence_ok, reason_codes, conflict_fields = identity.identity_evidence(
+                    Article.from_dict(target_row), art, source_same=source_same)
             contradictory_refs = key_refs | ({doi_ref} if doi_ref else set())
+            review_reasons: list[str] = []
+            review_fields: list[str] = []
+            if hint:
+                review_reasons = list(hint.get('reason_codes') or ['generated_key_publication_conflict'])
+                review_fields = list(hint.get('conflict_fields') or [])
+            if confirmed_different:
+                review_reasons = review_reasons + ['confirmed_different_report']
             if conflicting or len(contradictory_refs) > 1:
                 outcome = 'identity_conflict'
-                conflicts.append(({('record', rid)} | contradictory_refs, outcome))
+                conflicts.append(({('record', rid)} | contradictory_refs, outcome,
+                                  ['multiple_identity_refs'], []))
+            elif hint_ref is not None:
+                # 生成键本可复用但出版线索冲突：转人工，不静默造新报告。
+                outcome = 'identity_conflict'
+                conflicts.append(({('record', rid), hint_ref}, 'identity_conflict',
+                                  review_reasons or ['generated_key_publication_conflict'],
+                                  review_fields))
+            elif confirmed_different:
+                outcome = 'identity_conflict'
+                conflicts.append(({('record', rid)}, 'identity_conflict',
+                                  review_reasons, []))
             elif doi_ref:
                 if doi_ref[0] == 'active':
-                    match_key, outcome = doi_ref[1], 'exact_doi'
-                else:
-                    target, outcome = prior['id'], 'exact_staged'
+                    if target_row is not None and evidence_ok:
+                        match_key, outcome = doi_ref[1], 'exact_doi'
+                    else:
+                        outcome = 'identity_conflict'
+                        conflicts.append(({('record', rid), doi_ref}, 'identity_conflict',
+                                          reason_codes, conflict_fields))
+                elif prior is not None:
+                    prior_ok, prior_reasons, prior_fields = identity.identity_evidence(
+                        Article.from_dict(json.loads(prior['article_json'])), art,
+                        source_same=identity.same_source_record(
+                            json.loads(prior['article_json']), art.raw))
+                    if prior_ok:
+                        target, outcome = prior['id'], 'exact_staged'
+                    else:
+                        outcome = 'identity_conflict'
+                        conflicts.append(({('record', rid), ('record', prior['id'])},
+                                          'identity_conflict', prior_reasons, prior_fields))
             elif key_refs:
                 key_ref = next(iter(key_refs))
                 if key_ref[0] == 'active':
-                    match_key, outcome = key_ref[1], 'exact_key'
-                else:
-                    target, outcome = key_priors[0]['id'], 'exact_staged'
+                    if target_row is not None and evidence_ok:
+                        match_key, outcome = key_ref[1], 'exact_key'
+                    else:
+                        outcome = 'identity_conflict'
+                        conflicts.append(({('record', rid), key_ref}, 'identity_conflict',
+                                          reason_codes or ['weak_identity_evidence'],
+                                          conflict_fields))
+                elif key_priors:
+                    prior_ok, prior_reasons, prior_fields = identity.identity_evidence(
+                        Article.from_dict(json.loads(key_priors[0]['article_json'])), art,
+                        source_same=identity.same_source_record(
+                            json.loads(key_priors[0]['article_json']), art.raw))
+                    if prior_ok:
+                        target, outcome = key_priors[0]['id'], 'exact_staged'
+                    else:
+                        outcome = 'identity_conflict'
+                        conflicts.append(({('record', rid), ('record', key_priors[0]['id'])},
+                                          'identity_conflict', prior_reasons, prior_fields))
             staged_key = key
             if staged_key in used and match_key is None:
                 staged_key = 'staged-' + hashlib.sha256(f'{sid}:{digest}:{row_index}'.encode()).hexdigest()[:28]
@@ -420,19 +568,47 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             conn.execute('INSERT INTO workflow_import_members VALUES(?,?,?)', (batch_id, rid, file_index))
             new_ids.append(rid)
             incoming_articles.append(Article.from_dict(data))
+            disposition, reason = identity.legacy_disposition('staged', outcome, match_key, target)
+            occurrence_id = identity.ensure_occurrence(
+                conn, batch_id=batch_id, file_index=file_index, record_id=rid,
+                row_index=row_index, source_id=sid, search_run_id=search_run_id,
+                disposition=disposition, reason=reason, legacy_outcome=outcome)
+            if outcome == 'identity_conflict':
+                awaiting_ids.append(rid)
+                identity.write_event(conn, action='awaiting_identity_review',
+                                     occurrence_id=occurrence_id, batch_id=batch_id,
+                                     record_id=rid,
+                                     identity_token=(tokens[0] if tokens else None),
+                                     reason_codes=review_reasons or reason_codes,
+                                     conflict_fields=review_fields or conflict_fields)
+            elif match_key:
+                identity.write_event(conn, action='auto_confirmed_same_report',
+                                     occurrence_id=occurrence_id, batch_id=batch_id,
+                                     record_id=rid,
+                                     identity_token=(tokens[0] if tokens else None),
+                                     peer_record_id=None, reason_codes=reason_codes)
+            else:
+                identity.write_event(conn, action='recorded_new_report',
+                                     occurrence_id=occurrence_id, batch_id=batch_id,
+                                     record_id=rid,
+                                     identity_token=(tokens[0] if tokens else None),
+                                     reason_codes=reason_codes)
             if match_key:
                 proposal(conn, rid, match_key)
             # Keep aliases even for exact-linked rows: a later row with that
             # source key and a conflicting DOI still needs identity review.
-            r = {'id': rid, 'incoming_key': key, 'article_json': dumps(data), 'staged_key': staged_key}
+            r = {'id': rid, 'incoming_key': key, 'article_json': dumps(data),
+                 'staged_key': staged_key}
             pending_keys.setdefault(key, []).append(r)
+            by_staged_key.setdefault(staged_key, r)
             if doi_identity:
                 pending_dois.setdefault(doi_identity, r)
-    for refs, kind in conflicts:
-        add_candidate(conn, refs, kind)
+    for refs, kind, reasons, fields in conflicts:
+        add_candidate(conn, refs, kind, reason_codes=reasons, conflict_fields=fields)
     # Only canonical active records and independent staged representatives take
     # part. Exact matching above prevents incoming keys from changing active IDs.
     reps, ref_by_key = [], {}
+    awaiting = set(awaiting_ids)
     for row in rows:
         if row['is_duplicate_of'] is None:
             art = Article.from_dict(row)
@@ -440,6 +616,10 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             ref_by_key[art.zotero_key] = ('active', art.zotero_key)
     staged = conn.execute("SELECT * FROM workflow_source_records WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL").fetchall()
     for record in staged:
+        # awaiting_identity_review 的行不参与标题/模糊组：它只能经身份候选
+        # 或更正命令进入文献表，不得被旧标题复核顺手激活。
+        if record['id'] in awaiting:
+            continue
         art = Article.from_dict(json.loads(record['article_json']))
         # Conflicting external IDs must remain distinct through the exact pass.
         art.raw['_generated_key'] = True
@@ -448,11 +628,13 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
     _, report = find_duplicates(reps, progress_callback=progress_callback)
     # Feed all independent representatives to title review. DOI conflicts remain
     # explicit candidates even if the legacy exact DOI pass would collapse them.
-    groups = title_groups(reps, {r['staged_key'] for r in staged if r['id'] in new_ids}, report.fuzzy_pairs)
+    groups = title_groups(reps, {r['staged_key'] for r in staged if r['id'] in new_ids and r['id'] not in awaiting}, report.fuzzy_pairs)
     for group in groups:
         refs = {ref_by_key[m['zotero_key']] for m in group['members']}
         add_candidate(conn, refs, 'fuzzy' if group['normalized_title'].startswith('fuzzy:') else 'title')
-    return {'new_record_ids': new_ids, 'note': report.note, 'fuzzy_candidate_excess': len(report.fuzzy_pairs)}
+    return {'new_record_ids': new_ids, 'note': report.note,
+            'fuzzy_candidate_excess': len(report.fuzzy_pairs),
+            'awaiting_identity_review_ids': awaiting_ids}
 
 
 def record_target(conn: sqlite3.Connection, rid: str) -> tuple[str | None, str]:
@@ -494,16 +676,26 @@ def dependency_blocked(conn: sqlite3.Connection, rid: str, *, ignored_candidates
 
 
 def refresh_statuses(conn: sqlite3.Connection) -> None:
+    # IRL-1：hold_for_replacement 批次保持 'held'（普通激活接口拒绝），直到
+    # 更正提交或用户撤回该暂存批。其余三态维持既有语义。
     conn.execute('''UPDATE workflow_import_batches SET status=CASE
+        WHEN status='held' THEN 'held'
         WHEN NOT EXISTS(SELECT 1 FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
                         WHERE m.batch_id=workflow_import_batches.id AND r.state='staged') THEN 'active'
         WHEN EXISTS(SELECT 1 FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
                     WHERE m.batch_id=workflow_import_batches.id AND r.state='active') THEN 'partially_active'
         ELSE 'staged' END''')
+    from coscreen import review_identity as identity
+    if workflow.has_table(conn, 'workflow_import_occurrences'):
+        identity.sync_occurrence_dispositions(conn)
 
 
 def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
     """Activate only resolved records in this batch; repeated calls add no work."""
+    from coscreen import review_identity as identity
+    if identity.held_for_replacement(conn, batch_id):
+        # 契约 §2：替换暂存批只能经更正提交启用（或用户显式撤回该暂存批）。
+        raise ValueError('This batch is held for replacement; activate it through a replacement correction.')
     records = conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id
                              WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,r.row_index''', (batch_id,)).fetchall()
     if not records:
@@ -834,10 +1026,52 @@ def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: 
                 proposal(conn, rid, keeper_key)
     conn.execute('UPDATE workflow_import_candidates SET status=?,keeper_key=?,keeper_record_id=?,decided_by=?,updated_at=? WHERE id=?',
                  (status, keeper_key if status == 'duplicate' else None, keeper_record_id if status == 'duplicate' else None, actor, now(), cid))
+    _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, keeper_key,
+                              keeper_record_id)
     if status == 'duplicate' and fill and any(
             fill.get(key) for key in ('articles', 'fields', 'doi_collision', 'skipped')):
         return {'merge_fill': fill}
     return None
+
+
+def _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, keeper_key,
+                              keeper_record_id) -> None:
+    """人工身份确认持久化（D1-2/I07）：依据、准则版本、报告 ID 与来源映射。
+
+    只写 ``confirmed_different_report`` / ``confirmed_same_report`` 两类事件；
+    后续重导按 ``review_identity.prior_report_for_record_tokens`` 读取并强制
+    重新交人工，AI 建议与自动线索都写不出这两类 action。
+    """
+    from coscreen import review_identity as identity
+    if not workflow.has_table(conn, 'workflow_import_identity_events'):
+        return
+    action = ('confirmed_different_report' if status == 'not_duplicate'
+              else 'confirmed_same_report' if status == 'duplicate' else None)
+    if action is None:
+        return
+    keeper_ref = keeper_key or None
+    if keeper_record_id:
+        keeper_ref, _root = record_target(conn, keeper_record_id)
+    for rid in sorted(record_ids):
+        row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (rid,)).fetchone()
+        if row is None:
+            continue
+        try:
+            data = json.loads(row[0])
+        except (TypeError, ValueError):
+            data = {}
+        tokens = identity.record_identity_tokens(data)
+        occurrence = conn.execute('''SELECT occurrence_id FROM workflow_import_occurrences
+            WHERE record_id=? ORDER BY created_at,occurrence_id LIMIT 1''', (rid,)).fetchone()
+        for token in tokens or [None]:
+            identity.write_event(
+                conn, action=action, occurrence_id=(occurrence[0] if occurrence else None),
+                batch_id=batch_id, record_id=rid, identity_token=token,
+                peer_record_id=keeper_record_id, actor_id=actor,
+                reason_codes=['human_identity_confirmation'],
+                conflict_fields=json.loads(conn.execute(
+                    'SELECT conflict_fields FROM workflow_import_candidates WHERE id=?',
+                    (cid,)).fetchone()[0] or '[]'))
 
 
 def _metadata_doi_guard(conn: sqlite3.Connection, key: str, current_value,
@@ -1017,7 +1251,7 @@ def batch_summary(conn: sqlite3.Connection, bid: str) -> dict:
         JOIN title_duplicate_reviews r ON r.review_id=m.review_id
         WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1
         AND r.status IN ('pending','undecided'))''').fetchone()[0]
-    return {**dict(batch), 'batch_id': bid, 'staged': any(r['state'] == 'staged' for r in records),
+    summary = {**dict(batch), 'batch_id': bid, 'staged': any(r['state'] == 'staged' for r in records),
             'raw_source_records': len(records),
             'input_rows': conn.execute('SELECT COUNT(*) FROM workflow_import_members WHERE batch_id=?', (bid,)).fetchone()[0],
             'canonical_unique': len({key or root for key, root in roots}),
@@ -1032,6 +1266,30 @@ def batch_summary(conn: sqlite3.Connection, bid: str) -> dict:
             'activated_source_records_total': sum(r['state'] == 'active' for r in records),
             'current_screening_total': screening_total,
             'files': [dict(f) for f in conn.execute('SELECT * FROM workflow_import_files WHERE batch_id=? ORDER BY file_index', (bid,))]}
+    # IRL-1 B1：occurrence 口径的处置计数与文件摘要（契约 §1）。迁移 10 之前
+    # 建出来的旧库在只读路径上按源记录状态兜底，不因缺表 500。
+    from coscreen import review_identity as identity
+    if workflow.has_table(conn, 'workflow_import_occurrences'):
+        summary['disposition_counts'] = identity.disposition_counts(conn, bid)
+        summary['files'] = identity.file_summaries(conn, bid)
+        summary['awaiting_identity_review_count'] = summary['disposition_counts']['awaiting_identity_review']
+        summary['unknown_provenance_count'] = sum(
+            f['unknown_provenance_count'] for f in summary['files'])
+        meta = identity.batch_meta(conn, bid)
+        summary['search_run_id'] = meta.get('search_run_id')
+        summary['hold_for_replacement'] = bool(meta.get('hold_for_replacement'))
+        summary['parse_failed_count'] = meta.get('parse_failed_count')
+    else:
+        # 读路径兜底：未升级库只给旧字段，未知一律 None（不当零）。
+        summary['disposition_counts'] = None
+        summary['files'] = [{**f, 'file_id': None, 'archive_state': 'available',
+                             'search_run_id': None} for f in summary['files']]
+        summary['awaiting_identity_review_count'] = None
+        summary['unknown_provenance_count'] = None
+        summary['search_run_id'] = None
+        summary['hold_for_replacement'] = False
+        summary['parse_failed_count'] = None
+    return summary
 
 
 def candidate_rows(conn: sqlite3.Connection, bid: str, *, include_members: bool = True,

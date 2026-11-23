@@ -4409,6 +4409,8 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         if content_hash and content_hash not in key_by_hash:
             key_by_hash[content_hash] = article.zotero_key
         existing_by_key.setdefault(article.zotero_key, article)
+    # 同批兄弟：content_hash -> 已处理的本批条目（IRL-1 D1-1 同批顺序无关）
+    batch_by_hash: dict[str, object] = {}
     for article in incoming:
         if not article.raw.get("_generated_key"):
             continue
@@ -4423,17 +4425,29 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         )
         # r8 #9：content_hash 层（在 _record_id/_fallback_id 之后），带
         # CLI 同款首作者/年份门；不满足时视为未命中，落 base_key/后缀路径。
+        # IRL-1（D1-1）：生成键自动复用还须「类型相容且载体相容」。同题同
+        # 作者同年但 TY 不同（THES/JOUR）或期刊不同，只是**候选线索**，不再
+        # 复用键：给该行独立键并留下 identity 复核提示，由 prepare 转为
+        # awaiting_identity_review（不静默生成一份新报告）。
         hash_key = None
         if known_key is None:
             content_hash = str(getattr(article, "content_hash", "") or "")
             target = key_by_hash.get(content_hash) if content_hash else None
             if target is not None:
                 db_art = existing_by_key.get(target)
-                if db_art is not None and (
-                        _first_authors_compatible(article, db_art)
-                        and years_compatible(getattr(article, "year", None),
-                                             getattr(db_art, "year", None))):
-                    hash_key = target
+                if db_art is not None and _first_authors_compatible(article, db_art):
+                    from coscreen import review_identity as _identity  # noqa: PLC0415
+                    # 类型/载体/年份任一项可证冲突 → 不复用键，转人工复核。
+                    conflicts = _identity.publication_conflict_fields(article, db_art)
+                    if conflicts:
+                        raw["_identity_review_hint"] = {
+                            "key": target,
+                            "reason_codes": ["generated_key_publication_conflict"],
+                            "conflict_fields": conflicts,
+                        }
+                    elif years_compatible(getattr(article, "year", None),
+                                          getattr(db_art, "year", None)):
+                        hash_key = target
         identity = str(raw.get("_record_id") or "").strip() \
             or str(raw.get("_fallback_id") or "").strip()
         if known_key:
@@ -4443,6 +4457,19 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         elif base_key not in occupied:
             chosen = base_key
         else:
+            # IRL-1（D1-1/D1-2）：同批同内容但出版线索冲突（类型/载体/年份）
+            # 的兄弟行同样不得「静默生成新键」——记下复核提示，由 prepare
+            # 整组转为 awaiting_identity_review（组内有矛盾时整组待核）。
+            sibling = batch_by_hash.get(str(getattr(article, "content_hash", "") or ""))
+            if sibling is not None:
+                from coscreen import review_identity as _identity  # noqa: PLC0415
+                conflicts = _identity.publication_conflict_fields(article, sibling)
+                if conflicts:
+                    raw["_identity_review_hint"] = {
+                        "key": sibling.zotero_key,
+                        "reason_codes": ["generated_key_publication_conflict"],
+                        "conflict_fields": conflicts,
+                    }
             suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
             chosen = f"{base_key}-{suffix}"
             serial = 2
@@ -4453,6 +4480,9 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         occupied.add(chosen)
         if identity:
             key_by_identity[identity] = chosen
+        content_hash = str(getattr(article, "content_hash", "") or "")
+        if content_hash:
+            batch_by_hash.setdefault(content_hash, article)
 
 
 def _title_review_groups(exact_survivors: list, incoming_keys: set,
@@ -4569,16 +4599,21 @@ def _count_title_groups_with_incoming(groups: list[list], incoming_keys: set) ->
 async def import_articles(
     task_id: str, file: UploadFile = File(...), job_id: str | None = Form(default=None),
     source_id: str | None = Form(default=None), screener: str | None = None,
+    search_run_id: str | None = Form(default=None),
+    hold_for_replacement: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
     return await app.state.review_imports.upload(task_id, user, [file], batch=False,
-        source_ids=[source_id] if source_id else None, job_id=job_id, screener=screener)
+        source_ids=[source_id] if source_id else None, job_id=job_id, screener=screener,
+        search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
 
 
 @app.post("/api/tasks/{task_id}/import-batch")
 async def import_articles_batch(
     task_id: str, files: list[UploadFile] = File(...), job_id: str | None = Form(default=None),
     source_ids: str | None = Form(default=None), screener: str | None = None,
+    search_run_id: str | None = Form(default=None),
+    hold_for_replacement: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
     try:
@@ -4588,7 +4623,8 @@ async def import_articles_batch(
     if selected_sources is not None and not isinstance(selected_sources, list):
         raise HTTPException(400, "source_ids must be a JSON array aligned with files.")
     return await app.state.review_imports.upload(task_id, user, files, batch=True,
-        source_ids=selected_sources, job_id=job_id, screener=screener)
+        source_ids=selected_sources, job_id=job_id, screener=screener,
+        search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
 
 
 @app.get("/api/tasks/{task_id}/import-progress/{job_id}")
@@ -8582,6 +8618,10 @@ register_review_import_routes(app, require_user, parse_upload=_parse_upload_to_a
     progress=_set_import_progress, fuzzy_progress=_fuzzy_progress, stabilize=_stabilize_generated_import_keys,
     title_groups=_title_review_groups, history_path=_import_history_db,
     touch=lambda info: tasks_mod.touch_task(info.task_id, DATA_DIR, throttle=0))
+
+from custom_backend.review_corrections_api import register_review_corrections_routes
+
+register_review_corrections_routes(app, require_user, _task_or_404)
 
 
 register_workspace_undo_routes(app, require_user, _task_or_404, _screener_db, _trace_context, DATA_DIR,

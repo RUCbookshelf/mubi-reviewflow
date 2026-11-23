@@ -481,6 +481,11 @@
             "title": "File",
             "type": "string"
           },
+          "hold_for_replacement": {
+            "default": false,
+            "title": "Hold For Replacement",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -491,6 +496,17 @@
               }
             ],
             "title": "Job Id"
+          },
+          "search_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Run Id"
           },
           "source_id": {
             "anyOf": [
@@ -520,6 +536,11 @@
             "title": "Files",
             "type": "array"
           },
+          "hold_for_replacement": {
+            "default": false,
+            "title": "Hold For Replacement",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -530,6 +551,17 @@
               }
             ],
             "title": "Job Id"
+          },
+          "search_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Run Id"
           },
           "source_ids": {
             "anyOf": [
@@ -27204,6 +27236,146 @@
         "summary": "Metadata"
       }
     },
+    "/api/tasks/{task_id}/import-batches/{batch_id}/occurrences": {
+      "get": {
+        "operationId": "occurrences_api_tasks__task_id__import_batches__batch_id__occurrences_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "disposition",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Disposition"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Occurrences"
+      }
+    },
     "/api/tasks/{task_id}/import-batches/{batch_id}/undo": {
       "post": {
         "operationId": "undo_api_tasks__task_id__import_batches__batch_id__undo_post",
@@ -31321,6 +31493,59 @@
           }
         },
         "summary": "Retraction Run Detail"
+      }
+    },
+    "/api/tasks/{task_id}/review-corrections/capabilities": {
+      "get": {
+        "operationId": "capabilities_api_tasks__task_id__review_corrections_capabilities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capabilities"
       }
     },
     "/api/tasks/{task_id}/screening-arbitrations": {

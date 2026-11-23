@@ -106,9 +106,16 @@ class ImportRuntime:
             return ctx
 
     async def upload(self, task_id: str, user: dict, files: list, *, batch: bool,
-                     source_ids: list[str] | None, job_id: str | None, screener: str | None) -> dict:
+                     source_ids: list[str] | None, job_id: str | None, screener: str | None,
+                     search_run_id: str | None = None,
+                     hold_for_replacement: bool = False) -> dict:
         if not files or len(files) > 20:
             raise HTTPException(400, 'Choose between 1 and 20 import files.')
+        # D1-16：显式检索运行号（可空）只由 /import、/import-batch 透传；
+        # 其他入口的自动接线不在本阶段。参数逐调用传递（运行时实例是
+        # app.state 共享单例，不能把请求态挂在 self 上）。
+        search_run_id = search_run_id or None
+        hold_for_replacement = bool(hold_for_replacement)
         source_ids = source_ids if source_ids is not None else ['auto'] * len(files)
         if len(source_ids) != len(files) or any(not isinstance(s, str) or not s for s in source_ids):
             raise HTTPException(400, 'source_ids must be a JSON array aligned with uploaded files.')
@@ -127,7 +134,8 @@ class ImportRuntime:
                                'raw_path': path, 'source_id': None if source_ids[i] == 'auto' else source_ids[i],
                                'digest': hashlib.sha256(path.read_bytes()).hexdigest()})
                 self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(files)))
-            result = await asyncio.to_thread(self.process, task_id, user, parsed, batch, job_id, screener)
+            result = await asyncio.to_thread(self.process, task_id, user, parsed, batch, job_id, screener,
+                                             search_run_id, hold_for_replacement)
             # 复审 B3：文件级解析告警（截断/嵌合拆分/编码回退）随 API 响应
             # 返回，Web 端不再只看到「少一条」；逐条去重保持出现顺序。
             parse_warnings: list[str] = []
@@ -146,7 +154,8 @@ class ImportRuntime:
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    def process(self, task_id, user, files, batch, job_id, screener):
+    def process(self, task_id, user, files, batch, job_id, screener,
+                search_run_id=None, hold_for_replacement=False):
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
         try:
@@ -191,7 +200,8 @@ class ImportRuntime:
                 self.progress(job_id, task_id, user['user_id'], 'fuzzy', 10)
                 plan = store.prepare(snapshot, files, batch_id=bid, history_id=hid, owner_id=user['user_id'],
                     import_type='batch' if batch else 'single', protected=protected, title_groups=self.title_groups,
-                    progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total))
+                    progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total),
+                    search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
                 # r10-U2（批准单 §六 F56 缓解半步）：95% 之后原本三次全库
                 # find_duplicates 与写库事务之间没有任何进度打点，前端长期停在
                 # 95% 且文案仍讲上一步。这里把三次匹配按 95→97 细分打点：
@@ -216,7 +226,10 @@ class ImportRuntime:
                         self.copy_prepared(snapshot, conn, bid, plan['new_record_ids'])
                         conn.execute('UPDATE workflow_import_batches SET protected=? WHERE id=?', (int(protected), bid))
                         activation = {'activated_new': 0, 'activated_source_records': 0}
-                        if not protected:
+                        if not protected and not hold_for_replacement:
+                            # hold_for_replacement（契约 §2 replace 前置）：暂存批
+                            # 只解析/比对，不激活；普通激活接口也拒绝（见
+                            # review_imports.activate）。
                             activation = self.initial_save(conn, fresh.owner_db, bid, legacy)
                         store.refresh_statuses(conn)
                         # sec29b（W2 写闸热路径一·导入提交）：条件推进。复用
@@ -291,9 +304,12 @@ class ImportRuntime:
                 for row in rows:
                     conn.execute('INSERT OR IGNORE INTO workflow_import_members VALUES(?,?,?)', tuple(row))
             elif table == 'workflow_import_candidates':
+                # IRL-1 v11 追加 match_reason_codes/conflict_fields/match_policy_version
+                # 三列（ALTER TABLE 追加在末尾），位置顺序与 SELECT * 一致。
                 rows = snapshot.execute('SELECT * FROM workflow_import_candidates WHERE id=?', params).fetchall()
                 for row in rows:
-                    conn.execute('INSERT OR IGNORE INTO workflow_import_candidates VALUES(?,?,?,?,?,?,?,?,?)', tuple(row))
+                    conn.execute('INSERT OR IGNORE INTO workflow_import_candidates '
+                                 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', tuple(row))
             elif table == 'workflow_import_candidate_members':
                 rows = snapshot.execute('SELECT * FROM workflow_import_candidate_members WHERE candidate_id=?', params).fetchall()
                 for row in rows:
@@ -314,6 +330,42 @@ class ImportRuntime:
                 JOIN workflow_import_members m ON m.record_id=cm.ref_id AND cm.ref_type='record' WHERE m.batch_id=?''', (bid,)):
             copy('workflow_import_candidates', (row[0],))
             copy('workflow_import_candidate_members', (row[0],))
+        # IRL-1（迁移 10/11）：occurrence 与身份事件也在快照里算好，随本批
+        # 一起落库；事件 id 是 AUTOINCREMENT，按列名复制（不复制 id）。
+        # 逐 new_id 取行：无 IN(?) 动态占位符，SQL 文本恒为常量。
+        for row in snapshot.execute('SELECT * FROM workflow_import_batch_meta WHERE batch_id=?', (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_batch_meta
+                (batch_id,search_run_id,hold_for_replacement,parse_failed_count,created_at)
+                VALUES(?,?,?,?,?)''', (row['batch_id'], row['search_run_id'],
+                                       row['hold_for_replacement'], row['parse_failed_count'],
+                                       row['created_at']))
+        for row in snapshot.execute('SELECT * FROM workflow_import_file_meta WHERE batch_id=?', (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_file_meta
+                (batch_id,file_index,file_id,search_run_id,archive_state,created_at)
+                VALUES(?,?,?,?,?,?)''', (row['batch_id'], row['file_index'], row['file_id'],
+                                         row['search_run_id'], row['archive_state'], row['created_at']))
+        # 本批 occurrence 一律落库（含重导复用既有 record 的行），事件按
+        # batch_id 收域——同一 record 在后续批次有独立 occurrence。
+        for row in snapshot.execute('SELECT * FROM workflow_import_occurrences WHERE batch_id=?',
+                                    (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_occurrences
+                (occurrence_id,batch_id,file_index,record_id,row_index,source_id,search_run_id,
+                 disposition,disposition_reason,legacy_outcome,provenance_status,disposition_at,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (row['occurrence_id'], row['batch_id'], row['file_index'], row['record_id'],
+                 row['row_index'], row['source_id'], row['search_run_id'], row['disposition'],
+                 row['disposition_reason'], row['legacy_outcome'], row['provenance_status'],
+                 row['disposition_at'], row['created_at']))
+        for row in snapshot.execute('SELECT * FROM workflow_import_identity_events WHERE batch_id=?',
+                                    (bid,)).fetchall():
+            conn.execute('''INSERT INTO workflow_import_identity_events
+                (occurrence_id,batch_id,record_id,action,identity_token,peer_record_id,
+                 reason_codes,conflict_fields,policy_version,actor_id,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+                (row['occurrence_id'], row['batch_id'], row['record_id'], row['action'],
+                 row['identity_token'], row['peer_record_id'], row['reason_codes'],
+                 row['conflict_fields'], row['policy_version'], row['actor_id'],
+                 row['created_at']))
 
     def _legacy_progress(self, job_id, task_id, user_id):
         """F56：三次 legacy 匹配的 95→97 细分打点。
@@ -475,6 +527,17 @@ class ImportRuntime:
             'title_review_excess': sum(len(g['members']) - 1 for g in groups),
             'note': plan['note'], 'screening_ready': not summary['staged'] and title_pending == 0
             and summary['pending_candidate_groups'] == 0}
+        # 契约 §1：上传摘要必须区分「确认合并／待确认／已激活／仍在暂存／
+        # 无法解析」。计数全部按本批 occurrence 口径给出；解析失败数未知时
+        # 为 null（绝不伪零）。
+        counts = summary.get('disposition_counts') or {}
+        result['identity_summary'] = {
+            'confirmed_duplicate_count': counts.get('confirmed_duplicate', 0),
+            'awaiting_identity_review_count': counts.get('awaiting_identity_review', 0),
+            'activated_count': counts.get('active', 0),
+            'staged_count': counts.get('staged', 0),
+            'parse_failed_count': summary.get('parse_failed_count'),
+        }
         if legacy:
             metric_report = legacy['within'] if batch else legacy['report']
             incoming_keys = {a.zotero_key for a in legacy['incoming']}
@@ -600,6 +663,9 @@ def register_review_import_routes(app, require_user, **dependencies):
                 result['view_total'] = len(rows)
                 result['next_offset'] = offset+limit if offset+limit<len(rows) else None
                 result['can_manage'] = ctx.can_manage
+                # 契约 §1：详情携带读版本，与 occurrence 游标同源。
+                from coscreen import review_identity as identity
+                result['context_version'] = identity.context_version(conn)
                 result['undo'] = review_undo.available(conn, batch_id, str(user['user_id'])) if ctx.can_manage else {'available': False}
                 last_review = conn.execute('SELECT after_json FROM workflow_import_undo ORDER BY id DESC LIMIT 1').fetchone()
                 legacy_seq = conn.execute('SELECT COALESCE(MAX(seq),0) FROM title_duplicate_undo').fetchone()[0]
