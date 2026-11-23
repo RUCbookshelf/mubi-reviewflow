@@ -212,7 +212,13 @@ def summary(ctx, mode: str, runtime=None) -> dict:
             db_keys = active_keys - other_keys
             database_records = [r for r in active if catalog.get(r['source_id'],{}).get('source_type') in {'database','register'}]
             duplicate_count = len(database_records) - len({root(r['canonical_key']) for r in database_records}) if complete_provenance and not unidentified else None
-            group_links = {r[0]: r[1] for r in conn.execute('SELECT zotero_key,study_id FROM review_reports')} if workflow.has_table(conn,'review_reports') else {}
+            # 一份报告可以挂多项研究（B3a 复合键）：必须按 multimap 聚合，
+            # 原先的单值 dict 会静默只保留最后一个研究（DESIGN-B3 §A.1 #10）。
+            group_links: dict[str, list[str]] = {}
+            if workflow.has_table(conn, 'review_reports'):
+                for key, study in conn.execute(
+                        'SELECT zotero_key,study_id FROM review_reports ORDER BY study_id'):
+                    group_links.setdefault(key, []).append(study)
     except sqlite3.DatabaseError as exc:
         # S4：task_metrics 端点无局部兜底——connect/has_table/只读查询的
         # sqlite 族故障收敛为 typed 503，不再逃逸全局通用 500。
@@ -270,7 +276,7 @@ def summary(ctx, mode: str, runtime=None) -> dict:
               'reports_sought_db': len(sought & db_keys), 'reports_sought_other': len(sought & other_keys),
               'reports_assessed_db': len(set(second) & db_keys), 'reports_assessed_other': len(set(second) & other_keys),
               'reports_of_included_studies': len(included) if ready else None,
-              'studies_included': len({group_links[k] for k in included}) if ready and included <= set(group_links) else None,
+              'studies_included': len({sid for k in included for sid in group_links.get(k, ())}) if ready and included <= set(group_links) else None,
               'reports_not_retrieved_db': None, 'reports_not_retrieved_other': None}
     for field,rows,scope in [('screening_exclusion_reasons',first,db_keys),('exclusion_reasons_db',second,db_keys),('exclusion_reasons_other',second,other_keys)]:
         tally = Counter(v.get('exclusion_reason','').strip() for k,v in rows.items() if k in scope and v['decision']=='exclude')

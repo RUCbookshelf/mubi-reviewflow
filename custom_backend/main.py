@@ -62,6 +62,7 @@ from starlette.concurrency import run_in_threadpool
 from coscreen import coding as coding_mod
 from coscreen import task_collaboration as collaboration_mod
 from coscreen import review_analysis as analysis_mod
+from coscreen import review_report_links as report_links_mod
 from coscreen import advanced_analysis as advanced_mod
 from coscreen import network_analysis as network_mod
 from coscreen import dose_analysis as dose_mod
@@ -1095,10 +1096,18 @@ class CodingValueIn(BaseModel):
     value: str = Field(default="", max_length=4000)
 
 
+class StudyLinkIn(BaseModel):
+    report_id: str = Field(min_length=1, max_length=300)
+    role: Literal["primary", "supplementary", "other"] = "primary"
+    locator: str = Field(default="", max_length=500)
+    basis: str = Field(default="", max_length=2000)
+
+
 class StudyIn(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     label: str = Field(min_length=1, max_length=300)
     reports: list[str] = Field(min_length=1, max_length=100)
+    links: list[StudyLinkIn] | None = Field(default=None, max_length=100)
 
 
 class EffectIn(BaseModel):
@@ -6198,16 +6207,41 @@ def analysis_effect_estimators(user: dict = Depends(require_user)) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/analysis/studies")
-def analysis_studies(task_id: str, user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    return {"studies": analysis_mod.list_studies(db)}
+def analysis_studies(task_id: str,
+                     scope: Literal["personal", "shared"] = Query(default="personal"),
+                     include_archived: bool = Query(default=False),
+                     user: dict = Depends(require_user)) -> dict:
+    # D1-8/D1-46：scope=shared 读属主库（团队共享图，成员须当前 reconciler），
+    # personal 读本人筛选库；单人/legacy 任务两者指向同一文件，返回同一图。
+    # 归档报告按 include_archived 过滤（reports[] 恒为在用报告）。
+    from contextlib import closing
+    from coscreen import review_corrections as corrections
+    ctx = app.state.review_workflow.context(task_id, user)
+    owner_db = _coding_owner_db(ctx.info)
+    if scope == "shared" and owner_db is not None and owner_db != ctx.actor_db:
+        if _coding_authorize(ctx.info, user, "coding:read_all") is not True:
+            raise HTTPException(403, "Task access denied.")
+        db = owner_db
+    else:
+        db = ctx.actor_db
+    with closing(db_mod._connect(db)) as conn:
+        token = corrections.context_version(conn, ctx.info.dir, owner_db or db)["token"]
+    return {"context_version": token, "scope": scope,
+            "studies": analysis_mod.list_studies(db, include_archived=include_archived)}
 
 
 @app.post("/api/tasks/{task_id}/analysis/studies")
 def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(require_user)) -> dict:
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
-        analysis_mod.save_study(db, body.id, body.label, body.reports)
+        analysis_mod.save_study(
+            db, body.id, body.label, body.reports,
+            links=[item.model_dump() for item in body.links] if body.links else None)
+    except report_links_mod.ReviewReportsUpgradeError as exc:
+        # D1-51：库需升级但升级失败 → 结构化 503；绝不退回旧 SQL 静默成功。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {"reason": exc.code}, "retryable": True}) from exc
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"studies": analysis_mod.list_studies(db)}

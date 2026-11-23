@@ -230,7 +230,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2435),  # S2S3 壳插行 2421→2435（2026-11-21）  # 六站包插行使 2409→2421（2026-11-21）
+    ("custom_backend/main.py", 2444),  # B3a 插行 2435→2444（2026-11-24）  # S2S3 壳插行 2421→2435（2026-11-21）  # 六站包插行使 2409→2421（2026-11-21）
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
