@@ -333,6 +333,280 @@ class CapabilitiesContractPins(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         self.assertEqual(sorted(self.task_dir.glob("*.bak*")), [])
 
+    # ---- D3-24/N1：既有 .bak 撞名绝不导致写路径失败 ---------------------
+    def _legacy_library(self, name: str = "legacy") -> Path:
+        """在任务目录造一个真实形状的 v1 库（基线 3083689 的策略表结构）。
+
+        列必须与基线一致：``_ensure_schema`` 全是 ``CREATE TABLE IF NOT
+        EXISTS``，不会给已存在的表补列（只补 last_run_date /
+        legacy_fingerprint 两列），所以用最小表会造出「升级后仍缺列」的假库。
+        """
+        legacy = self.task_dir / core.DB_FILENAME
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.executescript(
+                "CREATE TABLE search_strategies ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " title TEXT NOT NULL, database TEXT NOT NULL,"
+                " query_text TEXT NOT NULL,"
+                " syntax_note TEXT NOT NULL DEFAULT '',"
+                " url TEXT NOT NULL DEFAULT '',"
+                " status TEXT NOT NULL DEFAULT 'draft',"
+                " version INTEGER NOT NULL DEFAULT 1,"
+                " prev_id INTEGER, snapshot_id INTEGER,"
+                " source TEXT NOT NULL DEFAULT 'manual',"
+                " subscribe INTEGER NOT NULL DEFAULT 0,"
+                " last_check_at TEXT NOT NULL DEFAULT '',"
+                " last_count INTEGER,"
+                " hit_count INTEGER,"
+                " hit_source TEXT NOT NULL DEFAULT '',"
+                " hit_at TEXT NOT NULL DEFAULT '',"
+                " executed_at TEXT NOT NULL DEFAULT '',"
+                " note TEXT NOT NULL DEFAULT '',"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+                "CREATE TABLE search_strategy_snapshots ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " pico_json TEXT NOT NULL, strategies_json TEXT NOT NULL,"
+                " counts_json TEXT NOT NULL DEFAULT '{}',"
+                " counts_source TEXT NOT NULL DEFAULT '',"
+                " content_sha256 TEXT NOT NULL,"
+                " is_current INTEGER NOT NULL DEFAULT 0,"
+                " note TEXT NOT NULL DEFAULT '',"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL,"
+                " updated_at TEXT NOT NULL DEFAULT '');"
+                "CREATE TABLE search_strategy_meta ("
+                " key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+                "CREATE TABLE search_strategy_migrations ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " source TEXT NOT NULL, rows_before INTEGER NOT NULL,"
+                " rows_migrated INTEGER NOT NULL, rows_after INTEGER NOT NULL,"
+                " backup_path TEXT NOT NULL DEFAULT '',"
+                " backup_sha256 TEXT NOT NULL DEFAULT '',"
+                " source_sha256 TEXT NOT NULL DEFAULT '',"
+                " migrated_at TEXT NOT NULL,"
+                " detail_json TEXT NOT NULL DEFAULT '{}');"
+                "INSERT INTO search_strategy_meta (key, value)"
+                " VALUES ('schema_version', '1');"
+                "INSERT INTO search_strategies (title, database, query_text,"
+                " created_at, updated_at)"
+                f" VALUES ('{name}', 'pubmed', 'screening[tiab]',"
+                " '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');")
+            conn.commit()
+        return legacy
+
+    def _backup_meta(self, legacy: Path) -> dict[str, str | None]:
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.row_factory = sqlite3.Row
+            return {
+                "path": core._meta_get(conn, core._SCHEMA_BACKUP_PATH_KEY),
+                "sha": core._meta_get(conn, core._SCHEMA_BACKUP_SHA_KEY),
+                "from": core._meta_get(conn, core._SCHEMA_BACKUP_FROM_KEY),
+                "marker": core._meta_get(conn, core._SCHEMA_MARKER_KEY),
+            }
+
+    def test_backup_name_collision_after_old_program_writeback(self):
+        """N1 用例 1：旧版程序打开新库（marker 回 1、库文件已变）后再写必须成功。
+
+        ``.bak-v1`` 仍在但内容已不等于当前源文件——旧实现据此判
+        ``storage_unavailable``，该任务所有写路径永久 503。
+        """
+        import hashlib
+
+        legacy = self._legacy_library()
+        # 首次写：新代码升级 v1 → v3 并留下 .bak-v1
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "first", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/one", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        backup = legacy.with_name(legacy.name + ".bak-v1")
+        self.assertTrue(backup.is_file(), "首次升级前必须留备份")
+        backup_sha = hashlib.sha256(backup.read_bytes()).hexdigest()
+        # 模拟旧版程序（SCHEMA_VERSION=1）打开新库：marker 写回 1、库文件已变
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.execute(
+                "INSERT INTO search_strategy_meta (key, value)"
+                " VALUES ('schema_version', '1')"
+                " ON CONFLICT(key) DO UPDATE SET value = '1'")
+            conn.execute(
+                "INSERT INTO search_strategies (title, database, query_text,"
+                " created_at, updated_at) VALUES ('old-program', 'pubmed',"
+                " 'x[tiab]', '2026-01-02T00:00:00+00:00',"
+                " '2026-01-02T00:00:00+00:00')")
+            conn.commit()
+        # 再写：策略库写与质检写都必须 201，而不是 503
+        strategy = self.client.post(
+            f"{self.sbase}/strategies",
+            json={"title": "after-writeback", "database": "pubmed",
+                  "query_text": "screening[tiab]"},
+            headers=self.auth)
+        self.assertEqual(strategy.status_code, 201, strategy.text)
+        second = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "second", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/two", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        # 备份被复用且未被改写；meta 仍指向它
+        self.assertEqual(hashlib.sha256(backup.read_bytes()).hexdigest(),
+                         backup_sha, "既有可用备份必须原样复用")
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["path"], backup.name)
+        self.assertEqual(meta["sha"], backup_sha)
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        _dump("capabilities.backup_collision_writeback.ok.json",
+              {"strategy": strategy.status_code, "set": second.status_code})
+
+    def test_truncated_existing_backup_is_quarantined_and_write_succeeds(self):
+        """N1 用例 2：残留截断 ``.bak-v1`` → 坏文件留底、首写成功、二次零 DDL。"""
+        import json as _json
+
+        legacy = self._legacy_library()
+        backup = legacy.with_name(legacy.name + ".bak-v1")
+        backup.write_bytes(b"\x00" * 48)     # 截断垃圾
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "after-corrupt", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/c", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        quarantined = sorted(self.task_dir.glob("*.bak-v1.corrupt-*"))
+        self.assertTrue(quarantined, "坏备份必须改名留底")
+        self.assertEqual(quarantined[0].read_bytes(), b"\x00" * 48)
+        # 正式备份名现在是可验证的新备份
+        self.assertTrue(core._backup_store_usable(backup))
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["path"], backup.name)
+        self.assertTrue(meta["sha"])
+        # 二次可写打开零 DDL
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_before = conn.execute("PRAGMA schema_version").fetchone()[0]
+        again = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "second", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/d", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(again.status_code, 201, again.text)
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_after = conn.execute("PRAGMA schema_version").fetchone()[0]
+        self.assertEqual(schema_before, schema_after, "二次可写打开必须零 DDL")
+        _dump("capabilities.backup_corrupt_recovered.ok.json",
+              _json.loads(_json.dumps(meta)))
+
+    def test_readonly_open_leaves_no_backup_and_second_write_has_zero_ddl(self):
+        """既有约束：只读打开不升级/不产生 .bak；二次可写打开零 DDL。"""
+        legacy = self._legacy_library()
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_before = conn.execute("PRAGMA schema_version").fetchone()[0]
+        before = (legacy.stat().st_size, legacy.stat().st_mtime_ns)
+        read = self.client.get(f"{self.base}/benchmark-sets", headers=self.auth)
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertEqual(read.json()["store_schema"], 1)
+        self.assertEqual(
+            (legacy.stat().st_size, legacy.stat().st_mtime_ns), before,
+            "只读打开不得改写旧库")
+        self.assertEqual(sorted(self.task_dir.glob("*.bak*")), [],
+                         "只读打开不得产生备份")
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            self.assertEqual(
+                conn.execute("PRAGMA schema_version").fetchone()[0],
+                schema_before, "只读打开不得跑 DDL")
+        # 首次写：升级 + 留备份
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "upgrade", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/u", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertTrue((legacy.with_name(legacy.name + ".bak-v1")).is_file())
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_upgraded = conn.execute(
+                "PRAGMA schema_version").fetchone()[0]
+        self.assertGreater(schema_upgraded, schema_before)
+        # 二次可写打开：零 DDL、不新增备份
+        backups_before = sorted(self.task_dir.glob("*.bak*"))
+        second = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "again", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/v", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            self.assertEqual(
+                conn.execute("PRAGMA schema_version").fetchone()[0],
+                schema_upgraded, "二次可写打开必须零 DDL")
+        self.assertEqual(sorted(self.task_dir.glob("*.bak*")), backups_before,
+                         "二次可写打开不得新增备份")
+
+    def test_concurrent_first_upgrade_by_two_processes(self):
+        """N1 用例 3：两个**子进程**同时对同一 v1 库首次升级（各自起一次写）。
+
+        子进程各自 import 真实模块、调用 ``ensure_library`` 后跑一次写事务；
+        进程内 ``_WRITE_LOCK`` 不跨进程，因此本条覆盖的是「两个独立进程争用
+        同一库」的 SQLite 层行为（覆盖程度见报告：不是两个 uvicorn worker，
+        但确实越过进程内锁）。
+        """
+        import subprocess
+        import textwrap
+
+        legacy = self._legacy_library(name="concurrent")
+        script = textwrap.dedent(
+            """
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from coscreen import search_strategy as core
+            task_dir = sys.argv[2]
+            conn = core.ensure_library(task_dir)
+            try:
+                core.create_strategy(conn, {"title": sys.argv[3],
+                                            "database": "pubmed",
+                                            "query_text": "x[tiab]"},
+                                     actor="probe")
+            finally:
+                conn.close()
+            print("ok")
+            """)
+        repo = str(Path(__file__).resolve().parents[2])
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-X", "utf8", "-B", "-c", script, repo,
+                 str(self.task_dir), f"conc-{index}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=repo, env=dict(os.environ))
+            for index in range(2)
+        ]
+        outputs = []
+        for proc in procs:
+            out, err = proc.communicate(timeout=120)
+            outputs.append((proc.returncode, out.decode("utf-8", "replace"),
+                            err.decode("utf-8", "replace")))
+        # 两个都成功，或一个失败一个成功（短暂锁等）——但不能两个都失败
+        codes = [code for code, _out, _err in outputs]
+        self.assertIn(0, codes, f"至少一个进程必须成功：{outputs}")
+        # 事后库可打开、marker=3、只留一份可验证备份、无永久锁
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.row_factory = sqlite3.Row
+            self.assertEqual(
+                core._meta_get(conn, core._SCHEMA_MARKER_KEY),
+                str(core.SCHEMA_VERSION))
+            rows = conn.execute(
+                "SELECT COUNT(*) FROM search_strategies").fetchone()[0]
+        self.assertGreaterEqual(rows, 1)
+        backups = sorted(self.task_dir.glob("*.bak-v1"))
+        self.assertEqual(len(backups), 1, f"应只留一份备份：{backups}")
+        self.assertTrue(core._backup_store_usable(backups[0]))
+        # 事后新代码还能继续写（无永久锁）
+        followup = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "after-concurrency", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/cc", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(followup.status_code, 201, followup.text)
+        _dump("capabilities.concurrent_upgrade.ok.json",
+              {"returncodes": codes, "backups": [p.name for p in backups]})
+
     # ---- T3-B：M2/M3/M4 路由已注册（不再视为范围外） --------------------
     def test_m2_m3_m4_routes_are_registered(self):
         """POST /terms、POST /lint 与 /press-reviews 均可用（方法级 405 反向证明已注册）。"""

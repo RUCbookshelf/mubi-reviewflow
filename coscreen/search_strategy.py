@@ -30,6 +30,8 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -437,13 +439,71 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         raise SearchStrategyError("storage_unavailable", str(exc)) from exc
 
 
-def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
-    """升级前留一份可验证备份（D3-18；本进程新建的库除外）。
+def _backup_store_usable(path: Path) -> bool:
+    """备份是否可用：能只读打开、含表、``PRAGMA quick_check`` 通过。
 
-    口径与 ``migrate_legacy_saved_searches`` 的既有备份纪律一致：先复制成
-    ``<库名>.bak-v<旧版本>``，再对副本与源文件双向核对 SHA-256；不一致直接
-    失败（``storage_unavailable``），绝不带着不可验证的备份升级。已在目标版本
-    或库内没有版本标记（新建/空库）时不做任何事。
+    与 ``coscreen/import_sources.py`` 的 ``_backup_usable`` 同口径（本模块内
+    自持一份，不跨模块引用私有函数）：0 字节、截断、垃圾字节一律 False。
+    """
+    try:
+        if path.stat().st_size <= 0:
+            return False
+        uri = path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        try:
+            tables = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+            ).fetchone()[0]
+            integrity = conn.execute("PRAGMA quick_check").fetchone()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+    return tables > 0 and bool(integrity) and integrity[0] == "ok"
+
+
+def _copy_verify_to_temp(source: Path, conn: sqlite3.Connection,
+                         backup: Path) -> tuple[Path, str]:
+    """造一份**可验证**备份到独立临时名，返回 ``(temp_path, sha256)``。
+
+    先用字节复制（正常路径下与源文件逐字节一致，便于回滚与既有核对），
+    复制结果校验不过（并发写入/拷贝中断留下的不一致快照）再退回 SQLite
+    在线备份 API 重做一次。两者都不可验证才抛错——由调用方转成
+    ``storage_unavailable``，并且**不留下**任何正式备份名上的坏文件。
+    """
+    tmp = backup.with_name(f"{backup.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copyfile(source, tmp)
+        if not _backup_store_usable(tmp):
+            tmp.unlink()
+            with sqlite3.connect(tmp, timeout=10.0) as target:
+                conn.backup(target)
+        if not _backup_store_usable(tmp):
+            raise OSError("backup_verification_failed")
+        return tmp, _sha256_bytes(tmp.read_bytes())
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
+    """升级前留一份可验证备份（D3-18 / D3-24）。
+
+    规则（D3-24，本模块内自持「可验证备份」口径）：
+
+    - 既有 ``<库名>.bak-v<旧版本>`` **可用**（完整可打开的 SQLite 库）→ 直接
+      复用并记录实际路径与校验值；**不**与当前源文件比对内容——旧版程序回写
+      过库、或数据此后变化，都会让两者合法地不同，拿内容比对判失败会把该任务
+      的所有写路径永久 503（T3-C 回归 N1）。
+    - 既有备份**不可用**（截断/垃圾）→ 改名留底 ``.bak-vN.corrupt-<时间戳>``，
+      新备份写独立临时名、校验通过后 rename 到位，meta 记录实际路径与校验值。
+    - 只有「因 I/O 原因造不出可验证备份」才失败（``storage_unavailable``）；
+      失败不留下正式名上的坏文件，条件消除后重试即可成功（不永久锁死）。
+
+    已在目标版本或库内没有版本标记（新建/空库）时不做任何事。
     """
     try:
         current = _meta_get(conn, _SCHEMA_MARKER_KEY)
@@ -456,20 +516,68 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
     except (TypeError, ValueError):
         return
     backup = path.with_name(f"{path.name}.bak-v{old_version}")
+    # (a) 既有备份可用 → 直接复用，不做内容比对。
+    if backup.is_file() and _backup_store_usable(backup):
+        try:
+            backup_sha = _sha256_bytes(backup.read_bytes())
+        except OSError as exc:
+            raise SearchStrategyError("storage_unavailable",
+                                      f"schema_backup_failed: {exc}") from exc
+        _record_store_backup(conn, backup.name, backup_sha, old_version)
+        return
+    # (b) 既有备份不可用：改名留底（尽力而为），避免被后续逻辑再次信任。
+    if backup.is_file():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        corrupt = backup.with_name(f"{backup.name}.corrupt-{stamp}")
+        try:
+            backup.replace(corrupt)
+        except OSError:
+            # 改名失败（占用/权限）时尝试删除；两条都失败也不阻断升级，
+            # 后面写临时名 + rename 会覆盖正式名。
+            try:
+                backup.unlink()
+            except OSError:
+                pass
+    # (b/c) 新备份：独立临时名 → 校验 → rename 到位；锁忙短暂重试。
+    tmp: Path | None = None
+    digest = ""
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            tmp, digest = _copy_verify_to_temp(path, conn, backup)
+            break
+        except (OSError, sqlite3.Error) as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.05 * (attempt + 1))
+    if tmp is None:
+        raise SearchStrategyError(
+            "storage_unavailable",
+            f"schema_backup_failed: {last_error}") from last_error
     try:
-        if not backup.is_file():
-            shutil.copyfile(path, backup)
-        copy_sha = _sha256_bytes(backup.read_bytes())
-        source_sha = _sha256_bytes(path.read_bytes())
-    except OSError as exc:
+        try:
+            tmp.replace(backup)
+        except OSError:
+            # 另一进程已先落名：它写的是同一库的一致快照，可接受。
+            if not _backup_store_usable(backup):
+                raise
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    if not _backup_store_usable(backup):
         raise SearchStrategyError("storage_unavailable",
-                                  f"schema_backup_failed: {exc}") from exc
-    if copy_sha != source_sha:
-        raise SearchStrategyError("storage_unavailable",
-                                  "schema_backup_failed: checksum_mismatch")
+                                  "schema_backup_failed: not_verifiable")
+    _record_store_backup(conn, backup.name, digest, old_version)
+
+
+def _record_store_backup(conn: sqlite3.Connection, name: str, sha: str,
+                         old_version: int) -> None:
+    """把升级前备份的实际文件名与校验值写进 meta（D3-18/D3-24 留痕）。"""
     try:
-        _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, backup.name)
-        _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, copy_sha)
+        _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, name)
+        _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, sha)
         _meta_set(conn, _SCHEMA_BACKUP_FROM_KEY, str(old_version))
     except sqlite3.DatabaseError as exc:
         raise SearchStrategyError("storage_unavailable",
