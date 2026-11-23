@@ -1,0 +1,384 @@
+"""任务 2 T2-A：复算交接 HTTP 合同钉（真实 app + 真实库，零 mock）。
+
+覆盖 DESIGN §4.5 中属于本阶段的接口层用例：
+
+- 端点形状：``GET .../analysis/runs/{run_id}/reproduction?language=r`` 的响应键
+  与 ``.../reproduction/bundle`` 的 ZIP 头（支持等级、包内清单、摘要）；
+- 鉴权与隔离：未登录 401；非参与者 403；他人运行/不存在的运行 404；
+  同一 ``run_id`` 在另一个人自己的任务里也查不到（筛选员库物理隔离）；
+- 错误信封：语言 400、范围 409、损坏输入 409、413 上限；
+- ``run_id`` 只读参数：``/analysis/synthesis`` 与 ``/analysis/report`` 给出
+  一致范围时返回保存结果、不一致时 409（不静默取其一）；
+- 归组修订后的两个运行版本：旧包内容不随新运行变化。
+
+不触碰真实任务数据；测试数据目录由 conftest/环境变量隔离。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import closing
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+fixture = tempfile.TemporaryDirectory(prefix="rf_irl2_api_")
+os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
+os.environ["REVIEWFLOW_MODE"] = "server"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from coscreen import db as db_mod  # noqa: E402
+from coscreen import review_analysis, tasks as tasks_mod  # noqa: E402
+from coscreen.analysis_storage import save_analysis_run  # noqa: E402
+from custom_backend import auth as auth_mod  # noqa: E402
+from custom_backend import main as backend_main  # noqa: E402
+from custom_backend.main import app  # noqa: E402
+
+SPEC = {"comparison": "C", "outcome": "O", "timepoint": "T",
+        "measure": "MD", "model": "random", "ci_method": "normal"}
+
+
+def _account(tag: str) -> dict:
+    user = auth_mod.create_user(f"irl2{tag}@e.dev", "Irl2-Repro-2026")
+    token = auth_mod.create_access_token(user["id"], user["username"])
+    return {"user_id": user["id"], "username": user["username"],
+            "headers": {"Authorization": "Bearer " + token}}
+
+
+class ReproductionApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app, raise_server_exceptions=False)
+        cls.client.__enter__()
+        cls.owner = _account("own")
+        cls.other = _account("oth")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.client.__exit__(None, None, None)
+
+    # -- fixtures -----------------------------------------------------------
+    def _new_task(self, account: dict, name: str) -> str:
+        response = self.client.post("/api/tasks", json={"name": name},
+                                    headers=account["headers"])
+        self.assertEqual(201, response.status_code, response.text)
+        return response.json()["task_id"]
+
+    def _seed(self, task_id: str, account: dict, outcomes=("O",)) -> dict:
+        info = tasks_mod.find_task(task_id, backend_main.DATA_DIR)
+        path = backend_main._screener_db(info, account["username"])
+        with closing(db_mod._connect(path)) as conn, conn:
+            for i in (1, 2, 3):
+                conn.execute("INSERT OR IGNORE INTO review_studies(id,label) VALUES (?,?)",
+                             (f"s{i}", f"Study {i}"))
+                conn.execute("INSERT OR IGNORE INTO articles(zotero_key,title) VALUES (?,?)",
+                             (f"k{i}", f"Report {i}"))
+                conn.execute("INSERT OR IGNORE INTO review_reports(zotero_key,study_id) "
+                             "VALUES (?,?)", (f"k{i}", f"s{i}"))
+        for outcome in outcomes:
+            for i in (1, 2, 3):
+                review_analysis.save_effect(
+                    path, f"s{i}", "C", outcome, "T", "MD", 1.0 + 0.5 * i, 0.2, f"k{i}",
+                    {"effect_direction": "first_vs_second"}, entry_method="manual")
+        return {"path": path, "info": info}
+
+    def _create_run(self, task_id: str, account: dict, **overrides) -> str:
+        body = dict(SPEC, **overrides)
+        response = self.client.post(f"/api/tasks/{task_id}/analysis/runs", json=body,
+                                    headers=account["headers"])
+        self.assertEqual(200, response.status_code, response.text)
+        return response.json()["run_id"]
+
+    def _preview(self, task_id: str, run_id: str, account: dict, **params):
+        return self.client.get(
+            f"/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction",
+            params=params or None, headers=account["headers"])
+
+    def _bundle(self, task_id: str, run_id: str, account: dict):
+        return self.client.get(
+            f"/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction/bundle",
+            headers=account["headers"])
+
+    # -- response shape -----------------------------------------------------
+    def test_preview_shape_and_files(self):
+        task = self._new_task(self.owner, "irl2-shape")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self._preview(task, run_id, self.owner, language="r")
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual("no-store", response.headers.get("cache-control"))
+        payload = response.json()
+        for key in ("language", "support_level", "support_reasons", "script",
+                    "script_version", "run_id", "snapshot_hash", "created_at",
+                    "software_version", "analysis", "limitations", "files",
+                    "can_download", "verification"):
+            self.assertIn(key, payload)
+        self.assertEqual("r", payload["language"])
+        self.assertEqual("r_starter", payload["support_level"])
+        self.assertIsNone(payload["verification"])
+        self.assertTrue(payload["can_download"])
+        self.assertEqual("reviewflow.reproduction.r.v1", payload["script_version"])
+        self.assertIn("metafor", payload["script"])
+        self.assertEqual(3, payload["analysis"]["n_effects"])
+        roles = {entry["path"]: entry["role"] for entry in payload["files"]}
+        self.assertEqual("script", roles["run_analysis.R"])
+        self.assertEqual("data", roles["analysis_input.csv"])
+        for entry in payload["files"]:
+            self.assertEqual(64, len(entry["sha256"]))
+            self.assertGreater(entry["bytes"], 0)
+        # 响应里不出现绝对路径
+        self.assertNotIn(str(backend_main.DATA_DIR), response.text)
+
+    def test_language_case_insensitive_and_unsupported(self):
+        task = self._new_task(self.owner, "irl2-lang")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        self.assertEqual(200, self._preview(task, run_id, self.owner,
+                                            language="R").status_code)
+        bad = self._preview(task, run_id, self.owner, language="python")
+        self.assertEqual(400, bad.status_code)
+        detail = bad.json()["detail"]
+        self.assertEqual("analysis_reproduction_language_unsupported", detail["error_code"])
+        self.assertEqual({"language": "python"}, detail["params"])
+
+    # -- auth / isolation ---------------------------------------------------
+    def test_requires_login(self):
+        task = self._new_task(self.owner, "irl2-anon")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/runs/{run_id}/reproduction")
+        self.assertEqual(401, response.status_code)
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/runs/{run_id}/reproduction/bundle")
+        self.assertEqual(401, response.status_code)
+
+    def test_unknown_run_is_404(self):
+        task = self._new_task(self.owner, "irl2-missing")
+        self._seed(task, self.owner)
+        response = self._preview(task, "00000000-0000-0000-0000-000000000000", self.owner)
+        self.assertEqual(404, response.status_code)
+        self.assertEqual("analysis_run_not_found", response.json()["detail"]["error_code"])
+        response = self._bundle(task, "00000000-0000-0000-0000-000000000000", self.owner)
+        self.assertEqual(404, response.status_code)
+
+    def test_non_participant_cannot_read(self):
+        task = self._new_task(self.owner, "irl2-scope")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self._preview(task, run_id, self.other)
+        self.assertIn(response.status_code, (403, 404))
+        self.assertNotEqual(200, response.status_code)
+
+    def test_run_is_invisible_inside_another_users_task(self):
+        """筛选员库物理隔离：同一 run_id 在他人任务里查不到（不泄露存在性）。"""
+        task = self._new_task(self.owner, "irl2-iso-a")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        other_task = self._new_task(self.other, "irl2-iso-b")
+        self._seed(other_task, self.other)
+        response = self._preview(other_task, run_id, self.other)
+        self.assertEqual(404, response.status_code)
+        self.assertEqual("analysis_run_not_found", response.json()["detail"]["error_code"])
+
+    # -- error envelopes ----------------------------------------------------
+    def test_scope_mismatch_is_409(self):
+        task = self._new_task(self.owner, "irl2-mismatch")
+        seeded = self._seed(task, self.owner)
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            run_id = save_analysis_run(
+                conn, dict(SPEC, project_id="a-different-task"), {"effects": []},
+                {"pooled_analysis": 1.0, "ci_analysis_low": 0.5,
+                 "ci_analysis_high": 1.5}, "2.1.5")
+        response = self._preview(task, run_id, self.owner)
+        self.assertEqual(409, response.status_code)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_run_scope_mismatch", detail["error_code"])
+        self.assertEqual(task, detail["params"]["expected_task_id"])
+
+    def test_corrupt_snapshot_is_409_with_unreadable(self):
+        task = self._new_task(self.owner, "irl2-corrupt")
+        seeded = self._seed(task, self.owner)
+        run_id = "11111111-2222-3333-4444-555555555555"
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            # 不可变表的 UPDATE 被触发器拒绝（analysis runs are immutable），
+            # 因此损坏行按真实损坏形态直接 INSERT（这一行代表磁盘损坏）。
+            conn.execute(
+                "INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)",
+                (run_id, "2026-01-01T00:00:00+00:00",
+                 json.dumps(SPEC), "{broken", json.dumps({"pooled_analysis": 1.0}),
+                 "2.1.5"))
+        response = self._preview(task, run_id, self.owner)
+        self.assertEqual(409, response.status_code)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_run_input_unreadable", detail["error_code"])
+        self.assertEqual(["input_snapshot"], detail["params"]["unreadable"])
+        self.assertEqual(409, self._bundle(task, run_id, self.owner).status_code)
+
+    def test_too_many_effects_is_413(self):
+        from coscreen.reproduction import MAX_EFFECTS
+        task = self._new_task(self.owner, "irl2-big")
+        seeded = self._seed(task, self.owner)
+        effects = [dict(result_id=str(i), study_id=f"s{i}", source_key="k1",
+                        measure="MD", estimate=1.0, se=0.2,
+                        comparison="C", outcome="O", timepoint="T")
+                   for i in range(MAX_EFFECTS + 1)]
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            run_id = save_analysis_run(
+                conn, dict(SPEC, project_id=task),
+                {"effects": effects, "n_effects": len(effects)},
+                {"pooled_analysis": 1.0, "ci_analysis_low": 0.5,
+                 "ci_analysis_high": 1.5}, "2.1.5")
+        response = self._preview(task, run_id, self.owner)
+        self.assertEqual(413, response.status_code)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_reproduction_too_large", detail["error_code"])
+        self.assertEqual(MAX_EFFECTS, detail["params"]["limit_effects"])
+        self.assertEqual(MAX_EFFECTS + 1, detail["params"]["total_effects"])
+
+    # -- bundle -------------------------------------------------------------
+    def test_bundle_headers_and_contents(self):
+        task = self._new_task(self.owner, "irl2-bundle")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual("application/zip", response.headers["content-type"])
+        disposition = response.headers["content-disposition"]
+        self.assertIn(f"reviewflow-reproduction-{run_id}.zip", disposition)
+        self.assertEqual("no-store", response.headers["cache-control"])
+        self.assertEqual(run_id, response.headers["x-reproduction-run-id"])
+        self.assertEqual(64, len(response.headers["x-reproduction-snapshot-sha256"]))
+        self.assertEqual(hashlib.sha256(response.content).hexdigest(),
+                         response.headers["x-package-sha256"])
+        self.assertEqual(str(len(response.content)), response.headers["content-length"])
+        self.assertEqual("r_starter", response.headers["x-reproduction-support-level"])
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            names = set(archive.namelist())
+            self.assertEqual(
+                {"README.md", "manifest.json", "analysis_input.csv", "source_inputs.csv",
+                 "data_dictionary.csv", "selection.csv", "specification.json",
+                 "pilot_result.json", "run_analysis.R"}, names)
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual("reviewflow.reproduction.bundle/1", manifest["schema"])
+            self.assertEqual(run_id, manifest["run"]["run_id"])
+            self.assertEqual(task, manifest["task"]["task_id"])
+            for entry in manifest["files"]:
+                self.assertEqual(hashlib.sha256(archive.read(entry["path"])).hexdigest(),
+                                 entry["sha256"], entry["path"])
+
+    def test_specification_is_identical_across_two_downloads(self):
+        """``specification.json`` 与内容摘要跨次稳定；ZIP 字节只随 generated_at 变。"""
+        task = self._new_task(self.owner, "irl2-stable")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        first = zipfile.ZipFile(io.BytesIO(self._bundle(task, run_id, self.owner).content))
+        second = zipfile.ZipFile(io.BytesIO(self._bundle(task, run_id, self.owner).content))
+        self.assertEqual(first.read("specification.json"), second.read("specification.json"))
+        self.assertEqual(first.read("analysis_input.csv"), second.read("analysis_input.csv"))
+        self.assertEqual(json.loads(first.read("manifest.json"))["content_sha256"],
+                         json.loads(second.read("manifest.json"))["content_sha256"])
+
+    def test_old_bundle_survives_a_new_run(self):
+        """归组修订后两个运行版本并存：旧运行下载内容不变。"""
+        task = self._new_task(self.owner, "irl2-versions")
+        seeded = self._seed(task, self.owner)
+        first_id = self._create_run(task, self.owner)
+        first = zipfile.ZipFile(io.BytesIO(self._bundle(task, first_id, self.owner).content))
+        stored_first = {name: first.read(name) for name in first.namelist()}
+        review_analysis.save_effect(seeded["path"], "s2", "C", "O", "T", "MD", 9.0, 0.4,
+                                    "k2", {"effect_direction": "first_vs_second"},
+                                    entry_method="manual")
+        second_id = self._create_run(task, self.owner)
+        self.assertNotEqual(first_id, second_id)
+        again = zipfile.ZipFile(io.BytesIO(self._bundle(task, first_id, self.owner).content))
+        for name in ("analysis_input.csv", "specification.json", "selection.csv"):
+            self.assertEqual(stored_first[name], again.read(name))
+        newer = zipfile.ZipFile(io.BytesIO(self._bundle(task, second_id, self.owner).content))
+        self.assertNotEqual(stored_first["analysis_input.csv"],
+                            newer.read("analysis_input.csv"))
+
+    # -- run_id read-only parameters ---------------------------------------
+    def test_synthesis_with_run_id_returns_saved_result(self):
+        task = self._new_task(self.owner, "irl2-replay")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        stored = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
+                                 headers=self.owner["headers"]).json()
+        replay = self.client.get(f"/api/tasks/{task}/analysis/synthesis",
+                                 params={**SPEC, "run_id": run_id},
+                                 headers=self.owner["headers"])
+        self.assertEqual(200, replay.status_code, replay.text)
+        self.assertEqual(stored["result"]["pooled_analysis"],
+                         replay.json()["pooled_analysis"])
+        # 改选层后再读同一 run_id：仍是保存结果（不重算）
+        review_analysis.save_effect(self._screener_path(task), "s1", "C", "O", "T",
+                                    "MD", 7.0, 0.3, "k1",
+                                    {"effect_direction": "first_vs_second"},
+                                    entry_method="manual")
+        replay_again = self.client.get(f"/api/tasks/{task}/analysis/synthesis",
+                                       params={**SPEC, "run_id": run_id},
+                                       headers=self.owner["headers"])
+        self.assertEqual(stored["result"]["pooled_analysis"],
+                         replay_again.json()["pooled_analysis"])
+        recalculated = self.client.get(f"/api/tasks/{task}/analysis/synthesis",
+                                       params=SPEC, headers=self.owner["headers"])
+        self.assertNotEqual(stored["result"]["pooled_analysis"],
+                            recalculated.json()["pooled_analysis"])
+
+    def _screener_path(self, task_id: str) -> Path:
+        info = tasks_mod.find_task(task_id, backend_main.DATA_DIR)
+        return backend_main._screener_db(info, self.owner["username"])
+
+    def test_synthesis_run_id_scope_mismatch_is_409(self):
+        task = self._new_task(self.owner, "irl2-replay-bad")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/synthesis",
+            params={**SPEC, "outcome": "OTHER", "run_id": run_id},
+            headers=self.owner["headers"])
+        self.assertEqual(409, response.status_code)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_run_scope_mismatch", detail["error_code"])
+        self.assertIn("outcome", detail["params"]["mismatch_fields"])
+
+    def test_report_run_id_returns_saved_labels(self):
+        task = self._new_task(self.owner, "irl2-report")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/report",
+            params={**SPEC, "format": "docx", "run_id": run_id},
+            headers=self.owner["headers"])
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(response.content.startswith(b"PK"))
+        bad = self.client.get(
+            f"/api/tasks/{task}/analysis/report",
+            params={**SPEC, "format": "docx", "run_id": run_id, "measure": "SMD"},
+            headers=self.owner["headers"])
+        self.assertEqual(409, bad.status_code)
+        self.assertEqual("analysis_run_scope_mismatch",
+                         bad.json()["detail"]["error_code"])
+
+    def test_report_without_run_id_is_unchanged(self):
+        """回归：不传 run_id 时沿用既有的重算+当前标签路径。"""
+        task = self._new_task(self.owner, "irl2-report-legacy")
+        self._seed(task, self.owner)
+        response = self.client.get(
+            f"/api/tasks/{task}/analysis/report",
+            params={**SPEC, "format": "docx"}, headers=self.owner["headers"])
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(response.content.startswith(b"PK"))
+
+
+if __name__ == "__main__":
+    unittest.main()
