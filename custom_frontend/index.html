@@ -8362,7 +8362,10 @@ function prMissingItems() {
     const otherRows = Array.from($('#prRowsOther').children).map(row => row._collect && row._collect()).filter(Boolean);
     if (!otherRows.some(row => row.name)) items.push({ id: 'prRowsOther', label: T('其他方法的识别来源（至少一行）'), empty: true, invalid: false });
   }
-  return items;
+  /* 用户 2026-11-23 报告：已填字段仍被列为缺项，生成按钮据此在请求前 return，
+     表现为「校验并生成流程图」永远提示「纳入研究数 · 未填写」。上方逐项收集是
+     「候选清单」，调用方只应看到真正缺失（empty）或格式非法（invalid）的项。 */
+  return items.filter(item => item.empty || item.invalid);
 }
 function prClearMissing() {
   const host = $('#prMissing');
