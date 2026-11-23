@@ -678,8 +678,14 @@ def register_search_quality_routes(
                              user: dict = Depends(require_user)) -> dict:
         """开始一次自查或同行复核（操作者与角色由服务端确定，D3-2）。"""
         info = _read_info(task_id, user)
+        try:
+            strategy_id = quality._sql_id(body.strategy_id,
+                                          code="strategy_not_found",
+                                          id=str(body.strategy_id))
+        except quality.QualityError as exc:
+            raise _quality_error(exc) from None
         with closing(_library(task_id, user, write=False)) as conn:
-            strategy = _run(core.get_strategy, conn, int(body.strategy_id))
+            strategy = _run(core.get_strategy, conn, strategy_id)
         author = _author_identity(info, strategy)
         mode = str(body.mode or "").strip().lower()
         reviewer_id = int(user["user_id"])

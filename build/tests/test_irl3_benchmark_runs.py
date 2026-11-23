@@ -561,12 +561,28 @@ class EvidencePins(QualityBase):
                   "evidence": {"kind": "doi", "value": "10.1000/not-here"}},
             headers=self.auth)
         self.assertEqual(mismatch.status_code, 400, mismatch.text)
-        # 强证据（本次导出结果集中某条记录的标识 PMID-11111111）→ 200，真正落到 matched
-        ok = self.client.put(
+        # 无关联记录的自证（PMID-11111111 属于同集合的 B01，不是 B06 的标识，
+        # 且不是 B06 的候选记录）→ 400（D3-26：只命中别的记录不能抬分子）
+        foreign = self.client.put(
             f"{self.base}/runs/{run_id}/items/{b06['benchmark_item_id']}",
             json={"expected_revision": b06["revision"],
                   "match_state": "matched",
                   "evidence": {"kind": "pmid", "value": "11111111"}},
+            headers=self.auth)
+        self.assertEqual(foreign.status_code, 400, foreign.text)
+        self.assertEqual(foreign.json()["detail"]["error_code"],
+                         "evidence_required")
+        self.assertEqual(foreign.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        # 强证据走「候选确认」：B06 的弱匹配候选记录 REPORT 身份 → 200
+        candidates = b06.get("candidate_refs") or []
+        self.assertTrue(candidates, "B06 应有弱匹配候选记录")
+        ok = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{b06['benchmark_item_id']}",
+            json={"expected_revision": b06["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": "report_id",
+                               "value": candidates[0]["ref"]}},
             headers=self.auth)
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(ok.json()["item"]["match_state"], "matched")
@@ -608,7 +624,7 @@ class EvidencePins(QualityBase):
         self.assertEqual(confirmed.json()["summary"]["hit_ratio"]["numerator"], 0)
 
     def test_ambiguous_item_own_doi_is_rejected_but_record_doi_accepted(self):
-        """弱匹配条目：自身 DOI 被拒；导出记录里的标识才可作强证据。"""
+        """弱匹配条目：自身 DOI 被拒；**条目自身标识且结果集确有该记录**才可。"""
         strategy = self._strategy()
         # 条目标题与导出 Alpha 一致，但自带一个导出里没有的 DOI → doi_conflict
         items = [{"doi": "10.8000/own-only",
@@ -629,12 +645,26 @@ class EvidencePins(QualityBase):
         self.assertEqual(own.status_code, 400, own.text)
         self.assertEqual(own.json()["detail"]["params"].get("reason"),
                          "identifier_mismatch")
-        # 导出里确实存在的记录标识（PMID-11111111）→ 200
+        # 导出里确实存在但**不是该条目自身标识**、也不是其候选记录的 DOI
+        # （B02 记录 10.1000/beta）→ 仍 400
+        foreign = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": "doi", "value": "10.1000/beta"}},
+            headers=self.auth)
+        self.assertEqual(foreign.status_code, 400, foreign.text)
+        self.assertEqual(foreign.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        # 弱匹配候选记录的报告身份（服务端算出的候选）→ 200（候选确认路径）
+        candidates = row.get("candidate_refs") or []
+        self.assertTrue(candidates, "该条目应有弱匹配候选记录")
         real = self.client.put(
             f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
             json={"expected_revision": row["revision"],
                   "match_state": "matched",
-                  "evidence": {"kind": "pmid", "value": "11111111"}},
+                  "evidence": {"kind": "report_id",
+                               "value": candidates[0]["ref"]}},
             headers=self.auth)
         self.assertEqual(real.status_code, 200, real.text)
         self.assertEqual(real.json()["item"]["match_state"], "matched")
@@ -661,6 +691,137 @@ class EvidencePins(QualityBase):
                 self.assertEqual(row["match_state"], "ambiguous", row)
                 self.assertEqual(row["reason_code"], "type_conflict", row)
                 _dump(f"runs.items.cross_type_{label}.ok.json", row)
+
+
+class StrongEvidenceIdentityPins(QualityBase):
+    """D3-26/N3：强证据必须能与**条目自身标识**对上，不能靠无关记录抬高分子。"""
+
+    #: 两个完全未出现在导出里的条目（0/2 起点）。
+    GHOST_ITEMS = [
+        {"doi": "10.8888/ghost", "title": "Ghost record one",
+         "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+         "expected_eligibility": "eligible"},
+        {"doi": "10.7777/ghost-two", "title": "Ghost record two",
+         "authors": "Baker, Bob", "year": 2002, "item_type": "JOUR",
+         "expected_eligibility": "eligible"},
+    ]
+
+    def test_unrelated_record_identifiers_cannot_lift_absent_items(self):
+        """无关记录的 DOI/PMID 提交给未出现条目 → 400，分子仍 0/2（红→绿）。"""
+        strategy = self._strategy()
+        set_id = self._benchmark(self.GHOST_ITEMS)
+        run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()[
+            "quality_run_id"]
+        items = self._items(run_id)
+        first = items[f"bi-{set_id}-1"]
+        second = items[f"bi-{set_id}-2"]
+        self.assertEqual(first["match_state"], "not_matched")
+        self.assertEqual(second["match_state"], "not_matched")
+        # 先确认适用，让它们进入分母
+        for row in (first, second):
+            confirmed = self.client.put(
+                f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+                json={"expected_revision": row["revision"],
+                      "index_status": "confirmed_eligible",
+                      "evidence": {"kind": "report_id",
+                                   "value": f"ev-{row['benchmark_item_id']}"}},
+                headers=self.auth)
+            self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        baseline = self.client.get(f"{self.base}/runs/{run_id}",
+                                   headers=self.auth).json()["summary"]
+        self.assertEqual(baseline["hit_ratio"]["text"], "0/2")
+        # 导出里一条无关记录的 DOI（10.9999/unrelated）→ 400
+        doi_attempt = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{first['benchmark_item_id']}",
+            json={"expected_revision": 2, "match_state": "matched",
+                  "evidence": {"kind": "doi", "value": "10.9999/unrelated"}},
+            headers=self.auth)
+        self.assertEqual(doi_attempt.status_code, 400, doi_attempt.text)
+        self.assertEqual(doi_attempt.json()["detail"]["error_code"],
+                         "evidence_required")
+        self.assertEqual(doi_attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        _dump("runs.items.unrelated_doi_rejected.err.json",
+              doi_attempt.json())
+        # 导出里另一条无关记录的 PMID（11111111，属于 B01）→ 400
+        pmid_attempt = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{second['benchmark_item_id']}",
+            json={"expected_revision": 2, "match_state": "matched",
+                  "evidence": {"kind": "pmid", "value": "11111111"}},
+            headers=self.auth)
+        self.assertEqual(pmid_attempt.status_code, 400, pmid_attempt.text)
+        self.assertEqual(pmid_attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        # 条目自身的 DOI 也不在结果集里（未出现）→ 400（强证据路径 ② 要求
+        # 结果集确有该标识）
+        own_attempt = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{first['benchmark_item_id']}",
+            json={"expected_revision": 2, "match_state": "matched",
+                  "evidence": {"kind": "doi", "value": "10.8888/ghost"}},
+            headers=self.auth)
+        self.assertEqual(own_attempt.status_code, 400, own_attempt.text)
+        self.assertEqual(own_attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        # 计数不变：仍 0/2
+        after = self.client.get(f"{self.base}/runs/{run_id}",
+                                headers=self.auth).json()["summary"]
+        self.assertEqual(after["hit_ratio"], {"numerator": 0, "denominator": 2,
+                                              "text": "0/2"})
+        self.assertEqual(after["matched"], 0)
+
+    def test_normalized_own_identifier_confirmed_by_result_set(self):
+        """条目自身标识只因规范化形态不同而漏配 → 人工确认后 matched，分子 +1。
+
+        自动匹配的报告号比较是**精确字符串**（``KEY-Z`` vs 导出记录的
+        ``key-z``），因此该条目落在 ``ambiguous``；人工强证据按规范化（折叠
+        空白 + casefold）比较，条目自身报告号与结果集记录命中 → 路径 ② 成立。
+        """
+        strategy = self._strategy()
+        items = [{"report_id": "  KEY-Z ", "title": "Whitespace identity study",
+                  "authors": "Coder, Cam", "year": 2013, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = ("TY  - JOUR\nTI  - Whitespace identity study\n"
+               "AU  - Coder, Cam\nPY  - 2013\n"
+               "AN  - key-z\nER  - \n")
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._items(run_id)[f"bi-{set_id}-1"]
+        # 自动匹配因报告号大小写不同而未命中（弱匹配 → 待核）
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        confirmed = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "index_status": "confirmed_eligible",
+                  "match_state": "matched",
+                  "evidence": {"kind": "report_id", "value": "KEY-Z"}},
+            headers=self.auth)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()["item"]["match_state"], "matched")
+        self.assertEqual(confirmed.json()["summary"]["hit_ratio"]["text"],
+                         "1/1")
+        _dump("runs.items.normalized_own_identifier.ok.json",
+              confirmed.json())
+
+    def test_own_identifier_absent_from_result_set_stays_rejected(self):
+        """条目自身标识规范化后仍不在结果集 → 400（路径 ② 的第二条件）。"""
+        strategy = self._strategy()
+        items = [{"doi": "10.5000/NotInExport", "item_type": "JOUR",
+                  "title": "Absent DOI study", "year": 2020,
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = ("TY  - JOUR\nTI  - Absent DOI study\nAU  - Someone, Sam\n"
+               "PY  - 2020\nDO  - 10.6000/other\nER  - \n")
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._items(run_id)[f"bi-{set_id}-1"]
+        result = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": "doi", "value": "https://doi.org/10.5000/notinexport"}},
+            headers=self.auth)
+        self.assertEqual(result.status_code, 400, result.text)
+        self.assertEqual(result.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
 
 
 
@@ -845,6 +1006,87 @@ class UploadAndPermissionPins(QualityBase):
                 _dump(f"runs.create.non_int_{field}.err.json", response.json())
                 self.assertEqual(response.json()["detail"]["error_code"],
                                  "benchmark_items_invalid")
+
+    #: D3-25 的参数化矩阵：每个数值字段 × 这些非法值都必须是结构化 4xx。
+    BAD_NUMBERS = {
+        "string": "abc",
+        "float": 1.5,
+        "bool": True,
+        "list": [1],
+        "dict": {"a": 1},
+        "null": None,
+        "negative": -1,
+        "huge": 10 ** 30,
+    }
+
+    def test_numeric_body_fields_never_500(self):
+        """D3-25：create_run 的数值入参全部严格整数 → 400，绝不 500。
+
+        覆盖 ``export_bytes`` / ``counted_total`` / ``strategy_id`` /
+        ``set_id`` / ``set_revision`` / ``snapshot_id``。``null`` 对可选字段
+        是合法「未提供」，对其余仍是 400；这里对 ``export_bytes`` 的 null 按
+        0 处理（与显式缺省同义）。
+        """
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        base = {"strategy_id": strategy, "set_id": set_id,
+                "database": "pubmed", "executed_at": "2026-11-01",
+                "completeness": "count_only", "counted_total": 3,
+                "export_bytes": 10}
+        #: 字段 → 允许 null（可选）的集合。
+        optional = {"set_revision", "snapshot_id", "export_bytes"}
+        for field in ("export_bytes", "counted_total", "strategy_id", "set_id",
+                      "set_revision", "snapshot_id"):
+            for label, value in self.BAD_NUMBERS.items():
+                if label == "null" and field in optional:
+                    continue
+                with self.subTest(field=field, bad=label):
+                    payload = dict(base, **{field: value})
+                    response = self.client.post(
+                        f"{self.base}/runs",
+                        files={"payload": (None, json.dumps(payload))},
+                        headers=self.auth)
+                    self.assertLess(
+                        response.status_code, 500,
+                        f"{field}={label!r} → {response.status_code} "
+                        f"{response.text}")
+                    self.assertGreaterEqual(response.status_code, 400,
+                                            response.text)
+                    detail = response.json()["detail"]
+                    self.assertIsInstance(detail, dict, response.text)
+                    self.assertTrue(detail.get("error_code"), response.text)
+
+    def test_numeric_query_params_never_500(self):
+        """D3-25：列表查询串里的 strategy_id/set_id/version 超大值 → 400。"""
+        big = 10 ** 30
+        for path, param in (
+            (f"{self.base}/runs", "strategy_id"),
+            (f"{self.base}/runs", "set_id"),
+            (f"{self.base}/press-reviews", "strategy_id"),
+            (f"{self.base}/press-reviews", "version"),
+        ):
+            with self.subTest(path=path, param=param):
+                response = self.client.get(
+                    path, params={param: big}, headers=self.auth)
+                self.assertLess(response.status_code, 500, response.text)
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertEqual(response.json()["detail"]["error_code"],
+                                 "benchmark_items_invalid")
+
+    def test_huge_path_ids_are_structured_404_not_500(self):
+        """D3-25：路径 id 超出 SQLite INTEGER → 结构化 404，绝不 500。"""
+        big = 10 ** 30
+        for path in (f"{self.base}/benchmark-sets/{big}",
+                     f"{self.base}/runs/{big}",
+                     f"{self.base}/runs/{big}/items",
+                     f"{self.base}/runs/{big}/export",
+                     f"{self.base}/terms/{big}",
+                     f"{self.base}/press-reviews/{big}"):
+            with self.subTest(path=path):
+                response = self.client.get(path, headers=self.auth)
+                self.assertLess(response.status_code, 500, response.text)
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertIsInstance(response.json()["detail"], dict)
 
     def test_malformed_cursor_offset_is_stale_cursor_not_500(self):
         """游标内 offset/run_id/revision 非整数 → 409 stale_cursor（A 的 F-3）。"""

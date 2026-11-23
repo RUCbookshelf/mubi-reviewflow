@@ -426,25 +426,55 @@ def _clean_name(value: object) -> str:
     return name
 
 
+#: SQLite INTEGER 的可绑定范围（超出会抛 ``OverflowError`` → 500）。
+_SQLITE_INT_MIN = -(2 ** 63)
+_SQLITE_INT_MAX = 2 ** 63 - 1
+
+
 def _as_int(value: object, *, field: str,
             code: str = "benchmark_items_invalid",
             reason: str = "malformed") -> int:
-    """把入参/游标值转成整数；非整数一律结构化 4xx（T3-C 整改 F-3，绝不 500）。
+    """把入参/游标值转成整数；非整数一律结构化 4xx（T3-C 整改 F-3，D3-25）。
 
-    ``bool`` 不是整数（``True`` 会被 ``int()`` 静默接受）；字符串必须是纯
-    数字形态。失败抛 ``QualityError(code, field=..., reason=...)``，由 API 层
-    映射为 400（请求体）或 409（游标）。
+    ``bool`` 不是整数（``True`` 会被 ``int()`` 静默接受）；浮点（``1.5``）
+    不属于整数入参；字符串必须是纯数字形态；超出 SQLite INTEGER 范围的
+    数值（绑定到 SQL 会 ``OverflowError`` → 500）同样按非法值处理。失败抛
+    ``QualityError(code, field=..., reason=...)``，由 API 层映射为 400
+    （请求体）或 409（游标）。
     """
     if value is None or value == "" or isinstance(value, bool):
         raise QualityError(code, field=field, reason=reason)
     if isinstance(value, int):
-        return value
-    if isinstance(value, str):
+        result = value
+    elif isinstance(value, str):
         text = value.strip()
         if text and (text.isdigit() or (text[0] in "+-" and text[1:].isdigit())):
-            return int(text)
+            result = int(text)
+        else:
+            raise QualityError(code, field=field, reason=reason)
+    else:
         raise QualityError(code, field=field, reason=reason)
-    raise QualityError(code, field=field, reason=reason)
+    if result < _SQLITE_INT_MIN or result > _SQLITE_INT_MAX:
+        raise QualityError(code, field=field, reason="out_of_range")
+    return result
+
+
+def _sql_id(value: object, *, code: str, **params: Any) -> int:
+    """路径/查询串里的整数 id 收敛到 SQLite INTEGER 范围（D3-25）。
+
+    超出 64 位范围的整数是**语法合法但不可能存在的实体**：直接按对应端点
+    的「不存在」错误返回 4xx，而不是把它绑定进 SQL 触发 ``OverflowError``
+    → 500。``bool`` 与非整数同样按不存在处理。
+    """
+    if isinstance(value, bool):
+        raise QualityError(code, **params)
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise QualityError(code, **params) from None
+    if number < _SQLITE_INT_MIN or number > _SQLITE_INT_MAX:
+        raise QualityError(code, **params)
+    return number
 
 
 def _clean_purpose(value: object) -> str:
@@ -478,19 +508,18 @@ def _clean_item(entry: object, ordinal: int) -> dict[str, Any]:
                            ordinal=ordinal)
     year = entry.get("year")
     if year not in (None, ""):
-        try:
-            year = int(year)
-        except (TypeError, ValueError):
-            raise QualityError("benchmark_items_invalid", field="year",
-                               ordinal=ordinal) from None
+        # D3-25：bool/浮点/超范围数值一律结构化 400（绝不 500、绝不静默截断）。
+        year = _as_int(year, field="year")
     else:
         year = None
     authors = str(entry.get("authors") or "").strip()
     item_type = str(entry.get("item_type") or "").strip().upper()
     item_id = str(entry.get("benchmark_item_id") or "").strip()
+    raw_ordinal = entry.get("ordinal")
     return {
         "benchmark_item_id": item_id,
-        "ordinal": int(entry.get("ordinal") or ordinal),
+        "ordinal": (_as_int(raw_ordinal, field="ordinal")
+                    if raw_ordinal not in (None, "", 0) else ordinal),
         "report_id": report_id,
         "doi": doi,
         "pmid": pmid,
@@ -557,9 +586,11 @@ def _require_revision(value: object, *, field: str = "expected_revision") -> int
         raise QualityError("expected_revision_required", field=field)
     if isinstance(value, bool):
         raise QualityError("expected_revision_required", field=field)
+    # D3-25：浮点/数组/字典/超范围同样是非法修订号，绝不 500。
     try:
-        revision = int(value)
-    except (TypeError, ValueError):
+        revision = _as_int(value, field=field,
+                           code="expected_revision_required")
+    except QualityError:
         raise QualityError("expected_revision_required", field=field) from None
     if revision < 1:
         raise QualityError("expected_revision_required", field=field)
@@ -631,6 +662,7 @@ def create_benchmark_set(conn: sqlite3.Connection, data: Mapping[str, Any], *,
 
 def get_benchmark_set(conn: sqlite3.Connection, set_id: int, *,
                       revision: int | None = None) -> dict[str, Any]:
+    set_id = _sql_id(set_id, code="benchmark_set_not_found", set_id=str(set_id))
     if not quality_tables_ready(conn):
         raise QualityError("benchmark_set_not_found", set_id=int(set_id))
     header = conn.execute(
@@ -731,6 +763,7 @@ def update_benchmark_set(conn: sqlite3.Connection, set_id: int,
                          actor: str, now: str | None = None) -> dict[str, Any]:
     """以 ``expected_revision`` 乐观并发生成新修订（旧修订不可变保留）。"""
     _require_ready_write(conn)
+    set_id = _sql_id(set_id, code="benchmark_set_not_found", set_id=str(set_id))
     now = now or _core._now()
     expected = _require_revision(data.get("expected_revision"))
     with _core._WRITE_LOCK:
@@ -912,14 +945,11 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     completeness = _clean_completeness(data.get("completeness"))
     counted_total = data.get("counted_total")
     if counted_total not in (None, ""):
-        if isinstance(counted_total, bool):
-            raise QualityError("counted_total_required")
-        try:
-            counted_total = int(counted_total)
-        except (TypeError, ValueError):
-            raise QualityError("counted_total_required") from None
+        # D3-25：只有非负整数可用；bool/浮点/数组/字典/超范围 → 结构化 400。
+        counted_total = _as_int(counted_total, field="counted_total",
+                                code="counted_total_required")
         if counted_total < 0:
-            raise QualityError("counted_total_required")
+            raise QualityError("counted_total_required", field="counted_total")
     else:
         counted_total = None
 
@@ -999,7 +1029,11 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
         parse_warnings=warnings)
     export_name = str(data.get("export_name") or "")
     export_sha256 = str(data.get("export_sha256") or "")
-    export_bytes = int(data.get("export_bytes") or 0)
+    # D3-25：非整数的 export_bytes 必须是结构化 400，绝不 TypeError → 500。
+    export_bytes = (0 if data.get("export_bytes") in (None, "") else
+                    _as_int(data.get("export_bytes"), field="export_bytes"))
+    if export_bytes < 0:
+        raise QualityError("benchmark_items_invalid", field="export_bytes")
     with _core._WRITE_LOCK:
         _core._begin(conn)
         try:
@@ -1053,6 +1087,8 @@ def create_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
 
 def get_run(conn: sqlite3.Connection, run_id: int, *,
             revision: int | None = None) -> dict[str, Any]:
+    run_id = _sql_id(run_id, code="quality_run_not_found",
+                     run_id=str(run_id))
     if not quality_tables_ready(conn):
         raise QualityError("quality_run_not_found", run_id=int(run_id))
     row = conn.execute(
@@ -1108,8 +1144,11 @@ def list_runs(conn: sqlite3.Connection, *, limit: int = 20,
     if not quality_tables_ready(conn):
         return {"items": [], "next_cursor": None,
                 "store_schema": store_schema_version(conn)}
-    strategy_filter = int(strategy_id) if strategy_id is not None else None
-    set_filter = int(set_id) if set_id is not None else None
+    strategy_filter = (_sql_id(strategy_id, code="benchmark_items_invalid",
+                               field="strategy_id")
+                       if strategy_id is not None else None)
+    set_filter = (_sql_id(set_id, code="benchmark_items_invalid",
+                          field="set_id") if set_id is not None else None)
     signature = f"strategy:{strategy_filter}|set:{set_filter}"
     snapshot = _runs_snapshot(conn, strategy_filter, set_filter)
     offset = _paged_offset(cursor, kind="runs", filters=signature,
@@ -1179,6 +1218,8 @@ def list_run_items(conn: sqlite3.Connection, run_id: int, *,
                    match_state: str | None = None,
                    index_status: str | None = None) -> dict[str, Any]:
     """分页读取逐篇最新行；游标绑定运行修订与筛选条件（过期 → stale_cursor）。"""
+    run_id = _sql_id(run_id, code="quality_run_not_found",
+                     run_id=str(run_id))
     if not quality_tables_ready(conn):
         raise QualityError("quality_run_not_found", run_id=int(run_id))
     run = conn.execute(
@@ -1232,20 +1273,39 @@ def _evidence_values(item_row: Mapping[str, Any]) -> set[str]:
     for ref in item_row.get("candidate_refs") or []:
         if not isinstance(ref, Mapping):
             continue
-        if ref.get("ref"):
-            values.add(f"report_id:{ref['ref']}")
-        if ref.get("doi"):
-            values.add(f"doi:{ref['doi']}")
-        if ref.get("pmid"):
-            values.add(f"pmid:{normalize_pmid(ref['pmid'])}")
+        values |= _record_identity_keys(ref.get("ref"), ref.get("doi"),
+                                        ref.get("pmid"))
+    return values
+
+
+def _normalize_report_ref(value: object) -> str:
+    """报告引用/来源键的比较形式：折叠空白 + casefold（仅形态归一）。"""
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _record_identity_keys(ref: object, doi: object,
+                          pmid: object) -> set[str]:
+    """一条记录的身份键集合（``kind:normalized``，三类标识同口径）。"""
+    values: set[str] = set()
+    ref_key = _normalize_report_ref(ref)
+    if ref_key:
+        values.add(f"report_id:{ref_key}")
+    doi_key = _identity_doi(str(doi or ""))
+    if doi_key:
+        values.add(f"doi:{doi_key}")
+    pmid_key = normalize_pmid(pmid)
+    if pmid_key:
+        values.add(f"pmid:{pmid_key}")
     return values
 
 
 def _result_record_values(conn: sqlite3.Connection, run_id: int) -> set[str]:
-    """本次运行解析结果集里的**全部记录**身份（D3-16 的强证据池）。
+    """本次运行解析结果集里的**全部记录**身份（强证据的必要条件之一）。
 
     这些行在建运行时由解析产物写入；基准条目自身的 DOI/PMID 永远不会进来，
     所以「把自己的 DOI 再填一遍」无法把 ``not_matched`` 抬成 ``matched``。
+    D3-26：它只说明「这条记录确实在本次结果集里」，还必须与条目**自身**的
+    标识对得上（见 :func:`_entry_own_values`）才算强证据。
     """
     try:
         rows = conn.execute(
@@ -1255,18 +1315,51 @@ def _result_record_values(conn: sqlite3.Connection, run_id: int) -> set[str]:
         return set()
     values: set[str] = set()
     for row in rows:
-        if row["record_ref"]:
-            values.add(f"report_id:{row['record_ref']}")
-        if row["doi"]:
-            values.add(f"doi:{row['doi']}")
-        if row["pmid"]:
-            values.add(f"pmid:{normalize_pmid(row['pmid'])}")
+        values |= _record_identity_keys(row["record_ref"], row["doi"],
+                                        row["pmid"])
     return values
 
 
+def _entry_own_values(entry: Mapping[str, Any] | None,
+                      item_row: Mapping[str, Any]) -> set[str]:
+    """基准条目**自身**的标识集合（D3-26 强证据的同一性基准）。
+
+    条目 doi/pmid/report_id 三者都按与证据同一套规范化口径转键；条目缺全部
+    标识时集合为空——此时只能走「候选确认」路径，不允许任何外部记录自证。
+    """
+    values: set[str] = set()
+    if isinstance(entry, Mapping):
+        values |= _record_identity_keys(entry.get("report_id"),
+                                        entry.get("doi"),
+                                        entry.get("pmid"))
+    else:
+        # 基准集读不到（旧库/数据被外部改写）：只剩运行行里保存的报告号。
+        values |= _record_identity_keys(item_row.get("report_id"), "", "")
+    return values
+
+
+def _normalize_evidence(kind: str, value: object) -> str:
+    """证据值按种类规范化（与条目/记录身份同一口径，D3-26）。"""
+    if kind == "pmid":
+        return normalize_pmid(value)
+    if kind == "doi":
+        return _identity_doi(str(value))
+    return _normalize_report_ref(value)
+
+
 def _validate_evidence(evidence: object, item_row: Mapping[str, Any], *,
-                       known: set[str] | None = None,
+                       candidates: set[str] | None = None,
+                       results: set[str] | None = None,
+                       own: set[str] | None = None,
                        requires_strong: bool) -> dict[str, Any]:
+    """校验人工证据；``requires_strong`` 时只认 D3-26 的两条路。
+
+    ① **候选确认**：证据标识属于该条目由服务端算出的候选记录（规范化后）。
+    ② **强证据**：证据标识等于该条目**自身**的标识之一，且本次运行结果集
+    中确有记录带该标识。
+    只命中别的记录、与条目自身标识对不上 → 400 ``evidence_required`` +
+    ``params.reason=identifier_mismatch``，计数不变。
+    """
     if not isinstance(evidence, Mapping) or not evidence:
         raise QualityError("evidence_required")
     kind = str(evidence.get("kind") or "").strip().lower()
@@ -1281,29 +1374,47 @@ def _validate_evidence(evidence: object, item_row: Mapping[str, Any], *,
         raise QualityError("evidence_required", kind=kind)
     if kind == "attachment":
         return dict(evidence)
-    if kind == "pmid":
-        normalized = normalize_pmid(value)
-        if not normalized:
-            raise QualityError("evidence_required", kind=kind)
-    elif kind == "doi":
-        normalized = _identity_doi(str(value))
-        if not normalized:
-            # 期刊样式 DOI / 空串不能作身份证据。
-            raise QualityError("evidence_required", kind=kind,
-                               reason="identifier_invalid")
-    else:
-        normalized = str(value).strip()
-    if requires_strong and known is not None:
-        pool = {entry.split(":", 1)[1] for entry in known
-                if entry.startswith(f"{kind}:")}
-        if not pool or normalized not in pool:
-            # 服务端校验用户声称的身份**确实出现在本次运行的结果集里**
-            # （候选记录或解析出的任意一条记录；D3-16）。基准条目自身的
-            # 报告号/DOI/PMID 不在池内，所以「把自己的 DOI 再填一遍」
-            # 永远无法把条目抬成 matched。
-            raise QualityError("evidence_required", kind=kind,
-                               reason="identifier_mismatch")
+    normalized = _normalize_evidence(kind, value)
+    if not normalized:
+        # 期刊样式 DOI / 空串 / 非法 PMID 不能作身份证据。
+        raise QualityError("evidence_required", kind=kind,
+                           reason="identifier_invalid")
+    if requires_strong:
+        key = f"{kind}:{normalized}"
+        candidates = candidates or set()
+        results = results or set()
+        own = own or set()
+        if key in candidates:
+            return dict(evidence)          # ① 候选确认
+        if key in own and key in results:
+            return dict(evidence)          # ② 条目自身标识 + 结果集确有该标识
+        guidance = ("entry_missing_identifier" if not own
+                    else "identifier_not_in_result_set" if key in own
+                    else "identifier_not_entry_own")
+        raise QualityError("evidence_required", kind=kind,
+                           reason="identifier_mismatch", guidance=guidance)
     return dict(evidence)
+
+
+def _entry_own_values_for(conn: sqlite3.Connection, run: Mapping[str, Any],
+                          item_row: Mapping[str, Any]) -> set[str]:
+    """读回该运行所用基准集修订里**这一条**条目，取其自身标识（D3-26）。
+
+    读不到（集修订被删/外部改写）时退回运行行里保存的报告号；再失败就是
+    空集——服务端无法据数据验证同一性，只能拒绝（不设未验证状态）。
+    """
+    item_id = str(item_row.get("benchmark_item_id") or "")
+    try:
+        payload = get_benchmark_set(
+            conn, int(run["set_id"]), revision=int(run["set_revision"]))
+    except (QualityError, KeyError, TypeError, ValueError):
+        payload = None
+    if isinstance(payload, Mapping):
+        for entry in payload.get("items") or []:
+            if (isinstance(entry, Mapping)
+                    and str(entry.get("benchmark_item_id") or "") == item_id):
+                return _entry_own_values(entry, item_row)
+    return _entry_own_values(None, item_row)
 
 
 def update_run_item(conn: sqlite3.Connection, run_id: int,
@@ -1311,11 +1422,14 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
                     actor: str, now: str | None = None) -> dict[str, Any]:
     """人工补核一条（append-only 新 revision，重算并保留旧 summary）。"""
     _require_ready_write(conn)
+    run_id = _sql_id(run_id, code="quality_run_not_found",
+                     run_id=str(run_id))
     now = now or _core._now()
     expected = _require_revision(data.get("expected_revision"))
     run = conn.execute(
-        "SELECT id, revision, completeness, counted_total FROM"
-        " search_quality_runs WHERE id = ?", (int(run_id),)).fetchone()
+        "SELECT id, revision, completeness, counted_total, set_id,"
+        " set_revision FROM search_quality_runs WHERE id = ?",
+        (int(run_id),)).fetchone()
     if run is None:
         raise QualityError("quality_run_not_found", run_id=int(run_id))
     current = conn.execute(
@@ -1345,12 +1459,14 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
                  and index_status in ("confirmed_eligible",
                                       "confirmed_ineligible"))
     if requires_strong or needs_any or evidence is not None:
-        # D3-16：强证据池只来自**本次运行解析结果集**里的记录（候选引用或
-        # 该记录的标识）；基准条目自身的报告号/DOI/PMID 永远不入选。
-        known = (_evidence_values(current_dict)
-                 | _result_record_values(conn, run_id))
+        # D3-26：强证据只认两条路——①证据标识属于该条目由服务端算出的
+        # 候选记录；②证据标识等于条目**自身**标识且本次结果集确有记录带该
+        # 标识。只命中无关记录不再能抬高分子。
         evidence = _validate_evidence(
-            evidence or {}, current_dict, known=known,
+            evidence or {}, current_dict,
+            candidates=_evidence_values(current_dict),
+            results=_result_record_values(conn, run_id),
+            own=_entry_own_values_for(conn, run, current_dict),
             requires_strong=bool(requires_strong))
     else:
         evidence = current_dict.get("evidence") or {}
@@ -1413,6 +1529,8 @@ def _csv_safe(value: object) -> str:
 def export_run_items(conn: sqlite3.Connection, run_id: int,
                      fmt: str = "csv") -> str:
     """导出全量逐篇结论（CSV 带 BOM + 公式注入防护；json 为结构化数组）。"""
+    run_id = _sql_id(run_id, code="quality_run_not_found",
+                     run_id=str(run_id))
     if not quality_tables_ready(conn):
         raise QualityError("quality_run_not_found", run_id=int(run_id))
     run = conn.execute("SELECT id FROM search_quality_runs WHERE id = ?",
@@ -1597,7 +1715,7 @@ def _abbreviation_definitions(text: str) -> dict[str, str]:
             continue
         if len(words) > 4:
             # 从末尾向前取连续实词，遇停用词即止（最多 4 个）。
-            tail: list[str] = []
+            tail = []
             for word in reversed(words):
                 if word in _EN_STOPWORDS or len(tail) >= 4:
                     break
@@ -1639,12 +1757,12 @@ def extract_terms(
     if normalization not in TERM_NORMALIZATIONS:
         raise QualityError("term_normalization_invalid",
                            normalization=normalization)
-    try:
-        min_document_count = int(min_document_count)
-        max_terms = int(max_terms)
-        n_max = int(n_max)
-    except (TypeError, ValueError):
-        raise QualityError("term_params_invalid") from None
+    # D3-25：数值参数一律严格整数（bool/浮点/数组/字典 → 结构化 400，
+    # 绝不 500、绝不静默截断）。
+    min_document_count = _as_int(min_document_count, field="min_document_count",
+                                 code="term_params_invalid")
+    max_terms = _as_int(max_terms, field="max_terms", code="term_params_invalid")
+    n_max = _as_int(n_max, field="n_max", code="term_params_invalid")
     if min_document_count < 1 or max_terms < 1 or not 1 <= n_max <= 6:
         raise QualityError("term_params_invalid")
     if max_terms > MAX_TERMS:
@@ -1902,6 +2020,7 @@ def create_term_run(conn: sqlite3.Connection, data: Mapping[str, Any], *,
 
 
 def get_term_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+    run_id = _sql_id(run_id, code="term_run_not_found", run_id=str(run_id))
     if not quality_tables_ready(conn):
         raise QualityError("term_run_not_found", run_id=int(run_id))
     row = conn.execute(
@@ -2137,6 +2256,8 @@ def _clean_checks(value: object,
 
 def _strategy_for_review(conn: sqlite3.Connection,
                          strategy_id: int) -> dict[str, Any]:
+    strategy_id = _sql_id(strategy_id, code="strategy_not_found",
+                          id=str(strategy_id))
     try:
         return _core.get_strategy(conn, int(strategy_id))
     except _core.SearchStrategyError as exc:
@@ -2229,6 +2350,8 @@ def create_press_review(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     _require_ready_write(conn)
     now = now or _core._now()
     strategy_id = _as_int(data.get("strategy_id"), field="strategy_id")
+    strategy_id = _sql_id(strategy_id, code="strategy_not_found",
+                          id=str(strategy_id))
     strategy = _strategy_for_review(conn, strategy_id)
     version = data.get("strategy_version")
     version = (_as_int(version, field="strategy_version")
@@ -2293,6 +2416,8 @@ def create_press_review(conn: sqlite3.Connection, data: Mapping[str, Any], *,
 
 
 def get_press_review(conn: sqlite3.Connection, review_id: int) -> dict[str, Any]:
+    review_id = _sql_id(review_id, code="press_review_not_found",
+                        review_id=str(review_id))
     if not quality_tables_ready(conn):
         raise QualityError("press_review_not_found", review_id=int(review_id))
     row = conn.execute(
@@ -2333,8 +2458,12 @@ def list_press_reviews(conn: sqlite3.Connection, *, limit: int = 20,
     if not quality_tables_ready(conn):
         return {"items": [], "next_cursor": None, "total": 0,
                 "store_schema": store_schema_version(conn)}
-    strategy_filter = int(strategy_id) if strategy_id is not None else None
-    version_filter = int(version) if version is not None else None
+    strategy_filter = (_sql_id(strategy_id, code="benchmark_items_invalid",
+                               field="strategy_id")
+                       if strategy_id is not None else None)
+    version_filter = (_sql_id(version, code="benchmark_items_invalid",
+                              field="version")
+                      if version is not None else None)
     rows = conn.execute(
         "SELECT * FROM search_quality_press_reviews"
         " WHERE (? IS NULL OR strategy_id = ?)"
@@ -2380,6 +2509,8 @@ def update_press_review(conn: sqlite3.Connection, review_id: int,
     操作者与角色由调用方（API 层）从 JWT 与回执本身确定，本函数只记录。
     """
     _require_ready_write(conn)
+    review_id = _sql_id(review_id, code="press_review_not_found",
+                        review_id=str(review_id))
     now = now or _core._now()
     expected = _require_revision(data.get("expected_revision"))
     row = conn.execute(
@@ -2538,8 +2669,12 @@ def export_press_reviews(conn: sqlite3.Connection, *, fmt: str = "csv",
 
     rows: list[sqlite3.Row] = []
     if quality_tables_ready(conn):
-        strategy_filter = int(strategy_id) if strategy_id is not None else None
-        version_filter = int(version) if version is not None else None
+        strategy_filter = (_sql_id(strategy_id, code="benchmark_items_invalid",
+                                   field="strategy_id")
+                           if strategy_id is not None else None)
+        version_filter = (_sql_id(version, code="benchmark_items_invalid",
+                                  field="version")
+                          if version is not None else None)
         rows = conn.execute(
             "SELECT * FROM search_quality_press_reviews"
             " WHERE (? IS NULL OR strategy_id = ?)"
