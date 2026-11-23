@@ -4304,6 +4304,12 @@ def list_articles(
                               "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     db = _screener_db(info, screener or user["username"])
     articles = db_mod.list_articles(db, include_duplicates=include_duplicates)
+    # IRL-1 B2：撤回最后来源并选择归档的报告移出活动视图（历史读取仍经
+    # 批次 occurrence 详情可用）。读失败按「无归档」处理，旧任务不受影响。
+    from coscreen import review_corrections as _corrections
+    _archived = _corrections.archived_report_keys_for(db)
+    if _archived:
+        articles = [a for a in articles if a.zotero_key not in _archived]
     review = db_mod.title_duplicate_review_progress(db)
     return {"articles": [_article_dump(a) for a in articles], "total": len(articles),
             "title_review_pending": review["pending_groups"],
@@ -4780,6 +4786,58 @@ def list_import_history(
     return {"imports": imports, "next_offset": next_offset, "pending_import_records": pending_import_records}
 
 
+def _import_original_removed(info, user: dict, import_ref: str, file_index: int) -> bool:
+    """下载 410 判据：该文件的原件已被更正清理，或旧版本归档本就缺失。
+
+    ``import_ref`` 既可能是工作流批次 id，也可能是独立历史库的导入 id
+    （既有下载路径的历史命名沿用后者）。只按服务端文件定位，不借文件名
+    推定归属；读失败按「不可判定」返回 False，保持既有 404 行为。
+    """
+    from contextlib import closing as _closing
+    from coscreen import review_workflow as _workflow
+    try:
+        ctx = app.state.review_workflow.context(info.task_id, user)
+    except HTTPException:
+        return False
+    if ctx.owner is None:
+        return False
+    batch_id, history_ref = import_ref, import_ref
+    try:
+        with _closing(_workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            row = conn.execute(
+                "SELECT id,history_id FROM workflow_import_batches WHERE id=? OR history_id=?",
+                (import_ref, import_ref)).fetchone()
+            if row is not None:
+                batch_id, history_ref = row[0], row[1]
+            state = conn.execute(
+                "SELECT m.archive_state FROM workflow_import_file_meta m "
+                "WHERE m.batch_id=? AND m.file_index=?", (batch_id, file_index)).fetchone()
+            located = state is not None or conn.execute(
+                "SELECT 1 FROM workflow_import_files WHERE batch_id=? AND file_index=?",
+                (batch_id, file_index)).fetchone() is not None
+    except Exception:  # noqa: BLE001 - 判据不可得时退回既有 404
+        return False
+    if state is not None and state[0] in ("removed", "cleanup_pending", "missing"):
+        return True
+    # 工作流侧确实登记了这个文件、独立历史库里却已没有载荷（旧版修剪）。
+    return located and _history_payload_missing(info, history_ref, file_index)
+
+
+def _history_payload_missing(info, import_id: str, file_index: int) -> bool:
+    from contextlib import closing as _closing
+    path = _import_history_db(info)
+    if not path.is_file():
+        return False
+    try:
+        with _closing(import_history_mod._connect(path)) as conn:
+            payload = conn.execute(
+                "SELECT length(content) FROM import_files WHERE import_id=? AND file_index=?",
+                (import_id, file_index)).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    return payload is None or not payload[0]
+
+
 @app.get("/api/tasks/{task_id}/import-history/{batch_id}/files/{file_id}")
 def download_import_file(
     task_id: str,
@@ -4793,6 +4851,11 @@ def download_import_file(
         _import_history_db(info), task_id=task_id,
         screener=screener or user["username"], import_id=batch_id, file_index=file_id,
     )
+    if found is None and _import_original_removed(info, user, batch_id, file_id):
+        # IRL-1 B2（C07）：原件已被更正命令清理、或旧版本归档本就缺失——
+        # 如实返回 410，不伪装成 404、也不静默当作可下载。
+        raise HTTPException(410, {"code": "original_removed", "params": {
+            "batch_id": batch_id, "file_id": file_id}})
     if found is None:
         raise _bad("导入原文件不存在。", 404)
     filename, content = found

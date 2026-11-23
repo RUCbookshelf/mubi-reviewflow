@@ -31,7 +31,8 @@ from coscreen.models import Article
 #: IRL-1（2026-11-23）新增：10 workflow_import_occurrences（occurrence 模型）、
 #: 11 身份候选列 + workflow_import_identity_events、13 provenance 回填；
 #: 皆由 ``coscreen.review_identity`` 拥有，本模块的 migrate 在同一
-#: BEGIN IMMEDIATE 序列里按序应用。
+#: BEGIN IMMEDIATE 序列里按序应用。B2 追加 14（更正命令收据/预览/清理队列），
+#: 由 ``coscreen.review_corrections`` 拥有、同链应用。
 MIGRATION_VERSION = 9
 METADATA_FIELDS = ('item_type', 'title', 'authors', 'journal', 'year', 'doi', 'abstract', 'url')
 _SCHEMA = '''
@@ -220,6 +221,12 @@ def migrate(db: str | Path) -> None:
         missing = identity.missing_versions(db)
         if missing:
             identity.prepare_backups(db, missing)
+        # IRL-1 B2：版本 14 的更正命令表由 ``review_corrections`` 拥有，同样
+        # 挂在同一条有序迁移链上（与 v10/11/13 同事务、同备份口径）。
+        from coscreen import review_corrections as corrections
+        correction_missing = corrections.missing_versions(db)
+        if correction_missing:
+            corrections.prepare_backups(db, correction_missing)
         with closing(workflow.connect_for_initial_migration(db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             # v9 先建本模块 8 张表：v10 的 occurrence/meta 旁表以它们为外键。
@@ -229,6 +236,7 @@ def migrate(db: str | Path) -> None:
                         conn.execute(statement)
                 conn.execute('INSERT INTO workflow_migrations VALUES(?,?)', (MIGRATION_VERSION, now()))
             identity.apply_versions(conn, missing)
+            corrections.apply_versions(conn, correction_missing)
     except sqlite3.DatabaseError as exc:
         raise StorageUnavailable('import review storage unavailable: %s' % exc) from exc
 

@@ -1103,6 +1103,12 @@ class WorkflowRuntime:
 
     def eligible(self, ctx: WorkflowContext, stage: str) -> tuple[list[dict], dict]:
         rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
+        # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
+        # 读失败按「无归档」处理，不改变旧任务可用性。
+        from coscreen import review_corrections as corrections
+        archived = corrections.archived_report_keys_for(ctx.owner_db)
+        if archived:
+            rows = [row for row in rows if row["zotero_key"] not in archived]
         # Owner's per-key title review status is authoritative for every reviewer.
         if ctx.owner_db.is_file():
             # 包 I：owner 库坏库/锁忙 → 503（不再 500）。
@@ -1453,10 +1459,12 @@ class WorkflowRuntime:
         ctx = self.context(task_id, user)
         self.sync_catalog(ctx)
         # 队列是全域名单：canonical 域先行（坏库/锁忙 → 503，包 I 收口）。
+        from coscreen import review_corrections as corrections
+        archived = corrections.archived_report_keys_for(ctx.owner_db)
         domain = tuple(
             row["zotero_key"] for row in self.article_rows(
                 ctx.owner_db, compact=True)
-            if row.get("is_duplicate_of") is None)
+            if row.get("is_duplicate_of") is None and row["zotero_key"] not in archived)
         if not domain:
             state = store.settings(ctx.owner_db)
             empty = {"total": 0, "completed": 0, "pending": 0}

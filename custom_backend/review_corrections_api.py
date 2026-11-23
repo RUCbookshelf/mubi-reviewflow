@@ -1,16 +1,24 @@
-"""导入更正协议层（IRL-1 B1）：只用既有受保护读路径与 occurrence 投影。
+"""导入更正协议层（IRL-1 B2）：预览、提交、收据、清理重试与人工补录。
 
-本阶段只提供两个查询能力（契约 §1）：
+查询能力（契约 §1 的 ``capabilities`` / ``occurrences``）自 B1 起由本模块
+提供；B2 在此追加契约 §2 的写入统一协议：
 
-* ``GET T/review-corrections/capabilities``：契约版本、任务读版本、当前身份
-  的可用动作与来路状态。
-* ``GET T/import-batches/{batch_id}/occurrences``：按文件/行号稳定分页，
-  游标绑定 ``context_version``，数据已变更返回 ``409 stale_cursor``。
+* ``POST T/review-corrections/preview`` 与 ``GET .../preview/{id}/details``：
+  只持久化短时预览，无业务状态写入；返回 ``context_version``、有效期与
+  可提交原因（合法但不能提交时 ``200`` + ``can_commit:false``）。
+* ``POST T/review-corrections/commit``：``{preview_id,context_version}`` +
+  ``Idempotency-Key``；在既有 ``write_guard`` 内、``BEGIN IMMEDIATE`` 中重算
+  读版本，不一致返回 ``409 stale_preview``。
+* ``GET T/review-corrections/operations`` / ``/{operation_id}`` 与
+  ``POST .../{operation_id}/retry-cleanup``：命令历史、恢复入口与文件清理
+  重试（**无后台线程**；同步执行，失败如实入队）。
+* ``POST T/review-corrections/recovery-occurrences``：人工补录的暂存题录，
+  仅供拆出命令使用，不进有效识别与筛选。
 
-命令族（预览/提交/撤回/替换/恢复/拆出/清理）属 B2，本模块不实现；能力位
-如实声明为不可用。所有读写都经 ``ImportRuntime`` 已解析的 owner 库，不新增
-``_screener_db``/``sync_shared_articles``/``sync_catalog`` 调用（三者 CRITICAL/
-HIGH，零改动）。
+权限：全部命令都要求属主/导入管理身份（``ctx.can_manage``），与既有
+``ImportRuntime.authorize`` 的「导入只写属主目录」一致；永久清理与原件
+删除同样只留给属主。错误一律用本模块的 ``detail.code``（契约 §2），不改
+旧端点的 409 形状。所有 SQL 都在 ``review_corrections`` 的常量语句里。
 """
 from __future__ import annotations
 
@@ -18,22 +26,54 @@ import base64
 import json
 import sqlite3
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 
+from coscreen import review_corrections as corrections
 from coscreen import review_identity, review_imports as store, review_workflow as workflow
 
 CONTRACT_VERSION = 1
 
-#: 本阶段真实可用的动作。B2 落地后会在此追加；不在能力表里的动作前端不得
-#: 显示入口（契约 §1：actions 只代表权限和当前功能）。
-_B1_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
-               'preview_split_report', 'preview_purge_original',
-               'preview_purge_withdrawn')
+_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
+            'preview_split_report', 'preview_purge_original',
+            'preview_purge_withdrawn')
+
+
+class CommandBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: str = Field(min_length=1, max_length=32)
+    scope: dict
+    reason: dict | None = None
+    options: dict | None = None
+
+
+class CommitBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    preview_id: str = Field(min_length=1, max_length=128)
+    context_version: str = Field(min_length=1, max_length=256)
+
+
+class RecoveryBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    report_id: str = Field(min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=2000)
+    authors: str = Field(min_length=1, max_length=2000)
+    year: int | None = None
+    item_type: str = Field(min_length=1, max_length=64)
+    doi: str | None = Field(default=None, max_length=256)
+    basis: str = Field(min_length=1, max_length=2000)
 
 
 def _error(status: int, code: str, params: dict | None = None) -> HTTPException:
     return HTTPException(status, {'code': code, 'params': params or {}})
+
+
+def _storage_error(exc) -> HTTPException:
+    return HTTPException(503, {'error_code': 'storage_unavailable',
+                               'message_key': 'import_review.storage_unavailable',
+                               'params': {}, 'retryable': True})
 
 
 def _encode_cursor(payload: dict) -> str:
@@ -44,46 +84,58 @@ def _encode_cursor(payload: dict) -> str:
 def _decode_cursor(value: str) -> dict:
     padding = '=' * (-len(value) % 4)
     try:
-        raw = base64.urlsafe_b64decode(value + padding)
-        payload = json.loads(raw)
+        payload = json.loads(base64.urlsafe_b64decode(value + padding))
     except (ValueError, TypeError) as exc:
         raise _error(422, 'invalid_command', {'field': 'cursor'}) from exc
-    if not isinstance(payload, dict) or 'b' not in payload or 'v' not in payload:
+    if not isinstance(payload, dict) or 'v' not in payload:
         raise _error(422, 'invalid_command', {'field': 'cursor'})
     return payload
 
 
 def register_review_corrections_routes(app, require_user, task_lookup, **dependencies):
-    """工厂：注册 B1 查询能力。``task_lookup`` 与其余依赖均为既有回调。"""
+    """工厂：注册更正命令的查询与写入协议。"""
+
+    runtime = app.state.review_workflow
 
     def _context(task_id, user):
-        runtime = app.state.review_workflow
         ctx = runtime.context(task_id, user)
         if ctx.owner is None:
             raise HTTPException(403, 'Import provenance requires verified task ownership.')
         with runtime.lock(ctx.info.task_id):
             try:
                 store.migrate(ctx.owner_db)
+                corrections.migrate(ctx.owner_db)
             except sqlite3.DatabaseError as exc:
-                raise HTTPException(503, {
-                    'error_code': 'storage_unavailable',
-                    'message_key': 'import_review.storage_unavailable',
-                    'params': {}, 'retryable': True}) from exc
+                raise _storage_error(exc) from exc
         return ctx
 
+    def _history_path(ctx):
+        return corrections_history_path(ctx.info.dir)
+
+    def _context_version(conn, ctx):
+        return corrections.context_version(conn, ctx.info.dir, ctx.owner_db)
+
+    def _require_manage(ctx):
+        if ctx.info.degraded:
+            raise _error(409, 'task_read_only', {})
+        if not ctx.can_manage:
+            raise _error(403, 'forbidden', {})
+
+    # ------------------------------------------------------------------
+    # 查询
+    # ------------------------------------------------------------------
     @app.get('/api/tasks/{task_id}/review-corrections/capabilities')
     def capabilities(task_id: str, user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 provenance = review_identity.provenance_summary(conn)
-                actions = {name: bool(ctx.can_manage and not ctx.info.degraded)
-                           for name in _B1_ACTIONS}
-                # B1 没有可提交命令：预览动作留空，前端按 can_commit=false 处理。
-                actions['commit'] = False
+                manage = bool(ctx.can_manage and not ctx.info.degraded)
+                actions = {name: manage for name in _ACTIONS}
+                actions['commit'] = manage
                 return {
                     'contract_version': CONTRACT_VERSION,
-                    'context_version': review_identity.context_version(conn),
+                    'context_version': _context_version(conn, ctx)['token'],
                     'task_read_only': bool(ctx.info.degraded),
                     'can_manage': bool(ctx.can_manage),
                     'actions': actions,
@@ -94,10 +146,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         ('awaiting_identity_review',)).fetchone()[0],
                 }
         except sqlite3.DatabaseError as exc:
-            raise HTTPException(503, {
-                'error_code': 'storage_unavailable',
-                'message_key': 'import_review.storage_unavailable',
-                'params': {}, 'retryable': True}) from exc
+            raise _storage_error(exc) from exc
 
     @app.get('/api/tasks/{task_id}/import-batches/{batch_id}/occurrences')
     def occurrences(task_id: str, batch_id: str,
@@ -115,12 +164,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 if not conn.execute('SELECT 1 FROM workflow_import_batches WHERE id=?',
                                     (batch_id,)).fetchone():
                     raise _error(404, 'not_found', {'batch_id': batch_id})
-                version = review_identity.context_version(conn)
+                version = _context_version(conn, ctx)['token']
                 after = None
                 if cursor:
                     payload = _decode_cursor(cursor)
-                    # 游标绑定筛选条件与读版本：任何相关写入都使旧游标失效，
-                    # 前端保留筛选并从第一页重读（契约 §1）。
                     if payload.get('v') != version or payload.get('b') != batch_id:
                         raise _error(409, 'stale_cursor', {'context_version': version})
                     expected = {'file_id': file_id, 'disposition': disposition, 'q': q}
@@ -131,7 +178,6 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 items = review_identity.occurrence_rows(
                     conn, batch_id, file_id=file_id, disposition=disposition, q=q,
                     limit=limit, after=after)
-                # 多取一条判断是否还有下一页（稳定键：file_index,row_index,occurrence_id）。
                 more = len(items) > 0 and _has_more(conn, batch_id, items[-1], file_id,
                                                     disposition, q)
                 next_cursor = None
@@ -148,17 +194,463 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 return {'context_version': version, 'items': items,
                         'next_cursor': next_cursor}
         except sqlite3.DatabaseError as exc:
-            raise HTTPException(503, {
-                'error_code': 'storage_unavailable',
-                'message_key': 'import_review.storage_unavailable',
-                'params': {}, 'retryable': True}) from exc
+            raise _storage_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    # 预览
+    # ------------------------------------------------------------------
+    @app.post('/api/tasks/{task_id}/review-corrections/preview')
+    def preview(task_id: str, body: CommandBody, user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        try:
+            command = corrections.normalize_command(body.model_dump())
+        except corrections.CommandError as exc:
+            raise _error(exc.status, exc.code, exc.params) from exc
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                try:
+                    plan = corrections.plan(conn, command, task_dir=ctx.info.dir,
+                                            history_path=_history_path(ctx))
+                except corrections.CommandError as exc:
+                    raise _error(exc.status, exc.code, exc.params) from exc
+                version = _context_version(conn, ctx)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        preview_id = 'p-' + corrections.uuid.uuid4().hex[:20]
+        expires = datetime.now(timezone.utc) + timedelta(seconds=corrections.PREVIEW_TTL_SECONDS)
+        details = list(plan.get('details') or [])
+        effects = list(plan.get('effects') or [])
+        # 大批范围只回少量例项（契约 §2）；完整 effects 经详情分页读取。
+        rows: list[tuple[str, str, str, str]] = []
+        for effect in effects:
+            rows.append((effect['object_kind'], effect['object_id'], effect['effect'],
+                         effect.get('label') or ''))
+        for detail in details:
+            rows.append((detail['object_kind'], detail['object_id'],
+                         detail['effect'], detail.get('label') or ''))
+        truncated = rows[:200]
+        with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute(
+                '''INSERT INTO review_correction_previews(preview_id,task_id,actor_id,kind,
+                    command_json,request_sha256,context_version,base_version,
+                    base_catalog_revision,expires_at,can_commit,issues_json,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (preview_id, str(ctx.info.task_id), str(user['user_id']), command['kind'],
+                 json.dumps(command, ensure_ascii=False, sort_keys=True),
+                 corrections.canonical_request(command), version['token'],
+                 version['version'], version['catalog_revision'],
+                 expires.isoformat(), int(bool(plan['can_commit'])),
+                 json.dumps(plan.get('issues') or [], ensure_ascii=False),
+                 corrections.now()))
+            conn.executemany(
+                'INSERT INTO review_correction_preview_details(preview_id,seq,object_kind,'
+                'object_id,effect,label) VALUES(?,?,?,?,?,?)',
+                [(preview_id, seq, kind, object_id, effect, label)
+                 for seq, (kind, object_id, effect, label) in enumerate(truncated, 1)])
+        next_cursor = None
+        if len(rows) > len(truncated):
+            next_cursor = _encode_cursor({'p': preview_id, 'v': version['token'],
+                                          'n': len(truncated)})
+        return {
+            'preview_id': preview_id,
+            'context_version': version['token'],
+            'expires_at': expires.isoformat(),
+            'can_commit': bool(plan['can_commit']),
+            'kind': command['kind'],
+            'counts': plan.get('counts') or {},
+            'effects': [{'object_kind': kind, 'object_id': object_id,
+                         'effect': effect, 'label': label}
+                        for kind, object_id, effect, label in truncated[:50]],
+            'metric_changes': plan.get('metric_changes') or [],
+            'issues': plan.get('issues') or [],
+            'details_next_cursor': next_cursor,
+        }
+
+    @app.get('/api/tasks/{task_id}/review-corrections/preview/{preview_id}/details')
+    def preview_details(task_id: str, preview_id: str,
+                        limit: int = Query(default=50, ge=1, le=100),
+                        cursor: str | None = Query(default=None),
+                        user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                row = conn.execute(
+                    'SELECT * FROM review_correction_previews WHERE preview_id=? AND task_id=?',
+                    (preview_id, str(ctx.info.task_id))).fetchone()
+                if row is None or str(row['actor_id']) != str(user['user_id']):
+                    raise _error(404, 'not_found', {'preview_id': preview_id})
+                _expired(row)
+                after = 0
+                if cursor:
+                    payload = _decode_cursor(cursor)
+                    if payload.get('p') != preview_id or payload.get('v') != row['context_version']:
+                        raise _error(409, 'stale_cursor',
+                                     {'context_version': row['context_version']})
+                    after = int(payload.get('n') or 0)
+                items = [dict(item) for item in conn.execute(
+                    '''SELECT seq,object_kind,object_id,effect,label
+                       FROM review_correction_preview_details WHERE preview_id=? AND seq>?
+                       ORDER BY seq LIMIT ?''', (preview_id, after, limit + 1))]
+                more = len(items) > limit
+                items = items[:limit]
+                next_cursor = None
+                if more:
+                    next_cursor = _encode_cursor({'p': preview_id,
+                                                  'v': row['context_version'],
+                                                  'n': items[-1]['seq']})
+                return {'preview_id': preview_id,
+                        'context_version': row['context_version'],
+                        'items': items, 'next_cursor': next_cursor}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    # 提交
+    # ------------------------------------------------------------------
+    @app.post('/api/tasks/{task_id}/review-corrections/commit')
+    def commit(task_id: str, body: CommitBody, response: Response,
+               idempotency_key: str | None = Header(default=None, alias='Idempotency-Key',
+                                                    max_length=200),
+               user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        if not idempotency_key:
+            raise _error(422, 'invalid_command', {'field': 'Idempotency-Key'})
+        command, preview_row = _load_preview(ctx, body, user)
+        request_sha = preview_row['request_sha256']
+        # 幂等：同主体、同任务、同键 → 同一规范请求返回既有回执。先于过期
+        # 判定（断线重试不因预览已过期而拿不到原回执）。
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            existing = corrections.operation_by_key(conn, str(user['user_id']), idempotency_key)
+        if existing is not None:
+            if str(existing['task_id']) != str(ctx.info.task_id):
+                raise _error(409, 'idempotency_conflict', {})
+            if existing['request_sha256'] != request_sha:
+                raise _error(409, 'idempotency_conflict', {})
+            return _receipt_response(existing, response, ctx)
+        if preview_row['operation_id']:
+            # 该预览已用于另一条命令：任何新键都必须重新预览。
+            raise _error(409, 'stale_preview',
+                         {'context_version': preview_row['context_version']})
+        _expired(preview_row)
+        if not preview_row['can_commit']:
+            issues = json.loads(preview_row['issues_json'] or '[]')
+            raise _error(409, 'dependencies_changed', {'issues': issues})
+        base_version = int(preview_row['base_version'])
+        try:
+            with runtime.write_guard(task_id, user, 'screen') as fresh:
+                with closing(workflow.connect(fresh.owner_db)) as conn, conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    current = _context_version(conn, fresh)
+                    if current['token'] != body.context_version or \
+                            current['token'] != preview_row['context_version']:
+                        raise _error(409, 'stale_preview',
+                                     {'context_version': current['token']})
+                    try:
+                        plan = corrections.plan(conn, command, task_dir=fresh.info.dir,
+                                                history_path=_history_path(fresh))
+                    except corrections.CommandError as exc:
+                        raise _error(exc.status, exc.code, exc.params) from exc
+                    if not plan['can_commit']:
+                        raise _error(409, 'dependencies_changed',
+                                     {'issues': plan.get('issues') or []})
+                    operation_id, receipt = corrections.execute(
+                        conn, command, plan, task_id=str(fresh.info.task_id),
+                        actor_id=str(user['user_id']), owner_db=fresh.owner_db,
+                        history_path=_history_path(fresh),
+                        idempotency_key=idempotency_key,
+                        request_sha256=request_sha,
+                        context=current['token'])
+                    runtime.bump_version(conn, expected_version=base_version, ctx=fresh)
+                    workflow.bump_catalog_revision(fresh.owner_db, conn=conn)
+                    # 预览保留到过期（同键重放要能复用同一规范请求），并记下
+                    # 本次操作以便区分「同一命令重放」与「拿旧预览另起命令」。
+                    conn.execute('UPDATE review_correction_previews SET operation_id=? '
+                                 'WHERE preview_id=?', (operation_id, body.preview_id))
+                receipt = _finish_cleanup(ctx, operation_id, receipt, response)
+                runtime.notify(fresh, 'review-correction-' + command['kind'])
+                return receipt
+        except HTTPException as exc:
+            if isinstance(exc.detail, dict) and exc.detail.get('code') == 'workflow_version_conflict':
+                raise _error(409, 'stale_preview',
+                             {'context_version': body.context_version}) from exc
+            raise
+        except sqlite3.IntegrityError as exc:
+            # 同键并发抢占（单进程锁外极小窗口）：按幂等冲突如实拒绝，不重做。
+            raise _error(409, 'idempotency_conflict', {}) from exc
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    # 命令历史 / 清理重试
+    # ------------------------------------------------------------------
+    @app.get('/api/tasks/{task_id}/review-corrections/operations')
+    def operations(task_id: str, batch_id: str | None = Query(default=None, max_length=128),
+                   file_id: str | None = Query(default=None, max_length=128),
+                   kind: str | None = Query(default=None, max_length=32),
+                   limit: int = Query(default=50, ge=1, le=100),
+                   cursor: str | None = Query(default=None),
+                   user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        if kind is not None and kind not in corrections.KINDS:
+            raise _error(422, 'invalid_command', {'field': 'kind'})
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                if file_id is not None:
+                    meta = conn.execute(
+                        'SELECT batch_id FROM workflow_import_file_meta WHERE file_id=?',
+                        (file_id,)).fetchone()
+                    if meta is None:
+                        raise _error(404, 'not_found', {'file_id': file_id})
+                    batch_id = meta[0]
+                version = _context_version(conn, ctx)['token']
+                after = None
+                if cursor:
+                    payload = _decode_cursor(cursor)
+                    expected = {'batch_id': batch_id, 'kind': kind}
+                    if payload.get('v') != version or payload.get('f') != expected:
+                        raise _error(409, 'stale_cursor', {'context_version': version})
+                    after = (str(payload['c']), str(payload['o']))
+                rows = conn.execute(
+                    '''SELECT * FROM review_correction_operations
+                       WHERE task_id=? AND (? IS NULL OR actor_id=?)
+                         AND (? IS NULL OR kind=?)
+                         AND (? IS NULL OR affected_batch_ids_json LIKE ?)
+                         AND (? IS NULL OR (created_at,operation_id) < (?,?))
+                       ORDER BY created_at DESC,operation_id DESC LIMIT ?''',
+                    (str(ctx.info.task_id),
+                     None if ctx.can_manage else str(user['user_id']),
+                     None if ctx.can_manage else str(user['user_id']),
+                     kind, kind,
+                     batch_id, None if batch_id is None else '%"' + batch_id + '"%',
+                     None if after is None else after[0],
+                     after[0] if after else None,
+                     after[1] if after else None,
+                     limit + 1)).fetchall()
+                more = len(rows) > limit
+                rows = rows[:limit]
+                items = [_present_operation(conn, row) for row in rows]
+                next_cursor = None
+                if more:
+                    last = rows[-1]
+                    next_cursor = _encode_cursor({
+                        'v': version, 'f': {'batch_id': batch_id, 'kind': kind},
+                        'c': last['created_at'], 'o': last['operation_id']})
+                return {'items': items, 'next_cursor': next_cursor}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    @app.get('/api/tasks/{task_id}/review-corrections/operations/{operation_id}')
+    def operation_detail(task_id: str, operation_id: str, user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                row = conn.execute(
+                    'SELECT * FROM review_correction_operations WHERE operation_id=? AND task_id=?',
+                    (operation_id, str(ctx.info.task_id))).fetchone()
+                if row is None:
+                    raise _error(404, 'not_found', {'operation_id': operation_id})
+                if not ctx.can_manage and str(row['actor_id']) != str(user['user_id']):
+                    raise _error(404, 'not_found', {'operation_id': operation_id})
+                return _present_operation(conn, row)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    @app.post('/api/tasks/{task_id}/review-corrections/operations/{operation_id}/retry-cleanup')
+    def retry_cleanup(task_id: str, operation_id: str, response: Response,
+                      user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        try:
+            with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute(
+                    'SELECT * FROM review_correction_operations WHERE operation_id=? AND task_id=?',
+                    (operation_id, str(ctx.info.task_id))).fetchone()
+                if row is None:
+                    raise _error(404, 'not_found', {'operation_id': operation_id})
+                # 重验引用（不重做业务更正）：清理目标仍被占用 → 409 purge_blocked。
+                blocked = _revalidate_cleanup(conn, operation_id)
+                if blocked:
+                    raise _error(409, 'purge_blocked', {'targets': blocked})
+                receipt = corrections.update_operation_cleanup(conn, operation_id, {})
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        return _finish_cleanup(ctx, operation_id, receipt, response)
+
+    # ------------------------------------------------------------------
+    # 人工补录暂存题录
+    # ------------------------------------------------------------------
+    @app.post('/api/tasks/{task_id}/review-corrections/recovery-occurrences')
+    def recovery_occurrences(task_id: str, body: RecoveryBody,
+                             idempotency_key: str | None = Header(default=None, alias='Idempotency-Key',
+                                                                  max_length=200),
+                             user: dict = Depends(require_user)):
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        if not idempotency_key:
+            raise _error(422, 'invalid_command', {'field': 'Idempotency-Key'})
+        payload = {'report_id': body.report_id, 'title': body.title,
+                   'authors': body.authors, 'year': body.year,
+                   'item_type': body.item_type, 'doi': body.doi,
+                   'basis': body.basis}
+        request_sha = corrections.canonical_request(payload)
+        try:
+            with runtime.write_guard(task_id, user, 'screen') as fresh:
+                with closing(workflow.connect(fresh.owner_db)) as conn, conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    key_row = conn.execute(
+                        'SELECT 1 FROM articles WHERE zotero_key=? AND is_duplicate_of IS NULL',
+                        (body.report_id,)).fetchone()
+                    if key_row is None:
+                        raise _error(404, 'not_found', {'report_id': body.report_id})
+                    existing = conn.execute(
+                        '''SELECT request_sha256,occurrence_id,batch_id
+                           FROM review_correction_recovery_keys
+                           WHERE task_id=? AND actor_id=? AND idempotency_key=?''',
+                        (str(fresh.info.task_id), str(user['user_id']),
+                         idempotency_key)).fetchone()
+                    if existing is not None:
+                        if existing['request_sha256'] != request_sha:
+                            raise _error(409, 'idempotency_conflict', {})
+                        version = _context_version(conn, fresh)['token']
+                        return {'occurrence_id': existing['occurrence_id'],
+                                'batch_id': existing['batch_id'],
+                                'context_version': version}
+                    created = corrections.recovery_occurrence(
+                        conn, actor_id=str(user['user_id']), report_id=body.report_id,
+                        title=body.title, authors=body.authors, year=body.year,
+                        item_type=body.item_type, doi=body.doi, basis=body.basis)
+                    conn.execute(
+                        '''INSERT INTO review_correction_recovery_keys(
+                            task_id,actor_id,idempotency_key,request_sha256,occurrence_id,
+                            batch_id,created_at) VALUES(?,?,?,?,?,?,?)''',
+                        (str(fresh.info.task_id), str(user['user_id']), idempotency_key,
+                         request_sha, created['occurrence_id'], created['batch_id'],
+                         corrections.now()))
+                    version = _context_version(conn, fresh)['token']
+                    workflow.bump_catalog_revision(fresh.owner_db, conn=conn)
+                return {'occurrence_id': created['occurrence_id'],
+                        'batch_id': created['batch_id'],
+                        'context_version': version}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    # 内部
+    # ------------------------------------------------------------------
+    def _load_preview(ctx, body, user):
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                row = conn.execute(
+                    'SELECT * FROM review_correction_previews WHERE preview_id=? AND task_id=?',
+                    (body.preview_id, str(ctx.info.task_id))).fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        if row is None or str(row['actor_id']) != str(user['user_id']):
+            raise _error(404, 'not_found', {'preview_id': body.preview_id})
+        if row['context_version'] != body.context_version:
+            raise _error(409, 'stale_preview',
+                         {'context_version': row['context_version']})
+        command = json.loads(row['command_json'])
+        return command, row
+
+    def _expired(row):
+        try:
+            expires = datetime.fromisoformat(row['expires_at'])
+        except (TypeError, ValueError):
+            raise _error(409, 'preview_expired', {})
+        if expires <= datetime.now(timezone.utc):
+            raise _error(409, 'preview_expired', {})
+
+    def _finish_cleanup(ctx, operation_id, receipt, response):
+        """提交后同步执行文件清理（无后台线程）；失败如实入队。"""
+        status = 'completed'
+        try:
+            with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+                conn.execute('BEGIN IMMEDIATE')
+                outcome = corrections.run_cleanup(
+                    conn, operation_id, history_path=_history_path(ctx),
+                    owner_db=ctx.owner_db)
+                status = outcome['status']
+                if outcome['targets']:
+                    receipt = dict(receipt)
+                    receipt['status'] = status
+                    receipt['cleanup_targets'] = outcome['targets']
+        except sqlite3.OperationalError:
+            # 清理库忙/不可写：命令已提交，如实报待处理；重试端点推进。
+            status = 'cleanup_pending'
+            receipt = dict(receipt, status='cleanup_pending')
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        if status == 'cleanup_pending':
+            response.status_code = 202
+        elif status == 'cleanup_failed':
+            receipt = dict(receipt, status='cleanup_failed')
+        else:
+            receipt = dict(receipt, status='completed')
+        return receipt
+
+    def _receipt_response(row, response, ctx):
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                receipt = _present_operation(conn, row)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        if receipt['status'] == 'cleanup_pending':
+            response.status_code = 202
+        return receipt
+
+    def _present_operation(conn, row):
+        receipt = corrections.receipt_payload(row)
+        pending = conn.execute(
+            "SELECT COUNT(*) FROM review_correction_purge_queue WHERE operation_id=? "
+            "AND state IN ('pending','failed')", (row['operation_id'],)).fetchone()[0]
+        if pending and receipt['status'] == 'completed':
+            # 重启/中断后如实显示待处理（不假装已完成）。
+            receipt['status'] = 'cleanup_pending'
+            receipt['cleanup_targets'] = [target['target_kind'] + ':' + target['target_id']
+                                          for target in conn.execute(
+                "SELECT target_kind,target_id FROM review_correction_purge_queue "
+                "WHERE operation_id=? AND state IN ('pending','failed') ORDER BY seq",
+                (row['operation_id'],))]
+        return receipt
+
+    def _revalidate_cleanup(conn, operation_id):
+        """清理前重验引用：同摘要共享载荷 / 目标文件已不可定位 → 阻碍列表。"""
+        blocked = []
+        for target in conn.execute(
+                "SELECT target_kind,target_id FROM review_correction_purge_queue "
+                "WHERE operation_id=? AND state IN ('pending','failed') ORDER BY seq",
+                (operation_id,)):
+            if target['target_kind'] != 'history_blob':
+                continue
+            history_id, file_index = target['target_id'].split(':', 1)
+            row = conn.execute(
+                'SELECT f.batch_id,f.file_index,f.digest FROM workflow_import_files f '
+                'JOIN workflow_import_batches b ON b.id=f.batch_id '
+                'WHERE b.history_id=? AND f.file_index=?',
+                (history_id, int(file_index))).fetchone()
+            if row is None:
+                blocked.append(target['target_id'])
+                continue
+            shared = corrections._shared_payload_files(
+                conn, history_id, row[2], exclude={(row[0], int(row[1]))})
+            if shared:
+                blocked.append(target['target_id'])
+        return blocked
+
+
+def corrections_history_path(task_dir) -> str:
+    """独立原件库路径（与 main._import_history_db 同口径）。"""
+    from pathlib import Path
+    return str(Path(task_dir) / 'import_history.sqlite3')
 
 
 def _has_more(conn, batch_id, last_item, file_id, disposition, q) -> bool:
-    """下一页探测：用同一排序键取 limit+1 条即知有无更多。
-
-    ``occurrence_rows`` 的条数上限由调用方给出，因此这里按剩余量再查一次。
-    """
     rows = review_identity.occurrence_rows(
         conn, batch_id, file_id=file_id, disposition=disposition, q=q,
         limit=1, after=[last_item['_file_index'], last_item['row_index'],
