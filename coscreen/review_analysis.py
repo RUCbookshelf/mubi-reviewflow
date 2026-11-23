@@ -11,10 +11,11 @@ import math
 import sys
 from collections import Counter
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from coscreen.db import _add_column_if_missing, _connect
+from coscreen import review_report_links as link_mod
 from coscreen.measure_registry import MEASURE_REGISTRY
 from coscreen.pool_compatibility import NON_DIRECTIONAL_MEASURES, require_compatible_effects
 
@@ -40,6 +41,10 @@ MEASURES = RATIOS | {"RD", "MD", "SMD", "FISHER_Z", "LOG_ROM", "PAIRED_OR", "PAI
 _W_SQUARE_OVERFLOW_LIMIT = math.sqrt(sys.float_info.max)
 # Below this SD, its square loses normal float precision before pooling.
 _SD_SQUARE_UNDERFLOW_LIMIT = math.sqrt(sys.float_info.min)
+
+#: 未显式给 ``links`` 元数据时的关系默认值（与旧布局读路径一致）。
+_DEFAULT_LINK_DETAILS = (link_mod.DEFAULT_ROLE, link_mod.DEFAULT_LOCATOR,
+                         link_mod.DEFAULT_BASIS)
 
 
 def binary_effect(events_t: int, total_t: int, events_c: int, total_c: int, measure: str) -> dict:
@@ -143,89 +148,187 @@ def _linked(conn, study_id: str, source_key: str) -> None:
         raise ValueError("source report must be linked to this study")
 
 
-def save_study(db: DbPath, study_id: str, label: str, reports: list[str]) -> None:
+def save_study(db: DbPath, study_id: str, label: str, reports: list[str], *,
+               links: list[dict] | None = None) -> None:
+    """全量保存一项研究的关系（报告不在 ``reports``/``links`` 即从本研究移除）。
+
+    ``links`` 为可选的逐关系元数据 ``{report_id, role, locator, basis}``；
+    未列出的报告按旧默认值（``role='primary'``、空 locator/basis）。一份报告
+    可以同时挂多项研究；从本研究移除只删 ``(study_id, zotero_key)`` 这一对，
+    不影响它在其他研究下的关系。
+    """
     study_id, label = study_id.strip(), label.strip()
     if not study_id or not label or not reports:
         raise ValueError("study id, label and at least one report are required")
     if len(set(reports)) != len(reports):
         raise ValueError("duplicate report key")
-    with closing(_connect(db)) as conn, conn:
-        for key in reports:
-            row = conn.execute("SELECT study_id FROM review_reports WHERE zotero_key=?", (key,)).fetchone()
-            if row and row[0] != study_id:
-                raise ValueError(f"report {key} already linked to another study")
-            article = conn.execute("SELECT is_duplicate_of FROM articles WHERE zotero_key=?", (key,)).fetchone()
-            if article is None or article[0] is not None:
-                raise ValueError(f"report {key} is missing or marked as duplicate")
-        old_keys = {row[0] for row in conn.execute(
-            "SELECT zotero_key FROM review_reports WHERE study_id=?", (study_id,))}
-        removed = old_keys - set(reports)
-        source_tables = ["review_effects", "review_rob", "review_dta_results",
-                         "review_qual_findings", "review_dose_curves"]
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_binary_arms'").fetchone():
-            source_tables.append("review_binary_arms")
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_network_studies'").fetchone():
-            source_tables.append("review_network_studies")
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_single_group_counts'").fetchone():
-            source_tables.append("review_single_group_counts")
-        for key in removed:
-            # 表名来自模块内固定枚举 → 逐条字面量选择（标识符不拼接）。
-            uses_result = False
-            for table in source_tables:
-                if table == "review_effects":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_effects WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_rob":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_rob WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_dta_results":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_dta_results WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_qual_findings":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_qual_findings WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_dose_curves":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_dose_curves WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_binary_arms":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_binary_arms WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_network_studies":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_network_studies WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_single_group_counts":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_single_group_counts WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
+    details = _link_details(reports, links)
+    with closing(_connect(db)) as conn:
+        # D1-51：布局升级是惰性的，由写入口触发（不碰 db._connect）。
+        # 失败抛出 ReviewReportsUpgradeError，绝不退回旧 SQL 继续写。
+        link_mod.ensure_composite(conn, db)
+        with conn:
+            for key in reports:
+                article = conn.execute("SELECT is_duplicate_of FROM articles WHERE zotero_key=?", (key,)).fetchone()
+                if article is None or article[0] is not None:
+                    raise ValueError(f"report {key} is missing or marked as duplicate")
+            existing = {row[0]: (row[1], row[2], row[3]) for row in conn.execute(
+                "SELECT zotero_key,role,locator,basis FROM review_reports WHERE study_id=?",
+                (study_id,))}
+            removed = set(existing) - set(reports)
+            pending = [(key, details.get(key, _DEFAULT_LINK_DETAILS)) for key in reports
+                       if existing.get(key) != details.get(key, _DEFAULT_LINK_DETAILS)]
+            study_row = conn.execute(
+                "SELECT label FROM review_studies WHERE id=?", (study_id,)).fetchone()
+            renamed = study_row is None or study_row[0] != label
+            if not removed and not pending and not renamed:
+                # 全等保存：零写入（库文件字节不变，含 schema）。
+                return
+            source_tables = ["review_effects", "review_rob", "review_dta_results",
+                             "review_qual_findings", "review_dose_curves"]
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_binary_arms'").fetchone():
+                source_tables.append("review_binary_arms")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_network_studies'").fetchone():
+                source_tables.append("review_network_studies")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_single_group_counts'").fetchone():
+                source_tables.append("review_single_group_counts")
+            for key in removed:
+                # 表名来自模块内固定枚举 → 逐条字面量选择（标识符不拼接）。
+                uses_result = False
+                for table in source_tables:
+                    if table == "review_effects":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_effects WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_rob":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_rob WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_dta_results":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_dta_results WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_qual_findings":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_qual_findings WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_dose_curves":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_dose_curves WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_binary_arms":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_binary_arms WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_network_studies":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_network_studies WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_single_group_counts":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_single_group_counts WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    else:
+                        hit = None
+                    if hit is not None:
+                        uses_result = True
+                        break
+                if uses_result:
+                    raise ValueError(f"report {key} is used by an analysis result; update that source first")
+            if renamed or _has_study_updated_at(conn):
+                if _has_study_updated_at(conn):
+                    conn.execute(
+                        "INSERT INTO review_studies(id,label,updated_at) VALUES (?,?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET label=excluded.label, "
+                        "updated_at=excluded.updated_at",
+                        (study_id, label, _utc_now()))
                 else:
-                    hit = None
-                if hit is not None:
-                    uses_result = True
-                    break
-            if uses_result:
-                raise ValueError(f"report {key} is used by an analysis result; update that source first")
-        conn.execute("INSERT INTO review_studies(id,label) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
-                     (study_id, label))
-        for key in removed:
-            conn.execute("DELETE FROM review_reports WHERE zotero_key=?", (key,))
-        for key in reports:
-            conn.execute("INSERT INTO review_reports(zotero_key,study_id) VALUES (?,?) ON CONFLICT(zotero_key) DO NOTHING",
-                         (key, study_id))
+                    conn.execute(
+                        "INSERT INTO review_studies(id,label) VALUES (?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET label=excluded.label",
+                        (study_id, label))
+            for key in removed:
+                # 只删这一对：同一报告在别的研究下的关系保持不变。
+                conn.execute("DELETE FROM review_reports WHERE study_id=? AND zotero_key=?",
+                             (study_id, key))
+            for key, (role, locator, basis) in pending:
+                conn.execute(
+                    "INSERT INTO review_reports(zotero_key,study_id,role,locator,basis,effective_version) "
+                    "VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(study_id,zotero_key) DO UPDATE SET "
+                    "role=excluded.role, locator=excluded.locator, basis=excluded.basis, "
+                    "effective_version=CASE WHEN review_reports.role<>excluded.role "
+                    "OR review_reports.locator<>excluded.locator "
+                    "OR review_reports.basis<>excluded.basis "
+                    "THEN review_reports.effective_version+1 ELSE review_reports.effective_version END",
+                    (key, study_id, role, locator, basis, link_mod.DEFAULT_EFFECTIVE_VERSION))
 
 
-def list_studies(db: DbPath) -> list[dict]:
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _has_study_updated_at(conn) -> bool:
+    """``review_studies.updated_at`` 是否已就位（旧库在升级前可能没有）。"""
+    return any(row[0] == "updated_at"
+               for row in conn.execute("SELECT name FROM pragma_table_info('review_studies')"))
+
+
+def _link_details(reports: list[str], links: list[dict] | None) -> dict[str, tuple[str, str, str]]:
+    """校验并归一化 ``links``（未知报告/重复/非法 role 一律 ValueError）。"""
+    known = set(reports)
+    details: dict[str, tuple[str, str, str]] = {}
+    for item in links or []:
+        if not isinstance(item, dict):
+            raise ValueError("link entries must be objects")
+        report_id = item.get("report_id")
+        if not isinstance(report_id, str) or not report_id:
+            raise ValueError("link report_id is required")
+        if report_id not in known:
+            raise ValueError(f"link report {report_id} is not in reports")
+        if report_id in details:
+            raise ValueError(f"duplicate link for report {report_id}")
+        role = item.get("role") or link_mod.DEFAULT_ROLE
+        if role not in link_mod.LINK_ROLES:
+            raise ValueError(f"link role must be one of {sorted(link_mod.LINK_ROLES)}")
+        locator = item.get("locator") or ""
+        basis = item.get("basis") or ""
+        if not isinstance(locator, str) or not isinstance(basis, str):
+            raise ValueError("link locator/basis must be strings")
+        details[report_id] = (role, locator.strip(), basis.strip())
+    return details
+
+
+def list_studies(db: DbPath, *, include_archived: bool = True) -> list[dict]:
+    """研究图：每项 ``reports[]``（在用报告）与 ``links[]``（逐关系元数据）。
+
+    ``include_archived=False`` 时归档报告从 ``links[]`` 与 ``reports[]`` 同时
+    剔除；``True`` 时 ``links[]`` 含归档项并标 ``lifecycle_state='archived'``，
+    而 ``reports[]`` 始终只含在用报告（D1-46）。
+    """
+    archived = _archived_report_keys(db)
     with closing(_connect(db)) as conn:
         studies = conn.execute("SELECT id,label FROM review_studies ORDER BY id").fetchall()
-        return [{"id": sid, "label": label, "reports": [r[0] for r in conn.execute(
-            "SELECT zotero_key FROM review_reports WHERE study_id=? ORDER BY zotero_key", (sid,))]}
-            for sid, label in studies]
+        grouped: dict[str, list[dict]] = {}
+        for item in link_mod.links(conn):
+            entry = dict(item)
+            entry["lifecycle_state"] = "archived" if entry["report_id"] in archived else "live"
+            grouped.setdefault(entry["study_id"], []).append(entry)
+    result = []
+    for sid, label in studies:
+        items = grouped.get(sid, [])
+        live = [entry for entry in items if entry["lifecycle_state"] != "archived"]
+        result.append({"id": sid, "label": label,
+                       "reports": [entry["report_id"] for entry in live],
+                       "links": items if include_archived else live})
+    return result
+
+
+def _archived_report_keys(db: DbPath) -> set[str]:
+    """B2 归档投影（只调用，不改 ``review_corrections``）。"""
+    from coscreen import review_corrections as corrections  # 延迟导入避免环
+
+    return corrections.archived_report_keys_for(db)
 
 
 def coding_summary(db: DbPath, dimension_id: int, kind: str = "categorical") -> dict:
