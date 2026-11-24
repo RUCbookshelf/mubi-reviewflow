@@ -1467,6 +1467,7 @@ custom_frontend/import_review_updates.js,b75004643690fd3614f2fea933ea83d4d2ecb08
 custom_frontend/index.html,0da72fd18dbceed6a36e952d1ef16f247d5ce7aa,1840733,refs/tags/v2.0.3,frontend,focused-scan,out/product-audit/resumed-20261122/terra-index-boot-chronology-evidence.json
 custom_frontend/index.html,107ea1379ef7a3f6aa3b761f958ea1e4900df102,2015966,refs/remotes/origin/maintenance/2.1.6-20261114,frontend,focused-review,out/product-audit/frontend-historical-evidence.json
 custom_frontend/index.html,1454cbb013767325de241018de1c83bd6766bd70,2021538,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,frontend,focused-review,out/product-audit/root-586655c-reviewed.json
+custom_frontend/index.html,16848237dea2bddfc6380f1d4a1a60c7c61f9c6a,2022053,candidate@dbee137f7804579c7a31e6d3efdc4871428c898d,frontend,focused-review,out/product-audit/resumed-20261125/dose-cache-token/targeted.log
 custom_frontend/index.html,31f7fdffda84fcc11e8d80f4ce47e2012374dabb,1863643,refs/tags/v2.0.5.1,frontend,focused-scan,out/product-audit/resumed-20261122/terra-index-boot-chronology-evidence.json
 custom_frontend/index.html,3af7dc9031ea8f8959de8bbfc55003af37195a2d,1834021,refs/tags/v2.0.2,frontend,focused-scan,out/product-audit/resumed-20261122/terra-index-boot-chronology-evidence.json
 custom_frontend/index.html,56b205fca922f618287246274aae9e1f1f00b046,1826590,refs/tags/v2.0.0,frontend,focused-review,out/product-audit/frontend-historical-evidence.json
