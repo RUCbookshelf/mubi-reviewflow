@@ -169,7 +169,11 @@
         family = '"RF Imported Font"';
       } else {
         const font = fonts.find(item => item.id === id); if (!font) throw new Error('unknown font');
-        await bundledFace(id); if (font.fallback) await bundledFace(font.fallback);
+        if (font.fallback) {
+          await Promise.all([bundledFace(id), bundledFace(font.fallback)]);
+        } else {
+          await bundledFace(id);
+        }
         family = '"' + font.family + '"' + (font.fallback ? ', "' + fonts.find(item => item.id === font.fallback).family + '"' : '');
       }
       if (job !== requestId) return;

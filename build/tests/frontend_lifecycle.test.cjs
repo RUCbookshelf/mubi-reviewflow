@@ -91,3 +91,64 @@ test('keyword highlighting keeps missing-abstract feedback translatable and rese
     else {assert.equal(nodes.abstract.children[0].attrs.text,'en:（无摘要）');assert.equal(nodes.abstract.children[0].attrs.translate,undefined);language='ko';context.restore(context.current);assert.equal(nodes.abstract.children[0].attrs.text,'ko:（无摘要）');}
   }
 });
+
+function typographyScene() {
+  const loads = [], choices = new Map(), styles = new Map();
+  const root = {
+    dataset: {},
+    removeAttribute: () => { delete root.dataset.rfFont; },
+    style: { setProperty: styles.set.bind(styles), removeProperty: styles.delete.bind(styles) },
+  };
+  const context = {
+    document: { documentElement: root, getElementById: () => null, addEventListener() {},
+      dispatchEvent() {}, fonts: { add() {} } },
+    localStorage: { getItem: choices.get.bind(choices), setItem: choices.set.bind(choices),
+      removeItem: choices.delete.bind(choices) },
+    MutationObserver: class { observe() {} },
+    CustomEvent: class {},
+    FontFace: class {
+      constructor(family) { this.family = family; }
+      load() {
+        const completion = deferred();
+        loads.push({ family: this.family, ...completion });
+        return completion.promise;
+      }
+    },
+  };
+  context.window = context;
+  vm.runInNewContext(fs.readFileSync(path.join(repo, 'custom_frontend/typography-settings.js'), 'utf8'), context);
+  return { typography: context.RFTypography, loads, choices, styles, root };
+}
+
+test('bundled typeface and fallback load together and commit together', async () => {
+  const s = typographyScene();
+  const selected = s.typography.select('inter');
+  assert.deepEqual(s.loads.map(load => load.family), ['RF Inter', 'RF Noto Sans SC']);
+  s.loads[0].resolve();
+  await settle();
+  assert.equal(s.typography.selected, 'default');
+  assert.equal(s.choices.size, 0);
+  s.loads[1].resolve();
+  await selected;
+  assert.equal(s.root.dataset.rfFont, 'inter');
+  assert.equal(s.choices.get('rf_typography_choice_v1'), 'inter');
+  assert.equal(s.styles.get('--rff-selected-family'), '"RF Inter", "RF Noto Sans SC", sans-serif');
+});
+
+test('failed or superseded fallback loading leaves the current choice intact', async () => {
+  for (const fails of [true, false]) {
+    const s = typographyScene();
+    const loading = s.typography.select('source-serif');
+    assert.equal(s.loads.length, 2);
+    if (fails) s.loads[1].reject(Error('missing fallback'));
+    else {
+      await s.typography.select('default');
+      s.loads[1].resolve();
+    }
+    s.loads[0].resolve();
+    await loading;
+    assert.equal(s.typography.selected, 'default');
+    assert.equal(s.root.dataset.rfFont, undefined);
+    assert.equal(s.choices.size, 0);
+  }
+});
