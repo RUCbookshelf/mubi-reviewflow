@@ -75,3 +75,9 @@ Windows x64 和 Linux x64 从 `42da67f02e4771f07cfda785204f933de157581a` 重新�
 WSL Ubuntu 使用 `42da67f` 的源码和运行依赖，通过隔离的 systemd 用户服务和 nginx TLS 验证健康接口与工作区入口。客户端验证了本次生成证书的信任和主机名。该结果对应当前部署启动与 TLS 接入，团队角色 HTTP 证据见前一节。成品及部署证据在 `out/product-audit/resumed-20261125/42da67f/`。
 
 `df04cf62c552e3a5c7fa60d6583782ba10888251` 只改动 Linux 构建及其回归测试。正式构建入口生成 166,644,216 字节的 Linux x64 AppImage，SHA-256 为 `7349e9a9b25215c01e5dae5398f1e8cc8e5a81e5c08615908bc630e98e005b18`。在断网容器通过同一实际工作流，包含改名重传后的 CSV、旧包恢复及编码字段身份。成品位于 `D:/rf-audit-task-visibility-20261125/df04cf6/ReviewFlow-x86_64.AppImage`，原始运行记录在 `out/product-audit/resumed-20261125/df04cf6/`。裁剪范围和实测字节见[性能与成品体积](performance.md)。
+
+## 剂量反应存储修补后的 Linux 复验
+
+`65d7c7e` 从提交归档重新构建，Linux x64 AppImage 为 166,644,216 字节，SHA-256 为 `a7d063064b90db4a712c6664d1a555904ffdf8ed734bbab8ef40023c42cbd38c`。在断网容器复验 Cairo 栅格化、常规工作流、旧包恢复，并通过成品 HTTP 验证六种异常存储值下的曲线列表、线性合成、非线性合成及 CSV 导出。CSV 保留被排除的记录编号和参与计算的研究来源定位。此成品早于 `9ea6ca2` 的图表提示修补。
+
+成品位于 `D:/rf-audit-task-visibility-20261125/65d7c7e/ReviewFlow-x86_64.AppImage`。构建、校验和及原始日志存于 `out/product-audit/resumed-20261125/analysis-read-and-grouping/linux-65d7c7e/`。
