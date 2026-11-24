@@ -403,7 +403,23 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertEqual(row, ("requires_review",),
                          "只依赖 S2 的运行须经 aliases 归到 S1 后被重新标记")
 
-    def test_remove_linked_report_with_analysis_is_blocked(self):
+    def test_work_counts_counts_dependencies_and_requires_review(self):
+        """§3.4：报告在依赖表有行、或所在研究有待复核运行，都算「有工作」。"""
+        from coscreen import review_workflow as workflow
+        # 先造出依赖行与 requires_review 标记（run 已由 setUp 建好）。
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_run_review_status("
+                "run_id,status,marked_at,reason,cleared_at,cleared_by,operation_id) "
+                "VALUES(?, 'requires_review', 't', 'studies_merged', '', '', 'op')",
+                (self.run_id,))
+        with closing(workflow.connect(self.db)) as conn:
+            counts = corrections.work_counts(conn, "R1")
+            self.assertTrue(corrections.has_work(conn, "R1"))
+        self.assertGreaterEqual(counts.get("run_dependency", 0), 1)
+        self.assertGreaterEqual(counts.get("run_requires_review", 0), 1)
+
+
         """移除有分析数据的报告：预览列依赖、未给处置则 can_commit:false。"""
         preview = self.preview(self.base, {
             "kind": "edit_study_links", "scope": {"study_id": "S1"},
