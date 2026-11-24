@@ -2660,6 +2660,38 @@ def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
     return _task_payload(info)
 
 
+def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
+                                   user: dict) -> set[str]:
+    """活动视图用的归档报告键（服务器模式下成员视角读属主库）。
+
+    IRL-1 B2/D1-32/F-E：归档标记只写属主库，团队成员的库永远空集——
+    成员视角必须按**属主库**的归档键过滤。读失败 = 未知：本函数抛
+    503 ``storage_unavailable``，绝不静默当作无归档（否则归档报告会被
+    放回一个仍可写入的活动视图）。
+
+    ``list_articles`` 与 ``coding_queue_ep`` 此前各有一段逐字相同的「解析
+    属主库 → 读归档键 → 译 503」；抽到此处后两个端点共用同一份口径
+    （纯重构：同样的 503 载荷、同样的 ``message_key``，行为不变）。
+    """
+    from coscreen import review_corrections as _corrections
+    try:
+        if _server_mode():
+            owner = collaboration_mod.get_owner(_collaboration_store(info),
+                                                task_id=info.task_id)
+            if owner is not None and owner["owner_user_id"] != user["user_id"]:
+                source = info.dir / (
+                    f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
+            else:
+                source = db
+        else:
+            source = db
+        return _corrections.archived_report_keys_for(source)
+    except _corrections.ArchiveUnavailable as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
+
+
 def _collaboration_store(info: tasks_mod.TaskInfo) -> Path:
     path = collaboration_mod.shared_store_path(info.dir)
     if not is_within(path, info.dir):
@@ -4342,22 +4374,7 @@ def list_articles(
     # 仍经批次 occurrence 详情可用）。归档标记只写属主库，团队成员的库永远
     # 空集——成员视角必须按**属主库**的归档键过滤。读失败 = 未知：返回可重试
     # 503 storage_unavailable，绝不静默当作无归档（否则归档报告被放回）。
-    from coscreen import review_corrections as _corrections
-    try:
-        if _server_mode():
-            owner = collaboration_mod.get_owner(_collaboration_store(info),
-                                                task_id=info.task_id)
-            if owner is not None and owner["owner_user_id"] != user["user_id"]:
-                _archive_source = info.dir / f"{tasks_mod.slugify_screener(owner['owner_username'])}.db"
-            else:
-                _archive_source = db
-        else:
-            _archive_source = db
-        _archived = _corrections.archived_report_keys_for(_archive_source)
-    except _corrections.ArchiveUnavailable as exc:
-        raise HTTPException(503, {"error_code": "storage_unavailable",
-                                  "message_key": "import_review.storage_unavailable",
-                                  "params": {}, "retryable": True}) from exc
+    _archived = _archived_report_keys_for_view(info, db, user)
     if _archived:
         articles = [a for a in articles if a.zotero_key not in _archived]
     review = db_mod.title_duplicate_review_progress(db)
@@ -6199,23 +6216,7 @@ def coding_queue_ep(task_id: str, screener: str | None = None,
     # 永远空集——成员视角必须读**属主库**的归档键。读失败 = 未知：返回可
     # 重试 503 storage_unavailable，绝不静默当作无归档（否则归档报告会被
     # 放回一个仍可写入的编码队列）。
-    from coscreen import review_corrections as _corrections
-    try:
-        if _server_mode():
-            owner = collaboration_mod.get_owner(_collaboration_store(info),
-                                                task_id=info.task_id)
-            if owner is not None and owner["owner_user_id"] != user["user_id"]:
-                _archive_source = info.dir / (
-                    f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
-            else:
-                _archive_source = db
-        else:
-            _archive_source = db
-        _archived = _corrections.archived_report_keys_for(_archive_source)
-    except _corrections.ArchiveUnavailable as exc:
-        raise HTTPException(503, {"error_code": "storage_unavailable",
-                                  "message_key": "import_review.storage_unavailable",
-                                  "params": {}, "retryable": True}) from exc
+    _archived = _archived_report_keys_for_view(info, db, user)
     if _archived:
         keys = [k for k in keys if k not in _archived]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
@@ -6319,12 +6320,18 @@ def analysis_studies(task_id: str,
             # D1-60：库里没有工作流状态表（legacy/未迁移库）→ 如实给 null
             # （此库没有版本追踪），不得 500、不得给静默空串。
             token = None
-    return {"context_version": token, "scope": scope,
-            "studies": analysis_mod.list_studies(db, include_archived=include_archived)}
+    try:
+        studies = analysis_mod.list_studies(db, include_archived=include_archived)
+    except corrections.ArchiveUnavailable as exc:
+        # D1-32「失败即关闭」：归档键读失败是**未知**，不是「没有归档」——
+        # 必须译成可重试 503，绝不把归档报告当成在用报告返回。
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+    return {"context_version": token, "scope": scope, "studies": studies}
 
 
 @app.post("/api/tasks/{task_id}/analysis/studies")
 def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(require_user)) -> dict:
+    from coscreen import review_corrections as corrections
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
         analysis_mod.save_study(
@@ -6339,7 +6346,12 @@ def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(requir
                                   "retryable": exc.code != report_links_mod.REASON_LAYOUT_CONFLICT}) from exc
     except ValueError as exc:
         raise _bad(exc) from exc
-    return {"studies": analysis_mod.list_studies(db)}
+    try:
+        return {"studies": analysis_mod.list_studies(db)}
+    except corrections.ArchiveUnavailable as exc:
+        # 保存已成功；读回态失败同样是「未知」——503 可重试，不让调用方
+        # 误以为研究图为空（D1-32 同一口径）。
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
 
 
 @app.get("/api/tasks/{task_id}/analysis/summary")

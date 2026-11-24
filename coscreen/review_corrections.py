@@ -351,6 +351,12 @@ def context_version(conn: sqlite3.Connection, task_dir: str | Path,
     ``token`` 在每次相关状态更新后变化（目录修订、owner 库版本、occurrence/
     候选/研究图/成员写）。``version``/``catalog_revision`` 供提交时条件推进。
     """
+    if not workflow.has_table(conn, 'workflow_state'):
+        # D1-60 根治法：库里没有工作流状态表（legacy 任务、未迁移库、只建
+        # 了分析域 schema 的库）没有版本追踪——如实给「不可用」
+        # （token/version/catalog_revision 全 None），绝不 500、绝不给静默
+        # 空串。空串会被乐观锁当成一个合法版本，掩盖「此库无版本追踪」。
+        return {'token': None, 'version': None, 'catalog_revision': None}
     row = conn.execute(
         'SELECT version,catalog_revision FROM workflow_state WHERE singleton=1').fetchone()
     version = int(row[0]) if row else 0

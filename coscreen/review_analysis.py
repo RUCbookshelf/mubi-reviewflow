@@ -304,8 +304,10 @@ def list_studies(db: DbPath, *, include_archived: bool = True) -> list[dict]:
     剔除；``True`` 时 ``links[]`` 含归档项并标 ``lifecycle_state='archived'``，
     而 ``reports[]`` 始终只含在用报告（D1-46）。
     """
-    archived = _archived_report_keys(db)
     with closing(_connect(db)) as conn:
+        # B3a 复审 N-4：复用本函数已打开的连接读归档键，不再每次多开一个
+        # 只读连接；读失败仍按 D1-32「失败即关闭」上抛 ArchiveUnavailable。
+        archived = _archived_report_keys(conn)
         studies = conn.execute("SELECT id,label FROM review_studies ORDER BY id").fetchall()
         grouped: dict[str, list[dict]] = {}
         for item in link_mod.links(conn):
@@ -322,11 +324,24 @@ def list_studies(db: DbPath, *, include_archived: bool = True) -> list[dict]:
     return result
 
 
-def _archived_report_keys(db: DbPath) -> set[str]:
-    """B2 归档投影（只调用，不改 ``review_corrections``）。"""
+def _archived_report_keys(conn: sqlite3.Connection) -> set[str]:
+    """B2 归档投影（只调用，不改 ``review_corrections``）。
+
+    N-4：在调用方**已打开**的连接上读（``review_corrections.
+    archived_report_keys`` 对缺表给空集）；任何读错误译成
+    :class:`review_corrections.ArchiveUnavailable`，遵循 D1-32「失败即
+    关闭」——绝不把读失败伪装成「没有归档」。
+    """
     from coscreen import review_corrections as corrections  # 延迟导入避免环
 
-    return corrections.archived_report_keys_for(db)
+    try:
+        return corrections.archived_report_keys(conn)
+    except sqlite3.OperationalError as exc:
+        raise corrections.ArchiveUnavailable(
+            'archived report keys unreadable: %s' % exc) from exc
+    except (sqlite3.Error, OSError) as exc:
+        raise corrections.ArchiveUnavailable(
+            'archived report keys unreadable: %s' % exc) from exc
 
 
 def coding_summary(db: DbPath, dimension_id: int, kind: str = "categorical") -> dict:
