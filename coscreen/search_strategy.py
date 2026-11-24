@@ -30,6 +30,8 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -192,6 +194,147 @@ CREATE TABLE IF NOT EXISTS search_strategy_migrations (
   migrated_at    TEXT NOT NULL,
   detail_json    TEXT NOT NULL DEFAULT '{}'
 );
+-- IRL-3 检索质检（M1–M4）：与策略同库，随 SCHEMA_VERSION=2 追加；旧版程序
+-- 打开时只是多跑一次幂等 DDL（见模块 docstring）。读端点须容忍表不存在。
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_sets (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT NOT NULL,
+  purpose          TEXT NOT NULL,
+  current_revision INTEGER NOT NULL DEFAULT 1,
+  created_by       TEXT NOT NULL DEFAULT '',
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_set_revisions (
+  set_id         INTEGER NOT NULL,
+  revision       INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  purpose        TEXT NOT NULL,
+  items_json     TEXT NOT NULL,
+  item_count     INTEGER NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  created_by     TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  PRIMARY KEY (set_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_runs (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  query_sha256         TEXT NOT NULL,
+  query_copy           TEXT NOT NULL,
+  set_id               INTEGER NOT NULL,
+  set_revision         INTEGER NOT NULL,
+  database             TEXT NOT NULL,
+  executed_at          TEXT NOT NULL,
+  limits_json          TEXT NOT NULL DEFAULT '{}',
+  export_name          TEXT NOT NULL DEFAULT '',
+  export_sha256        TEXT NOT NULL DEFAULT '',
+  export_bytes         INTEGER NOT NULL DEFAULT 0,
+  completeness         TEXT NOT NULL,
+  counted_total        INTEGER,
+  search_run_id        TEXT,
+  summary_json         TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_by           TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_summaries (
+  run_id       INTEGER NOT NULL,
+  revision     INTEGER NOT NULL,
+  summary_json TEXT NOT NULL,
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (run_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_items (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id              INTEGER NOT NULL,
+  benchmark_item_id   TEXT NOT NULL,
+  revision            INTEGER NOT NULL DEFAULT 1,
+  match_state         TEXT NOT NULL,
+  index_status        TEXT NOT NULL,
+  report_id           TEXT NOT NULL DEFAULT '',
+  candidate_refs_json TEXT NOT NULL DEFAULT '[]',
+  evidence_json       TEXT NOT NULL DEFAULT '{}',
+  reason_code         TEXT NOT NULL DEFAULT '',
+  resolved_by         TEXT NOT NULL DEFAULT '',
+  resolved_at         TEXT NOT NULL DEFAULT '',
+  created_at          TEXT NOT NULL,
+  UNIQUE (run_id, benchmark_item_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_runs (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  sources_json  TEXT NOT NULL,
+  params_json   TEXT NOT NULL,
+  excluded_json TEXT NOT NULL DEFAULT '{}',
+  created_by    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_candidates (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id            INTEGER NOT NULL,
+  ordinal           INTEGER NOT NULL,
+  term              TEXT NOT NULL,
+  normalized        TEXT NOT NULL,
+  document_count    INTEGER NOT NULL,
+  occurrence_count  INTEGER NOT NULL,
+  variants_json     TEXT NOT NULL DEFAULT '[]',
+  source_hits_json  TEXT NOT NULL DEFAULT '[]',
+  missing_hits_json TEXT NOT NULL DEFAULT '[]',
+  controlled_source TEXT NOT NULL DEFAULT '',
+  verification      TEXT NOT NULL DEFAULT 'unverified'
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_reviews (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  author_user_id       INTEGER NOT NULL,
+  author_username      TEXT NOT NULL DEFAULT '',
+  mode                 TEXT NOT NULL,
+  reviewer_user_id     INTEGER NOT NULL,
+  reviewer_username    TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT 'draft',
+  checks_json          TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_events (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  review_id      INTEGER NOT NULL,
+  action         TEXT NOT NULL,
+  actor_user_id  INTEGER NOT NULL,
+  actor_username TEXT NOT NULL DEFAULT '',
+  actor_role     TEXT NOT NULL,
+  before_json    TEXT NOT NULL DEFAULT '{}',
+  after_json     TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS search_quality_bsetrev_idx
+  ON search_quality_benchmark_set_revisions (set_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_idx
+  ON search_quality_run_items (run_id, benchmark_item_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_state_idx
+  ON search_quality_run_items (run_id, match_state);
+CREATE INDEX IF NOT EXISTS search_quality_runs_strategy_idx
+  ON search_quality_runs (strategy_id, strategy_version);
+CREATE INDEX IF NOT EXISTS search_quality_press_events_idx
+  ON search_quality_press_events (review_id, created_at);
+-- IRL-3 整改（D3-16）：每次回测运行时解析结果集的记录身份。人工把条目改成
+-- matched 时，证据必须命中这里的某条记录；基准条目自身的标识永远不入选。
+CREATE TABLE IF NOT EXISTS search_quality_run_records (
+  run_id     INTEGER NOT NULL,
+  record_ref TEXT NOT NULL,
+  doi        TEXT NOT NULL DEFAULT '',
+  pmid       TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (run_id, record_ref)
+);
+CREATE INDEX IF NOT EXISTS search_quality_run_records_idx
+  ON search_quality_run_records (run_id, doi);
 """
 
 #: 不可变防线（触发器）：内容列禁改禁删；定稿/历史禁删、禁回草稿。
@@ -270,9 +413,13 @@ def connect(path: str | Path, *, readonly: bool = False,
     return conn
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _SCHEMA_MARKER_KEY = "schema_version"
+#: 升级前可验证备份的留痕键（D3-18：仓库既有「.bak + SHA-256 双向校验」模式）。
+_SCHEMA_BACKUP_PATH_KEY = "schema_backup_path"
+_SCHEMA_BACKUP_SHA_KEY = "schema_backup_sha256"
+_SCHEMA_BACKUP_FROM_KEY = "schema_backup_from_version"
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -290,6 +437,257 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         _meta_set(conn, _SCHEMA_MARKER_KEY, str(SCHEMA_VERSION))
     except sqlite3.DatabaseError as exc:
         raise SearchStrategyError("storage_unavailable", str(exc)) from exc
+
+
+def _backup_store_usable(path: Path) -> bool:
+    """备份是否可用：能只读打开、含表、``PRAGMA quick_check`` 通过。
+
+    与 ``coscreen/import_sources.py`` 的 ``_backup_usable`` 同口径（本模块内
+    自持一份，不跨模块引用私有函数）：0 字节、截断、垃圾字节一律 False。
+    """
+    try:
+        if path.stat().st_size <= 0:
+            return False
+        uri = path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        try:
+            tables = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+            ).fetchone()[0]
+            integrity = conn.execute("PRAGMA quick_check").fetchone()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+    return tables > 0 and bool(integrity) and integrity[0] == "ok"
+
+
+def _copy_verify_to_temp(source: Path, conn: sqlite3.Connection,
+                         backup: Path) -> tuple[Path, str]:
+    """造一份**可验证**备份到独立临时名，返回 ``(temp_path, sha256)``。
+
+    先用字节复制（正常路径下与源文件逐字节一致，便于回滚与既有核对），
+    复制结果校验不过（并发写入/拷贝中断留下的不一致快照）再退回 SQLite
+    在线备份 API 重做一次。两者都不可验证才抛错——由调用方转成
+    ``storage_unavailable``，并且**不留下**任何正式备份名上的坏文件。
+    回退分支的连接必须显式 ``close()``：``Connection`` 的上下文管理器
+    ``__exit__`` 只提交不关闭，Windows 上未关闭的句柄会让后续
+    ``tmp.replace`` 抛 ``WinError 32``（N1-B）。
+    """
+    tmp = backup.with_name(f"{backup.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copyfile(source, tmp)
+        if not _backup_store_usable(tmp):
+            tmp.unlink()
+            target = sqlite3.connect(tmp, timeout=10.0)
+            try:
+                conn.backup(target)
+                target.commit()
+            finally:
+                target.close()
+        if not _backup_store_usable(tmp):
+            raise OSError("backup_verification_failed")
+        return tmp, _sha256_bytes(tmp.read_bytes())
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+#: 业务表清单（D3-30 来源校验的比对范围；全部是模块内 ``_SCHEMA`` 的字面量
+#: 表名，逐表用常量字面量 SQL 读取，无动态拼装）。``search_strategy_meta``
+#: 与 ``search_strategy_migrations`` 是版本/迁移簿记（旧版程序回写会改写
+#: marker），不属于用户数据，不参与比对。
+_BACKUP_BUSINESS_TABLES: tuple[tuple[str, str], ...] = (
+    ("search_strategies", "SELECT * FROM search_strategies"),
+    ("search_strategy_snapshots", "SELECT * FROM search_strategy_snapshots"),
+    ("search_quality_benchmark_sets",
+     "SELECT * FROM search_quality_benchmark_sets"),
+    ("search_quality_benchmark_set_revisions",
+     "SELECT * FROM search_quality_benchmark_set_revisions"),
+    ("search_quality_runs", "SELECT * FROM search_quality_runs"),
+    ("search_quality_run_summaries",
+     "SELECT * FROM search_quality_run_summaries"),
+    ("search_quality_run_items", "SELECT * FROM search_quality_run_items"),
+    ("search_quality_run_records", "SELECT * FROM search_quality_run_records"),
+    ("search_quality_term_runs", "SELECT * FROM search_quality_term_runs"),
+    ("search_quality_term_candidates",
+     "SELECT * FROM search_quality_term_candidates"),
+    ("search_quality_press_reviews",
+     "SELECT * FROM search_quality_press_reviews"),
+    ("search_quality_press_events",
+     "SELECT * FROM search_quality_press_events"),
+)
+
+_TABLES_LITERAL_SQL = (
+    "SELECT name FROM sqlite_master WHERE type='table'"
+    " AND name NOT LIKE 'sqlite_%'")
+
+
+def _rows_contained(b_rows: list, c_rows: list) -> bool:
+    """行多重集包含：排序后双指针，``b_rows`` 的每一行（含重复次数）都必须
+    出现在 ``c_rows`` 里（备份 ⊆ 当前）。"""
+    b_sorted = sorted(b_rows)
+    c_sorted = sorted(c_rows)
+    j = 0
+    total = len(c_sorted)
+    for value in b_sorted:
+        while j < total and c_sorted[j] < value:
+            j += 1
+        if j >= total or c_sorted[j] != value:
+            return False
+        j += 1
+    return True
+
+
+def _backup_rows_contained(backup: Path, conn: sqlite3.Connection) -> bool:
+    """既有备份的业务行是否全部仍存在于当前库且内容一致（D3-30 来源校验）。
+
+    只比对 :data:`_BACKUP_BUSINESS_TABLES` 里的表（按备份自己的列集投影后
+    比行多重集）；备份里有当前库没有的表/列、或读不出来，一律按外来处理
+    （宁可重取一份新备份，也不复用来路不明的文件）。
+    """
+    try:
+        bconn = sqlite3.connect(backup.resolve().as_uri() + "?mode=ro",
+                                uri=True, timeout=5.0)
+        try:
+            b_tables = {row[0] for row in bconn.execute(_TABLES_LITERAL_SQL)}
+            c_tables = {row[0] for row in conn.execute(_TABLES_LITERAL_SQL)}
+            if not b_tables <= c_tables:
+                return False
+            for table, sql in _BACKUP_BUSINESS_TABLES:
+                if table not in b_tables:
+                    continue
+                found = bconn.execute(sql).fetchall()
+                if not found:
+                    continue  # 备份里没有该表业务行：无需比对
+                b_cols = [d[0] for d in bconn.execute(sql).description]
+                c_cols = [d[0] for d in conn.execute(sql).description]
+                if not set(b_cols) <= set(c_cols):
+                    return False
+                c_index = [c_cols.index(col) for col in b_cols]
+                c_rows = [tuple(row[i] for i in c_index)
+                          for row in conn.execute(sql).fetchall()]
+                if not _rows_contained(found, c_rows):
+                    return False
+            return True
+        finally:
+            bconn.close()
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return False
+
+
+def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
+    """升级前留一份可验证备份（D3-18 / D3-24 / D3-30 / D3-31）。
+
+    规则（本模块内自持「可验证备份」口径）：
+
+    - 既有 ``<库名>.bak-v<旧版本>`` **可用且同源**（业务行全部仍存在于当前
+      库且内容一致，备份 ⊆ 当前，D3-30）→ 直接复用并记录实际路径与校验值；
+      **不**与当前源文件逐字节比对——旧版程序回写过库、或数据此后变化，都会
+      让两者合法地不同，拿字节比对判失败会把该任务的所有写路径永久 503
+      （T3-C 回归 N1）。
+    - 既有备份**不可用**（截断/垃圾）或**外来**（业务行不在当前库，D3-30）→
+      改名留底 ``.bak-vN.corrupt-<时间戳>`` / ``.bak-vN.foreign-<时间戳>``，
+      新备份写独立临时名、校验通过后 rename 到位，meta 记录实际路径与校验值。
+    - 版本标记不是合法整数（垃圾/外部改写）→ **不得静默跳过备份**（D3-31）：
+      按「未知旧版本」留 ``.bak-vunknown``，再跑幂等的完整升级自愈。
+    - 只有「因 I/O 原因造不出可验证备份」才失败（``storage_unavailable``）；
+      失败不留下正式名上的坏文件，条件消除后重试即可成功（不永久锁死）。
+
+    已在目标版本或库内没有版本标记（新建/空库）时不做任何事。
+    """
+    try:
+        current = _meta_get(conn, _SCHEMA_MARKER_KEY)
+    except sqlite3.DatabaseError:
+        return  # 空库/未初始化：没有需要保护的内容
+    if current is None or current == str(SCHEMA_VERSION):
+        return
+    try:
+        old_version = int(current)
+    except (TypeError, ValueError):
+        # D3-31：标记不可解析 → 按「未知旧版本」取备份，绝不静默跳过。
+        old_version = None
+    version_label = str(old_version) if old_version is not None else "unknown"
+    backup = path.with_name(f"{path.name}.bak-v{version_label}")
+    # (a) 既有备份可用且同源（备份 ⊆ 当前）→ 直接复用。
+    if (backup.is_file() and _backup_store_usable(backup)
+            and _backup_rows_contained(backup, conn)):
+        try:
+            backup_sha = _sha256_bytes(backup.read_bytes())
+        except OSError as exc:
+            raise SearchStrategyError("storage_unavailable",
+                                      f"schema_backup_failed: {exc}") from exc
+        _record_store_backup(conn, backup.name, backup_sha, version_label)
+        return
+    # (b) 不可用或外来：改名留底（尽力而为），避免被后续逻辑再次信任。
+    if backup.is_file():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        suffix = "corrupt" if not _backup_store_usable(backup) else "foreign"
+        corrupt = backup.with_name(f"{backup.name}.{suffix}-{stamp}")
+        try:
+            backup.replace(corrupt)
+        except OSError:
+            # 改名失败（占用/权限）时尝试删除；两条都失败也不阻断升级，
+            # 后面写临时名 + rename 会覆盖正式名。
+            try:
+                backup.unlink()
+            except OSError:
+                pass
+    # (b/c) 新备份：独立临时名 → 校验 → rename 到位；锁忙短暂重试。
+    tmp: Path | None = None
+    digest = ""
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            tmp, digest = _copy_verify_to_temp(path, conn, backup)
+            break
+        except (OSError, sqlite3.Error) as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.05 * (attempt + 1))
+    if tmp is None:
+        raise SearchStrategyError(
+            "storage_unavailable",
+            f"schema_backup_failed: {last_error}") from last_error
+    try:
+        try:
+            tmp.replace(backup)
+        except OSError as exc:
+            # 另一进程已先落名：它写的是同一库的一致快照，可接受。其余文件
+            # 系统错误（目录占位/权限/句柄占用）一律转结构化 503（N1-A，
+            # D3-24c/裁定：备份路径上的一切 FS 错误都可重试地失败）。
+            if not _backup_store_usable(backup):
+                raise SearchStrategyError(
+                    "storage_unavailable",
+                    f"schema_backup_failed: {exc}") from exc
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    if not _backup_store_usable(backup):
+        raise SearchStrategyError("storage_unavailable",
+                                  "schema_backup_failed: not_verifiable")
+    _record_store_backup(conn, backup.name, digest, version_label)
+
+
+def _record_store_backup(conn: sqlite3.Connection, name: str, sha: str,
+                         version_label: str) -> None:
+    """把升级前备份的实际文件名与校验值写进 meta（D3-18/D3-24 留痕）。
+
+    ``version_label`` 是备份名里的版本标记（``"1"``/``"2"``…，未知旧版本为
+    ``"unknown"``，D3-31）。
+    """
+    try:
+        _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, name)
+        _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, sha)
+        _meta_set(conn, _SCHEMA_BACKUP_FROM_KEY, version_label)
+    except sqlite3.DatabaseError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -322,6 +720,9 @@ def ensure_library(task_dir: str | Path, *, migrate_legacy: bool = True,
         return conn
     conn = connect(path, readonly=readonly)
     if not readonly:
+        # D3-18：既有库升级前先留可验证备份（本进程新建的库没有版本标记，
+        # 备份函数会直接返回，不会产生多余文件）。
+        _backup_store_before_upgrade(conn, path)
         _ensure_schema(conn)
     if migrate_legacy and not readonly:
         try:
@@ -1347,7 +1748,19 @@ def appendix_text(conn: sqlite3.Connection) -> str:
         if row["note"]:
             lines.append(f"备注：{row['note']}")
         lines.append("")
+        # IRL-3 M4（D3-4）：仅当该策略版本存在 PRESS 回执时才追加复核段；
+        # 无回执时输出与基线逐字节一致。旧库（v1，无质检表）在 helper 内
+        # 按零回执处理，绝不把附录导出从 200 变 503（设计 §8.4）。
+        lines += _appendix_receipt_lines(conn, row["id"], row["version"])
     return "\n".join(lines).strip() + "\n"
+
+
+def _appendix_receipt_lines(conn: sqlite3.Connection, strategy_id: int,
+                            version: int) -> list[str]:
+    """延后导入质检模块（避免 ``search_quality`` ↔ ``search_strategy`` 循环）。"""
+    from coscreen import search_quality as _quality
+
+    return _quality.appendix_receipt_lines(conn, int(strategy_id), int(version))
 
 
 def _csv_safe(value: object) -> object:
