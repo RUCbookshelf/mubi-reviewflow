@@ -1072,16 +1072,39 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
         self.assertIn("dependent_inputs_undeclared", body["review_reason"])
         self.assertEqual(body["cells"], [])
         preview = self.client.get(f"/api/tasks/{task_id}/analysis/manuscript/preview",
-                                  headers=headers)
+                                  headers=self.account["headers"])
         self.assertEqual(preview.status_code, 200, preview.text)
-        self.assertIn("待复核：同一样本的报告被挂在不同研究", preview.text,
+        markdown = preview.json()["markdown"]
+        self.assertIn("待复核：同一样本的报告被挂在不同研究", markdown,
                       "稿件合成节必须标待复核（其余节照常渲染）")
+        # D1-71/M-1：稿件 GRADE 节不得渲染成"看似正常"的表——Comments 列带待复核。
+        self.assertGreaterEqual(markdown.count("待复核"), 3,
+                                "合成节+Egger 节+GRADE 节至少三处待复核")
+        self.assertIn("待复核", markdown.split("Results: GRADE", 1)[-1],
+                      "稿件 GRADE 节必须带待复核（复审 M6 变异红）")
         grade = self.client.get(f"/api/tasks/{task_id}/analysis/grade/export",
-                                headers=headers)
+                                headers=self.account["headers"])
         self.assertEqual(grade.status_code, 200, grade.text)
-        row = grade.json()["assessments"][0]
+        gbody = grade.json()
+        row = gbody["assessments"][0]
         self.assertIsNone(row["n_studies"], "守卫命中的行研究数留空")
         self.assertIn("dependent_inputs_undeclared", row["review_note"])
+        # D1-71：行级 review_required + 原因码；SoF 行 Comments 列带待复核。
+        self.assertTrue(row["review_required"])
+        self.assertEqual(row["review_reason_code"], "dependent_inputs_undeclared")
+        self.assertTrue(any("待复核" in sof_row[-1] for sof_row in gbody["rows"]),
+                         f"GRADE SoF 行 Comments 列须带待复核：{gbody['rows']}")
+        sof_detail = self.client.post(f"/api/tasks/{task_id}/tables/sof",
+                                      json={"outcomes": [STRATUM[1]], "format": "csv",
+                                            "model": "fixed"},
+                                      params={"detail": 1},
+                                      headers=self.account["headers"])
+        self.assertEqual(sof_detail.status_code, 200, sof_detail.text)
+        hit_rows = [item for item in sof_detail.json()["rows"]
+                    if item.get("review_required")]
+        self.assertTrue(hit_rows, "守卫命中的 SoF 行必须带 review_required（D1-71）")
+        self.assertEqual(hit_rows[0]["review_reason_code"], "dependent_inputs_undeclared")
+        self.assertEqual(hit_rows[0]["cells"]["effect"], "")
 
     def test_derived_output_endpoints_clean_without_relations(self):
         """无关系时派生端点照常出表/出稿，无任何待复核标记（逐字节口径）。"""
@@ -1165,6 +1188,169 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
             [issue for issue in run.json()["input_snapshot"]["issues"]
              if issue["code"] == "relations_unreadable"],
             [{"code": "relations_unreadable", "severity": "warn", "rows": 1}])
+
+
+class TeamGuardEndpointMatrixTests(UserMixin, unittest.TestCase):
+    """D1-70：真实团队下**每一个**触守卫端点都读到属主库关系索引。
+
+    R3 前 main.py 内 20 个路由已传参，但独立路由模块（rosenberg/subgroup/
+    bayesian_robust）与 tables_api（SoF、判定采纳）未传——成员调这 5 处得
+    200/400 而非 409（复审 M10/M11 全绿即此缺口）。本矩阵在真实团队（属主
+    ≠成员、属主库确认关系、效应在成员库）下逐端点断言：计算端点 409；
+    派生端点 200 + 待复核标记。全量表见 REPORT-R4。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.owner = cls._register("tmx-own")
+        cls.member = cls._register("tmx-mem")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    def _team_with_guard_fixture(self) -> dict:
+        task = self.client.post("/api/tasks", json={"name": "b3c-tmx-" + uuid.uuid4().hex[:8]},
+                                headers=self.owner["headers"]).json()
+        task_id = task["task_id"]
+        invited = self.client.post(
+            f"/api/tasks/{task_id}/collaboration/invite",
+            json={"username": self.member["user"]["username"], "role": "coder"},
+            headers=self.owner["headers"])
+        self.assertEqual(invited.status_code, 201, invited.text)
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        slug = tasks_mod.slugify_screener
+        owner_db = info.dir / f"{slug(self.owner['user']['username'])}.db"
+        member_db = info.dir / f"{slug(self.member['user']['username'])}.db"
+        for db in (owner_db, member_db):
+            db_mod.init_db(db)
+            db_mod.upsert_articles(db, [Article(zotero_key=key, title=f"Report {key}")
+                                        for key in ("r1", "r2")], [])
+            analysis.save_study(db, "S1", "Study 1", ["r1"])
+            analysis.save_study(db, "S2", "Study 2", ["r2"])
+            analysis.save_effect(db, "S1", *STRATUM, "MD", 0.5, 0.2, "r1")
+            analysis.save_effect(db, "S2", *STRATUM, "MD", 0.6, 0.25, "r2")
+        # 属主库确认关系（actor='*' 共享行）+ 成员库一条 GRADE 评估行（grade/
+        # export 与稿件 GRADE 节的 404 门），comparison 与守卫命中的选层一致。
+        # meta-regression/subgroup 的维度存在性校验先于守卫 → 成员库补维度。
+        from coscreen import coding as coding_mod
+
+        coding_mod.add_dimension(str(member_db), "Year", "numeric", [])
+        _set_relations(str(owner_db),
+                       confirmed=[_link("L1", "r1", "r2", "sample", status="agreed")])
+        with closing(sqlite3.connect(str(member_db))) as conn, conn:
+            conn.execute(
+                "INSERT INTO grade_assessments(task_id,comparison,outcome,timepoint,"
+                "outcome_type,rob_downgrade,inconsistency_downgrade,indirectness_downgrade,"
+                "imprecision_downgrade,publication_bias_downgrade,large_effect_upgrade,"
+                "dose_response_upgrade,plausible_confounding_upgrade,signal_sources,"
+                "override_notes,assessor,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (task_id, STRATUM[0], STRATUM[1], STRATUM[2], "critical",
+                 "none", "none", "none", "none", "none", "none", "none", "none",
+                 "{}", "", "tester", "2026-01-01T00:00:00"))
+        return {"task_id": task_id, "owner_db": str(owner_db), "member_db": str(member_db)}
+
+    def test_every_guard_endpoint_reads_owner_relations_in_team_mode(self):
+        team = self._team_with_guard_fixture()
+        task_id = team["task_id"]
+        mem = self.member["headers"]
+        base = {"comparison": STRATUM[0], "outcome": STRATUM[1], "timepoint": STRATUM[2],
+                "measure": "MD"}
+        prior = {"mu_prior_family": "normal", "mu_prior_mean": 0.0,
+                 "mu_prior_scale": 1.0, "mu_prior_df": None,
+                 "tau_prior_family": "half_normal", "tau_prior_scale": 0.5,
+                 "tau_prior_df": None}
+        get_409 = {
+            "synthesis": {**base, "model": "fixed", "ci_method": "normal"},
+            "report": {**base, "model": "fixed", "ci_method": "normal", "format": "docx"},
+            "leave-one-out": {**base, "model": "fixed", "ci_method": "normal"},
+            "influence": {**base, "model": "fixed"},
+            "tau2/profile-interval": base,
+            "advanced/subgroup": {**base, "dimension_id": 1},
+            "advanced/cumulative": {**base, "dimension_id": 1, "model": "fixed"},
+            "publication-bias": {**base, "method": "rank_correlation"},
+            "publication-bias/pet-peese": base,
+            "network": {"outcome": STRATUM[1], "timepoint": STRATUM[2], "measure": "MD",
+                        "reference": "A"},
+            "grade/auto-suggest": {"comparison": STRATUM[0], "outcome": STRATUM[1],
+                                   "timepoint": STRATUM[2]},
+        }
+        post_409 = {
+            "runs": _spec(),
+            "bayesian/normal-meta": {**base, "mu_prior_mean": 0.0, "mu_prior_sd": 1.0,
+                                     "tau_prior_scale": 1.0},
+            "publication-bias/orwin": {**base, "target_effect": 0.0, "missing_effect": 0.0},
+            "publication-bias/trim-fill": {**base, "side": "left", "estimator": "L0",
+                                           "pooling_method": "FE"},
+            "publication-bias/rosenberg": {**base, "test": "z", "target_alpha": 0.05},
+            "subgroup-random": {**base, "dimension_id": 1, "tau2_policy": "pooled"},
+            "bayesian/robust-meta": {**base, "prior": prior},
+            "bayesian/prior-grid": {**base, "priors": [prior]},
+            "meta-regression/multiple": {**base, "moderators": [{"dimension_id": 1,
+                                                                 "kind": "continuous"}],
+                                         "ci_method": "normal"},
+            "risk-of-bias/sensitivity": {**base, "framework": "RoB 2",
+                                         "exclude_judgements": [sorted(analysis.ROB["RoB 2"][1])[0]],
+                                         "model": "fixed", "ci_method": "normal"},
+        }
+        results = {}
+        for path, params in get_409.items():
+            resp = self.client.get(f"/api/tasks/{task_id}/analysis/{path}",
+                                   params=params, headers=mem)
+            results[f"GET {path}"] = resp.status_code
+            self.assertEqual(resp.status_code, 409,
+                             f"GET {path}: {resp.status_code} {resp.text[:200]}")
+            self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared",
+                             f"GET {path}")
+        for path, body in post_409.items():
+            resp = self.client.post(f"/api/tasks/{task_id}/analysis/{path}",
+                                    json=body, headers=mem)
+            results[f"POST {path}"] = resp.status_code
+            self.assertEqual(resp.status_code, 409,
+                             f"POST {path}: {resp.status_code} {resp.text[:200]}")
+            self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared",
+                             f"POST {path}")
+        # --- 派生端点：200 + 待复核（D1-70 接线后团队口径与单用户一致）------
+        sof = self.client.post(f"/api/tasks/{task_id}/tables/sof",
+                               json={"outcomes": [STRATUM[1]], "format": "csv",
+                                     "model": "fixed"},
+                               params={"detail": 1}, headers=mem)
+        self.assertEqual(sof.status_code, 200, sof.text)
+        payload = sof.json()
+        hit_rows = [row for row in payload["rows"] if row.get("review_required")]
+        self.assertTrue(hit_rows, "守卫命中的 SoF 行必须带 review_required")
+        self.assertEqual(hit_rows[0]["review_reason_code"], "dependent_inputs_undeclared")
+        self.assertEqual(hit_rows[0]["cells"]["effect"], "", "受影响行效应格置空")
+        results["POST tables/sof"] = sof.status_code
+        grade = self.client.get(f"/api/tasks/{task_id}/analysis/grade/export",
+                                headers=mem)
+        self.assertEqual(grade.status_code, 200, grade.text)
+        gbody = grade.json()
+        self.assertTrue(gbody["assessments"][0]["review_required"])
+        self.assertEqual(gbody["assessments"][0]["review_reason_code"],
+                         "dependent_inputs_undeclared")
+        self.assertTrue(any("待复核" in row[-1] for row in gbody["rows"]),
+                         f"GRADE SoF 行 Comments 列须带待复核：{gbody['rows']}")
+        results["GET grade/export"] = grade.status_code
+        view = self.client.post(f"/api/tasks/{task_id}/analysis/sensitivity-view",
+                                json=base, headers=mem)
+        self.assertEqual(view.status_code, 200, view.text)
+        self.assertTrue(view.json()["review_required"])
+        results["POST sensitivity-view"] = view.status_code
+        preview = self.client.get(f"/api/tasks/{task_id}/analysis/manuscript/preview",
+                                  headers=mem)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        markdown = preview.json()["markdown"]
+        self.assertGreaterEqual(markdown.count("待复核"), 3,
+                                "稿件合成节+Egger 节+GRADE 节至少三处待复核")
+        grade_section = markdown.split("Results: GRADE", 1)[-1]
+        self.assertIn("待复核", grade_section, "稿件 GRADE 节必须带待复核（M6 变异红）")
+        results["GET manuscript/preview"] = preview.status_code
+        print("\nteam endpoint->status:", results)
 
 
 if __name__ == "__main__":

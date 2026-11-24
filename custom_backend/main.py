@@ -9015,7 +9015,7 @@ register_task_package_routes(app, require_user, _task_or_404, _task_visible_to,
 from custom_backend.tables_api import register_tables_routes
 register_tables_routes(app, require_user, _task_or_404, _task_visible_to, _screener_db,
                        SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, _arbitration_store,
-                       _arbitration_read_store)
+                       _arbitration_read_store, _guard_relations)
 
 # 2.1.5 W9：撤稿/更正关注（Crossref works 的 update-to/updated-by；显式手动
 # 触发、分批游标、两表落协作库可加幂等、出站仅配置的 Crossref base）。
@@ -9032,16 +9032,19 @@ for module_name, register_name, dependencies in [
       _team_trace_clear_entry, _team_trace_write_guard_entry)),
     ("study_intervals", "register_study_interval_routes", (app, require_user, _task_or_404)),
     ("nnt_view", "register_nnt_routes", (app, require_user, _task_or_404)),
-    ("rosenberg_view", "register_rosenberg_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("rosenberg_view", "register_rosenberg_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                     _guard_relations)),
     ("peters_view", "register_peters_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("network_ranking_view", "register_network_ranking_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
-    ("subgroup_view", "register_subgroup_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("subgroup_view", "register_subgroup_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                   _guard_relations)),
     ("paired_binary_entry", "register_paired_binary_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("summary_stats_entry", "register_summary_stats_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("survival_summary_entry", "register_survival_summary_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("dta_exploratory_lr", "register_dta_exploratory_lr_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("dose_arm_entry", "register_dose_arm_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
-    ("bayesian_robust_view", "register_bayesian_robust_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("bayesian_robust_view", "register_bayesian_robust_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                                 _guard_relations)),
     ("ipd_extended_view", "register_ipd_extended_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("coding_consensus_api", "register_coding_consensus_routes",
      (app, require_user, _task_or_404, _collaboration_store, _coding_authorize,
@@ -9501,9 +9504,18 @@ def grade_export(task_id: str,
         }
         if guard_note:  # D1-66：仅守卫命中的行附带待复核标记（无关系时逐字节不变）
             row_assessment["review_note"] = guard_note
+            row_assessment["review_required"] = True  # D1-71：行级标记 + 原因码
+            row_assessment["review_reason_code"] = "dependent_inputs_undeclared"
         assessments.append(row_assessment)
+    render_items = [dict(item) for item in assessments]
+    for item in render_items:
+        note = item.get("review_note")
+        if note:  # D1-71：受影响行在 Comments 列带待复核，不以正常行出现
+            item["comments"] = note
+            if item.get("override_notes"):
+                item["override_notes"] = note + "；" + str(item["override_notes"])
     try:
-        sof = grade_assessor.build_sof_table(assessments)
+        sof = grade_assessor.build_sof_table(render_items)
     except ValueError as exc:
         raise _bad(exc) from exc
     sof["n_assessments"] = len(assessments)
@@ -10896,17 +10908,17 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     signals = {}
                 if not isinstance(signals, dict):
                     signals = {}
+                grade_note = None  # 须在 try 之前初始化（修前在 except 后无条件复位=死代码）
                 try:
                     n_studies = len(analysis_mod.selected_effects(
                         db, record["comparison"], record["outcome"], record["timepoint"],
                         relation_index=relations))
                 except analysis_mod.DependentSynthesisInputs:
-                    # D1-66：GRADE 节逐行降级——研究数留空并标注，稿件照常出。
+                    # D1-66/D1-71：GRADE 节逐行降级——研究数留空并标待复核，稿件照常出。
                     n_studies = None
                     grade_note = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
                 except ValueError:
                     n_studies = None
-                grade_note = None
                 row_assessment = {
                     "comparison": record["comparison"], "outcome": record["outcome"],
                     "timepoint": record["timepoint"],
@@ -10926,8 +10938,15 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                 if grade_note:  # D1-66：仅守卫命中的行标待复核（无关系时逐字节不变）
                     row_assessment["grade_review_note"] = grade_note
                 assessments.append(row_assessment)
+            render_items = [dict(item) for item in assessments]
+            for item, raw in zip(render_items, assessments):
+                note = raw.get("grade_review_note")
+                if note:  # D1-71：受影响行在 Comments 列带待复核，不以正常行出现
+                    item["comments"] = note
+                    if item.get("override_notes"):
+                        item["override_notes"] = note + "；" + str(item["override_notes"])
             try:
-                sof = grade_assessor.build_sof_table(assessments)
+                sof = grade_assessor.build_sof_table(render_items)
             except ValueError:
                 sof = None
             grade = {"n_assessments": len(assessments), "sof": sof}

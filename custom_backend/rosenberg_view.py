@@ -15,7 +15,7 @@ class RosenbergIn(BaseModel):
     target_alpha: float = Field(strict=True, gt=0, lt=1, allow_inf_nan=False)
 
 
-def register_rosenberg_routes(app, require_user, task_or_404, screener_db, bad):
+def register_rosenberg_routes(app, require_user, task_or_404, screener_db, bad, guard_relations):
     @app.post('/api/tasks/{task_id}/analysis/publication-bias/rosenberg')
     def rosenberg(task_id: str, body: RosenbergIn, user: dict = Depends(require_user),
                   format: Literal['docx','pptx','csv','tex'] | None = None):
@@ -23,11 +23,14 @@ def register_rosenberg_routes(app, require_user, task_or_404, screener_db, bad):
         from coscreen.publication_bias import _MEASURES, _RATIO_MEASURES, _validated_rows
         from coscreen.rosenberg_fail_safe import rosenberg_fail_safe
 
-        path = screener_db(task_or_404(task_id), user['username'])
+        info = task_or_404(task_id)
+        path = screener_db(info, user['username'])
+        relations = guard_relations(info, path)  # D1-70：团队模式读属主库关系索引
         try:
             if body.measure not in _MEASURES:
                 raise ValueError('Choose a supported comparative effect or Fisher-z correlation for this diagnostic.')
-            rows = selected_effects(path, body.comparison, body.outcome, body.timepoint, body.measure)
+            rows = selected_effects(path, body.comparison, body.outcome, body.timepoint,
+                                    body.measure, relation_index=relations)
             effects, ses = _validated_rows(rows, body.measure)
             inputs = [{**row, 'effect': effect, 'se': se} for row, effect, se in zip(rows, effects, ses)]
             result = rosenberg_fail_safe(inputs, test=body.test, target_alpha=body.target_alpha,
