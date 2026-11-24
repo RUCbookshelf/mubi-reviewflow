@@ -17,6 +17,7 @@ import importlib
 import json
 import os
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -368,6 +369,75 @@ class MigrationUnitTests(unittest.TestCase):
         with closing(sqlite3.connect(db)) as conn:
             self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM review_reports").fetchone()[0], 1)
+
+    # --- 6b. 旧备份不得复用（B3a-C1 / D1-57）-----------------------------
+    def test_stale_backup_replaced_not_reused(self):
+        """旧备份 + 不同的旧布局库 → 升级后备份等于**该库**的升级前状态。
+
+        库文件可能被换成另一个旧布局副本（用户恢复旧备份、任务包回读既有
+        目录）；复用「已存在且可用」的旧备份会丢失本次升级真正的回退点。
+        """
+        db = legacy_db(self.tmp.name, keys=("A1", "A2"),
+                       studies=(("SA", "Study A"),), pairs=(("A1", "SA"), ("A2", "SA")))
+        analysis.save_study(db, "SA", "Study A", ["A1"])  # 首次升级：备份 = A
+        with closing(sqlite3.connect(str(backup_path(db)))) as conn:
+            self.assertEqual([row[0] for row in conn.execute(
+                "SELECT zotero_key FROM articles ORDER BY 1")], ["A1", "A2"])
+        # 把另一个旧布局库 B 放回同一路径（WAL/SHM 一并清掉再拷贝）。
+        other = legacy_db(self.tmp.name, keys=("B1", "B2", "B3"),
+                          studies=(("SB", "Study B"),),
+                          pairs=(("B1", "SB"), ("B2", "SB"), ("B3", "SB")))
+        checkpoint(other)
+        for suffix in ("", "-wal", "-shm"):
+            stale = Path(str(db) + suffix)
+            if stale.exists():
+                stale.unlink()
+        shutil.copyfile(other, db)
+        # 下一次写升级的是 B：备份必须替换为 B 的升级前内容（不再是 A）。
+        analysis.save_study(db, "SB", "Study B", ["B1", "B2"])
+        self.assertEqual(pk_columns(db), ["study_id", "zotero_key"])
+        self.assertTrue(backup_usable(db))
+        with closing(sqlite3.connect(str(backup_path(db)))) as conn:
+            self.assertEqual([row[0] for row in conn.execute(
+                "SELECT zotero_key FROM articles ORDER BY 1")], ["B1", "B2", "B3"])
+            self.assertEqual(sorted(conn.execute(
+                "SELECT zotero_key,study_id FROM review_reports").fetchall()),
+                [("B1", "SB"), ("B2", "SB"), ("B3", "SB")])
+            self.assertEqual(links_mod.layout(conn), links_mod.LAYOUT_SINGLE,
+                             "备份必须是 B 的旧布局升级前状态")
+
+    def test_backup_verification_failure_keeps_old_file(self):
+        """新备份校验失败：不得替换旧备份文件，本次升级失败（可重试）。"""
+        db = legacy_db(self.tmp.name, keys=("A1", "A2"),
+                       studies=(("SA", "Study A"),), pairs=(("A1", "SA"), ("A2", "SA")))
+        analysis.save_study(db, "SA", "Study A", ["A1"])
+        good_backup = backup_path(db).read_bytes()
+        other = legacy_db(self.tmp.name, keys=("B1",),
+                          studies=(("SB", "Study B"),), pairs=(("B1", "SB"),))
+        checkpoint(other)
+        for suffix in ("", "-wal", "-shm"):
+            stale = Path(str(db) + suffix)
+            if stale.exists():
+                stale.unlink()
+        shutil.copyfile(other, db)
+        with closing(db_mod._connect(db)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            with mock.patch.object(links_mod, "_backup_usable", lambda path: False):
+                with self.assertRaises(links_mod.ReviewReportsUpgradeError) as caught:
+                    links_mod.ensure_composite(conn, db)
+            self.assertEqual(caught.exception.code, "library_upgrade_failed")
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        # 旧备份文件原样保留（仍是可校验的 A 的升级前状态）；库仍是旧布局。
+        self.assertEqual(backup_path(db).read_bytes(), good_backup)
+        self.assertTrue(backup_usable(db))
+        self.assertEqual(pk_columns(db), ["zotero_key"])
+        # 重试（无注入）成功：升级完成，备份被替换为本次库的升级前状态。
+        with closing(db_mod._connect(db)) as conn:
+            links_mod.ensure_composite(conn, db)
+        self.assertEqual(pk_columns(db), ["study_id", "zotero_key"])
+        with closing(sqlite3.connect(str(backup_path(db)))) as conn:
+            self.assertEqual([row[0] for row in conn.execute(
+                "SELECT zotero_key FROM articles ORDER BY 1")], ["B1"])
 
     # --- 7. 失败即关闭 + 可重试 -----------------------------------------
     def test_external_view_fails_closed_without_changes(self):

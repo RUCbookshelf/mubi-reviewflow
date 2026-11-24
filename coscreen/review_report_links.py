@@ -171,14 +171,17 @@ def _backup_usable(path: Path) -> bool:
 
 
 def _verified_backup(db_path: Path) -> Path:
-    """持锁期间取可验证备份；已存在且可验证的备份直接复用。
+    """持锁期间**总是**取新备份，校验通过后原子替换旧备份文件（D1-57）。
 
-    第二个**只读**连接对同一文件做在线备份（同连接写事务内 ``backup()`` 会
-    死锁，本轮实测）。临时名写入并校验后才 ``replace``，半成品不冒充备份。
+    升级对每个库至多发生一次，不存在「需要复用」的场景：库文件可能被换成
+    另一个旧布局副本（用户恢复旧备份、任务包回读既有目录），复用旧备份会
+    让本次升级真正的回退点丢失。临时名写入并校验后才 ``replace``，半成品
+    不冒充备份；新备份校验失败时抛错并**保留旧文件**（本次升级失败即关
+    闭，可重试）。第二个**只读**连接对同一文件做在线备份（同连接写事务内
+    ``backup()`` 会死锁，本轮实测）；并发第二次进入在写锁内复检为复合后
+    提前返回，不会走到这里重复取备份。
     """
     backup = db_path.with_name(db_path.name + ".pre-review-reports-composite.bak")
-    if backup.is_file() and _backup_usable(backup):
-        return backup
     tmp = backup.with_name(backup.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         source = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro",
