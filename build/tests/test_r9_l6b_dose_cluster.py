@@ -256,25 +256,6 @@ class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
                          {row["study_id"]: row for row in dose_mod.list_curves(self.db)}
                          ["S2"]["contrasts"], "坏输入的保存失败不得污染既有好行")
 
-    def test_nonlinear_skips_corrupt_row_too(self):
-        """同一条坏行也不得 brick 非线性端点（与线性合成同一降级口径）。"""
-        db = _make_db("rf_r9_l6b_f376nl_",
-                      studies=(("S1", "R1"), ("S2", "R2"), ("S3", "R3"), ("S4", "R4")))
-        for study_id, key in (("S1", "R1"), ("S2", "R2"), ("S3", "R3"), ("S4", "R4")):
-            _save_simple_curve(db, study_id, key)
-        with _connect(db) as conn:
-            conn.execute("UPDATE review_dose_curves SET contrasts_json='{bad' WHERE study_id='S1'")
-        result = nl_mod.fit_nonlinear_dose_response(dose_mod.list_curves(db), [0.0, 1.0, 2.0])
-        self.assertEqual(["S1"], result["unreadable_studies"])
-        self.assertEqual(["S2", "S3", "S4"], [row["study_id"] for row in result["studies"]])
-
-    def test_nonlinear_with_insufficient_readable_curves_is_actionable(self):
-        with _connect(self.db) as conn:
-            conn.execute("UPDATE review_dose_curves SET contrasts_json='{bad'")
-        with self.assertRaises(ValueError) as caught:
-            nl_mod.fit_nonlinear_dose_response(dose_mod.list_curves(self.db), [0.0, 1.0, 2.0])
-        self.assertIn("S1, S2, S3", str(caught.exception))
-
     def test_http_survives_invalid_audit_json_values(self):
         client, headers, db_path, task = _http_task("r9l6b-invalid-audit-values")
         with closing(_connect(db_path)) as conn, conn:
@@ -340,21 +321,6 @@ class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
                 self.assertEqual(["S2", "S3", "S4"],
                                  [row["study_id"] for row in nonlinear.json()["studies"]])
                 self.assertIn("Table 2", export.text)
-
-    def test_http_get_and_post_survive_corrupt_row(self):
-        """端点级：GET 200（可见坏行）、POST 200 且返回列表照常。"""
-        client, headers, db_path, task = _http_task("r9l6b-f376")
-        for study_id, key in (("S1", "R1"), ("S2", "R2")):
-            response = client.post(f"/api/tasks/{task}/analysis/dose/curves", headers=headers,
-                                   json={"study_id": study_id, "outcome": "CVD",
-                                         "timepoint": "5y", "measure": "RR",
-                                         "reference_dose": 0.0, "dose_unit": "g/day",
-                                         "contrasts": [{"dose": 1.0, "estimate": 1.1},
-                                                       {"dose": 2.0, "estimate": 1.2}],
-                                         "covariance": [[0.01, 0.0], [0.0, 0.01]],
-                                         "source_key": key})
-            self.assertEqual(200, response.status_code, response.text[:300])
-        conn = sqlite3.connect(db_path)
 
     def test_nonlinear_skips_corrupt_row_too(self):
         """同一条坏行也不得 brick 非线性端点（与线性合成同一降级口径）。"""
