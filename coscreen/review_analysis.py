@@ -177,8 +177,16 @@ def save_study(db: DbPath, study_id: str, label: str, reports: list[str], *,
                 "SELECT zotero_key,role,locator,basis FROM review_reports WHERE study_id=?",
                 (study_id,))}
             removed = set(existing) - set(reports)
-            pending = [(key, details.get(key, _DEFAULT_LINK_DETAILS)) for key in reports
-                       if existing.get(key) != details.get(key, _DEFAULT_LINK_DETAILS)]
+            if links is None:
+                # D1-61：省略 links = 保留已存在关系的元数据（期望值 == 存量），
+                # 只同步报告集合；新挂的报告用旧默认值。显式传 links（含空表）
+                # 仍按原语义：未列出的报告复位为默认值。
+                desired = {key: existing[key] if key in existing else _DEFAULT_LINK_DETAILS
+                           for key in reports}
+            else:
+                desired = {key: details.get(key, _DEFAULT_LINK_DETAILS) for key in reports}
+            pending = [(key, desired[key]) for key in reports
+                       if existing.get(key) != desired[key]]
             study_row = conn.execute(
                 "SELECT label FROM review_studies WHERE id=?", (study_id,)).fetchone()
             renamed = study_row is None or study_row[0] != label
@@ -236,18 +244,13 @@ def save_study(db: DbPath, study_id: str, label: str, reports: list[str], *,
                         break
                 if uses_result:
                     raise ValueError(f"report {key} is used by an analysis result; update that source first")
-            if renamed or _has_study_updated_at(conn):
-                if _has_study_updated_at(conn):
-                    conn.execute(
-                        "INSERT INTO review_studies(id,label,updated_at) VALUES (?,?,?) "
-                        "ON CONFLICT(id) DO UPDATE SET label=excluded.label, "
-                        "updated_at=excluded.updated_at",
-                        (study_id, label, _utc_now()))
-                else:
-                    conn.execute(
-                        "INSERT INTO review_studies(id,label) VALUES (?,?) "
-                        "ON CONFLICT(id) DO UPDATE SET label=excluded.label",
-                        (study_id, label))
+            # review_studies.updated_at 已由 ensure_composite 补齐（复合布局必
+            # 有该列）；此前的两列兜底分支在产品路径不可达（N-5 删除）。
+            conn.execute(
+                "INSERT INTO review_studies(id,label,updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET label=excluded.label, "
+                "updated_at=excluded.updated_at",
+                (study_id, label, _utc_now()))
             for key in removed:
                 # 只删这一对：同一报告在别的研究下的关系保持不变。
                 conn.execute("DELETE FROM review_reports WHERE study_id=? AND zotero_key=?",
@@ -267,12 +270,6 @@ def save_study(db: DbPath, study_id: str, label: str, reports: list[str], *,
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _has_study_updated_at(conn) -> bool:
-    """``review_studies.updated_at`` 是否已就位（旧库在升级前可能没有）。"""
-    return any(row[0] == "updated_at"
-               for row in conn.execute("SELECT name FROM pragma_table_info('review_studies')"))
 
 
 def _link_details(reports: list[str], links: list[dict] | None) -> dict[str, tuple[str, str, str]]:

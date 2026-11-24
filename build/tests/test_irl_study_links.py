@@ -840,6 +840,67 @@ class StudyLinkTests(UserMixin, unittest.TestCase):
         self.assertEqual([item["report_id"] for item in archived], ["R2"])
 
 
+class SaveStudyLinksOmissionTests(unittest.TestCase):
+    """D1-61：``save_study`` 省略 ``links`` = 保留既有关系元数据，只同步报告集合。
+
+    修前：``links=None`` 时 ``details`` 为空，每条已存在的
+    ``(role,locator,basis)`` 都被当成变更 → 静默复位为默认值并把
+    ``effective_version`` +1（B3b 前端开始传 ``links`` 后，任何只回传
+    ``reports`` 的调用都会清空别的客户端填的元数据）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="rf_b3a_s3_")
+        self.addCleanup(self.tmp.cleanup)
+
+    def _seed(self, db: str) -> None:
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2"],
+                            links=[{"report_id": "R2", "role": "supplementary",
+                                    "locator": "App A", "basis": "companion"}])
+
+    def test_save_without_links_preserves_metadata_and_version(self):
+        db = legacy_db(self.tmp.name)
+        self._seed(db)
+        with closing(workflow.connect(db)) as conn:
+            first = links_mod.links(conn, "S1")
+        checkpoint(db)
+        before = file_hash(db)
+        # living_review / 旧客户端写法：只回传 reports，不传 links。
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2"])
+        with closing(workflow.connect(db)) as conn:
+            second = links_mod.links(conn, "S1")
+        self.assertEqual(first, second, "省略 links 不得改动任何关系行")
+        self.assertEqual([item["role"] for item in second], ["primary", "supplementary"])
+        self.assertEqual([item["locator"] for item in second], ["", "App A"])
+        self.assertEqual([item["basis"] for item in second], ["", "companion"])
+        self.assertEqual([item["effective_version"] for item in second], [1, 1],
+                         "元数据未变时 effective_version 不得 +1")
+        self.assertEqual(file_hash(db), before, "全等保存零写入")
+
+    def test_save_without_links_syncs_report_set_only(self):
+        db = legacy_db(self.tmp.name)
+        self._seed(db)
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2", "R3"])
+        with closing(workflow.connect(db)) as conn:
+            items = {item["report_id"]: item for item in links_mod.links(conn, "S1")}
+        self.assertEqual(items["R2"]["role"], "supplementary", "既有元数据保留")
+        self.assertEqual(items["R2"]["effective_version"], 1)
+        self.assertEqual(items["R3"]["role"], "primary", "新挂报告用默认值")
+        self.assertEqual(items["R3"]["effective_version"], 1)
+        self.assertEqual(sorted(items), ["R1", "R2", "R3"])
+
+    def test_explicit_empty_links_still_resets(self):
+        db = legacy_db(self.tmp.name)
+        self._seed(db)
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2"], links=[])
+        with closing(workflow.connect(db)) as conn:
+            items = {item["report_id"]: item for item in links_mod.links(conn, "S1")}
+        self.assertEqual(items["R2"]["role"], "primary",
+                         "显式传 links（含空表）仍按原语义：未列出的复位为默认值")
+        self.assertEqual(items["R2"]["locator"], "")
+        self.assertEqual(items["R2"]["effective_version"], 2)
+
+
 class ScopeTests(UserMixin, unittest.TestCase):
     """9. scope=shared|personal 的角色矩阵（真实建队）。"""
 
