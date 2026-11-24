@@ -19,7 +19,8 @@ from pathlib import Path
 
 from coscreen import db as articles_db, review_workflow as workflow
 from coscreen.dedup import (
-    _identity_doi, _key_merge_confirmed, _norm_doi, find_duplicates, is_journal_pattern_doi,
+    _identity_doi, _key_merge_confirmed, _norm_doi, _norm_title, find_duplicates,
+    is_journal_pattern_doi,
 )
 from coscreen.models import Article
 
@@ -415,6 +416,49 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             pending_dois.setdefault(doi, r)
     new_ids, conflicts, incoming_articles = [], [], []
     awaiting_ids: list[str] = []
+    #: 按题录内容判定的同报告 peers：库内活动代表 + 既有暂存代表 + 本批先前行。
+    #: 索引按「身份 DOI」与「规范化题名」两路预筛——分类函数只有这两类线索
+    #: 才可能给出 confirmed_duplicate/identity_conflict（弱相似不改变处置），
+    #: 因此预筛与全量两两比较等价，避免大库导入时 O(批×库) 的全表扫描。
+    #: 本批新行在写入后**增量并入同一索引**（D1-70）：此前每条 incoming 都
+    #: 重新 json.loads 全部先前行，同批分类是 O(n²) 解析，几千条批量导入要
+    #: 分钟级；并入索引后同批也是线性。
+    peers_by_doi: dict[str, list[tuple[tuple[str, str], Article]]] = {}
+    peers_by_title: dict[str, list[tuple[tuple[str, str], Article]]] = {}
+    #: 本批先前行按同样两路单独索引（D1-70）：按这两路增量并入与「逐行
+    #: 全量比较」等价（分类函数的决定性分支只看身份 DOI 与规范化题名），
+    #: 且保持「库内/既有暂存 peers 先看、本批 peers 后看」的原顺序。
+    batch_peers_by_doi: dict[str, list[tuple[int, tuple[str, str], Article]]] = {}
+    batch_peers_by_title: dict[str, list[tuple[int, tuple[str, str], Article]]] = {}
+    batch_peer_seq = 0
+
+    def _index_peer(ref, peer_article):
+        doi = _identity_doi(peer_article.doi)
+        if doi:
+            peers_by_doi.setdefault(doi, []).append((ref, peer_article))
+        title = _norm_title(peer_article.title)
+        if title:
+            peers_by_title.setdefault(title, []).append((ref, peer_article))
+
+    def _index_batch_peer(ref, peer_article):
+        """本批新行写入后增量入索引；序号保留批内原始顺序。"""
+        nonlocal batch_peer_seq
+        batch_peer_seq += 1
+        seq = batch_peer_seq
+        doi = _identity_doi(peer_article.doi)
+        if doi:
+            batch_peers_by_doi.setdefault(doi, []).append((seq, ref, peer_article))
+        title = _norm_title(peer_article.title)
+        if title:
+            batch_peers_by_title.setdefault(title, []).append((seq, ref, peer_article))
+
+    for row in rows:
+        if row['is_duplicate_of'] is None:
+            _index_peer(('active', row['zotero_key']), Article.from_dict(row))
+    for record in conn.execute('''SELECT * FROM workflow_source_records
+            WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL'''):
+        _index_peer(('record', record['id']),
+                    Article.from_dict(json.loads(record['article_json'])))
     used = set(by_key) | {r['staged_key'] for r in pending}
     for file_index, file in enumerate(files):
         sid, digest = file['source_id'], file['digest']
@@ -566,6 +610,56 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
                         outcome = 'identity_conflict'
                         conflicts.append(({('record', rid), ('record', key_priors[0]['id'])},
                                           'identity_conflict', prior_reasons, prior_fields))
+            # IRL-1 T1-E（D1-53 / I06）：键与 DOI 都没命中时，仍需**只按题录
+            # 内容**判定同一报告——CSV/Zotero/ERIC/更新检索的第二条记录各自
+            # 带不同的来源键，此前直接落 ``outcome='new'`` 并激活，与 RIS 的
+            # 「待核」是两套模型。这里对库内/既有暂存代表/本批先前行做一次
+            # 内容分类：强相似冲突 → 身份待核（不激活）；弱相似只作候选线索，
+            # 交给旧标题复核（E6），不改变激活。
+            if outcome == 'new':
+                hit_class, hit_reasons, hit_fields = 'distinct', [], []
+                hit_peer = None
+                peer_title = _norm_title(art.title)
+                peers = []
+                if doi_identity:
+                    peers.extend(peers_by_doi.get(doi_identity, []))
+                seen_keys = {ref for ref, _article in peers}
+                for ref, peer_article in peers_by_title.get(peer_title, []):
+                    if ref not in seen_keys:
+                        seen_keys.add(ref)
+                        peers.append((ref, peer_article))
+                # 本批先前行原样按写入顺序比较（旧实现是逐行 json.loads）；
+                # 索引命中集与「全部先前行」对可观察处置等价（分类函数只有
+                # 身份 DOI 与规范化题名两条决定性线索），弱相似候选不改变
+                # 处置。同一行同时命中两路时按序号去重，避免重复分类。
+                batch_hits: dict[int, tuple[tuple[str, str], Article]] = {}
+                if doi_identity:
+                    for seq, ref, peer_article in batch_peers_by_doi.get(doi_identity, []):
+                        batch_hits.setdefault(seq, (ref, peer_article))
+                for seq, ref, peer_article in batch_peers_by_title.get(peer_title, []):
+                    batch_hits.setdefault(seq, (ref, peer_article))
+                peers.extend(batch_hits[seq] for seq in sorted(batch_hits))
+                for peer_ref, peer_art in peers:
+                    cls, reasons, fields = identity.classify_content_pair(peer_art, art)
+                    if cls in ('identity_conflict', 'confirmed_duplicate'):
+                        hit_class, hit_reasons, hit_fields, hit_peer = cls, reasons, fields, peer_ref
+                        break
+                    if cls == 'broad_candidate' and hit_class == 'distinct':
+                        hit_class, hit_reasons, hit_fields, hit_peer = cls, reasons, fields, peer_ref
+                if hit_class == 'identity_conflict':
+                    outcome = 'identity_conflict'
+                    conflicts.append(({('record', rid), hit_peer}, 'identity_conflict',
+                                      hit_reasons, hit_fields))
+                    review_reasons = list(hit_reasons)
+                    review_fields = list(hit_fields)
+                elif hit_class == 'confirmed_duplicate':
+                    # 同 DOI 且题名/作者/类型/载体/卷期页全相容（E1）：确认为
+                    # 同一报告，沿用既有 exact_doi 链接语义。
+                    if hit_peer[0] == 'active':
+                        match_key, outcome = hit_peer[1], 'exact_doi'
+                    else:
+                        target, outcome = hit_peer[1], 'exact_staged'
+                    reason_codes = list(hit_reasons)
             staged_key = key
             if staged_key in used and match_key is None:
                 staged_key = 'staged-' + hashlib.sha256(f'{sid}:{digest}:{row_index}'.encode()).hexdigest()[:28]
@@ -611,6 +705,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
                  'staged_key': staged_key}
             pending_keys.setdefault(key, []).append(r)
             by_staged_key.setdefault(staged_key, r)
+            # 本批先前行增量并入分类索引（D1-70）：后行只需按身份 DOI /
+            # 规范化题名查表，不再逐行重解析前面的整批 JSON。
+            _index_batch_peer(('record', rid), Article.from_dict(data))
             if doi_identity:
                 pending_dois.setdefault(doi_identity, r)
     for refs, kind, reasons, fields in conflicts:

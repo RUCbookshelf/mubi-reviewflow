@@ -811,16 +811,22 @@ class CoverageRegression(Helpers, unittest.TestCase):
         """C-B4：M5/M8 变异——awaiting 行不得进入标题/模糊组。
 
         场景：已有一篇 active（JOUR/Journal A/2024），导入一条与之身份冲突的
-        THES 同题（→ awaiting），再导入一条 JOUR 同题但不同刊/年、带独立来源键
-        的新记录（→ 会成为标题/模糊组成员）。若 awaiting 过滤失效，awaiting
-        记录会被拉进 fuzzy/title 组（M5/M8 变异下实测如此）。
+        THES 同题（→ awaiting），再导入一条 JOUR 同题、带独立来源键、仅第一
+        作者不同的新记录（→ 弱相似，会成为标题/模糊组成员）。若 awaiting 过滤
+        失效，awaiting 记录会被拉进 fuzzy/title 组（M5/M8 变异下实测如此）。
+
+        第三条必须落在 D1-69 的弱相似轴上（仅作者不同）：类型/载体/年份任一
+        冲突都会被 T1-E 的统一内容分类判成 ``identity_conflict``（同题同作者
+        但不同刊 = 载体冲突 → 待核），那样第三条自己也会待核、不再产生标题组，
+        本用例就失去判别力（夹具空转）。断言本身未变。
         """
         task, base = self.new_task("irl-cb4")
         self.upload(base, "base.ris", ris("JOUR", "Awaiting group title", "Journal A",
                                           source_key="G0"))
         self.upload(base, "thes.ris", ris("THES", "Awaiting group title", "Journal A"))
         self.upload(base, "new.ris", ris("JOUR", "Awaiting group title", "Journal C",
-                                         source_key="G1", year="2019"))
+                                         authors="Okafor, Ada", source_key="G1",
+                                         year="2019"))
         awaiting = self.db_rows(
             task, "SELECT r.id FROM workflow_source_records r "
                   "JOIN workflow_import_occurrences o ON o.record_id=r.id "
