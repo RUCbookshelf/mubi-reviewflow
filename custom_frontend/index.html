@@ -6028,9 +6028,9 @@ async function connectEvents() {
   const token = AUTH_TOKEN, generation = eventsGeneration;
   let ticket = null;
   try {
-    /* U5-P12/R6-S4：先凭 Bearer 换 5 分钟一次性票据再连流——24h JWT 不再
-       进入 URL/反代访问日志/浏览器历史；换票失败（含会话过期 401）静默回退到轮询。 */
-    ticket = (await api('/api/events/ticket', {method: 'POST'})).ticket;
+    /* 先凭 Bearer 换短期一次性票据再连流，失败时回退到轮询。
+       后台连接握手直接走请求层，用户的保存和上传使用 api 的导航保护。 */
+    ticket = (await apiRequest('/api/events/ticket', {method: 'POST'})).ticket;
   } catch (_) { return; }
   if (generation !== eventsGeneration || AUTH_TOKEN !== token || !ticket) return;
   try {

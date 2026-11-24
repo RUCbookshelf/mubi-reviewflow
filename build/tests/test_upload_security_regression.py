@@ -1601,8 +1601,8 @@ class UploadSecurityTests(unittest.TestCase):
         # 24h JWT 不得再拼进 EventSource URL（U5-P12 的原始风险路径）
         self.assertNotIn("/api/events?token=", frontend)
         self.assertNotIn("events?token=' + encodeURIComponent", frontend)
-        # 先 POST 换票、再以一次性票据连流
-        self.assertIn("api('/api/events/ticket'", frontend)
+        # 后台 POST 换票走同一认证请求层，然后以一次性票据连流。
+        self.assertIn("apiRequest('/api/events/ticket', {method: 'POST'})", frontend)
         self.assertIn("/api/events?ticket=' + encodeURIComponent(ticket)", frontend)
         # 票据一次性：断线后不得沿用旧 URL 自动重连，必须整链换新票
         self.assertIn("source.onerror", frontend)
