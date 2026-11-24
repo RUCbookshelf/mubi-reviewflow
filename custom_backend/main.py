@@ -6241,6 +6241,7 @@ def analysis_studies(task_id: str,
     # 归档报告按 include_archived 过滤（reports[] 恒为在用报告）。
     from contextlib import closing
     from coscreen import review_corrections as corrections
+    from coscreen import review_workflow as workflow_mod
     ctx = app.state.review_workflow.context(task_id, user)
     owner_db = _coding_owner_db(ctx.info)
     if scope == "shared" and owner_db is not None and owner_db != ctx.actor_db:
@@ -6250,7 +6251,12 @@ def analysis_studies(task_id: str,
     else:
         db = ctx.actor_db
     with closing(db_mod._connect(db)) as conn:
-        token = corrections.context_version(conn, ctx.info.dir, owner_db or db)["token"]
+        if workflow_mod.has_table(conn, "workflow_state"):
+            token = corrections.context_version(conn, ctx.info.dir, owner_db or db)["token"]
+        else:
+            # D1-60：库里没有工作流状态表（legacy/未迁移库）→ 如实给 null
+            # （此库没有版本追踪），不得 500、不得给静默空串。
+            token = None
     return {"context_version": token, "scope": scope,
             "studies": analysis_mod.list_studies(db, include_archived=include_archived)}
 
@@ -6264,9 +6270,11 @@ def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(requir
             links=[item.model_dump() for item in body.links] if body.links else None)
     except report_links_mod.ReviewReportsUpgradeError as exc:
         # D1-51：库需升级但升级失败 → 结构化 503；绝不退回旧 SQL 静默成功。
+        # N-3：layout_conflict 须人工移除冲突对象，不可自动恢复 → 不可重试。
         raise HTTPException(503, {"error_code": "storage_unavailable",
                                   "message_key": "import_review.storage_unavailable",
-                                  "params": {"reason": exc.code}, "retryable": True}) from exc
+                                  "params": {"reason": exc.code},
+                                  "retryable": exc.code != report_links_mod.REASON_LAYOUT_CONFLICT}) from exc
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"studies": analysis_mod.list_studies(db)}

@@ -591,6 +591,63 @@ class HttpMigrationTests(UserMixin, unittest.TestCase):
         self.assertEqual(by_report["R1"]["role"], "primary")
 
 
+class LegacyContextVersionTests(UserMixin, unittest.TestCase):
+    """D1-60：legacy（无属主记录）任务首次读取 200，``context_version`` 为 null。
+
+    桌面模式（套件不设 ``REVIEWFLOW_MODE``）下，只有 ``task.json`` 的 legacy
+    任务第一次 ``GET /analysis/studies`` 时筛选库尚不存在：``context()``
+    legacy 分支不建库，``_connect`` 只建分析域 schema（无 ``workflow_state``）。
+    修前：``context_version`` 抛 ``no such table`` → 全局 500（基线 200）。
+    修后：无工作流状态表如实给 null（此库没有版本追踪），不得 500、不得给
+    静默空串；有属主的正常任务照旧给不透明串。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.account = cls._register("legacy")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    def _legacy_task(self) -> str:
+        task_id = "legacy-" + uuid.uuid4().hex[:8]
+        task_dir = Path(main_mod.DATA_DIR) / "tasks" / task_id
+        task_dir.mkdir(parents=True, exist_ok=True)
+        (task_dir / "task.json").write_text(
+            json.dumps({"task_id": task_id, "name": "legacy null ctx"}),
+            encoding="utf-8")
+        return task_id
+
+    def test_legacy_first_read_returns_null_context_version(self):
+        task_id = self._legacy_task()
+        headers = self.account["headers"]
+        first = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertIsNone(first.json()["context_version"],
+                          "无工作流状态表必须如实给 null（不是空串）")
+        self.assertEqual(first.json()["studies"], [])
+        second = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
+        self.assertEqual(second.status_code, 200, second.text)
+
+    def test_null_context_becomes_opaque_after_workflow_migrate(self):
+        task_id = self._legacy_task()
+        headers = self.account["headers"]
+        first = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertIsNone(first.json()["context_version"])
+        store_mod.migrate(str(Path(main_mod.DATA_DIR) / "tasks" / task_id /
+                              (tasks_mod.slugify_screener(
+                                  self.account["user"]["username"]) + ".db")))
+        after = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
+        self.assertEqual(after.status_code, 200, after.text)
+        self.assertTrue(after.json()["context_version"],
+                        "migrate 后该库有了版本追踪 → 不透明串")
+
+
 class StudyLinkTests(UserMixin, unittest.TestCase):
     """L01 / L04 结构 + include_archived（真实 HTTP + 真实库）。"""
 
