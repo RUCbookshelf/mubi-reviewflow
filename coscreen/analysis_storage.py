@@ -520,6 +520,11 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
             [row["result_id"] for row in rows],
         ).fetchall()
         review_analysis._reject_shared_recorded_design(recorded_designs)
+        # D1-49：标准独立综合输入守卫——与 selected_effects 读路径共用同一
+        # 判据函数（读写一致）。已确认共享关系跨研究 → DependentSynthesisInputs
+        # （HTTP 层译结构化 409）；私有建议只记 warn；无关系行为不变。
+        relations = review_analysis.report_relation_index(conn)
+        selection_issues = review_analysis.check_dependent_selected_inputs(relations, rows)
         versions = effect_versions(conn, [row["result_id"] for row in rows])
         article_fields = ("zotero_key", "title", "authors", "journal", "year", "doi", "url")
         source_articles = {}
@@ -553,11 +558,17 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
                     "algorithm_version": "legacy_inverse_variance_v1",
                     "result_selection": "selected_exact_stratum", "exclusion_rules": [],
                     "random_seed": None}
+        # D1-48：快照如实标出「选中却未给理由」的效应（附加字段，不阻止运行；
+        # 理由必填留给新前端，见 review_analysis 旁表说明）。
+        reasons = review_analysis.selection_reasons(conn)
+        selection_gaps = [row["result_id"] for row in rows if row["result_id"] not in reasons]
         snapshot = {"effects": versions, "source_articles": source_articles,
                     "n_effects": len(versions),
                     "n_studies": len(groups), "n_clusters": n_clusters,
                     "cluster_assumption": cluster_assumption,
-                    "coding_freeze": coding_freeze}
+                    "coding_freeze": coding_freeze,
+                    "selection_gaps": selection_gaps,
+                    "issues": selection_issues}
         attach_method_sources(result, snapshot, synthesis_method_source_ids(model, ci_method))
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
             snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()

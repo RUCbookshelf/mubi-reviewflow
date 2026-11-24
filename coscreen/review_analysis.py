@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 import sys
 from collections import Counter
 from contextlib import closing
@@ -566,6 +567,50 @@ def save_arm_effect(db: DbPath, study_id: str, comparison: str, outcome: str, ti
                        append=append, source_locator=source_locator)
 
 
+#: 选择理由旁表（D1-48）：理由不是效应数值变更，不进 ``input_json``（那会
+#触发 ``review_effect_versions`` 新版本并混入统计输入）。首次写入时惰性建
+#表，不改 ``analysis_storage._SCHEMA`` 与 ``ensure_analysis_storage``；读路
+#径对表不存在容忍。理由**可选、不阻止运行**（现前端不传理由；设必填会破
+#坏现有界面）——缺理由由效应列表 ``selection_reason_required`` 与运行快照
+#``selection_gaps`` 如实标出，「必填」留给新前端。
+_SELECTION_REASONS_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS review_result_selection_reasons("
+    "result_id INTEGER PRIMARY KEY REFERENCES review_effects(result_id),"
+    "reason TEXT NOT NULL,"
+    "chosen_by TEXT NOT NULL DEFAULT '',"
+    "chosen_at TEXT NOT NULL)"
+)
+_SELECTION_REASONS_EXISTS_SQL = (
+    "SELECT 1 FROM sqlite_master WHERE type='table' "
+    "AND name='review_result_selection_reasons'"
+)
+_SELECTION_REASONS_ALL_SQL = (
+    "SELECT result_id,reason,chosen_by,chosen_at FROM review_result_selection_reasons"
+)
+_SELECTION_REASONS_UPSERT_SQL = (
+    "INSERT INTO review_result_selection_reasons(result_id,reason,chosen_by,chosen_at) "
+    "VALUES (?,?,?,?) ON CONFLICT(result_id) DO UPDATE SET "
+    "reason=excluded.reason,chosen_by=excluded.chosen_by,chosen_at=excluded.chosen_at"
+)
+
+
+def selection_reasons(conn: sqlite3.Connection) -> dict[int, dict]:
+    """``result_id → {reason, chosen_by, chosen_at}``；表不存在返回空映射。"""
+    if conn.execute(_SELECTION_REASONS_EXISTS_SQL).fetchone() is None:
+        return {}
+    return {row[0]: {"reason": row[1], "chosen_by": row[2], "chosen_at": row[3]}
+            for row in conn.execute(_SELECTION_REASONS_ALL_SQL).fetchall()}
+
+
+def record_selection_reason(conn: sqlite3.Connection, result_id: int,
+                            reason: str, chosen_by: str = "") -> str:
+    """同事务写理由行（首次惰性建表；同一条效应重新选择则替换）。"""
+    conn.execute(_SELECTION_REASONS_TABLE_SQL)
+    chosen_at = _utc_now()
+    conn.execute(_SELECTION_REASONS_UPSERT_SQL, (result_id, reason, chosen_by, chosen_at))
+    return chosen_at
+
+
 def list_effects(db: DbPath) -> list[dict]:
     with closing(_connect(db)) as conn:
         rows = conn.execute(
@@ -573,13 +618,33 @@ def list_effects(db: DbPath) -> list[dict]:
             "entry_method,selected,source_locator FROM review_effects "
             "ORDER BY study_id,comparison,outcome,timepoint,result_id"
         ).fetchall()
+        # D1-48：理由只读（表可能不存在），选择缺口按选层如实标注。
+        reasons = selection_reasons(conn)
     keys = ("result_id", "study_id", "comparison", "outcome", "timepoint", "measure", "estimate", "se",
             "source_key", "input_data", "entry_method", "selected", "source_locator")
-    return [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    effects = [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    strata: dict[tuple, list[dict]] = {}
+    for item in effects:
+        stratum = (item["study_id"], item["comparison"], item["outcome"], item["timepoint"])
+        strata.setdefault(stratum, []).append(item)
+    for items in strata.values():
+        alternatives = any(not item["selected"] for item in items)
+        for item in items:
+            reason = reasons.get(item["result_id"])
+            item["selection_reason"] = reason["reason"] if reason else None
+            # 选中行在同选层有未选中的备选、且没有理由 → 界面应提示补理由。
+            item["selection_reason_required"] = bool(item["selected"]) and alternatives and reason is None
+    return effects
 
 
-def select_effect(db: DbPath, result_id: int) -> int:
-    """Atomically select one saved result within its study and analysis stratum."""
+def select_effect(db: DbPath, result_id: int, *, reason: str | None = None,
+                  chosen_by: str = "") -> int:
+    """Atomically select one saved result within its study and analysis stratum.
+
+    ``reason``/``chosen_by`` 为 keyword-only 可选（D1-48；既有位置参数不
+    变）：传入理由时在同一事务写旁表（惰性建表、重新选择替换）；不传时
+    旁表不动——缺理由由效应列表与运行快照如实标出，不阻止运行。
+    """
     with closing(_connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         target = conn.execute(
@@ -592,6 +657,11 @@ def select_effect(db: DbPath, result_id: int) -> int:
             target,
         )
         conn.execute("UPDATE review_effects SET selected=1 WHERE result_id=?", (result_id,))
+        if reason is not None:
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("selection reason must be a nonempty string when provided")
+            record_selection_reason(conn, result_id, reason.strip(),
+                                    chosen_by.strip() if isinstance(chosen_by, str) else "")
     return result_id
 
 
@@ -646,6 +716,120 @@ def _reject_shared_recorded_design(recorded_designs: list[tuple]) -> None:
             )
 
 
+#: 已确认共享关系的类型集合（D1-49b）：``report_evidence_state`` 的
+#``actor='*'``（共享裁决）行里，study/sample/partial 任一即表示两份报告
+#不构成独立研究／独立样本。uncertain/independent 不在拦截面内。
+SHARED_RELATION_TYPES = frozenset({"study", "sample", "partial"})
+
+_RELATION_ROWS_SQL = "SELECT actor,state FROM report_evidence_state"
+
+
+class DependentSynthesisInputs(Exception):
+    """两份选中效应的来源报告有已确认共享关系、却挂在不同研究（D1-49b）。
+
+    标准独立综合把它们当成两个独立研究会重复计入同一样本。``pairs`` 逐对
+    给出两条效应的 ``result_id``／报告键／研究 id 与关系类型；库层不用字符
+    串 ``ValueError``（避免混入既有 400 信封），HTTP 层译成结构化 409
+    ``dependent_inputs_undeclared``（契约 ``detail.code`` + ``detail.params``）。
+    """
+
+    def __init__(self, pairs: list[dict]) -> None:
+        super().__init__(
+            "selected effects share confirmed report relations across different studies")
+        self.pairs = pairs
+
+
+def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str, str], list[dict]]]:
+    """读报告关系工作区（与 report_evidence_api 同库），供守卫判据使用。
+
+    返回 ``{"confirmed": …, "suggested": …}``：``confirmed`` 是 ``actor='*'``
+    行中 type ∈ :data:`SHARED_RELATION_TYPES` 的已确认关系；``suggested``
+    是个人行（actor≠'*'）的同类关系（私有建议，只 warn 不拦）。键为报告键
+    的无序对 ``(min, max)``。``report_evidence_state`` 表不存在（旧库从未
+    用过关系工作区）或某行状态读不了时按「没有这类关系」处理——不因可选
+    数据缺失而拦存量任务（D1-49d）。
+    """
+    index: dict[str, dict[tuple[str, str], list[dict]]] = {"confirmed": {}, "suggested": {}}
+    try:
+        rows = conn.execute(_RELATION_ROWS_SQL).fetchall()
+    except sqlite3.OperationalError:
+        return index
+    for actor, raw in rows:
+        try:
+            links = (json.loads(raw) or {}).get("links")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(links, list):
+            continue
+        bucket = "confirmed" if actor == "*" else "suggested"
+        for link in links:
+            if not isinstance(link, dict) or link.get("type") not in SHARED_RELATION_TYPES:
+                continue
+            a, b = link.get("a"), link.get("b")
+            if not isinstance(a, str) or not isinstance(b, str) or a == b:
+                continue
+            entry: dict = {"type": link["type"]}
+            if isinstance(link.get("id"), str):
+                entry["id"] = link["id"]
+            index[bucket].setdefault((min(a, b), max(a, b)), []).append(entry)
+    return index
+
+
+def _relation_pair(effect_a: dict, effect_b: dict, relation: dict) -> dict:
+    pair = {
+        "result_id_a": effect_a["result_id"], "result_id_b": effect_b["result_id"],
+        "report_a": effect_a["source_key"], "report_b": effect_b["source_key"],
+        "study_a": effect_a["study_id"], "study_b": effect_b["study_id"],
+        "relation_type": relation["type"],
+    }
+    if "id" in relation:
+        pair["relation_id"] = relation["id"]
+    return pair
+
+
+def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[dict]:
+    """综合输入守卫的**唯一判据**：读、写两路径共用（D1-49 读/写一致）。
+
+    ``relations`` 是 :func:`report_relation_index` 的结果；``rows`` 是同一
+    选层的已选中效应（含 ``result_id``/``study_id``/``source_key``）。
+
+    - (b) 两条选中效应的来源报告存在**已确认**共享关系（study/sample/
+      partial）且挂在不同研究 → 抛 :class:`DependentSynthesisInputs`，
+      ``pairs`` 逐对给出冲突项；
+    - 私有建议关系只返回 warn 级 issues（不拦）；
+    - (d) 没有任何关系的报告照常放行（返回 ``[]``，行为不变）。
+
+    接缝（本阶段不做，D1-49(a)）：「同一份报告为两个不同研究各贡献选中
+    效应且未声明独立子研究」的判定将加在同一处——``rows`` 已按报告键归
+    并，同键的选中效应不会进入下方两两比较；待样本范围声明机制就位后
+    在此补充判定。
+    """
+    by_report: dict[str, list[dict]] = {}
+    for row in rows:
+        by_report.setdefault(row["source_key"], []).append(row)
+    keys = sorted(by_report)
+    confirmed_pairs: list[dict] = []
+    suggested_pairs: list[dict] = []
+    for i, key_a in enumerate(keys):
+        for key_b in keys[i + 1:]:
+            for bucket, sink in (("confirmed", confirmed_pairs), ("suggested", suggested_pairs)):
+                links = relations[bucket].get((key_a, key_b))
+                if not links:
+                    continue
+                crossed = [(a, b, link) for a in by_report[key_a] for b in by_report[key_b]
+                           for link in links if a["study_id"] != b["study_id"]]
+                sink.extend(_relation_pair(a, b, link) for a, b, link in crossed)
+    if confirmed_pairs:
+        confirmed_pairs.sort(key=lambda pair: (
+            pair["result_id_a"], pair["result_id_b"],
+            str(pair.get("relation_id", "")), pair["relation_type"]))
+        raise DependentSynthesisInputs(confirmed_pairs)
+    if suggested_pairs:
+        return [{"code": "suggested_dependent_inputs", "severity": "warn",
+                 "pairs": suggested_pairs}]
+    return []
+
+
 def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
                      measure: str | None = None) -> list[dict]:
     """Return one explicitly selected result per independent study in an exact stratum."""
@@ -672,12 +856,17 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
             "WHERE e.comparison=? AND e.outcome=? AND e.timepoint=? AND e.selected=1",
             (comparison, outcome, timepoint),
         ).fetchall()
+        # D1-49：报告关系只读一次，判据在下方与写路径共用同一函数。
+        relations = report_relation_index(conn)
     # ponytail 守卫语义原样迁入 _reject_shared_recorded_design（review67 M-03
     # 提取为双路径共用），本读路径与 create_synthesis_run 持久化路径同判定。
     _reject_shared_recorded_design(recorded_designs)
     keys = ("result_id", "study_id", "comparison", "outcome", "timepoint", "measure", "estimate", "se",
             "source_key", "input_data", "entry_method", "selected", "source_locator")
     effects = [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    # D1-49：标准独立综合输入守卫（b 拦已确认共享关系 / d 无关系放行），
+    # 与 create_synthesis_run 持久化路径共用 check_dependent_selected_inputs。
+    check_dependent_selected_inputs(relations, effects)
     require_compatible_effects(effects, measure)
     if measure is not None and any(row["measure"] != measure for row in effects):
         raise ValueError(f"incompatible selected effect measures for this comparison/outcome/timepoint; expected {measure}")

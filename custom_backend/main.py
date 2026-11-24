@@ -867,6 +867,26 @@ async def _collaboration_owner_unavailable_handler(
     )
 
 
+#: D1-49(b)：409 恢复指引（前端按 detail.code 国际化，guidance 为默认文案）。
+_DEPENDENT_INPUTS_GUIDANCE = (
+    "把相互关联的报告归到同一项研究，或为相关效应登记 cluster/sample 效应设计后"
+    "改用依赖模型分析（dependent GLS / 多水平 REML）。")
+
+
+@app.exception_handler(analysis_mod.DependentSynthesisInputs)
+async def _dependent_synthesis_inputs_handler(
+        request: Request, exc: analysis_mod.DependentSynthesisInputs) -> JSONResponse:
+    """标准独立综合输入守卫（D1-49b）→ 结构化 409（契约 detail.code + params）。
+
+    读路径（synthesize / leave-one-out / 敏感性等 selected_effects 调用方）
+    与写路径（POST /analysis/runs）共用同一映射；params.pairs 逐对给出两条
+    效应/报告/研究 id 与关系类型，params.guidance 给恢复指引。
+    """
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "dependent_inputs_undeclared",
+        "params": {"pairs": exc.pairs, "guidance": _DEPENDENT_INPUTS_GUIDANCE}}})
+
+
 # ---------------------------------------------------------------------------
 # 鉴权依赖与请求模型
 # ---------------------------------------------------------------------------
@@ -1129,6 +1149,11 @@ class EffectIn(BaseModel):
 class EffectDirectionConfirmationIn(BaseModel):
     effect_direction: Literal["first_vs_second", "second_vs_first"]
     source_locator: str = Field(default="", max_length=500)
+
+
+class EffectSelectIn(BaseModel):
+    # D1-48：选择理由可选（旧前端不传照常工作）。
+    reason: str | None = Field(default=None, min_length=1, max_length=4000)
 
 
 class ArmEffectIn(BaseModel):
@@ -6292,10 +6317,14 @@ def analysis_effect_versions(task_id: str, result_ids: list[int] = Query(),
 
 @app.post("/api/tasks/{task_id}/analysis/effects/{result_id}/select")
 def analysis_select_effect(task_id: str, result_id: int,
+                           body: EffectSelectIn | None = None,
                            user: dict = Depends(require_user)) -> dict:
+    # D1-48：reason 可选（旧前端不传 body 照常工作）；chosen_by 由服务端记录操作者。
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
-        analysis_mod.select_effect(db, result_id)
+        analysis_mod.select_effect(db, result_id,
+                                   reason=body.reason if body is not None else None,
+                                   chosen_by=user["username"])
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"effects": analysis_mod.list_effects(db)}
