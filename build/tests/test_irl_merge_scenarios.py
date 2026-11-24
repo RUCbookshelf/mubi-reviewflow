@@ -235,6 +235,8 @@ class WithdrawReimportTests(_Base):
         detail0 = self.client.get(f"{base}/import-batches/{batch_id0}",
                                   headers=self.headers).json()
         self.assertEqual(detail0.get("view_total"), 0, detail0)
+        # M4（批次汇总不过滤 withdrawn）：raw_source_records 只数未撤回记录
+        self.assertEqual(detail0.get("raw_source_records"), 0, detail0)
 
         # 同一份文件按字节重发：按记录幂等，撤回行保持 withdrawn、不进待激活。
         again = self.upload(base, "staged.ris",
