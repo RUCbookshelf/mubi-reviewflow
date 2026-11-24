@@ -99,8 +99,8 @@ def _decode_curve_row(row) -> dict:  # noqa: ANN001
     """把一行 ``review_dose_curves`` 解成曲线 dict，坏列降级而不抛异常（F3-76）。
 
     三列 JSON 文本任一损坏时，该列置为 ``None``（``input_data`` 置 ``{}``）
-    并在 ``unreadable`` 里记录原因：GET 列表照常 200（用户能看到是哪条研究
-    的存储坏了，重新录入即可覆盖修复），合成路径则跳过该行并给 warning。
+    并在 ``unreadable`` 里记录原因。可解析的曲线仍需满足落库时的校验。
+    GET 列表标出需要重新录入的研究，合成跳过这些研究并给出警告。
     """
     study_id, outcome, timepoint, measure, reference_dose, dose_unit = row[:6]
     record = {"study_id": study_id, "outcome": outcome, "timepoint": timepoint,
@@ -117,6 +117,11 @@ def _decode_curve_row(row) -> dict:  # noqa: ANN001
         except _DECODE_ERRORS as exc:
             record[column] = {} if column == "input_data" else None
             problems[column] = str(exc)
+    if not problems:
+        try:
+            _validate(record["contrasts"], record["covariance"], reference_dose, measure)
+        except (TypeError, ValueError, OverflowError) as exc:
+            problems["curve"] = str(exc)
     record["source_key"] = row[8]
     if problems:
         record["unreadable"] = problems

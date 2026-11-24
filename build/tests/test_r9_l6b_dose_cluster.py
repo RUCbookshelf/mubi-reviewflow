@@ -304,6 +304,43 @@ class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
                     self.assertEqual(raw, conn.execute(
                         "SELECT input_json FROM review_dose_curves WHERE study_id='S1'").fetchone()[0])
 
+    def test_http_survives_well_formed_json_with_invalid_curve_shapes(self):
+        client, headers, db_path, task = _http_task("r9l6b-invalid-curve-shape")
+        with closing(_connect(db_path)) as conn, conn:
+            conn.executemany("INSERT INTO articles(zotero_key,title) VALUES(?,?)",
+                             [("R3", "R3"), ("R4", "R4")])
+        for index in (3, 4):
+            save_study(db_path, f"S{index}", f"S{index}", [f"R{index}"])
+        for index in range(1, 5):
+            _save_simple_curve(db_path, f"S{index}", f"R{index}",
+                               input_data={"source_locator": "Table 2"})
+        base = f"/api/tasks/{task}/analysis/dose"
+        endpoint = {"outcome": "CVD", "timepoint": "5y", "measure": "RR"}
+        good_contrasts = '[{"dose": 1, "estimate": 1.1}, {"dose": 2, "estimate": 1.2}]'
+        good_covariance = '[[0.04, 0.0], [0.0, 0.04]]'
+        for contrasts, covariance in (("[]", good_covariance), (good_contrasts, "[[]]")):
+            with self.subTest(contrasts=contrasts, covariance=covariance):
+                with closing(_connect(db_path)) as conn, conn:
+                    conn.execute("UPDATE review_dose_curves SET contrasts_json=?, covariance_json=? "
+                                 "WHERE study_id='S1'", (contrasts, covariance))
+                listing = client.get(base + "/curves", headers=headers)
+                linear = client.get(base + "/synthesis", headers=headers,
+                                    params={**endpoint, "model": "fixed"})
+                nonlinear = client.post(base + "/nonlinear", headers=headers,
+                                        json={**endpoint, "knots": [0.0, 1.0, 2.0]})
+                export = client.get(base + "/synthesis", headers=headers,
+                                    params={**endpoint, "model": "fixed", "format": "csv"})
+                responses = (listing, linear, nonlinear, export)
+                self.assertEqual([200] * 4, [response.status_code for response in responses],
+                                 [response.text[:200] for response in responses])
+                bad = next(row for row in listing.json()["curves"] if row["study_id"] == "S1")
+                self.assertIn("unreadable", bad)
+                for result in (linear, nonlinear):
+                    self.assertEqual(["S1"], result.json()["unreadable_studies"])
+                self.assertEqual(["S2", "S3", "S4"],
+                                 [row["study_id"] for row in nonlinear.json()["studies"]])
+                self.assertIn("Table 2", export.text)
+
     def test_http_get_and_post_survive_corrupt_row(self):
         """端点级：GET 200（可见坏行）、POST 200 且返回列表照常。"""
         client, headers, db_path, task = _http_task("r9l6b-f376")
