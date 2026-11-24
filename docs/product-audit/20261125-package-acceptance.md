@@ -62,3 +62,16 @@ Windows 另以包内运行时和 wheelhouse 在隔离用户目录完成离线修
 使用同一 `b0db4ce` 源码和依赖的 WSL Ubuntu 服务端复验通过首页、注册、团队角色、属主和受邀成员列表可见性、未受邀账号隔离及用户数据库、密钥文件权限。运行绑定回环地址，使用隔离的数据目录。此前的 systemd 和 nginx TLS 验收对应较早提交。本快照的 Ubuntu 部署复验限于服务进程和应用行为。
 
 构建、成品运行、文件摘要和服务端日志在 `out/product-audit/resumed-20261125/b0db4ce/`。本节的成品早于 `42da67f` 批次 CSV 修补。Windows 干净主机的图形安装、卸载和 macOS arm64 成品验收待补。
+
+## 批次 CSV 修复后的成品复验
+
+Windows x64 和 Linux x64 从 `42da67f02e4771f07cfda785204f933de157581a` 重新构建。真实成品覆盖改名重传后的批次 CSV、题录去重、筛选、主动学习、PDF、效应量及文档导出、轨迹栅格化与旧包恢复。相同的改名重传探针在 `b0db4ce` Linux 成品上复现旧文件名。Windows 同时通过应用文件清单的 493 项比对及离线依赖修复探针。Linux 工作流运行于断网容器。
+
+| 平台 | 下载字节 | 展开文件字节 | SHA-256 |
+|---|---:|---:|---|
+| Windows x64 安装包 | 218,672,105 | 594,741,544 | `de6c681973107cd5f6093a137bbc884c772b718fd0d11a34f45a222b9b37ce0e` |
+| Linux x64 AppImage | 177,908,216 | 448,696,056 | `b3c11f23cd0f31ccdfabc9e2b82a83e78b7027b30816ac862b47345a3495e815` |
+
+WSL Ubuntu 使用 `42da67f` 的源码和运行依赖，通过隔离的 systemd 用户服务和 nginx TLS 验证健康接口与工作区入口。客户端验证了本次生成证书的信任和主机名。该结果对应当前部署启动与 TLS 接入，团队角色 HTTP 证据见前一节。成品及部署证据在 `out/product-audit/resumed-20261125/42da67f/`。
+
+`df04cf62c552e3a5c7fa60d6583782ba10888251` 只改动 Linux 构建及其回归测试。正式构建入口生成 166,644,216 字节的 Linux x64 AppImage，SHA-256 为 `7349e9a9b25215c01e5dae5398f1e8cc8e5a81e5c08615908bc630e98e005b18`。在断网容器通过同一实际工作流，包含改名重传后的 CSV、旧包恢复及编码字段身份。成品位于 `D:/rf-audit-task-visibility-20261125/df04cf6/ReviewFlow-x86_64.AppImage`，原始运行记录在 `out/product-audit/resumed-20261125/df04cf6/`。裁剪范围和实测字节见[性能与成品体积](performance.md)。

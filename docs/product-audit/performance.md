@@ -106,3 +106,14 @@ PDF 首屏有两对变快、一对变慢。Word 中位数增加约 4%，PowerPoi
 | HTTP 样本范围 | 471.40–713.37 ms | 312.26–474.94 ms |
 
 样本的 HTTP 中位耗时减少约 41%。该测量使用进程内 HTTP 客户端和热数据。1,155 个任务及生产存储负载下的删除排空时间仍待测量。原始样本、摘要与运行脚本在 `out/product-audit/resumed-20261125/task-visibility-and-pilot/`。
+
+## Linux AppImage 依赖测试目录裁剪
+
+对比同一 Windows 主机内的 WSL Ubuntu、同一依赖缓存与同一 AppImage 构建工具下的 `42da67f` 和 `df04cf6`。后者在复制 PyInstaller 冻结结果时省去 pandas、SciPy、scikit-learn 和 statsmodels 自带的 `tests` 目录。与复制前的冻结目录逐项比对，3,555 个保留的文件或链接有相同的文件字节、常规文件权限或链接目标。打包步骤另外按现有逻辑加入了 `libxcb.so.1`。
+
+| 指标 | 基线 | 裁剪后 |
+|---|---:|---:|
+| 下载文件 | 177,908,216 字节 | 166,644,216 字节 |
+| AppDir 中移除的常规文件 | — | 3,020 个，51,041,004 字节 |
+
+下载文件减少 11,264,000 字节，约 6.33%。48 项打包回归通过，含只对指定依赖目录生效和保留冻结源目录的场景。真实 AppImage 在断网容器通过栅格化、题录导入去重与批次 CSV、筛选、主动学习、PDF、Office 导出和旧包恢复。本轮覆盖 Linux x64 的这组功能路径。记录见 `out/product-audit/resumed-20261125/df04cf6/`。
