@@ -90,6 +90,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
 from coscreen import fulltext as fulltext_mod
+from coscreen import review_report_links as report_links_mod
 from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
@@ -965,6 +966,128 @@ def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPack
     })
 
 
+def _sqlite_master_has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,)).fetchone() is not None
+
+
+def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
+    """对筛选员库快照**只读**判定布局与迁移版本（B4-P）。
+
+    返回 ``(review_reports_layout, workflow_migrations)``。表不存在按
+    ``absent``（:func:`coscreen.review_report_links.layout` 对缺表回
+    ``single``，这里按清单口径区分）；无版本表的库迁移版本如实给
+    ``None``（未知，不编 0）。全程 ``mode=ro`` 连接，不触发任何写入
+    或惰性升级。
+    """
+    with closing(_open_read_only(snapshot)) as conn:
+        has_reports = _sqlite_master_has_table(conn, "review_reports")
+        layout = report_links_mod.layout(conn) if has_reports else "absent"
+        if _sqlite_master_has_table(conn, "workflow_migrations"):
+            versions = sorted(int(row[0]) for row in conn.execute(
+                "SELECT version FROM workflow_migrations").fetchall())
+        else:
+            versions = None
+    return layout, versions
+
+
+def _package_owner_slug(info: Any) -> str | None:
+    """属主筛选员库的成员 slug（``db/<slug>.db`` 的 ``<slug>``）。
+
+    团队任务取协作库 owner；legacy 单人任务取唯一筛选员/唯一库。
+    无法唯一判定时 ``None``（originals_state 如实报 ``null``）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except task_collaboration.CollaborationStoreCorruptError as exc:
+        raise TaskPackageError("storage_corrupt", status=409) from exc
+    except task_collaboration.OwnerUnavailableError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    if owner is not None:
+        return tasks_mod.slugify_screener(str(owner["owner_username"]))
+    screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+    if len(screeners) == 1:
+        return tasks_mod.slugify_screener(screeners[0])
+    slugs = sorted(Path(path).stem for path in (info.db_files or []))
+    if len(slugs) == 1:
+        return slugs[0]
+    return None
+
+
+#: ``workflow_import_file_meta.archive_state`` 的已知取值（B2 命令链）；
+#: 未列出的取值只进 ``total``（如实计数，不擅自归类）。
+_ORIGINALS_STATES = ("available", "missing", "cleanup_pending", "removed")
+
+
+def _package_originals_state(info: Any, snapshots: Mapping[str, Path]
+                             ) -> dict[str, int] | None:
+    """属主库 ``workflow_import_file_meta.archive_state`` 计数。
+
+    表不存在 = 未知 = ``None``（不伪 0）；属主库不在包内或无法唯一判定
+    属主时同样 ``None``。
+    """
+    slug = _package_owner_slug(info)
+    if slug is None or f"db/{slug}.db" not in snapshots:
+        return None
+    try:
+        with closing(_open_read_only(Path(snapshots[f"db/{slug}.db"]))) as conn:
+            if not _sqlite_master_has_table(conn, "workflow_import_file_meta"):
+                return None
+            rows = conn.execute(
+                "SELECT archive_state, COUNT(*) FROM workflow_import_file_meta"
+                " GROUP BY archive_state").fetchall()
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    counts = {name: 0 for name in _ORIGINALS_STATES}
+    total = 0
+    for state, count in rows:
+        total += int(count)
+        name = str(state)
+        if name in counts:
+            counts[name] = int(count)
+    counts["total"] = total
+    return counts
+
+
+def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str, Any]:
+    """清单附加字段（B4-P，裁定 D1-12）：数据版本与逐库布局。
+
+    ``data_version``/``min_reader``：包内任一筛选员库成员（``db/*.db``）
+    的 ``review_reports`` 为复合布局 → 2，否则 1。判据全部对收集阶段
+    的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出走同一
+    函数，保证两边逐字段一致。``snapshot_ids`` 属 B4 主体，不在本阶段。
+    """
+    snapshots = {source["arcname"]: Path(source["path"])
+                 for source in collected["sources"]
+                 if str(source["arcname"]).startswith("db/")}
+    schema_versions: list[dict[str, Any]] = []
+    data_version = 1
+    for arcname in sorted(snapshots):
+        try:
+            layout, versions = _db_member_version(snapshots[arcname])
+        except sqlite3.DatabaseError as exc:
+            raise TaskPackageError("storage_unavailable", status=503) from exc
+        schema_versions.append({
+            "member": arcname,
+            "review_reports_layout": layout,
+            "workflow_migrations": versions,
+        })
+        if layout == "composite":
+            data_version = 2
+    try:
+        originals_state = _package_originals_state(info, snapshots)
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    return {
+        "data_version": data_version,
+        "min_reader": data_version,
+        "schema_versions": schema_versions,
+        "originals_state": originals_state,
+    }
+
+
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                        workdir: Path) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
@@ -994,6 +1117,8 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 raise _package_limit_error(written_total, pdf_bytes,
                                            len(collected["fulltexts"]))
         member_hash = {member["path"]: member["sha256"] for member in members}
+        # B4-P（D1-12）：对收集阶段的快照只读判定（见 _package_version_fields）。
+        versioning = _package_version_fields(info, collected)
         manifest = {
             "schema": PACKAGE_SCHEMA,
             "created_at": _utc_now(),
@@ -1003,6 +1128,10 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "screeners": list(info.screeners),
             },
             "options": {"include_pdfs": bool(include_pdfs)},
+            "data_version": versioning["data_version"],
+            "min_reader": versioning["min_reader"],
+            "schema_versions": versioning["schema_versions"],
+            "originals_state": versioning["originals_state"],
             "members": members,
             "slug_map": {},
             "fulltexts": [
@@ -1050,6 +1179,9 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
         collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+        # B4-P（D1-12）：与 _build_package_zip 同一判定函数、同在快照上只读，
+        # 保证「预览看到的」与「包里的清单」逐字段一致。
+        versioning = _package_version_fields(info, collected)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
@@ -1064,6 +1196,10 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
         "options": {"include_pdfs": bool(include_pdfs)},
+        "data_version": versioning["data_version"],
+        "min_reader": versioning["min_reader"],
+        "schema_versions": versioning["schema_versions"],
+        "originals_state": versioning["originals_state"],
         "members": [
             {"path": source["arcname"], "size": source["size"]}
             for source in collected["sources"]
