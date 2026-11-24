@@ -18,6 +18,8 @@
   逐文献折算 GRADE「研究局限性」档位（纯函数
   ``coscreen.appraisal.study_rating_for_grade``），多人评价取最严重档并
   列出逐人明细；**只读**，不创建/修改任何 GRADE 草稿。
+  ``n_reports`` 是报告数，``n_ready_reports`` 是有可用档位的报告数。
+  旧字段 ``n_studies`` 和 ``n_ready`` 保留为上述两个计数的兼容别名。
 
 治理约束：
 
@@ -455,7 +457,7 @@ def register_appraisal_agreement_routes(
         articles: set[str] = set()
         for rater in raters:
             articles.update(loaded[rater])
-        studies: list[dict] = []
+        reports: list[dict] = []
         for article in sorted(articles):
             ratings: list[dict] = []
             for rater in raters:
@@ -481,16 +483,18 @@ def register_appraisal_agreement_routes(
                 basis = "single_rater"
             else:
                 basis = "unavailable"
-            studies.append({
+            reports.append({
                 "article_key": article,
                 "title": titles.get(article, ""),
                 "risk_of_bias": worst,
                 "basis": basis,
                 "ratings": ratings,
             })
-        grade_ready = [{"article_key": study["article_key"],
-                        "risk_of_bias": study["risk_of_bias"]}
-                       for study in studies if study["risk_of_bias"] is not None]
+        grade_ready = [{"article_key": report["article_key"],
+                        "risk_of_bias": report["risk_of_bias"]}
+                       for report in reports if report["risk_of_bias"] is not None]
+        report_count = len(reports)
+        ready_count = len(grade_ready)
         return {
             "available": True,
             "tool_id": tool_def["id"],
@@ -499,8 +503,10 @@ def register_appraisal_agreement_routes(
             "grade_domain": "risk_of_bias",
             "writes_grade_draft": False,
             "rater_count": len(raters),
-            "n_studies": len(studies),
-            "n_ready": len(grade_ready),
-            "studies": studies,
+            "n_reports": report_count,
+            "n_ready_reports": ready_count,
+            "n_studies": report_count,
+            "n_ready": ready_count,
+            "studies": reports,
             "grade_ready": grade_ready,
         }
