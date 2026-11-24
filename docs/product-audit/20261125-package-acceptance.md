@@ -108,3 +108,14 @@ PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不�
 `cb224f7` 的 Linux x64 AppImage 为 157,223,416 字节，SHA-256 为 `fa796c1adee690833cec588df0915a5f7e5f3f12f2bca9202617218a9248e877`。从已验证的 `8cbc75a` AppDir 重包，继续使用相同的冻结启动器。对比另外 3,562 个文件及符号链接，内容摘要或链接目标一致。字体、清单、加载脚本和页面均与目标 Git 对象一致。相比 159,754,744 字节的来源 AppImage，下载少 2,531,328 字节，约 1.58%。本次复用既有冻结成果。
 
 实际 AppImage 在只有环回接口的隔离环境启动，HTTP 返回新 WOFF2 和对应前端文件。旧 TTF 路径返回 404。复验启动、导入及去重、筛选、排序、PDF、效应量、DOCX、PPTX、轨迹 PNG、字段身份和旧包恢复。屏蔽宿主标准 Cairo 库后栅格化仍通过，测试环境保留其他宿主库。成品及日志在 `D:/rf-audit-validation-5fb2cf8/linux-cb224f7/`，摘要归档在 `out/product-audit/resumed-20261125/linux-cb224f7/`。
+
+## `dbee137` 全新源码成品
+
+| 平台 | 下载字节 | SHA-256 | 验收范围 |
+|---|---:|---|---|
+| Windows x64 | 217,910,884 | `8d79d9b632fbfac407936b578b52d30101eac78619383069751bbc02377d9653` | 标准批处理从干净源码构建，复用摘要已核对的离线下载缓存。解包后 493 个发布应用文件逐项一致，展开 15,734 个文件共 585,598,017 字节。实际本地服务返回新剂量图脚本版本及对应源码字节。 |
+| Linux x64 | 157,223,416 | `fedff77cef8652d8b07839f9b923d4daf78f120b94c1cf8d196b9a579a7c405b` | 从源码执行安装载荷暂存、PyInstaller 6.22.3 冻结及 AppImage 打包。独立离线驱动复用依赖与校验过的工具，跳过下载和安装，显式传入本地运行时。发布验证核对 313 个应用文件并登记 173 个冻结条目。 |
+
+两平台的真实成品均通过应用健康检查、事件流、导入更名、去重、筛选、主动学习排序、PDF、效应量存储、DOCX、PPTX、轨迹 PNG 及任务包恢复。Linux 在禁用外网的容器复验，缺少系统 Cairo 的环境仍能栅格化。旧包恢复的账号差异仍按此前记录。Windows 本次为解包运行，干净图形主机上的安装、注册与卸载待验。原生 Apple Silicon 安装与运行待验。
+
+Windows 安装包位于 `D:/r25freshwin/build/Output/ReviewFlow-Setup-x64.exe`。Linux AppImage 位于 WSL 的 `/home/ubuntu/rf-dbee137.SDMjeT/build/dist/ReviewFlow-x86_64.AppImage`。原始证据分别归档在 `out/product-audit/resumed-20261125/windows-dbee137/` 与 `out/product-audit/resumed-20261125/linux-dbee137/`。该批成品以 `dbee137` 为产品源码快照。
