@@ -1542,8 +1542,7 @@ _COLLABORATION_REWRITE_TABLES = ("collaboration_task",
 _COLLABORATION_LAZY_CREATE_TABLE = "collaboration_member_settings"
 _COLLABORATION_TASK_COLUMNS = frozenset({
     "singleton", "task_id", "owner_user_id", "owner_username"})
-#: 产品自身协作库中**唯一**合法的触发器形状（sec29b-W1 全库盘点实测；
-#: P18 D-1 修轮扩精确复刻）。两组：
+#: 产品自身协作库中合法的触发器形状（精确复刻）：
 #:
 #: 1. 仲裁快照的 append-only 守卫（screening_arbitration._ARBITRATION_SCHEMA，
 #:    存进协作库）；
@@ -1553,6 +1552,7 @@ _COLLABORATION_TASK_COLUMNS = frozenset({
 #:    （set_business_role 安装；修轮实测共 11 个非仲裁触发器）。修轮前白名单
 #:    只有第 1 组 → 自家导出的任务包导入即 400 package_invalid、带历史分支
 #:    结构性不可达——run1 复审 D-1。
+#: 3. 独立编码、共识及冻结的八个 append-only 守卫（coding_consensus._SCHEMA）。
 #:
 #: 键 = (trigger 名, 目标表)，值 = sqlite_master 中应逐字一致的 CREATE 文本
 #: （空白归一比较；registry 族的 ``main.`` 限定符按 sqlite_master 实存形态
@@ -1562,6 +1562,24 @@ _COLLABORATION_TASK_COLUMNS = frozenset({
 #: ``prepare_team_protocol_storage`` 产物逐字导出钉死（records/
 #: gen_trigger_whitelist.txt）——产品 DDL 变更时本表需随版本同步。
 _TEAM_FLOW_TRIGGER_REPLICAS = {
+    # The coding/consensus store creates these append-only guards on its first
+    # write. Older packages may have none; present triggers must match exactly.
+    ('coding_rater_records_no_update', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_update BEFORE UPDATE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_rater_records_no_delete', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_delete BEFORE DELETE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_consensus_records_no_update', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_update BEFORE UPDATE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_records_no_delete', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_delete BEFORE DELETE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_sources_no_update', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_update BEFORE UPDATE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_consensus_sources_no_delete', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_delete BEFORE DELETE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_freezes_no_update', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_update BEFORE UPDATE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
+    ('coding_freezes_no_delete', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_delete BEFORE DELETE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
     ('collaboration_business_role_events_no_delete',
      'collaboration_business_role_events'):
         "CREATE TRIGGER collaboration_business_role_events_no_delete BEFORE DELETE ON collaboration_business_role_events BEGIN SELECT RAISE(ABORT, 'business role events are append-only'); END",
@@ -1601,7 +1619,7 @@ _COLLABORATION_OWN_TRIGGERS = {
 
 
 def _collaboration_expected_trigger(name: str, tbl_name: str) -> str | None:
-    """产品自有触发器形状查表（两组白名单合一；None=不在白名单）。"""
+    """产品自有触发器形状查表（None=不在白名单）。"""
     key = (name.lower(), tbl_name.lower())
     if key in _TEAM_FLOW_TRIGGER_REPLICAS:
         return _TEAM_FLOW_TRIGGER_REPLICAS[key]
@@ -1628,9 +1646,9 @@ def _collaboration_schema_hostile(conn: sqlite3.Connection) -> bool:
     （``_migrate_member_settings`` 写 settings、grant_role 写 grants、仲裁
     追加写 screening_arbitrations……），任何表上的恶意触发器都是注入面，
     因此对**全库**触发器逐一判定：仅放行
-    :func:`_collaboration_expected_trigger` 两组白名单——仲裁 append-only
-    两守卫 + P18 D-1 扩的团队流 9 个产品触发器精确复刻（同名同表且 CREATE
-    文本逐字一致），其余任何触发器/视图（无论挂在哪张表）一律敌意——
+    :func:`_collaboration_expected_trigger` 白名单——仲裁、团队流、业务角色及
+    编码记录/共识/冻结守卫均按同名、同表、CREATE 文本精确复刻；其余任何
+    触发器/视图（无论挂在哪张表）一律拒绝——
     BEFORE ``RAISE(IGNORE)`` 让 UPDATE rowcount=0、
     AFTER 把属主改回旧值、AFTER INSERT 自授角色等任何形态都在 schema 层
     直接拒绝，不逐一猜触发器写法。
