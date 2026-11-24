@@ -123,11 +123,9 @@ class Helpers:
     def commit(self, base: str, preview: dict, key: str, **overrides):
         body = {"preview_id": preview["preview_id"],
                 "context_version": preview["context_version"], **overrides}
-        return self.client.post(base + "/review-corrections/commit", headers=self.headers,
-                                json=body, headers_extra=None) \
-            if False else self.client.post(
-                base + "/review-corrections/commit",
-                headers={**self.headers, "Idempotency-Key": key}, json=body)
+        return self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self.headers, "Idempotency-Key": key}, json=body)
 
     def decide(self, base: str, key: str, decision: str = "include",
                stage: str = "screen") -> None:
