@@ -460,6 +460,25 @@ _SQLITE_INT_MAX = 2 ** 63 - 1
 #: 不得用作合法性判据。
 _ASCII_INT_RE = re.compile(r"[+-]?[0-9]+")
 
+#: 入参数字的位数上限（D3-36）。SQLite INTEGER 最多 19 位（2^63-1），超过
+#: 18 位必然超出可绑定范围；Python 3.12 的 ``int()`` 对 >4300 位的字符串
+#: 抛 ``ValueError``（裸转换 → 500）。判据阶段先挡住位数，转换再包
+#: ``try/except``，``_as_int`` 与 ``_sql_id`` 同一口径。
+_MAX_INT_DIGITS = 18
+
+
+def _ascii_int_or_none(text: str) -> int | None:
+    """ASCII 整数字面量 → 整数；位数超限或形态不符 → None（D3-36）。"""
+    if len(text.lstrip("+-")) > _MAX_INT_DIGITS:
+        return None
+    if not _ASCII_INT_RE.fullmatch(text):
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        # 判据已挡住超长串（4300 位上限），这里只是防御。
+        return None
+
 
 def _as_int(value: object, *, field: str,
             code: str = "benchmark_items_invalid",
@@ -467,20 +486,19 @@ def _as_int(value: object, *, field: str,
     """把入参/游标值转成整数；非整数一律结构化 4xx（T3-C 整改 F-3，D3-25）。
 
     ``bool`` 不是整数（``True`` 会被 ``int()`` 静默接受）；浮点（``1.5``）
-    不属于整数入参；字符串必须是 ASCII 整数字面量（``[+-]?[0-9]+``）；
-    超出 SQLite INTEGER 范围的数值（绑定到 SQL 会 ``OverflowError`` → 500）
-    同样按非法值处理。失败抛 ``QualityError(code, field=..., reason=...)``，
-    由 API 层映射为 400（请求体）或 409（游标）。
+    不属于整数入参；字符串必须是 ASCII 整数字面量（``[+-]?[0-9]+``，且
+    ≤18 位，D3-36）；超出 SQLite INTEGER 范围的数值（绑定到 SQL 会
+    ``OverflowError`` → 500）同样按非法值处理。失败抛
+    ``QualityError(code, field=..., reason=...)``，由 API 层映射为 400
+    （请求体）或 409（游标）。
     """
     if value is None or value == "" or isinstance(value, bool):
         raise QualityError(code, field=field, reason=reason)
     if isinstance(value, int):
         result = value
     elif isinstance(value, str):
-        text = value.strip()
-        if _ASCII_INT_RE.fullmatch(text):
-            result = int(text)
-        else:
+        result = _ascii_int_or_none(value.strip())
+        if result is None:
             raise QualityError(code, field=field, reason=reason)
     else:
         raise QualityError(code, field=field, reason=reason)
@@ -490,16 +508,16 @@ def _as_int(value: object, *, field: str,
 
 
 def _sql_id(value: object, *, code: str, **params: Any) -> int:
-    """路径/查询串里的整数 id 收敛到 SQLite INTEGER 范围（D3-25）。
+    """路径/查询串里的整数 id 收敛到 SQLite INTEGER 范围（D3-25/D3-36）。
 
     超出 64 位范围的整数是**语法合法但不可能存在的实体**：直接按对应端点
     的「不存在」错误返回 4xx，而不是把它绑定进 SQL 触发 ``OverflowError``
-    → 500。``bool``、非 ASCII 整数字面量的字符串与其他非整数同样按
-    不存在处理。
+    → 500。``bool``、超长/非 ASCII 整数字面量的字符串（:func:`_as_int`
+    同一判据，D3-36）与其他非整数同样按不存在处理。
     """
     if isinstance(value, bool):
         raise QualityError(code, **params)
-    if isinstance(value, str) and not _ASCII_INT_RE.fullmatch(value.strip()):
+    if isinstance(value, str) and _ascii_int_or_none(value.strip()) is None:
         raise QualityError(code, **params)
     try:
         number = int(value)
@@ -1409,18 +1427,24 @@ def _category_conflict(keys: set[str], own: set[str]) -> tuple | None:
 
 def _candidate_confirmable(refs: object, key: str,
                            own: set[str]) -> tuple[bool, tuple | None]:
-    """D3-29：候选记录可否确认为 ``matched``。
+    """D3-29/D3-35：同一证据 key 命中的候选记录可否确认为 ``matched``。
 
-    返回 ``(可确认, 冲突详情)``；冲突详情为 ``(判定码, 类别, 记录值, 条目值)``
-    （供 400 ``identifier_conflict`` 指明冲突的标识与值），无冲突时为 None。
+    同一 ``key``（同一条标识，如同一报告号/DOI/PMID）可能对应**多条**候选
+    记录——必须**全部**可确认才放行；任一带冲突即拒（400 指出冲突的那条，
+    D3-35）。返回 ``(可确认, 冲突详情)``；冲突详情为
+    ``(判定码, 类别, 记录值, 条目值)``（供 400 ``identifier_conflict`` 指明
+    冲突的标识与值），无冲突时为 None。
+
+    单条记录（:func:`_ref_confirmable`）：
 
     - 带 ``pmid_conflict``/``doi_conflict``/``type_conflict`` 判定的记录
-      **永不可确认**（它们恰是「标识相异」的证据）→ ``(False, 冲突详情)``；
+      **永不可确认**（它们恰是「标识相异」的证据）；
     - 与条目有类别相等且无任何类别冲突（路径 i）→ 可确认；
     - 无冲突标识且弱匹配成立（``title_author_year_match``，路径 ii）→ 可确认；
     - 弱匹配不成立（``metadata_conflict``）或无逐条判定（外来数据，无法
       验证弱匹配）→ 不可确认、按无关记录拒绝（不设未验证的人工断言）。
     """
+    found = False
     for ref in refs if isinstance(refs, list) else []:
         if not isinstance(ref, Mapping):
             continue
@@ -1428,25 +1452,36 @@ def _candidate_confirmable(refs: object, key: str,
                                      ref.get("pmid"))
         if key not in keys:
             continue
-        verdict = str(ref.get("verdict") or "")
-        if verdict in _CONFLICT_VERDICTS:
-            if ref.get("conflict_field") is not None:
-                detail = (verdict, str(ref["conflict_field"]),
-                          ref.get("conflict_value"), ref.get("entry_value"))
-            else:
-                category = _category_conflict(keys, own)
-                detail = ((verdict,) + category if category
-                          else (verdict, verdict, None, None))
+        found = True
+        ok, detail = _ref_confirmable(ref, keys, own)
+        if not ok:
             return False, detail
-        if keys & own:
-            detail = _category_conflict(keys, own)
-            if detail is None:
-                return True, None           # 路径 i：类别相等且无任何冲突
-            # 有类别冲突 → 拒绝（指出冲突的标识与值）
-            return False, ("identifier_conflict",) + detail
-        if verdict == "title_author_year_match":
-            return True, None               # 路径 ii：无冲突 + 弱匹配成立
+    if not found:
         return False, None
+    return True, None
+
+
+def _ref_confirmable(ref: Mapping[str, Any], keys: set[str],
+                     own: set[str]) -> tuple[bool, tuple | None]:
+    """单条候选记录与条目自身是否同一性相容（D3-29）。"""
+    verdict = str(ref.get("verdict") or "")
+    if verdict in _CONFLICT_VERDICTS:
+        if ref.get("conflict_field") is not None:
+            detail = (verdict, str(ref["conflict_field"]),
+                      ref.get("conflict_value"), ref.get("entry_value"))
+        else:
+            category = _category_conflict(keys, own)
+            detail = ((verdict,) + category if category
+                      else (verdict, verdict, None, None))
+        return False, detail
+    if keys & own:
+        detail = _category_conflict(keys, own)
+        if detail is None:
+            return True, None           # 路径 i：类别相等且无任何冲突
+        # 有类别冲突 → 拒绝（指出冲突的标识与值）
+        return False, ("identifier_conflict",) + detail
+    if verdict == "title_author_year_match":
+        return True, None               # 路径 ii：无冲突 + 弱匹配成立
     return False, None
 
 

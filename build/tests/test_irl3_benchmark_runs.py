@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from coscreen import db as db_mod  # noqa: E402
+from coscreen import search_quality as quality  # noqa: E402
 from coscreen import search_strategy as core  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
@@ -826,11 +827,14 @@ class StrongEvidenceIdentityPins(QualityBase):
     # ---- D3-29：标识冲突的候选记录永不可确认（第四次复审 N3-A） ----------
     @staticmethod
     def _ris(*records: tuple) -> str:
+        """(title, authors, year, doi, pmid) 或 (title, authors, year, doi,
+        pmid, item_type) → RIS 文本。"""
         return "".join(
-            f"TY  - JOUR\nTI  - {title}\nAU  - {authors}\nPY  - {year}\n"
-            + (f"DO  - {doi}\n" if doi else "")
-            + (f"AN  - {pmid}\n" if pmid else "") + "ER  - \n"
-            for title, authors, year, doi, pmid in records)
+            f"TY  - {record[5] if len(record) > 5 else 'JOUR'}\n"
+            f"TI  - {record[0]}\nAU  - {record[1]}\nPY  - {record[2]}\n"
+            + (f"DO  - {record[3]}\n" if record[3] else "")
+            + (f"AN  - {record[4]}\n" if record[4] else "") + "ER  - \n"
+            for record in records)
 
     def _ghost_row(self, set_id: int, run_id: int, ordinal: int = 1) -> dict:
         row = self._items(run_id)[f"bi-{set_id}-{ordinal}"]
@@ -976,6 +980,113 @@ class StrongEvidenceIdentityPins(QualityBase):
         self.assertEqual(attempt.status_code, 200, attempt.text)
         self.assertEqual(attempt.json()["item"]["match_state"], "matched")
         self._assert_ratio(run_id, 1, 1)
+
+    # ---- D3-35：同一 key 的全部候选必须都相容（第五次复审 补A/应修5） ----
+    def test_same_ref_with_any_conflicting_record_is_not_confirmable(self):
+        """同 ref 下一条弱匹配、一条 type_conflict → 用该 ref 确认必须 400。
+
+        旧实现取「第一条匹配 ref 的 verdict」，冲突记录被同 ref 的弱匹配
+        记录代表（200 → 1/1）。D3-35：同一 key 下所有候选记录必须全部
+        相容才放行；任一冲突即拒（指出冲突的那条），计数不变。
+        """
+        strategy = self._strategy()
+        items = [{"title": "Shared ref mixed study",
+                  "authors": "Mallory, Mia", "year": 1999, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Shared ref mixed study", "Mallory, Mia", 1999, "",
+                         "KEY-M"),
+                        ("Shared ref mixed study", "Mallory, Mia", 1999, "",
+                         "KEY-M", "THES"))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        refs = row.get("candidate_refs") or []
+        self.assertEqual(len(refs), 2, row)
+        self.assertEqual(refs[0].get("verdict"), "title_author_year_match",
+                         refs)
+        self.assertEqual(refs[1].get("verdict"), "type_conflict", refs)
+        attempt = self._attempt_match(run_id, row, "report_id", "KEY-M")
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_conflict")
+        self.assertEqual(attempt.json()["detail"]["params"].get("conflict"),
+                         "type_conflict")
+        self._assert_ratio(run_id, 0, 1)
+
+    # ---- 第五次复审缺口 7a/7d：D3-29 判据的回归兜底 ----------------------
+    def test_cross_type_same_doi_candidate_cannot_confirm(self):
+        """跨类型同 DOI 候选 → 用候选 DOI 确认必须 400（钉住 type_conflict）。"""
+        strategy = self._strategy()
+        items = [{"doi": "10.2000/x-type", "title": "Cross type study",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "THES",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Cross type study", "Able, Ann", 2001,
+                         "10.2000/x-type", ""))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        self.assertEqual(row["reason_code"], "type_conflict", row)
+        attempt = self._attempt_match(run_id, row, "doi", "10.2000/x-type")
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_conflict")
+        self.assertEqual(attempt.json()["detail"]["params"].get("conflict"),
+                         "type_conflict")
+        self._assert_ratio(run_id, 0, 1)
+
+    def test_metadata_conflict_candidate_cannot_confirm(self):
+        """弱匹配不成立（作者/年份冲突）的候选 → 确认必须 400 mismatch。"""
+        strategy = self._strategy()
+        items = [{"title": "Metadata conflict study",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Metadata conflict study", "Baker, Bob", 2001,
+                         "", ""))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        self.assertEqual(row["reason_code"], "metadata_conflict", row)
+        refs = row.get("candidate_refs") or []
+        self.assertTrue(refs, "metadata_conflict 候选必须存在")
+        attempt = self._attempt_match(run_id, row, "report_id",
+                                      refs[0]["ref"])
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_mismatch")
+        self._assert_ratio(run_id, 0, 1)
+
+    def test_candidate_confirmable_identity_and_multi_ref_units(self):
+        """单元口径钉住路径 i 的类别冲突检查与 D3-35 的全体相容规则。
+
+        ``_candidate_confirmable`` 的「路径 i 查类别冲突」分支在同源运行里
+        不可达（任一类别相等都会被判成 matched 或冲突判定），这里用手造
+        候选形态钉住（m8/m7 变异的判别用例）。
+        """
+        # 路径 i：DOI 相等但 PMID 相异 → 必须拒绝并指出冲突类别
+        refs = [{"ref": "K1", "doi": "10.1/a", "pmid": "22222222",
+                 "title": "t", "verdict": ""}]
+        own = quality._record_identity_keys("K1", "10.1/A", "33333333")
+        confirmable, detail = quality._candidate_confirmable(
+            refs, "doi:" + quality._identity_doi("10.1/A"), own)
+        self.assertFalse(confirmable)
+        self.assertEqual(detail[1], "pmid")
+        # 同 key 两条候选：一条可确认、一条冲突 → 全体拒，报冲突那条（D3-35）
+        weak = [{"ref": "K2", "doi": "", "pmid": "", "title": "t",
+                 "verdict": "title_author_year_match"}]
+        own_empty = quality._record_identity_keys("", "", "")
+        key = "report_id:k2"
+        self.assertTrue(quality._candidate_confirmable(weak, key, own_empty)[0])
+        mixed = weak + [{"ref": "K2", "doi": "", "pmid": "", "title": "t",
+                         "verdict": "type_conflict",
+                         "conflict_field": "item_type",
+                         "conflict_value": "THES",
+                         "entry_value": "JOUR"}]
+        confirmable, detail = quality._candidate_confirmable(
+            mixed, key, own_empty)
+        self.assertFalse(confirmable)
+        self.assertEqual(detail[0], "type_conflict")
 
 
 # ---------------------------------------------------------------------------
@@ -1311,6 +1422,78 @@ class UploadAndPermissionPins(QualityBase):
                     headers=self.auth)
                 self._assert_structured_4xx(
                     response, tag=f"expected_revision={label}")
+
+    def test_overlong_digit_strings_are_structured_4xx(self):
+        """D3-36：超长 ASCII 数字串一律结构化 400，绝不 500。
+
+        复审「必须修 1」（N2-B）：``_as_int`` fullmatch 通过后裸 ``int()``，
+        4301 位撞 Python 3.12 的 4300 位上限 → 500，覆盖 11 类入口；与
+        ``_sql_id`` 判据不一致。现在统一：≤18 位才进入转换。
+        """
+        huge = "9" * 4301
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        base = {"strategy_id": strategy, "set_id": set_id,
+                "database": "pubmed", "executed_at": "2026-11-01",
+                "completeness": "count_only", "counted_total": 3,
+                "export_bytes": 10}
+        for field in ("strategy_id", "set_id", "set_revision", "snapshot_id",
+                      "counted_total", "export_bytes"):
+            with self.subTest(endpoint="runs", field=field):
+                payload = dict(base, **{field: huge})
+                response = self.client.post(
+                    f"{self.base}/runs",
+                    files={"payload": (None, json.dumps(payload))},
+                    headers=self.auth)
+                self._assert_structured_4xx(response, tag=f"runs.{field}")
+        for field in ("year", "ordinal"):
+            with self.subTest(endpoint="benchmark-sets", field=field):
+                item = {"title": "Overlong numeric probe",
+                        "doi": "10.4000/overlong",
+                        "expected_eligibility": "eligible", field: huge}
+                response = self.client.post(
+                    f"{self.base}/benchmark-sets",
+                    json={"name": "overlong", "purpose": "term_development",
+                          "items": [item]},
+                    headers=self.auth)
+                self._assert_structured_4xx(response, tag=f"items.{field}")
+        for field in ("min_document_count", "max_terms", "n_max"):
+            with self.subTest(endpoint="terms", field=field):
+                response = self.client.post(
+                    f"{self.base}/terms",
+                    json={"sources": {"manual_terms": ["screening"]},
+                          "params": {field: huge}},
+                    headers=self.auth)
+                self._assert_structured_4xx(response, tag=f"terms.{field}")
+        for field in ("set_id", "revision"):
+            with self.subTest(endpoint="terms-sources", field=field):
+                sources = {"benchmark_sets": [{"set_id": set_id,
+                                               "revision": 1}]}
+                sources["benchmark_sets"][0][field] = huge
+                response = self.client.post(
+                    f"{self.base}/terms",
+                    json={"sources": sources},
+                    headers=self.auth)
+                self._assert_structured_4xx(response, tag=f"sources.{field}")
+        with self.subTest(endpoint="expected_revision"):
+            payload = dict(base)
+            run_id = self.client.post(
+                f"{self.base}/runs",
+                files={"payload": (None, json.dumps(payload))},
+                headers=self.auth).json()["quality_run_id"]
+            row = next(iter(self._items(run_id).values()))
+            response = self.client.put(
+                f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+                json={"expected_revision": huge},
+                headers=self.auth)
+            self._assert_structured_4xx(response, tag="expected_revision")
+        # 游标内 run_id/revision 与 _sql_id 同判据（单元口径）
+        with self.subTest(endpoint="cursor-unit"):
+            with self.assertRaises(quality.QualityError):
+                quality._as_int(huge, field="run_id", code="stale_cursor")
+            with self.assertRaises(quality.QualityError):
+                quality._sql_id(huge, code="benchmark_items_invalid",
+                                field="run_id")
 
     def test_huge_path_ids_are_structured_404_not_500(self):
         """D3-25：路径 id 超出 SQLite INTEGER → 结构化 404，绝不 500。"""
