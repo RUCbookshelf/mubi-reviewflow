@@ -403,13 +403,15 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
             if row is None or runtime.article_row(ctx.actor_db, row[1]) is None:
                 raise HTTPException(404, 'Evidence image not found.')
             path = Path(row[0])
-            private = coding_evidence.assets_dir(ctx.actor_db)
-            legacy = ctx.actor_db.parent.resolve() / coding.CODING_ASSETS_DIRNAME
             # Legacy rows may reference the old common assets directory. Only an
             # authenticated actor's own association permits those exact paths.
-            if path.is_symlink() or path.resolve().parent not in ({private} if staged else {private, legacy}) or not path.is_file():
-                raise HTTPException(404, 'Evidence image not found.')
-            media_type = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(path.suffix.lower())
+            if staged:
+                private = coding_evidence.assets_dir(ctx.actor_db)
+                if path.is_symlink() or path.resolve().parent not in {private} or not path.is_file():
+                    raise HTTPException(404, 'Evidence image not found.')
+                media_type = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(path.suffix.lower())
+            else:
+                media_type = coding_evidence.attached_image_type(ctx.actor_db, row[0])
             if media_type is None:
                 raise HTTPException(404, 'Evidence image not found.')
             return FileResponse(path, media_type=media_type, headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
