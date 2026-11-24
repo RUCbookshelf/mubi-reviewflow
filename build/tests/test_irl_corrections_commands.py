@@ -426,10 +426,19 @@ class CommandTests(Helpers, unittest.TestCase):
                                ris("JOUR", "Missing synthetic report", "Journal H",
                                    source_key="X1"))
         file_id = self.files(base)[0]["file_id"]
-        # 模拟旧版本修剪：载荷被清空（历史行仍在）
+        # 模拟旧版本修剪。D1-68/NF-5 起两条下载路径的判据统一为**显式
+        # archive_state**（不再按字节长度），故「已清理」用标记表达；随后
+        # 再覆盖「历史行整行已不存在」的另一种旧版修剪形态。
         history = self.task_dir(task) / "import_history.sqlite3"
         with closing(sqlite3.connect(history)) as conn, conn:
-            conn.execute("UPDATE import_files SET content=X''")
+            conn.execute("UPDATE import_files SET content=X'', archive_state='removed'")
+        download = self.client.get(
+            f"{base}/import-history/{uploaded['batch_id']}/files/0",
+            headers=self.headers)
+        self.assertEqual(download.status_code, 410, download.text)
+        self.assertEqual(download.json()["detail"]["code"], "original_removed")
+        with closing(sqlite3.connect(history)) as conn, conn:
+            conn.execute("DELETE FROM import_files")
         download = self.client.get(
             f"{base}/import-history/{uploaded['batch_id']}/files/0",
             headers=self.headers)

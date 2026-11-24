@@ -93,7 +93,8 @@ _WORK_SOURCES = (
 
 #: 可随拆出移动的逐项对象：``object_kind -> 表名``。D1-30：逐对象 id（决定/
 #: 批注/附件/编码值各用自己的行 id），归属列必须等于 ``scope.report_id``；
-#: 禁止用报告键整表搬移 ``zotero_key`` 型表。
+#: 禁止用报告键整表搬移 ``zotero_key`` 型表。D1-68/NF-3：原 ``_MOVABLE_KINDS``
+#: 定义后无任何引用（死代码），已删除——可移动种类就是本字典的键集。
 _MOVABLE = {
     'decision': 'decisions',
     'fulltext_decision': 'stage2_decisions',
@@ -102,9 +103,6 @@ _MOVABLE = {
     'coding_value': 'coding_values',
     'coding_note': 'coding_notes',
 }
-
-#: 工作载荷表 → 可移动对象种类（其余工作仅可 review_required，不可移动）。
-_MOVABLE_KINDS = frozenset(_MOVABLE)
 
 _SCHEMA = '''
 CREATE TABLE IF NOT EXISTS review_correction_previews(

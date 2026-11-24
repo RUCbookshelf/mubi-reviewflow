@@ -318,6 +318,50 @@ class FailCRegression(Helpers, unittest.TestCase):
             self.assertEqual(download.status_code, 410, (ref, download.text))
             self.assertEqual(download.json()["detail"]["code"], "original_removed")
 
+    def test_zero_byte_policy_is_symmetric_across_both_download_paths(self):
+        """D1-68/NF-5：0 字节原件的判据在两条下载路径上一致。
+
+        判据只看**显式** ``archive_state``：
+          * 未标记的 0 字节行 → 历史 id 路径 200（原样返回空载荷）；
+            batch id 路径**不得**判成 410（它对历史库只按 import_id 定位，
+            未登记时走既有 404）；
+          * 标记 ``removed`` 的 0 字节行 → 两条路径都 410 original_removed。
+        此前 batch id 路径按 ``length(content)`` 判，对未标记的 0 字节行会
+        返回 410，与历史 id 路径的 200 自相矛盾。
+        """
+        task, base = self.new_task("irl-fc-symmetric")
+        uploaded = self.upload(base, "zerobyte.ris",
+                               ris("JOUR", "Zero byte synthetic report", "Journal Z",
+                                   doi="10.99999/t1d.zero", source_key="ZB"))
+        history = self.client.get(f"{base}/import-history",
+                                  headers=self.headers).json()
+        history_id = history["imports"][0]["id"]
+        refs = (history_id, uploaded["batch_id"])
+        history_db = self.task_dir(task) / "import_history.sqlite3"
+        from custom_backend.main import DATA_DIR, _history_payload_missing
+        info = tasks_mod.find_task(task, DATA_DIR)
+
+        def download(ref):
+            return self.client.get(f"{base}/import-history/{ref}/files/0",
+                                   headers=self.headers)
+
+        # 1) 未标记的空载荷：历史 id 路径 200/0 字节；batch id 路径不倒转成 410。
+        with closing(sqlite3.connect(history_db)) as conn, conn:
+            conn.execute("UPDATE import_files SET content=X''")
+        self.assertFalse(_history_payload_missing(info, history_id, 0))
+        first = download(history_id)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.content, b"")
+        self.assertNotEqual(download(uploaded["batch_id"]).status_code, 410)
+        # 2) 显式标记 removed：两条路径都必须 410 original_removed。
+        with closing(sqlite3.connect(history_db)) as conn, conn:
+            conn.execute("UPDATE import_files SET archive_state='removed'")
+        self.assertTrue(_history_payload_missing(info, history_id, 0))
+        for ref in refs:
+            response = download(ref)
+            self.assertEqual(response.status_code, 410, (ref, response.text))
+            self.assertEqual(response.json()["detail"]["code"], "original_removed", ref)
+
 class FailDRegression(Helpers, unittest.TestCase):
     """F-D / D1-32：归档键读取失败 → 503（不得当作无归档）。
 
@@ -474,13 +518,16 @@ class Nc1Regression(Helpers, unittest.TestCase):
         self.assertEqual(stale.json()["detail"]["code"], "stale_preview")
 
     def _stores(self, task, base):
-        """(名字, 写一次的函数)；每个都只读计数/时间列可观察。
+        """(名字, 写一次的函数)；14 个「预览会计数的工作存储」逐一并列。
 
         直接写存储表（不经产品端点），只验证「该存储的写入是否进入
         context_version」这一件事；端点级失效由 test_annotation_write_invalidates_preview
-        与既有 kit 覆盖。
+        与既有 kit 覆盖。D1-68/NF-4：原用例只覆盖前 6 个，现按
+        ``review_corrections._DIGEST_SQL`` 全量补满（14 个），逐存储做
+        「预览后写入 → 提交 409 stale_preview」。
         """
         active_key = self.article_keys(task)[0]
+        stamp = "2026-11-25T00:00:00"
 
         def direct(*statements):
             def run():
@@ -494,28 +541,72 @@ class Nc1Regression(Helpers, unittest.TestCase):
             ("decisions", direct(
                 ("INSERT OR REPLACE INTO decisions(zotero_key,decision,exclusion_reason,"
                  "notes,tags,screened_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                 (active_key, "exclude", "", "", "", "2026-11-25T00:00:00",
-                  "2026-11-25T00:00:00"),))),
+                 (active_key, "exclude", "", "", "", stamp, stamp),))),
             ("stage2_decisions", direct(
                 ("INSERT OR REPLACE INTO stage2_decisions(zotero_key,decision,exclusion_reason,"
                  "notes,tags,screened_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                 (active_key, "include", "", "", "", "2026-11-25T00:00:00",
-                  "2026-11-25T00:00:00"),))),
+                 (active_key, "include", "", "", "", stamp, stamp),))),
             ("highlights", direct(
                 ("INSERT INTO highlights(zotero_key,page,text,color,note,created_at) "
-                 "VALUES(?,1,'n','jade','','2026-11-25T00:00:00')", (active_key,)))),
+                 "VALUES(?,1,'n','jade','',?)", (active_key, stamp)))),
             ("fulltexts", direct(
                 ("INSERT OR REPLACE INTO fulltexts(zotero_key,filename,path,sha256,n_pages,"
-                 "added_at) VALUES(?,'x.pdf','pdfs/x.pdf','sha',0,'2026-11-25T00:00:01')",
-                 (active_key,)))),
+                 "added_at) VALUES(?,'x.pdf','pdfs/x.pdf','sha',0,?)",
+                 (active_key, stamp)))),
             ("coding_values", direct(
                 ("INSERT INTO coding_dimensions(name,dtype,options_json,multi_select,unit,"
-                 "description,section,position,created_at) VALUES('F','text','[]',0,'','','',2,'t')", ()),
+                 "description,section,position,created_at) "
+                 "VALUES('F','text','[]',0,'','','',2,'t')", ()),
                 ("INSERT INTO coding_values(dimension_id,zotero_key,value,updated_at) "
-                 "VALUES(1,?, 'v','2026-11-25T00:00:00')", (active_key,)))),
+                 "VALUES(1,?, 'v',?)", (active_key, stamp)))),
             ("coding_notes", direct(
                 ("INSERT INTO coding_notes(dimension_id,zotero_key,text,created_at,updated_at) "
-                 "VALUES(1,?,'n','2026-11-25T00:00:02','2026-11-25T00:00:02')", (active_key,)))),
+                 "VALUES(1,?,'n',?,?)", (active_key, stamp, stamp)))),
+            ("review_reports", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT OR REPLACE INTO review_reports(zotero_key,study_id) "
+                 "VALUES(?,'nc1s')", (active_key,)))),
+            ("review_effects", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT INTO review_effects(study_id,comparison,outcome,timepoint,measure,"
+                 "estimate,se,source_key,input_json,entry_method,selected,source_locator) "
+                 "VALUES('nc1s','c','o','t','RR',1,1,?,'{}','manual',1,'')",
+                 (active_key,)))),
+            ("review_rob", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT OR REPLACE INTO review_rob(study_id,comparison,outcome,timepoint,"
+                 "framework,reviewer,domains_json,overall,overall_rationale,source_key,"
+                 "source_locator,updated_at) "
+                 "VALUES('nc1s','c','o','t','RoB2','me','{}','low','x',?,'',?)",
+                 (active_key, stamp)))),
+            ("review_dta_results", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT OR REPLACE INTO review_dta_results(study_id,index_test,"
+                 "target_condition,threshold,reference_standard,tp,fp,fn,tn,source_key,"
+                 "source_locator) VALUES('nc1s','i','t','th','r',1,0,0,0,?,'')",
+                 (active_key,)))),
+            ("review_qual_findings", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT INTO review_qual_findings(study_id,source_key,finding,illustration,"
+                 "locator,credibility,reviewer,created_at) "
+                 "VALUES('nc1s',?,'f','i','l','credible','me',?)",
+                 (active_key, stamp)))),
+            ("analysis_runs", direct(
+                ("INSERT INTO analysis_runs(run_id,created_at,specification_json,"
+                 "input_snapshot_json,result_json,software_version) "
+                 "VALUES('nc1-run',?,'{}','{}','{}','x')", (stamp,)))),
+            ("title_duplicate_reviews", direct(
+                ("INSERT OR REPLACE INTO title_duplicate_reviews(review_id,normalized_title,"
+                 "status,members_json,keeper_key,decision_by,created_at,updated_at) "
+                 "VALUES('nc1-td','t','not_duplicate','[]',?,'me',?,?)",
+                 (active_key, stamp, stamp)))),
+            ("title_duplicate_members", direct(
+                ("INSERT OR REPLACE INTO title_duplicate_reviews(review_id,normalized_title,"
+                 "status,members_json,keeper_key,decision_by,created_at,updated_at) "
+                 "VALUES('nc1-td','t','not_duplicate','[]',?,'me',?,?)",
+                 (active_key, stamp, stamp)),
+                ("INSERT OR REPLACE INTO title_duplicate_members(review_id,zotero_key,"
+                 "imported_in_batch) VALUES('nc1-td',?,0)", (active_key,)))),
         ]
 
     def test_each_work_store_write_invalidates_preview(self):
@@ -523,6 +614,11 @@ class Nc1Regression(Helpers, unittest.TestCase):
         _, staged = self.make_staged(base, task)
         file_id = self.files(base)[0]["file_id"]
         stores = self._stores(task, base)
+        # D1-68：与 _DIGEST_SQL 的 14 张表逐一对照，防止再漏存储。
+        self.assertEqual({name for name, _ in stores},
+                         {table for table, _c, _m in corrections._DIGEST_SQL},
+                         "参数化用例必须覆盖 _DIGEST_SQL 的每一个存储")
+        self.assertEqual(len(stores), 14, len(stores))
         for index, (name, write) in enumerate(stores):
             preview = self.preview(base, {
                 "kind": "withdraw", "scope": {"file_ids": [file_id]},

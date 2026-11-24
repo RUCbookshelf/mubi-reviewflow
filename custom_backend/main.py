@@ -4844,6 +4844,16 @@ def _import_original_removed(info, user: dict, import_ref: str, file_index: int)
 
 
 def _history_payload_missing(info, import_id: str, file_index: int) -> bool:
+    """历史库里该 file 的载荷是否已不可用（D1-68/NF-5 口径统一）。
+
+    判据与历史 id 下载路径（``import_history.get_import_file``）**同一口径**：
+    只按**显式** ``archive_state`` 判（非 ``available`` 即已清理/缺失）或历史
+    行确实不存在；**不按字节长度**判。0 字节但未标记的行是「本来就存了空载荷」
+    的历史样例，两条路径都照原样返回（上传层本就拒空文件，此分支只为不误伤
+    直呼存储层造出的合法零字节行）。
+
+    读失败按「不可判定」返回 False，保持既有 404 行为。
+    """
     from contextlib import closing as _closing
     path = _import_history_db(info)
     if not path.is_file():
@@ -4851,11 +4861,14 @@ def _history_payload_missing(info, import_id: str, file_index: int) -> bool:
     try:
         with _closing(import_history_mod._connect(path)) as conn:
             payload = conn.execute(
-                "SELECT length(content) FROM import_files WHERE import_id=? AND file_index=?",
+                "SELECT content IS NULL, archive_state FROM import_files "
+                "WHERE import_id=? AND file_index=?",
                 (import_id, file_index)).fetchone()
     except Exception:  # noqa: BLE001
         return False
-    return payload is None or not payload[0]
+    if payload is None:
+        return True
+    return bool(payload[0]) or (payload[1] or "available") != "available"
 
 
 @app.get("/api/tasks/{task_id}/import-history/{batch_id}/files/{file_id}")
