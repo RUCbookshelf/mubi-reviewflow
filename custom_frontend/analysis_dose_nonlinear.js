@@ -78,7 +78,17 @@
     citations.forEach((source, i) => add('text', { x:58, y:313 + i * 18, fill:'#425762', 'font-size':10 }, source));
     add('text', { x:58, y:height-9, fill:'#425762', 'font-size':10 },
       T('请核对并引用原始方法；输入数据和参考信息已保存在 SVG 中。'));
-    host.append(el('p', { class:'hint', text:T('{0} · {1} 项研究 · 结点 {2} · {3} 尺度',result.measure,result.studies?.length || 0,result.basis?.knots?.join(', ') || '',scaleLabel) }), svg);
+    host.append(el('p', { class:'hint', text:T('{0} · {1} 项研究 · 结点 {2} · {3} 尺度',result.measure,result.studies?.length || 0,result.basis?.knots?.join(', ') || '',scaleLabel) }));
+    if (result.unreadable_studies?.length) {
+      host.append(el('p', { class:'hint', role:'status' },
+        T('已排除的研究：'), ' ', result.unreadable_studies.join(', ')));
+    }
+    for (const warning of result.warnings || []) {
+      const translated = RFAnalysisLocale.term(warning);
+      host.append(el('p', { class:'hint', role:'status' }, T('警示：'), ' ',
+        el('span', { text:translated, lang:translated === warning ? 'en' : null })));
+    }
+    host.append(svg);
     const details = el('details', {}, el('summary', { text:T('曲线数值与假设') }));
     details.append(el('pre', { class:'hint', lang:'en', text:JSON.stringify({ curve:result.curve, fit:result.fit,
       limitations:result.limitations, studies:result.studies }, null, 2) }));
