@@ -566,6 +566,23 @@ class Nc1Regression(Helpers, unittest.TestCase):
                 ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
                 ("INSERT OR REPLACE INTO review_reports(zotero_key,study_id) "
                  "VALUES(?,'nc1s')", (active_key,)))),
+            ("review_studies", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1new','new label')",
+                 ()))),
+            ("review_study_aliases", direct(
+                ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
+                ("INSERT INTO review_study_aliases(study_id,merged_from,split_to,"
+                 "operation_id,created_at) VALUES('nc1s','nc1x',NULL,'op-nc1',?)",
+                 (stamp,)))),
+            ("analysis_run_report_dependencies", direct(
+                ("INSERT OR REPLACE INTO analysis_run_report_dependencies("
+                 "run_id,report_id,study_id,evidence_version) "
+                 "VALUES('nc1-dep-run',?,'nc1s',1)", (active_key,)))),
+            ("analysis_run_review_status", direct(
+                ("INSERT OR REPLACE INTO analysis_run_review_status("
+                 "run_id,status,marked_at,reason,cleared_at,cleared_by,operation_id) "
+                 "VALUES('nc1-rev-run','requires_review',?,'study_graph_changed','','','op')",
+                 (stamp,)))),
             ("review_effects", direct(
                 ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('nc1s','s')", ()),
                 ("INSERT INTO review_effects(study_id,comparison,outcome,timepoint,measure,"
@@ -613,12 +630,14 @@ class Nc1Regression(Helpers, unittest.TestCase):
         task, base = self.new_task("irl-nc1-stores")
         _, staged = self.make_staged(base, task)
         file_id = self.files(base)[0]["file_id"]
+        # B3b-1：新增的 4 张研究图/依赖表由迁移 12/17 建；参数化写入前先跑迁移链。
+        store.migrate(self.owner_db(task))
         stores = self._stores(task, base)
-        # D1-68：与 _DIGEST_SQL 的 14 张表逐一对照，防止再漏存储。
+        # D1-68：与 _DIGEST_SQL 的表逐一对照，防止再漏存储。
         self.assertEqual({name for name, _ in stores},
                          {table for table, _c, _m in corrections._DIGEST_SQL},
                          "参数化用例必须覆盖 _DIGEST_SQL 的每一个存储")
-        self.assertEqual(len(stores), 14, len(stores))
+        self.assertEqual(len(stores), len(corrections._DIGEST_SQL), len(stores))
         for index, (name, write) in enumerate(stores):
             preview = self.preview(base, {
                 "kind": "withdraw", "scope": {"file_ids": [file_id]},

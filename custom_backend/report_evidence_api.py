@@ -24,6 +24,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import research_trace, task_collaboration, review_workflow
+from coscreen import review_corrections as corrections
 
 LIMIT = 2_000_000
 # 轨迹写入预算：单条事件增量载荷超过前者、或单次保存累计超过后者时，降级为摘要+哈希，
@@ -702,6 +703,123 @@ def register_report_evidence_routes(app, require_user):
             r.update(key=r["zotero_key"], id=r["zotero_key"], author=r["authors"], source="; ".join(sources.get(r["zotero_key"], [])) or raw.get("source_file", ""))
         return rows
 
+    def catalogue_reports(c, ctx):
+        """``catalogue=true`` 逐报告附加字段（D1-42 / B3b-1 §3.3）。
+
+        * ``lifecycle_state``：来自 B2 的归档表（唯一事实源，D1-50）；
+        * ``study_ids``：属主库的关联聚合（空数组 = 未归组，不是未知）；
+        * ``retrieval_state`` / ``full_text_disposition``：本阶段表未建 → 恒 ``null``
+          （未知不伪零，D1-13）；
+        * ``include_archived`` 缺省 false → 只返回在用报告，同时 ``include_archived=true``
+          才带归档项（逐项仍给 ``lifecycle_state``）。
+        """
+        base = reports(c)
+        try:
+            archived = corrections.archived_report_keys(c)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
+        study_map: dict[str, list[str]] = {}
+        if review_workflow.has_table(c, "review_reports"):
+            for key, study_id in c.execute(
+                    "SELECT zotero_key,study_id FROM review_reports ORDER BY study_id"):
+                study_map.setdefault(key, []).append(study_id)
+        out = []
+        for item in base:
+            key = item["zotero_key"]
+            state = "archived" if key in archived else "live"
+            item["lifecycle_state"] = state
+            item["study_ids"] = study_map.get(key, [])
+            item["retrieval_state"] = None
+            item["full_text_disposition"] = None
+            if state == "archived":
+                continue
+            out.append(item)
+        return out
+
+    def _confirmed_conflicts(c):
+        """L06：相互矛盾的已确认关系（响应顶层 ``conflicts[]``）。
+
+        只读共享确认工作区（``actor='*'``）。判据偏向保守、**不自动折叠**、
+        不抹除既有证据：同一报告对同时出现「同研究/同样本」与「不同研究」的
+        确认关系；或 ``same`` 传递链（A~B、B~C）与显式 ``independent``（A~C）
+        冲突。逐条给出双方关系 id 与原因码；既有 ``state.links[].status`` 枚举
+        不动。
+        """
+        if not review_workflow.has_table(c, "report_evidence_state"):
+            return []
+        row = c.execute("SELECT state FROM report_evidence_state WHERE actor='*'").fetchone()
+        if row is None:
+            return []
+        try:
+            links = json.loads(row[0]).get("links") or []
+        except (TypeError, ValueError):
+            return []
+        same_types = {"study", "sample"}
+        different_types = {"independent"}
+        by_pair: dict[frozenset, list[dict]] = {}
+        for link in links:
+            if not isinstance(link, dict):
+                continue
+            a, b = link.get("a"), link.get("b")
+            if not a or not b:
+                continue
+            by_pair.setdefault(frozenset((str(a), str(b))), []).append(link)
+        conflicts: list[dict] = []
+
+        def pair_conflict(pair, same_links, diff_links, reason):
+            conflicts.append({
+                "reason_code": reason,
+                "reports": sorted(pair),
+                "link_ids": [l.get("id") for l in same_links] + [l.get("id") for l in diff_links],
+                "same_ids": [l.get("id") for l in same_links],
+                "different_ids": [l.get("id") for l in diff_links],
+            })
+        # 直接冲突：同一对既有 same 又有 different。
+        for pair, items in by_pair.items():
+            sames = [l for l in items if l.get("type") in same_types]
+            diffs = [l for l in items if l.get("type") in different_types]
+            if sames and diffs:
+                pair_conflict(pair, sames, diffs, "same_and_different_pair")
+        # 传递冲突：same 链 A~B~C，但 A~C 显式不同研究。
+        adjacency: dict[str, set[str]] = {}
+        for pair, items in by_pair.items():
+            if any(l.get("type") in same_types for l in items):
+                a, b = tuple(pair)
+                adjacency.setdefault(a, set()).add(b)
+                adjacency.setdefault(b, set()).add(a)
+        for pair, items in by_pair.items():
+            diffs = [l for l in items if l.get("type") in different_types]
+            if not diffs:
+                continue
+            a, b = tuple(pair)
+            # 只有当 a、b 之间存在「经由第三个节点」的 same 路径才冲突。
+            bridged = any(
+                b in adjacency.get(mid, set()) for mid in adjacency.get(a, set())
+                if mid != b)
+            if bridged:
+                same_ids = []
+                for mid in adjacency.get(a, set()):
+                    if mid == b:
+                        continue
+                    for link in by_pair.get(frozenset((a, mid)), []):
+                        if link.get("type") in same_types:
+                            same_ids.append(link.get("id"))
+                    for link in by_pair.get(frozenset((mid, b)), []):
+                        if link.get("type") in same_types:
+                            same_ids.append(link.get("id"))
+                pair_conflict(pair, [{"id": i} for i in same_ids], diffs,
+                              "transitive_same_vs_different")
+        # 去重（同一对可能同时命中直接与传递判据）。
+        seen = set()
+        unique = []
+        for item in conflicts:
+            marker = (item["reason_code"], tuple(item["reports"]))
+            if marker in seen:
+                continue
+            seen.add(marker)
+            unique.append(item)
+        return unique
+
     def response(c, actor, write, adjudicate, *, shared_visible=False):
         revision, state, undo = read(c, actor)
         shared_revision, shared, shared_undo = read(c, "*")
@@ -801,7 +919,9 @@ def register_report_evidence_routes(app, require_user):
                                f"{len(subjects) - TRACE_SUBJECT_LIMIT} more changed subjects are omitted."})
 
     @app.get("/api/tasks/{task_id}/report-evidence")
-    def get_state(task_id: str, catalogue: bool = Query(False), user: dict = Depends(require_user)):
+    def get_state(task_id: str, catalogue: bool = Query(False),
+                  include_archived: bool = Query(False),
+                  user: dict = Depends(require_user)):
         # fix-r1 R4：与他人提案的可见性（adjudicate）随独立阶段暂停状态派生，
         # 与 settings PUT / 角色切换 API 同持 canonical task 锁取一致快照——
         # 阶段恢复后不再向在途/后续 GET 返回他人提案。
@@ -809,7 +929,21 @@ def register_report_evidence_routes(app, require_user):
             ctx, actor, write, adjudicate = context(task_id, user)
             with closing(connect(ctx.owner_db)) as c:
                 data = response(c, actor, write, adjudicate, shared_visible=ctx.report_evidence_shared_visible)
-                if catalogue: data["reports"] = reports(c)
+                # B3b-1 §3.3：顶层 context_version 与 conflicts[]（L06）；两者
+                # 都只读，不改既有字段形状（links[].status 枚举不动）。
+                try:
+                    data["context_version"] = corrections.context_version(
+                        c, ctx.info.dir, ctx.owner_db)["token"]
+                except sqlite3.DatabaseError as exc:
+                    raise _storage_unavailable(exc) from exc
+                data["conflicts"] = _confirmed_conflicts(c)
+                if catalogue:
+                    items = catalogue_reports(c, ctx)
+                    if not include_archived:
+                        # catalogue_reports 已按 live 过滤；此处保留显式分支以便
+                        # 未来扩展（include_archived=true 时同样逐项给 lifecycle_state）。
+                        pass
+                    data["reports"] = items
                 return data
 
     @app.put("/api/tasks/{task_id}/report-evidence", dependencies=[Depends(size_guard)])

@@ -1,6 +1,19 @@
-"""导入更正命令（IRL-1 B2）：预览、提交、收据与六类命令的纯执行层。
+"""导入更正命令（IRL-1 B2/B3b-1）：预览、提交、收据与九类命令的纯执行层。
 
-本模块拥有 ``workflow_migrations`` **版本 14** 的表，不复制导入身份判定逻辑：
+本模块拥有 ``workflow_migrations`` **版本 12 / 14 / 17** 的表，不复制导入身份
+判定逻辑：
+
+* **12** ``review_study_aliases``：研究合并/拆分的历史映射（权威图在属主库；
+  迁移链所达的每个库都有这张空表，读路径按 D1-47 经 aliases 解析历史依赖）。
+* **14** 更正命令协议表（B2）。
+* **17** ``analysis_run_report_dependencies`` / ``analysis_run_review_status``：
+  跟着运行所在的库（D1-44）。建表同批做一次幂等回填（源为
+  ``analysis_runs.input_snapshot_json`` 的 ``effects[]``）。
+
+本模块还承载 B3b-1 的三个研究图命令（``edit_study_links``、``merge_studies``、
+``split_study``）：写属主库的权威图，动作命中已算过的分析运行时把运行所在库
+的 ``analysis_run_review_status`` 标成 ``requires_review``（不改写依赖行、不动
+``analysis_runs``）。
 
 * ``review_correction_previews`` / ``review_correction_preview_details``：
   短时预览（命令已规范化、绑定 ``context_version`` 与有效期），无业务状态写入。
@@ -32,13 +45,38 @@ from coscreen import review_imports as store
 from coscreen import review_workflow as workflow
 from coscreen.models import Article
 
-#: 本模块拥有的迁移版本（全仓唯一；14 属本阶段，其余号段不占用）。
+#: 本模块拥有的迁移版本（全仓唯一；12 研究图 aliases、14 更正命令协议、
+#: 17 分析依赖与复核状态属本模块，其余号段不占用）。
+STUDY_ALIASES_VERSION = 12
 CORRECTIONS_VERSION = 14
-VERSIONS = (CORRECTIONS_VERSION,)
+RUN_DEPENDENCIES_VERSION = 17
+VERSIONS = (STUDY_ALIASES_VERSION, CORRECTIONS_VERSION, RUN_DEPENDENCIES_VERSION)
 
-#: 本阶段实现的六类命令（B3 的归组/综合命令不在此列）。
+#: 本阶段实现的九类命令（B3b-1 追加三个研究图命令）。
 KINDS = ('withdraw', 'replace', 'restore', 'split_report',
-         'purge_original', 'purge_withdrawn')
+         'purge_original', 'purge_withdrawn',
+         'edit_study_links', 'merge_studies', 'split_study')
+
+#: 研究图命令：三者都写属主库的权威图（单人=属主；团队须裁决权 + 独立阶段全暂停）。
+STUDY_KINDS = ('edit_study_links', 'merge_studies', 'split_study')
+
+#: 研究关系的角色枚举（契约 §2，与 review_report_links.LINK_ROLES 同值）。
+STUDY_LINK_ROLES = ('primary', 'supplementary', 'other')
+
+#: 分析数据逐行处置的动作枚举（merge/split 的 resolutions）。
+RESOLUTION_ACTIONS = ('move', 'archive', 'review_required')
+
+#: 逐行处置涉及的分析数据对象种类（与 review_analysis.save_study 的依赖表同口径）。
+ANALYSIS_OBJECT_TABLES = (
+    ('effect', 'review_effects'),
+    ('rob', 'review_rob'),
+    ('dta', 'review_dta_results'),
+    ('qual', 'review_qual_findings'),
+    ('dose', 'review_dose_curves'),
+    ('binary_arm', 'review_binary_arms'),
+    ('network_study', 'review_network_studies'),
+    ('single_group', 'review_single_group_counts'),
+)
 
 #: 更正的计数口径（契约 §2）。
 COUNT_DISPOSITIONS = ('import_error_outside_scope',
@@ -74,6 +112,13 @@ _KIND_INVALIDATE = {
     'purge_withdrawn': ('imports', 'title_queue', 'full_text_queue', 'coding',
                         'studies', 'analysis', 'prisma', 'report_evidence',
                         'manuscript'),
+    # B3b-1：研究图命令影响共享图、研究/分析/PRISMA/关系与稿件（均含 studies/analysis）。
+    'edit_study_links': ('studies', 'analysis', 'prisma', 'report_evidence',
+                         'manuscript'),
+    'merge_studies': ('studies', 'analysis', 'prisma', 'report_evidence',
+                      'manuscript'),
+    'split_study': ('studies', 'analysis', 'prisma', 'report_evidence',
+                    'manuscript'),
 }
 
 #: 工作载荷计数表：``(表名, 键列, 对象种类)``。每张表的 SQL 为字面量常量。
@@ -154,9 +199,75 @@ CREATE TABLE IF NOT EXISTS review_correction_recovery_keys(
  PRIMARY KEY(task_id,actor_id,idempotency_key));
 '''
 
+#: 迁移 12 的研究图历史映射（属主库为权威；成员/legacy 库按迁移链也建空表）。
+#: ``study_id`` 是本条映射所属的研究；``merged_from``/``split_to`` 指向与之
+#: 关联的另一研究（合并：源 -> 目标；拆分：原研究 -> 新研究）。同一 operation
+#: 可写多行（一次拆分多个来源时，前端按 operation_id 归组）。
+_STUDY_ALIASES_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS review_study_aliases(
+ alias_id INTEGER PRIMARY KEY AUTOINCREMENT,
+ study_id TEXT NOT NULL, merged_from TEXT, split_to TEXT,
+ operation_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_review_study_aliases_study
+ ON review_study_aliases(study_id, created_at);
+'''
+
+#: 迁移 17 的依赖与复核状态（**跟着运行所在的库**，D1-44）：每张有
+#: ``analysis_runs`` 的筛选员库都要有。``evidence_version`` 存运行快照里当时的
+#: ``effect_version_id``（不建独立证据版本表，D1-44）。
+#: 复核状态不复写 ``analysis_runs``（不可变）也不改写依赖行（D1-47）。
+_RUN_DEPENDENCIES_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS analysis_run_report_dependencies(
+ run_id TEXT NOT NULL, report_id TEXT NOT NULL, study_id TEXT NOT NULL,
+ evidence_version INTEGER, PRIMARY KEY(run_id,report_id));
+CREATE INDEX IF NOT EXISTS idx_run_report_deps_study
+ ON analysis_run_report_dependencies(study_id, run_id);
+CREATE INDEX IF NOT EXISTS idx_run_report_deps_report
+ ON analysis_run_report_dependencies(report_id, run_id);
+CREATE TABLE IF NOT EXISTS analysis_run_review_status(
+ run_id TEXT PRIMARY KEY,
+ status TEXT NOT NULL CHECK(status IN ('current','requires_review')),
+ marked_at TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
+ cleared_at TEXT NOT NULL DEFAULT '', cleared_by TEXT NOT NULL DEFAULT '',
+ operation_id TEXT NOT NULL DEFAULT '');
+
+'''
+
+
+def _backfill_run_dependencies(conn: sqlite3.Connection) -> int:
+    """迁移 17 回填：从 ``analysis_runs.input_snapshot_json.effects[]`` 取
+    ``source_key``/``study_id``/``effect_version_id`` 写依赖表。
+
+    幂等（``INSERT OR IGNORE`` + 复合主键，二跑零行）。快照没有 ``effects`` 数组
+    的运行类型（没有 ``source_key`` 的）自然跳过——如实不伪零。各种 run 类型的
+    ``effects[].source_key`` 键名已核实一致（合成综合、dependent GLS、multilevel
+    REML、RoB v2 sensitivity 均同形）。
+    """
+    if not workflow.has_table(conn, 'analysis_runs'):
+        return 0
+    before = conn.execute(
+        'SELECT COUNT(*) FROM analysis_run_report_dependencies').fetchone()[0]
+    conn.execute(
+        '''INSERT OR IGNORE INTO analysis_run_report_dependencies(
+             run_id,report_id,study_id,evidence_version)
+           SELECT r.run_id,
+                  json_extract(j.value,'$.source_key'),
+                  COALESCE(json_extract(j.value,'$.study_id'),''),
+                  CAST(json_extract(j.value,'$.effect_version_id') AS INTEGER)
+           FROM analysis_runs r, json_each(r.input_snapshot_json,'$.effects') j
+           WHERE json_extract(j.value,'$.source_key') IS NOT NULL''')
+    after = conn.execute(
+        'SELECT COUNT(*) FROM analysis_run_report_dependencies').fetchone()[0]
+    return int(after) - int(before)
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _utc_now() -> str:
+    """秒级 ISO 时间戳（研究关系 ``updated_at`` 口径，与 review_analysis 一致）。"""
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
 def _backup_usable(path: Path) -> bool:
@@ -217,7 +328,17 @@ def apply_versions(conn: sqlite3.Connection, versions: list[int]) -> list[int]:
         if conn.execute('SELECT 1 FROM workflow_migrations WHERE version=?',
                         (version,)).fetchone():
             continue
-        if version == CORRECTIONS_VERSION:
+        if version == STUDY_ALIASES_VERSION:
+            for statement in _STUDY_ALIASES_SCHEMA.split(';'):
+                if statement.strip():
+                    conn.execute(statement)
+        elif version == RUN_DEPENDENCIES_VERSION:
+            for statement in _RUN_DEPENDENCIES_SCHEMA.split(';'):
+                if statement.strip():
+                    conn.execute(statement)
+            # 17 的回填：幂等（复合主键 + INSERT OR IGNORE），二跑零行。
+            _backfill_run_dependencies(conn)
+        elif version == CORRECTIONS_VERSION:
             for statement in _SCHEMA.split(';'):
                 if statement.strip():
                     conn.execute(statement)
@@ -259,9 +380,13 @@ def _sqlite_files(task_dir: Path) -> list[Path]:
         return []
 
 
-#: 预览/提交失效摘要要覆盖的每个工作存储（D1-34）：表名 → ``(count_sql,max_sql)``。
-#: 覆盖 ``work_counts`` 计数的全部工作存储 + 预览效果依赖的存储。SQL 文本恒为
-#: 字面量常量（扫描闸门要求）；没有时间列的表用 ``MAX(rowid)`` 捕捉增删改写。
+#: 预览/提交失效摘要要覆盖的每个工作存储（D1-34 / D1-25）：表名 → ``(count_sql,
+#: max_sql)``。覆盖 ``work_counts`` 计数的全部工作存储 + 预览效果依赖的存储。
+#: B3b-1 续写研究图与分析依赖五类：``review_studies``（含 label）、
+#: ``review_study_aliases``、``analysis_run_report_dependencies``、
+#: ``analysis_run_review_status``；``analysis_runs`` 与 ``review_reports`` 原有的
+#: 条目已含 ``SUM(effective_version)`` 以捕获「改了又改回」。SQL 文本恒为字面量
+#: 常量（扫描闸门要求）；没有时间列的表用 ``MAX(rowid)`` 捕捉增删改写。
 _DIGEST_SQL = (
     ('decisions',
      'SELECT COUNT(*) FROM decisions', 'SELECT MAX(updated_at) FROM decisions'),
@@ -276,7 +401,18 @@ _DIGEST_SQL = (
     ('coding_notes',
      'SELECT COUNT(*) FROM coding_notes', 'SELECT MAX(updated_at) FROM coding_notes'),
     ('review_reports',
-     'SELECT COUNT(*) FROM review_reports', 'SELECT MAX(study_id) FROM review_reports'),
+     'SELECT COUNT(*) FROM review_reports',
+     'SELECT COALESCE(MAX(study_id),\'\') || \'/\' || COALESCE(SUM(effective_version),0) '
+     'FROM review_reports'),
+    ('review_studies',
+     'SELECT COUNT(*) FROM review_studies',
+     'SELECT COALESCE(MAX(updated_at),\'\') || \'/\' || COALESCE(('
+     'SELECT GROUP_CONCAT(id || \':\' || label, char(31)) '
+     'FROM (SELECT id,label FROM review_studies ORDER BY id)),\'\') '
+     'FROM review_studies'),
+    ('review_study_aliases',
+     'SELECT COUNT(*) FROM review_study_aliases',
+     'SELECT MAX(created_at) FROM review_study_aliases'),
     ('review_effects',
      'SELECT COUNT(*) FROM review_effects', 'SELECT MAX(result_id) FROM review_effects'),
     ('review_rob',
@@ -289,6 +425,12 @@ _DIGEST_SQL = (
      'SELECT MAX(created_at) FROM review_qual_findings'),
     ('analysis_runs',
      'SELECT COUNT(*) FROM analysis_runs', 'SELECT MAX(created_at) FROM analysis_runs'),
+    ('analysis_run_report_dependencies',
+     'SELECT COUNT(*) FROM analysis_run_report_dependencies',
+     'SELECT MAX(rowid) FROM analysis_run_report_dependencies'),
+    ('analysis_run_review_status',
+     'SELECT COUNT(*) FROM analysis_run_review_status',
+     'SELECT MAX(marked_at) FROM analysis_run_review_status'),
     ('title_duplicate_reviews',
      'SELECT COUNT(*) FROM title_duplicate_reviews',
      'SELECT MAX(updated_at) FROM title_duplicate_reviews'),
@@ -296,6 +438,38 @@ _DIGEST_SQL = (
      'SELECT COUNT(*) FROM title_duplicate_members',
      'SELECT MAX(rowid) FROM title_duplicate_members'),
 )
+
+#: 旧布局回退（复合键升级前缺 ``effective_version``/``updated_at`` 列）：同一张表
+#: 的列缺失时改用仍存在的列，避免单表 schema 差异把整库摘要拖成 ``unreadable``。
+#: 键为表名，值为替换 ``max_sql`` 的字面量常量。
+_DIGEST_FALLBACK = {
+    'review_reports': 'SELECT MAX(study_id) FROM review_reports',
+    'review_studies': 'SELECT MAX(label) FROM review_studies',
+    'analysis_run_report_dependencies': 'SELECT MAX(rowid) FROM analysis_run_report_dependencies',
+    'analysis_run_review_status': 'SELECT MAX(rowid) FROM analysis_run_review_status',
+    'review_study_aliases': 'SELECT MAX(rowid) FROM review_study_aliases',
+}
+
+
+def _digest_table(conn, table: str, count_sql: str, max_sql: str) -> str:
+    """单表摘要片段；列缺失时退回 ``_DIGEST_FALLBACK``（仍失败则该表记 unavailable）。
+
+    逐表容错（fail-closed 只对该表）：旧布局缺列不得把整个库摘要拖成
+    ``unreadable``——那会把同库所有其他存储的变化一起掩盖。
+    """
+    try:
+        count = conn.execute(count_sql).fetchone()[0]
+        latest = conn.execute(max_sql).fetchone()[0]
+    except sqlite3.Error:
+        fallback = _DIGEST_FALLBACK.get(table)
+        if fallback is None:
+            return '%s:unavailable' % table
+        try:
+            count = conn.execute(count_sql).fetchone()[0]
+            latest = conn.execute(fallback).fetchone()[0]
+        except sqlite3.Error:
+            return '%s:unavailable' % table
+    return '%s:%s/%s' % (table, count, latest or '')
 
 
 def _member_revision_digest(task_dir: Path, owner_db: Path) -> str:
@@ -315,9 +489,7 @@ def _member_revision_digest(task_dir: Path, owner_db: Path) -> str:
                 for table, count_sql, max_sql in _DIGEST_SQL:
                     if not workflow.has_table(conn, table):
                         continue
-                    count = conn.execute(count_sql).fetchone()[0]
-                    latest = conn.execute(max_sql).fetchone()[0]
-                    chunk.append('%s:%s/%s' % (table, count, latest or ''))
+                    chunk.append(_digest_table(conn, table, count_sql, max_sql))
         except (sqlite3.Error, OSError):
             chunk.append('unreadable')
         parts.append('|'.join(chunk))
@@ -498,6 +670,19 @@ def work_counts(conn: sqlite3.Connection, key: str) -> dict:
         counts['analysis_run'] = int(conn.execute(
             'SELECT COUNT(*) FROM analysis_runs WHERE input_snapshot_json LIKE ?',
             ('%' + key + '%',)).fetchone()[0])
+    # B3b-1 §3.4 / D1-44：报告若在 17 的依赖表里有行，或所在研究有待复核的运行，
+    # 也算「有工作」——撤回最后来源时不得因「无工作」被默认归档。
+    if workflow.has_table(conn, 'analysis_run_report_dependencies'):
+        counts['run_dependency'] = int(conn.execute(
+            'SELECT COUNT(*) FROM analysis_run_report_dependencies WHERE report_id=?',
+            (key,)).fetchone()[0])
+    if (workflow.has_table(conn, 'analysis_run_review_status')
+            and workflow.has_table(conn, 'analysis_run_report_dependencies')):
+        counts['run_requires_review'] = int(conn.execute(
+            'SELECT COUNT(*) FROM analysis_run_report_dependencies d '
+            'JOIN analysis_run_review_status s ON s.run_id=d.run_id '
+            "WHERE d.report_id=? AND s.status='requires_review'",
+            (key,)).fetchone()[0])
     return counts
 
 
@@ -543,13 +728,14 @@ def normalize_command(command: dict) -> dict:
     if not isinstance(scope, dict) or not scope:
         raise CommandError(422, 'invalid_command', {'field': 'scope'})
     allowed = {'batch_id', 'file_ids', 'occurrence_ids', 'operation_id',
-               'report_id'}
+               'report_id', 'study_id', 'new_study_label'}
     extra = set(scope) - allowed
     if extra:
         raise CommandError(422, 'invalid_command',
                            {'field': 'scope', 'unknown': sorted(extra)})
     chosen = [name for name in ('batch_id', 'file_ids', 'occurrence_ids',
-                                'operation_id', 'report_id') if name in scope]
+                                'operation_id', 'report_id', 'study_id',
+                                'new_study_label') if name in scope]
     if len(chosen) != 1:
         raise CommandError(422, 'invalid_command',
                            {'field': 'scope', 'reason': 'exactly_one_selector'})
@@ -562,6 +748,9 @@ def normalize_command(command: dict) -> dict:
         'split_report': {'report_id'},
         'purge_original': {'file_ids'},
         'purge_withdrawn': {'file_ids', 'occurrence_ids'},
+        'edit_study_links': {'study_id', 'new_study_label'},
+        'merge_studies': {'study_id'},
+        'split_study': {'study_id'},
     }[kind]
     if selector not in required:
         raise CommandError(422, 'invalid_command',
@@ -653,6 +842,138 @@ def _validate_options(kind: str, options: dict) -> None:
         if options.get('include_unreferenced_attachments') not in (None, True, False):
             raise CommandError(422, 'invalid_command',
                                {'field': 'include_unreferenced_attachments'})
+    if kind == 'edit_study_links':
+        _validate_link_options(options)
+        relation_id = options.get('relation_id')
+        if relation_id is not None and (not isinstance(relation_id, str) or not relation_id):
+            raise CommandError(422, 'invalid_command', {'field': 'relation_id'})
+    elif kind == 'merge_studies':
+        _validate_merge_options(options)
+    elif kind == 'split_study':
+        _validate_split_options(options)
+
+
+def _validate_link_item(item: dict, *, field: str, roles=STUDY_LINK_ROLES,
+                        allow_action: bool = False) -> None:
+    allowed = {'report_id', 'role', 'locator', 'basis'}
+    if allow_action:
+        allowed.add('action')
+    if not isinstance(item, dict) or set(item) - allowed:
+        raise CommandError(422, 'invalid_command', {'field': field})
+    report_id = item.get('report_id')
+    if not isinstance(report_id, str) or not report_id:
+        raise CommandError(422, 'invalid_command', {'field': field + '.report_id'})
+    if 'role' in item and item['role'] not in roles:
+        raise CommandError(422, 'invalid_command', {'field': field + '.role'})
+    for text_field in ('locator', 'basis'):
+        if item.get(text_field) is not None and not isinstance(item[text_field], str):
+            raise CommandError(422, 'invalid_command',
+                               {'field': field + '.' + text_field})
+    if allow_action and item.get('action') not in ('move', 'also_link'):
+        raise CommandError(422, 'invalid_command', {'field': field + '.action'})
+
+
+def _validate_resolutions(resolutions) -> None:
+    if not isinstance(resolutions, list):
+        raise CommandError(422, 'invalid_command', {'field': 'resolutions'})
+    seen = set()
+    for item in resolutions:
+        if not isinstance(item, dict) or set(item) - {
+                'object_kind', 'object_id', 'action', 'target_study_id'}:
+            raise CommandError(422, 'invalid_command', {'field': 'resolutions'})
+        if item.get('action') not in RESOLUTION_ACTIONS:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions.action'})
+        kind = item.get('object_kind')
+        if kind not in {name for name, _table in ANALYSIS_OBJECT_TABLES}:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions.object_kind'})
+        if not isinstance(item.get('object_id'), str) or not item['object_id']:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions.object_id'})
+        target = item.get('target_study_id')
+        if target is not None and (not isinstance(target, str) or not target):
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions.target_study_id'})
+        marker = (kind, item['object_id'])
+        if marker in seen:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions', 'reason': 'duplicates'})
+        seen.add(marker)
+
+
+def _validate_link_options(options: dict) -> None:
+    add = options.get('add', [])
+    remove = options.get('remove', [])
+    if add is None:
+        add = []
+    if remove is None:
+        remove = []
+    if not isinstance(add, list) or not isinstance(remove, list):
+        raise CommandError(422, 'invalid_command', {'field': 'add'})
+    if not add and not remove:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'add', 'reason': 'nothing_to_change'})
+    if len(add) + len(remove) > MAX_SCOPE:
+        raise CommandError(413, 'scope_too_large',
+                           {'limit': MAX_SCOPE, 'count': len(add) + len(remove)})
+    for item in add:
+        _validate_link_item(item, field='add')
+    removed = []
+    for item in remove:
+        if not isinstance(item, dict) or set(item) != {'report_id'}:
+            raise CommandError(422, 'invalid_command', {'field': 'remove'})
+        if not isinstance(item.get('report_id'), str) or not item['report_id']:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'remove.report_id'})
+        removed.append(item['report_id'])
+    if len(removed) != len(set(removed)):
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'remove', 'reason': 'duplicates'})
+    added = [item['report_id'] for item in add]
+    if len(added) != len(set(added)):
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'add', 'reason': 'duplicates'})
+    if set(added) & set(removed):
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'add', 'reason': 'same_report_added_and_removed'})
+
+
+def _validate_merge_options(options: dict) -> None:
+    sources = options.get('source_study_ids')
+    if not isinstance(sources, list) or not sources:
+        raise CommandError(422, 'invalid_command', {'field': 'source_study_ids'})
+    if len(sources) > MAX_SCOPE:
+        raise CommandError(413, 'scope_too_large',
+                           {'limit': MAX_SCOPE, 'count': len(sources)})
+    if any(not isinstance(item, str) or not item for item in sources):
+        raise CommandError(422, 'invalid_command', {'field': 'source_study_ids'})
+    if len(set(sources)) != len(sources):
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'source_study_ids', 'reason': 'duplicates'})
+    _validate_resolutions(options.get('resolutions', []))
+
+
+def _validate_split_options(options: dict) -> None:
+    label = options.get('new_study_label')
+    if not isinstance(label, str) or not label.strip():
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'new_study_label'})
+    report_links = options.get('report_links')
+    if not isinstance(report_links, list) or not report_links:
+        raise CommandError(422, 'invalid_command', {'field': 'report_links'})
+    if len(report_links) > MAX_SCOPE:
+        raise CommandError(413, 'scope_too_large',
+                           {'limit': MAX_SCOPE, 'count': len(report_links)})
+    seen = set()
+    for item in report_links:
+        _validate_link_item(item, field='report_links', allow_action=True)
+        report_id = item['report_id']
+        if report_id in seen:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'report_links', 'reason': 'duplicates'})
+        seen.add(report_id)
+    _validate_resolutions(options.get('resolutions', []))
 
 
 def _occurrences_for_batch(conn, batch_id: str) -> list[dict]:
@@ -1301,6 +1622,616 @@ def _preview_purge_withdrawn(conn, command, options, task_dir, history_path) -> 
             'scope_reports': sorted(scope['reports'])}
 
 
+# ---------------------------------------------------------------------------
+# 研究图命令（B3b-1）：edit_study_links / merge_studies / split_study
+#
+# 三者都写**属主库的权威图**（D1-7）；分析数据只在用户显式 resolutions 下
+# 改 ``study_id`` 归属，绝不在报告之间复制数据（E.6）——不执行任何
+# ``INSERT INTO review_effects ... SELECT``；``source_key`` 不动，全文报告级。
+# ``requires_review`` 标记写到**运行所在的库**（D1-44），不写依赖行、不动运行。
+# ---------------------------------------------------------------------------
+
+#: 研究下的分析数据行（按 (study_id, source_key) 限定）；逐表字面量 SQL。
+#: ``object_id`` 用稳定标识：效应用 result_id、RoB/DTA 用复合主键拼接、
+#: 质性/单组用自增 id、剂量用复合主键拼接。这里统一用 ``rowid`` 之外的
+#: 稳定文本：为兼容前端展示，全部取 ``rowid`` 文本（SQLite 隐式行 id，稳定
+#: 于单库生命周期；不跨库迁移，够用于预览/回执的对象定位）。
+_STUDY_ANALYSIS_ROWS = {
+    'effect':
+        "SELECT result_id AS object_id, study_id, source_key FROM review_effects "
+        "WHERE study_id=?",
+    'rob':
+        "SELECT rowid AS object_id, study_id, source_key FROM review_rob "
+        "WHERE study_id=?",
+    'dta':
+        "SELECT rowid AS object_id, study_id, source_key FROM review_dta_results "
+        "WHERE study_id=?",
+    'qual':
+        "SELECT id AS object_id, study_id, source_key FROM review_qual_findings "
+        "WHERE study_id=?",
+    'dose':
+        "SELECT rowid AS object_id, study_id, source_key FROM review_dose_curves "
+        "WHERE study_id=?",
+    'binary_arm':
+        "SELECT rowid AS object_id, study_id, source_key FROM review_binary_arms "
+        "WHERE study_id=?",
+    'network_study':
+        "SELECT rowid AS object_id, study_id, source_key FROM review_network_studies "
+        "WHERE study_id=?",
+    'single_group':
+        "SELECT result_id AS object_id, study_id, source_key FROM review_single_group_counts "
+        "WHERE study_id=?",
+}
+
+#: 分析数据行的可 move 表（改 ``study_id``），按 object_kind 索引。
+_MOVABLE_ANALYSIS = {
+    'effect': 'review_effects',
+    'rob': 'review_rob',
+    'dta': 'review_dta_results',
+    'qual': 'review_qual_findings',
+    'dose': 'review_dose_curves',
+    'binary_arm': 'review_binary_arms',
+    'network_study': 'review_network_studies',
+    'single_group': 'review_single_group_counts',
+}
+
+
+def _study_exists(conn, study_id: str) -> bool:
+    if not workflow.has_table(conn, 'review_studies'):
+        return False
+    return conn.execute('SELECT 1 FROM review_studies WHERE id=?',
+                        (study_id,)).fetchone() is not None
+
+
+def _study_analysis_rows(conn, study_id: str) -> list[dict]:
+    """该研究名下所有分析数据行（逐表；缺表跳过）；用于预览与逐行处置。"""
+    rows: list[dict] = []
+    for kind, sql in _STUDY_ANALYSIS_ROWS.items():
+        table = _MOVABLE_ANALYSIS[kind]
+        if not workflow.has_table(conn, table):
+            continue
+        for item in conn.execute(sql, (study_id,)):
+            rows.append({'object_kind': kind, 'object_id': str(item[0]),
+                         'study_id': item[1], 'source_key': item[2]})
+    return rows
+
+
+def _study_links(conn, study_id: str) -> dict[str, tuple[str, str, str, int]]:
+    """该研究当前关系：report_id → (role, locator, basis, effective_version)。"""
+    from coscreen import review_report_links as link_mod
+    out: dict[str, tuple[str, str, str, int]] = {}
+    for item in link_mod.links(conn, study_id):
+        out[item['report_id']] = (item['role'], item['locator'], item['basis'],
+                                  int(item['effective_version'] or 0))
+    return out
+
+
+def _runs_for_studies(conn, study_ids: set[str],
+                      report_ids: set[str]) -> dict[str, list[dict]]:
+    """依赖表命中的运行：run_id → 依赖行列表。
+
+    依赖表在**运行所在的库**（当前 conn 指向的库）；缺表按空集（D1-44 读路径
+    容忍）。``study_id`` 命中本次涉及的研究、或 ``report_id`` 命中涉及的报告
+    即算受影响。查询用固定字面量 + 参数绑定（不在循环内拼接）。
+    """
+    if not workflow.has_table(conn, 'analysis_run_report_dependencies'):
+        return {}
+    rows = conn.execute(
+        'SELECT run_id,report_id,study_id FROM analysis_run_report_dependencies'
+    ).fetchall()
+    hits: dict[str, list[dict]] = {}
+    for run_id, report_id, dep_study in rows:
+        if dep_study in study_ids or report_id in report_ids:
+            hits.setdefault(run_id, []).append(
+                {'report_id': report_id, 'study_id': dep_study})
+    return hits
+
+
+def _alias_map(owner_conn) -> dict[str, str]:
+    """属主库 aliases 的「源 -> 现行目标」映射（仅合并；拆分不改 id 归属）。
+
+    读不到表 → 空映射（旧库无合并历史）。
+    """
+    if not workflow.has_table(owner_conn, 'review_study_aliases'):
+        return {}
+    mapping: dict[str, str] = {}
+    for study_id, merged_from in owner_conn.execute(
+            'SELECT study_id,merged_from FROM review_study_aliases '
+            'WHERE merged_from IS NOT NULL ORDER BY created_at'):
+        if merged_from and merged_from != study_id:
+            mapping[str(merged_from)] = str(study_id)
+    return mapping
+
+
+def _resolve_study_in_map(mapping: dict[str, str], study_id: str) -> str:
+    seen = set()
+    current = study_id
+    while current in mapping and current not in seen:
+        seen.add(current)
+        current = mapping[current]
+    return current
+
+
+def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
+                                   study_ids, report_ids) -> dict[str, list[str]]:
+    """跨库列出受影响的运行：``{库路径: [run_id...]}``。
+
+    D1-44：依赖表在**运行所在的库**（属主库与各成员库）；研究/报告的命中判据
+    在读取时经 **属主库的 aliases** 解析（合并后的源研究 id 归到目标）。缺表
+    的库按空集跳过（读路径容忍，不 500）。
+    """
+    studies = {str(s) for s in study_ids}
+    reports = {str(r) for r in report_ids}
+    out: dict[str, list[str]] = {}
+    try:
+        with closing(workflow.connect(owner_db, read_only=True)) as owner_conn:
+            mapping = _alias_map(owner_conn)
+            resolved_studies = {_resolve_study_in_map(mapping, sid) for sid in studies}
+            # 报告目标研究：命中关系库的依赖（run 所在库）。
+            for path in _sqlite_files(Path(task_dir)):
+                try:
+                    with closing(workflow.connect(path, read_only=True)) as conn:
+                        if not workflow.has_table(
+                                conn, 'analysis_run_report_dependencies'):
+                            continue
+                        rows = conn.execute(
+                            'SELECT run_id,report_id,study_id '
+                            'FROM analysis_run_report_dependencies').fetchall()
+                except (sqlite3.Error, OSError):
+                    continue
+                hits = sorted({run_id for run_id, report_id, dep_study in rows
+                               if report_id in reports
+                               or _resolve_study_in_map(mapping, str(dep_study))
+                               in resolved_studies})
+                if hits:
+                    out[str(path)] = hits
+    except (sqlite3.Error, OSError):
+        return {}
+    return out
+
+
+def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
+                                study_ids, report_ids, *, operation_id: str,
+                                reason: str, conn=None,
+                                current_db: str | Path | None = None) -> dict[str, int]:
+    """在**每个命中运行所在的库**把运行标 ``requires_review``（D1-44 / D1-47）。
+
+    ``conn``/``current_db``：调用方已持有写事务的连接及其库路径——同库的命中
+    行**就地**用该连接标记（避免对同一文件再开写连接造成自锁）；其余库各开
+    独立写事务。不改写依赖行、不动 ``analysis_runs``。返回
+    ``{库路径: 本次新标记数}``；缺复核状态表（旧库）跳过并计入 0。
+    """
+    result: dict[str, int] = {}
+    current = Path(current_db).resolve() if current_db is not None else None
+    for path, run_ids in affected_runs_across_libraries(
+            task_dir, owner_db, study_ids, report_ids).items():
+        try:
+            if current is not None and Path(path).resolve() == current and conn is not None:
+                if not workflow.has_table(conn, 'analysis_run_review_status'):
+                    result[path] = 0
+                    continue
+                result[path] = _mark_runs_requires_review(
+                    conn, run_ids, operation_id=operation_id, reason=reason)
+                continue
+            with closing(workflow.connect(path)) as other, other:
+                other.execute('BEGIN IMMEDIATE')
+                if not workflow.has_table(other, 'analysis_run_review_status'):
+                    other.rollback()
+                    result[path] = 0
+                    continue
+                result[path] = _mark_runs_requires_review(
+                    other, run_ids, operation_id=operation_id, reason=reason)
+        except (sqlite3.Error, OSError):
+            result[path] = 0
+    return result
+
+
+def _study_metric_changes(conn, before_studies: int, before_links: int,
+                          after_studies: int, after_links: int) -> list[dict]:
+    """可算的计数变化（研究数、关系数）；不可算的指标如实给 ``None``（不伪零）。"""
+    return [
+        {'cell_id': 'included_studies.all', 'before': before_studies,
+         'after': after_studies},
+        {'cell_id': 'included_reports.all', 'before': None, 'after': None},
+    ]
+
+
+def _graph_counts(conn) -> tuple[int, int]:
+    studies = 0
+    links = 0
+    if workflow.has_table(conn, 'review_studies'):
+        studies = conn.execute('SELECT COUNT(*) FROM review_studies').fetchone()[0]
+    if workflow.has_table(conn, 'review_reports'):
+        links = conn.execute('SELECT COUNT(*) FROM review_reports').fetchone()[0]
+    return int(studies), int(links)
+
+
+def _validate_study_reports_live(conn, report_ids: list[str]) -> list[dict]:
+    """报告必须在 ``articles``（非重复）且未归档；返回 issues。
+
+    归档报告（B2 归档表）→ ``block`` 并给原因码 ``report_archived``；重复/缺失
+    → ``block`` 并给 ``report_missing_or_duplicate``。
+    """
+    issues: list[dict] = []
+    archived = archived_report_keys(conn)
+    for report_id in report_ids:
+        if report_id in archived:
+            issues.append(_issue('report_archived', 'block', report_id=report_id))
+            continue
+        row = conn.execute(
+            'SELECT is_duplicate_of FROM articles WHERE zotero_key=?',
+            (report_id,)).fetchone()
+        if row is None or row[0] is not None:
+            issues.append(_issue('report_missing_or_duplicate', 'block',
+                                 report_id=report_id))
+    return issues
+
+
+def _validate_relation_id(conn, relation_id: str | None, report_ids: set[str]) -> dict | None:
+    """``relation_id`` 给了就必须一致且范围相符；否则返回 issue。
+
+    一致 = ``report_evidence_state`` 共享行（actor='*'）里存在该 id 的关系，且
+    关系对（a,b）全在本研究范围内。缺表/缺行 → ``block``（relation_not_found
+    或 relation_out_of_scope）。
+    """
+    if relation_id is None:
+        return None
+    if not workflow.has_table(conn, 'report_evidence_state'):
+        return _issue('relation_not_found', 'block', relation_id=relation_id)
+    row = conn.execute("SELECT state FROM report_evidence_state WHERE actor='*'").fetchone()
+    links = []
+    if row is not None:
+        try:
+            links = json.loads(row[0]).get('links') or []
+        except (TypeError, ValueError):
+            links = []
+    match = next((link for link in links if str(link.get('id')) == relation_id), None)
+    if match is None:
+        return _issue('relation_not_found', 'block', relation_id=relation_id)
+    pair = {str(match.get('a')), str(match.get('b'))}
+    if not pair <= report_ids:
+        return _issue('relation_out_of_scope', 'block', relation_id=relation_id,
+                      reports=sorted(pair - report_ids))
+    return None
+
+
+def _preview_edit_study_links(conn, command, options) -> dict:
+    scope = command['scope']
+    study_id = scope.get('study_id')
+    new_label = scope.get('new_study_label')
+    add = options.get('add') or []
+    remove = options.get('remove') or []
+    issues: list[dict] = []
+    effects: list[dict] = []
+    details: list[dict] = []
+    existing = _study_links(conn, study_id) if study_id else {}
+    if study_id and not _study_exists(conn, study_id):
+        raise CommandError(404, 'not_found', {'study_id': study_id})
+    if study_id and not existing and not add:
+        # 空研究不允许仅改名/仅移除（无意义且违反 save_study 的「至少一报告」）。
+        issues.append(_issue('study_has_no_reports', 'block', study_id=study_id))
+    add_ids = [item['report_id'] for item in add]
+    remove_ids = [item['report_id'] for item in remove]
+    issues.extend(_validate_study_reports_live(conn, add_ids))
+    relation_issue = _validate_relation_id(
+        conn, options.get('relation_id'),
+        set(existing) | set(add_ids))
+    if relation_issue:
+        issues.append(relation_issue)
+    # 依赖：移除的报告若在本研究下有分析数据（效应/RoB/DTA/定性/剂量…），
+    # 预览必须列出依赖；未给逐行处置则 can_commit:false（block）。
+    resolutions = {(r['object_kind'], r['object_id']): r
+                   for r in (options.get('resolutions') or [])}
+    analysis = _study_analysis_rows(conn, study_id) if study_id else []
+    blocked_removals = []
+    for item in remove:
+        report_id = item['report_id']
+        if report_id not in existing:
+            # 移除不存在的关系：当作无变化（info），不阻断（幂等友好）。
+            effects.append({'object_kind': 'study_link', 'object_id': report_id,
+                            'effect': 'keep', 'label': 'not_linked'})
+            continue
+        used = [row for row in analysis if row['source_key'] == report_id]
+        if used:
+            unresolved = [row for row in used
+                          if (row['object_kind'], row['object_id']) not in resolutions]
+            if unresolved:
+                blocked_removals.append(report_id)
+                for row in used:
+                    effects.append({'object_kind': row['object_kind'],
+                                    'object_id': row['object_id'],
+                                    'effect': 'requires_review',
+                                    'label': report_id})
+                    details.append({'object_kind': row['object_kind'],
+                                    'object_id': row['object_id'],
+                                    'effect': 'requires_review',
+                                    'label': report_id})
+                issues.append(_issue('analysis_dependency', 'block',
+                                     report_id=report_id,
+                                     objects=len(unresolved)))
+            else:
+                effects.append({'object_kind': 'study_link', 'object_id': report_id,
+                                'effect': 'move', 'label': ''})
+        else:
+            effects.append({'object_kind': 'study_link', 'object_id': report_id,
+                            'effect': 'move', 'label': ''})
+    for item in add:
+        role = item.get('role') or 'primary'
+        if item['report_id'] in existing:
+            effects.append({'object_kind': 'study_link', 'object_id': item['report_id'],
+                            'effect': 'keep', 'label': 'relationship_updated'})
+        else:
+            effects.append({'object_kind': 'study_link', 'object_id': item['report_id'],
+                            'effect': 'move', 'label': role})
+    affected = _runs_for_studies(conn, {study_id} if study_id else set(),
+                                set(add_ids) | set(remove_ids))
+    for run_id in sorted(affected):
+        details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                        'effect': 'requires_review', 'label': ''})
+    before_studies, before_links = _graph_counts(conn)
+    after_studies = before_studies if study_id else before_studies + 1
+    after_links = before_links + len([i for i in add_ids if i not in existing]) \
+        - len([i for i in remove_ids if i in existing])
+    counts = {'studies': 1 if study_id else 1, 'reports': len(add_ids) + len(remove_ids),
+              'links_added': len([i for i in add_ids if i not in existing]),
+              'links_removed': len([i for i in remove_ids if i in existing]),
+              'analysis_runs': len(affected)}
+    return {'counts': counts, 'effects': effects, 'details': details,
+            'issues': issues,
+            'metric_changes': _study_metric_changes(
+                conn, before_studies, before_links, after_studies, after_links),
+            'can_commit': not any(i['severity'] == 'block' for i in issues),
+            'affected_runs': sorted(affected),
+            'affected_study_ids': [study_id] if study_id else [],
+            'affected_report_ids': sorted(set(add_ids) | set(remove_ids)),
+            'study_id': study_id, 'new_study_label': new_label}
+
+
+def _merge_link_resolution(conn, target_id: str,
+                           source_ids: list[str]) -> tuple[list[dict], list[dict]]:
+    """合并计划：源研究的报告关系逐条迁到目标；同报告双挂按 primary 优先归并为一条。
+
+    返回 ``(moved_links, issues)``；``moved_links`` 每项是目标研究最终要写的
+    ``{report_id, role, locator, basis}``（去重后）。
+    """
+    from coscreen import review_report_links as link_mod
+    all_source = {}
+    for source_id in source_ids:
+        for item in link_mod.links(conn, source_id):
+            all_source.setdefault(item['report_id'], []).append(item)
+    target_links = _study_links(conn, target_id)
+    merged: dict[str, dict] = {}
+    issues: list[dict] = []
+    for report_id, items in sorted(all_source.items()):
+        existing = target_links.get(report_id)
+        # primary 优先：任一来源是 primary，归并后即 primary。
+        chosen = next((i for i in items if i['role'] == 'primary'), items[0])
+        role = 'primary' if existing and existing[0] == 'primary' else chosen['role']
+        if existing and chosen['role'] == 'primary':
+            role = 'primary'
+        locator = existing[1] if existing and existing[1] else chosen['locator']
+        basis = existing[2] if existing and existing[2] else chosen['basis']
+        if existing:
+            issues.append(_issue('duplicate_relationship', 'warn',
+                                 report_id=report_id, target_study_id=target_id,
+                                 merged_role=role))
+        merged[report_id] = {'report_id': report_id, 'role': role,
+                             'locator': locator, 'basis': basis}
+    return list(merged.values()), issues
+
+
+def _selection_collision(conn, row: dict, target_study_id: str) -> bool:
+    """``move`` 一行效应到目标研究是否会撞选层唯一约束。
+
+    选层 = ``(study_id, comparison, outcome, timepoint)`` 上
+    ``uq_review_effects_selected WHERE selected=1``。目标研究在同一选层已有另一
+    条 selected=1（且不是本行自身）即冲突——这类行必须由用户显式改 ``archive``
+    或 ``review_required``，不得静默丢弃（契约 §2）。非效应行不参与该约束。
+    """
+    if row.get('object_kind') != 'effect':
+        return False
+    src = conn.execute(
+        'SELECT comparison,outcome,timepoint,selected FROM review_effects '
+        'WHERE result_id=?', (int(row['object_id']),)).fetchone()
+    if src is None or not src[3]:
+        return False
+    hit = conn.execute(
+        'SELECT 1 FROM review_effects WHERE study_id=? AND comparison=? AND outcome=? '
+        'AND timepoint=? AND selected=1 AND result_id<>?',
+        (target_study_id, src[0], src[1], src[2], int(row['object_id']))).fetchone()
+    return hit is not None
+
+
+def _resolution_rows(conn, source_ids: list[str], resolutions: list[dict]) -> list[dict]:
+    """校验 resolutions 逐行覆盖源研究的分析数据；返回需排程的行。
+
+    * ``move``：改 ``study_id`` 到 ``target_study_id``；
+    * ``archive``：不动行（历史事实保留），仅标运行 requires_review；
+    * ``review_required``：不动行（用户明确待核）。
+    未给处置且源研究有分析数据的行 → 由调用方转 ``block``（不得静默丢）。
+    ``move`` 撞目标选层唯一约束 → 该行 action 改记 ``selection_collision``，
+    由预览转 ``block``（必须由用户显式选 ``archive``/``review_required``）。
+    """
+    plan: list[dict] = []
+    lookup = {(r['object_kind'], r['object_id']): r for r in resolutions}
+    for source_id in source_ids:
+        for row in _study_analysis_rows(conn, source_id):
+            choice = lookup.get((row['object_kind'], row['object_id']))
+            if choice is None:
+                plan.append({**row, 'action': None})
+                continue
+            target = choice.get('target_study_id')
+            action = choice['action']
+            if action == 'move' and target and _selection_collision(conn, row, target):
+                action = 'selection_collision'
+            plan.append({**row, 'action': action, 'target_study_id': target})
+    return plan
+
+
+def _resolve_alias_target(conn, study_id: str, seen: set[str] | None = None) -> str:
+    """经 ``review_study_aliases`` 解析研究合并后的现行 id（D1-47）。
+
+    合并写 ``study_id=<目标>, merged_from=<源>``；某个 id 若作为 ``merged_from``
+    出现，则其现行 id 是同一 operation 里的 ``study_id``。链式解析，带环保护。
+    """
+    seen = seen or set()
+    if study_id in seen or not workflow.has_table(conn, 'review_study_aliases'):
+        return study_id
+    seen.add(study_id)
+    row = conn.execute(
+        'SELECT study_id FROM review_study_aliases WHERE merged_from=? '
+        'ORDER BY created_at DESC LIMIT 1', (study_id,)).fetchone()
+    if row is None or row[0] == study_id:
+        return study_id
+    return _resolve_alias_target(conn, row[0], seen)
+
+
+def _preview_merge_studies(conn, command, options) -> dict:
+    target_id = command['scope']['study_id']
+    sources = options['source_study_ids']
+    resolutions = options.get('resolutions') or []
+    issues: list[dict] = []
+    effects: list[dict] = []
+    details: list[dict] = []
+    if not _study_exists(conn, target_id):
+        raise CommandError(404, 'not_found', {'study_id': target_id})
+    if target_id in sources:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'source_study_ids', 'reason': 'contains_target'})
+    for source_id in sources:
+        if not _study_exists(conn, source_id):
+            raise CommandError(404, 'not_found', {'study_id': source_id})
+    moved, merge_issues = _merge_link_resolution(conn, target_id, sources)
+    issues.extend(merge_issues)
+    plan = _resolution_rows(conn, sources, resolutions)
+    unresolved = [row for row in plan if row['action'] is None]
+    for row in plan:
+        action = row['action'] or 'requires_review'
+        if action == 'selection_collision':
+            issues.append(_issue('selection_collision', 'block',
+                                 study_id=row['study_id'],
+                                 object_kind=row['object_kind'],
+                                 object_id=row['object_id'],
+                                 target_study_id=row.get('target_study_id')))
+            effect = 'blocked'
+        else:
+            effect = {'move': 'move', 'archive': 'archive',
+                      'review_required': 'requires_review'}.get(action, 'requires_review')
+        if action is None:
+            issues.append(_issue('analysis_dependency', 'block',
+                                 study_id=row['study_id'],
+                                 object_kind=row['object_kind'],
+                                 object_id=row['object_id']))
+        effects.append({'object_kind': row['object_kind'],
+                        'object_id': row['object_id'], 'effect': effect,
+                        'label': row['study_id']})
+        details.append({'object_kind': row['object_kind'],
+                        'object_id': row['object_id'], 'effect': effect,
+                        'label': row['study_id']})
+    for link in moved:
+        effects.append({'object_kind': 'study_link', 'object_id': link['report_id'],
+                        'effect': 'move', 'label': target_id})
+    source_reports = {link['report_id'] for link in moved}
+    affected = _runs_for_studies(conn, set(sources) | {target_id}, source_reports)
+    for run_id in sorted(affected):
+        details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                        'effect': 'requires_review', 'label': ''})
+    before_studies, before_links = _graph_counts(conn)
+    counts = {'studies_moved': len(sources), 'links_moved': len(moved),
+              'analysis_runs': len(affected), 'conflicts': len(merge_issues),
+              'unresolved_analysis': len(unresolved)}
+    return {'counts': counts, 'effects': effects, 'details': details,
+            'issues': issues,
+            'metric_changes': _study_metric_changes(
+                conn, before_studies, before_links, before_studies,
+                before_links - (len(moved) - len(moved))),
+            'can_commit': not any(i['severity'] == 'block' for i in issues),
+            'affected_runs': sorted(affected), 'moved_links': moved,
+            'analysis_plan': plan, 'target_study_id': target_id,
+            'affected_study_ids': [target_id, *sources],
+            'affected_report_ids': sorted(source_reports)}
+
+
+def _preview_split_study(conn, command, options) -> dict:
+    study_id = command['scope']['study_id']
+    label = options['new_study_label'].strip()
+    report_links = options['report_links']
+    resolutions = options.get('resolutions') or []
+    issues: list[dict] = []
+    effects: list[dict] = []
+    details: list[dict] = []
+    if not _study_exists(conn, study_id):
+        raise CommandError(404, 'not_found', {'study_id': study_id})
+    existing = _study_links(conn, study_id)
+    issues.extend(_validate_study_reports_live(
+        conn, [item['report_id'] for item in report_links]))
+    moved_ids, copied_ids = [], []
+    for item in report_links:
+        report_id = item['report_id']
+        if report_id not in existing:
+            issues.append(_issue('report_not_linked', 'block', report_id=report_id,
+                                 study_id=study_id))
+            continue
+        if item['action'] == 'move':
+            moved_ids.append(report_id)
+            effects.append({'object_kind': 'study_link', 'object_id': report_id,
+                            'effect': 'move', 'label': label})
+        else:  # also_link
+            copied_ids.append(report_id)
+            effects.append({'object_kind': 'study_link', 'object_id': report_id,
+                            'effect': 'keep', 'label': label})
+    # 拆分的新研究至少要有一份报告关系（move 或 also_link 均算）。
+    if not moved_ids and not copied_ids:
+        issues.append(_issue('split_needs_report_links', 'block', study_id=study_id))
+    plan = _resolution_rows(conn, [study_id], resolutions)
+    for row in plan:
+        if row['source_key'] not in set(moved_ids):
+            # 拆分只对「move 到新研究」的报告的分析数据逐行处置；留在原研究
+            # 的行不动（also_link 不搬分析数据——不得在报告之间复制，E.6）。
+            continue
+        action = row['action'] or 'requires_review'
+        if action == 'selection_collision':
+            issues.append(_issue('selection_collision', 'block',
+                                 study_id=study_id, object_kind=row['object_kind'],
+                                 object_id=row['object_id'],
+                                 target_study_id=row.get('target_study_id')))
+            effect = 'blocked'
+        else:
+            effect = {'move': 'move', 'archive': 'archive',
+                      'review_required': 'requires_review'}.get(action, 'requires_review')
+        if row['action'] is None:
+            issues.append(_issue('analysis_dependency', 'block',
+                                 study_id=study_id, object_kind=row['object_kind'],
+                                 object_id=row['object_id']))
+        effects.append({'object_kind': row['object_kind'],
+                        'object_id': row['object_id'], 'effect': effect,
+                        'label': label})
+        details.append({'object_kind': row['object_kind'],
+                        'object_id': row['object_id'], 'effect': effect,
+                        'label': label})
+    affected = _runs_for_studies(conn, {study_id},
+                                 set(moved_ids) | set(copied_ids))
+    for run_id in sorted(affected):
+        details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                        'effect': 'requires_review', 'label': ''})
+    before_studies, before_links = _graph_counts(conn)
+    counts = {'studies': 1, 'links_moved': len(moved_ids),
+              'links_copied': len(copied_ids), 'analysis_runs': len(affected)}
+    return {'counts': counts, 'effects': effects, 'details': details,
+            'issues': issues,
+            'metric_changes': _study_metric_changes(
+                conn, before_studies, before_links, before_studies + 1,
+                before_links + len(copied_ids)),
+            'can_commit': not any(i['severity'] == 'block' for i in issues),
+            'affected_runs': sorted(affected), 'new_study_label': label,
+            'source_study_id': study_id,
+            'affected_study_ids': [study_id],
+            'affected_report_ids': sorted(set(moved_ids) | set(copied_ids)),
+            'analysis_plan': [row for row in plan
+                              if row['source_key'] in set(moved_ids)],
+            'moved_report_ids': moved_ids, 'copied_report_ids': copied_ids}
+
+
 def plan(conn, command: dict, *, task_dir, history_path) -> dict:
     """计算预览（无业务状态写入）；返回契约 §2 的预览载荷片段。"""
     kind = command['kind']
@@ -1313,6 +2244,12 @@ def plan(conn, command: dict, *, task_dir, history_path) -> dict:
         result = _preview_purge_original(conn, command, options, task_dir, history_path)
     elif kind == 'purge_withdrawn':
         result = _preview_purge_withdrawn(conn, command, options, task_dir, history_path)
+    elif kind == 'edit_study_links':
+        result = _preview_edit_study_links(conn, command, options)
+    elif kind == 'merge_studies':
+        result = _preview_merge_studies(conn, command, options)
+    elif kind == 'split_study':
+        result = _preview_split_study(conn, command, options)
     else:
         scope = resolve_scope(conn, command)
         result = (_preview_replace if kind == 'replace' else _preview_withdraw)(
@@ -1627,6 +2564,303 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
             'review_required': True}
 
 
+# ---------------------------------------------------------------------------
+# 研究图命令执行（B3b-1）
+# ---------------------------------------------------------------------------
+
+def _mark_runs_requires_review(conn, run_ids: list[str], *, operation_id: str,
+                               reason: str) -> int:
+    """在运行所在库把命中运行标 ``requires_review``（不改依赖行、不动运行）。
+
+    已有 ``requires_review`` 的行不重复刷新时间戳（幂等）。返回本次标记数。
+    """
+    if not run_ids or not workflow.has_table(conn, 'analysis_run_review_status'):
+        return 0
+    stamp = now()
+    marked = 0
+    for run_id in sorted(set(run_ids)):
+        existing = conn.execute(
+            'SELECT status FROM analysis_run_review_status WHERE run_id=?',
+            (run_id,)).fetchone()
+        if existing is not None and existing[0] == 'requires_review':
+            continue
+        conn.execute(
+            '''INSERT INTO analysis_run_review_status(
+                 run_id,status,marked_at,reason,cleared_at,cleared_by,operation_id)
+               VALUES(?, 'requires_review', ?, ?, '', '', ?)
+               ON CONFLICT(run_id) DO UPDATE SET
+                 status='requires_review', marked_at=excluded.marked_at,
+                 reason=excluded.reason, cleared_at='', cleared_by='',
+                 operation_id=excluded.operation_id''',
+            (run_id, stamp, reason, operation_id))
+        marked += 1
+    return marked
+
+
+def _apply_analysis_plan(conn, plan_rows: list[dict], *, operation_id: str,
+                         reason: str) -> int:
+    """按逐行处置改分析数据 ``study_id``（仅 ``move`` 改；archive/review_required
+    保留历史行）。**不复制数据**：只 UPDATE study_id。返回 move 行数。
+
+    SQL 恒为逐表字面量（扫描闸门要求；表名不拼入），值全部参数绑定。
+    """
+    moved = 0
+    for row in plan_rows:
+        if row.get('action') != 'move':
+            continue
+        target = row.get('target_study_id')
+        if not target or not _study_exists(conn, target):
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'resolutions.target_study_id',
+                                'reason': 'study_not_found', 'study_id': target})
+        kind = row['object_kind']
+        object_id = int(row['object_id'])
+        if kind == 'effect':
+            conn.execute('UPDATE review_effects SET study_id=? WHERE result_id=?',
+                         (target, object_id))
+        elif kind == 'single_group':
+            conn.execute('UPDATE review_single_group_counts SET study_id=? '
+                         'WHERE result_id=?', (target, object_id))
+        elif kind == 'qual':
+            conn.execute('UPDATE review_qual_findings SET study_id=? WHERE id=?',
+                         (target, object_id))
+        elif kind == 'rob':
+            conn.execute('UPDATE review_rob SET study_id=? WHERE rowid=?',
+                         (target, object_id))
+        elif kind == 'dta':
+            conn.execute('UPDATE review_dta_results SET study_id=? WHERE rowid=?',
+                         (target, object_id))
+        elif kind == 'dose':
+            conn.execute('UPDATE review_dose_curves SET study_id=? WHERE rowid=?',
+                         (target, object_id))
+        elif kind == 'binary_arm':
+            conn.execute('UPDATE review_binary_arms SET study_id=? WHERE rowid=?',
+                         (target, object_id))
+        elif kind == 'network_study':
+            conn.execute('UPDATE review_network_studies SET study_id=? WHERE rowid=?',
+                         (target, object_id))
+        else:
+            continue
+        moved += 1
+    return moved
+
+
+def _write_alias(conn, *, study_id: str, merged_from: str | None,
+                 split_to: str | None, operation_id: str) -> None:
+    if not workflow.has_table(conn, 'review_study_aliases'):
+        return
+    conn.execute(
+        '''INSERT INTO review_study_aliases(
+             study_id,merged_from,split_to,operation_id,created_at)
+           VALUES(?,?,?,?,?)''',
+        (study_id, merged_from, split_to, operation_id, now()))
+
+
+def _mark_across(conn, plan_data, task_dir, owner_db, operation_id, reason):
+    """执行阶段：把本次涉及的研究/报告命中的运行跨库标 requires_review。
+
+    涉及范围 = 预览算出的 ``affected_study_ids``/``affected_report_ids``（属主/
+    当前库）；与同库用 ``conn`` 就地标记，其余库各开独立写事务（D1-44）。
+    返回 ``{库路径: 新增标记数}``。
+    """
+    study_ids = set(plan_data.get('affected_study_ids') or [])
+    report_ids = set(plan_data.get('affected_report_ids') or [])
+    return mark_requires_review_across(
+        task_dir, owner_db, study_ids, report_ids,
+        operation_id=operation_id, reason=reason,
+        conn=conn, current_db=owner_db)
+
+
+def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
+                              operation_id: str, *, task_dir=None,
+                              owner_db=None) -> dict:
+    from coscreen import review_report_links as link_mod
+    study_id = plan_data.get('study_id')
+    new_label = plan_data.get('new_study_label')
+    add = options.get('add') or []
+    remove = options.get('remove') or []
+    resolutions = {(r['object_kind'], r['object_id']): r
+                   for r in (options.get('resolutions') or [])}
+    issues = plan_data.get('issues') or []
+    if any(i['severity'] == 'block' for i in issues):
+        # 预览判过可提交；提交时重算若又不满足，这里如实拒绝（不吞）。
+        raise CommandError(409, 'dependencies_changed', {'issues': issues})
+    # 新建研究（scope 用 new_study_label 时）。
+    if not study_id:
+        study_id = 'study-' + uuid.uuid4().hex[:12]
+        label = (new_label or '').strip()
+        conn.execute('INSERT INTO review_studies(id,label,updated_at) VALUES(?,?,?)',
+                     (study_id, label, _utc_now()))
+    stamp = _utc_now()
+    existing = _study_links(conn, study_id)
+    # 移除：只删本研究这一对（不动别的研究关系）；分析数据逐行处置。
+    analysis = _study_analysis_rows(conn, study_id)
+    for item in remove:
+        report_id = item['report_id']
+        used = [row for row in analysis if row['source_key'] == report_id]
+        for row in used:
+            choice = resolutions.get((row['object_kind'], row['object_id']))
+            if choice and choice['action'] == 'move':
+                _apply_analysis_plan(conn, [{**row, 'action': 'move',
+                                            'target_study_id':
+                                                choice.get('target_study_id')}],
+                                     operation_id=operation_id,
+                                     reason='edit_study_links')
+        conn.execute('DELETE FROM review_reports WHERE study_id=? AND zotero_key=?',
+                     (study_id, report_id))
+    # 新增/更新关系。
+    for item in add:
+        role = item.get('role') or 'primary'
+        locator = (item.get('locator') or '').strip()
+        basis = (item.get('basis') or '').strip()
+        conn.execute(
+            'INSERT INTO review_reports(zotero_key,study_id,role,locator,basis,'
+            'effective_version) VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(study_id,zotero_key) DO UPDATE SET '
+            'role=excluded.role, locator=excluded.locator, basis=excluded.basis, '
+            'effective_version=CASE WHEN review_reports.role<>excluded.role '
+            'OR review_reports.locator<>excluded.locator '
+            'OR review_reports.basis<>excluded.basis '
+            'THEN review_reports.effective_version+1 '
+            'ELSE review_reports.effective_version END',
+            (item['report_id'], study_id, role, locator, basis,
+             link_mod.DEFAULT_EFFECTIVE_VERSION))
+    conn.execute('UPDATE review_studies SET updated_at=? WHERE id=?',
+                 (stamp, study_id))
+    affected = plan_data.get('affected_runs') or []
+    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                 'study_graph_changed')
+    return {'counts': {'studies': 1 if new_label else 0,
+                       'reports': len(add) + len(remove),
+                       'links_added': len(add), 'links_removed': len(remove),
+                       'analysis_runs': len(affected)},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [study_id] if new_label else [],
+            'review_required': bool(affected)}
+
+
+def _execute_merge_studies(conn, plan_data, options, actor_id: str,
+                           operation_id: str, *, task_dir=None,
+                           owner_db=None) -> dict:
+    from coscreen import review_report_links as link_mod
+    target_id = plan_data['target_study_id']
+    sources = options['source_study_ids']
+    plan_rows = plan_data.get('analysis_plan') or []
+    moved_links = plan_data.get('moved_links') or []
+    issues = plan_data.get('issues') or []
+    if any(i['severity'] == 'block' for i in issues):
+        raise CommandError(409, 'dependencies_changed', {'issues': issues})
+    stamp = _utc_now()
+    # 1. 逐行处置分析数据（只 move 改 study_id；archive/review_required 保留）。
+    if any(row.get('action') == 'selection_collision' for row in plan_rows):
+        raise CommandError(409, 'dependencies_changed',
+                           {'issues': [{'code': 'selection_collision',
+                                        'severity': 'block', 'params': {}}]})
+    moved_rows = _apply_analysis_plan(
+        conn, [{**row, 'action': (row['action'] or 'review_required')}
+               for row in plan_rows],
+        operation_id=operation_id, reason='merge_studies')
+    # 2. 源研究报告关系迁到目标（同报告双挂按 primary 优先归并为一条）。
+    for link in moved_links:
+        conn.execute(
+            'INSERT INTO review_reports(zotero_key,study_id,role,locator,basis,'
+            'effective_version) VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(study_id,zotero_key) DO UPDATE SET '
+            'role=excluded.role, locator=excluded.locator, basis=excluded.basis, '
+            'effective_version=CASE WHEN review_reports.role<>excluded.role '
+            'OR review_reports.locator<>excluded.locator '
+            'OR review_reports.basis<>excluded.basis '
+            'THEN review_reports.effective_version+1 '
+            'ELSE review_reports.effective_version END',
+            (link['report_id'], target_id, link['role'], link['locator'],
+             link['basis'], link_mod.DEFAULT_EFFECTIVE_VERSION))
+    for source_id in sources:
+        conn.execute('DELETE FROM review_reports WHERE study_id=?', (source_id,))
+    conn.execute('UPDATE review_studies SET updated_at=? WHERE id=?',
+                 (stamp, target_id))
+    # 3. 写 aliases（源 -> 目标；源研究 id 保留，不删 review_studies 行）。
+    for source_id in sources:
+        _write_alias(conn, study_id=target_id, merged_from=source_id,
+                     split_to=None, operation_id=operation_id)
+    affected = plan_data.get('affected_runs') or []
+    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                 'studies_merged')
+    return {'counts': {'studies_moved': len(sources),
+                       'links_moved': len(moved_links),
+                       'analysis_moved': moved_rows,
+                       'analysis_runs': len(affected)},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [],
+            'review_required': bool(affected)}
+
+
+def _execute_split_study(conn, plan_data, options, actor_id: str,
+                         operation_id: str, *, task_dir=None,
+                         owner_db=None) -> dict:
+    from coscreen import review_report_links as link_mod
+    source_id = plan_data['source_study_id']
+    label = (options['new_study_label'] or '').strip()
+    report_links = options['report_links']
+    plan_rows = plan_data.get('analysis_plan') or []
+    issues = plan_data.get('issues') or []
+    if any(i['severity'] == 'block' for i in issues):
+        raise CommandError(409, 'dependencies_changed', {'issues': issues})
+    new_id = 'study-' + uuid.uuid4().hex[:12]
+    stamp = _utc_now()
+    conn.execute('INSERT INTO review_studies(id,label,updated_at) VALUES(?,?,?)',
+                 (new_id, label, stamp))
+    existing = _study_links(conn, source_id)
+    moved_ids, copied_ids = [], []
+    for item in report_links:
+        report_id = item['report_id']
+        role = item.get('role') or existing.get(report_id, ('primary',))[0]
+        locator = (item.get('locator') or '').strip()
+        basis = (item.get('basis') or '').strip()
+        if item['action'] == 'move':
+            # move：把这一对改挂到新研究（先删源关系再插新关系，保持一报告
+            # 在本研究下的唯一关系；别的研究不受影响）。
+            conn.execute('DELETE FROM review_reports WHERE study_id=? AND zotero_key=?',
+                         (source_id, report_id))
+            moved_ids.append(report_id)
+        else:
+            copied_ids.append(report_id)
+        conn.execute(
+            'INSERT INTO review_reports(zotero_key,study_id,role,locator,basis,'
+            'effective_version) VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(study_id,zotero_key) DO UPDATE SET '
+            'role=excluded.role, locator=excluded.locator, basis=excluded.basis, '
+            'effective_version=CASE WHEN review_reports.role<>excluded.role '
+            'OR review_reports.locator<>excluded.locator '
+            'OR review_reports.basis<>excluded.basis '
+            'THEN review_reports.effective_version+1 '
+            'ELSE review_reports.effective_version END',
+            (report_id, new_id, role, locator, basis,
+             link_mod.DEFAULT_EFFECTIVE_VERSION))
+    # 分析数据逐行处置：只有 move 到新研究的报告的行需要处理（also_link 不搬）。
+    if any(row.get('action') == 'selection_collision' for row in plan_rows):
+        raise CommandError(409, 'dependencies_changed',
+                           {'issues': [{'code': 'selection_collision',
+                                        'severity': 'block', 'params': {}}]})
+    moved_rows = _apply_analysis_plan(
+        conn, [{**row, 'action': (row['action'] or 'review_required')}
+               for row in plan_rows],
+        operation_id=operation_id, reason='split_study')
+    conn.execute('UPDATE review_studies SET updated_at=? WHERE id IN (?,?)',
+                 (stamp, source_id, new_id))
+    _write_alias(conn, study_id=source_id, merged_from=None, split_to=new_id,
+                 operation_id=operation_id)
+    affected = plan_data.get('affected_runs') or []
+    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                 'study_split')
+    return {'counts': {'studies': 1, 'links_moved': len(moved_ids),
+                       'links_copied': len(copied_ids),
+                       'analysis_moved': moved_rows,
+                       'analysis_runs': len(affected)},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [new_id],
+            'review_required': bool(affected)}
+
+
 def _queue_cleanup(conn, operation_id: str, target_kind: str, target_id: str) -> None:
     conn.execute(
         '''INSERT INTO review_correction_purge_queue(operation_id,target_kind,target_id,
@@ -1751,6 +2985,8 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
     options = command['options']
     operation_id = 'op-' + uuid.uuid4().hex[:20]
     plan_data = dict(plan_data)
+    # 研究图命令的跨库 requires_review 需要任务目录（扫描每个 run 所在库）。
+    task_dir = Path(owner_db).parent
     if kind == 'replace':
         plan_data['report_id'] = None
         result = _execute_replace(conn, plan_data, options, actor_id, owner_db)
@@ -1767,6 +3003,18 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
         result = _execute_purge_withdrawn(conn, plan_data, command, options,
                                           owner_db, history_path, operation_id,
                                           actor_id)
+    elif kind == 'edit_study_links':
+        result = _execute_edit_study_links(conn, plan_data, options, actor_id,
+                                           operation_id, task_dir=task_dir,
+                                           owner_db=owner_db)
+    elif kind == 'merge_studies':
+        result = _execute_merge_studies(conn, plan_data, options, actor_id,
+                                        operation_id, task_dir=task_dir,
+                                        owner_db=owner_db)
+    elif kind == 'split_study':
+        result = _execute_split_study(conn, plan_data, options, actor_id,
+                                      operation_id, task_dir=task_dir,
+                                      owner_db=owner_db)
     else:
         result = _execute_withdraw(conn, plan_data, options, actor_id)
     restore = result.get('restore') or {}

@@ -587,7 +587,15 @@ class CommandTests(Helpers, unittest.TestCase):
         response = self.preview(base, too_many)
         self.assertEqual(response.status_code, 413, response.text)
         self.assertEqual(response.json()["detail"]["code"], "scope_too_large")
+        # B3b-1：merge_studies 已是合法 kind，但 scope 必须是 {study_id}；
+        # 传 report_id 选择器仍非法（invalid_command），形状断言不变。
         response = self.preview(base, {"kind": "merge_studies", "scope": {"report_id": "x"}})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "invalid_command")
+        # 研究图命令的 options 形状错误也仍是 invalid_command（不 500）。
+        response = self.preview(base, {"kind": "merge_studies",
+                                       "scope": {"study_id": "S1"},
+                                       "options": {"source_study_ids": []}})
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(response.json()["detail"]["code"], "invalid_command")
 

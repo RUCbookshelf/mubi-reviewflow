@@ -25,8 +25,9 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,8 +40,9 @@ CONTRACT_VERSION = 1
 #: 写能力：每一项都对应一个**已注册**的写端点（能力位不得虚报）。
 _WRITE_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
                   'preview_split_report', 'preview_purge_original',
-                  'preview_purge_withdrawn', 'commit', 'retry_cleanup',
-                  'recovery_occurrence')
+                  'preview_purge_withdrawn', 'preview_edit_study_links',
+                  'preview_merge_studies', 'preview_split_study', 'commit',
+                  'retry_cleanup', 'recovery_occurrence', 'confirm_run_review')
 
 #: 读能力：任何能打开任务的参与者都可读（成员/历史筛选员都能读自己的范围）。
 _READ_ACTIONS = ('read_capabilities', 'read_occurrences',
@@ -71,6 +73,17 @@ class RecoveryBody(BaseModel):
     item_type: str = Field(min_length=1, max_length=64)
     doi: str | None = Field(default=None, max_length=256)
     basis: str = Field(min_length=1, max_length=2000)
+
+
+class RunReviewBody(BaseModel):
+    """运行复核确认（B3b-1）：``verdict`` 目前只支持 ``still_valid``。
+
+    缺省说明文本如实写「人工确认（未附说明）」——不伪造成本轮说明（D1-27 同
+    口径）。``note`` 为空/纯空白也归入「未附说明」。
+    """
+    model_config = ConfigDict(extra='forbid')
+    verdict: str = Field(min_length=1, max_length=32)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 def _error(status: int, code: str, params: dict | None = None) -> HTTPException:
@@ -153,6 +166,73 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             raise _error(409, 'task_read_only', {})
         if not ctx.can_manage:
             raise _error(403, 'forbidden', {})
+
+    def _require_study_write(ctx, user):
+        """研究图命令的写门（B3b-1 / D1-45 / D1-47）。
+
+        * 只读/降级任务 → ``409 task_read_only``；
+        * 单人/legacy：属主（``ctx.can_manage``）否则 ``403 forbidden``；
+        * 团队：须 ``consensus:write`` 裁决角色（``authorize_team_action``），
+          且独立阶段（screen/fulltext/coding）**全部暂停**，否则
+          ``409 stage_locked``（契约码；旧端点的 ``stage_paused`` 不动）。
+        """
+        if ctx.info.degraded:
+            raise _error(409, 'task_read_only', {})
+        from coscreen import task_collaboration
+        if ctx.task_kind == 'team':
+            try:
+                allowed = task_collaboration.authorize_team_action(
+                    ctx.collaboration_db, user['user_id'], 'consensus:write',
+                    task_id=ctx.info.task_id)
+            except task_collaboration.TeamRoleGateError as exc:
+                raise HTTPException(exc.status, {
+                    'error_code': exc.code, 'message_key': exc.message_key,
+                    'params': exc.params, 'details': str(exc),
+                    'message': str(exc)}) from exc
+            if not allowed:
+                raise _error(403, 'forbidden', {})
+            policy = workflow.settings(ctx.owner_db)
+            if any(policy['stages'][stage]['mode'] != 'paused'
+                   for stage in ('screen', 'fulltext', 'coding')):
+                raise _error(409, 'stage_locked', {})
+        else:
+            if not ctx.can_manage:
+                raise _error(403, 'forbidden', {})
+
+    # ------------------------------------------------------------------
+    # 写窗口
+    # ------------------------------------------------------------------
+    @contextmanager
+    def _write_window(ctx, user, kind):
+        """提交写窗口。
+
+        非研究图命令沿用 B2 的 ``write_guard(task,'screen')``（属主 + 筛选职责
+        闸门，语义零变）；研究图命令写共享图，团队下须**裁决角色且独立阶段
+        全暂停**（``_require_study_write`` 已在提交前校验），但属主/成员都可能
+        不是在编筛员——因此用 canonical task 锁包裹，事务内由调用方
+        ``BEGIN IMMEDIATE``，不套用筛选职责闸门（否则团队裁决者会被
+        ``screening_not_enabled`` 误拒）。事务内重新取 context 以防锁外竞态。
+        """
+        if kind not in corrections.STUDY_KINDS:
+            with runtime.write_guard(ctx.info.task_id, user, 'screen') as fresh:
+                yield fresh
+            return
+        with runtime.lock(ctx.info.task_id):
+            fresh = _context(ctx.info.task_id, user)
+            _require_study_write(fresh, user)
+            # 研究图写属主库：惰性复合布局升级（同 save_study 的 D1-51 的口径），
+            # 失败译者结构化 503、绝不退回旧 SQL。
+            from coscreen import review_report_links as link_mod
+            try:
+                with closing(workflow.connect(fresh.owner_db)) as conn:
+                    link_mod.ensure_composite(conn, fresh.owner_db)
+            except link_mod.ReviewReportsUpgradeError as exc:
+                raise HTTPException(503, {
+                    'error_code': 'storage_unavailable',
+                    'message_key': 'import_review.storage_unavailable',
+                    'params': {'reason': exc.code},
+                    'retryable': exc.code != link_mod.REASON_LAYOUT_CONFLICT}) from exc
+            yield fresh
 
     # ------------------------------------------------------------------
     # 查询
@@ -247,11 +327,28 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     @app.post('/api/tasks/{task_id}/review-corrections/preview')
     def preview(task_id: str, body: CommandBody, user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
-        _require_manage(ctx)
+        # 权限先于形状校验：未授权调用方拿 403/409，不泄露实体校验细节。
+        if body.kind in corrections.STUDY_KINDS:
+            _require_study_write(ctx, user)
+        else:
+            _require_manage(ctx)
         try:
             command = corrections.normalize_command(body.model_dump())
         except corrections.CommandError as exc:
             raise _error(exc.status, exc.code, exc.params) from exc
+        if command['kind'] in corrections.STUDY_KINDS:
+            # 预览前先做惰性复合布局升级：升级会改变库布局与摘要，若拖到提交
+            # 才升级，旧预览的 context_version 会因升级本身被判 stale（自锁）。
+            from coscreen import review_report_links as link_mod
+            try:
+                with closing(workflow.connect(ctx.owner_db)) as uconn:
+                    link_mod.ensure_composite(uconn, ctx.owner_db)
+            except link_mod.ReviewReportsUpgradeError as exc:
+                raise HTTPException(503, {
+                    'error_code': 'storage_unavailable',
+                    'message_key': 'import_review.storage_unavailable',
+                    'params': {'reason': exc.code},
+                    'retryable': exc.code != link_mod.REASON_LAYOUT_CONFLICT}) from exc
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 try:
@@ -372,10 +469,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                                                     max_length=200),
                user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
-        _require_manage(ctx)
+        command, preview_row = _load_preview(ctx, body, user)
+        if command['kind'] in corrections.STUDY_KINDS:
+            _require_study_write(ctx, user)
+        else:
+            _require_manage(ctx)
         if not idempotency_key:
             raise _error(422, 'invalid_command', {'field': 'Idempotency-Key'})
-        command, preview_row = _load_preview(ctx, body, user)
         request_sha = preview_row['request_sha256']
         # 幂等：同主体、同任务、同键 → 同一规范请求返回既有回执。先于过期
         # 判定（断线重试不因预览已过期而拿不到原回执）。
@@ -397,7 +497,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             raise _error(409, 'dependencies_changed', {'issues': issues})
         base_version = int(preview_row['base_version'])
         try:
-            with runtime.write_guard(task_id, user, 'screen') as fresh:
+            with _write_window(ctx, user, command['kind']) as fresh:
                 with closing(workflow.connect(fresh.owner_db)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
                     current = _context_version(conn, fresh)
@@ -439,6 +539,72 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             raise _error(409, 'idempotency_conflict', {}) from exc
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    # 运行复核确认（B3b-1）：requires_review → current
+    # ------------------------------------------------------------------
+    @app.post('/api/tasks/{task_id}/review-corrections/runs/{run_id}/review')
+    def confirm_run_review(task_id: str, run_id: str, body: RunReviewBody,
+                           idempotency_key: str | None = Header(
+                               default=None, alias='Idempotency-Key', max_length=200),
+                           user: dict = Depends(require_user)):
+        """人工确认某次分析运行「仍然有效」，状态回到 ``current``（D1-47）。
+
+        重算走既有计算入口（新运行），本端点**不**重算、不改旧运行——
+        只写运行所在库的 ``analysis_run_review_status``（记 cleared_by/cleared_at）。
+        运行按当前用户的筛选库查找（个人运行都在本人库；团队共享图运行在属主库
+        的筛选库）。运行状态表缺失/无该运行 → 404；库不可写 → 503 可重试。
+        """
+        if body.verdict != 'still_valid':
+            raise _error(422, 'invalid_command', {'field': 'verdict'})
+        if not idempotency_key:
+            raise _error(422, 'invalid_command', {'field': 'Idempotency-Key'})
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        note = (body.note or '').strip() or '人工确认（未附说明）'
+        # 运行所在库按 owner/actor 两个候选查（共享运行在属主库的筛选库；成员
+        # 私有运行在成员自己的库）。命中即处理，找不到 → 404。
+        candidates = []
+        for path in (ctx.owner_db, ctx.actor_db):
+            if path is not None and Path(path) not in candidates:
+                candidates.append(Path(path))
+        try:
+            for path in candidates:
+                if not path.is_file():
+                    continue
+                with closing(workflow.connect(path, read_only=True)) as probe:
+                    if not workflow.has_table(probe, 'analysis_runs') or not \
+                            workflow.has_table(probe, 'analysis_run_review_status'):
+                        continue
+                    if probe.execute('SELECT 1 FROM analysis_runs WHERE run_id=?',
+                                     (run_id,)).fetchone() is None:
+                        continue
+                cleared_at = corrections.now()
+                with closing(workflow.connect(path)) as conn, conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    previous = conn.execute(
+                        'SELECT reason FROM analysis_run_review_status WHERE run_id=?',
+                        (run_id,)).fetchone()
+                    conn.execute(
+                        '''INSERT INTO analysis_run_review_status(
+                             run_id,status,marked_at,reason,cleared_at,cleared_by,
+                             operation_id)
+                           VALUES(?, 'current', '', '', ?, ?, '')
+                           ON CONFLICT(run_id) DO UPDATE SET
+                             status='current', cleared_at=excluded.cleared_at,
+                             cleared_by=excluded.cleared_by''',
+                        (run_id, cleared_at, str(user['user_id'])))
+                return {
+                    'run_id': run_id,
+                    'review_status': 'current',
+                    'cleared_at': cleared_at,
+                    'cleared_by': str(user['user_id']),
+                    'note': note,
+                    'previous_reason': previous[0] if previous else '',
+                }
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+        raise _error(404, 'not_found', {'run_id': run_id})
 
     # ------------------------------------------------------------------
     # 命令历史 / 清理重试

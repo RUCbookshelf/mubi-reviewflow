@@ -459,7 +459,36 @@ def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
         record["load_error"] = (
             "stored analysis run has unparsable JSON in: " + ", ".join(unreadable)
         )
+    record.update(_run_review_status(conn, run_id))
     return record
+
+
+def _run_review_status(conn: sqlite3.Connection, run_id: str) -> dict:
+    """运行复核状态（B3b-1 附加字段）。
+
+    状态表缺失 → ``current``（旧库无该语义，如实按「无待复核」读，不 500）；
+    表在但无行 → ``current``；有行 → 原样给状态与原因/时间。读取障碍
+    （坏库/锁）→ 不阻断运行读取：退回 ``current`` 但带 ``review_status_unknown``
+    标记，让调用方知道「未知」而非「确认有效」。
+    """
+    try:
+        present = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='analysis_run_review_status'").fetchone()
+        if present is None:
+            return {"review_status": "current", "review_reason": "",
+                    "review_marked_at": ""}
+        row = conn.execute(
+            "SELECT status,reason,marked_at FROM analysis_run_review_status "
+            "WHERE run_id=?", (run_id,)).fetchone()
+    except sqlite3.Error:
+        return {"review_status": "current", "review_reason": "",
+                "review_marked_at": "", "review_status_unknown": True}
+    if row is None:
+        return {"review_status": "current", "review_reason": "",
+                "review_marked_at": ""}
+    return {"review_status": row[0] or "current", "review_reason": row[1] or "",
+            "review_marked_at": row[2] or ""}
 
 
 def create_synthesis_run(db_path, specification: dict, project_id: str,

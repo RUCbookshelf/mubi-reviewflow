@@ -6418,6 +6418,35 @@
         "title": "RosenbergIn",
         "type": "object"
       },
+      "RunReviewBody": {
+        "additionalProperties": false,
+        "description": "运行复核确认（B3b-1）：``verdict`` 目前只支持 ``still_valid``。\n\n缺省说明文本如实写「人工确认（未附说明）」——不伪造成本轮说明（D1-27 同\n口径）。``note`` 为空/纯空白也归入「未附说明」。",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "verdict": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "RunReviewBody",
+        "type": "object"
+      },
       "SchemeImportIn": {
         "properties": {
           "replace": {
@@ -31152,6 +31181,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -32375,6 +32414,96 @@
           }
         },
         "summary": "Recovery Occurrences"
+      }
+    },
+    "/api/tasks/{task_id}/review-corrections/runs/{run_id}/review": {
+      "post": {
+        "description": "人工确认某次分析运行「仍然有效」，状态回到 ``current``（D1-47）。\n\n重算走既有计算入口（新运行），本端点**不**重算、不改旧运行——\n只写运行所在库的 ``analysis_run_review_status``（记 cleared_by/cleared_at）。\n运行按当前用户的筛选库查找（个人运行都在本人库；团队共享图运行在属主库\n的筛选库）。运行状态表缺失/无该运行 → 404；库不可写 → 503 可重试。",
+        "operationId": "confirm_run_review_api_tasks__task_id__review_corrections_runs__run_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunReviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Run Review"
       }
     },
     "/api/tasks/{task_id}/screening-arbitrations": {
