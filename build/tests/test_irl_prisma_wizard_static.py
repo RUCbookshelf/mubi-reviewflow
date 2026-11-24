@@ -41,7 +41,9 @@ def _node_exe() -> str | None:
 
 
 def _extract_js_func(html: str, name: str) -> str:
-    match = re.search(r"\nfunction " + re.escape(name) + r"\([^)]*\) \{.*?\n\}", html, re.S)
+    # 函数可能位于任意缩进层级（如语言引擎的 translateElement/translateTree 缩进 2 格）；
+    # 用回参照匹配与函数同缩进的收尾 `}`，内层更深的块不会截断。
+    match = re.search(r"\n( *)function " + re.escape(name) + r"\([^)]*\) \{.*?\n\1\}", html, re.S)
     if not match:
         raise AssertionError(f"index.html 中未找到函数 {name}")
     return match.group(0)
@@ -102,8 +104,24 @@ class PrismaWizardSourceContractTests(unittest.TestCase):
 
     def test_language_engine_honours_verbatim(self):
         # 保护前提：标记确实被语言引擎豁免（若引擎改了豁免属性名，上面的钉会变成死钉）。
-        self.assertIn('[translate="no"], [data-rf-verbatim]', self.html,
-                      "语言引擎不再识别 data-rf-verbatim，流程图标记将失效")
+        # 豁免判据必须两处各自在场（R3 建议-2：原全文出现性断言只留一处仍绿）：
+        # translateElement = 属性路径；translateTree = 文本/新增节点路径（观察器回译走这里）。
+        selector = '[translate="no"], [data-rf-verbatim]'
+        msg = ("语言引擎豁免判据缺失或被改写（流程图标记将失效）；"
+               "要求 %s 在 translateElement 与 translateTree 中各出现恰好一次" % selector)
+        self.assertEqual(_extract_js_func(self.html, "translateElement").count(selector), 1, msg)
+        self.assertEqual(_extract_js_func(self.html, "translateTree").count(selector), 1, msg)
+
+    def test_svg_export_excludes_container_marker(self):
+        # R3 异构终审 N6：文档承诺「标记在容器上不进导出物」须有测试钉。
+        # prSvgString 的克隆来源必须是 `#prView svg`（SVG 根）——data-rf-verbatim 在外层
+        # 容器 #prView 上，克隆 SVG 根不会带上它；若改为序列化容器、或把容器属性/
+        # data-rf-verbatim 带到克隆根上，本断言变红（标记会进入导出的 SVG 文件）。
+        body = _extract_js_func(self.html, "prSvgString")
+        self.assertIn("$('#prView svg')", body,
+                      "prSvgString 的克隆来源不再是 #prView svg（可能把容器属性带进导出物）")
+        self.assertNotIn("data-rf-verbatim", body,
+                         "prSvgString 把 data-rf-verbatim 带到导出根上（标记会进入导出的 SVG 文件）")
 
     def test_user_text_args_stay_verbatim(self):
         body = _extract_js_func(self.html, "prLocTpl")

@@ -465,6 +465,28 @@ async function run(browser) {
     }
   });
 
+  // ---- R3 异构终审 N6：原样标记（容器上的 data-rf-verbatim）不得进导出的 SVG ----
+  // prSvgString 克隆的是 #prView svg（SVG 根），标记在外层容器 #prView 上，因此导出的
+  // SVG 文件不含该标记。若把 data-rf-verbatim 加到克隆根、或改为序列化容器，本用例变红。
+  // 前置自检（容器确实带标记、图已生成）保证：摘掉容器标记时本用例不会 vacuous 通过。
+  await check('B 导出物：prSvgString 输出不得包含 data-rf-verbatim（标记只留容器）', async () => {
+    await generateThroughUi();
+    const svg = await page.evaluate(() => {
+      const view = document.getElementById('prView');
+      if (!view || !view.hasAttribute('data-rf-verbatim')) {
+        throw new Error('前置失效：#prView 未带 data-rf-verbatim（容器标记被摘除）');
+      }
+      if (!document.querySelector('#prView svg')) {
+        throw new Error('前置失效：#prView 内没有 SVG（图未生成）');
+      }
+      return prSvgString();
+    });
+    assert.ok(typeof svg === 'string' && svg.startsWith('<?xml'), 'prSvgString 未返回 SVG 字符串');
+    assert.ok(!svg.includes('data-rf-verbatim'),
+      '导出的 SVG 含 data-rf-verbatim（容器标记被带进导出物）：' + String(svg).slice(0, 200));
+    assert.ok(svg.includes('<svg'), '导出物不像 SVG 文档（缺少 <svg）：' + String(svg).slice(0, 200));
+  });
+
   // 复位到中文，避免遗留状态影响后续套件（同一浏览器上下文内的其它用例）。
   await page.evaluate(() => RFLang.set('zh-CN'));
 
