@@ -671,6 +671,11 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
         try:
             selected = analysis_mod.selected_effects(db_path, comparison, outcome,
                                                      timepoint, measure)
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：守卫命中 → 该格走既有降级路径留空并标待复核，不 409 整表。
+            selected = []
+            selection_error = ("待复核：同一样本的报告被挂在不同研究"
+                               "（dependent_inputs_undeclared）")
         except ValueError as exc:  # 变体未选定 / 设计重叠：如实留空，不 500
             selected = []
             selection_error = str(exc)

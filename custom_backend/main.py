@@ -8610,9 +8610,18 @@ def analysis_sensitivity_view(task_id: str, body: SensitivityViewIn,
     db = _screener_db(info, user["username"])
     relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure,
-                                             relation_index=relations)
+        try:
+            rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
+                                                 body.timepoint, body.measure,
+                                                 relation_index=relations)
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：派生视图按节降级——该视图只有这一节，守卫命中不给整
+            # 端点 409：返回 200 + 待复核标记（矩阵不可算，cells 为空）。
+            return {"review_required": True,
+                    "review_reason": ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）"),
+                    "comparison": body.comparison, "outcome": body.outcome,
+                    "timepoint": body.timepoint, "measure": body.measure,
+                    "cells": [], "k": 0}
         if body.bootstrap_n is not None and body.bootstrap_interval_type is None:
             raise ValueError("Choose percentile or basic bootstrap intervals")
         if body.bootstrap_n is None and body.bootstrap_interval_type is not None:
@@ -9461,13 +9470,18 @@ def grade_export(task_id: str,
         if not isinstance(signal_sources, dict):
             signal_sources = {}
         stored_final = signals.get("final_quality")
+        guard_note = None
         try:  # 研究数为尽力补充：效应量缺失时留空，不影响导出
             n_studies = len(analysis_mod.selected_effects(
                 db, record["comparison"], record["outcome"], record["timepoint"],
                 relation_index=relations))
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：逐行降级——该节标待复核、研究数留空，导出照常 200。
+            n_studies = None
+            guard_note = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
         except ValueError:
             n_studies = None
-        assessments.append({
+        row_assessment = {
             "comparison": record["comparison"], "outcome": record["outcome"],
             "timepoint": record["timepoint"], "outcome_type": record["outcome_type"],
             "signal_sources": signal_sources,
@@ -9484,7 +9498,10 @@ def grade_export(task_id: str,
             "n_studies": n_studies,
             "override_notes": record["override_notes"],
             "assessor": record["assessor"], "created_at": record["created_at"],
-        })
+        }
+        if guard_note:  # D1-66：仅守卫命中的行附带待复核标记（无关系时逐字节不变）
+            row_assessment["review_note"] = guard_note
+        assessments.append(row_assessment)
     try:
         sof = grade_assessor.build_sof_table(assessments)
     except ValueError as exc:
@@ -10817,12 +10834,18 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     effect["study_label"] = study_labels.get(effect["study_id"],
                                                              effect["study_id"])
                 entry["result"] = result
+            except analysis_mod.DependentSynthesisInputs:
+                # D1-66：逐层降级——该节标待复核，其余层照常（不整端点 409）。
+                entry["error"] = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
             except ValueError as exc:  # 层内不可合成（<2 项研究/混池等）→ 如实记为 error
                 entry["error"] = str(exc)
             try:  # Egger：<10 项研究或单组指标不可用 → note 说明，发表偏倚节如实呈现
                 entry["egger"] = advanced_mod.small_study_effects(
                     db, comparison, outcome, timepoint, measure,
                     relation_index=relations)
+            except analysis_mod.DependentSynthesisInputs:
+                # D1-66：同上，Egger 节降级为待复核说明。
+                entry["egger_note"] = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
             except ValueError as exc:
                 entry["egger_note"] = str(exc)
             syntheses.append(entry)
@@ -10877,9 +10900,14 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     n_studies = len(analysis_mod.selected_effects(
                         db, record["comparison"], record["outcome"], record["timepoint"],
                         relation_index=relations))
+                except analysis_mod.DependentSynthesisInputs:
+                    # D1-66：GRADE 节逐行降级——研究数留空并标注，稿件照常出。
+                    n_studies = None
+                    grade_note = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
                 except ValueError:
                     n_studies = None
-                assessments.append({
+                grade_note = None
+                row_assessment = {
                     "comparison": record["comparison"], "outcome": record["outcome"],
                     "timepoint": record["timepoint"],
                     "initial_design": signals.get("initial_design", "rct"),
@@ -10894,7 +10922,10 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     "final_quality": signals.get("final_quality"),
                     "n_studies": n_studies,
                     "override_notes": record["override_notes"],
-                })
+                }
+                if grade_note:  # D1-66：仅守卫命中的行标待复核（无关系时逐字节不变）
+                    row_assessment["grade_review_note"] = grade_note
+                assessments.append(row_assessment)
             try:
                 sof = grade_assessor.build_sof_table(assessments)
             except ValueError:

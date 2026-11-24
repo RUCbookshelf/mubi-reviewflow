@@ -647,6 +647,42 @@ class ReasonStorageUnitTests(unittest.TestCase):
         self.assertFalse(effects[ids[1]]["selection_reason_required"])
         self.assertFalse(effects[ids[2]]["selection_reason_required"])
 
+    def test_reason_rows_do_not_block_effect_schema_rebuild(self):
+        """D1-65：旁表对 ``review_effects`` **无外键**——measure 码注册表追加
+        触发整表重建时，有理由行的库必须照常打开。
+
+        修前旁表带 ``REFERENCES review_effects(result_id)``：``db.py`` 的
+        ``_ensure_effect_schema`` 整表重建（DROP 前不关 foreign_keys，
+        db.py 禁改）→ 一条理由行即 ``IntegrityError`` → ``_connect`` 失败，
+        该任务所有分析端点 503 且产品内无修复入口。孤儿语义：效应行重建
+        换新 result_id 后旧理由行不参与查找、留表供审计（表注释 D1-65）。"""
+        db = _guard_db(self.tmp.name, third=False)
+        with closing(db_mod._connect(db)) as conn:
+            rid = conn.execute(
+                "SELECT result_id FROM review_effects ORDER BY result_id").fetchone()[0]
+        analysis.select_effect(db, rid, reason="documented choice", chosen_by="tester")
+        # 模拟下一版注册表追加一个 measure 码（review67 M-04 的同一条路径）。
+        fake = "NEWMEASURE9"
+        orig_codes, orig_sql = db_mod.MEASURE_CODES, db_mod._MEASURE_CHECK_SQL
+        db_mod.MEASURE_CODES = tuple(orig_codes) + (fake,)
+        db_mod._MEASURE_CHECK_SQL = ("measure TEXT NOT NULL CHECK(measure IN ("
+                                     + ",".join(f"'{c}'" for c in db_mod.MEASURE_CODES)
+                                     + "))")
+        try:
+            with closing(db_mod._connect(db)) as conn:
+                schema = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE name='review_effects'"
+                ).fetchone()[0]
+                self.assertIn(fake, schema, "重建必须完成（新码进 CHECK）")
+                rows = conn.execute(
+                    "SELECT result_id,reason FROM review_result_selection_reasons"
+                ).fetchall()
+                self.assertEqual(rows, [(rid, "documented choice")], "理由行保留")
+        finally:
+            db_mod.MEASURE_CODES, db_mod._MEASURE_CHECK_SQL = orig_codes, orig_sql
+        effects = {item["result_id"]: item for item in analysis.list_effects(db)}
+        self.assertEqual(effects[rid]["selection_reason"], "documented choice")
+
 
 class UnreadableRelationUnitTests(unittest.TestCase):
     """D1-58：关系行 state 不是合法 JSON → 不拦运行，判据明示 warn。"""
@@ -702,6 +738,83 @@ class UnreadableRelationUnitTests(unittest.TestCase):
         self.assertEqual(analysis.relation_index_issues({"unreadable": 0}), [])
         self.assertEqual(analysis.relation_index_issues({"unreadable": 2}),
                          [{"code": "relations_unreadable", "severity": "warn", "rows": 2}])
+
+
+class SnapshotStabilityTests(unittest.TestCase):
+    """D1-67：warn/confirmed pairs 稳定排序；``data_sha256`` 哈希键集合与基线一致。
+
+    F3：suggested pairs 未排序时，仅调换证据工作区 JSON 里 links 的顺序，
+    ``issues[0].pairs`` 与 ``data_sha256`` 都会变。F4：``selection_gaps``/
+    ``issues`` 是提示性附加字段，不进哈希体——同输入必须得到与改动前
+    （基线键集合）相同的摘要，任务 2 的复算导出以它做跨版本比对。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="rf_b3c_snap_")
+        self.addCleanup(self.tmp.cleanup)
+
+    @staticmethod
+    def _reverse_row(db: str, actor: str) -> None:
+        with closing(evidence_connect(db)) as conn, conn:
+            row = conn.execute(
+                "SELECT state FROM report_evidence_state WHERE actor=?", (actor,)).fetchone()
+            state = json.loads(row[0])
+            state["links"].reverse()
+            conn.execute(
+                "UPDATE report_evidence_state SET revision=revision+1, state=? "
+                "WHERE actor=?", (json.dumps(state), actor))
+
+    def test_suggested_pairs_and_sha256_invariant_under_links_order(self):
+        import hashlib
+
+        # 两条关系落在**同一报告对**（同一桶）：桶内 pair 顺序由 links 顺序
+        # 决定——没有稳定键排序的变异会让 issues 顺序变化（跨桶顺序会被
+        # 有序的键对迭代掩盖，抓不到该变异）。
+        db = _guard_db(self.tmp.name)
+        _set_relations(db, suggested=[_link("L1", "r1", "r2", "sample", actor_id="77"),
+                                      _link("L2", "r1", "r2", "study", actor_id="77")])
+        first = create_synthesis_run(db, _spec(), "p")["input_snapshot"]
+        self._reverse_row(db, "77")
+        second = create_synthesis_run(db, _spec(), "p")["input_snapshot"]
+        self.assertEqual(first["issues"], second["issues"],
+                         "仅调换 JSON links 顺序不得改动 issues")
+        keys = [(p["result_id_a"], p["result_id_b"], p["relation_id"])
+                for p in second["issues"][0]["pairs"]]
+        self.assertEqual(keys, sorted(keys), "warn pairs 必须按稳定键排序")
+        self.assertEqual(first["data_sha256"], second["data_sha256"],
+                         "同输入的运行摘要不得随 links 顺序变化")
+        body = {key: value for key, value in second.items()
+                if key not in ("selection_gaps", "issues", "data_sha256")}
+        recomputed = hashlib.sha256(json.dumps(
+            body, ensure_ascii=False, allow_nan=False,
+            sort_keys=True).encode("utf-8")).hexdigest()
+        self.assertEqual(recomputed, second["data_sha256"],
+                         "哈希键集合必须等于基线键集合（剔除提示性键后重算即摘要本身）")
+
+    def test_confirmed_pairs_sorted_regardless_of_json_link_order(self):
+        """F5：confirmed pairs 的显式排序用例钉住（去掉 sort 的变异必须红）。
+
+        同一报告对挂两条已确认关系：桶内顺序只由 JSON links 顺序决定。"""
+        db = _guard_db(self.tmp.name)
+        _set_relations(db, confirmed=[_link("L2", "r1", "r2", "study"),
+                                      _link("L1", "r1", "r2", "sample")])
+        with self.assertRaises(analysis.DependentSynthesisInputs) as first:
+            create_synthesis_run(db, _spec(), "p")
+        self._reverse_row(db, "*")
+        with self.assertRaises(analysis.DependentSynthesisInputs) as second:
+            create_synthesis_run(db, _spec(), "p")
+        self.assertEqual(first.exception.pairs, second.exception.pairs,
+                         "仅调换 JSON links 顺序不得改动 confirmed pairs")
+        keys = [(p["result_id_a"], p["result_id_b"], p["relation_id"])
+                for p in second.exception.pairs]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_selection_gaps_is_ascending(self):
+        """F6（改升序）：selection_gaps 按 result_id 升序，不依赖 SQL 行序。"""
+        db = _guard_db(self.tmp.name)
+        run = create_synthesis_run(db, _spec(), "p")
+        gaps = run["input_snapshot"]["selection_gaps"]
+        self.assertEqual(gaps, sorted(gaps))
 
 
 class TeamGuardTests(UserMixin, unittest.TestCase):
@@ -898,7 +1011,7 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
                         "reference": "A"},
             "grade/auto-suggest": {"comparison": STRATUM[0], "outcome": STRATUM[1],
                                    "timepoint": STRATUM[2]},
-            "grade/export": {},
+            # grade/export 不在 409 矩阵（D1-66：派生导出走逐行降级，见下）。
         }
         post_cases = {
             "bayesian/normal-meta": {**base, "mu_prior_mean": 0.0, "mu_prior_sd": 1.0,
@@ -912,7 +1025,7 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
             "risk-of-bias/sensitivity": {**base, "framework": "RoB 2",
                                          "exclude_judgements": [sorted(analysis.ROB["RoB 2"][1])[0]],
                                          "model": "fixed", "ci_method": "normal"},
-            "sensitivity-view": {**base},
+            # sensitivity-view 不在 409 矩阵（D1-66：派生视图按节降级，见下）。
         }
         results = {}
         for path, params in get_cases.items():
@@ -932,6 +1045,75 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
             self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared",
                              f"POST {path}")
         print("\nendpoint->status:", results)
+
+    # --- D1-66：派生输出端点守卫命中走既有逐节降级，不整端点 409 ----------
+    def test_derived_output_endpoints_degrade_instead_of_409(self):
+        """SoF 表 / 敏感性视图 / 稿件 / GRADE 导出：200 + 受影响节待复核标记。
+
+        修前：这些端点只 ``except ValueError``，捕获不到
+        ``DependentSynthesisInputs``（非 ValueError 子类）→ 整端点 409，
+        从「降级出表」变成「拒出」。修后走既有逐格/逐节/逐行降级路径。
+        """
+        task_id = self._fixture()
+        headers = self.account["headers"]
+        sof = self.client.post(f"/api/tasks/{task_id}/tables/sof",
+                               json={"outcomes": [STRATUM[1]], "format": "csv"},
+                               headers=headers)
+        self.assertEqual(sof.status_code, 200, sof.text)
+        self.assertIn("待复核：同一样本的报告被挂在不同研究", sof.text,
+                      "SoF 受影响格子必须标待复核")
+        view = self.client.post(f"/api/tasks/{task_id}/analysis/sensitivity-view",
+                                json={"comparison": STRATUM[0], "outcome": STRATUM[1],
+                                      "timepoint": STRATUM[2], "measure": "MD"},
+                                headers=headers)
+        self.assertEqual(view.status_code, 200, view.text)
+        body = view.json()
+        self.assertTrue(body["review_required"])
+        self.assertIn("dependent_inputs_undeclared", body["review_reason"])
+        self.assertEqual(body["cells"], [])
+        preview = self.client.get(f"/api/tasks/{task_id}/analysis/manuscript/preview",
+                                  headers=headers)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn("待复核：同一样本的报告被挂在不同研究", preview.text,
+                      "稿件合成节必须标待复核（其余节照常渲染）")
+        grade = self.client.get(f"/api/tasks/{task_id}/analysis/grade/export",
+                                headers=headers)
+        self.assertEqual(grade.status_code, 200, grade.text)
+        row = grade.json()["assessments"][0]
+        self.assertIsNone(row["n_studies"], "守卫命中的行研究数留空")
+        self.assertIn("dependent_inputs_undeclared", row["review_note"])
+
+    def test_derived_output_endpoints_clean_without_relations(self):
+        """无关系时派生端点照常出表/出稿，无任何待复核标记（逐字节口径）。"""
+        task = self.client.post("/api/tasks", json={"name": "b3c-clean-" + uuid.uuid4().hex[:8]},
+                                headers=self.account["headers"]).json()
+        info = tasks_mod.find_task(task["task_id"], main_mod.DATA_DIR)
+        db = info.dir / (tasks_mod.slugify_screener(
+            self.account["user"]["username"]) + ".db")
+        db_mod.init_db(db)
+        db_mod.upsert_articles(db, [Article(zotero_key=key, title=f"Report {key}")
+                                    for key in ("r1", "r2")], [])
+        analysis.save_study(db, "S1", "Study 1", ["r1"])
+        analysis.save_study(db, "S2", "Study 2", ["r2"])
+        analysis.save_effect(db, "S1", *STRATUM, "MD", 0.5, 0.2, "r1")
+        analysis.save_effect(db, "S2", *STRATUM, "MD", 0.6, 0.25, "r2")
+        headers = self.account["headers"]
+        sof = self.client.post(f"/api/tasks/{task['task_id']}/tables/sof",
+                               json={"outcomes": [STRATUM[1]], "format": "csv"},
+                               headers=headers)
+        self.assertEqual(sof.status_code, 200, sof.text)
+        self.assertNotIn("待复核", sof.text)
+        view = self.client.post(f"/api/tasks/{task['task_id']}/analysis/sensitivity-view",
+                                json={"comparison": STRATUM[0], "outcome": STRATUM[1],
+                                      "timepoint": STRATUM[2], "measure": "MD"},
+                                headers=headers)
+        self.assertEqual(view.status_code, 200, view.text)
+        self.assertNotIn("review_required", view.json())
+        self.assertTrue(view.json()["cells"])
+        preview = self.client.get(f"/api/tasks/{task['task_id']}/analysis/manuscript/preview",
+                                  headers=headers)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertNotIn("待复核", preview.text)
 
     def test_binary_pooling_same_409(self):
         """binary-pooling 校验 RR/OR/RD 与二元臂录入：单独夹具验同一 409。"""

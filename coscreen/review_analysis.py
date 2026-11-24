@@ -572,11 +572,19 @@ def save_arm_effect(db: DbPath, study_id: str, comparison: str, outcome: str, ti
 #``selection_gaps`` 如实标出，「必填」留给新前端。
 _SELECTION_REASONS_TABLE_SQL = (
     "CREATE TABLE IF NOT EXISTS review_result_selection_reasons("
-    "result_id INTEGER PRIMARY KEY REFERENCES review_effects(result_id),"
+    "result_id INTEGER PRIMARY KEY,"
     "reason TEXT NOT NULL,"
     "chosen_by TEXT NOT NULL DEFAULT '',"
     "chosen_at TEXT NOT NULL)"
 )
+# 旁表**不得**对 ``review_effects`` 建外键（D1-65）：``db._ensure_effect_schema``
+# 在 measure 码注册表追加时会整表重建（DROP TABLE 前 foreign_keys 仍 ON，
+# db.py 禁改），子表带外键 + 已有理由行 → ``_connect`` 直接 IntegrityError，
+# 整库打不开且产品内无修复入口。与同域既有旁表 ``review_effect_design``
+# 同款（只有 ``result_id INTEGER PRIMARY KEY``，无外键）。效应行被重建
+# 换新 result_id 后，旧理由行成为孤儿：按「理由跟随的是选择事件，不是行
+# 身份」处理——查找/合并只按现存 result_id 命中，孤儿行不参与、不报错，
+# 留在表里供审计（无清理入口，与历史版本表同口径）。
 _SELECTION_REASONS_EXISTS_SQL = (
     "SELECT 1 FROM sqlite_master WHERE type='table' "
     "AND name='review_result_selection_reasons'"
@@ -840,6 +848,11 @@ def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[d
         raise DependentSynthesisInputs(confirmed_pairs)
     issues: list[dict] = []
     if suggested_pairs:
+        # D1-67①：suggested 与 confirmed 同一稳定键排序——warn pairs 不得随
+        # 证据工作区 JSON 里 links 的顺序变化。
+        suggested_pairs.sort(key=lambda pair: (
+            pair["result_id_a"], pair["result_id_b"],
+            str(pair.get("relation_id", "")), pair["relation_type"]))
         issues.append({"code": "suggested_dependent_inputs", "severity": "warn",
                        "pairs": suggested_pairs})
     # D1-58：行损坏 → 依赖检查未能完整执行，明示 warn（排在私有建议之后）。

@@ -565,7 +565,8 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         # D1-48：快照如实标出「选中却未给理由」的效应（附加字段，不阻止运行；
         # 理由必填留给新前端，见 review_analysis 旁表说明）。
         reasons = review_analysis.selection_reasons(conn)
-        selection_gaps = [row["result_id"] for row in rows if row["result_id"] not in reasons]
+        selection_gaps = sorted(row["result_id"] for row in rows
+                                if row["result_id"] not in reasons)
         snapshot = {"effects": versions, "source_articles": source_articles,
                     "n_effects": len(versions),
                     "n_studies": len(groups), "n_clusters": n_clusters,
@@ -574,8 +575,13 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
                     "selection_gaps": selection_gaps,
                     "issues": selection_issues}
         attach_method_sources(result, snapshot, synthesis_method_source_ids(model, ci_method))
+        # D1-67②：哈希键集合与基线完全一致——``selection_gaps``（升序）与
+        # ``issues`` 是提示性附加字段，不进哈希体；同输入必须得到与改动前
+        # 相同的摘要（任务 2 复算导出以它为 snapshot_hash 做跨版本比对）。
+        hash_body = {key: value for key, value in snapshot.items()
+                     if key not in ("selection_gaps", "issues")}
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
-            snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+            hash_body, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
         run_id = save_analysis_run(conn, run_spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": run_spec,
             "input_snapshot": snapshot, "result": result}
