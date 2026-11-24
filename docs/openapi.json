@@ -5981,6 +5981,18 @@
             "title": "Link Id",
             "type": "string"
           },
+          "sample_scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Scope"
+          },
           "stage": {
             "default": "coding",
             "enum": [

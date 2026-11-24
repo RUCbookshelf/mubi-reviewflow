@@ -143,10 +143,11 @@ class MigrationTests(UserMixin, unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table'")}
 
     def test_versions_registered_exactly(self):
-        """迁移号段是精确集合：新版本 12/17 显式登记（不是放宽）。"""
+        """迁移号段是精确集合：新版本 12/15/17 显式登记（不是放宽）。"""
         self.assertIn(12, corrections.VERSIONS)
+        self.assertIn(15, corrections.VERSIONS)
         self.assertIn(17, corrections.VERSIONS)
-        self.assertEqual(sorted(corrections.VERSIONS), [12, 14, 17])
+        self.assertEqual(sorted(corrections.VERSIONS), [12, 14, 15, 17])
 
     def test_single_owner_library_has_all_three_tables(self):
         task_id, base, db = self.new_task("mig-solo")

@@ -41,8 +41,10 @@ CONTRACT_VERSION = 1
 _WRITE_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
                   'preview_split_report', 'preview_purge_original',
                   'preview_purge_withdrawn', 'preview_edit_study_links',
-                  'preview_merge_studies', 'preview_split_study', 'commit',
-                  'retry_cleanup', 'recovery_occurrence', 'confirm_run_review')
+                  'preview_merge_studies', 'preview_split_study',
+                  'preview_set_retrieval', 'preview_set_report_disposition',
+                  'commit', 'retry_cleanup', 'recovery_occurrence',
+                  'confirm_run_review')
 
 #: 读能力：任何能打开任务的参与者都可读（成员/历史筛选员都能读自己的范围）。
 _READ_ACTIONS = ('read_capabilities', 'read_occurrences',
@@ -168,7 +170,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             raise _error(403, 'forbidden', {})
 
     def _require_study_write(ctx, user):
-        """研究图命令的写门（B3b-1 / D1-45 / D1-47）。
+        """任务级事实命令的写门（B3b-1 / B3b-2 / D1-45 / D1-47）。
+
+        B3b-2 的 ``set_retrieval``/``set_report_disposition`` 与研究图命令同一道门
+        （任务级事实，不是筛选员的个人决定）：
 
         * 只读/降级任务 → ``409 task_read_only``；
         * 单人/legacy：属主（``ctx.can_manage``）否则 ``403 forbidden``；
@@ -213,7 +218,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         ``BEGIN IMMEDIATE``，不套用筛选职责闸门（否则团队裁决者会被
         ``screening_not_enabled`` 误拒）。事务内重新取 context 以防锁外竞态。
         """
-        if kind not in corrections.STUDY_KINDS:
+        if kind not in corrections.TASK_FACT_KINDS:
             with runtime.write_guard(ctx.info.task_id, user, 'screen') as fresh:
                 yield fresh
             return
@@ -328,7 +333,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     def preview(task_id: str, body: CommandBody, user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
         # 权限先于形状校验：未授权调用方拿 403/409，不泄露实体校验细节。
-        if body.kind in corrections.STUDY_KINDS:
+        if body.kind in corrections.TASK_FACT_KINDS:
             _require_study_write(ctx, user)
         else:
             _require_manage(ctx)
@@ -336,7 +341,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             command = corrections.normalize_command(body.model_dump())
         except corrections.CommandError as exc:
             raise _error(exc.status, exc.code, exc.params) from exc
-        if command['kind'] in corrections.STUDY_KINDS:
+        if command['kind'] in corrections.TASK_FACT_KINDS:
             # 预览前先做惰性复合布局升级：升级会改变库布局与摘要，若拖到提交
             # 才升级，旧预览的 context_version 会因升级本身被判 stale（自锁）。
             from coscreen import review_report_links as link_mod
@@ -470,7 +475,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
         command, preview_row = _load_preview(ctx, body, user)
-        if command['kind'] in corrections.STUDY_KINDS:
+        if command['kind'] in corrections.TASK_FACT_KINDS:
             _require_study_write(ctx, user)
         else:
             _require_manage(ctx)

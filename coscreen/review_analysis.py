@@ -743,6 +743,14 @@ SHARED_RELATION_TYPES = frozenset({"study", "sample", "partial"})
 
 _RELATION_ROWS_SQL = "SELECT actor,state FROM report_evidence_state"
 
+#: 样本范围声明（迁移 15，属主库为权威）。``independence`` 取
+#: ``independent|same|partially_overlapping|uncertain``；只有 ``independent``
+#: 能放行 D1-49(a)（同一报告的两个不同研究各贡献选中效应）。同 (report, study)
+#: 可留多版本，读取取最新 ``version``。
+_SAMPLE_SCOPE_ROWS_SQL = (
+    "SELECT report_id,study_id,scope_json,version FROM review_report_sample_scopes "
+    "ORDER BY report_id,study_id,version")
+
 
 class DependentSynthesisInputs(Exception):
     """两份选中效应的来源报告有已确认共享关系、却挂在不同研究（D1-49b）。
@@ -759,6 +767,112 @@ class DependentSynthesisInputs(Exception):
         self.pairs = pairs
 
 
+class SameReportCrossStudyInputs(DependentSynthesisInputs):
+    """同一份报告为两个不同研究各贡献选中效应、且未声明独立子研究（D1-49a）。
+
+    作为 :class:`DependentSynthesisInputs` 的子类（便于既有「逐节降级」的捕获点
+    同样生效），但带自己的结构化码 ``same_report_cross_study``：冲突对不带「报告
+    关系」——同一份报告根本没有一对自身的关系；``pairs`` 逐对给出 ``result_id``／
+    报告键／两个研究 id。HTTP 层优先按本类译结构化 409，指引补
+    ``sample_scope.independence="independent"`` 或归到同一研究。
+    """
+
+    code = "same_report_cross_study"
+
+    def __init__(self, pairs: list[dict]) -> None:
+        super().__init__(pairs)
+
+
+def _sample_scope_index_on(conn: sqlite3.Connection) -> dict:
+    """``report_relation_index`` 内联取样本范围声明（同一属主库连接）。"""
+    return sample_scope_index(conn)
+
+
+def sample_scope_index(conn: sqlite3.Connection) -> dict:
+    """样本范围声明索引（B3b-2 / D1-49(a)）：``{(report_id, study_id): 最新声明}``。
+
+    读迁移 15 的 ``review_report_sample_scopes``（HTTP 层传属主库连接；库层不传
+    时从传入连接算——单人任务两库同一文件）。同一 (report, study) 多版本时取
+    ``version`` 最大的一行；``scope_json`` 解析失败的行跳过并按 ``unreadable``
+    计数（与关系索引同一「不拦运行、但明示」口径）。
+
+    返回 ``{"declarations": {(report,study): dict}, "unreadable": n}``。表不存在
+    （旧库）→ 空索引（不因可选数据缺失而拦存量任务）。
+    """
+    index: dict = {"declarations": {}, "unreadable": 0}
+    try:
+        rows = conn.execute(_SAMPLE_SCOPE_ROWS_SQL).fetchall()
+    except sqlite3.OperationalError:
+        return index
+    for report_id, study_id, raw, version in rows:
+        try:
+            scope = json.loads(raw)
+        except (TypeError, ValueError):
+            index["unreadable"] += 1
+            continue
+        if not isinstance(scope, dict):
+            index["unreadable"] += 1
+            continue
+        key = (str(report_id), str(study_id))
+        current = index["declarations"].get(key)
+        if current is None or int(version or 0) >= int(current.get("_version") or 0):
+            index["declarations"][key] = {**scope, "_version": int(version or 0)}
+    return index
+
+
+def _sample_scope_independent(scopes: dict, report_id: str,
+                              study_ids: set[str]) -> bool:
+    """该报告对**全部**涉及研究都声明了 ``independence == "independent"``？
+
+    D1-49(a) 的放行条件：用户明确声明这些是独立子研究（同一份报告的两个独立
+    子研究是合法场景）。缺任一声明或声明值不是 ``independent`` → 不放行。
+    """
+    declarations = scopes.get("declarations") or {}
+    if not study_ids:
+        return False
+    for study_id in study_ids:
+        entry = declarations.get((str(report_id), str(study_id)))
+        if not entry or entry.get("independence") != "independent":
+            return False
+    return True
+
+
+def same_report_two_studies_pairs(rows: list[dict], scopes: dict) -> list[dict]:
+    """D1-49(a)：同一报告为两个不同研究各贡献选中效应、且未声明独立子研究。
+
+    返回冲突对（``result_id_a``/``result_id_b``/``report``/``study_a``/
+    ``study_b``），按稳定键排序；``rows`` 已按选层给出。判据与读/写两路径共用。
+
+    放行条件由 :func:`_sample_scope_independent` 给出：该报告对两个（及所有
+    涉及）研究都有 ``independence == "independent"`` 的样本范围声明。
+    """
+    by_report: dict[str, list[dict]] = {}
+    for row in rows:
+        by_report.setdefault(row["source_key"], []).append(row)
+    conflicts: list[dict] = []
+    for report_id, items in sorted(by_report.items()):
+        studies = {item["study_id"] for item in items}
+        if len(studies) < 2:
+            continue
+        if _sample_scope_independent(scopes, report_id, studies):
+            continue
+        ordered = sorted(items, key=lambda item: (item["study_id"],
+                                                 item["result_id"]))
+        # 逐对给出（同一报告可能挂三个以上研究：所有跨研究组合都要能定位）。
+        for i, first in enumerate(ordered):
+            for second in ordered[i + 1:]:
+                if first["study_id"] == second["study_id"]:
+                    continue
+                conflicts.append({
+                    "result_id_a": first["result_id"],
+                    "result_id_b": second["result_id"],
+                    "report": report_id,
+                    "study_a": first["study_id"],
+                    "study_b": second["study_id"],
+                })
+    return conflicts
+
+
 def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str, str], list[dict]]]:
     """读报告关系工作区（与 report_evidence_api 同库），供守卫判据使用。
 
@@ -773,6 +887,9 @@ def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str,
     :func:`relation_index_issues` 明示依赖检查未能完整执行）。
     """
     index: dict = {"confirmed": {}, "suggested": {}, "unreadable": 0}
+    # B3b-2 (a)：样本范围声明与关系裁决同存属主库——同一索引一起带走，避免
+    # HTTP 层每个调用点各加一个参数（D1-59 的同一「属主库为权威」口径）。
+    index["sample_scopes"] = _sample_scope_index_on(conn)
     try:
         rows = conn.execute(_RELATION_ROWS_SQL).fetchall()
     except sqlite3.OperationalError:
@@ -824,26 +941,34 @@ def relation_index_issues(relations: dict) -> list[dict]:
     return []
 
 
-def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[dict]:
+def check_dependent_selected_inputs(relations: dict, rows: list[dict],
+                                   sample_scopes: dict | None = None) -> list[dict]:
     """综合输入守卫的**唯一判据**：读、写两路径共用（D1-49 读/写一致）。
 
     ``relations`` 是 :func:`report_relation_index` 的结果；``rows`` 是同一
-    选层的已选中效应（含 ``result_id``/``study_id``/``source_key``）。
+    选层的已选中效应（含 ``result_id``/``study_id``/``source_key``）；
+    ``sample_scopes`` 是 :func:`sample_scope_index` 的结果（可选——旧调用方,
+    不传时按「没有任何独立子研究声明」处理，即 (a) 拦得更严）。
 
+    - (a) **同一份报告**为两个不同研究各贡献选中效应、且该报告对这两项研究
+      都没有 ``independence == "independent"`` 的样本范围声明 → 抛
+      :class:`SameReportCrossStudyInputs`（L02 的重复计入；L04 的合法双研究
+      须显式声明独立子研究才放行）；
     - (b) 两条选中效应的来源报告存在**已确认**共享关系（study/sample/
       partial）且挂在不同研究 → 抛 :class:`DependentSynthesisInputs`，
       ``pairs`` 逐对给出冲突项；
     - 私有建议关系只返回 warn 级 issues（不拦）；
     - (d) 没有任何关系的报告照常放行（返回 ``[]``，行为不变）。
-
-    接缝（本阶段不做，D1-49(a)）：「同一份报告为两个不同研究各贡献选中
-    效应且未声明独立子研究」的判定将加在同一处——``rows`` 已按报告键归
-    并，同键的选中效应不会进入下方两两比较；待样本范围声明机制就位后
-    在此补充判定。
     """
     by_report: dict[str, list[dict]] = {}
     for row in rows:
         by_report.setdefault(row["source_key"], []).append(row)
+    # D1-49(a) 先判：同一报告的跨研究选中效应（不涉及报告间关系）。
+    scopes = sample_scopes if sample_scopes is not None else {
+        "declarations": {}, "unreadable": 0}
+    same_report = same_report_two_studies_pairs(rows, scopes)
+    if same_report:
+        raise SameReportCrossStudyInputs(same_report)
     keys = sorted(by_report)
     confirmed_pairs: list[dict] = []
     suggested_pairs: list[dict] = []
@@ -872,12 +997,18 @@ def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[d
                        "pairs": suggested_pairs})
     # D1-58：行损坏 → 依赖检查未能完整执行，明示 warn（排在私有建议之后）。
     issues.extend(relation_index_issues(relations))
+    unreadable_scopes = (scopes.get("unreadable") or 0)
+    if unreadable_scopes:
+        # 样本范围行损坏 → (a) 的放行判定未能完整执行（不拦，但明示）。
+        issues.append({"code": "sample_scopes_unreadable", "severity": "warn",
+                       "rows": unreadable_scopes})
     return issues
 
 
 def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
                      measure: str | None = None, *,
-                     relation_index: dict | None = None) -> list[dict]:
+                     relation_index: dict | None = None,
+                     sample_scopes: dict | None = None) -> list[dict]:
     """Return one explicitly selected result per independent study in an exact stratum."""
     with closing(_connect(db)) as conn:
         counts = conn.execute(
@@ -908,15 +1039,19 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
         # 入连接算」的旧行为（库层向后兼容；单人任务两库本就是同一个库）。
         relations = (relation_index if relation_index is not None
                      else report_relation_index(conn))
+        # B3b-2 (a)：样本范围声明同属属主库；不传时从本连接算（与关系索引同口径）。
+        scopes = (sample_scopes if sample_scopes is not None
+                  else relations.get('sample_scopes')
+                  or sample_scope_index(conn))
     # ponytail 守卫语义原样迁入 _reject_shared_recorded_design（review67 M-03
     # 提取为双路径共用），本读路径与 create_synthesis_run 持久化路径同判定。
     _reject_shared_recorded_design(recorded_designs)
     keys = ("result_id", "study_id", "comparison", "outcome", "timepoint", "measure", "estimate", "se",
             "source_key", "input_data", "entry_method", "selected", "source_locator")
     effects = [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
-    # D1-49：标准独立综合输入守卫（b 拦已确认共享关系 / d 无关系放行），
-    # 与 create_synthesis_run 持久化路径共用 check_dependent_selected_inputs。
-    check_dependent_selected_inputs(relations, effects)
+    # D1-49：标准独立综合输入守卫（a 同报告跨研究 / b 拦已确认共享关系 /
+    # d 无关系放行），与 create_synthesis_run 持久化路径共用同一判据函数。
+    check_dependent_selected_inputs(relations, effects, scopes)
     require_compatible_effects(effects, measure)
     if measure is not None and any(row["measure"] != measure for row in effects):
         raise ValueError(f"incompatible selected effect measures for this comparison/outcome/timepoint; expected {measure}")

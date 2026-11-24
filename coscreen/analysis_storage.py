@@ -532,7 +532,8 @@ def _run_review_status(conn: sqlite3.Connection, run_id: str) -> dict:
 
 def create_synthesis_run(db_path, specification: dict, project_id: str,
                          coding_freeze: dict | None = None, *,
-                         relation_index: dict | None = None) -> dict:
+                         relation_index: dict | None = None,
+                         sample_scopes: dict | None = None) -> dict:
     """Fit from one locked, exact selection and persist the fitted result."""
     from contextlib import closing
 
@@ -596,7 +597,12 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         # 运行存放在哪个筛选员库无关）；不传时沿用「从传入连接算」的旧行为。
         relations = (relation_index if relation_index is not None
                      else review_analysis.report_relation_index(conn))
-        selection_issues = review_analysis.check_dependent_selected_inputs(relations, rows)
+        # B3b-2 (a)：样本范围声明同为属主库事实，读写同判据。
+        scopes = (sample_scopes if sample_scopes is not None
+                  else relations.get('sample_scopes')
+                  or review_analysis.sample_scope_index(conn))
+        selection_issues = review_analysis.check_dependent_selected_inputs(
+            relations, rows, scopes)
         versions = effect_versions(conn, [row["result_id"] for row in rows])
         article_fields = ("zotero_key", "title", "authors", "journal", "year", "doi", "url")
         source_articles = {}

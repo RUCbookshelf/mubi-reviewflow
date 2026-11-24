@@ -523,7 +523,8 @@ class Nc1Regression(Helpers, unittest.TestCase):
         直接写存储表（不经产品端点），只验证「该存储的写入是否进入
         context_version」这一件事；端点级失效由 test_annotation_write_invalidates_preview
         与既有 kit 覆盖。D1-68/NF-4：原用例只覆盖前 6 个，现按
-        ``review_corrections._DIGEST_SQL`` 全量补满（14 个），逐存储做
+        ``review_corrections._DIGEST_SQL`` 全量补满（17 个，B3b-2 续加迁移 15 的
+        检索/处置/样本范围三表），逐存储做
         「预览后写入 → 提交 409 stale_preview」。
         """
         active_key = self.article_keys(task)[0]
@@ -624,6 +625,23 @@ class Nc1Regression(Helpers, unittest.TestCase):
                  (active_key, stamp, stamp)),
                 ("INSERT OR REPLACE INTO title_duplicate_members(review_id,zotero_key,"
                  "imported_in_batch) VALUES('nc1-td',?,0)", (active_key,)))),
+            # B3b-2：报告级检索/处置/样本范围（迁移 15）也进摘要。
+            ("review_report_retrieval", direct(
+                ("INSERT OR REPLACE INTO review_report_retrieval("
+                 "report_id,status,attempt_date,evidence,updated_at,operation_id,actor_id) "
+                 "VALUES(?, 'not_retrieved', NULL, '', ?, 'op-nc1', 'me')",
+                 (active_key, stamp)))),
+            ("review_report_disposition", direct(
+                ("INSERT OR REPLACE INTO review_report_disposition("
+                 "report_id,status,study_id,primary_report_id,reason_code,note,"
+                 "updated_at,operation_id,actor_id) "
+                 "VALUES(?, 'awaiting_classification', NULL, NULL, '', '', ?, "
+                 "'op-nc1', 'me')", (active_key, stamp)))),
+            ("review_report_sample_scopes", direct(
+                ("INSERT INTO review_report_sample_scopes("
+                 "report_id,study_id,scope_json,version,created_at,actor_id) "
+                 "VALUES(?, 'nc1s', '{\"independence\":\"independent\"}', 1, ?, 'me')",
+                 (active_key, stamp)))),
         ]
 
     def test_each_work_store_write_invalidates_preview(self):

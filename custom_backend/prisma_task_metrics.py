@@ -181,6 +181,40 @@ def _team_flow_http(exc):
         "details": str(exc), "message": str(exc)})
 
 
+def _not_retrieved_metrics(ctx, sought_keys) -> tuple[int | None, bool]:
+    """``reports_not_retrieved_db`` 与 ``certain``（D1-13 / 任务书 §3.6）。
+
+    ``sought_keys`` = 初筛 sought 集合（include/maybe）。已归档报告从拟获取集合
+    排除（D1-72）；只有「全部拟获取报告都有检索记录」时 ``certain=True``。
+    派生依赖迁移 15 的 ``review_report_retrieval``——表不存在/库打不开 → 如实
+    返回 ``(None, False)``（从未记录，不伪零、不 500）。
+    """
+    scope = {str(key) for key in (sought_keys or ())}
+    if not scope:
+        return None, False
+    try:
+        from coscreen import review_corrections as corrections
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            try:
+                archived = corrections.archived_report_keys(conn)
+            except sqlite3.DatabaseError:
+                archived = set()
+            scope -= archived
+            if not scope:
+                return None, False
+            if not workflow.has_table(conn, 'review_report_retrieval'):
+                return None, False
+            rows = conn.execute(
+                'SELECT report_id,status FROM review_report_retrieval').fetchall()
+    except (sqlite3.DatabaseError, OSError):
+        return None, False
+    recorded = {str(row[0]): row[1] for row in rows if str(row[0]) in scope}
+    if not recorded:
+        return None, False
+    value = sum(1 for status in recorded.values() if status == 'not_retrieved')
+    return int(value), len(recorded) == len(scope)
+
+
 def summary(ctx, mode: str, runtime=None) -> dict:
     try:
         with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
@@ -255,6 +289,11 @@ def summary(ctx, mode: str, runtime=None) -> dict:
     if unidentified: warnings.append('Confirm source types before applying identification counts.')
     if not ready: warnings.append('Screening is incomplete. Task metrics are a draft, not a final flow.')
     warnings.append('Retrieval failures cannot be inferred from reports awaiting assessment.')
+    # D1-13 / B3b-2 §3.6：``reports_not_retrieved_db`` 由迁移 15 的检索状态派生。
+    # 拟获取集合 = 初筛 sought 键（include/maybe）**排除已归档**（D1-72）。
+    # 从未记录 → None（不伪零）；部分记录 → 计数 + certain=false；全部记录 →
+    # 计数 + certain=true。派生失败（库只读打不开/缺表）按「从未记录」如实降级。
+    not_retrieved, not_retrieved_certain = _not_retrieved_metrics(ctx, sought)
     if team_projection is not None:
         # P22：投影侧诊断如实上抛（来源坏/意见不全不伪空、不排除）。
         if team_projection['counts']['unavailable']:
@@ -277,7 +316,10 @@ def summary(ctx, mode: str, runtime=None) -> dict:
               'reports_assessed_db': len(set(second) & db_keys), 'reports_assessed_other': len(set(second) & other_keys),
               'reports_of_included_studies': len(included) if ready else None,
               'studies_included': len({sid for k in included for sid in group_links.get(k, ())}) if ready and included <= set(group_links) else None,
-              'reports_not_retrieved_db': None, 'reports_not_retrieved_other': None}
+              'reports_not_retrieved_db': not_retrieved,
+              'reports_not_retrieved_other': None}
+    # D1-13 / B3b-2 §3.6：可判定的覆盖标志（B4 的 cells 据此给 certain）。
+    payload_extra = {'reports_not_retrieved_certain': not_retrieved_certain}
     for field,rows,scope in [('screening_exclusion_reasons',first,db_keys),('exclusion_reasons_db',second,db_keys),('exclusion_reasons_other',second,other_keys)]:
         tally = Counter(v.get('exclusion_reason','').strip() for k,v in rows.items() if k in scope and v['decision']=='exclude')
         fields[field] = [{'reason':reason,'n':n} for reason,n in tally.items() if reason]
@@ -287,7 +329,8 @@ def summary(ctx, mode: str, runtime=None) -> dict:
             'mode':mode, 'version':workflow.settings(ctx.owner_db)['version'], 'complete':ready,
             'pending':{'unscreened':len(active_keys-set(first)), 'team_unresolved':first_unresolved+second_unresolved,
                        'fulltext_unresolved':full_pending, 'staged_records':sum(r['state']=='staged' for r in originals)},
-            'sources':list(catalog.values()), 'coverage_complete':complete_provenance and not unidentified}
+            'sources':list(catalog.values()), 'coverage_complete':complete_provenance and not unidentified,
+            **payload_extra}
     if team_projection is not None:
         # P22：当前团队投影计数（eligible/blocked 含 partial/unavailable/
         # known_total 锚；owner 域无法确定总数用 null——_owner_active_keys

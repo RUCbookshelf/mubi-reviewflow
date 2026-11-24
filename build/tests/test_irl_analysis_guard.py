@@ -306,12 +306,12 @@ class GuardUnitTests(unittest.TestCase):
         self.assertIn("run_id", result)
         # 依赖模型路径不受标准独立综合守卫影响（它是依赖性的显式声明路径）。
 
-    def test_seam_same_report_two_studies_still_runs(self):
-        """接缝（D1-49(a) 本阶段不做）：同一报告为两个研究各贡献选中效应。
+    def test_seam_same_report_two_studies_blocks_without_declaration(self):
+        """接缝已实现（B3b-2 / D1-49(a)）：同一报告为两个研究各贡献选中效应。
 
-        按任务书 §3.1，(a) 依赖「独立子研究声明」机制（后续阶段的样本范围
-        表）；本用例钉住现状：不拦、照常运行——接缝在
-        ``check_dependent_selected_inputs`` 内（同报告键不两两比较）。
+        没有 ``sample_scope.independence="independent"`` 声明时拦（L02 的重复
+        计入）；声明独立子研究后放行（L04 的合法双研究）。本用例覆盖「未声明
+        → 拦」；声明放行见 ``test_irl_report_state.py`` 的 L05 用例。
         """
         db = _guard_db(self.tmp.name, third=False)
         # r1 同时挂 S1 与 S2（B3a 复合键能力）；S2 选层追加 r1 的变体并把
@@ -320,11 +320,14 @@ class GuardUnitTests(unittest.TestCase):
         variant = analysis.save_effect(db, "S2", *STRATUM, "MD", 0.62, 0.24, "r1",
                                        append=True)
         analysis.select_effect(db, variant)
-        run = create_synthesis_run(db, _spec(), "proj")
-        snapshot = run["input_snapshot"]
-        self.assertEqual(snapshot["n_studies"], 2)
-        self.assertEqual([item["source_key"] for item in snapshot["effects"]],
-                         ["r1", "r1"])
+        with self.assertRaises(analysis.SameReportCrossStudyInputs) as read_caught:
+            analysis.selected_effects(db, *STRATUM)
+        with self.assertRaises(analysis.SameReportCrossStudyInputs) as write_caught:
+            create_synthesis_run(db, _spec(), "proj")
+        self.assertEqual(read_caught.exception.pairs, write_caught.exception.pairs)
+        pair = read_caught.exception.pairs[0]
+        self.assertEqual(pair["report"], "r1")
+        self.assertEqual({pair["study_a"], pair["study_b"]}, {"S1", "S2"})
 
 
 class GuardHttpTests(UserMixin, unittest.TestCase):

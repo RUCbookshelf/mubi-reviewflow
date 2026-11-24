@@ -170,7 +170,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/db.py", 836),
     ("coscreen/db.py", 1430),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
-    ("coscreen/analysis_storage.py", 586),  # B3b-1: 518→547→586 (_run_review_status + save deps 插入)
+    ("coscreen/analysis_storage.py", 587),  # B3b-1: 518→547→586；B3b-2: →587 (sample_scopes 4 行)
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 160),
     # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
@@ -230,7 +230,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2469),  # B3c 插行 2444→2469（2026-11-24）  # B3a 插行 2435→2444（2026-11-24）  # S2S3 壳插行 2421→2435（2026-11-21）  # 六站包插行使 2409→2421（2026-11-21）
+    ("custom_backend/main.py", 2488),  # B3b-2: 2469→2488 (SameReport 409 处理器 19 行)  # B3c 插行 2444→2469（2026-11-24）  # B3a 插行 2435→2444（2026-11-24）  # S2S3 壳插行 2421→2435（2026-11-21）  # 六站包插行使 2409→2421（2026-11-21）
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

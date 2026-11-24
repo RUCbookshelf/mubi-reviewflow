@@ -867,10 +867,29 @@ async def _collaboration_owner_unavailable_handler(
     )
 
 
+#: D1-49(a)ï¼409 æ¢å¤æå¼ï¼åä¸æ¥åè·¨ä¸¤ç ç©¶ï¼ã
+_SAME_REPORT_GUIDANCE = (
+    "è¯¥æ¥åå¯¹è¿ä¸¤é¡¹ç ç©¶é½å£°æäº"
+    "ç¬ç«å­ç ç©¶ï¼sample_scope.independence=independentï¼æå½å°åä¸é¡¹ç ç©¶åååå¹¶ã")
+
 #: D1-49(b)：409 恢复指引（前端按 detail.code 国际化，guidance 为默认文案）。
 _DEPENDENT_INPUTS_GUIDANCE = (
     "把相互关联的报告归到同一项研究，或为相关效应登记 cluster/sample 效应设计后"
     "改用依赖模型分析（dependent GLS / 多水平 REML）。")
+
+
+@app.exception_handler(analysis_mod.SameReportCrossStudyInputs)
+async def _same_report_cross_study_handler(
+        request: Request, exc: analysis_mod.SameReportCrossStudyInputs) -> JSONResponse:
+    """D1-49(a)：同一报告跨两个不同研究各贡献选中效应 → 结构化 409。
+
+    读路径（selected_effects 的各调用方）与写路径（POST /analysis/runs）共用；
+    params.pairs 逐对给出两条效应的 result_id、报告键与两个研究 id。同一份报告
+    对这两个研究都有 sample_scope.independence="independent" 声明时放行。
+    """
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "same_report_cross_study",
+        "params": {"pairs": exc.pairs, "guidance": _SAME_REPORT_GUIDANCE}}})
 
 
 @app.exception_handler(analysis_mod.DependentSynthesisInputs)

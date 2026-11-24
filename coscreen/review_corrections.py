@@ -1,19 +1,25 @@
-"""导入更正命令（IRL-1 B2/B3b-1）：预览、提交、收据与九类命令的纯执行层。
+"""导入更正命令（IRL-1 B2/B3b-1/B3b-2）：预览、提交、收据与十一类命令的纯执行层。
 
-本模块拥有 ``workflow_migrations`` **版本 12 / 14 / 17** 的表，不复制导入身份
-判定逻辑：
+本模块拥有 ``workflow_migrations`` **版本 12 / 14 / 15 / 17** 的表，不复制导入
+身份判定逻辑：
 
 * **12** ``review_study_aliases``：研究合并/拆分的历史映射（权威图在属主库；
   迁移链所达的每个库都有这张空表，读路径按 D1-47 经 aliases 解析历史依赖）。
 * **14** 更正命令协议表（B2）。
+* **15** ``review_report_retrieval`` / ``review_report_disposition`` /
+  ``review_report_sample_scopes``：报告级检索状态、全文阶段处置与样本范围声明
+  （属主库为权威）。同批幂等补 ``review_correction_operations`` 的
+  ``review_marking_json`` 列（跨库复核标记结果，B3b-1 复审整改的接缝）。
 * **17** ``analysis_run_report_dependencies`` / ``analysis_run_review_status``：
   跟着运行所在的库（D1-44）。建表同批做一次幂等回填（源为
   ``analysis_runs.input_snapshot_json`` 的 ``effects[]``）。
 
 本模块还承载 B3b-1 的三个研究图命令（``edit_study_links``、``merge_studies``、
-``split_study``）：写属主库的权威图，动作命中已算过的分析运行时把运行所在库
-的 ``analysis_run_review_status`` 标成 ``requires_review``（不改写依赖行、不动
-``analysis_runs``）。
+``split_study``）与 B3b-2 的两个报告状态命令（``set_retrieval``、
+``set_report_disposition``）：前者写属主库的权威图，后者写属主库的报告级事实；
+动作命中已算过的分析运行时把运行所在库的 ``analysis_run_review_status`` 标成
+``requires_review``（不改写依赖行、不动 ``analysis_runs``），并把跨库标记结果
+（``marked`` / ``unavailable``）如实写进回执的 ``review_marking``。
 
 * ``review_correction_previews`` / ``review_correction_preview_details``：
   短时预览（命令已规范化、绑定 ``context_version`` 与有效期），无业务状态写入。
@@ -25,7 +31,8 @@
   投影标记（活动队列据此排除；历史读仍可见）。
 
 命令：``withdraw``、``replace``、``restore``、``split_report``、
-``purge_original``、``purge_withdrawn``。归组与综合联动命令属 B3。
+``purge_original``、``purge_withdrawn``、``edit_study_links``、
+``merge_studies``、``split_study``、``set_retrieval``、``set_report_disposition``。
 
 错误一律用本模块自己的 ``detail.code``（契约 §2 错误表），不改旧端点形状。
 SQL 文本恒为字面量常量；可选条件用 ``? IS NULL OR col=?`` 短路，不做拼接。
@@ -46,19 +53,44 @@ from coscreen import review_workflow as workflow
 from coscreen.models import Article
 
 #: 本模块拥有的迁移版本（全仓唯一；12 研究图 aliases、14 更正命令协议、
-#: 17 分析依赖与复核状态属本模块，其余号段不占用）。
+#: 15 报告状态（检索/处置/样本范围）、17 分析依赖与复核状态属本模块，
+#: 其余号段不占用）。
 STUDY_ALIASES_VERSION = 12
 CORRECTIONS_VERSION = 14
+REPORT_STATE_VERSION = 15
 RUN_DEPENDENCIES_VERSION = 17
-VERSIONS = (STUDY_ALIASES_VERSION, CORRECTIONS_VERSION, RUN_DEPENDENCIES_VERSION)
+VERSIONS = (STUDY_ALIASES_VERSION, CORRECTIONS_VERSION, REPORT_STATE_VERSION,
+            RUN_DEPENDENCIES_VERSION)
 
-#: 本阶段实现的九类命令（B3b-1 追加三个研究图命令）。
+#: 本阶段实现的十一类命令（B3b-1 追加三个研究图命令；B3b-2 追加两个报告状态命令）。
 KINDS = ('withdraw', 'replace', 'restore', 'split_report',
          'purge_original', 'purge_withdrawn',
-         'edit_study_links', 'merge_studies', 'split_study')
+         'edit_study_links', 'merge_studies', 'split_study',
+         'set_retrieval', 'set_report_disposition')
 
 #: 研究图命令：三者都写属主库的权威图（单人=属主；团队须裁决权 + 独立阶段全暂停）。
 STUDY_KINDS = ('edit_study_links', 'merge_studies', 'split_study')
+
+#: 报告状态命令（B3b-2 §3.2）：任务级事实，写属主库；权限与研究图命令同一道门。
+REPORT_STATE_KINDS = ('set_retrieval', 'set_report_disposition')
+
+#: 走「任务级事实」写门的命令集合（研究图 + 报告状态）。
+TASK_FACT_KINDS = STUDY_KINDS + REPORT_STATE_KINDS
+
+#: 检索状态枚举（契约 §2 ``set_retrieval``）。
+RETRIEVAL_STATUSES = ('sought', 'retrieved', 'not_retrieved',
+                      'awaiting_classification')
+
+#: 全文阶段处置枚举（契约 §2 ``set_report_disposition``）。
+DISPOSITION_STATUSES = ('included_report', 'companion_not_used',
+                        'excluded_protocol', 'awaiting_classification')
+
+#: 样本范围声明的独立性枚举（`scope_json.independence`）。
+SAMPLE_INDEPENDENCE = ('independent', 'same', 'partially_overlapping', 'uncertain')
+
+#: ``scope_json`` 必须含的键（可空值，但键要在——声明必须是显式的）。
+SAMPLE_SCOPE_FIELDS = ('independence', 'sample_identifier', 'group', 'timepoint',
+                       'locator', 'source_restoration')
 
 #: 研究关系的角色枚举（契约 §2，与 review_report_links.LINK_ROLES 同值）。
 STUDY_LINK_ROLES = ('primary', 'supplementary', 'other')
@@ -119,9 +151,18 @@ _KIND_INVALIDATE = {
                       'manuscript'),
     'split_study': ('studies', 'analysis', 'prisma', 'report_evidence',
                     'manuscript'),
+    # B3b-2：报告状态是全文阶段事实 → 全文队列/编码/研究/分析/PRISMA/关系/稿件。
+    # 检索状态还影响导入层的「拟获取」集合（prisma 的 reports_not_retrieved）。
+    'set_retrieval': ('imports', 'full_text_queue', 'coding', 'studies',
+                      'analysis', 'prisma', 'report_evidence', 'manuscript'),
+    'set_report_disposition': ('full_text_queue', 'coding', 'studies',
+                               'analysis', 'prisma', 'report_evidence',
+                               'manuscript'),
 }
 
 #: 工作载荷计数表：``(表名, 键列, 对象种类)``。每张表的 SQL 为字面量常量。
+#: B3b-2 §3.2：检索状态（含 ``awaiting_classification``）、处置、样本范围都算
+#: 「有工作」——撤回最后来源时不得把它们当「无工作」而默认归档。
 _WORK_SOURCES = (
     ('decisions', 'zotero_key', 'decision'),
     ('stage2_decisions', 'zotero_key', 'fulltext_decision'),
@@ -134,6 +175,9 @@ _WORK_SOURCES = (
     ('review_rob', 'source_key', 'rob'),
     ('review_dta_results', 'source_key', 'dta'),
     ('review_qual_findings', 'source_key', 'qual'),
+    ('review_report_retrieval', 'report_id', 'retrieval'),
+    ('review_report_disposition', 'report_id', 'disposition'),
+    ('review_report_sample_scopes', 'report_id', 'sample_scope'),
 )
 
 #: 可随拆出移动的逐项对象：``object_kind -> 表名``。D1-30：逐对象 id（决定/
@@ -210,6 +254,37 @@ CREATE TABLE IF NOT EXISTS review_study_aliases(
  operation_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_review_study_aliases_study
  ON review_study_aliases(study_id, created_at);
+'''
+
+#: 迁移 15 的报告级状态（**属主库为权威**）：检索状态、全文阶段处置、样本范围
+#: 声明。三张表都按 ``report_id`` 定位（与 ``articles.zotero_key`` 同键）；
+#: ``review_report_disposition`` 的 ``study_id``/``primary_report_id`` 只记录
+#: 用户**显式**给出的关联（D1-43：不自动挂研究）。
+#: ``review_report_sample_scopes`` 可对同一 (report, study) 留多行历史版本，
+#: 读取按 version 取最新。
+_REPORT_STATE_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS review_report_retrieval(
+ report_id TEXT PRIMARY KEY,
+ status TEXT NOT NULL CHECK(status IN ('sought','retrieved','not_retrieved',
+   'awaiting_classification')),
+ attempt_date TEXT, evidence TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL, operation_id TEXT NOT NULL DEFAULT '',
+ actor_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS review_report_disposition(
+ report_id TEXT PRIMARY KEY,
+ status TEXT NOT NULL CHECK(status IN ('included_report','companion_not_used',
+   'excluded_protocol','awaiting_classification')),
+ study_id TEXT, primary_report_id TEXT,
+ reason_code TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL, operation_id TEXT NOT NULL DEFAULT '',
+ actor_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS review_report_sample_scopes(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ report_id TEXT NOT NULL, study_id TEXT NOT NULL,
+ scope_json TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL, actor_id TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_report_sample_scopes_pair
+ ON review_report_sample_scopes(report_id, study_id, version);
 '''
 
 #: 迁移 17 的依赖与复核状态（**跟着运行所在的库**，D1-44）：每张有
@@ -338,6 +413,17 @@ def apply_versions(conn: sqlite3.Connection, versions: list[int]) -> list[int]:
                     conn.execute(statement)
             # 17 的回填：幂等（复合主键 + INSERT OR IGNORE），二跑零行。
             _backfill_run_dependencies(conn)
+        elif version == REPORT_STATE_VERSION:
+            for statement in _REPORT_STATE_SCHEMA.split(';'):
+                if statement.strip():
+                    conn.execute(statement)
+            # B3b-1 复审整改：跨库复核标记结果写进回执（``review_marking``）。
+            # 缺列才加——14 建表时没有这一列，旧库也不会重复加。
+            columns = {row[1] for row in conn.execute(
+                'PRAGMA table_info(review_correction_operations)')}
+            if 'review_marking_json' not in columns:
+                conn.execute("ALTER TABLE review_correction_operations "
+                             "ADD COLUMN review_marking_json TEXT NOT NULL DEFAULT '{}'")
         elif version == CORRECTIONS_VERSION:
             for statement in _SCHEMA.split(';'):
                 if statement.strip():
@@ -431,6 +517,17 @@ _DIGEST_SQL = (
     ('analysis_run_review_status',
      'SELECT COUNT(*) FROM analysis_run_review_status',
      'SELECT MAX(marked_at) FROM analysis_run_review_status'),
+    # B3b-2：报告级检索/处置/样本范围（D1-34：预览计数的每个工作存储都进摘要；
+    # 无时间列的样本范围用 MAX(rowid) 捕捉增删）。
+    ('review_report_retrieval',
+     'SELECT COUNT(*) FROM review_report_retrieval',
+     'SELECT MAX(updated_at) FROM review_report_retrieval'),
+    ('review_report_disposition',
+     'SELECT COUNT(*) FROM review_report_disposition',
+     'SELECT MAX(updated_at) FROM review_report_disposition'),
+    ('review_report_sample_scopes',
+     'SELECT COUNT(*) FROM review_report_sample_scopes',
+     'SELECT MAX(rowid) FROM review_report_sample_scopes'),
     ('title_duplicate_reviews',
      'SELECT COUNT(*) FROM title_duplicate_reviews',
      'SELECT MAX(updated_at) FROM title_duplicate_reviews'),
@@ -663,6 +760,12 @@ def work_counts(conn: sqlite3.Connection, key: str) -> dict:
             n = conn.execute('SELECT COUNT(*) FROM review_rob WHERE source_key=?', (key,)).fetchone()[0]
         elif table == 'review_dta_results':
             n = conn.execute('SELECT COUNT(*) FROM review_dta_results WHERE source_key=?', (key,)).fetchone()[0]
+        elif table == 'review_report_retrieval':
+            n = conn.execute('SELECT COUNT(*) FROM review_report_retrieval WHERE report_id=?', (key,)).fetchone()[0]
+        elif table == 'review_report_disposition':
+            n = conn.execute('SELECT COUNT(*) FROM review_report_disposition WHERE report_id=?', (key,)).fetchone()[0]
+        elif table == 'review_report_sample_scopes':
+            n = conn.execute('SELECT COUNT(*) FROM review_report_sample_scopes WHERE report_id=?', (key,)).fetchone()[0]
         else:
             n = conn.execute('SELECT COUNT(*) FROM review_qual_findings WHERE source_key=?', (key,)).fetchone()[0]
         counts[kind] = counts.get(kind, 0) + int(n)
@@ -692,6 +795,19 @@ def _counts_sum(counts: dict) -> int:
 
 def has_work(conn: sqlite3.Connection, key: str) -> bool:
     return _counts_sum(work_counts(conn, key)) > 0
+
+
+#: 永久清理（``purge_withdrawn``）不因「任务级报告状态」而阻断：检索/处置/样本
+#: 范围是任务级事实，删除报告时**级联删**（B3b-2 §3.2）——但它们在撤回/归档
+#: 判定里仍算「有工作」（``work_counts``），两条口径不同。
+_PURGE_NON_BLOCKING_KINDS = frozenset({'retrieval', 'disposition', 'sample_scope'})
+
+
+def blocking_work_counts(conn: sqlite3.Connection, key: str) -> dict:
+    """永久清理用的「阻断性工作」计数（剔除任务级报告状态三类）。"""
+    counts = work_counts(conn, key)
+    return {kind: value for kind, value in counts.items()
+            if kind not in _PURGE_NON_BLOCKING_KINDS}
 
 
 # ---------------------------------------------------------------------------
@@ -751,6 +867,8 @@ def normalize_command(command: dict) -> dict:
         'edit_study_links': {'study_id', 'new_study_label'},
         'merge_studies': {'study_id'},
         'split_study': {'study_id'},
+        'set_retrieval': {'report_id'},
+        'set_report_disposition': {'report_id'},
     }[kind]
     if selector not in required:
         raise CommandError(422, 'invalid_command',
@@ -851,6 +969,69 @@ def _validate_options(kind: str, options: dict) -> None:
         _validate_merge_options(options)
     elif kind == 'split_study':
         _validate_split_options(options)
+    elif kind == 'set_retrieval':
+        _validate_retrieval_options(options)
+    elif kind == 'set_report_disposition':
+        _validate_disposition_options(options)
+
+
+def _validate_retrieval_options(options: dict) -> None:
+    """``set_retrieval`` 的形状（契约 §2）：四选一状态、ISO 日期或 null、可空证据。"""
+    if set(options) - {'status', 'attempt_date', 'evidence'}:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'options', 'unknown': sorted(options)})
+    status = options.get('status')
+    if status not in RETRIEVAL_STATUSES:
+        raise CommandError(422, 'invalid_command', {'field': 'status'})
+    attempt = options.get('attempt_date')
+    if attempt is not None:
+        if not isinstance(attempt, str) or not attempt.strip():
+            raise CommandError(422, 'invalid_command', {'field': 'attempt_date'})
+        try:
+            # 只接受日期（``YYYY-MM-DD``）；带时间的 ISO 字符串同样可解析，但
+            # 契约只说「ISO 8601 日期」，超出部分按原样存储不影响判定。
+            datetime.fromisoformat(attempt.strip())
+        except ValueError as exc:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'attempt_date'}) from exc
+    evidence = options.get('evidence')
+    if evidence is not None and not isinstance(evidence, str):
+        raise CommandError(422, 'invalid_command', {'field': 'evidence'})
+
+
+def _validate_disposition_options(options: dict) -> None:
+    """``set_report_disposition`` 的形状（契约 §2）。
+
+    ``companion_not_used`` 必须给 ``study_id``/``primary_report_id`` 与处置理由；
+    ``excluded_protocol`` 必须给 ``reason_code``（现行协议主理由）。理由是否
+    真在理由库里由预览按 ``reason_db`` 复核（读不到时如实 warn，不猜）。
+    """
+    allowed = {'status', 'study_id', 'primary_report_id', 'reason_code', 'note'}
+    if set(options) - allowed:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'options', 'unknown': sorted(options)})
+    status = options.get('status')
+    if status not in DISPOSITION_STATUSES:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'status'})
+    for field in ('study_id', 'primary_report_id', 'reason_code', 'note'):
+        value = options.get(field)
+        if value is not None and not isinstance(value, str):
+            raise CommandError(422, 'invalid_command', {'field': field})
+    if status == 'companion_not_used':
+        for field in ('study_id', 'primary_report_id'):
+            if not (options.get(field) or '').strip():
+                raise CommandError(422, 'invalid_command', {'field': field})
+        if not (options.get('reason_code') or '').strip() and \
+                not (options.get('note') or '').strip():
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'reason_code',
+                                'reason': 'companion_reason_required'})
+    if status == 'excluded_protocol':
+        if not (options.get('reason_code') or '').strip():
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'reason_code',
+                                'reason': 'protocol_reason_required'})
 
 
 def _validate_link_item(item: dict, *, field: str, roles=STUDY_LINK_ROLES,
@@ -1237,7 +1418,10 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
             'issues': issues, 'metric_changes': [], 'can_commit': not any(
                 issue['severity'] == 'block' for issue in issues),
             'stage_counts': stage_counts, 'per_occurrence_stage': per_occurrence_stage,
-            'requested_disposition': requested}
+            'requested_disposition': requested,
+            # B3b-2 §3.5：跨库 requires_review 的范围（撤回影响到的每个报告）。
+            'affected_report_ids': sorted(reports),
+            'affected_study_ids': []}
 
 
 def _remaining_reports(conn, withdrawing: set[str]) -> set[str]:
@@ -1325,7 +1509,10 @@ def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
             'issues': issues, 'metric_changes': [],
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
-            'restore': restore}
+            'restore': restore,
+            # B3b-2 §3.5：恢复影响到的报告（恢复后它们重新进入活动集合）。
+            'affected_report_ids': sorted(restore.get('archived_reports') or []),
+            'affected_study_ids': []}
 
 
 def _split_candidates(conn, report_id: str, options: dict) -> list[dict]:
@@ -1480,7 +1667,10 @@ def _preview_split(conn, command, options, task_dir, history_path) -> dict:
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues, 'metric_changes': [],
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
-            'candidates': candidates}
+            'candidates': candidates,
+            # B3b-2 §3.5：历史拆出影响原报告；拆出后的新报告由提交回执给出。
+            'affected_report_ids': [command['scope']['report_id']],
+            'affected_study_ids': []}
 
 
 def _preview_purge_original(conn, command, options, task_dir, history_path) -> dict:
@@ -1577,7 +1767,9 @@ def _preview_purge_withdrawn(conn, command, options, task_dir, history_path) -> 
     counts['files'] = len(files)
     blocked_reports = 0
     for key, data in sorted(scope['reports'].items()):
-        work = work_counts(conn, key)
+        # B3b-2：任务级报告状态（检索/处置/样本范围）不阻断永久清理——删报告时
+        # 级联删；其余工作项照旧阻断。
+        work = blocking_work_counts(conn, key)
         if _counts_sum(work):
             blocked_reports += 1
             issues.append(_issue('purge_blocked', 'block', report_id=key,
@@ -1752,6 +1944,56 @@ def _resolve_study_in_map(mapping: dict[str, str], study_id: str) -> str:
     return current
 
 
+def scan_affected_runs(task_dir: str | Path, owner_db: str | Path,
+                       study_ids, report_ids) -> dict:
+    """跨库列出受影响的运行，并**如实报告无法检查的库**（B3b-1 复审整改）。
+
+    返回 ``{'runs': {库路径: [run_id...]}, 'unavailable': [{path, code}]}``。
+    与旧版差异：读失败不再静默吞成「没有命中」——``library_unreadable``（库
+    损坏/打不开）与 ``library_locked``（锁忙）分别记入 ``unavailable``，调用方
+    据此在预览给 warn、在回执标 ``review_required``（未知不等于没有）。
+    """
+    studies = {str(s) for s in study_ids}
+    reports = {str(r) for r in report_ids}
+    out: dict[str, list[str]] = {}
+    unavailable: list[dict] = []
+    try:
+        with closing(workflow.connect(owner_db, read_only=True)) as owner_conn:
+            mapping = _alias_map(owner_conn)
+    except (sqlite3.Error, OSError) as exc:
+        # 属主库读不到 → 无法解析 aliases，也就无法判定任何成员库的命中。
+        unavailable.append({'path': str(owner_db), 'code': _library_code(exc)})
+        return {'runs': {}, 'unavailable': unavailable}
+    resolved_studies = {_resolve_study_in_map(mapping, sid) for sid in studies}
+    for path in _sqlite_files(Path(task_dir)):
+        try:
+            with closing(workflow.connect(path, read_only=True)) as conn:
+                if not workflow.has_table(
+                        conn, 'analysis_run_report_dependencies'):
+                    continue
+                rows = conn.execute(
+                    'SELECT run_id,report_id,study_id '
+                    'FROM analysis_run_report_dependencies').fetchall()
+        except (sqlite3.Error, OSError) as exc:
+            unavailable.append({'path': str(path), 'code': _library_code(exc)})
+            continue
+        hits = sorted({run_id for run_id, report_id, dep_study in rows
+                       if report_id in reports
+                       or _resolve_study_in_map(mapping, str(dep_study))
+                       in resolved_studies})
+        if hits:
+            out[str(path)] = hits
+    return {'runs': out, 'unavailable': unavailable}
+
+
+def _library_code(exc: Exception) -> str:
+    """把库读取/写入障碍分类成稳定原因码（回执与预览共用）。"""
+    text = str(exc).lower()
+    if 'locked' in text or 'busy' in text:
+        return 'library_locked'
+    return 'library_unreadable'
+
+
 def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
                                    study_ids, report_ids) -> dict[str, list[str]]:
     """跨库列出受影响的运行：``{库路径: [run_id...]}``。
@@ -1759,71 +2001,64 @@ def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
     D1-44：依赖表在**运行所在的库**（属主库与各成员库）；研究/报告的命中判据
     在读取时经 **属主库的 aliases** 解析（合并后的源研究 id 归到目标）。缺表
     的库按空集跳过（读路径容忍，不 500）。
+
+    保留此薄包装供既有调用方使用；需要区分「没有命中」与「库读不到」时应直接
+    调 :func:`scan_affected_runs`。
     """
-    studies = {str(s) for s in study_ids}
-    reports = {str(r) for r in report_ids}
-    out: dict[str, list[str]] = {}
-    try:
-        with closing(workflow.connect(owner_db, read_only=True)) as owner_conn:
-            mapping = _alias_map(owner_conn)
-            resolved_studies = {_resolve_study_in_map(mapping, sid) for sid in studies}
-            # 报告目标研究：命中关系库的依赖（run 所在库）。
-            for path in _sqlite_files(Path(task_dir)):
-                try:
-                    with closing(workflow.connect(path, read_only=True)) as conn:
-                        if not workflow.has_table(
-                                conn, 'analysis_run_report_dependencies'):
-                            continue
-                        rows = conn.execute(
-                            'SELECT run_id,report_id,study_id '
-                            'FROM analysis_run_report_dependencies').fetchall()
-                except (sqlite3.Error, OSError):
-                    continue
-                hits = sorted({run_id for run_id, report_id, dep_study in rows
-                               if report_id in reports
-                               or _resolve_study_in_map(mapping, str(dep_study))
-                               in resolved_studies})
-                if hits:
-                    out[str(path)] = hits
-    except (sqlite3.Error, OSError):
-        return {}
-    return out
+    return scan_affected_runs(task_dir, owner_db, study_ids, report_ids)['runs']
 
 
 def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
                                 study_ids, report_ids, *, operation_id: str,
                                 reason: str, conn=None,
-                                current_db: str | Path | None = None) -> dict[str, int]:
+                                current_db: str | Path | None = None) -> dict:
     """在**每个命中运行所在的库**把运行标 ``requires_review``（D1-44 / D1-47）。
 
     ``conn``/``current_db``：调用方已持有写事务的连接及其库路径——同库的命中
     行**就地**用该连接标记（避免对同一文件再开写连接造成自锁）；其余库各开
-    独立写事务。不改写依赖行、不动 ``analysis_runs``。返回
-    ``{库路径: 本次新标记数}``；缺复核状态表（旧库）跳过并计入 0。
+    独立写事务。不改写依赖行、不动 ``analysis_runs``。
+
+    返回新形状::
+
+        {'marked': {库路径: 本次新标记数}, 'unavailable': [{path, code}]}
+
+    ``code`` ∈ ``library_unreadable`` / ``library_locked``。**写失败也进
+    ``unavailable``**——旧版把它们吞成 0，回执看不出标记没落地（B3b-1 复审
+    整改）。缺复核状态表的旧库按「无事可标」计 0（不算不可检查）。
     """
-    result: dict[str, int] = {}
+    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
+    marked: dict[str, int] = {}
+    unavailable: list[dict] = list(scan['unavailable'])
     current = Path(current_db).resolve() if current_db is not None else None
-    for path, run_ids in affected_runs_across_libraries(
-            task_dir, owner_db, study_ids, report_ids).items():
+    for path, run_ids in scan['runs'].items():
         try:
             if current is not None and Path(path).resolve() == current and conn is not None:
                 if not workflow.has_table(conn, 'analysis_run_review_status'):
-                    result[path] = 0
+                    marked[path] = 0
                     continue
-                result[path] = _mark_runs_requires_review(
+                marked[path] = _mark_runs_requires_review(
                     conn, run_ids, operation_id=operation_id, reason=reason)
                 continue
             with closing(workflow.connect(path)) as other, other:
                 other.execute('BEGIN IMMEDIATE')
                 if not workflow.has_table(other, 'analysis_run_review_status'):
                     other.rollback()
-                    result[path] = 0
+                    marked[path] = 0
                     continue
-                result[path] = _mark_runs_requires_review(
+                marked[path] = _mark_runs_requires_review(
                     other, run_ids, operation_id=operation_id, reason=reason)
-        except (sqlite3.Error, OSError):
-            result[path] = 0
-    return result
+        except (sqlite3.Error, OSError) as exc:
+            unavailable.append({'path': str(path), 'code': _library_code(exc)})
+    # 读扫描阶段与写阶段可能各报同一库一次：按 (path, code) 去重。
+    seen: set = set()
+    unique: list[dict] = []
+    for item in unavailable:
+        marker = (item['path'], item['code'])
+        if marker in seen:
+            continue
+        seen.add(marker)
+        unique.append(item)
+    return {'marked': marked, 'unavailable': unique}
 
 
 def _study_metric_changes(conn, before_studies: int, before_links: int,
@@ -2232,6 +2467,395 @@ def _preview_split_study(conn, command, options) -> dict:
             'moved_report_ids': moved_ids, 'copied_report_ids': copied_ids}
 
 
+# ---------------------------------------------------------------------------
+# 报告状态命令（B3b-2）：set_retrieval / set_report_disposition
+#
+# 两者都是**任务级事实**（写属主库），不是筛选员的个人决定：单人=属主；团队=裁决
+# 权限且独立阶段全暂停（与研究图命令同一道门，API 层 `_require_task_fact_write`）。
+# 已归档报告不能作为对象（D1-72；同 `edit_study_links add` 给 `report_archived`）。
+# 提交命中分析运行时按 B3b-1 机制标 `requires_review`，回执给 `review_marking`。
+# ---------------------------------------------------------------------------
+
+#: 有效全文范围（`set_report_disposition` 的判定）——见 `_full_text_scope`。
+#: 只读既有终局事实：属主/成员库的 `stage2_decisions` 与共享仲裁快照。
+
+
+def _report_status_row(conn, report_id: str) -> dict | None:
+    row = conn.execute(
+        'SELECT zotero_key,is_duplicate_of FROM articles WHERE zotero_key=?',
+        (report_id,)).fetchone()
+    return {'key': row[0], 'is_duplicate_of': row[1]} if row else None
+
+
+def _current_retrieval(conn, report_id: str) -> dict | None:
+    if not workflow.has_table(conn, 'review_report_retrieval'):
+        return None
+    row = conn.execute('SELECT * FROM review_report_retrieval WHERE report_id=?',
+                       (report_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def _current_disposition(conn, report_id: str) -> dict | None:
+    if not workflow.has_table(conn, 'review_report_disposition'):
+        return None
+    row = conn.execute('SELECT * FROM review_report_disposition WHERE report_id=?',
+                       (report_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def full_text_disposition(conn, report_id: str) -> str | None:
+    """报告的全文阶段处置（契约 §2 读法）。
+
+    有显式处置行用显式行；没有时才用既有全文决定的映射作后备（纳入 →
+    ``included_report``、按协议排除 → ``excluded_protocol``）；未决/未取得 →
+    ``None``（未决，不伪零——S01 判据就靠这个 ``null``）。
+    """
+    explicit = _current_disposition(conn, report_id)
+    if explicit is not None:
+        return explicit['status']
+    if not workflow.has_table(conn, 'stage2_decisions'):
+        return None
+    row = conn.execute(
+        'SELECT decision FROM stage2_decisions WHERE zotero_key=?',
+        (report_id,)).fetchone()
+    if row is None:
+        return None
+    return {'include': 'included_report',
+            'exclude': 'excluded_protocol'}.get(row[0])
+
+
+def _retrieval_state(conn, report_id: str) -> str | None:
+    row = _current_retrieval(conn, report_id)
+    return row['status'] if row else None
+
+
+def _full_text_scope(conn, task_dir, report_id: str) -> dict:
+    """该报告是否「确在有效全文评估范围内」（契约 §2 ``set_report_disposition``）。
+
+    作成了**可判定**的三态，判定不清时给 ``certain: false`` 并说明来源：
+
+    * ``in_scope``：属主库/任一成员库里该报告有全文阶段决定（``stage2_decisions``
+      行，任何取值——有决定就说明它进过全文评估），或共享仲裁快照里有它的
+      stage2 条目。
+    * ``not_in_scope``：所有可读库都没有它的全文阶段痕迹，且有初筛决定且为
+      ``exclude``（它在初筛就被排除，不该做全文处置）。
+    * ``unknown``：库读不到 / 缺表 / 无从判定（不给结论，预览列 issue）。
+
+    这个判定只读既有团队终局状态，不猜、不写。
+    """
+    found_stage2 = False
+    screened_conflicts = False
+    unreadable: list[dict] = []
+    paths = sorted({str(p) for p in _sqlite_files(Path(task_dir))})
+    for path in paths:
+        try:
+            with closing(workflow.connect(path, read_only=True)) as c:
+                if workflow.has_table(c, 'stage2_decisions'):
+                    if c.execute('SELECT 1 FROM stage2_decisions WHERE zotero_key=?',
+                                 (report_id,)).fetchone():
+                        found_stage2 = True
+                if workflow.has_table(c, 'decisions'):
+                    row = c.execute(
+                        'SELECT decision FROM decisions WHERE zotero_key=?',
+                        (report_id,)).fetchone()
+                    if row is not None and row[0] == 'exclude':
+                        screened_conflicts = True
+        except (sqlite3.Error, OSError) as exc:
+            unreadable.append({'path': path, 'code': _library_code(exc)})
+    if found_stage2:
+        return {'state': 'in_scope', 'certain': True, 'unreadable': unreadable}
+    if unreadable:
+        return {'state': 'unknown', 'certain': False, 'unreadable': unreadable}
+    if screened_conflicts:
+        return {'state': 'not_in_scope', 'certain': True, 'unreadable': []}
+    # 既无全文痕迹也无初筛排除：可能是从未记录过检索的报告 → 判定不清。
+    return {'state': 'unknown', 'certain': False, 'unreadable': []}
+
+
+def _disposition_reason_known(conn, reason_code: str) -> bool | None:
+    """``reason_code`` 是否在现行全文理由库里；库缺表/读不到 → ``None``（未知）。
+
+    ``workflow_reasons`` 的 ``stage='fulltext'`` 是筛选协议理由的现行集合
+    （``GET T/reason-library?stage=fulltext`` 同源）。属主库没有该表时按
+    「理由库尚未建立」处理——未知不阻断（预览给 warn），也不伪造「已知」。
+    """
+    if not reason_code:
+        return None
+    if not workflow.has_table(conn, 'workflow_reasons'):
+        return None
+    row = conn.execute(
+        "SELECT 1 FROM workflow_reasons WHERE stage='fulltext' AND (id=? OR text=?)",
+        (reason_code, reason_code)).fetchone()
+    return bool(row)
+
+
+def _preview_set_retrieval(conn, command, options, task_dir, history_path) -> dict:
+    report_id = command['scope']['report_id']
+    status = options.get('status')
+    issues: list[dict] = []
+    effects: list[dict] = []
+    details: list[dict] = []
+    issues.extend(_validate_study_reports_live(conn, [report_id]))
+    current = _current_retrieval(conn, report_id)
+    current_status = current['status'] if current else None
+    disposition = full_text_disposition(conn, report_id)
+    # D1-13 / 契约 §2：报告正处于 `included_report` 时不得经检索命令直接改走，
+    # 必须先改处置（否则「已纳入」与「未取得全文」并存）。
+    if disposition == 'included_report' and status != 'retrieved':
+        issues.append(_issue('disposition_requires_change', 'block',
+                             report_id=report_id, disposition=disposition))
+    # 把报告从 `retrieved` 改走且已有分析运行依赖它 → 预览列出这些运行，
+    # 标 `requires_review`（警告，可提交——不是 block）。
+    affected: dict[str, list[dict]] = {}
+    if current_status == 'retrieved' and status != 'retrieved':
+        affected = _runs_for_studies(conn, set(), {report_id})
+        for run_id in sorted(affected):
+            details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                            'effect': 'requires_review', 'label': ''})
+        if affected:
+            issues.append(_issue('analysis_dependency', 'warn',
+                                 report_id=report_id,
+                                 analysis_runs=len(affected)))
+    if current_status == status:
+        effects.append({'object_kind': 'report', 'object_id': report_id,
+                        'effect': 'keep', 'label': 'unchanged'})
+    else:
+        effects.append({'object_kind': 'report', 'object_id': report_id,
+                        'effect': 'move', 'label': status or ''})
+    # 受影响研究的 id 集合供跨库标记（检索状态改走可能牵动该报告的运行）。
+    study_ids = sorted({row['study_id'] for rows in affected.values()
+                        for row in rows if row.get('study_id')})
+    counts = {'reports': 1, 'analysis_runs': len(affected)}
+    return {'counts': counts, 'effects': effects, 'details': details,
+            'issues': issues,
+            'metric_changes': _retrieval_metric_changes(conn, status,
+                                                        current_status),
+            'can_commit': not any(i['severity'] == 'block' for i in issues),
+            'affected_runs': sorted(affected),
+            'affected_study_ids': study_ids,
+            'affected_report_ids': [report_id],
+            'report_id': report_id,
+            'previous_status': current_status}
+
+
+def _retrieval_metric_changes(conn, status, previous) -> list[dict]:
+    """``reports_not_retrieved`` 格的可算变化（能算才给数值，否则 ``None``）。
+
+    基线取当前拟获取集合的派生（``not_retrieved_derivation``）；提交后的值需要
+    与「本次把该报告设为某状态」联动换算，超出本阶段口径 → ``after`` 留
+    ``None`` 并说明（B4 统一处理各格）。
+    """
+    scope = _sought_report_keys(conn)
+    basis = not_retrieved_derivation(conn, scope)
+    return [{'cell_id': 'reports_not_retrieved.db_registry',
+             'before': basis['value'], 'after': None,
+             'certain': basis['certain'],
+             'note': 'recalculated after commit'}]
+
+
+def _sought_report_keys(conn) -> set[str]:
+    """全文拟获取集合：初筛 ``include``/``maybe`` 的报告键，排除已归档（D1-72）。
+
+    与 ``prisma_task_metrics.summary`` 的 ``sought`` 同口径（迁移 15 的检索状态
+    是「有没有拿到全文」的事实，与全文阶段处置是两件事——拟获取由初筛决定）。
+    """
+    if not workflow.has_table(conn, 'decisions'):
+        return set()
+    try:
+        archived = archived_report_keys(conn)
+    except sqlite3.DatabaseError:
+        archived = set()
+    return {row[0] for row in conn.execute(
+        "SELECT zotero_key FROM decisions WHERE decision IN ('include','maybe')")
+        if row[0] not in archived}
+
+
+def _preview_set_disposition(conn, command, options, task_dir,
+                             history_path) -> dict:
+    report_id = command['scope']['report_id']
+    status = options.get('status')
+    issues: list[dict] = []
+    effects: list[dict] = []
+    details: list[dict] = []
+    issues.extend(_validate_study_reports_live(conn, [report_id]))
+    current = _current_disposition(conn, report_id)
+    previous = current['status'] if current else full_text_disposition(conn, report_id)
+    # 「只能在有效全文范围内确认」：判定不清就列进 issues，不猜（不 block）。
+    scope = _full_text_scope(conn, task_dir, report_id)
+    if scope['state'] == 'unknown':
+        issues.append(_issue('full_text_scope_unknown', 'warn',
+                             report_id=report_id,
+                             unreadable=scope['unreadable']))
+    elif scope['state'] == 'not_in_scope':
+        issues.append(_issue('report_outside_full_text_scope', 'block',
+                             report_id=report_id))
+    if scope['unreadable'] and scope['state'] != 'unknown':
+        for item in scope['unreadable']:
+            issues.append(_issue('library_unavailable', 'warn',
+                                 library=_library_label(item['path']),
+                                 reason_code=item['code']))
+    # `excluded_protocol` 的主理由必须取自现行筛选协议理由库。
+    if status == 'excluded_protocol':
+        known = _disposition_reason_known(conn, options.get('reason_code'))
+        if known is False:
+            issues.append(_issue('protocol_reason_unknown', 'block',
+                                 reason_code=options.get('reason_code')))
+        elif known is None:
+            issues.append(_issue('protocol_reason_unverified', 'warn',
+                                 reason_code=options.get('reason_code')))
+    # `companion_not_used`：主报告必须在、且不是自己；研究须存在。
+    if status == 'companion_not_used':
+        primary = (options.get('primary_report_id') or '').strip()
+        study_id = (options.get('study_id') or '').strip()
+        if primary == report_id:
+            issues.append(_issue('invalid_command', 'block',
+                                 field='primary_report_id',
+                                 reason='primary_is_self'))
+        elif primary:
+            issues.extend(_validate_study_reports_live(conn, [primary]))
+        if study_id and not _study_exists(conn, study_id):
+            issues.append(_issue('study_not_found', 'block', study_id=study_id))
+    affected = _runs_for_studies(conn, {options.get('study_id')} - {None, ''},
+                                 {report_id})
+    for run_id in sorted(affected):
+        details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                        'effect': 'requires_review', 'label': ''})
+    # D1-43：处置不自动挂研究——`included_report` 未给研究关联时如实提示。
+    if status == 'included_report':
+        stmt = conn.execute('SELECT COUNT(*) FROM review_reports WHERE zotero_key=?',
+                            (report_id,)).fetchone()[0] if workflow.has_table(
+                                conn, 'review_reports') else 0
+        if not stmt:
+            issues.append(_issue('included_study_pending_confirmation', 'warn',
+                                 report_id=report_id))
+    if previous == status:
+        effects.append({'object_kind': 'report', 'object_id': report_id,
+                        'effect': 'keep', 'label': 'unchanged'})
+    else:
+        effects.append({'object_kind': 'report', 'object_id': report_id,
+                        'effect': 'move', 'label': status or ''})
+    study_ids = sorted({row['study_id'] for rows in affected.values()
+                        for row in rows if row.get('study_id')})
+    counts = {'reports': 1,
+              'studies': 1 if (options.get('study_id') or '').strip() else 0,
+              'analysis_runs': len(affected)}
+    return {'counts': counts, 'effects': effects, 'details': details,
+            'issues': issues,
+            'metric_changes': _disposition_metric_changes(conn, status,
+                                                          previous),
+            'can_commit': not any(i['severity'] == 'block' for i in issues),
+            'affected_runs': sorted(affected),
+            'affected_study_ids': study_ids,
+            'affected_report_ids': [report_id],
+            'report_id': report_id,
+            'previous_status': previous}
+
+
+def _disposition_metric_changes(conn, status, previous) -> list[dict]:
+    """纳入报告数的可算变化：只有「已确认的纳入/未纳入」才给结论。
+
+    D1-43：纳入研究数经关联派生——报告纳入但无研究关联时为待确认（``None``）。
+    这里只报 ``included_reports.all`` 的一侧，且不改 B4 的格口径。
+    """
+    return [{'cell_id': 'included_reports.all', 'before': None, 'after': None,
+             'certain': False,
+             'note': 'derived from dispositions and study links after commit'}]
+
+
+def not_retrieved_derivation(conn, sought_keys) -> dict:
+    """``reports_not_retrieved_db`` 的派生（D1-13 / 任务书 §3.6）。
+
+    ``sought_keys`` = 全文拟获取集合（初筛 ``include``/``maybe`` 的报告键，已由
+    调用方的活动视图口径排除归档报告——D1-72）。返回::
+
+        {'value': 计数或 None, 'certain': bool, 'covered': 有检索记录数,
+         'scope': 拟获取数}
+
+    口径：
+    * 拟获取集合为空，或所有拟获取报告**一条检索记录都没有** → ``value=None``
+      （从未记录，不是 0），``certain=False``;
+    * 部分拟获取报告有检索记录 → ``value=未获取计数``，``certain=False``（不完整）;
+    * 全部拟获取报告都有检索记录 → ``value=未获取计数``，``certain=True``。
+    """
+    scope = {str(k) for k in (sought_keys or ())}
+    if not scope:
+        return {'value': None, 'certain': False, 'covered': 0, 'scope': 0}
+    if not workflow.has_table(conn, 'review_report_retrieval'):
+        return {'value': None, 'certain': False, 'covered': 0, 'scope': len(scope)}
+    rows = conn.execute(
+        'SELECT report_id,status FROM review_report_retrieval').fetchall()
+    recorded = {row[0]: row[1] for row in rows if row[0] in scope}
+    if not recorded:
+        return {'value': None, 'certain': False, 'covered': 0, 'scope': len(scope)}
+    value = sum(1 for status in recorded.values() if status == 'not_retrieved')
+    return {'value': int(value), 'certain': len(recorded) == len(scope),
+            'covered': len(recorded), 'scope': len(scope)}
+
+
+def _execute_set_retrieval(conn, plan_data, options, actor_id: str,
+                           operation_id: str, *, task_dir=None,
+                           owner_db=None) -> dict:
+    report_id = plan_data['report_id']
+    status = options['status']
+    stamp = now()
+    conn.execute(
+        '''INSERT INTO review_report_retrieval(
+             report_id,status,attempt_date,evidence,updated_at,operation_id,actor_id)
+           VALUES(?,?,?,?,?,?,?)
+           ON CONFLICT(report_id) DO UPDATE SET
+             status=excluded.status, attempt_date=excluded.attempt_date,
+             evidence=excluded.evidence, updated_at=excluded.updated_at,
+             operation_id=excluded.operation_id, actor_id=excluded.actor_id''',
+        (report_id, status,
+         (options.get('attempt_date') or None),
+         (options.get('evidence') or ''), stamp, operation_id, actor_id))
+    marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                           'retrieval_changed')
+    matched, unavailable = _marking_totals(marking)
+    return {'counts': {'reports': 1, 'analysis_runs': matched or
+                       len(plan_data.get('affected_runs') or [])},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [],
+            'review_required': bool(matched) or bool(unavailable),
+            'review_marking': _receipt_marking(marking),
+            'report_ids': [report_id]}
+
+
+def _execute_set_disposition(conn, plan_data, options, actor_id: str,
+                             operation_id: str, *, task_dir=None,
+                             owner_db=None) -> dict:
+    report_id = plan_data['report_id']
+    status = options['status']
+    stamp = now()
+    conn.execute(
+        '''INSERT INTO review_report_disposition(
+             report_id,status,study_id,primary_report_id,reason_code,note,
+             updated_at,operation_id,actor_id)
+           VALUES(?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(report_id) DO UPDATE SET
+             status=excluded.status, study_id=excluded.study_id,
+             primary_report_id=excluded.primary_report_id,
+             reason_code=excluded.reason_code, note=excluded.note,
+             updated_at=excluded.updated_at, operation_id=excluded.operation_id,
+             actor_id=excluded.actor_id''',
+        (report_id, status,
+         (options.get('study_id') or None),
+         (options.get('primary_report_id') or None),
+         (options.get('reason_code') or ''), (options.get('note') or ''),
+         stamp, operation_id, actor_id))
+    marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                           'disposition_changed')
+    matched, unavailable = _marking_totals(marking)
+    return {'counts': {'reports': 1, 'studies': 1 if options.get('study_id') else 0,
+                       'analysis_runs': matched or
+                       len(plan_data.get('affected_runs') or [])},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [],
+            'review_required': bool(matched) or bool(unavailable),
+            'review_marking': _receipt_marking(marking),
+            'report_ids': [report_id]}
+
+
 def plan(conn, command: dict, *, task_dir, history_path) -> dict:
     """计算预览（无业务状态写入）；返回契约 §2 的预览载荷片段。"""
     kind = command['kind']
@@ -2250,6 +2874,12 @@ def plan(conn, command: dict, *, task_dir, history_path) -> dict:
         result = _preview_merge_studies(conn, command, options)
     elif kind == 'split_study':
         result = _preview_split_study(conn, command, options)
+    elif kind == 'set_retrieval':
+        result = _preview_set_retrieval(conn, command, options, task_dir,
+                                        history_path)
+    elif kind == 'set_report_disposition':
+        result = _preview_set_disposition(conn, command, options, task_dir,
+                                          history_path)
     else:
         scope = resolve_scope(conn, command)
         result = (_preview_replace if kind == 'replace' else _preview_withdraw)(
@@ -2257,8 +2887,51 @@ def plan(conn, command: dict, *, task_dir, history_path) -> dict:
         result['scope_occurrences'] = scope['occurrences']
         result['scope_batches'] = scope['batch_ids']
         result['scope_reports'] = sorted(scope['reports'])
+    # B3b-1 复审整改：凡会跨库标 requires_review 的命令，预览里把「库无法检查」
+    # 如实列成 warn（不是 block——看得见的未知不阻断合法提交）。
+    _append_library_unavailable(result, kind, conn, task_dir)
     result.setdefault('details', [])
     return result
+
+
+#: 提交时会把运行标 ``requires_review`` 的命令（预览需先探一次成员库可读性）。
+_MARKING_KINDS = ('edit_study_links', 'merge_studies', 'split_study',
+                  'withdraw', 'replace', 'restore', 'split_report',
+                  'set_retrieval', 'set_report_disposition')
+
+
+def _append_library_unavailable(result: dict, kind: str, conn,
+                                task_dir) -> None:
+    """预览追加 ``library_unavailable`` warn（B3b-1 复审整改第 3 条）。
+
+    用与提交同一套 ``affected_study_ids``/``affected_report_ids`` 扫一遍任务
+    目录里的每个库；读不到的库逐条给 ``warn``（带路径与原因码）。缺表/无命中的
+    库不进列（那是「无事可标」，不是未知）。
+    """
+    if kind not in _MARKING_KINDS:
+        return
+    study_ids = set(result.get('affected_study_ids') or [])
+    report_ids = set(result.get('affected_report_ids') or [])
+    if not study_ids and not report_ids:
+        return
+    owner_db = getattr(conn, '_reviewflow_path', None)
+    if owner_db is None:
+        try:
+            owner_db = conn.execute('PRAGMA database_list').fetchone()[2]
+        except sqlite3.Error:
+            return
+    if not owner_db:
+        return
+    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
+    if not scan['unavailable']:
+        return
+    issues = result.setdefault('issues', [])
+    for item in scan['unavailable']:
+        issues.append(_issue('library_unavailable', 'warn',
+                             library=_library_label(item['path']),
+                             reason_code=item['code']))
+    # warn 不改变 can_commit；但若此前 can_commit 由「issues 里没有 block」推出，
+    # 追加 warn 后仍成立——这里不重算，仅确保 issues 顺序与既有约定一致。
 
 
 # ---------------------------------------------------------------------------
@@ -2300,6 +2973,16 @@ def receipt_payload(row, *, cleanup: dict | None = None) -> dict:
     cleanup = cleanup if cleanup is not None else json.loads(row['cleanup_json'] or '{}')
     if cleanup.get('targets'):
         data['cleanup_targets'] = cleanup['targets']
+    # B3b-1 复审整改：跨库复核标记结果（旧回执行无该列/空对象时给空结构）。
+    try:
+        data['review_marking'] = json.loads(row['review_marking_json'] or '{}') or {
+            'marked': {}, 'unavailable': []}
+    except (IndexError, KeyError, TypeError, ValueError):
+        data['review_marking'] = {'marked': {}, 'unavailable': []}
+    if not isinstance(data['review_marking'], dict):
+        data['review_marking'] = {'marked': {}, 'unavailable': []}
+    data['review_marking'].setdefault('marked', {})
+    data['review_marking'].setdefault('unavailable', [])
     return data
 
 
@@ -2307,15 +2990,17 @@ def _insert_operation(conn, *, operation_id: str, task_id: str, actor_id: str,
                       kind: str, idempotency_key: str, request_sha256: str,
                       context: str, counts: dict, batch_ids, created_reports,
                       created_studies, invalidate, issues, review_required: bool,
-                      restore_available: bool, restore: dict) -> str:
+                      restore_available: bool, restore: dict,
+                      review_marking: dict | None = None) -> str:
     stamp = now()
     conn.execute(
         '''INSERT INTO review_correction_operations(
             operation_id,task_id,actor_id,kind,status,idempotency_key,request_sha256,
             context_version,counts_json,affected_batch_ids_json,created_report_ids_json,
             created_study_ids_json,invalidate_json,issues_json,review_required,
-            restore_available,restore_json,cleanup_json,created_at,updated_at)
-           VALUES(?,?,?,?,'completed',?,?,?,?,?,?,?,?,?,?,?,?,'{}',?,?)''',
+            restore_available,restore_json,cleanup_json,review_marking_json,
+            created_at,updated_at)
+           VALUES(?,?,?,?,'completed',?,?,?,?,?,?,?,?,?,?,?,?,'{}',?,?,?)''',
         (operation_id, task_id, actor_id, kind, idempotency_key, request_sha256,
          context, json.dumps(counts, ensure_ascii=False),
          json.dumps(sorted(batch_ids), ensure_ascii=False),
@@ -2324,9 +3009,9 @@ def _insert_operation(conn, *, operation_id: str, task_id: str, actor_id: str,
          json.dumps(list(invalidate), ensure_ascii=False),
          json.dumps(issues, ensure_ascii=False), int(bool(review_required)),
          int(bool(restore_available)),
-         json.dumps(restore, ensure_ascii=False), stamp, stamp))
+         json.dumps(restore, ensure_ascii=False),
+         json.dumps(review_marking or {}, ensure_ascii=False), stamp, stamp))
     return operation_id
-
 
 def _archive(conn, report_id: str, operation_id: str, basis: str) -> None:
     conn.execute(
@@ -2661,14 +3346,68 @@ def _mark_across(conn, plan_data, task_dir, owner_db, operation_id, reason):
 
     涉及范围 = 预览算出的 ``affected_study_ids``/``affected_report_ids``（属主/
     当前库）；与同库用 ``conn`` 就地标记，其余库各开独立写事务（D1-44）。
-    返回 ``{库路径: 新增标记数}``。
+    返回 ``{'marked': {库路径: 新增标记数}, 'unavailable': [{path, code}],
+    'hit': 跨库命中合计}``——``marked``/``unavailable`` 原样进回执
+    ``review_marking``（B3b-1 复审整改：写/读失败必须可见，不得静默吞成 0）；
+    ``hit`` 供 ``counts.analysis_runs`` 用（重复提交也如实给命中总数，不低报）。
     """
     study_ids = set(plan_data.get('affected_study_ids') or [])
     report_ids = set(plan_data.get('affected_report_ids') or [])
-    return mark_requires_review_across(
+    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
+    marking = mark_requires_review_across(
         task_dir, owner_db, study_ids, report_ids,
         operation_id=operation_id, reason=reason,
         conn=conn, current_db=owner_db)
+    summary = _review_marking_summary(marking)
+    summary['hit'] = sum(len(v) for v in scan['runs'].values())
+    return summary
+
+
+def _library_label(path) -> str:
+    """出口一律用**库文件名**（相对任务目录），绝不泄露服务器绝对路径（D1-78）。"""
+    try:
+        return Path(str(path)).name
+    except (TypeError, ValueError):
+        return str(path)
+
+
+def _review_marking_summary(marking) -> dict:
+    """把 ``_mark_across`` 的返回统一成 ``{marked, unavailable}``（容错旧形状）。
+
+    旧形状是 ``{库路径: 数}``——合并期其它分支可能还没换；调用方一律经这里
+    取值，两种形状都能正确处理。
+    """
+    if not isinstance(marking, dict):
+        return {'marked': {}, 'unavailable': []}
+    if 'marked' in marking or 'unavailable' in marking:
+        return {'marked': dict(marking.get('marked') or {}),
+                'unavailable': list(marking.get('unavailable') or [])}
+    return {'marked': dict(marking), 'unavailable': []}
+
+
+def _marking_totals(marking) -> tuple[int, int]:
+    """``(跨库命中合计, 不可检查库数)``：``counts.analysis_runs`` 用命中合计
+    （而不是只数「本次新标」——重复提交时新标为 0，不得把影响面报成 0）。"""
+    summary = _review_marking_summary(marking)
+    hit = summary.get('hit')
+    if hit is None:
+        hit = sum(int(v or 0) for v in summary['marked'].values())
+    return int(hit), len(summary['unavailable'])
+
+
+def _receipt_marking(marking) -> dict:
+    """回执字段只放协定的两个键（不含内部的 ``hit``）。
+
+    D1-78（修订）：``marked`` 的键与 ``unavailable[].library`` 一律是**库文件名**
+    （相对任务目录），出口不出现绝对路径。
+    """
+    summary = _review_marking_summary(marking)
+    marked = {_library_label(path): int(count or 0)
+              for path, count in summary['marked'].items()}
+    unavailable = [{'library': _library_label(item.get('path')),
+                    'code': item.get('code') or 'library_unreadable'}
+                   for item in summary['unavailable']]
+    return {'marked': marked, 'unavailable': unavailable}
 
 
 def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
@@ -2728,15 +3467,17 @@ def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
     conn.execute('UPDATE review_studies SET updated_at=? WHERE id=?',
                  (stamp, study_id))
     affected = plan_data.get('affected_runs') or []
-    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
-                 'study_graph_changed')
+    marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                           'study_graph_changed')
+    matched, unavailable = _marking_totals(marking)
     return {'counts': {'studies': 1 if new_label else 0,
                        'reports': len(add) + len(remove),
                        'links_added': len(add), 'links_removed': len(remove),
-                       'analysis_runs': len(affected)},
+                       'analysis_runs': max(matched, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [study_id] if new_label else [],
-            'review_required': bool(affected)}
+            'review_required': bool(affected) or bool(unavailable),
+            'review_marking': _receipt_marking(marking)}
 
 
 def _execute_merge_studies(conn, plan_data, options, actor_id: str,
@@ -2783,15 +3524,17 @@ def _execute_merge_studies(conn, plan_data, options, actor_id: str,
         _write_alias(conn, study_id=target_id, merged_from=source_id,
                      split_to=None, operation_id=operation_id)
     affected = plan_data.get('affected_runs') or []
-    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
-                 'studies_merged')
+    marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                           'studies_merged')
+    matched, unavailable = _marking_totals(marking)
     return {'counts': {'studies_moved': len(sources),
                        'links_moved': len(moved_links),
                        'analysis_moved': moved_rows,
-                       'analysis_runs': len(affected)},
+                       'analysis_runs': max(matched, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [],
-            'review_required': bool(affected)}
+            'review_required': bool(affected) or bool(unavailable),
+            'review_marking': _receipt_marking(marking)}
 
 
 def _execute_split_study(conn, plan_data, options, actor_id: str,
@@ -2850,15 +3593,17 @@ def _execute_split_study(conn, plan_data, options, actor_id: str,
     _write_alias(conn, study_id=source_id, merged_from=None, split_to=new_id,
                  operation_id=operation_id)
     affected = plan_data.get('affected_runs') or []
-    _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
-                 'study_split')
+    marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
+                           'study_split')
+    matched, unavailable = _marking_totals(marking)
     return {'counts': {'studies': 1, 'links_moved': len(moved_ids),
                        'links_copied': len(copied_ids),
                        'analysis_moved': moved_rows,
-                       'analysis_runs': len(affected)},
+                       'analysis_runs': max(matched, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [new_id],
-            'review_required': bool(affected)}
+            'review_required': bool(affected) or bool(unavailable),
+            'review_marking': _receipt_marking(marking)}
 
 
 def _queue_cleanup(conn, operation_id: str, target_kind: str, target_id: str) -> None:
@@ -2901,6 +3646,22 @@ def _attachment_path(conn, key: str) -> str | None:
     return row[0] if row and row[0] else None
 
 
+def _purge_report_state(conn, report_id: str) -> None:
+    """删除报告时级联删迁移 15 的三张表行（B3b-2 §3.2；缺表跳过）。
+
+    SQL 恒为三条字面量（扫描闸门要求，表名不拼入）。
+    """
+    if workflow.has_table(conn, 'review_report_retrieval'):
+        conn.execute('DELETE FROM review_report_retrieval WHERE report_id=?',
+                     (report_id,))
+    if workflow.has_table(conn, 'review_report_disposition'):
+        conn.execute('DELETE FROM review_report_disposition WHERE report_id=?',
+                     (report_id,))
+    if workflow.has_table(conn, 'review_report_sample_scopes'):
+        conn.execute('DELETE FROM review_report_sample_scopes WHERE report_id=?',
+                     (report_id,))
+
+
 def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
                              history_path, operation_id: str, actor_id: str) -> dict:
     occurrences = plan_data.get('scope_occurrences') or []
@@ -2908,7 +3669,8 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
     removed_reports = []
     blocked = []
     for key in keys:
-        if _counts_sum(work_counts(conn, key)):
+        # B3b-2：同预览口径——任务级报告状态不阻断，删报告时级联删。
+        if _counts_sum(blocking_work_counts(conn, key)):
             blocked.append(key)
             continue
         other = conn.execute(
@@ -2923,6 +3685,8 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
                              reason_codes=['purge_withdrawn'], actor_id=actor_id)
         conn.execute('DELETE FROM workflow_article_sources WHERE zotero_key=?', (key,))
         conn.execute('DELETE FROM review_correction_report_archive WHERE report_id=?', (key,))
+        # B3b-2 §3.2：删报告时级联删报告级状态（检索/处置/样本范围），否则成孤儿。
+        _purge_report_state(conn, key)
         conn.execute('DELETE FROM articles WHERE zotero_key=?', (key,))
         removed_reports.append(key)
         pdf = _attachment_path(conn, key)
@@ -3015,8 +3779,43 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
         result = _execute_split_study(conn, plan_data, options, actor_id,
                                       operation_id, task_dir=task_dir,
                                       owner_db=owner_db)
+    elif kind == 'set_retrieval':
+        plan_data['report_id'] = command['scope']['report_id']
+        result = _execute_set_retrieval(conn, plan_data, options, actor_id,
+                                        operation_id, task_dir=task_dir,
+                                        owner_db=owner_db)
+    elif kind == 'set_report_disposition':
+        plan_data['report_id'] = command['scope']['report_id']
+        result = _execute_set_disposition(conn, plan_data, options, actor_id,
+                                          operation_id, task_dir=task_dir,
+                                          owner_db=owner_db)
     else:
         result = _execute_withdraw(conn, plan_data, options, actor_id)
+    # B3b-2 §3.5：撤回/替换/恢复/历史拆出四个更正命令在影响到被运行使用的报告/
+    # 研究时也按 B3b-1 的机制标 requires_review（含 preview 算出的涉及范围）。
+    # 幂等：即便本次是空操作，范围非空也会重跑标记（补标历史未标到的运行）。
+    if kind in ('withdraw', 'replace', 'restore', 'split_report'):
+        marking = _mark_across(conn, plan_data, task_dir,
+                               owner_db, operation_id,
+                               '%-s_changed' % ('report' if kind == 'split_report'
+                                                else kind))
+        matched, unavailable = _marking_totals(marking)
+        result = dict(result)
+        result['review_marking'] = _receipt_marking(marking)
+        result['review_required'] = bool(result.get('review_required')) or \
+            bool(matched) or bool(unavailable)
+        counts = dict(result.get('counts') or {})
+        # 不低报：命中合计与既有计数取较大者（既有计数只算本库的直接依赖）。
+        counts['analysis_runs'] = max(int(counts.get('analysis_runs') or 0),
+                                      int(matched))
+        result['counts'] = counts
+    # B3b-1 复审整改：回收不同库的标记结果时如实标「跨库合计不完整」
+    # （有库不可检查时 counts.analysis_runs 是下界，不得当作完整合计）。
+    if result.get('review_marking') is not None:
+        counts = dict(result.get('counts') or {})
+        counts['analysis_runs_incomplete'] = bool(
+            (result.get('review_marking') or {}).get('unavailable'))
+        result['counts'] = counts
     restore = result.get('restore') or {}
     if kind == 'restore':
         restore_available = False
@@ -3033,7 +3832,8 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
         created_studies=result.get('created_studies') or [],
         invalidate=invalidate, issues=[],
         review_required=bool(result.get('review_required')),
-        restore_available=restore_available, restore=restore)
+        restore_available=restore_available, restore=restore,
+        review_marking=result.get('review_marking') or {})
     # 归档标记补上真正的 operation_id（预览规划时尚未生成）。
     conn.execute('UPDATE review_correction_report_archive SET operation_id=? '
                  "WHERE operation_id='pending'", (operation_id,))
