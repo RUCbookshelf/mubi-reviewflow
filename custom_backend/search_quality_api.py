@@ -554,12 +554,13 @@ def register_search_quality_routes(
                 try:
                     set_id = quality._as_int(entry.get("set_id"),
                                              field="sources.benchmark_sets.set_id")
+                    # revision 与 set_id 同判据同信封（D3-25/D3-36）。
+                    revision = entry.get("revision")
+                    revision = (quality._as_int(
+                        revision, field="sources.benchmark_sets.revision")
+                        if revision not in (None, "") else None)
                 except quality.QualityError as exc:
                     raise _quality_error(exc) from None
-                revision = entry.get("revision")
-                revision = (quality._as_int(
-                    revision, field="sources.benchmark_sets.revision")
-                    if revision not in (None, "") else None)
                 payload = _run(quality.get_benchmark_set, conn, set_id,
                                revision=revision)
                 if payload["purpose"] == "independent_validation":
