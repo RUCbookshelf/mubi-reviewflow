@@ -102,7 +102,32 @@ node "$BUILD/validate_evidence_locale_static.cjs"
   --hidden-import custom_backend.auth_recovery \
   "$BUILD/launcher.py" --distpath "$WORK/dist" --workpath "$WORK/pyinstaller"
 
-cp -a "$WORK/dist/ReviewFlow/." "$APPDIR/usr/bin/"
+# Omit upstream test directories from the frozen AppImage copy.
+frozen="$WORK/dist/ReviewFlow"
+if [ -d "$frozen/_internal" ]; then
+  "$PY" - "$frozen" "$APPDIR/usr/bin" <<'PY'
+from pathlib import Path
+from shutil import copytree
+import sys
+
+source, destination = map(Path, sys.argv[1:])
+dependencies = {"pandas", "scipy", "sklearn", "statsmodels"}
+
+
+def ignore_dependency_tests(directory, names):
+    folder = Path(directory)
+    parts = folder.relative_to(source).parts
+    if len(parts) < 2 or parts[0] != "_internal" or parts[1] not in dependencies:
+        return []
+    tests = folder / "tests"
+    return ["tests"] if "tests" in names and tests.is_dir() and not tests.is_symlink() else []
+
+
+copytree(source, destination, symlinks=True, dirs_exist_ok=True, ignore=ignore_dependency_tests)
+PY
+else
+  cp -a "$frozen/." "$APPDIR/usr/bin/"
+fi
 # PyInstaller excludes libxcb.so.1 by default. This AppImage renders PNG
 # on systems without X11, where the bundled Cairo still links against it.
 runtime="$APPDIR/usr/bin/_internal"

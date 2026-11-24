@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,9 @@ PYTHON_STUB_BODY = """#!/bin/sh
 # Minimal python stand-in for the appimagetool stage of build_linux.sh. The same
 # body serves both the outer `python3` (venv creation) and the venv's own python
 # (pip no-op, PyInstaller produces a stub --distpath tree).
+if [ "$1" = "-" ]; then
+  exec "$RF_REAL_PYTHON" "$@"
+fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
   mkdir -p "$3/bin"
   cp "$RF_PYTHON_STUB" "$3/bin/python"
@@ -71,6 +75,12 @@ if [ "$1" = "-m" ] && [ "$2" = "PyInstaller" ]; then
   done
   mkdir -p "$dist/ReviewFlow"
   printf 'stub-binary' > "$dist/ReviewFlow/ReviewFlow"
+  internal="$dist/ReviewFlow/_internal"
+  for relative in pandas/tests scipy/stats/tests sklearn/tests statsmodels/stats/tests other/tests; do
+    mkdir -p "$internal/$relative"
+    printf 'fixture' > "$internal/$relative/example.txt"
+  done
+  printf 'runtime' > "$internal/pandas/runtime.dat"
   exit 0
 fi
 exit 0
@@ -170,6 +180,7 @@ def _run_build(tree: Path, stubs: Path, tmp_path: Path, python_stub: Path) -> tu
         env["PATH"] = str(Path(NODE).parent) + os.pathsep + env["PATH"]
     env["PATH"] = str(stubs) + os.pathsep + env["PATH"]
     env["RF_PYTHON_STUB"] = _p(python_stub)
+    env["RF_REAL_PYTHON"] = _p(Path(sys.executable))
     env["RF_FAKE_PAYLOAD"] = _p(tmp_path / "fake-appimagetool")
     env["RF_CURL_LOG"] = _p(curl_log)
     env["RF_TOOL_LOG"] = _p(tool_log)
@@ -218,6 +229,22 @@ def test_f1_1_matching_digest_passes_gate_and_runs_tool(tmp_path):
     assert tool_log.exists(), "the verified tool must have been executed"
     assert (tree / "build" / "dist" / "ReviewFlow-x86_64.AppImage").exists()
     assert "FAILED" not in proc.stdout + proc.stderr
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+def test_linux_stages_dependencies_without_their_test_fixtures(tmp_path):
+    digest = hashlib.sha256(FAKE_APPIMAGETOOL.encode("utf-8")).hexdigest()
+    tree, stubs, python_stub = _fake_tree(tmp_path, digest_override=digest)
+    proc, _, _ = _run_build(tree, stubs, tmp_path, python_stub)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    work = tree / "build" / "work-linux"
+    built = work / "dist" / "ReviewFlow" / "_internal"
+    packaged = work / "AppDir" / "usr" / "bin" / "_internal"
+    for relative in ("pandas/tests", "scipy/stats/tests", "sklearn/tests", "statsmodels/stats/tests"):
+        assert (built / relative / "example.txt").read_bytes() == b"fixture"
+        assert not (packaged / relative).exists()
+    assert (packaged / "pandas" / "runtime.dat").read_bytes() == b"runtime"
+    assert (packaged / "other" / "tests" / "example.txt").read_bytes() == b"fixture"
 
 
 @pytest.mark.skipif(BASH is None, reason="bash not found")
