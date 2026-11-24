@@ -55,25 +55,25 @@ coscreen/task_collaboration.py:504#间接命中（sql@502）：SELECT 列名/表
 coscreen/task_collaboration.py:731#间接命中（扫描器归因 sql@502）：EXPLAIN 探针语句全为固定字面量（main. 固定表名/列名），值参数绑定；循环变量 sql 另行绑定自 explain_probes 字面量表
 coscreen/task_collaboration.py:819#前置存在性探测；main. 前缀由 main_only 布尔在两个字面量间固定选择，表名为字面量
 coscreen/task_collaboration.py:825#owner 读取；main. 前缀为字面量二选一，表名写字面量，task_id 等值参数绑定
-coscreen/task_collaboration.py:1025#settings_sql 写入；table_prefix 由 borrowed 在 'main.'/'' 两个字面量间固定选择，表名/列名固定，值参数绑定
-coscreen/task_collaboration.py:1032#grant_select_sql 借路回读；同上（固定前缀+固定表名），user_id/role 参数绑定
-coscreen/task_collaboration.py:1038#grant_select_sql 自有连接回读；同上（固定前缀+固定表名），user_id/role 参数绑定
-coscreen/task_collaboration.py:1273#grant_sql 借路执行；固定前缀+固定表名，user_id/role 参数绑定
-coscreen/task_collaboration.py:1278#grant_sql 自有连接执行；固定前缀+固定表名，user_id/role 参数绑定
-coscreen/task_collaboration.py:1310#settings_sql 写入；固定前缀+固定表名，值参数绑定
-coscreen/task_collaboration.py:1317#settings_select_sql 借路回读；固定前缀+固定表名，user_id 参数绑定
-coscreen/task_collaboration.py:1322#settings_select_sql 自有连接回读；固定前缀+固定表名，user_id 参数绑定
-coscreen/task_collaboration.py:1371#业务角色读取；table 由 main_only 在两个字面量表名间固定选择，user_id 参数绑定
-coscreen/task_collaboration.py:1389#筛选开关读取；prefix 字面量二选一，表名固定，user_id 参数绑定
-coscreen/task_collaboration.py:1396#回填标记读取；prefix 字面量二选一，表名固定，key 参数绑定
-coscreen/task_collaboration.py:1424#角色 grants 读取；prefix 字面量二选一，表名固定，user_id 参数绑定
-coscreen/task_collaboration.py:1655#grants_sql 借路执行；固定前缀+固定表名，user_id 参数绑定
-coscreen/task_collaboration.py:1658#grants_sql 自有连接执行；固定前缀+固定表名，user_id 参数绑定
-coscreen/task_collaboration.py:1695#choice_sql 写入；固定前缀+固定表名，值参数绑定
-coscreen/task_collaboration.py:1696#event_sql 写入；固定前缀+固定表名，值参数绑定
-coscreen/task_collaboration.py:1739#settings_sql（reconciler 新授权默认关）写入；固定前缀+固定表名，值参数绑定
-coscreen/task_collaboration.py:2201#delete_grant_sql 执行；固定前缀+固定表名，user_id/role 参数绑定
-coscreen/task_collaboration.py:2216#delete_settings_sql 执行；固定前缀+固定表名，user_id 参数绑定
+coscreen/task_collaboration.py:1032#settings_sql 写入；table_prefix 由 borrowed 在 'main.'/'' 两个字面量间固定选择，表名/列名固定，值参数绑定
+coscreen/task_collaboration.py:1039#grant_select_sql 借路回读；同上（固定前缀+固定表名），user_id/role 参数绑定
+coscreen/task_collaboration.py:1045#grant_select_sql 自有连接回读；同上（固定前缀+固定表名），user_id/role 参数绑定
+coscreen/task_collaboration.py:1280#grant_sql 借路执行；固定前缀+固定表名，user_id/role 参数绑定
+coscreen/task_collaboration.py:1285#grant_sql 自有连接执行；固定前缀+固定表名，user_id/role 参数绑定
+coscreen/task_collaboration.py:1317#settings_sql 写入；固定前缀+固定表名，值参数绑定
+coscreen/task_collaboration.py:1324#settings_select_sql 借路回读；固定前缀+固定表名，user_id 参数绑定
+coscreen/task_collaboration.py:1329#settings_select_sql 自有连接回读；固定前缀+固定表名，user_id 参数绑定
+coscreen/task_collaboration.py:1378#业务角色读取；table 由 main_only 在两个字面量表名间固定选择，user_id 参数绑定
+coscreen/task_collaboration.py:1396#筛选开关读取；prefix 字面量二选一，表名固定，user_id 参数绑定
+coscreen/task_collaboration.py:1403#回填标记读取；prefix 字面量二选一，表名固定，key 参数绑定
+coscreen/task_collaboration.py:1431#角色 grants 读取；prefix 字面量二选一，表名固定，user_id 参数绑定
+coscreen/task_collaboration.py:1662#grants_sql 借路执行；固定前缀+固定表名，user_id 参数绑定
+coscreen/task_collaboration.py:1665#grants_sql 自有连接执行；固定前缀+固定表名，user_id 参数绑定
+coscreen/task_collaboration.py:1702#choice_sql 写入；固定前缀+固定表名，值参数绑定
+coscreen/task_collaboration.py:1703#event_sql 写入；固定前缀+固定表名，值参数绑定
+coscreen/task_collaboration.py:1746#settings_sql（reconciler 新授权默认关）写入；固定前缀+固定表名，值参数绑定
+coscreen/task_collaboration.py:2208#delete_grant_sql 执行；固定前缀+固定表名，user_id/role 参数绑定
+coscreen/task_collaboration.py:2223#delete_settings_sql 执行；固定前缀+固定表名，user_id 参数绑定
 # ---- coscreen/team_flow_receipts.py：模块字面量 TABLE/META_TABLE + 表内索引元数据 ----
 coscreen/team_flow_receipts.py:701#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
 coscreen/team_flow_receipts.py:710#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入

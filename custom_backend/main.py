@@ -2552,7 +2552,7 @@ def list_all_tasks(
         degraded_ids: set[str] = set()
         for info in infos:
             try:
-                if _task_visible_to(info, user):
+                if _task_visible_to(info, user, for_listing=True):
                     visible.append(info)
             except collaboration_mod.OwnerUnavailableError as exc:
                 if (isinstance(exc, collaboration_mod.CollaborationStoreCorruptError)
@@ -2788,7 +2788,7 @@ def _probable_task_participant(info: tasks_mod.TaskInfo, user: dict) -> bool:
     return is_within(slug_db, info.dir) and slug_db.is_file()
 
 
-def _task_visible_to(info: tasks_mod.TaskInfo, user: dict) -> bool:
+def _task_visible_to(info: tasks_mod.TaskInfo, user: dict, *, for_listing: bool = False) -> bool:
     """任务对当前用户是否可见：属主/协作者可见，legacy 无属主任务保持可见。
 
     desktop 模式下 legacy 任务维持历史可见性（单机安装的向后兼容，有意
@@ -2800,12 +2800,18 @@ def _task_visible_to(info: tasks_mod.TaskInfo, user: dict) -> bool:
         path = _collaboration_store(info)
     except HTTPException:
         return False
-    owner = collaboration_mod.get_owner(path, task_id=info.task_id)
-    if owner is None:
-        return not _server_mode()
-    return (owner["owner_user_id"] == user["user_id"]
-            or collaboration_mod.is_participant(path, user["user_id"],
-                                                task_id=info.task_id))
+    if for_listing:
+        participation = collaboration_mod.read_task_participation(
+            path, user["user_id"], task_id=info.task_id
+        )
+    else:
+        owner = collaboration_mod.get_owner(path, task_id=info.task_id)
+        participation = None
+        if owner is not None:
+            participation = (owner["owner_user_id"] == user["user_id"]
+                             or collaboration_mod.is_participant(path, user["user_id"],
+                                                                 task_id=info.task_id))
+    return not _server_mode() if participation is None else participation
 
 
 def _require_task_owner(task_id: str, user: dict) -> tasks_mod.TaskInfo:
