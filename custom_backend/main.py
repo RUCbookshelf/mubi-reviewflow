@@ -8726,7 +8726,7 @@ register_highlight_routes(app, require_user, _task_or_404, _task_visible_to, _sc
 from custom_backend.search_strategy_api import register_search_strategy_routes
 register_search_strategy_routes(app, require_user, _task_or_404, _task_visible_to, _server_mode)
 
-# IRL-3 检索质检（M1–M4）：数据落策略库（search_strategies.sqlite3，SCHEMA_VERSION=2）。
+# IRL-3 检索质检（M1–M4）：数据落策略库（search_strategies.sqlite3，SCHEMA_VERSION=3）。
 from custom_backend.search_quality_api import register_search_quality_routes
 register_search_quality_routes(app, require_user, _task_or_404, _task_visible_to, _server_mode)
 

@@ -1053,7 +1053,9 @@ class CapabilitiesContractPins(unittest.TestCase):
         旧实现剪枝只认 ``-<8 位日期>T<6 位时间><6 位微秒>Z`` 形态（行为
         正确但没有用例锁住：把剪枝改成「同前缀任意文件都当候选」测试仍然
         全绿）。放 ``-manual-copy``/``-20260101``/``-zzz`` 三种外来命名，
-        三轮升级（每轮额外备份封顶 2 份）后逐一比对字节。
+        T3-H 再加 ``…Z-manual``/``…Z-1-copy``（完整时间戳 + 任意尾巴）：
+        序号尾巴只认 ``-<1~6 位数字>``，把尾巴放宽成任意内容的变异必须
+        在此变红。三轮升级（每轮额外备份封顶 2 份）后逐一比对字节。
         """
         import hashlib
 
@@ -1068,6 +1070,10 @@ class CapabilitiesContractPins(unittest.TestCase):
             "manual-copy": b"hand-made-copy",
             "20260101": b"date-only-name",
             "zzz": b"alpha-suffix-name",
+            # T3-H（主控变异 c2）：本程序形态的「完整时间戳 Z + 任意尾巴」——
+            # 序号尾巴只认 -<1~6 位数字>，-manual 与 -1-copy 都不算本程序命名
+            "20261124T090000000000Z-manual": b"stamp-plus-word",
+            "20261124T090000000000Z-1-copy": b"stamp-plus-seq-copy",
         }
         digests = {}
         for suffix, payload in foreign_payloads.items():
@@ -1096,6 +1102,269 @@ class CapabilitiesContractPins(unittest.TestCase):
         self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
         self.assertTrue((self.task_dir / meta["path"]).is_file(),
                         "meta 不得悬空")
+        self.assertEqual(sorted(self.task_dir.glob("*.tmp*")), [])
+
+    # ---- T3-H：剪枝序号数值排序 / backup_gone / 硬链接退回路径 -----------
+    def test_prune_orders_sequence_suffixes_numerically(self):
+        """T3-H（复审应修 2）：同微秒序号按**数值**排序（``-2`` < ``-10``）。
+
+        同一时间戳下预放 ``…Z``/``…Z-1``/``…Z-2``/``…Z-10``、再让 ``-3``
+        落地：按 ``(时间戳, 序号数值)`` 排，被清理的是 ``…Z``/``…Z-1``/
+        ``…Z-2``，保留刚落地的 ``-3`` 与其余里最新的 ``-10``。按文件名字
+        典序排（排序变异形态）会把 ``-10`` 当最旧删掉、把 ``-2`` 留下。
+        """
+        legacy = self._legacy_library()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "base", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/n0", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        stamp = "20261124T090000555555Z"
+        for tail, payload in (("", b"base"), ("-1", b"seq1"),
+                              ("-2", b"seq2"), ("-10", b"seq10")):
+            (self.task_dir / f"{legacy.name}.bak-v1-{stamp}{tail}").write_bytes(
+                payload)
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core, "_utc_stamp", lambda: stamp):
+            second = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "numeric", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/n3", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        landed = legacy.with_name(legacy.name + ".bak-v1-" + stamp + "-3")
+        self.assertTrue(landed.is_file(), "Z/-1/-2 被占 → 必须换名落到 -3")
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["path"], landed.name)
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        self.assertFalse(
+            (self.task_dir / f"{legacy.name}.bak-v1-{stamp}-2").is_file(),
+            "序号最旧的 -2 必须被清理")
+        self.assertTrue(
+            (self.task_dir / f"{legacy.name}.bak-v1-{stamp}-10").is_file(),
+            "-10 的序号按数值比 -2 新，必须保留")
+        self.assertEqual(
+            set(self._extra_backup_names()),
+            {landed.name, f"{legacy.name}.bak-v1-{stamp}-10"},
+            "保留 = 刚落地 -3 + 其余里最新的 -10")
+
+    def test_backup_gone_returns_503_when_landed_backup_vanishes(self):
+        """T3-H（复审应修 1/主控变异 c1）：刚落地的备份在剪枝之后、返回校验
+        之前消失 → 结构化 503 ``storage_unavailable``。
+
+        ``_backup_store_before_upgrade`` 返回前校验 ``meta.schema_backup_path``
+        指向的文件真实存在：此时 marker 不前进、零 ``.tmp*`` 残片，绝不带
+        悬空 meta 返回成功；撤销注入后重试成功。变异 c1 把该校验改成空操作
+        后，本用例必须变红。
+        """
+        legacy = self._legacy_library()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "base", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/g0", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        real_prune = core._prune_extra_backups
+
+        def _prune_then_vanish(path, version_label, *, landed):
+            real_prune(path, version_label, landed=landed)
+            os.unlink(landed)  # 剪枝之后、返回校验之前消失（外部删除模拟）
+
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core, "_prune_extra_backups",
+                               _prune_then_vanish):
+            second = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "vanish", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/g1", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(second.status_code, 503, second.text)
+        detail = second.json()["detail"]
+        self.assertEqual(detail["error_code"], "storage_unavailable")
+        self.assertEqual(detail["message_key"],
+                         "search_quality.storage_unavailable")
+        self.assertEqual(self._backup_meta(legacy)["marker"], "1",
+                         "失败后版本标记不得前进")
+        self.assertEqual(sorted(self.task_dir.glob("*.tmp*")), [],
+                         "失败路径不得留下 .tmp/-shm/-wal 残片")
+        third = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "retry", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/g2", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(third.status_code, 201, third.text)
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        self.assertTrue((self.task_dir / meta["path"]).is_file())
+
+    def test_fallback_landing_without_hardlink_support(self):
+        """T3-H（主控变异 c5）：文件系统不支持硬链接（``os.link`` 抛
+        ``OSError``）→ 退回 ``O_CREAT|O_EXCL`` 独占创建仍落地成功、可验证；
+        同微秒第二轮换名 ``-1`` 落地，两份都在、互不覆盖。
+        """
+        legacy = self._legacy_library()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "base", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/h0", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        fixed = "20261124T090000222222Z"
+
+        def _no_hardlink(*_args, **_kwargs):
+            raise OSError(1, "hard links not supported on this filesystem")
+
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core.os, "link", _no_hardlink), \
+                mock.patch.object(core, "_utc_stamp", lambda: fixed):
+            second = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "fallback-1", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/h1", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        landed = legacy.with_name(legacy.name + ".bak-v1-" + fixed)
+        self.assertTrue(landed.is_file(), "退回路径必须落地")
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["path"], landed.name)
+        self.assertEqual(meta["kind"], "extra")
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        with closing(sqlite3.connect(str(landed))) as conn:
+            self.assertEqual(
+                conn.execute("PRAGMA quick_check").fetchone()[0], "ok",
+                "退回路径落地的备份必须 quick_check=ok")
+        # 同微秒再来一轮：目标名已占 → 退回路径上换名 -1，互不覆盖
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core.os, "link", _no_hardlink), \
+                mock.patch.object(core, "_utc_stamp", lambda: fixed):
+            third = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "fallback-2", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/h2", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(third.status_code, 201, third.text)
+        landed_seq = legacy.with_name(legacy.name + ".bak-v1-" + fixed + "-1")
+        self.assertTrue(landed_seq.is_file(), "同微秒第二轮必须换名 -1")
+        self.assertEqual(self._extra_backup_names(),
+                         [landed.name, landed_seq.name], "两份都在")
+        self.assertTrue(core._backup_store_usable(landed))
+        self.assertTrue(core._backup_store_usable(landed_seq))
+        self.assertEqual(self._backup_meta(legacy)["path"], landed_seq.name)
+        self.assertEqual(sorted(self.task_dir.glob("*.tmp*")), [])
+
+    def test_fallback_midcopy_failure_leaves_no_partial_file(self):
+        """T3-H（主控变异 c5）：退回路径复制中途失败 → 结构化 503、候选名
+        上没有半截文件、marker 不前进、零残片；撤销后重试成功。
+
+        只让落地复制那一次 ``read_bytes`` 失败（按调用方帧区分），校验阶段
+        照常——与主控探针 ``probe_fallback.py`` 场景 C 同做法。
+        """
+        legacy = self._legacy_library()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "base", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/m0", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        fixed = "20261124T090000333333Z"
+
+        def _no_hardlink(*_args, **_kwargs):
+            raise OSError(1, "hard links not supported on this filesystem")
+
+        real_read = Path.read_bytes
+
+        def _flaky_read(self):
+            if sys._getframe(1).f_code.co_name == "_land_extra_backup":
+                raise OSError(28, "No space left on device")
+            return real_read(self)
+
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core.os, "link", _no_hardlink), \
+                mock.patch.object(core, "_utc_stamp", lambda: fixed), \
+                mock.patch.object(Path, "read_bytes", _flaky_read):
+            second = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "midcopy", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/m1", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(second.status_code, 503, second.text)
+        self.assertEqual(second.json()["detail"]["error_code"],
+                         "storage_unavailable")
+        self.assertEqual(self._backup_meta(legacy)["marker"], "1",
+                         "失败后版本标记不得前进")
+        self.assertEqual(sorted(self.task_dir.glob("*" + fixed + "*")), [],
+                         "候选名上不得留下半截文件")
+        self.assertEqual(sorted(self.task_dir.glob("*.tmp*")), [],
+                         "失败路径不得留下 .tmp/-shm/-wal 残片")
+        third = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "midcopy-retry", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/m2", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(third.status_code, 201, third.text)
+        # 重试固定同一时间戳：候选名在失败时已被清空 → 这次落在同一名字上
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core, "_utc_stamp", lambda: fixed):
+            fourth = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "midcopy-retry-same-stamp",
+                      "purpose": "term_development",
+                      "items": [{"doi": "10.1000/m3", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(fourth.status_code, 201, fourth.text)
+        self.assertTrue(core._backup_store_usable(
+            legacy.with_name(legacy.name + ".bak-v1-" + fixed)),
+            "撤销注入后重试必须能在候选名上落地可验证备份")
+
+    def test_fallback_never_overwrites_foreign_placeholder(self):
+        """T3-H（主控变异 c5）：退回路径上候选名被外来文件占着 → 不覆盖、
+        落到下一个名字，外来文件字节不变。
+
+        注：外来文件恰好用了与本程序序号形态完全相同的名字（``…Z-1``）时，
+        剪枝无法区分、会按本程序额外备份对待——这是已接受的边界（T3-H
+        任务书 §1.3），本用例如实覆盖该行为：第二轮剪枝按封顶保留「最新」
+        的 ``…Z-1`` 与刚落地的 ``…Z-2``、清理 ``…Z``。
+        """
+        legacy = self._legacy_library()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "base", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/f9", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        fixed = "20261124T090000444444Z"
+        foreign = self.task_dir / (legacy.name + ".bak-v1-" + fixed + "-1")
+        foreign.write_bytes(b"foreign-bytes-must-survive")
+
+        def _no_hardlink(*_args, **_kwargs):
+            raise OSError(1, "hard links not supported on this filesystem")
+
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core.os, "link", _no_hardlink), \
+                mock.patch.object(core, "_utc_stamp", lambda: fixed):
+            second = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "placeholder-1", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/f1", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        self._flip_marker_back(legacy)
+        with mock.patch.object(core.os, "link", _no_hardlink), \
+                mock.patch.object(core, "_utc_stamp", lambda: fixed):
+            third = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "placeholder-2", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/f2", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(third.status_code, 201, third.text)
+        self.assertEqual(foreign.read_bytes(), b"foreign-bytes-must-survive",
+                         "外来占位文件不得被覆盖")
+        landed_seq = legacy.with_name(legacy.name + ".bak-v1-" + fixed + "-2")
+        self.assertTrue(landed_seq.is_file(),
+                        "…Z 与 …Z-1 都被占 → 必须落到 …Z-2")
+        self.assertTrue(core._backup_store_usable(landed_seq))
+        self.assertEqual(self._backup_meta(legacy)["path"], landed_seq.name)
         self.assertEqual(sorted(self.task_dir.glob("*.tmp*")), [])
 
     def test_readonly_open_leaves_no_backup_and_second_write_has_zero_ddl(self):

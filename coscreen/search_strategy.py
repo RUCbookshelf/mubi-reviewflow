@@ -532,16 +532,29 @@ _EXTRA_BACKUP_SUFFIX_RE = re.compile(
 _EXTRA_BACKUP_KEEP = 2
 
 
+def _extra_backup_order_key(name: str) -> tuple[str, int]:
+    """剪枝排序键 ``(内嵌 UTC 时间戳, 序号)``（T3-H，复审应修 2）。
+
+    时间戳字符串字典序即时间序；同微秒撞名的序号尾巴按**数值**比较
+    （``-2`` < ``-10``），没有尾巴算 0。只对本程序命名形态调用（调用方
+    已过 :data:`_EXTRA_BACKUP_SUFFIX_RE` 过滤，名字里最后一个 ``Z`` 是
+    时间戳终止符，序号尾巴不含 ``Z``）。
+    """
+    stamp, _, tail = name.rpartition("Z")
+    return (stamp, int(tail[1:]) if tail else 0)
+
+
 def _prune_extra_backups(path: Path, version_label: str, *,
                          landed: Path) -> None:
     """同标签的额外备份保留「刚落地 1 份 + 其余里最新 ``KEEP-1`` 份」（T3-G）。
 
     保留名额里的 ``landed``（本次刚落地的）**永不参与删除**——时钟回拨/
     跨机拷贝时它的名字可能比既有备份都旧，旧实现按名字排序会把刚落地的
-    删掉，让 ``meta.schema_backup_path`` 悬空（复审 §六-1）。只删本程序
-    命名形态 ``<库名>.bak-v<标签>-<UTC 时间戳>[-<序号>]`` 的文件；既有规
-    范名与其他文件一律不动。遍历目录 + 文件名前缀判断（T3-G 起：
-    ``glob`` 对含 ``[``/``*`` 的库名语义漂移）。
+    删掉，让 ``meta.schema_backup_path`` 悬空（复审 §六-1）。其余按
+    ``(时间戳, 序号数值)`` 排序（T3-H）后删最旧。只删本程序命名形态
+    ``<库名>.bak-v<标签>-<UTC 时间戳>[-<序号>]`` 的文件；既有规范名与其
+    他文件一律不动。遍历目录 + 文件名前缀判断（T3-G 起：``glob`` 对含
+    ``[``/``*`` 的库名语义漂移）。
     """
     prefix = f"{path.name}.bak-v{version_label}-"
     extras: list[Path] = []
@@ -553,7 +566,7 @@ def _prune_extra_backups(path: Path, version_label: str, *,
         if not _EXTRA_BACKUP_SUFFIX_RE.fullmatch(item.name):
             continue
         extras.append(item)
-    extras.sort(key=lambda item: item.name)  # 名内嵌 UTC 时间戳，字典序=时间序
+    extras.sort(key=lambda item: _extra_backup_order_key(item.name))
     keep_others = max(_EXTRA_BACKUP_KEEP - 1, 0)
     stale_list = extras[:-keep_others] if keep_others else extras
     for stale in stale_list:
