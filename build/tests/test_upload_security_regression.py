@@ -409,7 +409,11 @@ class UploadSecurityTests(unittest.TestCase):
                 holder["stop"].wait(timeout=hold_seconds)
             finally:
                 handle.close()
-            return original(data_dir, include_archived=include_archived, **kwargs)
+            # Exercise the real visibility and response projection for the task
+            # whose file this test holds. Other tests share DATA_DIR and may
+            # leave enough tasks there to exceed the unrelated drain deadline.
+            info = tasks_mod.find_task(self.task, data_dir)
+            return [info] if info is not None and (include_archived or not info.archived) else []
 
         def install():
             tasks_mod.list_tasks = holding_list
