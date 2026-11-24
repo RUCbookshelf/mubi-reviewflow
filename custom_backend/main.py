@@ -6554,15 +6554,49 @@ def analysis_save_multi_arm_effect(task_id: str, body: MultiArmEffectIn,
     return {"effect": effect, "result_id": result_id, "effects": analysis_mod.list_effects(db)}
 
 
+def _guard_relations(info: tasks_mod.TaskInfo, db: Path) -> dict | None:
+    """D1-59：综合输入守卫的关系来源固定为属主库。
+
+    ``report_evidence_state``（个人行 actor=<用户> 与共享行 actor='*'）一律存
+    放在属主库（custom_backend/report_evidence_api.py 只连 ctx.owner_db；
+    legacy 无属主记录时 WorkflowContext 的 owner_db 也取 actor_db 兜底）——
+    团队任务里成员自己的筛选员库读不到共享裁决，守卫必须改从属主库取关系，
+    与效应/运行存放在哪个筛选员库无关。这里只读（mode=ro：不建库、零写入）
+    算出关系索引，由各分析端点经 keyword-only ``relation_index`` 传给库层；
+    库层不传时沿用「从传入连接算」的旧行为（向后兼容）。属主库不存在时返回
+    None（尚无任何关系可读）；索引同时供读响应明示 relations_unreadable
+    warn（D1-58，见 relation_index_issues）。
+    """
+    from contextlib import closing
+
+    from coscreen import review_workflow
+
+    owner = collaboration_mod.get_owner(_collaboration_store(info), task_id=info.task_id)
+    if owner is None:
+        owner_db = db  # legacy（无属主记录）：筛选库即属主库（WorkflowContext 同口径）
+    else:
+        owner_db = _screener_db(info, str(owner["owner_username"]), ensure=False)
+    if not Path(owner_db).is_file():
+        return None
+    with closing(review_workflow.connect(owner_db, read_only=True)) as conn:
+        return analysis_mod.report_relation_index(conn)
+
+
 @app.get("/api/tasks/{task_id}/analysis/synthesis")
 def analysis_synthesis(task_id: str, comparison: str, outcome: str, timepoint: str,
                        measure: str, model: str, ci_method: str,
                        user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method,
+                                         relation_index=relations)
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        issues = analysis_mod.relation_index_issues(relations or {})
+        if issues:
+            result["issues"] = issues  # D1-58：行损坏 → 依赖检查未能完整执行，读响应明示
         return result
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -6575,10 +6609,12 @@ def analysis_create_run(task_id: str, body: SynthesisRunIn,
     from coscreen.analysis_storage import create_synthesis_run
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         specification = body.model_dump(exclude={"coding_freeze_id"})
         freeze = _run_coding_freeze(info, user, body.coding_freeze_id)
-        return create_synthesis_run(db, specification, task_id, freeze)
+        return create_synthesis_run(db, specification, task_id, freeze,
+                                    relation_index=relations)
     except ValueError as exc:
         raise HTTPException(400, {"error_code": "analysis_invalid_spec",
                                   "message_key": "analysis.invalid_spec", "params": {},
@@ -6757,9 +6793,12 @@ def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timep
                               measure: str, model: str, ci_method: str,
                               format: str = Query(pattern="^(docx|pptx|tex)$"),
                               user: dict = Depends(require_user)) -> Response:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method,
+                                         relation_index=relations)
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
     except ValueError as exc:
@@ -6812,7 +6851,9 @@ def analysis_binary_pooling(task_id: str, comparison: str, outcome: str, timepoi
     if method not in {"mh", "peto"} or measure not in {"RR", "OR", "RD"} or \
        (method == "peto" and measure != "OR"):
         raise _bad("MH supports RR, OR or RD; Peto supports OR only")
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     from coscreen.binary_arm_data import list_binary_arms
     chosen = (comparison, outcome, timepoint)
     raw_rows = [row for row in list_binary_arms(db)
@@ -6820,7 +6861,7 @@ def analysis_binary_pooling(task_id: str, comparison: str, outcome: str, timepoi
     rows_by_study = {row["study_id"]: {**row, "input_data": row["arms"], "entry_method": "binary arms"}
                      for row in raw_rows}
     try:
-        selected_rows = analysis_mod.selected_effects(db, *chosen)
+        selected_rows = analysis_mod.selected_effects(db, *chosen, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     for row in selected_rows:
@@ -7038,10 +7079,13 @@ def analysis_multilevel_random_intercept(task_id: str, body: MultilevelRandomIn,
 def analysis_leave_one_out(task_id: str, comparison: str, outcome: str, timepoint: str,
                            measure: str, model: str, ci_method: str,
                            user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         return {"results": analysis_mod.leave_one_out(db, comparison, outcome, timepoint,
-                                                      measure, model, ci_method)}
+                                                      measure, model, ci_method,
+                                                      relation_index=relations)}
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -7052,9 +7096,12 @@ def analysis_influence(task_id: str, comparison: str, outcome: str, timepoint: s
                        user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.influence_diagnostics import influence_diagnostics
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = {"model": model, "measure": measure,
                   "results": influence_diagnostics(rows, measure, model),
                   "method_sources": [
@@ -7082,10 +7129,13 @@ def analysis_bayesian_normal_meta(task_id: str, body: BayesianNormalMetaIn,
                                   user: dict = Depends(require_user),
                                   format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.bayesian_normal_meta import fit_bayesian_normal_meta
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+                                             body.timepoint, body.measure,
+                                             relation_index=relations)
         result = fit_bayesian_normal_meta(rows, mu_prior_mean=body.mu_prior_mean,
                                           mu_prior_sd=body.mu_prior_sd,
                                           tau_prior_scale=body.tau_prior_scale)
@@ -7118,9 +7168,12 @@ def analysis_tau2_profile_interval(task_id: str, comparison: str, outcome: str,
                                    user: dict = Depends(require_user),
                                    format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.tau_profile_interval import profile_likelihood_tau2_interval
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         effects = [math.log(row["estimate"]) if measure in analysis_mod.RATIOS else row["estimate"]
                    for row in rows]
         result = profile_likelihood_tau2_interval(effects, [row["se"] ** 2 for row in rows])
@@ -7159,7 +7212,9 @@ def analysis_advanced(task_id: str, method: str, comparison: str, outcome: str,
                "cumulative": advanced_mod.cumulative}
     if method not in methods:
         raise _bad("unknown advanced analysis method")
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     args = (db, comparison, outcome, timepoint, measure)
     try:
         if method in {"subgroup", "meta-regression", "cumulative"}:
@@ -7175,7 +7230,7 @@ def analysis_advanced(task_id: str, method: str, comparison: str, outcome: str,
             if model not in {"fixed", "random", "random_pm", "random_reml"}:
                 raise ValueError("unsupported cumulative synthesis model")
             args += (model,)
-        return methods[method](*args)
+        return methods[method](*args, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -7186,9 +7241,12 @@ def analysis_publication_bias(task_id: str, comparison: str, outcome: str, timep
                               format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.publication_bias import diagnose_publication_bias
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = diagnose_publication_bias(rows, measure, method)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7217,9 +7275,12 @@ def analysis_publication_bias(task_id: str, comparison: str, outcome: str, timep
 def analysis_orwin(task_id: str, body: OrwinIn, user: dict = Depends(require_user),
                    format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.orwin_fail_safe import calculate_orwin_fail_safe
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
         result = calculate_orwin_fail_safe(rows, body.measure, body.target_effect, body.missing_effect)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7243,9 +7304,12 @@ def analysis_orwin(task_id: str, body: OrwinIn, user: dict = Depends(require_use
 @app.post("/api/tasks/{task_id}/analysis/publication-bias/trim-fill")
 def analysis_trim_fill(task_id: str, body: TrimFillIn, user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
         if body.estimator == "L0" and body.pooling_method == "FE":
             from coscreen.trim_fill import trim_and_fill
             result = trim_and_fill(rows, body.measure, body.side)
@@ -7277,9 +7341,12 @@ def analysis_pet_peese(task_id: str, comparison: str, outcome: str, timepoint: s
                        measure: str, user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.pet_peese import diagnose_pet_peese
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = diagnose_pet_peese(rows, measure)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7310,13 +7377,16 @@ def analysis_meta_regression_multiple(task_id: str, body: MultiMetaRegressionIn,
                                       format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.meta_regression_model import fit_meta_regression
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     dims = {dim["id"]: dim for dim in coding_mod.list_dimensions(db)}
     ids = [item.dimension_id for item in body.moderators]
     if len(set(ids)) != len(ids) or any(dim_id not in dims for dim_id in ids):
         raise _bad("moderator dimensions must be distinct and exist in this task")
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     if body.vcov_type is None:
@@ -7389,9 +7459,12 @@ def analysis_meta_regression_multiple(task_id: str, body: MultiMetaRegressionIn,
 @app.get("/api/tasks/{task_id}/analysis/network")
 def analysis_network(task_id: str, outcome: str, timepoint: str, measure: str,
                      reference: str, user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        return network_mod.synthesize(db, outcome, timepoint, measure, reference)
+        return network_mod.synthesize(db, outcome, timepoint, measure, reference,
+                                      relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -7969,11 +8042,13 @@ def analysis_rob_sensitivity(task_id: str, body: RobSensitivityIn,
                              user: dict = Depends(require_user),
                              format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.rob_sensitivity import analyze
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         result = analyze(db, body.comparison, body.outcome, body.timepoint, body.measure,
                          body.framework, user["username"], body.exclude_judgements,
-                         body.model, body.ci_method)
+                         body.model, body.ci_method, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     result['method_sources'] = [
@@ -7982,7 +8057,8 @@ def analysis_rob_sensitivity(task_id: str, body: RobSensitivityIn,
     if format:
         from custom_backend.analysis_audit_report import audit_response
         rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+                                             body.timepoint, body.measure,
+                                             relation_index=relations)
         table = dict(title='Risk-of-bias exclusion sensitivity',
                      columns=['Analysis', 'Studies', 'Pooled', '95% CI low', '95% CI high', 'Excluded study IDs'],
                      rows=[[label, item['n_studies'], item['pooled'], item['ci_low'], item['ci_high'],
@@ -8522,10 +8598,13 @@ def analysis_sensitivity_view(task_id: str, body: SensitivityViewIn,
     只读：仅读取 selected_effects，不产生任何写库副作用。"""
     from coscreen.sensitivity_view import sensitivity_view
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+                                             body.timepoint, body.measure,
+                                             relation_index=relations)
         if body.bootstrap_n is not None and body.bootstrap_interval_type is None:
             raise ValueError("Choose percentile or basic bootstrap intervals")
         if body.bootstrap_n is None and body.bootstrap_interval_type is not None:
@@ -9228,13 +9307,16 @@ def grade_auto_suggest(task_id: str,
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint,
+                                             relation_index=relations)
         if not rows:
             raise ValueError("该比较/结局/时间点下没有已选定的效应量，无法自动预填")
         measure = rows[0]["measure"]
         synthesis = analysis_mod.synthesize(db, comparison, outcome, timepoint,
-                                            measure, model=model)
+                                            measure, model=model,
+                                            relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     # 展示尺度 CI（比值类为自然尺度）优先；不可表示时退回分析尺度。
@@ -9251,7 +9333,8 @@ def grade_auto_suggest(task_id: str,
     if total_events is not None:
         imprecision["total_events"] = total_events
     try:  # Egger 回归：<10 项研究或单组指标不可用 → 发表偏倚留空由用户手动评估
-        egger = advanced_mod.small_study_effects(db, comparison, outcome, timepoint, measure)
+        egger = advanced_mod.small_study_effects(db, comparison, outcome, timepoint, measure,
+                                                 relation_index=relations)
         publication_bias = {"p_value": egger["egger_p"], "n_studies": egger["n_studies"]}
     except ValueError:
         publication_bias = None
@@ -9342,6 +9425,7 @@ def grade_export(task_id: str,
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     columns = ("comparison", "outcome", "timepoint", "outcome_type",
                *_GRADE_DOWNGRADE_COLUMNS,
                *_GRADE_UPGRADE_COLUMNS, "signal_sources", "override_notes",
@@ -9371,7 +9455,8 @@ def grade_export(task_id: str,
         stored_final = signals.get("final_quality")
         try:  # 研究数为尽力补充：效应量缺失时留空，不影响导出
             n_studies = len(analysis_mod.selected_effects(
-                db, record["comparison"], record["outcome"], record["timepoint"]))
+                db, record["comparison"], record["outcome"], record["timepoint"],
+                relation_index=relations))
         except ValueError:
             n_studies = None
         assessments.append({
@@ -10675,6 +10760,7 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
     protocol = raw_task.get("protocol")
     try:
         db = _screener_db(info, user["username"])
+        relations = _guard_relations(info, db)
 
         # --- 文献与 PRISMA 流程计数（当前筛选员库口径；含重复条目=检索识别数）---
         all_articles = db_mod.list_articles(db, include_duplicates=True)
@@ -10717,7 +10803,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                      "result": None, "error": None, "egger": None, "egger_note": None}
             try:
                 result = analysis_mod.synthesize(db, comparison, outcome, timepoint,
-                                                 measure, model, ci_method)
+                                                 measure, model, ci_method,
+                                                 relation_index=relations)
                 for effect in result["effects"]:  # 森林图用研究标签而非裸 id
                     effect["study_label"] = study_labels.get(effect["study_id"],
                                                              effect["study_id"])
@@ -10726,7 +10813,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                 entry["error"] = str(exc)
             try:  # Egger：<10 项研究或单组指标不可用 → note 说明，发表偏倚节如实呈现
                 entry["egger"] = advanced_mod.small_study_effects(
-                    db, comparison, outcome, timepoint, measure)
+                    db, comparison, outcome, timepoint, measure,
+                    relation_index=relations)
             except ValueError as exc:
                 entry["egger_note"] = str(exc)
             syntheses.append(entry)
@@ -10779,7 +10867,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     signals = {}
                 try:
                     n_studies = len(analysis_mod.selected_effects(
-                        db, record["comparison"], record["outcome"], record["timepoint"]))
+                        db, record["comparison"], record["outcome"], record["timepoint"],
+                        relation_index=relations))
                 except ValueError:
                     n_studies = None
                 assessments.append({

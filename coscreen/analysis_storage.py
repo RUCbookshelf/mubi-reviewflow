@@ -463,7 +463,8 @@ def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
 
 
 def create_synthesis_run(db_path, specification: dict, project_id: str,
-                         coding_freeze: dict | None = None) -> dict:
+                         coding_freeze: dict | None = None, *,
+                         relation_index: dict | None = None) -> dict:
     """Fit from one locked, exact selection and persist the fitted result."""
     from contextlib import closing
 
@@ -523,7 +524,10 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         # D1-49：标准独立综合输入守卫——与 selected_effects 读路径共用同一
         # 判据函数（读写一致）。已确认共享关系跨研究 → DependentSynthesisInputs
         # （HTTP 层译结构化 409）；私有建议只记 warn；无关系行为不变。
-        relations = review_analysis.report_relation_index(conn)
+        # D1-59：HTTP 层传属主库的关系索引（关系裁决一律存属主库，与效应/
+        # 运行存放在哪个筛选员库无关）；不传时沿用「从传入连接算」的旧行为。
+        relations = (relation_index if relation_index is not None
+                     else review_analysis.report_relation_index(conn))
         selection_issues = review_analysis.check_dependent_selected_inputs(relations, rows)
         versions = effect_versions(conn, [row["result_id"] for row in rows])
         article_fields = ("zotero_key", "title", "authors", "journal", "year", "doi", "url")

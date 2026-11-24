@@ -11,7 +11,8 @@ DbPath = str | Path
 
 def analyze(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: str,
             framework: str, reviewer: str, exclude_judgements: list[str] | set[str],
-            model: str = "fixed", ci_method: str = "normal") -> dict:
+            model: str = "fixed", ci_method: str = "normal", *,
+            relation_index: dict | None = None) -> dict:
     """Compare all selected effects with an analysis excluding specified RoB labels.
 
     Assessments must identify the exact synthesis stratum and selected effect source.
@@ -28,8 +29,12 @@ def analyze(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: 
     if not excluded_labels or not excluded_labels <= allowed_judgements:
         raise ValueError("exclude_judgements must contain valid labels for the selected framework")
 
-    effects = ra.selected_effects(db, comparison, outcome, timepoint, measure)
-    all_analysis = ra.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+    # D1-59：HTTP 层传属主库的关系索引（关系裁决一律存属主库）；None 时
+    # selected_effects/synthesize 沿用「从传入连接算」的旧行为。
+    effects = ra.selected_effects(db, comparison, outcome, timepoint, measure,
+                                  relation_index=relation_index)
+    all_analysis = ra.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method,
+                                 relation_index=relation_index)
     effect_ids = {effect["study_id"] for effect in effects}
 
     variants = [effect for effect in ra.list_effects(db)

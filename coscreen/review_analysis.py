@@ -742,14 +742,17 @@ class DependentSynthesisInputs(Exception):
 def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str, str], list[dict]]]:
     """读报告关系工作区（与 report_evidence_api 同库），供守卫判据使用。
 
-    返回 ``{"confirmed": …, "suggested": …}``：``confirmed`` 是 ``actor='*'``
-    行中 type ∈ :data:`SHARED_RELATION_TYPES` 的已确认关系；``suggested``
-    是个人行（actor≠'*'）的同类关系（私有建议，只 warn 不拦）。键为报告键
-    的无序对 ``(min, max)``。``report_evidence_state`` 表不存在（旧库从未
-    用过关系工作区）或某行状态读不了时按「没有这类关系」处理——不因可选
-    数据缺失而拦存量任务（D1-49d）。
+    返回 ``{"confirmed": …, "suggested": …, "unreadable": <n>}``：
+    ``confirmed`` 是 ``actor='*'`` 行中 type ∈ :data:`SHARED_RELATION_TYPES`
+    的已确认关系；``suggested`` 是个人行（actor≠'*'）的同类关系（私有建议，
+    只 warn 不拦）。键为报告键的无序对 ``(min, max)``。
+    ``report_evidence_state`` 表不存在（旧库从未用过关系工作区）时按「没有
+    这类关系」处理——不因可选数据缺失而拦存量任务（D1-49d）。某行状态不是
+    合法 JSON（或 ``links`` 不是列表）时该行按无关系处理、计数进
+    ``unreadable``（D1-58：不拦运行——关系工作区没有修复入口——但经
+    :func:`relation_index_issues` 明示依赖检查未能完整执行）。
     """
-    index: dict[str, dict[tuple[str, str], list[dict]]] = {"confirmed": {}, "suggested": {}}
+    index: dict = {"confirmed": {}, "suggested": {}, "unreadable": 0}
     try:
         rows = conn.execute(_RELATION_ROWS_SQL).fetchall()
     except sqlite3.OperationalError:
@@ -758,8 +761,10 @@ def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str,
         try:
             links = (json.loads(raw) or {}).get("links")
         except (TypeError, ValueError):
+            index["unreadable"] += 1
             continue
         if not isinstance(links, list):
+            index["unreadable"] += 1
             continue
         bucket = "confirmed" if actor == "*" else "suggested"
         for link in links:
@@ -785,6 +790,18 @@ def _relation_pair(effect_a: dict, effect_b: dict, relation: dict) -> dict:
     if "id" in relation:
         pair["relation_id"] = relation["id"]
     return pair
+
+
+def relation_index_issues(relations: dict) -> list[dict]:
+    """关系索引自身的数据质量 warn（D1-58）：``report_relation_index`` 读不
+    了的行 → 对这些行承载的关系，依赖检查未能执行。不拦运行（关系工作区
+    没有修复入口，拦死会把分析卡住），但调用方必须把 warn 明示给用户——
+    写路径进运行快照 ``issues``，读路径（HTTP 层持有同一索引）进读响应。
+    """
+    unreadable = relations.get("unreadable") or 0
+    if unreadable:
+        return [{"code": "relations_unreadable", "severity": "warn", "rows": unreadable}]
+    return []
 
 
 def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[dict]:
@@ -824,14 +841,18 @@ def check_dependent_selected_inputs(relations: dict, rows: list[dict]) -> list[d
             pair["result_id_a"], pair["result_id_b"],
             str(pair.get("relation_id", "")), pair["relation_type"]))
         raise DependentSynthesisInputs(confirmed_pairs)
+    issues: list[dict] = []
     if suggested_pairs:
-        return [{"code": "suggested_dependent_inputs", "severity": "warn",
-                 "pairs": suggested_pairs}]
-    return []
+        issues.append({"code": "suggested_dependent_inputs", "severity": "warn",
+                       "pairs": suggested_pairs})
+    # D1-58：行损坏 → 依赖检查未能完整执行，明示 warn（排在私有建议之后）。
+    issues.extend(relation_index_issues(relations))
+    return issues
 
 
 def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
-                     measure: str | None = None) -> list[dict]:
+                     measure: str | None = None, *,
+                     relation_index: dict | None = None) -> list[dict]:
     """Return one explicitly selected result per independent study in an exact stratum."""
     with closing(_connect(db)) as conn:
         counts = conn.execute(
@@ -857,7 +878,11 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
             (comparison, outcome, timepoint),
         ).fetchall()
         # D1-49：报告关系只读一次，判据在下方与写路径共用同一函数。
-        relations = report_relation_index(conn)
+        # D1-59：关系裁决（report_evidence_state，个人行与 actor='*' 共享行）
+        # 一律存放在属主库，HTTP 层用属主库算好索引传入；不传时沿用「从传
+        # 入连接算」的旧行为（库层向后兼容；单人任务两库本就是同一个库）。
+        relations = (relation_index if relation_index is not None
+                     else report_relation_index(conn))
     # ponytail 守卫语义原样迁入 _reject_shared_recorded_design（review67 M-03
     # 提取为双路径共用），本读路径与 create_synthesis_run 持久化路径同判定。
     _reject_shared_recorded_design(recorded_designs)
@@ -874,7 +899,8 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
 
 
 def synthesize(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: str,
-               model: str = "fixed", ci_method: str = "normal") -> dict:
+               model: str = "fixed", ci_method: str = "normal", *,
+               relation_index: dict | None = None) -> dict:
     """Inverse-variance synthesis; DL random effects, normal 95% CI.
 
     The caller must select a common outcome, time point, comparison and measure.
@@ -883,7 +909,8 @@ def synthesize(db: DbPath, comparison: str, outcome: str, timepoint: str, measur
     if measure not in MEASURES or model not in {"fixed", "random", "random_pm", "random_reml"} or \
        ci_method not in {"normal", "hksj"} or (model == "fixed" and ci_method == "hksj"):
         raise ValueError("unsupported measure or model")
-    rows = selected_effects(db, comparison, outcome, timepoint, measure)
+    rows = selected_effects(db, comparison, outcome, timepoint, measure,
+                            relation_index=relation_index)
     if len(rows) < 2:
         raise ValueError("at least two independent studies are required")
     return _synthesize_rows(rows, measure, model, ci_method)
@@ -1088,8 +1115,10 @@ def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str)
 
 
 def leave_one_out(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: str,
-                  model: str = "fixed", ci_method: str = "normal") -> list[dict]:
-    rows = selected_effects(db, comparison, outcome, timepoint, measure)
+                  model: str = "fixed", ci_method: str = "normal", *,
+                  relation_index: dict | None = None) -> list[dict]:
+    rows = selected_effects(db, comparison, outcome, timepoint, measure,
+                            relation_index=relation_index)
     if len(rows) < 3:
         raise ValueError("leave-one-out requires at least three independent studies")
     return [{"excluded_study": row["study_id"], "excluded_result_id": row["result_id"],
