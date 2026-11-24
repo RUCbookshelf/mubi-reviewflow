@@ -102,6 +102,7 @@ __all__ = [
     "MAX_PACKAGE_BYTES",
     "MAX_MEMBER_BYTES",
     "MAX_UNCOMPRESSED_BYTES",
+    "PACKAGE_READER_VERSION",
     "PACKAGE_SCHEMA",
     "PACKAGE_TEMP_TTL_SECONDS",
     "TaskPackageError",
@@ -112,6 +113,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PACKAGE_SCHEMA = "reviewflow.task-package/1"
+#: 本程序的任务包读取器版本（B4-P，裁定 D1-12）。1 = 只能安全读取单键
+#: ``review_reports`` 布局的筛选员库；2 = 额外能读取复合主键
+#: ``(study_id, zotero_key)`` 布局。旧版程序在复合布局库上
+#: ``INSERT … ON CONFLICT(zotero_key)`` 直接报错、``DELETE … WHERE
+#: zotero_key=?`` 会**静默删掉该报告在所有研究里的关联**（DESIGN-B3 §B.5
+#: 实测），故清单 ``min_reader`` 大于本常量的包必须在写入任何内容之前
+#: 结构化拒绝（409 ``package_requires_newer_reader``）。旧包（清单无该
+#: 字段）缺省按 1 照常接受。
+PACKAGE_READER_VERSION = 2
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -1331,6 +1341,20 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_version_field(manifest: dict[str, Any], field: str) -> int:
+    """清单版本整数字段（``min_reader``/``data_version``，B4-P）。
+
+    旧包（无该字段）缺省按 1；布尔值是 ``int`` 子类、浮点非整数、小于 1
+    均按既有结构化 400 口径（``package_invalid{manifest_field_invalid}``）
+    拒绝，绝不 500。
+    """
+    value = manifest.get(field, 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise TaskPackageError("package_invalid", params={
+            "reason": "manifest_field_invalid", "field": field})
+    return value
+
+
 def validate_import_package(path: str | Path, *, package_sha256: str | None = None
                             ) -> dict[str, Any]:
     """校验整包并返回解析结果；任何不一致抛 :class:`TaskPackageError`。"""
@@ -1384,6 +1408,17 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
         if not isinstance(manifest, dict) or manifest.get("schema") != PACKAGE_SCHEMA:
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+
+        # B4-P（D1-12）：清单声明的数据版本与最低读取器在 schema 校验之后、
+        # 任何成员摘要/落盘之前校验。旧读取器打开复合布局库会静默删掉该
+        # 报告在所有研究里的关联（DESIGN-B3 §B.5），过新的包必须在这里
+        # 结构化 409 拒绝（预检与导入两个入口共用本函数，口径唯一）。
+        min_reader = _manifest_version_field(manifest, "min_reader")
+        _manifest_version_field(manifest, "data_version")
+        if min_reader > PACKAGE_READER_VERSION:
+            raise TaskPackageError("package_requires_newer_reader", status=409,
+                                   params={"min_reader": min_reader,
+                                           "reader_version": PACKAGE_READER_VERSION})
 
         listed = manifest.get("members")
         if not isinstance(listed, list):
