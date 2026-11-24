@@ -16,6 +16,12 @@
 6. ``originals_state``：清理一个原件后 removed 计 1；无该表 → null。
 7. 预览/清点响应与包内清单的这几个字段逐项相同。
 
+复审整改（D1-63/D1-64）：``workflow_migrations.version`` 非整数 → 该成员
+版本列表如实 null，导出/预览/导入全程不 500；有效最低读取器 =
+``max(min_reader 缺省 1, data_version 缺省 1)``（dv=2 缺 min_reader 必须
+409）；``absent`` 布局补断言；零写入断言升级为 ``tasks_root`` 全树
+``(相对路径, mtime_ns)`` 快照比较。
+
 全部合成数据、隔离临时目录、真实 HTTP 端点与真实 SQLite 断言。
 运行：``pytest build/tests/test_irl_package_version.py -q``。
 """
@@ -179,9 +185,17 @@ class Base(unittest.TestCase):
             files={"package": ("pkg.zip", payload, "application/zip")},
             headers=self.headers)
 
-    def task_dir_count(self) -> int:
-        root = tasks_mod.tasks_root(DATA_DIR)
-        return len([p for p in root.iterdir() if p.is_dir()]) if root.is_dir() else 0
+    def task_tree_snapshot(self) -> list[tuple[str, int]]:
+        """``tasks_root`` 全树快照（相对路径 + mtime_ns），零写入断言用。
+
+        比数任务目录个数更粗 offenders 也逃不掉：任何新增/改动路径
+        （含散文件）都会改变快照。相对路径统一正斜杠。
+        """
+        root = Path(tasks_mod.tasks_root(DATA_DIR))
+        if not root.is_dir():
+            return []
+        return sorted((p.relative_to(root).as_posix(), p.stat().st_mtime_ns)
+                      for p in root.rglob("*"))
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +363,7 @@ class RoundtripAndGateTests(Base):
         self.make_composite()
         payload = self.export_package()
         too_new = rezip(payload, lambda manifest: manifest.update({"min_reader": 3}))
-        before = self.task_dir_count()
+        before = self.task_tree_snapshot()
 
         rejected = self.import_package(too_new)
         self.assertEqual(rejected.status_code, 409, rejected.text)
@@ -366,11 +380,43 @@ class RoundtripAndGateTests(Base):
         self.assertEqual(preflight.json()["detail"]["error_code"],
                          "package_requires_newer_reader")
 
-        self.assertEqual(self.task_dir_count(), before, "目标目录零写入")
+        self.assertEqual(self.task_tree_snapshot(), before,
+                         "目标目录零写入（全树快照：相对路径 + mtime_ns）")
         root = tasks_mod.tasks_root(DATA_DIR)
         leftovers = [p.name for p in root.iterdir()
                      if p.name.startswith(".import-")]
         self.assertEqual(leftovers, [], "不得留下导入临时目录")
+
+    def test_data_version_two_without_min_reader_is_rejected(self):
+        """D1-64：声明 dv=2 却缺 min_reader 的包不得被「缺省按 1」放行。"""
+        self.new_task()
+        self.make_composite()
+        payload = self.export_package()
+
+        def strip_min_reader(manifest):
+            manifest.pop("min_reader", None)
+
+        sneaky = rezip(payload, strip_min_reader)
+        self.assertEqual(zip_manifest(sneaky)["data_version"], 2)
+        before = self.task_tree_snapshot()
+        rejected = self.import_package(sneaky)
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        detail = rejected.json()["detail"]
+        self.assertEqual(detail["error_code"], "package_requires_newer_reader")
+        self.assertEqual(detail["params"], {"min_reader": 2, "reader_version": 2})
+        self.assertEqual(self.task_tree_snapshot(), before,
+                         "409 拒绝时目标目录零写入（全树快照）")
+
+    def test_data_version_one_without_min_reader_is_accepted(self):
+        """D1-64 反向：dv=1 且缺 min_reader → 有效门槛仍是 1，照常接受。"""
+        self.new_task()
+        payload = self.export_package()
+
+        def strip_min_reader(manifest):
+            manifest.pop("min_reader", None)
+
+        imported = self.import_package(rezip(payload, strip_min_reader))
+        self.assertEqual(imported.status_code, 200, imported.text)
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +472,42 @@ class InvalidVersionFieldTests(Base):
 
 
 # ---------------------------------------------------------------------------
+# 5a. 损坏库：workflow_migrations.version 非整数 → 该成员如实 null，
+#     导出/预览/导入全程不得 500（D1-63，可经导入落盘的形态）
+# ---------------------------------------------------------------------------
+
+class CorruptMigrationVersionTests(Base):
+    def _corrupt_versions(self) -> None:
+        """把版本表换成 TEXT 列并塞非整数版本号（复审复现 A 的形态）。"""
+        with closing(sqlite3.connect(str(self.owner_db))) as conn, conn:
+            conn.execute("ALTER TABLE workflow_migrations RENAME TO _mig_old")
+            conn.execute("CREATE TABLE workflow_migrations"
+                         "(version TEXT PRIMARY KEY, applied_at TEXT)")
+            conn.execute("INSERT INTO workflow_migrations VALUES ('v9', 'x')")
+            conn.execute("DROP TABLE _mig_old")
+
+    def test_non_integer_migration_versions_are_unknown_not_500(self):
+        self.new_task()
+        self._corrupt_versions()
+        payload = self.export_package()
+        manifest = zip_manifest(payload)
+        self.assertIsNone(manifest["schema_versions"][0]["workflow_migrations"],
+                          "非整数版本号 → 无法确信列表 → 如实按未知报 null")
+        self.assertEqual(manifest["data_version"], 1,
+                         "布局判定不受版本表损坏影响")
+        preflight = self.client.get(
+            f"/api/tasks/{self.task_id}/package/preflight?include_pdfs=false",
+            headers=self.headers)
+        self.assertEqual(preflight.status_code, 200, preflight.text)
+        self.assertIsNone(
+            preflight.json()["schema_versions"][0]["workflow_migrations"],
+            "预览与导出同口径（null）")
+        imported = self.import_package(payload)
+        self.assertEqual(imported.status_code, 200,
+                         "含损坏版本表成员的包导入也不得 500")
+
+
+# ---------------------------------------------------------------------------
 # 6. originals_state 计数与未知
 # ---------------------------------------------------------------------------
 
@@ -454,6 +536,25 @@ class OriginalsStateTests(Base):
         self.assertEqual(manifest["data_version"], 1)
         self.assertEqual(manifest["schema_versions"][0]["workflow_migrations"],
                          None, "无版本表 = 未知 = null")
+
+    def test_absent_review_reports_layout_is_reported(self):
+        """缺 review_reports 表 → layout 如实 ``absent``（D1 复审建议 4）。
+
+        不得被算成 ``composite``（M1）或塌成 ``single``（M7）；absent 不含
+        复合键语义，不得抬升 data_version。
+        """
+        self.new_task()
+        with closing(sqlite3.connect(str(self.owner_db))) as conn, conn:
+            conn.execute("DROP TABLE review_reports")
+        manifest = zip_manifest(self.export_package())
+        entry = manifest["schema_versions"][0]
+        self.assertEqual(entry["review_reports_layout"], "absent")
+        self.assertEqual(entry["workflow_migrations"],
+                         migration_versions(self.owner_db),
+                         "迁移表仍在时版本列表保持升序整数列表")
+        self.assertEqual(manifest["data_version"], 1,
+                         "absent 不得抬成 v2")
+        self.assertEqual(manifest["min_reader"], 1)
 
 
 # ---------------------------------------------------------------------------
