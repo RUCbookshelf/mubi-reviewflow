@@ -6392,11 +6392,64 @@ def analysis_save_multi_arm_effect(task_id: str, body: MultiArmEffectIn,
     return {"effect": effect, "result_id": result_id, "effects": analysis_mod.list_effects(db)}
 
 
+def _saved_synthesis_run(task_id: str, db, run_id: str, requested: dict) -> dict:
+    """按 run_id 读保存运行并核对范围（只读；不重算、不按当前库补历史）。
+
+    分层参数与保存运行不一致时返回 409 —— 绝不静默采用其中一份。归属校验
+    只信 ``specification.project_id``（存在且不等于本任务即拒绝）；缺该键的
+    旧运行（如 rob_v2）由筛选员库路径隔离兜底。
+    """
+    from contextlib import closing
+    from coscreen.analysis_storage import load_analysis_run
+    with closing(db_mod._connect(db)) as conn:
+        run = load_analysis_run(conn, run_id)
+    if run is None:
+        raise HTTPException(404, {"error_code": "analysis_run_not_found",
+                                  "message_key": "analysis.run_not_found", "params": {},
+                                  "details": None, "message": "analysis run not found"})
+    specification = run.get("specification")
+    if not isinstance(specification, dict):
+        raise HTTPException(409, {"error_code": "analysis_run_input_unreadable",
+                                  "message_key": "analysis.reproduction.analysis_run_input_unreadable",
+                                  "params": {"unreadable": ["specification"]},
+                                  "details": "stored analysis run has unparsable specification",
+                                  "message": "stored analysis run has unparsable specification"})
+    project_id = specification.get("project_id")
+    mismatched = [field for field, value in requested.items()
+                  if specification.get(field) != value]
+    if mismatched or (project_id and project_id != task_id):
+        params = {"mismatch_fields": mismatched}
+        if project_id and project_id != task_id:
+            params["expected_task_id"] = task_id
+        raise HTTPException(409, {"error_code": "analysis_run_scope_mismatch",
+                                  "message_key": "analysis.reproduction.scope_mismatch",
+                                  "params": params,
+                                  "details": "analysis run does not match the requested analysis scope",
+                                  "message": "analysis run does not match the requested analysis scope"})
+    if not isinstance(run.get("result"), dict):
+        # 结果列不可解析时不能回放（也不能重算冒充保存结果）：与复算端点同码。
+        raise HTTPException(409, {"error_code": "analysis_run_input_unreadable",
+                                  "message_key": "analysis.reproduction.analysis_run_input_unreadable",
+                                  "params": {"unreadable": ["result"]},
+                                  "details": "stored analysis run has unparsable result",
+                                  "message": "stored analysis run has unparsable result"})
+    return run
+
+
 @app.get("/api/tasks/{task_id}/analysis/synthesis")
 def analysis_synthesis(task_id: str, comparison: str, outcome: str, timepoint: str,
-                       measure: str, model: str, ci_method: str,
+                       measure: str, model: str, ci_method: str, run_id: str | None = None,
                        user: dict = Depends(require_user)) -> dict:
     db = _screener_db(_task_or_404(task_id), user["username"])
+    if run_id is not None:
+        # 只读回放：给出 run_id 时直接返回保存结果，不重算；范围不符即 409。
+        run = _saved_synthesis_run(task_id, db, run_id, {
+            "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
+            "measure": measure, "model": model, "ci_method": ci_method})
+        result = dict(run["result"])
+        from custom_backend.heterogeneity_view import heterogeneity_intervals
+        result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        return result
     try:
         result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
         from custom_backend.heterogeneity_view import heterogeneity_intervals
@@ -6594,27 +6647,58 @@ def analysis_get_effect_designs(task_id: str, result_ids: list[int] = Query(),
 def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timepoint: str,
                               measure: str, model: str, ci_method: str,
                               format: str = Query(pattern="^(docx|pptx|tex)$"),
+                              run_id: str | None = None,
                               user: dict = Depends(require_user)) -> Response:
     db = _screener_db(_task_or_404(task_id), user["username"])
-    try:
-        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+    if run_id is not None:
+        # 只读回放：结果与来源标签都取自保存运行，不重算、不按当前库补历史。
+        # 快照没有保存研究显示名，故以 study_id 作标签（不借用当前标题）。
+        run = _saved_synthesis_run(task_id, db, run_id, {
+            "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
+            "measure": measure, "model": model, "ci_method": ci_method})
+        result = dict(run["result"])
+        snapshot = run.get("input_snapshot")
+        if not isinstance(snapshot, dict):
+            # 快照不可解析时不回放、也不重算冒充：与复算端点同码 409。
+            raise HTTPException(409, {"error_code": "analysis_run_input_unreadable",
+                                      "message_key": "analysis.reproduction.analysis_run_input_unreadable",
+                                      "params": {"unreadable": ["input_snapshot"]},
+                                      "details": "stored analysis run has unparsable input snapshot",
+                                      "message": "stored analysis run has unparsable input snapshot"})
+        source_articles = snapshot.get("source_articles") or {}
+        result["effects"] = [dict(effect) for effect in result.get("effects") or []]
+        for effect in result["effects"]:
+            source = source_articles.get(effect.get("source_key")) or {}
+            effect.update({
+                "study_label": effect.get("study_id"),
+                "source_title": source.get("title") or "",
+                "source_authors": source.get("authors") or "",
+                "source_year": source.get("year"),
+                "source_journal": source.get("journal") or "",
+                "source_doi": source.get("doi") or "",
+            })
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
-    except ValueError as exc:
-        raise _bad(exc) from exc
+    else:
+        try:
+            result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+            from custom_backend.heterogeneity_view import heterogeneity_intervals
+            result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        except ValueError as exc:
+            raise _bad(exc) from exc
 
-    labels = {study["id"]: study["label"] for study in analysis_mod.list_studies(db)}
-    articles = {article.zotero_key: article for article in db_mod.list_articles(db)}
-    for effect in result["effects"]:
-        article = articles.get(effect["source_key"])
-        effect.update({
-            "study_label": labels.get(effect["study_id"], effect["study_id"]),
-            "source_title": article.title if article else "",
-            "source_authors": article.authors if article else "",
-            "source_year": article.year if article else None,
-            "source_journal": article.journal if article else "",
-            "source_doi": article.doi if article else "",
-        })
+        labels = {study["id"]: study["label"] for study in analysis_mod.list_studies(db)}
+        articles = {article.zotero_key: article for article in db_mod.list_articles(db)}
+        for effect in result["effects"]:
+            article = articles.get(effect["source_key"])
+            effect.update({
+                "study_label": labels.get(effect["study_id"], effect["study_id"]),
+                "source_title": article.title if article else "",
+                "source_authors": article.authors if article else "",
+                "source_year": article.year if article else None,
+                "source_journal": article.journal if article else "",
+                "source_doi": article.doi if article else "",
+            })
 
     from custom_backend.synthesis_report import build_docx, build_pptx, _heterogeneity_interval_note
 
@@ -8575,6 +8659,13 @@ register_review_workflow_routes(app, require_user, _task_or_404, _screener_db, D
                                 queue_order=_cluster_queue_order)
 from custom_backend.prisma_task_metrics import register_prisma_task_metrics
 register_prisma_task_metrics(app, require_user)
+
+# 任务 2（分析代码与 R 复算交接）：保存运行的 R 脚本预览与复算包下载。只读端点，
+# 鉴权/隔离沿用既有运行端点；独立模块工厂 + 一行注册（位于分析运行端点之后、
+# 任务 1 的导入注册区之前，避免并行任务线撞同一注册区）。
+from custom_backend.reproduction_api import register_reproduction_routes
+
+register_reproduction_routes(app, require_user, _task_or_404, _screener_db)
 
 from custom_backend.review_imports_api import register_review_import_routes
 
