@@ -91,6 +91,7 @@ node "$BUILD/validate_import_review_static.cjs"
 node "$BUILD/validate_team_prisma_static.js"
 node "$BUILD/validate_evidence_locale_static.cjs"
 
+# Runtime pandas imports do not use the upstream pytest suite.
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --name ReviewFlow \
   --add-data "$ROOT/custom_backend:custom_backend" \
@@ -98,7 +99,7 @@ node "$BUILD/validate_evidence_locale_static.cjs"
   --add-data "$ROOT/VERSION:." \
   --add-data "$ROOT/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
-  --collect-all pandas --collect-data babel \
+  --collect-all pandas --exclude-module pandas.tests --collect-data babel \
   --hidden-import custom_backend.auth_recovery \
   "$BUILD/launcher.py" --distpath "$WORK/dist" --workpath "$WORK/pyinstaller"
 
