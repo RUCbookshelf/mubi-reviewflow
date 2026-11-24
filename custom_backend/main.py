@@ -10530,25 +10530,40 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
     try:
         db = _screener_db(info, user["username"])
 
-        # --- 文献与 PRISMA 流程计数（当前筛选员库口径；含重复条目=检索识别数）---
-        all_articles = db_mod.list_articles(db, include_duplicates=True)
+        # --- 文献与 PRISMA 流程计数：个人决定与属主来源分别读取 ---
         unique_articles = db_mod.list_articles(db, include_duplicates=False)
         stage1 = db_mod.get_progress(db)
         stage2 = get_stage2_progress(db)
-        # r8 #4：duplicates_removed 只计**实际打标移除**的行（is_duplicate_of 非
-        # 空——机器精确证据或人工确认的重复）。list_articles(include_duplicates
-        # =False) 还会过滤 pending/undecided 标题审阅组成员（其 is_duplicate_of
-        # 仍 NULL，待人工确认），len(all)-len(unique) 把这些待确认候选计成
-        # 「已去除重复」，与 living_review/prisma_task_metrics 的 is_duplicate_of
-        # 口径分叉（同库 IncrementalResult duplicates_removed=0/pending=1 而
-        # 稿件公式报 1）。
-        with closing(sqlite3.connect(db)) as _conn:
-            marked_removed = _conn.execute(
-                "SELECT COUNT(*) FROM articles WHERE is_duplicate_of IS NOT NULL"
-            ).fetchone()[0]
+        # Identification belongs to the owner's catalogue, even when the
+        # current reviewer stores their decisions in a separate personal DB.
+        from custom_backend.prisma_task_metrics import identification_provenance
+        owner = collaboration_mod.get_owner(_collaboration_store(info), task_id=info.task_id)
+        owner_db = (_screener_db(info, str(owner['owner_username']), ensure=False)
+                    if owner else db)
+        provenance = identification_provenance(owner_db, include_pending=True)
+        provenance_complete = (provenance['complete_provenance']
+                               and not provenance['unidentified'])
+        if not provenance_complete:
+            # Compatibility field only: unresolved title candidates have no
+            # is_duplicate_of mark and are not counted as confirmed removal.
+            with closing(sqlite3.connect(db)) as _conn:
+                marked_removed = _conn.execute(
+                    "SELECT COUNT(*) FROM articles WHERE is_duplicate_of IS NOT NULL"
+                ).fetchone()[0]
         prisma = {
-            "identified": len(all_articles),
-            "duplicates_removed": marked_removed,
+            "identified": (sum(row['n'] for row in provenance['db_rows'])
+                           if provenance_complete else None),
+            # Retain the historical field for callers which inspect the
+            # manuscript data object; rendering uses the verified value below.
+            "duplicates_removed": (provenance['duplicate_count'] if provenance_complete
+                                   else marked_removed),
+            "verified_duplicates_removed": provenance['duplicate_count'],
+            "identification_complete": provenance_complete,
+            "identified_other": (sum(row['n'] for row in provenance['other_rows'])
+                                 if provenance_complete else None),
+            "personal_decisions": True,
+            "screening_incomplete": bool(provenance['pending_titles'] or stage1['remaining'] or stage1['maybe']
+                                          or stage2['remaining'] or stage2['maybe']),
             "records_screened": stage1["screened"],
             "records_excluded": stage1["exclude"],
             "records_included": (stage2["include"] if stage2["screened"] else stage1["include"]),

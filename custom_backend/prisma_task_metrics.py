@@ -181,9 +181,11 @@ def _team_flow_http(exc):
         "details": str(exc), "message": str(exc)})
 
 
-def summary(ctx, mode: str, runtime=None) -> dict:
+def identification_provenance(owner_db: Path, *, include_pending: bool = False) -> dict:
+    """Read the same source-record and report identity snapshot used by task metrics."""
     try:
-        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+        with closing(workflow.connect(owner_db, read_only=True)) as conn:
+            conn.execute('BEGIN')
             articles = {r['zotero_key']: dict(r) for r in conn.execute('SELECT zotero_key,is_duplicate_of FROM articles')}
             def root(key):
                 seen = set()
@@ -191,12 +193,12 @@ def summary(ctx, mode: str, runtime=None) -> dict:
                     seen.add(key); key = articles[key]['is_duplicate_of']
                 return key
             active_keys = {k for k,a in articles.items() if a['is_duplicate_of'] is None}
-            originals = [dict(r) for r in conn.execute('SELECT * FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
+            originals = [dict(r) for r in conn.execute('SELECT source_id,canonical_key,state FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
             active = [r for r in originals if r['state'] == 'active' and r['canonical_key']]
             represented = {root(r['canonical_key']) for r in active}
             complete_provenance = active_keys <= represented and represented <= active_keys
             counts = Counter(r['source_id'] for r in active)
-            catalog = {s['id']: s for s in workflow.sources(ctx.owner_db)}
+            catalog = {s['id']: s for s in workflow.sources(owner_db, conn=conn)}
             unidentified = any(not catalog.get(sid, {}).get('source_type') for sid in counts)
             db_rows, other_rows = [], []
             for sid,n in counts.items():
@@ -213,10 +215,30 @@ def summary(ctx, mode: str, runtime=None) -> dict:
             database_records = [r for r in active if catalog.get(r['source_id'],{}).get('source_type') in {'database','register'}]
             duplicate_count = len(database_records) - len({root(r['canonical_key']) for r in database_records}) if complete_provenance and not unidentified else None
             group_links = {r[0]: r[1] for r in conn.execute('SELECT zotero_key,study_id FROM review_reports')} if workflow.has_table(conn,'review_reports') else {}
+            pending_titles = bool(conn.execute(
+                "SELECT 1 FROM title_duplicate_reviews WHERE status IN ('pending','undecided') LIMIT 1"
+            ).fetchone()) if include_pending and workflow.has_table(conn, 'title_duplicate_reviews') else False
     except sqlite3.DatabaseError as exc:
         # S4：task_metrics 端点无局部兜底——connect/has_table/只读查询的
         # sqlite 族故障收敛为 typed 503，不再逃逸全局通用 500。
         raise _storage_unavailable(exc) from exc
+    return {'active_keys': active_keys, 'originals': originals,
+            'complete_provenance': complete_provenance, 'unidentified': unidentified,
+            'db_rows': db_rows, 'other_rows': other_rows, 'other_keys': other_keys,
+            'db_keys': db_keys, 'duplicate_count': duplicate_count,
+            'group_links': group_links, 'catalog': catalog, 'pending_titles': pending_titles}
+
+
+def summary(ctx, mode: str, runtime=None) -> dict:
+    provenance = identification_provenance(ctx.owner_db)
+    active_keys = provenance['active_keys']
+    originals = provenance['originals']
+    complete_provenance = provenance['complete_provenance']
+    unidentified = provenance['unidentified']
+    db_rows, other_rows = provenance['db_rows'], provenance['other_rows']
+    db_keys, other_keys = provenance['db_keys'], provenance['other_keys']
+    duplicate_count, group_links = provenance['duplicate_count'], provenance['group_links']
+    catalog = provenance['catalog']
     # P22（C11）：team 模式改走当前团队投影（每键 F1/可信当前意见/按键
     # attestation；完成条目保留完成时结论，新名单只作用于未完成——
     # 2026-11-15 裁定锚）。runtime 缺席（旧直调方）回落原 outcomes 路径。
