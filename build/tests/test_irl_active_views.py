@@ -832,5 +832,322 @@ class TeamActiveViewTests(unittest.TestCase):
                             (name, detail))
 
 
+# ---------------------------------------------------------------------------
+# 小整改（裁定一.1）：写回执 progress/screening 与 /progress 同口径；
+# 归档键读失败时写仍 200 + 旧口径快照 + archive_state_unknown=true
+# ---------------------------------------------------------------------------
+class ReceiptProgressTests(Helpers, unittest.TestCase):
+    def _three_reports(self, prefix):
+        task, base = self.new_task(prefix)
+        self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "RC-A"))
+        self.upload(base, "b.ris", ris("Unrelated diagnostic accuracy survey B", "RC-B"))
+        self.upload(base, "c.ris", ris("Distinct prevalence study design C", "RC-C"))
+        keys = self.article_keys(task)
+        return (task, base,
+                next(k for k in keys if k.endswith("-A")),
+                next(k for k in keys if k.endswith("-B")),
+                next(k for k in keys if k.endswith("-C")))
+
+    def _file_for(self, base, key):
+        for item in self.files(base):
+            occ = self.client.get(
+                f"{base}/import-batches/{item['batch_id']}/occurrences?limit=10",
+                headers=self.headers).json()["items"]
+            if any(o.get("report_id") == key for o in occ):
+                return item["file_id"]
+        self.fail(key)
+
+    def _post_decision(self, base, key, decision, stage="screen"):
+        route = "/decisions" if stage == "screen" else "/stage2/decisions"
+        version = self.client.get(base + "/workflow-settings",
+                                  headers=self.headers).json()["version"]
+        return self.client.post(base + route, headers=self.headers,
+                                json={"zotero_key": key, "decision": decision,
+                                      "reason": "", "notes": "", "tags": None,
+                                      "expected_policy_version": version})
+
+    def test_decision_and_stage2_receipts_exclude_archived(self):
+        task, base, key_a, key_b, key_c = self._three_reports("irl-t1f-rcpt")
+        self.decide(base, key_a, "include", "screen")
+        self.decide(base, key_a, "include", "fulltext")
+        self.archive(base, self._file_for(base, key_b), key_b, "rb")
+        # 初筛写回执：total=2（A、C），screened=2（A+本次 C）；无 unknown
+        resp = self._post_decision(base, key_c, "include", "screen")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["progress"]["total"], 2, body)
+        self.assertEqual(body["progress"]["screened"], 2, body)
+        self.assertNotIn("archive_state_unknown", body)
+        # 复筛写回执同口径
+        resp = self._post_decision(base, key_c, "include", "fulltext")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["progress"]["total"], 2, body)
+        self.assertNotIn("archive_state_unknown", body)
+        # 读失败：写仍 200 + 旧口径快照（total=3 含已归档 B）+ unknown 标记
+        _break_archive_table(self.owner_db(task))
+        resp = self._post_decision(base, key_c, "exclude", "screen")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertTrue(body.get("archive_state_unknown"), body)
+        self.assertEqual(body["progress"]["total"], 3, body)
+        self.assertEqual(body["progress"]["screened"], 2, body)
+        # 复筛读失败同口径（A 初筛纳入 → eligible；C 已被改成 exclude 不可复筛）
+        resp = self._post_decision(base, key_a, "include", "fulltext")
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertTrue(body.get("archive_state_unknown"), body)
+        self.assertEqual(body["progress"]["total"], 1, body)
+
+    def test_title_duplicate_receipts_follow_archive_and_unknown(self):
+        task, base, key_a, key_b, key_c = self._three_reports("irl-t1f-tdup")
+        stamp = "2026-01-01T00:00:00"
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.execute(
+                "INSERT INTO title_duplicate_reviews(review_id,normalized_title,status,"
+                "members_json,keeper_key,decision_by,created_at,updated_at) "
+                "VALUES('t1f-td','g:t1f','pending','[]','','me',?,?)", (stamp, stamp))
+            conn.execute(
+                "INSERT INTO title_duplicate_members(review_id,zotero_key,"
+                "imported_in_batch) VALUES('t1f-td',?,1)", (key_a,))
+        self.archive(base, self._file_for(base, key_b), key_b, "tb")
+        # 裁决回执：screening 排除已归档 B（total=2），无 unknown
+        resp = self.client.post(base + "/title-duplicate-reviews/t1f-td",
+                                headers=self.headers,
+                                json={"decision": "not_duplicate", "keeper_key": ""})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        # 进度在裁决**之后**取：组已 not_duplicate → A 重新计入；归档 B 被过滤
+        self.assertEqual(body["screening"]["total"], 2, body)
+        self.assertNotIn("archive_state_unknown", body)
+        # 撤销回执同口径（组回到 pending → 待复核组成员 A 再被排除，剩 C）
+        resp = self.client.post(base + "/title-duplicate-undo", headers=self.headers)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["screening"]["total"], 1, body)
+        self.assertNotIn("archive_state_unknown", body)
+        # 读失败：仍 200 + 旧口径（total=3）+ unknown
+        _break_archive_table(self.owner_db(task))
+        resp = self.client.post(base + "/title-duplicate-reviews/t1f-td",
+                                headers=self.headers,
+                                json={"decision": "not_duplicate", "keeper_key": ""})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertTrue(body.get("archive_state_unknown"), body)
+        # 未过滤：裁决后组为 not_duplicate（undo 不回 pending）→ A + B + C = 3
+        self.assertEqual(body["screening"]["total"], 3, body)
+
+
+class ImportReceiptTests(Helpers, unittest.TestCase):
+    """裁定一.1（#13）：导入回执 progress 与 /progress 同口径；读失败
+    archive_state_unknown（导入提交已成功，不得 503/不得回滚）。"""
+
+    def test_import_receipt_excludes_archived_and_unknown(self):
+        task, base = self.new_task("irl-t1f-imp")
+        # 两篇分两个文件导入（单文件多报告撤回会 scope_mixes_count_dispositions）
+        self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "RI-A"))
+        self.upload(base, "b.ris", ris("Unrelated diagnostic accuracy survey B", "RI-B"))
+        keys = self.article_keys(task)
+        self.assertEqual(len(keys), 2, keys)
+        key_a = next(k for k in keys if k.endswith("-A"))
+        key_b = next(k for k in keys if k.endswith("-B"))
+        self.decide(base, key_a, "include", "screen")  # 任务转受保护
+        self.archive(base, self._file_for_imp(base, key_b), key_b, "ib",
+                     disposition="eligible_search_removed_before_screening")
+        # 受保护任务再导入 → 暂存；回执 progress 过滤已归档 B（total=1：仅 A）
+        resp = self.client.post(base + "/import", headers=self.headers,
+                                files={"file": ("c.ris",
+                                                ris("Distinct prevalence study design C", "RI-C"),
+                                                "text/plain")})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["progress"]["total"], 1, body)
+        self.assertNotIn("archive_state_unknown", body)
+        # 读失败：导入照常成功 + 旧口径快照（total=2：A + 已归档 B）+ unknown
+        _break_archive_table(self.owner_db(task))
+        resp = self.client.post(base + "/import", headers=self.headers,
+                                files={"file": ("d.ris",
+                                                ris("Second unrelated cohort study D", "RI-D"),
+                                                "text/plain")})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertTrue(body.get("archive_state_unknown"), body)
+        self.assertEqual(body["progress"]["total"], 2, body)
+
+    def _file_for_imp(self, base, key):
+        for item in self.files(base):
+            occ = self.client.get(
+                f"{base}/import-batches/{item['batch_id']}/occurrences?limit=10",
+                headers=self.headers).json()["items"]
+            if any(o.get("report_id") == key for o in occ):
+                return item["file_id"]
+        self.fail(key)
+
+
+# ---------------------------------------------------------------------------
+# 小整改（裁定一.2）：召回证书（读接口）同口径 + 读失败结构化 503
+# ---------------------------------------------------------------------------
+class StopCertificateTests(Helpers, unittest.TestCase):
+    def test_check_excludes_archived_and_503_on_read_failure(self):
+        task, base = self.new_task("irl-t1f-cert")
+        self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "SC-A"))
+        self.upload(base, "b.ris", ris("Unrelated diagnostic accuracy survey B", "SC-B"))
+        keys = self.article_keys(task)
+        key_a = next(k for k in keys if k.endswith("-A"))
+        key_b = next(k for k in keys if k.endswith("-B"))
+        self.decide(base, key_a, "include", "screen")
+        file_id = None
+        for item in self.files(base):
+            occ = self.client.get(
+                f"{base}/import-batches/{item['batch_id']}/occurrences?limit=10",
+                headers=self.headers).json()["items"]
+            if any(o.get("report_id") == key_b for o in occ):
+                file_id = item["file_id"]
+        self.assertIsNotNone(file_id)
+        self.archive(base, file_id, key_b, "cb")
+        url = base + "/al/stop-certificate/check?comparison=C&outcome=O&timepoint=T"
+        resp = self.client.get(url, headers=self.headers)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["total_records"], 1, body)   # 仅 A（B 已归档）
+        self.assertEqual(body["screened_count"], 1, body)
+        self.assertEqual(body["found_relevant"], 1, body)
+        _break_archive_table(self.owner_db(task))
+        resp = self.client.get(url, headers=self.headers)
+        self.assertEqual(resp.status_code, 503, resp.text[:200])
+        self.assertEqual(resp.json()["detail"]["error_code"], "storage_unavailable")
+
+
+# ---------------------------------------------------------------------------
+# 小整改（裁定一.3）：trace current_progress 优先用属主库归档键
+# （paths["shared"] 即宿主注入的 _coding_owner_db）
+# ---------------------------------------------------------------------------
+class TeamTraceCurrentProgressTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib
+        cls.collab = importlib.import_module("coscreen.task_collaboration")
+        cls.coding_evidence = importlib.import_module("coscreen.coding_evidence")
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.users = {}
+        for name in ("t1ftowner", "t1ftmember"):
+            user = auth_mod.create_user(name, "Irl1-T1F-Team-2026")
+            cls.users[name] = {"user_id": user["id"], "username": user["username"],
+                               "token": auth_mod.create_access_token(
+                                   user["id"], user["username"])}
+        cls._team_task()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    @classmethod
+    def _auth(cls, name):
+        return {"Authorization": "Bearer " + cls.users[name]["token"]}
+
+    @classmethod
+    def _team_task(cls):
+        collab = cls.collab
+        owner = cls.users["t1ftowner"]
+        cls.task_id = cls.client.post(
+            "/api/tasks", json={"name": "t1f-trace-" + uuid.uuid4().hex[:8]},
+            headers=cls._auth("t1ftowner")).json()["task_id"]
+        info = tasks_mod.find_task(cls.task_id, main_mod.DATA_DIR)
+        task_dir = info.dir
+        cls.collab_path = collab.shared_store_path(task_dir)
+        if not cls.collab_path.is_file():
+            collab.initialize_task_store(
+                task_dir, task_id=cls.task_id, owner_user_id=owner["user_id"],
+                owner_username=owner["username"])
+        collab.set_business_role(
+            cls.collab_path, actor_user_id=owner["user_id"],
+            user_id=owner["user_id"], business_role="reconciler",
+            task_id=cls.task_id)
+        slug = tasks_mod.slugify_screener
+        cls.user_db = {name: task_dir / f"{slug(u['username'])}.db"
+                       for name, u in cls.users.items()}
+        uid = cls.users["t1ftmember"]["user_id"]
+        collab.grant_role(cls.collab_path, actor_user_id=owner["user_id"],
+                          user_id=uid, role="coder", task_id=cls.task_id)
+        collab.set_business_role(
+            cls.collab_path, actor_user_id=owner["user_id"], user_id=uid,
+            business_role="coder", task_id=cls.task_id)
+        for path in cls.user_db.values():
+            db_mod.init_db(path)
+            workflow.migrate(path)
+            cls.coding_evidence.ensure_fields(path)
+        with closing(sqlite3.connect(cls.user_db["t1ftmember"])) as conn, conn:
+            conn.executemany(
+                "INSERT INTO articles (zotero_key, title, is_duplicate_of, import_order)"
+                " VALUES (?, ?, NULL, ?)",
+                [("TT-A", "Trace cohort trial of drug X", 0),
+                 ("TT-B", "Unrelated prognosis survey Y", 1)])
+        cls.base = f"/api/tasks/{cls.task_id}"
+        for key, title in (("TT-A", "Trace cohort trial of drug X"),
+                           ("TT-B", "Unrelated prognosis survey Y")):
+            uploaded = cls.client.post(
+                cls.base + "/import", headers=cls._auth("t1ftowner"),
+                files={"file": (key.lower() + ".ris",
+                                ris(title, key, "Trace J"), "text/plain")})
+            assert uploaded.status_code == 200, uploaded.text
+
+    def _summary(self, name):
+        body = self.client.get(self.base + "/trace/summary",
+                               headers=self._auth(name))
+        self.assertEqual(body.status_code, 200, body.text)
+        return body.json()["current_progress"]
+
+    def test_member_current_progress_excludes_owner_archived(self):
+        owner = "t1ftowner"
+        member = "t1ftmember"
+        # 归档 B（未筛）前：成员 current_progress.screen.total=2（成员库文献）
+        before = self._summary(member)
+        self.assertEqual(before["screen"]["total"], 2, before)
+        self.assertTrue(before["screen"]["available"], before)
+        # 属主撤回 B 并归档
+        batches = self.client.get(self.base + "/import-batches",
+                                  headers=self._auth(owner)).json()["batches"]
+        file_id = None
+        for batch in batches:
+            occ = self.client.get(
+                f"{self.base}/import-batches/{batch['id']}/occurrences?limit=10",
+                headers=self._auth(owner)).json()["items"]
+            if any(o.get("report_id") == "TT-B" for o in occ):
+                detail = self.client.get(
+                    f"{self.base}/import-batches/{batch['id']}",
+                    headers=self._auth(owner)).json()
+                file_id = detail["files"][0]["file_id"]
+        self.assertIsNotNone(file_id)
+        preview = self.client.post(
+            self.base + "/review-corrections/preview", headers=self._auth(owner),
+            json={"kind": "withdraw", "scope": {"file_ids": [file_id]},
+                  "options": {"count_disposition": "import_error_outside_scope",
+                              "report_resolutions": [
+                                  {"report_id": "TT-B",
+                                   "action": "archive_with_history",
+                                   "basis": "t1f-trace"}]}}).json()
+        self.assertTrue(preview["can_commit"], preview)
+        receipt = self.client.post(
+            self.base + "/review-corrections/commit",
+            headers={**self._auth(owner), "Idempotency-Key": "t1f-trace-b"},
+            json={"preview_id": preview["preview_id"],
+                  "context_version": preview["context_version"]})
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        # 成员 current_progress：screen.total 2→1（按属主库归档键过滤）
+        after = self._summary(member)
+        self.assertEqual(after["screen"]["total"], 1, after)
+        self.assertTrue(after["screen"]["available"], after)
+        # 属主视角一致
+        owner_summary = self._summary(owner)
+        self.assertEqual(owner_summary["screen"]["total"], 1, owner_summary)
+        # 属主库归档表坏结构：trace 段降级 unavailable（本模块既有口径，非 503）
+        _break_archive_table(self.user_db[owner])
+        degraded = self._summary(member)
+        self.assertFalse(degraded["screen"]["available"], degraded)
+        self.assertFalse(degraded["coding"]["available"], degraded)
+
+
 if __name__ == "__main__":
     unittest.main()
