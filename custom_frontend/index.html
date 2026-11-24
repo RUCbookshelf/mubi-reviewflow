@@ -7312,11 +7312,15 @@ async function loadFulltext({startPending = false} = {}) {
 }
 S.ftDec = {};
 function curFt() { return S.ftQueue[S.ftIdx] || null; }
+let ftRenderVersion = 0;
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
+  const ticket = ++ftRenderVersion;
   syncScreeningNoticeElement('ftScreeningNotice');
   const cur = curFt();
   const taskVersion = S.taskVersion, screener = S.screener;
+  const current = () => ticket === ftRenderVersion && taskVersion === S.taskVersion &&
+    screener === S.screener && curFt()?.zotero_key === cur?.zotero_key && WorkflowControls.renderAllowed();
   const reason = $('#ftReason'), customReason = $('#ftCustomReason');
   reasonSlideStart.delete(reason);
   $('#ftLoadError')?.remove();
@@ -7325,12 +7329,12 @@ async function renderFtDoc() {
   if (cur) {
     try {
       const item = await WorkflowControls.item('fulltext',cur.zotero_key);
-      if (!item || taskVersion !== S.taskVersion || screener !== S.screener || curFt()?.zotero_key !== cur.zotero_key || !WorkflowControls.renderAllowed()) return;
+      if (!item || !current()) return;
       Object.assign(cur,item.article);
       if(item.saved) {S.ftDec[cur.zotero_key]=item.saved.decision;S.ftUndoSaved={key:cur.zotero_key,decision:item.saved};}
       window.WorkspaceUndo?.restoreReason(reason,customReason,item.saved?.exclusion_reason||item.saved?.reason||'');
     } catch(error) {
-      if(taskVersion !== S.taskVersion || screener !== S.screener || curFt()?.zotero_key !== cur.zotero_key) return;
+      if (!current()) return;
       $('#ftDocTitle').textContent=cur.title || cur.zotero_key;
       $('#ftDocLabel').textContent=T('Full-text report {0} / {1}',S.ftIdx+1,S.ftQueue.length);
       $('#ftDocTitle').after(el('div',{id:'ftLoadError',role:'status',style:'flex-basis:100%;padding:8px 0'},el('p',{text:T('尚未载入本篇，请重试。')+' '+T(error.message)}),el('button',{class:'btn b-out',text:T('重试'),onclick:renderFtDoc})));
