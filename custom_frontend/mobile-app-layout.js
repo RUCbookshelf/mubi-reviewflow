@@ -61,6 +61,8 @@
     // These modules are not reparented by mobile_concept; their own complete
     // controls remain together inside the original page's native options sheet.
     for(const selector of key==='fulltext'?['#rf-retraction-tools',':scope>div:has(>.rf-criteria-panel)']:key==='screen'?['.rf-screen-ml-tip',':scope>.rf-help-entry']:[':scope>.rf-help-entry'])move(q(selector,host),sheet);
+    // Preserve the existing report control and handler while its desktop toolbar is hidden.
+    if(key==='screen'||key==='fulltext')move(q(key==='screen'?'#mp-screen-link':'#mp-full-link',host),sheet);
     if(!q('.rfma-undo-entry',sheet)){
       const original=q('[data-undo-stage]',host);if(original){const b=button(original.textContent,()=>original.click(),'btn b-out rfma-undo-entry');b.disabled=original.disabled;sheet.append(b);}
     }else {const original=q('[data-undo-stage]',host);q('.rfma-undo-entry',sheet).disabled=!!original?.disabled;}

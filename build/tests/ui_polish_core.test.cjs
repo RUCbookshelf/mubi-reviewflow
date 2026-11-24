@@ -1,4 +1,5 @@
 'use strict';
+require('./mobile_related_entry.test.cjs');
 require('./fulltext_render_lifecycle.test.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
