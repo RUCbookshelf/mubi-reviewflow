@@ -385,7 +385,8 @@ class PackagePins(_ApiBase):
         # 设置（仅初筛）随包携带，不被新任务三阶段缺省覆盖（修前按旧任务号
         # 沉底+设置漂移，轨迹页/摘要/导出全读不到）。
         self.new_task()
-        from coscreen.research_trace import TraceContext, capture_event, ensure_schema
+        from coscreen.research_trace import (TraceContext, capture_event, ensure_schema,
+                                             field_lifecycle, retire_field_lifecycle)
         owner_slug = tasks_mod.slugify_screener(self.users[0]["username"])
         owner_db = self.info.dir / f"{owner_slug}.db"
         with closing(sqlite3.connect(str(owner_db))) as c:
@@ -400,6 +401,10 @@ class PackagePins(_ApiBase):
                                           request_id="req-r67-f2"),
                           stage="screen", action="screening_decision_saved",
                           subject_id="K-TRACE-R67-F2", before=None, after={})
+            context = TraceContext(task_id=self.task, actor_id=actor)
+            retired_uuid = field_lifecycle(c, context, "12", {"name": "Original field"})
+            retire_field_lifecycle(c, context, "12")
+            active_uuid = field_lifecycle(c, context, "12", {"name": "Replacement field"})
             c.commit()
         payload, _headers = self._export()
         # 同账号整包恢复（反馈复现口径）：导入者=导出任务属主本人——
@@ -419,6 +424,15 @@ class PackagePins(_ApiBase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("screen", r.text)
         self.assertNotIn("coding", r.text, "原「仅初筛」记录设置须随包携带而非三阶段缺省")
+        restored = tasks_mod.find_task(new_id, DATA_DIR).dir / f"{owner_slug}.db"
+        with closing(sqlite3.connect(restored)) as c:
+            restored_context = TraceContext(task_id=new_id, actor_id=actor)
+            self.assertEqual(field_lifecycle(c, restored_context, "12", {"name": "Replacement field"}),
+                             active_uuid)
+            self.assertEqual(c.execute(
+                "SELECT field_uuid FROM trace_field_lifecycles WHERE task_id=? AND actor_id=? "
+                "AND legacy_field_id=? AND deleted_at IS NOT NULL", (new_id, actor, "12")
+            ).fetchall(), [(retired_uuid,)])
 
     def test_task_json_redaction_and_zero_credentials_in_package(self):
         self.new_task()

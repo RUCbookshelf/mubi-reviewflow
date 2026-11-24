@@ -2524,7 +2524,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         })
         _atomic_write_task_json(temp_dir, task_payload)
         if old_task_id and old_task_id != new_id:
-            # review67 增补 F2：成员库内嵌 trace 五表的 task_id 旧→新重写——
+            # review67 增补 F2：成员库内嵌轨迹表的 task_id 旧→新重写——
             # 此前事件按旧任务号沉底（轨迹页/摘要/导出按新号查询全读不到）、
             # 记录设置被新任务的缺省初始化覆盖（原「仅初筛」口径丢失）。
             # actor_id 原样保留（原事件作者归属不变）；settings 先删同键缺省
@@ -2540,7 +2540,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         # 垃圾/炸弹成员（SecurityLimitsPins 构造的非库字节）——
                         # trace 改写尽力而为，处置交由既有的成员校验路径。
                         continue
-                    if not existing & {"trace_settings", "trace_events"}:
+                    if not existing & {"trace_settings", "trace_events", "trace_field_lifecycles"}:
                         continue
                     with conn:
                         conn.execute("BEGIN IMMEDIATE")
@@ -2552,8 +2552,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                             conn.execute(
                                 "UPDATE trace_settings SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
-                        # 全字面量四连（execute 位零变量零拼接——Mimosa SQL
-                        # 约束；值一律 ? 参数绑定；表缺失经守卫跳过）。
+                        # 表名使用字面量，值用参数绑定，允许旧库缺少个别表。
                         if "trace_operations" in existing:
                             conn.execute(
                                 "UPDATE trace_operations SET task_id=? WHERE task_id=?",
@@ -2569,6 +2568,10 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         if "trace_events" in existing:
                             conn.execute(
                                 "UPDATE trace_events SET task_id=? WHERE task_id=?",
+                                (new_id, old_task_id))
+                        if "trace_field_lifecycles" in existing:
+                            conn.execute(
+                                "UPDATE trace_field_lifecycles SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
                 finally:
                     conn.close()
