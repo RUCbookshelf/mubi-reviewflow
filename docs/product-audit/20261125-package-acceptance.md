@@ -91,3 +91,8 @@ WSL Ubuntu 使用 `42da67f` 的源码和运行依赖，通过隔离的 systemd �
 `8cbc75a` 的 AppImage 为 159,754,744 字节，SHA-256 为 `23f4062580dfdf765d2248495c2074f3ea181b005a50fd7d137ec87befe1afb9`。从 AppImage 读出启动器并与 AppDir 的对应文件核对，确认已去除 1,115 个 pandas 测试模块。绘图模块已显式保留，其余冻结 Python 模块名与 `65d7c7e` 一致。断网成品再次通过栅格化、常规工作流、旧包恢复和六种剂量反应异常场景。
 
 PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不到模块的诊断。构建退出码为 0，成品已通过上述验证。成品位于 `D:/rf-audit-task-visibility-20261125/8cbc75a/ReviewFlow-x86_64.AppImage`，清单与日志在 `out/product-audit/resumed-20261125/analysis-read-and-grouping/linux-8cbc75a/`。
+
+## 原生安装验收待办
+
+- Windows 当前主机为 Windows 11 家庭中文版，build 26200。本地未找到可直接使用的 Sandbox、Hyper-V、VMware 或 VirtualBox 测试机。DISM 查询返回 740，Windows 功能的启用状态尚未核验。已独立重算上述 `9ea6ca2` 安装包的 SHA-256。后续在干净 x64 图形主机上用普通用户走安装向导，检查默认路径、开始菜单、系统应用注册、安装标记、首次启动、账号注册与重新登录。应用仍在运行时执行卸载，检查进程、快捷方式和安装目录的清理，再安装后验证数据目录和任务保留。桌面快捷方式、旧版升级和修复入口各自记录结果。上述图形操作尚未执行。
+- 本地工作流在 `5fb2cf8` 提供手动触发入口，使用 `macos-15` 构建 arm64 DMG，手动运行会上传 Actions 成品且不会创建 GitHub Release。构建脚本在清除动态库环境变量后对冻结 `.app` 运行 SVG→PNG 探测，核对 arm64 并校验 DMG 载荷。统一验证运行在构建机的源码环境。仍需在原生 Apple Silicon 环境挂载 DMG、安装和启动，核对系统应用数据目录、签名与 Gatekeeper 行为，并以无 Homebrew 依赖的运行环境验证完整业务流程。已核对本地入口，远端分支是否可选尚未查证，本轮未触发构建。见 [发布工作流](../../.github/workflows/release.yml) 与 [macOS 构建脚本](../../build/build_macos.sh)。
