@@ -10323,7 +10323,11 @@ async def living_review_check_now(task_id: str,
                 "message_key": "living_review.source_conflict",
                 "params": {"source": requested_source, "database": database},
             })
-        query = query or str(record.get("query_text") or "").strip()
+        saved_query = str(record.get("query_text") or "").strip()
+        query = query or saved_query
+        if query != saved_query:
+            # 临时检索可借用条目的数据库，不能借用或推进条目的断点。
+            record = None
     if database == "eric":
         # 2.1.5 W4：ERIC 走 ID 差集（无日期窗口），不进入下方 PubMed 日期校验。
         return await _eric_check_now(app, info, record, payload, user, query,

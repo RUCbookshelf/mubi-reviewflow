@@ -961,6 +961,96 @@ class EndpointPins(unittest.TestCase):
         fetch.assert_called_once_with("cursor[tiab]", "2024-05-05")
         self.assertEqual(response.json()["since_date"], "2024-05-05")
 
+    def test_check_now_pubmed_override_uses_its_own_date(self):
+        from unittest import mock
+
+        from custom_backend import living_review_plugin as lr_plugin
+
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        saved = self.client.post(
+            endpoint + "/save-search", headers=self.auth,
+            json={"database": "pubmed", "query_string": "original[tiab]",
+                  "last_run_date": "2024-05-05", "total_hits_last": 0})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        strategy = saved.json()["search_records"][0]
+        other = self.client.post(
+            endpoint + "/save-search", headers=self.auth,
+            json={"database": "pubmed", "query_string": "temporary[tiab]",
+                  "last_run_date": "2024-07-07", "total_hits_last": 3})
+        self.assertEqual(other.status_code, 200, other.text)
+        records = other.json()["search_records"]
+        selection = {"strategy_id": strategy["strategy_id"],
+                     "query_string": "temporary[tiab]"}
+
+        with mock.patch.object(lr_plugin, "fetch_pubmed_updates", return_value=[]) as fetch:
+            missing_date = self.client.post(
+                endpoint + "/check-now", headers=self.auth, json=selection)
+            self.assertEqual(missing_date.status_code, 400, missing_date.text)
+            fetch.assert_not_called()
+            checked = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "since_date": "2024-01-01"})
+        self.assertEqual(checked.status_code, 200, checked.text)
+        fetch.assert_called_once_with("temporary[tiab]", "2024-01-01")
+        self.assertIsNone(checked.json()["strategy_id"])
+        self.assertEqual(checked.json()["search_records"], records)
+
+        with mock.patch.object(lr_plugin, "fetch_pubmed_updates", return_value=[]) as fetch:
+            matched = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={"query_string": "temporary[tiab]"})
+        self.assertEqual(matched.status_code, 200, matched.text)
+        fetch.assert_called_once_with("temporary[tiab]", "2024-07-07")
+
+    def test_check_now_eric_override_keeps_the_saved_scan_offset(self):
+        from unittest import mock
+
+        from custom_backend import eric_incremental_api as eric_inc
+
+        original = 'title:("original")'
+        temporary = 'title:("temporary")'
+        strategy = self._create(database="eric", query_text=original, subscribe=True)
+        other = self._create(database="eric", query_text=temporary, subscribe=True)
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        selection = {"strategy_id": strategy["id"]}
+
+        def snapshot(query, *, start):
+            return {"source": "eric", "endpoint": eric_inc.eric.ERIC_API_URL,
+                    "query": query, "total_hits": 10, "scanned": 1,
+                    "start": start, "limit": 1, "unstable": 0, "truncated": True,
+                    "remaining_hits": 9 - start, "scan_next": start + 1,
+                    "records": []}
+
+        with mock.patch.object(eric_inc, "fetch_eric_incremental", side_effect=snapshot) as fetch:
+            first = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "query_string": f" {original} "})
+            self.assertEqual(first.status_code, 200, first.text)
+            override = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "query_string": temporary})
+            self.assertEqual(override.status_code, 200, override.text)
+            preview = self.client.get(
+                endpoint + "/preview", headers=self.auth,
+                params={**selection, "query": temporary})
+            self.assertEqual(preview.status_code, 200, preview.text)
+            resumed = self.client.post(endpoint + "/check-now", headers=self.auth, json=selection)
+            self.assertEqual(resumed.status_code, 200, resumed.text)
+            matched = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={"source": "eric", "query_string": temporary})
+            self.assertEqual(matched.status_code, 200, matched.text)
+
+        self.assertEqual(fetch.call_args_list, [
+            mock.call(original, start=0), mock.call(temporary, start=0),
+            mock.call(temporary, start=1), mock.call(original, start=1),
+            mock.call(temporary, start=0),
+        ])
+        self.assertIsNone(override.json()["strategy_id"])
+        self.assertIsNone(preview.json()["strategy_id"])
+        self.assertEqual(override.json()["search_records"], first.json()["search_records"])
+        self.assertEqual(matched.json()["strategy_id"], other["id"])
+
     def test_check_now_old_path_matches_pubmed_only(self):
         """R3-P2：同文本的 embase 条目不得抢占旧客户端的 PubMed 检查。"""
         from unittest import mock
