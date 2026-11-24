@@ -127,8 +127,9 @@ class ReproductionApiTests(unittest.TestCase):
         # 因此精确期望 ``reproducible_pilot``（不再接受「晋升前后都成立」）。
         self.assertEqual("reproducible_pilot", payload["support_level"])
         self.assertEqual("verified", payload["verification"]["status"])
-        self.assertEqual("dl-normal.json",
-                         payload["verification"]["evidence_ref"].rsplit("/", 1)[-1])
+        # 终审建议 3：evidence_ref 只回文件名，不带仓库内相对路径。
+        self.assertEqual("dl-normal.json", payload["verification"]["evidence_ref"])
+        self.assertNotIn("/", payload["verification"]["evidence_ref"])
         self.assertEqual({"zero_cell_correction": "n/a", "smd_j": "n/a"},
                          payload["verification"]["shape"])
         self.assertTrue(payload["can_download"])
@@ -625,6 +626,9 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(200, replay.status_code, replay.text)
         self.assertEqual(stored["result"]["pooled_analysis"],
                          replay.json()["pooled_analysis"])
+        for key in ("pooled", "ci_low", "ci_high",
+                    "ci_analysis_low", "ci_analysis_high"):
+            self.assertEqual(stored["result"][key], replay.json()[key], key)
         # 改选层后再读同一 run_id：仍是保存结果（不重算）
         review_analysis.save_effect(self._screener_path(task), "s1", "C", "O", "T",
                                     "MD", 7.0, 0.3, "k1",
@@ -674,6 +678,107 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(409, bad.status_code)
         self.assertEqual("analysis_run_scope_mismatch",
                          bad.json()["detail"]["error_code"])
+
+    def test_report_run_id_is_frozen_when_library_changes(self):
+        """终审应修 1：report 回放是冻结的已保存运行，不重算当前库。
+
+        终审 M5 变异（回放处 ``dict(run["result"])`` 换成 ``synthesize(...)``）
+        曾让全部旧用例仍绿：既有用例都在「保存后库未变」场景下断言，重算与
+        保存值恰好相等，区分不了两种实现。本用例把「保存 → 改库 → 回放逐字
+        等于保存值、且不等于当前库重算」钉成回归红线。tex 报告是纯文本且无
+        生成时间戳，可做字节级比较。
+        """
+        task = self._new_task(self.owner, "irl2-report-frozen")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        saved = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
+                                headers=self.owner["headers"]).json()["result"]
+        params = {**SPEC, "format": "tex", "run_id": run_id}
+        frozen = self.client.get(f"/api/tasks/{task}/analysis/report",
+                                 params=params, headers=self.owner["headers"])
+        self.assertEqual(200, frozen.status_code, frozen.text)
+        # 改库：s1 的效应值换掉，保存值与当前库重算从此分道扬镳。
+        review_analysis.save_effect(self._screener_path(task), "s1", "C", "O", "T",
+                                    "MD", 7.0, 0.3, "k1",
+                                    {"effect_direction": "first_vs_second"},
+                                    entry_method="manual")
+        replay = self.client.get(f"/api/tasks/{task}/analysis/report",
+                                 params=params, headers=self.owner["headers"])
+        self.assertEqual(200, replay.status_code, replay.text)
+        # 冻结：回放与改库前逐字节相同（pooled / CI 等全部取自保存结果）。
+        self.assertEqual(frozen.content, replay.content)
+        text = replay.content.decode("utf-8").replace(r"\allowbreak{}", "")
+        self.assertIn(f"Pooled estimate & {float(saved['pooled']):.4g}", text)
+        # tex 里 % 被转义成 \%（_latex_escape）。
+        self.assertIn(f"95\\% CI & {float(saved['ci_low']):.4g} to "
+                      f"{float(saved['ci_high']):.4g}", text)
+        # 且确实不等于按当前库重算的值（变异落地时这里必红）。
+        recalculated = self.client.get(
+            f"/api/tasks/{task}/analysis/report",
+            params={**SPEC, "format": "tex"}, headers=self.owner["headers"])
+        self.assertEqual(200, recalculated.status_code, recalculated.text)
+        self.assertNotEqual(recalculated.content, replay.content)
+        recalc = self.client.get(f"/api/tasks/{task}/analysis/synthesis",
+                                 params=SPEC, headers=self.owner["headers"]).json()
+        self.assertNotEqual(saved["pooled"], recalc["pooled"])
+        recalc_text = (recalculated.content.decode("utf-8")
+                       .replace(r"\allowbreak{}", ""))
+        self.assertIn(f"Pooled estimate & {float(recalc['pooled']):.4g}", recalc_text)
+        self.assertNotIn(f"Pooled estimate & {float(saved['pooled']):.4g}",
+                         recalc_text)
+
+    def test_preview_and_bundle_are_frozen_when_library_changes(self):
+        """终审应修 1（复算侧）：预览与 ZIP 同样只回放保存的那次运行。
+
+        改库后预览响应逐字节不变；ZIP 逐成员不变（掩掉 manifest 的
+        ``generated_at``）；``pilot_result.json`` 逐字保留保存的 pooled / CI；
+        ``analysis_input.csv`` 与保存快照一致，而与按当前库新跑的运行不同
+        （保证「冻结」不是恒真：改动在新运行里可见）。
+        """
+        task = self._new_task(self.owner, "irl2-handoff-frozen")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        saved = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
+                                headers=self.owner["headers"]).json()["result"]
+        preview_before = self._preview(task, run_id, self.owner)
+        bundle_before = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, preview_before.status_code, preview_before.text)
+        self.assertEqual(200, bundle_before.status_code, bundle_before.text)
+        review_analysis.save_effect(self._screener_path(task), "s1", "C", "O", "T",
+                                    "MD", 7.0, 0.3, "k1",
+                                    {"effect_direction": "first_vs_second"},
+                                    entry_method="manual")
+        preview_after = self._preview(task, run_id, self.owner)
+        bundle_after = self._bundle(task, run_id, self.owner)
+        # 预览：响应字节冻结（预览载荷不含请求时时间戳）。
+        self.assertEqual(preview_before.content, preview_after.content)
+        # ZIP：逐成员冻结（只掩 manifest.json 的 generated_at 这一已知差异源）。
+        with zipfile.ZipFile(io.BytesIO(bundle_before.content)) as first, \
+                zipfile.ZipFile(io.BytesIO(bundle_after.content)) as second:
+            self.assertEqual(sorted(first.namelist()), sorted(second.namelist()))
+            for name in first.namelist():
+                self.assertEqual(
+                    self._normalize_member(name, first.read(name), run_id),
+                    self._normalize_member(name, second.read(name), run_id),
+                    f"{name} changed after the library moved on")
+            pilot = json.loads(second.read("pilot_result.json"))["reviewflow_result"]
+            for key in ("pooled_analysis", "ci_analysis_low", "ci_analysis_high"):
+                self.assertEqual(saved[key], pilot[key], key)
+            self.assertEqual(saved["effects"], pilot["effects"])
+            replay_input = second.read("analysis_input.csv")
+        # 冻结不是恒真：按当前库新跑的运行能看到改动。
+        new_run_id = self._create_run(task, self.owner)
+        self.assertNotEqual(run_id, new_run_id)
+        self.assertNotEqual(
+            preview_before.content,
+            self._preview(task, new_run_id, self.owner).content)
+        with zipfile.ZipFile(io.BytesIO(
+                self._bundle(task, new_run_id, self.owner).content)) as fresh:
+            self.assertNotEqual(replay_input, fresh.read("analysis_input.csv"))
+            fresh_pilot = json.loads(
+                fresh.read("pilot_result.json"))["reviewflow_result"]
+        self.assertNotEqual(saved["pooled_analysis"],
+                            fresh_pilot["pooled_analysis"])
 
     def test_report_without_run_id_is_unchanged(self):
         """回归：不传 run_id 时沿用既有的重算+当前标签路径。"""
