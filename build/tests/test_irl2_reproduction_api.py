@@ -449,6 +449,61 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual(MAX_EFFECTS, detail["params"]["limit_effects"])
         self.assertEqual(MAX_EFFECTS + 1, detail["params"]["total_effects"])
 
+    def test_exactly_max_effects_is_downloadable(self):
+        """边界：恰好 ``MAX_EFFECTS`` 行（合成行，不起 R）必须可预览且可下载。"""
+        from coscreen.reproduction import MAX_EFFECTS
+        task = self._new_task(self.owner, "irl2-edge")
+        seeded = self._seed(task, self.owner)
+        effects = [dict(result_id=str(i), study_id="s1", source_key="k1",
+                        measure="MD", estimate=1.0, se=0.2,
+                        comparison="C", outcome="O", timepoint="T")
+                   for i in range(MAX_EFFECTS)]
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            run_id = save_analysis_run(
+                conn, dict(SPEC, project_id=task),
+                {"effects": effects, "n_effects": len(effects)},
+                {"pooled_analysis": 1.0, "ci_analysis_low": 0.5,
+                 "ci_analysis_high": 1.5}, "2.1.5")
+        preview = self._preview(task, run_id, self.owner)
+        self.assertEqual(200, preview.status_code, preview.text[:400])
+        self.assertEqual(MAX_EFFECTS, preview.json()["analysis"]["n_effects"])
+        bundle = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, bundle.status_code, bundle.text[:400])
+        with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+            rows = archive.read("analysis_input.csv").decode("utf-8-sig").splitlines()
+        self.assertEqual(MAX_EFFECTS + 1, len(rows))  # 含表头
+
+    def test_bundle_over_size_limit_is_structured_413(self):
+        """边界：包体超过 8 MiB → 结构化 413（``limit_bytes``/``total_bytes``）。"""
+        from coscreen.reproduction import MAX_EFFECTS
+        from coscreen.reproduction_bundle import MAX_BUNDLE_BYTES
+        task = self._new_task(self.owner, "irl2-fat")
+        seeded = self._seed(task, self.owner)
+        # 每行的额外输入字段原样进 ``source_inputs.csv``，用它把包体撑过 8 MiB。
+        padding = "p" * 4600
+        effects = [dict(result_id=str(i), study_id="s1", source_key="k1",
+                        measure="MD", estimate=1.0, se=0.2,
+                        comparison="C", outcome="O", timepoint="T",
+                        input_data={"effect_direction": "first_vs_second",
+                                    "padding_note": padding})
+                   for i in range(MAX_EFFECTS)]
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            run_id = save_analysis_run(
+                conn, dict(SPEC, project_id=task),
+                {"effects": effects, "n_effects": len(effects)},
+                {"pooled_analysis": 1.0, "ci_analysis_low": 0.5,
+                 "ci_analysis_high": 1.5}, "2.1.5")
+        preview = self._preview(task, run_id, self.owner)
+        self.assertEqual(200, preview.status_code, preview.text[:400])
+        response = self._bundle(task, run_id, self.owner)
+        self.assertEqual(413, response.status_code)
+        detail = response.json()["detail"]
+        self.assertEqual("analysis_reproduction_too_large", detail["error_code"])
+        self.assertEqual(MAX_BUNDLE_BYTES, detail["params"]["limit_bytes"])
+        self.assertGreater(detail["params"]["total_bytes"], MAX_BUNDLE_BYTES)
+        # 拒绝是结构化的 JSON 信封，不是半个 ZIP。
+        self.assertNotEqual("application/zip", response.headers.get("content-type"))
+
     # -- bundle -------------------------------------------------------------
     def test_bundle_headers_and_contents(self):
         task = self._new_task(self.owner, "irl2-bundle")

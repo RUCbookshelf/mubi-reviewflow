@@ -429,6 +429,43 @@ class DeterministicZipTests(unittest.TestCase):
             build_bundle({"big.bin": b"x" * 4096}, limit_bytes=128)
         self.assertGreater(ctx.exception.total_bytes, ctx.exception.limit_bytes)
 
+    def test_limit_boundary_is_inclusive(self):
+        """临界值：恰好等于上限可通过，超出一个字节即拒绝（不做截断）。"""
+        # 先测出这套输入在不限流时的实际 ZIP 字节数。
+        payload = build_bundle({"a.txt": b"alpha", "b.txt": b"beta"})
+        exact = len(payload)
+        self.assertEqual(payload, build_bundle({"a.txt": b"alpha", "b.txt": b"beta"},
+                                               limit_bytes=exact))
+        with self.assertRaises(BundleTooLarge) as ctx:
+            build_bundle({"a.txt": b"alpha", "b.txt": b"beta"}, limit_bytes=exact - 1)
+        self.assertEqual(exact, ctx.exception.total_bytes)
+        self.assertEqual(exact - 1, ctx.exception.limit_bytes)
+
+    def test_default_limit_boundary_around_eight_mebibytes(self):
+        """默认 8 MiB 的临界行为：略小于上限可通过、略大于上限被拒绝。"""
+        # ZIP 条目头开销约 100 字节/条；用单条目把总长推到上限两侧。
+        under = build_bundle({"blob.bin": b"\0" * (MAX_BUNDLE_BYTES - 4096)})
+        self.assertLessEqual(len(under), MAX_BUNDLE_BYTES)
+        over_blob = b"\0" * (MAX_BUNDLE_BYTES + 4096)
+        with self.assertRaises(BundleTooLarge) as ctx:
+            build_bundle({"blob.bin": over_blob})
+        self.assertEqual(MAX_BUNDLE_BYTES, ctx.exception.limit_bytes)
+        self.assertGreater(ctx.exception.total_bytes, MAX_BUNDLE_BYTES)
+
+    def test_default_limit_is_eight_mebibytes(self):
+        self.assertEqual(8 * 1024 * 1024, MAX_BUNDLE_BYTES)
+
+    def test_path_escape_rejected(self):
+        for bad in ("../evil.txt", "/abs.txt", "a/../../b", "C:/evil.txt", "c:\\evil.txt",
+                    "README.md:stream"):
+            with self.assertRaises(ValueError, msg=bad):
+                build_bundle({bad: b"x"})
+
+    def test_non_bytes_rejected(self):
+        with self.assertRaises(TypeError):
+            build_bundle({"a.txt": "text"})
+
+
 class MutationGuardTests(_DbCase):
     """T2-A 复审变异实验 M1–M4b 的钉子。
 
