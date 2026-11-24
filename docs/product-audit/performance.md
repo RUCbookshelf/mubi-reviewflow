@@ -80,3 +80,16 @@ Linux 成品摘要和验证日志见 `out/product-audit/final-packaging/cedf66b1
 生产提交 `586655c` 的 Linux x64 AppImage 为 177,908,216 字节，SHA-256 为 `f7b43679662032ba6f68975e547cfb555f30e781a81fe1c1bce13bbb9b466608`。断网成品通过功能矩阵、跨秒重复保存关键词设置、2.1.5 旧包 PDF 恢复及团队历史包导入。冻结内容有 313 个应用文件及 173 个冻结项。证据见 `out/product-audit/final-packaging/586655cfcb8dba40596f2f1483ca298654249cef/resume/linux/`。
 
 同一提交的 Windows x64 安装包为 218,666,827 字节，SHA-256 为 `ef8516d40a1401aecd719baeccb604010a089faa035c70f1517821cd3ccbfcf9`。从官方解包工具提取后，493 个应用文件与候选匹配，真实运行时通过跨秒重复保存、旧包恢复和离线修复。Windows 证据见 `out/product-audit/timed-20261122-0500/windows-586655c/acceptance.md`。图形安装与卸载、修复对话框与修复后启动，以及原生 macOS arm64 仍待验收。
+
+## PDF 阅读与 Office 导出配对复测
+
+同一台 Windows 主机、相同依赖和 Chromium 151.0.7922.34 上比较干净检出的 `b1e9d01` 和 `6792821`。全量回归结束后，三对样本交错运行。每次启动独立应用与 Chromium，使用含文字及图形的 12 页固定 PDF。记录从进入复筛页到首张画布与文本层同时可见的时间，以及后端 Python 进程的峰值工作集。Word 与 PowerPoint 用相同的 24 条合成效应量调用实际导出器，每进程每种格式生成七次，首次与重复导出分开记录。每次输出校验 Office 包结构，各次合并估计及置信区间完全一致。
+
+| 指标 | `b1e9d01` 中位数 | `6792821` 中位数 |
+|---|---:|---:|
+| PDF 首张画布与文字 | 1,168.2 ms | 1,070.9 ms |
+| 阅读场景后端峰值工作集 | 201.8 MiB | 201.4 MiB |
+| Word 重复导出 | 102.2 ms | 106.3 ms |
+| PowerPoint 重复导出 | 217.9 ms | 217.9 ms |
+
+PDF 首屏有两对变快、一对变慢。Word 中位数增加约 4%，PowerPoint 和该场景后端内存接近。该轮覆盖 Windows 源码环境、一个 PDF 和一种统计输入。浏览器进程内存及最终成品仍需单独测量。原始样本、输入摘要及工具位于 `out/product-audit/resumed-20261124/paired-reader-office-6792821.json` 所在目录。
