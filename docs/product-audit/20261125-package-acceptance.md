@@ -96,3 +96,15 @@ PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不�
 
 - Windows 当前主机为 Windows 11 家庭中文版，build 26200。本地未找到可直接使用的 Sandbox、Hyper-V、VMware 或 VirtualBox 测试机。DISM 查询返回 740，Windows 功能的启用状态尚未核验。已独立重算上述 `9ea6ca2` 安装包的 SHA-256。后续在干净 x64 图形主机上用普通用户走安装向导，检查默认路径、开始菜单、系统应用注册、安装标记、首次启动、账号注册与重新登录。应用仍在运行时执行卸载，检查进程、快捷方式和安装目录的清理，再安装后验证数据目录和任务保留。桌面快捷方式、旧版升级和修复入口各自记录结果。上述图形操作尚未执行。
 - 本地工作流在 `5fb2cf8` 提供手动触发入口，使用 `macos-15` 构建 arm64 DMG，手动运行会上传 Actions 成品且不会创建 GitHub Release。构建脚本在清除动态库环境变量后对冻结 `.app` 运行 SVG→PNG 探测，核对 arm64 并校验 DMG 载荷。统一验证运行在构建机的源码环境。仍需在原生 Apple Silicon 环境挂载 DMG、安装和启动，核对系统应用数据目录、签名与 Gatekeeper 行为，并以无 Homebrew 依赖的运行环境验证完整业务流程。已核对本地入口，远端分支是否可选尚未查证，本轮未触发构建。见 [发布工作流](../../.github/workflows/release.yml) 与 [macOS 构建脚本](../../build/build_macos.sh)。
+
+## Windows 字体优化后成品
+
+`cb224f7` 的 Windows 试制包为 217,899,405 字节，SHA-256 为 `14c2ca85e05b211eafde38331febd2826cb34d54b92c8854953c1fa38dde6850`。使用同一经过验收的 `9ea6ca2` 运行时与应用暂存，复制两个提交间更改的前端内容后由 Inno Setup 6.7.3 重新编译。相同运行时的 TTF 对照包为 218,671,001 字节。压缩下载少 771,596 字节，展开应用少 9,073,688 字节。干净检出的标准成品检查比对 493 份应用文件，通过。
+
+使用解包运行时和 Chromium 复验字体直接选择、组合回退和刷新恢复。常规工作流覆盖启动、事件流、导入更名溯源、去重、筛选、主动学习排序、PDF、效应存储、DOCX、PPTX、轨迹 PNG、六种异常剂量数据、旧任务包和字段身份恢复。离线修复成功生成独立依赖目录。干净 Windows 图形安装与卸载仍待主机。安装包位于 `D:/r25fontp/final.exe`，结果见 `out/product-audit/resumed-20261125/font-footprint/windows-cb224f7/`。
+
+## Linux 字体优化后成品
+
+`cb224f7` 的 Linux x64 AppImage 为 157,223,416 字节，SHA-256 为 `fa796c1adee690833cec588df0915a5f7e5f3f12f2bca9202617218a9248e877`。从已验证的 `8cbc75a` AppDir 重包，继续使用相同的冻结启动器。对比另外 3,562 个文件及符号链接，内容摘要或链接目标一致。字体、清单、加载脚本和页面均与目标 Git 对象一致。相比 159,754,744 字节的来源 AppImage，下载少 2,531,328 字节，约 1.58%。本次复用既有冻结成果。
+
+实际 AppImage 在只有环回接口的隔离环境启动，HTTP 返回新 WOFF2 和对应前端文件。旧 TTF 路径返回 404。复验启动、导入及去重、筛选、排序、PDF、效应量、DOCX、PPTX、轨迹 PNG、字段身份和旧包恢复。屏蔽宿主标准 Cairo 库后栅格化仍通过，测试环境保留其他宿主库。成品及日志在 `D:/rf-audit-validation-5fb2cf8/linux-cb224f7/`，摘要归档在 `out/product-audit/resumed-20261125/linux-cb224f7/`。
