@@ -1421,15 +1421,13 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 结构化 409 拒绝（预检与导入两个入口共用本函数，口径唯一）。
         min_reader = _manifest_version_field(manifest, "min_reader")
         data_version = _manifest_version_field(manifest, "data_version")
-        # D1-64：有效最低读取器 = max(min_reader 缺省 1, data_version 缺省 1)。
-        # 声明了 data_version 达到当前读取器版本却完全不声明 min_reader 的
-        # 清单，无法如实表达「按定义需要读取器 2」，按损坏/篡改清单
-        # fail-closed 拒绝（正式导出恒写两字段，不受影响；两字段皆缺的
-        # 旧包 → 均按 1，照常接受）。
-        min_reader_missing = "min_reader" not in manifest
+        # D1-64（裁定定稿，纯 max 语义）：有效最低读取器 =
+        # max(min_reader 缺省 1, data_version 缺省 1)，不超过当前读取器
+        # 版本即接受（读取器够新却报「需要更新的读取器」是错误提示）。
+        # 两字段皆缺的旧包 → 均按 1，照常接受；省略声明的形态不可能由
+        # 本程序导出产生，不另设拒绝规则。
         min_reader = max(min_reader, data_version)
-        if min_reader > PACKAGE_READER_VERSION or (
-                min_reader_missing and data_version >= PACKAGE_READER_VERSION):
+        if min_reader > PACKAGE_READER_VERSION:
             raise TaskPackageError("package_requires_newer_reader", status=409,
                                    params={"min_reader": min_reader,
                                            "reader_version": PACKAGE_READER_VERSION})

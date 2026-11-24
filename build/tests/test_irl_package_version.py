@@ -18,8 +18,9 @@
 
 复审整改（D1-63/D1-64）：``workflow_migrations.version`` 非整数 → 该成员
 版本列表如实 null，导出/预览/导入全程不 500；有效最低读取器 =
-``max(min_reader 缺省 1, data_version 缺省 1)``（dv=2 缺 min_reader 必须
-409）；``absent`` 布局补断言；零写入断言升级为 ``tasks_root`` 全树
+``max(min_reader 缺省 1, data_version 缺省 1)``，不超过当前读取器版本即
+接受（dv=2 缺 min_reader → 接受、dv=3 缺 min_reader → 409）；
+``absent`` 布局补断言；零写入断言升级为 ``tasks_root`` 全树
 ``(相对路径, mtime_ns)`` 快照比较。
 
 全部合成数据、隔离临时目录、真实 HTTP 端点与真实 SQLite 断言。
@@ -387,10 +388,10 @@ class RoundtripAndGateTests(Base):
                      if p.name.startswith(".import-")]
         self.assertEqual(leftovers, [], "不得留下导入临时目录")
 
-    def test_data_version_two_without_min_reader_is_rejected(self):
-        """D1-64：声明 dv=2 却缺 min_reader 的包不得被「缺省按 1」放行。"""
+    def test_data_version_two_without_min_reader_is_accepted(self):
+        """D1-64（纯 max）：dv=2 缺 min_reader → 有效门槛 2 ≤ 读取器 2 → 接受。"""
         self.new_task()
-        self.make_composite()
+        self.make_composite(two_studies=True)
         payload = self.export_package()
 
         def strip_min_reader(manifest):
@@ -398,12 +399,30 @@ class RoundtripAndGateTests(Base):
 
         sneaky = rezip(payload, strip_min_reader)
         self.assertEqual(zip_manifest(sneaky)["data_version"], 2)
+        imported = self.import_package(sneaky)
+        self.assertEqual(imported.status_code, 200, imported.text)
+        new_db = (tasks_mod.tasks_root(DATA_DIR) / imported.json()["task_id"]
+                  / f"{self.owner_slug}.db")
+        self.assertEqual(pk_columns(new_db), ["study_id", "zotero_key"],
+                         "复合布局必须原样保留")
+
+    def test_data_version_three_without_min_reader_is_rejected(self):
+        """D1-64（纯 max）：dv=3 缺 min_reader → 有效门槛 3 > 读取器 2 → 409。"""
+        self.new_task()
+        self.make_composite()
+        payload = self.export_package()
+
+        def bump_and_strip(manifest):
+            manifest["data_version"] = 3
+            manifest.pop("min_reader", None)
+
+        sneaky = rezip(payload, bump_and_strip)
         before = self.task_tree_snapshot()
         rejected = self.import_package(sneaky)
         self.assertEqual(rejected.status_code, 409, rejected.text)
         detail = rejected.json()["detail"]
         self.assertEqual(detail["error_code"], "package_requires_newer_reader")
-        self.assertEqual(detail["params"], {"min_reader": 2, "reader_version": 2})
+        self.assertEqual(detail["params"], {"min_reader": 3, "reader_version": 2})
         self.assertEqual(self.task_tree_snapshot(), before,
                          "409 拒绝时目标目录零写入（全树快照）")
 
