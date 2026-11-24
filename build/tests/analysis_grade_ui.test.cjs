@@ -217,3 +217,37 @@ test('GRADE failed saves and changes typed during a successful save remain guard
   assert.equal(env.drafts.get('grade').dirty(),true);
   assert.equal(JSON.parse([...env.storage.values()][0]).note,'After');
 });
+
+test('GRADE displays partial and missing risk assessment coverage', async () => {
+  const original = signals.rob;
+  translations.set('appraisal.risk_coverage', '{0} of {1} selected studies evaluated; interpret with care.');
+  try {
+    for (const available of [true, false]) {
+      signals.rob = {available, reason: 'No assessment', rule: 'some_high_risk_studies',
+        n_rated_studies: available ? 1 : 0, n_selected_studies: 2, coverage_complete: false};
+      const env = makeEnv();
+      env.emit('analysis-loaded'); await settle();
+      env.click('自动建议'); await settle();
+      env.switchLanguage();
+      const expected = available ? '1 of 2' : '0 of 2';
+      assert.ok(rationale(env.row()).textContent.includes(expected));
+      assert.ok(riskTooltip(env.row()).title.includes(expected));
+    }
+  } finally {
+    signals.rob = original;
+    translations.delete('appraisal.risk_coverage');
+  }
+});
+
+test('GRADE coverage has a registered translation and both counts in all locales', () => {
+  let entries;
+  const locale = fs.readFileSync(path.join(__dirname, '../../custom_frontend/assessment_tables_locale.js'), 'utf8');
+  vm.runInNewContext(locale, {RFLang: {register(rows) { entries = rows; }}});
+  const row = entries.find(entry => entry.aliases.includes('appraisal.risk_coverage'));
+  assert.ok(row);
+  assert.equal(row.length, 10);
+  for (const translation of row) {
+    assert.match(translation, /\{0\}/);
+    assert.match(translation, /\{1\}/);
+  }
+});

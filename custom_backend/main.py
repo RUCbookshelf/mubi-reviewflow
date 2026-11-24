@@ -9020,10 +9020,11 @@ def _grade_levels(body: 'GradeAssessmentIn') -> tuple[dict, dict | None]:
 
 
 def _grade_latest_rob_counts(db: Path, comparison: str, outcome: str,
-                             timepoint: str) -> dict | None:
+                             timepoint: str, selected_study_ids: set[str]) -> dict | None:
     """按研究聚合 RoB overall（每研究取最新一条判定）→ overall_counts；无数据 None。"""
     rows = [row for row in analysis_mod.list_rob(db, outcome=outcome)
-            if row['timepoint'] == timepoint and row['comparison'] in ('', comparison)]
+            if row['timepoint'] == timepoint and row['comparison'] in ('', comparison)
+            and row['study_id'] in selected_study_ids]
     if not rows:
         return None
     latest: dict[str, dict] = {}
@@ -9097,14 +9098,29 @@ def grade_auto_suggest(task_id: str,
         publication_bias = None
     heterogeneity = {"i2_percent": synthesis["i2_percent"], "tau2": synthesis.get("tau2"),
                      "q_p": synthesis.get("q_p")}
+    selected_study_ids = set(synthesis['study_ids'])
+    rob_assessment = _grade_latest_rob_counts(db, comparison, outcome, timepoint,
+                                              selected_study_ids)
     try:
         suggestion = grade_assessor.assess_grade(
             initial_design=initial_design,
-            rob_assessment=_grade_latest_rob_counts(db, comparison, outcome, timepoint),
+            rob_assessment=rob_assessment,
             heterogeneity=heterogeneity, imprecision=imprecision,
             publication_bias=publication_bias)
     except ValueError as exc:
         raise _bad(exc) from exc
+    rated = sum(rob_assessment['overall_counts'].values()) if rob_assessment else 0
+    unrated = len(selected_study_ids) - rated
+    suggestion['signal_sources']['rob'].update({
+        'n_selected_studies': len(selected_study_ids),
+        'n_rated_studies': rated,
+        'n_unrated_studies': unrated,
+        'coverage_complete': unrated == 0,
+    })
+    if unrated:
+        suggestion['warnings'].append(
+            f"偏倚风险评价仅覆盖 {rated}/{len(selected_study_ids)} 项已选研究；"
+            "未评价研究未计入建议，请人工确认。")
     suggestion["synthesis"] = {
         "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
         "measure": measure, "model": model, "ci_method": synthesis["ci_method"],

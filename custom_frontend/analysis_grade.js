@@ -381,8 +381,12 @@
     /* ---- 推导依据格式化（signal_sources：规则 + 关键数字；纯本地展示） ---- */
     function formatSignal(factor, signal) {
       if (!signal || typeof signal !== 'object') return T('{0}：无信号。', T(FACTOR_LABELS[factor]));
+      const coverage = factor === 'rob' && signal.coverage_complete === false &&
+        Number.isInteger(signal.n_rated_studies) && Number.isInteger(signal.n_selected_studies)
+        ? T('appraisal.risk_coverage', signal.n_rated_studies, signal.n_selected_studies) : '';
       if (signal.available === false) {
-        return T('{0}：{1}', T(FACTOR_LABELS[factor]), T(String(signal.reason || '无数据，需人工判断')));
+        const reason = T(String(signal.reason || '无数据，需人工判断'));
+        return T('{0}：{1}', T(FACTOR_LABELS[factor]), [reason, coverage].filter(Boolean).join(' · '));
       }
       const parts = [];
       const rules={majority_high_risk:'polish.rule_majority_high',some_high_risk_studies:'polish.rule_some_high',no_high_risk_studies:'polish.rule_no_high',i2_below_50:'polish.rule_i2_low',i2_above_75:'polish.rule_i2_high',i2_50_75_conservative:'polish.rule_i2_mid'};
@@ -392,6 +396,7 @@
         if (k === 'available' || k === 'rule' || v === null || v === undefined || v === '') continue;
         if(fields[k])parts.push(T(fields[k]) + ': ' + (typeof v === 'number' ? fmtNum(v) : String(v)));
       }
+      if (coverage) parts.push(coverage);
       return T('{0}：{1}', T(FACTOR_LABELS[factor]), parts.join(' · ') || T('可用'));
     }
 
