@@ -723,7 +723,9 @@ def register_review_import_routes(app, require_user, **dependencies):
                     store.batch_summary(conn,batch_id)
                 except KeyError as exc:
                     translate(exc)
-                rows=conn.execute('''SELECT m.file_index,r.* FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
+                rows=conn.execute('''SELECT m.file_index,r.*,COALESCE(f.filename,r.filename) AS batch_filename
+                    FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
+                    LEFT JOIN workflow_import_files f ON f.batch_id=m.batch_id AND f.file_index=m.file_index
                     WHERE m.batch_id=? ORDER BY m.file_index,r.row_index''',(batch_id,)).fetchall()
                 output=io.StringIO(newline='')
                 fields=['batch_id','file_index','record_id','source_id','filename','digest','row_index','incoming_key','staged_key',
@@ -733,7 +735,8 @@ def register_review_import_routes(app, require_user, **dependencies):
                 for row in rows:
                     public=store.public_record(conn,dict(row))
                     data={field:row[field] for field in fields if field in row.keys()}
-                    data.update(batch_id=batch_id,record_id=row['id'],candidate_statuses=store.dumps(public['candidate_statuses']),
+                    data.update(batch_id=batch_id,record_id=row['id'],filename=row['batch_filename'],
+                                candidate_statuses=store.dumps(public['candidate_statuses']),
                                 metadata_action=public['metadata']['action'] if public['metadata'] else '')
                     # Prevent spreadsheet formula execution while preserving exact
                     # originals in the JSON column and archived source bytes.
