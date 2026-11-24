@@ -81,3 +81,13 @@ WSL Ubuntu 使用 `42da67f` 的源码和运行依赖，通过隔离的 systemd �
 `65d7c7e` 从提交归档重新构建，Linux x64 AppImage 为 166,644,216 字节，SHA-256 为 `a7d063064b90db4a712c6664d1a555904ffdf8ed734bbab8ef40023c42cbd38c`。在断网容器复验 Cairo 栅格化、常规工作流、旧包恢复，并通过成品 HTTP 验证六种异常存储值下的曲线列表、线性合成、非线性合成及 CSV 导出。CSV 保留被排除的记录编号和参与计算的研究来源定位。此成品早于 `9ea6ca2` 的图表提示修补。
 
 成品位于 `D:/rf-audit-task-visibility-20261125/65d7c7e/ReviewFlow-x86_64.AppImage`。构建、校验和及原始日志存于 `out/product-audit/resumed-20261125/analysis-read-and-grouping/linux-65d7c7e/`。
+
+`9ea6ca2` 的 Windows x64 安装包为 218,667,546 字节，SHA-256 为 `1b191f18b6b96d93b1c5010fd686d07ba0bc0e411474ea1c680c4608c61e787a`。展开文件为 594,750,935 字节。应用文件清单比对 493 项通过。安装包内的运行时走通相同的六种异常、正常工作流、旧包恢复及离线依赖修复。校验脚本的最后一步因子进程中找不到 `Get-FileHash` 退出，随后在父进程独立计算 SHA-256、统计展开字节并核对各验收步骤退出码。干净 Windows 系统的图形安装、注册与卸载仍未实测。
+
+安装包位于 `D:/rf-audit-windows-9ea6ca2/build/Output/ReviewFlow-Setup-x64.exe`，原始记录在 `out/product-audit/resumed-20261125/analysis-read-and-grouping/windows-9ea6ca2/`。
+
+## Linux 冻结模块裁剪复验
+
+`8cbc75a` 的 AppImage 为 159,754,744 字节，SHA-256 为 `23f4062580dfdf765d2248495c2074f3ea181b005a50fd7d137ec87befe1afb9`。从 AppImage 读出启动器并与 AppDir 的对应文件核对，确认已去除 1,115 个 pandas 测试模块。绘图模块已显式保留，其余冻结 Python 模块名与 `65d7c7e` 一致。断网成品再次通过栅格化、常规工作流、旧包恢复和六种剂量反应异常场景。
+
+PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不到模块的诊断。构建退出码为 0，成品已通过上述验证。成品位于 `D:/rf-audit-task-visibility-20261125/8cbc75a/ReviewFlow-x86_64.AppImage`，清单与日志在 `out/product-audit/resumed-20261125/analysis-read-and-grouping/linux-8cbc75a/`。
