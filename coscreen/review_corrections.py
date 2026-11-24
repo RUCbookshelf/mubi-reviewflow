@@ -1758,14 +1758,15 @@ def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
                                    study_ids, report_ids) -> dict:
     """跨库列出受影响的运行。
 
-    返回 ``{'hits': {库路径: [run_id...]}, 'unavailable': [{path, code}]}``：
+    返回 ``{'hits': {库路径: [run_id...]}, 'unavailable': [{library, code}]}``：
 
-    * ``hits``：命中运行的库及其 run_id（D1-44：依赖表在**运行所在的库**；
-      研究/报告的命中判据在读取时经**属主库的 aliases** 解析，合并后的源研究
-      id 归到目标）；
+    * ``hits``：命中运行的库（**内部用绝对路径作键**，不对外序列化）及其 run_id
+      （D1-44：依赖表在**运行所在的库**；研究/报告的命中判据在读取时经**属主库的
+      aliases** 解析，合并后的源研究 id 归到目标）；
     * ``unavailable``：**读扫描失败**的库（扫描期 ``sqlite3.Error``/``OSError``）
-      逐条记 ``{'path', 'code': 'library_unreadable'}``——D1-32 口径：读失败是
-      **未知**，不得当作「没有命中」。缺依赖表（旧库）不算失败（空集即真实空）。
+      逐条记 ``{'library': 库文件名, 'code': 'library_unreadable'}``——D1-32 口径：
+      读失败是**未知**，不得当作「没有命中」。**D1-78**：对外只用库文件名（相对
+      任务目录），绝不暴露服务器绝对路径。缺依赖表（旧库）不算失败（空集即真实空）。
     """
     studies = {str(s) for s in study_ids}
     reports = {str(r) for r in report_ids}
@@ -1786,7 +1787,7 @@ def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
                             'SELECT run_id,report_id,study_id '
                             'FROM analysis_run_report_dependencies').fetchall()
                 except (sqlite3.Error, OSError):
-                    unavailable.append({'path': str(path),
+                    unavailable.append({'library': Path(path).name,
                                         'code': 'library_unreadable'})
                     continue
                 hits = sorted({run_id for run_id, report_id, dep_study in rows
@@ -1798,7 +1799,7 @@ def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
     except (sqlite3.Error, OSError):
         # 属主库本身不可读：所有命中判据未知（含 aliases 解析）。
         return {'hits': out,
-                'unavailable': [{'path': str(owner_db),
+                'unavailable': [{'library': Path(owner_db).name,
                                  'code': 'library_unreadable'}, *unavailable]}
     return {'hits': out, 'unavailable': unavailable}
 
@@ -1813,9 +1814,10 @@ def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
     行**就地**用该连接标记（避免对同一文件再开写连接造成自锁）；其余库各开
     独立写事务。不改写依赖行、不动 ``analysis_runs``。
 
-    返回结构化结果（M-1，供回执与操作记录透传，禁止静默）：
+    返回结构化结果（M-1，供回执与操作记录透传，禁止静默；**D1-78** 对外只用
+    库文件名、绝不暴露绝对路径）：
 
-    * ``{'marked': {库路径: 本次新标记数}, 'unavailable': [{path, code}]}``；
+    * ``{'marked': {库文件名: 本次新标记数}, 'unavailable': [{library, code}]}``；
     * ``code``：读扫描失败 ``library_unreadable``，写标记失败 ``library_locked``
       （锁/写事务失败）；两者与「无命中 0 行」区分开；
     * 缺复核状态表（旧库）跳过并计入 0（真实空，不是失败）。
@@ -1826,24 +1828,25 @@ def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
     scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
     unavailable.extend(scan['unavailable'])
     for path, run_ids in scan['hits'].items():
+        library = Path(path).name
         try:
             if current is not None and Path(path).resolve() == current and conn is not None:
                 if not workflow.has_table(conn, 'analysis_run_review_status'):
-                    marked[path] = 0
+                    marked[library] = 0
                     continue
-                marked[path] = _mark_runs_requires_review(
+                marked[library] = _mark_runs_requires_review(
                     conn, run_ids, operation_id=operation_id, reason=reason)
                 continue
             with closing(workflow.connect(path)) as other, other:
                 other.execute('BEGIN IMMEDIATE')
                 if not workflow.has_table(other, 'analysis_run_review_status'):
                     other.rollback()
-                    marked[path] = 0
+                    marked[library] = 0
                     continue
-                marked[path] = _mark_runs_requires_review(
+                marked[library] = _mark_runs_requires_review(
                     other, run_ids, operation_id=operation_id, reason=reason)
         except (sqlite3.Error, OSError):
-            unavailable.append({'path': str(path), 'code': 'library_locked'})
+            unavailable.append({'library': library, 'code': 'library_locked'})
     return {'marked': marked, 'unavailable': unavailable}
 
 
@@ -1934,11 +1937,12 @@ def _library_unavailable_issues(task_dir, owner_db) -> list[dict]:
     **不**做成 ``block``：WAL 下成员普通读写不阻塞预览扫描，仅损坏/权限才会
     触发；即便触发，block 会让属主在成员离线带锁期间永远改不了共享图。回执 +
     操作记录 + 本 warn 已满足「不静默」（未知不等于没有）。
-    ``affected_runs_across_libraries`` 只读、零写入。
+    ``affected_runs_across_libraries`` 只读、零写入。**D1-78**：issue 参数只用库
+    文件名（``library``），不暴露服务器绝对路径。
     """
     from pathlib import Path as _Path
     scan = affected_runs_across_libraries(_Path(task_dir), _Path(owner_db), set(), set())
-    return [_issue('library_unavailable', 'warn', path=item['path'],
+    return [_issue('library_unavailable', 'warn', library=item['library'],
                    reason_code=item['code'])
             for item in scan['unavailable']]
 
@@ -2777,8 +2781,9 @@ def _marking_issues(marking: dict) -> list[dict]:
 
     M-1：确认端点的回执与预览同口径——有库不可检查（读或写失败）就必须在
     ``issues`` 里给出可机读条目，而不是只体现在 ``review_required`` 布尔上。
+    **D1-78**：issue 参数用库文件名 ``library``，不暴露绝对路径。
     """
-    return [_issue('library_unavailable', 'warn', path=item['path'],
+    return [_issue('library_unavailable', 'warn', library=item['library'],
                    reason_code=item['code'])
             for item in (marking or {}).get('unavailable') or []]
 
@@ -2789,10 +2794,11 @@ def _mark_across(conn, plan_data, task_dir, owner_db, operation_id, reason):
     涉及范围 = 预览算出的 ``affected_study_ids``/``affected_report_ids``（属主/
     当前库）；与同库用 ``conn`` 就地标记，其余库各开独立写事务（D1-44）。
 
-    **返回形状定死（M-1，与 B3b-2 对齐）**：
-    ``{'marked': {库路径: 新标记数}, 'unavailable': [{path, code}]}``——
-    调用方必须透传到回执 ``review_marking`` 与操作记录；``review_required``
-    在 ``unavailable`` 非空时也为 true（未知不等于没有）。
+    **返回形状定死（M-1 / D1-78，与 B3b-2 对齐）**：
+    ``{'marked': {库文件名: 新标记数}, 'unavailable': [{library, code}]}``——
+    对外只用库文件名（相对任务目录），**绝不**暴露服务器绝对路径。调用方必须
+    透传到回执 ``review_marking`` 与操作记录；``review_required`` 在
+    ``unavailable`` 非空时也为 true（未知不等于没有）。
     """
     study_ids = set(plan_data.get('affected_study_ids') or [])
     report_ids = set(plan_data.get('affected_report_ids') or [])

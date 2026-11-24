@@ -1130,18 +1130,22 @@ class CrossLibraryMarkingTests(unittest.TestCase):
                                 ).fetchall()
 
     def test_baseline_marks_member_and_counts_cross_library(self):
-        """无障碍基线：回执 review_marking.marked[成员库]==1，counts.analysis_runs 含跨库命中。"""
+        """无障碍基线：回执 review_marking.marked[成员库文件名]==1，counts.analysis_runs 含跨库命中。
+
+        D1-78：键必须是库**文件名**，回执里不得出现任何服务器绝对路径。
+        """
         team = self._make_team()
         commit = self._commit(team['task_id'], "clm-base", report="R2")
         self.assertEqual(commit.status_code, 200, commit.text)
         receipt = commit.json()
         marked = receipt["review_marking"]["marked"]
-        member_key = str(team['member_db'])
-        # 路径键可能是绝对或解析后的绝对路径；按 basename 匹配成员库。
-        member_entries = {k: v for k, v in marked.items()
-                          if Path(k).name == team['member_db'].name}
-        self.assertEqual(list(member_entries.values()), [1],
-                         f"成员库标记数应为 1，实际 review_marking={receipt['review_marking']}")
+        member_name = team['member_db'].name
+        self.assertEqual(marked.get(member_name), 1,
+                         f"marked 键必须是库文件名 {member_name}，实际={receipt['review_marking']}")
+        self.assertNotIn(str(team['member_db']), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现成员库绝对路径")
+        self.assertNotIn(str(team['owner_db']), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现属主库绝对路径")
         self.assertGreaterEqual(receipt["counts"]["analysis_runs"], 1,
                                 "counts.analysis_runs 必须含跨库命中")
         self.assertEqual(self._member_status(team['member_db']),
@@ -1178,22 +1182,37 @@ class CrossLibraryMarkingTests(unittest.TestCase):
         # 写标记失败的原因码是 library_locked（与读扫描失败 library_unreadable 分开）。
         self.assertTrue(any(i["code"] == "library_locked"
                             for i in receipt["review_marking"]["unavailable"]))
-        # 回执 issues 用统一 issue code library_unavailable（与预览同口径）。
-        self.assertTrue(any(i["code"] == "library_unavailable"
-                            for i in receipt["issues"]),
-                        f"有库不可检查必须给 library_unavailable issue，实际={receipt['issues']}")
+        # D1-78：unavailable 的标识是库文件名 library，不得是绝对路径。
+        self.assertEqual({item["library"] for item in
+                          receipt["review_marking"]["unavailable"]},
+                         {member_db.name})
+        self.assertNotIn(str(member_db), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现成员库绝对路径")
+        # 回执 issues 用统一 issue code library_unavailable（与预览同口径），
+        # params 只用库文件名 library（D1-78）。
+        issue = next(i for i in receipt["issues"]
+                     if i["code"] == "library_unavailable")
+        self.assertEqual(issue["params"]["library"], member_db.name)
+        self.assertIn("reason_code", issue["params"])
+        self.assertNotIn("path", issue["params"],
+                         "issue 参数不得带 path（D1-78 不泄露路径）")
         self.assertTrue(receipt["review_required"],
                         "有库不可检查时 review_required 也必须为 true（未知≠没有）")
         # 冻结期成员库运行未被标（锁下写不进去）——如实保持 current/无行。
         self.assertNotIn(("member-run", "requires_review"),
                          self._member_status(member_db))
-        # 操作记录落库 review_marking（不静默）。
+        # 操作记录落库 review_marking（不静默），且同样只用库文件名。
         with closing(sqlite3.connect(str(team['owner_db']))) as conn:
             row = conn.execute(
                 "SELECT review_marking_json FROM review_correction_operations "
                 "WHERE operation_id=?", (receipt["operation_id"],)).fetchone()
         self.assertIsNotNone(row)
-        self.assertTrue(json.loads(row[0])["unavailable"])
+        stored = json.loads(row[0])
+        self.assertTrue(stored["unavailable"])
+        self.assertEqual({item["library"] for item in stored["unavailable"]},
+                         {member_db.name})
+        self.assertNotIn(str(member_db), row[0],
+                         "操作记录不得出现成员库绝对路径")
 
     def test_recovery_after_unlock_backfills_member_run(self):
         """解锁后对同一研究再提交一次合法研究图命令 → 成员库运行被补标。"""
