@@ -231,7 +231,12 @@ def _assert_no_layout_conflict(conn: sqlite3.Connection) -> None:
         if obj_type in ("view", "trigger"):
             referenced = token.search(text) is not None
         else:
-            referenced = "references review_reports" in text
+            # N-2：容忍带引号/方括号/反引号的标识符与任意空白、大小写——
+            # 把引号类字符折叠为空白、连续空白折叠为单空格后再找引用短语，
+            # 否则 `REFERENCES "review_reports"` 之类漏判会让升级后
+            # foreign_key_check 永久 mismatch（fail-open）。
+            compact = re.sub(r"\s+", " ", re.sub(r"[\"'`\[\]]", " ", text))
+            referenced = "references review_reports" in compact
         if referenced:
             hits.append((obj_type, name))
     if hits:

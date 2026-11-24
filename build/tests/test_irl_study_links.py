@@ -589,6 +589,23 @@ class MigrationUnitTests(unittest.TestCase):
                 links_mod.ensure_composite(conn, db2)
         self.assertEqual(caught.exception.code, "layout_conflict")
         self.assertEqual(pk_columns(db2), ["zotero_key"])
+        # N-2 残留：带引号标识符 / 多空白写法的真引用同样必须判冲突——
+        # 漏判会让升级成功后 foreign_key_check 永久 mismatch（fail-open）。
+        for ddl in ('CREATE TABLE review_reports_quoted('
+                    'report_id TEXT PRIMARY KEY REFERENCES "review_reports"(zotero_key))',
+                    'CREATE TABLE review_reports_spaced('
+                    'report_id TEXT PRIMARY KEY REFERENCES  review_reports(zotero_key))',
+                    'CREATE TABLE review_reports_backtick('
+                    'report_id TEXT PRIMARY KEY REFERENCES [review_reports](zotero_key))'):
+            db3 = legacy_db(self.tmp.name)
+            with closing(sqlite3.connect(db3)) as conn, conn:
+                conn.execute(ddl)
+            with closing(db_mod._connect(db3)) as conn:
+                with self.assertRaises(links_mod.ReviewReportsUpgradeError) as caught:
+                    links_mod.ensure_composite(conn, db3)
+            self.assertEqual(caught.exception.code, "layout_conflict",
+                             f"引号/多空白式引用必须判冲突：{ddl[:60]}")
+            self.assertEqual(pk_columns(db3), ["zotero_key"])
 
     def test_partial_composite_is_treated_as_single(self):
         """N-1：``layout()`` 的第二信号（附加列集合）——PK 已复合但缺
