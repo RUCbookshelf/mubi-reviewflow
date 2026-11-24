@@ -199,6 +199,32 @@ def _thesis_conflict(a: str, b: str) -> bool:
 #: 候选证据优先级（数字越小越强）。matched 只有 1/3/5。
 _PRIORITY_MATCHED = {"pmid_equal": 1, "doi_equal": 3, "report_id_equal": 5}
 
+#: 标识相异的判定码：带这些判定的候选记录**永不可**人工确认为 matched
+#: （D3-29）——它们恰恰是「这条记录不是该条目」的证据。
+_CONFLICT_VERDICTS = frozenset({"pmid_conflict", "doi_conflict",
+                                "type_conflict"})
+
+
+def _candidate_ref_entry(item: Mapping[str, Any],
+                         record: Mapping[str, Any],
+                         verdict: str) -> dict[str, Any]:
+    """候选记录的对外形态：身份四元组 + 该条 (条目, 记录) 的判定。
+
+    ``verdict`` 是 ``_evaluate_candidate`` 对这一对算出的判定码；标识冲突时
+    附带冲突类别与两侧值，供 400 ``identifier_conflict`` 指明冲突的标识与值
+    （D3-29）。
+    """
+    ref = {"ref": record["ref"], "doi": record["doi"],
+           "pmid": record["pmid"], "title": record["raw_title"],
+           "verdict": verdict}
+    if verdict in _CONFLICT_VERDICTS:
+        field = {"pmid_conflict": "pmid", "doi_conflict": "doi",
+                 "type_conflict": "item_type"}[verdict]
+        ref["conflict_field"] = field
+        ref["conflict_value"] = record.get(field)
+        ref["entry_value"] = item.get(field)
+    return ref
+
 
 def _evaluate_candidate(item: Mapping[str, Any],
                         record: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -273,8 +299,7 @@ def evaluate_item(item: Mapping[str, Any],
             "match_state": "matched",
             "reason_code": reason,
             "candidate_refs": [
-                {"ref": entry[2]["ref"], "doi": entry[2]["doi"],
-                 "pmid": entry[2]["pmid"], "title": entry[2]["raw_title"]}
+                _candidate_ref_entry(item_id, entry[2], entry[1])
                 for entry in matched],
             "evidence": {"duplicate_records": len(matched),
                          "candidate_count": len(matched)},
@@ -286,8 +311,7 @@ def evaluate_item(item: Mapping[str, Any],
             "match_state": "ambiguous",
             "reason_code": reason,
             "candidate_refs": [
-                {"ref": entry[2]["ref"], "doi": entry[2]["doi"],
-                 "pmid": entry[2]["pmid"], "title": entry[2]["raw_title"]}
+                _candidate_ref_entry(item_id, entry[2], entry[1])
                 for entry in ambiguous][:10],
             "evidence": {"candidate_count": len(ambiguous)},
         }
@@ -430,6 +454,12 @@ def _clean_name(value: object) -> str:
 _SQLITE_INT_MIN = -(2 ** 63)
 _SQLITE_INT_MAX = 2 ** 63 - 1
 
+#: 数值入参只认 **ASCII 整数字面量**（可选正负号 + [0-9]+，D3-25/裁定）。
+#: ``str.isdigit()`` 会把上标数字（``'²'``，``int()`` 直接抛 ``ValueError``
+#: → 500）与全角/阿拉伯-印度数字（静默接受非 ASCII 形态）都当数字，
+#: 不得用作合法性判据。
+_ASCII_INT_RE = re.compile(r"[+-]?[0-9]+")
+
 
 def _as_int(value: object, *, field: str,
             code: str = "benchmark_items_invalid",
@@ -437,10 +467,10 @@ def _as_int(value: object, *, field: str,
     """把入参/游标值转成整数；非整数一律结构化 4xx（T3-C 整改 F-3，D3-25）。
 
     ``bool`` 不是整数（``True`` 会被 ``int()`` 静默接受）；浮点（``1.5``）
-    不属于整数入参；字符串必须是纯数字形态；超出 SQLite INTEGER 范围的
-    数值（绑定到 SQL 会 ``OverflowError`` → 500）同样按非法值处理。失败抛
-    ``QualityError(code, field=..., reason=...)``，由 API 层映射为 400
-    （请求体）或 409（游标）。
+    不属于整数入参；字符串必须是 ASCII 整数字面量（``[+-]?[0-9]+``）；
+    超出 SQLite INTEGER 范围的数值（绑定到 SQL 会 ``OverflowError`` → 500）
+    同样按非法值处理。失败抛 ``QualityError(code, field=..., reason=...)``，
+    由 API 层映射为 400（请求体）或 409（游标）。
     """
     if value is None or value == "" or isinstance(value, bool):
         raise QualityError(code, field=field, reason=reason)
@@ -448,7 +478,7 @@ def _as_int(value: object, *, field: str,
         result = value
     elif isinstance(value, str):
         text = value.strip()
-        if text and (text.isdigit() or (text[0] in "+-" and text[1:].isdigit())):
+        if _ASCII_INT_RE.fullmatch(text):
             result = int(text)
         else:
             raise QualityError(code, field=field, reason=reason)
@@ -464,9 +494,12 @@ def _sql_id(value: object, *, code: str, **params: Any) -> int:
 
     超出 64 位范围的整数是**语法合法但不可能存在的实体**：直接按对应端点
     的「不存在」错误返回 4xx，而不是把它绑定进 SQL 触发 ``OverflowError``
-    → 500。``bool`` 与非整数同样按不存在处理。
+    → 500。``bool``、非 ASCII 整数字面量的字符串与其他非整数同样按
+    不存在处理。
     """
     if isinstance(value, bool):
+        raise QualityError(code, **params)
+    if isinstance(value, str) and not _ASCII_INT_RE.fullmatch(value.strip()):
         raise QualityError(code, **params)
     try:
         number = int(value)
@@ -1357,18 +1390,81 @@ def _normalize_evidence(kind: str, value: object) -> str:
     return _normalize_report_ref(value)
 
 
+def _category_conflict(keys: set[str], own: set[str]) -> tuple | None:
+    """两侧标识集合间的类别冲突：``(类别, 记录值, 条目值)``；无冲突返回 None。
+
+    只看 DOI / PMID / 报告引用三类；某类两边都有但规范化值不同即冲突
+    （D3-29 的「没有任何类别冲突」）。
+    """
+    for prefix in ("doi", "pmid", "report_id"):
+        tag = prefix + ":"
+        record_values = sorted(k[len(tag):] for k in keys
+                               if k.startswith(tag))
+        entry_values = sorted(k[len(tag):] for k in own if k.startswith(tag))
+        if record_values and entry_values and not (
+                set(record_values) & set(entry_values)):
+            return prefix, record_values[0], entry_values[0]
+    return None
+
+
+def _candidate_confirmable(refs: object, key: str,
+                           own: set[str]) -> tuple[bool, tuple | None]:
+    """D3-29：候选记录可否确认为 ``matched``。
+
+    返回 ``(可确认, 冲突详情)``；冲突详情为 ``(判定码, 类别, 记录值, 条目值)``
+    （供 400 ``identifier_conflict`` 指明冲突的标识与值），无冲突时为 None。
+
+    - 带 ``pmid_conflict``/``doi_conflict``/``type_conflict`` 判定的记录
+      **永不可确认**（它们恰是「标识相异」的证据）→ ``(False, 冲突详情)``；
+    - 与条目有类别相等且无任何类别冲突（路径 i）→ 可确认；
+    - 无冲突标识且弱匹配成立（``title_author_year_match``，路径 ii）→ 可确认；
+    - 弱匹配不成立（``metadata_conflict``）或无逐条判定（外来数据，无法
+      验证弱匹配）→ 不可确认、按无关记录拒绝（不设未验证的人工断言）。
+    """
+    for ref in refs if isinstance(refs, list) else []:
+        if not isinstance(ref, Mapping):
+            continue
+        keys = _record_identity_keys(ref.get("ref"), ref.get("doi"),
+                                     ref.get("pmid"))
+        if key not in keys:
+            continue
+        verdict = str(ref.get("verdict") or "")
+        if verdict in _CONFLICT_VERDICTS:
+            if ref.get("conflict_field") is not None:
+                detail = (verdict, str(ref["conflict_field"]),
+                          ref.get("conflict_value"), ref.get("entry_value"))
+            else:
+                category = _category_conflict(keys, own)
+                detail = ((verdict,) + category if category
+                          else (verdict, verdict, None, None))
+            return False, detail
+        if keys & own:
+            detail = _category_conflict(keys, own)
+            if detail is None:
+                return True, None           # 路径 i：类别相等且无任何冲突
+            # 有类别冲突 → 拒绝（指出冲突的标识与值）
+            return False, ("identifier_conflict",) + detail
+        if verdict == "title_author_year_match":
+            return True, None               # 路径 ii：无冲突 + 弱匹配成立
+        return False, None
+    return False, None
+
+
 def _validate_evidence(evidence: object, item_row: Mapping[str, Any], *,
                        candidates: set[str] | None = None,
+                       candidate_refs: list | None = None,
                        results: set[str] | None = None,
                        own: set[str] | None = None,
                        requires_strong: bool) -> dict[str, Any]:
-    """校验人工证据；``requires_strong`` 时只认 D3-26 的两条路。
+    """校验人工证据；``requires_strong`` 时只认 D3-26/D3-29 的两条路。
 
-    ① **候选确认**：证据标识属于该条目由服务端算出的候选记录（规范化后）。
+    ① **候选确认**：证据标识属于该条目由服务端算出的候选记录，且该候选
+    与条目自身同一性相容（D3-29：标识冲突的候选永不可确认）。
     ② **强证据**：证据标识等于该条目**自身**的标识之一，且本次运行结果集
     中确有记录带该标识。
     只命中别的记录、与条目自身标识对不上 → 400 ``evidence_required`` +
-    ``params.reason=identifier_mismatch``，计数不变。
+    ``params.reason=identifier_mismatch``；命中的候选带标识冲突 →
+    ``params.reason=identifier_conflict``（指出冲突的标识与值），计数不变。
     """
     if not isinstance(evidence, Mapping) or not evidence:
         raise QualityError("evidence_required")
@@ -1395,7 +1491,21 @@ def _validate_evidence(evidence: object, item_row: Mapping[str, Any], *,
         results = results or set()
         own = own or set()
         if key in candidates:
-            return dict(evidence)          # ① 候选确认
+            confirmable, detail = _candidate_confirmable(
+                candidate_refs, key, own)
+            if confirmable:
+                return dict(evidence)      # ① 候选确认（D3-29 相容）
+            if detail is not None:
+                # 标识冲突：先修正基准集条目的标识（新修订），再重建运行。
+                raise QualityError(
+                    "evidence_required", kind=kind,
+                    reason="identifier_conflict", conflict=detail[0],
+                    field=detail[1], value=detail[2],
+                    entry_value=detail[3],
+                    guidance="fix_entry_identifiers")
+            raise QualityError("evidence_required", kind=kind,
+                               reason="identifier_mismatch",
+                               guidance="identifier_not_entry_own")
         if key in own and key in results:
             return dict(evidence)          # ② 条目自身标识 + 结果集确有该标识
         guidance = ("entry_missing_identifier" if not own
@@ -1475,6 +1585,7 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
         evidence = _validate_evidence(
             evidence or {}, current_dict,
             candidates=_evidence_values(current_dict),
+            candidate_refs=current_dict.get("candidate_refs") or [],
             results=_result_record_values(conn, run_id),
             own=_entry_own_values_for(conn, run, current_dict),
             requires_strong=bool(requires_strong))

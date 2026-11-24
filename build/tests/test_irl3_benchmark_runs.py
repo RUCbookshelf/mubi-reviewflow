@@ -823,6 +823,159 @@ class StrongEvidenceIdentityPins(QualityBase):
         self.assertEqual(result.json()["detail"]["params"].get("reason"),
                          "identifier_mismatch")
 
+    # ---- D3-29：标识冲突的候选记录永不可确认（第四次复审 N3-A） ----------
+    @staticmethod
+    def _ris(*records: tuple) -> str:
+        return "".join(
+            f"TY  - JOUR\nTI  - {title}\nAU  - {authors}\nPY  - {year}\n"
+            + (f"DO  - {doi}\n" if doi else "")
+            + (f"AN  - {pmid}\n" if pmid else "") + "ER  - \n"
+            for title, authors, year, doi, pmid in records)
+
+    def _ghost_row(self, set_id: int, run_id: int, ordinal: int = 1) -> dict:
+        row = self._items(run_id)[f"bi-{set_id}-{ordinal}"]
+        confirmed = self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "index_status": "confirmed_eligible",
+                  "evidence": {"kind": "report_id",
+                               "value": f"ev-{row['benchmark_item_id']}"}},
+            headers=self.auth)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        return self._items(run_id)[f"bi-{set_id}-{ordinal}"]
+
+    def _attempt_match(self, run_id: int, row: dict, kind: str, value: str):
+        return self.client.put(
+            f"{self.base}/runs/{run_id}/items/{row['benchmark_item_id']}",
+            json={"expected_revision": row["revision"],
+                  "match_state": "matched",
+                  "evidence": {"kind": kind, "value": value}},
+            headers=self.auth)
+
+    def _assert_ratio(self, run_id: int, numerator: int,
+                      denominator: int) -> None:
+        summary = self.client.get(f"{self.base}/runs/{run_id}",
+                                  headers=self.auth).json()["summary"]
+        self.assertEqual(summary["hit_ratio"],
+                         {"numerator": numerator, "denominator": denominator,
+                          "text": f"{numerator}/{denominator}"})
+        self.assertEqual(summary["matched"], numerator)
+
+    def test_pmid_conflict_candidate_cannot_confirm_absent_item(self):
+        """夹具 A：条目 PMID 与候选记录 PMID 相异 → 用候选 PMID 确认必须 400。
+
+        「两边都有 PMID 但不同」恰是标识相异的证据；旧实现把它算作候选并放行
+        （0/1 → 1/1）。D3-29：带 ``pmid_conflict`` 的记录永不可确认。
+        """
+        strategy = self._strategy()
+        items = [{"pmid": "33333333", "title": "Ghost pmid study",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Unrelated record entirely", "Zed, Al", 2014,
+                         "10.9999/unrelated", "PMID-22222222"))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        self.assertEqual(row["reason_code"], "pmid_conflict", row)
+        attempt = self._attempt_match(run_id, row, "pmid", "22222222")
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["error_code"],
+                         "evidence_required")
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_conflict")
+        self.assertEqual(attempt.json()["detail"]["params"].get("field"),
+                         "pmid")
+        self._assert_ratio(run_id, 0, 1)
+
+    def test_pmid_only_ghosts_cannot_be_confirmed_by_export_pmid(self):
+        """夹具 B：条目只有 PMID、导出只有无关记录 → 无关 PMID 不得确认 0/2。"""
+        strategy = self._strategy()
+        items = [{"pmid": "33333333", "title": "Ghost only pmid one",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"},
+                 {"pmid": "44444444", "title": "Ghost only pmid two",
+                  "authors": "Baker, Bob", "year": 2002, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Wholly unrelated entry", "Zed, Al", 2014, "",
+                         "PMID-99999999"))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        first = self._ghost_row(set_id, run_id, 1)
+        second = self._ghost_row(set_id, run_id, 2)
+        self.assertEqual(first["reason_code"], "pmid_conflict", first)
+        self.assertEqual(second["reason_code"], "pmid_conflict", second)
+        for row in (first, second):
+            attempt = self._attempt_match(run_id, row, "pmid", "99999999")
+            self.assertEqual(attempt.status_code, 400, attempt.text)
+            self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                             "identifier_conflict")
+        self._assert_ratio(run_id, 0, 2)
+
+    def test_wide_conflict_candidate_pool_does_not_leak_a_confirmable_doi(self):
+        """夹具 C：候选池 5 条无关记录，用其中一条的 DOI 也不得确认。"""
+        strategy = self._strategy()
+        items = [{"pmid": "55555555", "title": "Ghost wide pool study",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(*(("Unrelated pool record %d" % index, "Zed, Al", 2014,
+                           "10.7000/unrel%d" % index, "PMID-9000000%d" % index)
+                          for index in range(1, 6)))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["reason_code"], "pmid_conflict", row)
+        self.assertEqual(len(row.get("candidate_refs") or []), 5, row)
+        attempt = self._attempt_match(run_id, row, "doi", "10.7000/unrel4")
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_conflict")
+        self._assert_ratio(run_id, 0, 1)
+
+    def test_doi_conflict_candidate_cannot_confirm_same_title_item(self):
+        """夹具 D：标题相同但 DOI 相异 → 候选 DOI 不得确认（doi_conflict）。"""
+        strategy = self._strategy()
+        items = [{"doi": "10.9000/same", "title": "Shared title study",
+                  "authors": "Able, Ann", "year": 2001, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Shared title study", "Zed, Al", 2014,
+                         "10.9000/different", ""))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        self.assertEqual(row["reason_code"], "doi_conflict", row)
+        attempt = self._attempt_match(run_id, row, "doi", "10.9000/different")
+        self.assertEqual(attempt.status_code, 400, attempt.text)
+        self.assertEqual(attempt.json()["detail"]["params"].get("reason"),
+                         "identifier_conflict")
+        self.assertEqual(attempt.json()["detail"]["params"].get("field"),
+                         "doi")
+        self._assert_ratio(run_id, 0, 1)
+
+    def test_weak_match_without_conflicts_stays_confirmable(self):
+        """D3-29 正向控制：无冲突标识的弱匹配候选仍可人工确认（路径 ii）。
+
+        条目不带任何标识，导出记录题名+第一作者+年份一致（服务端判定
+        ``title_author_year_match``）→ 用候选记录的报告号确认 → 200 matched。
+        """
+        strategy = self._strategy()
+        items = [{"title": "Title author year only study",
+                  "authors": "Mallory, Mia", "year": 1999, "item_type": "JOUR",
+                  "expected_eligibility": "eligible"}]
+        set_id = self._benchmark(items)
+        ris = self._ris(("Title author year only study", "Mallory, Mia", 1999,
+                         "", ""))
+        run_id = self._run(set_id, strategy, ris).json()["quality_run_id"]
+        row = self._ghost_row(set_id, run_id)
+        self.assertEqual(row["match_state"], "ambiguous", row)
+        self.assertEqual(row["reason_code"], "title_author_year_match", row)
+        refs = row.get("candidate_refs") or []
+        self.assertTrue(refs, "弱匹配候选必须存在")
+        attempt = self._attempt_match(run_id, row, "report_id", refs[0]["ref"])
+        self.assertEqual(attempt.status_code, 200, attempt.text)
+        self.assertEqual(attempt.json()["item"]["match_state"], "matched")
+        self._assert_ratio(run_id, 1, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -1072,6 +1225,92 @@ class UploadAndPermissionPins(QualityBase):
                 self.assertGreaterEqual(response.status_code, 400)
                 self.assertEqual(response.json()["detail"]["error_code"],
                                  "benchmark_items_invalid")
+
+    #: 第四次复审 N2-A：``isdigit()`` 真但非 ASCII 整数字面量的形态。
+    #: ``"²"`` 旧实现 ``int()`` 直接抛 ``ValueError`` → 500；``"１２"`` /
+    #: ``"١٢"`` 旧实现被静默接受为合法值。数值入参只认 ASCII（D3-25/裁定）。
+    UNICODE_NUMBERS = {
+        "superscript": "²",
+        "superscript_double": "²²",
+        "superscript_signed": "+²",
+        "fullwidth": "１２",
+        "arabic_indic": "١٢",
+    }
+
+    def _assert_structured_4xx(self, response, *, tag: str) -> None:
+        self.assertLess(
+            response.status_code, 500,
+            f"{tag} → {response.status_code} {response.text}")
+        self.assertGreaterEqual(response.status_code, 400, response.text)
+        detail = response.json()["detail"]
+        # 业务信封（dict + error_code）或框架 422 清单（list）都是结构化 4xx。
+        if isinstance(detail, dict):
+            self.assertTrue(detail.get("error_code"), response.text)
+
+    def test_unicode_digit_forms_are_structured_4xx(self):
+        """N2-A：上标/全角/阿拉伯-印度数字形态一律结构化 400，绝不 500。
+
+        覆盖 create_run 的 6 个数值 body 字段、基准条目的 ``year`` /
+        ``ordinal``、terms 的 3 个数值参数与 ``expected_revision``。
+        """
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        base = {"strategy_id": strategy, "set_id": set_id,
+                "database": "pubmed", "executed_at": "2026-11-01",
+                "completeness": "count_only", "counted_total": 3,
+                "export_bytes": 10}
+        for field in ("strategy_id", "set_id", "set_revision", "snapshot_id",
+                      "counted_total", "export_bytes"):
+            for label, value in self.UNICODE_NUMBERS.items():
+                with self.subTest(endpoint="runs", field=field, bad=label):
+                    payload = dict(base, **{field: value})
+                    response = self.client.post(
+                        f"{self.base}/runs",
+                        files={"payload": (None, json.dumps(payload))},
+                        headers=self.auth)
+                    self._assert_structured_4xx(
+                        response, tag=f"runs.{field}={label}")
+        for field in ("year", "ordinal"):
+            for label, value in self.UNICODE_NUMBERS.items():
+                with self.subTest(endpoint="benchmark-sets", field=field,
+                                  bad=label):
+                    item = {"title": "Unicode numeric probe", "doi":
+                            f"10.4000/{label}", "expected_eligibility":
+                            "eligible", field: value}
+                    response = self.client.post(
+                        f"{self.base}/benchmark-sets",
+                        json={"name": f"uni-{field}-{label}",
+                              "purpose": "term_development",
+                              "items": [item]},
+                        headers=self.auth)
+                    self._assert_structured_4xx(
+                        response, tag=f"items.{field}={label}")
+        for field in ("min_document_count", "max_terms", "n_max"):
+            for label, value in self.UNICODE_NUMBERS.items():
+                with self.subTest(endpoint="terms", field=field, bad=label):
+                    response = self.client.post(
+                        f"{self.base}/terms",
+                        json={"sources": {"manual_terms": ["screening"]},
+                              "params": {field: value}},
+                        headers=self.auth)
+                    self._assert_structured_4xx(
+                        response, tag=f"terms.{field}={label}")
+        for label, value in self.UNICODE_NUMBERS.items():
+            with self.subTest(endpoint="expected_revision", bad=label):
+                payload = dict(base, completeness="count_only")
+                run_id = self.client.post(
+                    f"{self.base}/runs",
+                    files={"payload": (None, json.dumps(payload))},
+                    headers=self.auth).json()["quality_run_id"]
+                items = self._items(run_id)
+                row = next(iter(items.values()))
+                response = self.client.put(
+                    f"{self.base}/runs/{run_id}/items/"
+                    f"{row['benchmark_item_id']}",
+                    json={"expected_revision": value},
+                    headers=self.auth)
+                self._assert_structured_4xx(
+                    response, tag=f"expected_revision={label}")
 
     def test_huge_path_ids_are_structured_404_not_500(self):
         """D3-25：路径 id 超出 SQLite INTEGER → 结构化 404，绝不 500。"""
