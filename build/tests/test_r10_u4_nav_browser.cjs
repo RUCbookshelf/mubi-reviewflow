@@ -60,10 +60,10 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
    return !!catalog&&!catalog.hidden&&window.RFAnalysisWorkspace.currentRoute().page==='analysis'
      && !window.RFAnalysisWorkspace.currentRoute().tool;
  },null,{timeout:30000});
- /* 分析工作区的路由是异步落地的：applyRoute 只是发起，真正的 renderTool 可能在下一轮。
-     断言前先等目标方法在 currentRoute() 里生效，再等它的落地卡可见。 */
+ /* 通过工作区导航同步地址和分析视图。断言前确认目标方法与落地卡已经生效，
+     登录收尾重读地址时也能恢复到同一个方法。 */
  const routeTo=async(p,route,cardId)=>{
-  await p.evaluate(r=>window.RFAnalysisWorkspace.applyRoute(r,{history:false}),route);
+  await p.evaluate(r=>window.RFWorkspaceShell.navigate(r),route);
   if(route.tool)await p.waitForFunction(t=>window.RFAnalysisWorkspace.currentRoute().tool===t,route.tool,{timeout:15000});
   if(cardId)await p.waitForFunction(id=>{
     const card=document.getElementById(id);
