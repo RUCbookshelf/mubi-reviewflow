@@ -590,6 +590,32 @@ class MigrationUnitTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "layout_conflict")
         self.assertEqual(pk_columns(db2), ["zotero_key"])
 
+    def test_partial_composite_is_treated_as_single(self):
+        """N-1：``layout()`` 的第二信号（附加列集合）——PK 已复合但缺
+        ``role/locator/basis/effective_version`` 的半升级表仍判 single，
+        升级重建补列；若只看主键信号（单信号变异），读/写路径直接抛
+        ``no such column: role``。"""
+        db = legacy_db(self.tmp.name, pairs=(("R1", "S1"),))
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute("DROP TABLE review_reports")
+            conn.execute("CREATE TABLE review_reports("
+                         "zotero_key TEXT NOT NULL REFERENCES articles(zotero_key),"
+                         "study_id TEXT NOT NULL REFERENCES review_studies(id),"
+                         "PRIMARY KEY(study_id,zotero_key))")
+            conn.execute("INSERT INTO review_reports(zotero_key,study_id) "
+                         "VALUES('R1','S1')")
+        with closing(db_mod._connect(db)) as conn:
+            self.assertEqual(links_mod.layout(conn), links_mod.LAYOUT_SINGLE,
+                             "半升级表必须仍判待升级（主键不是唯一信号）")
+            links_mod.ensure_composite(conn, db)
+            self.assertEqual(links_mod.layout(conn), links_mod.LAYOUT_COMPOSITE)
+            items = links_mod.links(conn, "S1")
+        self.assertEqual(items[0]["role"], "primary")
+        self.assertEqual(items[0]["effective_version"], 1)
+        analysis.save_study(db, "S1", "Study 1", ["R1"])
+        self.assertEqual(pk_columns(db), ["study_id", "zotero_key"])
+
     def test_index_failure_rolls_back_and_retry_succeeds(self):
         self._assert_injected_failure_rolls_back(
             "_CREATE_REPORT_INDEX_SQL", "CREATE INDEX ON no_such_table(zotero_key)")
@@ -838,6 +864,38 @@ class StudyLinkTests(UserMixin, unittest.TestCase):
         archived = [item for item in with_archived["links"]
                     if item["lifecycle_state"] == "archived"]
         self.assertEqual([item["report_id"] for item in archived], ["R2"])
+
+    # --- 11. D1-62 documenting：归档报告的 IPD 请求被拒 -------------------
+    def test_ipd_request_for_archived_report_is_rejected(self):
+        """D1-62：``reports[]`` 恒为在用报告是 D1-46 的有意收紧（归档=不在用）。
+
+        内部调用方（IPD 端点的 ``linked`` 映射取自 ``reports[]``）因此把归档
+        报告判为未关联：对已归档报告的 IPD 请求被拒（基线 ``reports[]`` 是
+        全量、可过）。``links[]`` 语义不变（``include_archived=true`` 仍返回
+        归档项，见上）；本用例 documenting 该收紧。"""
+        store_mod.migrate(self.db)
+        corrections.migrate(self.db)
+        self._save({"id": "S1", "label": "Study 1", "reports": ["R1", "R2"]})
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO review_correction_report_archive"
+                         "(report_id,operation_id,basis,archived_at) "
+                         "VALUES('R2','op-ipd','withdrawn last source','t')")
+        rows = [{"study_id": "S1", "duration": 1.0 + i,
+                 "event": 1 if i in (0, 1) else 0,
+                 "treatment": i % 2} for i in range(4)]
+        archived = self.client.post(
+            f"/api/tasks/{self.task_id}/analysis/ipd/survival/stratified-cox",
+            json={"participants": rows, "study_sources": {"S1": "R2"}, "ties": "efron"},
+            headers=self.account["headers"])
+        self.assertEqual(archived.status_code, 400, archived.text)
+        self.assertEqual(archived.json()["detail"],
+                         "each study source must be linked to its study in this task")
+        # 对照：同一数据换在用报告照常通过 linked 守卫（进入实际拟合）。
+        live = self.client.post(
+            f"/api/tasks/{self.task_id}/analysis/ipd/survival/stratified-cox",
+            json={"participants": rows, "study_sources": {"S1": "R1"}, "ties": "efron"},
+            headers=self.account["headers"])
+        self.assertEqual(live.status_code, 200, live.text)
 
 
 class SaveStudyLinksOmissionTests(unittest.TestCase):
