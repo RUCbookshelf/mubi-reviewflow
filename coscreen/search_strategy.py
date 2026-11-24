@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS search_strategies (
   last_check_at TEXT NOT NULL DEFAULT '',
   last_count    INTEGER,
   last_run_date TEXT NOT NULL DEFAULT '',
+  cursor_revision INTEGER NOT NULL DEFAULT 0,
   legacy_fingerprint TEXT NOT NULL DEFAULT '',
   hit_count     INTEGER,
   hit_source    TEXT NOT NULL DEFAULT '',
@@ -270,7 +271,7 @@ def connect(path: str | Path, *, readonly: bool = False,
     return conn
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_MARKER_KEY = "schema_version"
 
@@ -282,6 +283,19 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.DatabaseError:
         current = None
     if current == str(SCHEMA_VERSION):
+        return
+    if current == "1":
+        # Existing v1 libraries are upgraded only on a writable open. Serialize
+        # across processes, then recheck because another opener may have won.
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if _meta_get(conn, _SCHEMA_MARKER_KEY) == "1":
+                _ensure_columns(conn)
+                _meta_set(conn, _SCHEMA_MARKER_KEY, str(SCHEMA_VERSION))
+            conn.execute("COMMIT")
+        except sqlite3.DatabaseError as exc:
+            _rollback(conn)
+            raise SearchStrategyError("storage_unavailable", str(exc)) from exc
         return
     try:
         conn.executescript(_SCHEMA)
@@ -296,6 +310,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     """可加幂等：为 2.1.5 早期开发库补两列（旧版忽略；新库已含）。"""
     columns = {str(row["name"]) for row in
                conn.execute("PRAGMA table_info(search_strategies)")}
+    if "cursor_revision" not in columns:
+        conn.execute(
+            "ALTER TABLE search_strategies ADD COLUMN"
+            " cursor_revision INTEGER NOT NULL DEFAULT 0")
     if "last_run_date" not in columns:
         conn.execute(
             "ALTER TABLE search_strategies ADD COLUMN"
@@ -1000,6 +1018,14 @@ def update_draft(conn: sqlite3.Connection, strategy_id: int,
                 conn.execute(
                     "UPDATE search_strategies SET subscribe = ?, updated_at = ? WHERE id = ?",
                     (1 if data.get("subscribe") else 0, now, int(strategy_id)))
+            if (str(database).strip().lower() != str(current["database"]).strip().lower()
+                    or str(query).strip() != str(current["query_text"]).strip()):
+                # A different search cannot inherit another search's cursor or hit evidence.
+                conn.execute(
+                    "UPDATE search_strategies SET last_run_date = '', last_check_at = '',"
+                    " last_count = NULL, hit_count = NULL, hit_source = '', hit_at = '',"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
+                    (int(strategy_id),))
             if "database" in data or "query_text" in data:
                 conn.execute(
                     "UPDATE search_strategies SET url = ?, updated_at = ? WHERE id = ?",
@@ -1062,7 +1088,8 @@ def finalize_strategy(conn: sqlite3.Connection, strategy_id: int,
             conn.execute(
                 "UPDATE search_strategies SET status = 'final', version = ?,"
                 " prev_id = ?, executed_at = ?, hit_count = ?, hit_source = ?,"
-                " hit_at = ?, note = ?, updated_at = ? WHERE id = ?",
+                " hit_at = ?, note = ?, updated_at = ?,"
+                " cursor_revision = cursor_revision + 1 WHERE id = ?",
                 (version, prev_id, executed_at, hit_count, hit_source,
                  now if hit_count is not None else "", note, now,
                  int(strategy_id)))
@@ -1479,7 +1506,8 @@ def compat_upsert(conn: sqlite3.Connection, *, database: str, query_string: str,
                 conn.execute(
                     "UPDATE search_strategies SET url = ?, subscribe = 1,"
                     " last_run_date = ?, hit_count = ?, hit_source = ?,"
-                    " hit_at = ?, updated_at = ? WHERE id = ?",
+                    " hit_at = ?, updated_at = ?,"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
                     (database_url(mapped, query), cursor_date, hit_count,
                      "manual" if hit_count else "",
                      now if hit_count else "", now, int(existing["id"])))
@@ -1488,7 +1516,8 @@ def compat_upsert(conn: sqlite3.Connection, *, database: str, query_string: str,
                 # 定稿/历史证据不可改：只更新订阅游标与开关。
                 conn.execute(
                     "UPDATE search_strategies SET subscribe = 1,"
-                    " last_run_date = ?, updated_at = ? WHERE id = ?",
+                    " last_run_date = ?, updated_at = ?,"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
                     (cursor_date, now, int(existing["id"])))
                 sid = int(existing["id"])
             else:
@@ -1562,27 +1591,47 @@ def resolve_check_target(conn: sqlite3.Connection, *,
     return _strategy(row) if row is not None else None
 
 
-def record_check(conn: sqlite3.Connection, strategy_id: int | None, *,
-                 fetched: int, now: str | None = None) -> None:
-    """增量检查后续写订阅游标（失败路径不调用）。
+def read_cursor_revision(conn: sqlite3.Connection, strategy_id: int) -> int:
+    """Read a revision in the caller's existing strategy-selection snapshot.
 
-    只写 ``last_check_at/last_count/last_run_date``；``executed_at`` 是
-    **定稿证据的"执行日期"**，由 finalize 写入后不可再被增量检查改写。
+    This helper is for a writable, schema-prepared library; ordinary read-only
+    strategy views continue to use their existing columns and work on v1.
+    """
+    row = conn.execute(
+        "SELECT cursor_revision FROM search_strategies WHERE id = ?",
+        (int(strategy_id),)).fetchone()
+    if row is None:
+        raise SearchStrategyError("strategy_not_found", id=int(strategy_id))
+    return int(row[0])
+
+
+def record_check(conn: sqlite3.Connection, strategy_id: int | None, *,
+                 fetched: int, now: str | None = None,
+                 expected_revision: int | None = None) -> bool | None:
+    """Record a check if its saved cursor has not changed while it ran.
+
+    Omitted expected_revision preserves the old helper's unconditional update;
+    every successful update increments the durable revision so a concurrent
+    guarded check cannot overwrite it. The PubMed HTTP route supplies a revision.
     """
     if strategy_id is None:
-        return
+        return None
     now = now or _now()
     with _WRITE_LOCK:
         _begin(conn)
         try:
-            conn.execute(
+            result = conn.execute(
                 "UPDATE search_strategies SET last_check_at = ?, last_count = ?,"
-                " last_run_date = ?, updated_at = ? WHERE id = ?",
-                (now, int(fetched), now[:10], now, int(strategy_id)))
+                " last_run_date = ?, updated_at = ?, cursor_revision = cursor_revision + 1"
+                " WHERE id = ? AND (? IS NULL OR cursor_revision = ?)",
+                (now, int(fetched), now[:10], now, int(strategy_id),
+                 expected_revision, expected_revision))
+            changed = result.rowcount == 1
             _commit(conn)
         except Exception:
             _rollback(conn)
             raise
+    return changed if expected_revision is not None else None
 
 
 # ---------------------------------------------------------------------------

@@ -255,7 +255,22 @@ test('manual check-now posts the first PubMed record and its last_run_date', asy
   assert.equal(posted[0].opts.body.query_string, 'network meta-analysis[tiab]');
   assert.equal(posted[0].opts.body.since_date, '2020-01-01');
   assert.match(context.statusLine().textContent, /已拉取 2 条/);
+  assert.doesNotMatch(context.statusLine().textContent, /保存的进度保持原值/);
   assert.equal(button.disabled, false, 'button re-enabled after completion');
+});
+
+test('successful PubMed check discloses a stale saved cursor', async () => {
+  const context = fixture();
+  context.apiHandler = async apiPath =>
+    apiPath.endsWith('/search-records') ? RECORDS_RESPONSE
+      : apiPath.endsWith('/history') ? { history: [] }
+        : { ...CHECK_RESPONSE, cursor_advanced: false };
+  context.fireDoc('reviewflow:analysis-loaded');
+  await settle();
+  context.findButton('立即检查更新（PubMed）').fire('click');
+  await settle();
+  assert.match(context.statusLine().textContent, /已拉取 2 条/);
+  assert.match(context.statusLine().textContent, /保存的进度保持原值.*起始日期/);
 });
 
 test('pubmed_unavailable degrades to guidance text, never breaks the panel', async () => {

@@ -10284,7 +10284,10 @@ async def living_review_check_now(task_id: str,
     match_database = (None if payload.strategy_id is not None
                       else (requested_source or "pubmed"))
     conn = _living_review_library(info)
+    cursor_revision = None
     try:
+        # Both the strategy and its revision must come from the same snapshot.
+        conn.execute("BEGIN")
         record = search_strategy_core.resolve_check_target(
             conn, strategy_id=payload.strategy_id,
             query_text=payload.query_string or "",
@@ -10303,6 +10306,10 @@ async def living_review_check_now(task_id: str,
                     })
                 raise _bad("请先保存 PubMed 检索式（save-search）或在请求中提供 query_string。", 400)
             record = search_strategy_core.get_strategy(conn, fallback["strategy_id"])
+        if record is not None:
+            cursor_revision = search_strategy_core.read_cursor_revision(
+                conn, int(record["id"]))
+        conn.commit()
     except search_strategy_core.SearchStrategyError as exc:
         raise HTTPException(404, {
             "error_code": exc.code,
@@ -10429,10 +10436,12 @@ async def living_review_check_now(task_id: str,
     # executed_at）：只在本次拉取可信且未截断时推进——截断/插件失败/导入
     # 管线异常都在上方提前返回，不会走到这里。
     conn = _living_review_library(info)
+    cursor_advanced = None
     try:
         if record is not None:
-            search_strategy_core.record_check(
-                conn, int(record["id"]), fetched=len(articles), now=when)
+            cursor_advanced = search_strategy_core.record_check(
+                conn, int(record["id"]), fetched=len(articles), now=when,
+                expected_revision=cursor_revision)
         search_records = search_strategy_core.compat_records(conn)
     finally:
         conn.close()
@@ -10450,6 +10459,7 @@ async def living_review_check_now(task_id: str,
         "history_entry": history_entry,
         "search_records": search_records,
         "strategy_id": record.get("id") if record is not None else None,
+        "cursor_advanced": cursor_advanced,
     }
 
 
