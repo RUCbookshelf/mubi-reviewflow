@@ -47,3 +47,18 @@ Windows 文件为 `D:/rf-audit-windows-6792821/build/Output/ReviewFlow-Setup-x64
 Windows 另以包内运行时和 wheelhouse 在隔离用户目录完成离线修复，依赖覆盖层已创建。探针代替了确认对话和修复后的启动动作。结果见 `windows-repair.log`。
 
 安装文件在 `D:/rf-audit-windows-2f87515/build/Output/ReviewFlow-Setup-x64.exe` 和 `D:/rf-audit-resume-20261125/2f87515/ReviewFlow-x86_64.AppImage`。构建、解包、工作流与 SHA-256 证据在 `out/product-audit/resumed-20261125/2f87515/`。Windows 干净主机图形安装与卸载及 macOS arm64 原生验收仍待验证。
+
+## 列表与筛选训练修复后的成品
+
+重新构建 `b0db4ceceb4f50a7b14b184cff1813bab0fa5668`，使用同一套 Windows 离线依赖与 Linux 构建依赖缓存。两个实际成品通过主要工作流及同账号旧包恢复，保留编码字段身份与暂停状态。Windows 解包后核对清单覆盖的 493 个文件，用包内运行时及 wheelhouse 完成离线修复探针。Linux 成品在断网容器通过栅格化和工作流测试。
+
+| 平台 | 下载字节 | 展开文件字节 | SHA-256 |
+|---|---:|---:|---|
+| Windows x64 安装包 | 218,664,429 | 594,741,900 | `964d0a3360ca7cebae4ff0278cd8fb614425c19a496d7564b543e32953e7eb71` |
+| Linux x64 AppImage | 177,908,216 | 448,695,519 | `c8dbec73c6b122bb7c88304f9cee66382a5c7ea0494abc8ef95802c4adc9e47a` |
+
+展开字节在 Windows 以安装包解出的 15,734 个应用文件计，在 Linux 以构建 AppDir 的 6,561 个常规文件计。结果与 `2f87515` 成品接近。安装文件位于 `D:/rf-audit-windows-b0db4ce/build/Output/ReviewFlow-Setup-x64.exe` 和 `D:/rf-audit-task-visibility-20261125/b0db4ce/ReviewFlow-x86_64.AppImage`。
+
+使用同一 `b0db4ce` 源码和依赖的 WSL Ubuntu 服务端复验通过首页、注册、团队角色、属主和受邀成员列表可见性、未受邀账号隔离及用户数据库、密钥文件权限。运行绑定回环地址，使用隔离的数据目录。此前的 systemd 和 nginx TLS 验收对应较早提交。本快照的 Ubuntu 部署复验限于服务进程和应用行为。
+
+构建、成品运行、文件摘要和服务端日志在 `out/product-audit/resumed-20261125/b0db4ce/`。本节的成品早于 `42da67f` 批次 CSV 修补。Windows 干净主机的图形安装、卸载和 macOS arm64 成品验收待补。
