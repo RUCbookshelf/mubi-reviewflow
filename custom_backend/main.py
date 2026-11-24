@@ -4304,10 +4304,26 @@ def list_articles(
                               "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     db = _screener_db(info, screener or user["username"])
     articles = db_mod.list_articles(db, include_duplicates=include_duplicates)
-    # IRL-1 B2：撤回最后来源并选择归档的报告移出活动视图（历史读取仍经
-    # 批次 occurrence 详情可用）。读失败按「无归档」处理，旧任务不受影响。
+    # IRL-1 B2/D1-32/F-E：撤回最后来源并选择归档的报告移出活动视图（历史读取
+    # 仍经批次 occurrence 详情可用）。归档标记只写属主库，团队成员的库永远
+    # 空集——成员视角必须按**属主库**的归档键过滤。读失败 = 未知：返回可重试
+    # 503 storage_unavailable，绝不静默当作无归档（否则归档报告被放回）。
     from coscreen import review_corrections as _corrections
-    _archived = _corrections.archived_report_keys_for(db)
+    try:
+        if _server_mode():
+            owner = collaboration_mod.get_owner(_collaboration_store(info),
+                                                task_id=info.task_id)
+            if owner is not None and owner["owner_user_id"] != user["user_id"]:
+                _archive_source = info.dir / f"{tasks_mod.slugify_screener(owner['owner_username'])}.db"
+            else:
+                _archive_source = db
+        else:
+            _archive_source = db
+        _archived = _corrections.archived_report_keys_for(_archive_source)
+    except _corrections.ArchiveUnavailable as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
     if _archived:
         articles = [a for a in articles if a.zotero_key not in _archived]
     review = db_mod.title_duplicate_review_progress(db)
@@ -4771,7 +4787,11 @@ def list_import_history(
     if ctx.owner is not None:
         with closing(review_workflow.connect(ctx.owner_db, read_only=True)) as conn:
             if review_workflow.has_table(conn, "workflow_import_batches"):
-                pending_import_records = conn.execute("SELECT COUNT(*) FROM workflow_source_records WHERE state='staged'").fetchone()[0]
+                pending_import_records = conn.execute(
+                    "SELECT COUNT(*) FROM workflow_source_records r WHERE r.state='staged' "
+                    "AND NOT EXISTS(SELECT 1 FROM workflow_import_members m "
+                    "JOIN workflow_import_batches b ON b.id=m.batch_id "
+                    "WHERE m.record_id=r.id AND b.import_type='recovery')").fetchone()[0]
                 for item in imports:
                     bid = item["result"].get("batch_id")
                     if bid:

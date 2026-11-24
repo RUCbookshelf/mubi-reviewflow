@@ -403,7 +403,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         # 再以「信息差异」要求人工核验）。
         if doi and not is_journal_pattern_doi(doi):
             by_doi.setdefault(doi, canonical(conn, row['zotero_key']))
-    pending = [dict(r) for r in conn.execute("SELECT * FROM workflow_source_records ORDER BY created_at,id")]
+    pending = [dict(r) for r in conn.execute(
+        "SELECT * FROM workflow_source_records WHERE state!='withdrawn' "
+        "ORDER BY created_at,id")]
     pending_keys, pending_dois, by_staged_key = {}, {}, {}
     for r in pending:
         pending_keys.setdefault(r['incoming_key'], []).append(r)
@@ -616,7 +618,14 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
     # Only canonical active records and independent staged representatives take
     # part. Exact matching above prevents incoming keys from changing active IDs.
     reps, ref_by_key = [], {}
+    # 待核行（本次新判 + **历史批次遗留**）都不参与标题/模糊组：只能经身份
+    # 候选或更正命令进入文献表，不得被旧标题复核顺手激活（C-B4：M5/M8 变异
+    # 必须变红；此前只排除本批 awaiting，历史 awaiting 仍会被拉进组）。
     awaiting = set(awaiting_ids)
+    if workflow.has_table(conn, 'workflow_import_occurrences'):
+        awaiting |= {row[0] for row in conn.execute(
+            "SELECT record_id FROM workflow_import_occurrences "
+            "WHERE disposition='awaiting_identity_review'")}
     for row in rows:
         if row['is_duplicate_of'] is None:
             art = Article.from_dict(row)
@@ -686,10 +695,15 @@ def dependency_blocked(conn: sqlite3.Connection, rid: str, *, ignored_candidates
 def refresh_statuses(conn: sqlite3.Connection) -> None:
     # IRL-1：hold_for_replacement 批次保持 'held'（普通激活接口拒绝），直到
     # 更正提交或用户撤回该暂存批。其余三态维持既有语义。
+    # D1-29：未激活行撤回后源记录为 ``state='withdrawn'``，它既非待激活也非
+    # 已激活；整批仅剩撤回行时不得算成 'active'（否则「已激活」是假的），
+    # 保持 'staged'（pending_records 已按口径归零）。
     conn.execute('''UPDATE workflow_import_batches SET status=CASE
         WHEN status='held' THEN 'held'
         WHEN NOT EXISTS(SELECT 1 FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
-                        WHERE m.batch_id=workflow_import_batches.id AND r.state='staged') THEN 'active'
+                        WHERE m.batch_id=workflow_import_batches.id AND r.state='staged')
+             AND EXISTS(SELECT 1 FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
+                        WHERE m.batch_id=workflow_import_batches.id AND r.state='active') THEN 'active'
         WHEN EXISTS(SELECT 1 FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
                     WHERE m.batch_id=workflow_import_batches.id AND r.state='active') THEN 'partially_active'
         ELSE 'staged' END''')
@@ -1224,7 +1238,10 @@ def batch_summary(conn: sqlite3.Connection, bid: str) -> dict:
     batch = conn.execute('SELECT * FROM workflow_import_batches WHERE id=?', (bid,)).fetchone()
     if batch is None:
         raise KeyError('Import batch not found.')
-    records = conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id WHERE m.batch_id=?''', (bid,)).fetchall()
+    # D1-29：撤回未激活行会把源记录置 ``state='withdrawn'``——它已离开待激活，
+    # 不再计入待审/已激活面（raw_source_records 与评审投影同口径），历史读取
+    # 仍经 occurrence 明细。
+    records = conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id WHERE m.batch_id=? AND r.state!='withdrawn' ''', (bid,)).fetchall()
     proposals = conn.execute('''SELECT p.action FROM workflow_import_metadata p WHERE p.record_id IN
                               (SELECT record_id FROM workflow_import_members WHERE batch_id=?)''', (bid,)).fetchall()
     candidates = candidate_rows(conn, bid, include_members=False)

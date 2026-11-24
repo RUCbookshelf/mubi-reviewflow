@@ -394,7 +394,13 @@ def legacy_disposition(state: str, outcome: str, canonical, target) -> tuple[str
     人工确认「同一报告」后记录仍是 ``state='staged'``，但 ``outcome`` 已写
     ``confirmed_duplicate`` 且 ``canonical_key`` 指向保留者——这种行必须派生成
     ``confirmed_duplicate``，否则 occurrence 会一直停在待核（复审 N3）。
+
+    ``state='withdrawn'``（D1-29：撤回未激活行时写入的显式状态）必须派生成
+    ``withdrawn``——否则重导/处置重算会把它重新算回 ``staged``，撤回后的行
+    又回到待激活。
     """
+    if state == 'withdrawn':
+        return 'withdrawn', 'correction_withdrawn'
     if state == 'active':
         if target or outcome in ('exact_doi', 'exact_key', 'exact_staged', 'metadata',
                                  'confirmed_duplicate'):
@@ -569,23 +575,35 @@ def sync_occurrence_dispositions(conn: sqlite3.Connection, batch_id: str | None 
     """由源记录当前状态重算 occurrence 处置（激活/确认重复后调用）。
 
     SQL 文本恒为常量：``batch_id`` 为空时用 ``? IS NULL`` 短路，不做拼接。
+
+    D1-36（N-F2b）：来路状态（``provenance_status``）在建 occurrence 时只算一次；
+    激活后记录变为 ``state='active'`` + canonical，来路应从 ``partial`` 刷新为
+    ``complete``，否则 ``unknown_provenance_count`` 永久虚高、与任务级
+    ``complete`` 矛盾。这里与处置一并按同一 ``legacy_disposition`` 派生结果重算。
     """
     rows = conn.execute('''SELECT o.occurrence_id,o.disposition,o.disposition_reason,
-                r.state,r.outcome,r.canonical_key,r.target_record_id
+                o.provenance_status,r.state,r.outcome,r.canonical_key,r.target_record_id,
+                o.record_id
             FROM workflow_import_occurrences o JOIN workflow_source_records r ON r.id=o.record_id
             WHERE (? IS NULL OR o.batch_id=?)''', (batch_id, batch_id)).fetchall()
     stamp = now()
     for row in rows:
-        disposition, reason = legacy_disposition(row[3], row[4], row[5], row[6])
+        disposition, reason = legacy_disposition(row[4], row[5], row[6], row[7])
         if disposition == 'staged' and row[1] == 'awaiting_identity_review':
             disposition, reason = 'awaiting_identity_review', row[2] or 'identity_review'
         # 已撤回/已清理的处置是更正命令的权威状态，重算不得把它们改回
-        # active/staged（复审 N3 的对称面）。
-        if row[1] in ('withdrawn', 'purged') and disposition != row[1]:
+        # active/staged（复审 N3 的对称面），也不得覆写更正命令写的处置理由。
+        if row[1] in ('withdrawn', 'purged'):
             continue
+        # 来路随处置刷新：只有 active 且有 canonical 才是 complete。
+        provenance = _provenance_for(conn, row[8], disposition)
         if (disposition, reason) != (row[1], row[2]):
             conn.execute('''UPDATE workflow_import_occurrences SET disposition=?,disposition_reason=?,
-                disposition_at=? WHERE occurrence_id=?''', (disposition, reason, stamp, row[0]))
+                disposition_at=?,provenance_status=? WHERE occurrence_id=?''',
+                (disposition, reason, stamp, provenance, row[0]))
+        elif provenance != row[3]:
+            conn.execute('UPDATE workflow_import_occurrences SET provenance_status=? '
+                         'WHERE occurrence_id=?', (provenance, row[0]))
 
 
 def prior_report_for_record_tokens(conn: sqlite3.Connection, tokens: list[str]):

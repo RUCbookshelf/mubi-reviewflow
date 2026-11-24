@@ -119,7 +119,8 @@ def _cursor_after(payload: dict) -> tuple[str, str]:
         operation_id = payload['o']
     except (KeyError, TypeError) as exc:
         raise _error(422, 'invalid_command', {'field': 'cursor'}) from exc
-    if not isinstance(created_at, str) or not created_at             or not isinstance(operation_id, str) or not operation_id:
+    if (not isinstance(created_at, str) or not created_at
+            or not isinstance(operation_id, str) or not operation_id):
         raise _error(422, 'invalid_command', {'field': 'cursor'})
     return created_at, operation_id
 
@@ -184,8 +185,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'provenance_status': provenance['status'],
                     'provenance': provenance,
                     'pending_identity_review': conn.execute(
-                        'SELECT COUNT(*) FROM workflow_import_occurrences WHERE disposition=?',
-                        ('awaiting_identity_review',)).fetchone()[0],
+                        "SELECT COUNT(*) FROM workflow_import_occurrences o "
+                        "WHERE o.disposition='awaiting_identity_review' AND NOT EXISTS("
+                        "SELECT 1 FROM workflow_import_batches b WHERE b.id=o.batch_id "
+                        "AND b.import_type='recovery')").fetchone()[0],
                 }
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
@@ -271,7 +274,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         for detail in details:
             rows.append((detail['object_kind'], detail['object_id'],
                          detail['effect'], detail.get('label') or ''))
-        truncated = rows[:200]
+        # N-P1：范围上限 MAX_SCOPE（契约 §2：文件/题录单次最多 1000 项），
+        # 预览详情最多存这么多行即可覆盖范围内每一行；不截到 200（否则第
+        # 201+ 行任何路径都取不到）。
+        stored = rows[:corrections.MAX_SCOPE]
         with closing(workflow.connect(ctx.owner_db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             conn.execute(
@@ -290,11 +296,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 'INSERT INTO review_correction_preview_details(preview_id,seq,object_kind,'
                 'object_id,effect,label) VALUES(?,?,?,?,?,?)',
                 [(preview_id, seq, kind, object_id, effect, label)
-                 for seq, (kind, object_id, effect, label) in enumerate(truncated, 1)])
+                 for seq, (kind, object_id, effect, label) in enumerate(stored, 1)])
+        # N-P2：响应只内联前 50 条例项——只要**还有任何行**（无论是否超过存储
+        # 上限），都必须给 details_next_cursor，前端不必盲调详情试探。
         next_cursor = None
-        if len(rows) > len(truncated):
+        if len(rows) > 50:
             next_cursor = _encode_cursor({'p': preview_id, 'v': version['token'],
-                                          'n': len(truncated)})
+                                          'n': 50})
         return {
             'preview_id': preview_id,
             'context_version': version['token'],
@@ -304,10 +312,12 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             'counts': plan.get('counts') or {},
             'effects': [{'object_kind': kind, 'object_id': object_id,
                          'effect': effect, 'label': label}
-                        for kind, object_id, effect, label in truncated[:50]],
+                        for kind, object_id, effect, label in stored[:50]],
             'metric_changes': plan.get('metric_changes') or [],
             'issues': plan.get('issues') or [],
             'details_next_cursor': next_cursor,
+            'details_total': len(rows),
+            'details_truncated': len(rows) > len(stored),
         }
 
     @app.get('/api/tasks/{task_id}/review-corrections/preview/{preview_id}/details')
@@ -666,7 +676,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         return receipt
 
     def _revalidate_cleanup(conn, operation_id):
-        """清理前重验引用：同摘要共享载荷 / 目标文件已不可定位 → 阻碍列表。"""
+        """清理前重验引用：目标历史行仍可定位才继续（D1-39：同摘要不阻断）。"""
         blocked = []
         for target in conn.execute(
                 "SELECT target_kind,target_id FROM review_correction_purge_queue "
@@ -676,16 +686,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 continue
             history_id, file_index = target['target_id'].split(':', 1)
             row = conn.execute(
-                'SELECT f.batch_id,f.file_index,f.digest FROM workflow_import_files f '
+                'SELECT f.batch_id,f.file_index FROM workflow_import_files f '
                 'JOIN workflow_import_batches b ON b.id=f.batch_id '
                 'WHERE b.history_id=? AND f.file_index=?',
                 (history_id, int(file_index))).fetchone()
             if row is None:
-                blocked.append(target['target_id'])
-                continue
-            shared = corrections._shared_payload_files(
-                conn, history_id, row[2], exclude={(row[0], int(row[1]))})
-            if shared:
                 blocked.append(target['target_id'])
         return blocked
 

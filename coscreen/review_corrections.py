@@ -91,7 +91,9 @@ _WORK_SOURCES = (
     ('review_qual_findings', 'source_key', 'qual'),
 )
 
-#: 可随拆出移动的逐项对象（键列都是 ``zotero_key``）。
+#: 可随拆出移动的逐项对象：``object_kind -> 表名``。D1-30：逐对象 id（决定/
+#: 批注/附件/编码值各用自己的行 id），归属列必须等于 ``scope.report_id``；
+#: 禁止用报告键整表搬移 ``zotero_key`` 型表。
 _MOVABLE = {
     'decision': 'decisions',
     'fulltext_decision': 'stage2_decisions',
@@ -100,6 +102,9 @@ _MOVABLE = {
     'coding_value': 'coding_values',
     'coding_note': 'coding_notes',
 }
+
+#: 工作载荷表 → 可移动对象种类（其余工作仅可 review_required，不可移动）。
+_MOVABLE_KINDS = frozenset(_MOVABLE)
 
 _SCHEMA = '''
 CREATE TABLE IF NOT EXISTS review_correction_previews(
@@ -256,42 +261,65 @@ def _sqlite_files(task_dir: Path) -> list[Path]:
         return []
 
 
+#: 预览/提交失效摘要要覆盖的每个工作存储（D1-34）：表名 → ``(count_sql,max_sql)``。
+#: 覆盖 ``work_counts`` 计数的全部工作存储 + 预览效果依赖的存储。SQL 文本恒为
+#: 字面量常量（扫描闸门要求）；没有时间列的表用 ``MAX(rowid)`` 捕捉增删改写。
+_DIGEST_SQL = (
+    ('decisions',
+     'SELECT COUNT(*) FROM decisions', 'SELECT MAX(updated_at) FROM decisions'),
+    ('stage2_decisions',
+     'SELECT COUNT(*) FROM stage2_decisions', 'SELECT MAX(updated_at) FROM stage2_decisions'),
+    ('highlights',
+     'SELECT COUNT(*) FROM highlights', 'SELECT MAX(created_at) FROM highlights'),
+    ('fulltexts',
+     'SELECT COUNT(*) FROM fulltexts', 'SELECT MAX(added_at) FROM fulltexts'),
+    ('coding_values',
+     'SELECT COUNT(*) FROM coding_values', 'SELECT MAX(updated_at) FROM coding_values'),
+    ('coding_notes',
+     'SELECT COUNT(*) FROM coding_notes', 'SELECT MAX(updated_at) FROM coding_notes'),
+    ('review_reports',
+     'SELECT COUNT(*) FROM review_reports', 'SELECT MAX(study_id) FROM review_reports'),
+    ('review_effects',
+     'SELECT COUNT(*) FROM review_effects', 'SELECT MAX(result_id) FROM review_effects'),
+    ('review_rob',
+     'SELECT COUNT(*) FROM review_rob', 'SELECT MAX(updated_at) FROM review_rob'),
+    ('review_dta_results',
+     'SELECT COUNT(*) FROM review_dta_results',
+     'SELECT MAX(study_id) FROM review_dta_results'),
+    ('review_qual_findings',
+     'SELECT COUNT(*) FROM review_qual_findings',
+     'SELECT MAX(created_at) FROM review_qual_findings'),
+    ('analysis_runs',
+     'SELECT COUNT(*) FROM analysis_runs', 'SELECT MAX(created_at) FROM analysis_runs'),
+    ('title_duplicate_reviews',
+     'SELECT COUNT(*) FROM title_duplicate_reviews',
+     'SELECT MAX(updated_at) FROM title_duplicate_reviews'),
+    ('title_duplicate_members',
+     'SELECT COUNT(*) FROM title_duplicate_members',
+     'SELECT MAX(rowid) FROM title_duplicate_members'),
+)
+
+
 def _member_revision_digest(task_dir: Path, owner_db: Path) -> str:
     """成员/属主筛选库的相关业务修订摘要（任何成员写入都会改变它）。
 
-    只读打开任务目录下的每个库：决策、复筛、编码、旧标题复核与研究报告
-    关系表的行数与最大更新时间共同进入摘要。库不可读时以固定标记参与
-    摘要（fail-closed：读失败不得伪装成「无变化」）。
+    只读打开任务目录下的每个库：**预览所计数的每个工作存储**（决策、复筛、
+    批注、PDF 附件、编码值/笔记、研究关系、效应/RoB/DTA/质性发现、分析运行、
+    旧标题复核）的行数与最大时间戳共同进入摘要（D1-34 / N-C1：批注写入必须
+    使旧预览失效）。库不可读时以固定标记参与摘要（fail-closed：读失败不得
+    伪装成「无变化」）。
     """
     parts: list[str] = []
     for path in _sqlite_files(task_dir):
         chunk = ['%s' % path.name]
         try:
             with closing(workflow.connect(path, read_only=True)) as conn:
-                for table, column in (('decisions', 'updated_at'),
-                                      ('stage2_decisions', 'updated_at'),
-                                      ('coding_values', 'updated_at'),
-                                      ('title_duplicate_reviews', 'updated_at'),
-                                      ('review_reports', 'study_id')):
+                for table, count_sql, max_sql in _DIGEST_SQL:
                     if not workflow.has_table(conn, table):
                         continue
-                    if table == 'title_duplicate_reviews':
-                        row = conn.execute(
-                            'SELECT COUNT(*),MAX(updated_at) FROM title_duplicate_reviews'
-                        ).fetchone()
-                    elif table == 'review_reports':
-                        row = conn.execute(
-                            'SELECT COUNT(*),MAX(study_id) FROM review_reports').fetchone()
-                    elif table == 'decisions':
-                        row = conn.execute(
-                            'SELECT COUNT(*),MAX(updated_at) FROM decisions').fetchone()
-                    elif table == 'stage2_decisions':
-                        row = conn.execute(
-                            'SELECT COUNT(*),MAX(updated_at) FROM stage2_decisions').fetchone()
-                    else:
-                        row = conn.execute(
-                            'SELECT COUNT(*),MAX(updated_at) FROM coding_values').fetchone()
-                    chunk.append('%s:%s/%s' % (table, row[0], row[1] or ''))
+                    count = conn.execute(count_sql).fetchone()[0]
+                    latest = conn.execute(max_sql).fetchone()[0]
+                    chunk.append('%s:%s/%s' % (table, count, latest or ''))
         except (sqlite3.Error, OSError):
             chunk.append('unreadable')
         parts.append('|'.join(chunk))
@@ -342,23 +370,43 @@ def context_version(conn: sqlite3.Connection, task_dir: str | Path,
 # ---------------------------------------------------------------------------
 
 def archived_report_keys(conn: sqlite3.Connection) -> set[str]:
-    """当前被更正命令归档的报告键；表不存在（旧库）时为空集。"""
+    """当前被更正命令归档的报告键；表不存在（旧库）时为空集。
+
+    D1-32：只有「表不存在」才是空集；其余读错误一律上抛（调用方译成 503），
+    绝不把读失败伪装成「没有归档」。
+    """
     if not workflow.has_table(conn, 'review_correction_report_archive'):
         return set()
     return {row[0] for row in conn.execute(
         'SELECT report_id FROM review_correction_report_archive')}
 
 
+class ArchiveUnavailable(sqlite3.OperationalError):
+    """归档投影读取失败（D1-32）：调用方必须译成 503，不得放行归档报告。"""
+
+
 def archived_report_keys_for(db: str | Path) -> set[str]:
-    """按库路径读取归档报告键（活动队列/写门过滤用；读失败按空集）。"""
+    """按库路径读取归档报告键（活动队列/写门过滤用）。
+
+    D1-32「失败即关闭」：库文件不存在或归档表不存在 → 空集（旧任务无归档
+    语义）；其它任何读取错误（锁忙、坏库、磁盘错误）→ 抛
+    :class:`ArchiveUnavailable`，调用方返回可重试的 503，绝不静默当作无归档。
+    """
     path = Path(db)
     if not path.is_file():
         return set()
     try:
         with closing(workflow.connect(path, read_only=True)) as conn:
-            return archived_report_keys(conn)
-    except (sqlite3.Error, OSError):
-        return set()
+            if not workflow.has_table(conn, 'review_correction_report_archive'):
+                return set()
+            return {row[0] for row in conn.execute(
+                'SELECT report_id FROM review_correction_report_archive')}
+    except sqlite3.OperationalError as exc:
+        # 「no such table」已在上面的 has_table 短路处理；走到这里的是真实
+        # 读取障碍（锁、损坏、IO），按未知处理。
+        raise ArchiveUnavailable('archived report keys unreadable: %s' % exc) from exc
+    except (sqlite3.Error, OSError) as exc:
+        raise ArchiveUnavailable('archived report keys unreadable: %s' % exc) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -632,8 +680,10 @@ def _stage_of(occurrence: dict, report_key: str | None, conn) -> str:
     if report_key is None:
         return 'not_identified'
     if occurrence['disposition'] in ('staged', 'awaiting_identity_review',
-                                     'confirmed_duplicate'):
-        # 仍在暂存、待核或仅作重复来源：撤回它只修订识别范围（P02 口径）。
+                                     'confirmed_duplicate', 'withdrawn',
+                                     'purged'):
+        # 仍在暂存、待核、仅作重复来源或已经更正撤回：撤回它只修订识别范围
+        # （P02 口径）。D1-29：已撤回的行已离开识别，再次纳入范围时按未识别计。
         return 'not_identified'
     if has_work(conn, report_key):
         return 'screened'
@@ -717,6 +767,12 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
         stage = _stage_of(row, key, conn)
         per_occurrence_stage[row['occurrence_id']] = stage
         stage_counts[stage] = stage_counts.get(stage, 0) + 1
+        # D1-35（N-P1/P2）：范围内的每一行都要能经预览详情分页到达——逐
+        # occurrence 给一行详情（这是「少量例项 + 详情分页」里的完整集合）。
+        if row['disposition'] not in ('withdrawn', 'purged'):
+            details.append({'object_kind': 'occurrence',
+                            'object_id': row['occurrence_id'],
+                            'effect': 'withdraw', 'label': stage})
     # 混合阶段：单次命令只接受同口径范围（契约 §2）。
     requested: dict[str, int] = {}
     for stage, count in stage_counts.items():
@@ -929,6 +985,78 @@ def _split_candidates(conn, report_id: str, options: dict) -> list[dict]:
     return found
 
 
+def _assignment_rows(conn, report_id: str, item: dict) -> list:
+    """按 object_kind 解析 assignments 项指向的工作行（逐对象 id，D1-30）。
+
+    返回该对象**必须属于** ``report_id`` 的行（``(pk, owner_key)``）；找不到、
+    归属不匹配或指向别的报告 → 422 ``invalid_command`` 并指出越界对象。
+    """
+    kind = item.get('object_kind')
+    table_name = _MOVABLE.get(kind)
+    if table_name is None:
+        return []
+    object_id = item.get('object_id')
+    if not isinstance(object_id, str) or not object_id:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'assignments.object_id', 'object_kind': kind})
+    if not workflow.has_table(conn, table_name):
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'assignments.object_id', 'object_kind': kind,
+                            'reason': 'object_not_found'})
+    # 表名/列名都来自上方 `_MOVABLE` 固定枚举、不是请求数据；每张表各写一条
+    # 字面量 SQL（扫描闸门要求），逐对象 id 绑定为参数。
+    numeric = int(object_id) if object_id.isdigit() else -1
+    if table_name == 'decisions':
+        row = conn.execute('SELECT zotero_key, zotero_key FROM decisions WHERE zotero_key=?',
+                           (object_id,)).fetchone()
+    elif table_name == 'stage2_decisions':
+        row = conn.execute('SELECT zotero_key, zotero_key FROM stage2_decisions '
+                           'WHERE zotero_key=?', (object_id,)).fetchone()
+    elif table_name == 'fulltexts':
+        row = conn.execute('SELECT zotero_key, zotero_key FROM fulltexts '
+                           'WHERE zotero_key=?', (object_id,)).fetchone()
+    elif table_name == 'highlights':
+        row = conn.execute('SELECT id, zotero_key FROM highlights WHERE id=?',
+                           (numeric,)).fetchone()
+    elif table_name == 'coding_values':
+        # coding_values 主键是 (dimension_id, zotero_key)；逐对象 id 用 `rowid`
+        # （SQLite 隐式行 id）定位，归属仍校验 zotero_key。
+        row = conn.execute('SELECT rowid, zotero_key FROM coding_values WHERE rowid=?',
+                           (numeric,)).fetchone()
+    else:
+        row = conn.execute('SELECT id, zotero_key FROM coding_notes WHERE id=?',
+                           (numeric,)).fetchone()
+    if row is None:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'assignments.object_id', 'object_kind': kind,
+                            'object_id': object_id, 'reason': 'object_not_found'})
+    owner_key = row[1]
+    if owner_key != report_id:
+        # 越界：该对象属于别的报告（或用报告键整表搬移）。逐对象 id 是唯一
+        # 合法用法；报告键当 object_id 时此分支必命中（object_not_found）。
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'assignments.object_id', 'object_kind': kind,
+                            'object_id': object_id, 'reason': 'not_in_report',
+                            'owner_report_id': owner_key})
+    return [row]
+
+
+def _validate_assignments(conn, report_id: str, options: dict) -> dict[str, dict]:
+    """预览阶段逐项校验 assignments 归属（D1-30）；返回 object_id → 行。
+
+    只接受服务端为该报告列出的可移动对象（逐对象 id）。任何越界/不存在的
+    对象在预览即 422，绝不进入提交（否则可把别的报告的工作搬走）。
+    """
+    resolved: dict[str, dict] = {}
+    for item in options.get('assignments', []) or []:
+        if _MOVABLE.get(item.get('object_kind')) is None:
+            # 不可移动的对象种类由既有 assignment_not_movable 处理。
+            continue
+        for row in _assignment_rows(conn, report_id, item):
+            resolved[str(item['object_id'])] = item
+    return resolved
+
+
 def _preview_split(conn, command, options, task_dir, history_path) -> dict:
     report_id = command['scope']['report_id']
     row = conn.execute('SELECT * FROM articles WHERE zotero_key=?',
@@ -940,6 +1068,8 @@ def _preview_split(conn, command, options, task_dir, history_path) -> dict:
     effects: list[dict] = []
     details: list[dict] = []
     work = work_counts(conn, report_id)
+    # D1-30：预览即逐项校验可移动对象归属（越界 → 422）。
+    _validate_assignments(conn, report_id, options)
     assignments = {item['object_id']: item for item in options.get('assignments', [])}
     for kind, number in sorted(work.items()):
         if number:
@@ -1007,13 +1137,14 @@ def _preview_purge_original(conn, command, options, task_dir, history_path) -> d
         shared = _shared_payload_files(conn, history_id, digest,
                                        exclude={(batch_id, file_index)})
         if shared:
-            counts['blocked'] += 1
-            issues.append(_issue('purge_blocked', 'block', file_id=file_id,
-                                 reason='shared_payload',
-                                 shared_files=shared))
-            effects.append({'object_kind': 'file', 'object_id': file_id,
-                            'effect': 'blocked', 'label': 'shared_payload'})
-            continue
+            # D1-39（定稿 D1-26）：「同一物理载荷」= 同一 ``import_files`` 行；
+            # 每行各持一份 BLOB、无跨行共享，清本行不影响任何其他下载。同摘要
+            # 只作**信息提示**（数量与例项 id），不阻断清理。
+            counts.setdefault('shared_payload_info', 0)
+            counts['shared_payload_info'] += 1
+            details.append({'object_kind': 'file', 'object_id': file_id,
+                            'effect': 'note', 'label': 'shared_payload',
+                            'shared_files': shared})
         size = _payload_bytes(history_path, history_id, file_index)
         counts['purge_bytes'] += size
         counts['occurrences'] += int(conn.execute(
@@ -1230,17 +1361,29 @@ def _execute_withdraw(conn, plan_data, options, actor_id: str) -> dict:
     for row in occurrences:
         if row['disposition'] in ('withdrawn', 'purged'):
             continue
+        # D1-29（F-A）：还没激活（staged/awaiting）的行撤回后必须在**源记录**
+        # 上离开待激活。只把 occurrence 标 withdrawn 不够——普通 /activate、
+        # initial_save 与旧标题/模糊组都读 `workflow_source_records.state=
+        # 'staged'`，会把它原样放回。这里把仍为 staged 的源记录置为显式的
+        # `withdrawn` 状态（新状态值），由 restore 唯一回逆。
+        prior = conn.execute('SELECT state FROM workflow_source_records WHERE id=?',
+                             (row['record_id'],)).fetchone()
+        prior_state = prior[0] if prior else ''
         restore['occurrences'].append({
             'occurrence_id': row['occurrence_id'],
             'batch_id': row['batch_id'],
             'file_index': int(row['file_index']),
             'prior_disposition': row['disposition'],
             'prior_reason': row['disposition_reason'],
+            'prior_record_state': prior_state,
         })
         conn.execute(
             '''UPDATE workflow_import_occurrences SET disposition='withdrawn',
                 disposition_reason=?,disposition_at=? WHERE occurrence_id=?''',
             (chosen or '', now(), row['occurrence_id']))
+        if prior_state == 'staged':
+            conn.execute("UPDATE workflow_source_records SET state='withdrawn' "
+                         "WHERE id=? AND state='staged'", (row['record_id'],))
         identity.write_event(conn, action='correction_withdraw',
                              occurrence_id=row['occurrence_id'],
                              batch_id=row['batch_id'],
@@ -1313,7 +1456,7 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
     restored_ids = []
     for item in restore.get('occurrences', []):
         row = conn.execute(
-            'SELECT disposition FROM workflow_import_occurrences WHERE occurrence_id=?',
+            'SELECT disposition,record_id FROM workflow_import_occurrences WHERE occurrence_id=?',
             (item['occurrence_id'],)).fetchone()
         if row is None or row[0] != 'withdrawn':
             counts['unrestorable'] += 1
@@ -1323,6 +1466,11 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
                 disposition_at=? WHERE occurrence_id=?''',
             (item['prior_disposition'], item.get('prior_reason') or '', now(),
              item['occurrence_id']))
+        # D1-29：撤回时把暂存源记录置成了 withdrawn，恢复必须还原它的原状态，
+        # 否则它离开待激活后就再也回不到可激活状态（restore 是唯一回逆路径）。
+        if item.get('prior_record_state') == 'staged':
+            conn.execute("UPDATE workflow_source_records SET state='staged' "
+                         "WHERE id=? AND state='withdrawn'", (row[1],))
         identity.write_event(conn, action='correction_restore',
                              occurrence_id=item['occurrence_id'],
                              batch_id=item.get('batch_id'),
@@ -1367,9 +1515,6 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
     } | {'raw': payload.get('raw')})
     db_mod.upsert_articles(Path(owner_db), [article], [], conn=conn,
                            preserve_existing=True)
-    moved = {'decision': 0, 'fulltext_decision': 0, 'annotation': 0,
-             'attachment': 0, 'coding_value': 0, 'coding_note': 0}
-    assignments = {item['object_id']: item for item in options.get('assignments', [])}
     for occurrence in candidates:
         conn.execute('''UPDATE workflow_source_records SET canonical_key=?,target_record_id=NULL,
             outcome='split_report',state='active' WHERE id=?''',
@@ -1386,23 +1531,37 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
                              record_id=occurrence['record_id'],
                              identity_token='report:' + new_key,
                              reason_codes=['split_report'], actor_id=actor_id)
+    moved = {'decision': 0, 'fulltext_decision': 0, 'annotation': 0,
+             'attachment': 0, 'coding_value': 0, 'coding_note': 0}
+    report_id = plan_data.get('report_id') or ''
+    assignments = {item['object_id']: item for item in options.get('assignments', [])}
     for object_id, item in assignments.items():
-        table = _MOVABLE.get(item['object_kind'])
-        if table is None or item['action'] != 'move_to_split':
+        if item['action'] != 'move_to_split':
             continue
-        params = (new_key, object_id)
-        if table == 'decisions':
-            conn.execute('UPDATE decisions SET zotero_key=? WHERE zotero_key=?', params)
-        elif table == 'stage2_decisions':
-            conn.execute('UPDATE stage2_decisions SET zotero_key=? WHERE zotero_key=?', params)
-        elif table == 'highlights':
-            conn.execute('UPDATE highlights SET zotero_key=? WHERE zotero_key=?', params)
-        elif table == 'fulltexts':
-            conn.execute('UPDATE fulltexts SET zotero_key=? WHERE zotero_key=?', params)
-        elif table == 'coding_values':
-            conn.execute('UPDATE coding_values SET zotero_key=? WHERE zotero_key=?', params)
+        table_name = _MOVABLE.get(item['object_kind'])
+        if table_name is None:
+            continue
+        # D1-30：提交时再校验一次归属（同一别名行按**逐对象 id** 改写，绝不
+        # 按报告键整表搬移；预览与提交读取同一事实并在事务内复核）。
+        _assignment_rows(conn, report_id, item)
+        if table_name == 'decisions':
+            conn.execute('UPDATE decisions SET zotero_key=? WHERE zotero_key=?',
+                         (new_key, object_id))
+        elif table_name == 'stage2_decisions':
+            conn.execute('UPDATE stage2_decisions SET zotero_key=? WHERE zotero_key=?',
+                         (new_key, object_id))
+        elif table_name == 'highlights':
+            conn.execute('UPDATE highlights SET zotero_key=? WHERE id=?',
+                         (new_key, int(object_id)))
+        elif table_name == 'fulltexts':
+            conn.execute('UPDATE fulltexts SET zotero_key=? WHERE zotero_key=?',
+                         (new_key, object_id))
+        elif table_name == 'coding_values':
+            conn.execute('UPDATE coding_values SET zotero_key=? WHERE rowid=?',
+                         (new_key, int(object_id)))
         else:
-            conn.execute('UPDATE coding_notes SET zotero_key=? WHERE zotero_key=?', params)
+            conn.execute('UPDATE coding_notes SET zotero_key=? WHERE id=?',
+                         (new_key, int(object_id)))
         moved[item['object_kind']] += 1
     return {'counts': {'occurrences': len(candidates), 'split_reports': 1,
                        'assignments_moved': sum(moved.values()),
@@ -1433,9 +1592,7 @@ def _execute_purge_original(conn, plan_data, command, owner_db, history_path,
         if refs is None:
             continue
         history_id, digest = refs
-        if _shared_payload_files(conn, history_id, digest,
-                                 exclude={(batch_id, file_index)}):
-            continue
+        # D1-39：同摘要的其他行各持一份独立 BLOB，不构成共享载荷，不阻断。
         size = _payload_bytes(history_path, history_id, file_index)
         conn.execute(
             '''UPDATE workflow_import_file_meta SET archive_state='cleanup_pending'
@@ -1492,9 +1649,7 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
         if refs is None:
             continue
         history_id, digest = refs
-        if _shared_payload_files(conn, history_id, digest,
-                                 exclude={(batch_id, file_index)}):
-            continue
+        # D1-39：同摘要的其他行各持一份独立 BLOB，不阻断清理。
         freed += _payload_bytes(history_path, history_id, file_index)
         conn.execute(
             '''UPDATE workflow_import_file_meta SET archive_state='cleanup_pending'
@@ -1600,17 +1755,36 @@ def pending_cleanup(conn, operation_id: str) -> list[dict]:
            AND state IN ('pending','failed') ORDER BY seq''', (operation_id,))]
 
 
+def _contained_attachment(path: Path, *, owner_db) -> Path:
+    """N-S1：附件清理目标必须解析后位于本任务目录内（同模块内自带口径）。
+
+    ``fulltexts.path`` 是库内数据（自造/恶意导入行可控），直接 ``unlink`` 会
+    删除任意本机文件。合法根取属主库所在目录＝任务目录；解析后越界一律拒绝。
+    """
+    root = Path(owner_db).resolve().parent
+    resolved = Path(path).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError('attachment_path_outside_task') from exc
+    return resolved
+
+
 def _cleanup_target(kind: str, target_id: str, *, history_path, owner_db) -> None:
     if kind == 'history_blob':
         history_id, file_index = target_id.split(':', 1)
         from coscreen import import_history
         path = Path(history_path)
+        # D1-31：置空字节并打显式标记——下载端点据此返回 410（与「本来就
+        # 上传了空文件」区分；上传层已拒空文件，标记是唯一可靠判据）。
         with closing(import_history._connect(path)) as conn, conn:
             conn.execute(
-                'UPDATE import_files SET content=X\'\' WHERE import_id=? AND file_index=?',
+                "UPDATE import_files SET content=X'', archive_state='removed' "
+                "WHERE import_id=? AND file_index=?",
                 (history_id, int(file_index)))
     elif kind == 'attachment':
-        path = Path(target_id)
+        # D1-38 / N-S1：目标解析后必须位于任务目录内；越界不删、抛错入队。
+        path = _contained_attachment(Path(target_id), owner_db=owner_db)
         try:
             path.unlink()
         except FileNotFoundError:
@@ -1636,8 +1810,10 @@ def run_cleanup(conn, operation_id: str, *, history_path, owner_db) -> dict:
             _cleanup_target(item['target_kind'], item['target_id'],
                             history_path=history_path, owner_db=owner_db)
         except Exception as exc:  # noqa: BLE001 - 清理失败如实入队重试
-            errors.append('%s:%s:%s' % (item['target_kind'], item['target_id'],
-                                        type(exc).__name__))
+            # D1-38：越界/不可清理的原因必须写进回执（ValueError 的文案就是
+            # 原因码，如 attachment_path_outside_task）；其余异常至少记类型。
+            detail = str(exc) if isinstance(exc, ValueError) and str(exc) else type(exc).__name__
+            errors.append('%s:%s:%s' % (item['target_kind'], item['target_id'], detail))
             conn.execute(
                 '''UPDATE review_correction_purge_queue SET state='failed',
                     attempts=attempts+1,last_error=?,updated_at=? WHERE seq=?''',

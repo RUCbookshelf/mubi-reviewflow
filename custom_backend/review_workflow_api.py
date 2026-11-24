@@ -1104,9 +1104,12 @@ class WorkflowRuntime:
     def eligible(self, ctx: WorkflowContext, stage: str) -> tuple[list[dict], dict]:
         rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
         # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
-        # 读失败按「无归档」处理，不改变旧任务可用性。
+        # D1-32：读失败 = 未知 → 503（fail-closed），不得放行归档报告。
         from coscreen import review_corrections as corrections
-        archived = corrections.archived_report_keys_for(ctx.owner_db)
+        try:
+            archived = corrections.archived_report_keys_for(ctx.owner_db)
+        except corrections.ArchiveUnavailable as exc:
+            raise self._screener_library_503() from exc
         if archived:
             rows = [row for row in rows if row["zotero_key"] not in archived]
         # Owner's per-key title review status is authoritative for every reviewer.
@@ -1459,8 +1462,12 @@ class WorkflowRuntime:
         ctx = self.context(task_id, user)
         self.sync_catalog(ctx)
         # 队列是全域名单：canonical 域先行（坏库/锁忙 → 503，包 I 收口）。
+        # D1-32：归档键读失败 = 未知 → 503（fail-closed）。
         from coscreen import review_corrections as corrections
-        archived = corrections.archived_report_keys_for(ctx.owner_db)
+        try:
+            archived = corrections.archived_report_keys_for(ctx.owner_db)
+        except corrections.ArchiveUnavailable as exc:
+            raise self._screener_library_503() from exc
         domain = tuple(
             row["zotero_key"] for row in self.article_rows(
                 ctx.owner_db, compact=True)
