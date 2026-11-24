@@ -1610,7 +1610,8 @@ def _require_borrowed_read_conn(conn: sqlite3.Connection, *, api: str) -> None:
         raise RuntimeError(f"{api} 需要调用方连接使用 sqlite3.Row。")
 
 
-def coding_progress(db: StrPath, *, owner_db: StrPath | None = None) -> dict:
+def coding_progress(db: StrPath, *, owner_db: StrPath | None = None,
+                    queue: Iterable[str] | None = None) -> dict:
     """编码进度（相对当前队列与当前方案）：
 
     - ``total``：队列篇数（:func:`coding_queue`，含回退逻辑）；
@@ -1618,8 +1619,15 @@ def coding_progress(db: StrPath, *, owner_db: StrPath | None = None) -> dict:
       也算完成"）；
     - ``remaining``：``total - coded``；
     - ``per_dimension``：``{dim_id: 该维度已填（非空值）的队列内篇数}``。
+
+    ``queue`` 给定时用调用方已过滤的键集代替 :func:`coding_queue`（T1-D2：
+    ``/coding/queue`` 端点已把归档报告移出队列，进度必须与同一队列同口径，
+    否则 ``progress.total`` 仍把归档报告算在内）。缺省仍走 ``coding_queue``。
     """
-    queue = coding_queue(db)
+    if queue is None:
+        queue = coding_queue(db)
+    else:
+        queue = list(queue)
     dimensions = list_dimensions(db)
     dim_ids = [int(d["id"]) for d in dimensions]
 

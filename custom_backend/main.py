@@ -6147,12 +6147,41 @@ def coding_queue_ep(task_id: str, screener: str | None = None,
         keys = coding_mod.coding_queue(db)
     except ValueError as exc:
         raise _bad(str(exc)) from exc
+    # IRL-1 T1-D2/D1-68：已归档报告同样是本队列的活动视图排除项（与
+    # /articles、各 work-queue 同口径）。归档标记只写属主库，团队成员的库
+    # 永远空集——成员视角必须读**属主库**的归档键。读失败 = 未知：返回可
+    # 重试 503 storage_unavailable，绝不静默当作无归档（否则归档报告会被
+    # 放回一个仍可写入的编码队列）。
+    from coscreen import review_corrections as _corrections
+    try:
+        if _server_mode():
+            owner = collaboration_mod.get_owner(_collaboration_store(info),
+                                                task_id=info.task_id)
+            if owner is not None and owner["owner_user_id"] != user["user_id"]:
+                _archive_source = info.dir / (
+                    f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
+            else:
+                _archive_source = db
+        else:
+            _archive_source = db
+        _archived = _corrections.archived_report_keys_for(_archive_source)
+    except _corrections.ArchiveUnavailable as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
+    if _archived:
+        keys = [k for k in keys if k not in _archived]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
     items = [
         {"zotero_key": k, "title": by_key[k].title, "year": by_key[k].year}
         for k in keys if k in by_key
     ]
-    return {"queue": items, "total": len(items), "progress": coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)}
+    # 进度与队列同口径：把已过滤的键集交给 coding_progress（否则
+    # progress.total 仍把归档报告算在队列里）。
+    return {"queue": items, "total": len(items),
+            "progress": coding_mod.coding_progress(
+                db, owner_db=_coding_owner_db(info) or db,
+                queue=[k for k in keys if k in by_key])}
 
 
 @app.get("/api/tasks/{task_id}/coding/scheme")

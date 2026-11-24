@@ -6,6 +6,8 @@
 
   F-D  归档键读取失败 → 成员 /articles 与队列 503 storage_unavailable
   F-E  属主撤回最后来源并归档 → 每个成员的 /articles 不再出现、restore 后恢复
+  D1-68 活动视图 × 端点矩阵（属主 + 两个成员，含 /coding/queue）
+  D1-68 存储级归档读故障（属主库归档表坏结构）→ 三方五个活动视图全 503
 
 运行：``pytest build/tests/test_irl_remediation_team.py -q``。
 """
@@ -190,12 +192,19 @@ class TeamRemediationTests(unittest.TestCase):
             out.extend({'batch_id': batch['id'], **item} for item in body["files"])
         return out
 
-    def _withdraw_last_source(self, file_id: str):
+    def _withdraw_last_source(self, file_id: str, *,
+                              report_id: str | None = None,
+                              disposition: str = "import_error_outside_scope"):
         base = f"/api/tasks/{self.task_id}"
+        options = {"count_disposition": disposition}
+        if report_id is not None:
+            options["report_resolutions"] = [{"report_id": report_id,
+                                              "action": "archive_with_history",
+                                              "basis": "team matrix"}]
         preview = self.client.post(
             base + "/review-corrections/preview", headers=self._auth("t1downer"),
             json={"kind": "withdraw", "scope": {"file_ids": [file_id]},
-                  "options": {"count_disposition": "import_error_outside_scope"}}).json()
+                  "options": options}).json()
         self.assertTrue(preview["can_commit"], preview)
         receipt = self.client.post(
             base + "/review-corrections/commit",
@@ -207,20 +216,23 @@ class TeamRemediationTests(unittest.TestCase):
 
     # F-E：属主归档后每个成员的 /articles 都不再出现；restore 后恢复。
     def test_members_do_not_see_archived_report(self):
-        # 只挑真实导入的、已在文献表里的那份（预置文章是身份冲突测试数据）。
-        owner_keys = [a["zotero_key"] for a in self.client.get(
-            f"/api/tasks/{self.task_id}/articles",
-            headers=self._auth("t1downer")).json()["articles"]]
-        created = [k for k in owner_keys if k.startswith("T1D-")]
-        self.assertTrue(created, owner_keys)
-        target_file = next(f for f in self._files()
-                           if f["disposition_counts"]["active"] == 1)
-        # 该文件对应的报告键（逐 occurrence 的 report_id），而非假定文件名顺序。
-        occurrence_url = (f"/api/tasks/{self.task_id}/import-batches/"
-                          f"{target_file['batch_id']}/occurrences?limit=10")
-        items = self.client.get(occurrence_url, headers=self._auth("t1downer")).json()["items"]
-        target_key = next(i["report_id"] for i in items if i["report_id"])
-        self.assertTrue(target_key.startswith("T1D-"), target_key)
+        # 只挑真实导入的、已在文献表里的那份（预置文章是身份冲突测试数据；
+        # D1-68 矩阵用例另导入的 MATRIX_KEY 也排除，保持本用例自有的夹具）。
+        target_file, target_key = None, None
+        for item in self._files():
+            if item["disposition_counts"]["active"] != 1:
+                continue
+            items = self.client.get(
+                f"/api/tasks/{self.task_id}/import-batches/"
+                f"{item['batch_id']}/occurrences?limit=10",
+                headers=self._auth("t1downer")).json()["items"]
+            keys = [i["report_id"] for i in items
+                    if i["report_id"] and i["report_id"].startswith("T1D-")
+                    and i["report_id"] != self.MATRIX_KEY]
+            if keys:
+                target_file, target_key = item, keys[0]
+                break
+        self.assertIsNotNone(target_file, "F-E 夹具文件未找到")
         occupied = set(self._member_keys("t1dmember"))
         self.assertIn(target_key, occupied, "归档前成员应能看到该报告")
         operation_id = self._withdraw_last_source(target_file["file_id"])
@@ -258,6 +270,141 @@ class TeamRemediationTests(unittest.TestCase):
                                        headers=self._auth("t1dmember"))
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["detail"]["error_code"], "storage_unavailable")
+
+    # ------------------------------------------------------------------
+    # D1-68：活动视图 × 端点矩阵（属主 + 两个成员，含 /coding/queue）
+    # ------------------------------------------------------------------
+    ACTIVE_VIEWS = ("/articles", "/work-queue/screen", "/work-queue/fulltext",
+                    "/work-queue/coding", "/coding/queue")
+    MATRIX_KEY = "T1D-MX"
+
+    def _seed_two_stage_include(self, key: str) -> None:
+        """三账号各自库内播种两级 include（编码队列读调用者自己的票）。"""
+        stamp = "2026-11-25T00:00:00"
+        for path in self.user_db.values():
+            with closing(sqlite3.connect(str(path), timeout=15)) as conn, conn:
+                for table in ("decisions", "stage2_decisions"):
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO {table}(zotero_key,decision,"
+                        "exclusion_reason,notes,tags,screened_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (key, "include", "", "", "", stamp, stamp))
+
+    def _view_keys(self, name: str, path: str) -> list[str]:
+        response = self.client.get(f"/api/tasks/{self.task_id}{path}",
+                                   headers=self._auth(name))
+        self.assertEqual(response.status_code, 200, (name, path, response.text))
+        body = response.json()
+        rows = body.get("articles") if path == "/articles" else body.get("queue")
+        return [row["zotero_key"] for row in rows]
+
+    def _archive_matrix_key(self) -> str:
+        """属主导入一条本测试专用报告并给三账号播种两级 include，返回报告键。"""
+        base = f"/api/tasks/{self.task_id}"
+        uploaded = self.client.post(
+            base + "/import", headers=self._auth("t1downer"),
+            files={"file": ("matrix.ris", ris("IRL1T1D matrix report",
+                                              self.MATRIX_KEY), "text/plain")})
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        key = next(o["report_id"] for o in self.client.get(
+            f"{base}/import-batches/{uploaded.json()['batch_id']}/occurrences?limit=10",
+            headers=self._auth("t1downer")).json()["items"] if o["report_id"])
+        self._seed_two_stage_include(key)
+        return key
+
+    def _matrix_file(self, key: str) -> dict:
+        base = f"/api/tasks/{self.task_id}"
+        for item in self._files():
+            items = self.client.get(
+                f"{base}/import-batches/{item['batch_id']}/occurrences?limit=10",
+                headers=self._auth("t1downer")).json()["items"]
+            if any(o.get("report_id") == key for o in items):
+                return item
+        self.fail("matrix file not found for %s" % key)
+
+    def test_archive_view_matrix_for_owner_and_members(self):
+        key = self._archive_matrix_key()
+        target = self._matrix_file(key)
+        for name in ("t1downer", "t1dmember", "t1dcoder"):
+            for path in self.ACTIVE_VIEWS:
+                self.assertIn(key, self._view_keys(name, path), (name, path))
+        operation_id = self._withdraw_last_source(
+            target["file_id"], report_id=key, disposition="correction_after_screening")
+        for name in ("t1downer", "t1dmember", "t1dcoder"):
+            for path in self.ACTIVE_VIEWS:
+                self.assertNotIn(key, self._view_keys(name, path), (name, path))
+            coding = self.client.get(
+                f"/api/tasks/{self.task_id}/coding/queue",
+                headers=self._auth(name)).json()
+            self.assertEqual(coding["total"], 0, (name, coding))
+            self.assertEqual(coding["progress"]["total"], 0, (name, coding))
+        # 非归档报告仍在该视图（过滤是减集，不是清空）
+        self.assertIn("T1D-A" if key != "T1D-A" else "T1D-B",
+                      self._view_keys("t1downer", "/articles"))
+        base = f"/api/tasks/{self.task_id}"
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self._auth("t1downer"),
+            json={"kind": "restore", "scope": {"operation_id": operation_id},
+                  "options": {}}).json()
+        self.assertTrue(preview["can_commit"], preview)
+        restored = self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self._auth("t1downer"),
+                     "Idempotency-Key": "t1d-matrix-restore"},
+            json={"preview_id": preview["preview_id"],
+                  "context_version": preview["context_version"]})
+        self.assertEqual(restored.status_code, 200, restored.text)
+        for name in ("t1downer", "t1dmember", "t1dcoder"):
+            for path in self.ACTIVE_VIEWS:
+                self.assertIn(key, self._view_keys(name, path), (name, path))
+            self.assertEqual(self.client.get(
+                f"/api/tasks/{self.task_id}/coding/queue",
+                headers=self._auth(name)).json()["progress"]["total"], 1, name)
+
+    # ------------------------------------------------------------------
+    # D1-68：存储级归档读故障（属主库归档表坏结构）→ 三方全 503
+    # ------------------------------------------------------------------
+    def test_archive_storage_fault_503_for_owner_and_members(self):
+        def broken():
+            with closing(sqlite3.connect(str(self.user_db["t1downer"]),
+                                         timeout=15)) as conn, conn:
+                conn.executescript(
+                    "ALTER TABLE review_correction_report_archive "
+                    "RENAME TO review_correction_report_archive_old;"
+                    "CREATE TABLE review_correction_report_archive("
+                    " operation_id TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '',"
+                    " archived_at TEXT NOT NULL);"
+                    "DROP TABLE review_correction_report_archive_old;")
+
+        def healed():
+            with closing(sqlite3.connect(str(self.user_db["t1downer"]),
+                                         timeout=15)) as conn, conn:
+                conn.executescript(
+                    "DROP TABLE review_correction_report_archive;"
+                    "CREATE TABLE review_correction_report_archive("
+                    " report_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,"
+                    " basis TEXT NOT NULL DEFAULT '', archived_at TEXT NOT NULL);")
+
+        broken()
+        try:
+            for name in ("t1downer", "t1dmember", "t1dcoder"):
+                for path in self.ACTIVE_VIEWS:
+                    response = self.client.get(
+                        f"/api/tasks/{self.task_id}{path}",
+                        headers=self._auth(name))
+                    self.assertEqual(response.status_code, 503,
+                                     (name, path, response.text))
+                    self.assertNotIn("T1D-", response.text, (name, path))
+                    detail = response.json()["detail"]
+                    if isinstance(detail, dict):
+                        self.assertEqual(detail.get("error_code"),
+                                         "storage_unavailable", (name, path))
+        finally:
+            healed()
+        # 修复后同一视图恢复 200（故障不是永久降级）。
+        self.assertEqual(self.client.get(
+            f"/api/tasks/{self.task_id}/articles",
+            headers=self._auth("t1dmember")).status_code, 200)
 
 
 def tearDownModule():

@@ -318,11 +318,74 @@ class FailCRegression(Helpers, unittest.TestCase):
             self.assertEqual(download.status_code, 410, (ref, download.text))
             self.assertEqual(download.json()["detail"]["code"], "original_removed")
 
-
 class FailDRegression(Helpers, unittest.TestCase):
-    """F-D / D1-32：归档键读取失败 → 503（不得当作无归档）。"""
+    """F-D / D1-32：归档键读取失败 → 503（不得当作无归档）。
+
+    T1-D2（D1-68 附注 NF-2）：原用例只在**函数级**替换
+    ``archived_report_keys_for``，绕过了该函数内部的 fail-open 回退，因此
+    「把 except 改回 return set()」的变异在全套用例下仍是绿的。这里补两条
+    **存储级**用例：真实的库内读取障碍（归档表存在但缺 ``report_id`` 列），
+    以及 helper 自身的读失败契约。变异 m-b 在这两条下必须变红。
+    """
+
+    #: 活动视图端点：归档报告不得出现在任何一个里（D1-33/D1-68 矩阵）。
+    ACTIVE_VIEWS = ("/articles", "/work-queue/screen", "/work-queue/fulltext",
+                    "/work-queue/coding", "/coding/queue")
+
+    def _break_archive_table(self, task: str) -> None:
+        """在属主库里把归档表换成「同名同表但没 report_id 列」的坏结构。
+
+        表仍被 ``has_table`` 判为存在，SELECT report_id 触发真实
+        ``OperationalError``（不是函数级 mock）。同库其它表照常可读。
+        """
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.executescript(
+                "ALTER TABLE review_correction_report_archive "
+                "RENAME TO review_correction_report_archive_old;"
+                "CREATE TABLE review_correction_report_archive("
+                " operation_id TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '',"
+                " archived_at TEXT NOT NULL);"
+                "INSERT INTO review_correction_report_archive("
+                " operation_id,basis,archived_at)"
+                " SELECT operation_id,basis,archived_at"
+                " FROM review_correction_report_archive_old;"
+                "DROP TABLE review_correction_report_archive_old;")
+
+    def test_archive_helper_raises_on_storage_fault(self):
+        task, base = self.new_task("irl-fd-helper")
+        self.upload(base, "one.ris", ris("JOUR", "Archive helper report", "Journal Z",
+                                         doi="10.99999/t1d.arch.", source_key="Z9"))
+        # 表存在但结构坏了 → 必须抛 ArchiveUnavailable（不得回退成空集）。
+        self._break_archive_table(task)
+        with self.assertRaises(corrections.ArchiveUnavailable):
+            corrections.archived_report_keys_for(self.owner_db(task))
+        # 反例守住：库文件不存在 / 归档表不存在 → 空集（旧任务无归档语义）。
+        self.assertEqual(corrections.archived_report_keys_for(
+            self.task_dir(task) / "no-such.db"), set())
+        fresh, fresh_base = self.new_task("irl-fd-helper-fresh")
+        self.upload(fresh_base, "one.ris", ris("JOUR", "Archive helper fresh",
+                                               "Journal Z", source_key="Z8"))
+        with closing(sqlite3.connect(self.owner_db(fresh))) as conn, conn:
+            conn.execute("DROP TABLE review_correction_report_archive")
+        self.assertEqual(corrections.archived_report_keys_for(self.owner_db(fresh)),
+                         set())
+
+    def test_archive_storage_fault_returns_503_on_every_active_view(self):
+        task, base = self.new_task("irl-fd-storage")
+        self.make_staged(base, task)
+        archived_key = self.article_keys(task)[0]
+        self._break_archive_table(task)
+        for path in self.ACTIVE_VIEWS:
+            response = self.client.get(base + path, headers=self.headers)
+            self.assertEqual(response.status_code, 503, (path, response.text))
+            self.assertNotIn(archived_key, response.text, path)
+            detail = response.json()["detail"]
+            if isinstance(detail, dict):
+                self.assertEqual(detail.get("error_code"), "storage_unavailable",
+                                 (path, detail))
 
     def test_archive_read_failure_returns_503(self):
+        """调用点译码：函数级注入仍保持 503（存储级用例见上两条）。"""
         task, base = self.new_task("irl-fd-503")
         self.upload(base, "one.ris", ris("JOUR", "Archive probe report", "Journal Z",
                                          doi="10.99999/t1d.arch", source_key="Z0"))
@@ -334,6 +397,58 @@ class FailDRegression(Helpers, unittest.TestCase):
         self.assertEqual(articles.status_code, 503, articles.text)
         self.assertEqual(articles.json()["detail"]["error_code"], "storage_unavailable")
         self.assertEqual(queue.status_code, 503, queue.text)
+
+
+class ActiveViewMatrixRegression(Helpers, unittest.TestCase):
+    """D1-68 / D1-33：「活动视图 × 端点」矩阵——归档后逐个不出现，恢复后回来。"""
+
+    ACTIVE_VIEWS = FailDRegression.ACTIVE_VIEWS
+
+    def _view_keys(self, base: str, path: str) -> list[str]:
+        response = self.client.get(base + path, headers=self.headers)
+        self.assertEqual(response.status_code, 200, (path, response.text))
+        body = response.json()
+        rows = body.get("articles") if path == "/articles" else body.get("queue")
+        return [row["zotero_key"] for row in rows]
+
+    def test_archived_report_absent_from_every_active_view(self):
+        task, base = self.new_task("irl-matrix")
+        uploaded = self.upload(base, "matrix.ris",
+                               ris("JOUR", "Matrix synthetic report", "Journal M",
+                                   doi="10.99999/t1d.matrix", source_key="MX"))
+        key = self.article_keys(task)[0]
+        self.decide(base, key, "include", "screen")
+        self.decide(base, key, "include", "fulltext")
+        for path in self.ACTIVE_VIEWS:
+            self.assertIn(key, self._view_keys(base, path), path)
+        file_id = self.files(base)[0]["file_id"]
+        preview = self.preview(base, {
+            "kind": "withdraw", "scope": {"file_ids": [file_id]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": [{"report_id": key,
+                                                "action": "archive_with_history",
+                                                "basis": "matrix"}]}}).json()
+        self.assertTrue(preview["can_commit"], preview)
+        receipt = self.commit(base, preview, "matrix-archive")
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        operation_id = receipt.json()["operation_id"]
+        for path in self.ACTIVE_VIEWS:
+            self.assertNotIn(key, self._view_keys(base, path), path)
+        # 编码队列的进度必须与已过滤队列同口径（不得把归档报告算进 total）。
+        coding = self.client.get(base + "/coding/queue", headers=self.headers).json()
+        self.assertEqual(coding["total"], 0, coding)
+        self.assertEqual(coding["progress"]["total"], 0, coding)
+        restore = self.preview(base, {"kind": "restore",
+                                      "scope": {"operation_id": operation_id},
+                                      "options": {}}).json()
+        self.assertTrue(restore["can_commit"], restore)
+        self.assertEqual(self.commit(base, restore, "matrix-restore").status_code, 200)
+        for path in self.ACTIVE_VIEWS:
+            self.assertIn(key, self._view_keys(base, path), path)
+        self.assertEqual(
+            self.client.get(base + "/coding/queue",
+                            headers=self.headers).json()["progress"]["total"], 1)
+        self.assertEqual(uploaded["batch_id"], uploaded["batch_id"])
 
 
 class Nc1Regression(Helpers, unittest.TestCase):
