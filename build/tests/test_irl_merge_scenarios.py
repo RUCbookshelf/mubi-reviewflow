@@ -215,6 +215,27 @@ class WithdrawReimportTests(_Base):
         self.assertEqual(len(withdrawn), 1, withdrawn)
         withdrawn_id = withdrawn[0]["id"]
 
+        # M4 不变量（合并复审缺口补锁）：撤回之后对**原批次**调普通激活——
+        # 撤回行不得被复活：状态不变、不进 active、activated_new=0、批次
+        # 汇总的待激活面（view_total）不含撤回行。
+        version_now = self.client.get(base + "/workflow-settings",
+                                      headers=self.headers).json()["version"]
+        batch_id0 = [item["batch_id"] for item in self.files(base)
+                     if item["filename"] == "staged.ris"][0]
+        activated0 = self.client.post(
+            f"{base}/import-batches/{batch_id0}/activate", headers=self.headers,
+            json={"expected_policy_version": version_now})
+        self.assertEqual(activated0.status_code, 200, activated0.text)
+        self.assertEqual(activated0.json().get("activated_new"), 0, activated0.text)
+        self.assertEqual(self.states(task, "S1K"), ["withdrawn"],
+                         "普通激活不得复活撤回行")
+        still0 = self.rows(task, "SELECT state FROM workflow_source_records "
+                                 "WHERE id=?", (withdrawn_id,))
+        self.assertEqual([row["state"] for row in still0], ["withdrawn"], still0)
+        detail0 = self.client.get(f"{base}/import-batches/{batch_id0}",
+                                  headers=self.headers).json()
+        self.assertEqual(detail0.get("view_total"), 0, detail0)
+
         # 同一份文件按字节重发：按记录幂等，撤回行保持 withdrawn、不进待激活。
         again = self.upload(base, "staged.ris",
                             ris("JOUR", "Withdraw across entries", "Journal S",
