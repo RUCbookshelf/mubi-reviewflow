@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -520,10 +521,12 @@ def _version_label(current: object) -> str:
     return "unknown"
 
 
-#: 本程序命名的额外备份后缀（``.bak-v<标签>-<UTC 时间戳>``）；清理时只认
-#: 这个形态，不碰其他文件（D3-32）。
+#: 本程序命名的额外备份后缀（``.bak-v<标签>-<UTC 时间戳>``，同微秒/时钟
+#: 回拨撞名时按 T3-G 加 ``-1``/``-2`` 序号）；清理时只认这个形态，不碰
+#: 其他文件（D3-32）。
 _EXTRA_BACKUP_SUFFIX_RE = re.compile(
-    r".*\.bak-v(?:-?[0-9]{1,6}|unknown)-[0-9]{8}T[0-9]{6}[0-9]{6}Z")
+    r".*\.bak-v(?:-?[0-9]{1,6}|unknown)-[0-9]{8}T[0-9]{6}[0-9]{6}Z"
+    r"(?:-[0-9]{1,6})?")
 
 #: 每个版本标签保留的额外备份份数（D3-32）。
 _EXTRA_BACKUP_KEEP = 2
@@ -531,24 +534,85 @@ _EXTRA_BACKUP_KEEP = 2
 
 def _prune_extra_backups(path: Path, version_label: str, *,
                          landed: Path) -> None:
-    """同标签的额外备份只保留最近 2 份，更旧的删除（D3-32）。
+    """同标签的额外备份保留「刚落地 1 份 + 其余里最新 ``KEEP-1`` 份」（T3-G）。
 
-    只删本程序命名形态 ``<库名>.bak-v<标签>-<UTC 时间戳>`` 的文件；本次刚
-    落地的与既有规范名一律不动。
+    保留名额里的 ``landed``（本次刚落地的）**永不参与删除**——时钟回拨/
+    跨机拷贝时它的名字可能比既有备份都旧，旧实现按名字排序会把刚落地的
+    删掉，让 ``meta.schema_backup_path`` 悬空（复审 §六-1）。只删本程序
+    命名形态 ``<库名>.bak-v<标签>-<UTC 时间戳>[-<序号>]`` 的文件；既有规
+    范名与其他文件一律不动。遍历目录 + 文件名前缀判断（T3-G 起：
+    ``glob`` 对含 ``[``/``*`` 的库名语义漂移）。
     """
     prefix = f"{path.name}.bak-v{version_label}-"
     extras: list[Path] = []
-    for item in path.parent.glob(prefix + "*"):
+    for item in path.parent.iterdir():
+        if not item.name.startswith(prefix) or item.name == landed.name:
+            continue
         if not item.is_file():
             continue
         if not _EXTRA_BACKUP_SUFFIX_RE.fullmatch(item.name):
             continue
         extras.append(item)
-    if landed not in extras:
-        extras.append(landed)
     extras.sort(key=lambda item: item.name)  # 名内嵌 UTC 时间戳，字典序=时间序
-    for stale in extras[:-_EXTRA_BACKUP_KEEP]:
+    keep_others = max(_EXTRA_BACKUP_KEEP - 1, 0)
+    stale_list = extras[:-keep_others] if keep_others else extras
+    for stale in stale_list:
         _unlink_quiet(stale)
+
+
+def _land_extra_backup(tmp: Path, path: Path, version_label: str,
+                       target: Path) -> Path:
+    """把已验证的临时备份落成额外备份：目标已存在就换名，绝不覆盖（T3-G）。
+
+    候选名依次为 ``target``（首轮时间戳）、重取一次 ``_utc_stamp()`` 的
+    名字，仍撞则依次加 ``-1``/``-2``… 序号——同微秒再写、时钟回拨撞上旧
+    文件、另一进程刚落地，都走这条路，既有文件一律不动。落地动作本身是
+    原子的「已存在就不写」：优先 ``os.link`` 硬链接（目标已存在则链接
+    失败，两进程同微秒恰好一方成功、互不覆盖）；文件系统不支持硬链接时
+    退回 ``os.open(O_CREAT|O_EXCL)`` 独占创建 + 流式复制（Windows/POSIX
+    对 ``O_EXCL`` 都是原子语义；复制失败删掉自己刚创建的文件再抛）。
+    找不到空位或写失败都转结构化 ``storage_unavailable``（可重试，不前进
+    标记、不留残片）。
+    """
+    stem = f"{path.name}.bak-v{version_label}-"
+    stamp = target.name[len(stem):]
+    fresh_stamp = _utc_stamp()
+    candidates = [target]
+    if fresh_stamp != stamp:
+        candidates.append(path.with_name(stem + fresh_stamp))
+        stamp = fresh_stamp
+    for seq in range(1, 65):
+        candidates.append(path.with_name(f"{stem}{stamp}-{seq}"))
+    for candidate in candidates:
+        try:
+            os.link(tmp, candidate)
+            return candidate
+        except FileExistsError:
+            continue  # 名字已被占（含目录占位）：换名，绝不覆盖
+        except OSError:
+            break  # 文件系统不支持硬链接 → 独占创建退回路径
+    for candidate in candidates:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        try:
+            handle = os.open(candidate, flags)
+        except FileExistsError:
+            continue  # 名字已被占：换名，绝不覆盖
+        except OSError as exc:
+            raise SearchStrategyError(
+                "storage_unavailable",
+                f"schema_backup_failed: {exc}") from exc
+        try:
+            with os.fdopen(handle, "wb") as sink:
+                sink.write(tmp.read_bytes())
+        except OSError as exc:
+            _unlink_quiet(candidate)  # 只删自己刚创建的占位文件
+            raise SearchStrategyError(
+                "storage_unavailable",
+                f"schema_backup_failed: {exc}") from exc
+        return candidate
+    raise SearchStrategyError(
+        "storage_unavailable",
+        "schema_backup_failed: extra_backup_name_exhausted")
 
 
 def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
@@ -568,7 +632,10 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
     - 备份统一走 SQLite 在线备份接口（D3-34）：独立临时名 → 校验 → 落名；
       只有「因 I/O 原因造不出可验证备份」才失败（结构化 503，可重试），
       失败不留下正式名上的坏文件与 ``.tmp``/``-shm``/``-wal`` 残片。
-    - 每个版本标签只保留最近 2 份额外备份（见 :func:`_prune_extra_backups`）。
+    - 每个版本标签保留「刚落地 1 份 + 其余里最新 ``KEEP-1`` 份」额外备份
+      （见 :func:`_prune_extra_backups`）；额外备份的落地用独占创建，目标
+      名已存在就换名（重取时间戳，仍撞加 ``-1``/``-2`` 序号），绝不覆盖
+      任何既有文件（T3-G）；函数返回前校验 meta 指向的备份文件真实存在。
 
     已在目标版本或库内没有版本标记（新建/空库）时不做任何事。
     """
@@ -605,17 +672,23 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
             "storage_unavailable",
             f"schema_backup_failed: {last_error}") from last_error
     try:
-        try:
-            tmp.replace(target)
-        except OSError as exc:
-            # 竞态：另一进程已先落规范名（同一库的一致快照，可接受，本次
-            # 不再另写）。其余文件系统错误（权限/句柄占用等）一律转结构化
-            # 503（N1-A/D3-24c：备份路径上的一切 FS 错误都可重试地失败）。
-            if not (target == canonical and canonical.is_file()
-                    and _backup_store_usable(canonical)):
-                raise SearchStrategyError(
-                    "storage_unavailable",
-                    f"schema_backup_failed: {exc}") from exc
+        if kind == "extra":
+            # T3-G：额外备份的落地是「目标已存在就不写」的独占创建（同微秒
+            # /时钟回拨撞旧文件/另一进程刚落地 → 换名重落，绝不覆盖既有
+            # 文件，也不因撞名 503）。
+            target = _land_extra_backup(tmp, path, version_label, target)
+        else:
+            try:
+                tmp.replace(target)
+            except OSError as exc:
+                # 竞态：另一进程已先落规范名（同一库的一致快照，可接受，本次
+                # 不再另写）。其余文件系统错误（权限/句柄占用等）一律转结构化
+                # 503（N1-A/D3-24c：备份路径上的一切 FS 错误都可重试地失败）。
+                if not (target == canonical and canonical.is_file()
+                        and _backup_store_usable(canonical)):
+                    raise SearchStrategyError(
+                        "storage_unavailable",
+                        f"schema_backup_failed: {exc}") from exc
     finally:
         _unlink_quiet(tmp, Path(str(tmp) + "-shm"), Path(str(tmp) + "-wal"))
     if not _backup_store_usable(target):
@@ -635,6 +708,18 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
                          kind=kind)
     if kind == "extra":
         _prune_extra_backups(path, version_label, landed=target)
+    # T3-G：返回前校验 meta 指向的文件真实存在——剪枝、并发或外部删除造成
+    # 的悬空一律按文件系统错误处理（结构化 503、marker 不前进、零残片），
+    # 绝不带悬空的 ``schema_backup_path`` 返回成功。
+    try:
+        recorded = _meta_get(conn, _SCHEMA_BACKUP_PATH_KEY)
+    except sqlite3.DatabaseError as exc:
+        raise SearchStrategyError(
+            "storage_unavailable",
+            f"schema_backup_failed: {exc}") from exc
+    if not recorded or not path.with_name(recorded).is_file():
+        raise SearchStrategyError("storage_unavailable",
+                                  "schema_backup_failed: backup_gone")
 
 
 def _record_store_backup(conn: sqlite3.Connection, name: str, sha: str,
