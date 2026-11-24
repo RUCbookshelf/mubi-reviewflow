@@ -30,7 +30,10 @@
 //   node build/tests/test_irl_prisma_wizard_browser.cjs      （exit 0 = 全部通过）
 //
 // 缺陷 A 的浏览器用例走真实按钮；缺陷 B 为避免被 A 的前置拦截挡住而直接调用同一
-// 后端 + 同一渲染函数（prRenderResult），因此在基线上两者都会红。
+// 后端 + 同一渲染函数（prRenderResult），因此在基线上都会红。
+//
+// 每个检查都自备状态（自己开页、自己填表、自己生成），不依赖前一条用例留下的
+// S.prLast / 页面状态——因此 REVIEWFLOW_PRISMA_ONLY=<子串> 单独跑任一检查都必须通过。
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
@@ -340,11 +343,14 @@ async function run(browser) {
 
   /* 走真实按钮生成一份带用户文本的表单，再读取当前语言下的 SVG 文本行。
      removedOther=5 时上游自动推导：100−25=75 初筛 → 75−60=15 检索 → 15−2=13 评估
-     → 13−10=3 纳入报告。 */
-  const generateThroughUi = async () => {
+     → 13−10=3 纳入报告。
+     lang 由调用方给出：本用例自己填表、自己点生成，不复用别的用例留下的 S.prLast。
+     prepare（可选）在填表前于页面内执行，供「注入常用理由库选项」这类前置用。 */
+  const generateThroughUi = async (lang = 'zh-CN', prepare = null) => {
     await openPrisma();
     await setMode('new');
-    await page.evaluate(() => RFLang.set('zh-CN'));
+    await page.evaluate(next => RFLang.set(next), lang);
+    if (prepare) await prepare();
     await fillBase({ removedOther: 5, note: 'Included', ...baseReasons() });
     await page.evaluate(() => {
       const set = (id, value) => {
@@ -397,17 +403,10 @@ async function run(browser) {
     assert.ok(customFull, '未找到自定义全文理由行 Other（n = 10）：' + JSON.stringify(spans));
   });
 
-  // ---- 缺陷 B：英文界面同口径（同一份后端结果，切语言后整段重绘） ----
+  // ---- 缺陷 B：英文界面同口径（同一份表单，英文界面下自己生成一遍） ----
   await check('B 英文界面：阶段标签、预设理由译文、用户文本与自定义理由原样', async () => {
-    const outcome = await page.evaluate(() => {
-      RFLang.set('en');
-      prRenderResult();
-      return new Promise(resolve => setTimeout(() => resolve({
-        lang: window.RFLang ? RFLang.get() : null,
-        tspans: [...document.querySelectorAll('#prView tspan')].map(node => node.textContent),
-        button: (document.getElementById('prGenerate') || {}).textContent || '',
-      }), 700));
-    });
+    // 自己走一遍真实生成（不复用上一条用例的 DOM/S.prLast：单独跑也必须成立）。
+    const outcome = await generateThroughUi('en');
     assert.equal(outcome.lang, 'en', '本用例要求英文界面');
     const spans = outcome.tspans;
     assert.ok(spans.includes('Included'), '英文阶段标签缺少 Included：' + JSON.stringify(spans.slice(0, 8)));
@@ -427,6 +426,43 @@ async function run(browser) {
     assert.ok(customScreen, '英文界面自定义初筛理由被改写：' + JSON.stringify(spans));
     const customFull = spans.find(text => text === 'Other (n = 10)');
     assert.ok(customFull, '英文界面自定义全文理由被改写：' + JSON.stringify(spans));
+  });
+
+  // ---- 缺陷 B：常用理由库（data-library）不得被当作预设词 ----
+  // 运行时由「常用理由库」插入下拉的 option 带 data-library，属用户文本：即便值恰好
+  // 等于词典键（这里用 Included），也必须原样输出。删掉 presets 解析里的
+  // `!option.hasAttribute('data-library')` 时本用例必须变红。
+  await check('B 常用理由库：注入 data-library 选项后该理由必须原样（不得当作预设词翻译）', async () => {
+    const inject = async () => {
+      await page.evaluate(() => {
+        const select = document.getElementById('ftReason');
+        select.querySelectorAll('[data-test-library]').forEach(node => node.remove());
+        const option = document.createElement('option');
+        option.value = 'Included';
+        option.textContent = 'Included';
+        option.setAttribute('data-library', 'true');
+        option.setAttribute('data-test-library', '1');
+        option.setAttribute('translate', 'no');
+        select.insertBefore(option, select.querySelector('[value="__custom__"]'));
+        // 预设集合是首次调用时的快照：重置后按「下拉 + 注入项」重新解析。
+        prLocTpl.presets = null;
+      });
+    };
+    try {
+      const outcome = await generateThroughUi('zh-CN', inject);
+      const spans = outcome.tspans;
+      const libraryLine = spans.find(text => text === '· Included（n = 20）');
+      assert.ok(libraryLine,
+        '常用理由库理由被当作预设词改写（应原样 · Included（n = 20））：' + JSON.stringify(spans));
+      // 对照：真正的预设理由仍翻译（中文界面即源串，此处只钉它没被丢掉）。
+      assert.ok(spans.find(text => text.includes('研究设计不符') && text.includes('n = 40')),
+        '预设理由行缺失（对照失效）：' + JSON.stringify(spans));
+    } finally {
+      await page.evaluate(() => {
+        document.querySelectorAll('#ftReason [data-test-library]').forEach(node => node.remove());
+        prLocTpl.presets = null;
+      });
+    }
   });
 
   // 复位到中文，避免遗留状态影响后续套件（同一浏览器上下文内的其它用例）。

@@ -8816,11 +8816,14 @@ function prLocArg(value) {
    「常用理由库」带入或由任务指标导入的自定义 exclusion_reason 原样输出——它与来源名
    一样是用户文本，恰好等于词典键（Included / Other / 数据库…）时不得被改写。图中两条
    理由模板（· 前缀 / 无前缀兜底）与校验文案的三条理由模板同口径。
-   预设词表不另抄一份：直接取页面两个「排除理由」下拉的 <option value>（中文源串，不随
-   界面语言变化；全文 #ftReason =「全文无法获取」+ 初筛 #excReason 的 10 条，两份清单的
-   关系由 build/tests/test_r9_lx_cross_boundary.py 逐项钉住）。取两者并集，日后改词表只
-   改下拉，判据不会与下拉分叉。运行时「常用理由库」插入的 option（带 data-library）
-   属于用户文本，必须排除。
+   预设词表不另抄一份：直接取页面两个「排除理由」下拉的 <option value> 的**并集**
+   （#ftReason option 与 #excReason option；值都是中文源串，不随界面语言变化），并排除
+   非预设项——占位项（空值）、动作项 __custom__ / __save_reason__、以及运行时「常用理由库」
+   插入的 option（带 data-library，属用户文本）。取并集而不只取 #ftReason，是为了不依赖
+   「全文下拉 ⊇ 初筛下拉」这一子集关系（该关系仍由 build/tests/test_r9_lx_cross_boundary.py
+   逐项钉住）；日后改词表只改下拉，判据不会与下拉分叉。
+   注意：预设集合在页面生命周期内只解析一次（见下方缓存）。若将来有代码向下拉注入不带
+   data-library 的选项，该文本会被当作预设词永久参与翻译，此时需清空 prLocTpl.presets。
    表放在函数内，便于测试从 index.html 原样抽取本函数单独回放（无 DOM 时按无预设
    词表处理：宁可少译，也不改写用户文本）。 */
 function prLocTpl(tpl, args) {

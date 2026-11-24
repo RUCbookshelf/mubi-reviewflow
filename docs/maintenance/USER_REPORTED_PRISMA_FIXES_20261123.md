@@ -118,10 +118,17 @@ const verbatim = {
 | 从「常用理由库」选择的理由（运行时注入 `data-library` option） | 带 `data-library` | **原样**（用户文本） |
 | 任务指标导入带入的自定义 `exclusion_reason` | 不在词表 | **原样** |
 
-预设词表**不另抄一份清单**：`prLocTpl` 直接取 `#ftReason option` 的 `value`（中文源串，
-不随界面语言变）。全文下拉 =「全文无法获取」+ 初筛 10 条，初筛卡 `#excReason` 的 10 条是
-它的子集（两份清单的一致性由 `build/tests/test_r9_lx_cross_boundary.py` 逐项钉住），故取
-`#ftReason` 即覆盖两者；日后改词表只改下拉，本地化判据不会与下拉分叉。
+预设词表**不另抄一份清单**：`prLocTpl` 直接取页面两个「排除理由」下拉的 `<option value>`
+（`#ftReason option` 与 `#excReason option` 的**并集**；值都是中文源串，不随界面语言变）。
+并集里排除三类非预设项：占位项（空值）、动作项 `__custom__` / `__save_reason__`，以及
+运行时由「常用理由库」插入的 `data-library` 选项（属用户文本，必须原样）。取并集而不是
+只取 `#ftReason`，是为了不依赖「全文下拉 ⊇ 初筛下拉」这一子集关系（该关系仍由
+`build/tests/test_r9_lx_cross_boundary.py` 逐项钉住，但本地化判据不建立在它上面）；
+日后改词表只改下拉，本地化判据不会与下拉分叉。
+
+> 维护提示：预设集合在页面生命周期内只解析一次（缓存在 `prLocTpl.presets`）。若将来有代码
+> 向下拉注入**不带** `data-library` 的选项，该文本会被当成预设词而永久参与翻译——此时需
+> 清空 `prLocTpl.presets`（或改用 `data-library` 反选）。
 
 同一个判据覆盖以下 5 个理由模板，另有来源名/备注 2 个无条件原样模板：
 
@@ -155,6 +162,11 @@ const verbatim = {
 4. 「其他原因备注」填 `Included`（词典键）→ 图中该行原样为 `Included`，不得变成「纳入」。
 5. 预设排除理由（如「研究设计不符」）在英文界面仍译为 `Study design mismatch`；用户自定义理由
    （填 `Included` / `Other`）在中英文界面都原样。
+6. 向 `#ftReason` 注入一条带 `data-library` 的常用理由库选项（值取词典键 `Included`）后生成，
+   该行必须原样为 `· Included（n = 20）`——库理由是用户文本，不得被当作预设词翻译。
+
+每条用例都自备状态（自己填表、自己生成），因此 `REVIEWFLOW_PRISMA_ONLY=<子串>` 单独跑
+任意一条都必须通过（逐条取证时不必先跑全量）。
 
 ```bash
 # 起隔离实例（被测工作树）→ 备会话 → 跑
@@ -166,14 +178,19 @@ node build/tests/test_irl_prisma_wizard_browser.cjs
 ```
 
 ### 静态/契约 + 纯 JS 单测
-新增 `build/tests/test_irl_prisma_wizard_static.py`（7 项）：钉住 `prMissingItems` 的过滤、
+新增 `build/tests/test_irl_prisma_wizard_static.py`（9 项）：钉住 `prMissingItems` 的过滤、
 生成入口那两行原文不变、`#prView` 的 `data-rf-verbatim`、语言引擎确实识别该属性，并用 node
 抽取真实函数在**中英两种界面语言**下回放：
 
 - `prMissingItems`：已填齐 → 空清单 / 清空 → 只列该项 / 非法 → 列 invalid / 无来源 → 列来源；
 - `prLocTpl`：每个声明为原样的模板都有存在性断言（少一条即红）；mock 词典同时登记正向键与
   反向键（`Included`、`Other`），因此「删掉某个原样声明后断言会不会恒真」这类缺口被堵住；
-  预设理由仍翻译、自定义理由（含 `Included`/`Other`）在 zh 界面也原样。
+  预设理由仍翻译、自定义理由（含 `Included`/`Other`）在 zh 界面也原样；
+- `prLocTpl` 的预设词表解析：普通预设项进入词表并照旧翻译，而带 `data-library` 的常用理由库
+  选项（即使值等于预设源串）必须被排除、原样输出；占位项与 `__custom__` 动作项也不得进入词表；
+- 一致性守护：`prLocTpl` 里 `reasons` 分流表的每个模板串必须能在 `PR_MSG_RULES` /
+  `PR_DOT_LINES` 中找到逐字一致的条目（只改一边的标点即红），并反向钉住三条校验文案模板
+  仍在 `PR_MSG_RULES` 中。
 
 ### 回归
 `test_r10_u6_contract.py`、`test_r10_u1_static_gates.py`、`test_r10_u3_static_gates.py`、

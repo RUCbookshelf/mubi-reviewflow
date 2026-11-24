@@ -130,6 +130,48 @@ class PrismaWizardSourceContractTests(unittest.TestCase):
         self.assertRegex(self.html,
                          r"document\.querySelectorAll\('#ftReason option, #excReason option'\)",
                          "prLocTpl 的预设词表未取自排除理由下拉（会与下拉分叉）")
+        # 常用理由库注入项（data-library）必须排除：它是用户文本，不是预设词。
+        self.assertIn("!option.hasAttribute('data-library')", body,
+                      "prLocTpl 未排除 data-library 常用理由库选项（库理由会被当作预设词翻译）")
+        # 三类非预设项（占位 / 两个动作项）也必须排除。
+        for skip in ("value !== '__custom__'", "value !== '__save_reason__'"):
+            self.assertIn(skip, body, "prLocTpl 未排除下拉动作项：%s" % skip)
+
+    def test_reason_templates_consistent_with_message_rules(self):
+        """`reasons` 表的键是对 PR_MSG_RULES/PR_DOT_LINES 模板串的**字符串复制**。
+
+        只改一边的标点（例如把 PR_MSG_RULES 的「：」改成半角「:」）而不同步 reasons，
+        运行时该模板的理由就不再原样输出（被回译），而行为用例仍可能全绿——所以这里
+        直接从源码解析两张表，逐字断言 reasons 的每个键都真实存在于规则表模板串中。
+        """
+        rules = set()
+        for table in ("PR_MSG_RULES", "PR_DOT_LINES"):
+            block = _extract_js_const(self.html, table, r"\n\];")
+            templates = re.findall(r'"([^"\n]*)"\s*\]', block)
+            self.assertTrue(templates, "%s 未解析出模板串（抽取逻辑失效）" % table)
+            rules.update(templates)
+        body = _extract_js_func(self.html, "prLocTpl")
+        reasons_block = re.search(r"const reasons = \{(.*?)\}\[tpl\] \|\| \[\];",
+                                  body, re.S)
+        self.assertIsNotNone(reasons_block, "prLocTpl 中未找到 reasons 分流表")
+        keys = re.findall(r'"([^"\n]+)":\s*\[\d+\]', reasons_block.group(1))
+        self.assertEqual(len(keys), 5,
+                         "reasons 表应有 5 条理由模板（图中 2 条 + 校验文案 3 条）：%r" % (keys,))
+        for key in keys:
+            self.assertIn(key, rules,
+                          "reasons 表的模板串在 PR_MSG_RULES/PR_DOT_LINES 中找不到逐字一致的条目"
+                          "（规则表与分流表已分叉，理由会失去「原样」）：%r" % (key,))
+        # 反向：每条分流模板都必须出现在其所属的规则表里（防止键复制到错误的表）。
+        msg_block = _extract_js_const(self.html, "PR_MSG_RULES", r"\n\];")
+        msg_templates = set(re.findall(r'"([^"\n]*)"\s*\]', msg_block))
+        dot_block = _extract_js_const(self.html, "PR_DOT_LINES", r"\n\];")
+        dot_templates = set(re.findall(r'"([^"\n]*)"\s*\]', dot_block))
+        self.assertIn("· {0}（n = {1}）", dot_templates)
+        self.assertIn("{0}（n = {1}）", dot_templates)
+        for key in ("初筛排除理由重复：{0}", "数据库列排除理由重复：{0}",
+                    "初筛排除理由第 {0} 行「{1}」n 需 ≥ {2}（当前 {3}）"):
+            self.assertIn(key, msg_templates,
+                          "PR_MSG_RULES 缺少校验文案模板（或标点已改）：%r" % (key,))
 
 
 class PrismaWizardBehaviourTests(unittest.TestCase):
@@ -292,6 +334,68 @@ class PrismaWizardBehaviourTests(unittest.TestCase):
                       "行级校验文案里的预设理由未本地化：%r" % (out["msgRowNPreset"],))
         self.assertIn("Included", out["note"], "其他原因备注（用户文本）被本地化：%r" % (out["note"],))
         self.assertNotIn("纳入", out["note"], "其他原因备注（用户文本）被回译：%r" % (out["note"],))
+
+    def test_reason_library_options_are_not_presets(self):
+        """常用理由库注入的 option 带 ``data-library``，必须排除在预设词表之外。
+
+        它是用户文本：即便值恰好等于下拉预设的中文源串（这里是「重复文献」），也不能被
+        当作预设词翻译。删掉 `!option.hasAttribute('data-library')` 这个条件时，本用例
+        必须变红（复审 M6 变异全绿的判别力缺口）。
+        """
+        funcs = "\n".join(
+            _extract_js_func(self.html, name)
+            for name in ("prLocArg", "prLocTpl")
+        )
+        script = (
+            "const DICT = new Map([\n"
+            "  ['重复文献', ['重复文献', 'Duplicate reference']],\n"
+            "  ['研究设计不符', ['研究设计不符', 'Study design mismatch']],\n"
+            "  ['· {0}（n = {1}）', ['· {0}（n = {1}）', '· {0} (n = {1})']],\n"
+            "]);\n"
+            "let LANG = 1;\n"
+            "const LANG_API = { t(tpl, ...args) {\n"
+            "  const row = DICT.get(String(tpl));\n"
+            "  const base = row ? row[LANG] : String(tpl);\n"
+            "  if (!args.length) return base;\n"
+            "  return base.replace(/\\{(\\d+)\\}/g, (tok, n) => args[+n] === undefined ? tok : String(args[+n]));\n"
+            "} };\n"
+            "globalThis.RFLang = LANG_API;\n"
+            "globalThis.window = { RFLang: LANG_API };\n"
+            # 下拉里既有真正的预设项（无 data-library），也有一条常用理由库注入项
+            # （带 data-library，值恰为预设源串之一）。
+            "const OPTIONS = [\n"
+            "  { value: '', hasAttribute: () => false },\n"
+            "  { value: '__custom__', hasAttribute: () => false },\n"
+            "  { value: '研究设计不符', hasAttribute: () => false },\n"
+            "  { value: '重复文献', hasAttribute: (name) => name === 'data-library' },\n"
+            "];\n"
+            "globalThis.document = { querySelectorAll(sel) {\n"
+            "  return /ftReason|excReason/.test(sel) ? OPTIONS : [];\n"
+            "} };\n"
+            + funcs + "\n"
+            + "const out = {};\n"
+            "out.libraryReason = prLocTpl('· {0}（n = {1}）', ['重复文献', '40']);\n"
+            "out.presetReason = prLocTpl('· {0}（n = {1}）', ['研究设计不符', '20']);\n"
+            "out.hasLibrary = prLocTpl.presets.has('重复文献');\n"
+            "out.hasPreset = prLocTpl.presets.has('研究设计不符');\n"
+            "out.hasPlaceholder = prLocTpl.presets.has('');\n"
+            "out.hasCustomAction = prLocTpl.presets.has('__custom__');\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        out = _run_node(script)
+        self.assertFalse(out["hasLibrary"],
+                         "常用理由库项（data-library）被当作预设词吸收：%r" % (out,))
+        self.assertTrue(out["hasPreset"],
+                        "真正的预设项未进入词表（用例前提失效，断言会恒真）：%r" % (out,))
+        self.assertFalse(out["hasPlaceholder"], "占位项被当作预设词：%r" % (out,))
+        self.assertFalse(out["hasCustomAction"], "下拉动作项被当作预设词：%r" % (out,))
+        self.assertIn("重复文献", out["libraryReason"],
+                      "常用理由库理由被当作预设词翻译（应原样）：%r" % (out["libraryReason"],))
+        self.assertNotIn("Duplicate reference", out["libraryReason"],
+                         "常用理由库理由被翻译成预设译文：%r" % (out["libraryReason"],))
+        # 对照：真正的预设项仍然翻译（防「一律原样」的过度修复让本用例恒真）。
+        self.assertIn("Study design mismatch", out["presetReason"],
+                      "预设理由未翻译（对照失效）：%r" % (out["presetReason"],))
 
 
 if __name__ == "__main__":
