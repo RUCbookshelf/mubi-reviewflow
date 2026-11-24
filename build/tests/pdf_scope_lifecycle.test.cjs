@@ -97,3 +97,86 @@ test('full-text annotations load when the selected paper has no PDF', async () =
   assert.deepEqual(scene.refreshes, ['highlights']);
   assert.equal(scene.elements.get('#pdfEmptyText').textContent, 'taskPackage.fulltext.recovery');
 });
+
+for (const [loader, rowsKey, pdfVersion] of [
+  ['loadHighlights', 'ftHl', 'ftPdfOpenVersion'],
+  ['loadBenchHighlights', 'cbHl', 'benchPdfOpenVersion'],
+]) {
+  test(`${loader} ignores older successes and failures for the same article`, async () => {
+    for (const rejects of [false, true]) {
+      const scene = highlightScene(loader, rowsKey);
+      const firstRead = scene.load();
+      const secondRead = scene.load();
+      scene.responses[1].resolve({ highlights: scene.latest });
+      await secondRead;
+      if (rejects) scene.responses[0].reject(Error('old read failed'));
+      else scene.responses[0].resolve({ highlights: [] });
+      await firstRead;
+      assert.equal(scene.context.S[rowsKey], scene.latest);
+      assert.deepEqual(scene.painted, [scene.latest]);
+      assert.equal(scene.list.length, loader === 'loadHighlights' ? 1 : 0);
+    }
+  });
+
+  test(`${loader} keeps the latest failure state when an earlier read succeeds`, async () => {
+    const scene = highlightScene(loader, rowsKey);
+    const firstRead = scene.load();
+    const secondRead = scene.load();
+    scene.responses[1].reject(Error('latest read failed'));
+    await secondRead;
+    scene.responses[0].resolve({ highlights: scene.latest });
+    await firstRead;
+    if (loader === 'loadHighlights') {
+      assert.match(scene.list[0].text, /latest read failed/);
+      assert.equal(scene.list.length, 1);
+      assert.deepEqual(scene.painted, []);
+    } else {
+      assert.equal(scene.painted.length, 1);
+      assert.equal(scene.painted[0].length, 0);
+    }
+  });
+
+  test(`${loader} drops a response after its reader scope changes`, async () => {
+    for (const invalidate of [
+      c => c[pdfVersion]++,
+      c => c.S.taskVersion++,
+      c => { c.S.screener = 'bob'; },
+      c => { c.AUTH_TOKEN = 'token-B'; },
+      c => { c.S.cbQueue[0] = { zotero_key: 'K2' }; },
+    ]) {
+      const scene = highlightScene(loader, rowsKey);
+      const started = scene.load();
+      invalidate(scene.context);
+      scene.responses[0].resolve({ highlights: scene.latest });
+      await started;
+      assert.deepEqual(scene.painted, []);
+      assert.deepEqual(scene.list, []);
+    }
+  });
+}
+
+function highlightScene(loader, rowsKey) {
+  const responses = [], painted = [], list = [];
+  const latest = [{ id: 1, page: 1, color: 'jade', text: 'Saved highlight' }];
+  const context = {
+    S: { taskVersion: 1, screener: 'alice', cbQueue: [{ zotero_key: 'K1' }], cbIdx: 0 },
+    AUTH_TOKEN: 'token-A', ftPdfOpenVersion: 0, benchPdfOpenVersion: 0,
+    ftHighlightLoadVersion: 0, benchHighlightLoadVersion: 0,
+    taskApi: () => '/api/tasks/A', scrQ: () => '', HL_LABEL: { jade: 'jade' },
+    T: text => text,
+    $: () => ({ set textContent(_) { list.length = 0; }, append: node => list.push(node) }),
+    el: (_tag, attributes) => attributes,
+    api: () => {
+      const response = deferred();
+      responses.push(response);
+      return response.promise;
+    },
+  };
+  context.curFt = () => context.S.cbQueue[context.S.cbIdx];
+  const stage = { paintAll: () => painted.push(context.S[rowsKey]) };
+  context.FtPdf = context.CbPdf = stage;
+  const start = html.indexOf(`async function ${loader}(`);
+  const end = html.indexOf('\n}', start) + 2;
+  vm.runInNewContext(`${html.slice(start, end)}\nthis.load = ${loader};`, context);
+  return { context, load: context.load, responses, painted, list, latest };
+}

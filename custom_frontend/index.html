@@ -7726,16 +7726,21 @@ $('#pdfFile').addEventListener('change', async e => {
     await openFtPdf();
   } catch (err) { toast(T('上传失败：') + err.message, 'warn'); }
 });
+let ftHighlightLoadVersion = 0;
 async function loadHighlights() {
+  const ticket = ++ftHighlightLoadVersion, pdfVersion = ftPdfOpenVersion;
   const cur = curFt();
-  const version = S.taskVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
+  const current = () => ticket === ftHighlightLoadVersion && pdfVersion === ftPdfOpenVersion &&
+    version === S.taskVersion && token === AUTH_TOKEN && screener === S.screener &&
+    curFt()?.zotero_key === cur.zotero_key;
   const list = $('#annList');
   list.textContent = '';
   if (!cur) return;
   let rows = [];
   try { rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights; }
-  catch (e) { if (version === S.taskVersion && curFt()?.zotero_key === cur.zotero_key) list.append(el('div', { class: 'hint', text: T('载入高亮失败：') + e.message })); return; }
-  if (version !== S.taskVersion || curFt()?.zotero_key !== cur.zotero_key) return;
+  catch (e) { if (current()) list.append(el('div', { class: 'hint', text: T('载入高亮失败：') + e.message })); return; }
+  if (!current()) return;
   S.ftHl = rows; FtPdf.paintAll();
   if (!rows.length) { list.append(el('div', { class: 'hint', text: T('暂无高亮 —— 左侧添加第一条。') })); return; }
   for (const h of rows) {
@@ -9195,15 +9200,21 @@ function benchPdfToggle() {
   toast(off ? T('已收起 PDF 面板（表单占满整行）') : T('已展开 PDF 面板'), 'info');
 }
 $('#cbPdfToggle').addEventListener('click', benchPdfToggle);
+let benchHighlightLoadVersion = 0;
 async function loadBenchHighlights() {   /* 编码页高亮回显（与复筛页同库，按当前篇拉取） */
+  const ticket = ++benchHighlightLoadVersion, pdfVersion = benchPdfOpenVersion;
   const cur = S.cbQueue[S.cbIdx];
-  const version = S.taskVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   if (!cur) { S.cbHl = []; return; }
+  const current = () => ticket === benchHighlightLoadVersion && pdfVersion === benchPdfOpenVersion &&
+    version === S.taskVersion && token === AUTH_TOKEN && screener === S.screener &&
+    S.cbQueue[S.cbIdx]?.zotero_key === cur.zotero_key;
+  let rows;
   try {
-    const rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights;
-    if (version !== S.taskVersion || S.cbQueue[S.cbIdx]?.zotero_key !== cur.zotero_key) return;
-    S.cbHl = rows;
-  } catch (e) { if (version !== S.taskVersion) return; S.cbHl = []; }
+    rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights;
+  } catch (e) { rows = []; }
+  if (!current()) return;
+  S.cbHl = rows;
   CbPdf.paintAll();
 }
 let benchPdfOpenVersion = 0;
