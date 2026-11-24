@@ -181,14 +181,16 @@ if [ -n "${REVIEWFLOW_CAIRO_LIB_DIR:-}" ]; then
   cairo_args+=(--add-binary "$cairo_dylib:." --runtime-hook "$BUILD/macos_cairo_runtime.py")
 fi
 
+PACKAGED_DATA="$BUILD/work-macos/packaged-data"
+"$PY" "$BUILD/stage_packaged_data.py" "$ROOT" "$PACKAGED_DATA"
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --windowed --name "$APP_NAME" \
   --target-architecture "$TARGET_ARCH" \
   --icon "$BUILD/work-macos/ReviewFlow.icns" \
-  --add-data "$ROOT/custom_backend:custom_backend" \
-  --add-data "$ROOT/custom_frontend:custom_frontend" \
+  --add-data "$PACKAGED_DATA/custom_backend:custom_backend" \
+  --add-data "$PACKAGED_DATA/custom_frontend:custom_frontend" \
   --add-data "$ROOT/VERSION:." \
-  --add-data "$ROOT/coscreen/assets:coscreen/assets" \
+  --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
   --collect-all pandas --collect-data babel \
   --hidden-import custom_backend.auth_recovery \

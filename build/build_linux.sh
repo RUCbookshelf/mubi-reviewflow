@@ -92,12 +92,14 @@ node "$BUILD/validate_team_prisma_static.js"
 node "$BUILD/validate_evidence_locale_static.cjs"
 
 # Keep the dynamic pandas plotting backend while excluding the upstream tests.
+PACKAGED_DATA="$WORK/packaged-data"
+"$PY" "$BUILD/stage_packaged_data.py" "$ROOT" "$PACKAGED_DATA"
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --name ReviewFlow \
-  --add-data "$ROOT/custom_backend:custom_backend" \
-  --add-data "$ROOT/custom_frontend:custom_frontend" \
+  --add-data "$PACKAGED_DATA/custom_backend:custom_backend" \
+  --add-data "$PACKAGED_DATA/custom_frontend:custom_frontend" \
   --add-data "$ROOT/VERSION:." \
-  --add-data "$ROOT/coscreen/assets:coscreen/assets" \
+  --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
   --collect-all pandas --exclude-module pandas.tests \
   --hidden-import pandas.plotting._matplotlib --collect-data babel \
