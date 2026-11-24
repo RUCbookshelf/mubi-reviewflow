@@ -995,8 +995,14 @@ def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
         has_reports = _sqlite_master_has_table(conn, "review_reports")
         layout = report_links_mod.layout(conn) if has_reports else "absent"
         if _sqlite_master_has_table(conn, "workflow_migrations"):
-            versions = sorted(int(row[0]) for row in conn.execute(
-                "SELECT version FROM workflow_migrations").fetchall())
+            try:
+                versions = sorted(int(row[0]) for row in conn.execute(
+                    "SELECT version FROM workflow_migrations").fetchall())
+            except (TypeError, ValueError):
+                # D1-63：损坏/伪造库可能存非整数版本号（TEXT/NULL/BLOB），
+                # 无法确信整个列表 → 该成员如实按「未知」报 null（与缺表
+                # 同口径），绝不 500。
+                versions = None
         else:
             versions = None
     return layout, versions
@@ -1414,8 +1420,16 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 报告在所有研究里的关联（DESIGN-B3 §B.5），过新的包必须在这里
         # 结构化 409 拒绝（预检与导入两个入口共用本函数，口径唯一）。
         min_reader = _manifest_version_field(manifest, "min_reader")
-        _manifest_version_field(manifest, "data_version")
-        if min_reader > PACKAGE_READER_VERSION:
+        data_version = _manifest_version_field(manifest, "data_version")
+        # D1-64：有效最低读取器 = max(min_reader 缺省 1, data_version 缺省 1)。
+        # 声明了 data_version 达到当前读取器版本却完全不声明 min_reader 的
+        # 清单，无法如实表达「按定义需要读取器 2」，按损坏/篡改清单
+        # fail-closed 拒绝（正式导出恒写两字段，不受影响；两字段皆缺的
+        # 旧包 → 均按 1，照常接受）。
+        min_reader_missing = "min_reader" not in manifest
+        min_reader = max(min_reader, data_version)
+        if min_reader > PACKAGE_READER_VERSION or (
+                min_reader_missing and data_version >= PACKAGE_READER_VERSION):
             raise TaskPackageError("package_requires_newer_reader", status=409,
                                    params={"min_reader": min_reader,
                                            "reader_version": PACKAGE_READER_VERSION})
