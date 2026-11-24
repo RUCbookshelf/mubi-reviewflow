@@ -571,7 +571,7 @@ class SofPins(W7TablesBase):
         row = self._sof_row(rows)
         self.assertIn("1/2 项研究", row["研究局限性"])
         tail = "\n".join(",".join(r) for r in rows)
-        self.assertIn("1/2 项研究无评价记录", tail)
+        self.assertIn("1/2 项研究没有可用于汇总的来源评价", tail)
 
     def test_publication_bias_small_sample_signal_is_documented(self):
         """n<10 时既有建议器仍返回「无降级」+ ``insufficient_studies_no_auto_downgrade``
