@@ -349,6 +349,114 @@ def publication_evidence(a, b) -> tuple[bool, list[str]]:
     return (not conflicts), conflicts
 
 
+#: 出版位置字段的 raw 读法（RIS 标签与 CSV/Zotero 内部名两套写法）。
+_LOCATOR_ALIASES = {
+    'volume': ('volume', 'VL'),
+    'issue': ('issue', 'IS'),
+    'pages': ('pages', 'page', 'start_page', 'SP'),
+}
+
+
+def _raw_locator(article, canonical: str) -> str:
+    raw = article.raw if isinstance(article.raw, dict) else {}
+    lowered = {str(key).lower(): value for key, value in raw.items()}
+    for name in _LOCATOR_ALIASES[canonical]:
+        value = lowered.get(name.lower())
+        if value not in (None, '', []):
+            return ' '.join(str(value).split()).casefold()
+    return ''
+
+
+def publication_locator_fields(a, b) -> list[str]:
+    """卷/期/页是否可证不同（双方均有值且不等才算；缺一侧不阻断）。
+
+    这些字段不是 DOI 级身份证据，但一旦可证不同，就说明两条题录**不是**
+    同一条原始记录（例如同刊同年同题的社论/勘误各期各页），按 D1-53 与
+    RIS 已复审口径交人工，不得自动合并或静默造新报告。
+    """
+    fields = []
+    for field in ('volume', 'issue', 'pages'):
+        left, right = _raw_locator(a, field), _raw_locator(b, field)
+        if left and right and left != right:
+            fields.append(field)
+    return fields
+
+
+#: 内容分类的取值（五个导入入口共用同一套判定，D1-53 / I06）。
+CONTENT_CLASSES = ('confirmed_duplicate', 'identity_conflict', 'broad_candidate', 'distinct')
+
+
+def classify_content_pair(a, b) -> tuple[str, list[str], list[str]]:
+    """**只按题录内容**判定两条记录是否同一报告（不看到来源键）。
+
+    返回值 ``(class, reason_codes, conflict_fields)``：
+
+    * ``confirmed_duplicate``：双方身份 DOI 非空且相等、题名/作者/类型/载体/
+      年份/卷期页均相容——可直接确认为同一报告（E1）。
+    * ``identity_conflict``：有「像同一报告」的线索但证据不足或有出版冲突——
+      同一 DOI 但类型/载体冲突（E2）、同题同作者同年无 DOI 的类型冲突
+      （E3）、同刊同作者同年同题但卷页不同（E4）。一律交人工。
+    * ``broad_candidate``：题名相近（非全等）、作者/年份可证不同，或只有
+      单方 DOI——只是候选线索，不得阻断激活（E6）。
+    * ``distinct``：无任何可用线索（含两个不同且有效的 DOI，E9）。
+
+    阈值与判据沿用 B1 对 RIS 已复审通过的 :func:`identity_evidence` /
+    :func:`publication_conflict_fields`，不另起口径。
+    """
+    doi_a, doi_b = _identity_doi(a.doi), _identity_doi(b.doi)
+    # 两个确定不同的有效 DOI：绝不自动合并、也不视为同一报告的冲突（E9）。
+    if doi_a and doi_b and doi_a != doi_b:
+        return 'distinct', ['identity_doi_mismatch'], ['doi']
+    title_a, title_b = _norm_title(a.title), _norm_title(b.title)
+    same_title = bool(title_a) and title_a == title_b
+    # E6：``(issn)`` 整刊标识只是期刊级线索，不承担文章身份——共享它不得
+    # 升级为身份冲突，只作候选（r17 口径的对称面）。
+    if (not doi_a and not doi_b and a.doi and b.doi
+            and is_journal_pattern_doi(a.doi) and is_journal_pattern_doi(b.doi)):
+        return 'broad_candidate', ['journal_level_identifier'], []
+    if doi_a and doi_b:
+        # 同 DOI 是强证据：卷/期/页差异只是各库著录差异，不阻断（E1 的
+        # 「无出版冲突」指类型/载体/年份/题名/作者这些报告级线索）。
+        conflicts = publication_conflict_fields(a, b)
+        if title_a and title_b and title_a != title_b:
+            conflicts.append('title')
+        if not _first_authors_compatible(a, b):
+            conflicts.append('authors')
+        if conflicts:
+            return 'identity_conflict', ['identity_doi_equal', 'publication_conflict'], sorted(set(conflicts))
+        return 'confirmed_duplicate', ['identity_doi_equal', 'publication_compatible'], []
+    if not doi_a and not doi_b:
+        if same_title:
+            if not _first_authors_compatible(a, b):
+                return 'broad_candidate', ['title_similar_author_differs'], ['authors']
+            if not _years_compatible_pair(a, b):
+                return 'broad_candidate', ['title_similar_year_differs'], ['year']
+            conflicts = publication_conflict_fields(a, b) + publication_locator_fields(a, b)
+            reasons = ['identity_doi_missing', 'title_only_evidence']
+            if conflicts:
+                reasons.append('publication_conflict')
+            return 'identity_conflict', reasons, sorted(set(conflicts))
+        if _titles_broadly_similar(title_a, title_b):
+            return 'broad_candidate', ['title_similar'], []
+        return 'distinct', [], []
+    # 单方 DOI（I05）：只是线索，不阻断激活。
+    return 'broad_candidate', ['single_side_doi'], []
+
+
+def _years_compatible_pair(a, b) -> bool:
+    from coscreen.normalize import years_compatible
+    return years_compatible(a.year, b.year)
+
+
+def _titles_broadly_similar(left: str, right: str) -> bool:
+    """模糊层同一阈值（review67 M-05 口径），仅作候选提示。"""
+    if not left or not right:
+        return False
+    from rapidfuzz import fuzz
+    from coscreen import config
+    return fuzz.token_set_ratio(left, right) >= config.FUZZY_TITLE_THRESHOLD
+
+
 def record_identity_tokens(record: dict, incoming_key: str | None = None) -> list[str]:
     """稳定身份线索（用于识别「已确认不同报告」的重导）。
 
