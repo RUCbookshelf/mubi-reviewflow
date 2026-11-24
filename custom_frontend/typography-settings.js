@@ -7,7 +7,7 @@
   const databaseName = 'reviewflow-typography-v1', limit = 32 * 1024 * 1024;
   const fonts = [
     {id:'noto-sans-sc',name:'Noto Sans SC · 无衬线',family:'RF Noto Sans SC',file:'NotoSansSC-Variable.ttf',weight:'100 900'},
-    {id:'noto-serif-sc',name:'Noto Serif SC · 衬线',family:'RF Noto Serif SC',file:'NotoSerifSC-Regular.ttf',weight:'400'},
+    {id:'noto-serif-sc',name:'Noto Serif SC · 衬线',family:'RF Noto Serif SC',file:'NotoSerifSC-Regular.woff2',weight:'400'},
     {id:'wenkai',name:'霞鹜文楷 Lite · LXGW WenKai Lite',family:'RF LXGW WenKai',file:'LXGWWenKaiLite-Regular.ttf',weight:'400'},
     {id:'inter',name:'Inter + Noto Sans SC',family:'RF Inter',file:'InterVariable.woff2',weight:'100 900',fallback:'noto-sans-sc'},
     {id:'source-serif',name:'Source Serif 4 + Noto Serif SC',family:'RF Source Serif 4',file:'SourceSerif4Variable-Roman.woff2',weight:'200 900',fallback:'noto-serif-sc'},

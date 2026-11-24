@@ -40,7 +40,7 @@
     "id": "noto-serif-sc",
     "label": "Noto Serif SC",
     "family": "Noto Serif SC",
-    "file": "NotoSerifSC-Regular.ttf",
+    "file": "NotoSerifSC-Regular.woff2",
     "weight": "400",
     "fallbackId": null,
     "sourceUrl": "https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400&display=swap",
@@ -49,9 +49,14 @@
     "license": "OFL-1.1",
     "licenseFile": "noto-serif-sc-OFL.txt",
     "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsc/OFL.txt",
-    "bytes": 14785412,
-    "sha256": "a513b97fa1503422d78ee1f40415db736926e2d0d8d99701bdcede8cf6f6058e",
-    "gitBlobSha": "1b1b8eb0299ffa2335738aae104a641ff7b7e66e",
+    "bytes": 5711516,
+    "sha256": "0c5b9f39f0b6881ca541062949eac105f4ccf399b61d33747027dd7aa621e979",
+    "gitBlobSha": "0c6ad2c1c08a7ecbeffb17196189cdf196f9c1a7",
+    "upstreamTtf": {
+      "bytes": 14785412,
+      "sha256": "a513b97fa1503422d78ee1f40415db736926e2d0d8d99701bdcede8cf6f6058e",
+      "gitBlobSha": "1b1b8eb0299ffa2335738aae104a641ff7b7e66e"
+    },
     "licenseSha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6",
     "internalNames": {
       "1": "Noto Serif SC",

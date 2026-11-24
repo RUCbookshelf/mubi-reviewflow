@@ -152,3 +152,20 @@ test('failed or superseded fallback loading leaves the current choice intact', a
     assert.equal(s.choices.size, 0);
   }
 });
+
+test('bundled font choices resolve to the files recorded in the font manifest', () => {
+  const { createHash } = require('node:crypto');
+  const assets = path.join(repo, 'custom_frontend/font-assets');
+  const manifest = JSON.parse(fs.readFileSync(path.join(assets, 'manifest.json'), 'utf8'));
+  const { typography } = typographyScene();
+  assert.equal(typography.fonts.length, manifest.length);
+  for (const font of typography.fonts) {
+    const entry = manifest.find(entry => entry.id === font.id);
+    assert.ok(entry, font.id);
+    assert.equal(font.file, entry.file, font.id);
+    assert.equal(font.fallback ?? null, entry.fallbackId, font.id);
+    const contents = fs.readFileSync(path.join(assets, entry.file));
+    assert.equal(contents.byteLength, entry.bytes, font.id);
+    assert.equal(createHash('sha256').update(contents).digest('hex'), entry.sha256, font.id);
+  }
+});
