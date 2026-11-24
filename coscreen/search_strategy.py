@@ -420,6 +420,10 @@ _SCHEMA_MARKER_KEY = "schema_version"
 _SCHEMA_BACKUP_PATH_KEY = "schema_backup_path"
 _SCHEMA_BACKUP_SHA_KEY = "schema_backup_sha256"
 _SCHEMA_BACKUP_FROM_KEY = "schema_backup_from_version"
+#: D3-32「只增不改」：既有规范名备份的留痕（extra 时指向既有文件，来源不作
+#: 判断）与本次备份的形态（canonical=首次写入规范名 / extra=另写时间戳名）。
+_SCHEMA_BACKUP_PRIOR_KEY = "schema_backup_prior_path"
+_SCHEMA_BACKUP_KIND_KEY = "schema_backup_kind"
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -457,7 +461,8 @@ def _backup_store_usable(path: Path) -> bool:
             integrity = conn.execute("PRAGMA quick_check").fetchone()
         finally:
             conn.close()
-    except (sqlite3.Error, OSError, ValueError):
+    except (sqlite3.Error, OSError, ValueError, RuntimeError):
+        # RuntimeError：``Path.resolve()`` 在符号链接环上抛出（复审 §五）。
         return False
     return tables > 0 and bool(integrity) and integrity[0] == "ok"
 
@@ -466,136 +471,104 @@ def _copy_verify_to_temp(source: Path, conn: sqlite3.Connection,
                          backup: Path) -> tuple[Path, str]:
     """造一份**可验证**备份到独立临时名，返回 ``(temp_path, sha256)``。
 
-    先用字节复制（正常路径下与源文件逐字节一致，便于回滚与既有核对），
-    复制结果校验不过（并发写入/拷贝中断留下的不一致快照）再退回 SQLite
-    在线备份 API 重做一次。两者都不可验证才抛错——由调用方转成
-    ``storage_unavailable``，并且**不留下**任何正式备份名上的坏文件。
-    回退分支的连接必须显式 ``close()``：``Connection`` 的上下文管理器
-    ``__exit__`` 只提交不关闭，Windows 上未关闭的句柄会让后续
-    ``tmp.replace`` 抛 ``WinError 32``（N1-B）。
+    统一走 SQLite 在线备份接口 ``Connection.backup()``（D3-34）：WAL 未
+    checkpoint 时也得到一致快照（字节拷贝会丢 WAL 里已提交的行）。连接
+    一律显式 ``close()``；失败路径在 ``except`` 里把 ``.tmp``/``.tmp-shm``/
+    ``.tmp-wal`` 一并清理——由调用方转成 ``storage_unavailable``，并且
+    **不留下**任何正式备份名上的坏文件或残片。
     """
     tmp = backup.with_name(f"{backup.name}.{uuid.uuid4().hex}.tmp")
+    sidecars = (Path(str(tmp) + "-shm"), Path(str(tmp) + "-wal"))
     try:
-        shutil.copyfile(source, tmp)
-        if not _backup_store_usable(tmp):
-            tmp.unlink()
-            target = sqlite3.connect(tmp, timeout=10.0)
-            try:
-                conn.backup(target)
-                target.commit()
-            finally:
-                target.close()
+        target = sqlite3.connect(tmp, timeout=10.0)
+        try:
+            conn.backup(target)
+            target.commit()
+        finally:
+            target.close()
         if not _backup_store_usable(tmp):
             raise OSError("backup_verification_failed")
         return tmp, _sha256_bytes(tmp.read_bytes())
     except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        _unlink_quiet(tmp, *sidecars)
         raise
 
 
-#: 业务表清单（D3-30 来源校验的比对范围；全部是模块内 ``_SCHEMA`` 的字面量
-#: 表名，逐表用常量字面量 SQL 读取，无动态拼装）。``search_strategy_meta``
-#: 与 ``search_strategy_migrations`` 是版本/迁移簿记（旧版程序回写会改写
-#: marker），不属于用户数据，不参与比对。
-_BACKUP_BUSINESS_TABLES: tuple[tuple[str, str], ...] = (
-    ("search_strategies", "SELECT * FROM search_strategies"),
-    ("search_strategy_snapshots", "SELECT * FROM search_strategy_snapshots"),
-    ("search_quality_benchmark_sets",
-     "SELECT * FROM search_quality_benchmark_sets"),
-    ("search_quality_benchmark_set_revisions",
-     "SELECT * FROM search_quality_benchmark_set_revisions"),
-    ("search_quality_runs", "SELECT * FROM search_quality_runs"),
-    ("search_quality_run_summaries",
-     "SELECT * FROM search_quality_run_summaries"),
-    ("search_quality_run_items", "SELECT * FROM search_quality_run_items"),
-    ("search_quality_run_records", "SELECT * FROM search_quality_run_records"),
-    ("search_quality_term_runs", "SELECT * FROM search_quality_term_runs"),
-    ("search_quality_term_candidates",
-     "SELECT * FROM search_quality_term_candidates"),
-    ("search_quality_press_reviews",
-     "SELECT * FROM search_quality_press_reviews"),
-    ("search_quality_press_events",
-     "SELECT * FROM search_quality_press_events"),
-)
-
-_TABLES_LITERAL_SQL = (
-    "SELECT name FROM sqlite_master WHERE type='table'"
-    " AND name NOT LIKE 'sqlite_%'")
-
-
-def _rows_contained(b_rows: list, c_rows: list) -> bool:
-    """行多重集包含：排序后双指针，``b_rows`` 的每一行（含重复次数）都必须
-    出现在 ``c_rows`` 里（备份 ⊆ 当前）。"""
-    b_sorted = sorted(b_rows)
-    c_sorted = sorted(c_rows)
-    j = 0
-    total = len(c_sorted)
-    for value in b_sorted:
-        while j < total and c_sorted[j] < value:
-            j += 1
-        if j >= total or c_sorted[j] != value:
-            return False
-        j += 1
-    return True
-
-
-def _backup_rows_contained(backup: Path, conn: sqlite3.Connection) -> bool:
-    """既有备份的业务行是否全部仍存在于当前库且内容一致（D3-30 来源校验）。
-
-    只比对 :data:`_BACKUP_BUSINESS_TABLES` 里的表（按备份自己的列集投影后
-    比行多重集）；备份里有当前库没有的表/列、或读不出来，一律按外来处理
-    （宁可重取一份新备份，也不复用来路不明的文件）。
-    """
-    try:
-        bconn = sqlite3.connect(backup.resolve().as_uri() + "?mode=ro",
-                                uri=True, timeout=5.0)
+def _unlink_quiet(*paths: Path) -> None:
+    """尽力删除（含 ``-shm``/``-wal`` 侧车），不抛错。"""
+    for path in paths:
         try:
-            b_tables = {row[0] for row in bconn.execute(_TABLES_LITERAL_SQL)}
-            c_tables = {row[0] for row in conn.execute(_TABLES_LITERAL_SQL)}
-            if not b_tables <= c_tables:
-                return False
-            for table, sql in _BACKUP_BUSINESS_TABLES:
-                if table not in b_tables:
-                    continue
-                found = bconn.execute(sql).fetchall()
-                if not found:
-                    continue  # 备份里没有该表业务行：无需比对
-                b_cols = [d[0] for d in bconn.execute(sql).description]
-                c_cols = [d[0] for d in conn.execute(sql).description]
-                if not set(b_cols) <= set(c_cols):
-                    return False
-                c_index = [c_cols.index(col) for col in b_cols]
-                c_rows = [tuple(row[i] for i in c_index)
-                          for row in conn.execute(sql).fetchall()]
-                if not _rows_contained(found, c_rows):
-                    return False
-            return True
-        finally:
-            bconn.close()
-    except (sqlite3.Error, OSError, ValueError, TypeError):
-        return False
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _version_label(current: object) -> str:
+    """版本标记 → 备份文件名标签（D3-33）。
+
+    只有「可选负号 + ≤6 位 ASCII 数字」才原样进文件名；其余形态（空串、
+    非数字、超长——含 Python 3.12 的 4300 位整数上限带——及其他怪值）一律
+    归 ``unknown``，文件名长度不再随标记长度变化。
+    """
+    text = str(current or "").strip()
+    if re.fullmatch(r"-?[0-9]{1,6}", text):
+        return text
+    return "unknown"
+
+
+#: 本程序命名的额外备份后缀（``.bak-v<标签>-<UTC 时间戳>``）；清理时只认
+#: 这个形态，不碰其他文件（D3-32）。
+_EXTRA_BACKUP_SUFFIX_RE = re.compile(
+    r".*\.bak-v(?:-?[0-9]{1,6}|unknown)-[0-9]{8}T[0-9]{6}[0-9]{6}Z")
+
+#: 每个版本标签保留的额外备份份数（D3-32）。
+_EXTRA_BACKUP_KEEP = 2
+
+
+def _prune_extra_backups(path: Path, version_label: str, *,
+                         landed: Path) -> None:
+    """同标签的额外备份只保留最近 2 份，更旧的删除（D3-32）。
+
+    只删本程序命名形态 ``<库名>.bak-v<标签>-<UTC 时间戳>`` 的文件；本次刚
+    落地的与既有规范名一律不动。
+    """
+    prefix = f"{path.name}.bak-v{version_label}-"
+    extras: list[Path] = []
+    for item in path.parent.glob(prefix + "*"):
+        if not item.is_file():
+            continue
+        if not _EXTRA_BACKUP_SUFFIX_RE.fullmatch(item.name):
+            continue
+        extras.append(item)
+    if landed not in extras:
+        extras.append(landed)
+    extras.sort(key=lambda item: item.name)  # 名内嵌 UTC 时间戳，字典序=时间序
+    for stale in extras[:-_EXTRA_BACKUP_KEEP]:
+        _unlink_quiet(stale)
 
 
 def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
-    """升级前留一份可验证备份（D3-18 / D3-24 / D3-30 / D3-31）。
+    """升级前留一份可验证备份（D3-18 / D3-24 / D3-32 / D3-33 / D3-34）。
 
-    规则（本模块内自持「可验证备份」口径）：
+    规则（D3-32「只增不改」，取代 D3-30 的来源校验——不再判断既有备份
+    「是不是本库的」）：
 
-    - 既有 ``<库名>.bak-v<旧版本>`` **可用且同源**（业务行全部仍存在于当前
-      库且内容一致，备份 ⊆ 当前，D3-30）→ 直接复用并记录实际路径与校验值；
-      **不**与当前源文件逐字节比对——旧版程序回写过库、或数据此后变化，都会
-      让两者合法地不同，拿字节比对判失败会把该任务的所有写路径永久 503
-      （T3-C 回归 N1）。
-    - 既有备份**不可用**（截断/垃圾）或**外来**（业务行不在当前库，D3-30）→
-      改名留底 ``.bak-vN.corrupt-<时间戳>`` / ``.bak-vN.foreign-<时间戳>``，
-      新备份写独立临时名、校验通过后 rename 到位，meta 记录实际路径与校验值。
-    - 版本标记不是合法整数（垃圾/外部改写）→ **不得静默跳过备份**（D3-31）：
-      按「未知旧版本」留 ``.bak-vunknown``，再跑幂等的完整升级自愈。
-    - 只有「因 I/O 原因造不出可验证备份」才失败（``storage_unavailable``）；
-      失败不留下正式名上的坏文件，条件消除后重试即可成功（不永久锁死）。
+    - 规范名 ``<库名>.bak-v<标签>``（``.bak-vunknown``）**只在不存在时写入**
+      （canonical）；已存在时**原样保留**（不改名、不覆盖、不删除），另写
+      一份带 UTC 时间戳的额外备份 ``<库名>.bak-v<标签>-<时间戳>``（extra）。
+      meta 的 ``schema_backup_path`` 指向本次新备份；extra 时
+      ``schema_backup_prior_path`` 指向既有文件，``schema_backup_kind`` ∈
+      ``canonical|extra``。效果：每次升级都拿到一份**恰好是本库升级前状态**
+      的备份，任何既有文件都不丢。
+    - 版本标签按 :func:`_version_label` 归一（D3-33）。
+    - 备份统一走 SQLite 在线备份接口（D3-34）：独立临时名 → 校验 → 落名；
+      只有「因 I/O 原因造不出可验证备份」才失败（结构化 503，可重试），
+      失败不留下正式名上的坏文件与 ``.tmp``/``-shm``/``-wal`` 残片。
+    - 每个版本标签只保留最近 2 份额外备份（见 :func:`_prune_extra_backups`）。
 
     已在目标版本或库内没有版本标记（新建/空库）时不做任何事。
     """
@@ -605,44 +578,23 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
         return  # 空库/未初始化：没有需要保护的内容
     if current is None or current == str(SCHEMA_VERSION):
         return
-    try:
-        old_version = int(current)
-    except (TypeError, ValueError):
-        # D3-31：标记不可解析 → 按「未知旧版本」取备份，绝不静默跳过。
-        old_version = None
-    version_label = str(old_version) if old_version is not None else "unknown"
-    backup = path.with_name(f"{path.name}.bak-v{version_label}")
-    # (a) 既有备份可用且同源（备份 ⊆ 当前）→ 直接复用。
-    if (backup.is_file() and _backup_store_usable(backup)
-            and _backup_rows_contained(backup, conn)):
-        try:
-            backup_sha = _sha256_bytes(backup.read_bytes())
-        except OSError as exc:
-            raise SearchStrategyError("storage_unavailable",
-                                      f"schema_backup_failed: {exc}") from exc
-        _record_store_backup(conn, backup.name, backup_sha, version_label)
-        return
-    # (b) 不可用或外来：改名留底（尽力而为），避免被后续逻辑再次信任。
-    if backup.is_file():
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        suffix = "corrupt" if not _backup_store_usable(backup) else "foreign"
-        corrupt = backup.with_name(f"{backup.name}.{suffix}-{stamp}")
-        try:
-            backup.replace(corrupt)
-        except OSError:
-            # 改名失败（占用/权限）时尝试删除；两条都失败也不阻断升级，
-            # 后面写临时名 + rename 会覆盖正式名。
-            try:
-                backup.unlink()
-            except OSError:
-                pass
-    # (b/c) 新备份：独立临时名 → 校验 → rename 到位；锁忙短暂重试。
+    # D3-31/D3-33：标记不可解析或超长 → 按「未知旧版本」取备份，绝不静默跳过。
+    version_label = _version_label(current)
+    canonical = path.with_name(f"{path.name}.bak-v{version_label}")
+    kind = "canonical"
+    target = canonical
+    if canonical.exists():
+        # D3-32：既有文件原样保留（无论它是同源回写、外来库还是坏文件），
+        # 另写一份带时间戳的额外备份。
+        kind = "extra"
+        target = path.with_name(
+            f"{path.name}.bak-v{version_label}-{_utc_stamp()}")
+    # 新备份：独立临时名 → 校验 → rename 到位；锁忙短暂重试。
     tmp: Path | None = None
-    digest = ""
     last_error: Exception | None = None
     for attempt in range(3):
         try:
-            tmp, digest = _copy_verify_to_temp(path, conn, backup)
+            tmp, _digest = _copy_verify_to_temp(path, conn, target)
             break
         except (OSError, sqlite3.Error) as exc:
             last_error = exc
@@ -654,37 +606,51 @@ def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
             f"schema_backup_failed: {last_error}") from last_error
     try:
         try:
-            tmp.replace(backup)
+            tmp.replace(target)
         except OSError as exc:
-            # 另一进程已先落名：它写的是同一库的一致快照，可接受。其余文件
-            # 系统错误（目录占位/权限/句柄占用）一律转结构化 503（N1-A，
-            # D3-24c/裁定：备份路径上的一切 FS 错误都可重试地失败）。
-            if not _backup_store_usable(backup):
+            # 竞态：另一进程已先落规范名（同一库的一致快照，可接受，本次
+            # 不再另写）。其余文件系统错误（权限/句柄占用等）一律转结构化
+            # 503（N1-A/D3-24c：备份路径上的一切 FS 错误都可重试地失败）。
+            if not (target == canonical and canonical.is_file()
+                    and _backup_store_usable(canonical)):
                 raise SearchStrategyError(
                     "storage_unavailable",
                     f"schema_backup_failed: {exc}") from exc
     finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-    if not _backup_store_usable(backup):
+        _unlink_quiet(tmp, Path(str(tmp) + "-shm"), Path(str(tmp) + "-wal"))
+    if not _backup_store_usable(target):
         raise SearchStrategyError("storage_unavailable",
                                   "schema_backup_failed: not_verifiable")
-    _record_store_backup(conn, backup.name, digest, version_label)
+    # 源库为 WAL 时备份文件也是 WAL 形态：校验用的只读打开会留下
+    # ``-shm``/``-wal`` 侧车；此刻所有连接都已干净关闭（备份连接关闭时已
+    # checkpoint 进主文件），删除是安全的，SQLite 下次打开会按需重建。
+    _unlink_quiet(Path(str(target) + "-shm"), Path(str(target) + "-wal"))
+    try:
+        digest = _sha256_bytes(target.read_bytes())
+    except OSError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
+    _record_store_backup(conn, target.name, digest, version_label,
+                         prior_name=canonical.name if kind == "extra" else "",
+                         kind=kind)
+    if kind == "extra":
+        _prune_extra_backups(path, version_label, landed=target)
 
 
 def _record_store_backup(conn: sqlite3.Connection, name: str, sha: str,
-                         version_label: str) -> None:
-    """把升级前备份的实际文件名与校验值写进 meta（D3-18/D3-24 留痕）。
+                         version_label: str, *, prior_name: str = "",
+                         kind: str = "canonical") -> None:
+    """把升级前备份的实际文件名与校验值写进 meta（D3-18/D3-24/D3-32 留痕）。
 
-    ``version_label`` 是备份名里的版本标记（``"1"``/``"2"``…，未知旧版本为
-    ``"unknown"``，D3-31）。
+    ``version_label`` 是备份名里的版本标签（D3-33 归一后）；``prior_name``/
+    ``kind`` 只在「既有规范名已存在、另写额外备份」时有值（D3-32）。
     """
     try:
         _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, name)
         _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, sha)
         _meta_set(conn, _SCHEMA_BACKUP_FROM_KEY, version_label)
+        _meta_set(conn, _SCHEMA_BACKUP_PRIOR_KEY, prior_name)
+        _meta_set(conn, _SCHEMA_BACKUP_KIND_KEY, kind)
     except sqlite3.DatabaseError as exc:
         raise SearchStrategyError("storage_unavailable",
                                   f"schema_backup_failed: {exc}") from exc
