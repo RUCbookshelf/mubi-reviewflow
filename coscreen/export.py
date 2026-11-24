@@ -533,7 +533,11 @@ def _coding_row_keys(
     counts 三路导出里静默消失；裁决为 duplicate 后照旧排除（含其编码值）。
 
     ``exclude_keys``（T1-F/D1-72 活动视图口径）：已归档报告键——含其编码值、
-    备注一并排除出当前导出（历史仍可读）。缺省 None/空集 = 旧行为。
+    备注一并排除出当前导出（历史仍可读）。缺省 None/空集 = 旧行为。该参数
+    目前只由矩阵全量口径传递（``coding_matrix_table`` 的 ``include_keys``
+    缺省分支）；Table 1 的 ``include_keys`` 纳入过滤分支**尚未接线**
+    exclude_keys（裁定归 B4b-1，接线时在 tables_api._table1_payload 把查看
+    者归档键一并传入即可）。
     """
     excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     queue = set(coding.coding_queue(db_path))
@@ -642,8 +646,9 @@ def coding_matrix_table(db_path: StrPath, *,
     ``None``（缺省）= 矩阵全量口径（与 :func:`export_coding_matrix` 完全一致）。
 
     ``exclude_keys``（T1-F/D1-72）只在矩阵全量口径（``include_keys`` 缺省）下
-    生效：已归档报告（含其编码值）移出当前导出。Table 1 的纳入过滤路径不变
-    （属 Table 1/B4 系列口径，另行裁定）。
+    生效：已归档报告（含其编码值）移出当前导出。Table 1 的纳入过滤路径**尚未
+    接线** exclude_keys（裁定归 B4b-1：接线时在 tables_api._table1_payload 把
+    查看者归档键一并传入，本函数无需再改）。
     """
     coding = _coding_layer()
     dims = coding.list_dimensions(db_path)  # 已按 (section, position, id) 排序

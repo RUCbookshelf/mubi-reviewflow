@@ -2692,6 +2692,25 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
                                   "params": {}, "retryable": True}) from exc
 
 
+def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
+                      stage2: bool = False) -> tuple[dict, bool]:
+    """写操作回执的进度（T1-F 小整改/D1-72）：归档键读得到 → 与 /progress
+    同口径排除已归档报告（总数与已完成同时排除）；**读失败不 503**——写
+    已经成功，回执必须如实报成功：按旧口径出快照，由调用方在进度块旁标注
+    ``archive_state_unknown: true``（读成功不带该字段，旧客户端零影响）。
+    返回 (progress, archive_state_unknown)。"""
+    from coscreen import review_corrections as _corrections
+    try:
+        _archived = _archived_report_keys_for_view(info, db, user)
+    except (HTTPException, collaboration_mod.CollaborationStoreCorruptError):
+        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
+    if not _archived:
+        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), False
+    progress = (get_stage2_progress(db, exclude_keys=_archived) if stage2
+                else _corrections.get_progress_excluding(db, _archived))
+    return progress, False
+
+
 def _collaboration_store(info: tasks_mod.TaskInfo) -> Path:
     path = collaboration_mod.shared_store_path(info.dir)
     if not is_within(path, info.dir):
@@ -4759,9 +4778,15 @@ def decide_title_duplicate_review(
     if not found:
         raise _bad("标题候选组不存在。", 404)
     tasks_mod.touch_task(info.task_id, DATA_DIR)
-    return {"progress": db_mod.title_duplicate_review_progress(db),
-            "screening": db_mod.get_progress(db),
-            "undo_available": db_mod.title_duplicate_undo_available(db, user["username"])}
+    # T1-F 小整改/D1-72：裁决回执的 screening 与 /progress 同口径；读失败
+    # 不 503（写已成功），按旧口径快照 + archive_state_unknown。
+    _screening, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"progress": db_mod.title_duplicate_review_progress(db),
+                "screening": _screening,
+                "undo_available": db_mod.title_duplicate_undo_available(db, user["username"])}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
+    return _payload
 
 
 @app.post("/api/tasks/{task_id}/title-duplicate-undo")
@@ -4777,8 +4802,13 @@ def undo_title_duplicate_review(
     if not restored:
         raise _bad("没有可撤销的人工核验操作。", 404)
     tasks_mod.touch_task(info.task_id, DATA_DIR)
-    return {"progress": db_mod.title_duplicate_review_progress(db),
-            "screening": db_mod.get_progress(db)}
+    # T1-F 小整改/D1-72：撤销回执同裁决口径。
+    _screening, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"progress": db_mod.title_duplicate_review_progress(db),
+                "screening": _screening}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/title-duplicate-reviews/export")
@@ -5112,11 +5142,16 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
                 raise pilot_screening_api.enforce_error(blocked_set)
             _save_decision_checked(db, body, db_mod.save_decision, trace_context=_trace_context(info, user))
     tasks_mod.touch_task(info.task_id, DATA_DIR)
+    # T1-F 小整改/D1-72：写回执进度与 /progress 同口径排除已归档报告；归档
+    # 键读失败时写已成功、不得 503——按旧口径快照 + archive_state_unknown。
+    _progress, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"saved": True, "progress": _progress}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
     if member_headers:
         # S3（P15 信封头透传）：真实 HTTP 响应携带回执/幂等头。
-        return JSONResponse({"saved": True, "progress": db_mod.get_progress(db)},
-                            headers=member_headers)
-    return {"saved": True, "progress": db_mod.get_progress(db)}
+        return JSONResponse(_payload, headers=member_headers)
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
@@ -5173,10 +5208,14 @@ def save_stage2_decision(task_id: str, body: DecisionIn, screener: str | None = 
             runtime.check_maybe(workflow, "fulltext", body.decision)
             _save_decision_checked(db, body, save_stage2, trace_context=_trace_context(info, user))
     tasks_mod.touch_task(info.task_id, DATA_DIR)
+    # T1-F 小整改/D1-72：复筛写回执同初筛口径（stage2 版）。
+    _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=True)
+    _payload = {"saved": True, "progress": _progress}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
     if member_headers:
-        return JSONResponse({"saved": True, "progress": get_stage2_progress(db)},
-                            headers=member_headers)
-    return {"saved": True, "progress": get_stage2_progress(db)}
+        return JSONResponse(_payload, headers=member_headers)
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/stage2/queue")
@@ -9899,7 +9938,14 @@ def check_stop_certificate(
 
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    progress = db_mod.get_progress(db)
+    # T1-F 小整改/D1-72：证书数学用当前活动数字——与 /progress 同口径排除
+    # 已归档报告；这是读接口，归档键读失败按 D1-32 结构化 503（不静默放行）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        from coscreen import review_corrections as _corrections
+        progress = _corrections.get_progress_excluding(db, _archived)
+    else:
+        progress = db_mod.get_progress(db)
     total = int(progress["total"])
     screened = int(progress["screened"])
     found_relevant = int(progress["include"])

@@ -228,8 +228,12 @@ def _current_progress(paths: dict[str, Any], actor_id: int | str) -> dict[str, A
         # 裁定）。归档读失败（ArchiveUnavailable ⊂ OperationalError）按本
         # 模块既有口径把三段一起降级为 unavailable——绝不伪装成「无归档」。
         from coscreen import review_corrections as _corrections
+        # T1-F 小整改：归档标记只写属主库——宿主经 register_research_trace_
+        # routes 传入的 ``shared`` 解析器即属主库（main._coding_owner_db），
+        # 成员视角据此过滤；solo/legacy shared=None → 退回 personal（旧口径）。
+        owner_or_personal = paths.get("shared") or personal
         try:
-            archived = _corrections.archived_report_keys_for(personal)
+            archived = _corrections.archived_report_keys_for(owner_or_personal)
         except (_corrections.ArchiveUnavailable, OSError, ValueError):
             archived = None  # 归档未知 = 三段全部不可用（读失败不放行）
         if archived is None:

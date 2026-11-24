@@ -88,6 +88,22 @@ class BulkBody(VersionBody):
     actions: list[BulkItem] = Field(min_length=1, max_length=100)
 
 
+def _receipt_progress(owner_db) -> tuple[dict, bool]:
+    """导入回执的进度（T1-F 小整改/D1-72）：归档键读得到 → 与 /progress 同
+    口径排除已归档报告；读失败不 503（导入提交已成功）→ 旧口径快照，由调用
+    方在进度块旁标注 ``archive_state_unknown: true``。归档标记只写属主库，
+    导入目标即属主库（fresh.owner_db），成员发起的导入同样读属主库口径。
+    """
+    from coscreen import review_corrections as _corrections
+    try:
+        archived = _corrections.archived_report_keys_for(owner_db)
+    except _corrections.ArchiveUnavailable:
+        return db_mod.get_progress(owner_db), True
+    if not archived:
+        return db_mod.get_progress(owner_db), False
+    return _corrections.get_progress_excluding(owner_db, archived), False
+
+
 class ImportRuntime:
     def __init__(self, app, parse_upload, progress, fuzzy_progress, stabilize, title_groups, history_path, touch):
         self.app = app
@@ -248,7 +264,11 @@ class ImportRuntime:
                         result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
                     committed = True
                     self.workflow.notify(fresh, 'import-staged' if result['staged'] else 'import-activated')
-                result['progress'] = db_mod.get_progress(fresh.owner_db)
+                # T1-F 小整改/D1-72：回执进度与 /progress 同口径（读失败
+                # 不回滚已提交的导入——按旧口径快照 + archive_state_unknown）。
+                result['progress'], _arch_unknown = _receipt_progress(fresh.owner_db)
+                if _arch_unknown:
+                    result['archive_state_unknown'] = True
                 # A history refresh is a derived summary. Readers also hydrate
                 # authoritative status by batch_id, covering a crash here.
                 try:
