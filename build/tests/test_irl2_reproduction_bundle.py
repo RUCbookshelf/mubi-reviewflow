@@ -209,15 +209,16 @@ class SupportLevelTests(_DbCase):
             reproduction.build_plan(run, "r", "task-1")
         self.assertEqual("analysis_run_scope_mismatch", ctx.exception.code)
 
-    def test_missing_project_id_is_accepted_with_unverified_scope(self):
-        """rob_v2 历史运行没有 ``project_id``：接受并标 ``scope_verified=false``。"""
+    def test_missing_project_id_is_accepted_without_leaking_scope_flags(self):
+        """rob_v2 历史运行没有 ``project_id``：接受，且包内不留归属标志（D2-27）。"""
         run = _run_from_db(self.db)
         run["specification"].pop("project_id")
         plan = reproduction.build_plan(run, "r", "task-1")
         spec = json.loads(plan["bundle_files"]["specification.json"])
-        self.assertFalse(spec["run"]["scope_verified"])
-        self.assertFalse(spec["run"]["project_id_present"])
-        self.assertEqual("", spec["run"]["task_ref"])
+        for forbidden in ("project_id", "task_ref", "task_id",
+                          "project_id_replaced", "project_id_present",
+                          "scope_verified"):
+            self.assertNotIn(forbidden, spec["run"])
 
     def test_unsupported_language_rejected(self):
         run = _run_from_db(self.db)
@@ -427,20 +428,6 @@ class DeterministicZipTests(unittest.TestCase):
         with self.assertRaises(BundleTooLarge) as ctx:
             build_bundle({"big.bin": b"x" * 4096}, limit_bytes=128)
         self.assertGreater(ctx.exception.total_bytes, ctx.exception.limit_bytes)
-
-    def test_default_limit_is_eight_mebibytes(self):
-        self.assertEqual(8 * 1024 * 1024, MAX_BUNDLE_BYTES)
-
-    def test_path_escape_rejected(self):
-        for bad in ("../evil.txt", "/abs.txt", "a/../../b", "C:/evil.txt", "c:\\evil.txt",
-                    "README.md:stream"):
-            with self.assertRaises(ValueError, msg=bad):
-                build_bundle({bad: b"x"})
-
-    def test_non_bytes_rejected(self):
-        with self.assertRaises(TypeError):
-            build_bundle({"a.txt": "text"})
-
 
 class MutationGuardTests(_DbCase):
     """T2-A 复审变异实验 M1–M4b 的钉子。

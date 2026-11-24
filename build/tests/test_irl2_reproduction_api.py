@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -441,24 +442,29 @@ class ReproductionApiTests(unittest.TestCase):
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual("reviewflow.reproduction.bundle/1", manifest["schema"])
             self.assertEqual(run_id, manifest["run"]["run_id"])
-            self.assertEqual(reproduction.task_ref(task), manifest["task"]["task_ref"])
-            self.assertNotIn("task_id", manifest["task"])
+            # D2-27：包内不出现任何任务级标识——manifest 没有 task 对象。
+            self.assertNotIn("task", manifest)
             for entry in manifest["files"]:
                 self.assertEqual(hashlib.sha256(archive.read(entry["path"])).hexdigest(),
                                  entry["sha256"], entry["path"])
-            # 包内任何文件都不得出现任务名（D2-23）：任务 slug 直接由用户填写的
+            # 包内任何文件都不得出现任务名（D2-27）：任务 slug 直接由用户填写的
             # 任务名派生，因此它同样属于任务名。
             self.assertNotIn(task.encode("utf-8"), response.content)
             self.assertNotIn(task.encode("utf-8"),
                              archive.read("manifest.json") + archive.read(
                                  "specification.json") + archive.read("README.md"))
             spec = json.loads(archive.read("specification.json"))
-            self.assertEqual(reproduction.task_ref(task), spec["run"]["task_ref"])
-            self.assertNotIn("project_id", spec["run"])
-            self.assertTrue(spec["run"]["project_id_replaced"])
+            self.assertEqual({"run_id", "created_at", "software_version", "snapshot_hash",
+                              "analysis_type", "algorithm_version", "model_scope"},
+                             set(spec["run"]))
+            self.assertEqual(run_id, spec["run"]["run_id"])
+            for forbidden in ("project_id", "task_ref", "task_id",
+                              "project_id_replaced", "project_id_present",
+                              "scope_verified"):
+                self.assertNotIn(forbidden, spec["run"])
 
     def test_bundle_never_leaks_a_chinese_task_name(self):
-        """醒目中文任务名：全量扫描包内每个文件，逐字节断言零出现（D2-23）。"""
+        """醒目中文任务名：全量扫描包内每个文件，逐字节断言零出现（D2-27）。"""
         secret = "高度机密 阿尔茨海默 试验"
         task = self._new_task(self.owner, secret)
         self._seed(task, self.owner)
@@ -480,10 +486,11 @@ class ReproductionApiTests(unittest.TestCase):
                 text = payload.decode("utf-8-sig", errors="replace")
                 for variant in raw_secret_variants:
                     self.assertNotIn(variant, text, f"{name} leaks the task name")
-        # README 明写任务引用是哈希，且任务名不进包。
+        # README 明写包内不带任务级标识，且以 run_id + 内容哈希定位。
         readme = zipfile.ZipFile(io.BytesIO(response.content)).read("README.md").decode()
-        self.assertIn("task names never appear in this bundle", readme)
-        self.assertIn(reproduction.task_ref(task), readme)
+        self.assertIn("carries no task-level identifier", readme)
+        self.assertIn(run_id, readme)
+        self.assertNotIn("Task reference", readme)
 
     def test_specification_is_identical_across_two_downloads(self):
         """``specification.json`` 与内容摘要跨次稳定；ZIP 字节只随 generated_at 变。"""
@@ -588,6 +595,115 @@ class ReproductionApiTests(unittest.TestCase):
             params={**SPEC, "format": "docx"}, headers=self.owner["headers"])
         self.assertEqual(200, response.status_code, response.text)
         self.assertTrue(response.content.startswith(b"PK"))
+
+    # -- task-level identifiers --------------------------------------------
+    _ISO_TS = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+                         rb"(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?")
+    _SHA256_HEX = re.compile(rb"\b[0-9a-f]{64}\b")
+
+    def _normalize_member(self, name: str, payload: bytes, run_id: str) -> bytes:
+        """掩去运行标识与**由它派生的**摘要，不掩无关字节。
+
+        只做三件事：把 ``run_id`` 换成占位符、把 ISO 时间戳换成占位符、把
+        ``manifest.json`` 里逐文件 ``sha256``/``content_sha256`` 与 README 文件表
+        里由它们派生的 64 位十六进制行换成占位符。``specification.json`` 的
+        ``snapshot_hash`` **保持原样**——它是内容哈希，两份数据相同的运行本应
+        相同；若某任务名真的混进快照，这里会如实变红。
+
+        「任务名派生值」因此没有任何被埋掉的余地：除上述【已知与 run_id /
+        时间戳绑定】的字段外，任何多出来的字节差异都会让断言失败。
+        """
+        text = payload.replace(run_id.encode("utf-8"), b"<RUN_ID>")
+        text = self._ISO_TS.sub(b"<TIMESTAMP>", text)
+        if name == "manifest.json":
+            document = json.loads(text)
+            document["generated_at"] = "<TIMESTAMP>"
+            document["content_sha256"] = "<SHA256>"
+            for entry in document.get("files", []):
+                entry["sha256"] = "<SHA256>"
+            return json.dumps(document, ensure_ascii=False, sort_keys=True,
+                              indent=2).encode("utf-8")
+        if name == "README.md":
+            # 文件表里的 SHA-256 列（每行第 3 列）随 run_id 变化。
+            return self._SHA256_HEX.sub(b"<SHA256>", text)
+        return text
+
+    @staticmethod
+    def _json_keys(value: object) -> set[str]:
+        keys: set[str] = set()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                keys.add(str(key))
+                keys |= ReproductionApiTests._json_keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                keys |= ReproductionApiTests._json_keys(child)
+        return keys
+
+    def test_two_tasks_with_identical_data_produce_byte_identical_bundles(self):
+        """D2-27 强判别：任务名完全不同的两个任务、同一份分析数据 → 掩掉
+        ``run_id`` 与时间戳后，两个包的**每个成员文件逐字节相同**。
+
+        这条一次性排除任何形式的「任务名派生」（哈希截断、slug、前缀、编号…）：
+        只要包内存在由任务名派生的字节，两个包就会不同。
+        """
+        names = ("机密 肿瘤 免疫 试验", "公开 心血管 观察 研究")
+        tasks = []
+        for name in names:
+            task = self._new_task(self.owner, name)
+            if task in tasks:  # 同一进程内任务名唯一；防御性去重
+                raise AssertionError(f"task name collision: {name}")
+            tasks.append(task)
+        self.assertNotEqual(tasks[0], tasks[1])
+        payloads = []
+        for task, name in zip(tasks, names):
+            self._seed(task, self.owner)
+            run_id = self._create_run(task, self.owner)
+            response = self._bundle(task, run_id, self.owner)
+            self.assertEqual(200, response.status_code, response.text)
+            # 任务名与派生 slug 均不得出现在包的原始字节里。
+            for token in (name, name.replace(" ", ""), task):
+                self.assertNotIn(token.encode("utf-8"), response.content,
+                                 f"bundle for {task!r} leaks {token!r}")
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                members = {entry: archive.read(entry) for entry in archive.namelist()}
+            payloads.append((run_id, members))
+
+        (first_id, first), (second_id, second) = payloads
+        self.assertEqual(set(first), set(second))
+        for name in sorted(first):
+            normalized_a = self._normalize_member(name, first[name], first_id)
+            normalized_b = self._normalize_member(name, second[name], second_id)
+            self.assertEqual(normalized_a, normalized_b,
+                             f"{name} differs between the two tasks after masking")
+
+    def test_bundle_contains_no_task_level_identifier_keys(self):
+        """D2-27：包内任何文件都没有名为 task_id/task_ref/project_id 的键。"""
+        forbidden = {"task_id", "task_ref", "project_id", "project_id_replaced",
+                     "project_id_present", "scope_verified"}
+        task = self._new_task(self.owner, "irl2-key-scan")
+        self._seed(task, self.owner)
+        run_id = self._create_run(task, self.owner)
+        response = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, response.status_code, response.text)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            for name in archive.namelist():
+                payload = archive.read(name)
+                if name.endswith(".json"):
+                    keys = self._json_keys(json.loads(payload))
+                    self.assertFalse(keys & forbidden, f"{name} has {keys & forbidden}")
+                elif name.endswith(".csv"):
+                    header = payload.decode("utf-8-sig").splitlines()[0]
+                    columns = {column.strip().strip('"')
+                               for column in header.split(",")}
+                    self.assertFalse(columns & forbidden,
+                                     f"{name} has {columns & forbidden}")
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertNotIn("task", manifest)
+            spec = json.loads(archive.read("specification.json"))
+            self.assertEqual({"run_id", "created_at", "software_version",
+                              "snapshot_hash", "analysis_type", "algorithm_version",
+                              "model_scope"}, set(spec["run"]))
 
 
 if __name__ == "__main__":

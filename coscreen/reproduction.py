@@ -53,7 +53,6 @@ __all__ = [
     "build_plan",
     "build_bundle",
     "run_shape",
-    "task_ref",
 ]
 
 #: 模板版本即包合同版本；改脚本必须新增版本键，旧运行继续用旧模板。
@@ -998,22 +997,14 @@ def _model_label(model: str | None) -> str:
             "random_reml": "REML"}.get(model, "not_applicable")
 
 
-def task_ref(task_id: object) -> str:
-    """任务规范 ID 的不可逆引用（SHA-256 截断 16 位十六进制）。
+def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
+    """冻结的包内规格。只放与模型无关的冻结内容。
 
-    下载包内任何文件都不得出现由任务名派生的可读值（06 §2 隐私清单、主控
-    D2-23）。任务在 HTTP 路由里以 slug 出现，而 slug 直接由用户填写的任务名
-    派生，因此它等同于任务名，不能落进包。归属校验仍在服务端用原始
-    ``project_id`` 完成；包内只带这个不透明引用。
+    包内**不出现任何任务级标识**（主控 D2-27）：``run`` 只有随机 ``run_id``、
+    保存时间/软件版本与内容哈希 ``snapshot_hash``，足以把包对应到具体运行。
+    ``project_id`` 与派生值一律不进包；任务归属校验在服务端用存储里的原值完成
+    （见 ``build_plan`` 的 ``ReproductionScopeMismatch`` 分支），不落进任何导出文件。
     """
-    text = str(task_id) if task_id is not None else ""
-    if not text:
-        return ""
-    return hashlib.sha256(("reviewflow.task:" + text).encode("utf-8")).hexdigest()[:16]
-
-
-def _specification(assessment: dict, run: dict, effects: list[dict],
-                   scope_verified: bool, project_ref: str) -> dict:
     specification = run["specification"]
     snapshot = run["input_snapshot"]
     measure = assessment["measure"]
@@ -1027,12 +1018,6 @@ def _specification(assessment: dict, run: dict, effects: list[dict],
             "created_at": run.get("created_at"),
             "software_version": run.get("software_version"),
             "snapshot_hash": assessment["snapshot_hash"],
-            # 任务归属键（原 ``project_id``）已替换为不可逆引用：任务名不得
-            # 出现在下载包内（D2-23）。服务端用原值完成归属校验后才生成包。
-            "task_ref": project_ref,
-            "project_id_replaced": True,
-            "project_id_present": bool(specification.get("project_id")),
-            "scope_verified": scope_verified,
             "analysis_type": specification.get("analysis_type"),
             "algorithm_version": specification.get("algorithm_version"),
             "model_scope": specification.get("model_scope"),
@@ -1946,10 +1931,14 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
         f"- Support level: **{_LEVEL_TEXT[plan['support_level']]}** "
         f"(`{plan['support_level']}`)",
         f"- Run: `{plan['run_id']}`",
-        f"- Task reference: `{plan['task_ref']}` (irreversible 16-character SHA-256 "
-        "prefix of the task identifier; task names never appear in this bundle)",
+        f"- Snapshot SHA-256: `{plan['snapshot_hash']}`",
         f"- Script template: `{plan['script_version']}`",
         f"- ReviewFlow software version: `{plan['software_version']}`",
+        "",
+        "This bundle carries no task-level identifier. It is identified by the "
+        "random run id above and the content hash of the saved snapshot; task "
+        "ownership is checked inside ReviewFlow before the download is built and "
+        "never travels with the file.",
         "",
         "## Why this level",
         "",
@@ -2099,7 +2088,6 @@ def _manifest(plan: dict, entries: list[dict], generated_at: str) -> bytes:
             "software_version": plan["software_version"],
             "created_at": plan["created_at"],
         },
-        "task": {"task_ref": plan["task_ref"]},
         "environment": (plan["verification"]["environment"]
                         if plan["verification"] else {}),
         "files": entries,
@@ -2195,8 +2183,8 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
 
     specification = run.get("specification") or {}
     project_id = specification.get("project_id")
-    scope_verified = bool(project_id) and project_id == task_id
     if project_id and task_id is not None and project_id != task_id:
+        # 归属校验仍在服务端用存储里的原 ``project_id``：值本身不进包。
         raise ReproductionScopeMismatch(
             "analysis run belongs to a different task",
             {"expected_task_id": task_id, "run_project_id_present": True})
@@ -2227,10 +2215,9 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
             and model in PHASE1_MODELS and ci_method in PHASE1_CI_METHODS:
         script = render_script(measure, model, ci_method, len(effects))
 
-    # 包内只带不可逆的任务引用（D2-23）：归属校验用原始 project_id，在服务端
-    # 完成；随后产生的每个包里都不得出现任何由任务名派生的可读值。
-    project_ref = task_ref(project_id)
-    spec_doc = _specification(assessment, run, effects, scope_verified, project_ref)
+    # 包内不出现任何任务级标识（D2-27）：归属校验已在上面用原始 project_id
+    # 完成；此后生成的每个文件都只带随机 run_id 与内容哈希。
+    spec_doc = _specification(assessment, run, effects)
     files: dict[str, bytes] = {}
     files["analysis_input.csv"] = _csv_bytes(
         _ANALYSIS_HEADER, _analysis_rows(run_id, effects, measure, snapshot_hash))
@@ -2284,8 +2271,7 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         "limitations": limitations,
         "can_download": level != "unavailable",
         "verification": _verification(assessment, effects),
-        "task_ref": project_ref,
-        # 供 API 层做归属判定（不回填进任何包内文件）；包内只有 ``task_ref``。
+        # 供 API 层做归属判定（不回填进任何包内文件）；包内不含任务级标识。
         "task_id": task_id,
         "assessment": assessment,
         "rebuild_script_version": REBUILD_SCRIPT_VERSION if rebuild_script else None,
