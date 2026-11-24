@@ -276,24 +276,59 @@ class ImportIdentityTests(IdentityBase):
     # I05 必过：弱相似/共享标识只作线索；组内有矛盾时不自动吞并第三份。
     def test_weak_similarity_and_shared_identifier_are_candidates(self):
         task, base = self.new_task("irl-i05")
-        # A/B/C 传递相似：A~B 同题不同载体，B~C 共享来源键
+        # A/B/C 传递相似：A~B 同题同作者同年、类型不同（E3 强相似 → 待核），
+        # C 与 A 共享来源键、与 B 同题但载体不同。
         self.upload(base, "a.ris", ris("THES", "Teacher identity in synthetic cohorts", "Uni A",
                                        source_key="SHARED"))
         second = self.upload(base, "b.ris", ris("JOUR", "Teacher identity in synthetic cohorts",
                                                 "Journal B", source_key="OTHER"))
-        # 弱相似只进既有标题候选（不自动合并、也不升格为身份待核）
-        self.assertEqual(second["identity_summary"]["awaiting_identity_review_count"], 0, second)
-        self.assertGreaterEqual(second["title_review_pending"], 1, second)
+        # T1-E（D1-53 / E3）：同题同作者同年、无 DOI、类型不同是「像同一报告
+        # 但证据不足」的强相似，必须待核——不得激活成第二份报告，也不得只落
+        # 旧标题组（旧口径）。冲突字段列出类型/载体。
+        self.assertEqual(second["identity_summary"]["awaiting_identity_review_count"], 1, second)
         self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 0, second)
+        self.assertEqual(second["identity_summary"]["activated_count"], 0, second)
+        candidates = self.candidates(task, second["batch_id"])
+        conflict = next(c for c in candidates if c["kind"] == "identity_conflict")
+        self.assertIn("item_type", json.loads(conflict["conflict_fields"]), conflict)
         third = self.upload(base, "c.ris", ris("JOUR", "Teacher identity in synthetic cohorts",
                                                "Journal C", source_key="SHARED"))
         # 第三份带共享来源键但 DOI 缺失、载体不同 → 不得自动合并，转身份待核
         self.assertEqual(third["identity_summary"]["confirmed_duplicate_count"], 0, third)
         self.assertEqual(third["identity_summary"]["awaiting_identity_review_count"], 1, third)
+        # 传递相似不吞并：三条各自独立待核，A 仍未被改写，文献表只有 A
+        self.assertEqual(self.article_titles(task), ["Teacher identity in synthetic cohorts"])
         conflict_kinds = self.db_rows(
             task, "SELECT kind, match_reason_codes FROM workflow_import_candidates")
         self.assertTrue(all(row["kind"] in ("identity_conflict", "title", "fuzzy") for row in conflict_kinds),
                         conflict_kinds)
+
+    # E6：题名相近但作者可证不同 / 仅共享期刊级标识 → 都激活 + 旧标题组提示。
+    def test_weak_similarity_stays_legacy_title_candidate(self):
+        task, base = self.new_task("irl-e6-weak")
+        self.upload(base, "a.ris", ris("JOUR", "Teacher identity in synthetic cohorts", "Journal A",
+                                       authors="Tanner, Mei"))
+        second = self.upload(base, "b.ris", ris("JOUR", "Teacher identity in synthetic cohorts",
+                                                "Journal A", authors="Okafor, Ada"))
+        self.assertEqual(second["identity_summary"]["awaiting_identity_review_count"], 0, second)
+        self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 0, second)
+        self.assertEqual(second["identity_summary"]["activated_count"], 1, second)
+        # 两条都已激活（旧标题组只是「不阻断」的提示）；活动视图按既有口径
+        # 隐藏本批待核组成员，故此处以库内行数为准。
+        with closing(sqlite3.connect(self.owner_db(task))) as conn:
+            rows = conn.execute("SELECT is_duplicate_of FROM articles").fetchall()
+        self.assertEqual(len(rows), 2, rows)
+        self.assertTrue(all(row[0] is None for row in rows), rows)
+        self.assertGreaterEqual(second["title_review_pending"], 1, second)
+        pending = self.db_rows(
+            task, "SELECT kind FROM workflow_import_candidates WHERE status IN ('pending','undecided')")
+        self.assertFalse([row for row in pending if row["kind"] == "identity_conflict"], pending)
+        # 仅共享期刊级 ``(issn)`` 标识：只作候选线索，同样不阻断激活。
+        third = self.upload(base, "c.ris", ris("JOUR", "Journal-level marker synthetic report",
+                                               "Journal A",
+                                               doi="10.1002/(issn)1545-7249", authors="Tanner, Mei"))
+        self.assertEqual(third["identity_summary"]["awaiting_identity_review_count"], 0, third)
+        self.assertEqual(third["identity_summary"]["confirmed_duplicate_count"], 0, third)
 
     # I07 必过：确认「不同报告」后，重导与 AI 建议都不得覆写确认。
     def test_confirmed_different_not_overwritten_by_reimport_or_ai(self):
