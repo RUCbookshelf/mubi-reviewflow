@@ -703,15 +703,15 @@ def register_report_evidence_routes(app, require_user):
             r.update(key=r["zotero_key"], id=r["zotero_key"], author=r["authors"], source="; ".join(sources.get(r["zotero_key"], [])) or raw.get("source_file", ""))
         return rows
 
-    def catalogue_reports(c, ctx):
+    def catalogue_reports(c, ctx, *, include_archived=False):
         """``catalogue=true`` 逐报告附加字段（D1-42 / B3b-1 §3.3）。
 
         * ``lifecycle_state``：来自 B2 的归档表（唯一事实源，D1-50）；
         * ``study_ids``：属主库的关联聚合（空数组 = 未归组，不是未知）；
         * ``retrieval_state`` / ``full_text_disposition``：本阶段表未建 → 恒 ``null``
           （未知不伪零，D1-13）；
-        * ``include_archived`` 缺省 false → 只返回在用报告，同时 ``include_archived=true``
-          才带归档项（逐项仍给 ``lifecycle_state``）。
+        * ``include_archived`` 缺省 false → 只返回在用报告（R1 修 S-1：为 true 时
+          **保留**归档项，逐项带 ``lifecycle_state: "archived"``，尊重 D1-42）。
         """
         base = reports(c)
         try:
@@ -731,7 +731,7 @@ def register_report_evidence_routes(app, require_user):
             item["study_ids"] = study_map.get(key, [])
             item["retrieval_state"] = None
             item["full_text_disposition"] = None
-            if state == "archived":
+            if state == "archived" and not include_archived:
                 continue
             out.append(item)
         return out
@@ -938,12 +938,8 @@ def register_report_evidence_routes(app, require_user):
                     raise _storage_unavailable(exc) from exc
                 data["conflicts"] = _confirmed_conflicts(c)
                 if catalogue:
-                    items = catalogue_reports(c, ctx)
-                    if not include_archived:
-                        # catalogue_reports 已按 live 过滤；此处保留显式分支以便
-                        # 未来扩展（include_archived=true 时同样逐项给 lifecycle_state）。
-                        pass
-                    data["reports"] = items
+                    data["reports"] = catalogue_reports(
+                        c, ctx, include_archived=bool(include_archived))
                 return data
 
     @app.put("/api/tasks/{task_id}/report-evidence", dependencies=[Depends(size_guard)])
