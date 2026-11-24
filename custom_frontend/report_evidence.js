@@ -125,6 +125,19 @@
    if(fixtures.length<2)return msg('至少需要两篇文献才能建立报告关系。');
    active=key;
    const m=dialog('关联报告');
+   const opener=document.activeElement;
+   const menu=opener?.id==='mp-full-link'?opener.closest('details.rf-preview-evidence-more'):null;
+   const summary=menu?.querySelector(':scope > summary');
+   const focusTask=context()?.task?.task_id, focusVersion=context()?.taskVersion, focusScreener=context()?.screener;
+   if(summary) m.d.addEventListener('close',()=>{
+     if(context()?.task?.task_id!==focusTask||context()?.taskVersion!==focusVersion||
+        context()?.screener!==focusScreener||context()?.page!=='fulltext'||menu.open||
+        !opener.isConnected||opener.getClientRects().length||!summary.isConnected||
+        !summary.getClientRects().length||getComputedStyle(summary).visibility!=='visible'||
+        summary.closest('[inert],[hidden]')||document.activeElement!==document.body||
+        window.RFModalActive?.())return;
+     summary.focus({preventScroll:true});
+   },{once:true});
    m.expectedRevision=server.revision;
    m.body.append(reportBox(key),note('关联不会复制筛选决定或删除报告。独立工作阶段先保存为个人线索。'));
    let other=existing?(existing.a===key?existing.b:existing.a):fixtures.find(f=>f.key!==key).key,

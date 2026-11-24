@@ -1,4 +1,5 @@
 'use strict';
+require('./report_related_focus.test.cjs');
 require('./mobile_related_entry.test.cjs');
 require('./fulltext_render_lifecycle.test.cjs');
 const test = require('node:test');
