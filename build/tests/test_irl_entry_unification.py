@@ -42,6 +42,7 @@ from custom_backend import zotero_local_api as zotero  # noqa: E402
 from custom_backend.main import app  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
+from coscreen.models import Article  # noqa: E402
 
 TITLE = "Sampling frame in synthetic learning studies"
 ENTRIES = ("ris", "csv", "zotero", "eric", "living")
@@ -267,6 +268,65 @@ class _Base(unittest.TestCase):
             self.assertEqual(len(rows), 2, rows)
             self.assertGreaterEqual(body["title_review_pending"], 1, body)
             self.assertEqual(body["identity_summary"]["activated_count"], 1, body)
+
+
+class BatchClassificationScalingTests(unittest.TestCase):
+    """同批分类必须是线性（D1-70）：不得逐行重解析整批已处理行。
+
+    以 ``json.loads`` 调用次数为规尺（不依赖机器速度）：每条 incoming 的
+    解析次数恒定才说明分类索引是增量维护的；若退回「每条记录重新
+    ``json.loads`` 全部先前行」，解析次数会随批量平方增长。
+    """
+
+    def _prepare_loads(self, rows):
+        from coscreen import db as db_mod
+        from coscreen import review_imports as store
+        from coscreen import review_workflow as workflow
+        tmp = tempfile.mkdtemp(prefix="rf_irl1_scale_", dir=_FIXTURE.name)
+        db_path = Path(tmp) / "scale.db"
+        db_mod.init_db(db_path)
+        store.migrate(db_path)
+        with closing(workflow.connect(db_path)) as conn, conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS workflow_source_details"
+                         "(id TEXT PRIMARY KEY, identity TEXT, label TEXT)")
+            conn.execute("INSERT OR IGNORE INTO workflow_sources"
+                         "(id,name,normalized_name,active,created_at) "
+                         "VALUES('scale-src','Bulk CSV','bulk csv',1,'2026-01-01T00:00:00Z')")
+            files = [{
+                "name": "bulk.csv", "digest": "d" * 64,
+                "articles": [Article(zotero_key=f"SC{i}", item_type="JOUR",
+                                     title=f"Scaling synthetic record {i} about topic {i * 7}",
+                                     authors=f"Person {i}", journal="Scaling Journal",
+                                     year=2020, doi="", raw={"k": i})
+                             for i in range(rows)],
+                "originals": [{"row": i} for i in range(rows)],
+                "raw_path": str(Path(tmp) / "bulk.csv"),
+                "source_id": "scale-src", "source_ids": ["scale-src"] * rows,
+            }]
+            real_loads = json.loads
+            calls = []
+
+            def counting(*args, **kwargs):
+                calls.append(1)
+                return real_loads(*args, **kwargs)
+
+            with mock.patch.object(json, "loads", counting):
+                store.prepare(conn, files, batch_id="scalebatch", history_id="scalehist",
+                              owner_id="scale", import_type="single", protected=False,
+                              title_groups=lambda reps, keys, fuzzy: [],
+                              progress_callback=lambda *a: None)
+        return len(calls)
+
+    def test_per_row_json_parse_count_does_not_grow_with_batch(self):
+        small_rows, large_rows = 150, 450
+        small = self._prepare_loads(small_rows)
+        large = self._prepare_loads(large_rows)
+        # 线性：每行解析次数恒定，三倍批量解析次数仍约等于三倍。
+        self.assertLessEqual(large, small * 3.5,
+                             (f"json.loads 随批量超线性增长（{small_rows}→{small}、"
+                              f"{large_rows}→{large}）：同批分类退回了全量重解析"))
+        self.assertLessEqual(large / large_rows, 12,
+                             (small, large, large / large_rows))
 
 
 class EntryMatrixTests(_Base):
