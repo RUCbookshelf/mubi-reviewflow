@@ -258,7 +258,26 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
         destination_conn = None
         source_conn.close()
         source_conn = None
-        os.replace(temporary_path, backup_path)
+        try:
+            os.replace(temporary_path, backup_path)
+        except OSError as exc:
+            # Some Windows installations reject a >259 UTF-16-unit destination
+            # even when the source database and the short staging file open.
+            # First preserve the existing source/migration discovery pattern.
+            if (os.name != "nt" or getattr(exc, "winerror", None) not in (3, 206)
+                    or len(str(backup_path).encode("utf-16-le")) // 2 < 260):
+                raise
+            token = uuid.uuid4().hex[:16]
+            shorter_path = source_path.parent / f"{prefix}{token}.bak"
+            if len(str(shorter_path).encode("utf-16-le")) // 2 >= 260:
+                # Retain a stable source discriminator if the usual prefix is
+                # itself too long; old backup files are never renamed.
+                source_id = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
+                shorter_path = source_path.parent / f".rt-{source_id}-{migration_id}-{token}.bak"
+            if len(str(shorter_path).encode("utf-16-le")) // 2 >= 260:
+                raise
+            os.replace(temporary_path, shorter_path)
+            backup_path = shorter_path
         return str(backup_path)
     except Exception:
         if destination_conn is not None:
