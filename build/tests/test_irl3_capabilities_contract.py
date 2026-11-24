@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 fixture = tempfile.TemporaryDirectory(prefix="rf_irl3_cap_")
 os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
@@ -494,6 +496,190 @@ class CapabilitiesContractPins(unittest.TestCase):
         self.assertEqual(schema_before, schema_after, "二次可写打开必须零 DDL")
         _dump("capabilities.backup_corrupt_recovered.ok.json",
               _json.loads(_json.dumps(meta)))
+
+    # ---- 第四次复审 N1-A/N1-B/D3-30/D3-31 --------------------------------
+    def test_directory_at_backup_path_is_structured_503_and_retryable(self):
+        """N1-A：既有 ``.bak-v1`` 被**目录**占位 → 结构化 503，可重试。
+
+        备份被人工解压/误建为同名目录时，旧实现 ``tmp.replace`` 抛
+        ``PermissionError`` 直穿 → 500。现在一律转 ``storage_unavailable``、
+        不留 ``.tmp`` 残片；移除占位目录后重试成功。
+        """
+        import json as _json
+
+        legacy = self._legacy_library()
+        blocked = legacy.with_name(legacy.name + ".bak-v1")
+        blocked.mkdir()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "dir-blocked", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/dir", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 503, first.text)
+        detail = first.json()["detail"]
+        self.assertEqual(detail["error_code"], "storage_unavailable")
+        self.assertEqual(detail["message_key"],
+                         "search_quality.storage_unavailable")
+        self.assertEqual([], sorted(self.task_dir.glob("*.tmp")),
+                         "失败路径不得留下 .tmp 残片")
+        self.assertEqual(self._backup_meta(legacy)["marker"], "1",
+                         "失败后版本标记不得前进")
+        # 条件消除后重试成功
+        blocked.rmdir()
+        second = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "after-unblock", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/go", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        self.assertTrue(core._backup_store_usable(
+            legacy.with_name(legacy.name + ".bak-v1")))
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        _dump("capabilities.backup_dir_blocked.ok.json",
+              {"first": first.status_code, "retry": second.status_code})
+
+    def test_byte_copy_fallback_leaves_no_handle_and_no_tmp(self):
+        """N1-B：字节复制不可验证走 SQLite 回退 → 备份成功、无 500、无 .tmp。
+
+        注入 ``shutil.copyfile`` 写垃圾字节（模拟并发/中断快照），强制走
+        SQLite 在线备份回退；旧实现回退分支 ``with connect`` 不关句柄，
+        Windows 上 ``replace`` 抛 ``WinError 32`` → 500 + ``.tmp`` 残留。
+        """
+        legacy = self._legacy_library()
+        backup = legacy.with_name(legacy.name + ".bak-v1")
+        real_copyfile = shutil.copyfile
+
+        def torn_copy(src, dst, **kwargs):
+            with open(dst, "wb") as handle:
+                handle.write(b"\x00" * 64)
+            return dst
+
+        with mock.patch.object(shutil, "copyfile", torn_copy):
+            first = self.client.post(
+                f"{self.base}/benchmark-sets",
+                json={"name": "fallback", "purpose": "term_development",
+                      "items": [{"doi": "10.1000/fb", "title": "t"}]},
+                headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual([], sorted(self.task_dir.glob("*.tmp")),
+                         "回退路径不得留下 .tmp 残片")
+        self.assertTrue(core._backup_store_usable(backup),
+                        "回退备份必须可验证")
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["path"], backup.name)
+        self.assertTrue(meta["sha"])
+
+    def test_foreign_backup_is_quarantined_and_new_backup_taken(self):
+        """D3-30：业务行不在当前库的外来 ``.bak-v1`` → 改名留底、取新备份。
+
+        场景 5（另一库的备份）：旧实现视为可用并复用（回滚会拿到别人的库）。
+        现在按「备份 ⊆ 当前」做来源校验，外来文件改名 ``.foreign-<stamp>``
+        留底，正式名写当前库的新备份。
+        """
+        import hashlib
+
+        legacy = self._legacy_library()
+        backup = legacy.with_name(legacy.name + ".bak-v1")
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "mine", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/mine", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertTrue(core._backup_store_usable(backup))
+        # 用**另一个库**的内容冒充既有备份（同名 v1 形状、异源业务行）
+        with closing(sqlite3.connect(str(backup))) as conn:
+            conn.executescript(
+                "DROP TABLE IF EXISTS search_strategies;"
+                "CREATE TABLE search_strategies ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " title TEXT NOT NULL, database TEXT NOT NULL,"
+                " query_text TEXT NOT NULL,"
+                " syntax_note TEXT NOT NULL DEFAULT '',"
+                " url TEXT NOT NULL DEFAULT '',"
+                " status TEXT NOT NULL DEFAULT 'draft',"
+                " version INTEGER NOT NULL DEFAULT 1,"
+                " prev_id INTEGER, snapshot_id INTEGER,"
+                " source TEXT NOT NULL DEFAULT 'manual',"
+                " subscribe INTEGER NOT NULL DEFAULT 0,"
+                " last_check_at TEXT NOT NULL DEFAULT '',"
+                " last_count INTEGER,"
+                " hit_count INTEGER,"
+                " hit_source TEXT NOT NULL DEFAULT '',"
+                " hit_at TEXT NOT NULL DEFAULT '',"
+                " executed_at TEXT NOT NULL DEFAULT '',"
+                " note TEXT NOT NULL DEFAULT '',"
+                " created_by TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+                "INSERT INTO search_strategies (title, database, query_text,"
+                " created_at, updated_at) VALUES ('foreign-lib-strategy',"
+                " 'embase', 'other[tiab]',"
+                " '2026-01-03T00:00:00+00:00',"
+                " '2026-01-03T00:00:00+00:00');")
+            conn.commit()
+        foreign_sha = hashlib.sha256(backup.read_bytes()).hexdigest()
+        # 版本标记回 1，制造「下次写需要升级且已有同名备份」的局面
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.execute(
+                "INSERT INTO search_strategy_meta (key, value)"
+                " VALUES ('schema_version', '1')"
+                " ON CONFLICT(key) DO UPDATE SET value = '1'")
+            conn.commit()
+        second = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "after-foreign", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/af", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        quarantined = sorted(self.task_dir.glob("*.bak-v1.foreign-*"))
+        self.assertTrue(quarantined, "外来备份必须改名留底")
+        self.assertEqual(hashlib.sha256(quarantined[0].read_bytes()).hexdigest(),
+                         foreign_sha, "留底内容必须是外来文件原样")
+        self.assertTrue(core._backup_store_usable(backup),
+                        "正式备份名必须是当前库的新备份")
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        self.assertNotEqual(meta["sha"], foreign_sha,
+                            "meta 不得记外来文件的 SHA")
+
+    def test_garbage_version_marker_backs_up_then_self_heals(self):
+        """D3-31：版本标记不是合法整数 → 先取可验证备份再幂等升级（自愈）。
+
+        旧实现 ``int(marker)`` 失败 → 静默跳过备份直接升级，带数据的库在
+        无备份状态下被改写。现在按「未知旧版本」留 ``.bak-vunknown``。
+        """
+        legacy = self._legacy_library()
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            conn.execute(
+                "INSERT INTO search_strategy_meta (key, value)"
+                " VALUES ('schema_version', 'abc')"
+                " ON CONFLICT(key) DO UPDATE SET value = 'abc'")
+            conn.commit()
+        first = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "garbage-marker", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/gm", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(first.status_code, 201, first.text)
+        backups = sorted(self.task_dir.glob("*.bak-vunknown"))
+        self.assertTrue(backups, "垃圾 marker 也必须先留备份")
+        self.assertTrue(core._backup_store_usable(backups[0]))
+        meta = self._backup_meta(legacy)
+        self.assertEqual(meta["from"], "unknown")
+        self.assertEqual(meta["marker"], str(core.SCHEMA_VERSION))
+        # 自愈后二次可写打开零 DDL
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_before = conn.execute("PRAGMA schema_version").fetchone()[0]
+        second = self.client.post(
+            f"{self.base}/benchmark-sets",
+            json={"name": "second", "purpose": "term_development",
+                  "items": [{"doi": "10.1000/g2", "title": "t"}]},
+            headers=self.auth)
+        self.assertEqual(second.status_code, 201, second.text)
+        with closing(sqlite3.connect(str(legacy))) as conn:
+            schema_after = conn.execute("PRAGMA schema_version").fetchone()[0]
+        self.assertEqual(schema_before, schema_after, "自愈后必须零 DDL")
 
     def test_readonly_open_leaves_no_backup_and_second_write_has_zero_ddl(self):
         """既有约束：只读打开不升级/不产生 .bak；二次可写打开零 DDL。"""
