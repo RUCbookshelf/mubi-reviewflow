@@ -395,7 +395,10 @@ def classify_content_pair(a, b) -> tuple[str, list[str], list[str]]:
       年份/卷期页均相容——可直接确认为同一报告（E1）。
     * ``identity_conflict``：有「像同一报告」的线索但证据不足或有出版冲突——
       同一 DOI 但类型/载体冲突（E2）、同题同作者同年无 DOI 的类型冲突
-      （E3）、同刊同作者同年同题但卷页不同（E4）。一律交人工。
+      （E3）、同刊同作者同年同题但卷页不同（E4）。一律交人工。**类型/载体
+      冲突优先于年份差异**（D1-69）：题名与作者强匹配时，类型或载体不同即
+      待核，带不带 DOI 都一样；只有年份或作者不同、无类型/载体冲突才是弱
+      相似。
     * ``broad_candidate``：题名相近（非全等）、作者/年份可证不同，或只有
       单方 DOI——只是候选线索，不得阻断激活（E6）。
     * ``distinct``：无任何可用线索（含两个不同且有效的 DOI，E9）。
@@ -429,13 +432,21 @@ def classify_content_pair(a, b) -> tuple[str, list[str], list[str]]:
         if same_title:
             if not _first_authors_compatible(a, b):
                 return 'broad_candidate', ['title_similar_author_differs'], ['authors']
+            # D1-69：类型/载体冲突是报告级冲突，**优先于**年份差异。预印本 vs
+            # 正式版（不同载体、常差 1 年）必须交人工，不得因「年份不同」先
+            # 降级成弱相似——带 DOI 的同一情形在同 DOI 分支早已按
+            # publication_conflict 待核，两条路径在此统一口径。
+            publication_fields = publication_conflict_fields(a, b)
+            report_level = [field for field in publication_fields if field != 'year']
+            reasons = ['identity_doi_missing', 'title_only_evidence']
+            if report_level:
+                conflicted = publication_fields + publication_locator_fields(a, b)
+                return 'identity_conflict', reasons + ['publication_conflict'], sorted(set(conflicted))
+            # 只有年份或作者不同、没有类型/载体冲突 → 弱相似（E6）：激活 +
+            # 旧标题组提示，不产生待核。
             if not _years_compatible_pair(a, b):
                 return 'broad_candidate', ['title_similar_year_differs'], ['year']
-            conflicts = publication_conflict_fields(a, b) + publication_locator_fields(a, b)
-            reasons = ['identity_doi_missing', 'title_only_evidence']
-            if conflicts:
-                reasons.append('publication_conflict')
-            return 'identity_conflict', reasons, sorted(set(conflicts))
+            return 'identity_conflict', reasons, sorted(set(publication_locator_fields(a, b)))
         if _titles_broadly_similar(title_a, title_b):
             return 'broad_candidate', ['title_similar'], []
         return 'distinct', [], []

@@ -40,6 +40,7 @@ from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import eric_search_api as eric  # noqa: E402
 from custom_backend import zotero_local_api as zotero  # noqa: E402
 from custom_backend.main import app  # noqa: E402
+from coscreen import review_identity as identity  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from coscreen.models import Article  # noqa: E402
@@ -270,6 +271,100 @@ class _Base(unittest.TestCase):
             self.assertEqual(body["identity_summary"]["activated_count"], 1, body)
 
 
+class ContentClassBoundaryTests(unittest.TestCase):
+    """``classify_content_pair`` 的判定边界（D1-69 与 E6 的四条弱相似轴）。
+
+    这些是**判定函数**层面的钉子：矩阵用例证明五入口共用同一处置，但弱相似
+    的几条轴（年份差、仅共享期刊级标识、单方 DOI）在端到端上可能被既有证据
+    门或旧标题复核「碰巧」兜住——把其中一条轴过度收紧成待核时，只有直接钉
+    住分类函数的用例才会变红。
+    """
+
+    @staticmethod
+    def art(**kw):
+        kw.setdefault("zotero_key", "k1")
+        kw.setdefault("item_type", "JOUR")
+        kw.setdefault("authors", "Smith, J.")
+        kw.setdefault("year", 2020)
+        return Article(**kw)
+
+    def classify(self, left, right):
+        forward = identity.classify_content_pair(left, right)
+        backward = identity.classify_content_pair(right, left)
+        self.assertEqual(forward[0], backward[0], (forward, backward))
+        self.assertEqual(forward[2], backward[2], (forward, backward))
+        return forward
+
+    # -- D1-69：类型/载体冲突优先于年份差异，带不带 DOI 一致 -----------------
+    def test_d69_year_diff_with_type_and_carrier_conflict_awaits(self):
+        """预印本 vs 正式版（类型+载体+年份都不同）→ 待核，不是弱相似。"""
+        preprint = self.art(title="Synthetic cohort retention", item_type="RPRT",
+                            journal="bioRxiv", year=2019)
+        published = self.art(title="Synthetic cohort retention", item_type="JOUR",
+                             journal="Journal Alpha", year=2020, zotero_key="k2")
+        cls, reasons, fields = self.classify(preprint, published)
+        self.assertEqual(cls, "identity_conflict", (reasons, fields))
+        self.assertIn("item_type", fields, fields)
+        self.assertIn("journal", fields, fields)
+
+    def test_d69_year_diff_type_conflict_with_equal_doi_awaits(self):
+        """同一 DOI 下年份+类型冲突同样待核（两条路径同口径）。"""
+        left = self.art(title="Synthetic cohort retention", doi="10.99999/irl.d69",
+                        journal="Journal Alpha", year=2019)
+        right = self.art(title="Synthetic cohort retention", item_type="THES",
+                         doi="10.99999/irl.d69", journal="Journal Alpha", year=2020,
+                         zotero_key="k2")
+        cls, reasons, fields = self.classify(left, right)
+        self.assertEqual(cls, "identity_conflict", (reasons, fields))
+        self.assertIn("item_type", fields, fields)
+
+    def test_d69_year_diff_without_type_or_carrier_conflict_is_weak(self):
+        """只有年份不同、类型与载体一致 → 弱相似（E6），不得升为待核。"""
+        left = self.art(title="Synthetic cohort retention", journal="Journal Alpha", year=2019)
+        right = self.art(title="Synthetic cohort retention", journal="Journal Alpha",
+                         year=2020, zotero_key="k2")
+        cls, reasons, fields = self.classify(left, right)
+        self.assertEqual(cls, "broad_candidate", (reasons, fields))
+        self.assertIn("title_similar_year_differs", reasons, reasons)
+
+    # -- E6 四条弱相似轴：每条都是「激活 + 不产生待核」 ---------------------
+    def test_e6_axis_author_differs_is_weak(self):
+        left = self.art(title="Synthetic cohort retention", journal="Journal Alpha")
+        right = self.art(title="Synthetic cohort retention", journal="Journal Alpha",
+                         authors="Okafor, Ada", zotero_key="k2")
+        cls, reasons, fields = self.classify(left, right)
+        self.assertEqual(cls, "broad_candidate", (reasons, fields))
+        self.assertIn("title_similar_author_differs", reasons, reasons)
+
+    def test_e6_axis_year_differs_is_weak(self):
+        left = self.art(title="Synthetic cohort retention", journal="Journal Alpha", year=2019)
+        right = self.art(title="Synthetic cohort retention", journal="Journal Alpha",
+                         year=2020, zotero_key="k2")
+        cls, reasons, _fields = self.classify(left, right)
+        self.assertEqual(cls, "broad_candidate", (reasons,))
+        self.assertIn("title_similar_year_differs", reasons, reasons)
+
+    def test_e6_axis_shared_journal_level_identifier_is_weak(self):
+        """仅共享 ``(issn)`` 期刊级标识 → 候选线索，绝不阻断激活。"""
+        left = self.art(title="Synthetic report one", journal="Journal Alpha",
+                        doi="10.1002/(issn)1545-7249")
+        right = self.art(title="Synthetic report two", journal="Journal Beta",
+                         doi="10.1002/(issn)1545-7249", zotero_key="k2")
+        cls, reasons, fields = self.classify(left, right)
+        self.assertEqual(cls, "broad_candidate", (reasons, fields))
+        self.assertIn("journal_level_identifier", reasons, reasons)
+
+    def test_e6_axis_single_side_doi_is_weak(self):
+        """单方 DOI 只是线索，不得拦成身份冲突。"""
+        left = self.art(title="Synthetic cohort retention", journal="Journal Alpha",
+                        doi="10.99999/irl.single")
+        right = self.art(title="Synthetic cohort retention", journal="Journal Alpha",
+                         zotero_key="k2")
+        cls, reasons, fields = self.classify(left, right)
+        self.assertEqual(cls, "broad_candidate", (reasons, fields))
+        self.assertIn("single_side_doi", reasons, reasons)
+
+
 class BatchClassificationScalingTests(unittest.TestCase):
     """同批分类必须是线性（D1-70）：不得逐行重解析整批已处理行。
 
@@ -397,6 +492,18 @@ class EntryMatrixTests(_Base):
                                lambda task, body, protected: self.assert_weak(
                                    task, body, protected=protected))
 
+    # D1-69：题名+作者强匹配、类型/载体冲突且年份差 1 → 五入口一律待核。
+    # 修复前无 DOI 路径会因「年份不同」先降级成弱相似（两条都激活），
+    # 与带 DOI 的同一情形（待核）不对称。
+    def test_d69_preprint_vs_published_awaits_on_every_entry(self):
+        def scenario(test, base, entry):
+            return test.import_via(base, entry, kind="JOUR", journal="Synthetic Journal",
+                                   year="2020")
+        self._check_each_entry(scenario, "d69",
+                               lambda task, body, _p: self.assert_awaiting(task, body),
+                               seed_kw={"kind": "RPRT", "journal": "bioRxiv",
+                                        "year": "2019"})
+
     # E1：同 DOI + 类型相同 + 载体相同或一方为空 + 无出版冲突。
     def test_e1_same_doi_same_report_on_every_entry(self):
         def scenario(test, base, entry):
@@ -429,6 +536,54 @@ class MatrixScenarioTests(_Base):
                 pending = self.rows(task, "SELECT COUNT(*) AS n FROM workflow_import_candidates "
                                           "WHERE status IN ('pending','undecided')")
                 self.assertEqual(pending[0]["n"], 1, pending)
+
+    # E6 的四条弱相似轴（D1-69 后半句）：每条都必须「激活 + 不产生待核」。
+    # 判定函数本身由 ContentClassBoundaryTests 直接钉住；这里再用真实导入
+    # 管道钉一遍，防止把某一轴过度收紧成待核（会让正常批量导入大量卡住）。
+    def assert_weak_activation(self, task, body):
+        self.summary_shape(body)
+        self.assertEqual(body["identity_summary"]["awaiting_identity_review_count"], 0, body)
+        self.assertEqual(body["identity_summary"]["confirmed_duplicate_count"], 0, body)
+        self.assertEqual(body["identity_summary"]["activated_count"], 1, body)
+        pending = self.rows(task, "SELECT kind FROM workflow_import_candidates "
+                                  "WHERE status IN ('pending','undecided')")
+        self.assertFalse([row for row in pending if row["kind"] == "identity_conflict"], pending)
+        rows = self.articles(task)
+        self.assertEqual(len(rows), 2, rows)
+        self.assertTrue(all(row[1] is None for row in rows), rows)
+
+    def test_e6_axis_year_differs_activates_without_review(self):
+        task, base = self.new_task("e-e6-year")
+        self.seed(base, kind="JOUR", journal="Synthetic Journal", year="2019")
+        body = self.import_via(base, "csv", kind="JOUR", journal="Synthetic Journal",
+                               year="2020")
+        self.assert_weak_activation(task, body)
+        # 同题同年同作者同年份不同 → 只落旧标题组提示，不阻断。
+        self.assertGreaterEqual(body["title_review_pending"], 1, body)
+
+    def test_e6_axis_author_differs_activates_without_review(self):
+        task, base = self.new_task("e-e6-author")
+        self.seed(base, kind="JOUR", journal="Synthetic Journal")
+        body = self.import_via(base, "csv", kind="JOUR", journal="Synthetic Journal",
+                               authors="Okafor, Ada")
+        self.assert_weak_activation(task, body)
+        self.assertGreaterEqual(body["title_review_pending"], 1, body)
+
+    def test_e6_axis_single_side_doi_activates_without_review(self):
+        task, base = self.new_task("e-e6-singledoi")
+        self.seed(base, kind="JOUR", journal="Synthetic Journal")
+        body = self.import_via(base, "csv", kind="JOUR", journal="Synthetic Journal",
+                               doi="10.99999/irl.e6.single")
+        self.assert_weak_activation(task, body)
+
+    def test_e6_axis_shared_journal_level_identifier_activates_without_review(self):
+        task, base = self.new_task("e-e6-journalid")
+        self.seed(base, kind="JOUR", journal="Synthetic Journal",
+                  doi="10.1002/(issn)1545-7249")
+        body = self.import_via(base, "csv", kind="JOUR", journal="Synthetic Journal",
+                               doi="10.1002/(issn)1545-7249",
+                               title="A second synthetic report in the same journal")
+        self.assert_weak_activation(task, body)
 
     # E7：A~B 相似、B~C 相似而 A≠C → 不传递吞并；确认 A=B 不动 C。
     def test_e7_no_transitive_swallow(self):
