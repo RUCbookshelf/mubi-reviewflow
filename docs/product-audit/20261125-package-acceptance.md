@@ -95,7 +95,7 @@ PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不�
 ## 原生安装验收待办
 
 - Windows 当前主机为 Windows 11 家庭中文版，build 26200。本地未找到可直接使用的 Sandbox、Hyper-V、VMware 或 VirtualBox 测试机。DISM 查询返回 740，Windows 功能的启用状态尚未核验。已独立重算上述 `9ea6ca2` 安装包的 SHA-256。后续在干净 x64 图形主机上用普通用户走安装向导，检查默认路径、开始菜单、系统应用注册、安装标记、首次启动、账号注册与重新登录。应用仍在运行时执行卸载，检查进程、快捷方式和安装目录的清理，再安装后验证数据目录和任务保留。桌面快捷方式、旧版升级和修复入口各自记录结果。上述图形操作尚未执行。
-- 本地工作流在 `5fb2cf8` 提供手动触发入口，使用 `macos-15` 构建 arm64 DMG，手动运行会上传 Actions 成品且不会创建 GitHub Release。构建脚本在清除动态库环境变量后对冻结 `.app` 运行 SVG→PNG 探测，核对 arm64 并校验 DMG 载荷。统一验证运行在构建机的源码环境。仍需在原生 Apple Silicon 环境挂载 DMG、安装和启动，核对系统应用数据目录、签名与 Gatekeeper 行为，并以无 Homebrew 依赖的运行环境验证完整业务流程。已核对本地入口，远端分支是否可选尚未查证，本轮未触发构建。见 [发布工作流](../../.github/workflows/release.yml) 与 [macOS 构建脚本](../../build/build_macos.sh)。
+- 本地工作流在 `5fb2cf8` 提供手动触发入口，使用 `macos-15` 构建 arm64 DMG，手动运行会上传 Actions 成品且不会创建 GitHub Release。工作流设置 `REVIEWFLOW_CAIRO_LIB_DIR`，构建脚本据此收录 Cairo，并清除动态库环境变量后对冻结 `.app` 运行 SVG→PNG 探测。直接调用脚本时若未设该变量，会跳过这两步。独立核对确认当前载荷校验读取创建 DMG 前的 `.app` 目录。原生验收须从挂载的 DMG 检查应用布局，将应用复制到 Applications 后从 Finder 启动并重启，核对系统应用数据路径、签名与 Gatekeeper 以及没有 Homebrew Cairo 的环境下的业务流程。已核对本地入口，远端分支是否可选尚未查证，本轮未触发构建。见 [发布工作流](../../.github/workflows/release.yml) 与 [macOS 构建脚本](../../build/build_macos.sh)。
 
 ## Windows 字体优化后成品
 
