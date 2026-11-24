@@ -23,7 +23,7 @@ coscreen/db.py:836#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取�
 coscreen/review_workflow.py:160#executescript 不支持参数绑定；脚本由模块内固定 _SCHEMA 常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- review67（2026-11-12）：两处新命中皆非外部输入 ——
 coscreen/db.py:563#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
-coscreen/analysis_storage.py:547#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置；B3b-1 的 _run_review_status 29 行插在其前使 518→547）；拼入内容仅为 '?'，id 值经参数绑定
+coscreen/analysis_storage.py:586#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置；B3b-1 的 _run_review_status 29 行插在其前使 518→547）；拼入内容仅为 '?'，id 值经参数绑定
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。

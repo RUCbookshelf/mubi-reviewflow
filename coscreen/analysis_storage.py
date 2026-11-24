@@ -424,7 +424,13 @@ def result_moderators(conn: sqlite3.Connection, result_ids: list[int]) -> list[d
 
 def save_analysis_run(conn: sqlite3.Connection, specification: dict,
                       input_snapshot: dict, result: dict, software_version: str) -> str:
-    """Persist one completed run; callers must supply the actual input snapshot."""
+    """Persist one completed run; callers must supply the actual input snapshot.
+
+    B3b-1（D1-44）：签名不变；同事务内把本次运行的报告/研究依赖写入
+    ``analysis_run_report_dependencies``（**跟着运行所在的库**）。表缺失（旧库
+    未迁移 17）→ 跳过，读路径按空集容忍。依赖是历史事实，之后研究图变更时由
+    ``review_corrections`` 跨库扫描命中并标 ``requires_review``（不改写本表）。
+    """
     run_id = str(uuid.uuid4())
     payload = [json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
                for value in (specification, input_snapshot, result)]
@@ -432,7 +438,40 @@ def save_analysis_run(conn: sqlite3.Connection, specification: dict,
         "INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)",
         (run_id, datetime.now(timezone.utc).isoformat(), *payload, software_version),
     )
+    _record_run_dependencies(conn, run_id, input_snapshot)
     return run_id
+
+
+def _record_run_dependencies(conn: sqlite3.Connection, run_id: str,
+                             input_snapshot: dict) -> None:
+    """从快照 ``effects[]`` 取 ``source_key``/``study_id``/``effect_version_id``
+    写依赖行（幂等；表缺失=旧库 → 跳过）。
+
+    各 run 类型的 ``effects[].source_key`` 键名一致（综合/dependent GLS/
+    multilevel REML/RoB v2 同形）；没有 ``effects`` 数组的运行自然无行。
+    """
+    try:
+        present = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='analysis_run_report_dependencies'").fetchone()
+    except sqlite3.Error:
+        return
+    if present is None:
+        return
+    effects = input_snapshot.get("effects") if isinstance(input_snapshot, dict) else None
+    if not isinstance(effects, list):
+        return
+    for effect in effects:
+        if not isinstance(effect, dict):
+            continue
+        report_id = effect.get("source_key")
+        if not report_id:
+            continue
+        conn.execute(
+            "INSERT OR IGNORE INTO analysis_run_report_dependencies("
+            "run_id,report_id,study_id,evidence_version) VALUES(?,?,?,?)",
+            (run_id, str(report_id), str(effect.get("study_id") or ""),
+             effect.get("effect_version_id")))
 
 
 def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:

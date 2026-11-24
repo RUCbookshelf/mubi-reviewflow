@@ -419,7 +419,24 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertGreaterEqual(counts.get("run_dependency", 0), 1)
         self.assertGreaterEqual(counts.get("run_requires_review", 0), 1)
 
+    def test_new_run_records_dependencies(self):
+        """新运行（迁移 17 之后创建）也必须写依赖行（save_analysis_run 内联）。"""
+        from coscreen import review_workflow as workflow
+        created = self.client.post(self.base + "/analysis/runs", headers=self.headers,
+                                   json={"comparison": "A vs B", "outcome": "pain",
+                                         "timepoint": "12w", "measure": "MD",
+                                         "model": "random", "ci_method": "normal"})
+        self.assertEqual(created.status_code, 200, created.text)
+        new_id = created.json()["run_id"]
+        with closing(workflow.connect(self.db)) as conn:
+            rows = conn.execute(
+                "SELECT report_id,study_id FROM analysis_run_report_dependencies "
+                "WHERE run_id=? ORDER BY report_id", (new_id,)).fetchall()
+        self.assertEqual([tuple(r) for r in rows],
+                         [("R1", "S1"), ("R3", "S2")],
+                         "新运行必须写入与快照一致的依赖行")
 
+    def test_remove_linked_report_with_analysis_is_blocked(self):
         """移除有分析数据的报告：预览列依赖、未给处置则 can_commit:false。"""
         preview = self.preview(self.base, {
             "kind": "edit_study_links", "scope": {"study_id": "S1"},
