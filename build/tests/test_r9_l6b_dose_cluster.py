@@ -50,6 +50,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -273,6 +274,35 @@ class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             nl_mod.fit_nonlinear_dose_response(dose_mod.list_curves(self.db), [0.0, 1.0, 2.0])
         self.assertIn("S1, S2, S3", str(caught.exception))
+
+    def test_http_survives_invalid_audit_json_values(self):
+        client, headers, db_path, task = _http_task("r9l6b-invalid-audit-values")
+        with closing(_connect(db_path)) as conn, conn:
+            conn.execute("INSERT INTO articles(zotero_key,title) VALUES(?,?)", ("R3", "R3"))
+        save_study(db_path, "S3", "S3", ["R3"])
+        for study_id, source_key in (("S1", "R1"), ("S2", "R2"), ("S3", "R3")):
+            _save_simple_curve(db_path, study_id, source_key, input_data={"source_locator": "Table 2"})
+        base = f"/api/tasks/{task}/analysis/dose"
+        params = {"outcome": "CVD", "timepoint": "5y", "measure": "RR", "model": "fixed"}
+        for raw in ('["Table 1"]', 'null', '{"old_value": NaN}', '{"old_value": 1e999}'):
+            with self.subTest(raw=raw):
+                with closing(_connect(db_path)) as conn, conn:
+                    conn.execute("UPDATE review_dose_curves SET input_json=? WHERE study_id='S1'", (raw,))
+                curves = client.get(base + "/curves", headers=headers)
+                self.assertEqual(200, curves.status_code, curves.text[:300])
+                report = client.get(base + "/synthesis", headers=headers, params={**params, "format": "csv"})
+                self.assertEqual(200, report.status_code, report.text[:300])
+                self.assertIn("Table 2", report.text)
+                result = client.get(base + "/synthesis", headers=headers, params=params)
+                self.assertEqual(200, result.status_code, result.text[:300])
+                self.assertEqual(["S1"], result.json()["unreadable_studies"])
+                self.assertEqual(["S2", "S3"], [row["study_id"] for row in result.json()["study_slopes"]])
+                stored = next(row for row in curves.json()["curves"] if row["study_id"] == "S1")
+                self.assertEqual({}, stored["input_data"])
+                self.assertIn("input_data", stored["unreadable"])
+                with closing(_connect(db_path)) as conn:
+                    self.assertEqual(raw, conn.execute(
+                        "SELECT input_json FROM review_dose_curves WHERE study_id='S1'").fetchone()[0])
 
     def test_http_get_and_post_survive_corrupt_row(self):
         """端点级：GET 200（可见坏行）、POST 200 且返回列表照常。"""

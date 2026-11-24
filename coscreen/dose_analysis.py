@@ -13,7 +13,7 @@ from coscreen.review_analysis import RATIOS, _linked, _synthesize_rows
 DOSE_MEASURES = {"RR", "OR", "RD", "MD", "SMD", "RATE_RATIO"}
 
 #: ``review_dose_curves`` 中以 JSON 文本存放的三列（读路径需逐行解码）。
-_JSON_COLUMNS = ("contrasts", "covariance", "input_data")
+_JSON_COLUMNS = {"contrasts": list, "covariance": list, "input_data": dict}
 
 #: ``json.loads`` 可抛出的异常族（``json.JSONDecodeError`` 是 ValueError 子类，
 #: 但行值不是 str/bytes 时是 TypeError）。
@@ -88,6 +88,13 @@ def save_curve(db: str | Path, study_id: str, outcome: str, timepoint: str,
                       dose_unit.strip(), contrasts_json, json.dumps(covariance), source_key, audit_json))
 
 
+def _finite_json_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("stored JSON number is outside the finite range")
+    return number
+
+
 def _decode_curve_row(row) -> dict:  # noqa: ANN001
     """把一行 ``review_dose_curves`` 解成曲线 dict，坏列降级而不抛异常（F3-76）。
 
@@ -100,9 +107,13 @@ def _decode_curve_row(row) -> dict:  # noqa: ANN001
               "measure": measure, "reference_dose": reference_dose, "dose_unit": dose_unit}
     raw = {"contrasts": row[6], "covariance": row[7], "input_data": row[9]}
     problems = {}
-    for column in _JSON_COLUMNS:
+    for column, expected_type in _JSON_COLUMNS.items():
         try:
-            record[column] = json.loads(raw[column])
+            value = json.loads(raw[column], parse_float=_finite_json_float,
+                               parse_constant=_finite_json_float)
+            if not isinstance(value, expected_type):
+                raise ValueError(f"expected stored JSON of type {expected_type.__name__}")
+            record[column] = value
         except _DECODE_ERRORS as exc:
             record[column] = {} if column == "input_data" else None
             problems[column] = str(exc)
