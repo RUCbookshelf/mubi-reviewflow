@@ -2234,7 +2234,9 @@ def _verification(assessment: dict, effects: list[dict],
             "metafor": entry[8] if len(entry) > 8 else None,
         }
         block["tolerance_profile"] = entry[9] if len(entry) > 9 else None
-        block["evidence_ref"] = entry[10] if len(entry) > 10 else None
+        # 只回证据文件名，不把仓库内相对路径暴露给前端（终审建议 3）。
+        block["evidence_ref"] = (Path(entry[10]).name
+                                 if len(entry) > 10 and entry[10] else None)
         block["max_relative_difference"] = entry[11] if len(entry) > 11 else None
     else:
         block["unreproducible_reasons"] = [

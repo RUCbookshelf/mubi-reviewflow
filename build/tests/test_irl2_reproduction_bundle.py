@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -26,6 +27,7 @@ import re
 import sys
 import tempfile
 import unittest
+import uuid
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -41,6 +43,7 @@ from coscreen.reproduction_bundle import (  # noqa: E402
     BundleTooLarge,
     build_bundle,
 )
+from coscreen.security import sanitize_component  # noqa: E402
 
 _SPEC = {"comparison": "Treatment vs Control", "outcome": "Pain score",
          "timepoint": "12 weeks", "measure": "MD", "model": "random_reml",
@@ -464,6 +467,39 @@ class DeterministicZipTests(unittest.TestCase):
     def test_non_bytes_rejected(self):
         with self.assertRaises(TypeError):
             build_bundle({"a.txt": "text"})
+
+
+class BundlePrivacyScanTests(_DbCase):
+    """终审建议 2：包合同层的任务名字节扫描（不依赖 HTTP）。
+
+    与 HTTP 层 ``test_bundle_never_leaks_a_chinese_task_name``（api 套件）对称：
+    就算未来重构挪走或删掉那道 HTTP 防线，只要构造包时混入任务名或其任何
+    派生体（slug、逐级哈希截断、UTF-16 编码形态），这条合同层扫描就地变红。
+    任务名经 ``build_plan`` 的 ``task_id`` 参数传入，与真实请求同一形状
+    （taskId 本身由任务名 sanitize 派生，包内必须一个字节都找不到它）。
+    """
+
+    def test_members_never_contain_task_name_derivatives(self):
+        name = "绝密竹叶项目 深海第九试验组"
+        stem = sanitize_component(name, "task")
+        task_id = f"{stem}-{uuid.uuid4().hex[:4]}"
+        run = _run_from_db(self.db, project_id=task_id)
+        plan = reproduction.build_plan(run, "r", task_id)
+        self.assertEqual(task_id, plan["task_id"])
+        payload = build_bundle(plan["bundle_files"], limit_bytes=MAX_BUNDLE_BYTES)
+        tokens = {name, name.replace(" ", ""), stem, task_id}
+        for algorithm in ("sha256", "sha1", "md5"):
+            digest = hashlib.new(algorithm, name.encode("utf-8")).hexdigest()
+            tokens.update(digest[:width] for width in (8, 12, 16, 32, len(digest)))
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            blobs = [("zip", payload)] + [(member, archive.read(member))
+                                          for member in sorted(archive.namelist())]
+        for label, blob in blobs:
+            for token in tokens:
+                self.assertNotIn(token.encode("utf-8"), blob,
+                                 f"{label} leaks {token!r} as utf-8")
+                self.assertNotIn(token.encode("utf-16-le"), blob,
+                                 f"{label} leaks {token!r} as utf-16-le")
 
 
 class MutationGuardTests(_DbCase):
