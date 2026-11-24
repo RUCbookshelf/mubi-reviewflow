@@ -553,7 +553,8 @@ def _effect_strata(db_path: Path) -> dict[tuple[str, str, str, str], list[dict]]
 
 
 def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict],
-                 body: SofIn) -> tuple[str, str, dict]:
+                 body: SofIn,
+                 relations: dict | None = None) -> tuple[str, str, dict]:
     """返回 (单元格文本, 未评价原因（空串=有值）, 明细)。"""
     comparison, outcome, timepoint, measure = key
     detail: dict[str, Any] = {"measure": measure, "n_studies": len(rows)}
@@ -562,7 +563,8 @@ def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict]
     if len(rows) >= 2:
         try:
             result = analysis_mod.synthesize(db_path, comparison, outcome, timepoint,
-                                             measure, body.model, body.ci_method)
+                                             measure, body.model, body.ci_method,
+                                             relation_index=relations)
         except ValueError as exc:
             detail["synthesis_error"] = str(exc)
             return "", str(exc), detail
@@ -629,7 +631,8 @@ def _imprecision_signal(result: dict, measure: str) -> dict:
 
 
 def _sof_rows(db_path: Path, info: Any, body: SofIn,
-              judgments: dict[tuple[str, str, str, str], dict] | None = None
+              judgments: dict[tuple[str, str, str, str], dict] | None = None,
+              relations: dict | None = None
               ) -> tuple[list[dict], list[str], dict]:
     """装配 SoF 行；返回 (rows, 全局脚注, 参数回显)。
 
@@ -670,13 +673,21 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
         group = strata[key]
         try:
             selected = analysis_mod.selected_effects(db_path, comparison, outcome,
-                                                     timepoint, measure)
+                                                     timepoint, measure,
+                                                     relation_index=relations)
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：守卫命中 → 该格走既有降级路径留空并标待复核，不 409 整表。
+            selected = []
+            selection_error = ("待复核：同一样本的报告被挂在不同研究"
+                               "（dependent_inputs_undeclared）")
         except ValueError as exc:  # 变体未选定 / 设计重叠：如实留空，不 500
             selected = []
             selection_error = str(exc)
         else:
             selection_error = ""
-        effect_text, effect_reason, effect_detail = _effect_cell(db_path, key, selected, body)
+        guard_hit = selection_error.startswith("待复核")
+        effect_text, effect_reason, effect_detail = _effect_cell(db_path, key, selected,
+                                                                 body, relations)
         result = effect_detail.get("result") or {}
         label = f"{outcome}（{timepoint}）· {measure}"
         row_notes: list[str] = []
@@ -838,6 +849,9 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
                        "grade": {"initial_design": body.initial_design,
                                  "suggestions": suggestions, "quality": quality_detail}},
         })
+        if guard_hit:  # D1-71：受影响行不以正常数据出现（效应格已置空）并带原因码
+            rows[-1]["review_required"] = True
+            rows[-1]["review_reason_code"] = "dependent_inputs_undeclared"
         if selection_error:
             rows[-1]["footnotes"].append(
                 f"「{label}」效应选择异常：{selection_error}（未合并）。")
@@ -976,6 +990,7 @@ def register_tables_routes(
     library_unavailable_message: str,
     arbitration_store: Callable[[str, dict], Any] | None = None,
     arbitration_read_store: Callable[[str, dict], Any] | None = None,
+    guard_relations: Callable[[Any, Path], dict | None] | None = None,
 ) -> None:
     """在 ``app`` 上注册 W7 两个表生成端点 + 判定写回端点（main.py 一行调用）。
 
@@ -1107,8 +1122,10 @@ def register_tables_routes(
             if not _may_read_consensus_evidence(task_id, user):
                 judgments = {key_: _redact_judgment_block(block)
                              for key_, block in judgments.items()}
+        relations = guard_relations(info, Path(db_path)) if guard_relations else None
         try:
-            rows, notes, params = _sof_rows(Path(db_path), info, body, judgments)
+            rows, notes, params = _sof_rows(Path(db_path), info, body, judgments,
+                                            relations=relations)
         except sqlite3.DatabaseError as exc:
             # 终审 #05：与 Table 1 同口径——库被持锁/损坏 → 503，不落全局 500。
             raise _map_library_db_error("sof", exc) from exc
@@ -1172,8 +1189,17 @@ def register_tables_routes(
             sof_body = SofIn(outcomes=[key[1]], model=body.model,
                              ci_method=body.ci_method, rob_tool=rob_tool,
                              initial_design=body.initial_design)
+            adopt_relations = guard_relations(info, Path(db_path)) if guard_relations else None
+            try:  # D1-70：采纳路径同样评估守卫判据——命中即结构化 409（无可采纳）
+                analysis_mod.selected_effects(Path(db_path), key[0], key[1], key[2],
+                                              key[3], relation_index=adopt_relations)
+            except analysis_mod.DependentSynthesisInputs:
+                raise
+            except sqlite3.DatabaseError as exc:
+                raise _map_library_db_error("sof-judgment-adopt", exc) from exc
             try:
-                rows, _notes, _params = _sof_rows(Path(db_path), info, sof_body)
+                rows, _notes, _params = _sof_rows(Path(db_path), info, sof_body,
+                                                  relations=adopt_relations)
             except sqlite3.DatabaseError as exc:
                 raise _map_library_db_error("sof-judgment-adopt", exc) from exc
             row = next((item for item in rows

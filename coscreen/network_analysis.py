@@ -15,7 +15,7 @@ from coscreen.review_analysis import (
 
 
 def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
-               reference: str) -> dict:
+               reference: str, *, relation_index: dict | None = None) -> dict:
     import numpy as np
     from scipy.stats import chi2
 
@@ -24,8 +24,11 @@ def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
 
     comparisons = {r["comparison"] for r in list_effects(db)
                    if (r["outcome"], r["timepoint"]) == (outcome, timepoint)}
+    # D1-59：HTTP 层传属主库的关系索引（关系裁决一律存属主库）；None 时
+    # selected_effects 沿用「从传入连接算」的旧行为。
     rows = [row for comparison in sorted(comparisons)
-            for row in selected_effects(db, comparison, outcome, timepoint, measure)]
+            for row in selected_effects(db, comparison, outcome, timepoint, measure,
+                                        relation_index=relation_index)]
     contrasts = []
     seen_studies = set()
     # MM10-12: "A vs B" from one study and "B vs A" from another encode opposite

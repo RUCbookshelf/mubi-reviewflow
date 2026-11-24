@@ -23,7 +23,7 @@ coscreen/db.py:836#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取�
 coscreen/review_workflow.py:160#executescript 不支持参数绑定；脚本由模块内固定 _SCHEMA 常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- review67（2026-11-12）：两处新命中皆非外部输入 ——
 coscreen/db.py:563#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
-coscreen/analysis_storage.py:517#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置）；拼入内容仅为 '?'，id 值经参数绑定
+coscreen/analysis_storage.py:518#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置）；拼入内容仅为 '?'，id 值经参数绑定
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。
@@ -93,7 +93,11 @@ coscreen/team_vote_ledger.py:417#表名取自固定 _STAGE_TABLES 映射的字�
 coscreen/team_vote_ledger.py:502#表名由 _stage_table 在固定 _STAGE_TABLES 映射内解析（未知 stage 直接 ValueError），其余全为字面量，stage 参数绑定
 coscreen/team_vote_ledger.py:724#表名同上取自固定 _STAGE_TABLES 映射；stage/key 参数绑定
 # ---- custom_backend/main.py：IN(?) 分块占位符 ----
-custom_backend/main.py:2435#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
+# B3c（2026-11-24）：2444→2469——EffectSelectIn 模型 4 行 + D1-49 409 处理器
+#   25 行插在该站点之前；表达式逐字未变。
+# B3a（2026-11-24）：2435→2444——模块导入 1 行 + StudyLinkIn 模型 8 行插在
+#   该站点之前；表达式逐字未变。
+custom_backend/main.py:2469#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
 # ---- custom_backend/team_keyed_domain.py：固定 required_schema 表名 + IN 占位符 + 固定续页分支 ----
 custom_backend/team_keyed_domain.py:60#IN(?) 占位符个数由固定 required_schema 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 custom_backend/team_keyed_domain.py:77#PRAGMA 表名取自固定 required_schema 的字面量表名，非外部输入

@@ -16,7 +16,7 @@ class SubgroupIn(BaseModel):
     tau2_policy: Literal['pooled', 'separate']
 
 
-def register_subgroup_routes(app, require_user, task_or_404, screener_db, bad):
+def register_subgroup_routes(app, require_user, task_or_404, screener_db, bad, guard_relations):
     @app.post('/api/tasks/{task_id}/analysis/subgroup-random')
     def subgroup(task_id: str, body: SubgroupIn, user: dict = Depends(require_user),
                  format: Literal['docx', 'pptx', 'csv', 'tex'] | None = None):
@@ -25,9 +25,12 @@ def register_subgroup_routes(app, require_user, task_or_404, screener_db, bad):
         from coscreen.measure_registry import get_measure
         from coscreen.subgroup_random import subgroup_random_analysis
 
-        path = screener_db(task_or_404(task_id), user['username'])
+        info = task_or_404(task_id)
+        path = screener_db(info, user['username'])
+        relations = guard_relations(info, path)  # D1-70：团队模式读属主库关系索引
         try:
-            rows = selected_effects(path, body.comparison, body.outcome, body.timepoint, body.measure)
+            rows = selected_effects(path, body.comparison, body.outcome, body.timepoint,
+                                    body.measure, relation_index=relations)
             labels = _characteristics(path, rows, body.dimension_id)
             inputs = [{**row, 'effect': math.log(row['estimate']) if body.measure in RATIOS else row['estimate'],
                        'subgroup': labels[row['study_id']]} for row in rows]

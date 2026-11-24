@@ -33,7 +33,8 @@ def _data_version(conn) -> int | None:
 
 
 def _stratum_snapshot(db: DbPath, comparison: str, outcome: str, timepoint: str,
-                      measure: str, dimension_id: int, study_ids: list[str] | None = None):
+                      measure: str, dimension_id: int, study_ids: list[str] | None = None,
+                      *, relation_index: dict | None = None):
     """Read the effect rows and their coded characteristic from one database state.
 
     ``selected_effects`` and ``_characteristics`` each open their own connection
@@ -51,7 +52,8 @@ def _stratum_snapshot(db: DbPath, comparison: str, outcome: str, timepoint: str,
     for _attempt in range(_SNAPSHOT_ATTEMPTS):
         with closing(_connect(db)) as watcher:
             before = _data_version(watcher)
-            rows = _effects(db, comparison, outcome, timepoint, measure, study_ids)
+            rows = _effects(db, comparison, outcome, timepoint, measure, study_ids,
+                            relation_index=relation_index)
             values = _characteristics(db, rows, dimension_id)
             after = _data_version(watcher)
         if before is None or after is None or before == after:
@@ -63,8 +65,12 @@ def _stratum_snapshot(db: DbPath, comparison: str, outcome: str, timepoint: str,
 
 
 def _effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
-             measure: str, study_ids: list[str] | None = None) -> list[dict]:
-    rows = selected_effects(db, comparison, outcome, timepoint, measure)
+             measure: str, study_ids: list[str] | None = None, *,
+             relation_index: dict | None = None) -> list[dict]:
+    # D1-59：relation_index 为 None 时 selected_effects 沿用「从传入连接算」
+    # 的旧行为；HTTP 层传属主库索引（关系裁决一律存属主库）。
+    rows = selected_effects(db, comparison, outcome, timepoint, measure,
+                            relation_index=relation_index)
     if study_ids is not None:
         if len(set(study_ids)) != len(study_ids):
             raise ValueError("duplicate study id in selection")
@@ -94,12 +100,15 @@ def _characteristics(db: DbPath, rows: list[dict], dimension_id: int) -> dict[st
 
 
 def subgroup(db: DbPath, comparison: str, outcome: str, timepoint: str,
-             measure: str, dimension_id: int) -> dict:
+             measure: str, dimension_id: int, *,
+             relation_index: dict | None = None) -> dict:
     from scipy.stats import chi2
-    rows = _effects(db, comparison, outcome, timepoint, measure)
+    rows = _effects(db, comparison, outcome, timepoint, measure,
+                    relation_index=relation_index)
     if len(rows) < 4:
         raise ValueError("subgroup analysis requires at least four studies")
-    rows, values = _stratum_snapshot(db, comparison, outcome, timepoint, measure, dimension_id)
+    rows, values = _stratum_snapshot(db, comparison, outcome, timepoint, measure, dimension_id,
+                                     relation_index=relation_index)
     grouped: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         grouped[values[row["study_id"]]].append(row)
@@ -116,13 +125,16 @@ def subgroup(db: DbPath, comparison: str, outcome: str, timepoint: str,
 
 
 def meta_regression(db: DbPath, comparison: str, outcome: str, timepoint: str,
-                    measure: str, dimension_id: int) -> dict:
+                    measure: str, dimension_id: int, *,
+                    relation_index: dict | None = None) -> dict:
     import numpy as np
     from statsmodels.regression.linear_model import WLS
-    rows = _effects(db, comparison, outcome, timepoint, measure)
+    rows = _effects(db, comparison, outcome, timepoint, measure,
+                    relation_index=relation_index)
     if len(rows) < 10:
         raise ValueError("meta-regression requires at least ten independent studies")
-    rows, values = _stratum_snapshot(db, comparison, outcome, timepoint, measure, dimension_id)
+    rows, values = _stratum_snapshot(db, comparison, outcome, timepoint, measure, dimension_id,
+                                     relation_index=relation_index)
     try:
         x = np.asarray([float(values[r["study_id"]]) for r in rows])
     except ValueError as exc:
@@ -147,12 +159,14 @@ def meta_regression(db: DbPath, comparison: str, outcome: str, timepoint: str,
 
 
 def small_study_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
-                        measure: str, study_ids: list[str] | None = None) -> dict:
+                        measure: str, study_ids: list[str] | None = None, *,
+                        relation_index: dict | None = None) -> dict:
     import numpy as np
     from statsmodels.regression.linear_model import OLS
     if measure in SINGLE_GROUP:
         raise ValueError("Egger regression is not validated for these one-group estimates")
-    rows = _effects(db, comparison, outcome, timepoint, measure, study_ids)
+    rows = _effects(db, comparison, outcome, timepoint, measure, study_ids,
+                    relation_index=relation_index)
     if len(rows) < 10:
         raise ValueError("Egger test requires at least ten independent studies")
     # F1-113: a stored SE near the float minimum makes 1/se infinite, so the
@@ -194,9 +208,10 @@ def small_study_effects(db: DbPath, comparison: str, outcome: str, timepoint: st
 
 
 def cumulative(db: DbPath, comparison: str, outcome: str, timepoint: str,
-               measure: str, year_dimension_id: int, model: str = "fixed") -> dict:
+               measure: str, year_dimension_id: int, model: str = "fixed", *,
+               relation_index: dict | None = None) -> dict:
     rows, values = _stratum_snapshot(db, comparison, outcome, timepoint, measure,
-                                     year_dimension_id)
+                                     year_dimension_id, relation_index=relation_index)
     if not rows:
         # Sibling methods reject an empty stratum with an explicit message; this
         # one returned ``{"steps": []}`` with 200, so a typo in comparison /

@@ -463,7 +463,8 @@ def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
 
 
 def create_synthesis_run(db_path, specification: dict, project_id: str,
-                         coding_freeze: dict | None = None) -> dict:
+                         coding_freeze: dict | None = None, *,
+                         relation_index: dict | None = None) -> dict:
     """Fit from one locked, exact selection and persist the fitted result."""
     from contextlib import closing
 
@@ -520,6 +521,14 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
             [row["result_id"] for row in rows],
         ).fetchall()
         review_analysis._reject_shared_recorded_design(recorded_designs)
+        # D1-49：标准独立综合输入守卫——与 selected_effects 读路径共用同一
+        # 判据函数（读写一致）。已确认共享关系跨研究 → DependentSynthesisInputs
+        # （HTTP 层译结构化 409）；私有建议只记 warn；无关系行为不变。
+        # D1-59：HTTP 层传属主库的关系索引（关系裁决一律存属主库，与效应/
+        # 运行存放在哪个筛选员库无关）；不传时沿用「从传入连接算」的旧行为。
+        relations = (relation_index if relation_index is not None
+                     else review_analysis.report_relation_index(conn))
+        selection_issues = review_analysis.check_dependent_selected_inputs(relations, rows)
         versions = effect_versions(conn, [row["result_id"] for row in rows])
         article_fields = ("zotero_key", "title", "authors", "journal", "year", "doi", "url")
         source_articles = {}
@@ -553,14 +562,26 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
                     "algorithm_version": "legacy_inverse_variance_v1",
                     "result_selection": "selected_exact_stratum", "exclusion_rules": [],
                     "random_seed": None}
+        # D1-48：快照如实标出「选中却未给理由」的效应（附加字段，不阻止运行；
+        # 理由必填留给新前端，见 review_analysis 旁表说明）。
+        reasons = review_analysis.selection_reasons(conn)
+        selection_gaps = sorted(row["result_id"] for row in rows
+                                if row["result_id"] not in reasons)
         snapshot = {"effects": versions, "source_articles": source_articles,
                     "n_effects": len(versions),
                     "n_studies": len(groups), "n_clusters": n_clusters,
                     "cluster_assumption": cluster_assumption,
-                    "coding_freeze": coding_freeze}
+                    "coding_freeze": coding_freeze,
+                    "selection_gaps": selection_gaps,
+                    "issues": selection_issues}
         attach_method_sources(result, snapshot, synthesis_method_source_ids(model, ci_method))
+        # D1-67②：哈希键集合与基线完全一致——``selection_gaps``（升序）与
+        # ``issues`` 是提示性附加字段，不进哈希体；同输入必须得到与改动前
+        # 相同的摘要（任务 2 复算导出以它为 snapshot_hash 做跨版本比对）。
+        hash_body = {key: value for key, value in snapshot.items()
+                     if key not in ("selection_gaps", "issues")}
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
-            snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+            hash_body, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
         run_id = save_analysis_run(conn, run_spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": run_spec,
             "input_snapshot": snapshot, "result": result}

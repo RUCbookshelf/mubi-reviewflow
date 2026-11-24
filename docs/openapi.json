@@ -2502,6 +2502,25 @@
         "title": "EffectIn",
         "type": "object"
       },
+      "EffectSelectIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "EffectSelectIn",
+        "type": "object"
+      },
       "EntryGuidanceIn": {
         "properties": {
           "available": {
@@ -7257,6 +7276,21 @@
             "title": "Label",
             "type": "string"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StudyLinkIn"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "reports": {
             "items": {
               "type": "string"
@@ -7349,6 +7383,43 @@
           "level"
         ],
         "title": "StudyIntervalIn",
+        "type": "object"
+      },
+      "StudyLinkIn": {
+        "properties": {
+          "basis": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Basis",
+            "type": "string"
+          },
+          "locator": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Locator",
+            "type": "string"
+          },
+          "report_id": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Report Id",
+            "type": "string"
+          },
+          "role": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "supplementary",
+              "other"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id"
+        ],
+        "title": "StudyLinkIn",
         "type": "object"
       },
       "SubgroupIn": {
@@ -14446,6 +14517,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EffectSelectIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -20013,6 +20101,30 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "personal",
+              "enum": [
+                "personal",
+                "shared"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
             }
           },
           {
