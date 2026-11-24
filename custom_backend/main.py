@@ -3844,10 +3844,19 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
         _ensure_owner_team_storage(info, user)
     # 冻结裁定（问题①）：只读仲裁会话汇总随行输出（member.arbitration.*；
     # 缺会话/缺映射 = 两阶段零值；绝不带队列条目/votes/筛选员姓名）。
-    members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
-                                 owner_db=_coding_owner_db(info),
-                                 collaboration_store=store,
-                                 arbitration_user_ids=user_ids)
+    # IRL-1 T1-F/D1-72：team-progress 与单人 /progress 同口径——属主库归档
+    # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
+    # 视角与属主视角都按属主库归档键排除，口径一致）。
+    from coscreen import review_corrections as _corrections
+    try:
+        members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
+                                     owner_db=_coding_owner_db(info),
+                                     collaboration_store=store,
+                                     arbitration_user_ids=user_ids)
+    except _corrections.ArchiveUnavailable as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
     grants = collaboration_mod.list_role_grants(store, actor_user_id=owner['owner_user_id'], task_id=info.task_id)
     # R2：属主读取前完成一次性回填（升级前 reconciler -> 开），再批量取开关；
     # 非 reconciler（含属主）恒为 True，不受该开关约束。回填只在属主请求时
@@ -4958,10 +4967,27 @@ def download_import_file(
 def progress(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
+    # IRL-1 T1-F/D1-72：活动视图口径——已归档报告（review_correction_report_archive）
+    # 不计入任何当前数字；总数与已完成**同时**排除（不得出现 screened>total、
+    # 「剩余 N 而队列为空」）。归档键按属主库读（成员视角同口径），读失败由
+    # _archived_report_keys_for_view 抛 503 storage_unavailable，绝不静默放行。
+    # 无归档键（空集）保持旧调用形状：行为逐字节不变。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        from coscreen import review_corrections as _corrections
+        stage1 = _corrections.get_progress_excluding(db, _archived)
+        stage2 = get_stage2_progress(db, exclude_keys=_archived)
+        _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
+        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
+                                            queue=_queue)
+    else:
+        stage1 = db_mod.get_progress(db)
+        stage2 = get_stage2_progress(db)
+        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
     return {
-        "stage1": db_mod.get_progress(db),
-        "stage2": get_stage2_progress(db),
-        "coding": coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db),
+        "stage1": stage1,
+        "stage2": stage2,
+        "coding": coding,
         # 只读软判定：被关成员的筛选页据此渲染引导文案；读取永不因该开关被拦。
         "screening_enabled": _screening_allowed_for_read(info, user),
     }
@@ -5165,6 +5191,11 @@ def stage2_queue_ep(task_id: str, screener: str | None = None,
     screener_name = screener or user["username"]
     db = _screener_db(info, screener_name)
     keys = stage2_queue(db, mode="own")
+    # IRL-1 T1-F/D1-72：旧复筛队列端点同口径——已归档报告移出队列（total 同步
+    # 缩小）；归档键读失败由辅助抛 503 storage_unavailable。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        keys = [k for k in keys if k not in _archived]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
     settings = _load_al_settings(info, screener_name)
     if settings["strategy"] == _CLUSTER_STRATEGY and len(keys) > 1:
@@ -5540,7 +5571,13 @@ def export_matrix_ep(task_id: str, screener: str | None = None,
         # 复审 r2：ProgrammingError（调用写法缺陷）不吞——仲裁先例口径
         # （screening_arbitration.py:498/:520），缺陷照常上抛。
         db = _screener_db(info, screener or user["username"])
-        data = _run_export(lambda out: export_coding_matrix(db, out), ".csv")
+        # IRL-1 T1-F/D1-72：编码矩阵导出走活动视图口径——归档报告（含其编码
+        # 值）不导出；归档键读失败由辅助抛 503。exclude_keys 缺省 None = 库级
+        # 旧行为；已冻结快照/历史导出不受影响。
+        _archived = _archived_report_keys_for_view(info, db, user)
+        data = _run_export(
+            lambda out: export_coding_matrix(db, out, exclude_keys=_archived or None),
+            ".csv")
     except sqlite3.ProgrammingError:
         raise
     except sqlite3.DatabaseError as exc:
@@ -9588,6 +9625,13 @@ def grade_export(task_id: str,
             item["comments"] = note
             if item.get("override_notes"):
                 item["override_notes"] = note + "；" + str(item["override_notes"])
+            # D1-73：受影响行的总体置信度与降级、升级计数一起置空——证据概要
+            # 表该行只留 Comments 的待复核说明（build_sof_table 对带
+            # review_required 的行渲染空格）；assessments 里保存的原值不变，
+            # 修复关系后还能继续用。
+            item["final_quality"] = None
+            item["downgrades"] = None
+            item["upgrades"] = None
     try:
         sof = grade_assessor.build_sof_table(render_items)
     except ValueError as exc:
@@ -11019,6 +11063,13 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     item["comments"] = note
                     if item.get("override_notes"):
                         item["override_notes"] = note + "；" + str(item["override_notes"])
+                    # D1-73：与单人分支同口径——稿件 GRADE 表该行总体置信度与
+                    # 降级列一起留空；review_required 只加在渲染行上，原始
+                    # assessments（含保存的原值）不带该标记。
+                    item["review_required"] = True
+                    item["final_quality"] = None
+                    item["downgrades"] = None
+                    item["upgrades"] = None
             try:
                 sof = grade_assessor.build_sof_table(render_items)
             except ValueError:

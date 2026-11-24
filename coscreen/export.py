@@ -518,7 +518,8 @@ def read_coding_notes(db_path: StrPath, key: str) -> dict[int, dict]:
 
 
 def _coding_row_keys(
-    db_path: StrPath, coding, notes: dict[tuple[int, str], dict]
+    db_path: StrPath, coding, notes: dict[tuple[int, str], dict],
+    exclude_keys: set[str] | None = None,
 ) -> list[str]:
     """编码导出的行键（文献）：编码队列 ∪ 已有编码数据的文献，按 import_order。
 
@@ -530,7 +531,11 @@ def _coding_row_keys(
     不再经 ``list_articles`` 的缺省过滤连带排除「待人工复核的标题候选组」
     成员——候选组未裁决前该文献仍是独立研究，其编码值不得在 matrix/long/
     counts 三路导出里静默消失；裁决为 duplicate 后照旧排除（含其编码值）。
+
+    ``exclude_keys``（T1-F/D1-72 活动视图口径）：已归档报告键——含其编码值、
+    备注一并排除出当前导出（历史仍可读）。缺省 None/空集 = 旧行为。
     """
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     queue = set(coding.coding_queue(db_path))
     note_keys = {key for (_dim, key) in notes}
     valued_keys = set(coding.get_coding_values_all(db_path))  # 单连接全量，替代逐篇探测
@@ -539,7 +544,7 @@ def _coding_row_keys(
     keys: list[str] = []
     for art in all_articles:  # 已按 import_order 排序
         key = art.zotero_key
-        if key in confirmed_duplicates:
+        if key in confirmed_duplicates or key in excluded:
             continue
         if key in queue or key in note_keys or key in valued_keys:
             keys.append(key)
@@ -622,7 +627,8 @@ def _coding_matrix_columns(dims: list[dict]) -> list[tuple[dict, str]]:
 
 
 def coding_matrix_table(db_path: StrPath, *,
-                        include_keys: set[str] | list[str] | None = None) -> dict:
+                        include_keys: set[str] | list[str] | None = None,
+                        exclude_keys: set[str] | None = None) -> dict:
     """编码矩阵的列与行（**单一事实源**：矩阵 CSV 与 2.1.5 W7 Table 1 共用）。
 
     返回 ``{"columns": [...], "rows": [{列名: 值}], "dimensions": [...]}``：
@@ -634,6 +640,10 @@ def coding_matrix_table(db_path: StrPath, *,
     键），仍按 import_order 排序，**已确认重复条目一律排除**（与矩阵口径一致），
     未编码但已纳入的文献保留为空行（Table 1 的「已纳入、未提取」行）；
     ``None``（缺省）= 矩阵全量口径（与 :func:`export_coding_matrix` 完全一致）。
+
+    ``exclude_keys``（T1-F/D1-72）只在矩阵全量口径（``include_keys`` 缺省）下
+    生效：已归档报告（含其编码值）移出当前导出。Table 1 的纳入过滤路径不变
+    （属 Table 1/B4 系列口径，另行裁定）。
     """
     coding = _coding_layer()
     dims = coding.list_dimensions(db_path)  # 已按 (section, position, id) 排序
@@ -643,7 +653,7 @@ def coding_matrix_table(db_path: StrPath, *,
     dim_columns = _coding_matrix_columns(dims)
     columns = CODING_MATRIX_HEAD_COLUMNS + [column for _dim, column in dim_columns]
     if include_keys is None:
-        row_keys = _coding_row_keys(db_path, coding, notes)
+        row_keys = _coding_row_keys(db_path, coding, notes, exclude_keys)
     else:
         wanted = {str(key) for key in include_keys}
         confirmed = _confirmed_duplicate_keys(db_path)
@@ -673,7 +683,8 @@ def coding_matrix_table(db_path: StrPath, *,
     }
 
 
-def export_coding_matrix(db_path: StrPath, out_csv: StrPath) -> Path:
+def export_coding_matrix(db_path: StrPath, out_csv: StrPath, *,
+                         exclude_keys: set[str] | None = None) -> Path:
     """编码矩阵 CSV（SPEC §15.3）：行 = 文献、列 = 维度；返回写入路径。
 
     - 首两列 zotero_key / title，其后每个维度一列（列名 = 维度名，与保留列
@@ -681,8 +692,10 @@ def export_coding_matrix(db_path: StrPath, out_csv: StrPath) -> Path:
     - 多选维度的值按 "|" 连接（数据层即以该形式存储，原样输出）；
     - 行序 = 文献 import_order（见 _coding_row_keys）；空值写空串；
     - utf-8-sig（Excel 直接打开中文不乱码）；同一数据库状态两次导出字节级一致。
+
+    ``exclude_keys``（T1-F/D1-72）：已归档报告键，缺省 None = 旧行为。
     """
-    table = coding_matrix_table(db_path)  # 单一事实源（2.1.5 W7 Table 1 同一函数）
+    table = coding_matrix_table(db_path, exclude_keys=exclude_keys)  # 单一事实源（2.1.5 W7 Table 1 同一函数）
     df = pd.DataFrame(table["rows"], columns=table["columns"])
     # review67 round2（deepseek 复审 M-11）：**表头**（含用户命名的维度名）
     # 与数据格同口径转义——_df_csv_safe 只处理数据格，=HYPERLINK 式维度名
@@ -695,7 +708,8 @@ def export_coding_matrix(db_path: StrPath, out_csv: StrPath) -> Path:
     return out
 
 
-def export_coding_long(db_path: StrPath, out_csv: StrPath) -> Path:
+def export_coding_long(db_path: StrPath, out_csv: StrPath, *,
+                       exclude_keys: set[str] | None = None) -> Path:
     """编码长表 CSV（SPEC §15.3）：每「文献 × 维度」一行；返回写入路径。
 
     列固定为 CODING_LONG_COLUMNS（zotero_key / title / dimension / value /
@@ -710,7 +724,7 @@ def export_coding_long(db_path: StrPath, out_csv: StrPath) -> Path:
     values_all = coding.get_coding_values_all(db_path)  # 单连接批量（P2-10）
     images_by_note = _coding_images_index(db_path, coding)
     rows = []
-    for key in _coding_row_keys(db_path, coding, notes):
+    for key in _coding_row_keys(db_path, coding, notes, exclude_keys):
         values = values_all.get(key, {})
         for dim in dims:
             dim_id = int(dim["id"])
@@ -740,7 +754,8 @@ def export_coding_long(db_path: StrPath, out_csv: StrPath) -> Path:
     return out
 
 
-def export_coding_notes_markdown(db_path: StrPath, out_md: StrPath) -> Path:
+def export_coding_notes_markdown(db_path: StrPath, out_md: StrPath, *,
+                                 exclude_keys: set[str] | None = None) -> Path:
     """编码备注 Markdown（SPEC §15.3）：按文献分节，含备注文字与图片 OCR 文本。
 
     结构：有备注（文字或图片）的文献一个二级标题（按 import_order），其下
@@ -757,7 +772,7 @@ def export_coding_notes_markdown(db_path: StrPath, out_md: StrPath) -> Path:
     sections: list[tuple[str, list[str]]] = []
     n_notes = 0
     n_images = 0
-    for key in _coding_row_keys(db_path, coding, all_notes):
+    for key in _coding_row_keys(db_path, coding, all_notes, exclude_keys):
         blocks: list[str] = []
         for dim in dims:
             # D-05-01：此前以 5 个位置实参调 4 形参函数（db_path/coding 挤占
@@ -810,13 +825,16 @@ def export_coding_notes_markdown(db_path: StrPath, out_md: StrPath) -> Path:
     return out
 
 
-def coding_export_counts(db_path: StrPath) -> dict:
+def coding_export_counts(db_path: StrPath, *,
+                         exclude_keys: set[str] | None = None) -> dict:
     """编码导出规模：``{"dimensions": 维度数, "studies": 矩阵行数}``。
 
     供导出页（ui/4）判断空态与生成下载文案；不写文件、不修改数据库。
+    ``exclude_keys``（T1-F/D1-72）：已归档报告键，缺省 None = 旧行为。
     """
     coding = _coding_layer()
     return {
         "dimensions": len(coding.list_dimensions(db_path)),
-        "studies": len(_coding_row_keys(db_path, coding, _notes_index(db_path))),
+        "studies": len(_coding_row_keys(db_path, coding, _notes_index(db_path),
+                                        exclude_keys)),
     }

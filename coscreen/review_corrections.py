@@ -413,6 +413,54 @@ def archived_report_keys_for(db: str | Path) -> set[str]:
         raise ArchiveUnavailable('archived report keys unreadable: %s' % exc) from exc
 
 
+def get_progress_excluding(db_path: str | Path,
+                           exclude_keys: set[str] | None = None) -> dict:
+    """初筛进度（活动视图口径，T1-F/D1-72）：``coscreen.db.get_progress`` 的
+    带排除集版本。
+
+    ``coscreen/db.py`` 是禁改文件（T1-F），带排除集的进度实现按任务书放在本
+    模块：SQL 与 ``get_progress`` 同口径——包括「标题重复待复核的条目不计入
+    total」一段；``exclude_keys``（已归档报告键）在总数与已完成上**同时**
+    排除。排除集为空时直接委托 ``get_progress``：新旧函数逐键相同（等价性
+    用例 ``build/tests/test_irl_active_views.py``）。排除路径用同一 WHERE 的
+    键化变体 + Python 过滤，不做字符串拼接 SQL。
+    """
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
+    from coscreen import db as db_mod
+    if not excluded:
+        return db_mod.get_progress(db_path)
+    counts = {"include": 0, "exclude": 0, "maybe": 0}
+    with closing(db_mod._connect(db_path)) as conn:
+        total = sum(
+            1 for (key,) in conn.execute(
+                "SELECT a.zotero_key FROM articles a WHERE is_duplicate_of IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided'))"
+            ) if str(key) not in excluded)
+        for decision, key in conn.execute(
+            "SELECT dec.decision, dec.zotero_key FROM decisions dec "
+            "JOIN articles a ON a.zotero_key = dec.zotero_key "
+            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+            "SELECT 1 FROM title_duplicate_members m "
+            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+            "AND r.status IN ('pending','undecided')) "
+        ):
+            if decision in counts and str(key) not in excluded:
+                counts[decision] += 1
+    screened = sum(counts.values())
+    return {
+        "total": total,
+        "screened": screened,
+        "remaining": total - screened,
+        "include": counts["include"],
+        "exclude": counts["exclude"],
+        "maybe": counts["maybe"],
+    }
+
+
 # ---------------------------------------------------------------------------
 # 工作载荷与证据
 # ---------------------------------------------------------------------------

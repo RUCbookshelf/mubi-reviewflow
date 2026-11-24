@@ -495,9 +495,15 @@ def build_sof_table(assessments: list[dict], *, title: str = "GRADE 证据概要
     for item in assessments:
         if not isinstance(item, dict):
             raise ValueError("每个评估必须是 dict")
+        # T1-F/D1-73：review_required 行（关系状态损坏待复核）在 SoF 表里总体
+        # 置信度与五列降级一起留空，只在 Comments 留待复核说明；不带该标记的
+        # 行走原路径，输出逐字节不变。
+        review_pending = bool(item.get("review_required"))
         downgrades = item.get("downgrades")
         if not isinstance(downgrades, dict):
-            downgrades = {factor: item.get(factor, "none") for factor in DOWNGRADE_FACTORS}
+            downgrades = ({} if review_pending
+                          else {factor: item.get(factor, "none")
+                                for factor in DOWNGRADE_FACTORS})
         for factor in DOWNGRADE_FACTORS:
             _validate_level(downgrades.get(factor, "none"), _DOWNGRADE_STEPS, factor)
         # F4-58：上面已按 "none" 放行缺因子，现算路径必须用同一补全后的 dict，
@@ -510,7 +516,9 @@ def build_sof_table(assessments: list[dict], *, title: str = "GRADE 证据概要
             # AttributeError，逃逸调用方统一的 except ValueError。
             raise ValueError("upgrades 必须是 dict 或 None")
         level = item.get("final_quality")
-        if not _member(level, GRADE_LEVELS):
+        if review_pending:
+            pass  # 置信度列留空；不按因子现算（现算会伪造「高 ⊕⊕⊕⊕」）
+        elif not _member(level, GRADE_LEVELS):
             # 未给最终质量时按因子现算（升级因子仅观察性可用）。
             computed = final_quality(item.get("initial_design", "rct"), resolved_downgrades,
                                      upgrades or None)
@@ -531,15 +539,23 @@ def build_sof_table(assessments: list[dict], *, title: str = "GRADE 证据概要
             cells.append(str(participants))
         if n_studies is not None:
             cells.append(f"（{n_studies} 项研究）" if participants is not None else f"{n_studies} 项研究")
+        if review_pending:
+            downgrade_cells = ["", "", "", "", ""]
+            certainty_cell = ""
+        else:
+            downgrade_cells = [
+                DOWNGRADE_LABELS[downgrades.get("rob", "none")],
+                DOWNGRADE_LABELS[downgrades.get("inconsistency", "none")],
+                DOWNGRADE_LABELS[downgrades.get("indirectness", "none")],
+                DOWNGRADE_LABELS[downgrades.get("imprecision", "none")],
+                DOWNGRADE_LABELS[downgrades.get("publication_bias", "none")],
+            ]
+            certainty_cell = f"{GRADE_LEVELS[level]} {CERTAINTY_SYMBOLS[level]}"
         rows.append([
             "".join(label_parts),
             " ".join(cells) if cells else "—",
-            DOWNGRADE_LABELS[downgrades.get("rob", "none")],
-            DOWNGRADE_LABELS[downgrades.get("inconsistency", "none")],
-            DOWNGRADE_LABELS[downgrades.get("indirectness", "none")],
-            DOWNGRADE_LABELS[downgrades.get("imprecision", "none")],
-            DOWNGRADE_LABELS[downgrades.get("publication_bias", "none")],
-            f"{GRADE_LEVELS[level]} {CERTAINTY_SYMBOLS[level]}",
+            *downgrade_cells,
+            certainty_cell,
             str(item.get("override_notes", "") or item.get("comments", "") or "").strip(),
         ])
     return {
