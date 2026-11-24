@@ -1,0 +1,49 @@
+# 2026-11-25 成品验收与旧包身份差异
+
+## Windows 和 Linux 成品
+
+两个本地成品来自 `67928218a845b13a3ca3c6435317290d1f704891`。Windows 使用原生构建脚本和 Inno Setup 6.7.3，复用同一版本的 Windows 依赖轮子及配套源码归档。编译器从经过 SHA-256 校验的安装档解包到 D 盘。Linux 在 WSL Ubuntu 使用同一依赖缓存和已校验的 AppImage 构建工具。构建日志记录了打包工具从 AppImage `continuous` 渠道下载运行时的行为。Windows 工具源见 [编译器资产与摘要](https://github.com/jrsoftware/issrc/releases/expanded_assets/is-6_7_3) 和 [解包工具资产与摘要](https://github.com/jrathlev/InnoUnpacker-Windows-GUI/releases/expanded_assets/oi_2_2_11)。
+
+| 平台 | 文件字节数 | SHA-256 |
+|---|---:|---|
+| Windows x64 安装包 | 218,670,918 | `7b2ec0554fd0b134257fb837249ad5f696de06b48e5c93cad33cf513c197db47` |
+| Linux x64 AppImage | 177,912,312 | `a5cb4bf35a731c0a9740a9deb976e3493e070278fe77e81389edafdfe7de0f17` |
+
+Windows 通过成品构建内依赖检查、前端静态门禁、SVG 栅格化、活动轨迹图以及应用启动探测。安装包解包后比对 493 个文件，全部匹配。复用打包内的 wheelhouse 在空目录完成了离线依赖修复。修复探针替换了确认窗口和最后启动动作。
+
+Linux 在没有系统 Cairo 的断网 Ubuntu 24.04 容器中通过内置 PNG 栅格化探测。两个平台用自身成品启动隔离应用，验证实际事件流换票、RIS 重复导入后题录数、筛选决定、机器学习排序、PDF 字节、统计效应量存储和 DOCX、PPTX、PNG 导出。Linux 工作流运行在断网容器中。
+
+Windows 文件为 `D:/rf-audit-windows-6792821/build/Output/ReviewFlow-Setup-x64.exe`。Linux 文件为 `D:/rf-audit-resume-20261125/ReviewFlow-x86_64.AppImage`。原始证据另存于 `out/product-audit/resumed-20261125/`。Windows 的交互安装、注册与卸载及 macOS arm64 原生成品仍待验证。
+
+## 2.1.5 旧包在目标部署的身份差异
+
+使用同一份合成旧包 `deb3041cec3cd6b34ab2421bfbc5716a07ed36eea0439fe7eec081bf1e16aa40`，其中一个筛选员库包含一条题录、两阶段纳入决定、一个编码值、一份 PDF 和暂停的个人轨迹。所有数据在实际安装包运行时的隔离目录内恢复。
+
+| 导入场景 | API 表现 | 落盘证据 |
+|---|---|---|
+| 原用户名，目标账号 ID 恰为原 `1` | 题录、两阶段决定、编码、PDF 可读。轨迹仍为 `paused`。 | 原暂停行以目标任务号保存，`actor_id=1`。 |
+| 原用户名，目标账号 ID 为 `2` | Windows、Linux 上题录、决定、编码和 PDF 可读。打开轨迹后状态为 `recording`。 | `actor_id=1` 的暂停行仍在。访问设置时为 `actor_id=2` 产生默认录制行。 |
+| 换另一用户名导入 | 创建新任务成功。当前工作区的题录查询为 0，指定归档筛选员读取返回 403。 | 归档筛选员库仍在，`SYN1` 题录保留。 |
+
+`custom_backend/task_package_api.py` 中 `_apply_import` 改写导入后的任务编号，保留个人库和历史轨迹的作者 ID。`custom_backend/research_trace_api.py` 从当前认证用户取 ID，`coscreen/research_trace.py` 按任务号和账号 ID 定位轨迹设置。旧部署的成员授权不会随包授予新账号。用户名和数字 ID 各自在不同部署中可能重用，不能据此直接批量改写历史作者。
+
+身份迁移需要明确区分个人备份与团队交接，并为来源身份与目标身份提供明确映射。确定规则后，验证同名同 ID、同名不同 ID、不同名同 ID、多成员归档、目标身份已有本地数据、重复导入及迁移失败回滚。分别比对持久化数据、工作区可见性、录制状态、作者归属和权限。原始结果见 `windows-archive-original-id.log`、`windows-archive-remapped-id.log` 和 `linux-archive-account-mapping.log`。
+
+## 编码字段生命周期修复
+
+同账号的 HTTP 打包往返复验发现 `trace_field_lifecycles` 仍指向源任务。恢复后第一次解析同一活动字段时生成新 UUID。`2f87515` 将生命周期表列入现有任务编号迁移事务，验证了活动 UUID 复用和已停用行保留。相关的旧包、团队重绑、成员库准备、轨迹兼容和静态 SQL 回归为 148 项通过及 22 个子用例通过。日志为 `archive-field-lifecycle-before.log` 和 `archive-field-lifecycle-after.log`。跨部署账号映射仍按上节记录。
+
+## 修复后成品复验
+
+从 `2f8751523a08ae69e4ede4cae9b6b0a373235dc8` 重新构建了两份安装文件。
+
+| 平台 | 文件字节数 | SHA-256 |
+|---|---:|---|
+| Windows x64 安装包 | 218,667,242 | `0c0fecaedcf058b3a0604f0920a0eacbc4514047e1d01d47c8fc45e20b5c8fae` |
+| Linux x64 AppImage | 177,912,312 | `6326e901c437f470f178189bc9a351de8ef91668a616a96ff1bb1a614eba770f` |
+
+Windows 从实际安装包解出 493 个运行文件，与构建目录逐一匹配。两款成品均启动隔离应用并通过通知换票、RIS 导入与重复导入、筛选保存、机器学习排序、PDF 读取、效应量保存及 DOCX、PPTX 和轨迹 PNG 导出。Linux 工作流运行于断网容器。编码字段探针先向隔离任务写入已知 UUID，再用公开 HTTP 入口导出和恢复，经 SQLite 核实字段 UUID 与作者均一致，任务编号已改为目标任务。正式版 2.1.5 的合成旧包在同账号上的题录、决定、编码、PDF 和暂停状态也在此快照通过。
+
+Windows 另以包内运行时和 wheelhouse 在隔离用户目录完成离线修复，依赖覆盖层已创建。探针代替了确认对话和修复后的启动动作。结果见 `windows-repair.log`。
+
+安装文件在 `D:/rf-audit-windows-2f87515/build/Output/ReviewFlow-Setup-x64.exe` 和 `D:/rf-audit-resume-20261125/2f87515/ReviewFlow-x86_64.AppImage`。构建、解包、工作流与 SHA-256 证据在 `out/product-audit/resumed-20261125/2f87515/`。Windows 干净主机图形安装与卸载及 macOS arm64 原生验收仍待验证。
