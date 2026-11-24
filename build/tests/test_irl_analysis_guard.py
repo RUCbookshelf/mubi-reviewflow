@@ -648,5 +648,342 @@ class ReasonStorageUnitTests(unittest.TestCase):
         self.assertFalse(effects[ids[2]]["selection_reason_required"])
 
 
+class UnreadableRelationUnitTests(unittest.TestCase):
+    """D1-58：关系行 state 不是合法 JSON → 不拦运行，判据明示 warn。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="rf_b3c_unread_")
+        self.addCleanup(self.tmp.cleanup)
+        self.db = _guard_db(self.tmp.name, third=False)
+
+    def _corrupt(self, db: str, actor: str = "*") -> None:
+        with closing(evidence_connect(db)) as conn, conn:
+            conn.execute("UPDATE report_evidence_state SET state='{oops' WHERE actor=?", (actor,))
+
+    def test_corrupted_confirmed_row_skipped_and_flagged(self):
+        """损坏前必拦（钉住前提）；损坏后同一选层照常放行且给 unreadable warn。"""
+        _set_relations(self.db, confirmed=[_link("L1", "r1", "r2")])
+        with self.assertRaises(analysis.DependentSynthesisInputs):
+            analysis.selected_effects(self.db, *STRATUM)
+        self._corrupt(self.db)
+        effects = analysis.selected_effects(self.db, *STRATUM)
+        self.assertEqual(len(effects), 2)  # 不拦运行（关系工作区没有修复入口）
+        with closing(sqlite3.connect(self.db)) as conn:
+            index = analysis.report_relation_index(conn)
+        self.assertEqual(index["confirmed"], {})
+        self.assertEqual(index["unreadable"], 1)
+        issues = analysis.check_dependent_selected_inputs(index, effects)
+        self.assertEqual(issues, [{"code": "relations_unreadable", "severity": "warn", "rows": 1}])
+
+    def test_links_not_a_list_counts_unreadable(self):
+        """state 是合法 JSON 但 links 不是列表 → 同样计入 unreadable。"""
+        with closing(evidence_connect(self.db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO report_evidence_state VALUES(?,?,?,?,?)",
+                ("*", 1, json.dumps({"links": "oops"}), None, None))
+        with closing(sqlite3.connect(self.db)) as conn:
+            index = analysis.report_relation_index(conn)
+        self.assertEqual(index["unreadable"], 1)
+
+    def test_unreadable_warn_appended_after_suggested(self):
+        """私有建议 warn 与 unreadable warn 并存：顺序稳定（建议在前）。"""
+        _set_relations(self.db, confirmed=[_link("L1", "r1", "r2")],
+                       suggested=[_link("L9", "r1", "r2", actor_id="77")])
+        self._corrupt(self.db, actor="*")  # 只损坏共享行；个人行照常给出建议 warn
+        effects = analysis.selected_effects(self.db, *STRATUM)
+        with closing(sqlite3.connect(self.db)) as conn:
+            index = analysis.report_relation_index(conn)
+        issues = analysis.check_dependent_selected_inputs(index, effects)
+        self.assertEqual([issue["code"] for issue in issues],
+                         ["suggested_dependent_inputs", "relations_unreadable"])
+
+    def test_relation_index_issues_pure_helper(self):
+        self.assertEqual(analysis.relation_index_issues({}), [])
+        self.assertEqual(analysis.relation_index_issues({"unreadable": 0}), [])
+        self.assertEqual(analysis.relation_index_issues({"unreadable": 2}),
+                         [{"code": "relations_unreadable", "severity": "warn", "rows": 2}])
+
+
+class TeamGuardTests(UserMixin, unittest.TestCase):
+    """D1-59：真实团队任务（属主≠成员）——关系来源固定为属主库。
+
+    report_evidence_state（个人行与 actor='*' 共享行）一律存属主库；此前守卫
+    读「调用方传入的库」，成员跑综合时看不到共享裁决，等同不设防。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.owner = cls._register("own")
+        cls.member = cls._register("mem")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    def _team(self) -> dict:
+        """产品路径：属主建任务 → 邀请成员；成员库建 r1→S1、r2→S2 选中效应。"""
+        task = self.client.post("/api/tasks", json={"name": "b3c-team-" + uuid.uuid4().hex[:8]},
+                                headers=self.owner["headers"]).json()
+        task_id = task["task_id"]
+        invited = self.client.post(
+            f"/api/tasks/{task_id}/collaboration/invite",
+            json={"username": self.member["user"]["username"], "role": "coder"},
+            headers=self.owner["headers"])
+        self.assertEqual(invited.status_code, 201, invited.text)
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        slug = tasks_mod.slugify_screener
+        owner_db = info.dir / f"{slug(self.owner['user']['username'])}.db"
+        member_db = info.dir / f"{slug(self.member['user']['username'])}.db"
+        for db in (owner_db, member_db):
+            db_mod.init_db(db)
+            db_mod.upsert_articles(db, [Article(zotero_key=key, title=f"Report {key}")
+                                        for key in ("r1", "r2")], [])
+            analysis.save_study(db, "S1", "Study 1", ["r1"])
+            analysis.save_study(db, "S2", "Study 2", ["r2"])
+            analysis.save_effect(db, "S1", *STRATUM, "MD", 0.5, 0.2, "r1")
+            analysis.save_effect(db, "S2", *STRATUM, "MD", 0.6, 0.25, "r2")
+        return {"task_id": task_id, "owner_db": str(owner_db), "member_db": str(member_db)}
+
+    def _confirm_in_owner_db(self, team: dict) -> None:
+        """属主库里的已确认 sample 关系 r1-r2（actor='*' 共享行，agreed）。
+
+        用与 report_evidence_api 同一连接工厂直写属主库：产品路径的 HTTP 确认
+        还要求团队任务先暂停独立阶段（裁定门），与本用例的被测事实（关系存放
+        位置=属主库）无关；行形状与产品确认产物一致（actor='*'、agreed）。
+        """
+        _set_relations(team["owner_db"],
+                       confirmed=[_link("L1", "r1", "r2", "sample", status="agreed")])
+        with closing(evidence_connect(team["owner_db"])) as conn:
+            row = conn.execute(
+                "SELECT state FROM report_evidence_state WHERE actor='*'").fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(json.loads(row[0])["links"][0]["status"], "agreed")
+
+    def test_member_run_409_from_owner_confirmed_relation(self):
+        """派单核心用例：成员库有选中效应、属主库有已确认关系 → 成员 409。"""
+        team = self._team()
+        self._confirm_in_owner_db(team)
+        result = self.client.post(f"/api/tasks/{team['task_id']}/analysis/runs",
+                                  json=_spec(), headers=self.member["headers"])
+        self.assertEqual(result.status_code, 409, result.text)
+        detail = result.json()["detail"]
+        self.assertEqual(detail["code"], "dependent_inputs_undeclared")
+        pairs = detail["params"]["pairs"]
+        self.assertEqual(len(pairs), 1)
+        pair = pairs[0]
+        self.assertEqual({pair["report_a"], pair["report_b"]}, {"r1", "r2"})
+        self.assertEqual({pair["study_a"], pair["study_b"]}, {"S1", "S2"})
+        self.assertEqual(pair["relation_type"], "sample")
+        self.assertEqual(pair["relation_id"], "L1")
+        # 拒绝发生在持久化之前：成员库零落行。
+        with closing(sqlite3.connect(team["member_db"])) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM analysis_runs").fetchone()[0], 0)
+        # 属主自己同样 409（属主库=自己的筛选员库，行为不变）。
+        owner_result = self.client.post(f"/api/tasks/{team['task_id']}/analysis/runs",
+                                        json=_spec(), headers=self.owner["headers"])
+        self.assertEqual(owner_result.status_code, 409, owner_result.text)
+        self.assertEqual(owner_result.json()["detail"]["code"], "dependent_inputs_undeclared")
+
+    def test_member_private_suggestion_in_owner_db_warns_only(self):
+        """属主库里成员/个人的私有建议 → 只 warn，不拦成员运行。"""
+        team = self._team()
+        _set_relations(team["owner_db"],
+                       suggested=[_link("L9", "r1", "r2", "sample", status="mine",
+                                        actor_id="77")])
+        result = self.client.post(f"/api/tasks/{team['task_id']}/analysis/runs",
+                                  json=_spec(), headers=self.member["headers"])
+        self.assertEqual(result.status_code, 200, result.text)
+        issues = result.json()["input_snapshot"]["issues"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["code"], "suggested_dependent_inputs")
+        self.assertEqual(issues[0]["severity"], "warn")
+
+    def test_member_library_relations_do_not_affect_owner_guard(self):
+        """成员库里残存的旧关系行不参与判定（关系来源只认属主库）。"""
+        team = self._team()
+        _set_relations(team["member_db"],
+                       confirmed=[_link("LX", "r1", "r2")])
+        result = self.client.post(f"/api/tasks/{team['task_id']}/analysis/runs",
+                                  json=_spec(), headers=self.member["headers"])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["input_snapshot"]["issues"], [])
+
+
+class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
+    """逐端点：守卫命中时所有触守卫的读端点返回同一结构化 409（D1-59 全传参）。
+
+    living-review/check-now 不在本矩阵内：其合成段在受保护导入（需真实外部
+    拉取）之后；同一异常不经 ValueError 捕获、由全局 DependentSynthesisInputs
+    处理器译同一 409（代码路径与下述端点完全一致）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.account = cls._register("matrix")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    def _fixture(self) -> str:
+        task = self.client.post("/api/tasks", json={"name": "b3c-matrix-" + uuid.uuid4().hex[:8]},
+                                headers=self.account["headers"]).json()
+        task_id = task["task_id"]
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        db = info.dir / (tasks_mod.slugify_screener(self.account["user"]["username"]) + ".db")
+        db_mod.init_db(db)
+        db_mod.upsert_articles(db, [Article(zotero_key=key, title=f"Report {key}")
+                                    for key in ("r1", "r2")], [])
+        analysis.save_study(db, "S1", "Study 1", ["r1"])
+        analysis.save_study(db, "S2", "Study 2", ["r2"])
+        analysis.save_effect(db, "S1", *STRATUM, "MD", 0.5, 0.2, "r1")
+        analysis.save_effect(db, "S2", *STRATUM, "MD", 0.6, 0.25, "r2")
+        # 已确认关系（产品路径，同 GuardHttpTests._confirm_relation）。
+        state = json.loads(json.dumps(DEFAULT))
+        state["links"] = [_link("L1", "r1", "r2", "sample", status="mine")]
+        saved = self.client.put(
+            f"/api/tasks/{task_id}/report-evidence",
+            json={"expected_revision": 0, "operation_id": str(uuid.uuid4()),
+                  "state": state, "label": "Save evidence"},
+            headers=self.account["headers"])
+        self.assertEqual(saved.status_code, 200, saved.text)
+        confirmed = self.client.post(
+            f"/api/tasks/{task_id}/report-evidence/relations",
+            json={"expected_revision": 0, "actor_id": str(self.account["user"]["user_id"]),
+                  "link_id": "L1", "action": "confirm"},
+            headers=self.account["headers"])
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        # meta-regression/multiple 的 moderators 需要一个真实维度（端点先于
+        # 守卫校验维度存在）；建维度不写编码值即可，守卫在特征读取前命中。
+        from coscreen import coding as coding_mod
+
+        coding_mod.add_dimension(str(db), "Year", "numeric", [])
+        # grade/export 先查 grade_assessments（无行 404，先于守卫）：补一条
+        # 命中本选层的评估行，使守卫在该端点同样先于计算命中。
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute(
+                "INSERT INTO grade_assessments(task_id,comparison,outcome,timepoint,"
+                "outcome_type,rob_downgrade,inconsistency_downgrade,indirectness_downgrade,"
+                "imprecision_downgrade,publication_bias_downgrade,large_effect_upgrade,"
+                "dose_response_upgrade,plausible_confounding_upgrade,signal_sources,"
+                "override_notes,assessor,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (task_id, STRATUM[0], STRATUM[1], STRATUM[2], "critical",
+                 "none", "none", "none", "none", "none", "none", "none", "none",
+                 "{}", "", "tester", "2026-01-01T00:00:00"))
+        return task_id
+
+    def test_every_guard_reaching_endpoint_returns_same_409(self):
+        task_id = self._fixture()
+        base = {"comparison": STRATUM[0], "outcome": STRATUM[1], "timepoint": STRATUM[2],
+                "measure": "MD"}
+        get_cases = {
+            "synthesis": {**base, "model": "fixed", "ci_method": "normal"},
+            "report": {**base, "model": "fixed", "ci_method": "normal", "format": "docx"},
+            "leave-one-out": {**base, "model": "fixed", "ci_method": "normal"},
+            "influence": {**base, "model": "fixed"},
+            "tau2/profile-interval": base,
+            "advanced/subgroup": {**base, "dimension_id": 1},
+            "advanced/cumulative": {**base, "dimension_id": 1, "model": "fixed"},
+            "publication-bias": {**base, "method": "rank_correlation"},
+            "publication-bias/pet-peese": base,
+            "network": {"outcome": STRATUM[1], "timepoint": STRATUM[2], "measure": "MD",
+                        "reference": "A"},
+            "grade/auto-suggest": {"comparison": STRATUM[0], "outcome": STRATUM[1],
+                                   "timepoint": STRATUM[2]},
+            "grade/export": {},
+        }
+        post_cases = {
+            "bayesian/normal-meta": {**base, "mu_prior_mean": 0.0, "mu_prior_sd": 1.0,
+                                     "tau_prior_scale": 1.0},
+            "publication-bias/orwin": {**base, "target_effect": 0.0, "missing_effect": 0.0},
+            "publication-bias/trim-fill": {**base, "side": "left", "estimator": "L0",
+                                           "pooling_method": "FE"},
+            "meta-regression/multiple": {**base, "moderators": [{"dimension_id": 1,
+                                                                 "kind": "continuous"}],
+                                         "ci_method": "normal"},
+            "risk-of-bias/sensitivity": {**base, "framework": "RoB 2",
+                                         "exclude_judgements": [sorted(analysis.ROB["RoB 2"][1])[0]],
+                                         "model": "fixed", "ci_method": "normal"},
+            "sensitivity-view": {**base},
+        }
+        results = {}
+        for path, params in get_cases.items():
+            resp = self.client.get(f"/api/tasks/{task_id}/analysis/{path}",
+                                   params=params, headers=self.account["headers"])
+            results[f"GET {path}"] = resp.status_code
+            self.assertEqual(resp.status_code, 409,
+                             f"GET {path}: {resp.status_code} {resp.text[:200]}")
+            self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared",
+                             f"GET {path}")
+        for path, body in post_cases.items():
+            resp = self.client.post(f"/api/tasks/{task_id}/analysis/{path}",
+                                    json=body, headers=self.account["headers"])
+            results[f"POST {path}"] = resp.status_code
+            self.assertEqual(resp.status_code, 409,
+                             f"POST {path}: {resp.status_code} {resp.text[:200]}")
+            self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared",
+                             f"POST {path}")
+        print("\nendpoint->status:", results)
+
+    def test_binary_pooling_same_409(self):
+        """binary-pooling 校验 RR/OR/RD 与二元臂录入：单独夹具验同一 409。"""
+        task = self.client.post("/api/tasks", json={"name": "b3c-bin-" + uuid.uuid4().hex[:8]},
+                                headers=self.account["headers"]).json()
+        task_id = task["task_id"]
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        db = info.dir / (tasks_mod.slugify_screener(self.account["user"]["username"]) + ".db")
+        db_mod.init_db(db)
+        db_mod.upsert_articles(db, [Article(zotero_key=key, title=f"Report {key}")
+                                    for key in ("r1", "r2")], [])
+        analysis.save_study(db, "S1", "Study 1", ["r1"])
+        analysis.save_study(db, "S2", "Study 2", ["r2"])
+        analysis.save_effect(db, "S1", "C", "O", "T", "OR", 0.5, 0.2, "r1")
+        analysis.save_effect(db, "S2", "C", "O", "T", "OR", 0.6, 0.25, "r2")
+        _set_relations(str(db), confirmed=[_link("L1", "r1", "r2", "sample", status="agreed")])
+        resp = self.client.get(f"/api/tasks/{task_id}/analysis/binary-pooling",
+                               params={"comparison": "C", "outcome": "O", "timepoint": "T",
+                                       "measure": "OR", "method": "mh"},
+                               headers=self.account["headers"])
+        self.assertEqual(resp.status_code, 409, resp.text[:200])
+        self.assertEqual(resp.json()["detail"]["code"], "dependent_inputs_undeclared")
+
+    def test_corrupted_owner_row_read_response_carries_warn(self):
+        """D1-58 HTTP：损坏行 → 读端点 200 且响应带 relations_unreadable。"""
+        task_id = self._fixture()
+        # 把共享行改坏（同库直写；产品路径写不进非法 JSON，这正是其防护）。
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        db = info.dir / (tasks_mod.slugify_screener(self.account["user"]["username"]) + ".db")
+        with closing(evidence_connect(str(db))) as conn, conn:
+            conn.execute("UPDATE report_evidence_state SET state='{oops' WHERE actor='*'")
+        read = self.client.get(
+            f"/api/tasks/{task_id}/analysis/synthesis",
+            params={"comparison": STRATUM[0], "outcome": STRATUM[1],
+                    "timepoint": STRATUM[2], "measure": "MD",
+                    "model": "fixed", "ci_method": "normal"},
+            headers=self.account["headers"])
+        self.assertEqual(read.status_code, 200, read.text)
+        # 夹具经产品路径保存过个人行（同为有效 JSON）：共享行损坏 → 除建议
+        # warn 外必有 unreadable warn（rows=1，仅 actor='*' 一行读不了）。
+        self.assertEqual(
+            [issue for issue in read.json()["issues"]
+             if issue["code"] == "relations_unreadable"],
+            [{"code": "relations_unreadable", "severity": "warn", "rows": 1}])
+        run = self.client.post(f"/api/tasks/{task_id}/analysis/runs",
+                               json=_spec(), headers=self.account["headers"])
+        self.assertEqual(run.status_code, 200, run.text)
+        self.assertEqual(
+            [issue for issue in run.json()["input_snapshot"]["issues"]
+             if issue["code"] == "relations_unreadable"],
+            [{"code": "relations_unreadable", "severity": "warn", "rows": 1}])
+
+
 if __name__ == "__main__":
     unittest.main()
