@@ -162,9 +162,9 @@ SCANNER = _load_scanner()
 EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
-    ("custom_backend/research_trace_api.py", 324),
-    ("custom_backend/research_trace_api.py", 360),
-    ("custom_backend/research_trace_api.py", 382),
+    ("custom_backend/research_trace_api.py", 348),
+    ("custom_backend/research_trace_api.py", 384),
+    ("custom_backend/research_trace_api.py", 406),
     # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行 ----
     ("coscreen/db.py", 563),
     ("coscreen/db.py", 836),
@@ -173,8 +173,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/analysis_storage.py", 518),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 160),
-    # ---- P23 keyed read（1232→1251→1529 三度 re-key）----
-    ("custom_backend/review_workflow_api.py", 1854),  # B2 队列归档过滤 + T1-D 归档读失败 503 插入行。
+    # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
+    ("custom_backend/review_workflow_api.py", 1871),  # B2 队列归档过滤 + T1-D 归档读失败 503 插入行。
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
