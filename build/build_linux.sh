@@ -100,7 +100,7 @@ node "$BUILD/validate_evidence_locale_static.cjs"
   --add-data "$ROOT/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
   --collect-all pandas --exclude-module pandas.tests \
-  --collect-submodules pandas.plotting --collect-data babel \
+  --hidden-import pandas.plotting._matplotlib --collect-data babel \
   --hidden-import custom_backend.auth_recovery \
   "$BUILD/launcher.py" --distpath "$WORK/dist" --workpath "$WORK/pyinstaller"
 
