@@ -6,9 +6,9 @@
 # 对应源码处另有注释；本包新增的 52 条按「不触产品 .py」约束只在此处逐条写
 # 定性依据（源码注释随下次触碰该文件时补记）。
 custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
-custom_backend/research_trace_api.py:348#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
-custom_backend/research_trace_api.py:384#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
-custom_backend/research_trace_api.py:406#跨库 UNION ALL 分支数随 store 数变化且分支内 schema 为 ATTACH 标识符；数据过滤值全部为 ? 参数
+custom_backend/research_trace_api.py:352#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/research_trace_api.py:388#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
+custom_backend/research_trace_api.py:410#跨库 UNION ALL 分支数随 store 数变化且分支内 schema 为 ATTACH 标识符；数据过滤值全部为 ? 参数
 # ---- 2.1.5 waveA 泳道 S1（coscreen）：仅 SQLite 语法无法绑定、且值来自内部
 # 元数据/固定常量的 3 处；每条对应源码处均已有注释说明。----
 # 【行号复原（四线汇合实钉）：M-04 重建 DDL 改拼注册表后 749→751、1344→1345

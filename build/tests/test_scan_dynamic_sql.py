@@ -162,9 +162,9 @@ SCANNER = _load_scanner()
 EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
-    ("custom_backend/research_trace_api.py", 348),
-    ("custom_backend/research_trace_api.py", 384),
-    ("custom_backend/research_trace_api.py", 406),
+    ("custom_backend/research_trace_api.py", 352),
+    ("custom_backend/research_trace_api.py", 388),
+    ("custom_backend/research_trace_api.py", 410),
     # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行 ----
     ("coscreen/db.py", 563),
     ("coscreen/db.py", 836),
