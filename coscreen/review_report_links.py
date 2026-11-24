@@ -22,6 +22,7 @@ B3a 起一份报告可以挂多项研究、一项研究可以挂多份报告，�
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from contextlib import closing
@@ -53,11 +54,12 @@ _NEW_ROW_COUNT_SQL = "SELECT COUNT(*) FROM review_reports_new"
 _DISTINCT_PAIR_COUNT_SQL = (
     "SELECT COUNT(*) FROM (SELECT DISTINCT study_id, zotero_key FROM review_reports_new)"
 )
-_LAYOUT_CONFLICT_SQL = (
-    "SELECT type, name FROM sqlite_master "
+#: 候选冲突对象（view/trigger/table）；精确判定在 Python 里做（N-2）：子串
+#: 匹配会把 ``review_reports_history`` 这类名字沾边的无关表误判为冲突。
+_LAYOUT_OBJECTS_SQL = (
+    "SELECT type, name, COALESCE(sql, '') FROM sqlite_master "
     "WHERE type IN ('view', 'trigger', 'table') "
-    "AND name NOT LIKE 'sqlite_%' AND name <> 'review_reports' "
-    "AND lower(COALESCE(sql, '')) LIKE ? ORDER BY type, name"
+    "AND name NOT LIKE 'sqlite_%' AND name <> 'review_reports'"
 )
 _TABLE_EXISTS_SQL = (
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_reports'"
@@ -217,8 +219,21 @@ def _restore_foreign_keys(conn: sqlite3.Connection, previous: int) -> None:
 
 
 def _assert_no_layout_conflict(conn: sqlite3.Connection) -> None:
-    """任何外部对象引用 ``review_reports`` 即拒绝升级（fail-closed）。"""
-    hits = conn.execute(_LAYOUT_CONFLICT_SQL, ("%review_reports%",)).fetchall()
+    """外部对象真引用 ``review_reports`` 才拒绝升级（fail-closed；N-2 精确判定）。
+
+    view/trigger：SQL 里出现表名 token（词边界，``review_reports_history``
+    不算）；其他表：SQL 里出现 ``REFERENCES review_reports`` 外键引用。
+    """
+    token = re.compile(r"(?<![a-z0-9_])review_reports(?![a-z0-9_])")
+    hits = []
+    for obj_type, name, sql in conn.execute(_LAYOUT_OBJECTS_SQL).fetchall():
+        text = sql.lower()
+        if obj_type in ("view", "trigger"):
+            referenced = token.search(text) is not None
+        else:
+            referenced = "references review_reports" in text
+        if referenced:
+            hits.append((obj_type, name))
     if hits:
         names = ", ".join("%s:%s" % (row[0], row[1]) for row in hits[:3])
         raise ReviewReportsUpgradeError(
@@ -232,12 +247,24 @@ def _ensure_studies_updated_at(conn: sqlite3.Connection) -> None:
         conn.execute(_ADD_STUDY_UPDATED_AT_SQL)
 
 
-def _fk_violations(conn: sqlite3.Connection) -> set[tuple]:
-    return {tuple(row) for row in conn.execute("PRAGMA foreign_key_check").fetchall()}
+#: 悬挂的关联（业务键，D1-61）：``study_id`` 不在 ``review_studies`` 或
+#: ``zotero_key`` 不在 ``articles`` 的行。不按 ``PRAGMA foreign_key_check``
+#: 的 rowid 差量比较——表重建后 rowid 重排，既存悬挂行会被误判为「新增」。
+_DANGLING_LINKS_SQL = (
+    "SELECT study_id, zotero_key FROM review_reports "
+    "WHERE study_id NOT IN (SELECT id FROM review_studies) "
+    "OR zotero_key NOT IN (SELECT zotero_key FROM articles)"
+)
 
 
-def _rebuild(conn: sqlite3.Connection, pre_violations: set[tuple]) -> None:
-    """建新表 → 拷行 → 校验 → 替换 → 重建索引 → 差量外键检查。"""
+def _dangling_links(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    """当前悬挂的 ``(study_id, zotero_key)`` 业务键集合。"""
+    return {(row[0], row[1])
+            for row in conn.execute(_DANGLING_LINKS_SQL).fetchall()}
+
+
+def _rebuild(conn: sqlite3.Connection, pre_dangling: set[tuple[str, str]]) -> None:
+    """建新表 → 拷行 → 校验 → 替换 → 重建索引 → 差量悬挂检查（D1-61）。"""
     existing = conn.execute(_ROW_COUNT_SQL).fetchone()[0]
     conn.execute(_CREATE_NEW_SQL)
     conn.execute(_COPY_ROWS_SQL)
@@ -251,11 +278,11 @@ def _rebuild(conn: sqlite3.Connection, pre_violations: set[tuple]) -> None:
     conn.execute(_RENAME_NEW_SQL)
     conn.execute(_CREATE_STUDY_INDEX_SQL)
     conn.execute(_CREATE_REPORT_INDEX_SQL)
-    new_violations = _fk_violations(conn) - pre_violations
-    if new_violations:
+    new_dangling = _dangling_links(conn) - pre_dangling
+    if new_dangling:
         raise ReviewReportsUpgradeError(
             REASON_UPGRADE_FAILED,
-            "new foreign key violations %r" % (sorted(new_violations)[:3],))
+            "new dangling links %r" % (sorted(new_dangling)[:3],))
 
 
 def ensure_composite(conn: sqlite3.Connection, db_path=None) -> dict:
@@ -315,8 +342,8 @@ def ensure_composite(conn: sqlite3.Connection, db_path=None) -> dict:
         # 持锁取备份：等于迁移前最后的已提交状态。
         if path is not None and path.is_file():
             backup = _verified_backup(path)
-        pre_violations = _fk_violations(conn)
-        _rebuild(conn, pre_violations)
+        pre_dangling = _dangling_links(conn)
+        _rebuild(conn, pre_dangling)
         _ensure_studies_updated_at(conn)
         conn.commit()
     except ReviewReportsUpgradeError:

@@ -518,6 +518,78 @@ class MigrationUnitTests(unittest.TestCase):
         analysis.save_study(db, "S1", "Study 1", ["R1"])
         self.assertEqual(pk_columns(db), ["study_id", "zotero_key"])
 
+    def test_preexisting_dangling_link_survives_upgrade(self):
+        """D1-61：差量检查按业务键比较，既存悬挂关联不被误判为新增。
+
+        夹具：先删一行留 rowid 空洞，再把**洞后**的一行指到不存在的研究
+        （``PRAGMA foreign_keys=OFF`` 下 UPDATE）。重建按扫描序重新分配
+        rowid，悬挂行的 rowid 必变而业务键不变——只有业务键差量才知道它
+        是**既存**的：升级成功、悬挂行原样保留；注入**新**悬挂仍回滚。
+        """
+        db = legacy_db(self.tmp.name,
+                       pairs=(("R1", "S1"), ("R2", "S2"), ("R3", "S1")))
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute("DELETE FROM review_reports WHERE zotero_key='R2'")
+            conn.execute("UPDATE review_reports SET study_id='GHOST' "
+                         "WHERE zotero_key='R3'")
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(),
+                             [("review_reports", 3, "review_studies", 0)],
+                             "夹具必须含一条既存悬挂（rowid=3，洞在 2）")
+        with closing(db_mod._connect(db)) as conn:
+            links_mod.ensure_composite(conn, db)
+        self.assertEqual(pk_columns(db), ["study_id", "zotero_key"])
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(sorted(conn.execute(
+                "SELECT zotero_key,study_id FROM review_reports").fetchall()),
+                [("R1", "S1"), ("R3", "GHOST")],
+                "既存悬挂行必须原样保留")
+            check = conn.execute("PRAGMA foreign_key_check").fetchall()
+            self.assertEqual([row[:1] + row[2:] for row in check],
+                             [("review_reports", "review_studies", 0)],
+                             "既存悬挂保持一条，且不是新增")
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        # 产品路径照常可写（悬挂行不被 503 拦死）。
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R3"])
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertIn(("R3", "GHOST"), conn.execute(
+                "SELECT zotero_key,study_id FROM review_reports").fetchall(),
+                "保存不得顺带清理既存悬挂行")
+        # 注入一条**新**悬挂（拷贝步骤把全部行指到不存在的研究）→ 仍回滚
+        # （fresh 旧布局库：已复合的库在复检后直接返回，不会走拷贝）。
+        db2 = legacy_db(self.tmp.name, pairs=(("R1", "S1"),))
+        injected = (
+            "INSERT INTO review_reports_new(zotero_key,study_id) "
+            "SELECT zotero_key,'NO-SUCH-STUDY' FROM review_reports")
+        with closing(db_mod._connect(db2)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            with mock.patch.object(links_mod, "_COPY_ROWS_SQL", injected):
+                with self.assertRaises(links_mod.ReviewReportsUpgradeError) as caught:
+                    links_mod.ensure_composite(conn, db2)
+        self.assertEqual(caught.exception.code, "library_upgrade_failed")
+
+    def test_review_reports_history_table_is_not_a_conflict(self):
+        """N-2：精确判定——名字沾边的无关表（``review_reports_history``）
+        不得误判为布局冲突；真外键引用仍拒绝。"""
+        db = legacy_db(self.tmp.name)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("CREATE TABLE review_reports_history("
+                         "snapshot_id INTEGER PRIMARY KEY, taken_at TEXT NOT NULL)")
+        analysis.save_study(db, "S1", "Study 1", ["R1"])
+        self.assertEqual(pk_columns(db), ["study_id", "zotero_key"],
+                         "无关表不得阻塞升级")
+        # 负对照：别的表真有 REFERENCES review_reports → 仍 layout_conflict。
+        db2 = legacy_db(self.tmp.name)
+        with closing(sqlite3.connect(db2)) as conn, conn:
+            conn.execute("CREATE TABLE review_reports_audit("
+                         "report_id TEXT PRIMARY KEY REFERENCES review_reports(zotero_key))")
+        with closing(db_mod._connect(db2)) as conn:
+            with self.assertRaises(links_mod.ReviewReportsUpgradeError) as caught:
+                links_mod.ensure_composite(conn, db2)
+        self.assertEqual(caught.exception.code, "layout_conflict")
+        self.assertEqual(pk_columns(db2), ["zotero_key"])
+
     def test_index_failure_rolls_back_and_retry_succeeds(self):
         self._assert_injected_failure_rolls_back(
             "_CREATE_REPORT_INDEX_SQL", "CREATE INDEX ON no_such_table(zotero_key)")
@@ -562,7 +634,8 @@ class HttpMigrationTests(UserMixin, unittest.TestCase):
         detail = result.json()["detail"]
         self.assertEqual(detail["error_code"], "storage_unavailable")
         self.assertEqual(detail["params"]["reason"], "layout_conflict")
-        self.assertTrue(detail["retryable"])
+        self.assertFalse(detail["retryable"],
+                         "layout_conflict 须人工移除冲突对象，不可自动恢复（N-3）")
         self.assertEqual(file_hash(db), before, "失败的写入不得改动库")
         self.assertEqual(pk_columns(db), ["zotero_key"])
 
