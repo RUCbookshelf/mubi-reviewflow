@@ -25,6 +25,8 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture(scope="module")
 def backend(tmp_path_factory):
+    from coscreen import tasks
+
     root = Path(os.environ.get("RF_PRODUCT_ROOT", Path(__file__).resolve().parents[2]))
     source = Path(os.environ.get("RF_BACKEND_CANDIDATE", root / "custom_backend/main.py"))
     data = tmp_path_factory.mktemp("note")
@@ -36,6 +38,8 @@ def backend(tmp_path_factory):
         spec = importlib.util.spec_from_file_location(module_name, source)
         module = importlib.util.module_from_spec(spec)
         patch.setitem(sys.modules, module_name, module)
+        # Loading the alias registers its own counter in the shared tasks module.
+        patch.setattr(tasks, "_inflight_requests", tasks._inflight_requests)
         spec.loader.exec_module(module)
 
         users = {}
