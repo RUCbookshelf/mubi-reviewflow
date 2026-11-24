@@ -1985,21 +1985,37 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
                 "Rows that cannot be rebuilt are marked in `rebuild_comparison.csv` "
                 "instead of being guessed.",
             ]
-    if plan["verification"] is None:
-        lines += ["", "No independent R comparison record exists for this profile yet."]
+    verification = plan["verification"]
+    shape = verification["shape"]
+    if verification["status"] != "verified":
+        lines += ["", "## Effect shape", ""]
+        if shape is None:
+            reason = verification["shape_reason"] or {}
+            lines.append(f"The effect shape could not be derived "
+                         f"(`{reason.get('code')}`): {reason.get('detail')}")
+        else:
+            lines.append(f"- Zero-cell correction: `{shape['zero_cell_correction']}`")
+            lines.append(f"- SMD J formula: `{shape['smd_j']}`")
+        lines += [
+            "",
+            "No independent R comparison record exists for this profile yet. The "
+            "reasons this bundle is not reproducible as-is:",
+            "",
+        ]
+        for reason in verification["unreproducible_reasons"]:
+            lines.append(f"- `{reason['code']}`: {reason['detail']}")
     else:
-        environment = plan["verification"]["environment"]
+        environment = verification["environment"]
         lines += [
             "",
             "## Verification environment",
             "",
             f"- R {environment['r']}, metafor {environment['metafor']}",
             f"- Profile shape: zero-cell correction "
-            f"`{plan['verification']['shape']['zero_cell_correction']}`, "
-            f"SMD J `{plan['verification']['shape']['smd_j']}`",
-            f"- Tolerance profile: `{plan['verification']['tolerance_profile']}`",
-            f"- Evidence: `{Path(plan['verification']['evidence_ref']).name}`",
-            f"- Maximum relative difference: {plan['verification']['max_relative_difference']}",
+            f"`{shape['zero_cell_correction']}`, SMD J `{shape['smd_j']}`",
+            f"- Tolerance profile: `{verification['tolerance_profile']}`",
+            f"- Evidence: `{Path(verification['evidence_ref']).name}`",
+            f"- Maximum relative difference: {verification['max_relative_difference']}",
         ]
     lines += [
         "",
@@ -2088,8 +2104,7 @@ def _manifest(plan: dict, entries: list[dict], generated_at: str) -> bytes:
             "software_version": plan["software_version"],
             "created_at": plan["created_at"],
         },
-        "environment": (plan["verification"]["environment"]
-                        if plan["verification"] else {}),
+        "environment": (plan["verification"].get("environment") or {}),
         "files": entries,
         "digest_scope": ("content_sha256 covers every file except manifest.json "
                          "(a file cannot hash itself); README.md is covered."),
@@ -2138,34 +2153,96 @@ def _limitations(assessment: dict, effects: list[dict]) -> list[str]:
     return limitations
 
 
-def _verification(assessment: dict, effects: list[dict]) -> dict | None:
-    """已验证 profile 的引用信息（供响应、README、manifest 复用）。
+#: 说明「为什么不能复现」的理由码（供 ``verification.unreproducible_reasons``）。
+#: 只挑与可复现性直接相关的稳定码；``digest_verified``/``profile_verified`` 等
+#: 正向码不在此列。
+_UNREPRODUCIBLE_REASON_CODES = frozenset({
+    "effects_missing",
+    "model_out_of_phase1",
+    "measure_out_of_phase1",
+    "input_partial",
+    "digest_absent",
+    "digest_mismatch",
+    "version_inexact",
+    "direction_unverified",
+    "pilot_result_unreadable",
+    "profile_not_verified",
+})
+
+
+def _shape_payload(assessment: dict, effects: list[dict]) -> tuple[dict | None, dict | None]:
+    """运行的证据形状（供预览解释，不再只对已晋升 profile 给出）。
+
+    返回 ``(shape, reason)``：能计算时 ``shape`` 是
+    ``{"zero_cell_correction": ..., "smd_j": ...}``、``reason`` 为 ``None``；
+    无法计算时 ``shape`` 为 ``None`` 并给出稳定原因码（D2-28）。所谓「能计算」
+    = 快照可读、有可用效应行、且度量已知——三件事缺一都会让形状无从判断。
+    """
+    if assessment.get("input_status") == "corrupt" or assessment.get("unreadable"):
+        return None, _reason("shape_unavailable_unreadable_input",
+                             "The stored run JSON is unparsable, so no effect shape "
+                             "can be derived.")
+    if not effects:
+        return None, _reason("shape_unavailable_no_effects",
+                             "The saved run has no usable effect rows, so no effect "
+                             "shape can be derived.")
+    if not assessment.get("measure"):
+        return None, _reason("shape_unavailable_no_measure",
+                             "The saved specification declares no measure, so the "
+                             "zero-cell and SMD J shape cannot be derived.")
+    zero, smd = _profile_shape(assessment, effects)
+    return {"zero_cell_correction": zero, "smd_j": smd}, None
+
+
+def _verification(assessment: dict, effects: list[dict],
+                  reasons: list[dict]) -> dict:
+    """复算验证块（响应、README、manifest 复用）。
+
+    始终返回对象（D2-28）：``shape`` 在可计算时**总是**给出，即使支持等级只是
+    ``r_starter`` 或 ``data_only``——前端要能解释「这个具体组合为什么不可复现」。
+    无法计算时 ``shape`` 为 ``null`` 并带 ``shape_reason``。
+
+    已晋升时 ``status="verified"`` 并附证据引用；未晋升时 ``status`` 为
+    ``"not_verified"``、证据字段为 ``null``，``unreproducible_reasons`` 列出稳定
+    理由码（与 ``support_reasons`` 同源，不另造判定）。
 
     条目形状（``VERIFIED_PROFILES``）：前 7 项是匹配键 ``(algorithm, measure,
     model, ci_method, script_version, zero_cell_correction, smd_j)``，后 5 项是
     ``(r_version, metafor_version, tolerance_profile, evidence_ref,
-    max_relative_difference)``。未晋升的 profile 返回 ``None``（不是空壳对象）。
+    max_relative_difference)``。
     """
     entry = _profile_entry(assessment, effects)
-    if entry is None:
-        return None
-    r_version = entry[7] if len(entry) > 7 else None
-    metafor = entry[8] if len(entry) > 8 else None
-    tolerance = entry[9] if len(entry) > 9 else None
-    evidence = entry[10] if len(entry) > 10 else None
-    max_relative = entry[11] if len(entry) > 11 else None
-    return {
-        "status": "verified",
+    shape, shape_reason = _shape_payload(assessment, effects)
+    # 形状无法计算时不可能有同形状证据可引用：即便晋升键偶然对上（空效应行会
+    # 把零格与 J 都算成 ``n/a``），也不得声称已验证。
+    verified = entry is not None and shape is not None
+    block = {
+        "status": "verified" if verified else "not_verified",
         "checked_at": None,
-        "environment": {
-            "r": f"R version {r_version}" if r_version else None,
-            "metafor": metafor,
-        },
-        "shape": {"zero_cell_correction": entry[5], "smd_j": entry[6]},
-        "tolerance_profile": tolerance,
-        "max_relative_difference": max_relative,
-        "evidence_ref": evidence,
+        "environment": None,
+        "shape": shape,
+        "shape_reason": shape_reason,
+        "tolerance_profile": None,
+        "max_relative_difference": None,
+        "evidence_ref": None,
+        "unreproducible_reasons": [],
     }
+    if verified:
+        r_version = entry[7] if len(entry) > 7 else None
+        block["environment"] = {
+            "r": f"R version {r_version}" if r_version else None,
+            "metafor": entry[8] if len(entry) > 8 else None,
+        }
+        block["tolerance_profile"] = entry[9] if len(entry) > 9 else None
+        block["evidence_ref"] = entry[10] if len(entry) > 10 else None
+        block["max_relative_difference"] = entry[11] if len(entry) > 11 else None
+    else:
+        block["unreproducible_reasons"] = [
+            {"code": reason["code"], "detail": reason["detail"]}
+            for reason in reasons
+            if reason.get("code") in _UNREPRODUCIBLE_REASON_CODES
+        ]
+    return block
 
 
 def build_plan(run: dict, language: str = "r", task_id: str | None = None,
@@ -2270,7 +2347,7 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         },
         "limitations": limitations,
         "can_download": level != "unavailable",
-        "verification": _verification(assessment, effects),
+        "verification": _verification(assessment, effects, reasons),
         # 供 API 层做归属判定（不回填进任何包内文件）；包内不含任务级标识。
         "task_id": task_id,
         "assessment": assessment,

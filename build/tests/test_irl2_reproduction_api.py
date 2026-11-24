@@ -144,6 +144,40 @@ class ReproductionApiTests(unittest.TestCase):
         # 响应里不出现绝对路径
         self.assertNotIn(str(backend_main.DATA_DIR), response.text)
 
+    def test_preview_shape_is_present_even_when_not_verified(self):
+        """D2-28：``r_starter`` 的预览同样给出 ``verification.shape`` 与原因码。
+
+        用 RR + fixed（晋升表里只有 RR × random_reml 有证据）构造未晋升运行。
+        """
+        task = self._new_task(self.owner, "irl2-shape-starter")
+        seeded = self._seed(task, self.owner)
+        # 把三条 MD 效应换成 RR（无零格），再用 fixed 模型运行。
+        with closing(db_mod._connect(seeded["path"])) as conn, conn:
+            conn.execute("DELETE FROM review_effects")
+        for i in (1, 2, 3):
+            review_analysis.save_arm_effect(
+                seeded["path"], f"s{i}", "C", "O", "T", "RR", f"k{i}",
+                {"events_t": 5 + i, "total_t": 20 + i, "events_c": 3,
+                 "total_c": 18 + i}, effect_direction="first_vs_second")
+        response = self.client.post(
+            f"/api/tasks/{task}/analysis/runs",
+            json=dict(SPEC, measure="RR", model="fixed"), headers=self.owner["headers"])
+        self.assertEqual(200, response.status_code, response.text)
+        run_id = response.json()["run_id"]
+        preview = self._preview(task, run_id, self.owner)
+        self.assertEqual(200, preview.status_code, preview.text)
+        payload = preview.json()
+        self.assertEqual("r_starter", payload["support_level"])
+        verification = payload["verification"]
+        self.assertIsNotNone(verification)
+        self.assertEqual("not_verified", verification["status"])
+        self.assertEqual({"zero_cell_correction": "none", "smd_j": "n/a"},
+                         verification["shape"])
+        self.assertIsNone(verification["shape_reason"])
+        codes = {reason["code"] for reason in verification["unreproducible_reasons"]}
+        self.assertIn("profile_not_verified", codes)
+        self.assertIsNone(verification["evidence_ref"])
+
     def test_language_case_insensitive_and_unsupported(self):
         task = self._new_task(self.owner, "irl2-lang")
         self._seed(task, self.owner)

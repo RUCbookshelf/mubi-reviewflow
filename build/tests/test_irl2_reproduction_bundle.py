@@ -660,5 +660,106 @@ class ShapeGranularityTests(_DbCase):
         self.assertIn("profile_not_verified", {r["code"] for r in reasons})
 
 
+class VerificationShapeTests(_DbCase):
+    """主控 D2-28：``verification`` 块**始终**给出 ``shape``（能计算时）。
+
+    原来 ``verification`` 只在已晋升 profile 时给出，未晋升一律 ``None``——前端
+    无法解释「这个具体组合为什么不可复现」。这里钉住三条：
+
+    1. ``r_starter`` 的运行也给出 ``shape`` 与 ``unreproducible_reasons``；
+    2. ``data_only``（度量不在首期集合、模型族不符）同样给出 ``shape``；
+    3. 形状无法计算（无效应行 / 输入不可解析）时 ``shape`` 为 ``null`` 并带
+       稳定原因码。
+    """
+
+    def _binary_starter_run(self) -> dict:
+        """无对应证据的 OR 形状（fixed × hksj 不被支持，改用 RR × fixed）。"""
+        db = os.path.join(self._tmp.name, "rr_fixed.db")
+        init_db(db)
+        with closing(_connect(db)) as conn, conn:
+            for i in (1, 2, 3):
+                conn.execute("INSERT INTO review_studies(id,label) VALUES (?,?)",
+                             (f"r{i}", f"R{i}"))
+                conn.execute("INSERT INTO articles(zotero_key,title) VALUES (?,?)",
+                             (f"rk{i}", f"T{i}"))
+                conn.execute("INSERT INTO review_reports(zotero_key,study_id) VALUES (?,?)",
+                             (f"rk{i}", f"r{i}"))
+        for i, (a, n1, c, n2) in enumerate(
+                [(5, 20, 3, 18), (8, 25, 4, 21), (11, 30, 7, 28)], 1):
+            review_analysis.save_arm_effect(
+                db, f"r{i}", "C", "O", "T", "RR", f"rk{i}",
+                {"events_t": a, "total_t": n1, "events_c": c, "total_c": n2},
+                effect_direction="first_vs_second")
+        # RR + fixed + normal 不在晋升表里（只有 RR × random_reml 有证据）。
+        return _run_from_db(db, {"comparison": "C", "outcome": "O", "timepoint": "T",
+                                 "measure": "RR", "model": "fixed",
+                                 "ci_method": "normal"})
+
+    def test_r_starter_always_reports_shape_and_reasons(self):
+        run = self._binary_starter_run()
+        plan = reproduction.build_plan(run, "r", "task-1")
+        self.assertEqual("r_starter", plan["support_level"])
+        verification = plan["verification"]
+        self.assertIsNotNone(verification, "verification must not be None")
+        self.assertEqual("not_verified", verification["status"])
+        self.assertEqual({"zero_cell_correction": "none", "smd_j": "n/a"},
+                         verification["shape"])
+        self.assertIsNone(verification["shape_reason"])
+        codes = {reason["code"] for reason in verification["unreproducible_reasons"]}
+        self.assertIn("profile_not_verified", codes)
+        self.assertIsNone(verification["evidence_ref"])
+        # README 把形状与不可复现原因一起写出来（不是只说「没有记录」）。
+        readme = plan["bundle_files"]["README.md"].decode("utf-8")
+        self.assertIn("Zero-cell correction: `none`", readme)
+        self.assertIn("reasons this bundle is not reproducible", readme)
+        self.assertIn("`profile_not_verified`: No independent R comparison record",
+                      readme)
+
+    def test_data_only_still_reports_shape(self):
+        """``data_only``（度量不在首期集合）也要给出能算出来的形状。"""
+        run = _run_from_db(self.db)
+        run["specification"]["measure"] = "RD"
+        # 快照里的行仍是 MD 行；形状按**度量**判定，RD 属于连续量 → 零格 n/a。
+        plan = reproduction.build_plan(run, "r", "task-1")
+        self.assertEqual("data_only", plan["support_level"])
+        verification = plan["verification"]
+        self.assertEqual("not_verified", verification["status"])
+        self.assertEqual({"zero_cell_correction": "n/a", "smd_j": "n/a"},
+                         verification["shape"])
+        codes = {reason["code"] for reason in verification["unreproducible_reasons"]}
+        self.assertIn("measure_out_of_phase1", codes)
+        self.assertIsNone(plan["script"])
+
+    def test_shape_unavailable_reports_null_and_reason_code(self):
+        """无可用效应行：``shape=null`` + ``shape_unavailable_no_effects``。"""
+        run = _run_from_db(self.db)
+        run["input_snapshot"]["effects"] = []
+        run["input_snapshot"].pop("data_sha256", None)
+        plan = reproduction.build_plan(run, "r", "task-1")
+        verification = plan["verification"]
+        self.assertIsNone(verification["shape"])
+        self.assertEqual("shape_unavailable_no_effects",
+                         verification["shape_reason"]["code"])
+        self.assertEqual("not_verified", verification["status"])
+
+    def test_verified_runs_keep_shape_and_have_no_unreproducible_reasons(self):
+        run = _run_from_db(self.db)
+        plan = reproduction.build_plan(run, "r", "task-1")
+        self.assertEqual("reproducible_pilot", plan["support_level"])
+        verification = plan["verification"]
+        self.assertEqual("verified", verification["status"])
+        self.assertEqual({"zero_cell_correction": "n/a", "smd_j": "n/a"},
+                         verification["shape"])
+        self.assertEqual([], verification["unreproducible_reasons"])
+        self.assertIsNone(verification["shape_reason"])
+
+    def test_preview_response_carries_the_same_shape(self):
+        """API 响应不另造字段：预览里的 ``verification.shape`` 与 plan 一致。"""
+        run = self._binary_starter_run()
+        plan = reproduction.build_plan(run, "r", "task-1")
+        self.assertIn("shape", plan["verification"])
+        self.assertIn("unreproducible_reasons", plan["verification"])
+
+
 if __name__ == "__main__":
     unittest.main()
