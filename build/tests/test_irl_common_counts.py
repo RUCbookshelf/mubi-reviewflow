@@ -1,0 +1,486 @@
+# -*- coding: utf-8 -*-
+"""IRL-1 B4b-2｜共同计数基准：一份夹具、四次输出，数字与 id 集合逐项对账。
+
+夹具（B4b-2 任务书 §2.1 更正版）：数据库 A ``search-a.ris`` 3 行（R1 期刊
+DOI d1、R2 学位论文 DOI d2、R3 期刊 DOI d3）；数据库 B ``search-b.ris``
+2 行（R1、R3 各一条跨库重复来源行，同 DOI 同载体 → 自动确认重复）；其他
+来源经 API 导入单行 RIS（R5）。``POST /sources`` 在产品里固定拒绝（来源
+只能由导入创建），故「其他来源」按 B4a P03 的既有口径：导入后经
+``PUT /sources/{id}`` 把来源类型设为 ``other``。
+
+四次输出（同一夹具配方，各自独立任务实例）：
+  1  原始基准 6 识别 / 2 去重 / 4 初筛 / 1 初筛排除 / 3 拟获取 /
+     1 未获取 / 2 评估 / 0 全文排除 / 1 项研究（两份纳入报告）；
+  2  给 R2 另建独立子研究——真实语义：未获取的报告不进纳入集合，它的
+     研究不计入纳入研究；另演示「两篇已纳入报告分挂两项研究」= 2 报告
+     2 研究的诚实达成；
+  3  撤回 R1 在 B 库的那条来源行（``import_error_outside_scope``，R1 在
+     A 库仍有来源 → 显式 retain_active）；
+  4  （D1-72）归档 R1（撤回 A/B 两库全部来源行 + ``archive_with_history``）
+     → 纳入集合减一、研究仍在；再归档 R3 → 清零；每一步 ``cells`` 的
+     变化与更正预览的 ``metric_changes`` 逐项一致；归档报告仍能按 id
+     读到（``lifecycle_state: "archived"``）；逐篇 restore 回到基准。
+
+口径说明（与任务书期望的差异以实测为准、报告单列）：识别总数用三格之
+和（B4a 报告 §13）；R2 拟获取但未获取、按产品语义没有全文决定（含
+``included_report`` 处置的报告不得经检索命令改走未获取），故任务停在
+「筛选未完成」，纳入报告/研究的**格值**为 null，id 集合经格 items、
+``study_ids`` 与 ``analysis/studies`` 对账。
+运行：``pytest build/tests/test_irl_common_counts.py -q``。
+"""
+from __future__ import annotations
+
+import copy
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+_FIXTURE = tempfile.TemporaryDirectory(prefix="rf_b4b2_counts_")
+os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from custom_backend import main as main_mod  # noqa: E402
+
+from _irl_b4b2_common import Base, ris  # noqa: E402
+
+TITLE_R1 = "Common counts baseline report one"
+TITLE_R2 = "Common counts baseline thesis"
+TITLE_R3 = "Common counts baseline report three"
+TITLE_R5 = "Common counts other source report"
+
+#: 验收矩阵的基准数（三格之和凑识别总数；来源行 3 + 2 + 1 = 6）。
+BASELINE = {
+    "identified": 6, "identified_db": 5, "identified_other": 1,
+    "duplicates": 2,
+    "screened_db": 3, "screened_other": 1,
+    "excluded_screening_db": 0, "excluded_screening_other": 1,
+    "sought_db": 3, "sought_other": 0,
+    "not_retrieved": 1,
+    "assessed_db": 2, "assessed_other": 0,
+    "excluded_fulltext_db": 0, "excluded_fulltext_other": 0,
+}
+
+
+def tearDownModule():
+    _FIXTURE.cleanup()
+
+
+class CommonCountsBase(Base):
+    """共同计数基准的造数与对账辅助。"""
+
+    def build_baseline(self, name: str):
+        """任务书 §2.1 的基准步骤：导入 → 初筛 → 检索 → 全文 → 归组。"""
+        task_id, base, db = self.new_task(name)
+        self.upload(base, "search-a.ris", self.fixture_payload("search-a.ris"))
+        self.upload(base, "search-b.ris", self.fixture_payload("search-b.ris"))
+        self.set_source_type(base, "search-a.ris", "database")
+        self.set_source_type(base, "search-b.ris", "database")
+        # 其他来源：单行 RIS 经 API 导入（来源由导入创建，类型后设为 other）
+        self.upload(base, "other-source.ris",
+                    ris("JOUR", TITLE_R5, "R5", doi="10.b4b2/d5",
+                        journal="Other Source Digest"))
+        self.set_source_type(base, "other-source.ris", "other")
+        # 初筛：R1、R2、R3 纳入，R5 排除
+        for key in ("R1", "R2", "R3"):
+            self.decide(base, key, "include")
+        self.decide(base, "R5", "exclude")
+        # 检索：R1/R3 取得，R2 未获取（未获取必须在纳入处置之前记录——
+        # D1-13：included_report 的报告不得经检索命令改走）
+        self.set_retrieval(base, "R1", "retrieved", "cc-retr-r1")
+        self.set_retrieval(base, "R2", "not_retrieved", "cc-retr-r2",
+                           evidence="publisher paywall")
+        self.set_retrieval(base, "R3", "retrieved", "cc-retr-r3")
+        # 全文：R1、R3 评估并纳入；R2 未获取、没有全文决定
+        for key in ("R1", "R3"):
+            self.decide(base, key, "include", "stage2")
+            self.set_disposition(base, key, "included_report", "cc-dsp-" + key)
+        # 研究：R1、R3 挂同一研究（D1-43：处置不自动挂研究）
+        study_id = self.link_study(base, "Common study", ["R1", "R3"],
+                                   "cc-link-s1")
+        return task_id, base, db, study_id
+
+    def assert_baseline_stable(self, base: str, payload: dict,
+                               study_id: str | None = None):
+        """四次输出里保持不变的格（数字 + id 集合 + 与旧 fields 对账）。"""
+        cells = self.cells(payload)
+        self.assertEqual(cells["records_identified.db_registry"]["value"],
+                         BASELINE["identified_db"])
+        self.assertEqual(cells["records_identified.other_sources"]["value"],
+                         BASELINE["identified_other"])
+        self.assertEqual(cells["records_identified.unclassified"]["value"], 0)
+        self.assertEqual(
+            cells["records_identified.db_registry"]["value"]
+            + cells["records_identified.other_sources"]["value"]
+            + cells["records_identified.unclassified"]["value"],
+            BASELINE["identified"])
+        self.assertEqual(cells["duplicates_removed.db_registry"]["value"],
+                         BASELINE["duplicates"])
+        self.assertEqual(cells["records_screened.db_registry"]["value"],
+                         BASELINE["screened_db"])
+        self.assertEqual(cells["records_screened.other_sources"]["value"],
+                         BASELINE["screened_other"])
+        self.assertEqual(cells["records_excluded_screening.db_registry"]["value"],
+                         BASELINE["excluded_screening_db"])
+        self.assertEqual(
+            cells["records_excluded_screening.other_sources"]["value"],
+            BASELINE["excluded_screening_other"])
+        self.assertEqual(cells["reports_sought.db_registry"]["value"],
+                         BASELINE["sought_db"])
+        self.assertEqual(cells["reports_sought.other_sources"]["value"],
+                         BASELINE["sought_other"])
+        self.assertEqual(cells["reports_not_retrieved.db_registry"]["value"],
+                         BASELINE["not_retrieved"])
+        self.assertTrue(cells["reports_not_retrieved.db_registry"]["certain"])
+        self.assertEqual(cells["reports_assessed.db_registry"]["value"],
+                         BASELINE["assessed_db"])
+        self.assertEqual(cells["reports_assessed.other_sources"]["value"],
+                         BASELINE["assessed_other"])
+        self.assertEqual(cells["reports_excluded_fulltext.db_registry"]["value"],
+                         BASELINE["excluded_fulltext_db"])
+        self.assertEqual(cells["reports_excluded_fulltext.other_sources"]["value"],
+                         BASELINE["excluded_fulltext_other"])
+        # 初筛集合的 id：R1、R2、R3 在库分支，R5 在其他来源分支
+        self.assertEqual(self.cell_ids(base, "records_screened.db_registry"),
+                         {"R1", "R2", "R3"})
+        self.assertEqual(self.cell_ids(base, "records_screened.other_sources"),
+                         {"R5"})
+        self.assertEqual(self.cell_ids(base, "records_excluded_screening.other_sources"),
+                         {"R5"})
+        self.assertEqual(self.cell_ids(base, "reports_sought.db_registry"),
+                         {"R1", "R2", "R3"})
+        self.assertEqual(self.cell_ids(base, "reports_not_retrieved.db_registry"),
+                         {"R2"})
+        self.assertEqual(self.cell_ids(base, "reports_assessed.db_registry"),
+                         {"R1", "R3"})
+        # 旧 fields 与格逐项同数（B4a §3.1 的不变量在本夹具上仍成立）
+        fields = payload["fields"]
+        self.assertEqual(fields["records_screened"], BASELINE["screened_db"])
+        self.assertEqual(fields["records_excluded_screening"],
+                         BASELINE["excluded_screening_db"])
+        self.assertEqual(fields["reports_sought_db"], BASELINE["sought_db"])
+        self.assertEqual(fields["reports_sought_other"], BASELINE["sought_other"])
+        self.assertEqual(fields["reports_assessed_db"], BASELINE["assessed_db"])
+        self.assertEqual(fields["reports_not_retrieved_db"],
+                         BASELINE["not_retrieved"])
+        self.assertEqual(fields["duplicates_removed"], BASELINE["duplicates"])
+        self.assertEqual(fields["reports_excluded_fulltext"] if
+                         "reports_excluded_fulltext" in fields else
+                         cells["reports_excluded_fulltext.db_registry"]["value"],
+                         BASELINE["excluded_fulltext_db"])
+        # 解析行数 = 三份导入的原始行合计
+        self.assertEqual(cells["records_parsed"]["value"], 6)
+        if study_id is not None:
+            # ready=False（R2 拟获取未获取、无全文决定）→ payload 层的
+            # study_ids 如实为 null；研究 id 集合经记录端点对账。
+            self.assertIsNone(payload["study_ids"])
+            self.assertEqual(self.cell_ids(base, "included_studies.all"),
+                             {study_id})
+
+    def records_for_cell(self, base: str, cell_id: str) -> set:
+        response = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"cell_id": cell_id, "limit": 100})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIsNone(body["next_cursor"], cell_id)
+        return {item.get("report_id") or item.get("record_id")
+                or item.get("object_id") for item in body["items"]}
+
+    def assert_changes_match_cells(self, base: str, preview: dict, key: str) -> dict:
+        """提交预览并断言：宣布的每格 ``after`` == 提交后的实际格值。"""
+        changes = {item["cell_id"]: item for item in preview["metric_changes"]}
+        receipt = self.commit(base, preview, key)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        cells = self.cells(self.metrics(base))
+        for cell_id, change in changes.items():
+            self.assertEqual(change["after"], cells[cell_id]["value"], cell_id)
+        return receipt.json()
+
+
+class BaselineOutputTests(CommonCountsBase):
+    """输出一：原始基准（数字、id 集合、三路对账）。"""
+
+    def test_baseline_counts_and_ids(self):
+        task_id, base, db, study_id = self.build_baseline("cc-base")
+        payload = self.metrics(base)
+        self.assert_baseline_stable(base, payload, study_id)
+        cells = self.cells(payload)
+        # 纳入集合：值保持 null（R2 拟获取未获取、无全文决定 → 筛选未完成），
+        # id 集合仍可对账：两份纳入报告 R1、R3 与一项研究
+        self.assertIsNone(cells["included_reports.all"]["value"])
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         {"R1", "R3"})
+        self.assertIsNone(cells["included_studies.all"]["value"])
+        self.assertEqual(self.cell_ids(base, "included_studies.all"),
+                         {study_id})
+        self.assertEqual(payload["report_ids"], None)
+        self.assertEqual(payload["fields"]["reports_of_included_studies"], None)
+        self.assertEqual(payload["fields"]["studies_included"], None)
+        self.assertEqual(payload["review_status"], "incomplete")
+        # 记录端点：每格列出的对象与计数一致（识别格按「行」计、对象 id 是
+        # 原始键，故只对行数；报告格直接对键集合）
+        self.assertEqual(len(self.records_for_cell(
+            base, "records_identified.db_registry")), BASELINE["identified_db"])
+        self.assertEqual(self.records_for_cell(base, "records_screened.other_sources"),
+                         {"R5"})
+        self.assertEqual(self.records_for_cell(base, "reports_not_retrieved.db_registry"),
+                         {"R2"})
+        self.assertEqual(self.records_for_cell(base, "reports_assessed.db_registry"),
+                         {"R1", "R3"})
+        self.assertEqual(self.records_for_cell(base, "included_reports.all"),
+                         {"R1", "R3"})
+        # analysis/studies 的 links 与格一致（R1+R3 → 同一研究）
+        studies = self.studies(base)
+        self.assertEqual(len(studies), 1)
+        self.assertEqual({item["report_id"] for item in studies[0]["links"]},
+                         {"R1", "R3"})
+        # 目录：显式处置与检索状态可查；R5 未获取字段为空
+        catalogue = self.catalogue(base)
+        self.assertEqual(catalogue["R1"]["full_text_disposition"], "included_report")
+        self.assertEqual(catalogue["R3"]["full_text_disposition"], "included_report")
+        self.assertEqual(catalogue["R2"]["retrieval_state"], "not_retrieved")
+        self.assertIsNone(catalogue["R2"]["full_text_disposition"])
+        self.assertEqual(catalogue["R5"]["retrieval_state"], None)
+
+
+class SecondOutputTests(CommonCountsBase):
+    """输出二：给 R2 另建独立子研究——真实语义 + 诚实达成 2 报告 2 研究。"""
+
+    def test_r2_substudy_real_semantics_then_two_studies(self):
+        task_id, base, db, study_id = self.build_baseline("cc-out2")
+        version = self.context_version(base)
+        # 第一步：给 R2 的报告另建一项独立子研究。
+        study_r2 = self.link_study(base, "R2 pending substudy", ["R2"],
+                                   "cc-link-s2")
+        self.assertNotEqual(study_r2, study_id)
+        payload = self.metrics(base)
+        # 真实语义（任务书口径）：R2 未获取、不是纳入报告 → 它的研究**不**
+        # 计入纳入研究；纳入报告集合不变。
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         {"R1", "R3"})
+        self.assertEqual(self.cell_ids(base, "included_studies.all"),
+                         {study_id})
+        self.assertIsNone(payload["study_ids"])
+        studies = self.studies(base)
+        by_id = {study["id"]: study for study in studies}
+        self.assertEqual({item["report_id"] for item in by_id[study_r2]["links"]},
+                         {"R2"})
+        # 第二步：把 R1、R3 分挂两项研究（L01/L04 的诚实路径）——
+        # 仍是两份纳入报告、变为两项研究。
+        self.unlink_report(base, study_id, "R3", "cc-unlink-r3")
+        study_r3 = self.link_study(base, "Second included study", ["R3"],
+                                   "cc-link-s3")
+        payload = self.metrics(base)
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         {"R1", "R3"})
+        # 2 项研究的 id 集合经记录端点对账（payload 层 study_ids 因
+        # ready=False 仍为 null——「未完时不能确认最终图表」的口径）
+        self.assertIsNone(payload["study_ids"])
+        self.assertEqual(self.cell_ids(base, "included_studies.all"),
+                         {study_id, study_r3})
+        links = {}
+        for study in self.studies(base):
+            links[study["id"]] = {item["report_id"] for item in study["links"]}
+        self.assertEqual(links[study_id], {"R1"})
+        self.assertEqual(links[study_r3], {"R3"})
+        self.assertEqual(links[study_r2], {"R2"})
+
+
+class ThirdOutputTests(CommonCountsBase):
+    """输出三：撤回 R1 在 B 库的那条来源行；别处仍有效的报告不丢。"""
+
+    def test_withdraw_one_cross_library_source(self):
+        task_id, base, db, study_id = self.build_baseline("cc-out3")
+        baseline_cells = copy.deepcopy(self.cells(self.metrics(base)))
+        file_b = next(item for item in self.files(base)
+                      if item["filename"] == "search-b.ris")
+        target = next(row for row in self.occurrences_of_title(base, TITLE_R1)
+                      if row["file_id"] == file_b["file_id"])
+        body = self.preview(base, {
+            "kind": "withdraw",
+            "scope": {"occurrence_ids": [target["occurrence_id"]]},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "retain_active",
+                             "basis": "库 A 仍有同一报告的有效来源"}]}})
+        self.assertEqual(body.status_code, 200, body.text)
+        preview = body.json()
+        self.assertTrue(preview["can_commit"], preview)
+        receipt = self.assert_changes_match_cells(base, preview, "cc-wd-b1")
+        self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_archived"], 0, receipt)
+        payload = self.metrics(base)
+        cells = self.cells(payload)
+        # 撤回去向：import_error_outside_scope 处置格 +1、撤回合计 +1
+        self.assertEqual(
+            cells["records_removed_before_screening.import_error_outside_scope"]["value"], 1)
+        self.assertEqual(cells["records_withdrawn.total"]["value"], 1)
+        self.assertEqual(cells["records_staged.pending_activation"]["value"], 0)
+        # 实测口径（与任务书「5 识别、1 去重」的差异在报告单列）：撤回
+        # 已激活来源行只标 occurrence，识别/去重格保持原数（B4a P02 钉过
+        # 的「移除是识别之后的一格」），报告不因从一库撤回而丢失。
+        self.assertEqual(cells["records_identified.db_registry"]["value"],
+                         BASELINE["identified_db"])
+        self.assertEqual(cells["duplicates_removed.db_registry"]["value"],
+                         BASELINE["duplicates"])
+        self.assert_baseline_stable(base, payload, study_id)
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         {"R1", "R3"})
+        # R1 仍在活动目录（不因从一库撤回而丢）
+        self.assertIn("R1", self.article_keys(base))
+        # 未变的格与基准逐格相同（除撤回去向两格）
+        for cell_id, before in baseline_cells.items():
+            if cell_id in ("records_removed_before_screening.import_error_outside_scope",
+                           "records_withdrawn.total"):
+                continue
+            self.assertEqual(cells[cell_id]["value"], before["value"], cell_id)
+
+
+class FourthOutputTests(CommonCountsBase):
+    """输出四（D1-72）：归档 R1 → 归档 R3 → 逐篇 restore 回基准。
+
+    R1/R3 各有两条来源行且阶段不同（A 库行已筛选、B 库行是未进筛的重复
+    行）：单命令混 scope 撤回被拒（``scope_requires_split``），按实际处置
+    分两次撤回——A 行 ``correction_after_screening`` + 归档，B 行
+    ``import_error_outside_scope``（先撤 B 行时报告仍有 A 行 → 显式
+    ``retain_active``）。
+    """
+
+    def _occ_pairs(self, base: str, title: str):
+        file_a = next(item for item in self.files(base)
+                      if item["filename"] == "search-a.ris")
+        file_b = next(item for item in self.files(base)
+                      if item["filename"] == "search-b.ris")
+        rows = self.occurrences_of_title(base, title)
+        occ_a = next(row["occurrence_id"] for row in rows
+                     if row["file_id"] == file_a["file_id"])
+        occ_b = next(row["occurrence_id"] for row in rows
+                     if row["file_id"] == file_b["file_id"])
+        return occ_a, occ_b
+
+    def _archive_report(self, base: str, report_id: str, title: str, key: str):
+        occ_a, occ_b = self._occ_pairs(base, title)
+        resolutions = [{"report_id": report_id, "action": "archive_with_history",
+                        "basis": "合成数据：归档一篇纳入报告"}]
+        # 钉「按实际处置分格」的门：单命令混两阶段的撤回被拒
+        body = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ_a, occ_b]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": resolutions}})
+        self.assertEqual(body.status_code, 200, body.text)
+        mixed = body.json()
+        self.assertFalse(mixed["can_commit"], mixed)
+        self.assertIn("scope_requires_split",
+                      {issue["code"] for issue in mixed["issues"]}, mixed)
+        # 先撤 B 库的重复行（未进筛 → import_error_outside_scope）
+        body = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ_b]},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": report_id, "action": "retain_active",
+                             "basis": "库 A 仍有同一报告的有效来源"}]}})
+        self.assertEqual(body.status_code, 200, body.text)
+        preview_b = body.json()
+        self.assertTrue(preview_b["can_commit"], preview_b)
+        self.assertNotIn("included_reports.all",
+                         {item["cell_id"] for item in preview_b["metric_changes"]})
+        receipt_b = self.assert_changes_match_cells(base, preview_b, key + "-b")
+        self.assertEqual(receipt_b["counts"]["occurrences"], 1, receipt_b)
+        # 再撤 A 库的已筛选行并归档（correction_after_screening）
+        body = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ_a]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": resolutions}})
+        self.assertEqual(body.status_code, 200, body.text)
+        preview_a = body.json()
+        self.assertTrue(preview_a["can_commit"], preview_a)
+        self.assertNotIn("included_reports.all",
+                         {item["cell_id"] for item in preview_a["metric_changes"]})
+        self.assertNotIn("included_studies.all",
+                         {item["cell_id"] for item in preview_a["metric_changes"]})
+        receipt_a = self.assert_changes_match_cells(base, preview_a, key + "-a")
+        self.assertEqual(receipt_a["counts"]["reports_archived"], 1, receipt_a)
+        self.assertEqual(receipt_a["counts"]["occurrences"], 1, receipt_a)
+        return receipt_a, receipt_b
+
+    def test_archive_then_restore_returns_to_baseline(self):
+        task_id, base, db, study_id = self.build_baseline("cc-out4")
+        baseline_values = {cell_id: cell["value"]
+                           for cell_id, cell in self.cells(self.metrics(base)).items()}
+        # 归档 R1 → 纳入集合 2→1、研究仍在
+        (receipt_r1a, receipt_r1b) = self._archive_report(
+            base, "R1", TITLE_R1, "cc-arch-r1")
+        payload = self.metrics(base)
+        cells = self.cells(payload)
+        self.assertEqual(
+            cells["records_removed_before_screening.correction_after_screening"]["value"], 1)
+        self.assertEqual(
+            cells["records_removed_before_screening.import_error_outside_scope"]["value"], 1)
+        self.assertEqual(cells["records_withdrawn.total"]["value"], 2)
+        self.assertEqual(self.cell_ids(base, "included_reports.all"), {"R3"})
+        self.assertEqual(self.cell_ids(base, "included_studies.all"), {study_id})
+        # 归档的报告仍能按 id 历史读到（D1-42：include_archived + lifecycle）
+        live = self.catalogue(base)
+        self.assertNotIn("R1", live)
+        self.assertIn("R3", live)
+        full = self.catalogue(base, include_archived=True)
+        self.assertIn("R1", full)
+        self.assertEqual(full["R1"]["lifecycle_state"], "archived")
+        self.assertEqual(full["R3"]["lifecycle_state"], "live")
+        # 再归档 R3 → 纳入报告 0、纳入研究 0
+        (receipt_r3a, receipt_r3b) = self._archive_report(
+            base, "R3", TITLE_R3, "cc-arch-r3")
+        payload = self.metrics(base)
+        self.assertEqual(self.cell_ids(base, "included_reports.all"), set())
+        self.assertEqual(self.cell_ids(base, "included_studies.all"), set())
+        cells = self.cells(payload)
+        self.assertEqual(
+            cells["records_removed_before_screening.correction_after_screening"]["value"], 2)
+        self.assertEqual(
+            cells["records_removed_before_screening.import_error_outside_scope"]["value"], 2)
+        self.assertEqual(cells["records_withdrawn.total"]["value"], 4)
+        full = self.catalogue(base, include_archived=True)
+        self.assertEqual(full["R3"]["lifecycle_state"], "archived")
+        # 逐篇 restore（沿各撤回操作的 operation_id 回逆）→ 回到基准
+        for operation_id, expect_reports, expect_occ in (
+                (receipt_r3b["operation_id"], 0, 1),
+                (receipt_r3a["operation_id"], 1, 1),
+                (receipt_r1b["operation_id"], 0, 1),
+                (receipt_r1a["operation_id"], 1, 1)):
+            receipt = self._restore_operation(base, operation_id,
+                                              "cc-restore-" + operation_id)
+            self.assertEqual(receipt["counts"]["reports_restored"], expect_reports,
+                             receipt)
+            self.assertEqual(receipt["counts"]["occurrences"], expect_occ, receipt)
+            self.assertEqual(receipt["counts"]["unrestorable"], 0, receipt)
+        payload = self.metrics(base)
+        self.assert_baseline_stable(base, payload, study_id)
+        restored_values = {cell_id: cell["value"]
+                           for cell_id, cell in self.cells(payload).items()}
+        self.assertEqual(restored_values, baseline_values, "逐篇 restore 后必须回到基准")
+        live = self.catalogue(base)
+        self.assertIn("R1", live)
+        self.assertIn("R3", live)
+        self.assertEqual(live["R1"]["lifecycle_state"], "live")
+        self.assertEqual(live["R3"]["lifecycle_state"], "live")
+
+    def _restore_operation(self, base: str, operation_id: str, key: str) -> dict:
+        body = self.preview(base, {"kind": "restore",
+                                   "scope": {"operation_id": operation_id},
+                                   "options": {}})
+        self.assertEqual(body.status_code, 200, body.text)
+        preview = body.json()
+        self.assertTrue(preview["can_commit"], preview)
+        receipt = self.commit(base, preview, key)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        return receipt.json()
+
+
+if __name__ == "__main__":
+    unittest.main()
