@@ -248,6 +248,175 @@ class S01RetrievalTests(UserMixin, unittest.TestCase):
                             for issue in body["issues"]), body["issues"])
 
 
+class S01ArchiveAlignmentTests(UserMixin, unittest.TestCase):
+    """S-2（整改 R1）：归档 → 拟获取数与未获取数同步减一，restore 后恢复。"""
+
+    def test_archive_decrements_sought_and_not_retrieved_together(self):
+        task_id, base, db = self.new_task("s02arch", reports=("B", "C", "D"))
+        for key in ("B", "C", "D"):
+            self.stage1(db, key, "include")
+        # 先落检索状态（此时无全文处置行，不被 included_report 守卫拦），
+        # 再补全文阶段决定 → reports_assessed_* 才有值可对账。
+        self.set_retrieval(base, "B", "not_retrieved", "a-b")
+        self.set_retrieval(base, "C", "retrieved", "a-c")
+        self.set_retrieval(base, "D", "retrieved", "a-d")
+        for key in ("B", "C", "D"):
+            self.stage2(db, key, "include")
+        before = self.metrics(base)
+        self.assertEqual(before["fields"]["reports_sought_db"], 3, before["fields"])
+        self.assertEqual(before["fields"]["reports_not_retrieved_db"], 1,
+                         before["fields"])
+        self.assertTrue(before["reports_not_retrieved_certain"])
+        # 归档 B（拟获取 + 未获取）→ 两格同步减一。
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO review_correction_report_archive"
+                "(report_id,operation_id,basis,archived_at) VALUES('B','op-arch','x','t')")
+        after = self.metrics(base)
+        self.assertEqual(after["fields"]["reports_sought_db"], 2, after["fields"])
+        self.assertEqual(after["fields"]["reports_not_retrieved_db"], 0,
+                         after["fields"])
+        self.assertTrue(after["reports_not_retrieved_certain"], after)
+        # 同一拟获取集合派生的其它旧字段也随之排除（逐个核对）。
+        self.assertEqual(after["fields"]["reports_assessed_db"], 2, after["fields"])
+        # restore → 恢复原值。
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("DELETE FROM review_correction_report_archive "
+                         "WHERE report_id='B'")
+        restored = self.metrics(base)
+        self.assertEqual(restored["fields"]["reports_sought_db"], 3,
+                         restored["fields"])
+        self.assertEqual(restored["fields"]["reports_not_retrieved_db"], 1,
+                         restored["fields"])
+        self.assertEqual(restored["fields"]["reports_assessed_db"], 3,
+                         restored["fields"])
+
+
+class FullTextDispositionFallbackTests(UserMixin, unittest.TestCase):
+    """`full_text_disposition` 的后备映射（无显式处置行时由 stage2 决定映射）。
+
+    整改 R1 的 m15 变异（exclude → included_report）由本用例钉住。
+    """
+
+    def test_stage2_exclude_maps_to_excluded_protocol(self):
+        task_id, base, db = self.new_task("ftd-ex", reports=("R1", "R2"))
+        self.stage2(db, "R1", "include")
+        self.stage2(db, "R2", "exclude")
+        catalogue = self.catalogue(base)
+        self.assertEqual(catalogue["R1"]["full_text_disposition"],
+                         "included_report")
+        self.assertEqual(catalogue["R2"]["full_text_disposition"],
+                         "excluded_protocol")
+        # 未决（无 stage2 行）→ null（不伪零）。
+        self.stage2(db, "R3" if False else "R1", "include")
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("DELETE FROM stage2_decisions WHERE zotero_key='R2'")
+        self.assertIsNone(self.catalogue(base)["R2"]["full_text_disposition"])
+
+
+class ReceiptMarkingShapeTests(unittest.TestCase):
+    """回执出口只给库文件名（整改 R1 的 m13 由本用例钉住）。
+
+    `mark_requires_review_across` 是**唯一**做「绝对路径 → 库文件名」转换的点
+    （`library = Path(path).name`）；`_receipt_marking` 是纯透传 + 剥掉内部
+    `hit`。两处各钉一条。
+    """
+
+    def _win_path(self, name: str) -> str:
+        return "D:" + chr(92) + "data" + chr(92) + "tasks" + chr(92) + name
+
+    def test_receipt_marking_passes_library_names_and_drops_hit(self):
+        from coscreen import review_corrections as corrections
+        marking = {
+            'marked': {'owner-a1b2.db': 2, 'member-c3d4.db': 1},
+            'unavailable': [{'library': 'member-c3d4.db',
+                             'code': 'library_locked'}],
+            'hit': 3,
+        }
+        receipt = corrections._receipt_marking(marking)
+        self.assertEqual(receipt, {
+            'marked': {'owner-a1b2.db': 2, 'member-c3d4.db': 1},
+            'unavailable': [{'library': 'member-c3d4.db',
+                             'code': 'library_locked'}]})
+        self.assertNotIn('hit', receipt)
+        blob = json.dumps(receipt)
+        self.assertNotIn(chr(92), blob, "回执不得含反斜杠路径分隔符")
+        self.assertNotIn(chr(47), blob, "回执不得含正斜杠路径分隔符")
+
+    def test_mark_across_converts_absolute_paths_to_library_names(self):
+        """转换点本身：`marked` 的键必须经 `Path(path).name` 而来。"""
+        import inspect
+        from coscreen import review_corrections as corrections
+        source = inspect.getsource(corrections.mark_requires_review_across)
+        self.assertIn('library = Path(path).name', source)
+        self.assertNotIn('marked[path]', source)
+        # 真跑一次：临时任务目录里一个带依赖行的库 → 键是文件名。
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as td:
+            root = _P(td)
+            owner = root / 'owner-x.db'
+            member = root / 'member-y.db'
+            for path in (owner, member):
+                with closing(sqlite3.connect(str(path))) as conn, conn:
+                    conn.execute(
+                        "CREATE TABLE analysis_run_report_dependencies("
+                        "run_id TEXT,report_id TEXT,study_id TEXT,"
+                        "evidence_version INTEGER)")
+                    conn.execute(
+                        "CREATE TABLE analysis_run_review_status("
+                        "run_id TEXT PRIMARY KEY,status TEXT NOT NULL,"
+                        "marked_at TEXT DEFAULT '',reason TEXT DEFAULT '',"
+                        "cleared_at TEXT DEFAULT '',cleared_by TEXT DEFAULT '',"
+                        "operation_id TEXT DEFAULT '')")
+            with closing(sqlite3.connect(str(member))) as conn, conn:
+                conn.execute("INSERT INTO analysis_run_report_dependencies "
+                             "VALUES('run-m','R1','S1',1)")
+            result = corrections.mark_requires_review_across(
+                root, owner, set(), {'R1'}, operation_id='op-t', reason='test')
+            self.assertEqual(list(result['marked']), ['member-y.db'], result)
+            self.assertEqual(result['unavailable'], [], result)
+            blob = json.dumps(result)
+            self.assertNotIn(td, blob, "标记结果不得含任务绝对路径")
+
+
+# ---------------------------------------------------------------------------
+# S-1（整改 R1）：attempt_date 只接受日期
+# ---------------------------------------------------------------------------
+
+class AttemptDateTests(UserMixin, unittest.TestCase):
+
+    def test_attempt_date_accepts_date_only(self):
+        task_id, base, db = self.new_task("ad-ok", reports=("R1",))
+        self.set_retrieval(base, "R1", "retrieved", "ad-ok-1",
+                           attempt_date="2026-01-02")
+        with closing(sqlite3.connect(db)) as conn:
+            stored = conn.execute(
+                "SELECT attempt_date FROM review_report_retrieval "
+                "WHERE report_id='R1'").fetchone()[0]
+        self.assertEqual(stored, "2026-01-02", "入库归一化为 YYYY-MM-DD")
+
+    def test_attempt_date_rejects_datetime(self):
+        task_id, base, db = self.new_task("ad-bad", reports=("R1",))
+        for value in ("2026-01-02T10:00:00", "2026-01-02 10:00:00",
+                      "2026-01-02T10:00:00Z"):
+            preview = self.preview(base, {
+                "kind": "set_retrieval", "scope": {"report_id": "R1"},
+                "options": {"status": "retrieved", "attempt_date": value}})
+            self.assertEqual(preview.status_code, 422, (value, preview.text))
+            detail = preview.json()["detail"]
+            self.assertEqual(detail["code"], "invalid_command", value)
+            self.assertEqual(detail["params"]["field"], "attempt_date", value)
+
+    def test_attempt_date_rejects_non_date(self):
+        task_id, base, db = self.new_task("ad-bad2", reports=("R1",))
+        for value in ("2026-13-01", "not-a-date", ""):
+            preview = self.preview(base, {
+                "kind": "set_retrieval", "scope": {"report_id": "R1"},
+                "options": {"status": "retrieved", "attempt_date": value}})
+            self.assertEqual(preview.status_code, 422, (value, preview.text))
+
+
 # ---------------------------------------------------------------------------
 # L03：伴随报告
 # ---------------------------------------------------------------------------
@@ -530,6 +699,39 @@ class PermissionsAndArchiveTests(UserMixin, unittest.TestCase):
             self.assertFalse(body["can_commit"], body)
             self.assertTrue(any(issue["code"] == "report_archived"
                                 for issue in body["issues"]), body["issues"])
+
+    def test_unknown_scope_issue_params_never_leak_absolute_path(self):
+        """M-2（整改 R1）：``full_text_scope_unknown`` 的 params 不得带绝对路径。
+
+        造法：任务目录里放一个不可读的库文件，且该报告没有任何 stage2 痕迹
+        → ``_full_text_scope`` 返回 unknown（优先于 not_in_scope），预览 issue
+        必须只给 ``{library, code}``。
+        """
+        task_id, base, db = self.new_task("m2", reports=("R1",))
+        task_dir = tasks_mod.find_task(task_id, main_mod.DATA_DIR).dir
+        stray = Path(task_dir) / "zz-broken.db"
+        stray.write_bytes((b"not a sqlite file" + bytes(1)) * 32)
+        try:
+            preview = self.preview(base, {
+                "kind": "set_report_disposition", "scope": {"report_id": "R1"},
+                "options": {"status": "awaiting_classification"}})
+            self.assertEqual(preview.status_code, 200, preview.text)
+            body = preview.json()
+            issues = [issue for issue in body["issues"]
+                      if issue["code"] == "full_text_scope_unknown"]
+            self.assertTrue(issues, body["issues"])
+            params = issues[0]["params"]
+            self.assertIn("unreadable", params)
+            self.assertTrue(params["unreadable"], params)
+            for item in params["unreadable"]:
+                self.assertEqual(set(item), {"library", "code"}, item)
+                self.assertNotIn("/", item["library"], item)
+                self.assertNotIn("\\", item["library"], item)
+            self.assertNotIn(str(task_dir), json.dumps(body), "预览不得泄露绝对路径")
+            # can_commit 不为 warn 所阻断。
+            self.assertTrue(body["can_commit"], body)
+        finally:
+            stray.unlink(missing_ok=True)
 
     def test_degraded_task_is_task_read_only(self):
         task_id, base, db = self.new_task("ro", reports=("R1",))

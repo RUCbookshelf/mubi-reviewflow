@@ -181,7 +181,26 @@ def _team_flow_http(exc):
         "details": str(exc), "message": str(exc)})
 
 
-def _not_retrieved_metrics(ctx, sought_keys) -> tuple[int | None, bool]:
+def _archived_owner_keys(ctx) -> set:
+    """属主库的已归档报告键（D1-72）。读失败 = 未知 → 结构化 503（D1-32）。
+
+    沿用 ``review_corrections.archived_report_keys_for`` 的既有读法（缺表/无库
+    → 空集，其余读取障碍抛 ``ArchiveUnavailable``）；本函数只负责把该障碍译成
+    与模块内其它 sqlite 故障同形的 503 信封，**绝不**静默当作「无归档」。
+    """
+    from coscreen import review_corrections as corrections
+    try:
+        return corrections.archived_report_keys_for(ctx.owner_db)
+    except corrections.ArchiveUnavailable as exc:
+        raise HTTPException(503, {
+            "error_code": "prisma_metrics_archive_unavailable",
+            "message_key": "prisma_metrics.storage_unavailable",
+            "params": {}, "retryable": True,
+            "details": f"{type(exc).__name__}: {exc}",
+            "message": "任务数据库暂时不可用（归档状态无法确认），请稍后重试。"}) from exc
+
+
+def _not_retrieved_metrics(ctx, archived, sought_keys) -> tuple[int | None, bool]:
     """``reports_not_retrieved_db`` 与 ``certain``（D1-13 / 任务书 §3.6）。
 
     ``sought_keys`` = 初筛 sought 集合（include/maybe）。已归档报告从拟获取集合
@@ -189,25 +208,14 @@ def _not_retrieved_metrics(ctx, sought_keys) -> tuple[int | None, bool]:
     派生依赖迁移 15 的 ``review_report_retrieval``——表不存在/库打不开 → 如实
     返回 ``(None, False)``（从未记录，不伪零、不 500）。
     """
-    scope = {str(key) for key in (sought_keys or ())}
+    scope = {str(key) for key in (sought_keys or ())} - set(archived or ())
     if not scope:
         return None, False
-    try:
-        from coscreen import review_corrections as corrections
-        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
-            try:
-                archived = corrections.archived_report_keys(conn)
-            except sqlite3.DatabaseError:
-                archived = set()
-            scope -= archived
-            if not scope:
-                return None, False
-            if not workflow.has_table(conn, 'review_report_retrieval'):
-                return None, False
-            rows = conn.execute(
-                'SELECT report_id,status FROM review_report_retrieval').fetchall()
-    except (sqlite3.DatabaseError, OSError):
-        return None, False
+    with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+        if not workflow.has_table(conn, 'review_report_retrieval'):
+            return None, False
+        rows = conn.execute(
+            'SELECT report_id,status FROM review_report_retrieval').fetchall()
     recorded = {str(row[0]): row[1] for row in rows if str(row[0]) in scope}
     if not recorded:
         return None, False
@@ -280,6 +288,13 @@ def summary(ctx, mode: str, runtime=None) -> dict:
         second, second_unresolved = outcomes(ctx, 'stage2', mode)
     first = {k:v for k,v in first.items() if k in active_keys}
     sought = {k for k,v in first.items() if v['decision'] in {'include','maybe'}}
+    # D1-72 / 任务书 §3.6：已归档报告不在「拟获取」集合里。同一拟获取集合派生的
+    # 旧字段一律随之排除（逐个列出）：reports_sought_db、reports_sought_other、
+    # reports_assessed_db、reports_assessed_other、reports_not_retrieved_db（分母），
+    # 以及由 second→included 派生的 reports_of_included_studies / studies_included。
+    # 归档键读失败 → 503（D1-32），不静默放行。
+    archived_owner = _archived_owner_keys(ctx)
+    sought -= archived_owner
     second = {k:v for k,v in second.items() if k in sought}
     included = {k for k,v in second.items() if v['decision']=='include'}
     full_pending = sum(v['decision']=='maybe' for v in second.values())
@@ -293,7 +308,8 @@ def summary(ctx, mode: str, runtime=None) -> dict:
     # 拟获取集合 = 初筛 sought 键（include/maybe）**排除已归档**（D1-72）。
     # 从未记录 → None（不伪零）；部分记录 → 计数 + certain=false；全部记录 →
     # 计数 + certain=true。派生失败（库只读打不开/缺表）按「从未记录」如实降级。
-    not_retrieved, not_retrieved_certain = _not_retrieved_metrics(ctx, sought)
+    not_retrieved, not_retrieved_certain = _not_retrieved_metrics(
+        ctx, archived_owner, sought)
     if team_projection is not None:
         # P22：投影侧诊断如实上抛（来源坏/意见不全不伪空、不排除）。
         if team_projection['counts']['unavailable']:

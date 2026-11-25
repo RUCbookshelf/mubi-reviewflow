@@ -867,10 +867,10 @@ async def _collaboration_owner_unavailable_handler(
     )
 
 
-#: D1-49(a)ï¼409 æ¢å¤æå¼ï¼åä¸æ¥åè·¨ä¸¤ç ç©¶ï¼ã
+#: D1-49(a)：409 恢复指引（同一报告跨两研究）。
 _SAME_REPORT_GUIDANCE = (
-    "è¯¥æ¥åå¯¹è¿ä¸¤é¡¹ç ç©¶é½å£°æäº"
-    "ç¬ç«å­ç ç©¶ï¼sample_scope.independence=independentï¼æå½å°åä¸é¡¹ç ç©¶åååå¹¶ã")
+    "该报告对这两项研究都声明了"
+    "独立子研究（sample_scope.independence=independent）或归到同一研究后再合并。")
 
 #: D1-49(b)：409 恢复指引（前端按 detail.code 国际化，guidance 为默认文案）。
 _DEPENDENT_INPUTS_GUIDANCE = (

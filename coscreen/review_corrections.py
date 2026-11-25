@@ -45,7 +45,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from coscreen import review_identity as identity
@@ -984,12 +984,14 @@ def _validate_retrieval_options(options: dict) -> None:
         if not isinstance(attempt, str) or not attempt.strip():
             raise CommandError(422, 'invalid_command', {'field': 'attempt_date'})
         try:
-            # 只接受日期（``YYYY-MM-DD``）；带时间的 ISO 字符串同样可解析，但
-            # 契约只说「ISO 8601 日期」，超出部分按原样存储不影响判定。
-            datetime.fromisoformat(attempt.strip())
+            # 契约 §2 只接受「ISO 8601 日期」（``YYYY-MM-DD``）：带时间的
+            # 字符串在此拒绝（``date.fromisoformat`` 不接受 ``T`` 后缀）。
+            parsed = date.fromisoformat(attempt.strip())
         except ValueError as exc:
             raise CommandError(422, 'invalid_command',
                                {'field': 'attempt_date'}) from exc
+        # 入库前归一化为 ``YYYY-MM-DD``（永不写入时间部分）。
+        options['attempt_date'] = parsed.isoformat()
     evidence = options.get('evidence')
     if evidence is not None and not isinstance(evidence, str):
         raise CommandError(422, 'invalid_command', {'field': 'evidence'})
