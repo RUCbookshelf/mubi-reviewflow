@@ -1261,6 +1261,20 @@ class PreviewDetailsGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()["detail"]["code"], "task_read_only")
 
+    # 9) O-1（收尾 R1）：降级任务里**属主**读**别人**的预览 → 409（恢复修前口径）
+    def test9_degraded_owner_reading_foreign_preview_is_409(self):
+        self._set_stages_paused(True)
+        foreign = self._insert_preview("pdg-rec", "withdraw")
+        task_json = Path(self.info.dir) / "task.json"
+        original = task_json.read_bytes()
+        task_json.write_text("{not json", encoding="utf-8")
+        try:
+            response = self._details("pdg-own", foreign)
+        finally:
+            task_json.write_bytes(original)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "task_read_only")
+
     # -- 直插预览行（API 不让他创建这类预览的场合） ----------------------
     def _insert_preview(self, name: str, kind: str) -> str:
         preview_id = "pdg-" + uuid.uuid4().hex[:10]
@@ -1280,6 +1294,47 @@ class PreviewDetailsGateTests(unittest.TestCase):
                 "object_kind,object_id,effect,label) VALUES(?,1,'report','R1','keep','')",
                 (preview_id,))
         return preview_id
+
+
+class PersonalRoleGatePinTests(UserMixin, unittest.TestCase):
+    """W-1（复审应修）：``_require_study_role`` 个人任务分支的钉子。
+
+    HTTP 层造不出「个人任务里的非属主参与者」（``_context`` 的可见性/参与者
+    判定先拒），所以用白盒：属主自己创建一份研究图预览，调用 details 时把上下文
+    的 ``can_manage`` 置 False（``dataclasses.replace`` 只改这一个字段，其余——
+    含 ``task_kind='personal'``——不变），断言 details → 403 ``forbidden``。
+
+    这钉的是「``_require_study_role`` 的个人分支真的会拒」——若将来 ``_context``
+    的参与者判定顺序调整、这条路径变得可达，本用例仍要求它 403。
+    """
+
+    def test_personal_owner_preview_with_can_manage_false_is_forbidden(self):
+        import dataclasses
+        from unittest import mock
+
+        task_id, base, db = self.new_task("w1")
+        analysis.save_study(db, "S1", "Study 1", ["R1"])
+        self.migrate(db)
+        preview = self.preview(base, {
+            "kind": "edit_study_links", "scope": {"study_id": "S1"},
+            "options": {"add": [{"report_id": "R2", "role": "supplementary"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+
+        runtime = main_mod.app.state.review_workflow
+        original_context = runtime.context
+
+        def _context_without_manage(task_id_arg, user_arg):
+            ctx = original_context(task_id_arg, user_arg)
+            self.assertEqual(ctx.task_kind, "personal", ctx.task_kind)
+            self.assertTrue(ctx.can_manage, "夹具前提：属主即管理者")
+            return dataclasses.replace(ctx, can_manage=False)
+
+        endpoint = (f"{base}/review-corrections/preview/{body['preview_id']}/details")
+        with mock.patch.object(runtime, "context", _context_without_manage):
+            response = self.client.get(endpoint, headers=self.headers)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
 
 
 class MemberRunReviewGateTests(unittest.TestCase):

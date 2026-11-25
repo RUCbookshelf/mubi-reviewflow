@@ -489,6 +489,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         cursor: str | None = Query(default=None),
                         user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
+        # O-1（INT-D 收尾 R1）：降级任务 -> 409 先于取预览行，**对所有调用者**生效
+        # （含读别人 / 不存在的预览）——恢复修前「降级任务一律先 409」的旧口径。
+        if ctx.info.degraded:
+            raise _error(409, 'task_read_only', {})
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 row = conn.execute(
