@@ -1,6 +1,6 @@
 # 场景 10 · 字段来源与撤回
 
-起始状态（交付态）：同一份报告从两个库导入（两条来源行），两库在期刊名 / 摘要 / 网址上取值不同；留 B 库那条可撤回。**人工修订的识别靠值比对，界面上暂时没有编辑入口**。
+起始状态（交付态）：同一份报告从两个库导入（两条来源行），两库在期刊名 / 摘要 / 网址上取值不同；**起始状态任务上 B 库那条仍可撤回**（未提交、未恢复）。撤回 → 提交 → 恢复的完整链在演示任务与样例里，`fields_restored` 等回执字段不要在起始任务上找。**人工修订的识别靠值比对，界面上暂时没有编辑入口**。
 
 本目录的记录来自**另建的演示任务**（任务名带「演示」）；上面描述的是 `--data-dir` 里的起始状态任务，两者互不影响。
 
@@ -31,7 +31,7 @@
 - `b_row_withdrawable`: `true`
 - `b_row_withdrawable_again`: `true`
 - `capabilities_fields_needs_review`: `[]`
-- `detail_items`: `[{"seq": 1, "object_kind": "report", "object_id": "FA1", "effect": "keep", "label": ""}, {"seq": 2, "object_kind": "occurrence", "object_id": "occ-b9c26b490d469c06f7a0dd33", "effect": "withdraw", "label": "not_identified"}, {"seq": 3, "object_kind": "field", "object_id": "FA1/url", "effect": "recompute", "label": "https://example.test/field-b → "}]`
+- `detail_items`: `[{"seq": 1, "object_kind": "report", "object_id": "FA1", "effect": "keep", "label": ""}, {"seq": 2, "object_kind": "occurrence", "object_id": "occ-ea61926fb3f843433a29fd54", "effect": "withdraw", "label": "not_identified"}, {"seq": 3, "object_kind": "field", "object_id": "FA1/url", "effect": "recompute", "label": "https://example.test/field-b → "}]`
 - `details_total`: `3`
 - `field_rows`: `[{"object_kind": "field", "object_id": "FA1/url", "effect": "recompute", "label": "https://example.test/field-b → "}]`
 - `fields_kept_manual`: `0`
@@ -57,9 +57,11 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景10字段来源与撤回field-provenance-5022`
+- 任务 id: `场景10字段来源与撤回field-provenance-697f`
 - 任务名: `场景10 字段来源与撤回`
 - 脚本实测：`{"b_row_withdrawable": true, "capabilities_fields_needs_review": [], "details_total": 3, "field_rows": [{"effect": "recompute", "label": "https://example.test/field-b → ", "object_id": "FA1/url", "object_kind": "field"}], "fields_kept_manual": 0, "fields_kept_no_source": 0, "fields_needs_review": 0, "fields_recomputed": 1, "preview_can_commit": true, "preview_issues": [], "report_key": "FA1"}`
+
+**起始状态任务没有「已撤回」这一步**：`--data-dir` 里的场景 10 任务停在「B 库那条来源行可以撤回」（预览可提交）。完整的「撤回 → 提交 → 恢复」链录在**演示任务**上（本目录的 JSON），`fields_restored` / `field_changes` / `fields_restore_conflicts` 这些回执字段只出现在演示任务与样例里，**不要在起始状态任务上找**。
 
 **人工修订没有界面入口**：后端没有编辑题录字段的接口，本脚本也不直接改库。样例里「字段被重算」来自撤掉 B 库来源行（该字段的值只由它提供），不是人工编辑；人工修订的识别依据是值比对。
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

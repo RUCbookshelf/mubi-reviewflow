@@ -3,7 +3,7 @@
   "action": "import-library-a-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/import",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "a2c814b363ac47bba160ca711fe30123",
+      "id": "2a443979ef6e4f009d2a8e19ac96e188",
       "owner_id": "1",
-      "history_id": "eca8e4d405fb4df5b0a1aaf4cc9f1044",
+      "history_id": "61adfd0341604aa5828cbc91929c4c6c",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:41.987773+00:00",
-      "batch_id": "a2c814b363ac47bba160ca711fe30123",
+      "created_at": "2026-11-25T14:56:22.120011+00:00",
+      "batch_id": "2a443979ef6e4f009d2a8e19ac96e188",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "library-a.ris",
           "digest": "994584e0dc441f0cd43bce59556d4ad5b9aecdc746bc3324ba14fac2e534a1eb",
           "source_id": "6ed34931-94cb-5ba3-885f-aae43042b840",
-          "file_id": "93fb938f3162af289c356a85366329d6",
+          "file_id": "aae2a6febbad4eca3b36b8e62aa3a5e5",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 1,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 1,
-      "import_id": "eca8e4d405fb4df5b0a1aaf4cc9f1044",
+      "import_id": "61adfd0341604aa5828cbc91929c4c6c",
       "policy_version": 4,
       "progress": {
         "total": 1,

@@ -3,7 +3,7 @@
   "action": "set-source-type-merged-2-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景04历史误并待拆split-演示-9206/sources/1aea0365-1954-5b7c-913b-a34795fc0e3b",
+    "path": "/api/tasks/场景04历史误并待拆split-演示-0ec3/sources/1aea0365-1954-5b7c-913b-a34795fc0e3b",
     "query": {},
     "headers": {},
     "body": {

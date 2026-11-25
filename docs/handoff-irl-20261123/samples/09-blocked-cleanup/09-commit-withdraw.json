@@ -3,14 +3,14 @@
   "action": "commit-withdraw",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/review-corrections/commit",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-5daa/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-9"
     },
     "body": {
-      "preview_id": "p-4e42369b94b34d4c9ea6",
-      "context_version": "v2.7.6.538576c7e08088f3a720b461"
+      "preview_id": "p-17584b43759c463c98cd",
+      "context_version": "v2.7.6.dfaaaaaa0944ee68189e569d"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-c498e36b2ce24a65b057",
+      "operation_id": "op-baf3b9da68cb4daf8496",
       "kind": "withdraw",
       "status": "completed",
-      "context_version": "v2.7.6.538576c7e08088f3a720b461",
-      "created_at": "2026-11-25T14:17:40.835180+00:00",
+      "context_version": "v2.7.6.dfaaaaaa0944ee68189e569d",
+      "created_at": "2026-11-25T14:56:21.269748+00:00",
       "counts": {
         "files": 1,
         "occurrences": 1,
@@ -44,7 +44,7 @@
         "analysis_runs_incomplete": false
       },
       "affected_batch_ids": [
-        "13bc34c98da442699cdae678be8d9c0a"
+        "8376d07ebaa541d48c3e8d50d81f97c6"
       ],
       "created_report_ids": [],
       "created_study_ids": [],

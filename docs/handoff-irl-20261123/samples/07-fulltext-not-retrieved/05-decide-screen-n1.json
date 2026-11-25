@@ -3,7 +3,7 @@
   "action": "decide-screen-n1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/decisions",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-c0dc/decisions",
     "query": {},
     "headers": {},
     "body": {

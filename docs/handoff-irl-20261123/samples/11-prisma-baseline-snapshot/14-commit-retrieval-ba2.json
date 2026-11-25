@@ -3,14 +3,14 @@
   "action": "commit-retrieval-ba2",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/review-corrections/commit",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-11-retr-ba2"
     },
     "body": {
-      "preview_id": "p-e0bf3a26fff94dd59e60",
-      "context_version": "v2.9.11.3c19379a8f3c9e2dec88b497"
+      "preview_id": "p-fe30a20cf2c644f68509",
+      "context_version": "v2.9.11.61389ab382f991b07fcfad94"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-ee53096c4e304067be72",
+      "operation_id": "op-a9c96394a61c431880ff",
       "kind": "set_retrieval",
       "status": "completed",
-      "context_version": "v2.9.11.3c19379a8f3c9e2dec88b497",
-      "created_at": "2026-11-25T14:17:47.308716+00:00",
+      "context_version": "v2.9.11.61389ab382f991b07fcfad94",
+      "created_at": "2026-11-25T14:56:26.460449+00:00",
       "counts": {
         "reports": 1,
         "analysis_runs": 0,

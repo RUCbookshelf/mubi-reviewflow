@@ -3,14 +3,14 @@
   "action": "commit-withdraw",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/commit",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-10"
     },
     "body": {
-      "preview_id": "p-41b910ca30324cba93fb",
-      "context_version": "v2.8.7.ac50c3ec4004b230e5332150"
+      "preview_id": "p-86613f3072194e019587",
+      "context_version": "v2.8.7.aab60757a4b24b28160ad4bf"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-83a0597f128e44a1be1d",
+      "operation_id": "op-2e16d3fc553b4005ba36",
       "kind": "withdraw",
       "status": "completed",
-      "context_version": "v2.8.7.ac50c3ec4004b230e5332150",
-      "created_at": "2026-11-25T14:17:44.241931+00:00",
+      "context_version": "v2.8.7.aab60757a4b24b28160ad4bf",
+      "created_at": "2026-11-25T14:56:23.911584+00:00",
       "counts": {
         "files": 1,
         "occurrences": 1,
@@ -44,7 +44,7 @@
         "analysis_runs_incomplete": false
       },
       "affected_batch_ids": [
-        "552cc33552db4a01b57366e3086fd2a7"
+        "e524aaeebafa4dddb9031b59f361bf61"
       ],
       "created_report_ids": [],
       "created_study_ids": [],

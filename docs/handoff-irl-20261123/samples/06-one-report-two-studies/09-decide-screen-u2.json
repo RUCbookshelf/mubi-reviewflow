@@ -3,7 +3,7 @@
   "action": "decide-screen-u2",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景06一报告两研究two-studies-演示-b5b2/decisions",
+    "path": "/api/tasks/场景06一报告两研究two-studies-演示-53cc/decisions",
     "query": {},
     "headers": {},
     "body": {

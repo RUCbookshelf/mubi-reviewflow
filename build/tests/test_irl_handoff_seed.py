@@ -346,6 +346,43 @@ class HandoffSeedTests(unittest.TestCase):
         self.assertEqual(unseen[:10], [],
                          "样例步骤不是真实 API 操作：%s" % unseen[:10])
 
+    def test_task2_bundle_samples_expose_text_members(self):
+        """包下载步必须记录包内清单 + 文本成员原文（不能只留有损的字节流）。"""
+        folder = self._SHARED["samples"] / "20-task2-reproduction"
+        self.assertTrue(folder.is_dir(), folder)
+        files = sorted(folder.glob("*.json"))
+        bundle = None
+        for path in files:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            body = payload["response"].get("body")
+            if isinstance(body, dict) and "bundle_files" in body:
+                bundle = body
+                break
+        self.assertIsNotNone(bundle, "没有找到包下载步（bundle_files 不在任何响应体里）")
+        # 包内清单：成员名 + 未压缩大小
+        self.assertTrue(bundle["bundle_files"], bundle["bundle_files"])
+        for entry in bundle["bundle_files"]:
+            self.assertIn("name", entry, entry)
+            self.assertIn("uncompressed_bytes", entry, entry)
+            self.assertGreater(entry["uncompressed_bytes"], 0, entry)
+        # 文本成员原文：至少这四份
+        texts = bundle["text_members"]
+        for member in ("manifest.json", "specification.json", "README.md",
+                       "run_analysis.R"):
+            found = [name for name in texts if name.endswith(member)]
+            self.assertTrue(found, "%s 原文缺失：%s" % (member, sorted(texts)))
+        # manifest.json 原文里 review 块四个字段都在
+        manifest = json.loads(next(value for name, value in texts.items()
+                                   if name.endswith("manifest.json")))
+        review = manifest.get("review")
+        self.assertIsInstance(review, dict, manifest)
+        for key in ("review_status", "review_reason", "review_marked_at",
+                    "input_pending_review"):
+            self.assertIn(key, review, sorted(review))
+        # 响应体不再是「字节流按文本」：不含 PNG/PDF 之类的二进制噪声
+        raw = json.dumps(bundle, ensure_ascii=False)
+        self.assertNotIn("\x00", raw)
+
     def test_samples_cover_required_task1_stages(self):
         """覆盖面的最低钉子（任务 1 后补阶段都要有样例）。"""
         samples = self._SHARED["samples"]

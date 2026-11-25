@@ -3,14 +3,14 @@
   "action": "preview-withdraw",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/review-corrections/preview",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-bcea/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "withdraw",
       "scope": {
         "file_ids": [
-          "d69bff7e899d91c9b424ac687806060a"
+          "98af8f07e7f21396d85c495655db7f92"
         ]
       },
       "options": {
@@ -31,9 +31,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-99c4e7686f9f4345bb66",
-      "context_version": "v2.5.4.df3b7a4a6752f4758ccb6318",
-      "expires_at": "2026-11-25T14:32:22.704350+00:00",
+      "preview_id": "p-34c0ae8d1ad046f5a61a",
+      "context_version": "v2.5.4.e43e95b00ee166734e058a71",
+      "expires_at": "2026-11-25T15:11:06.469037+00:00",
       "can_commit": true,
       "kind": "withdraw",
       "counts": {
@@ -63,7 +63,7 @@
         },
         {
           "object_kind": "occurrence",
-          "object_id": "occ-a03ef2fcd6059080e8bb5f1e",
+          "object_id": "occ-7fc2c32219b80efcee758791",
           "effect": "withdraw",
           "label": "screened"
         }

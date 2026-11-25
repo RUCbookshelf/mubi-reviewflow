@@ -3,7 +3,7 @@
   "action": "set-source-type-other-source-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/sources/64e39635-8b01-5fef-9358-34d0e28f7d37",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/sources/64e39635-8b01-5fef-9358-34d0e28f7d37",
     "query": {},
     "headers": {},
     "body": {

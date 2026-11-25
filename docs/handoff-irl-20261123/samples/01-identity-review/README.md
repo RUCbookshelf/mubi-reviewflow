@@ -20,7 +20,7 @@
 ## 演示任务上的实测状态
 
 - `awaiting_identity_review_count`: `1`
-- `batch_b_id`: `"d897c074e46e47868e6d3a10536f1fa5"`
+- `batch_b_id`: `"cf8d6c9c09614713aaaab0284718d201"`
 - `candidate_kinds`: `["identity_conflict"]`
 - `identity_candidate_count`: `1`
 
@@ -31,7 +31,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景01等待身份复核identity-328f`
+- 任务 id: `场景01等待身份复核identity-53ff`
 - 任务名: `场景01 等待身份复核`
-- 脚本实测：`{"awaiting_identity_review_count": 1, "batch_b_id": "c64291330c9f47e583ade19169d6b8de", "candidate_kinds": ["identity_conflict"], "identity_candidate_count": 1}`
+- 脚本实测：`{"awaiting_identity_review_count": 1, "batch_b_id": "358788ebd4334cccba79b99b9c6125ce", "candidate_kinds": ["identity_conflict"], "identity_candidate_count": 1}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

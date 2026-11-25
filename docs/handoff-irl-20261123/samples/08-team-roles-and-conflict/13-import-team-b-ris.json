@@ -3,7 +3,7 @@
   "action": "import-team-b-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/import",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-5ee6/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "7183ecd6189d47fcaca0238cfbb75a25",
+      "id": "082ab4b521b94c27b9fe2b167d938b66",
       "owner_id": "1",
-      "history_id": "138a5b72b6b14cc29a1df060a78dfb50",
+      "history_id": "18438c34d2ee440abe5bdc3883d8da0e",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:37.196007+00:00",
-      "batch_id": "7183ecd6189d47fcaca0238cfbb75a25",
+      "created_at": "2026-11-25T14:56:18.101126+00:00",
+      "batch_id": "082ab4b521b94c27b9fe2b167d938b66",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "team-b.ris",
           "digest": "d91ce094b27568d8c3ed0e65163d3f3b3d28b5d06ddae35dd058af1907a6dd23",
           "source_id": "65c6db2d-f384-5d92-a895-edac3e34469c",
-          "file_id": "2930bc11fc26d3b7d0f5fcd11bcb053d",
+          "file_id": "fda0510c7a7b3245b4d5323a0d91b1a3",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 1,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 1,
-      "import_id": "138a5b72b6b14cc29a1df060a78dfb50",
+      "import_id": "18438c34d2ee440abe5bdc3883d8da0e",
       "policy_version": 5,
       "progress": {
         "total": 2,

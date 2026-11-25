@@ -3,7 +3,7 @@
   "action": "decide-screen-fa1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/decisions",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/decisions",
     "query": {},
     "headers": {},
     "body": {

@@ -16,14 +16,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "task_id": "场景01等待身份复核identity-演示-3bf0",
+      "task_id": "场景01等待身份复核identity-演示-ca28",
       "name": "场景01 等待身份复核（identity-演示）",
       "description": "",
       "screeners": [
         "irl_owner"
       ],
-      "created_at": "2026-11-25T22:17:17",
-      "last_used_at": "2026-11-25T22:17:17",
+      "created_at": "2026-11-25T22:56:02",
+      "last_used_at": "2026-11-25T22:56:02",
       "archived": false,
       "degraded": false,
       "active_screeners_status": "compatibility"

@@ -3,7 +3,7 @@
   "action": "import-merged-2-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景04历史误并待拆split-演示-9206/import",
+    "path": "/api/tasks/场景04历史误并待拆split-演示-0ec3/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "4125122eb4744ad0a1315c15bd06c24d",
+      "id": "07aeb79e1f304149936ccc81df450ca3",
       "owner_id": "1",
-      "history_id": "e7643b22a300451fb9f8de934ebbc2b6",
+      "history_id": "f270668ad8dd4af39f59b82b89c7d852",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:24.675286+00:00",
-      "batch_id": "4125122eb4744ad0a1315c15bd06c24d",
+      "created_at": "2026-11-25T14:56:07.823401+00:00",
+      "batch_id": "07aeb79e1f304149936ccc81df450ca3",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "merged-2.ris",
           "digest": "0f2f405b6d8fb0277d5c4afe5371a8f864a19ec22d31ade1c420d8d48f6d6b10",
           "source_id": "1aea0365-1954-5b7c-913b-a34795fc0e3b",
-          "file_id": "bf7e2e2aabc3b8cffcf21a8c6ee738a9",
+          "file_id": "30ecc52926e80fd937e02f28f57d84ae",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 0,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 0,
-      "import_id": "e7643b22a300451fb9f8de934ebbc2b6",
+      "import_id": "f270668ad8dd4af39f59b82b89c7d852",
       "policy_version": 5,
       "progress": {
         "total": 1,

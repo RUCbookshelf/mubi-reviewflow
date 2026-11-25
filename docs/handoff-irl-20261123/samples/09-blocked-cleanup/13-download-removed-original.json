@@ -3,7 +3,7 @@
   "action": "download-removed-original",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/import-history/13bc34c98da442699cdae678be8d9c0a/files/0",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-5daa/import-history/8376d07ebaa541d48c3e8d50d81f97c6/files/0",
     "query": {},
     "headers": {},
     "body": null
@@ -17,7 +17,7 @@
       "detail": {
         "code": "original_removed",
         "params": {
-          "batch_id": "13bc34c98da442699cdae678be8d9c0a",
+          "batch_id": "8376d07ebaa541d48c3e8d50d81f97c6",
           "file_id": 0
         }
       }

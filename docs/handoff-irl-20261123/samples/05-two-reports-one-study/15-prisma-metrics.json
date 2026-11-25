@@ -3,7 +3,7 @@
   "action": "prisma-metrics",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景05两报告一研究one-study-演示-9f57/prisma-metrics",
+    "path": "/api/tasks/场景05两报告一研究one-study-演示-4f00/prisma-metrics",
     "query": {},
     "headers": {},
     "body": null
@@ -84,7 +84,7 @@
         "left": 2,
         "right": 2
       },
-      "context_version": "v2.8.8.220d40c1f68f166d7fbba742",
+      "context_version": "v2.8.8.565df86f2765427adc609983",
       "snapshot_id": null,
       "review_status": "requires_review",
       "cells": [
@@ -360,7 +360,7 @@
         }
       ],
       "study_ids": [
-        "study-236e34669521"
+        "study-68953a13104e"
       ],
       "report_ids": [
         "T1",

@@ -3,7 +3,7 @@
   "action": "capabilities",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/review-corrections/capabilities",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/review-corrections/capabilities",
     "query": {},
     "headers": {},
     "body": null
@@ -15,7 +15,7 @@
     },
     "body": {
       "contract_version": 1,
-      "context_version": "v2.16.18.b528de7c6b8c2f091d477767",
+      "context_version": "v2.16.18.d7730c390bdcfaefd823ab25",
       "task_read_only": false,
       "can_manage": true,
       "can_read": true,

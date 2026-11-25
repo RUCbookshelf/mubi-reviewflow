@@ -29,7 +29,7 @@
 - `reports_archived`: `1`
 - `restore_occurrences`: `1`
 - `restore_reports_restored`: `1`
-- `withdraw_operation_id`: `"op-06c73fe7882d4bffb2ab"`
+- `withdraw_operation_id`: `"op-2ba20acc2e86432ca49f"`
 
 参考口令 / 下一步：在更正历史里找到这次撤回，点恢复，数字回到撤回前。
 
@@ -38,7 +38,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景03撤回后恢复restore-86df`
+- 任务 id: `场景03撤回后恢复restore-c1d7`
 - 任务名: `场景03 撤回后恢复`
-- 脚本实测：`{"operation_count": 1, "report_archived": true, "reports_archived": 1, "withdraw_operation_id": "op-fbdf441cd3af4b509b50"}`
+- 脚本实测：`{"operation_count": 1, "report_archived": true, "reports_archived": 1, "withdraw_operation_id": "op-5994b46a07d44a2b9847"}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

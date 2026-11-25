@@ -3,7 +3,7 @@
   "action": "import-search-b-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/import",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "4740a9d27f394abeb98e3cf354931773",
+      "id": "d37482b78d9c4850a8f73a125d13d955",
       "owner_id": "1",
-      "history_id": "72e2eedc8ae14c08af979c186d78cf6a",
+      "history_id": "8c592671424c46dda80fd94c78718df7",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:45.572475+00:00",
-      "batch_id": "4740a9d27f394abeb98e3cf354931773",
+      "created_at": "2026-11-25T14:56:25.011015+00:00",
+      "batch_id": "d37482b78d9c4850a8f73a125d13d955",
       "staged": false,
       "raw_source_records": 2,
       "input_rows": 2,
@@ -55,7 +55,7 @@
           "filename": "search-b.ris",
           "digest": "b5bb9e9dbb9826d9539b09764a205403fc6c722327914e1aab43a34f50ae577a",
           "source_id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
-          "file_id": "cb48231607dd7321d63573b0f5e92675",
+          "file_id": "65a1de4ffcf226b2a106d5a944e34cd0",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 0,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 2,
       "unique_after_exact_dedup": 0,
-      "import_id": "72e2eedc8ae14c08af979c186d78cf6a",
+      "import_id": "8c592671424c46dda80fd94c78718df7",
       "policy_version": 5,
       "progress": {
         "total": 3,

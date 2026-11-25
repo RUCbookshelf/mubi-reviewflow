@@ -3,7 +3,7 @@
   "action": "set-source-type-library-b-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/sources/62b96a2f-5362-55c8-a44f-e07e6314031c",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/sources/62b96a2f-5362-55c8-a44f-e07e6314031c",
     "query": {},
     "headers": {},
     "body": {
