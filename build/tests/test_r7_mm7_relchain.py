@@ -712,6 +712,44 @@ def test_mm7_05_frontend_healthy_tree_prints_success_urls(tmp_path):
     assert "Frontend: http://localhost:8614" in proc.stdout
 
 
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.parametrize(("failed_service", "exit_status"), [("backend", 7), ("frontend", 9)])
+def test_mm7_05_frontend_start_propagates_child_failure(tmp_path, failed_service, exit_status):
+    tree = tmp_path / "tree"
+    _write_tree(tree, {
+        "build/requirements-app.txt": "fastapi>=0.110\n",
+        "custom_frontend/index.html": "<html></html>\n",
+    })
+    _stub(tree, ".venv/bin/python", SLEEP_STUB)
+    _stub(tree, ".venv/bin/pip", PIP_STUB)
+    stalled = """#!/bin/sh
+trap 'touch peer.stopped; exit 0' TERM
+touch peer.ready
+remaining=30
+while [ "$remaining" -gt 0 ]; do
+    sleep 0.1
+    remaining=$((remaining - 1))
+done
+"""
+    fail = f"""#!/bin/sh
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -f peer.ready ]; then exit {exit_status}; fi
+    sleep 0.1
+done
+exit 99
+"""
+    path_stub = tmp_path / "pathstubs"
+    _stub(tree, ".venv/bin/uvicorn", fail if failed_service == "backend" else stalled)
+    _stub(path_stub, "python3", fail if failed_service == "frontend" else stalled)
+    script = tree / "custom_frontend/start.sh"
+    shutil.copyfile(REPO / "custom_frontend/start.sh", script)
+
+    proc = _run_script(script, tree, {"PATH": str(path_stub) + os.pathsep + os.environ["PATH"]})
+
+    assert proc.returncode == exit_status, proc.stdout + proc.stderr
+    assert (tree / "peer.stopped").is_file(), proc.stdout + proc.stderr
+
+
 # --------------------------------------------------------------------------- MM9-01
 
 def test_mm9_01_release_yml_provisions_the_playwright_browser_runtime():
