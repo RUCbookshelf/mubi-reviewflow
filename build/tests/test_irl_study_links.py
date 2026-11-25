@@ -708,14 +708,18 @@ class HttpMigrationTests(UserMixin, unittest.TestCase):
 
 
 class LegacyContextVersionTests(UserMixin, unittest.TestCase):
-    """D1-60：legacy（无属主记录）任务首次读取 200，``context_version`` 为 null。
+    """D1-60：legacy（无属主记录）任务首次读取不得 500，``context_version`` 口径按模式。
 
-    桌面模式（套件不设 ``REVIEWFLOW_MODE``）下，只有 ``task.json`` 的 legacy
-    任务第一次 ``GET /analysis/studies`` 时筛选库尚不存在：``context()``
-    legacy 分支不建库，``_connect`` 只建分析域 schema（无 ``workflow_state``）。
-    修前：``context_version`` 抛 ``no such table`` → 全局 500（基线 200）。
-    修后：无工作流状态表如实给 null（此库没有版本追踪），不得 500、不得给
-    静默空串；有属主的正常任务照旧给不透明串。
+    **本文件不设 ``REVIEWFLOW_MODE``**（续作 §3）：整目录跑时本文件可能处在前
+    序模块留下的 server 模式下。产品在 server 模式下对 legacy（无协作属主
+    记录）任务的写入 / 协作类请求一律 409 fail-closed
+    ``collaboration_owner_unset``（``main.py`` 的全局闸门）；desktop 模式下这类
+    任务照旧可读。两种模式共同的硬不变量是**绝不 5xx**。
+
+    desktop：只有 ``task.json`` 的 legacy 任务第一次 ``GET /analysis/studies``
+    时筛选库尚不存在：``context()`` legacy 分支不建库、``_connect`` 只建分析域
+    schema（无 ``workflow_state``）→ ``context_version`` 如实 null（修前抛
+    ``no such table`` → 500；不得给静默空串）。
     """
 
     @classmethod
@@ -728,6 +732,18 @@ class LegacyContextVersionTests(UserMixin, unittest.TestCase):
     def tearDownClass(cls):
         cls.client.__exit__(None, None, None)
         gc.collect()
+
+    @staticmethod
+    def _server_mode() -> bool:
+        return os.environ.get("REVIEWFLOW_MODE") == "server"
+
+    def assert_legacy_read_blocked_by_mode(self, response) -> None:
+        """server 下 legacy 任务被协作属主闸门拦成 409；绝不 5xx。"""
+        self.assertLess(response.status_code, 500, response.text)
+        if self._server_mode():
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["error_code"],
+                             "collaboration_owner_unset", response.text)
 
     def _legacy_task(self) -> str:
         task_id = "legacy-" + uuid.uuid4().hex[:8]
@@ -742,17 +758,26 @@ class LegacyContextVersionTests(UserMixin, unittest.TestCase):
         task_id = self._legacy_task()
         headers = self.account["headers"]
         first = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
-        self.assertEqual(first.status_code, 200, first.text)
-        self.assertIsNone(first.json()["context_version"],
-                          "无工作流状态表必须如实给 null（不是空串）")
-        self.assertEqual(first.json()["studies"], [])
+        self.assert_legacy_read_blocked_by_mode(first)
+        if not self._server_mode():
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertIsNone(first.json()["context_version"],
+                              "无工作流状态表必须如实给 null（不是空串）")
+            self.assertEqual(first.json()["studies"], [])
         second = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
-        self.assertEqual(second.status_code, 200, second.text)
+        self.assertLess(second.status_code, 500, second.text)
+        if not self._server_mode():
+            self.assertEqual(second.status_code, 200, second.text)
 
     def test_null_context_becomes_opaque_after_workflow_migrate(self):
         task_id = self._legacy_task()
         headers = self.account["headers"]
         first = self.client.get(f"/api/tasks/{task_id}/analysis/studies", headers=headers)
+        self.assert_legacy_read_blocked_by_mode(first)
+        if self._server_mode():
+            # server 下同一闸门先拦，走不到 migrate 前后对照；共同不变量
+            # （绝不 5xx + 409 collaboration_owner_unset）已由上一条断言覆盖。
+            return
         self.assertEqual(first.status_code, 200)
         self.assertIsNone(first.json()["context_version"])
         store_mod.migrate(str(Path(main_mod.DATA_DIR) / "tasks" / task_id /
