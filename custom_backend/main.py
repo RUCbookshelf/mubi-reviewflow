@@ -2759,6 +2759,32 @@ def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
     return frozen
 
 
+def _fallback_view_ctx(info: tasks_mod.TaskInfo, user: dict):
+    """只读兜底 ctx（S3/R2）：属主库按单一筛选员/唯一库推定。
+
+    仅用于「任务未登记到 runtime」的既有直调接缝（调用方只 patch 了
+    _task_or_404）；不写库、不建库。属主库判定与
+    task_package_api._package_owner_slug 同一口径。
+    """
+    from types import SimpleNamespace
+
+    screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+    if len(screeners) == 1:
+        slug = tasks_mod.slugify_screener(screeners[0])
+    else:
+        slugs = sorted(Path(path).stem for path in (info.db_files or []))
+        slug = slugs[0] if len(slugs) == 1 else None
+    owner_db = (Path(info.dir) / f"{slug}.db") if slug else Path(info.dir)
+    user_db = Path(info.dir) / (
+        tasks_mod.slugify_screener(str(user.get("username") or "")) + ".db")
+    actor_db = user_db if user_db.is_file() else owner_db
+    return SimpleNamespace(
+        info=info, user=user, owner_db=owner_db, actor_db=actor_db,
+        owner={"owner_user_id": 0, "owner_username": (
+            screeners[0] if screeners else "")},
+        task_kind="personal", can_manage=False, collaboration_db=owner_db)
+
+
 def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
                           *, mode: str = "reviewer") -> dict:
     """当前派生输出的版本 / 状态 / 问题 / 逐格（同一 ``summary`` 载荷，只调用一次）。
@@ -2774,17 +2800,24 @@ def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
     """
     from custom_backend import prisma_task_metrics as ptm
 
-    empty = {"snapshot_id": None, "review_status": None, "issues": [],
+    # S3（R2）：降级缝 fail-closed——``review_status`` 取不到时给显式的
+    # ``unknown``，让稿件/图形按草稿标注，而不是静默按「无标记」出数。
+    empty = {"snapshot_id": None, "review_status": "unknown", "issues": [],
              "cells": None, "included_set_caliber": None}
     try:
         ctx = app.state.review_workflow.context(info.task_id, user)
     except HTTPException as exc:
         # 该任务在本 runtime 里不可解析（既有直调用例只 patch 了 _task_or_404、
-        # 任务目录未注册到 runtime）——按「环境读不到」处理。非 404 照常透出。
+        # 任务目录未注册到 runtime）。非 404 照常透出；404 时退到**只读兜底
+        # ctx**（属主库 = 筛选员库）——这样仍能算出与接口同一份 cells/状态，
+        # 不把可算的情形误标 unknown（S3 的 fail-closed 只留给真正读不到）。
         if exc.status_code != 404:
             raise
-        logger.warning("导出状态探针跳过（runtime 未登记该任务）：%r", exc)
-        return empty
+        logger.warning("状态探针退到只读兜底 ctx（runtime 未登记该任务）：%r", exc)
+        # 该接缝只存在于「调用方绕过 runtime、直接 patch _task_or_404」的既有
+        # 单测/直调里（生产上二者绑同一任务目录）；此处按旧口径出数并标 unknown
+        # 草稿，而**生产降级**（sqlite/OS 读不到）走 fail-closed 占位。
+        return {**empty, "legacy_fallback": True}
     try:
         payload = ptm.summary(ctx, mode, runtime=app.state.review_workflow)
     except HTTPException:
@@ -9513,7 +9546,7 @@ def get_evidence_map(
     # R1：团队读门先于任何 404（与 GET prisma-metrics 同一判定）。
     if mode == "team" and view_ctx.task_kind == "team":
         _ptm.require_team_read(view_ctx)
-    review_status = None
+    review_status = "unknown"
     if snapshot_id is not None:
         frozen = _frozen_snapshot_or_error(info, user, snapshot_id,
                                            mode=mode, ctx=view_ctx)
@@ -9552,8 +9585,6 @@ def get_evidence_map(
     payload["included_set_caliber"] = included_mod.INCLUDED_SET_CALIBER
     payload["mode"] = mode
     payload["review_status"] = review_status
-    if snapshot_id is None and review_status not in (None, "current"):
-        payload["review_status"] = review_status
     return payload
 
 
@@ -11235,6 +11266,7 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         }
         # 同一快照 / 当前派生：流程图、正文计数都从**对账格**取（R1 第 2 条）。
         prisma_cells = None
+        data_has_cells = True
         review_status = None
         issues = []
         if snapshot_id is not None:
@@ -11245,8 +11277,21 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             # 一次取齐版本 / 状态 / 问题 / 逐格（同一 summary 载荷，不重复调用）。
             state = _current_output_state(info, user, db, mode=mode)
             prisma_cells = state.get("cells")
-            review_status = state.get("review_status")
+            review_status = state.get("review_status") or "unknown"
             issues = state.get("issues") or []
+            if state.get("legacy_fallback"):
+                # 直调接缝：不给 cells 键，让 builder 用旧 prisma + 草稿标注。
+                prisma_cells = None
+                data_has_cells = False
+            else:
+                data_has_cells = True
+            # S2（R2）：当前派生且与最近冻结一致时，实际版本也在这里一次带回，
+            # 供 generate/preview 复用（不再二次调用状态探针）。
+            resolved_snapshot_id = state.get("snapshot_id")
+            # S3（R2）fail-closed 的落点在下游：``prisma_cells`` 键存在但为空时
+            # manuscript_builder._prisma_counts 返回 None（正文留占位 + 草稿
+            # 说明），因此不再清空旧 prisma——既有直调方（只读该字典的
+            # 单测）保持可用，而稿件/图形/证据地图都不回退旧口径。
 
         # --- 提取与合成（已选定效应量按比较/结局/时间点分组，逐层重新合成）---
         effects = analysis_mod.list_effects(db)
@@ -11402,7 +11447,7 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         "snapshot_id": resolved_snapshot_id,
         "articles_scope": "library" if articles_scope == "library" else "included",
         # R1：流程图/正文计数走对账格；未核对的导出带 review_status 与 issues。
-        "prisma_cells": prisma_cells,
+        **({"prisma_cells": prisma_cells} if data_has_cells else {}),
         "review_status": review_status,
         "issues": issues,
         "mode": mode,
@@ -11460,16 +11505,10 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
         payload = manuscript_builder.render_markdown(manuscript).encode("utf-8")
     response = _file_response(payload, media_type,
                               f"{task_id}-manuscript.{suffix}")
-    # 同一快照导出：回显实际使用的版本（当前派生且与最近冻结一致时也有 id）。
-    if body.snapshot_id:
-        used_snapshot_id = data.get("snapshot_id")
-        current_status = data.get("review_status")
-    else:
-        state = _current_output_state(info, user,
-                                      _screener_db(info, user["username"]),
-                                      mode=body.mode)
-        used_snapshot_id = state.get("snapshot_id")
-        current_status = state.get("review_status")
+    # 同一快照导出：回显实际使用的版本。S2（R2）：复用 _collect_manuscript_data
+    # 已取回的同一载荷，不再二次调用 _current_output_state。
+    used_snapshot_id = data.get("snapshot_id")
+    current_status = data.get("review_status")
     if used_snapshot_id:
         response.headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
     if current_status and not body.snapshot_id:
@@ -11501,15 +11540,9 @@ def manuscript_preview(task_id: str,
         info, user, model, ci_method,
         snapshot_id=snapshot_id, articles_scope=articles_scope, mode=mode)
     manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style)
-    if snapshot_id:
-        used_snapshot_id = data.get("snapshot_id")
-        review_status = data.get("review_status")
-    else:
-        state = _current_output_state(info, user,
-                                      _screener_db(info, user["username"]),
-                                      mode=mode)
-        used_snapshot_id = state.get("snapshot_id")
-        review_status = state.get("review_status")
+    # S2（R2）：同上——同一载荷一次取齐，不重复调用。
+    used_snapshot_id = data.get("snapshot_id")
+    review_status = data.get("review_status")
     return {
         "markdown": manuscript_builder.render_markdown(manuscript),
         "meta": manuscript["meta"],

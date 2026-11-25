@@ -537,7 +537,10 @@ def prisma_counts_from_cells(cells_payload) -> dict:
     identified = total("records_identified.db_registry",
                        "records_identified.other_sources",
                        "records_identified.unclassified")
-    duplicates = value("duplicates_removed.db_registry")
+    # S1（R2）：B4a R2（D1-83）后 ``duplicates_removed.other_sources`` 会给实数，
+    # 指标页的去重合计是两分支之和；图必须同口径，否则多来源重复越多偏差越大。
+    duplicates = total("duplicates_removed.db_registry",
+                       "duplicates_removed.other_sources")
     assessed = total("reports_assessed.db_registry",
                      "reports_assessed.other_sources")
     unclassified = value("records_identified.unclassified") or 0
@@ -773,6 +776,11 @@ def _prisma_counts(data: dict) -> dict | None:
     cells = data.get("prisma_cells")
     if isinstance(cells, list) and cells:
         return prisma_counts_from_cells(cells)
+    if "prisma_cells" in data:
+        # S3（R2）fail-closed：调用方**给过** cells 但为空（状态/逐格取不到）时
+        # 不得回退旧 ``fields`` 口径——否则正文数字与图/指标页不一致，且不带草稿
+        # 标注。旧调用方完全不传 ``prisma_cells`` 键（只给 ``prisma``）时照旧。
+        return None
     counts = data.get("prisma")
     return counts if isinstance(counts, dict) else None
 
@@ -789,7 +797,13 @@ def _draft_note(data: dict) -> str | None:
 def _section_methods_screening(data: dict) -> dict:
     counts = _prisma_counts(data)
     if not counts:
-        return _missing("from_prisma_flow")
+        # S3（R2）fail-closed：取不到逐格时正文留占位，但仍标草稿（状态未知
+        # 不能被读成「已核对」）。
+        section = _missing("from_prisma_flow")
+        draft = _draft_note(data)
+        if draft:
+            section["paragraphs"] = [draft, *section["paragraphs"]]
+        return section
 
     def shown(key: str) -> str:
         """未知（``null``）在正文里写 unknown，绝不折 0（R1）。"""
@@ -908,7 +922,12 @@ def _section_methods_synthesis(data: dict) -> dict:
 def _section_results_flow(data: dict) -> dict:
     counts = _prisma_counts(data)
     if not counts:
-        return _missing("from_prisma_counts")
+        # S3（R2）：同上——占位 + 草稿说明，不回退旧口径出数。
+        section = _missing("from_prisma_counts")
+        draft = _draft_note(data)
+        if draft:
+            section["paragraphs"] = [draft, *section["paragraphs"]]
+        return section
 
     def cell_value(key: str):
         """表格格：未知写空串（不填 0、不臆造，沿用既有表格约定）。"""

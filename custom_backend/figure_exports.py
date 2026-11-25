@@ -121,18 +121,21 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
             used_snapshot_id = snapshot_id
             review_status = frozen.get("review_status") or "current"
         else:
+            # S3（R2）：与稿件 / 证据地图走同一个状态探针——三处对「状态取不到」
+            # 的行为一致（都容忍并按 ``unknown`` 标草稿），不再让图形直接抛出。
             try:
-                payload = ptm.summary(ctx, mode,
-                                      runtime=app.state.review_workflow)
+                state = main_mod._current_output_state(  # noqa: SLF001
+                    info, user, screener_db(info, user["username"]), mode=mode)
             except HTTPException:
                 raise
-            except sqlite3.DatabaseError as exc:
-                logger.warning("图出口读指标失败（降级 503）：%r", exc)
-                raise main_mod._bad(  # noqa: SLF001
-                    main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
-            counts = prisma_counts_from_cells(payload.get("cells") or [])
-            used_snapshot_id = payload.get("snapshot_id")
-            review_status = payload.get("review_status")
+            cells = state.get("cells")
+            if cells is None:
+                # 未知：不猜数——所有合计都是 null，图里画「—」并标草稿。
+                counts = prisma_counts_from_cells([])
+            else:
+                counts = prisma_counts_from_cells(cells)
+            used_snapshot_id = state.get("snapshot_id")
+            review_status = state.get("review_status") or "unknown"
         draft = snapshot_id is None and review_status not in (None, "current")
         svg = manuscript_builder.prisma_flow_svg(
             counts, draft_status=review_status if draft else None)

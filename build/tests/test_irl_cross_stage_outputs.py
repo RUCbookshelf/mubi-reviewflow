@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import io
 import json
 import os
@@ -45,6 +46,7 @@ from coscreen import db as db_mod  # noqa: E402
 from coscreen import included_reports as included_mod  # noqa: E402
 from coscreen import review_analysis as analysis  # noqa: E402
 from coscreen import review_package_exports as package_exports  # noqa: E402
+from coscreen.included_reports import INCLUDED_SET_CALIBER  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 
@@ -126,6 +128,17 @@ class Helpers(unittest.TestCase):
 
     def user_member(self) -> dict:
         return Helpers._SHARED["member"]
+
+    @staticmethod
+    def _figure_value(svg_bytes: bytes, label: str) -> str:
+        """取出某标签框后面的 ``n = X`` 文本（SVG 结构固定：label 后紧跟值）。"""
+        import re
+        text = svg_bytes.decode("utf-8")
+        texts = re.findall(r"<text[^>]*>([^<]*)</text>", text)
+        for index, item in enumerate(texts):
+            if item.strip() == label:
+                return texts[index + 1].strip()
+        raise AssertionError("label %r not found in figure" % label)
 
     def import_ris(self, base: str, filename: str, entries) -> None:
         payload = "".join(ris("JOUR", title, key, doi=doi)
@@ -770,17 +783,6 @@ class FigureCellsTests(Helpers):
         self.assertEqual(value, "n = 2",
                          "「已筛选」必须等于 cells 两分支之和（db 1 + other 1）")
 
-    @staticmethod
-    def _figure_value(svg_bytes: bytes, label: str) -> str:
-        """取出某标签框后面的 ``n = X`` 文本（SVG 结构固定：label 后紧跟值）。"""
-        import re
-        text = svg_bytes.decode("utf-8")
-        texts = re.findall(r"<text[^>]*>([^<]*)</text>", text)
-        for index, item in enumerate(texts):
-            if item.strip() == label:
-                return texts[index + 1].strip()
-        raise AssertionError("label %r not found in figure" % label)
-
     def test_null_cell_draws_dash_not_zero(self):
         """筛选未完成 → included_reports.all 为 null → 图里是「—」不是 0。"""
         task_id, base, db = self.new_task("r1-fig-null")
@@ -969,6 +971,172 @@ class IncludedSetCaliberTimepointTests(Helpers):
         self.assertEqual(cell_t3, 2)
         self.assertEqual(ids_t3, ["Q1", "Q3"])
 
+
+# ---------------------------------------------------------------------------
+# 整改 R2：去重两分支 / 状态未知 fail-closed / 三个测试缺口
+# ---------------------------------------------------------------------------
+
+class DuplicatesTwoBranchTests(Helpers):
+    """S1：去重两框 = db + other 两分支之和（与指标页合计一致）。"""
+
+    def test_other_source_duplicates_counted_in_figure(self):
+        task_id, base, db = self.new_task("r2-dup")
+        # 库来源内一条重复（同 DOI 两行 → 1 条去重）；其他来源内一条重复
+        # （O1/O2 同 DOI，且该报告的来源全部是 other → 落 other 分支）。
+        self.import_ris(base, "lib.ris",
+                        [("D1", "Duplicate target", "10.dup/d1"),
+                         ("D1", "Duplicate target", "10.dup/d1")])
+        self.import_ris(base, "other.ris",
+                        [("O1", "Other duplicate target", "10.dup/o1"),
+                         ("O2", "Other duplicate target", "10.dup/o1")])
+        self.activate_all(base)
+        self.set_source_type(base, "lib.ris", "database")
+        self.set_source_type(base, "other.ris", "other")
+
+        metrics = self.metrics(base)
+        cells = self.cells(metrics)
+        db_dup = cells["duplicates_removed.db_registry"]["value"]
+        other_dup = cells["duplicates_removed.other_sources"]["value"]
+        self.assertEqual(db_dup, 1, metrics["cells"])
+        self.assertEqual(other_dup, 1, "其他来源命中既有报告的重复行")
+        expected = db_dup + other_dup
+
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertEqual(figure.status_code, 200, figure.text)
+        self.assertEqual(self._figure_value(figure.content, "Duplicate records removed"),
+                         "n = %d" % expected)
+        identified = cells["records_identified.db_registry"]["value"] \
+            + cells["records_identified.other_sources"]["value"] \
+            + cells["records_identified.unclassified"]["value"]
+        self.assertEqual(
+            self._figure_value(figure.content, "Records after duplicates removed"),
+            "n = %d" % (identified - expected))
+
+
+class CaliberFieldTests(Helpers):
+    """or6：GET prisma-metrics 载荷的 included_set_caliber 有用例钉住。"""
+
+    def test_prisma_metrics_carries_caliber(self):
+        task_id, base, db = self.included_fixture("r2-caliber")
+        payload = self.metrics(base)
+        self.assertEqual(payload.get("included_set_caliber"), INCLUDED_SET_CALIBER)
+
+
+class PackageSnapshotHeaderTests(Helpers):
+    """or7：0 快照 → 单数与复数头都不下发；多模式快照 → 复数头下发。"""
+
+    def test_no_snapshot_sends_no_headers(self):
+        task_id, base, db = self.included_fixture("r2-pkg-header0")
+        response = self.client.post(base + "/package/export", headers=self.headers,
+                                    json={"include_pdfs": False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("X-ReviewFlow-Snapshot-Id", response.headers)
+        self.assertNotIn("X-ReviewFlow-Snapshot-Ids", response.headers)
+
+    def test_multi_mode_snapshots_send_plural_header(self):
+        task_id, base, db = self.included_fixture("r2-pkg-header2")
+        frozen = self.freeze(base, "r2-pkg-header2-reviewer")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        reviewer_id = frozen.json()["snapshot_id"]
+        # 团队模式快照：直接在属主库插一行（快照表只追加；本用例只测清单/头）
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute(
+                "INSERT INTO prisma_metric_snapshots(snapshot_id,context_version,"
+                "mode,review_status,cells_json,issues_json,study_ids_json,"
+                "report_ids_json,created_by,created_at,frozen,metrics_json)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,1,'{}')",
+                ("ps-team-r2", "cv", "team", "current", "[]", "[]", None, None,
+                 "u", "2026-01-01T00:00:00"))
+        response = self.client.post(base + "/package/export", headers=self.headers,
+                                    json={"include_pdfs": False})
+        self.assertEqual(response.status_code, 200, response.text)
+        plural = response.headers.get("X-ReviewFlow-Snapshot-Ids")
+        self.assertIsNotNone(plural, "多模式快照时必须下发复数头")
+        self.assertIn(reviewer_id, plural)
+        self.assertIn("ps-team-r2", plural)
+        self.assertNotIn("X-ReviewFlow-Snapshot-Id", response.headers)
+
+
+class Migration18IdempotencyTests(Helpers):
+    """or8：迁移 18 二跑零写入。"""
+
+    def test_migrate_twice_is_noop(self):
+        task_id, base, db = self.included_fixture("r2-mig18")
+        package_exports.migrate(db)
+
+        def state():
+            with closing(sqlite3.connect(str(db))) as conn:
+                versions = sorted(row[0] for row in conn.execute(
+                    "SELECT version FROM workflow_migrations"))
+                exports = conn.execute(
+                    "SELECT COUNT(*) FROM workflow_package_exports").fetchone()[0]
+            digest = hashlib.sha256(Path(db).read_bytes()).hexdigest()
+            return versions, exports, digest
+
+        before = state()
+        self.assertIn(package_exports.PACKAGE_EXPORTS_VERSION, before[0])
+        self.assertEqual(before[1], 0)
+        package_exports.migrate(db)
+        after = state()
+        self.assertEqual(after[0], before[0], "版本行不得重复写入")
+        self.assertEqual(after[1], before[1], "二跑不得写导出记录")
+        self.assertEqual(after[2], before[2], "二跑后库文件字节摘要必须不变")
+
+
+class UnknownStatusFailClosedTests(Helpers):
+    """S3：review_status 取不到 → 按草稿（unknown）标注、流程表不回退旧口径。"""
+
+    def test_unknown_status_manuscript_is_draft_and_no_legacy_fallback(self):
+        from custom_backend import main as main_mod
+        task_id, base, db = self.included_fixture("r2-unknown")
+
+        original = main_mod._current_output_state
+
+        def unavailable(*args, **kwargs):
+            return {"snapshot_id": None, "review_status": None, "issues": [],
+                    "cells": None, "included_set_caliber": None}
+
+        main_mod._current_output_state = unavailable
+        try:
+            preview = self.client.get(base + "/analysis/manuscript/preview",
+                                      headers=self.headers)
+            download = self.client.post(
+                base + "/analysis/manuscript/generate", headers=self.headers,
+                json={"format": "markdown", "sections": ["all"],
+                      "include_figures": False})
+        finally:
+            main_mod._current_output_state = original
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["review_status"], "unknown")
+        self.assertIn("DRAFT", body["markdown"])
+        # 流程表不得回退旧 fields 口径出数（旧口径会给 identified=3 等）
+        self.assertNotIn("| Records identified | 3 |", body["markdown"])
+        self.assertEqual(download.status_code, 200, download.text)
+        self.assertIn("DRAFT", download.text)
+        self.assertEqual(download.headers.get("X-ReviewFlow-Review-Status"),
+                         "unknown")
+
+    def test_unknown_status_figure_is_draft(self):
+        from custom_backend import main as main_mod
+        task_id, base, db = self.included_fixture("r2-unknown-fig")
+        original = main_mod._current_output_state
+
+        def unavailable(*args, **kwargs):
+            return {"snapshot_id": None, "review_status": None, "issues": [],
+                    "cells": None, "included_set_caliber": None}
+
+        main_mod._current_output_state = unavailable
+        try:
+            # 图形出口目前不容忍；改后应容忍并按 unknown 标注（与稿件一致）。
+            figure = self.client.get(base + "/figures/prisma-flow",
+                                     headers=self.headers, params={"format": "svg"})
+        finally:
+            main_mod._current_output_state = original
+        self.assertEqual(figure.status_code, 200, figure.text)
+        self.assertIn(b"DRAFT", figure.content)
+        self.assertEqual(figure.headers.get("X-ReviewFlow-Review-Status"), "unknown")
 
 if __name__ == "__main__":
     unittest.main()

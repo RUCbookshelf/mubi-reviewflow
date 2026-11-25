@@ -6,17 +6,20 @@
   * 同一快照换 mode 请求 → 404（两个方向）；
   * 无权读团队数字的成员 → 403，且先于「快照不存在」的 404。
 
-运行须设 ``REVIEWFLOW_MODE=server``（团队协作与邀请端点只在服务器模式开放）。
+本套件**自设自恢复** ``REVIEWFLOW_MODE=server``（类作用域 patch）；
+不设环境变量单跑也必须通过（S5，R2）。
 """
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -30,7 +33,17 @@ from coscreen.models import Article  # noqa: E402
 
 
 class TeamR1Helpers(base_mod.Helpers):
-    """真实团队任务（与 test_irl_prisma_reconcile.TeamModeTests 同一配方）。"""
+    """真实团队任务（与 test_irl_prisma_reconcile.TeamModeTests 同一配方）。
+
+    S5（R2）：类作用域自设 ``REVIEWFLOW_MODE=server``，用例结束自动恢复——不依赖
+    运行方设环境变量，也不改变任何断言。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(mock.patch.dict(
+            os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
     def team_task(self, name: str, *, reports=("T1", "T2")):
         import importlib
