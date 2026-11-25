@@ -26,7 +26,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -40,6 +39,8 @@ os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 from fastapi.testclient import TestClient  # noqa: E402
 
 from custom_backend import main as main_mod  # noqa: E402
+from coscreen import db as db_mod  # noqa: E402
+from coscreen import fulltext as fulltext_mod  # noqa: E402
 
 from _irl_b4b2_common import Base, ris  # noqa: E402
 
@@ -214,9 +215,28 @@ class SameSecondRewritePinTests(Base):
         return team, base, report, occ2
 
     def test_same_second_rewrite_invalidates_old_preview(self):
+        """同秒改写防线——**不依赖真实时间**（差额复审建议 1）。
+
+        复审在整目录并行负载下三次重放「去掉决定值列」变异都静默退化成跨秒
+        用例（仍绿）。这里改成把产品侧写时间列的函数钉住：``db_mod._now`` 是
+        ``save_decision`` 取 ``updated_at``/``screened_at`` 的唯一来源
+        （``coscreen/db.py::save_decision`` 在校验后、连接前调用它）；
+        ``mock.patch.object`` 成固定串后两笔写入的时间列**逐字相同**，等价于
+        「同一秒内的第二次写」但不依赖机器速度，也无需「窗口未命中就 fail」
+        （那会在负载下随机红）。
+
+        另加一条**直接读库**的断言：两笔写入后 ``updated_at`` 确实逐字相同，
+        证明本用例真的走到了同秒面（不是靠时间巧合）。
+        """
         team, base, report, occ2 = self._split_fixture("mp3-same-second")
         member = team["member_headers"]
-        # 先让成员写出第一条决定（任意秒）
+        member_db = team["member_db"]
+        # 钉住产品写时间列的函数（同口径：本地时间 ISO8601 秒级）。
+        pinned = "2026-11-25T00:00:00"
+        clock = mock.patch.object(db_mod, "_now", return_value=pinned)
+        clock.start()
+        self.addCleanup(clock.stop)
+        # 先让成员写出第一条决定（时间列 = pinned）
         first = self.client.post(
             base + "/decisions",
             json={"zotero_key": report, "decision": "include", "reason": "",
@@ -225,13 +245,11 @@ class SameSecondRewritePinTests(Base):
         self.assertEqual(first.status_code, 200, first.text)
         command = {"kind": "split_report", "scope": {"report_id": report},
                    "options": {"occurrence_ids": [occ2]}}
-        # 对齐到秒起点：给后面的预览 + 改写留出同一秒内的余量
-        self._align_to_second()
         version_before = self.context_version(base)
         preview = self.preview(base, command).json()
         self.assertTrue(preview["can_commit"], preview)
         stale_version = preview["context_version"]
-        # 同一秒内把同一键改写为 exclude（复审者的可利用路径）
+        # 第二笔写入同一键（include → exclude）：时间列仍是 pinned
         flipped = self.client.post(
             base + "/decisions",
             json={"zotero_key": report, "decision": "exclude",
@@ -239,6 +257,14 @@ class SameSecondRewritePinTests(Base):
                   "tags": None},
             headers=member)
         self.assertEqual(flipped.status_code, 200, flipped.text)
+        # 前置证明：两笔写入的时间列逐字相同（同秒面真的被走到，且与负载无关）
+        row = self.db_rows(
+            member_db,
+            "SELECT decision, screened_at, updated_at FROM decisions "
+            "WHERE zotero_key=?", (report,))[0]
+        self.assertEqual(row["decision"], "exclude", row)
+        self.assertEqual(row["updated_at"], pinned, row)
+        self.assertEqual(row["screened_at"], pinned, row)
         version_after = self.context_version(base)
         # ① 同秒改写也会被摘要的内容聚合捕获（修前这里相等）
         self.assertNotEqual(version_before, version_after,
@@ -264,13 +290,23 @@ class SameSecondRewritePinTests(Base):
 
         ``highlights`` 的旧摘要只看 ``MAX(created_at)``，而产品的批注编辑只写
         ``note``——修前**跨秒也不抬版本**（永久盲区）。B4a R2 把 id/note/color/
-        text 纳入摘要。本条刻意跨秒（不是同秒），确保盲区本身被堵住。
+        text 纳入摘要。
+
+        时间无关性（差额复审建议 1 的同款检查）：PATCH 路由的 SQL 只有
+        ``UPDATE highlights SET note=?``，**不写任何时间列**，所以本条本来就
+        不依赖秒窗口；这里再把建批注时的 ``fulltext._now`` 也钉成固定值，并
+        直接读库断言 ``created_at`` 在 PATCH 前后逐字不变——证明摘要的变化只能
+        来自 ``note`` 内容，与时钟无关。
         """
         task_id, base, db = self.new_task("mp4-highlight")
         self.upload(base, "hl.ris",
                     ris("JOUR", "Highlight invalidation report", "HL1",
                         doi="10.b4b2/hl1"))
         self.decide(base, "HL1", "include")
+        pinned = "2026-11-25T00:00:00"
+        clock = mock.patch.object(fulltext_mod, "_now", return_value=pinned)
+        clock.start()
+        self.addCleanup(clock.stop)
         created = self.client.post(
             base + "/highlights", headers=self.headers,
             json={"zotero_key": "HL1", "events": [
@@ -285,13 +321,22 @@ class SameSecondRewritePinTests(Base):
         preview = self.preview(base, command).json()
         self.assertTrue(preview["can_commit"], preview)
         stale_version = preview["context_version"]
-        # 明确跨秒再改批注（若摘要只看 created_at，这里不会变）
-        self._sleep_past_second()
+        before_row = self.db_rows(
+            db, "SELECT note, created_at FROM highlights WHERE id=?",
+            (highlight_id,))[0]
+        self.assertEqual(before_row["created_at"], pinned, before_row)
         patched = self.client.patch(
             base + "/highlights/%d" % highlight_id, headers=self.headers,
             json={"zotero_key": "HL1", "note": "second note",
                   "expected_note": "first note"})
         self.assertEqual(patched.status_code, 200, patched.text)
+        after_row = self.db_rows(
+            db, "SELECT note, created_at FROM highlights WHERE id=?",
+            (highlight_id,))[0]
+        # 前置证明：只有 note 变了，created_at 逐字不变（摘要变化与时钟无关）
+        self.assertEqual(after_row["note"], "second note", after_row)
+        self.assertEqual(after_row["created_at"], before_row["created_at"],
+                         (before_row, after_row))
         version_after = self.context_version(base)
         self.assertNotEqual(version_before, version_after,
                             "批注内容改写后 context_version 必须变")
@@ -304,16 +349,6 @@ class SameSecondRewritePinTests(Base):
         self.assertEqual(rejected.json()["detail"]["code"], "stale_preview")
         # 库里没有任何更正发生（检索状态仍未记录）
         self.assertIsNone(self.catalogue(base)["HL1"]["retrieval_state"])
-
-    @staticmethod
-    def _align_to_second() -> None:
-        """睡到「整秒 + 一点余量」，让后续几次 HTTP 调用落在同一秒。"""
-        now = time.time()
-        time.sleep(max(0.0, 1.0 - (now % 1.0)) + 0.02)
-
-    @staticmethod
-    def _sleep_past_second() -> None:
-        time.sleep(1.05)
 
 
 if __name__ == "__main__":

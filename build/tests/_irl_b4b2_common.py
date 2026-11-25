@@ -304,10 +304,10 @@ class Base(unittest.TestCase):
         * ``_TEAM_UPSERT_LIBRARY`` / ``_TEAM_LATCH`` 是**预置团队元数据**
           （库身份行、属主锁存），与 ``test_irl_prisma_reconcile.py``、
           ``test_irl_corrections_team.py`` 既有夹具同款，不是业务数据；
-        * 下面「把属主库的规范键同步进成员库」那一段写的是**同步键**
-          （``articles.zotero_key``），不是造业务数据——产品的键控写发现按
-          注册库找键，成员库没有这些键时成员写决定会被判为未知报告。真实
-          导入路径（成员自己导入）由既有套件覆盖；这里只对齐键面。
+        * **不预置成员库的 articles 键**：产品的键控写窗口（``sync_catalog``
+          → ``sync_shared_articles``）会在成员第一次写/读时按属主目录同步键。
+          整改 R1 曾手写一份同样的 INSERT，差额复审 MUT-9 实测为死代码
+          （删掉后本夹具的两个套件仍全绿），已删除。
         """
         collab = importlib.import_module("coscreen.task_collaboration")
         tf = importlib.import_module("coscreen.team_terminal_facts")
@@ -401,18 +401,12 @@ class Base(unittest.TestCase):
                         "10.6/" + key.lower()) for key in reports]
             self.import_ris(base, "team.ris", entries)
             self.set_source_type(base, "team.ris", "database")
-            # 同步键（不是造业务数据）：键控写发现按「注册库找键」——把属主
-            # 库的规范键对到成员库的 articles 键面，成员写决定才认得出报告。
-            with closing(sqlite3.connect(str(owner_db))) as conn:
-                rows = conn.execute(
-                    "SELECT zotero_key,title FROM articles "
-                    "WHERE is_duplicate_of IS NULL ORDER BY import_order").fetchall()
-            with closing(sqlite3.connect(str(member_db))) as conn, conn:
-                for index, (key, title) in enumerate(rows):
-                    conn.execute(
-                        "INSERT OR IGNORE INTO articles(zotero_key,title,"
-                        "is_duplicate_of,import_order) VALUES(?,?,NULL,?)",
-                        (key, title, index))
+            # 成员的 articles 键面**不在这里预置**：产品的键控写窗口
+            # （`review_workflow_api.sync_catalog` → `shared_corpus.
+            # sync_shared_articles`）会在成员第一次写/读工作队列时按属主目录
+            # 同步键。整改 R1 曾在此手写一份同样的 INSERT，实测为**死代码**
+            # （差额复审 MUT-9：删掉后 marking_pins 4 passed、cross_stage 6
+            # passed；本夹具的成员库在同步前是空表，写决定仍 200），故删除。
         return {"task_id": task_id, "base": base, "owner_db": owner_db,
                 "member_db": member_db, "member": member_info,
                 "member_headers": member_headers}
