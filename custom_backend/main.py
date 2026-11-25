@@ -2686,7 +2686,12 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
         else:
             source = db
         return _corrections.archived_report_keys_for(source)
-    except _corrections.ArchiveUnavailable as exc:
+    except (_corrections.ArchiveUnavailable,
+            collaboration_mod.OwnerUnavailableError) as exc:
+        # D1-76/复审应修 A：属主库自身不可解析（协作库损坏/锁忙、Owner 读取
+        # 失败——OwnerUnavailableError 是 CollaborationStoreCorruptError 的
+        # 父类）与归档表读失败同译：一律结构化 503 storage_unavailable，
+        # 文本 503 不再从这条路径漏出（读端点全部同形）。
         raise HTTPException(503, {"error_code": "storage_unavailable",
                                   "message_key": "import_review.storage_unavailable",
                                   "params": {}, "retryable": True}) from exc
@@ -2702,7 +2707,9 @@ def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
     from coscreen import review_corrections as _corrections
     try:
         _archived = _archived_report_keys_for_view(info, db, user)
-    except (HTTPException, collaboration_mod.CollaborationStoreCorruptError):
+    except HTTPException:
+        # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
+        # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
         return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
     if not _archived:
         return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), False
@@ -3850,8 +3857,11 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     except collaboration_mod.CollaborationStoreCorruptError:
         raise  # 全局处理器：desktop 409 修复指引 / server 503 fail-closed
     except collaboration_mod.OwnerUnavailableError as exc:
-        # R6-C6：读取失败绝不返回伪空表（统计清零）——503 重试语义
-        raise HTTPException(503, "任务参与者状态暂时无法确认，请稍后重试。") from exc
+        # R6-C6：读取失败绝不返回伪空表（统计清零）——503 重试语义。
+        # D1-76/复审应修 A：与本端点其余归档/属主读取路径同形，统一结构化信封。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
     accounts = [account for uid in ids
                 if (account := auth.get_user_by_id(uid)) is not None]
     user_ids = {account["username"]: account["id"] for account in accounts}
@@ -3872,7 +3882,8 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
                                      owner_db=_coding_owner_db(info),
                                      collaboration_store=store,
                                      arbitration_user_ids=user_ids)
-    except _corrections.ArchiveUnavailable as exc:
+    except (_corrections.ArchiveUnavailable,
+            collaboration_mod.OwnerUnavailableError) as exc:
         raise HTTPException(503, {"error_code": "storage_unavailable",
                                   "message_key": "import_review.storage_unavailable",
                                   "params": {}, "retryable": True}) from exc
@@ -5635,8 +5646,13 @@ def export_ris_ep(
 ) -> Response:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
+    # IRL-1 T1-F 二轮/D1-72：题录导出是当前导出——归档报告不导出；归档键读
+    # 失败同 /export/matrix（辅助抛结构化 503）。
+    _archived = _archived_report_keys_for_view(info, db, user)
     data = _run_export(
-        lambda out: export_articles_ris(db, out, decision_filter=decision, decision_source=source),
+        lambda out: export_articles_ris(db, out, decision_filter=decision,
+                                        decision_source=source,
+                                        exclude_keys=_archived or None),
         ".ris",
     )
     return _file_response(data, "application/x-research-info-systems; charset=utf-8", "included.ris")
@@ -5647,7 +5663,12 @@ def export_highlights_ep(task_id: str, screener: str | None = None,
                          user: dict = Depends(require_user)) -> Response:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    data = _run_export(lambda out: export_highlights_markdown(db, out), ".md")
+    # IRL-1 T1-F 二轮/D1-72：高亮导出是当前导出——归档报告（含高亮原文）不
+    # 导出；归档键读失败同 /export/matrix（辅助抛结构化 503）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    data = _run_export(lambda out: export_highlights_markdown(db, out,
+                                                              exclude_keys=_archived or None),
+                       ".md")
     return _file_response(data, "text/markdown; charset=utf-8", "highlights.md")
 
 

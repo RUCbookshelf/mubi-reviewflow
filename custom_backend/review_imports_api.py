@@ -685,6 +685,17 @@ def register_review_import_routes(app, require_user, **dependencies):
             with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
                 try:
                     result = store.batch_summary(conn,batch_id)
+                    # T1-F 二轮/D1-72：current_screening_total 是当前数字（前端
+                    # 渲染「进入筛选（非重复总数）」）——与 /articles、/progress
+                    # 同口径排除已归档报告。沿用导入回执同一条属主库归档键读取
+                    # 路径；读失败经本端点既有的 sqlite3.DatabaseError 兜底 →
+                    # _storage_unavailable 结构化 503（不伪装成未过滤数字）。
+                    from coscreen import review_corrections as _corrections
+                    _archived = _corrections.archived_report_keys_for(ctx.owner_db)
+                    if _archived:
+                        result["current_screening_total"] = (
+                            _corrections.get_progress_excluding(
+                                ctx.owner_db, _archived)["total"])
                 except (KeyError, ValueError) as exc:
                     # b15·F4-77：batch_summary 沿 record_target→canonical 解析文章身份，
                     # 文章行缺失或 is_duplicate_of 成环时抛的是 **ValueError**，此前的
