@@ -1301,7 +1301,7 @@ def _resolve_scope_files(conn, scope: dict) -> list[tuple[str, int, str]]:
 
 
 def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
-                      history_path) -> dict:
+                      history_path, cell_values=None) -> dict:
     occurrences = scope['occurrences']
     issues: list[dict] = []
     effects: list[dict] = []
@@ -1428,7 +1428,7 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
             'issues': issues,
             'metric_changes': _preview_cell_changes(
                 conn, task_dir=task_dir, archive_add=archived_extra,
-                withdrawn_add=withdrawn_extra),
+                withdrawn_add=withdrawn_extra, cell_values=cell_values),
             'can_commit': not any(
                 issue['severity'] == 'block' for issue in issues),
             'stage_counts': stage_counts, 'per_occurrence_stage': per_occurrence_stage,
@@ -1454,8 +1454,10 @@ def _remaining_reports(conn, withdrawing: set[str]) -> set[str]:
     return remaining
 
 
-def _preview_replace(conn, command, scope, options, task_dir, history_path) -> dict:
-    plan = _preview_withdraw(conn, command, scope, options, task_dir, history_path)
+def _preview_replace(conn, command, scope, options, task_dir, history_path,
+                     cell_values=None) -> dict:
+    plan = _preview_withdraw(conn, command, scope, options, task_dir, history_path,
+                             cell_values=cell_values)
     batch_id = options.get('replacement_batch_id')
     issues = plan['issues']
     if not conn.execute('SELECT 1 FROM workflow_import_batches WHERE id=?',
@@ -1478,7 +1480,8 @@ def _preview_replace(conn, command, scope, options, task_dir, history_path) -> d
     return plan
 
 
-def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
+def _preview_restore(conn, command, options, task_dir, history_path,
+                     cell_values=None) -> dict:
     operation = _operation_row(conn, command['scope']['operation_id'])
     issues: list[dict] = []
     effects: list[dict] = []
@@ -1529,7 +1532,8 @@ def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
                 conn, task_dir=task_dir,
                 archive_remove=restore.get('archived_reports') or [],
                 withdrawn_remove=[item['occurrence_id']
-                                  for item in restored_occurrences]),
+                                  for item in restored_occurrences],
+                cell_values=cell_values),
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
             'restore': restore,
@@ -2895,12 +2899,19 @@ def _execute_set_disposition(conn, plan_data, options, actor_id: str,
             'report_ids': [report_id]}
 
 
-def plan(conn, command: dict, *, task_dir, history_path) -> dict:
-    """计算预览（无业务状态写入）；返回契约 §2 的预览载荷片段。"""
+def plan(conn, command: dict, *, task_dir, history_path,
+         cell_values=None) -> dict:
+    """计算预览（无业务状态写入）；返回契约 §2 的预览载荷片段。
+
+    ``cell_values``（整改 R1 建议 2）由 HTTP 层注入读端点同口径的格求值器
+    ``(simulate) -> {cell_id: 值}``；团队任务按 team 投影算，personal 直调方
+    不传时退回模块内最小 ctx。
+    """
     kind = command['kind']
     options = command['options']
     if kind == 'restore':
-        result = _preview_restore(conn, command, options, task_dir, history_path)
+        result = _preview_restore(conn, command, options, task_dir, history_path,
+                                  cell_values=cell_values)
     elif kind == 'split_report':
         result = _preview_split(conn, command, options, task_dir, history_path)
     elif kind == 'purge_original':
@@ -2926,7 +2937,8 @@ def plan(conn, command: dict, *, task_dir, history_path) -> dict:
     else:
         scope = resolve_scope(conn, command)
         result = (_preview_replace if kind == 'replace' else _preview_withdraw)(
-            conn, command, scope, options, task_dir, history_path)
+            conn, command, scope, options, task_dir, history_path,
+            cell_values=cell_values)
         result['scope_occurrences'] = scope['occurrences']
         result['scope_batches'] = scope['batch_ids']
         result['scope_reports'] = sorted(scope['reports'])
@@ -3134,25 +3146,37 @@ def record_operation_result(conn, *, task_id: str, actor_id: str, kind: str,
 
 def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
                           archive_remove=(), withdrawn_add=(),
-                          withdrawn_remove=()) -> list[dict]:
+                          withdrawn_remove=(), cell_values=None) -> list[dict]:
     """按「提交后的预期状态」算出的 PRISMA 格变化（§3.3c / 契约 §2）。
 
-    预览只做推算、不落任何状态：以属主库为 ``owner_db``/``actor_db`` 构造一个
-    最小 ctx，交给 ``prisma_task_metrics.summary`` 的 ``simulate`` 参数（额外
-    归档键与额外撤回行）。算不出来（缺库/读障碍）→ 空列表（预览不因统计侧
-    故障而假报数字）。
+    预览只做推算、不落任何状态。``cell_values``（整改 R1 建议 2）由 HTTP 层
+    注入「与读端点同口径」的求值器 ``(simulate) -> {cell_id: 值}``——团队任务
+    必须按 team 投影算，否则预览的格与 team 模式的 ``cells`` 不一致；未注入时
+    退回模块内最小的 personal ctx（既有直调方）。算不出来（缺库/读障碍/团队
+    投影不可用）→ 空列表（预览不因统计侧故障而假报数字）。
     """
-    before = _preview_cells(conn, task_dir)
-    if before is None:
-        return []
-    after = _preview_cells(
-        conn, task_dir,
-        simulate={'archive_add': list(archive_add),
-                  'archive_remove': list(archive_remove),
-                  'withdrawn_add': list(withdrawn_add),
-                  'withdrawn_remove': list(withdrawn_remove)})
-    if after is None:
-        return []
+    if cell_values is not None:
+        before = cell_values(None)
+        if before is None:
+            return []
+        after = cell_values({'archive_add': list(archive_add),
+                             'archive_remove': list(archive_remove),
+                             'withdrawn_add': list(withdrawn_add),
+                             'withdrawn_remove': list(withdrawn_remove)})
+        if after is None:
+            return []
+    else:
+        before = _preview_cells(conn, task_dir)
+        if before is None:
+            return []
+        after = _preview_cells(
+            conn, task_dir,
+            simulate={'archive_add': list(archive_add),
+                      'archive_remove': list(archive_remove),
+                      'withdrawn_add': list(withdrawn_add),
+                      'withdrawn_remove': list(withdrawn_remove)})
+        if after is None:
+            return []
     changes = []
     for cell_id in sorted(set(before) | set(after)):
         old, new = before.get(cell_id), after.get(cell_id)

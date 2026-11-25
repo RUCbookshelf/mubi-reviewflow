@@ -163,6 +163,21 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     def _context_version(conn, ctx):
         return corrections.context_version(conn, ctx.info.dir, ctx.owner_db)
 
+    def _preview_cell_values(ctx, runtime):
+        """预览的 `metric_changes` 按**读端点同口径**求值（整改 R1 建议 2）。
+
+        团队任务须用 team 投影：属主个人 decisions 与团队结论是两套数，按
+        personal 推算会让预览宣布的格与 `GET ?mode=team` 的 `cells` 不一致。
+        只对会跨阶段改数的命令（撤回/替换/恢复）注入；其余命令的格变化不在
+        本阶段范畴，保持既有空列表。
+        """
+        from custom_backend import prisma_task_metrics as metrics_mod
+        mode = 'team' if ctx.task_kind == 'team' else 'reviewer'
+
+        def evaluate(simulate):
+            return metrics_mod.preview_cell_values(ctx, runtime, mode, simulate)
+        return evaluate
+
     def _require_manage(ctx):
         if ctx.info.degraded:
             raise _error(409, 'task_read_only', {})
@@ -357,8 +372,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 try:
-                    plan = corrections.plan(conn, command, task_dir=ctx.info.dir,
-                                            history_path=_history_path(ctx))
+                    plan = corrections.plan(
+                        conn, command, task_dir=ctx.info.dir,
+                        history_path=_history_path(ctx),
+                        cell_values=_preview_cell_values(ctx, runtime))
                 except corrections.CommandError as exc:
                     raise _error(exc.status, exc.code, exc.params) from exc
                 version = _context_version(conn, ctx)
@@ -511,6 +528,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         raise _error(409, 'stale_preview',
                                      {'context_version': current['token']})
                     try:
+                        # 提交路径不注入 cell_values：本次调用只复核 can_commit，
+                        # 回执不返回 metric_changes；在写事务内再开读连接求格值
+                        # 有锁争用风险，且没有消费者。
                         plan = corrections.plan(conn, command, task_dir=fresh.info.dir,
                                                 history_path=_history_path(fresh))
                     except corrections.CommandError as exc:

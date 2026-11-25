@@ -916,8 +916,13 @@ class MigrationAndCellInvariantTests(Helpers):
         self.assertIn("context_version", payload)
 
 
-class TeamModeTests(Helpers):
-    """团队模式的 cells / review_status / 快照读写。"""
+class TeamFixtureMixin:
+    """团队任务夹具（整改 R1 起多个团队用例类共用）。
+
+    真实建队：owner=reconciler、可选 coder 成员、团队 F1/F2 记录、属主库
+    team_latched。不继承 ``Helpers``——由使用方以 ``(TeamFixtureMixin, Helpers)``
+    组合，避免同一用例被子类重复收集。
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -930,7 +935,8 @@ class TeamModeTests(Helpers):
         cls.tsl = importlib.import_module("custom_backend.team_source_lifecycle")
         cls.coding_evidence = importlib.import_module("coscreen.coding_evidence")
 
-    def team_task(self, name: str, *, reports=("T1", "T2")):
+    def team_task(self, name: str, *, reports=("T1", "T2"), paused=True,
+                  with_member=False, with_member_votes=False):
         response = self.client.post("/api/tasks", headers=self.headers,
                                     json={"name": name + "-" + uuid.uuid4().hex[:6]})
         self.assertEqual(response.status_code, 201, response.text)
@@ -946,6 +952,21 @@ class TeamModeTests(Helpers):
         self.collab.set_business_role(
             collab_path, actor_user_id=owner["user_id"], user_id=owner["user_id"],
             business_role="reconciler", task_id=task_id)
+        member = None
+        if with_member:
+            # 只授 coder：冻结需要 consensus:write（裁决角色）。
+            account = auth_mod.create_user("b4a-r1m-" + uuid.uuid4().hex[:6],
+                                           "B4a-R1-Member-2026")
+            member = {"user_id": account["id"], "username": account["username"],
+                      "headers": {"Authorization": "Bearer "
+                                  + auth_mod.create_access_token(
+                                      account["id"], account["username"])}}
+            self.collab.grant_role(collab_path, actor_user_id=owner["user_id"],
+                                   user_id=member["user_id"], role="coder",
+                                   task_id=task_id)
+            self.collab.set_business_role(collab_path, actor_user_id=owner["user_id"],
+                                          user_id=member["user_id"],
+                                          business_role="coder", task_id=task_id)
         db = task_dir / (tasks_mod.slugify_screener(owner["username"]) + ".db")
         db_mod.init_db(db)
         workflow.migrate(db)
@@ -969,22 +990,48 @@ class TeamModeTests(Helpers):
         self.assertIsNotNone(row)
         self.tf.prepare_team_terminal_facts(collab_path)
         base = f"/api/tasks/{task_id}"
-        # 冻结核对要求独立阶段全暂停（与更正命令同一道门）
-        stages = {stage: {"mode": "paused", "source_ids": []}
-                  for stage in ("screen", "fulltext", "coding")}
-        with closing(sqlite3.connect(str(db))) as conn, conn:
-            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
-                         (json.dumps(stages),))
+        # 冻结/更正命令要求独立阶段全暂停；成员投票必须在阶段开启时进行，
+        # 所以先投票、再按需暂停。
         self.import_ris(base, "team.ris",
                         [(key, "Team synthetic " + key, "10.6/" + key.lower())
                          for key in reports])
         self.set_source_type(base, "team.ris", "database")
         db_mod.upsert_articles(db, [Article(zotero_key=key, title="Team " + key)
                                     for key in reports], [])
-        return task_id, base, db
+        if with_member_votes:
+            # 成员（唯一 coder）两阶段都投票 → 团队投影有结论，而属主个人
+            # （reconciler）decisions 为空：两种口径必然不同。
+            self.assertIsNotNone(member, "投票需要 with_member=True")
+            for key in reports:
+                self._cast_vote(base, member["headers"], key, "/decisions")
+                self._cast_vote(base, member["headers"], key, "/stage2/decisions")
+        # 冻结核对要求独立阶段全暂停（与更正命令同一道门）。
+        if paused:
+            self.set_stages_paused(db, True)
+        return task_id, base, db, member
+
+    def _cast_vote(self, base, headers, key, route, decision="include") -> None:
+        version = self.client.get(base + "/workflow-settings",
+                                  headers=self.headers).json()["version"]
+        response = self.client.post(
+            base + route, headers=headers,
+            json={"zotero_key": key, "decision": decision, "reason": "",
+                  "notes": "", "tags": None, "expected_policy_version": version})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def set_stages_paused(self, db, paused: bool) -> None:
+        mode = "paused" if paused else "all"
+        stages = {stage: {"mode": mode, "source_ids": []}
+                  for stage in ("screen", "fulltext", "coding")}
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+                         (json.dumps(stages),))
+
+class TeamModeTests(TeamFixtureMixin, Helpers):
+    """团队模式的 cells / review_status / 快照读写（两种模式都覆盖）。"""
 
     def test_team_cells_and_freeze(self):
-        task_id, base, db = self.team_task("team-cells")
+        task_id, base, db, _member = self.team_task("team-cells")
         team = self.metrics(base, mode="team")
         self.assertEqual(team["mode"], "team")
         self.assertIn("current_team", team)
@@ -998,6 +1045,316 @@ class TeamModeTests(Helpers):
         reviewer = self.metrics(base, mode="reviewer")
         self.assertIn("cells", reviewer)
         self.assertNotIn("current_team", reviewer)
+
+
+class TeamPermissionTests(TeamFixtureMixin, Helpers):
+    """整改 R1 应修 1.2 / 1.3：团队冻结门三个权限分支与预览口径一致性。
+
+    复审权限矩阵记为「行为正确、但作者套件零用例」——这里补成正式钉子：
+    coder（无裁决权）403 ``team.role.denied``、阶段未全暂停 409
+    ``stage_locked``、只读/降级 409 ``task_read_only``。
+    """
+
+    def test_member_without_adjudication_is_forbidden(self):
+        task_id, base, db, member = self.team_task("team-forbid", with_member=True)
+        version = self.context_version(base)
+        response = self.client.post(
+            base + "/prisma-metrics/snapshots",
+            headers={**member["headers"], "Idempotency-Key": "team-forbid-1"},
+            json={"context_version": version, "mode": "team", "manual_cells": []})
+        self.assertEqual(response.status_code, 403, response.text)
+        detail = response.json()["detail"]
+        code = detail.get("error_code") or detail.get("code")
+        self.assertEqual(code, "team.role.denied", detail)
+        self.assertEqual((detail.get("params") or {}).get("required_role"),
+                         "reconciler", detail)
+        # 团队读也拒绝（同一道读门）
+        read = self.client.get(base + "/prisma-metrics", headers=member["headers"],
+                               params={"mode": "team"})
+        self.assertEqual(read.status_code, 403, read.text)
+
+    def test_owner_stage_not_paused_is_stage_locked(self):
+        task_id, base, db, _member = self.team_task("team-lock", paused=False)
+        response = self.client.post(
+            base + "/prisma-metrics/snapshots",
+            headers={**self.headers, "Idempotency-Key": "team-lock-1"},
+            json={"context_version": self.context_version(base), "mode": "team",
+                  "manual_cells": []})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "stage_locked",
+                         response.text)
+
+    def test_degraded_task_is_task_read_only(self):
+        task_id, base, db, _member = self.team_task("team-degraded")
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        task_json = Path(info.dir) / "task.json"
+        original = task_json.read_bytes()
+        try:
+            task_json.write_bytes(b"{not-json!!")
+            response = self.client.post(
+                base + "/prisma-metrics/snapshots",
+                headers={**self.headers, "Idempotency-Key": "team-degraded-1"},
+                json={"context_version": "irrelevant", "mode": "team",
+                      "manual_cells": []})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "task_read_only",
+                             response.text)
+        finally:
+            task_json.write_bytes(original)
+
+    def test_team_preview_metric_changes_match_team_cells(self):
+        """整改 R1 建议 2：团队任务的撤回预览按 team 投影推算。
+
+        夹具里属主个人 decisions 为空（团队结论来自投影），personal 口径
+        `records_screened`=0 而 team=2——按 personal 推算会让预览与实际
+        不符。这里断言预览宣布的 `after` 与 team 模式 `cells` 逐项一致。
+        """
+        task_id, base, db, _member = self.team_task(
+            "team-changes", with_member=True, with_member_votes=True)
+        team = self.metrics(base, mode="team")
+        team_cells = self.cells(team)
+        personal = self.metrics(base, mode="reviewer")
+        personal_cells = self.cells(personal)
+        # 夹具的前提：两种口径确实不同（否则本用例没有判别力）
+        self.assertNotEqual(
+            team_cells["records_screened.db_registry"]["value"],
+            personal_cells["records_screened.db_registry"]["value"],
+            "夹具应让 team 与 personal 口径不同")
+        files = []
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            for item in body["files"]:
+                files.append(item["file_id"])
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self.headers,
+            json={"kind": "withdraw", "scope": {"file_ids": [files[0]]},
+                  "options": {"count_disposition": "correction_after_screening",
+                              "report_resolutions": [
+                                  {"report_id": "T1", "action": "retain_active",
+                                   "basis": "合成数据：保留活动"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        changes = preview.json()["metric_changes"]
+        self.assertTrue(changes, "团队预览必须给出格变化（team 口径可算）")
+        # 预览宣布的 before 必须等于 team 口径的当前值（不是 personal 的 0）
+        announced = {item["cell_id"]: item for item in changes}
+        for cell_id, item in announced.items():
+            if cell_id in team_cells and item["before"] is not None:
+                self.assertEqual(item["before"], team_cells[cell_id]["value"],
+                                 (cell_id, item, team_cells.get(cell_id)))
+
+
+class ReviewStatusRuleTests(Helpers):
+    """整改 R1 应修 1.3：规则表自身的判别力（复审探针 q1 / q3 / n6 移植）。
+
+    q1：必填格未知 → ``incomplete``（与 ``requires_review`` 明确区分）；
+    q3/n6：必填格有数但 ``certain=false`` → 冻结被拒且 blockers 逐项给出。
+    """
+
+    def _complete_screening(self, name, *, with_retrieval=True, with_group=True):
+        task_id, base, db = self.new_task(name)
+        self.import_ris(base, "rs.ris", [("W1", "Rep W1", ""), ("W2", "Rep W2", "")])
+        self.set_source_type(base, "rs.ris", "database")
+        for key in ("W1", "W2"):
+            self.decide(base, key, "include")
+            self.decide(base, key, "include", "stage2")
+            if with_retrieval:
+                self.set_retrieval(base, key, "retrieved", "r-" + key + name)
+        if with_group:
+            analysis.save_study(db, "S1", "Study", ["W1", "W2"])
+        return task_id, base, db
+
+    def test_unknown_required_cell_is_incomplete_not_requires_review(self):
+        # q1-a：全筛完但检索从未记录 → 必填格未知 → incomplete
+        task_id, base, db = self._complete_screening("q1-noret",
+                                                     with_retrieval=False)
+        body = self.metrics(base)
+        self.assertEqual(body["review_status"], "incomplete", body["issues"])
+        self.assertIsNone(self.cells(body)["reports_not_retrieved.db_registry"]["value"])
+        # q1-b：全筛完 + 归组缺失 → 必填格未知 → incomplete
+        task_id, base, db = self._complete_screening("q1-nogroup",
+                                                     with_group=False)
+        body = self.metrics(base)
+        self.assertEqual(body["review_status"], "incomplete", body["issues"])
+        self.assertIsNone(self.cells(body)["included_studies.all"]["value"])
+        # 对照：全知全确定、从未冻结 → requires_review（不是 incomplete）
+        task_id, base, db = self._complete_screening("q1-known")
+        self.assertEqual(self.metrics(base)["review_status"], "requires_review")
+
+    def test_uncertain_required_cell_blocks_freeze(self):
+        """q3 = n6：检索覆盖不全 → 该格有数但 certain=false → 冻结 409。"""
+        task_id, base, db = self._complete_screening("q3-partret")
+        # 追加第三个报告：直接落库（已激活、无批次），已检索但没记检索状态
+        db_source = self.source_of(base, "rs.ris")
+        db_mod.upsert_articles(db, [Article(zotero_key="W3", title="Rep W3")], [])
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO workflow_source_records(id,source_id,digest,"
+                "row_index,filename,original_json,article_json,incoming_key,staged_key,"
+                "canonical_key,outcome,state,created_at) VALUES('rec-w3',?,'d-w3',0,"
+                "'manual.ris','{\"title\": \"Rep W3\"}','{}','W3','W3','W3',"
+                "'accepted','active','t')", (db_source,))
+        self.decide(base, "W3", "include")
+        self.decide(base, "W3", "include", "stage2")
+        analysis.save_study(db, "S2", "W3 study", ["W3"])
+        body = self.metrics(base)
+        self.assertEqual(body["review_status"], "requires_review", body["issues"])
+        cell = self.cells(body)["reports_not_retrieved.db_registry"]
+        self.assertEqual(cell["value"], 0)
+        self.assertFalse(cell["certain"])
+        frozen = self.freeze(base, "q3-partret-freeze")
+        self.assertEqual(frozen.status_code, 409, frozen.text)
+        self.assertEqual(frozen.json()["detail"]["code"], "snapshot_requires_review")
+        blockers = frozen.json()["detail"]["params"]["blockers"]
+        codes = {(item["code"], (item.get("params") or {}).get("cell_id"))
+                 for item in blockers}
+        self.assertIn(("cell_uncertain", "reports_not_retrieved.db_registry"),
+                      codes, blockers)
+
+
+class StagedRecordsDraftTests(Helpers):
+    """整改 R1 应修 1.1：含未核对数据（待激活暂存行）只能算草稿。"""
+
+    def test_staged_rows_force_incomplete_and_block_freeze(self):
+        task_id, base, db = self.ready_fixture("r1-staged")
+        # 筛选已完成后经 HTTP 导入新批次：记录停 staged、文章不激活
+        self.import_ris(base, "late.ris", [("L1", "Late report", "")])
+        body = self.metrics(base)
+        self.assertEqual(body["pending"]["staged_records"], 1)
+        self.assertEqual(body["review_status"], "incomplete", body["issues"])
+        frozen = self.freeze(base, "r1-staged-freeze")
+        self.assertEqual(frozen.status_code, 409, frozen.text)
+        self.assertEqual(frozen.json()["detail"]["code"], "snapshot_requires_review")
+        blockers = frozen.json()["detail"]["params"]["blockers"]
+        staged = [item for item in blockers if item["code"] == "staged_records_pending"]
+        self.assertEqual(len(staged), 1, blockers)
+        self.assertEqual(staged[0]["params"]["staged_records"], 1)
+        # 被拒不得落快照：三表零新增
+        with closing(sqlite3.connect(db)) as conn:
+            for table in ("prisma_metric_snapshots", "prisma_snapshot_cells",
+                          "prisma_snapshot_records"):
+                n = conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
+                self.assertEqual(n, 0, table)
+
+
+class SnapshotStoreFaultTests(Helpers):
+    """整改 R1 建议 5：最近快照读失败 → 503（不得把存储错误变成 200）。"""
+
+    def test_latest_snapshot_read_failure_is_503(self):
+        task_id, base, db = self.ready_fixture("r1-storefault")
+        from unittest import mock
+        from custom_backend import prisma_task_metrics as ptm
+        failing = sqlite3.DatabaseError("disk I/O error")
+        # 第一次读（?snapshot_id= 以外的当前派生）就会读最近快照
+        with mock.patch.object(ptm.snapshots, "latest_snapshot",
+                               side_effect=failing):
+            response = self.client.get(base + "/prisma-metrics", headers=self.headers)
+        self.assertEqual(response.status_code, 503, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["error_code"], "prisma_metrics_storage_unavailable")
+
+
+class CursorBindingTests(Helpers):
+    """整改 R1 应修 1.3（n4）：游标必须绑定 cell_id。"""
+
+    def test_cursor_from_one_cell_rejected_on_another(self):
+        task_id, base, db = self.ready_fixture("r1-cursor")
+        first = self.client.get(base + "/prisma-metrics/records", headers=self.headers,
+                                params={"cell_id": "included_reports.all", "limit": 1})
+        self.assertEqual(first.status_code, 200, first.text)
+        cursor = first.json()["next_cursor"]
+        self.assertIsNotNone(cursor, "该格超过一页才有判别力")
+        reuse = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"cell_id": "records_identified.db_registry", "limit": 1,
+                    "cursor": cursor})
+        self.assertEqual(reuse.status_code, 409, reuse.text)
+        self.assertEqual(reuse.json()["detail"]["code"], "stale_cursor")
+
+
+class FingerprintValueTests(Helpers):
+    """整改 R1 应修 1.3（q5）：只改格值（ids 不变）也必须脱离 current。"""
+
+    def test_value_only_change_leaves_current(self):
+        task_id, base, db = self.ready_fixture("r1-q5")
+        frozen = self.freeze(base, "r1-q5-freeze")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        before = self.metrics(base)
+        self.assertEqual(before["review_status"], "current")
+        # 新增一条指向 K1 的重复来源行：duplicates_removed 0→1、
+        # records_identified.db_registry 2→3；study_ids/report_ids 不变。
+        source_id = self.source_of(base, "search-a.ris")
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO workflow_source_records(id,source_id,digest,"
+                "row_index,filename,original_json,article_json,incoming_key,staged_key,"
+                "canonical_key,outcome,state,created_at) VALUES('rec-q5r1',?,'d-q5r1',9,"
+                "'dup.ris','{\"title\": \"Dup row\"}','{}','K1b','K1b','K1',"
+                "'accepted','active','t')", (source_id,))
+        after = self.metrics(base)
+        cells = self.cells(after)
+        self.assertEqual(cells["duplicates_removed.db_registry"]["value"], 1)
+        self.assertEqual(cells["records_identified.db_registry"]["value"], 3)
+        self.assertEqual(after["study_ids"], before["study_ids"])
+        self.assertEqual(after["report_ids"], before["report_ids"])
+        self.assertEqual(after["review_status"], "requires_review",
+                         after.get("issues"))
+        self.assertIsNone(after["snapshot_id"])
+
+
+class ArchiveFieldAlignmentTests(Helpers):
+    """整改 R1 应修 1.3（n2）：归档后 cells 与旧 fields 两侧同步减一。"""
+
+    def test_archive_decrements_cells_and_fields_together(self):
+        task_id, base, db = self.ready_fixture("r1-n2")
+        before = self.metrics(base)
+        before_cells = self.cells(before)
+        before_fields = before["fields"]
+        self.assertEqual(before_cells["records_screened.db_registry"]["value"],
+                         before_fields["records_screened"])
+        files = []
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            for item in body["files"]:
+                files.append(item["file_id"])
+        # 找到 K1 的 occ（files[0] 只有一个文件含 K1/K2 → 用 occurrence 更精确）
+        occurrences = self.client.get(
+            f"{base}/import-batches/"
+            f"{self.client.get(base + '/import-batches', headers=self.headers).json()['batches'][0]['id']}"
+            "/occurrences?limit=100", headers=self.headers).json()["items"]
+        occ = next(item["occurrence_id"] for item in occurrences
+                   if item["report_id"] == "K1")
+        preview, receipt = self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": [
+                            {"report_id": "K1", "action": "archive_with_history",
+                             "basis": "合成数据：归档"}]}},
+            "r1-n2-archive")
+        self.assertEqual(receipt["counts"]["reports_archived"], 1)
+        after = self.metrics(base)
+        after_cells = self.cells(after)
+        after_fields = after["fields"]
+        for cell_id, field, old_cell in (
+                ("records_screened.db_registry", "records_screened",
+                 before_cells["records_screened.db_registry"]["value"]),
+                ("reports_sought.db_registry", "reports_sought_db",
+                 before_cells["reports_sought.db_registry"]["value"]),
+                ("reports_assessed.db_registry", "reports_assessed_db",
+                 before_cells["reports_assessed.db_registry"]["value"])):
+            self.assertEqual(after_cells[cell_id]["value"], old_cell - 1, cell_id)
+            self.assertEqual(after_fields[field], old_cell - 1, field)
+            self.assertEqual(after_cells[cell_id]["value"], after_fields[field],
+                             cell_id)
+        # 预览宣布的 after 与提交后一致
+        changes = {item["cell_id"]: item for item in preview["metric_changes"]}
+        for cell_id, item in changes.items():
+            if item["after"] is not None and cell_id in after_cells:
+                self.assertEqual(item["after"], after_cells[cell_id]["value"],
+                                 cell_id)
 
 
 if __name__ == "__main__":

@@ -571,8 +571,9 @@ def _review_status(cells: list[dict], *, pending: dict, ready: bool,
                    has_latest: bool) -> str:
     """任务书 §3.1 的判据（报告里给出同一张规则表）。
 
-    1. 筛选没走完（有未筛、团队未决、全文待定，或仍有拟获取报告没有全文
-       决定）→ ``incomplete``；
+    1. 筛选没走完或有**待激活的暂存行**（含未核对数据只能算草稿——整改 R1
+       1.1：导入后停在暂存、文章尚未激活时，当前数字随时会变）→
+       ``incomplete``；
     2. 任何**必填格**为 ``null``（该给而给不出的未知）→ ``incomplete``；
     3. 有暂定/失效层（来源类型未知、来路不全、团队部分完成、检索覆盖不全、
        人工值缺失）→ ``requires_review``；
@@ -580,7 +581,7 @@ def _review_status(cells: list[dict], *, pending: dict, ready: bool,
     5. 其余（从未冻结或冻结后数据变过）→ ``requires_review``。
     """
     if not ready or pending.get('unscreened') or pending.get('team_unresolved') \
-            or pending.get('fulltext_unresolved'):
+            or pending.get('fulltext_unresolved') or pending.get('staged_records'):
         return 'incomplete'
     by_id = {cell['cell_id']: cell for cell in cells}
     for cell_id in MANDATORY_CELLS:
@@ -623,20 +624,22 @@ def _apply_manual(cells: list[dict], manual_cells) -> list[dict]:
 
 
 def _latest_snapshot_cells(ctx, mode: str):
-    """最近一次冻结（同模式）。库/表不可读时如实返回 ``None``（无冻结）。"""
+    """最近一次冻结（同模式）。
+
+    整改 R1 建议 5：读取失败的纪律与本模块其它 owner 库读一致（D1-32 /
+    ``_storage_unavailable``）——存储故障必须 503，不得悄悄当作「没有冻结」
+    把 200 发出去。
+    """
     try:
         with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
             return snapshots.latest_snapshot(conn, mode)
-    except sqlite3.DatabaseError:
-        return None
+    except sqlite3.DatabaseError as exc:
+        raise _storage_unavailable(exc) from exc
 
 
 def _latest_manual_cells(ctx, mode: str) -> list[dict]:
-    try:
-        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
-            latest = snapshots.latest_snapshot(conn, mode)
-    except sqlite3.DatabaseError:
-        return []
+    """最近一次冻结里的人工核准格（读失败同样 → 503，见 ``_latest_snapshot_cells``）。"""
+    latest = _latest_snapshot_cells(ctx, mode)
     if not latest:
         return []
     return [cell for cell in (latest.get('cells') or [])
@@ -941,6 +944,21 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     return payload
 
 
+def preview_cell_values(ctx, runtime, mode: str, simulate=None):
+    """更正预览用：按**读端点的同一口径**（mode + runtime）算 ``{cell_id: 值}``。
+
+    整改 R1 建议 2：团队任务里预览不能按 personal 口径推算（属主个人 decisions
+    与团队投影是两套数），否则预览宣布的 ``metric_changes`` 与 team 模式的
+    ``cells`` 不一致。调用方（预览端点）把本函数作为 ``cell_values`` 传给
+    ``review_corrections.plan``；算不出来时返回 ``None``（预览如实不给数）。
+    """
+    try:
+        payload = summary(ctx, mode, runtime=runtime, simulate=simulate)
+    except Exception:
+        return None
+    return {cell['cell_id']: cell['value'] for cell in payload.get('cells') or []}
+
+
 def _context_token(conn, ctx) -> str | None:
     """沿用更正命令的同一个不透明读版本（只读；不另造）。
 
@@ -957,8 +975,12 @@ def _context_token(conn, ctx) -> str | None:
 
 
 def _reconcilable(payload: dict) -> bool:
-    """可冻结：没有 ``block`` 级问题，必填格都有数且确定。"""
+    """可冻结：没有 ``block`` 级问题、没有待激活暂存行、必填格都有数且确定。"""
     if any(issue['severity'] == 'block' for issue in payload.get('issues') or []):
+        return False
+    # 整改 R1 1.1：筛选完成后新导入的行停在待激活时不得冻结——批次一激活，
+    # 当前全部格都会变（含未核对数据只能算草稿）。
+    if (payload.get('pending') or {}).get('staged_records'):
         return False
     by_id = {cell['cell_id']: cell for cell in payload.get('cells') or []}
     for cell_id in MANDATORY_CELLS:
@@ -976,6 +998,11 @@ def _blockers(payload: dict) -> list[dict]:
                  'params': issue.get('params') or {}}
                 for issue in payload.get('issues') or []
                 if issue['severity'] in ('block', 'warn')]
+    # 整改 R1 1.1：待激活暂存行单列一条 block（带条数），与格级阻碍区分。
+    staged = (payload.get('pending') or {}).get('staged_records') or 0
+    if staged:
+        blockers.append({'code': 'staged_records_pending', 'severity': 'block',
+                         'params': {'staged_records': int(staged)}})
     for cell_id in MANDATORY_CELLS:
         cell = by_id.get(cell_id)
         if not _cell_known(cell):
@@ -1153,7 +1180,13 @@ def register_prisma_task_metrics(app, require_user):
             return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="prisma-task-records.csv"','Cache-Control':'no-store'})
 
     def _records_json(runtime, ctx, user, *, mode, cell_id, snapshot_id, limit, cursor):
-        """``GET prisma-metrics/records?cell_id=``：某格计入了哪些对象。"""
+        """``GET prisma-metrics/records?cell_id=``：某格计入了哪些对象。
+
+        整改 R1 建议 3：团队读门先于任何快照存在性判定——无权用户不得借
+        404 与 403 的差异探测某个 ``snapshot_id`` 是否存在。
+        """
+        if mode == 'team' and ctx.task_kind == 'team':
+            _require_team_read(ctx)
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 if snapshot_id is not None:
@@ -1170,9 +1203,6 @@ def register_prisma_task_metrics(app, require_user):
                 token = _context_token(conn, ctx)
         except sqlite3.DatabaseError as exc:
             raise _storage_unavailable(exc) from exc
-        if mode == 'team' and ctx.task_kind == 'team':
-            # 团队任务的 PRISMA 数字（含冻结快照）沿用同一道读门。
-            _require_team_read(ctx)
         if snapshot_id is not None:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 cells = [cell['cell_id'] for cell in frozen.get('cells') or []]
