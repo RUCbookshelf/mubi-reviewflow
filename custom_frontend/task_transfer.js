@@ -125,6 +125,8 @@
       scopes.map(value => copy('option', 'archive.scope.' + value, null, {value})));
     const include = el('input', {type:'checkbox'});
     include.checked = true;
+    const includeSearch = el('input', {type:'checkbox'});
+    includeSearch.checked = true;
     const preflight = el('div', {class:'rf-task-section'});
     const summary = el('div', {class:'rf-task-section', role:'status'});
     const retryNoPdfs = entry('package.retryWithoutPdfs', () => {
@@ -141,7 +143,9 @@
       archive
         ? el('div', {class:'rf-task-transfer-field'}, el('label', {for:scope.id}, t('archive.scope.label')), scope,
           copy('p', 'archive.nameExample', {name:'AB12CD34-王-2022.pdf'}, hint))
-        : el('label', {class:'rf-task-transfer-check'}, include, el('span', {text:t('package.includePdfs')})),
+        : el('div', {},
+          el('label', {class:'rf-task-transfer-check'}, include, el('span', {text:t('package.includePdfs')})),
+          el('label', {class:'rf-task-transfer-check'}, includeSearch, el('span', {text:t('package.includeSearch')}))),
       preflight, summary);
 
     let limits = null;
@@ -149,6 +153,7 @@
     function setBusy(value) {
       ui.setBusy(value);
       include.disabled = value;
+      includeSearch.disabled = value;
       scope.disabled = value;
       retryNoPdfs.disabled = value;
       retryPreflight.disabled = value;
@@ -157,6 +162,7 @@
     }
     scope.addEventListener('change', () => setBusy(false));
     include.addEventListener('change', () => loadPreflight());
+    includeSearch.addEventListener('change', () => loadPreflight());
 
     async function loadPreflight(exportAfter = false) {
       if (!active() || ui.busy) return;
@@ -168,7 +174,8 @@
       preflight.replaceChildren();
       ui.status.textContent = t('working');
       try {
-        limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked));
+        limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked)
+          + '&include_search=' + String(!archive && includeSearch.checked));
         if (!active()) return;
         ui.status.textContent = '';
         if (archive) {
@@ -184,7 +191,7 @@
             copy('p', 'package.totalBytes', {bytes:bytes(limits.total_bytes)}, hint),
             el('p', {...hint, text:T('筛选员：{0}', (limits.source_task?.screeners || []).join('、') || '—')}),
             memberList(limits.members));
-          preflight.append(copy('p', limits.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
+          preflight.append(copy('p', !includeSearch.checked ? 'package.searchOmitted' : limits.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
             copy('p', 'package.portability', null, hint));
           if (limits.search_backup === 'missing') preflight.append(copy('p', 'package.backupMissing', null, hint));
           if (limits.over_limit) preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
@@ -203,13 +210,14 @@
     async function runExport() {
       if (!active() || action.disabled) return;
       const includePdfs = include.checked;
+      const includeSearchData = includeSearch.checked;
       const path = archive ? '/fulltext/archive-export' : '/package/export';
       summary.replaceChildren();
       ui.status.textContent = t('working');
       setBusy(true);
       try {
         const response = await api(taskPath(taskId) + path, {
-          method:'POST', body:archive ? {scope:scope.value} : {include_pdfs:includePdfs}, response:true
+          method:'POST', body:archive ? {scope:scope.value} : {include_pdfs:includePdfs, include_search:includeSearchData}, response:true
         });
         await download(response, archive ? 'fulltext_archive.zip' : 'task_package.zip', active);
         if (!active()) return;

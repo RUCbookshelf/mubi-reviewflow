@@ -4573,6 +4573,11 @@
             "default": true,
             "title": "Include Pdfs",
             "type": "boolean"
+          },
+          "include_search": {
+            "default": true,
+            "title": "Include Search",
+            "type": "boolean"
           }
         },
         "title": "PackageExportIn",
@@ -28573,6 +28578,16 @@
             "schema": {
               "default": true,
               "title": "Include Pdfs",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_search",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Search",
               "type": "boolean"
             }
           },

@@ -347,6 +347,7 @@ class ArchiveExportIn(BaseModel):
 class PackageExportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_pdfs: bool = True
+    include_search: bool = True
 
 
 def _error(exc: TaskPackageError) -> HTTPException:
@@ -894,7 +895,7 @@ def _relativize_snapshot_fulltexts(snapshot: Path, info: Any, data_dir: str | Pa
 
 
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
-                             workdir: Path) -> dict[str, Any]:
+                             workdir: Path, include_search: bool = True) -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
@@ -908,42 +909,44 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
 
     task_roots = [Path(info.dir).resolve()]
     search_members = []
-    search_snapshot = None
-    search_backup = None
-    search_db = Path(info.dir) / "search_strategies.sqlite3"
-    if search_db.is_file():
-        search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
-        if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
-            raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
-        try:
-            search_package.validate_database(search_snapshot, _strict_search_json)
-        except ValueError as exc:
-            raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
-        sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
-        search_members.append(search_package.DB_MEMBER)
-    for filename, arcname in (("living_review.json", search_package.STATE_MEMBER),
-                              ("living_review.json.bak", search_package.BACKUP_MEMBER)):
-        source = Path(info.dir) / filename
-        if source.is_file():
-            if source.is_symlink() or source.resolve().parent != Path(info.dir).resolve():
-                raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": "path_outside_task"})
-            with source.open("rb") as handle:
-                raw = handle.read(search_package.MAX_STATE_BYTES + 1)
+    backup_status = "not_required"
+    if include_search:
+        search_snapshot = None
+        search_backup = None
+        search_db = Path(info.dir) / "search_strategies.sqlite3"
+        if search_db.is_file():
+            search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
+            if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
             try:
-                search_package.validate_state(raw, _strict_search_json)
+                search_package.validate_database(search_snapshot, _strict_search_json)
             except ValueError as exc:
-                raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": str(exc)}) from exc
-            staged = _contained(workdir, "search-state", filename)
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_bytes(raw)
-            if arcname == search_package.BACKUP_MEMBER:
-                search_backup = raw
-            sources.append({"arcname": arcname, "path": staged, "size": len(raw)})
-            search_members.append(arcname)
-    try:
-        backup_status = search_package.backup_status(search_snapshot, search_backup)
-    except ValueError as exc:
-        raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
+            sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
+            search_members.append(search_package.DB_MEMBER)
+        for filename, arcname in (("living_review.json", search_package.STATE_MEMBER),
+                                  ("living_review.json.bak", search_package.BACKUP_MEMBER)):
+            source = Path(info.dir) / filename
+            if source.is_file():
+                if source.is_symlink() or source.resolve().parent != Path(info.dir).resolve():
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": "path_outside_task"})
+                with source.open("rb") as handle:
+                    raw = handle.read(search_package.MAX_STATE_BYTES + 1)
+                try:
+                    search_package.validate_state(raw, _strict_search_json)
+                except ValueError as exc:
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": str(exc)}) from exc
+                staged = _contained(workdir, "search-state", filename)
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(raw)
+                if arcname == search_package.BACKUP_MEMBER:
+                    search_backup = raw
+                sources.append({"arcname": arcname, "path": staged, "size": len(raw)})
+                search_members.append(arcname)
+        try:
+            backup_status = search_package.backup_status(search_snapshot, search_backup)
+        except ValueError as exc:
+            raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
     for db_file in info.db_files:
         source_slug = db_file.stem
         snapshot = _snapshot_sqlite(
@@ -1009,9 +1012,11 @@ def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPack
 
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
-                       workdir: Path) -> tuple[Path, dict[str, Any]]:
+                       workdir: Path, include_search: bool = True) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
-    collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+    collected = (_collect_package_sources(info, data_dir, include_pdfs, workdir)
+                 if include_search else
+                 _collect_package_sources(info, data_dir, include_pdfs, workdir, False))
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
         raise _package_limit_error(collected["total_bytes"], pdf_bytes,
@@ -1045,7 +1050,7 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "display_name": info.display_name,
                 "screeners": list(info.screeners),
             },
-            "options": {"include_pdfs": bool(include_pdfs)},
+            "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
             "members": members,
             "slug_map": {},
             "fulltexts": [
@@ -1090,12 +1095,15 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
     return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
 
 
-def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
+def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
+                       include_search: bool = True
                        ) -> dict[str, Any]:
     """导出前体检：不生成 zip，只算成员与体积（SQLite 快照落临时目录后删除）。"""
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
-        collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+        collected = (_collect_package_sources(info, data_dir, include_pdfs, workdir)
+                     if include_search else
+                     _collect_package_sources(info, data_dir, include_pdfs, workdir, False))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
@@ -1111,7 +1119,7 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "search_backup": collected["search_backup"],
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
-        "options": {"include_pdfs": bool(include_pdfs)},
+        "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
         "members": [
             {"path": source["arcname"], "size": source["size"]}
             for source in collected["sources"]
@@ -2941,6 +2949,7 @@ def register_task_package_routes(
     # ---- 整包导出体检 ----------------------------------------------------
     @app.get("/api/tasks/{task_id}/package/preflight")
     async def package_preflight(task_id: str, include_pdfs: bool = Query(default=True),
+                                include_search: bool = Query(default=True),
                                 user: dict = Depends(require_user)) -> dict:
         info = _manage_info(task_id, user)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
@@ -2952,7 +2961,7 @@ def register_task_package_routes(
         _acquire_package_op_lock_or_409()
         try:
             return await _run_or_error(_package_inventory, info, data_dir,
-                                       include_pdfs)
+                                       include_pdfs, include_search)
         finally:
             _PACKAGE_OP_LOCK.release()
 
@@ -2962,13 +2971,14 @@ def register_task_package_routes(
                              user: dict = Depends(require_user)):
         info = _manage_info(task_id, user)
         include_pdfs = True if body is None else bool(body.include_pdfs)
+        include_search = True if body is None else bool(body.include_search)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
 
         def _build() -> tuple[Path, dict[str, Any], Path]:
             workdir = Path(tempfile.mkdtemp(prefix="rf-package-export-"))
             try:
                 zip_path, summary = _build_package_zip(
-                    info, data_dir, include_pdfs, workdir)
+                    info, data_dir, include_pdfs, workdir, include_search)
             except Exception:
                 shutil.rmtree(workdir, ignore_errors=True)
                 raise

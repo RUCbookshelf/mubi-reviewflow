@@ -49,8 +49,53 @@ test('all search package notices exist in ten locales', () => {
   let entries;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../custom_frontend/batch6_locale.js'), 'utf8'),
     {RFLang: {register(value) { entries = value; }}});
-  for (const key of ['searchIncluded', 'searchMissing', 'portability', 'backupMissing']) {
+  for (const key of ['includeSearch', 'searchOmitted', 'searchIncluded', 'searchMissing', 'portability', 'backupMissing']) {
     const row = entries.find(item => item.aliases.includes('taskPackage.package.' + key));
     assert.ok(row && row.length === 10 && row.every(value => typeof value === 'string' && value.length > 0), key);
   }
+});
+
+test('search option refreshes preflight and controls the exported package', async () => {
+  const buttons = new Map();
+  const copies = [];
+  const checkboxes = [];
+  const requests = [];
+  const element = (tag = 'div', attrs = {}) => {
+    const node = {tag, ...attrs, handlers: {}, append() {}, prepend() {}, before() {}, replaceChildren() {},
+      addEventListener(name, handler) { this.handlers[name] = handler; }, remove() {}, click() {}};
+    if (tag === 'input' && attrs.type === 'checkbox') checkboxes.push(node);
+    return node;
+  };
+  const document = {head: element(), body: element(), querySelector: () => element(),
+    getElementById: () => element(), addEventListener() {}};
+  const ui = {active: true, busy: false, actions: element(), content: element(), status: element(),
+    setBusy(value) { this.busy = value; }};
+  const dialog = {text(tag, key) { copies.push(key); return element(tag); },
+    literal: tag => element(tag), button(key, callback) { const node = element('button'); buttons.set(key, callback); return node; },
+    context: () => 'current', open: () => ui};
+  const scope = {window: {RFTaskDialog: dialog}, document, el: element,
+    S: {task: {task_id: 'synthetic', name: 'Synthetic'}, user: {}, page: 'home'},
+    AUTH_TOKEN: 'test', WorkflowControls: {guard: async () => true}, RFLang: {get: () => 'en'}, T: key => key,
+    api: async (path, options) => {
+      requests.push({path, options});
+      if (path.endsWith('/package/export')) return {blob: async () => ({}), headers: new Map()};
+      return {features: path.includes('include_search=false') ? [] : ['search_state'], search_backup: 'not_required',
+        source_task: {screeners: []}, members: [], fulltexts: {}, total_bytes: 0};
+    },
+    URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}}, Intl, setTimeout: () => 0, console};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../custom_frontend/task_transfer.js'), 'utf8'), scope);
+  await buttons.get('taskPackage.package.entry')();
+  assert.equal(checkboxes[1].checked, true);
+  assert.match(requests.at(-1).path, /include_search=true/);
+  checkboxes[1].checked = false;
+  await checkboxes[1].handlers.change();
+  assert.match(requests.at(-1).path, /include_search=false/);
+  assert.ok(copies.includes('taskPackage.package.searchOmitted'));
+  await buttons.get('导出')();
+  assert.equal(requests.at(-1).options.body.include_search, false);
+  checkboxes[1].checked = true;
+  await checkboxes[1].handlers.change();
+  assert.match(requests.at(-1).path, /include_search=true/);
+  await buttons.get('taskPackage.archive.entry')();
+  assert.match(requests.at(-1).path, /include_search=false/);
 });

@@ -6,11 +6,13 @@ import sqlite3
 import zipfile
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from test_2_1_5_w5_archive_package import _ApiBase
 from coscreen import search_strategy as core
 from coscreen import tasks as tasks_mod
 from custom_backend.main import DATA_DIR
+from custom_backend import search_package
 
 
 class SearchPackageRoundtrip(_ApiBase):
@@ -31,6 +33,12 @@ class SearchPackageRoundtrip(_ApiBase):
             revision = core.revise_strategy(db, row["id"], actor="revising author")
         exported = self.package(include_pdfs=False)
         self.assertEqual(exported.status_code, 200, exported.text)
+        omitted = self.client.post(f'/api/tasks/{self.task}/package/export',
+                                   json={'include_pdfs': False, 'include_search': False}, headers=self.auth())
+        self.assertEqual(omitted.status_code, 200, omitted.text)
+        with zipfile.ZipFile(io.BytesIO(omitted.content)) as archive:
+            self.assertEqual(json.loads(archive.read('manifest.json'))['schema'], 'reviewflow.task-package/1')
+            self.assertFalse(any(name.startswith('search/') for name in archive.namelist()))
         with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual(manifest["schema"], "reviewflow.task-package/2")
@@ -269,3 +277,46 @@ class SearchPackageRoundtrip(_ApiBase):
         files = {'package': ('task.zip', exported.content, 'application/zip')}
         response = self.client.post('/api/tasks/import-package/preflight', files=files, headers=self.auth())
         self.assertEqual(response.status_code, 200, response.text)
+
+    def test_explicit_search_omission_skips_damaged_store_and_exports_v1(self):
+        self.new_task(invite_member=False)
+        database = self.info.dir / 'search_strategies.sqlite3'
+        state = self.info.dir / 'living_review.json'
+        backup = self.info.dir / 'living_review.json.bak'
+        database.write_bytes(b'incomplete database')
+        state.write_text('{incomplete state', encoding='utf-8')
+        backup.write_bytes(b'incomplete backup')
+        enable = self.client.post(f'/api/tasks/{self.task}/living-review/enable-auto',
+                                  json={'enabled': True, 'interval_days': 5}, headers=self.auth())
+        self.assertEqual(enable.status_code, 200, enable.text)
+        default_preview = self.client.get(f'/api/tasks/{self.task}/package/preflight?include_pdfs=false', headers=self.auth())
+        self.assertEqual(default_preview.status_code, 400, default_preview.text)
+        default_export = self.package(include_pdfs=False)
+        self.assertEqual(default_export.status_code, 400, default_export.text)
+        with mock.patch.object(search_package, 'validate_database', side_effect=AssertionError('database inspected')), \
+                mock.patch.object(search_package, 'validate_state', side_effect=AssertionError('state inspected')), \
+                mock.patch.object(search_package, 'backup_status', side_effect=AssertionError('backup inspected')):
+            preview = self.client.get(f'/api/tasks/{self.task}/package/preflight?include_pdfs=false&include_search=false', headers=self.auth())
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(preview.json()['schema'], 'reviewflow.task-package/1')
+            self.assertFalse(preview.json()['options']['include_search'])
+            exported = self.client.post(f'/api/tasks/{self.task}/package/export',
+                json={'include_pdfs': False, 'include_search': False}, headers=self.auth())
+            self.assertEqual(exported.status_code, 200, exported.text)
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            self.assertFalse(any(name.startswith('search/') for name in archive.namelist()))
+            manifest = json.loads(archive.read('manifest.json'))
+            self.assertEqual(manifest['schema'], 'reviewflow.task-package/1')
+            self.assertFalse(manifest['options']['include_search'])
+            self.assertNotIn('living_review_auto', json.loads(archive.read('task.sanitized.json')))
+        files = {'package': ('legacy.zip', exported.content, 'application/zip')}
+        preview_import = self.client.post('/api/tasks/import-package/preflight', files=files, headers=self.auth())
+        self.assertEqual(preview_import.status_code, 200, preview_import.text)
+        restored = self.client.post('/api/tasks/import-package', files=files, headers=self.auth())
+        self.assertEqual(restored.status_code, 200, restored.text)
+        task_id = restored.json()['task_id']
+        current = self.client.get(f'/api/tasks/{task_id}/living-review/search-records', headers=self.auth())
+        self.assertFalse(current.json()['living_review_auto']['enabled'])
+        self.assertEqual(database.read_bytes(), b'incomplete database')
+        self.assertEqual(state.read_text(encoding='utf-8'), '{incomplete state')
+        self.assertEqual(backup.read_bytes(), b'incomplete backup')
