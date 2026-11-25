@@ -52,7 +52,6 @@ os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 # 团队场景（team-progress / 成员视角）需要 server 模式；solo 端点在 server
 # 模式下与 desktop 等价（无协作库 → 属主判定 None → 读本人库），既有
 # test_irl_analysis_guard / test_irl_remediation_team 同款做法。
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -112,6 +111,20 @@ def _break_archive_table(db_path: Path) -> None:
             " SELECT operation_id,basis,archived_at"
             " FROM review_correction_report_archive_old;"
             "DROP TABLE review_correction_report_archive_old;")
+
+
+class _ServerModeClassEnv:
+    """类作用域 ``REVIEWFLOW_MODE=server``（续作 §3：只改设置方式，断言不动）。
+
+    模块级赋值会在**收集期**就把 server 模式留给同进程后续模块；这里改成
+    每个测试类进入时 ``mock.patch.dict``、类清理时自动恢复。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
 
 class Helpers:
@@ -228,7 +241,7 @@ class Helpers:
 # ---------------------------------------------------------------------------
 # D1-72：单人 /progress 三段 + /stage2/queue + 编码导出 + restore 回逆
 # ---------------------------------------------------------------------------
-class SoloActiveViewTests(Helpers, unittest.TestCase):
+class SoloActiveViewTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     """两篇报告 A（初筛纳入+复筛纳入+编码值+备注）、B（未筛）：
 
     归档 B → stage1 total/remaining 各减一；归档 A → 三段全零、
@@ -353,7 +366,7 @@ class SoloActiveViewTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # D1-32/D1-72：归档键读失败 → 503（存储级注入，非 mock）
 # ---------------------------------------------------------------------------
-class SoloFaultInjectionTests(Helpers, unittest.TestCase):
+class SoloFaultInjectionTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def test_storage_fault_503_on_progress_stage2queue_export(self):
         task, base = self.new_task("irl-t1f-fault")
         self.upload(base, "f.ris", ris("Fault injection case report", "T1F-F"))
@@ -408,7 +421,7 @@ class SoloFaultInjectionTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 等价性：排除集为空时新旧函数逐键相同；golden 字节钉
 # ---------------------------------------------------------------------------
-class EquivalenceTests(unittest.TestCase):
+class EquivalenceTests(_ServerModeClassEnv, unittest.TestCase):
     def _synthetic_db(self, root: Path) -> Path:
         db = root / "equiv.db"
         db_mod.init_db(str(db))
@@ -505,7 +518,7 @@ class EquivalenceTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # D1-73：GRADE 受影响行——置信度与降级列留空，assessments 原值不变
 # ---------------------------------------------------------------------------
-class GradeAffectedRowTests(Helpers, unittest.TestCase):
+class GradeAffectedRowTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def _grade_task(self) -> tuple[str, str]:
         task_id, base = self.new_task("irl-t1f-grade-" + uuid.uuid4().hex[:6])
         info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
@@ -604,12 +617,14 @@ class GradeAffectedRowTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # D1-72：团队三方一致 + 存储级故障 503（server 模式）
 # ---------------------------------------------------------------------------
-class TeamActiveViewTests(unittest.TestCase):
+class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
     """真实建队（属主 + 一个成员）：属主归档后，成员 /progress、team-progress、
     /stage2/queue 与属主同口径；归档键读失败 → 三方各端点 503。"""
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.collab = importlib.import_module("coscreen.task_collaboration")
         cls.coding_evidence = importlib.import_module("coscreen.coding_evidence")
         cls.client = TestClient(main_mod.app)
@@ -837,7 +852,7 @@ class TeamActiveViewTests(unittest.TestCase):
 # 小整改（裁定一.1）：写回执 progress/screening 与 /progress 同口径；
 # 归档键读失败时写仍 200 + 旧口径快照 + archive_state_unknown=true
 # ---------------------------------------------------------------------------
-class ReceiptProgressTests(Helpers, unittest.TestCase):
+class ReceiptProgressTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def _three_reports(self, prefix):
         task, base = self.new_task(prefix)
         self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "RC-A"))
@@ -939,7 +954,7 @@ class ReceiptProgressTests(Helpers, unittest.TestCase):
         self.assertEqual(body["screening"]["total"], 3, body)
 
 
-class ImportReceiptTests(Helpers, unittest.TestCase):
+class ImportReceiptTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     """裁定一.1（#13）：导入回执 progress 与 /progress 同口径；读失败
     archive_state_unknown（导入提交已成功，不得 503/不得回滚）。"""
 
@@ -988,7 +1003,7 @@ class ImportReceiptTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 小整改（裁定一.2）：召回证书（读接口）同口径 + 读失败结构化 503
 # ---------------------------------------------------------------------------
-class StopCertificateTests(Helpers, unittest.TestCase):
+class StopCertificateTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def test_check_excludes_archived_and_503_on_read_failure(self):
         task, base = self.new_task("irl-t1f-cert")
         self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "SC-A"))
@@ -1023,9 +1038,11 @@ class StopCertificateTests(Helpers, unittest.TestCase):
 # 小整改（裁定一.3）：trace current_progress 优先用属主库归档键
 # （paths["shared"] 即宿主注入的 _coding_owner_db）
 # ---------------------------------------------------------------------------
-class TeamTraceCurrentProgressTests(unittest.TestCase):
+class TeamTraceCurrentProgressTests(_ServerModeClassEnv, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         import importlib
         cls.collab = importlib.import_module("coscreen.task_collaboration")
         cls.coding_evidence = importlib.import_module("coscreen.coding_evidence")
@@ -1153,7 +1170,7 @@ class TeamTraceCurrentProgressTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 二轮（D1-76/复审应修 A）：属主库不可解析——写回执仍 200 + unknown；读端点结构化 503
 # ---------------------------------------------------------------------------
-class OwnerUnresolvableTests(Helpers, unittest.TestCase):
+class OwnerUnresolvableTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def _setup(self, prefix):
         task, base = self.new_task(prefix)
         self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "OU-A"))
@@ -1356,7 +1373,7 @@ class OwnerUnresolvableTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 二轮（D1-72/复审应修 B）：批次详情 current_screening_total 同口径
 # ---------------------------------------------------------------------------
-class ScreeningTotalTests(Helpers, unittest.TestCase):
+class ScreeningTotalTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def test_batch_detail_screening_total_follows_archive(self):
         task, base = self.new_task("irl-t1f-st")
         self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "ST-A"))
@@ -1395,7 +1412,7 @@ class ScreeningTotalTests(Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 二轮（D1-72/复审应修 C）：/export/ris 与 /export/highlights 当前导出排除
 # ---------------------------------------------------------------------------
-class CurrentExportTests(Helpers, unittest.TestCase):
+class CurrentExportTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     def test_ris_and_highlights_exclude_archived_then_restore(self):
         task, base = self.new_task("irl-t1f-exp")
         self.upload(base, "a.ris", ris("Solitary cohort trial of therapy A", "CE-A"))

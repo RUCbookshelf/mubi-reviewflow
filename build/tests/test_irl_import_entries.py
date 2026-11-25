@@ -31,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_entries_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -50,6 +49,20 @@ def ris(kind, title, journal, *, authors="Tanner, Mei", year="2024", source_key=
     if source_key:
         lines.append(f"ID  - {source_key}")
     return "\n".join(lines) + "\nER  - \n"
+
+
+class _ServerModeClassEnv:
+    """类作用域 ``REVIEWFLOW_MODE=server``（续作 §3：只改设置方式，断言不动）。
+
+    模块级赋值会在**收集期**就把 server 模式留给同进程后续模块；这里改成
+    每个测试类进入时 ``mock.patch.dict``、类清理时自动恢复。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
 
 class _EntryHelpers:
@@ -127,9 +140,11 @@ class _EntryHelpers:
         self.assertTrue(records and records[0]["source_id"], records)
 
 
-class ImportEntriesTests(unittest.TestCase):
+class ImportEntriesTests(_ServerModeClassEnv, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(app, raise_server_exceptions=False)
         cls.client.__enter__()
         user = auth_mod.create_user("irl1entries@example.test", "Irl1-Entries-2026")

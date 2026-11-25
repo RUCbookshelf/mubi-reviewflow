@@ -11,11 +11,14 @@
       顺序无关（两种上传顺序的 cells 逐格相同）。
   test_c02_c03_p02_keep_other_source_and_manual_fields
       C02×C03×P02：同一报告从两库导入，补过人工字段后撤回一份错批 RIS；
-      另一数据库的贡献与人工字段保留；流程图只按实际处置调整。
+      另一数据库的贡献与人工字段保留；流程图只按实际处置调整（裁定 D1-83：
+      该处置的来源行直接离开识别数、去重各减一）。默认路径（不传
+      ``report_resolutions``）另有一条变体。
   test_c04_c05_c06_stale_preview_then_replay
       C04×C05×C06（团队）：历史误并按 occurrence 拆出（C05），已有筛选
-      工作在预览里如实列依赖（C04）；另一成员预览后写入 → 提交拒绝旧
-      预览（stale_preview），重取版本后同一幂等键重放同一回执、新报告
+      工作在预览里如实列依赖（C04）；成员预览后**改写自己的决定**（同一键
+      include→exclude，B4a R2 起对决定值内容敏感）→ 提交拒绝旧预览
+      （stale_preview），重取版本后同一幂等键重放同一回执、新报告
       只生成一次（C06）；操作历史完整。
   test_s01_s02_p06_unresolved_blocks_final
       S01×S02×P06（团队）：两个筛选员按顺序补齐；初筛排除 / 拟获取未
@@ -402,19 +405,29 @@ class Combo2WithdrawKeepsSourceTests(CrossStageBase):
 
     def _assert_only_withdrawal_cells_changed(self, base: str,
                                               before: dict) -> None:
-        """P02：流程图只按实际处置调整——撤回去向 +1，识别/去重/初筛不动。"""
+        """P02 + D1-83：撤一条 ``import_error_outside_scope`` 来源行后，流程图
+        只动这四个格——识别 db 与去重各减一（该处置的行直接离开识别数，
+        不参与减法，B4a 整改 R2 / 裁定 D1-83）、撤回去向两格各 +1。"""
         before_cells = self.cell_values(before)
         after_cells = self.cell_values(self.metrics(base))
         self.assertEqual(after_cells["records_removed_before_screening."
                                      "import_error_outside_scope"], 1)
         self.assertEqual(after_cells["records_withdrawn.total"], 1)
-        for cell_id in ("records_identified.db_registry",
-                        "duplicates_removed.db_registry",
-                        "records_screened.db_registry"):
-            self.assertEqual(after_cells[cell_id], before_cells[cell_id], cell_id)
+        self.assertEqual(after_cells["records_identified.db_registry"],
+                         before_cells["records_identified.db_registry"] - 1)
+        self.assertEqual(after_cells["duplicates_removed.db_registry"],
+                         before_cells["duplicates_removed.db_registry"] - 1)
+        # 初筛面不变（撤的是未进筛的重复行）
+        self.assertEqual(after_cells["records_screened.db_registry"],
+                         before_cells["records_screened.db_registry"])
+        removed = self.cells(self.metrics(base))[
+            "records_removed_before_screening.import_error_outside_scope"]
+        self.assertIs(removed["subtracted_from_identified"], False, removed)
         changed = {cell_id for cell_id in after_cells
                    if after_cells[cell_id] != before_cells.get(cell_id)}
-        self.assertLessEqual(changed, {
+        self.assertEqual(changed, {
+            "records_identified.db_registry",
+            "duplicates_removed.db_registry",
             "records_removed_before_screening.import_error_outside_scope",
             "records_withdrawn.total"}, changed)
 
@@ -474,20 +487,32 @@ class Combo3SplitStaleReplayTests(CrossStageBase):
         # 但它抬高 context_version——下面的旧预览提交就是被它拒绝的
         self.assertGreaterEqual(preview["counts"]["coding_values"], 1, preview)
         stale_key = "cs3-split-stale"
-        # C06：另一成员在预览后保存一条**新的**决定（S1 首次入筛）→
-        # 旧预览提交被拒（成员写入抬高 context_version；对已决定键的改写
-        # 不抬高版本——实测口径，见报告）
+        version_before = self.context_version(base)
+        # C06（整改续作恢复的触发方式）：成员在预览后**改写自己的决定**
+        # （同一键 include → exclude）。B4a R2 的摘要对决定值内容敏感，改写
+        # 也会抬高 context_version → 旧预览提交必须被拒。这正是 D-1 的
+        # 修复面（复审者实测过修前 4/4 轮全部 200 接受）。
         saved2 = self.client.post(
             base + "/decisions",
-            json={"zotero_key": "S1", "decision": "include", "reason": "",
+            json={"zotero_key": report, "decision": "exclude",
+                  "exclusion_reason": "member flipped after preview",
                   "notes": "", "tags": None},
             headers=team["member_headers"])
         self.assertEqual(saved2.status_code, 200, saved2.text)
-        version = self.context_version(base)
-        self.assertIsNotNone(version)
+        version_after = self.context_version(base)
+        self.assertIsNotNone(version_after)
+        self.assertNotEqual(version_before, version_after,
+                            "成员改写已决定键后 context_version 必须变（D-1 修复）")
         rejected = self.commit(base, preview, stale_key)
         self.assertEqual(rejected.status_code, 409, rejected.text)
         self.assertEqual(rejected.json()["detail"]["code"], "stale_preview")
+        # 旧预览被拒 = 库里没有任何更正发生（误并报告仍是两份 occurrence）
+        self.assertEqual(
+            len([row for row in self.all_occurrences(base)
+                 if row.get("title") == MERGED_TITLE]), 2)
+        self.assertEqual(self.client.get(
+            base + "/review-corrections/operations",
+            headers=self.headers).json()["items"], [])
         # 核对归属后重新预览：occurrence 仍指原报告；重放同一幂等键
         body = self.preview(base, command)
         preview = body.json()

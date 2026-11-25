@@ -17,7 +17,9 @@ DOI d1、R2 学位论文 DOI d2、R3 期刊 DOI d3）；数据库 B ``search-b.r
   3  撤回 R1 在 B 库的那条来源行（``import_error_outside_scope``）：
      ``ThirdOutputTests`` 显式 retain_active（用户自己选保留），
      ``ThirdOutputDefaultPathTests`` **不传** ``report_resolutions``（P02
-     的产品默认路径——产品自己判定 A 库仍有来源、不丢报告）；
+     的产品默认路径——产品自己判定 A 库仍有来源、不丢报告）。
+     裁定 D1-83 之后：识别 6→5（db 5→4）、去重 2→1，去向格 +1 且
+     ``subtracted_from_identified == false``；其余格与 id 集合不变；
   4  （D1-72）归档 R1（撤回 A/B 两库全部来源行 + ``archive_with_history``）
      → 纳入集合减一、研究仍在；再归档 R3 → 清零；每一步 ``cells`` 的
      变化与更正预览的 ``metric_changes`` **双向一致**（集合相等 + 逐键
@@ -108,11 +110,23 @@ class CommonCountsBase(Base):
         return task_id, base, db, study_id
 
     def assert_baseline_stable(self, base: str, payload: dict,
-                               study_id: str | None = None):
-        """四次输出里保持不变的格（数字 + id 集合 + 与旧 fields 对账）。"""
+                               study_id: str | None = None, *,
+                               identified_db: int | None = None,
+                               duplicates: int | None = None):
+        """四次输出里保持不变的格（数字 + id 集合 + 与旧 fields 对账）。
+
+        ``identified_db`` / ``duplicates`` 供 D1-83 之后的输出三覆盖：撤回一条
+        ``import_error_outside_scope`` 的来源行会让识别 db 与去重**都减一**
+        （裁定 D1-83：该处置的行直接离开识别数，不参与减法），而其余格与 id
+        集合不变。输出一/二/四用基准值（默认），输出三传覆盖值。
+        """
+        identified_db = (BASELINE["identified_db"] if identified_db is None
+                         else identified_db)
+        duplicates = (BASELINE["duplicates"] if duplicates is None
+                      else duplicates)
         cells = self.cells(payload)
         self.assertEqual(cells["records_identified.db_registry"]["value"],
-                         BASELINE["identified_db"])
+                         identified_db)
         self.assertEqual(cells["records_identified.other_sources"]["value"],
                          BASELINE["identified_other"])
         self.assertEqual(cells["records_identified.unclassified"]["value"], 0)
@@ -120,9 +134,9 @@ class CommonCountsBase(Base):
             cells["records_identified.db_registry"]["value"]
             + cells["records_identified.other_sources"]["value"]
             + cells["records_identified.unclassified"]["value"],
-            BASELINE["identified"])
+            identified_db + BASELINE["identified_other"])
         self.assertEqual(cells["duplicates_removed.db_registry"]["value"],
-                         BASELINE["duplicates"])
+                         duplicates)
         self.assertEqual(cells["records_screened.db_registry"]["value"],
                          BASELINE["screened_db"])
         self.assertEqual(cells["records_screened.other_sources"]["value"],
@@ -170,7 +184,7 @@ class CommonCountsBase(Base):
         self.assertEqual(fields["reports_assessed_db"], BASELINE["assessed_db"])
         self.assertEqual(fields["reports_not_retrieved_db"],
                          BASELINE["not_retrieved"])
-        self.assertEqual(fields["duplicates_removed"], BASELINE["duplicates"])
+        self.assertEqual(fields["duplicates_removed"], duplicates)
         self.assertEqual(fields["reports_excluded_fulltext"] if
                          "reports_excluded_fulltext" in fields else
                          cells["reports_excluded_fulltext.db_registry"]["value"],
@@ -345,7 +359,13 @@ class SecondOutputTests(CommonCountsBase):
 
 
 class ThirdOutputTests(CommonCountsBase):
-    """输出三：撤回 R1 在 B 库的那条来源行；别处仍有效的报告不丢。"""
+    """输出三：撤回 R1 在 B 库的那条来源行；别处仍有效的报告不丢。
+
+    裁定 D1-83（B4a 整改 R2）：``import_error_outside_scope`` 的来源行**直接
+    离开识别数**（信息格，不参与「Σ识别 = Σ去重 + Σ去向格 + 活动报告数」的
+    减法）→ 识别 db 5→4（合计 6→5）、去重 2→1；去向格 +1 且
+    ``subtracted_from_identified == false``。其余格与 id 集合不变。
+    """
 
     def test_withdraw_one_cross_library_source(self):
         task_id, base, db, study_id = self.build_baseline("cc-out3")
@@ -364,33 +384,47 @@ class ThirdOutputTests(CommonCountsBase):
         self.assertEqual(body.status_code, 200, body.text)
         preview = body.json()
         self.assertTrue(preview["can_commit"], preview)
+        # 预览宣布的格变化（D1-83 口径）：识别/去重各减一 + 撤回去向两格
+        announced = {item["cell_id"]: (item["before"], item["after"])
+                     for item in self.assert_metric_changes_available(preview)}
+        self.assertEqual(announced, {
+            "records_identified.db_registry": (5, 4),
+            "duplicates_removed.db_registry": (2, 1),
+            "records_removed_before_screening.import_error_outside_scope":
+                (0, 1),
+            "records_withdrawn.total": (0, 1)}, announced)
         receipt = self.assert_changes_match_cells(base, preview, "cc-wd-b1")
         self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
         self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
         self.assertEqual(receipt["counts"]["reports_archived"], 0, receipt)
         payload = self.metrics(base)
         cells = self.cells(payload)
-        # 撤回去向：import_error_outside_scope 处置格 +1、撤回合计 +1
-        self.assertEqual(
-            cells["records_removed_before_screening.import_error_outside_scope"]["value"], 1)
+        # 撤回去向：import_error_outside_scope 处置格 +1、撤回合计 +1，
+        # 该处置**不参与**减法（D1-83）
+        removed = cells[
+            "records_removed_before_screening.import_error_outside_scope"]
+        self.assertEqual(removed["value"], 1)
+        self.assertIs(removed["subtracted_from_identified"], False, removed)
         self.assertEqual(cells["records_withdrawn.total"]["value"], 1)
         self.assertEqual(cells["records_staged.pending_activation"]["value"], 0)
-        # 实测口径（与任务书「5 识别、1 去重」的差异在报告单列）：撤回
-        # 已激活来源行只标 occurrence，识别/去重格保持原数（B4a P02 钉过
-        # 的「移除是识别之后的一格」），报告不因从一库撤回而丢失。
-        self.assertEqual(cells["records_identified.db_registry"]["value"],
-                         BASELINE["identified_db"])
-        self.assertEqual(cells["duplicates_removed.db_registry"]["value"],
-                         BASELINE["duplicates"])
-        self.assert_baseline_stable(base, payload, study_id)
+        # D1-83：识别 db 5→4（合计 6→5）、去重 2→1；其余格与 id 集合不变，
+        # 报告不因从一库撤回而丢失。
+        self.assertEqual(cells["records_identified.db_registry"]["value"], 4)
+        self.assertEqual(cells["duplicates_removed.db_registry"]["value"], 1)
+        self.assert_baseline_stable(base, payload, study_id,
+                                    identified_db=4, duplicates=1)
         self.assertEqual(self.cell_ids(base, "included_reports.all"),
                          {"R1", "R3"})
         # R1 仍在活动目录（不因从一库撤回而丢）
         self.assertIn("R1", self.article_keys(base))
-        # 未变的格与基准逐格相同（除撤回去向两格）
+        # 未变的格与基准逐格相同（除识别/去重与撤回去向两格）
+        changed = {
+            "records_identified.db_registry",
+            "duplicates_removed.db_registry",
+            "records_removed_before_screening.import_error_outside_scope",
+            "records_withdrawn.total"}
         for cell_id, before in baseline_cells.items():
-            if cell_id in ("records_removed_before_screening.import_error_outside_scope",
-                           "records_withdrawn.total"):
+            if cell_id in changed:
                 continue
             self.assertEqual(cells[cell_id]["value"], before["value"], cell_id)
 
@@ -440,15 +474,19 @@ class ThirdOutputDefaultPathTests(CommonCountsBase):
         self.assertEqual(self.cell_ids(base, "included_reports.all"),
                          included_before)
         self.assertEqual(self.catalogue(base)["R1"]["lifecycle_state"], "live")
-        # 流程图只多撤回去向两格（与显式 retain_active 的输出三同口径）
+        # 流程图按 D1-83 只多这几格：识别/去重各减一 + 撤回去向两格
         after_cells = self.cell_values(self.metrics(base))
         self.assertEqual(
             after_cells[
                 "records_removed_before_screening.import_error_outside_scope"], 1)
         self.assertEqual(after_cells["records_withdrawn.total"], 1)
+        self.assertEqual(after_cells["records_identified.db_registry"], 4)
+        self.assertEqual(after_cells["duplicates_removed.db_registry"], 1)
         changed = {cell_id for cell_id in after_cells
                    if after_cells[cell_id] != before_cells.get(cell_id)}
         self.assertEqual(changed, {
+            "records_identified.db_registry",
+            "duplicates_removed.db_registry",
             "records_removed_before_screening.import_error_outside_scope",
             "records_withdrawn.total"}, changed)
 
@@ -479,6 +517,7 @@ class FourthOutputTests(CommonCountsBase):
         occ_a, occ_b = self._occ_pairs(base, title)
         resolutions = [{"report_id": report_id, "action": "archive_with_history",
                         "basis": "合成数据：归档一篇纳入报告"}]
+        before_b = self.cell_values(self.metrics(base))
         # 钉「按实际处置分格」的门：单命令混两阶段的撤回被拒
         body = self.preview(base, {
             "kind": "withdraw", "scope": {"occurrence_ids": [occ_a, occ_b]},
@@ -489,7 +528,8 @@ class FourthOutputTests(CommonCountsBase):
         self.assertFalse(mixed["can_commit"], mixed)
         self.assertIn("scope_requires_split",
                       {issue["code"] for issue in mixed["issues"]}, mixed)
-        # 先撤 B 库的重复行（未进筛 → import_error_outside_scope）
+        # 先撤 B 库的重复行（未进筛 → import_error_outside_scope）。
+        # D1-83：这一处置的行直接离开识别数 → 识别 db 与去重各减一。
         body = self.preview(base, {
             "kind": "withdraw", "scope": {"occurrence_ids": [occ_b]},
             "options": {"count_disposition": "import_error_outside_scope",
@@ -499,12 +539,36 @@ class FourthOutputTests(CommonCountsBase):
         self.assertEqual(body.status_code, 200, body.text)
         preview_b = body.json()
         self.assertTrue(preview_b["can_commit"], preview_b)
-        self.assertNotIn("included_reports.all",
-                         {item["cell_id"]
-                          for item in self.assert_metric_changes_available(preview_b)})
+        announced_b = {item["cell_id"]: (item["before"], item["after"])
+                       for item in self.assert_metric_changes_available(preview_b)}
+        self.assertEqual(announced_b, {
+            "records_identified.db_registry":
+                (before_b["records_identified.db_registry"],
+                 before_b["records_identified.db_registry"] - 1),
+            "duplicates_removed.db_registry":
+                (before_b["duplicates_removed.db_registry"],
+                 before_b["duplicates_removed.db_registry"] - 1),
+            "records_removed_before_screening.import_error_outside_scope":
+                (before_b["records_removed_before_screening."
+                          "import_error_outside_scope"],
+                 before_b["records_removed_before_screening."
+                          "import_error_outside_scope"] + 1),
+            "records_withdrawn.total":
+                (before_b["records_withdrawn.total"],
+                 before_b["records_withdrawn.total"] + 1)}, announced_b)
+        self.assertNotIn("included_reports.all", announced_b)
         receipt_b = self.assert_changes_match_cells(base, preview_b, key + "-b")
         self.assertEqual(receipt_b["counts"]["occurrences"], 1, receipt_b)
-        # 再撤 A 库的已筛选行并归档（correction_after_screening）
+        after_b = self.cell_values(self.metrics(base))
+        self.assertEqual(after_b["records_identified.db_registry"],
+                         before_b["records_identified.db_registry"] - 1)
+        self.assertEqual(after_b["duplicates_removed.db_registry"],
+                         before_b["duplicates_removed.db_registry"] - 1)
+        removed_b = self.cells(self.metrics(base))[
+            "records_removed_before_screening.import_error_outside_scope"]
+        self.assertIs(removed_b["subtracted_from_identified"], False, removed_b)
+        # 再撤 A 库的已筛选行并归档（correction_after_screening）。
+        # D1-83：这一处置的行留在识别数、离开筛选面，去向格参与减法。
         body = self.preview(base, {
             "kind": "withdraw", "scope": {"occurrence_ids": [occ_a]},
             "options": {"count_disposition": "correction_after_screening",
@@ -512,15 +576,40 @@ class FourthOutputTests(CommonCountsBase):
         self.assertEqual(body.status_code, 200, body.text)
         preview_a = body.json()
         self.assertTrue(preview_a["can_commit"], preview_a)
-        self.assertNotIn("included_reports.all",
-                         {item["cell_id"]
-                          for item in self.assert_metric_changes_available(preview_a)})
-        self.assertNotIn("included_studies.all",
-                         {item["cell_id"]
-                          for item in self.assert_metric_changes_available(preview_a)})
+        announced_a = {item["cell_id"]: (item["before"], item["after"])
+                       for item in self.assert_metric_changes_available(preview_a)}
+        self.assertEqual(announced_a, {
+            "records_removed_before_screening.correction_after_screening":
+                (after_b["records_removed_before_screening."
+                         "correction_after_screening"],
+                 after_b["records_removed_before_screening."
+                         "correction_after_screening"] + 1),
+            "records_screened.db_registry":
+                (after_b["records_screened.db_registry"],
+                 after_b["records_screened.db_registry"] - 1),
+            "records_withdrawn.total":
+                (after_b["records_withdrawn.total"],
+                 after_b["records_withdrawn.total"] + 1),
+            "reports_assessed.db_registry":
+                (after_b["reports_assessed.db_registry"],
+                 after_b["reports_assessed.db_registry"] - 1),
+            "reports_sought.db_registry":
+                (after_b["reports_sought.db_registry"],
+                 after_b["reports_sought.db_registry"] - 1)}, announced_a)
+        self.assertNotIn("included_reports.all", announced_a)
+        self.assertNotIn("included_studies.all", announced_a)
         receipt_a = self.assert_changes_match_cells(base, preview_a, key + "-a")
         self.assertEqual(receipt_a["counts"]["reports_archived"], 1, receipt_a)
         self.assertEqual(receipt_a["counts"]["occurrences"], 1, receipt_a)
+        # A 行撤回不再改识别/去重（它们已在 B 行那一步减过）
+        after_a = self.cell_values(self.metrics(base))
+        self.assertEqual(after_a["records_identified.db_registry"],
+                         after_b["records_identified.db_registry"])
+        self.assertEqual(after_a["duplicates_removed.db_registry"],
+                         after_b["duplicates_removed.db_registry"])
+        removed_a = self.cells(self.metrics(base))[
+            "records_removed_before_screening.correction_after_screening"]
+        self.assertIs(removed_a["subtracted_from_identified"], True, removed_a)
         return receipt_a, receipt_b
 
     def test_archive_then_restore_returns_to_baseline(self):
@@ -532,6 +621,10 @@ class FourthOutputTests(CommonCountsBase):
             base, "R1", TITLE_R1, "cc-arch-r1")
         payload = self.metrics(base)
         cells = self.cells(payload)
+        # D1-83 步进：B 行（import_error）让识别 db 5→4、去重 2→1；
+        # A 行（correction_after_screening）只动筛选面与去向格。
+        self.assertEqual(cells["records_identified.db_registry"]["value"], 4)
+        self.assertEqual(cells["duplicates_removed.db_registry"]["value"], 1)
         self.assertEqual(
             cells["records_removed_before_screening.correction_after_screening"]["value"], 1)
         self.assertEqual(

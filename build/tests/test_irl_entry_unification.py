@@ -32,7 +32,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_e_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -71,6 +70,20 @@ def ris(kind, title, journal, *, authors="Tanner, Mei", year="2024", doi="",
 
 def csv_row(key, title, authors, year, journal, kind, doi=""):
     return f'"{key}","{title}","{authors}","{year}","{journal}","{kind}","{doi}"\n'
+
+
+class _ServerModeClassEnv:
+    """类作用域 ``REVIEWFLOW_MODE=server``（续作 §3：只改设置方式，断言不动）。
+
+    模块级赋值会在**收集期**就把 server 模式留给同进程后续模块；这里改成
+    每个测试类进入时 ``mock.patch.dict``、类清理时自动恢复。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
 
 class _Base(unittest.TestCase):
@@ -271,7 +284,7 @@ class _Base(unittest.TestCase):
             self.assertEqual(body["identity_summary"]["activated_count"], 1, body)
 
 
-class ContentClassBoundaryTests(unittest.TestCase):
+class ContentClassBoundaryTests(_ServerModeClassEnv, unittest.TestCase):
     """``classify_content_pair`` 的判定边界（D1-69 与 E6 的四条弱相似轴）。
 
     这些是**判定函数**层面的钉子：矩阵用例证明五入口共用同一处置，但弱相似
@@ -365,7 +378,7 @@ class ContentClassBoundaryTests(unittest.TestCase):
         self.assertIn("single_side_doi", reasons, reasons)
 
 
-class BatchClassificationScalingTests(unittest.TestCase):
+class BatchClassificationScalingTests(_ServerModeClassEnv, unittest.TestCase):
     """同批分类必须是线性（D1-70）：不得逐行重解析整批已处理行。
 
     以 ``json.loads`` 调用次数为规尺（不依赖机器速度）：每条 incoming 的
@@ -424,7 +437,7 @@ class BatchClassificationScalingTests(unittest.TestCase):
                              (small, large, large / large_rows))
 
 
-class EntryMatrixTests(_Base):
+class EntryMatrixTests(_ServerModeClassEnv, _Base):
     """E1–E4、E6 的逐入口矩阵。"""
 
     def _check_each_entry(self, scenario, name, assert_fn, *, seed_kw=None):
@@ -518,7 +531,7 @@ class EntryMatrixTests(_Base):
                                         "doi": "10.99999/irl.e1"})
 
 
-class MatrixScenarioTests(_Base):
+class MatrixScenarioTests(_ServerModeClassEnv, _Base):
     """E5/E7/E9/E11：非「逐入口」但必须成立的顺序与幂等性质。"""
 
     # E5：同一记录原样重导 → 幂等（仍一篇，不新增候选）。

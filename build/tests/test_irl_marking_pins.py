@@ -10,6 +10,9 @@
 钉 2  新命令（``set_retrieval`` / ``set_report_disposition``）的
       ``review_required``：``hit > 0`` 但**没有**不可用库时也必须为 true
       （且 ``issues`` 为空——true 只能来自跨库命中）。
+钉 3  M-4 / D-1 防线（B4a 整改 R2 修复面）：**同一秒内**改写已决定键也必须
+      抬高 ``context_version``，旧预览提交 409 ``stale_preview``；批注
+      ``PATCH /highlights/{id}`` 改 ``note`` 同样要抬版本（修前跨秒也不抬）。
 
 团队场景：``REVIEWFLOW_MODE=server`` 用**类作用域**的 ``mock.patch.dict``
 设置（``setUpClass`` 进、类清理时退出），不在模块级赋值——模块级 env 会
@@ -23,6 +26,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -37,9 +41,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from custom_backend import main as main_mod  # noqa: E402
 
-from _irl_b4b2_common import Base  # noqa: E402
+from _irl_b4b2_common import Base, ris  # noqa: E402
 
 STAMP = "2026-11-25T00:00:00"
+MERGED_TITLE = "Pin same-second merged report"
+SHARED_DOI = "10.b4b2/pin-merged"
 
 
 def tearDownModule():
@@ -164,6 +170,150 @@ class MarkingPinTests(Base):
             self.assertIn(member_file, receipt["review_marking"]["marked"], receipt)
         # 检索命令（先提交的那个）：两库各新标 1
         self.assertEqual(receipt_first_marked, {owner_file: 1, member_file: 1})
+
+
+class SameSecondRewritePinTests(Base):
+    """M-4 / D-1 防线（B4a 整改 R2 修复）：对已决定键的**改写**也必须抬版本。
+
+    复审者的探针（`rev_probe_exploit.py`）修前实测 4/4 轮「预览 → 成员把同一键
+    include 翻成 exclude → 用旧 ``context_version`` 提交」全部 200 接受。
+    B4a R2 把 ``_DIGEST_SQL`` 改成对决定值内容敏感的聚合（同秒也生效）。
+
+    本条对齐到秒起点、把两笔成员写入挤进同一秒，断言：
+    ① 同秒改写的 ``context_version`` 确实变了；
+    ② 旧预览提交 **409 ``stale_preview``**；
+    ③ 库里没有任何更正发生（occurrence 数不变、没有 operation）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
+
+    def _split_fixture(self, name: str):
+        """历史误并夹具（同 DOI 同载体两行 → 一份报告 + 两条 occurrence）。"""
+        team = self.team_task(name, reports=())
+        base = team["base"]
+        self.upload(base, "merged-1.ris",
+                    ris("JOUR", MERGED_TITLE, "M1", doi=SHARED_DOI))
+        second = self.upload(base, "merged-2.ris",
+                             ris("JOUR", MERGED_TITLE, "M2", doi=SHARED_DOI))
+        self.assertEqual(second["identity_summary"]["confirmed_duplicate_count"], 1,
+                         second)
+        self.set_source_type(base, "merged-1.ris", "database")
+        self.set_source_type(base, "merged-2.ris", "database")
+        report = sorted(self.article_keys(base))[0]
+        occurrences = [row for row in self.all_occurrences(base)
+                       if row.get("title") == MERGED_TITLE]
+        self.assertEqual(len(occurrences), 2, occurrences)
+        file2 = next(item for item in self.files(base)
+                     if item["filename"] == "merged-2.ris")
+        occ2 = next(row["occurrence_id"] for row in occurrences
+                    if row["file_id"] == file2["file_id"])
+        return team, base, report, occ2
+
+    def test_same_second_rewrite_invalidates_old_preview(self):
+        team, base, report, occ2 = self._split_fixture("mp3-same-second")
+        member = team["member_headers"]
+        # 先让成员写出第一条决定（任意秒）
+        first = self.client.post(
+            base + "/decisions",
+            json={"zotero_key": report, "decision": "include", "reason": "",
+                  "notes": "", "tags": None},
+            headers=member)
+        self.assertEqual(first.status_code, 200, first.text)
+        command = {"kind": "split_report", "scope": {"report_id": report},
+                   "options": {"occurrence_ids": [occ2]}}
+        # 对齐到秒起点：给后面的预览 + 改写留出同一秒内的余量
+        self._align_to_second()
+        version_before = self.context_version(base)
+        preview = self.preview(base, command).json()
+        self.assertTrue(preview["can_commit"], preview)
+        stale_version = preview["context_version"]
+        # 同一秒内把同一键改写为 exclude（复审者的可利用路径）
+        flipped = self.client.post(
+            base + "/decisions",
+            json={"zotero_key": report, "decision": "exclude",
+                  "exclusion_reason": "same-second flip", "notes": "",
+                  "tags": None},
+            headers=member)
+        self.assertEqual(flipped.status_code, 200, flipped.text)
+        version_after = self.context_version(base)
+        # ① 同秒改写也会被摘要的内容聚合捕获（修前这里相等）
+        self.assertNotEqual(version_before, version_after,
+                            "同秒改写已决定键后 context_version 必须变")
+        # ② 用旧 context_version 提交 → 409 stale_preview
+        rejected = self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self.headers, "Idempotency-Key": "mp3-stale"},
+            json={"preview_id": preview["preview_id"],
+                  "context_version": stale_version})
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "stale_preview")
+        # ③ 库里没有任何更正发生
+        self.assertEqual(
+            len([row for row in self.all_occurrences(base)
+                 if row.get("title") == MERGED_TITLE]), 2)
+        self.assertEqual(self.client.get(
+            base + "/review-corrections/operations",
+            headers=self.headers).json()["items"], [])
+
+    def test_highlight_note_patch_invalidates_old_preview(self):
+        """M-4 / D-1：``PATCH /highlights/{id}`` 改批注内容 → 版本变、旧预览 409。
+
+        ``highlights`` 的旧摘要只看 ``MAX(created_at)``，而产品的批注编辑只写
+        ``note``——修前**跨秒也不抬版本**（永久盲区）。B4a R2 把 id/note/color/
+        text 纳入摘要。本条刻意跨秒（不是同秒），确保盲区本身被堵住。
+        """
+        task_id, base, db = self.new_task("mp4-highlight")
+        self.upload(base, "hl.ris",
+                    ris("JOUR", "Highlight invalidation report", "HL1",
+                        doi="10.b4b2/hl1"))
+        self.decide(base, "HL1", "include")
+        created = self.client.post(
+            base + "/highlights", headers=self.headers,
+            json={"zotero_key": "HL1", "events": [
+                {"kind": "highlight", "page": 1, "text": "quoted passage",
+                 "color": "jade", "note": "first note", "rects": []}]})
+        self.assertEqual(created.status_code, 200, created.text)
+        highlight_id = created.json()["highlights"][0]["id"]
+        command = {"kind": "set_retrieval", "scope": {"report_id": "HL1"},
+                   "options": {"status": "retrieved", "attempt_date": None,
+                               "evidence": "synthetic"}}
+        version_before = self.context_version(base)
+        preview = self.preview(base, command).json()
+        self.assertTrue(preview["can_commit"], preview)
+        stale_version = preview["context_version"]
+        # 明确跨秒再改批注（若摘要只看 created_at，这里不会变）
+        self._sleep_past_second()
+        patched = self.client.patch(
+            base + "/highlights/%d" % highlight_id, headers=self.headers,
+            json={"zotero_key": "HL1", "note": "second note",
+                  "expected_note": "first note"})
+        self.assertEqual(patched.status_code, 200, patched.text)
+        version_after = self.context_version(base)
+        self.assertNotEqual(version_before, version_after,
+                            "批注内容改写后 context_version 必须变")
+        rejected = self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self.headers, "Idempotency-Key": "mp4-stale"},
+            json={"preview_id": preview["preview_id"],
+                  "context_version": stale_version})
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "stale_preview")
+        # 库里没有任何更正发生（检索状态仍未记录）
+        self.assertIsNone(self.catalogue(base)["HL1"]["retrieval_state"])
+
+    @staticmethod
+    def _align_to_second() -> None:
+        """睡到「整秒 + 一点余量」，让后续几次 HTTP 调用落在同一秒。"""
+        now = time.time()
+        time.sleep(max(0.0, 1.0 - (now % 1.0)) + 0.02)
+
+    @staticmethod
+    def _sleep_past_second() -> None:
+        time.sleep(1.05)
 
 
 if __name__ == "__main__":

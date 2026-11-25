@@ -29,12 +29,12 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_b3c_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -102,6 +102,20 @@ def _guard_db(tmp: str | Path, *, third: bool = True) -> str:
     return db
 
 
+class _ServerModeClassEnv:
+    """类作用域 ``REVIEWFLOW_MODE=server``（续作 §3：只改设置方式，断言不动）。
+
+    模块级赋值会在**收集期**就把 server 模式留给同进程后续模块；这里改成
+    每个测试类进入时 ``mock.patch.dict``、类清理时自动恢复。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
+
+
 class UserMixin:
     """建独立账号（直接走 auth 模块，避开 /register 的对端限流）。"""
 
@@ -116,7 +130,7 @@ class UserMixin:
                     user["id"], user["username"])}}
 
 
-class GuardUnitTests(unittest.TestCase):
+class GuardUnitTests(_ServerModeClassEnv, unittest.TestCase):
     """库层判据：读/写路径同判据、(b) 拦、(c) 旧形状、(d) 行为不变、warn。"""
 
     def setUp(self):
@@ -330,11 +344,13 @@ class GuardUnitTests(unittest.TestCase):
         self.assertEqual({pair["study_a"], pair["study_b"]}, {"S1", "S2"})
 
 
-class GuardHttpTests(UserMixin, unittest.TestCase):
+class GuardHttpTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
     """经真实 HTTP：409 结构化信封、(c) 原形状、私有建议、选择理由。"""
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.account = cls._register("http")
@@ -604,7 +620,7 @@ class GuardHttpTests(UserMixin, unittest.TestCase):
         self.assertEqual(result.status_code, 422, result.text)
 
 
-class ReasonStorageUnitTests(unittest.TestCase):
+class ReasonStorageUnitTests(_ServerModeClassEnv, unittest.TestCase):
     """旁表读路径容忍：表不存在 / 直接库调用与 HTTP 一致。"""
 
     def setUp(self):
@@ -687,7 +703,7 @@ class ReasonStorageUnitTests(unittest.TestCase):
         self.assertEqual(effects[rid]["selection_reason"], "documented choice")
 
 
-class UnreadableRelationUnitTests(unittest.TestCase):
+class UnreadableRelationUnitTests(_ServerModeClassEnv, unittest.TestCase):
     """D1-58：关系行 state 不是合法 JSON → 不拦运行，判据明示 warn。"""
 
     def setUp(self):
@@ -743,7 +759,7 @@ class UnreadableRelationUnitTests(unittest.TestCase):
                          [{"code": "relations_unreadable", "severity": "warn", "rows": 2}])
 
 
-class SnapshotStabilityTests(unittest.TestCase):
+class SnapshotStabilityTests(_ServerModeClassEnv, unittest.TestCase):
     """D1-67：warn/confirmed pairs 稳定排序；``data_sha256`` 哈希键集合与基线一致。
 
     F3：suggested pairs 未排序时，仅调换证据工作区 JSON 里 links 的顺序，
@@ -820,7 +836,7 @@ class SnapshotStabilityTests(unittest.TestCase):
         self.assertEqual(gaps, sorted(gaps))
 
 
-class TeamGuardTests(UserMixin, unittest.TestCase):
+class TeamGuardTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
     """D1-59：真实团队任务（属主≠成员）——关系来源固定为属主库。
 
     report_evidence_state（个人行与 actor='*' 共享行）一律存属主库；此前守卫
@@ -829,6 +845,8 @@ class TeamGuardTests(UserMixin, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.owner = cls._register("own")
@@ -929,7 +947,7 @@ class TeamGuardTests(UserMixin, unittest.TestCase):
         self.assertEqual(result.json()["input_snapshot"]["issues"], [])
 
 
-class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
+class GuardEndpointMatrixTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
     """逐端点：守卫命中时所有触守卫的读端点返回同一结构化 409（D1-59 全传参）。
 
     living-review/check-now 不在本矩阵内：其合成段在受保护导入（需真实外部
@@ -939,6 +957,8 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.account = cls._register("matrix")
@@ -1193,7 +1213,7 @@ class GuardEndpointMatrixTests(UserMixin, unittest.TestCase):
             [{"code": "relations_unreadable", "severity": "warn", "rows": 1}])
 
 
-class TeamGuardEndpointMatrixTests(UserMixin, unittest.TestCase):
+class TeamGuardEndpointMatrixTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
     """D1-70：真实团队下**每一个**触守卫端点都读到属主库关系索引。
 
     R3 前 main.py 内 20 个路由已传参，但独立路由模块（rosenberg/subgroup/
@@ -1205,6 +1225,8 @@ class TeamGuardEndpointMatrixTests(UserMixin, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.owner = cls._register("tmx-own")
