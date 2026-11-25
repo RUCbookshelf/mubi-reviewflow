@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """IRL-1 B4b-2｜四个跨阶段组合（DESIGN §10.5 用例名，验收矩阵「跨阶段组合
 与计数基准」）。全部走真实 HTTP 接口（TestClient）；团队场景按派单要求
-在**本模块**设 ``REVIEWFLOW_MODE=server``（单独运行本文件）。
+在本文件的**每个测试类**上设 ``REVIEWFLOW_MODE=server``（类作用域
+``setUpClass`` 里 ``mock.patch.dict``，``tearDownClass`` 自动恢复；不在
+模块级赋值——复审 R1 的 M-3：模块级 env 污染同进程后续套件）。
 
   test_i02_i04_l01_order_independent
       I02×I04×L01：同 DOI 的学位论文与期刊颠倒顺序、再合批；人工确认分别
@@ -36,13 +38,12 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_b4b2_cross_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-# 团队场景（组合 3/4）按派单在本模块设 server 模式（数据根为上方绝对路径）
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -54,13 +55,33 @@ MERGED_TITLE = "Dual venue merged synthetic report"
 SHARED_DOI = "10.b4b2/cross"
 
 
+def _combo1_files():
+    """组合 1 的两份上传（同 DOI 的期刊 + 学位论文），供重试幂等复用。"""
+    return [
+        ("journal.ris", ris("JOUR", MERGED_TITLE, "J1", doi=SHARED_DOI)),
+        ("thesis.ris", ris("THES", MERGED_TITLE, "T1", doi=SHARED_DOI,
+                           journal="University Theses Repository")),
+    ]
+
+
 def tearDownModule():
-    os.environ.pop("REVIEWFLOW_MODE", None)
     _FIXTURE.cleanup()
 
 
 class CrossStageBase(Base):
-    """组合用例的共用辅助（批量上传 / 身份候选 / 团队阶段门）。"""
+    """组合用例的共用辅助（批量上传 / 身份候选 / 团队阶段门）。
+
+    ``REVIEWFLOW_MODE=server`` 用**类作用域**的 ``mock.patch.dict`` 设置：
+    ``setUpClass`` 进入、``tearDownClass`` 退出（复用
+    ``test_216_owner_auto_prepare.py`` 的既有写法）。模块级赋值会让服务器
+    模式漏给同进程里后收集的套件（复审 R1 的 M-3）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
     def upload_batch(self, base: str, files) -> dict:
         response = self.client.post(
@@ -118,9 +139,7 @@ class Combo1OrderIndependentTests(CrossStageBase):
         同 DOI 的新行按 D1-2 属于歧义、必须人工裁决（不自动归并），故
         「合批」变体是把两行放同一个多文件批次上传，而不是第三次重传。
         """
-        journal = ("journal.ris", ris("JOUR", MERGED_TITLE, "J1", doi=SHARED_DOI))
-        thesis = ("thesis.ris", ris("THES", MERGED_TITLE, "T1", doi=SHARED_DOI,
-                                    journal="University Theses Repository"))
+        journal, thesis = _combo1_files()
         if mode == "batch":
             uploaded = self.upload_batch(base, [journal, thesis])
             batch_id = uploaded["batch_id"]
@@ -209,12 +228,84 @@ class Combo1OrderIndependentTests(CrossStageBase):
                 self.assertGreaterEqual(len(traced.get(key, ())), 1, traced)
             self.assertEqual(len({row["source_id"] for row in rows}), 2, rows)
 
+    def test_retry_same_import_is_idempotent(self):
+        """I04 的「原请求重试幂等」：同一文件原样再传一次，计数不变。
+
+        （复审 R1 顺带项：组合 1 此前只有「顺序无关」，没有钉「原请求重试
+        计数幂等」。重发的是**同一批字节**，按来源行幂等，不得复活或新增。）
+        """
+        _, base, db = self.new_task("cs1-retry")
+        keys = self._seed(base, mode="journal_first")
+        self._screen_and_group(base, keys)
+        before_payload = self.metrics(base)
+        before = self.cell_values(before_payload)
+        before_certain = {cell["cell_id"]: cell["certain"]
+                          for cell in before_payload["cells"]}
+        # 原样重传两份文件（同一批字节 → 同一来源行）
+        for name, payload in _combo1_files():
+            again = self.client.post(
+                base + "/import", headers=self.headers,
+                files={"file": (name, payload, "text/plain")})
+            self.assertEqual(again.status_code, 200, again.text)
+            body = again.json()
+            self.assertEqual(body["pending_records"], 0, body)
+            self.assertEqual(body["awaiting_identity_review_count"], 0, body)
+            self.assertEqual(body["identity_summary"]
+                             ["awaiting_identity_review_count"], 0, body)
+        after_payload = self.metrics(base)
+        # 识别/去重/初筛/拟获取/评估/纳入逐格与 certain 不变
+        self.assertEqual(self.cell_values(after_payload), before,
+                         "重试同一请求不得改变任何计数")
+        self.assertEqual(
+            {cell["cell_id"]: cell["certain"] for cell in after_payload["cells"]},
+            before_certain)
+        # 报告集合不变（仍是 J1、T1 两份，归同一研究）
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         {"J1", "T1"})
+        self.assertEqual(len(self.article_keys(base)), 2)
+
 
 class Combo2WithdrawKeepsSourceTests(CrossStageBase):
     """C02×C03×P02：两库同一报告 + 人工字段，撤一份错批后贡献保留。"""
 
     def test_c02_c03_p02_keep_other_source_and_manual_fields(self):
-        task_id, base, db = self.new_task("cs2")
+        """显式 ``retain_active`` 路径：用户自己选「保留」时的报告与字段留存。"""
+        task_id, base, db = self._two_library_report("cs2")
+        before, preview, report = self._preview_withdraw_b_library(
+            base, db, report_resolution="retain_active")
+        receipt = self.assert_preview_matches_actual(base, preview, "cs2-withdraw")
+        # C04 口径：已有筛选与人工字段工作在预览里如实列出
+        self.assertGreaterEqual(preview["counts"]["decisions"], 1, preview)
+        self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
+        self._assert_report_and_work_kept(base, db, report)
+        self._assert_only_withdrawal_cells_changed(base, before)
+
+    def test_c02_c03_p02_default_path_keeps_report(self):
+        """**默认路径**（不传 ``report_resolutions``）：产品自己判定仍有来源。
+
+        复审 M-1：P02 的承诺是产品默认行为——撤回 B 库来源行、R1 在 A 库
+        仍有有效来源时，不得要求调用方补 ``retain_active`` 才能保住报告。
+        """
+        task_id, base, db = self._two_library_report("cs2d")
+        before, preview, report = self._preview_withdraw_b_library(
+            base, db, report_resolution=None)
+        self.assertNotIn(
+            "report_resolution_required",
+            {issue["code"] for issue in preview["issues"]},
+            "默认路径下另一库仍有有效来源，不得要求报告处置")
+        receipt = self.assert_preview_matches_actual(
+            base, preview, "cs2d-withdraw")
+        self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_archived"], 0, receipt)
+        self._assert_report_and_work_kept(base, db, report)
+        self._assert_only_withdrawal_cells_changed(base, before)
+
+    # -- 共用造数与断言 ---------------------------------------------------
+    def _two_library_report(self, name: str):
+        """两库同 DOI 的同一报告 + 人工编码值（C02×C03 夹具）。"""
+        task_id, base, db = self.new_task(name)
         self.upload(base, "lib-a.ris", ris("JOUR", "Cross library coded report",
                                            "C1", doi="10.b4b2/c2"))
         self.upload(base, "lib-b.ris", ris("JOUR", "Cross library coded report",
@@ -234,6 +325,12 @@ class Combo2WithdrawKeepsSourceTests(CrossStageBase):
             conn.execute(
                 "INSERT INTO coding_values(dimension_id,zotero_key,value,updated_at) "
                 "VALUES(1,?,'manual region','t')", (report,))
+        return task_id, base, db
+
+    def _preview_withdraw_b_library(self, base: str, db, *,
+                                    report_resolution: str | None):
+        """撤回 B 库那条来源行；``report_resolution=None`` = 产品默认路径。"""
+        report = sorted(self.article_keys(base))[0]
         before = self.metrics(base)
         version = self.context_version(base)
         self.assertIsNotNone(version)
@@ -241,25 +338,53 @@ class Combo2WithdrawKeepsSourceTests(CrossStageBase):
                       if item["filename"] == "lib-b.ris")
         target = next(row["occurrence_id"] for row in self.all_occurrences(base)
                       if row["file_id"] == file_b["file_id"])
+        options = {"count_disposition": "import_error_outside_scope"}
+        if report_resolution is not None:
+            options["report_resolutions"] = [
+                {"report_id": report, "action": report_resolution,
+                 "basis": "库 A 仍是同一报告的有效来源"}]
         body = self.preview(base, {
             "kind": "withdraw", "scope": {"occurrence_ids": [target]},
-            "options": {"count_disposition": "import_error_outside_scope",
-                        "report_resolutions": [
-                            {"report_id": report, "action": "retain_active",
-                             "basis": "库 A 仍是同一报告的有效来源"}]}})
+            "options": options})
+        self.assertEqual(body.status_code, 200, body.text)
         preview = body.json()
         self.assertTrue(preview["can_commit"], preview)
-        # C04 口径：已有筛选与人工字段工作在预览里如实列出
-        self.assertGreaterEqual(preview["counts"]["decisions"], 1, preview)
-        receipt = self.commit(base, preview, "cs2-withdraw")
+        return before, preview, report
+
+    def assert_preview_matches_actual(self, base: str, preview: dict,
+                                      key: str) -> dict:
+        """组合层双向对账：预览 ``metric_changes`` == 提交后实测逐格变化。
+
+        与 ``test_irl_common_counts.py`` 的辅助同一口径（``null`` 明确失败；
+        R2 落地后识别/去重会随撤回变化，届时改这里的期望数字而不是对账）。
+        """
+        announced = preview.get("metric_changes")
+        self.assertNotIn(
+            "metric_changes_unavailable",
+            {issue["code"] for issue in preview.get("issues") or ()},
+            "预览报告 metric_changes_unavailable（算不出来）——本组合场景应当算得出来")
+        self.assertIsNotNone(
+            announced, "预览 metric_changes 为 null——本组合场景应当算得出来")
+        announced_pairs = {item["cell_id"]: (item["before"], item["after"])
+                           for item in announced}
+        self.assertEqual(len(announced_pairs), len(announced),
+                         "预览重复宣布同一格: %s" % announced)
+        before = self.cell_values(self.metrics(base))
+        receipt = self.commit(base, preview, key)
         self.assertEqual(receipt.status_code, 200, receipt.text)
-        receipt = receipt.json()
-        self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
-        self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
-        after = self.metrics(base)
-        before_cells = self.cell_values(before)
-        after_cells = self.cell_values(after)
-        # C02：另一数据库的贡献与报告保留（报告、库 A 来源、初筛决定都在）
+        after = self.cell_values(self.metrics(base))
+        actual_pairs = {cell_id: (before.get(cell_id), after.get(cell_id))
+                        for cell_id in set(before) | set(after)
+                        if before.get(cell_id) != after.get(cell_id)}
+        self.assertEqual(set(announced_pairs), set(actual_pairs),
+                         "预览宣布的变化格集合必须等于提交后实际变化的格集合")
+        for cell_id in actual_pairs:
+            self.assertEqual(announced_pairs[cell_id], actual_pairs[cell_id],
+                             cell_id)
+        return receipt.json()
+
+    def _assert_report_and_work_kept(self, base: str, db, report: str) -> None:
+        """C02：另一数据库的贡献与报告保留；C03：人工字段保留。"""
         self.assertIn(report, self.article_keys(base))
         rows = self.db_rows(db, "SELECT source_id FROM workflow_article_sources "
                                 "WHERE zotero_key=?", (report,))
@@ -267,25 +392,28 @@ class Combo2WithdrawKeepsSourceTests(CrossStageBase):
         source_b = self.source_id_of(base, "lib-b.ris")
         self.assertEqual({row["source_id"] for row in rows} - {source_b},
                          {source_a}, rows)
-        # C03：人工字段保留
         coding = self.db_rows(db, "SELECT value FROM coding_values WHERE zotero_key=?",
                               (report,))
-        self.assertEqual(coding[0]["value"], "manual value".replace("value", "region"))
+        self.assertEqual(coding[0]["value"], "manual region")
         decisions = self.db_rows(db, "SELECT decision FROM decisions WHERE zotero_key=?",
                                  (report,))
         self.assertEqual(decisions[0]["decision"], "include")
-        # P02：流程图只按实际处置调整——撤回去向 +1，识别/去重/初筛不动
+        self.assertEqual(self.catalogue(base)[report]["lifecycle_state"], "live")
+
+    def _assert_only_withdrawal_cells_changed(self, base: str,
+                                              before: dict) -> None:
+        """P02：流程图只按实际处置调整——撤回去向 +1，识别/去重/初筛不动。"""
+        before_cells = self.cell_values(before)
+        after_cells = self.cell_values(self.metrics(base))
         self.assertEqual(after_cells["records_removed_before_screening."
                                      "import_error_outside_scope"], 1)
         self.assertEqual(after_cells["records_withdrawn.total"], 1)
-        self.assertEqual(after_cells["records_identified.db_registry"],
-                         before_cells["records_identified.db_registry"])
-        self.assertEqual(after_cells["duplicates_removed.db_registry"],
-                         before_cells["duplicates_removed.db_registry"])
-        self.assertEqual(after_cells["records_screened.db_registry"],
-                         before_cells["records_screened.db_registry"])
+        for cell_id in ("records_identified.db_registry",
+                        "duplicates_removed.db_registry",
+                        "records_screened.db_registry"):
+            self.assertEqual(after_cells[cell_id], before_cells[cell_id], cell_id)
         changed = {cell_id for cell_id in after_cells
-                   if after_cells[cell_id] != before_cells[cell_id]}
+                   if after_cells[cell_id] != before_cells.get(cell_id)}
         self.assertLessEqual(changed, {
             "records_removed_before_screening.import_error_outside_scope",
             "records_withdrawn.total"}, changed)

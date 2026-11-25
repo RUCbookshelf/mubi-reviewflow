@@ -11,7 +11,9 @@
       ``review_required``：``hit > 0`` 但**没有**不可用库时也必须为 true
       （且 ``issues`` 为空——true 只能来自跨库命中）。
 
-团队场景按派单在本模块设 ``REVIEWFLOW_MODE=server``（单独运行本文件）。
+团队场景：``REVIEWFLOW_MODE=server`` 用**类作用域**的 ``mock.patch.dict``
+设置（``setUpClass`` 进、类清理时退出），不在模块级赋值——模块级 env 会
+污染同进程后续套件（复审 R1 的 M-3）。
 运行：``pytest build/tests/test_irl_marking_pins.py -q``。
 """
 from __future__ import annotations
@@ -24,12 +26,12 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_b4b2_pins_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -41,12 +43,17 @@ STAMP = "2026-11-25T00:00:00"
 
 
 def tearDownModule():
-    os.environ.pop("REVIEWFLOW_MODE", None)
     _FIXTURE.cleanup()
 
 
 class MarkingPinTests(Base):
     """B3b-2 回执标记的两处钉子（团队任务、真实跨库扫描）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        super().setUpClass()
 
     def _team_with_hit_runs(self, name: str, report: str = "R1"):
         """团队任务 + 属主库与成员库各一个命中该报告的分析运行。"""

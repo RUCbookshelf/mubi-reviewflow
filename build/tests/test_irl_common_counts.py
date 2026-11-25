@@ -14,11 +14,14 @@ DOI d1、R2 学位论文 DOI d2、R3 期刊 DOI d3）；数据库 B ``search-b.r
   2  给 R2 另建独立子研究——真实语义：未获取的报告不进纳入集合，它的
      研究不计入纳入研究；另演示「两篇已纳入报告分挂两项研究」= 2 报告
      2 研究的诚实达成；
-  3  撤回 R1 在 B 库的那条来源行（``import_error_outside_scope``，R1 在
-     A 库仍有来源 → 显式 retain_active）；
+  3  撤回 R1 在 B 库的那条来源行（``import_error_outside_scope``）：
+     ``ThirdOutputTests`` 显式 retain_active（用户自己选保留），
+     ``ThirdOutputDefaultPathTests`` **不传** ``report_resolutions``（P02
+     的产品默认路径——产品自己判定 A 库仍有来源、不丢报告）；
   4  （D1-72）归档 R1（撤回 A/B 两库全部来源行 + ``archive_with_history``）
      → 纳入集合减一、研究仍在；再归档 R3 → 清零；每一步 ``cells`` 的
-     变化与更正预览的 ``metric_changes`` 逐项一致；归档报告仍能按 id
+     变化与更正预览的 ``metric_changes`` **双向一致**（集合相等 + 逐键
+     前后值相等，见 ``assert_changes_match_cells``）；归档报告仍能按 id
      读到（``lifecycle_state: "archived"``）；逐篇 restore 回到基准。
 
 口径说明（与任务书期望的差异以实测为准、报告单列）：识别总数用三格之
@@ -191,14 +194,64 @@ class CommonCountsBase(Base):
         return {item.get("report_id") or item.get("record_id")
                 or item.get("object_id") for item in body["items"]}
 
+    def cell_values(self, payload: dict) -> dict:
+        return {cell["cell_id"]: cell["value"] for cell in payload["cells"]}
+
+    def assert_metric_changes_available(self, preview: dict) -> list:
+        """预览必须有可用的 ``metric_changes``（B4a R2 起可为 ``null``）。
+
+        ``null`` 表示「算不出来」（另带 ``metric_changes_unavailable``
+        issue）；本文件的场景都应当算得出来，所以这里**明确失败**而不是
+        把 ``null`` 当空清单静默跳过（否则一个恒 ``null`` 的产品回归会全绿）。
+        返回清单，供调用点直接遍历。
+        """
+        self.assertNotIn(
+            "metric_changes_unavailable",
+            {issue["code"] for issue in preview.get("issues") or ()},
+            "预览报告 metric_changes_unavailable（算不出来）——本用例场景应当算得出来")
+        announced = preview.get("metric_changes")
+        self.assertIsNotNone(
+            announced,
+            "预览 metric_changes 为 null（算不出来）——本用例场景应当算得出来")
+        return announced
+
     def assert_changes_match_cells(self, base: str, preview: dict, key: str) -> dict:
-        """提交预览并断言：宣布的每格 ``after`` == 提交后的实际格值。"""
-        changes = {item["cell_id"]: item for item in preview["metric_changes"]}
+        """**双向**对账：预览 ``metric_changes`` 与提交后的实测逐格变化集合相等。
+
+        提交前记 ``before``、提交后记 ``after``，算出真实变化集
+        ``{cell_id: (before, after)}``（值为 ``None`` 的格照常参与比较），与
+        预览宣布的集合断言「键集合相等 **且** 每个键的前后值相等」——既钉
+        「预览报了的都对得上」，也钉「该报的都报了」（复审 M-2：只做
+        ``preview ⊆ actual`` 会让 P7「预览整段置空」/ P9「少报一格」全绿）。
+
+        主线 B4a R2 的两处预留位（本轮不改）：
+        * ``metric_changes`` 为 ``null`` 表示预览算不出来（另带
+          ``metric_changes_unavailable`` issue）——本文件场景都应能算，遇到
+          ``null`` 明确失败，不静默跳过；
+        * R2 落地后撤回一条错批重复行会让识别 6→5、去重 2→1：届时只改本
+          文件的 ``BASELINE``/硬编码期望，**不要**改这里的对账逻辑。
+        """
+        announced = self.assert_metric_changes_available(preview)
+        announced_pairs = {}
+        for item in announced:
+            cell_id = item["cell_id"]
+            self.assertNotIn(cell_id, announced_pairs,
+                             "预览重复宣布同一格 %s" % cell_id)
+            announced_pairs[cell_id] = (item["before"], item["after"])
+        before_cells = self.cell_values(self.metrics(base))
         receipt = self.commit(base, preview, key)
         self.assertEqual(receipt.status_code, 200, receipt.text)
-        cells = self.cells(self.metrics(base))
-        for cell_id, change in changes.items():
-            self.assertEqual(change["after"], cells[cell_id]["value"], cell_id)
+        after_cells = self.cell_values(self.metrics(base))
+        actual_pairs = {
+            cell_id: (before_cells.get(cell_id), after_cells.get(cell_id))
+            for cell_id in set(before_cells) | set(after_cells)
+            if before_cells.get(cell_id) != after_cells.get(cell_id)}
+        self.assertEqual(
+            set(announced_pairs), set(actual_pairs),
+            "预览宣布的变化格集合必须等于提交后实际变化的格集合")
+        for cell_id in actual_pairs:
+            self.assertEqual(announced_pairs[cell_id], actual_pairs[cell_id],
+                             cell_id)
         return receipt.json()
 
 
@@ -342,6 +395,64 @@ class ThirdOutputTests(CommonCountsBase):
             self.assertEqual(cells[cell_id]["value"], before["value"], cell_id)
 
 
+class ThirdOutputDefaultPathTests(CommonCountsBase):
+    """M-1（复审 R1）：**不传** ``report_resolutions`` 的默认路径也不丢报告。
+
+    输出三显式传 ``retain_active`` 是「用户自己选保留」的路径；P02 的实质
+    承诺是**产品自己**在默认路径上判定「别处仍有有效来源 → 保留」，而不是
+    靠调用方补 ``retain_active`` 才成立。撤回 R1 在 B 库的重复行（R1 在 A
+    库仍有已激活来源）时：预览可提交、**不**要求报告处置；提交后
+    ``reports_retained == 1`` / ``reports_archived == 0``、报告仍在活动目录、
+    纳入报告 id 集合不变。
+
+    变异 P1（``_remaining_reports`` 恒返回空集）下本用例必须变红。
+    """
+
+    def test_withdraw_one_cross_library_source_default_path(self):
+        task_id, base, db, study_id = self.build_baseline("cc-out3d")
+        before_cells = self.cell_values(self.metrics(base))
+        included_before = self.cell_ids(base, "included_reports.all")
+        self.assertEqual(included_before, {"R1", "R3"})
+        file_b = next(item for item in self.files(base)
+                      if item["filename"] == "search-b.ris")
+        target = next(row for row in self.occurrences_of_title(base, TITLE_R1)
+                      if row["file_id"] == file_b["file_id"])
+        # 默认路径：只给 count_disposition，**不给** report_resolutions
+        body = self.preview(base, {
+            "kind": "withdraw",
+            "scope": {"occurrence_ids": [target["occurrence_id"]]},
+            "options": {"count_disposition": "import_error_outside_scope"}})
+        self.assertEqual(body.status_code, 200, body.text)
+        preview = body.json()
+        self.assertTrue(preview["can_commit"], preview)
+        self.assertNotIn(
+            "report_resolution_required",
+            {issue["code"] for issue in preview["issues"]},
+            "R1 在库 A 仍有有效来源，默认路径不得要求报告处置")
+        receipt = self.assert_changes_match_cells(base, preview, "cc-wd-b1-def")
+        self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_retained"], 1, receipt)
+        self.assertEqual(receipt["counts"]["reports_archived"], 0, receipt)
+        self.assertEqual(
+            receipt["counts"]["active_queue_removed"], 0, receipt)
+        # 报告仍在活动目录、纳入报告集合不变
+        self.assertIn("R1", self.article_keys(base))
+        self.assertEqual(self.cell_ids(base, "included_reports.all"),
+                         included_before)
+        self.assertEqual(self.catalogue(base)["R1"]["lifecycle_state"], "live")
+        # 流程图只多撤回去向两格（与显式 retain_active 的输出三同口径）
+        after_cells = self.cell_values(self.metrics(base))
+        self.assertEqual(
+            after_cells[
+                "records_removed_before_screening.import_error_outside_scope"], 1)
+        self.assertEqual(after_cells["records_withdrawn.total"], 1)
+        changed = {cell_id for cell_id in after_cells
+                   if after_cells[cell_id] != before_cells.get(cell_id)}
+        self.assertEqual(changed, {
+            "records_removed_before_screening.import_error_outside_scope",
+            "records_withdrawn.total"}, changed)
+
+
 class FourthOutputTests(CommonCountsBase):
     """输出四（D1-72）：归档 R1 → 归档 R3 → 逐篇 restore 回基准。
 
@@ -389,7 +500,8 @@ class FourthOutputTests(CommonCountsBase):
         preview_b = body.json()
         self.assertTrue(preview_b["can_commit"], preview_b)
         self.assertNotIn("included_reports.all",
-                         {item["cell_id"] for item in preview_b["metric_changes"]})
+                         {item["cell_id"]
+                          for item in self.assert_metric_changes_available(preview_b)})
         receipt_b = self.assert_changes_match_cells(base, preview_b, key + "-b")
         self.assertEqual(receipt_b["counts"]["occurrences"], 1, receipt_b)
         # 再撤 A 库的已筛选行并归档（correction_after_screening）
@@ -401,9 +513,11 @@ class FourthOutputTests(CommonCountsBase):
         preview_a = body.json()
         self.assertTrue(preview_a["can_commit"], preview_a)
         self.assertNotIn("included_reports.all",
-                         {item["cell_id"] for item in preview_a["metric_changes"]})
+                         {item["cell_id"]
+                          for item in self.assert_metric_changes_available(preview_a)})
         self.assertNotIn("included_studies.all",
-                         {item["cell_id"] for item in preview_a["metric_changes"]})
+                         {item["cell_id"]
+                          for item in self.assert_metric_changes_available(preview_a)})
         receipt_a = self.assert_changes_match_cells(base, preview_a, key + "-a")
         self.assertEqual(receipt_a["counts"]["reports_archived"], 1, receipt_a)
         self.assertEqual(receipt_a["counts"]["occurrences"], 1, receipt_a)
@@ -477,9 +591,8 @@ class FourthOutputTests(CommonCountsBase):
         self.assertEqual(body.status_code, 200, body.text)
         preview = body.json()
         self.assertTrue(preview["can_commit"], preview)
-        receipt = self.commit(base, preview, key)
-        self.assertEqual(receipt.status_code, 200, receipt.text)
-        return receipt.json()
+        # 输出四的 restore 步同样走双向对账（预览宣布的变化 == 实测变化）
+        return self.assert_changes_match_cells(base, preview, key)
 
 
 if __name__ == "__main__":

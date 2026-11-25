@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import gc
 import importlib
+import inspect
 import json
+import os
 import sqlite3
 import unittest
 import uuid
@@ -143,37 +145,67 @@ class Base(unittest.TestCase):
                   "context_version": preview_body["context_version"]})
 
     def command(self, base: str, command: dict, key: str):
-        """预览 + 提交；返回 (preview, receipt)。断言 can_commit 与 200。"""
-        body = self.preview(base, command)
-        self.assertEqual(body.status_code, 200, body.text)
+        """预览 + 提交的**原始响应**；返回 ``(preview_response, receipt_response)``。
+
+        只做 HTTP 调用，**不在本函数断言**（复审 R1 建议 2）：``200`` 与
+        ``can_commit`` 的判断由调用点（各用例或 :meth:`require_command`）做，
+        失败信息带调用处定位（见 :meth:`_call_site`）。
+        """
+        preview = self.preview(base, command)
+        if preview.status_code != 200:
+            return preview, None
+        receipt = self.commit(base, preview.json(), key)
+        return preview, receipt
+
+    def _call_site(self) -> str:
+        """失败的**调用处**（跳过本辅助模块自身的帧），用于断言消息定位。"""
+        for entry in inspect.stack()[1:]:
+            name = os.path.basename(entry.filename)
+            if name != "_irl_b4b2_common.py":
+                return "%s:%d in %s" % (name, entry.lineno, entry.function)
+        return "<unknown>"
+
+    def require_command(self, base: str, command: dict, key: str):
+        """``command`` + 200/can_commit 断言；返回 ``(preview, receipt)`` JSON。
+
+        断言消息带调用处（``_call_site``）与原始响应体，失败能直接定位到
+        用例的那一行，而不是落在辅助模块里。
+        """
+        where = self._call_site()
+        body, receipt = self.command(base, command, key)
+        self.assertEqual(body.status_code, 200,
+                         "%s: 预览失败 %s" % (where, body.text))
         preview = body.json()
-        self.assertTrue(preview["can_commit"], preview)
-        receipt = self.commit(base, preview, key)
-        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertTrue(preview["can_commit"],
+                        "%s: 预览不可提交 %s" % (where, preview))
+        self.assertIsNotNone(receipt, "%s: 预览未通过，提交未发出" % where)
+        self.assertEqual(receipt.status_code, 200,
+                         "%s: 提交失败 %s" % (where, receipt.text))
         return preview, receipt.json()
 
     def set_retrieval(self, base: str, report_id: str, status: str, key: str,
                       evidence: str = "synthetic") -> None:
-        self.command(base, {"kind": "set_retrieval",
-                            "scope": {"report_id": report_id},
-                            "options": {"status": status,
-                                        "attempt_date": None,
-                                        "evidence": evidence}}, key)
+        self.require_command(base, {"kind": "set_retrieval",
+                                    "scope": {"report_id": report_id},
+                                    "options": {"status": status,
+                                                "attempt_date": None,
+                                                "evidence": evidence}}, key)
 
     def set_disposition(self, base: str, report_id: str, status: str, key: str,
                         **extra) -> dict:
         options = {"status": status}
         options.update(extra)
-        _, receipt = self.command(base, {"kind": "set_report_disposition",
-                                         "scope": {"report_id": report_id},
-                                         "options": options}, key)
+        _, receipt = self.require_command(
+            base, {"kind": "set_report_disposition",
+                   "scope": {"report_id": report_id},
+                   "options": options}, key)
         return receipt
 
     def link_study(self, base: str, label: str, report_ids, key: str,
                    study_id: str | None = None, role: str = "primary") -> str:
         """经 edit_study_links 建研究/挂报告；返回研究 id。"""
         scope = {"study_id": study_id} if study_id else {"new_study_label": label}
-        _, receipt = self.command(base, {
+        _, receipt = self.require_command(base, {
             "kind": "edit_study_links", "scope": scope,
             "options": {"add": [{"report_id": report_id, "role": role,
                                  "locator": ""} for report_id in report_ids]}}, key)
@@ -184,7 +216,7 @@ class Base(unittest.TestCase):
         return created[0]
 
     def unlink_report(self, base: str, study_id: str, report_id: str, key: str) -> None:
-        self.command(base, {
+        self.require_command(base, {
             "kind": "edit_study_links", "scope": {"study_id": study_id},
             "options": {"remove": [{"report_id": report_id}]}}, key)
 
@@ -266,6 +298,17 @@ class Base(unittest.TestCase):
     # -- 团队任务配方（P16/P19：真实成员库、真实 source 登记、真实 HTTP） --
     def team_task(self, name: str, *, reports=("T1", "T2"),
                   member_name: str = "b4b2m"):
+        """真实建队并返回团队任务的句柄。
+
+        造数分工（复审 R1 建议 1 要求写明，避免后来者误读）：
+        * ``_TEAM_UPSERT_LIBRARY`` / ``_TEAM_LATCH`` 是**预置团队元数据**
+          （库身份行、属主锁存），与 ``test_irl_prisma_reconcile.py``、
+          ``test_irl_corrections_team.py`` 既有夹具同款，不是业务数据；
+        * 下面「把属主库的规范键同步进成员库」那一段写的是**同步键**
+          （``articles.zotero_key``），不是造业务数据——产品的键控写发现按
+          注册库找键，成员库没有这些键时成员写决定会被判为未知报告。真实
+          导入路径（成员自己导入）由既有套件覆盖；这里只对齐键面。
+        """
         collab = importlib.import_module("coscreen.task_collaboration")
         tf = importlib.import_module("coscreen.team_terminal_facts")
         tr = importlib.import_module("coscreen.team_terminal_registry")
@@ -358,7 +401,8 @@ class Base(unittest.TestCase):
                         "10.6/" + key.lower()) for key in reports]
             self.import_ris(base, "team.ris", entries)
             self.set_source_type(base, "team.ris", "database")
-            # 键控写发现按「注册库找键」：把属主库的规范键同步进成员库
+            # 同步键（不是造业务数据）：键控写发现按「注册库找键」——把属主
+            # 库的规范键对到成员库的 articles 键面，成员写决定才认得出报告。
             with closing(sqlite3.connect(str(owner_db))) as conn:
                 rows = conn.execute(
                     "SELECT zotero_key,title FROM articles "
