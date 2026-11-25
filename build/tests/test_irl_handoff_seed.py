@@ -160,12 +160,14 @@ class HandoffSeedTests(unittest.TestCase):
         self.assertTrue(observed["withdrawable_batch"])
 
     def test_scenario_3_restore_after_withdraw(self):
+        # 交付的**起始状态**是「已撤回、可恢复」（恢复只在演示任务上执行）
         observed = self.observed(3)
         self.assertEqual(observed["reports_archived"], 1)
+        self.assertTrue(observed["report_archived"])
         self.assertEqual(observed["operation_count"], 1)
-        self.assertEqual(observed["restore_occurrences"], 1)
-        self.assertTrue(observed["report_back_in_articles"])
         self.assertTrue(observed["withdraw_operation_id"].startswith("op-"))
+        self.assertNotIn("restore_occurrences", observed,
+                         "起始状态任务不应已经恢复（恢复属演示任务）")
 
     # -- 3. 场景 4–7 -----------------------------------------------------
     def test_scenario_4_split_merged_report(self):
@@ -212,26 +214,55 @@ class HandoffSeedTests(unittest.TestCase):
         self.assertEqual(observed["operation_count"], 1)
 
     def test_scenario_10_field_provenance(self):
+        # 起始状态：B 库那条**可撤回**（预览可提交、字段行已列出），
+        # 撤回/恢复只发生在演示任务上（见下一条样例用例）。
         observed = self.observed(10)
+        self.assertTrue(observed["b_row_withdrawable"])
         self.assertTrue(observed["preview_can_commit"])
         self.assertEqual(observed["fields_recomputed"], 1)
         self.assertEqual(observed["fields_kept_manual"], 0)
         self.assertEqual(observed["fields_needs_review"], 0)
         self.assertEqual(observed["fields_kept_no_source"], 0)
-        # 预览的字段行指向被撤来源提供的那一格
         rows = observed["field_rows"]
         self.assertEqual([row["object_id"] for row in rows], ["FA1/url"])
         self.assertEqual(rows[0]["effect"], "recompute")
-        # 回执的逐字段计划（before/after）与预览一致
-        changes = observed["receipt_field_changes"]
-        self.assertEqual(len(changes), 1)
-        self.assertEqual(changes[0]["field"], "url")
-        self.assertEqual(changes[0]["action"], "recompute")
-        self.assertEqual(changes[0]["before"], "https://example.test/field-b")
-        self.assertEqual(changes[0]["after"], "")
-        # 报告仍在（撤的是另一库的来源行）
-        self.assertTrue(observed["report_still_live"])
+        self.assertEqual(observed["details_total"], 3)
         self.assertEqual(observed["capabilities_fields_needs_review"], [])
+        # 起始状态任务上**没有**发生撤回（提交/恢复的键只出现在演示任务）
+        for key in ("receipt_fields", "receipt_field_changes",
+                    "restore_counts", "restore_receipt_fields_restored"):
+            self.assertNotIn(key, observed, key)
+
+    def test_scenario_10_samples_show_withdraw_commit_and_restore(self):
+        """样例链必须走通 撤回预览 → 提交（字段重算）→ 恢复（字段层逆操作）。"""
+        folder = next(path for path in self._SHARED["samples"].iterdir()
+                      if path.name.startswith("10-"))
+        names = sorted(item.name for item in folder.glob("*.json"))
+        self.assertTrue(any("preview-withdraw-library-b" in n for n in names),
+                        names)
+        self.assertTrue(any("commit-withdraw" in n for n in names), names)
+        self.assertTrue(any("preview-restore" in n for n in names), names)
+        self.assertTrue(any("commit-restore" in n for n in names), names)
+        commit = json.loads((folder / next(
+            name for name in names if "commit-withdraw" in name)
+        ).read_text(encoding="utf-8"))
+        changes = commit["response"]["body"]["field_changes"]
+        self.assertEqual([item["field"] for item in changes], ["url"])
+        self.assertEqual(changes[0]["action"], "recompute")
+        self.assertEqual(changes[0]["after"], "")
+        restore = json.loads((folder / next(
+            name for name in names if "commit-restore" in name)
+        ).read_text(encoding="utf-8"))
+        body = restore["response"]["body"]
+        self.assertEqual(body["counts"]["fields_restored"], 1)
+        self.assertEqual(body["counts"]["fields_restore_conflicts"], 0)
+        # 回执把逐字段恢复写进 field_changes；顶层 fields_restored 只在
+        # 「本命令还恢复了别的东西」时给明细，这里为 None 属正常。
+        self.assertIsNone(body.get("fields_restored"))
+        restored = body["field_changes"]
+        self.assertEqual([(item["field"], item["action"]) for item in restored],
+                         [("url", "restore")])
+        self.assertEqual(restored[0]["after"], "https://example.test/field-b")
 
     def test_scenario_11_prisma_baseline_and_snapshot(self):
         observed = self.observed(11)
@@ -283,6 +314,37 @@ class HandoffSeedTests(unittest.TestCase):
             headers = payload["request"].get("headers") or {}
             self.assertFalse(any(key.lower() == "authorization"
                                  for key in headers), path)
+
+    def test_every_sample_step_is_a_real_api_operation(self):
+        """样例记录的「方法 + 路径」必须是应用真实路由表里的操作。
+
+        只校验「以 /api/ 开头」不够（复审 M4）：这里按与应用同一套归一化把
+        具体路径还原成模板，再与 ``main.app.routes`` 的操作集合比对。
+        """
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "irl_handoff_seed_mod", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        from custom_backend import main as backend_main
+        routes = module.route_templates(backend_main.app)
+        by_method = module.route_methods(backend_main.app)
+        self.assertTrue(by_method.get("POST"), "路由表为空")
+        self.assertIn("/api/tasks/{}/import", by_method.get("POST"))
+        unseen = []
+        checked = 0
+        for path in sorted(self._SHARED["samples"].rglob("*.json")):
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            method = payload["request"]["method"].upper()
+            raw = payload["request"]["path"]
+            checked += 1
+            if not module.is_real_operation(routes, method, raw):
+                unseen.append((str(path.relative_to(self._SHARED["samples"])),
+                               method, raw))
+        self.assertGreater(checked, 100, checked)
+        self.assertEqual(unseen[:10], [],
+                         "样例步骤不是真实 API 操作：%s" % unseen[:10])
 
     def test_samples_cover_required_task1_stages(self):
         """覆盖面的最低钉子（任务 1 后补阶段都要有样例）。"""

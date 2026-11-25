@@ -4,8 +4,8 @@
 用法（**进程内模式**，不启动服务器）::
 
     python -X utf8 build/scripts/irl_handoff_seed.py \
-        --data-dir E:/rf-irl-tmp/intb/seed-data --yes \
-        [--samples docs/handoff-irl-20261123/samples] [--only 1,2,3] [--manifest]
+        --data-dir <独立的临时目录>/seed-data --yes \
+        [--samples <输出目录>/samples] [--only 1,2,3] [--manifest]
 
 脚本自己设 ``COBOOKSHELF_DATA_DIR`` 与 ``REVIEWFLOW_MODE=server`` **之后**才导入
 应用，随后用 ``fastapi.testclient.TestClient`` 走真实 HTTP 处理路径，把账号与
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import string
@@ -107,6 +108,16 @@ SCENARIOS = (
 
 SCENARIO_BY_ID = {item[0]: item for item in SCENARIOS}
 
+#: 个别场景的样例 README 追加说明（事实性的、易被误读的点）。
+SCENARIO_EXTRA_NOTES = {
+    10: ("**人工修订没有界面入口**：后端没有编辑题录字段的接口，本脚本也不直接"
+         "改库。样例里「字段被重算」来自撤掉 B 库来源行（该字段的值只由它提供），"
+         "不是人工编辑；人工修订的识别依据是值比对。"),
+    11: ("**协议排除理由行 `handoff-wr-1` 是预置的参考数据**：脚本直接写库"
+         "（产品对该理由表只有读接口 `GET /reason-library`），业务结论仍由"
+         "真实命令 `set_report_disposition` 写入。"),
+}
+
 
 # ---------------------------------------------------------------------------
 # 样例记录（--samples）
@@ -118,21 +129,96 @@ _REDACT_KEYS = {"token", "access_token", "refresh_token", "idempotency_key"}
 _OMIT_KEYS = {"password", "new_password", "secret"}
 
 
+#: 路径参数归一（``/api/tasks/{x}/import`` → ``/api/tasks/{}/import``）。
+#: 路径里像「参数值」的段（UUID、长 hex、数字、带临时后缀的生成 id）。
+_PATH_PARAM_SEGMENT = re.compile(
+    r"^(?:\d+|[0-9a-f]{8,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|occ-[0-9a-f]+|op-[0-9a-f]+|ps-[0-9a-f]+|study-[0-9a-f]+|bi-\d+-\d+"
+    r"|run-[\w-]+|reg-[\w-]+|.*-演示-?[0-9a-f]*)$")
+
+
+def route_templates(app) -> list[tuple[str, str]]:
+    """应用的真实路由表：``[(方法, 归一化路径模板)]``（只收 ``/api/`` 操作）。
+
+    FastAPI 的 ``route.path`` 自带 ``{param}`` 模板；模板段保持 ``{}`` 占位，
+    与样例里填了具体值的路径做**逐段**匹配（不做全局正则替换，避免把
+    ``uuid`` 之类的值再切一刀）。
+    """
+    table: list[tuple[str, str]] = []
+    for route in getattr(app, "routes", ()):
+        path = getattr(route, "path", "")
+        methods = getattr(route, "methods", None) or set()
+        if not isinstance(path, str) or not path.startswith("/api/"):
+            continue
+        template = re.sub(r"\{[^}]+\}", "{}", path)
+        for method in methods:
+            if method in ("HEAD", "OPTIONS"):
+                continue
+            table.append((method.upper(), template))
+    return table
+
+
+def route_methods(app) -> dict[str, set[str]]:
+    """``{方法: {模板}}``（便于测试直接断言某个模板存在）。"""
+    table: dict[str, set[str]] = {}
+    for method, template in route_templates(app):
+        table.setdefault(method, set()).add(template)
+    return table
+
+
+def path_matches_template(path: str, template: str) -> bool:
+    """逐段比较：模板段 ``{}`` 匹配任意非空值，其余段必须逐字相等。"""
+    concrete = path.split("?", 1)[0].strip("/").split("/")
+    wanted = template.strip("/").split("/")
+    if len(concrete) != len(wanted):
+        return False
+    for got, want in zip(concrete, wanted):
+        if want == "{}":
+            if not got:
+                return False
+            continue
+        if got != want:
+            return False
+    return True
+
+
+def is_real_operation(app_routes, method: str, path: str) -> bool:
+    """这一步是否是应用的**真实 API 操作**（方法 + 路径逐段命中路由模板）。"""
+    method = method.upper()
+    return any(candidate == method and path_matches_template(path, template)
+               for candidate, template in app_routes)
+
+
 class Recorder:
     """把每一步「请求 → 响应」写成 ``NN-<action>.json``。
 
     * ``token`` / ``password`` 类键的值替换为 ``"<redacted>"``；
     * 正文里出现的临时目录绝对路径替换为 ``<tmp>``；
-    * 请求头只记除 ``Authorization`` 外的部分（含 ``Idempotency-Key``）。
+    * 请求头只记除 ``Authorization`` 外的部分（含 ``Idempotency-Key``）；
+    * ``routes`` 给出应用真实路由表时，**每步的方法 + 路径必须命中一个真实
+      操作**，否则当场失败（防止样例记录成不存在的路径）。
     """
 
     def __init__(self, root: Path, scenario_dir: str | None = None,
-                 tmp_paths=()):
+                 tmp_paths=(), routes=None):
         self.root = root
         self.scenario_dir = scenario_dir
         self.tmp_paths = sorted({str(item) for item in tmp_paths if item},
                                 key=len, reverse=True)
+        self.routes = routes
+        self.unmatched: list[dict] = []
         self.steps: list[str] = []
+
+    def assert_operation(self, method: str, path: str) -> None:
+        """这一步必须是应用的**真实 API 操作**（否则记入 ``unmatched``）。"""
+        if self.routes is None:
+            return
+        if is_real_operation(self.routes, method, path):
+            return
+        self.unmatched.append({"method": method.upper(), "path": path})
+        raise RuntimeError(
+            "样例步骤不是真实 API 操作：%s %s（未命中任何路由模板）"
+            % (method.upper(), path))
 
     def start(self, name: str) -> "Recorder":
         """切到新的场景子目录；步号在每个场景内从 01 重新计数。"""
@@ -171,6 +257,8 @@ class Recorder:
                extra=None) -> None:
         if self.scenario_dir is None or response is None:
             return
+        # 真实 API 操作校验（复审 M4 的钉子）：路径/方法必须命中路由表。
+        self.assert_operation(method, path)
         index = len(self.steps) + 1
         safe_action = "".join(
             ch if ch in string.ascii_lowercase + string.digits + "-_" else "-"
@@ -327,11 +415,12 @@ class Seeder:
                             response=response)
 
     # -- 任务 -------------------------------------------------------------
-    def new_task(self, number: int, name: str, *, record=True) -> tuple[str, str]:
+    def new_task(self, number: int, name: str, *, record=True,
+                 suffix: str = "") -> tuple[str, str]:
         scenario = SCENARIO_BY_ID[number]
+        label = "场景%02d %s（%s%s）" % (number, scenario[2], name, suffix)
         response = self.post(
-            "create-task", "/api/tasks",
-            json_body={"name": "场景%02d %s（%s）" % (number, scenario[2], name)},
+            "create-task", "/api/tasks", json_body={"name": label},
             expect=(201,), record=record)
         task_id = response.json()["task_id"]
         return task_id, "/api/tasks/" + task_id
@@ -556,9 +645,9 @@ def ris_many(records) -> bytes:
 # ---------------------------------------------------------------------------
 # 十一个场景的起始状态
 # ---------------------------------------------------------------------------
-def scenario_1_identity_review(seed: Seeder) -> dict:
+def scenario_1_identity_review(seed: Seeder, *, demo: bool = False) -> dict:
     """等待身份复核：两批题录，第二条同 DOI 异类型 → 待核 + 身份候选。"""
-    task_id, base = seed.new_task(1, "identity")
+    task_id, base = seed.new_task(1, "identity", suffix="-演示" if demo else "")
     seed.import_file(base, "batch-a.ris", ris(
         "JOUR", "Identity review synthetic report", "IR1",
         doi="10.handoff/identity"), record=seed.samples)
@@ -588,9 +677,9 @@ def scenario_1_identity_review(seed: Seeder) -> dict:
     }
 
 
-def scenario_2_withdraw_after_screening(seed: Seeder) -> dict:
+def scenario_2_withdraw_after_screening(seed: Seeder, *, demo: bool = False) -> dict:
     """已筛后撤回：两个批次、初筛 / 复筛决定齐全，第二批可撤回。"""
-    task_id, base = seed.new_task(2, "withdraw")
+    task_id, base = seed.new_task(2, "withdraw", suffix="-演示" if demo else "")
     seed.import_file(base, "search-a.ris", ris(
         "JOUR", "Withdraw scenario report one", "W1",
         doi="10.handoff/w1"), record=seed.samples)
@@ -620,9 +709,9 @@ def scenario_2_withdraw_after_screening(seed: Seeder) -> dict:
     }
 
 
-def scenario_3_restore_after_withdraw(seed: Seeder) -> dict:
-    """撤回后恢复：一个批次已撤回（含归档报告），operations 里可恢复。"""
-    task_id, base = seed.new_task(3, "restore")
+def scenario_3_restore_after_withdraw(seed: Seeder, *, demo: bool = False) -> dict:
+    """撤回后恢复：起始状态是「已撤回、可恢复」；演示任务再走一次恢复。"""
+    task_id, base = seed.new_task(3, "restore", suffix="-演示" if demo else "")
     seed.import_file(base, "restore.ris", ris(
         "JOUR", "Restore scenario report", "RS1",
         doi="10.handoff/rs1"), record=seed.samples)
@@ -646,31 +735,44 @@ def scenario_3_restore_after_withdraw(seed: Seeder) -> dict:
     operations = seed.get(
         "operations", base + "/review-corrections/operations",
         record=seed.samples).json()["items"]
-    # 恢复一次，让「已撤回」与「可恢复」同时可见（operations 仍留历史）
-    restore_preview = seed.preview(base, {
-        "kind": "restore", "scope": {"operation_id": receipt["operation_id"]},
-        "options": {}}, action="preview-restore",
-        record=seed.samples).json()
-    restore_receipt = seed.commit(base, restore_preview, "handoff-3-restore",
-                                  action="commit-restore",
-                                  record=seed.samples).json()
+    state = {
+        "withdraw_operation_id": receipt["operation_id"],
+        "reports_archived": receipt["counts"].get("reports_archived"),
+        "operation_count": len(operations),
+        "report_archived": "RS1" not in seed.article_keys(base),
+    }
+    if demo:
+        # 演示任务：把恢复也走一遍（起始状态任务保持「已撤回、可恢复」）。
+        restore_preview = seed.preview(base, {
+            "kind": "restore",
+            "scope": {"operation_id": receipt["operation_id"]},
+            "options": {}}, action="preview-restore",
+            record=seed.samples).json()
+        restore_receipt = seed.commit(
+            base, restore_preview, "handoff-3-restore",
+            action="commit-restore", record=seed.samples).json()
+        state.update({
+            "restore_occurrences":
+                restore_receipt["counts"].get("occurrences"),
+            "restore_reports_restored":
+                restore_receipt["counts"].get("reports_restored"),
+            "report_back_in_articles": "RS1" in seed.article_keys(base),
+        })
+        detail = ("起始状态：一个批次已撤回、报告已归档，该操作可恢复。"
+                  "演示任务上把恢复也走了一遍（restore 回执）。")
+    else:
+        detail = ("起始状态：一个批次已撤回、报告已归档（带历史），"
+                  "在更正历史里对该 operation 点恢复即可。")
     return {
         "task_id": task_id, "account": "irl_owner",
-        "state": {
-            "withdraw_operation_id": receipt["operation_id"],
-            "reports_archived": receipt["counts"].get("reports_archived"),
-            "operation_count": len(operations),
-            "restore_occurrences": restore_receipt["counts"].get("occurrences"),
-            "report_back_in_articles": "RS1" in seed.article_keys(base),
-        },
-        "detail": "该 operation 的恢复已执行一次（可再次撤回演示）；"
-                  "或在历史里对同一 operation 观察恢复回执",
+        "state": state,
+        "detail": detail,
     }
 
 
-def scenario_4_split_merged_report(seed: Seeder) -> dict:
+def scenario_4_split_merged_report(seed: Seeder, *, demo: bool = False) -> dict:
     """历史误并待拆：两行同 DOI 同载体 → 一份报告 + 两条 occurrence。"""
-    task_id, base = seed.new_task(4, "split")
+    task_id, base = seed.new_task(4, "split", suffix="-演示" if demo else "")
     seed.import_file(base, "merged-1.ris", ris(
         "JOUR", "Merged duplicate scenario report", "MG1",
         doi="10.handoff/merged"), record=seed.samples)
@@ -698,9 +800,9 @@ def scenario_4_split_merged_report(seed: Seeder) -> dict:
 
 
 def _seed_two_included(seed: Seeder, number: int, name: str,
-                       keys=("T1", "T2")):
+                       keys=("T1", "T2"), *, demo: bool = False):
     """两篇报告都纳入（初筛 + 复筛 + 已获取），供场景 5/6 共用。"""
-    task_id, base = seed.new_task(number, name)
+    task_id, base = seed.new_task(number, name, suffix="-演示" if demo else "")
     entries = [ris("JOUR", "Grouping scenario report " + key, key,
                    doi="10.handoff/" + key.lower()) for key in keys]
     seed.import_file(base, "group-search.ris", ris_many(entries),
@@ -721,8 +823,8 @@ def _seed_two_included(seed: Seeder, number: int, name: str,
     return task_id, base, list(keys)
 
 
-def scenario_5_two_reports_one_study(seed: Seeder) -> dict:
-    task_id, base, keys = _seed_two_included(seed, 5, "one-study")
+def scenario_5_two_reports_one_study(seed: Seeder, *, demo: bool = False) -> dict:
+    task_id, base, keys = _seed_two_included(seed, 5, "one-study", demo=demo)
     study_id = seed.link_study(base, "Handoff shared study", keys,
                                "handoff-5-link", record=seed.samples)
     metrics = seed.metrics(base, record=seed.samples)
@@ -741,9 +843,9 @@ def scenario_5_two_reports_one_study(seed: Seeder) -> dict:
     }
 
 
-def scenario_6_one_report_two_studies(seed: Seeder) -> dict:
+def scenario_6_one_report_two_studies(seed: Seeder, *, demo: bool = False) -> dict:
     task_id, base, keys = _seed_two_included(seed, 6, "two-studies",
-                                            keys=("U1", "U2"))
+                                            keys=("U1", "U2"), demo=demo)
     first = seed.link_study(base, "Handoff study alpha", [keys[0]],
                             "handoff-6a", record=seed.samples)
     second = seed.link_study(base, "Handoff study beta", [keys[0]],
@@ -766,9 +868,9 @@ def scenario_6_one_report_two_studies(seed: Seeder) -> dict:
     }
 
 
-def scenario_7_fulltext_not_retrieved(seed: Seeder) -> dict:
+def scenario_7_fulltext_not_retrieved(seed: Seeder, *, demo: bool = False) -> dict:
     """未获取如实为 1：检索状态必须在正文处置之前记录（D1-13 保护）。"""
-    task_id, base = seed.new_task(7, "not-retrieved")
+    task_id, base = seed.new_task(7, "not-retrieved", suffix="-演示" if demo else "")
     keys = ("N1", "N2")
     seed.import_file(base, "not-retrieved.ris", ris_many([
         ris("JOUR", "Not-retrieved report " + key, key,
@@ -822,9 +924,9 @@ def scenario_7_fulltext_not_retrieved(seed: Seeder) -> dict:
     }
 
 
-def scenario_8_team_roles_and_conflict(seed: Seeder) -> dict:
+def scenario_8_team_roles_and_conflict(seed: Seeder, *, demo: bool = False) -> dict:
     """成员只读 / 冲突：四账号角色齐备；旧预览被成员改写作废。"""
-    task_id, base = seed.new_task(8, "team")
+    task_id, base = seed.new_task(8, "team", suffix="-演示" if demo else "")
     for role in ("adjudicator", "member", "readonly"):
         collab_role = "coder" if role == "member" else "reconciler"
         seed.invite(task_id, role, seed.accounts[role]["username"],
@@ -891,9 +993,9 @@ def scenario_8_team_roles_and_conflict(seed: Seeder) -> dict:
     }
 
 
-def scenario_9_blocked_cleanup(seed: Seeder) -> dict:
+def scenario_9_blocked_cleanup(seed: Seeder, *, demo: bool = False) -> dict:
     """受阻及待处理清理：原件缺失（410）+ 清理被引用挡住 + 待处理项。"""
-    task_id, base = seed.new_task(9, "cleanup")
+    task_id, base = seed.new_task(9, "cleanup", suffix="-演示" if demo else "")
     first = seed.import_file(base, "cleanup-a.ris", ris(
         "JOUR", "Cleanup scenario report A", "CL1",
         doi="10.handoff/cl1"), record=seed.samples).json()
@@ -957,13 +1059,13 @@ def scenario_9_blocked_cleanup(seed: Seeder) -> dict:
     }
 
 
-def scenario_10_field_provenance(seed: Seeder) -> dict:
+def scenario_10_field_provenance(seed: Seeder, *, demo: bool = False) -> dict:
     """字段来源与撤回：两库同 DOI、字段各有取舍；留 B 库可撤回。
 
     **边界**：后端没有人工编辑题录字段的接口，「人工修订过一个字段」这一步
     造数脚本造不出来（不直接改库冒充）。人工修订的识别靠值比对。
     """
-    task_id, base = seed.new_task(10, "field-provenance")
+    task_id, base = seed.new_task(10, "field-provenance", suffix="-演示" if demo else "")
     title = "Field provenance synthetic report"
     doi = "10.handoff/fields"
     seed.import_file(base, "library-a.ris", ris(
@@ -1001,6 +1103,7 @@ def scenario_10_field_provenance(seed: Seeder) -> dict:
                   if item["filename"] == "library-b.ris")
     target = next(row for row in seed.all_occurrences(base)
                   if row["file_id"] == file_b["file_id"])
+    # 预览是只读的：起始状态任务上也跑一次，用来证明「B 库那条确实可撤回」。
     preview = seed.preview(base, {
         "kind": "withdraw",
         "scope": {"occurrence_ids": [target["occurrence_id"]]},
@@ -1012,41 +1115,78 @@ def scenario_10_field_provenance(seed: Seeder) -> dict:
     # before/after 计划要到回执 ``field_changes`` 才有（提交后才返回）。
     field_rows = [row for row in (body.get("effects") or [])
                   if row.get("object_kind") == "field"]
-    detail_page = seed.get(
-        "preview-details", base + "/review-corrections/preview/%s/details"
-        % body["preview_id"], query={"limit": 100}, record=seed.samples).json()
     capabilities = seed.get("capabilities",
                             base + "/review-corrections/capabilities",
                             record=seed.samples).json()
-    survived = seed.commit(base, body, "handoff-10",
-                           action="commit-withdraw",
-                           record=seed.samples).json()
-    return {
-        "task_id": task_id, "account": "irl_owner",
-        "state": {
-            "report_key": report,
-            "preview_can_commit": body.get("can_commit"),
-            "fields_recomputed": counts.get("fields_recomputed"),
-            "fields_kept_manual": counts.get("fields_kept_manual"),
-            "fields_needs_review": counts.get("fields_needs_review"),
-            "fields_kept_no_source": counts.get("fields_kept_no_source"),
-            "details_total": body.get("details_total"),
-            "field_rows": field_rows,
+    state = {
+        "report_key": report,
+        "b_row_withdrawable": bool(body.get("can_commit")),
+        "preview_can_commit": body.get("can_commit"),
+        "preview_issues": sorted({issue["code"]
+                                  for issue in body.get("issues") or []}),
+        "fields_recomputed": counts.get("fields_recomputed"),
+        "fields_kept_manual": counts.get("fields_kept_manual"),
+        "fields_needs_review": counts.get("fields_needs_review"),
+        "fields_kept_no_source": counts.get("fields_kept_no_source"),
+        "details_total": body.get("details_total"),
+        "field_rows": field_rows,
+        "capabilities_fields_needs_review":
+            capabilities.get("fields_needs_review"),
+    }
+    if demo:
+        # 演示任务上把链走完：提交（字段重算）→ **恢复**（字段层逆操作）。
+        detail_page = seed.get(
+            "preview-details",
+            base + "/review-corrections/preview/%s/details"
+            % body["preview_id"], query={"limit": 100},
+            record=seed.samples).json()
+        survived = seed.commit(base, body, "handoff-10",
+                               action="commit-withdraw",
+                               record=seed.samples).json()
+        after_commit = seed.article_keys(base)
+        restore_preview = seed.preview(base, {
+            "kind": "restore",
+            "scope": {"operation_id": survived["operation_id"]},
+            "options": {}}, action="preview-restore",
+            record=seed.samples).json()
+        restore_field_rows = [row for row in
+                              (restore_preview.get("effects") or [])
+                              if row.get("object_kind") == "field"]
+        restored = seed.commit(base, restore_preview, "handoff-10-restore",
+                               action="commit-restore",
+                               record=seed.samples).json()
+        state.update({
             "detail_items": detail_page.get("items"),
             "receipt_fields": survived.get("fields"),
             "receipt_field_changes": survived.get("field_changes"),
-            "capabilities_fields_needs_review":
-                capabilities.get("fields_needs_review"),
-            "report_still_live": report in seed.article_keys(base),
-        },
-        "detail": "撤 B 库来源行 → 预览逐字段列出重算/保留；提交后只有无有效"
-                  "来源的字段被重算。人工修订的识别靠值比对（界面暂无编辑入口）",
+            "restore_field_rows": restore_field_rows,
+            "restore_counts": {
+                key: restore_preview.get("counts", {}).get(key)
+                for key in ("fields_restored", "fields_restore_conflicts")},
+            "restore_receipt_fields_restored":
+                restored.get("fields_restored"),
+            "restore_receipt_field_changes": restored.get("field_changes"),
+            "restore_occurrences": restored.get("counts", {}).get(
+                "occurrences"),
+            "report_live_after_restore": report in after_commit,
+            "b_row_withdrawable_again": report in after_commit,
+        })
+        detail = ("撤 B 库来源行 → 预览逐字段列出重算 → 提交（该字段重算为空）"
+                  " → 恢复（字段层回写原值）。起始状态任务只做到「B 行可撤回」。"
+                  "人工修订的识别靠值比对（界面暂无编辑入口）")
+    else:
+        detail = ("起始状态：两库同 DOI、B 库那条来源行可撤回（预览可提交）。"
+                  "人工修订的识别靠值比对（界面暂无编辑入口）")
+    return {
+        "task_id": task_id, "account": "irl_owner",
+        "state": state,
+        "detail": detail,
     }
 
 
-def scenario_11_prisma_baseline_snapshot(seed: Seeder) -> dict:
+def scenario_11_prisma_baseline_snapshot(seed: Seeder, *, demo: bool = False) -> dict:
     """共同计数基准与同快照导出：六行基准做到可冻结 + 一个未核对对照任务。"""
-    task_id, base = seed.new_task(11, "prisma-baseline")
+    task_id, base = seed.new_task(11, "prisma-baseline", suffix="-演示" if demo else "")
     seed.import_file(base, "search-a.ris", ris_many([
         ris("JOUR", "Baseline report one", "BA1", doi="10.handoff/b1"),
         ris("THES", "Baseline thesis", "BA2", doi="10.handoff/b2"),
@@ -1133,7 +1273,7 @@ def scenario_11_prisma_baseline_snapshot(seed: Seeder) -> dict:
         seed.get("manuscript-preview-draft",
                  base + "/analysis/manuscript/preview", record=seed.samples)
     # 对照任务：只做完初筛、未核对 → 稿件预览带草稿标记
-    draft_id, draft_base = seed.new_task(11, "prisma-draft")
+    draft_id, draft_base = seed.new_task(11, "prisma-draft", suffix="-演示" if demo else "")
     seed.import_file(draft_base, "draft.ris", ris(
         "JOUR", "Draft marker report", "DR1", doi="10.handoff/dr1"),
         record=seed.samples)
@@ -1356,7 +1496,8 @@ def main(argv=None) -> int:
     client = TestClient(main_mod.app, raise_server_exceptions=False)
     client.__enter__()
 
-    recorder = (Recorder(samples_dir, tmp_paths=[data_dir])
+    recorder = (Recorder(samples_dir, tmp_paths=[data_dir],
+                         routes=route_templates(main_mod.app))
                 if samples_dir is not None else NullRecorder(data_dir))
     passwords = {username: random_password() for username, _, _ in ACCOUNTS}
     seed = Seeder(client, recorder, samples=samples_dir is not None,
@@ -1365,18 +1506,26 @@ def main(argv=None) -> int:
     entries = []
     try:
         seed.create_accounts(passwords)
+        # 第一遍：**起始状态任务**（--data-dir 里交付给前端的那一份）。
+        # 这一遍不录样例，也不做任何「把动作做完」的步骤——每个场景都停在
+        # 「前端可以直接在界面上把动作做完」的那一刻。
         for number in only:
-            builder = SCENARIO_BUILDERS[number]
-            if samples_dir is not None:
-                recorder.start("%02d-%s" % (number, SCENARIO_BY_ID[number][1]))
-                # 动作链的第一步：真实登录（响应里的 token 会被脱敏）。
-                seed.record_login("owner", passwords["irl_owner"])
-            result = builder(seed)
+            result = SCENARIO_BUILDERS[number](seed, demo=False)
             entries.append(manifest_entry(
                 number, result,
                 task_name="场景%02d %s" % (number, SCENARIO_BY_ID[number][2])))
-            if samples_dir is not None:
-                _write_scenario_readme(samples_dir, number, result, recorder)
+        # 第二遍（仅 --samples）：在**另建的演示任务**上把动作链完整走一遍。
+        # 演示任务与起始状态任务分开，所以「把撤回提交掉」不会破坏交付态。
+        if samples_dir is not None:
+            for number in only:
+                recorder.start("%02d-%s"
+                               % (number, SCENARIO_BY_ID[number][1]))
+                seed.record_login("owner", passwords["irl_owner"])
+                demo_result = SCENARIO_BUILDERS[number](seed, demo=True)
+                _write_scenario_readme(
+                    samples_dir, number, demo_result, recorder,
+                    entries[number - 1],
+                    extra_note=SCENARIO_EXTRA_NOTES.get(number, ""))
         if samples_dir is not None:
             # 任务 2 / 任务 3 的样例（不属于十一个场景任务，只进 samples）
             for slug, builder in (
@@ -1385,7 +1534,7 @@ def main(argv=None) -> int:
                 recorder.start(slug)
                 seed.record_login("owner", passwords["irl_owner"])
                 try:
-                    summary = builder(seed)
+                    summary = builder(seed, demo=True)
                 except Exception as exc:            # noqa: BLE001
                     # 任务 2/3 的样例失败不阻断任务 1 的交付；如实记一条。
                     (samples_dir / slug / "_FAILED.json").write_text(
@@ -1418,29 +1567,46 @@ def main(argv=None) -> int:
     return 0
 
 
-def _write_scenario_readme(root: Path, number: int, result: dict,
-                           recorder: Recorder) -> None:
+def _write_scenario_readme(root: Path, number: int, demo_result: dict,
+                           recorder: Recorder, start_entry: dict | None = None,
+                           extra_note: str = "") -> None:
+    """写一个场景的样例 README。
+
+    ``demo_result`` 是**演示任务**上的实测状态；``start_entry`` 是交付给前端的
+    **起始状态任务**（清单条目）。两者分开写，避免把「演示时做过什么」说成
+    「起始状态是什么」。
+    """
     scenario = SCENARIO_BY_ID[number]
-    state_lines = "\n".join(
+    demo_state = "\n".join(
         "- `%s`: `%s`" % (key, json.dumps(value, ensure_ascii=False))
-        for key, value in sorted((result.get("state") or {}).items()))
-    steps = "\n".join(
-        "%d. `%s`" % (index + 1, name)
-        for index, name in enumerate(recorder.steps))
+        for key, value in sorted((demo_result.get("state") or {}).items()))
+    start_state = ""
+    if start_entry:
+        start_state = (
+            "\n## 起始状态任务（`--data-dir` 里交付给前端的那一份）\n\n"
+            "- 任务 id: `%s`\n- 任务名: `%s`\n"
+            "- 脚本实测：`%s`\n"
+            % (start_entry["task_id"], start_entry["task_name"],
+               json.dumps(start_entry.get("observed") or {},
+                          ensure_ascii=False, sort_keys=True)))
     text = (
         "# 场景 %02d · %s\n\n"
-        "起始状态：%s\n\n"
+        "起始状态（交付态）：%s\n\n"
+        "本目录的记录来自**另建的演示任务**（任务名带「演示」）；"
+        "上面描述的是 `--data-dir` 里的起始状态任务，两者互不影响。\n\n"
         "## 这一串请求在做什么\n\n%s\n\n"
         "## 重点看哪几个字段\n\n%s\n\n"
-        "## 实测状态（脚本运行时读取）\n\n%s\n\n"
+        "## 演示任务上的实测状态\n\n%s\n\n"
         "参考口令 / 下一步：%s\n\n"
         "接口：`%s`\n\n"
-        "> 本目录的 JSON 已脱敏：`token` / `password` 类键替换为 "
+        "%s"
+        "> 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 "
         "`<redacted>`，临时目录绝对路径替换为 `<tmp>`。\n"
     ) % (number, scenario[2], scenario[3],
          "\n".join("- `%s`" % name for name in recorder.steps) or "（无）",
          "见各步 `response.body` 中的关键字段（脚本已在清单里列出实测状态）",
-         state_lines or "（无）", scenario[4], scenario[5])
+         demo_state or "（无）", scenario[4], scenario[5],
+         start_state + (("\n" + extra_note + "\n") if extra_note else ""))
     (root / recorder.scenario_dir / "README.md").write_text(
         text, encoding="utf-8", newline="")
 
@@ -1467,7 +1633,7 @@ def _write_extra_readme(root: Path, slug: str, summary: dict,
 # ---------------------------------------------------------------------------
 # 任务 2 / 任务 3 的样例（只在 --samples 时跑；不进清单的十一个任务）
 # ---------------------------------------------------------------------------
-def _task2_samples(seed: Seeder) -> dict:
+def _task2_samples(seed: Seeder, *, demo: bool = False) -> dict:
     """任务 2：同一 run_id 的复算预览与 ZIP；只可按效应复算；参考脚本 / 权限失败。
 
     种子方式：真实 HTTP 建任务 → 导入两条题录并纳入 → 用
@@ -1478,7 +1644,7 @@ def _task2_samples(seed: Seeder) -> dict:
     from coscreen import tasks as tasks_mod
     from custom_backend import main as main_mod
 
-    task_id, base = seed.new_task(11, "task2-reproduction")
+    task_id, base = seed.new_task(11, "task2-reproduction", suffix="-演示" if demo else "")
     seed.import_file(base, "runs.ris", ris_many([
         ris("JOUR", "Reproduction sample report one", "RP1",
             doi="10.handoff/rp1"),
@@ -1554,12 +1720,12 @@ def _task2_samples(seed: Seeder) -> dict:
     }
 
 
-def _task3_samples(seed: Seeder) -> dict:
+def _task3_samples(seed: Seeder, *, demo: bool = False) -> dict:
     """任务 3：基准集、一次回测、候选词、语法校验、PRESS 自查。
 
     旧策略修订 / 导出不全 / 过期写入 / 无权限等负例各记一步错误信封。
     """
-    task_id, base = seed.new_task(11, "task3-search-quality")
+    task_id, base = seed.new_task(11, "task3-search-quality", suffix="-演示" if demo else "")
     strategy = seed.post("create-search-strategy",
                          base + "/search-strategy/strategies",
                          json_body={"title": "Synthetic strategy",
