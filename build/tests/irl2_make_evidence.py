@@ -74,6 +74,16 @@ from coscreen.zero_cell_effects import calculate_zero_cell_effect  # noqa: E402
 import irl2_r_harness as harness  # noqa: E402
 
 
+def evidence_review(run: dict) -> dict:
+    """证据记录里的复核状态块（D2-29 联验）。
+
+    证据文件由保存运行的字段生成：review_status / review_reason 原样
+    带出；旧运行缺键按 ``current``；读复核状态表出错（``review_status_unknown``）
+    如实标 ``unknown``，不写成 ``current``。"""
+    from coscreen.reproduction import review_fields
+    return review_fields(run)
+
+
 def new_db(tmp: str) -> str:
     path = os.path.join(tmp, "t.db")
     db.init_db(path)
@@ -322,6 +332,8 @@ def main() -> int:
                                      for row in (comparison.get("hksj_crosscheck") or [])]
                                     or None),
                 "branch": comparison.get("branch"),
+                # D2-29：复核状态随证据记录带出（待复核/未知如实标）。
+                "review": evidence_review(run),
                 "items": [{key: row[key] for key in
                            ("item", "abs_diff", "rel_diff", "tolerance_profile",
                             "tolerance_abs", "tolerance_rel", "pass", "status")}

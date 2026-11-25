@@ -106,6 +106,13 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
             "files": plan["files"],
             "can_download": plan["can_download"],
             "verification": plan["verification"],
+            # D2-29：复核状态附加字段（与 manifest / specification 同值）。
+            "review_status": plan["review"]["review_status"],
+            "review_reason": plan["review"]["review_reason"],
+            "review_marked_at": plan["review"]["review_marked_at"],
+            "input_pending_review": plan["review"]["input_pending_review"],
+            **({"review_status_unknown": True}
+               if plan["review"].get("review_status_unknown") else {}),
             "rebuild": {
                 "script_version": plan["rebuild_script_version"],
                 "available": plan["rebuild_script_version"] is not None,

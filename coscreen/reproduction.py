@@ -278,9 +278,22 @@ def _canonical_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
 
 
+#: 提示性附加字段：保存端（D1-67②）**明确排除**在哈希体之外。复算端必须用
+#: 同一键集合，否则每个新运行都会被判 ``digest_mismatch``（INT-A 联验发现）。
+_DIGEST_EXCLUDED_KEYS = frozenset({"data_sha256", "selection_gaps", "issues"})
+
+
 def snapshot_digest(snapshot: dict) -> str:
-    """按保存时同一口径重算 ``data_sha256``（去掉该键后再 canonical dumps）。"""
-    body = {key: value for key, value in snapshot.items() if key != "data_sha256"}
+    """按保存时同一口径重算 ``data_sha256``。
+
+    口径与 ``coscreen.analysis_storage.create_synthesis_run`` 完全一致：去掉
+    ``data_sha256`` 与两个提示性键（``selection_gaps`` / ``issues``，D1-67②）
+    后再 canonical dumps。只去 ``data_sha256`` 会把**每个**新运行判成
+    ``digest_mismatch`` 并降级为 ``r_starter``——任务 2 的 `data_sha256` 口径
+    由任务 1 保存端定义，联验（D2-29）时按保存端口径对齐。
+    """
+    body = {key: value for key, value in snapshot.items()
+            if key not in _DIGEST_EXCLUDED_KEYS}
     return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
 
 
@@ -997,6 +1010,53 @@ def _model_label(model: str | None) -> str:
             "random_reml": "REML"}.get(model, "not_applicable")
 
 
+#: 复核状态值（与 ``coscreen.analysis_storage._run_review_status`` 同口径）。
+_REVIEW_STATUSES = ("current", "requires_review")
+
+
+def review_fields(run: dict) -> dict:
+    """运行的复核状态附加字段（D2-29，只读附加，不影响支持等级判定）。
+
+    ``load_analysis_run`` 已把 ``review_status`` / ``review_reason`` /
+    ``review_marked_at`` 附在运行上；旧运行缺这些键时按「无待复核」给
+    ``current``。读复核状态表出错时它给 ``current`` + ``review_status_unknown``
+    ——「未知」不能当成「确认有效」：这里如实改标 ``unknown`` 并保留该标记。
+    """
+    if run.get("review_status_unknown"):
+        return {"review_status": "unknown",
+                "review_reason": None,
+                "review_marked_at": None,
+                "review_status_unknown": True}
+    status = run.get("review_status") or "current"
+    return {"review_status": status,
+            "review_reason": run.get("review_reason") or None,
+            "review_marked_at": run.get("review_marked_at") or None}
+
+
+def review_pending_text(fields: dict) -> str:
+    """README / specification 用的「输入待复核」说明；无标记时返回空串。"""
+    status = fields.get("review_status")
+    if status == "requires_review":
+        reason = fields.get("review_reason") or ""
+        detail = f" Reason: {reason}." if reason else ""
+        return ("The saved analysis inputs are pending review: the study graph "
+                "changed after this run was saved." + detail)
+    if status == "unknown":
+        return ("The review status of this saved run could not be read "
+                "(unknown, not confirmed current).")
+    return ""
+
+
+def _review_block(run: dict) -> dict:
+    """包内/预览共用的复核状态块（附加字段，不影响支持等级判定）。"""
+    fields = review_fields(run)
+    block = dict(fields)
+    block["input_pending_review"] = fields["review_status"] in {
+        "requires_review", "unknown"}
+    block["note"] = review_pending_text(fields)
+    return block
+
+
 def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
     """冻结的包内规格。只放与模型无关的冻结内容。
 
@@ -1076,6 +1136,9 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
         },
         "warnings": list(run["result"].get("warnings") or [])
         if isinstance(run.get("result"), dict) else [],
+        # D2-29：输入复核状态（附加字段；不含任何任务级标识）。``review`` 是
+        # 运行自身的只读属性，不影响支持等级与脚本内容。
+        "review": _review_block(run),
     }
 
 
@@ -1945,6 +2008,15 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
     ]
     for reason in plan["support_reasons"]:
         lines.append(f"- `{reason['code']}`: {reason['detail']}")
+    pending = review_pending_text(plan.get("review") or {})
+    if pending:
+        lines += ["", "## Input pending review", "",
+                  f"- Review status: `{plan['review']['review_status']}`",
+                  f"- {pending}",
+                  "",
+                  "The support level and reproducibility verdict above are "
+                  "unchanged: they describe the saved inputs, not whether the "
+                  "current study graph still matches them."]
     lines += ["", "## How to run", ""]
     if plan["script"] is None:
         lines += [
@@ -2110,6 +2182,8 @@ def _manifest(plan: dict, entries: list[dict], generated_at: str) -> bytes:
                          "(a file cannot hash itself); README.md is covered."),
         "content_sha256": content,
         "limitations": list(plan["limitations"]),
+        # D2-29：复核状态（附加字段；不含任务级标识）。
+        "review": dict(plan["review"]),
     }
     if plan.get("rebuild_script_version"):
         manifest["rebuild_script_version"] = plan["rebuild_script_version"]
@@ -2195,7 +2269,7 @@ def _shape_payload(assessment: dict, effects: list[dict]) -> tuple[dict | None, 
 
 
 def _verification(assessment: dict, effects: list[dict],
-                  reasons: list[dict]) -> dict:
+                  reasons: list[dict], *, review: dict | None = None) -> dict:
     """复算验证块（响应、README、manifest 复用）。
 
     始终返回对象（D2-28）：``shape`` 在可计算时**总是**给出，即使支持等级只是
@@ -2244,6 +2318,12 @@ def _verification(assessment: dict, effects: list[dict],
             for reason in reasons
             if reason.get("code") in _UNREPRODUCIBLE_REASON_CODES
         ]
+    fields = review or review_fields({})
+    block["review_status"] = fields["review_status"]
+    block["review_reason"] = fields["review_reason"]
+    block["review_marked_at"] = fields["review_marked_at"]
+    if fields.get("review_status_unknown"):
+        block["review_status_unknown"] = True
     return block
 
 
@@ -2349,7 +2429,9 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         },
         "limitations": limitations,
         "can_download": level != "unavailable",
-        "verification": _verification(assessment, effects, reasons),
+        "review": _review_block(run),
+        "verification": _verification(assessment, effects, reasons,
+                                      review=review_fields(run)),
         # 供 API 层做归属判定（不回填进任何包内文件）；包内不含任务级标识。
         "task_id": task_id,
         "assessment": assessment,
