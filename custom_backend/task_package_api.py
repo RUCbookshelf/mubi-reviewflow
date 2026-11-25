@@ -95,6 +95,7 @@ from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
 from coscreen.screening_arbitration import latest_decision_arbitration
+from custom_backend import search_package
 
 __all__ = [
     "MAX_ARCHIVE_EXPORT_BYTES",
@@ -111,6 +112,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PACKAGE_SCHEMA = "reviewflow.task-package/1"
+PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -302,7 +304,7 @@ _TASK_ID_KEY_RE = re.compile(r"^[^/\\\x00]{1,300}$")
 _ARCHIVE_NAME_RE = re.compile(r"^[^/\\\x00]{1,255}\.pdf$")
 _MEMBER_NAME_RE = re.compile(
     r"^(?:manifest\.json|task\.sanitized\.json|collaboration\.db|"
-    r"import-history\.sqlite3|db/[A-Za-z0-9._-]{1,100}\.db|"
+    r"import-history\.sqlite3|search/(?:search_strategies\.sqlite3|living_review\.json(?:\.bak)?)|db/[A-Za-z0-9._-]{1,100}\.db|"
     r"fulltext/[^/\\\x00]{1,255})$"
 )
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
@@ -896,6 +898,8 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
+    # Monitoring is a deployment action, not portable task research data.
+    task_payload.pop("living_review_auto", None)
     task_bytes = _json_bytes(task_payload)
     task_path = _contained(workdir, "task.sanitized.json")
     task_path.write_bytes(task_bytes)
@@ -903,6 +907,43 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                     "size": len(task_bytes)})
 
     task_roots = [Path(info.dir).resolve()]
+    search_members = []
+    search_snapshot = None
+    search_backup = None
+    search_db = Path(info.dir) / "search_strategies.sqlite3"
+    if search_db.is_file():
+        search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
+        if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
+            raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
+        try:
+            search_package.validate_database(search_snapshot, _strict_search_json)
+        except ValueError as exc:
+            raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
+        sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
+        search_members.append(search_package.DB_MEMBER)
+    for filename, arcname in (("living_review.json", search_package.STATE_MEMBER),
+                              ("living_review.json.bak", search_package.BACKUP_MEMBER)):
+        source = Path(info.dir) / filename
+        if source.is_file():
+            if source.is_symlink() or source.resolve().parent != Path(info.dir).resolve():
+                raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": "path_outside_task"})
+            with source.open("rb") as handle:
+                raw = handle.read(search_package.MAX_STATE_BYTES + 1)
+            try:
+                search_package.validate_state(raw, _strict_search_json)
+            except ValueError as exc:
+                raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": str(exc)}) from exc
+            staged = _contained(workdir, "search-state", filename)
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(raw)
+            if arcname == search_package.BACKUP_MEMBER:
+                search_backup = raw
+            sources.append({"arcname": arcname, "path": staged, "size": len(raw)})
+            search_members.append(arcname)
+    try:
+        backup_status = search_package.backup_status(search_snapshot, search_backup)
+    except ValueError as exc:
+        raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
     for db_file in info.db_files:
         source_slug = db_file.stem
         snapshot = _snapshot_sqlite(
@@ -950,6 +991,8 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         "sources": sources,
         "task_payload": task_payload,
         "redacted_fields": redacted,
+        "search_members": search_members,
+        "search_backup": backup_status,
         "fulltexts": pdf_entries,
         "skipped_fulltexts": skipped,
         "total_bytes": sum(item["size"] for item in sources),
@@ -995,7 +1038,7 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                                            len(collected["fulltexts"]))
         member_hash = {member["path"]: member["sha256"] for member in members}
         manifest = {
-            "schema": PACKAGE_SCHEMA,
+            "schema": PACKAGE_SCHEMA_V2 if collected["search_members"] else PACKAGE_SCHEMA,
             "created_at": _utc_now(),
             "source_task": {
                 "task_id": info.task_id,
@@ -1039,6 +1082,9 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "total_bytes": written_total,
             },
         }
+        if collected["search_members"]:
+            manifest["features"] = [search_package.FEATURE]
+            manifest["search_backup"] = collected["search_backup"]
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
     return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
@@ -1060,7 +1106,9 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         info, data_dir, "all")
     archive_bytes = sum(item["path"].stat().st_size for item in archive_items)
     return {
-        "schema": PACKAGE_SCHEMA,
+        "schema": PACKAGE_SCHEMA_V2 if collected["search_members"] else PACKAGE_SCHEMA,
+        "features": [search_package.FEATURE] if collected["search_members"] else [],
+        "search_backup": collected["search_backup"],
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
         "options": {"include_pdfs": bool(include_pdfs)},
@@ -1092,14 +1140,38 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
 # 导入包校验
 # ---------------------------------------------------------------------------
 
-def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable") -> Any:
+def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable",
+                 unique_keys: bool = False) -> Any:
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("non-finite JSON number")
+
     try:
-        return json.loads(raw.decode("utf-8"))
+        options = ({"object_pairs_hook": unique_object, "parse_constant": reject_constant}
+                   if unique_keys else {})
+        return json.loads(raw.decode("utf-8"), **options)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         # 终审 #40：深嵌套 JSON（约 400KB 即可，远小于 8MB 上限）此前让
         # RecursionError（非 ValueError 子类）穿透 → 500；一并折进同一个
         # package_invalid{reason} 结构化 400。
         raise TaskPackageError("package_invalid", params={"reason": reason}) from exc
+
+
+def _strict_search_json(value: bytes | str) -> Any:
+    try:
+        raw = value.encode("utf-8") if isinstance(value, str) else value
+    except UnicodeEncodeError as exc:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_invalid"}) from exc
+    if len(raw) > search_package.MAX_STATE_BYTES:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_too_large"})
+    return _strict_json(raw, reason="search_state_invalid", unique_keys=True)
 
 
 def _validate_member_name(name: str) -> None:
@@ -1246,8 +1318,14 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 必须有界读取（伪造 central directory 谎报小尺寸不能换整块入内存）。
         manifest = _strict_json(_read_member_bounded(
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
-        if not isinstance(manifest, dict) or manifest.get("schema") != PACKAGE_SCHEMA:
+        if not isinstance(manifest, dict) or manifest.get("schema") not in (PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        features = manifest.get("features", [])
+        if manifest["schema"] == PACKAGE_SCHEMA:
+            if set(names) & search_package.MEMBERS:
+                raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        elif features != [search_package.FEATURE]:
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
 
         listed = manifest.get("members")
         if not isinstance(listed, list):
@@ -1269,6 +1347,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         actual = set(names) - {"manifest.json"}
         if set(expected) != actual:
             raise TaskPackageError("package_invalid", params={"reason": "member_set_mismatch"})
+        if manifest["schema"] == PACKAGE_SCHEMA_V2 and not actual.intersection(search_package.MEMBERS):
+            raise TaskPackageError("package_invalid", params={"reason": "search_state_missing"})
 
         actual_total = 0
         for name, declared in expected.items():
@@ -1279,6 +1359,31 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if size != declared["size"] or digest != declared["sha256"]:
                 raise TaskPackageError("package_checksum_mismatch", status=409,
                                        params={"member": name})
+
+        search_backup = None
+        for name in (search_package.STATE_MEMBER, search_package.BACKUP_MEMBER):
+            if name in actual:
+                try:
+                    search_raw = _read_member_bounded(archive, archive.getinfo(name), search_package.MAX_STATE_BYTES, reason="search_state_too_large")
+                    search_package.validate_state(search_raw, _strict_search_json)
+                    if name == search_package.BACKUP_MEMBER:
+                        search_backup = search_raw
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": name}) from exc
+        search_backup_status = "available" if search_backup is not None else "not_required"
+        if search_package.DB_MEMBER in actual:
+            search_dir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
+            try:
+                search_file = _extract_member(archive, search_package.DB_MEMBER, search_dir, "search.sqlite3")
+                try:
+                    search_package.validate_database(search_file, _strict_search_json)
+                    search_backup_status = search_package.backup_status(search_file, search_backup)
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": search_package.DB_MEMBER}) from exc
+            finally:
+                shutil.rmtree(search_dir, ignore_errors=True)
+        if manifest["schema"] == PACKAGE_SCHEMA_V2 and manifest.get("search_backup") != search_backup_status:
+            raise TaskPackageError("package_invalid", params={"reason": "search_backup_status_invalid"})
 
         # 终审 #41：task.sanitized.json 独立上限（曾无上限整读，preflight 阶段
         # 128MiB 声明即整块入内存）；有界流式读取。
@@ -1381,6 +1486,7 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             {"path": name, "size": expected[name]["size"]}
             for name in sorted(expected)
         ],
+        "search_backup": search_backup_status,
         "fulltexts": fulltexts,
         "skipped_fulltexts": skipped,
         "total_bytes": path.stat().st_size,
@@ -2363,6 +2469,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
     tasks_root = Path(tasks_mod.tasks_root(data_dir)).resolve()
     tasks_root.mkdir(parents=True, exist_ok=True)
     task_payload = dict(parsed["task_payload"])
+    task_payload.pop("living_review_auto", None)
     # 名称只从包内数据取值；极端缺失时退回可作目录名的中性标识（不新增
     # 面向用户的散文文案——文案只进词典/docs）。
     display_name = (str(task_payload.get("display_name") or "").strip()
@@ -2393,6 +2500,11 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         db_names: list[str] = []
         extracted_total = 0
         with zipfile.ZipFile(package_path, "r") as archive:
+            for source_name, destination_name in ((search_package.DB_MEMBER, "search_strategies.sqlite3"),
+                                                  (search_package.STATE_MEMBER, "living_review.json"),
+                                                  (search_package.BACKUP_MEMBER, "living_review.json.bak")):
+                if source_name in archive.namelist():
+                    _extract_member(archive, source_name, temp_dir, destination_name)
             for name in parsed["db_members"]:
                 source_slug = PurePosixPath(name).stem
                 target_name = f"{slug_map[source_slug]}.db"
@@ -2912,6 +3024,8 @@ def register_task_package_routes(
         return {
             "package_sha256": parsed["package_sha256"],
             "schema": manifest.get("schema"),
+            "features": manifest.get("features", []) if manifest.get("schema") == PACKAGE_SCHEMA_V2 else [],
+            "search_backup": parsed["search_backup"],
             "source_task": manifest.get("source_task") or {},
             "members": parsed["members"],
             "slug_map": _slug_map_for(parsed["db_members"]),

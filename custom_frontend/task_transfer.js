@@ -184,6 +184,9 @@
             copy('p', 'package.totalBytes', {bytes:bytes(limits.total_bytes)}, hint),
             el('p', {...hint, text:T('筛选员：{0}', (limits.source_task?.screeners || []).join('、') || '—')}),
             memberList(limits.members));
+          preflight.append(copy('p', limits.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
+            copy('p', 'package.portability', null, hint));
+          if (limits.search_backup === 'missing') preflight.append(copy('p', 'package.backupMissing', null, hint));
           if (limits.over_limit) preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
           retryNoPdfs.hidden = limits.suggest_exclude_pdfs !== true;
         }
@@ -290,6 +293,9 @@
           slugList(data.slug_map)
         ];
         if (data.warnings?.includes('fulltext_files_missing')) parts.push(copy('p', 'import.skippedWarning', null, hint));
+        parts.push(copy('p', data.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
+          copy('p', 'package.portability', null, hint));
+        if (data.search_backup === 'missing') parts.push(copy('p', 'package.backupMissing', null, hint));
         previewBox.replaceChildren(...parts.filter(Boolean));
         ui.status.textContent = '';
       } catch (error) {

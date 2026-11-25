@@ -16,5 +16,5 @@ test('trash errors are available in every supported language', () => {
     assert.ok(row.every(value => typeof value === 'string' && value.trim()));
   }
   const html = fs.readFileSync(path.join(root, 'custom_frontend/index.html'), 'utf8');
-  assert.match(html, /batch6_locale\.js\?v=20261121-r8-rebind-20261125-trash/);
+  assert.match(html, /src="\.\/batch6_locale\.js\?v=[^"]+"/);
 });
