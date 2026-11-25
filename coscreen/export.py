@@ -543,11 +543,9 @@ def _coding_row_keys(
     counts 三路导出里静默消失；裁决为 duplicate 后照旧排除（含其编码值）。
 
     ``exclude_keys``（T1-F/D1-72 活动视图口径）：已归档报告键——含其编码值、
-    备注一并排除出当前导出（历史仍可读）。缺省 None/空集 = 旧行为。该参数
-    目前只由矩阵全量口径传递（``coding_matrix_table`` 的 ``include_keys``
-    缺省分支）；Table 1 的 ``include_keys`` 纳入过滤分支**尚未接线**
-    exclude_keys（裁定归 B4b-1，接线时在 tables_api._table1_payload 把查看
-    者归档键一并传入即可）。
+    备注一并排除出当前导出（历史仍可读）。缺省 None/空集 = 旧行为。矩阵全量
+    口径与 Table 1 的纳入过滤口径**都**生效（B4b-1 把 ``include_keys`` 分支
+    的排除接上了；两份口径因此不会因归档而分叉）。
     """
     excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     queue = set(coding.coding_queue(db_path))
@@ -655,10 +653,10 @@ def coding_matrix_table(db_path: StrPath, *,
     未编码但已纳入的文献保留为空行（Table 1 的「已纳入、未提取」行）；
     ``None``（缺省）= 矩阵全量口径（与 :func:`export_coding_matrix` 完全一致）。
 
-    ``exclude_keys``（T1-F/D1-72）只在矩阵全量口径（``include_keys`` 缺省）下
-    生效：已归档报告（含其编码值）移出当前导出。Table 1 的纳入过滤路径**尚未
-    接线** exclude_keys（裁定归 B4b-1：接线时在 tables_api._table1_payload 把
-    查看者归档键一并传入，本函数无需再改）。
+    ``exclude_keys``（T1-F/D1-72）在**两种口径下都生效**：矩阵全量
+    （``include_keys`` 缺省）与 Table 1 的纳入过滤（``include_keys`` 给定）
+    都排除已归档报告——B4b-1 把纳入过滤分支的排除接上了（此前只有全量分支
+    传递它，Table 1 因此仍会把归档报告的编码值带出来）。
     """
     coding = _coding_layer()
     dims = coding.list_dimensions(db_path)  # 已按 (section, position, id) 排序
@@ -671,10 +669,13 @@ def coding_matrix_table(db_path: StrPath, *,
         row_keys = _coding_row_keys(db_path, coding, notes, exclude_keys)
     else:
         wanted = {str(key) for key in include_keys}
+        excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
         confirmed = _confirmed_duplicate_keys(db_path)
         row_keys = [article.zotero_key
                     for article in db_mod.list_articles(db_path, include_duplicates=True)
-                    if article.zotero_key in wanted and article.zotero_key not in confirmed]
+                    if article.zotero_key in wanted
+                    and article.zotero_key not in confirmed
+                    and article.zotero_key not in excluded]
     rows = []
     for key in row_keys:
         values = values_all.get(key, {})

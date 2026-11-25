@@ -833,7 +833,16 @@ def _median_label(years: list[int]) -> str:
 
 
 def _section_results_characteristics(data: dict) -> dict:
-    articles = [a for a in data.get("articles") or [] if isinstance(a, dict)]
+    """研究特征：**只用纳入集合**（B4b-1 / D1-11）。
+
+    优先取 ``included_articles``（纳入报告，已排除已归档报告）；旧调用方只给
+    ``articles`` 时按原样读（保持既有直接调用用例不变）。句首的数字与「纳入」
+    语义一致：这是纳入研究/报告的特征描述，不是检索到的题录数。
+    """
+    source = data.get("included_articles")
+    if source is None:
+        source = data.get("articles")
+    articles = [a for a in source or [] if isinstance(a, dict)]
     if not articles:
         return _missing("from_bibliometrics")
     years = sorted(int(a["year"]) for a in articles
@@ -844,7 +853,10 @@ def _section_results_characteristics(data: dict) -> dict:
         journal = str(article.get("journal") or "").strip()
         if journal:
             journals[journal] = journals.get(journal, 0) + 1
-    sentences = [f"{len(articles)} unique records were included in the review library."]
+    # 纳入集合的条数即纳入报告数（B4b-1 行为变更）：旧文案「unique records …
+    # review library」描述的是库内题录，与本节「纳入研究特征」的标题不符，且
+    # 曾让读者把检索题录数误当纳入数。改述为纳入报告数。
+    sentences = [f"{len(articles)} included report(s) were described in this review."]
     if years:
         # review67 L-26：偶数个年份取中间两数均值——此前直接取上中位
         # （years[len//2]）会让稿件统计句的 median 偏差一年。

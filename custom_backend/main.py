@@ -2716,6 +2716,68 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
                                   "params": {}, "retryable": True}) from exc
 
 
+def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
+                              snapshot_id: str) -> dict:
+    """按 id 读冻结 PRISMA 快照（带权限与可重现性校验），绝不回退当前值。
+
+    * 快照不存在 / 模式不符（本阶段导出只用 reviewer 口径）→ 404 ``not_found``；
+    * 快照行缺逐格（残缺/不可重现）→ 409 ``snapshot_expired``。
+
+    权限沿用任务可见性（``_task_or_404`` 已在调用点执行）；快照位于属主库，
+    成员视角可读（同一任务内），跨任务不可见（404）。
+    """
+    from contextlib import closing
+
+    from coscreen import review_prisma_snapshots as _snapshots
+    from coscreen import review_workflow as _workflow
+
+    ctx = app.state.review_workflow.context(info.task_id, user)
+    try:
+        # 只读连接必须给 sqlite3.Row（快照读原语按列名取值）；_connect 的元组
+        # 行会在这里 TypeError。
+        with closing(_workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            frozen = _snapshots.load_snapshot(conn, snapshot_id)
+    except sqlite3.DatabaseError as exc:
+        logger.warning("冻结快照读取失败（降级 503）：%r", exc)
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+    if frozen is None or frozen.get("mode") != "reviewer":
+        raise HTTPException(404, {"error_code": "not_found",
+                                  "message_key": "prisma_metrics.not_found",
+                                  "params": {"snapshot_id": snapshot_id},
+                                  "details": None,
+                                  "message": "快照不存在或不属于本任务的当前导出模式。"})
+    if not frozen.get("cells"):
+        raise HTTPException(409, {
+            "error_code": "snapshot_expired",
+            "message_key": "prisma_metrics.snapshot_expired",
+            "params": {"snapshot_id": snapshot_id},
+            "retryable": False,
+            "message": "该快照已不可重现，请选择仍可读取的历史版本或重新预览。"})
+    return frozen
+
+
+def _current_output_snapshot_id(info: tasks_mod.TaskInfo, user: dict,
+                                db: Path) -> str | None:
+    """当前输出的「实际版本」：仅当当前派生与最近一次冻结逐格一致时给 id。
+
+    与 B4a ``GET prisma-metrics`` 的 ``snapshot_id`` 同一判定（同一函数
+    ``prisma_task_metrics.summary``），因此导出的「实际版本」和指标页显示
+    的版本永远同源；未冻结/数据已变 → ``None``（如实为「当前派生」，不伪
+    装成某份快照）。
+    """
+    from custom_backend import prisma_task_metrics as ptm
+
+    ctx = app.state.review_workflow.context(info.task_id, user)
+    try:
+        payload = ptm.summary(ctx, "reviewer")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 版本标记失败不阻断导出本身
+        logger.warning("导出实际版本标记失败（如实置空）：%r", exc)
+        return None
+    return payload.get("snapshot_id")
+
+
 def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
                       stage2: bool = False) -> tuple[dict, bool]:
     """写操作回执的进度（T1-F 小整改/D1-72）：归档键读得到 → 与 /progress
@@ -9207,6 +9269,10 @@ register_tables_routes(app, require_user, _task_or_404, _task_visible_to, _scree
                        SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, _arbitration_store,
                        _arbitration_read_store, _guard_relations)
 
+# IRL-1 B4b-1：正文图形的同快照出口（SVG/PNG/PDF + X-ReviewFlow-Snapshot-Id）。
+from custom_backend.figure_exports import register_figure_routes
+register_figure_routes(app, require_user, _task_or_404, _screener_db)
+
 # 2.1.5 W9：撤稿/更正关注（Crossref works 的 update-to/updated-by；显式手动
 # 触发、分批游标、两表落协作库可加幂等、出站仅配置的 Crossref base）。
 # 触发=属主/can_manage，runs/详情/徽标=全员可读。
@@ -9400,25 +9466,56 @@ def get_evidence_map(
     x: EvidenceMapDimension = Query(description="X 轴维度（行标签）"),
     y: EvidenceMapDimension = Query(description="Y 轴维度（列标签，须不同于 x）"),
     clusters: int = Query(default=8, ge=1, le=64, description="TF-IDF 主题聚类数"),
+    snapshot_id: str | None = Query(default=None, max_length=128),
     user: dict = Depends(require_user),
 ) -> dict:
     """生成证据地图数据（规格 §6.3；纯本地计算，不联网、不写库）。
 
-    文献取当前筛选员库（重复条目已按 is_duplicate_of 过滤）。返回
-    {"matrix", "x_labels", "y_labels", "clusters", "gaps"}：matrix[i][j] 为
+    B4b-1 / D1-72：证据地图是**当前分析类输出**，文献取**纳入集合**（纳入
+    报告，排除已归档报告；归档键读失败 → 503 ``storage_unavailable``，不当
+    「无归档」）。带 ``snapshot_id`` 时改用该冻结快照的 ``report_ids``（同一
+    快照导出；缺失/残缺 → 404 / 409 ``snapshot_expired``，绝不回退当前值）。
+    返回 {"matrix", "x_labels", "y_labels", "clusters", "gaps"}，并追加
+    ``snapshot_id``（实际版本）与 ``included_report_ids``：matrix[i][j] 为
     (x_labels[i], y_labels[j]) 组合的文献数；gaps 为计数 0 的单元格（研究
-    缺口）。维度取值非法 → 422（Literal/范围校验）；x==y → 400（业务校验）。
+    缺口）。维度取值非法 → 422；x==y → 400。
     """
+    from coscreen import included_reports as included_mod
     from coscreen.evidence_mapper import generate_evidence_map
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    articles = db_mod.list_articles(db, include_duplicates=False)
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    if snapshot_id is not None:
+        frozen = _frozen_snapshot_or_error(info, user, snapshot_id)
+        frozen_reports = frozen.get("report_ids")
+        if not isinstance(frozen_reports, list):
+            raise HTTPException(409, {
+                "error_code": "snapshot_expired",
+                "message_key": "prisma_metrics.snapshot_expired",
+                "params": {"snapshot_id": snapshot_id,
+                           "reason": "report_ids_unknown"},
+                "retryable": False,
+                "message": "该快照未确定纳入报告集合，不能用于同一快照导出。"})
+        included_ids = [str(key) for key in frozen_reports]
+        used_snapshot_id = snapshot_id
+    else:
+        archived = _archived_report_keys_for_view(info, db, user)
+        included_ids = included_mod.included_report_ids(db, archived)
+        used_snapshot_id = _current_output_snapshot_id(info, user, db)
+    wanted = set(included_ids)
+    articles = [article for article in
+                db_mod.list_articles(db, include_duplicates=False)
+                if article.zotero_key in wanted]
     try:
-        return generate_evidence_map(
-            [article.to_dict() for article in articles], x, y, cluster_count=clusters
-        )
+        payload = generate_evidence_map(
+            [article.to_dict() for article in articles], x, y,
+            cluster_count=clusters)
     except ValueError as exc:
         raise _bad(exc) from exc
+    payload = dict(payload)
+    payload["snapshot_id"] = used_snapshot_id
+    payload["included_report_ids"] = list(included_ids)
+    return payload
 
 
 # ---- Batch W7 endpoints (additive) ----
@@ -10951,6 +11048,13 @@ class ManuscriptIn(BaseModel):
     model/ci_method 为附加可选参数：生成稿件时对各效应量层重新合成所需
     （与 /analysis/grade/auto-suggest 的 model 查询参数同一做法，显式可覆盖、
     默认 random/normal，并在输出 meta 与方法学段落中如实记录）。
+
+    ``snapshot_id``（B4b-1）：指定一份已冻结的 PRISMA 快照时，稿件的纳入
+    报告/研究集合与该快照逐字一致（同一冻结版本），并在下载头
+    ``X-ReviewFlow-Snapshot-Id`` 与预览 JSON 的 ``snapshot_id`` 回显；旧版
+    无权、缺失或不再可重现 → 404 / 409 ``snapshot_expired``，绝不悄悄换成
+    当前版本。``articles_scope="library"`` 取回旧行为（全库非重复题录，不做
+    纳入过滤），缺省 ``"included"`` = 纳入集合（裁定 D1-11）。
     """
     format: Literal["docx", "latex", "markdown"] = "docx"
     sections: list[str] = Field(default_factory=lambda: ["all"], max_length=25)
@@ -10958,6 +11062,8 @@ class ManuscriptIn(BaseModel):
     reference_style: Literal["ama", "vancouver", "apa"] = "ama"
     model: Literal["fixed", "random", "random_pm", "random_reml"] = "random"
     ci_method: Literal["normal", "hksj"] = "normal"
+    snapshot_id: str | None = Field(default=None, max_length=128)
+    articles_scope: Literal["included", "library"] = "included"
 
 
 def _manuscript_ref_dict(article) -> dict:
@@ -10991,11 +11097,24 @@ def _manuscript_ref_dict(article) -> dict:
 
 
 def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
-                             model: str, ci_method: str) -> dict:
-    """汇总稿件全部数据源（纯读取：方案/文献/决策/效应量/RoB/GRADE/文献计量）。"""
+                             model: str, ci_method: str, *,
+                             snapshot_id: str | None = None,
+                             articles_scope: str = "included") -> dict:
+    """汇总稿件全部数据源（纯读取：方案/文献/决策/效应量/RoB/GRADE/文献计量）。
+
+    B4b-1 / 裁定 D1-11：研究特征与参考文献所用的 ``articles`` **默认取纳入
+    集合**（纳入报告，排除已归档报告）；``articles_scope="library"`` 取回旧
+    行为「全库非重复题录」。响应新增 ``included_report_ids`` /
+    ``included_study_ids`` / ``snapshot_id``：三者与 Table 1、流程图引用同一
+    份集合（``snapshot_id`` 非空即该集合来自这一份冻结版本）。
+
+    归档键读失败（D1-32）→ 503 ``storage_unavailable``，绝不当作「没有归档」
+    （由 ``_archived_report_keys_for_view`` 抛出结构化 503）。
+    """
     from contextlib import closing
 
     from coscreen import __version__
+    from coscreen import included_reports as included_mod
 
     raw_task = tasks_mod._read_task_json(info.dir) or {}  # noqa: SLF001  与 update_task 同一条读路径
     protocol = raw_task.get("protocol")
@@ -11006,6 +11125,40 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         # --- 文献与 PRISMA 流程计数（当前筛选员库口径；含重复条目=检索识别数）---
         all_articles = db_mod.list_articles(db, include_duplicates=True)
         unique_articles = db_mod.list_articles(db, include_duplicates=False)
+        # 指定冻结快照时，纳入集合取该快照的 report_ids（同一冻结版本）；快照
+        # 未确定报告集合（null）→ 明确失效，绝不换成当前版本。快照已冻结，
+        # 不需要（也不应该）再读当前归档键——归档后的旧快照仍必须可读。
+        resolved_snapshot_id = None
+        if snapshot_id is not None:
+            frozen = _frozen_snapshot_or_error(info, user, snapshot_id)
+            frozen_reports = frozen.get("report_ids")
+            if not isinstance(frozen_reports, list):
+                raise HTTPException(409, {
+                    "error_code": "snapshot_expired",
+                    "message_key": "prisma_metrics.snapshot_expired",
+                    "params": {"snapshot_id": snapshot_id,
+                               "reason": "report_ids_unknown"},
+                    "retryable": False,
+                    "message": "该快照未确定纳入报告集合，不能用于同一快照导出。"})
+            included_report_ids = [str(key) for key in frozen_reports]
+            resolved_snapshot_id = snapshot_id
+        else:
+            # B4b-1 / D1-11 + D1-72：纳入集合 = 纳入报告（排除已归档报告）。
+            # 归档键从属主库读（团队成员视角亦然），读失败 → 503（D1-32），
+            # 不当「无归档」。
+            archived_for_view = _archived_report_keys_for_view(info, db, user)
+            included_report_ids = included_mod.included_report_ids(
+                db, archived_for_view)
+        included_article_set = {article.zotero_key: article
+                                for article in all_articles
+                                if article.zotero_key in set(included_report_ids)}
+        if articles_scope == "library":
+            article_rows = unique_articles  # 旧行为：全库非重复题录（不做纳入过滤）
+        else:
+            article_rows = [article for article in all_articles
+                            if article.zotero_key in included_article_set]
+        included_study_ids = included_mod.included_study_ids(
+            db, included_report_ids)
         stage1 = db_mod.get_progress(db)
         stage2 = get_stage2_progress(db)
         # r8 #4：duplicates_removed 只计**实际打标移除**的行（is_duplicate_of 非
@@ -11028,6 +11181,19 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             "stage2_assessed": stage2["screened"],
             "stage2_included": stage2["include"],
         }
+        if snapshot_id is not None:
+            # 同一快照：流程图计数与文献集合同出一份冻结版本（不重算当前值）。
+            frozen_fields = (frozen or {}).get("fields") or {}
+            for source_key, target_key in (
+                    ("identified_rows_db", None),
+                    ("duplicates_removed", "duplicates_removed"),
+                    ("records_screened", "records_screened"),
+                    ("records_excluded_screening", "records_excluded"),
+                    ("reports_of_included_studies", "reports_included")):
+                if target_key and source_key in frozen_fields:
+                    value = frozen_fields.get(source_key)
+                    if value is not None:
+                        prisma[target_key] = value
 
         # --- 提取与合成（已选定效应量按比较/结局/时间点分组，逐层重新合成）---
         effects = analysis_mod.list_effects(db)
@@ -11173,7 +11339,15 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         "task": {"task_id": info.task_id, "display_name": info.display_name},
         "protocol": protocol if isinstance(protocol, dict) else None,
         "prisma": prisma,
-        "articles": [_manuscript_ref_dict(a) for a in unique_articles],
+        "articles": [_manuscript_ref_dict(a) for a in article_rows],
+        # B4b-1：纳入集合单列（研究特征/参考文献都只读集合内的条目）。
+        "included_articles": [_manuscript_ref_dict(a)
+                              for a in all_articles
+                              if a.zotero_key in included_article_set],
+        "included_report_ids": list(included_report_ids),
+        "included_study_ids": list(included_study_ids),
+        "snapshot_id": resolved_snapshot_id,
+        "articles_scope": "library" if articles_scope == "library" else "included",
         "extraction": extraction,
         "rob": rob,
         "syntheses": syntheses,
@@ -11212,7 +11386,9 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
     if body.model == "fixed" and body.ci_method == "hksj":
         raise _bad("固定效应模型不支持 HKSJ 置信区间（与 /analysis/synthesis 同一约束）。", 400)
     info = _task_or_404(task_id)
-    data = _collect_manuscript_data(info, user, body.model, body.ci_method)
+    data = _collect_manuscript_data(
+        info, user, body.model, body.ci_method,
+        snapshot_id=body.snapshot_id, articles_scope=body.articles_scope)
     manuscript = _build_manuscript_or_400(data, body.sections, body.include_figures,
                                           body.reference_style)
     media_type, suffix = _MANUSCRIPT_MEDIA[body.format]
@@ -11222,7 +11398,14 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
         payload = manuscript_builder.render_latex(manuscript).encode("utf-8")
     else:
         payload = manuscript_builder.render_markdown(manuscript).encode("utf-8")
-    return _file_response(payload, media_type, f"{task_id}-manuscript.{suffix}")
+    response = _file_response(payload, media_type,
+                              f"{task_id}-manuscript.{suffix}")
+    # 同一快照导出：回显实际使用的版本（当前派生且与最近冻结一致时也有 id）。
+    used_snapshot_id = data.get("snapshot_id") or _current_output_snapshot_id(
+        info, user, _screener_db(info, user["username"]))
+    if used_snapshot_id:
+        response.headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
+    return response
 
 
 @app.get("/api/tasks/{task_id}/analysis/manuscript/preview")
@@ -11233,6 +11416,9 @@ def manuscript_preview(task_id: str,
                            default="random", pattern="^(fixed|random|random_pm|random_reml)$"),
                        ci_method: str = Query(
                            default="normal", pattern="^(normal|hksj)$"),
+                       snapshot_id: str | None = Query(default=None, max_length=128),
+                       articles_scope: str = Query(
+                           default="included", pattern="^(included|library)$"),
                        user: dict = Depends(require_user)) -> dict:
     """返回 Markdown 预览（全部章节；图表内联为 data-URI SVG，前端直接渲染）。"""
     from coscreen import manuscript_builder
@@ -11240,11 +11426,20 @@ def manuscript_preview(task_id: str,
     if model == "fixed" and ci_method == "hksj":
         raise _bad("固定效应模型不支持 HKSJ 置信区间（与 /analysis/synthesis 同一约束）。", 400)
     info = _task_or_404(task_id)
-    data = _collect_manuscript_data(info, user, model, ci_method)
+    data = _collect_manuscript_data(
+        info, user, model, ci_method,
+        snapshot_id=snapshot_id, articles_scope=articles_scope)
     manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style)
+    used_snapshot_id = data.get("snapshot_id") or _current_output_snapshot_id(
+        info, user, _screener_db(info, user["username"]))
     return {
         "markdown": manuscript_builder.render_markdown(manuscript),
         "meta": manuscript["meta"],
+        # B4b-1：同一快照导出——纳入集合与版本随预览一起给出。
+        "snapshot_id": used_snapshot_id,
+        "included_report_ids": data.get("included_report_ids") or [],
+        "included_study_ids": data.get("included_study_ids") or [],
+        "articles_scope": data.get("articles_scope"),
         "sections": [{"key": section["key"], "title": section["title"],
                       "source": section["source"],
                       "placeholder": section["placeholder"]}
