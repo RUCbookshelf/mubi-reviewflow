@@ -8,7 +8,7 @@
   T18b 任务只读（降级）→ 409 ``task_read_only``
   T18c 成员库里的文章字段不被改动（更正只写属主库）
 
-运行：``REVIEWFLOW_MODE=server pytest build/tests/test_irl_field_provenance_team.py -q``。
+运行：``pytest build/tests/test_irl_field_provenance_team.py -q``（类作用域自设 REVIEWFLOW_MODE=server，无需外部环境变量）。
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import gc
 import importlib
 import json
 import os
+from unittest import mock
 import sqlite3
 import sys
 import tempfile
@@ -28,7 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_t1g_team_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -69,6 +69,10 @@ def _close_quietly(conn):
 class TeamFieldProvenanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 类作用域自设自恢复 REVIEWFLOW_MODE=server（团队协作与邀请端点只在
+        # 服务器模式开放）；不设环境变量单跑也必须通过，不污染同进程其它套件。
+        cls.enterClassContext(mock.patch.dict(
+            os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.users = {}

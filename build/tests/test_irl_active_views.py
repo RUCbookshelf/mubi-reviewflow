@@ -70,6 +70,18 @@ from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 
+from custom_backend.security import login_limiter, rate_limit_key  # noqa: E402
+
+#: 单进程注册限流按直连对端计数（5 次/分钟）；整目录合跑时多个套件累计会
+#: 撞 429。注册前复位本对端的 register 桶（与 test_r7_g01_bcrypt.py 同一
+#: 惯例；``reset`` 只 pop 该对端的一次桶，无其它副作用）。
+_REGISTER_PEER_KEY = rate_limit_key("register", "testclient", None)
+
+
+def _reset_register_limit() -> None:
+    login_limiter.reset(_REGISTER_PEER_KEY)
+
+
 STRATUM = ("C", "O", "T")
 STRATUM2 = ("C2", "O2", "T2")
 
@@ -137,6 +149,7 @@ class Helpers:
         if "client" not in Helpers._SHARED:
             client = TestClient(main_mod.app)
             client.__enter__()
+            _reset_register_limit()
             out = client.post("/api/auth/register",
                               json={"username": "irl1t1f-shared@example.test",
                                     "password": "Irl1-T1F-Tests-2026"})
