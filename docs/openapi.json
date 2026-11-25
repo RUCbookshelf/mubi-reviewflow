@@ -3894,6 +3894,15 @@
             "title": "Include Figures",
             "type": "boolean"
           },
+          "mode": {
+            "default": "reviewer",
+            "enum": [
+              "reviewer",
+              "team"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "model": {
             "default": "random",
             "enum": [
@@ -15979,6 +15988,17 @@
             }
           },
           {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "reviewer",
+              "pattern": "^(reviewer|team)$",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -25213,6 +25233,20 @@
             }
           },
           {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "reviewer",
+              "enum": [
+                "reviewer",
+                "team"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -25780,6 +25814,20 @@
               "default": "svg",
               "pattern": "^(svg|png|pdf)$",
               "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "reviewer",
+              "enum": [
+                "reviewer",
+                "team"
+              ],
+              "title": "Mode",
               "type": "string"
             }
           },

@@ -736,5 +736,239 @@ class P07DtaTemplateCompatibilityTests(Helpers):
         self.assertEqual(len(rows), 1, "冻结不改变既有 DTA 结果")
 
 
+# ---------------------------------------------------------------------------
+# 整改 R1：图形计数走对账格 / 草稿标记 / 收窄 except / caliber
+# ---------------------------------------------------------------------------
+
+class FigureCellsTests(Helpers):
+    """第 2 条：流程图数字来自对账格 cells。"""
+
+    def _sources_task(self, name: str):
+        task_id, base, db = self.new_task(name)
+        self.import_ris(base, "db-a.ris",
+                        [("K1", "Database source report", "10.probe/1")])
+        self.import_ris(base, "other-b.ris",
+                        [("K5", "Other source report", "10.probe/5")])
+        self.activate_all(base)
+        self.set_source_type(base, "db-a.ris", "database")
+        self.set_source_type(base, "other-b.ris", "other")
+        self.decide(base, "K1", "include")
+        self.decide(base, "K5", "include")
+        return task_id, base, db
+
+    def test_figure_screened_equals_cells_sum(self):
+        task_id, base, db = self._sources_task("r1-fig-cells")
+        payload = self.metrics(base)
+        cells = self.cells(payload)
+        screened = (cells["records_screened.db_registry"]["value"]
+                    + cells["records_screened.other_sources"]["value"])
+        self.assertEqual(screened, 2)
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertEqual(figure.status_code, 200, figure.text)
+        value = self._figure_value(figure.content, "Records screened")
+        self.assertEqual(value, "n = 2",
+                         "「已筛选」必须等于 cells 两分支之和（db 1 + other 1）")
+
+    @staticmethod
+    def _figure_value(svg_bytes: bytes, label: str) -> str:
+        """取出某标签框后面的 ``n = X`` 文本（SVG 结构固定：label 后紧跟值）。"""
+        import re
+        text = svg_bytes.decode("utf-8")
+        texts = re.findall(r"<text[^>]*>([^<]*)</text>", text)
+        for index, item in enumerate(texts):
+            if item.strip() == label:
+                return texts[index + 1].strip()
+        raise AssertionError("label %r not found in figure" % label)
+
+    def test_null_cell_draws_dash_not_zero(self):
+        """筛选未完成 → included_reports.all 为 null → 图里是「—」不是 0。"""
+        task_id, base, db = self.new_task("r1-fig-null")
+        self.import_ris(base, "db-c.ris", [("N1", "Null cell report", "10.probe/n1")])
+        self.set_source_type(base, "db-c.ris", "database")
+        payload = self.metrics(base)
+        self.assertIsNone(self.cells(payload)["included_reports.all"]["value"])
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertEqual(figure.status_code, 200, figure.text)
+        # 纳入框（Records recorded as included）是「—」，不是 n = 0
+        self.assertIn("n = —".encode("utf-8"), figure.content)
+
+    def test_unconfirmed_source_type_counted_and_annotated(self):
+        task_id, base, db = self.new_task("r1-fig-untyped")
+        self.import_ris(base, "typed.ris", [("U1", "Typed report", "10.probe/u1")])
+        self.import_ris(base, "untyped.ris", [("U2", "Untyped report", "10.probe/u2")])
+        self.activate_all(base)
+        self.set_source_type(base, "typed.ris", "database")
+        payload = self.metrics(base)
+        cells = self.cells(payload)
+        self.assertEqual(cells["records_identified.unclassified"]["value"], 1)
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertEqual(figure.status_code, 200, figure.text)
+        self.assertIn(b"unconfirmed source type", figure.content)
+
+    def test_manuscript_inline_figure_matches_cells(self):
+        """稿件内联图的数字等于 cells（含其他来源），不是旧 fields。"""
+        task_id, base, db = self._sources_task("r1-fig-inline")
+        preview = self.manuscript_preview(base)
+        markdown = preview["markdown"]
+        self.assertIn("| Records screened | 2 |", markdown,
+                      "正文流程表必须按 cells 合计（db 1 + other 1）")
+
+    def test_snapshot_article_figure_uses_snapshot_cells(self):
+        task_id, base, db = self.included_fixture("r1-fig-snap")
+        frozen = self.freeze(base, "r1-fig-snap-freeze")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()["snapshot_id"]
+        cells = self.cells(frozen.json())
+        preview = self.manuscript_preview(base, snapshot_id=snapshot_id)
+        expected = cells["included_reports.all"]["value"]
+        self.assertIn("| Records included | %d |" % expected, preview["markdown"])
+
+
+class DraftMarkerTests(Helpers):
+    """第 3 条：未核对导出带可见草稿标记 + X-ReviewFlow-Review-Status。"""
+
+    def test_incomplete_figure_has_draft_marker(self):
+        task_id, base, db = self.new_task("r1-draft-incomplete")
+        self.import_ris(base, "db-d.ris", [("D1", "Draft report", "10.draft/1")])
+        self.set_source_type(base, "db-d.ris", "database")
+        status = self.metrics(base)["review_status"]
+        self.assertNotEqual(status, "current")
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertEqual(figure.status_code, 200, figure.text)
+        self.assertIn(b"DRAFT", figure.content)
+        self.assertEqual(figure.headers.get("X-ReviewFlow-Review-Status"), status)
+        for fmt in ("png", "pdf"):
+            response = self.client.get(base + "/figures/prisma-flow",
+                                       headers=self.headers,
+                                       params={"format": fmt})
+            self.assertEqual(response.status_code, 200, (fmt, response.text[:100]))
+            self.assertEqual(response.headers.get("X-ReviewFlow-Review-Status"),
+                             status)
+
+    def test_requires_review_figure_has_draft_marker(self):
+        task_id, base, db = self.new_task("r1-draft-requires")
+        self.import_ris(base, "db-e.ris", [("E1", "Incomplete provenance", "10.draft/e1")])
+        self.set_source_type(base, "db-e.ris", "database")
+        status = self.metrics(base)["review_status"]
+        self.assertIn(status, ("requires_review", "incomplete"))
+        figure = self.client.get(base + "/figures/prisma-flow",
+                                 headers=self.headers, params={"format": "svg"})
+        self.assertIn(b"DRAFT", figure.content)
+        self.assertEqual(figure.headers.get("X-ReviewFlow-Review-Status"), status)
+
+    def test_current_and_frozen_export_has_no_draft_marker(self):
+        task_id, base, db = self.included_fixture("r1-draft-current")
+        frozen = self.freeze(base, "r1-draft-current-freeze")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()["snapshot_id"]
+        # 指定已冻结快照 → 不带草稿
+        frozen_fig = self.client.get(base + "/figures/prisma-flow",
+                                     headers=self.headers,
+                                     params={"format": "svg",
+                                             "snapshot_id": snapshot_id})
+        self.assertEqual(frozen_fig.status_code, 200, frozen_fig.text)
+        self.assertNotIn(b"DRAFT", frozen_fig.content)
+        self.assertNotIn("X-ReviewFlow-Review-Status", frozen_fig.headers)
+        # 当前派生且已对账（current）→ 也不带草稿
+        self.assertEqual(self.metrics(base)["review_status"], "current")
+        current_fig = self.client.get(base + "/figures/prisma-flow",
+                                      headers=self.headers, params={"format": "svg"})
+        self.assertNotIn(b"DRAFT", current_fig.content)
+
+    def test_manuscript_carries_draft_note_and_review_status(self):
+        task_id, base, db = self.new_task("r1-draft-ms")
+        self.import_ris(base, "db-f.ris", [("F1", "Manuscript draft", "10.draft/f1")])
+        self.set_source_type(base, "db-f.ris", "database")
+        status = self.metrics(base)["review_status"]
+        preview = self.manuscript_preview(base)
+        self.assertEqual(preview["review_status"], status)
+        self.assertIn("issues", preview)
+        self.assertIn("DRAFT", preview["markdown"])
+        self.assertIn("included_set_caliber", preview)
+        download = self.client.post(
+            base + "/analysis/manuscript/generate", headers=self.headers,
+            json={"format": "markdown", "sections": ["all"],
+                  "include_figures": False})
+        self.assertEqual(download.status_code, 200, download.text)
+        self.assertIn("DRAFT", download.text)
+        self.assertEqual(download.headers.get("X-ReviewFlow-Review-Status"), status)
+
+
+class ExceptionNarrowingTests(Helpers):
+    """第 4 条：编程错误必须 500 暴露（收窄 except 后不再吞成「无版本」）。"""
+
+    def test_version_probe_programming_error_surfaces(self):
+        from custom_backend import prisma_task_metrics as ptm
+        task_id, base, db = self.included_fixture("r1-exc-version")
+        original = ptm.summary
+
+        def boom(*args, **kwargs):
+            raise TypeError("synthetic programming error")
+
+        ptm.summary = boom
+        try:
+            # TestClient 默认把服务端未捕获异常原样抛出——即生产上的 500；
+            # 收窄后的 except 不得把它吞成「无版本」再返回 200。
+            with self.assertRaises(TypeError):
+                self.client.post(
+                    base + "/analysis/manuscript/generate", headers=self.headers,
+                    json={"format": "markdown", "sections": ["all"],
+                          "include_figures": False})
+        finally:
+            ptm.summary = original
+
+class IncludedSetCaliberTimepointTests(Helpers):
+    """§5：三个时点上「coding_queue 口径纳入集合」与「included_reports.all 格」
+    的 id 集合对照（交接文档引用这张表；用例把探针事实钉住）。"""
+
+    def test_three_timepoints_caliber_table(self):
+        from coscreen import fulltext as fulltext_mod
+
+        task_id, base, db = self.new_task("r1-caliber-table")
+        keys = ["Q1", "Q2", "Q3", "Q4"]
+        self.import_ris(base, "search.ris",
+                        [(key, "Synthetic " + key, "10.cal/" + key.lower())
+                         for key in keys])
+        self.set_source_type(base, "search.ris", "database")
+        for key in keys:
+            self.decide(base, key, "include")  # 只做初筛
+
+        def state():
+            preview = self.manuscript_preview(base)
+            metrics = self.metrics(base)
+            cells = self.cells(metrics)
+            return (sorted(preview.get("included_report_ids") or []),
+                    cells["included_reports.all"]["value"],
+                    sorted(metrics.get("report_ids") or []),
+                    metrics.get("review_status"))
+
+        # T1 只做完初筛：编码队列口径 = 初筛纳入全部；格未知（筛选未完）
+        included_t1, cell_t1, ids_t1, status_t1 = state()
+        self.assertEqual(included_t1, ["Q1", "Q2", "Q3", "Q4"])
+        self.assertIsNone(cell_t1)
+        self.assertEqual(ids_t1, [])
+        self.assertEqual(status_t1, "incomplete")
+
+        # T2 复筛做一半：编码队列只剩复筛 include 者；格仍未知
+        fulltext_mod.save_stage2(db, "Q1", "include")
+        fulltext_mod.save_stage2(db, "Q2", "exclude", "synthetic reason")
+        included_t2, cell_t2, ids_t2, status_t2 = state()
+        self.assertEqual(included_t2, ["Q1"])
+        self.assertIsNone(cell_t2)
+        self.assertEqual(status_t2, "incomplete")
+
+        # T3 全部做完：两套口径收敛到同一集合
+        fulltext_mod.save_stage2(db, "Q3", "include")
+        fulltext_mod.save_stage2(db, "Q4", "exclude", "synthetic reason")
+        included_t3, cell_t3, ids_t3, status_t3 = state()
+        self.assertEqual(included_t3, ["Q1", "Q3"])
+        self.assertEqual(cell_t3, 2)
+        self.assertEqual(ids_t3, ["Q1", "Q3"])
+
+
 if __name__ == "__main__":
     unittest.main()

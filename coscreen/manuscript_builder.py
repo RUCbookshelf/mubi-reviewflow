@@ -511,21 +511,89 @@ def forest_plot_svg(result: dict, title: str = "") -> str:
     return svg.render()
 
 
-def prisma_flow_svg(counts: dict) -> str:
+def prisma_counts_from_cells(cells_payload) -> dict:
+    """对账格 → 流程图的计数字典（B4b-1 R1：图形/稿件唯一计数来源）。
+
+    ``cells_payload`` 是 ``[{cell_id, value, …}]``（``GET prisma-metrics`` /
+    冻结快照的 ``cells``）。任一组成格为 ``null`` → 该数为 ``None``（图里画
+    「—」）。**不读旧 ``fields``**：旧字段的识别数会漏掉来源类型未确认的行、
+    已筛选数只含数据库分支。
+    """
+    cells = {str(cell.get("cell_id")): cell for cell in (cells_payload or [])}
+
+    def value(cell_id):
+        cell = cells.get(cell_id)
+        return None if cell is None else cell.get("value")
+
+    def total(*cell_ids):
+        running = 0
+        for cell_id in cell_ids:
+            item = value(cell_id)
+            if item is None:
+                return None
+            running += int(item)
+        return running
+
+    identified = total("records_identified.db_registry",
+                       "records_identified.other_sources",
+                       "records_identified.unclassified")
+    duplicates = value("duplicates_removed.db_registry")
+    assessed = total("reports_assessed.db_registry",
+                     "reports_assessed.other_sources")
+    unclassified = value("records_identified.unclassified") or 0
+    return {
+        "identified": identified,
+        "identified_after_duplicates": (
+            None if identified is None or duplicates is None
+            else int(identified) - int(duplicates)),
+        "duplicates_removed": duplicates,
+        "records_screened": total("records_screened.db_registry",
+                                  "records_screened.other_sources"),
+        "records_excluded": total("records_excluded_screening.db_registry",
+                                  "records_excluded_screening.other_sources"),
+        "reports_sought": total("reports_sought.db_registry",
+                                "reports_sought.other_sources"),
+        "reports_not_retrieved": value("reports_not_retrieved.db_registry"),
+        "reports_assessed": assessed,
+        "reports_excluded_fulltext": total(
+            "reports_excluded_fulltext.db_registry",
+            "reports_excluded_fulltext.other_sources"),
+        "records_included": value("included_reports.all"),
+        "stage2_assessed": assessed,
+        "stage2_included": value("included_reports.all"),
+        "included_studies": value("included_studies.all"),
+        "unconfirmed_source_types": int(unclassified) if unclassified else 0,
+    }
+
+
+def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
     """PRISMA 2020 研究筛选流程图 SVG（主列 4 框 + 右侧排除框，纯字符串）。
 
     ``counts``：identified / duplicates_removed / records_screened /
-    records_excluded / records_included（缺项按 0 并标注 —）。
+    records_excluded / records_included（缺项按 ``—`` 标注，绝不折 0）。B4b-1
+    整改 R1：这些数由调用方从**对账格 cells** 派生（见
+    ``custom_backend.figure_exports.prisma_counts_from_cells``）；本函数只画。
+
+    可选键：``identified_after_duplicates``（给了就直接用，避免再算一遍）、
+    ``reports_sought`` / ``reports_not_retrieved`` / ``reports_assessed`` /
+    ``reports_excluded_fulltext`` / ``included_studies`` /
+    ``unconfirmed_source_types``。
+
+    ``draft_status``（R1 / P06）：非 ``None`` 时在底部加一行**可见**的草稿
+    说明（图是英文的，用英文）；已冻结快照由调用方传 ``None``。
     """
     def n(key: str) -> str:
         value = counts.get(key)
         return "—" if value is None else str(int(value))
 
+    after_duplicates = counts.get("identified_after_duplicates")
+    if after_duplicates is None and counts.get("identified") is not None \
+            and counts.get("duplicates_removed") is not None:
+        after_duplicates = int(counts["identified"]) - int(counts["duplicates_removed"])
     main_rows = [
         ("Records identified", n("identified")),
         ("Records after duplicates removed",
-         str(int(counts.get("identified") or 0) - int(counts.get("duplicates_removed") or 0))
-         if counts.get("identified") is not None else "—"),
+         "—" if after_duplicates is None else str(int(after_duplicates))),
         ("Records screened", n("records_screened")),
     ]
     if counts.get("stage2_assessed"):
@@ -544,7 +612,9 @@ def prisma_flow_svg(counts: dict) -> str:
     box_w, box_h, gap = 340.0, 52.0, 46.0
     side_x, side_w = 470.0, 300.0
     width = 800
-    height = int(box_h * len(main_rows) + gap * (len(main_rows) - 1) + 40)
+    draft_rows = 1 if draft_status else 0
+    height = int(box_h * len(main_rows) + gap * (len(main_rows) - 1) + 40
+                 + (18 if draft_status else 0))
     svg = _Svg(width, height)
     svg.text(8, 24, "PRISMA 2020 study flow", size=14, bold=True)
     for index, (label, value) in enumerate(main_rows):
@@ -564,9 +634,18 @@ def prisma_flow_svg(counts: dict) -> str:
         svg.text(side_x + side_w / 2, y + 15, f"n = {value}", size=12, anchor="middle", bold=True)
         svg.line(80 + box_w, y, side_x, y, stroke="#1f364c")
         svg.polygon([(side_x - 8, y - 5), (side_x - 8, y + 5), (side_x, y)])
-    svg.text(8, height - 8,
-             "Counts derived from this task's screening library; PRISMA 2020 (Page et al. 2021, BMJ 372:n71).",
-             size=9, fill="#6a7782")
+    note = ("Counts derived from this task's screening library; PRISMA 2020 "
+            "(Page et al. 2021, BMJ 372:n71).")
+    unconfirmed = counts.get("unconfirmed_source_types")
+    if isinstance(unconfirmed, int) and unconfirmed > 0:
+        note += (f" Includes {unconfirmed} record(s) with unconfirmed source type.")
+    footer_y = height - 26 if draft_status else height - 8
+    svg.text(8, footer_y, note, size=9, fill="#6a7782")
+    if draft_status:
+        svg.text(8, height - 8,
+                 f"DRAFT — counts not verified (review_status: {draft_status}). "
+                 "Freeze a PRISMA snapshot before citing this figure.",
+                 size=10, bold=True, fill="#b3261e")
     return svg.render()
 
 
@@ -685,36 +764,65 @@ def _section_methods_search(data: dict) -> dict:
 
 
 def _prisma_counts(data: dict) -> dict | None:
+    """稿件用的流程计数：**优先从对账格 ``prisma_cells`` 派生**（B4b-1 R1）。
+
+    旧调用方只给 ``data["prisma"]``（旧字段派生）时按原样用，保持既有直接
+    调用用例（``build_manuscript({"prisma": counts})``）不变；``_collect_manuscript_data``
+    两者都给，此时**格口径胜出**——否则图形/正文的已筛选数会漏掉其他来源。
+    """
+    cells = data.get("prisma_cells")
+    if isinstance(cells, list) and cells:
+        return prisma_counts_from_cells(cells)
     counts = data.get("prisma")
     return counts if isinstance(counts, dict) else None
+
+
+def _draft_note(data: dict) -> str | None:
+    """未核对时的草稿说明（R1 / P06）；无 ``review_status`` 或已 current → None。"""
+    status = data.get("review_status")
+    if status in (None, "current"):
+        return None
+    return (f"DRAFT — counts not verified (review_status: {status}). "
+            "Freeze a PRISMA snapshot before citing these numbers.")
 
 
 def _section_methods_screening(data: dict) -> dict:
     counts = _prisma_counts(data)
     if not counts:
         return _missing("from_prisma_flow")
+
+    def shown(key: str) -> str:
+        """未知（``null``）在正文里写 unknown，绝不折 0（R1）。"""
+        value = counts.get(key)
+        return "an unknown number of" if value is None else str(int(value))
+
     sentences = [
-        f"Database searching identified {int(counts.get('identified') or 0)} records.",
-        f"{int(counts.get('duplicates_removed') or 0)} duplicate records were removed "
+        f"Database searching identified {shown('identified')} records.",
+        f"{shown('duplicates_removed')} duplicate records were removed "
         "before screening.",
-        f"{int(counts.get('records_screened') or 0)} records were screened on title and "
-        f"abstract, of which {int(counts.get('records_excluded') or 0)} were excluded."]
+        f"{shown('records_screened')} records were screened on title and "
+        f"abstract, of which {shown('records_excluded')} were excluded."]
     stage2_assessed = counts.get("stage2_assessed")
     if stage2_assessed:
         sentences.append(
             f"{int(stage2_assessed)} reports were assessed at the second screening stage; "
-            f"{int(counts.get('stage2_included') or 0)} were included.")
+            f"{shown('stage2_included')} were included.")
     elif stage2_assessed == 0:
         sentences.append(
-            f"{int(counts.get('records_included') or 0)} records were included at "
+            f"{shown('records_included')} records were included at "
             "title/abstract screening; no second-stage decisions were recorded.")
     else:
         sentences.append(
-            f"{int(counts.get('records_included') or 0)} records were recorded as included; "
+            f"{shown('records_included')} records were recorded as included; "
             "the assessment stage was not supplied.")
-    return _ok([" ".join(sentences),
-                "[Describe the screening process, dual screening and arbitration as "
-                "actually performed — fill in manually.]"])
+    paragraphs = [" ".join(sentences)]
+    draft = _draft_note(data)
+    if draft:
+        paragraphs.insert(0, draft)
+    paragraphs.append(
+        "[Describe the screening process, dual screening and arbitration as "
+        "actually performed — fill in manually.]")
+    return _ok(paragraphs)
 
 
 def _section_methods_data(data: dict) -> dict:
@@ -801,22 +909,35 @@ def _section_results_flow(data: dict) -> dict:
     counts = _prisma_counts(data)
     if not counts:
         return _missing("from_prisma_counts")
-    rows = [["Records identified", int(counts.get("identified") or 0)],
-            ["Duplicate records removed", int(counts.get("duplicates_removed") or 0)],
-            ["Records screened", int(counts.get("records_screened") or 0)],
-            ["Records excluded at screening", int(counts.get("records_excluded") or 0)],
-            ["Records included", int(counts.get("records_included") or 0)]]
+
+    def cell_value(key: str):
+        """表格格：未知写空串（不填 0、不臆造，沿用既有表格约定）。"""
+        value = counts.get(key)
+        return "" if value is None else int(value)
+
+    rows = [["Records identified", cell_value("identified")],
+            ["Duplicate records removed", cell_value("duplicates_removed")],
+            ["Records screened", cell_value("records_screened")],
+            ["Records excluded at screening", cell_value("records_excluded")],
+            ["Records included", cell_value("records_included")]]
     if counts.get("stage2_assessed") is not None:
-        rows.append(["Reports assessed at second stage", int(counts["stage2_assessed"])])
+        rows.append(["Reports assessed at second stage",
+                     cell_value("stage2_assessed")])
         rows.append(["Reports included at second stage",
-                     int(counts.get("stage2_included") or 0)])
+                     cell_value("stage2_included")])
     table = {"columns": ["Stage", "Records"], "rows": rows}
     figure = None
     if counts.get("identified") is not None:
-        svg = prisma_flow_svg(counts)
+        svg = prisma_flow_svg(
+            counts, draft_status=data.get("review_status")
+            if data.get("review_status") not in (None, "current") else None)
         figure = {"name": "prisma-flow", "alt": "PRISMA 2020 study flow diagram",
                   "svg": svg}
-    return _ok(["The study flow is summarised below."], table=table, figure=figure)
+    paragraphs = ["The study flow is summarised below."]
+    draft = _draft_note(data)
+    if draft:
+        paragraphs.insert(0, draft)
+    return _ok(paragraphs, table=table, figure=figure)
 
 
 def _median_label(years: list[int]) -> str:

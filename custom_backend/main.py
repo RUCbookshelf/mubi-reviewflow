@@ -2717,21 +2717,24 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
 
 
 def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
-                              snapshot_id: str) -> dict:
+                              snapshot_id: str, *, mode: str = "reviewer",
+                              ctx=None) -> dict:
     """按 id 读冻结 PRISMA 快照（带权限与可重现性校验），绝不回退当前值。
 
-    * 快照不存在 / 模式不符（本阶段导出只用 reviewer 口径）→ 404 ``not_found``；
+    * 快照不存在 / 模式不符 → 404 ``not_found``（team 快照只能配 ``mode=team``）；
     * 快照行缺逐格（残缺/不可重现）→ 409 ``snapshot_expired``。
 
-    权限沿用任务可见性（``_task_or_404`` 已在调用点执行）；快照位于属主库，
-    成员视角可读（同一任务内），跨任务不可见（404）。
+    B4b-1 整改 R1：``mode`` 与 ``GET prisma-metrics`` 同一套约定；团队读门由
+    调用方在任何 404 之前执行（``prisma_task_metrics.require_team_read``），
+    本函数只管「该模式的快照存在且可重现」。权限沿用任务可见性
+    （``_task_or_404`` 已在调用点执行）；快照位于属主库，同一任务内可读。
     """
     from contextlib import closing
 
     from coscreen import review_prisma_snapshots as _snapshots
     from coscreen import review_workflow as _workflow
 
-    ctx = app.state.review_workflow.context(info.task_id, user)
+    ctx = ctx or app.state.review_workflow.context(info.task_id, user)
     try:
         # 只读连接必须给 sqlite3.Row（快照读原语按列名取值）；_connect 的元组
         # 行会在这里 TypeError。
@@ -2740,12 +2743,12 @@ def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
     except sqlite3.DatabaseError as exc:
         logger.warning("冻结快照读取失败（降级 503）：%r", exc)
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
-    if frozen is None or frozen.get("mode") != "reviewer":
+    if frozen is None or frozen.get("mode") != mode:
         raise HTTPException(404, {"error_code": "not_found",
                                   "message_key": "prisma_metrics.not_found",
                                   "params": {"snapshot_id": snapshot_id},
                                   "details": None,
-                                  "message": "快照不存在或不属于本任务的当前导出模式。"})
+                                  "message": "快照不存在或不属于所请求的导出模式。"})
     if not frozen.get("cells"):
         raise HTTPException(409, {
             "error_code": "snapshot_expired",
@@ -2756,26 +2759,45 @@ def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
     return frozen
 
 
-def _current_output_snapshot_id(info: tasks_mod.TaskInfo, user: dict,
-                                db: Path) -> str | None:
-    """当前输出的「实际版本」：仅当当前派生与最近一次冻结逐格一致时给 id。
+def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
+                          *, mode: str = "reviewer") -> dict:
+    """当前派生输出的版本 / 状态 / 问题 / 逐格（同一 ``summary`` 载荷，只调用一次）。
 
-    与 B4a ``GET prisma-metrics`` 的 ``snapshot_id`` 同一判定（同一函数
-    ``prisma_task_metrics.summary``），因此导出的「实际版本」和指标页显示
-    的版本永远同源；未冻结/数据已变 → ``None``（如实为「当前派生」，不伪
-    装成某份快照）。
+    与 B4a ``GET prisma-metrics`` 同一判定与同一函数，因此导出的「实际版本」、
+    图形计数与指标页显示永远同源；未冻结/数据已变 → ``snapshot_id`` 为
+    ``None``（如实表示「当前派生」，不伪装成某份快照）。
+
+    R1：``mode`` 透传（team 任务配 team 口径）；**只**捕获环境读不到的两类
+    （``sqlite3.Error`` / ``OSError``）——标记失败不阻断导出，但编程错误必须
+    以 500 暴露、不被吞成「无版本」。额外容忍「该任务未登记到本 runtime」
+    这一既有直调用例的接缝（调用方只 patch ``_task_or_404``）：明细如实缺省。
     """
     from custom_backend import prisma_task_metrics as ptm
 
-    ctx = app.state.review_workflow.context(info.task_id, user)
+    empty = {"snapshot_id": None, "review_status": None, "issues": [],
+             "cells": None, "included_set_caliber": None}
     try:
-        payload = ptm.summary(ctx, "reviewer")
+        ctx = app.state.review_workflow.context(info.task_id, user)
+    except HTTPException as exc:
+        # 该任务在本 runtime 里不可解析（既有直调用例只 patch 了 _task_or_404、
+        # 任务目录未注册到 runtime）——按「环境读不到」处理。非 404 照常透出。
+        if exc.status_code != 404:
+            raise
+        logger.warning("导出状态探针跳过（runtime 未登记该任务）：%r", exc)
+        return empty
+    try:
+        payload = ptm.summary(ctx, mode, runtime=app.state.review_workflow)
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001 - 版本标记失败不阻断导出本身
-        logger.warning("导出实际版本标记失败（如实置空）：%r", exc)
-        return None
-    return payload.get("snapshot_id")
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("导出状态探针失败（%s: %s，如实置空）：%r",
+                       type(exc).__name__, exc, exc)
+        return empty
+    return {"snapshot_id": payload.get("snapshot_id"),
+            "review_status": payload.get("review_status"),
+            "issues": list(payload.get("issues") or []),
+            "cells": list(payload.get("cells") or []),
+            "included_set_caliber": payload.get("included_set_caliber")}
 
 
 def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
@@ -9467,6 +9489,7 @@ def get_evidence_map(
     y: EvidenceMapDimension = Query(description="Y 轴维度（列标签，须不同于 x）"),
     clusters: int = Query(default=8, ge=1, le=64, description="TF-IDF 主题聚类数"),
     snapshot_id: str | None = Query(default=None, max_length=128),
+    mode: Literal["reviewer", "team"] = Query(default="reviewer"),
     user: dict = Depends(require_user),
 ) -> dict:
     """生成证据地图数据（规格 §6.3；纯本地计算，不联网、不写库）。
@@ -9481,12 +9504,19 @@ def get_evidence_map(
     缺口）。维度取值非法 → 422；x==y → 400。
     """
     from coscreen import included_reports as included_mod
+    from custom_backend import prisma_task_metrics as _ptm
     from coscreen.evidence_mapper import generate_evidence_map
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    view_ctx = app.state.review_workflow.context(task_id, user)
+    # R1：团队读门先于任何 404（与 GET prisma-metrics 同一判定）。
+    if mode == "team" and view_ctx.task_kind == "team":
+        _ptm.require_team_read(view_ctx)
+    review_status = None
     if snapshot_id is not None:
-        frozen = _frozen_snapshot_or_error(info, user, snapshot_id)
+        frozen = _frozen_snapshot_or_error(info, user, snapshot_id,
+                                           mode=mode, ctx=view_ctx)
         frozen_reports = frozen.get("report_ids")
         if not isinstance(frozen_reports, list):
             raise HTTPException(409, {
@@ -9498,10 +9528,13 @@ def get_evidence_map(
                 "message": "该快照未确定纳入报告集合，不能用于同一快照导出。"})
         included_ids = [str(key) for key in frozen_reports]
         used_snapshot_id = snapshot_id
+        review_status = frozen.get("review_status") or "current"
     else:
         archived = _archived_report_keys_for_view(info, db, user)
         included_ids = included_mod.included_report_ids(db, archived)
-        used_snapshot_id = _current_output_snapshot_id(info, user, db)
+        state = _current_output_state(info, user, db, mode=mode)
+        used_snapshot_id = state.get("snapshot_id")
+        review_status = state.get("review_status")
     wanted = set(included_ids)
     articles = [article for article in
                 db_mod.list_articles(db, include_duplicates=False)
@@ -9515,6 +9548,12 @@ def get_evidence_map(
     payload = dict(payload)
     payload["snapshot_id"] = used_snapshot_id
     payload["included_report_ids"] = list(included_ids)
+    # R1 / §5：草稿口径与快照口径要能被前端区分。
+    payload["included_set_caliber"] = included_mod.INCLUDED_SET_CALIBER
+    payload["mode"] = mode
+    payload["review_status"] = review_status
+    if snapshot_id is None and review_status not in (None, "current"):
+        payload["review_status"] = review_status
     return payload
 
 
@@ -11064,6 +11103,7 @@ class ManuscriptIn(BaseModel):
     ci_method: Literal["normal", "hksj"] = "normal"
     snapshot_id: str | None = Field(default=None, max_length=128)
     articles_scope: Literal["included", "library"] = "included"
+    mode: Literal["reviewer", "team"] = "reviewer"
 
 
 def _manuscript_ref_dict(article) -> dict:
@@ -11099,7 +11139,8 @@ def _manuscript_ref_dict(article) -> dict:
 def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                              model: str, ci_method: str, *,
                              snapshot_id: str | None = None,
-                             articles_scope: str = "included") -> dict:
+                             articles_scope: str = "included",
+                             mode: str = "reviewer") -> dict:
     """汇总稿件全部数据源（纯读取：方案/文献/决策/效应量/RoB/GRADE/文献计量）。
 
     B4b-1 / 裁定 D1-11：研究特征与参考文献所用的 ``articles`` **默认取纳入
@@ -11115,6 +11156,16 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
 
     from coscreen import __version__
     from coscreen import included_reports as included_mod
+    from custom_backend import prisma_task_metrics as _ptm
+
+    # R1：团队读门先于任何快照 404（与 GET prisma-metrics 同一判定）。只在
+    # team 模式下解析 runtime context——reviewer 路径保持既有的「只 patch
+    # _task_or_404 也能直调」兼容（既有用例依赖这一点）。
+    view_ctx = None
+    if mode == "team":
+        view_ctx = app.state.review_workflow.context(info.task_id, user)
+        if view_ctx.task_kind == "team":
+            _ptm.require_team_read(view_ctx)
 
     raw_task = tasks_mod._read_task_json(info.dir) or {}  # noqa: SLF001  与 update_task 同一条读路径
     protocol = raw_task.get("protocol")
@@ -11130,7 +11181,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         # 不需要（也不应该）再读当前归档键——归档后的旧快照仍必须可读。
         resolved_snapshot_id = None
         if snapshot_id is not None:
-            frozen = _frozen_snapshot_or_error(info, user, snapshot_id)
+            frozen = _frozen_snapshot_or_error(info, user, snapshot_id,
+                                               mode=mode, ctx=view_ctx)
             frozen_reports = frozen.get("report_ids")
             if not isinstance(frozen_reports, list):
                 raise HTTPException(409, {
@@ -11181,19 +11233,20 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             "stage2_assessed": stage2["screened"],
             "stage2_included": stage2["include"],
         }
+        # 同一快照 / 当前派生：流程图、正文计数都从**对账格**取（R1 第 2 条）。
+        prisma_cells = None
+        review_status = None
+        issues = []
         if snapshot_id is not None:
-            # 同一快照：流程图计数与文献集合同出一份冻结版本（不重算当前值）。
-            frozen_fields = (frozen or {}).get("fields") or {}
-            for source_key, target_key in (
-                    ("identified_rows_db", None),
-                    ("duplicates_removed", "duplicates_removed"),
-                    ("records_screened", "records_screened"),
-                    ("records_excluded_screening", "records_excluded"),
-                    ("reports_of_included_studies", "reports_included")):
-                if target_key and source_key in frozen_fields:
-                    value = frozen_fields.get(source_key)
-                    if value is not None:
-                        prisma[target_key] = value
+            prisma_cells = list(frozen.get("cells") or [])
+            review_status = frozen.get("review_status") or "current"
+            issues = list(frozen.get("issues") or [])
+        else:
+            # 一次取齐版本 / 状态 / 问题 / 逐格（同一 summary 载荷，不重复调用）。
+            state = _current_output_state(info, user, db, mode=mode)
+            prisma_cells = state.get("cells")
+            review_status = state.get("review_status")
+            issues = state.get("issues") or []
 
         # --- 提取与合成（已选定效应量按比较/结局/时间点分组，逐层重新合成）---
         effects = analysis_mod.list_effects(db)
@@ -11348,6 +11401,12 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         "included_study_ids": list(included_study_ids),
         "snapshot_id": resolved_snapshot_id,
         "articles_scope": "library" if articles_scope == "library" else "included",
+        # R1：流程图/正文计数走对账格；未核对的导出带 review_status 与 issues。
+        "prisma_cells": prisma_cells,
+        "review_status": review_status,
+        "issues": issues,
+        "mode": mode,
+        "included_set_caliber": included_mod.INCLUDED_SET_CALIBER,
         "extraction": extraction,
         "rob": rob,
         "syntheses": syntheses,
@@ -11388,7 +11447,8 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
     info = _task_or_404(task_id)
     data = _collect_manuscript_data(
         info, user, body.model, body.ci_method,
-        snapshot_id=body.snapshot_id, articles_scope=body.articles_scope)
+        snapshot_id=body.snapshot_id, articles_scope=body.articles_scope,
+        mode=body.mode)
     manuscript = _build_manuscript_or_400(data, body.sections, body.include_figures,
                                           body.reference_style)
     media_type, suffix = _MANUSCRIPT_MEDIA[body.format]
@@ -11401,10 +11461,19 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
     response = _file_response(payload, media_type,
                               f"{task_id}-manuscript.{suffix}")
     # 同一快照导出：回显实际使用的版本（当前派生且与最近冻结一致时也有 id）。
-    used_snapshot_id = data.get("snapshot_id") or _current_output_snapshot_id(
-        info, user, _screener_db(info, user["username"]))
+    if body.snapshot_id:
+        used_snapshot_id = data.get("snapshot_id")
+        current_status = data.get("review_status")
+    else:
+        state = _current_output_state(info, user,
+                                      _screener_db(info, user["username"]),
+                                      mode=body.mode)
+        used_snapshot_id = state.get("snapshot_id")
+        current_status = state.get("review_status")
     if used_snapshot_id:
         response.headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
+    if current_status and not body.snapshot_id:
+        response.headers["X-ReviewFlow-Review-Status"] = str(current_status)
     return response
 
 
@@ -11419,6 +11488,8 @@ def manuscript_preview(task_id: str,
                        snapshot_id: str | None = Query(default=None, max_length=128),
                        articles_scope: str = Query(
                            default="included", pattern="^(included|library)$"),
+                       mode: str = Query(
+                           default="reviewer", pattern="^(reviewer|team)$"),
                        user: dict = Depends(require_user)) -> dict:
     """返回 Markdown 预览（全部章节；图表内联为 data-URI SVG，前端直接渲染）。"""
     from coscreen import manuscript_builder
@@ -11428,10 +11499,17 @@ def manuscript_preview(task_id: str,
     info = _task_or_404(task_id)
     data = _collect_manuscript_data(
         info, user, model, ci_method,
-        snapshot_id=snapshot_id, articles_scope=articles_scope)
+        snapshot_id=snapshot_id, articles_scope=articles_scope, mode=mode)
     manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style)
-    used_snapshot_id = data.get("snapshot_id") or _current_output_snapshot_id(
-        info, user, _screener_db(info, user["username"]))
+    if snapshot_id:
+        used_snapshot_id = data.get("snapshot_id")
+        review_status = data.get("review_status")
+    else:
+        state = _current_output_state(info, user,
+                                      _screener_db(info, user["username"]),
+                                      mode=mode)
+        used_snapshot_id = state.get("snapshot_id")
+        review_status = state.get("review_status")
     return {
         "markdown": manuscript_builder.render_markdown(manuscript),
         "meta": manuscript["meta"],
@@ -11440,6 +11518,11 @@ def manuscript_preview(task_id: str,
         "included_report_ids": data.get("included_report_ids") or [],
         "included_study_ids": data.get("included_study_ids") or [],
         "articles_scope": data.get("articles_scope"),
+        # R1：未核对导出的草稿语义与前端据以区分的口径标记。
+        "mode": data.get("mode"),
+        "review_status": review_status,
+        "issues": data.get("issues") or [],
+        "included_set_caliber": data.get("included_set_caliber"),
         "sections": [{"key": section["key"], "title": section["title"],
                       "source": section["source"],
                       "placeholder": section["placeholder"]}

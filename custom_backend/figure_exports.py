@@ -4,10 +4,17 @@
 Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PNG」并能与
 稿件、Table 1、任务包对账。本模块补一个**只读**的图形出口：
 
-* ``GET T/figures/prisma-flow?format=svg|png|pdf[&snapshot_id=…]``：流程图；
-* 计数来源：带 ``snapshot_id`` 时取该冻结快照的 ``fields``（与
-  ``GET prisma-metrics?snapshot_id=`` 同一对象，绝不重算当前值）；不带时用
-  ``prisma_task_metrics.summary`` 的当前派生（与指标页同源）。
+* ``GET T/figures/prisma-flow?format=svg|png|pdf[&mode=reviewer|team][&snapshot_id=…]``
+* 计数来源（B4b-1 整改 R1）：**只从对账格 ``cells`` 取**，与指标页逐格一致——
+  identified = ``records_identified.{db_registry,other_sources,unclassified}`` 之和；
+  screened/excluded/sought/not_retrieved/assessed/excluded_fulltext 各自两分支之和；
+  included = ``included_reports.all`` / ``included_studies.all``。任一格 ``null``
+  → 图里「—」，**绝不画 0**。旧 ``fields`` 仍用于旧接口，但图形不再读它。
+* 模式（R1）：与 ``GET prisma-metrics`` 同一套 ``mode`` 约定；``mode=team`` 且
+  任务是团队任务时，读门（属主或裁决角色）**先于任何 404/409**，快照按该模式
+  读取（team 快照只能配 mode=team）。
+* 草稿（R1 / P06）：不指定快照且 ``review_status != "current"`` 时，图里带一行
+  可见草稿说明，响应头带 ``X-ReviewFlow-Review-Status``；指定已冻结快照不带。
 * 响应头 ``X-ReviewFlow-Snapshot-Id`` 回显**实际使用**的版本（当前派生且与
   最近冻结逐格一致时也有 id；否则不下发该头，如实表示「当前派生」）；
   指定旧版无权/缺失/不可重现 → 404 / 409 ``snapshot_expired``，绝不回退。
@@ -22,6 +29,7 @@ import io
 import logging
 import sqlite3
 from contextlib import closing
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -53,18 +61,17 @@ def _svg_to_pdf(svg: str) -> bytes:
         raise manuscript_builder.ManuscriptError(f"SVG→PDF 转换失败：{exc}") from exc
 
 
-def _prisma_counts_from_fields(fields: dict) -> dict:
-    """冻结/当前 ``fields`` → ``prisma_flow_svg`` 的计数字典（同一批事实）。"""
-    return {
-        "identified": sum(row["n"] for row in fields.get("identified_rows_db") or [])
-        + sum(row["n"] for row in fields.get("identified_rows_other") or []),
-        "duplicates_removed": fields.get("duplicates_removed"),
-        "records_screened": fields.get("records_screened"),
-        "records_excluded": fields.get("records_excluded_screening"),
-        "records_included": fields.get("reports_of_included_studies"),
-        "stage2_assessed": fields.get("reports_assessed_db"),
-        "stage2_included": fields.get("reports_of_included_studies"),
-    }
+def _cell_value(cells: dict, cell_id: str):
+    cell = cells.get(cell_id)
+    return None if cell is None else cell.get("value")
+
+
+def prisma_counts_from_cells(cells_payload) -> dict:
+    """对账格 → 流程图的计数字典（单一实现见 ``manuscript_builder``）。
+
+    图形出口与稿件内联图必须用同一个派生：本函数只是转调，避免两份口径。
+    """
+    return manuscript_builder.prisma_counts_from_cells(cells_payload)
 
 
 def register_figure_routes(app, require_user, task_or_404, screener_db):
@@ -74,6 +81,8 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
     def prisma_flow_figure(task_id: str,
                            format: str = Query(default="svg",
                                                pattern="^(svg|png|pdf)$"),
+                           mode: Literal["reviewer", "team"] = Query(
+                               default="reviewer"),
                            snapshot_id: str | None = Query(default=None,
                                                            max_length=128),
                            user: dict = Depends(require_user)) -> Response:
@@ -83,7 +92,10 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
 
         info = task_or_404(task_id)
         ctx = app.state.review_workflow.context(task_id, user)
-        used_snapshot_id = None
+        # R1：团队读门**先于**任何 404/409（不许靠状态码差探测快照存在与否）。
+        if mode == "team" and ctx.task_kind == "team":
+            ptm.require_team_read(ctx)
+        review_status = None
         if snapshot_id is not None:
             try:
                 with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
@@ -92,12 +104,12 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
                 logger.warning("图出口读快照失败（降级 503）：%r", exc)
                 raise main_mod._bad(  # noqa: SLF001
                     main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
-            if frozen is None or frozen.get("mode") != "reviewer":
+            if frozen is None or frozen.get("mode") != mode:
                 raise HTTPException(404, {"error_code": "not_found",
                                           "message_key": "prisma_metrics.not_found",
                                           "params": {"snapshot_id": snapshot_id},
                                           "details": None,
-                                          "message": "快照不存在或不属于本任务的当前导出模式。"})
+                                          "message": "快照不存在或不属于所请求的导出模式。"})
             if not frozen.get("cells"):
                 raise HTTPException(409, {
                     "error_code": "snapshot_expired",
@@ -105,21 +117,25 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
                     "params": {"snapshot_id": snapshot_id},
                     "retryable": False,
                     "message": "该快照已不可重现，请选择仍可读取的历史版本或重新预览。"})
-            fields = frozen.get("fields") or {}
-            counts = _prisma_counts_from_fields(fields)
+            counts = prisma_counts_from_cells(frozen.get("cells") or [])
             used_snapshot_id = snapshot_id
+            review_status = frozen.get("review_status") or "current"
         else:
             try:
-                payload = ptm.summary(ctx, "reviewer")
+                payload = ptm.summary(ctx, mode,
+                                      runtime=app.state.review_workflow)
             except HTTPException:
                 raise
             except sqlite3.DatabaseError as exc:
                 logger.warning("图出口读指标失败（降级 503）：%r", exc)
                 raise main_mod._bad(  # noqa: SLF001
                     main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
-            counts = _prisma_counts_from_fields(payload.get("fields") or {})
+            counts = prisma_counts_from_cells(payload.get("cells") or [])
             used_snapshot_id = payload.get("snapshot_id")
-        svg = manuscript_builder.prisma_flow_svg(counts)
+            review_status = payload.get("review_status")
+        draft = snapshot_id is None and review_status not in (None, "current")
+        svg = manuscript_builder.prisma_flow_svg(
+            counts, draft_status=review_status if draft else None)
         try:
             if format == "svg":
                 body = svg.encode("utf-8")
@@ -133,5 +149,7 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
         headers = {"Cache-Control": "no-store"}
         if used_snapshot_id:
             headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
+        if review_status and snapshot_id is None:
+            headers["X-ReviewFlow-Review-Status"] = str(review_status)
         return Response(content=body, media_type=_MEDIA[format],
                         headers=headers)

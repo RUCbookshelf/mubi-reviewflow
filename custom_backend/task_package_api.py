@@ -1122,14 +1122,18 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
 def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
     """迁移 18：把最近一次导出的清单口径与快照集合记一行（失败仅日志）。
 
-    包已生成且即将发出，记录是审计线索不是导出前置条件：任何异常都只写
-    warning，绝不改变响应（导出行为与 B4-P 逐字一致）。
+    包已生成且即将发出，记录是审计线索不是导出前置条件：**环境读不到**
+    （``sqlite3.Error`` / ``OSError`` / 属主解析失败的那两类具名异常）只写
+    warning，绝不改变响应（导出行为与 B4-P 逐字一致）；编程错误不在此列——
+    以 500 暴露，不吞成「已跳过记录」（B4b-1 整改 R1 第 4 条）。
     """
     try:
         owner = task_collaboration.get_owner(
             _collaboration_store(info), task_id=info.task_id)
-    except Exception as exc:  # noqa: BLE001 - 记录失败不得影响导出
-        logger.warning("任务包导出记录：属主解析失败（仅记日志）：%r", exc)
+    except (task_collaboration.OwnerUnavailableError, OSError) as exc:
+        # 属主暂时读不到（锁忙/协作库损坏）：记录跳过，导出不受影响。
+        logger.warning("任务包导出记录：属主解析失败（%s: %s，跳过记录）：%r",
+                       type(exc).__name__, exc, exc)
         return
     slug = None
     if owner is not None:
@@ -1153,8 +1157,12 @@ def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
             data_version=int(summary.get("data_version") or 1),
             min_reader=int(summary.get("min_reader") or 1),
             snapshot_ids=summary.get("snapshot_ids") or {})
-    except Exception as exc:  # noqa: BLE001 - 记录失败不得影响导出
-        logger.warning("任务包导出记录写入失败（仅记日志）：%r", exc)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        # 环境读不到：记录跳过，导出照常。``ValueError`` 覆盖「版本表存了非
+        # 整数版本号」这一类**数据损坏**（D1-63 已裁定按未知处理、不 500）；
+        # 编程错误（TypeError/AttributeError 等）不在此列，照常 500。
+        logger.warning("任务包导出记录写入失败（%s: %s，仅记日志）：%r",
+                       type(exc).__name__, exc, exc)
 
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
@@ -3088,12 +3096,13 @@ def register_task_package_routes(
         try:
             zip_path, summary, workdir = await _run_or_error(_build)
             digest = await _run_or_error(_sha256_file, zip_path)
+            # B4b-1 / 迁移 18：记一行最近导出（审计/回读）。包已生成并即将发出，
+            # 记录失败**不**改变导出结果（日志如实记录），也不阻塞下载。放在
+            # 持锁 try 内：任何异常都必须走下面的 release，绝不漏锁。
+            _record_package_export(info, summary)
         except BaseException:
             _PACKAGE_OP_LOCK.release()
             raise
-        # B4b-1 / 迁移 18：记一行最近导出（审计/回读）。包已生成并即将发出，
-        # 记录失败**不**改变导出结果（日志如实记录），也不阻塞下载。
-        _record_package_export(info, summary)
         filename = _ascii_filename(f"task_package_{info.task_id}.zip", "task_package.zip")
         headers = {
             "Content-Disposition": f'attachment; filename="{filename}"',
