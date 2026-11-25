@@ -1174,6 +1174,140 @@ class TeamPermissionTests(TeamFixtureMixin, Helpers):
                                  (cell_id, item, team_cells.get(cell_id)))
 
 
+class CsvSnapshotRejectionTests(TeamFixtureMixin, Helpers):
+    """D1-88：CSV 导出模式（不带 ``cell_id``）不得静默忽略 ``snapshot_id``。
+
+    冻结快照只存了每格的记录清单（供 ``cell_id`` JSON 分页用），没有 CSV 的
+    十二列，无法按快照重放；因此带 ``snapshot_id`` 的 CSV 请求一律 422，
+    绝不悄悄换成当前数据。团队任务先过团队读门（无权读者仍 403，且不泄露
+    快照是否存在），再判 422——后者不依赖快照存在性。
+    """
+
+    @staticmethod
+    def _assert_csv_snapshot_422(test: unittest.TestCase, response) -> None:
+        test.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()["detail"]
+        test.assertEqual(detail["code"], "invalid_command", detail)
+        test.assertEqual(detail["params"], {
+            "field": "snapshot_id",
+            "reason": "csv_export_not_available_for_snapshot"}, detail)
+        # 载荷里不放自然语言文案（只有 code + params）。
+        test.assertEqual(set(detail), {"code", "params"}, detail)
+
+    # 1) 不存在的 snapshot_id + CSV → 422（修前 200 + 当前数据 CSV）
+    def test1_csv_with_unknown_snapshot_is_422(self):
+        task_id, base, db = self.ready_fixture("csv-snap-unknown")
+        response = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"snapshot_id": "no-such-snapshot"})
+        self._assert_csv_snapshot_422(self, response)
+
+    # 2) 存在且冻结成功的 snapshot_id + CSV → 422（同样不能重放）
+    def test2_csv_with_existing_frozen_snapshot_is_422(self):
+        task_id, base, db = self.ready_fixture("csv-snap-frozen")
+        frozen = self.freeze(base, "csv-snap-frozen-key")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()["snapshot_id"]
+        response = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"snapshot_id": snapshot_id})
+        self._assert_csv_snapshot_422(self, response)
+
+    # 3) 不带 snapshot_id 的 CSV → 200，与修前逐字节相同（表头 + 行 + BOM）
+    def test3_csv_without_snapshot_is_byte_identical(self):
+        task_id, base, db = self.ready_fixture("csv-snap-plain")
+        response = self.client.get(base + "/prisma-metrics/records",
+                                   headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-disposition"],
+                         'attachment; filename="prisma-task-records.csv"')
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        body = response.content
+        self.assertTrue(body.startswith("\ufeff".encode("utf-8")), body[:8])
+        lines = body.decode("utf-8-sig").splitlines()
+        self.assertEqual(
+            lines[0],
+            "source_record_id,source_id,source_name,source_type,filename,"
+            "row_index,state,canonical_key,original_title,initial_outcome,"
+            "fulltext_outcome,metric_mode")
+        self.assertEqual(len(lines), 3, lines)
+
+    # 4) 团队任务：无权读团队数字的成员带 snapshot_id 的 CSV → 403（读门先于 422）
+    def test4_team_member_without_read_gets_403_before_422(self):
+        task_id, base, db, member = self.team_task("csv-snap-team", with_member=True)
+        self.assertIsNotNone(member)
+        response = self.client.get(
+            base + "/prisma-metrics/records", headers=member["headers"],
+            params={"mode": "team", "snapshot_id": "no-such-snapshot"})
+        self.assertEqual(response.status_code, 403, response.text)
+        # 读门形状沿用既有团队读门（不是 422、也不是快照 404）。
+        self.assertNotEqual(response.status_code, 422, response.text)
+
+    # 5) cell_id + snapshot_id 的 JSON 分支不变（快照可读、分页正常）
+    def test5_json_branch_with_snapshot_unchanged(self):
+        task_id, base, db = self.ready_fixture("csv-snap-json")
+        frozen = self.freeze(base, "csv-snap-json-key")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()["snapshot_id"]
+        response = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"cell_id": "included_reports.all", "snapshot_id": snapshot_id})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["snapshot_id"], snapshot_id)
+        self.assertEqual({item["report_id"] for item in body["items"]},
+                         {"K1", "K2"})
+        # 不存在的快照在 JSON 分支仍是 404（与 D1-88 无关，保持不变）。
+        missing = self.client.get(
+            base + "/prisma-metrics/records", headers=self.headers,
+            params={"cell_id": "included_reports.all",
+                    "snapshot_id": "no-such-snapshot"})
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["detail"]["code"], "not_found")
+
+    # 6) 团队任务 × 属主与非属主 reconciler × CSV + snapshot_id → 422
+    def test6_team_csv_with_snapshot_is_422_after_read_gate(self):
+        """复审建议 S-1：团队读门**放行后**确实落到 422。
+
+        现有第 1/2 条是单人任务、第 4 条只钉了无权成员的 403——「团队读门
+        通过 → 422」这一格此前只由代码顺序保证。这里用团队属主与一个非属主
+        reconciler 各验一次（`mode=team` / `mode=reviewer`，不存在的快照与
+        真实冻结快照）：载荷必须与单人任务逐键相同（不含团队专属字段，也
+        不泄露快照是否存在）。
+        """
+        task_id, base, db, member = self.team_task("csv-snap-team-owner",
+                                                   with_member=True)
+        self.assertIsNotNone(member)
+        # 团队夹具的筛选尚未完成，冻结会被 409 拒（同 TeamModeTests）——本用例
+        # 只钉「读门放行 → 422」，422 本就不依赖快照存在性，故用两个不存在的
+        # id（存在的真实快照已在单人任务的 test2 覆盖）。
+        snapshot_ids = ("no-such-snapshot", "also-missing-snapshot")
+        # 非属主 reconciler（业务角色 = consensus/coding 读侧）。
+        account = auth_mod.create_user("csv-rec-" + uuid.uuid4().hex[:6],
+                                       "B4a-CSV-Rec-2026")
+        reconciler = {"user_id": account["id"], "username": account["username"],
+                      "headers": {"Authorization": "Bearer "
+                                  + auth_mod.create_access_token(
+                                      account["id"], account["username"])}}
+        collab_path = self.collab.shared_store_path(
+            Path(tasks_mod.find_task(task_id, main_mod.DATA_DIR).dir))
+        self.collab.grant_role(collab_path, actor_user_id=self.user["user_id"],
+                               user_id=reconciler["user_id"], role="reconciler",
+                               task_id=task_id)
+        self.collab.set_business_role(
+            collab_path, actor_user_id=self.user["user_id"],
+            user_id=reconciler["user_id"], business_role="reconciler",
+            task_id=task_id)
+        for label, headers in (("owner", self.headers),
+                               ("reconciler", reconciler["headers"])):
+            for mode in ("team", "reviewer"):
+                for value in snapshot_ids:
+                    response = self.client.get(
+                        base + "/prisma-metrics/records", headers=headers,
+                        params={"mode": mode, "snapshot_id": value})
+                    self._assert_csv_snapshot_422(self, response)
+
+
 class ReviewStatusRuleTests(Helpers):
     """整改 R1 应修 1.3：规则表自身的判别力（复审探针 q1 / q3 / n6 移植）。
 
