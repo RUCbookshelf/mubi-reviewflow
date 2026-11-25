@@ -1021,6 +1021,557 @@ class TeamStudyCommandTests(unittest.TestCase):
                          "成员库运行必须被标 requires_review")
 
 
+class PreviewDetailsGateTests(unittest.TestCase):
+    """D1-86：details 的读门 = 该预览所属命令的**角色门**，不含阶段门。
+
+    缺陷（INT-D）：团队任务里非属主的裁决成员能预览、能提交研究图 / 报告状态类
+    命令（写门 ``_require_study_write``），却读不了自己这份预览的 details
+    （读门一律 ``_require_manage`` → 403）。权限只增不减：除「非属主裁决成员读
+    自己的研究图 / 报告状态类预览 details 403 → 200」外，所有人的结果不变。
+
+    夹具：真实团队任务（属主 + 一个非属主 reconciler + 一个 coder），
+    三个独立阶段可暂停/恢复；成员各自真实筛选库。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.users = {}
+        for name in ("pdg-own", "pdg-rec", "pdg-coder"):
+            user = auth_mod.create_user(name + "-" + uuid.uuid4().hex[:5],
+                                        "B3b1-PDG-2026-xyz")
+            cls.users[name] = {
+                "user_id": user["id"], "username": user["username"],
+                "token": auth_mod.create_access_token(user["id"], user["username"])}
+        cls._build_team()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    @classmethod
+    def _auth(cls, name):
+        return {"Authorization": "Bearer " + cls.users[name]["token"]}
+
+    @classmethod
+    def _build_team(cls):
+        collab = importlib.import_module("coscreen.task_collaboration")
+        cdb = importlib.import_module("coscreen.db")
+        wf = importlib.import_module("coscreen.review_workflow")
+        tasks = importlib.import_module("coscreen.tasks")
+        links = importlib.import_module("coscreen.review_report_links")
+        owner = cls.users["pdg-own"]
+        cls.task_id = cls.client.post(
+            "/api/tasks", json={"name": "pdg-" + uuid.uuid4().hex[:6]},
+            headers=cls._auth("pdg-own")).json()["task_id"]
+        cls.info = tasks.find_task(cls.task_id, main_mod.DATA_DIR)
+        task_dir = cls.info.dir
+        cls.collab_path = collab.shared_store_path(task_dir)
+        if not cls.collab_path.is_file():
+            collab.initialize_task_store(
+                task_dir, task_id=cls.task_id, owner_user_id=owner["user_id"],
+                owner_username=owner["username"])
+        collab.set_business_role(cls.collab_path, actor_user_id=owner["user_id"],
+                                 user_id=owner["user_id"], business_role="reconciler",
+                                 task_id=cls.task_id)
+        slug = tasks.slugify_screener
+        cls.user_db = {name: task_dir / f"{slug(u['username'])}.db"
+                       for name, u in cls.users.items()}
+        for member, role in (("pdg-rec", "reconciler"), ("pdg-coder", "coder")):
+            uid = cls.users[member]["user_id"]
+            collab.grant_role(cls.collab_path, actor_user_id=owner["user_id"],
+                              user_id=uid, role=role, task_id=cls.task_id)
+            collab.set_business_role(cls.collab_path, actor_user_id=owner["user_id"],
+                                     user_id=uid, business_role=role,
+                                     task_id=cls.task_id)
+        for name, path in cls.user_db.items():
+            cdb.init_db(path)
+            wf.migrate(path)
+            store_mod.migrate(path)
+            with closing(sqlite3.connect(str(path))) as conn:
+                links.ensure_composite(conn, path)
+            with closing(sqlite3.connect(str(path))) as conn, conn:
+                conn.execute("INSERT INTO articles(zotero_key,title,is_duplicate_of,"
+                             "import_order) VALUES('R1','Report 1',NULL,0),"
+                             "('R2','Report 2',NULL,1)")
+                if name == "pdg-own":
+                    conn.execute("UPDATE workflow_state SET team_latched=1 "
+                                 "WHERE singleton=1")
+        owner_db = cls.user_db["pdg-own"]
+        with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO review_studies(id,label,updated_at) "
+                         "VALUES('S1','Shared Study','t')")
+            conn.execute("INSERT OR REPLACE INTO review_reports(zotero_key,study_id,"
+                         "role,locator,basis,effective_version) "
+                         "VALUES('R1','S1','primary','','',1)")
+
+    # -- helpers -----------------------------------------------------------
+    def _owner_db(self):
+        return self.user_db["pdg-own"]
+
+    def _set_stages_paused(self, paused: bool):
+        mode = "paused" if paused else "all"
+        stages = {stage: {"mode": mode, "source_ids": []}
+                  for stage in ("screen", "fulltext", "coding")}
+        with closing(sqlite3.connect(str(self._owner_db()))) as conn, conn:
+            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+                         (json.dumps(stages),))
+
+    def _add_command(self, report: str = "R2"):
+        return {"kind": "edit_study_links", "scope": {"study_id": "S1"},
+                "options": {"add": [{"report_id": report, "role": "supplementary"}]}}
+
+    def _preview(self, name, command):
+        return self.client.post(f"/api/tasks/{self.task_id}/review-corrections/preview",
+                                headers=self._auth(name), json=command)
+
+    def _details(self, name, preview_id, **params):
+        return self.client.get(
+            f"/api/tasks/{self.task_id}/review-corrections/preview/{preview_id}/details",
+            headers=self._auth(name), params=params or None)
+
+    def _commit(self, name, body, key):
+        return self.client.post(
+            f"/api/tasks/{self.task_id}/review-corrections/commit",
+            headers={**self._auth(name), "Idempotency-Key": key},
+            json={"preview_id": body["preview_id"],
+                  "context_version": body["context_version"]})
+
+    def _preview_ok(self, name, command):
+        response = self._preview(name, command)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["can_commit"], body)
+        return body
+
+    # 1) 非属主 reconciler（阶段全暂停）：预览 200 → details 200（条数=total）→ 提交 200
+    def test1_non_owner_reconciler_reads_own_details_and_commits(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-rec", self._add_command())
+        details = self._details("pdg-rec", body["preview_id"])
+        self.assertEqual(details.status_code, 200, details.text)
+        payload = details.json()
+        self.assertEqual(len(payload["items"]), body["details_total"], payload)
+        self.assertEqual(payload["context_version"], body["context_version"])
+        commit = self._commit("pdg-rec", body,
+                              "pdg1-" + uuid.uuid4().hex[:8])
+        self.assertEqual(commit.status_code, 200, commit.text)
+
+    # 2) 同一成员读属主创建的预览 details → 403 forbidden
+    def test2_reconciler_cannot_read_owner_preview(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-own", self._add_command())
+        response = self._details("pdg-rec", body["preview_id"])
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+
+    # 3) 普通成员（无裁决权）读任意预览 details → 403 forbidden
+    def test3_coder_cannot_read_any_details(self):
+        self._set_stages_paused(True)
+        owner_preview = self._preview_ok("pdg-own", self._add_command())
+        response = self._details("pdg-coder", owner_preview["preview_id"])
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+        # 自己（没有）研究图预览：先确认他连预览都拿不到，再读一个他「像作者」
+        # 的行——直插一行 actor_id=自己、kind=coder 无权创建的 withdraw，仍 403。
+        self.assertEqual(
+            self._preview("pdg-coder", self._add_command()).status_code, 403)
+        stray = self._insert_preview("pdg-coder", "withdraw")
+        response = self._details("pdg-coder", stray)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+
+    # 4) 属主读别人的预览 → 404；读不存在的 → 404
+    def test4_owner_reading_foreign_or_missing_preview_is_404(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-rec", self._add_command())
+        foreign = self._details("pdg-own", body["preview_id"])
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        self.assertEqual(foreign.json()["detail"]["code"], "not_found")
+        missing = self._details("pdg-own", "no-such-preview")
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["detail"]["code"], "not_found")
+
+    # 5) 角色门的两条 403：①角色被收回（不再是参与者）；②仍是参与者但业务角色
+    #    不满足 consensus:write → 结构化 team.role.denied（与写门同一载荷）。
+    def test5_role_gate_payload_for_revoked_and_wrong_role(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-rec", self._add_command())
+        collab = importlib.import_module("coscreen.task_collaboration")
+        owner = self.users["pdg-own"]["user_id"]
+        rec = self.users["pdg-rec"]["user_id"]
+        collab.revoke_role(self.collab_path, actor_user_id=owner, user_id=rec,
+                           role="reconciler", task_id=self.task_id)
+        try:
+            revoked = self._details("pdg-rec", body["preview_id"])
+            # 收回后已非参与者：任务可见性层先拒绝（与预览/提交端点同一条 403，
+            # 早于角色门；文案由 runtime.context 给出）。
+            self.assertEqual(revoked.status_code, 403, revoked.text)
+            self.assertIn("参与者", revoked.json()["detail"], revoked.text)
+        finally:
+            # 复原：重新授予，避免影响后续用例（同进程内类级夹具共享）。
+            collab.grant_role(self.collab_path, actor_user_id=owner, user_id=rec,
+                              role="reconciler", task_id=self.task_id)
+            collab.set_business_role(self.collab_path, actor_user_id=owner,
+                                     user_id=rec, business_role="reconciler",
+                                     task_id=self.task_id)
+        # 仍是参与者（coder）但业务角色不是 reconciler：作者本人 + 研究图预览
+        # → 角色门给结构化 team.role.denied（与 _require_study_write 同一调用）。
+        coder_preview = self._insert_preview("pdg-coder", "edit_study_links")
+        denied = self._details("pdg-coder", coder_preview)
+        self.assertEqual(denied.status_code, 403, denied.text)
+        detail = denied.json()["detail"]
+        self.assertEqual(detail["error_code"], "team.role.denied", detail)
+        self.assertEqual(detail["message_key"], "team.role.denied", detail)
+        self.assertEqual(detail["params"]["required_role"], "reconciler", detail)
+        self.assertEqual(detail["params"]["action"], "consensus:write", detail)
+
+    # 6) 预览后恢复阶段（未全停）：details 200；提交 409 stage_locked
+    def test6_details_ignores_stage_gate_but_commit_still_locks(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-rec", self._add_command())
+        self._set_stages_paused(False)
+        details = self._details("pdg-rec", body["preview_id"])
+        self.assertEqual(details.status_code, 200, details.text)
+        commit = self._commit("pdg-rec", body, "pdg6-" + uuid.uuid4().hex[:8])
+        self.assertEqual(commit.status_code, 409, commit.text)
+        self.assertEqual(commit.json()["detail"]["code"], "stage_locked")
+
+    # 7) 非属主 reconciler 读「撤回类」预览 details → 403 forbidden
+    def test7_non_task_fact_preview_still_requires_owner(self):
+        self._set_stages_paused(True)
+        stray = self._insert_preview("pdg-rec", "withdraw")
+        response = self._details("pdg-rec", stray)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+
+    # 8) 降级任务：details → 409 task_read_only
+    def test8_degraded_task_is_task_read_only(self):
+        self._set_stages_paused(True)
+        body = self._preview_ok("pdg-rec", self._add_command())
+        task_json = Path(self.info.dir) / "task.json"
+        original = task_json.read_bytes()
+        task_json.write_text("{not json", encoding="utf-8")
+        try:
+            response = self._details("pdg-rec", body["preview_id"])
+        finally:
+            task_json.write_bytes(original)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "task_read_only")
+
+    # 9) O-1（收尾 R1）：降级任务里**属主**读**别人**的预览 → 409（恢复修前口径）
+    def test9_degraded_owner_reading_foreign_preview_is_409(self):
+        self._set_stages_paused(True)
+        foreign = self._insert_preview("pdg-rec", "withdraw")
+        task_json = Path(self.info.dir) / "task.json"
+        original = task_json.read_bytes()
+        task_json.write_text("{not json", encoding="utf-8")
+        try:
+            response = self._details("pdg-own", foreign)
+        finally:
+            task_json.write_bytes(original)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "task_read_only")
+
+    # -- 直插预览行（API 不让他创建这类预览的场合） ----------------------
+    def _insert_preview(self, name: str, kind: str) -> str:
+        preview_id = "pdg-" + uuid.uuid4().hex[:10]
+        with closing(sqlite3.connect(str(self._owner_db()))) as conn, conn:
+            conn.execute(
+                """INSERT INTO review_correction_previews(preview_id,task_id,actor_id,kind,
+                   command_json,request_sha256,context_version,base_version,
+                   base_catalog_revision,expires_at,can_commit,issues_json,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (preview_id, self.task_id, str(self.users[name]["user_id"]), kind,
+                 json.dumps({"kind": kind, "scope": {}, "options": {}}),
+                 "0" * 64, "v2.0.0.0", 0, 0,
+                 "2999-01-01T00:00:00+00:00", 0, "[]",
+                 "2026-01-01T00:00:00+00:00"))
+            conn.execute(
+                "INSERT INTO review_correction_preview_details(preview_id,seq,"
+                "object_kind,object_id,effect,label) VALUES(?,1,'report','R1','keep','')",
+                (preview_id,))
+        return preview_id
+
+
+class PersonalRoleGatePinTests(UserMixin, unittest.TestCase):
+    """W-1（复审应修）：``_require_study_role`` 个人任务分支的钉子。
+
+    HTTP 层造不出「个人任务里的非属主参与者」（``_context`` 的可见性/参与者
+    判定先拒），所以用白盒：属主自己创建一份研究图预览，调用 details 时把上下文
+    的 ``can_manage`` 置 False（``dataclasses.replace`` 只改这一个字段，其余——
+    含 ``task_kind='personal'``——不变），断言 details → 403 ``forbidden``。
+
+    这钉的是「``_require_study_role`` 的个人分支真的会拒」——若将来 ``_context``
+    的参与者判定顺序调整、这条路径变得可达，本用例仍要求它 403。
+    """
+
+    def test_personal_owner_preview_with_can_manage_false_is_forbidden(self):
+        import dataclasses
+        from unittest import mock
+
+        task_id, base, db = self.new_task("w1")
+        analysis.save_study(db, "S1", "Study 1", ["R1"])
+        self.migrate(db)
+        preview = self.preview(base, {
+            "kind": "edit_study_links", "scope": {"study_id": "S1"},
+            "options": {"add": [{"report_id": "R2", "role": "supplementary"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+
+        runtime = main_mod.app.state.review_workflow
+        original_context = runtime.context
+
+        def _context_without_manage(task_id_arg, user_arg):
+            ctx = original_context(task_id_arg, user_arg)
+            self.assertEqual(ctx.task_kind, "personal", ctx.task_kind)
+            self.assertTrue(ctx.can_manage, "夹具前提：属主即管理者")
+            return dataclasses.replace(ctx, can_manage=False)
+
+        endpoint = (f"{base}/review-corrections/preview/{body['preview_id']}/details")
+        with mock.patch.object(runtime, "context", _context_without_manage):
+            response = self.client.get(endpoint, headers=self.headers)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+
+
+class MemberRunReviewGateTests(unittest.TestCase):
+    """D1-87：成员确认**自己库**里的运行（复核状态清回 ``current``）。
+
+    缺陷（INT-D 补充）：成员私有运行被属主的研究图命令标成 ``requires_review``
+    之后，成员读得到（200）却确认不了（端点一律 ``_require_manage`` → 403）；
+    属主对同一端点 404（运行不在属主库）——谁也没法清。
+
+    权限只增不减：除「团队成员确认自己库里的运行 403 → 200」外，
+    其余结果与修改前相同（属主确认成员运行 404、成员确认共享运行 403、
+    降级任务 409）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.users = {}
+        for name in ("rrg-own", "rrg-mem"):
+            user = auth_mod.create_user(name + "-" + uuid.uuid4().hex[:5],
+                                        "B3b1-RRG-2026-xyz")
+            cls.users[name] = {
+                "user_id": user["id"], "username": user["username"],
+                "token": auth_mod.create_access_token(user["id"], user["username"])}
+        cls._build_team()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    @classmethod
+    def _auth(cls, name):
+        return {"Authorization": "Bearer " + cls.users[name]["token"]}
+
+    @classmethod
+    def _build_team(cls):
+        collab = importlib.import_module("coscreen.task_collaboration")
+        cdb = importlib.import_module("coscreen.db")
+        wf = importlib.import_module("coscreen.review_workflow")
+        tasks = importlib.import_module("coscreen.tasks")
+        links = importlib.import_module("coscreen.review_report_links")
+        owner = cls.users["rrg-own"]
+        cls.task_id = cls.client.post(
+            "/api/tasks", json={"name": "rrg-" + uuid.uuid4().hex[:6]},
+            headers=cls._auth("rrg-own")).json()["task_id"]
+        cls.info = tasks.find_task(cls.task_id, main_mod.DATA_DIR)
+        task_dir = cls.info.dir
+        cls.collab_path = collab.shared_store_path(task_dir)
+        if not cls.collab_path.is_file():
+            collab.initialize_task_store(
+                task_dir, task_id=cls.task_id, owner_user_id=owner["user_id"],
+                owner_username=owner["username"])
+        collab.set_business_role(cls.collab_path, actor_user_id=owner["user_id"],
+                                 user_id=owner["user_id"], business_role="reconciler",
+                                 task_id=cls.task_id)
+        slug = tasks.slugify_screener
+        cls.user_db = {name: task_dir / f"{slug(u['username'])}.db"
+                       for name, u in cls.users.items()}
+        mem_uid = cls.users["rrg-mem"]["user_id"]
+        collab.grant_role(cls.collab_path, actor_user_id=owner["user_id"],
+                          user_id=mem_uid, role="coder", task_id=cls.task_id)
+        collab.set_business_role(cls.collab_path, actor_user_id=owner["user_id"],
+                                 user_id=mem_uid, business_role="coder",
+                                 task_id=cls.task_id)
+        for name, path in cls.user_db.items():
+            cdb.init_db(path)
+            wf.migrate(path)
+            store_mod.migrate(path)
+            with closing(sqlite3.connect(str(path))) as conn:
+                links.ensure_composite(conn, path)
+            with closing(sqlite3.connect(str(path))) as conn, conn:
+                conn.execute("INSERT INTO articles(zotero_key,title,is_duplicate_of,"
+                             "import_order) VALUES('R1','Report 1',NULL,0),"
+                             "('R2','Report 2',NULL,1)")
+                if name == "rrg-own":
+                    conn.execute("UPDATE workflow_state SET team_latched=1 "
+                                 "WHERE singleton=1")
+        owner_db = cls.user_db["rrg-own"]
+        with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO review_studies(id,label,updated_at) "
+                         "VALUES('S1','Shared Study','t')")
+            conn.execute("INSERT OR REPLACE INTO review_reports(zotero_key,study_id,"
+                         "role,locator,basis,effective_version) "
+                         "VALUES('R1','S1','primary','','',1)")
+
+    # -- helpers -----------------------------------------------------------
+    def _owner_db(self):
+        return self.user_db["rrg-own"]
+
+    def _member_db(self):
+        return self.user_db["rrg-mem"]
+
+    def _set_stages_paused(self, paused: bool):
+        mode = "paused" if paused else "all"
+        stages = {stage: {"mode": mode, "source_ids": []}
+                  for stage in ("screen", "fulltext", "coding")}
+        with closing(sqlite3.connect(str(self._owner_db()))) as conn, conn:
+            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+                         (json.dumps(stages),))
+
+    def _insert_run(self, path, run_id: str, *, marked: bool = True) -> None:
+        with closing(sqlite3.connect(str(path))) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_runs(run_id,created_at,"
+                "specification_json,input_snapshot_json,result_json,software_version) "
+                "VALUES(?, 't', '{}', '{}', '{}', 'x')", (run_id,))
+            if marked:
+                conn.execute(
+                    "INSERT OR REPLACE INTO analysis_run_review_status(run_id,status,"
+                    "marked_at,reason,cleared_at,cleared_by,operation_id) "
+                    "VALUES(?, 'requires_review','t','study_graph_changed','','','op')",
+                    (run_id,))
+
+    def _confirm(self, name, run_id, key):
+        return self.client.post(
+            f"/api/tasks/{self.task_id}/review-corrections/runs/{run_id}/review",
+            headers={**self._auth(name), "Idempotency-Key": key},
+            json={"verdict": "still_valid"})
+
+    def _run(self, name, run_id):
+        return self.client.get(
+            f"/api/tasks/{self.task_id}/analysis/runs/{run_id}",
+            headers=self._auth(name))
+
+    def _status_row(self, path, run_id):
+        with closing(sqlite3.connect(str(path))) as conn:
+            return conn.execute(
+                "SELECT status,cleared_at,cleared_by FROM analysis_run_review_status "
+                "WHERE run_id=?", (run_id,)).fetchone()
+
+    def _owner_ops_count(self):
+        with closing(sqlite3.connect(str(self._owner_db()))) as conn:
+            try:
+                return conn.execute(
+                    "SELECT COUNT(*) FROM review_correction_operations").fetchone()[0]
+            except sqlite3.OperationalError:
+                return 0
+
+    # 9) 成员确认自己库里的运行 → 200；回执/读回 current；属主库审计行数不变
+    def test9_member_confirms_own_run(self):
+        self._set_stages_paused(True)
+        self._insert_run(self._member_db(), "rrg-mem-run")
+        before_ops = self._owner_ops_count()
+        response = self._confirm("rrg-mem", "rrg-mem-run", "rrg9-" + uuid.uuid4().hex[:8])
+        self.assertEqual(response.status_code, 200, response.text)
+        receipt = response.json()
+        self.assertEqual(receipt["review_status"], "current", receipt)
+        self.assertEqual(receipt["cleared_by"], str(self.users["rrg-mem"]["user_id"]))
+        self.assertTrue(receipt["cleared_at"], receipt)
+        current = self._run("rrg-mem", "rrg-mem-run")
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["review_status"], "current")
+        self.assertEqual(self._owner_ops_count(), before_ops,
+                         "成员路径不得往属主库写审计行")
+
+    # 10) 成员用不同的键重复确认 → 200，cleared_at 与第一次相同
+    def test10_member_repeat_confirm_keeps_cleared_at(self):
+        self._set_stages_paused(True)
+        self._insert_run(self._member_db(), "rrg-mem-run-2")
+        first = self._confirm("rrg-mem", "rrg-mem-run-2", "rrg10a")
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self._confirm("rrg-mem", "rrg-mem-run-2", "rrg10b")
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["cleared_at"], first.json()["cleared_at"],
+                         "重复确认不得刷新 cleared_at")
+
+    # 11) 成员确认属主库里的共享运行 → 403 forbidden
+    def test11_member_cannot_confirm_shared_run(self):
+        self._set_stages_paused(True)
+        self._insert_run(self._owner_db(), "rrg-owner-run")
+        response = self._confirm("rrg-mem", "rrg-owner-run", "rrg11")
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "forbidden")
+
+    # 12) 属主确认成员库里的运行 → 404 not_found
+    def test12_owner_cannot_confirm_member_run(self):
+        self._set_stages_paused(True)
+        self._insert_run(self._member_db(), "rrg-mem-run-3")
+        response = self._confirm("rrg-own", "rrg-mem-run-3", "rrg12")
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "not_found")
+
+    # 13) 串起来：属主研究图命令把成员运行标 requires_review → 成员清回 current
+    def test13_owner_marks_member_run_then_member_clears(self):
+        self._set_stages_paused(True)
+        member_db = self._member_db()
+        snapshot = {"effects": [{"source_key": "R1", "study_id": "S1",
+                                 "effect_version_id": 1}]}
+        with closing(sqlite3.connect(str(member_db))) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_runs(run_id,created_at,"
+                "specification_json,input_snapshot_json,result_json,software_version) "
+                "VALUES('rrg-mem-run-4','t','{}', ?, '{}','x')",
+                (json.dumps(snapshot),))
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_run_report_dependencies("
+                "run_id,report_id,study_id,evidence_version) "
+                "VALUES('rrg-mem-run-4','R1','S1',1)")
+        preview = self.client.post(
+            f"/api/tasks/{self.task_id}/review-corrections/preview",
+            headers=self._auth("rrg-own"),
+            json={"kind": "edit_study_links", "scope": {"study_id": "S1"},
+                  "options": {"add": [{"report_id": "R2",
+                                       "role": "supplementary"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        commit = self.client.post(
+            f"/api/tasks/{self.task_id}/review-corrections/commit",
+            headers={**self._auth("rrg-own"),
+                     "Idempotency-Key": "rrg13-" + uuid.uuid4().hex[:8]},
+            json={"preview_id": body["preview_id"],
+                  "context_version": body["context_version"]})
+        self.assertEqual(commit.status_code, 200, commit.text)
+        self.assertEqual(self._status_row(member_db, "rrg-mem-run-4")[0],
+                         "requires_review")
+        cleared = self._confirm("rrg-mem", "rrg-mem-run-4", "rrg13-clear")
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(cleared.json()["review_status"], "current")
+        self.assertEqual(self._status_row(member_db, "rrg-mem-run-4")[0], "current")
+
+    # 14) 降级任务：成员确认 → 409 task_read_only
+    def test14_degraded_task_is_task_read_only(self):
+        self._set_stages_paused(True)
+        self._insert_run(self._member_db(), "rrg-mem-run-5")
+        task_json = Path(self.info.dir) / "task.json"
+        original = task_json.read_bytes()
+        task_json.write_text("{not json", encoding="utf-8")
+        try:
+            response = self._confirm("rrg-mem", "rrg-mem-run-5", "rrg14")
+        finally:
+            task_json.write_bytes(original)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "task_read_only")
+
+
 class CrossLibraryMarkingTests(unittest.TestCase):
     """M-1（复审必须修）：跨库 requires_review 标记失败不得静默；回执如实报。
 
