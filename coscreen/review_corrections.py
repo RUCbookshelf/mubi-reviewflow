@@ -1412,8 +1412,24 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
             effects.append({'object_kind': 'report', 'object_id': key,
                             'effect': 'archive', 'label': ''})
     counts['purge_bytes'] = 0
+    # §3.3c：已归档的来源行与撤回后的撤回去向都要在预览的 metric_changes 里
+    # 如实预告（对账结果必须与这里逐项一致）。
+    archived_extra = [key for key, data in sorted(reports.items())
+                      if key not in _remaining_reports(
+                          conn, {row['occurrence_id'] for row in occurrences})
+                      and (resolutions.get(key) or {}).get('action') != 'retain_active']
+    withdrawn_extra = [{'occurrence_id': row['occurrence_id'],
+                        'record_id': row['record_id'],
+                        'disposition': 'withdrawn',
+                        'disposition_reason': chosen or ''}
+                       for row in occurrences
+                       if row['disposition'] not in ('withdrawn', 'purged')]
     return {'counts': counts, 'effects': effects, 'details': details,
-            'issues': issues, 'metric_changes': [], 'can_commit': not any(
+            'issues': issues,
+            'metric_changes': _preview_cell_changes(
+                conn, task_dir=task_dir, archive_add=archived_extra,
+                withdrawn_add=withdrawn_extra),
+            'can_commit': not any(
                 issue['severity'] == 'block' for issue in issues),
             'stage_counts': stage_counts, 'per_occurrence_stage': per_occurrence_stage,
             'requested_disposition': requested,
@@ -1503,8 +1519,17 @@ def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
                            for item in occurrences})
     if counts['restorable'] == 0 and counts['reports_restored'] == 0:
         issues.append(_issue('restore_conflict', 'block', operation_id=operation['operation_id']))
+    # 恢复后报告重新进入活动视图（§3.3c 的对称面）：预览如实预告格变化。
+    restored_occurrences = [item for item in occurrences
+                            if any(effect['object_id'] == item['occurrence_id']
+                                   and effect['effect'] == 'restore' for effect in effects)]
     return {'counts': counts, 'effects': effects, 'details': details,
-            'issues': issues, 'metric_changes': [],
+            'issues': issues,
+            'metric_changes': _preview_cell_changes(
+                conn, task_dir=task_dir,
+                archive_remove=restore.get('archived_reports') or [],
+                withdrawn_remove=[item['occurrence_id']
+                                  for item in restored_occurrences]),
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
             'restore': restore,
@@ -3078,6 +3103,81 @@ def record_run_review_operation(conn, *, task_id: str, actor_id: str,
                  'WHERE operation_id=?',
                  (json.dumps(receipt, ensure_ascii=False), operation_id))
     return operation_id
+
+
+def record_operation_result(conn, *, task_id: str, actor_id: str, kind: str,
+                            idempotency_key: str, request_sha256: str,
+                            context: str, counts: dict, receipt: dict,
+                            invalidate=('prisma',)) -> str:
+    """通用「写操作 + 回执载荷」审计行（B4a 的 PRISMA 冻结快照用）。
+
+    与 :func:`record_run_review_operation` 共用 ``review_correction_operations``
+    表与同一幂等口径（``(task, actor, key)`` 唯一 + 请求指纹）：同键重放由
+    ``operation_by_key`` 取回 ``result_json`` 原样返回，**不另造幂等机制**。
+    调用方须持有写事务。
+    """
+    operation_id = 'op-' + uuid.uuid4().hex[:20]
+    _insert_operation(
+        conn, operation_id=operation_id, task_id=task_id, actor_id=actor_id,
+        kind=kind, idempotency_key=idempotency_key,
+        request_sha256=request_sha256, context=context, counts=counts,
+        batch_ids=[], created_reports=[], created_studies=[],
+        invalidate=list(invalidate), issues=[],
+        review_required=False, restore_available=False,
+        restore={'occurrences': [], 'archived_reports': []},
+        review_marking={'marked': {}, 'unavailable': []})
+    conn.execute('UPDATE review_correction_operations SET result_json=? '
+                 'WHERE operation_id=?',
+                 (json.dumps(receipt, ensure_ascii=False), operation_id))
+    return operation_id
+
+
+def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
+                          archive_remove=(), withdrawn_add=(),
+                          withdrawn_remove=()) -> list[dict]:
+    """按「提交后的预期状态」算出的 PRISMA 格变化（§3.3c / 契约 §2）。
+
+    预览只做推算、不落任何状态：以属主库为 ``owner_db``/``actor_db`` 构造一个
+    最小 ctx，交给 ``prisma_task_metrics.summary`` 的 ``simulate`` 参数（额外
+    归档键与额外撤回行）。算不出来（缺库/读障碍）→ 空列表（预览不因统计侧
+    故障而假报数字）。
+    """
+    before = _preview_cells(conn, task_dir)
+    if before is None:
+        return []
+    after = _preview_cells(
+        conn, task_dir,
+        simulate={'archive_add': list(archive_add),
+                  'archive_remove': list(archive_remove),
+                  'withdrawn_add': list(withdrawn_add),
+                  'withdrawn_remove': list(withdrawn_remove)})
+    if after is None:
+        return []
+    changes = []
+    for cell_id in sorted(set(before) | set(after)):
+        old, new = before.get(cell_id), after.get(cell_id)
+        if old == new:
+            continue
+        changes.append({'cell_id': cell_id, 'before': old, 'after': new})
+    return changes
+
+
+def _preview_cells(conn, task_dir, simulate=None):
+    """一格 → 值的映射（读障碍返回 ``None``，调用方按「算不出」处理）。"""
+    from pathlib import Path as _Path
+    from types import SimpleNamespace
+    from custom_backend import prisma_task_metrics as metrics_mod
+    db = _main_db_path(conn)
+    if not db:
+        return None
+    ctx = SimpleNamespace(owner_db=_Path(db), actor_db=_Path(db),
+                          task_kind='personal', can_manage=True,
+                          info=SimpleNamespace(dir=_Path(task_dir) if task_dir else None))
+    try:
+        payload = metrics_mod.summary(ctx, 'reviewer', simulate=simulate)
+    except Exception:
+        return None
+    return {cell['cell_id']: cell['value'] for cell in payload.get('cells') or []}
 
 
 def _archive(conn, report_id: str, operation_id: str, basis: str) -> None:
