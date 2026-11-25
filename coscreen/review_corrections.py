@@ -1253,6 +1253,33 @@ _STAGE_COUNT_DISPOSITION = {
 # 预览规划
 # ---------------------------------------------------------------------------
 
+_FIELD_COUNTS = {'fields_recomputed': 'recompute',
+                 'fields_kept_manual': 'keep_manual',
+                 'fields_needs_review': 'needs_review',
+                 'fields_kept_no_source': 'keep_no_source'}
+
+
+def _new_field_plan() -> dict:
+    """字段层计划的累加器（T1-G / D1-82 §4.5）。"""
+    return {'counts': {name: 0 for name in _FIELD_COUNTS.values()},
+            'rows': [], 'effects': []}
+
+
+def _merge_field_plan(accumulator: dict, plan: dict) -> None:
+    """把一个报告的计划并进总量（``details``/``effects`` 用 ``effects`` 那份）。"""
+    for effect, number in (plan.get('counts') or {}).items():
+        if effect in accumulator['counts']:
+            accumulator['counts'][effect] += int(number or 0)
+    accumulator['rows'].extend(plan.get('rows') or [])
+    accumulator['effects'].extend(plan.get('effects') or [])
+
+
+def _field_counts_payload(accumulator: dict) -> dict:
+    """预览 ``counts`` 的字段四项（键名按契约 §2，不改成内部 effect 名）。"""
+    source = accumulator.get('counts') or {}
+    return {name: int(source.get(effect, 0)) for name, effect in _FIELD_COUNTS.items()}
+
+
 def _file_meta(conn, batch_id: str, file_index: int):
     return conn.execute(
         'SELECT * FROM workflow_import_file_meta WHERE batch_id=? AND file_index=?',
@@ -1302,6 +1329,7 @@ def _resolve_scope_files(conn, scope: dict) -> list[tuple[str, int, str]]:
 
 def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
                       history_path) -> dict:
+    from coscreen import review_field_provenance as field_prov
     occurrences = scope['occurrences']
     issues: list[dict] = []
     effects: list[dict] = []
@@ -1310,6 +1338,8 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
     chosen = resolution_options.get('count_disposition')
     stage_counts: dict[str, int] = {}
     per_occurrence_stage: dict[str, str] = {}
+    withdrawing_ids = {row['occurrence_id'] for row in occurrences}
+    field_plans = _new_field_plan()
     for row in occurrences:
         key = None
         try:
@@ -1393,6 +1423,10 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
             counts['reports_retained'] += 1
             effects.append({'object_kind': 'report', 'object_id': key,
                             'effect': 'keep', 'label': ''})
+            # 仍在活动集合：字段层按情形 B 判定（§4.4 十行表）。
+            _merge_field_plan(field_plans, field_prov.plan_report_fields(
+                conn, report_id=key, withdrawing_occurrences=withdrawing_ids,
+                retain_active=False))
             continue
         choice = resolutions.get(key)
         if report_work and choice is None:
@@ -1406,11 +1440,16 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
             counts['reports_retained'] += 1
             effects.append({'object_kind': 'report', 'object_id': key,
                             'effect': 'keep', 'label': ''})
+            # 情形 A（§4.4）：最后一行来源被撤但显式保留——不重算、不待核。
+            _merge_field_plan(field_plans, field_prov.plan_report_fields(
+                conn, report_id=key, withdrawing_occurrences=withdrawing_ids,
+                retain_active=True))
         else:
             counts['reports_archived'] += 1
             counts['active_queue_removed'] += 1
             effects.append({'object_kind': 'report', 'object_id': key,
                             'effect': 'archive', 'label': ''})
+            # 归档的报告不做任何字段处理（归档带历史，原样保留）。
     counts['purge_bytes'] = 0
     # §3.3c：已归档的来源行与撤回后的撤回去向都要在预览的 metric_changes 里
     # 如实预告（对账结果必须与这里逐项一致）。
@@ -1424,6 +1463,12 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
                         'disposition_reason': chosen or ''}
                        for row in occurrences
                        if row['disposition'] not in ('withdrawn', 'purged')]
+    # T1-G / D1-82 §4.5：字段层计数与逐字段详情。``details`` 必须能经既有的
+    # 详情分页完整到达，所以字段行与 occurrence 行同住一个 details 列表；
+    # ``effects`` 里的字段例项**复用同一份**（不重复计数、不重复列行）。
+    field_effects = field_plans['effects']
+    details.extend(field_effects)
+    counts.update(_field_counts_payload(field_plans))
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
             'metric_changes': _preview_cell_changes(
@@ -1433,6 +1478,9 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
                 issue['severity'] == 'block' for issue in issues),
             'stage_counts': stage_counts, 'per_occurrence_stage': per_occurrence_stage,
             'requested_disposition': requested,
+            'field_changes': field_plans['rows'],
+            'field_counts': _field_counts_payload(field_plans),
+            'field_effects': field_effects,
             # B3b-2 §3.5：跨库 requires_review 的范围（撤回影响到的每个报告）。
             'affected_report_ids': sorted(reports),
             'affected_study_ids': []}
@@ -1517,7 +1565,17 @@ def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
                         'effect': 'restore', 'label': ''})
     counts['files'] = len({(item['batch_id'], item['file_index'])
                            for item in occurrences})
-    if counts['restorable'] == 0 and counts['reports_restored'] == 0:
+    # T1-G / D1-82 §4.5 恢复的字段层：对撤回时记下的每一行逐字段判定。当前值
+    # 仍等于那次的 ``after`` → 可恢复（恢复成 ``before``）；否则撤回之后又被改
+    # 过 → 不恢复，列一行 ``field_changed_since_withdraw``。
+    field_plan = _plan_restore_fields(conn, restore)
+    for item in field_plan['effects']:
+        # 只进 ``details``（与撤回同口径）：``effects`` 的示例行也从 details
+        # 取，重复追加会让预览把同一字段列两遍。
+        details.append(item)
+    counts.update(field_plan['counts'])
+    if (counts['restorable'] == 0 and counts['reports_restored'] == 0
+            and field_plan['counts']['fields_restored'] == 0):
         issues.append(_issue('restore_conflict', 'block', operation_id=operation['operation_id']))
     # 恢复后报告重新进入活动视图（§3.3c 的对称面）：预览如实预告格变化。
     restored_occurrences = [item for item in occurrences
@@ -1533,9 +1591,90 @@ def _preview_restore(conn, command, options, task_dir, history_path) -> dict:
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
             'restore': restore,
+            'restore_of_operation_id': operation['operation_id'],
+            'field_changes': field_plan['rows'],
+            'field_effects': field_plan['effects'],
             # B3b-2 §3.5：恢复影响到的报告（恢复后它们重新进入活动集合）。
             'affected_report_ids': sorted(restore.get('archived_reports') or []),
             'affected_study_ids': []}
+
+
+def _plan_restore_fields(conn, restore: dict) -> dict:
+    """恢复的逐字段计划（T1-G / D1-82 §4.5 的逆操作）。
+
+    ``restore['field_changes']`` 是撤回时落库的完整计划（``before``/``after``）。
+    当前值仍等于 ``after`` → 可恢复成 ``before``；否则列 ``requires_review``。
+    恢复本身也记下它改了哪些字段（``rows``，供再次撤回 / 审计）。
+    """
+    from coscreen import review_field_provenance as field_prov
+    plan = {'rows': [], 'effects': [],
+            'counts': {'fields_restored': 0, 'fields_restore_conflicts': 0}}
+    for item in (restore or {}).get('field_changes') or []:
+        report_id, field = item.get('report_id'), item.get('field')
+        if field not in field_prov.FIELDS:
+            continue
+        object_id = '%s/%s' % (report_id, field)
+        article = field_prov.load_article(conn, report_id)
+        current = field_prov.field_value(article, field)
+        after = item.get('after')
+        before = item.get('before')
+        if article is not None and field_prov.norm(current) == field_prov.norm(after):
+            plan['counts']['fields_restored'] += 1
+            plan['effects'].append({
+                'object_kind': 'field', 'object_id': object_id,
+                'effect': 'restore',
+                'label': ('%s → %s' % ('' if after is None else after,
+                                       '' if before is None else before))[:120]})
+            plan['rows'].append({'report_id': report_id, 'field': field,
+                                 'before': after, 'after': before,
+                                 'action': 'restore'})
+        else:
+            plan['counts']['fields_restore_conflicts'] += 1
+            plan['effects'].append({
+                'object_kind': 'field', 'object_id': object_id,
+                'effect': 'requires_review',
+                'label': 'field_changed_since_withdraw'})
+    return plan
+
+
+def _apply_restore_fields(conn, plan_data, *, operation_id: str) -> dict:
+    """执行恢复的字段层：只恢复计划里可恢复的行，并清掉撤回写入的待核标记。"""
+    from coscreen import review_field_provenance as field_prov
+    field_plan = plan_data.get('field_changes') or []
+    restored = 0
+    for item in field_plan:
+        if item.get('action') != 'restore':
+            continue
+        article = field_prov.load_article(conn, item['report_id'])
+        current = field_prov.field_value(article, item['field'])
+        if article is None or field_prov.norm(current) != field_prov.norm(item.get('before')):
+            continue
+        field_prov.set_article_field(conn, item['report_id'], item['field'],
+                                     item.get('after'))
+        field_prov.apply_recompute(conn, report_id=item['report_id'],
+                                   field=item['field'], value=item.get('after'),
+                                   operation_id=operation_id)
+        restored += 1
+    # 撤回时写入的待核标记（``flagged_by`` = 那次操作号）在恢复时清除。
+    source_operation = plan_data.get('restore_of_operation_id') or ''
+    if source_operation:
+        record_ids = set()
+        for item in (plan_data.get('restore') or {}).get('occurrences') or []:
+            row = conn.execute(
+                'SELECT record_id FROM workflow_import_occurrences WHERE occurrence_id=?',
+                (item.get('occurrence_id'),)).fetchone()
+            if row is not None:
+                record_ids.add(row[0])
+        for row in conn.execute(
+                'SELECT DISTINCT record_id FROM workflow_field_provenance '
+                'WHERE flagged_by=?', (source_operation,)):
+            record_ids.add(row[0])
+        field_prov.clear_flags(conn, record_ids, source_operation)
+    return {'fields_restored': restored,
+            'field_changes': [{'report_id': item['report_id'], 'field': item['field'],
+                               'before': item.get('before'), 'after': item.get('after'),
+                               'action': 'restore'}
+                              for item in field_plan if item.get('action') == 'restore']}
 
 
 def _split_candidates(conn, report_id: str, options: dict) -> list[dict]:
@@ -3022,6 +3161,27 @@ def receipt_payload(row, *, cleanup: dict | None = None) -> dict:
     cleanup = cleanup if cleanup is not None else json.loads(row['cleanup_json'] or '{}')
     if cleanup.get('targets'):
         data['cleanup_targets'] = cleanup['targets']
+    # T1-G / D1-82 §4.5：字段层回执。逐字段计划随 ``restore_json`` 持久化（恢复
+    # 提交要用它做逆操作），回执的 ``fields`` 由同一次操作的 ``counts`` 派生——
+    # 同键重放读到的是首次结果，不会被重算。
+    restore = json.loads(row['restore_json'] or '{}')
+    counts = data['counts'] if isinstance(data['counts'], dict) else {}
+    if any(name in counts for name in _FIELD_COUNTS):
+        data['fields'] = {
+            'recomputed': int(counts.get('fields_recomputed') or 0),
+            'kept_manual': int(counts.get('fields_kept_manual') or 0),
+            'needs_review': int(counts.get('fields_needs_review') or 0),
+            'kept_no_source': int(counts.get('fields_kept_no_source') or 0),
+        }
+    field_changes = restore.get('field_changes') or [] if isinstance(restore, dict) else []
+    if field_changes:
+        payload = _field_receipt(field_changes)
+        data['field_changes'] = payload.get('field_changes', [])
+        if payload.get('field_changes_truncated'):
+            data['field_changes_truncated'] = True
+        # ``review_required`` 在有待核字段时为 true（§4.5）。
+        if any(item.get('action') == 'needs_review' for item in field_changes):
+            data['review_required'] = True
     return data
 
 
@@ -3193,12 +3353,100 @@ def _unarchive(conn, report_id: str) -> None:
     conn.execute('DELETE FROM review_correction_report_archive WHERE report_id=?', (report_id,))
 
 
+def _apply_field_plan(conn, *, operation_id: str, field_changes, report_ids) -> dict:
+    """提交时执行逐字段计划（T1-G / D1-82 §4.5）并返回回执片段。
+
+    **保险丝**：先逐行核对 ``norm(当前值) == before``；任何一行不等就整单拒绝
+    ``409 field_changed_since_preview``（此时还没写任何字段，调用方的事务会
+    整体回滚，发生记录也不会被置为撤回）。通过后才执行 ``recompute``（只更新
+    白名单里的八列）并写 ``needs_review`` 的来源行。
+    """
+    from coscreen import review_field_provenance as field_prov
+    changes = [dict(item) for item in (field_changes or [])]
+    for item in changes:
+        if item.get('field') not in field_prov.FIELDS:
+            raise CommandError(409, 'field_changed_since_preview',
+                               {'report_id': item.get('report_id'),
+                                'field': item.get('field')})
+        article = field_prov.load_article(conn, item['report_id'])
+        current = field_prov.field_value(article, item['field'])
+        if article is None or field_prov.norm(current) != field_prov.norm(item.get('before')):
+            raise CommandError(409, 'field_changed_since_preview',
+                               {'report_id': item['report_id'],
+                                'field': item['field']})
+    written = {name: 0 for name in _FIELD_COUNTS.values()}
+    for item in changes:
+        if item['action'] == 'recompute':
+            field_prov.set_article_field(conn, item['report_id'], item['field'],
+                                         item.get('after'))
+            field_prov.apply_recompute(conn, report_id=item['report_id'],
+                                       field=item['field'], value=item.get('after'),
+                                       operation_id=operation_id)
+            written['recompute'] += 1
+        elif item['action'] == 'needs_review':
+            field_prov.apply_needs_review(conn, report_id=item['report_id'],
+                                          field=item['field'],
+                                          value=item.get('before'),
+                                          operation_id=operation_id)
+            written['needs_review'] += 1
+    del report_ids
+    return written
+
+
+def _ensure_preview_columns(conn: sqlite3.Connection) -> None:
+    """惰性补齐预览表的追加列（幂等；与 ``_ensure_operation_columns`` 同款）。
+
+    ``field_changes_json``（T1-G / D1-82 §4.5）：撤回预览算出的逐字段计划必须
+    在提交时**照原样**执行——提交入口会重算一次 plan，若重新用新值算，保险丝
+    就永远对不上（预览后被人改过的字段会被静默按新值重算）。因此预览时把完整
+    计划落库，提交时以它为准并逐行核对前值。
+
+    表不存在则跳过（迁移 14 未跑，写路径另有门）。
+    """
+    if not workflow.has_table(conn, 'review_correction_previews'):
+        return
+    columns = {row[1] for row in conn.execute(
+        'PRAGMA table_info(review_correction_previews)')}
+    if 'field_changes_json' not in columns:
+        conn.execute("ALTER TABLE review_correction_previews "
+                     "ADD COLUMN field_changes_json TEXT NOT NULL DEFAULT '[]'")
+    if 'field_counts_json' not in columns:
+        conn.execute("ALTER TABLE review_correction_previews "
+                     "ADD COLUMN field_counts_json TEXT NOT NULL DEFAULT '{}'")
+
+
+def check_field_fuse(conn, field_changes) -> None:
+    """保险丝的独立入口：逐行核对当前值仍等于计划里的前值（T1-G / D1-82）。
+
+    提交入口在比对 ``context_version`` **之前**调用它：字段被人改过时，目录
+    修订（``articles`` 的 AFTER UPDATE 触发器）也会同时变化，先比版本只会得到
+    笼统的 ``stale_preview``；先核字段才能给出契约要求的
+    ``field_changed_since_preview``（并指出是哪个报告哪个字段）。
+    """
+    from coscreen import review_field_provenance as field_prov
+    for item in field_changes or []:
+        field = item.get('field')
+        if field not in field_prov.FIELDS:
+            raise CommandError(409, 'field_changed_since_preview',
+                               {'report_id': item.get('report_id'), 'field': field})
+        article = field_prov.load_article(conn, item.get('report_id'))
+        current = field_prov.field_value(article, field)
+        if article is None or field_prov.norm(current) != field_prov.norm(item.get('before')):
+            raise CommandError(409, 'field_changed_since_preview',
+                               {'report_id': item.get('report_id'), 'field': field})
+
+
 def _execute_withdraw(conn, plan_data, options, actor_id: str) -> dict:
+    from coscreen import review_field_provenance as field_prov
     occurrences = plan_data.get('scope_occurrences') or []
     chosen = options.get('count_disposition')
     resolutions = {item['report_id']: item
                    for item in options.get('report_resolutions', [])}
     restore = {'occurrences': [], 'archived_reports': []}
+    # T1-G / D1-82 §4.5 保险丝：**先**逐字段核对当前值仍等于计划里的前值，
+    # 任何一行不等就整单拒绝（此刻还没有任何业务写入，调用方事务整体回滚）。
+    field_changes = [dict(item) for item in (plan_data.get('field_changes') or [])]
+    check_field_fuse(conn, field_changes)
     for row in occurrences:
         if row['disposition'] in ('withdrawn', 'purged'):
             continue
@@ -3269,11 +3517,66 @@ def _execute_withdraw(conn, plan_data, options, actor_id: str) -> dict:
             restore['archived_reports'].append(key)
     counts.update(work_totals)
     counts['purge_bytes'] = 0
+    # T1-G / D1-82 §4.5：执行字段层（只更新计划里的列 + 为 recompute /
+    # needs_review 写来源行）。计划来自本次预览，提交时已过保险丝复核。
+    written_fields = _apply_field_plan(conn, operation_id=plan_data.get('operation_id') or '',
+                                       field_changes=field_changes,
+                                       report_ids=sorted(plan_data.get('scope_reports') or []))
+    del written_fields
+    # 回执 ``fields`` 的保留类计数（kept_manual / kept_no_source）来自预览时
+    # 算出的完整计划——它们不写库，不会出现在 ``field_changes`` 里。
+    planned = dict(plan_data.get('field_counts') or {})
+    counts['fields_recomputed'] = int(planned.get('fields_recomputed')
+                                      or _planned_field_counts(field_changes)['recompute'])
+    counts['fields_kept_manual'] = int(planned.get('fields_kept_manual') or 0)
+    counts['fields_needs_review'] = int(planned.get('fields_needs_review')
+                                       or _planned_field_counts(field_changes)['needs_review'])
+    counts['fields_kept_no_source'] = int(planned.get('fields_kept_no_source') or 0)
+    field_payload = _field_receipt(
+        field_changes,
+        kept_manual=int(planned.get('fields_kept_manual') or 0),
+        kept_no_source=int(planned.get('fields_kept_no_source') or 0))
+    restore['field_changes'] = field_changes
     return {'counts': counts, 'restore': restore,
-            'created_reports': [], 'created_studies': [],
+            'field_changes': field_changes,
+            'fields': field_payload['fields'],
             'review_required': bool(counts['decisions'] or counts['annotations']
                                     or counts['coding_values'] or counts['studies']
-                                    or counts['analysis_runs'])}
+                                    or counts['analysis_runs'])
+            or field_payload['fields']['needs_review'] > 0}
+
+
+def _planned_field_counts(field_changes) -> dict:
+    """由已落库的字段计划推回四个计数（回执 ``fields`` 与预览同口径）。"""
+    counts = {name: 0 for name in _FIELD_COUNTS.values()}
+    for item in field_changes or []:
+        if item.get('action') in counts:
+            counts[item['action']] += 1
+    return counts
+
+
+def _field_receipt(field_changes, *, kept_manual: int = 0,
+                   kept_no_source: int = 0) -> dict:
+    """回执 ``fields`` + ``field_changes``（≤200 条，超出只给计数）。"""
+    changes = [dict(item) for item in (field_changes or [])]
+    fields = {'recomputed': 0, 'kept_manual': int(kept_manual or 0),
+              'needs_review': 0, 'kept_no_source': int(kept_no_source or 0)}
+    for item in changes:
+        action = item.get('action')
+        bucket = {'recompute': 'recomputed', 'needs_review': 'needs_review'}.get(action)
+        if bucket:
+            fields[bucket] += 1
+    payload = {'fields': fields}
+    if len(changes) > field_prov_changes_limit():
+        payload['field_changes_truncated'] = True
+    else:
+        payload['field_changes'] = changes
+    return payload
+
+
+def field_prov_changes_limit() -> int:
+    from coscreen import review_field_provenance as field_prov
+    return field_prov.RECEIPT_CHANGES_LIMIT
 
 
 def _execute_replace(conn, plan_data, options, actor_id: str, owner_db) -> dict:
@@ -3293,6 +3596,10 @@ def _execute_replace(conn, plan_data, options, actor_id: str, owner_db) -> dict:
 
 def _execute_restore(conn, plan_data, actor_id: str) -> dict:
     restore = plan_data.get('restore') or {}
+    # 字段层逆操作要清掉「撤回那次操作」写下的待核标记：操作号随提交传入。
+    plan_data = dict(plan_data)
+    plan_data['restore'] = restore
+    plan_data['restore_of_operation_id'] = plan_data.get('restore_of_operation_id') or ''
     counts = {'occurrences': 0, 'reports_restored': 0, 'unrestorable': 0}
     restored_ids = []
     for item in restore.get('occurrences', []):
@@ -3321,9 +3628,18 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
     for report_id in restore.get('archived_reports', []):
         _unarchive(conn, report_id)
         counts['reports_restored'] += 1
-    return {'counts': counts, 'restore': {'occurrences': [], 'archived_reports': []},
+    # T1-G / D1-82 §4.5：恢复字段层（只恢复当前值仍等于撤回后值的字段），并
+    # 清掉撤回写入的待核标记。
+    applied = _apply_restore_fields(conn, plan_data, operation_id=plan_data.get('operation_id') or '')
+    counts['fields_restored'] = applied['fields_restored']
+    plan_field_changes = plan_data.get('field_changes') or []
+    counts['fields_restore_conflicts'] = sum(
+        1 for item in plan_field_changes if item.get('action') != 'restore')
+    return {'counts': counts, 'restore': {'occurrences': [], 'archived_reports': [],
+                                          'field_changes': applied['field_changes']},
             'created_reports': [], 'created_studies': [],
-            'review_required': False, 'restored_occurrence_ids': restored_ids}
+            'review_required': False, 'restored_occurrence_ids': restored_ids,
+            'field_changes': applied['field_changes']}
 
 
 def _split_payload(conn, occurrence: dict) -> dict:
@@ -3404,6 +3720,10 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
             conn.execute('UPDATE coding_notes SET zotero_key=? WHERE id=?',
                          (new_key, int(object_id)))
         moved[item['object_kind']] += 1
+    # T1-G / D1-82 §4.3 收口点⑥：拆出会在属主库新建文章行（新报告），按新值
+    # 刷新它的字段来源；原报告也一并刷（来源行已改指向）。
+    from coscreen import review_field_provenance as field_prov
+    field_prov.refresh_for_records(conn, [item['record_id'] for item in candidates])
     return {'counts': {'occurrences': len(candidates), 'split_reports': 1,
                        'assignments_moved': sum(moved.values()),
                        'decisions': moved['decision'] + moved['fulltext_decision'],
@@ -3890,6 +4210,9 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
                      "AND ref_type='record'", (record_id,))
         conn.execute('DELETE FROM workflow_import_occurrences WHERE record_id=? '
                      "AND disposition='purged'", (record_id,))
+        # T1-G / D1-82 §4.6：删来源行时同步删字段来源行，不留孤儿。
+        from coscreen import review_field_provenance as field_prov
+        field_prov.delete_for_records(conn, [record_id])
         conn.execute('DELETE FROM workflow_source_records WHERE id=?', (record_id,))
     counts = {'files': len(files), 'occurrences': len(occurrences),
               'reports_removed': len(removed_reports),
@@ -3913,6 +4236,9 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
     options = command['options']
     operation_id = 'op-' + uuid.uuid4().hex[:20]
     plan_data = dict(plan_data)
+    # T1-G：字段层待核标记要记「写入它的那次操作号」，操作号在 execute 内生成，
+    # 这里注入给各执行分支。
+    plan_data['operation_id'] = operation_id
     # 研究图命令的跨库 requires_review 需要任务目录（扫描每个 run 所在库）。
     task_dir = Path(owner_db).parent
     if kind == 'replace':

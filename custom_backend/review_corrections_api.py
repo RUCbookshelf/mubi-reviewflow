@@ -33,6 +33,7 @@ from fastapi import Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import review_corrections as corrections
+from coscreen import review_field_provenance as review_field_prov
 from coscreen import review_identity, review_imports as store, review_workflow as workflow
 
 CONTRACT_VERSION = 1
@@ -257,6 +258,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 # 兼容契约 §1 的单一 ``actions`` 映射：读能力按真实可读性给值，
                 # 写能力按权限给值（两侧分开表达，S4）。
                 actions = {**read_actions, **write_actions}
+                # T1-G / D1-82 §4.5：字段级待核清单（去重的「报告 × 字段」）。
+                field_review = review_field_prov.needs_review_summary(conn)
                 return {
                     'contract_version': CONTRACT_VERSION,
                     'context_version': _context_version(conn, ctx)['token'],
@@ -274,6 +277,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         "WHERE o.disposition='awaiting_identity_review' AND NOT EXISTS("
                         "SELECT 1 FROM workflow_import_batches b WHERE b.id=o.batch_id "
                         "AND b.import_type='recovery')").fetchone()[0],
+                    'fields_needs_review_count': field_review['fields_needs_review_count'],
+                    'fields_needs_review': field_review['fields_needs_review'],
+                    'fields_needs_review_truncated':
+                        field_review['fields_needs_review_truncated'],
                 }
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
@@ -380,8 +387,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         # 预览详情最多存这么多行即可覆盖范围内每一行；不截到 200（否则第
         # 201+ 行任何路径都取不到）。
         stored = rows[:corrections.MAX_SCOPE]
+        field_changes = [dict(item) for item in (plan.get('field_changes') or [])]
         with closing(workflow.connect(ctx.owner_db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
+            # T1-G / D1-82 §4.5：逐字段计划必须持久化到这次预览上（提交时照
+            # 原样执行 + 保险丝复核），否则提交重算出的新计划会把「预览后改过
+            # 的字段」静默按新值落库。
+            corrections._ensure_preview_columns(conn)
             conn.execute(
                 '''INSERT INTO review_correction_previews(preview_id,task_id,actor_id,kind,
                     command_json,request_sha256,context_version,base_version,
@@ -394,6 +406,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                  expires.isoformat(), int(bool(plan['can_commit'])),
                  json.dumps(plan.get('issues') or [], ensure_ascii=False),
                  corrections.now()))
+            conn.execute('UPDATE review_correction_previews SET field_changes_json=?,'
+                         'field_counts_json=? WHERE preview_id=?',
+                         (json.dumps(field_changes, ensure_ascii=False),
+                          json.dumps(plan.get('field_counts') or {}, ensure_ascii=False),
+                          preview_id))
             conn.executemany(
                 'INSERT INTO review_correction_preview_details(preview_id,seq,object_kind,'
                 'object_id,effect,label) VALUES(?,?,?,?,?,?)',
@@ -505,6 +522,23 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             with _write_window(ctx, user, command['kind']) as fresh:
                 with closing(workflow.connect(fresh.owner_db)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
+                    # T1-G / D1-82 §4.5 保险丝先于版本比对：字段被改过时
+                    # articles 的触发器也让 context_version 变了，先比版本只会
+                    # 报笼统的 stale_preview。契约要求 machine-readable 的
+                    # field_changed_since_preview，所以先取预览时的字段计划并
+                    # 逐行核对前值（只有撤回 / 替换类命令有计划）。
+                    corrections._ensure_preview_columns(conn)
+                    planned = conn.execute(
+                        'SELECT field_changes_json,field_counts_json FROM '
+                        'review_correction_previews WHERE preview_id=?',
+                        (body.preview_id,)).fetchone()
+                    stored_changes = json.loads(planned[0] or '[]') if planned else []
+                    stored_counts = json.loads(planned[1] or '{}') if planned else {}
+                    if stored_changes:
+                        try:
+                            corrections.check_field_fuse(conn, stored_changes)
+                        except corrections.CommandError as exc:
+                            raise _error(exc.status, exc.code, exc.params) from exc
                     current = _context_version(conn, fresh)
                     if current['token'] != body.context_version or \
                             current['token'] != preview_row['context_version']:
@@ -518,6 +552,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     if not plan['can_commit']:
                         raise _error(409, 'dependencies_changed',
                                      {'issues': plan.get('issues') or []})
+                    # T1-G / D1-82 §4.5：字段层**用预览时落库的计划**，不用本次
+                    # 重算的结果。重算只用于其它对象面（依赖/归档）的可用性判断。
+                    plan = dict(plan)
+                    plan['field_changes'] = stored_changes
+                    plan['field_counts'] = stored_counts
                     operation_id, receipt = corrections.execute(
                         conn, command, plan, task_id=str(fresh.info.task_id),
                         actor_id=str(user['user_id']), owner_db=fresh.owner_db,
