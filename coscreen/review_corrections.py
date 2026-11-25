@@ -501,7 +501,7 @@ _DIGEST_SQL = (
      " FROM (SELECT id,dimension_id,zotero_key,text,updated_at FROM coding_notes ORDER BY id)"),
     ('coding_dimensions',
      'SELECT COUNT(*) FROM coding_dimensions',
-     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||name||char(30)||dtype||char(30)||options_json||char(30)||multi_select||char(30)||COALESCE(unit,'')||char(30)||COALESCE(description,'')||char(30)||COALESCE(section,'')||char(30)||position, char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||name||char(30)||dtype||char(30)||length(options_json)||char(30)||substr(options_json,1,512)||char(30)||multi_select||char(30)||COALESCE(unit,'')||char(30)||COALESCE(description,'')||char(30)||COALESCE(section,'')||char(30)||position, char(31)), '')"
      " FROM (SELECT id,name,dtype,options_json,multi_select,unit,description,section,position FROM coding_dimensions ORDER BY id)"),
     ('review_reports',
      'SELECT COUNT(*) FROM review_reports',
@@ -521,7 +521,7 @@ _DIGEST_SQL = (
      " FROM (SELECT result_id,study_id,comparison,outcome,timepoint,measure,estimate,se,source_key,selected,source_locator FROM review_effects ORDER BY result_id)"),
     ('review_rob',
      'SELECT COUNT(*) FROM review_rob',
-     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||framework||char(30)||reviewer||char(30)||domains_json||char(30)||overall||char(30)||overall_rationale||char(30)||source_key||char(30)||COALESCE(source_locator,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||framework||char(30)||reviewer||char(30)||length(domains_json)||char(30)||substr(domains_json,1,512)||char(30)||overall||char(30)||overall_rationale||char(30)||source_key||char(30)||COALESCE(source_locator,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
      " FROM (SELECT study_id,comparison,outcome,timepoint,framework,reviewer,domains_json,overall,overall_rationale,source_key,source_locator,updated_at FROM review_rob ORDER BY study_id,comparison,outcome,timepoint,framework,reviewer)"),
     ('review_dta_results',
      'SELECT COUNT(*) FROM review_dta_results',
@@ -531,10 +531,18 @@ _DIGEST_SQL = (
      'SELECT COUNT(*) FROM review_qual_findings',
      "SELECT COALESCE(GROUP_CONCAT(id||char(30)||study_id||char(30)||source_key||char(30)||finding||char(30)||illustration||char(30)||locator||char(30)||credibility||char(30)||COALESCE(reviewer,'')||char(30)||COALESCE(created_at,''), char(31)), '')"
      " FROM (SELECT id,study_id,source_key,finding,illustration,locator,credibility,reviewer,created_at FROM review_qual_findings ORDER BY id)"),
+    # analysis_runs 是**只增表**：数据库层有 ``analysis_runs_no_update`` /
+    # ``analysis_runs_no_delete`` 两个触发器（coscreen/analysis_storage.py:194/196）
+    # 拒绝一切 UPDATE / DELETE，产品代码里也没有任何 UPDATE / DELETE analysis_runs
+    # （全仓 grep 零命中）。因此「行数 + 最大 created_at」已足以反映全部变化，
+    # **不拼 JSON 内容**——``result_json`` 单行可达数 MB，拼进 GROUP_CONCAT 会让
+    # 每次预览 / 提交的 context_version 计算多等零点几秒（实测 100 个运行 ×
+    # 500 KB：拼接 108 ms + SHA-256 30 ms）。若将来去掉那两个触发器，
+    # ``test_irl_prisma_reconcile`` 的 ``test_analysis_runs_stays_append_only``
+    # 会红，提醒重新评估本摘要。
     ('analysis_runs',
      'SELECT COUNT(*) FROM analysis_runs',
-     "SELECT COALESCE(GROUP_CONCAT(run_id||char(30)||COALESCE(created_at,'')||char(30)||specification_json||char(30)||input_snapshot_json||char(30)||result_json||char(30)||COALESCE(software_version,''), char(31)), '')"
-     " FROM (SELECT run_id,created_at,specification_json,input_snapshot_json,result_json,software_version FROM analysis_runs ORDER BY run_id)"),
+     'SELECT MAX(created_at) FROM analysis_runs'),
     ('analysis_run_report_dependencies',
      'SELECT COUNT(*) FROM analysis_run_report_dependencies',
      "SELECT COALESCE(GROUP_CONCAT(run_id||char(30)||report_id||char(30)||study_id||char(30)||COALESCE(evidence_version,''), char(31)), '')"
@@ -557,7 +565,7 @@ _DIGEST_SQL = (
      " FROM (SELECT id,report_id,study_id,scope_json,version,created_at,actor_id FROM review_report_sample_scopes ORDER BY id)"),
     ('title_duplicate_reviews',
      'SELECT COUNT(*) FROM title_duplicate_reviews',
-     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||normalized_title||char(30)||status||char(30)||members_json||char(30)||keeper_key||char(30)||decision_by||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||normalized_title||char(30)||status||char(30)||length(members_json)||char(30)||substr(members_json,1,512)||char(30)||keeper_key||char(30)||decision_by||char(30)||COALESCE(updated_at,''), char(31)), '')"
      " FROM (SELECT review_id,normalized_title,status,members_json,keeper_key,decision_by,updated_at FROM title_duplicate_reviews ORDER BY review_id)"),
     ('title_duplicate_members',
      'SELECT COUNT(*) FROM title_duplicate_members',
