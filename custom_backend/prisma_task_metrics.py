@@ -7,6 +7,14 @@ P22（C11）：team 模式的 metrics/records 追加「当前团队投影」分�
 旧路径零改动：reviewer 模式、personal/legacy 任务、按人 raw 导出、独立 CSV、
 generic latest（``latest_decision_arbitration``）与 ``outcomes()`` 本体均按
 基线保留，不全局过滤任何 loader。
+
+B4a（IRL-1）：在**不改旧字段**的前提下把每个数字变成可对账的格：``cells``
+（逐格 ``{cell_id,value,origin,certain,issue_codes,basis}``）、``issues``、
+``review_status``（current / requires_review / incomplete）、``study_ids`` /
+``report_ids``、``snapshot_id`` 与 ``context_version``；冻结快照走
+``coscreen.review_prisma_snapshots``（迁移 16，只追加）。单元格一律由 ``fields``
+的同一批事实派生（同一 ``first``/``second``/``active_keys``/``sought``），
+未知写成 ``null`` 而不是 0；已归档报告（D1-72）不进任何「当前」数字。
 """
 from __future__ import annotations
 
@@ -20,9 +28,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
 from coscreen import review_workflow as workflow, tasks, task_collaboration
+from coscreen import review_prisma_snapshots as snapshots
 
 
 def decisions(path: Path, table: str) -> dict:
@@ -223,7 +233,429 @@ def _not_retrieved_metrics(ctx, archived, sought_keys) -> tuple[int | None, bool
     return int(value), len(recorded) == len(scope)
 
 
-def summary(ctx, mode: str, runtime=None) -> dict:
+# ---------------------------------------------------------------------------
+# B4a：逐格派生（cells / issues / review_status）
+# ---------------------------------------------------------------------------
+
+#: 手填格（P01 的人工填报项）：没有人工数据时为 ``null``，不得用网页命中数
+#: 或导出行数静默填充。
+MANUAL_CELLS = ('search_hits_reported', 'records_exported')
+
+#: ``count_disposition`` 的三个去向格（撤回的来源行按处置落格，不留在暂存）。
+COUNT_DISPOSITION_CELLS = {
+    'import_error_outside_scope': 'records_removed_before_screening.import_error_outside_scope',
+    'eligible_search_removed_before_screening':
+        'records_removed_before_screening.eligible_search_removed_before_screening',
+    'correction_after_screening': 'records_removed_before_screening.correction_after_screening',
+}
+
+#: 冻结前必须「有数且确定」的格（未知时冻结被拒并列出阻碍）。
+MANDATORY_CELLS = (
+    'records_identified.db_registry',
+    'records_identified.other_sources',
+    'records_identified.unclassified',
+    'duplicates_removed.db_registry',
+    'records_screened.db_registry',
+    'records_excluded_screening.db_registry',
+    'records_staged.pending_activation',
+    'reports_sought.db_registry',
+    'reports_sought.other_sources',
+    'reports_not_retrieved.db_registry',
+    'reports_assessed.db_registry',
+    'reports_assessed.other_sources',
+    'reports_excluded_fulltext.db_registry',
+    'included_reports.all',
+    'included_studies.all',
+)
+
+#: 已归档报告计入的「当前」格都不得包含它（D1-72 / 任务书 §3.3c）。
+_ARCHIVE_VIEW_CELL_PREFIXES = ('records_screened.', 'records_excluded_screening.',
+                               'reports_sought.', 'reports_not_retrieved.',
+                               'reports_assessed.', 'reports_excluded_fulltext.',
+                               'included_reports.', 'included_studies.')
+
+#: 用户可见文案（中文；用例钉住原文，``test_irl_no_mojibake`` 兜编码）。
+MESSAGES = {
+    'included_study_pending_confirmation': '归组待确认：有纳入报告尚未与研究关联。',
+    'source_type_unknown': '来源类型未确认，识别数无法按分支拆分。',
+    'provenance_incomplete': '部分记录缺少导入来源，识别数无法与原始题录对账。',
+    'screening_incomplete': '筛选尚未完成，当前数字只能作为草稿。',
+    'not_retrieved_not_recorded': '尚未记录任何检索结果，未获取数未知。',
+    'parse_failed_unknown': '解析失败数不可计数，保持未知。',
+    'manual_value_missing': '该项需要人工填报后才有数字。',
+    'not_derived_by_caliber': '该分支未纳入当前计数口径。',
+}
+
+
+def _issue(code: str, severity: str, **params) -> dict:
+    payload = dict(params)
+    if code in MESSAGES:
+        payload.setdefault('message', MESSAGES[code])
+    return {'code': code, 'severity': severity, 'params': payload}
+
+
+def _cell(cell_id: str, value, origin: str, *, certain: bool = True,
+          issue_codes=(), basis: str = '', items=None) -> dict:
+    cell = {'cell_id': cell_id, 'value': value, 'origin': origin,
+            'certain': bool(certain), 'issue_codes': list(issue_codes),
+            'basis': basis}
+    if items is not None:
+        cell['_items'] = list(items)
+    return cell
+
+
+def _public_cells(cells: list[dict]) -> list[dict]:
+    """去掉内部清单键（``_items`` 只供冻结与记录端点使用）。"""
+    return [{key: value for key, value in cell.items() if key != '_items'}
+            for cell in cells]
+
+
+def _record_items(rows, reason='') -> list[dict]:
+    return [{'object_kind': 'record', 'object_id': row['id'],
+             'reason': reason, 'counted': True} for row in rows]
+
+
+def _key_items(keys, reason='', *, counted=True, kind='report') -> list[dict]:
+    return [{'object_kind': kind, 'object_id': str(key), 'reason': reason,
+             'counted': bool(counted)} for key in keys]
+
+
+def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
+                  active_keys, db_keys, other_keys, first, second, sought,
+                  included, group_links, archived, not_retrieved,
+                  not_retrieved_certain, ready, complete_provenance,
+                  unidentified, staged_records, withdrawn_rows,
+                  parsed_rows, parse_failed, parse_failed_complete,
+                  retrieval_rows) -> list[dict]:
+    """由 ``fields`` 的同一批事实逐格派生（值必须与旧字段逐项相同）。
+
+    ``fields`` 里的逐来源列表（``identified_rows_db`` 等）的每个 ``n`` 都已按
+    来源计入对应分支格；``records_identified.unclassified`` 单独列出「来源类型
+    未知 / 缺导入来源」的部分——未知显式，不折进数据库列。
+    """
+    cells: list[dict] = []
+    # ---- 识别（按来源「行」计；未知类型单独成格，合计可对账）----
+    db_total = sum(row['n'] for row in db_rows)
+    other_total = sum(row['n'] for row in other_rows)
+    unclassified_codes: list[str] = []
+    if unidentified:
+        unclassified_codes.append('source_type_unknown')
+    if not complete_provenance:
+        unclassified_codes.append('provenance_incomplete')
+    cells.append(_cell(
+        'records_identified.db_registry', int(db_total), 'derived',
+        issue_codes=unclassified_codes,
+        basis='来源类型为 database|register 的活跃导入行',
+        items=_record_items([r for r in active if catalog.get(r['source_id'], {}).get('source_type')
+                             in {'database', 'register'}],
+                            'database_or_register')))
+    cells.append(_cell(
+        'records_identified.other_sources', int(other_total), 'derived',
+        issue_codes=unclassified_codes,
+        basis='其他来源类型的活跃导入行',
+        items=_record_items([r for r in active
+                             if catalog.get(r['source_id'], {}).get('source_type')
+                             and catalog.get(r['source_id'], {}).get('source_type')
+                             not in {'database', 'register'}], 'other_source')))
+    # 「未分类」= 来源类型未知的活跃导入行（与上面两格同一「行」单位，三格
+    # 之和 = 活跃导入行合计；未知显式列出，不折进数据库列也不伪零）。
+    untyped_rows = [r for r in active
+                    if not catalog.get(r['source_id'], {}).get('source_type')]
+    unclassified_codes_here = ['source_type_unknown'] if untyped_rows else []
+    if not complete_provenance:
+        unclassified_codes_here.append('provenance_incomplete')
+    cells.append(_cell(
+        'records_identified.unclassified', int(len(untyped_rows)), 'derived',
+        certain=not unclassified_codes_here, issue_codes=unclassified_codes_here,
+        basis='来源类型未知的活跃导入行（尚未确认来源，无法分入数据库列）',
+        items=_record_items(untyped_rows, 'source_type_unknown')))
+    # ---- 去重 ----
+    duplicates_db = fields['duplicates_removed']
+    duplicate_items = []
+    for row in active:
+        source = catalog.get(row['source_id'], {})
+        if source.get('source_type') not in {'database', 'register'}:
+            continue
+        article = articles.get(row['canonical_key'])
+        if article and article['is_duplicate_of']:
+            duplicate_items.append({'object_kind': 'record', 'object_id': row['id'],
+                                    'reason': 'duplicate_of:' + str(article['is_duplicate_of']),
+                                    'counted': True})
+    cells.append(_cell(
+        'duplicates_removed.db_registry', duplicates_db,
+        'derived' if duplicates_db is not None else 'unavailable',
+        certain=duplicates_db is not None,
+        issue_codes=[] if duplicates_db is not None else ['provenance_incomplete'],
+        basis='数据库/注册库来源行中命中既有报告的重复行',
+        items=duplicate_items))
+    cells.append(_cell(
+        'duplicates_removed.other_sources', None, 'unavailable', certain=False,
+        issue_codes=['not_derived_by_caliber'],
+        basis='其他来源分支未按重复行拆分（不伪零）'))
+    # ---- 暂存 / 撤回去向（§3.3b）----
+    cells.append(_cell(
+        'records_staged.pending_activation', int(len(staged_records)), 'derived',
+        basis='仍待激活且未被撤回的源记录',
+        items=[{'object_kind': 'record', 'object_id': row['id'],
+                'reason': 'pending_activation', 'counted': True}
+               for row in staged_records]))
+    tally = Counter()
+    for row in withdrawn_rows:
+        tally[row['disposition_reason'] or 'unspecified'] += 1
+    for disposition, cell_id in COUNT_DISPOSITION_CELLS.items():
+        rows = [row for row in withdrawn_rows
+                if (row['disposition_reason'] or '') == disposition]
+        cells.append(_cell(
+            cell_id, int(tally.get(disposition, 0)), 'derived',
+            basis='撤回来源行按 count_disposition 的处置去向',
+            items=[{'object_kind': 'occurrence', 'object_id': row['occurrence_id'],
+                    'reason': disposition, 'counted': True} for row in rows]))
+    # 撤回去向的合计（与暂存格互补：两者之和 == 导入过的原始题录行数）。
+    cells.append(_cell(
+        'records_withdrawn.total', int(len(withdrawn_rows)), 'derived',
+        basis='已撤回或已清理的来源行合计',
+        items=[{'object_kind': 'occurrence', 'object_id': row['occurrence_id'],
+                'reason': row['disposition'], 'counted': True}
+               for row in withdrawn_rows]))
+    # ---- 题录筛选（已归档报告不计入当前数，D1-72）----
+    first_live = {key: value for key, value in first.items() if key not in archived}
+    screened_db = len(db_keys & set(first_live))
+    excluded_db = sum(value['decision'] == 'exclude'
+                      for key, value in first_live.items() if key in db_keys)
+    cells.append(_cell(
+        'records_screened.db_registry', int(screened_db), 'derived',
+        basis='数据库/注册库列键域内已有初筛决定的题录（排除已归档报告）',
+        items=_key_items(sorted(db_keys & set(first_live)), 'screened_db_registry')))
+    cells.append(_cell(
+        'records_screened.other_sources',
+        int(len(other_keys & set(first_live))), 'derived',
+        basis='其他来源题录中已有初筛决定的',
+        items=_key_items(sorted(other_keys & set(first_live)), 'screened_other')))
+    cells.append(_cell(
+        'records_excluded_screening.db_registry', int(excluded_db), 'derived',
+        basis='数据库/注册库列键域内初筛排除（排除已归档报告）',
+        items=_key_items(sorted(key for key, value in first_live.items()
+                                if key in db_keys and value['decision'] == 'exclude'),
+                         'excluded_screening_db_registry')))
+    cells.append(_cell(
+        'records_excluded_screening.other_sources',
+        int(sum(value['decision'] == 'exclude' for key, value in first_live.items()
+                if key in other_keys)), 'derived',
+        basis='其他来源题录中初筛排除的',
+        items=_key_items(sorted(key for key, value in first_live.items()
+                                if key in other_keys and value['decision'] == 'exclude'),
+                         'excluded_screening_other')))
+    # ---- 全文阶段 ----
+    cells.append(_cell(
+        'reports_sought.db_registry', int(fields['reports_sought_db']), 'derived',
+        basis='初筛纳入/待定的数据库分支报告（排除已归档）',
+        items=_key_items(sorted(sought & db_keys), 'sought_db_registry')))
+    cells.append(_cell(
+        'reports_sought.other_sources', int(fields['reports_sought_other']), 'derived',
+        basis='初筛纳入/待定的其他来源报告（排除已归档）',
+        items=_key_items(sorted(sought & other_keys), 'sought_other')))
+    not_retrieved_items = [{'object_kind': 'report', 'object_id': str(row[0]),
+                            'reason': 'retrieval:' + str(row[1]), 'counted': True}
+                           for row in retrieval_rows
+                           if str(row[0]) in sought and str(row[1]) == 'not_retrieved']
+    if not sought:
+        # 没有拟获取报告：「未获取」不适用（不是未知）。旧字段仍是 null（D1-13
+        # 「从未记录 → null」），格如实标 not applicable 并**不**阻断冻结。
+        cells.append(_cell(
+            'reports_not_retrieved.db_registry', None, 'unavailable',
+            certain=False, issue_codes=['not_retrieved_not_applicable'],
+            basis='没有拟获取报告，未获取数不适用'))
+    else:
+        cells.append(_cell(
+            'reports_not_retrieved.db_registry', not_retrieved,
+            'derived' if not_retrieved is not None else 'unavailable',
+            certain=bool(not_retrieved_certain),
+            issue_codes=[] if not_retrieved is not None else ['not_retrieved_not_recorded'],
+            basis='拟获取报告中检索状态为 not_retrieved 的（迁移 15）',
+            items=not_retrieved_items))
+    cells.append(_cell(
+        'reports_not_retrieved.other_sources', None, 'unavailable', certain=False,
+        issue_codes=['not_retrieved_not_recorded'],
+        basis='其他来源分支未派生未获取数（不伪零）'))
+    cells.append(_cell(
+        'reports_assessed.db_registry', int(fields['reports_assessed_db']), 'derived',
+        basis='已完成全文评估的数据库分支报告（排除已归档）',
+        items=_key_items(sorted(set(second) & db_keys), 'assessed_db_registry')))
+    cells.append(_cell(
+        'reports_assessed.other_sources', int(fields['reports_assessed_other']), 'derived',
+        basis='已完成全文评估的其他来源报告（排除已归档）',
+        items=_key_items(sorted(set(second) & other_keys), 'assessed_other')))
+    excluded_fulltext_db = sorted(key for key, value in second.items()
+                                  if key in db_keys and value['decision'] == 'exclude')
+    cells.append(_cell(
+        'reports_excluded_fulltext.db_registry', int(len(excluded_fulltext_db)),
+        'derived', basis='全文阶段按协议排除的数据库分支报告（排除已归档）',
+        items=_key_items(excluded_fulltext_db, 'excluded_fulltext_db_registry')))
+    cells.append(_cell(
+        'reports_excluded_fulltext.other_sources',
+        int(sum(1 for key, value in second.items()
+                if key in other_keys and value['decision'] == 'exclude')),
+        'derived', basis='全文阶段按协议排除的其他来源报告（排除已归档）',
+        items=_key_items(sorted(key for key, value in second.items()
+                                if key in other_keys and value['decision'] == 'exclude'),
+                         'excluded_fulltext_other')))
+    # ---- 纳入（报告 / 研究，D1-43）----
+    pending_grouping = sorted(key for key in included if key not in group_links)
+    included_codes = (['included_study_pending_confirmation', '归组待确认']
+                      if pending_grouping else [])
+    cells.append(_cell(
+        'included_reports.all', fields['reports_of_included_studies'],
+        'derived' if fields['reports_of_included_studies'] is not None else 'unavailable',
+        certain=fields['reports_of_included_studies'] is not None,
+        issue_codes=included_codes,
+        basis='全文阶段纳入的报告（排除已归档）',
+        items=_key_items(sorted(included), 'included_report')))
+    study_ids = sorted({study for key in included for study in group_links.get(key, ())})
+    cells.append(_cell(
+        'included_studies.all', fields['studies_included'],
+        'derived' if fields['studies_included'] is not None else 'unavailable',
+        certain=fields['studies_included'] is not None,
+        issue_codes=included_codes,
+        basis='经「报告 → 研究」关联派生的纳入研究（排除已归档）',
+        items=_key_items(study_ids, 'included_study', kind='study')))
+    # ---- P01：检索命中 / 导出 / 解析（未知保持 null，D1-24）----
+    cells.append(_cell('search_hits_reported', None, 'unavailable', certain=False,
+                       issue_codes=['manual_value_missing'],
+                       basis='人工填报的检索命中数（未填报前为未知）'))
+    cells.append(_cell('records_exported', None, 'unavailable', certain=False,
+                       issue_codes=['manual_value_missing'],
+                       basis='人工填报的导出行数（未填报前为未知）'))
+    cells.append(_cell(
+        'records_parsed', len(parsed_rows) if parsed_rows is not None else None,
+        'derived' if parsed_rows is not None else 'unavailable',
+        certain=parsed_rows is not None,
+        issue_codes=[] if parsed_rows is not None else ['provenance_incomplete'],
+        basis='导入时成功解析并落库的原始题录行',
+        items=[{'object_kind': 'record', 'object_id': row['id'],
+                'reason': 'parsed', 'counted': True}
+               for row in parsed_rows or ()]))
+    cells.append(_cell(
+        'parse_failed', parse_failed,
+        'derived' if (parse_failed is not None and parse_failed_complete) else 'unavailable',
+        certain=parse_failed is not None and parse_failed_complete,
+        issue_codes=[] if parse_failed is not None else ['parse_failed_unknown'],
+        basis='批次记录的解析失败行数合计（解析器不可计数时为未知）'))
+    return cells
+
+
+def _difference_cell(cells: list[dict]) -> dict:
+    """P01：经确认的导出与解析差异单列（任一未知即未知）。"""
+    by_id = {cell['cell_id']: cell for cell in cells}
+    exported = by_id.get('records_exported', {}).get('value')
+    parsed = by_id.get('records_parsed', {}).get('value')
+    if exported is None or parsed is None:
+        return _cell('records_parsed.difference_from_exported', None,
+                     'unavailable', certain=False,
+                     issue_codes=['manual_value_missing'],
+                     basis='导出与解析差异（两端都已知才给数）')
+    return _cell('records_parsed.difference_from_exported', int(exported - parsed),
+                 'derived', basis='导出 − 成功解析（负值表示解析多于导出）')
+
+
+def _cell_known(cell: dict | None) -> bool:
+    """格是否「已知」（有数，或明确标为不适用——如没有拟获取报告时的未获取）。"""
+    if cell is None:
+        return False
+    if cell.get('value') is not None:
+        return True
+    return 'not_retrieved_not_applicable' in (cell.get('issue_codes') or [])
+
+
+def _review_status(cells: list[dict], *, pending: dict, ready: bool,
+                   tentative: list[str], latest_matches: bool,
+                   has_latest: bool) -> str:
+    """任务书 §3.1 的判据（报告里给出同一张规则表）。
+
+    1. 筛选没走完（有未筛、团队未决、全文待定，或仍有拟获取报告没有全文
+       决定）→ ``incomplete``；
+    2. 任何**必填格**为 ``null``（该给而给不出的未知）→ ``incomplete``；
+    3. 有暂定/失效层（来源类型未知、来路不全、团队部分完成、检索覆盖不全、
+       人工值缺失）→ ``requires_review``；
+    4. 全部已知且确定，并与最近一次冻结逐格一致 → ``current``；
+    5. 其余（从未冻结或冻结后数据变过）→ ``requires_review``。
+    """
+    if not ready or pending.get('unscreened') or pending.get('team_unresolved') \
+            or pending.get('fulltext_unresolved'):
+        return 'incomplete'
+    by_id = {cell['cell_id']: cell for cell in cells}
+    for cell_id in MANDATORY_CELLS:
+        if not _cell_known(by_id.get(cell_id)):
+            return 'incomplete'
+    if tentative:
+        return 'requires_review'
+    if has_latest and latest_matches:
+        return 'current'
+    return 'requires_review'
+
+
+def _cells_fingerprint(cells: list[dict]) -> str:
+    """逐格指纹（不含内部清单）：值与来源、确定性与问题码都参与。"""
+    payload = [{'cell_id': cell['cell_id'], 'value': cell['value'],
+                'origin': cell['origin'], 'certain': bool(cell['certain']),
+                'issue_codes': list(cell['issue_codes']),
+                'basis': cell.get('basis') or ''} for cell in cells]
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':'))
+
+
+def _apply_manual(cells: list[dict], manual_cells) -> list[dict]:
+    """把人工核准值叠加到格上（origin=reviewed_manual，保留依据与确认信息）。"""
+    if not manual_cells:
+        return cells
+    by_id = {cell['cell_id']: cell for cell in cells}
+    for item in manual_cells:
+        cell = by_id.get(item['cell_id'])
+        if cell is None:
+            raise HTTPException(422, {'code': 'invalid_command',
+                                      'params': {'field': 'manual_cells',
+                                                 'cell_id': item['cell_id']}})
+        cell['value'] = int(item['value'])
+        cell['origin'] = 'reviewed_manual'
+        cell['certain'] = True
+        cell['issue_codes'] = []
+        cell['basis'] = item['basis']
+    return cells
+
+
+def _latest_snapshot_cells(ctx, mode: str):
+    """最近一次冻结（同模式）。库/表不可读时如实返回 ``None``（无冻结）。"""
+    try:
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            return snapshots.latest_snapshot(conn, mode)
+    except sqlite3.DatabaseError:
+        return None
+
+
+def _latest_manual_cells(ctx, mode: str) -> list[dict]:
+    try:
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            latest = snapshots.latest_snapshot(conn, mode)
+    except sqlite3.DatabaseError:
+        return []
+    if not latest:
+        return []
+    return [cell for cell in (latest.get('cells') or [])
+            if cell.get('origin') == 'reviewed_manual']
+
+
+def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
+            manual_cells=None, simulate=None) -> dict:
+    """任务指标（旧 fields + B4a 的 cells/review_status/issues/ids）。
+
+    ``simulate`` 只供**更正预览**模拟「提交后会怎样」（§3.3c：预览宣布的
+    ``metric_changes`` 必须与提交后的格逐项一致），形如::
+
+        {'archive_add': [...], 'archive_remove': [...],
+         'withdrawn_add': [{occurrence_id, record_id, disposition_reason}],
+         'withdrawn_remove': [occurrence_id, ...]}
+
+    读端点从不传它。
+    """
     try:
         with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
             articles = {r['zotero_key']: dict(r) for r in conn.execute('SELECT zotero_key,is_duplicate_of FROM articles')}
@@ -261,6 +693,38 @@ def summary(ctx, mode: str, runtime=None) -> dict:
                 for key, study in conn.execute(
                         'SELECT zotero_key,study_id FROM review_reports ORDER BY study_id'):
                     group_links.setdefault(key, []).append(study)
+            # B4a：暂存/撤回去向（§3.3b）、解析行数与解析失败数（D1-24）、
+            # 检索状态清单（D1-13）。逐条读成普通 dict/list，事务外只用纯数据。
+            staged_records = []
+            if workflow.has_table(conn, 'workflow_source_records'):
+                staged_records = [dict(row) for row in conn.execute(
+                    '''SELECT r.id,r.source_id,r.canonical_key FROM workflow_source_records r
+                       WHERE r.state='staged' AND NOT EXISTS(
+                         SELECT 1 FROM workflow_import_occurrences o
+                         WHERE o.record_id=r.id AND o.disposition IN ('withdrawn','purged'))''')]
+            parsed_rows = [{'id': row[0]} for row in conn.execute(
+                'SELECT id FROM workflow_source_records ORDER BY filename,row_index,id')] \
+                if workflow.has_table(conn, 'workflow_source_records') else None
+            parse_failed = None
+            parse_failed_complete = False
+            if workflow.has_table(conn, 'workflow_import_batch_meta'):
+                meta = [row[0] for row in conn.execute(
+                    'SELECT parse_failed_count FROM workflow_import_batch_meta')]
+                if meta and all(value is not None for value in meta):
+                    parse_failed = int(sum(meta))
+                    parse_failed_complete = True
+            withdrawn_rows = []
+            if workflow.has_table(conn, 'workflow_import_occurrences'):
+                withdrawn_rows = [dict(row) for row in conn.execute(
+                    '''SELECT occurrence_id,record_id,disposition,disposition_reason
+                       FROM workflow_import_occurrences
+                       WHERE disposition IN ('withdrawn','purged')
+                       ORDER BY batch_id,file_index,row_index''')]
+            retrieval_rows = []
+            if workflow.has_table(conn, 'review_report_retrieval'):
+                retrieval_rows = [tuple(row) for row in conn.execute(
+                    'SELECT report_id,status FROM review_report_retrieval '
+                    'ORDER BY report_id')]
     except sqlite3.DatabaseError as exc:
         # S4：task_metrics 端点无局部兜底——connect/has_table/只读查询的
         # sqlite 族故障收敛为 typed 503，不再逃逸全局通用 500。
@@ -294,11 +758,25 @@ def summary(ctx, mode: str, runtime=None) -> dict:
     # 以及由 second→included 派生的 reports_of_included_studies / studies_included。
     # 归档键读失败 → 503（D1-32），不静默放行。
     archived_owner = _archived_owner_keys(ctx)
+    if simulate:
+        archived_owner = set(archived_owner)
+        archived_owner |= {str(key) for key in (simulate.get('archive_add') or ())}
+        archived_owner -= {str(key) for key in (simulate.get('archive_remove') or ())}
+        if simulate.get('withdrawn_add'):
+            withdrawn_rows = list(withdrawn_rows) + list(simulate['withdrawn_add'])
+        if simulate.get('withdrawn_remove'):
+            drop = {str(item) for item in simulate['withdrawn_remove']}
+            withdrawn_rows = [row for row in withdrawn_rows
+                              if str(row['occurrence_id']) not in drop]
     sought -= archived_owner
     second = {k:v for k,v in second.items() if k in sought}
     included = {k for k,v in second.items() if v['decision']=='include'}
     full_pending = sum(v['decision']=='maybe' for v in second.values())
-    ready = len(first)==len(active_keys) and not first_unresolved and not second_unresolved and not full_pending and sought <= set(second)
+    # D1-72 / §3.3c：已归档报告不计入任何「当前」数字（初筛/排除/待评估……）。
+    first_live = {k: v for k, v in first.items() if k not in archived_owner}
+    active_live = active_keys - archived_owner
+    ready = (len(first_live)==len(active_live) and not first_unresolved
+             and not second_unresolved and not full_pending and sought <= set(second))
     warnings = []
     if not complete_provenance: warnings.append('Original import counts need confirmation for legacy records.')
     if unidentified: warnings.append('Confirm source types before applying identification counts.')
@@ -326,8 +804,8 @@ def summary(ctx, mode: str, runtime=None) -> dict:
               # R2/R3 error（导出被阻断，实测 records_screened=2 vs
               # identified_rows_db=1）。任务页与 CLI 的跨口径对齐（CLI 计
               # 全部决策行）属产品仲裁项，见 r7 指示文档 F9 条目。
-              'records_screened': len(db_keys & set(first)),
-              'records_excluded_screening': sum(v['decision']=='exclude' for k,v in first.items() if k in db_keys),
+              'records_screened': len(db_keys & set(first_live)),
+              'records_excluded_screening': sum(v['decision']=='exclude' for k,v in first_live.items() if k in db_keys),
               'reports_sought_db': len(sought & db_keys), 'reports_sought_other': len(sought & other_keys),
               'reports_assessed_db': len(set(second) & db_keys), 'reports_assessed_other': len(set(second) & other_keys),
               'reports_of_included_studies': len(included) if ready else None,
@@ -336,15 +814,17 @@ def summary(ctx, mode: str, runtime=None) -> dict:
               'reports_not_retrieved_other': None}
     # D1-13 / B3b-2 §3.6：可判定的覆盖标志（B4 的 cells 据此给 certain）。
     payload_extra = {'reports_not_retrieved_certain': not_retrieved_certain}
-    for field,rows,scope in [('screening_exclusion_reasons',first,db_keys),('exclusion_reasons_db',second,db_keys),('exclusion_reasons_other',second,other_keys)]:
+    for field,rows,scope in [('screening_exclusion_reasons',first_live,db_keys),('exclusion_reasons_db',second,db_keys),('exclusion_reasons_other',second,other_keys)]:
         tally = Counter(v.get('exclusion_reason','').strip() for k,v in rows.items() if k in scope and v['decision']=='exclude')
         fields[field] = [{'reason':reason,'n':n} for reason,n in tally.items() if reason]
         if tally.get(''): warnings.append('Some exclusion reasons need confirmation.')
     if fields['studies_included'] is None: warnings.append('Enter a study count or confirm study grouping.')
     payload = {'fields': fields, 'warnings': list(dict.fromkeys(warnings)), 'task_kind':ctx.task_kind,
             'mode':mode, 'version':workflow.settings(ctx.owner_db)['version'], 'complete':ready,
-            'pending':{'unscreened':len(active_keys-set(first)), 'team_unresolved':first_unresolved+second_unresolved,
-                       'fulltext_unresolved':full_pending, 'staged_records':sum(r['state']=='staged' for r in originals)},
+            'pending':{'unscreened':len(active_live-set(first_live)),
+                       'team_unresolved':first_unresolved+second_unresolved,
+                       'fulltext_unresolved':full_pending,
+                       'staged_records':len(staged_records)},
             'sources':list(catalog.values()), 'coverage_complete':complete_provenance and not unidentified,
             **payload_extra}
     if team_projection is not None:
@@ -356,17 +836,280 @@ def summary(ctx, mode: str, runtime=None) -> dict:
             'roster_required': list(team_projection['roster']['required']),
             'completion_required_uids': list(
                 team_projection['roster']['completion_required_uids'])}
+    # ------------------------------------------------------------------
+    # B4a：逐格 / 问题 / 状态 / 快照引用
+    # ------------------------------------------------------------------
+    cells = _derive_cells(
+        fields=fields, db_rows=db_rows, other_rows=other_rows, active=active,
+        catalog=catalog, articles=articles, active_keys=active_keys,
+        db_keys=db_keys, other_keys=other_keys, first=first, second=second,
+        sought=sought, included=included, group_links=group_links,
+        archived=archived_owner, not_retrieved=not_retrieved,
+        not_retrieved_certain=not_retrieved_certain, ready=ready,
+        complete_provenance=complete_provenance, unidentified=unidentified,
+        staged_records=staged_records, withdrawn_rows=withdrawn_rows,
+        parsed_rows=parsed_rows, parse_failed=parse_failed,
+        parse_failed_complete=parse_failed_complete,
+        retrieval_rows=retrieval_rows)
+    # 人工核准：本次请求显式给出的 manual_cells 优先；否则沿用最近一次冻结
+    # 里的人工值（可追溯：basis 记录了理由、确认人与所依据的 context_version）。
+    if manual_cells is None:
+        manual_cells = _latest_manual_cells(ctx, mode)
+    if manual_cells:
+        try:
+            cells = _apply_manual(cells, manual_cells)
+        except HTTPException:
+            cells = cells
+    cells.append(_difference_cell(cells))
+    issues: list[dict] = []
+    by_id = {cell['cell_id']: cell for cell in cells}
+    if not ready:
+        issues.append(_issue('screening_incomplete', 'block',
+                             pending=payload['pending']))
+    if unidentified:
+        issues.append(_issue('source_type_unknown', 'warn',
+                             sources=[row['source_id'] for row in active
+                                      if not catalog.get(row['source_id'], {}).get('source_type')][:20]))
+    if not complete_provenance:
+        issues.append(_issue('provenance_incomplete', 'warn',
+                             missing=sorted(active_keys - represented)[:20]))
+    pending_grouping = sorted(key for key in included if key not in group_links)
+    if pending_grouping:
+        issues.append(_issue('included_study_pending_confirmation', 'warn',
+                             report_ids=pending_grouping[:20],
+                             count=len(pending_grouping)))
+    if not_retrieved is None:
+        issues.append(_issue('not_retrieved_not_recorded', 'info',
+                             sought=len(sought)))
+    if parse_failed is None:
+        issues.append(_issue('parse_failed_unknown', 'info'))
+    for cell_id in MANUAL_CELLS:
+        if by_id.get(cell_id, {}).get('value') is None:
+            issues.append(_issue('manual_value_missing', 'info', cell_id=cell_id))
+    if team_projection is not None:
+        counts_team = team_projection['counts']
+        if counts_team.get('unavailable'):
+            issues.append(_issue('library_unavailable', 'warn',
+                                 count=counts_team['unavailable']))
+        if counts_team.get('partial'):
+            issues.append(_issue('team_partial_completion', 'warn',
+                                 count=counts_team['partial']))
+    if not_retrieved is not None and not not_retrieved_certain:
+        issues.append(_issue('retrieval_coverage_incomplete', 'warn',
+                             scope=len(sought)))
+    tentative = []
+    if unidentified or not complete_provenance:
+        tentative.append('identification')
+    if not_retrieved is not None and not not_retrieved_certain:
+        tentative.append('retrieval')
+    if team_projection is not None and (team_projection['counts'].get('partial')
+                                       or team_projection['counts'].get('unavailable')):
+        tentative.append('team')
+    study_ids = sorted({sid for key in included
+                        for sid in group_links.get(key, ())}) \
+        if ready and included <= set(group_links) else None
+    report_ids = sorted(included) if ready else None
+    # 冻结后数据变过 → requires_review：与最近一次同模式冻结逐格比对。
+    latest = _latest_snapshot_cells(ctx, mode)
+    cells_public = _public_cells(cells)
+    latest_matches = bool(latest) and (
+        _cells_fingerprint(latest.get('cells') or []) == _cells_fingerprint(cells_public)
+        and (latest.get('study_ids') or []) == (study_ids or [])
+        and (latest.get('report_ids') or []) == (report_ids or []))
+    review_status = _review_status(
+        cells, pending=payload['pending'], ready=ready, tentative=tentative,
+        latest_matches=latest_matches, has_latest=bool(latest))
+    snapshot_id = latest.get('snapshot_id') if (latest and latest_matches) else None
+    if review_status != 'current':
+        # 「current」是冻结后的确认态；未冻结/有差异时快照引用如实为空。
+        snapshot_id = None if review_status != 'current' else snapshot_id
+    try:
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            token = _context_token(conn, ctx)
+    except sqlite3.DatabaseError as exc:
+        raise _storage_unavailable(exc) from exc
+    payload['context_version'] = token
+    payload['snapshot_id'] = snapshot_id
+    payload['review_status'] = review_status
+    payload['cells'] = _public_cells(cells)
+    payload['issues'] = issues
+    payload['study_ids'] = study_ids
+    payload['report_ids'] = report_ids
+    if with_items:
+        payload['_cell_items'] = {cell['cell_id']: list(cell.get('_items') or [])
+                                  for cell in cells}
     return payload
 
 
+def _context_token(conn, ctx) -> str | None:
+    """沿用更正命令的同一个不透明读版本（只读；不另造）。
+
+    旧直调方（``SimpleNamespace(owner_db=…, actor_db=…, task_kind=…,
+    can_manage=…)``，如既有口径回归用例）没有 ``info``：此时无任务目录可算
+    读版本，如实给 ``null``（不伪造版本、也不 500）。
+    """
+    from coscreen import review_corrections as corrections
+    info = getattr(ctx, 'info', None)
+    task_dir = getattr(info, 'dir', None)
+    if task_dir is None:
+        return None
+    return corrections.context_version(conn, task_dir, ctx.owner_db)['token']
+
+
+def _reconcilable(payload: dict) -> bool:
+    """可冻结：没有 ``block`` 级问题，必填格都有数且确定。"""
+    if any(issue['severity'] == 'block' for issue in payload.get('issues') or []):
+        return False
+    by_id = {cell['cell_id']: cell for cell in payload.get('cells') or []}
+    for cell_id in MANDATORY_CELLS:
+        if not _cell_known(by_id.get(cell_id)):
+            return False
+        if not by_id[cell_id]['certain'] and by_id[cell_id]['value'] is not None:
+            return False
+    return True
+
+
+def _blockers(payload: dict) -> list[dict]:
+    """冻结被拒时的待处理事项（逐项可机读）。"""
+    by_id = {cell['cell_id']: cell for cell in payload.get('cells') or []}
+    blockers = [{'code': issue['code'], 'severity': issue['severity'],
+                 'params': issue.get('params') or {}}
+                for issue in payload.get('issues') or []
+                if issue['severity'] in ('block', 'warn')]
+    for cell_id in MANDATORY_CELLS:
+        cell = by_id.get(cell_id)
+        if not _cell_known(cell):
+            blockers.append({'code': 'cell_unknown', 'severity': 'block',
+                             'params': {'cell_id': cell_id}})
+            continue
+        if not cell['certain'] and cell['value'] is not None:
+            blockers.append({'code': 'cell_uncertain', 'severity': 'warn',
+                             'params': {'cell_id': cell_id,
+                                        'issue_codes': cell['issue_codes']}})
+    return blockers
+
+
+# ---------------------------------------------------------------------------
+# 端点
+# ---------------------------------------------------------------------------
+
+class SnapshotBody(BaseModel):
+    """冻结请求（契约 §1 ``POST prisma-metrics/snapshots``）。"""
+    model_config = ConfigDict(extra='forbid')
+    context_version: str = Field(min_length=1, max_length=256)
+    mode: Literal['reviewer', 'team'] = 'reviewer'
+    manual_cells: list[dict] = Field(default_factory=list, max_length=200)
+
+
+class ManualCell(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    cell_id: str = Field(min_length=1, max_length=64)
+    value: int = Field(ge=0)
+    basis: str = Field(min_length=1, max_length=2000)
+
+
+def _validate_manual_cells(items) -> list[dict]:
+    cleaned = []
+    for raw in items or []:
+        try:
+            cell = ManualCell(**raw)
+        except Exception as exc:  # pydantic ValidationError → 422
+            raise HTTPException(422, {'code': 'invalid_command',
+                                      'params': {'field': 'manual_cells'}}) from exc
+        cleaned.append(cell.model_dump())
+    return cleaned
+
+
+def _encode_cursor(payload: dict) -> str:
+    import base64
+    raw = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+
+
+def _decode_cursor(value: str) -> dict:
+    import base64
+    padding = '=' * (-len(value) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(value + padding))
+    except (ValueError, TypeError, UnicodeDecodeError) as exc:
+        raise HTTPException(422, {'code': 'invalid_command',
+                                  'params': {'field': 'cursor'}}) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(422, {'code': 'invalid_command',
+                                  'params': {'field': 'cursor'}})
+    return payload
+
+
+def _query_value(value, kind, default):
+    """直调端点（不经 FastAPI 解析）时把 ``Query(...)`` 占位还原为缺省值。
+
+    既有回归用例直接调用 endpoint 函数（零 HTTP 层），未传的参数拿到的是
+    FastAPI 的 ``Query`` 对象而不是它的缺省值；这里统一还原，避免把占位对象
+    当成「指定了该参数」。
+    """
+    return value if isinstance(value, kind) else default
+
+
 def register_prisma_task_metrics(app, require_user):
+    runtime = app.state.review_workflow
+
+    def _context(task_id, user):
+        ctx = runtime.context(task_id, user)
+        with runtime.lock(ctx.info.task_id):
+            try:
+                snapshots.migrate(ctx.owner_db)
+            except sqlite3.DatabaseError as exc:
+                raise _storage_unavailable(exc) from exc
+        return ctx
+
+    def _require_freeze(ctx, user):
+        """冻结权限：属主或相应裁决权；只读/降级 → 409 ``task_read_only``。"""
+        if ctx.info.degraded:
+            raise HTTPException(409, {'code': 'task_read_only', 'params': {}})
+        from coscreen import task_collaboration as collab
+        if ctx.task_kind == 'team':
+            try:
+                allowed = collab.authorize_team_action(
+                    ctx.collaboration_db, user['user_id'], 'consensus:write',
+                    task_id=ctx.info.task_id)
+            except collab.TeamRoleGateError as exc:
+                raise HTTPException(exc.status, {
+                    'error_code': exc.code, 'message_key': exc.message_key,
+                    'params': exc.params, 'details': str(exc),
+                    'message': str(exc)}) from exc
+            if not allowed:
+                raise HTTPException(403, {'code': 'forbidden', 'params': {}})
+            policy = workflow.settings(ctx.owner_db)
+            if any(policy['stages'][stage]['mode'] != 'paused'
+                   for stage in ('screen', 'fulltext', 'coding')):
+                raise HTTPException(409, {'code': 'stage_locked', 'params': {}})
+        elif not ctx.can_manage:
+            raise HTTPException(403, {'code': 'forbidden', 'params': {}})
+
     @app.get('/api/tasks/{task_id}/prisma-metrics/records')
-    def metric_records(task_id: str, mode: Literal['reviewer','team']='reviewer', user: dict=Depends(require_user)):
+    def metric_records(task_id: str, mode: Literal['reviewer','team']='reviewer',
+                       snapshot_id: str | None = Query(default=None, max_length=128),
+                       cell_id: str | None = Query(default=None, max_length=64),
+                       limit: int = Query(default=50, ge=1, le=100),
+                       cursor: str | None = Query(default=None),
+                       user: dict=Depends(require_user)):
         runtime=app.state.review_workflow
         # R6-C3（复审扫尾）：锁键用规范 task_id（尾点别名不得分键）
         task_id=runtime.task_lookup(task_id).task_id
+        # 既有回归用例直调本函数（零 HTTP 层）：未传参数拿到 Query 占位对象，
+        # 统一还原为缺省值（缺省即 CSV 模式、无快照、无游标）。
+        snapshot_id = _query_value(snapshot_id, str, None)
+        cell_id = _query_value(cell_id, str, None)
+        limit = _query_value(limit, int, 50)
+        cursor = _query_value(cursor, str, None)
         with runtime.lock(task_id):
             ctx=runtime.context(task_id,user)
+            # B4a：``cell_id`` 给定时走 JSON 分页（冻结快照或当前派生的清单）；
+            # 否则保持既有 CSV 导出模式（逐字节不变）。
+            if cell_id is not None:
+                return _records_json(runtime, ctx, user, mode=mode,
+                                     cell_id=cell_id, snapshot_id=snapshot_id,
+                                     limit=limit, cursor=cursor)
             if mode == 'team' and ctx.task_kind == 'team':
                 # P22：records 的 team 投影（初始/全文两列=当前团队结论；
                 # 来源坏键空结论＋unavailable 计数，不伪空排除）。N4：
@@ -409,11 +1152,218 @@ def register_prisma_task_metrics(app, require_user):
                 raise _storage_unavailable(exc) from exc
             return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':'attachment; filename="prisma-task-records.csv"','Cache-Control':'no-store'})
 
+    def _records_json(runtime, ctx, user, *, mode, cell_id, snapshot_id, limit, cursor):
+        """``GET prisma-metrics/records?cell_id=``：某格计入了哪些对象。"""
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                if snapshot_id is not None:
+                    frozen = snapshots.load_snapshot(conn, snapshot_id)
+                    if frozen is None:
+                        raise HTTPException(404, {'code': 'not_found',
+                                                  'params': {'snapshot_id': snapshot_id}})
+                    if frozen.get('mode') != mode:
+                        raise HTTPException(404, {'code': 'not_found',
+                                                  'params': {'snapshot_id': snapshot_id}})
+                    if not frozen.get('cells'):
+                        raise HTTPException(409, {'code': 'snapshot_expired',
+                                                  'params': {'snapshot_id': snapshot_id}})
+                token = _context_token(conn, ctx)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
+        if mode == 'team' and ctx.task_kind == 'team':
+            # 团队任务的 PRISMA 数字（含冻结快照）沿用同一道读门。
+            _require_team_read(ctx)
+        if snapshot_id is not None:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                cells = [cell['cell_id'] for cell in frozen.get('cells') or []]
+                if cell_id not in cells:
+                    raise HTTPException(404, {'code': 'not_found',
+                                              'params': {'cell_id': cell_id}})
+                after_seq = _cursor_seq(cursor, token, mode, cell_id, snapshot_id)
+                items, next_seq = snapshots.records_for_cell(
+                    conn, snapshot_id, cell_id, after_seq=after_seq, limit=limit)
+            next_cursor = None
+            if next_seq is not None:
+                next_cursor = _encode_cursor({
+                    'v': token, 'm': mode, 'c': cell_id, 's': snapshot_id,
+                    'n': next_seq})
+            return {'snapshot_id': snapshot_id, 'items': items,
+                    'next_cursor': next_cursor}
+        # 当前（未冻结）派生：按同一批事实现算清单；游标绑定 context_version。
+        payload = summary(ctx, mode, runtime=runtime, with_items=True)
+        items_by_cell = payload.pop('_cell_items', {})
+        if cell_id not in {cell['cell_id'] for cell in payload['cells']}:
+            raise HTTPException(404, {'code': 'not_found',
+                                      'params': {'cell_id': cell_id}})
+        after_seq = _cursor_seq(cursor, token, mode, cell_id, None)
+        all_items = items_by_cell.get(cell_id) or []
+        window = all_items[after_seq:after_seq + limit]
+        next_cursor = None
+        if after_seq + limit < len(all_items):
+            next_cursor = _encode_cursor({
+                'v': token, 'm': mode, 'c': cell_id, 's': None,
+                'n': after_seq + limit})
+        return {'snapshot_id': None,
+                'items': [_public_record_item(item) for item in window],
+                'next_cursor': next_cursor}
+
+    def _public_record_item(item: dict) -> dict:
+        return {'cell_id': item.get('cell_id', ''),
+                'object_kind': item['object_kind'],
+                'object_id': item['object_id'],
+                'record_id': item['object_id'] if item['object_kind'] == 'record' else None,
+                'occurrence_id': item['object_id'] if item['object_kind'] == 'occurrence' else None,
+                'report_id': item['object_id'] if item['object_kind'] == 'report' else None,
+                'study_id': item['object_id'] if item['object_kind'] == 'study' else None,
+                'reason': item.get('reason') or '',
+                'counted': bool(item.get('counted', 1))}
+
+    def _cursor_seq(cursor, token, mode, cell_id, snapshot_id) -> int:
+        if not cursor:
+            return 0
+        payload = _decode_cursor(cursor)
+        if (payload.get('v') != token or payload.get('m') != mode
+                or payload.get('c') != cell_id
+                or payload.get('s') != snapshot_id):
+            raise HTTPException(409, {'code': 'stale_cursor',
+                                      'params': {'context_version': token}})
+        try:
+            return int(payload['n'])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(422, {'code': 'invalid_command',
+                                      'params': {'field': 'cursor'}}) from exc
+
+    def _require_team_read(ctx):
+        if not ctx.can_manage and not task_collaboration.has_team_action_role(
+                ctx.collaboration_db, user_id=ctx.user['user_id'],
+                action='coding:read_all', task_id=ctx.info.task_id):
+            raise HTTPException(403, 'Team PRISMA metrics require the task owner or Adjudicator.')
+
     @app.get('/api/tasks/{task_id}/prisma-metrics')
-    def task_metrics(task_id: str, mode: Literal['reviewer','team']='reviewer', user: dict=Depends(require_user)):
+    def task_metrics(task_id: str, mode: Literal['reviewer','team']='reviewer',
+                     snapshot_id: str | None = Query(default=None, max_length=128),
+                     user: dict=Depends(require_user)):
         runtime=app.state.review_workflow
         # R6-C3（复审扫尾）：锁键用规范 task_id（尾点别名不得分键）
         task_id=runtime.task_lookup(task_id).task_id
+        snapshot_id = _query_value(snapshot_id, str, None)
         with runtime.lock(task_id):
             ctx=runtime.context(task_id,user)
+            if snapshot_id is not None:
+                return _frozen_metrics(ctx, user, mode, snapshot_id)
             return summary(ctx,mode,runtime=runtime)
+
+    def _frozen_metrics(ctx, user, mode, snapshot_id):
+        """``GET ?snapshot_id=``：只读该快照，绝不悄悄换成当前版本。"""
+        if mode == 'team' and ctx.task_kind == 'team':
+            _require_team_read(ctx)
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                frozen = snapshots.load_snapshot(conn, snapshot_id)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
+        if frozen is None:
+            raise HTTPException(404, {'code': 'not_found',
+                                      'params': {'snapshot_id': snapshot_id}})
+        if frozen.get('mode') != mode:
+            raise HTTPException(404, {'code': 'not_found',
+                                      'params': {'snapshot_id': snapshot_id}})
+        if not frozen.get('cells'):
+            # 快照行缺逐格（残缺/不可重现）：明确告诉调用方换一版，不换当前值。
+            raise HTTPException(409, {'code': 'snapshot_expired',
+                                      'params': {'snapshot_id': snapshot_id}})
+        frozen['snapshot_id'] = snapshot_id
+        return frozen
+
+    @app.post('/api/tasks/{task_id}/prisma-metrics/snapshots')
+    def freeze_snapshot(task_id: str, body: SnapshotBody,
+                        response: Response,
+                        idempotency_key: str | None = Header(
+                            default=None, alias='Idempotency-Key', max_length=200),
+                        user: dict = Depends(require_user)):
+        runtime = app.state.review_workflow
+        task_id = runtime.task_lookup(task_id).task_id
+        if not idempotency_key:
+            raise HTTPException(422, {'code': 'invalid_command',
+                                      'params': {'field': 'Idempotency-Key'}})
+        from coscreen import review_corrections as corrections
+        manual = _validate_manual_cells(body.manual_cells)
+        for item in manual:
+            if item['cell_id'] not in MANUAL_CELLS and item['cell_id'] not in MANDATORY_CELLS:
+                raise HTTPException(422, {'code': 'invalid_command',
+                                          'params': {'field': 'manual_cells',
+                                                     'cell_id': item['cell_id']}})
+        request_sha = corrections.canonical_request(
+            {'context_version': body.context_version, 'mode': body.mode,
+             'manual_cells': manual})
+        ctx = _context(task_id, user)
+        _require_freeze(ctx, user)
+        # 幂等重放：同一主体 + 同键 + 同规范请求 → 同一快照对象。
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            existing = corrections.operation_by_key(
+                conn, str(user['user_id']), idempotency_key)
+        if existing is not None:
+            if (str(existing['task_id']) != str(ctx.info.task_id)
+                    or str(existing['kind']) != 'prisma_snapshot'
+                    or existing['request_sha256'] != request_sha):
+                raise HTTPException(409, {'code': 'idempotency_conflict',
+                                          'params': {}})
+            keys = existing.keys()
+            stored = json.loads((existing['result_json'] if 'result_json' in keys
+                                 else '{}') or '{}')
+            return stored or {'snapshot_id': None}
+        # 写窗口：与更正命令同一把 canonical 任务锁（不套用筛选职责闸门——
+        # 团队裁决者可能不是在编筛员；权限已由 ``_require_freeze`` 校验）。
+        with runtime.lock(task_id):
+            fresh = _context(task_id, user)
+            _require_freeze(fresh, user)
+            try:
+                with closing(workflow.connect(fresh.owner_db)) as conn, conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    current = _context_token(conn, fresh)
+                    if current != body.context_version:
+                        raise HTTPException(409, {'code': 'stale_preview',
+                                                  'params': {'context_version': current}})
+                    payload = summary(fresh, body.mode, runtime=runtime,
+                                      with_items=True, manual_cells=manual)
+                    if payload['context_version'] != body.context_version:
+                        raise HTTPException(409, {
+                            'code': 'stale_preview',
+                            'params': {'context_version': payload['context_version']}})
+                    if not _reconcilable(payload):
+                        raise HTTPException(409, {
+                            'code': 'snapshot_requires_review',
+                            'params': {'blockers': _blockers(payload),
+                                       'review_status': payload['review_status']}})
+                    snapshot_id = snapshots.new_snapshot_id()
+                    frozen = {key: value for key, value in payload.items()
+                              if key != '_cell_items'}
+                    frozen['snapshot_id'] = snapshot_id
+                    frozen['review_status'] = 'current'
+                    # 冻结写入要带每格的清单（落 prisma_snapshot_records）；
+                    # 回执与回读给公开形状（cells 不含内部 _items）。
+                    internal = [{**cell,
+                                 '_items': list((payload.get('_cell_items') or {})
+                                                .get(cell['cell_id']) or [])}
+                                for cell in frozen['cells']]
+                    try:
+                        snapshots.insert_snapshot(
+                            conn, snapshot_id=snapshot_id,
+                            context_version=body.context_version,
+                            mode=body.mode, review_status='current',
+                            metrics={**frozen, 'cells': internal},
+                            created_by=str(user['user_id']))
+                        corrections.record_operation_result(
+                            conn, task_id=str(fresh.info.task_id),
+                            actor_id=str(user['user_id']), kind='prisma_snapshot',
+                            idempotency_key=idempotency_key,
+                            request_sha256=request_sha,
+                            context=body.context_version,
+                            counts={'cells': len(frozen['cells'])},
+                            receipt=frozen, invalidate=('prisma',))
+                    except sqlite3.IntegrityError as exc:
+                        raise HTTPException(409, {
+                            'code': 'idempotency_conflict', 'params': {}}) from exc
+                return frozen
+            except sqlite3.DatabaseError as exc:
+                raise _storage_unavailable(exc) from exc

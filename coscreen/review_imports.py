@@ -228,6 +228,12 @@ def migrate(db: str | Path) -> None:
         correction_missing = corrections.missing_versions(db)
         if correction_missing:
             corrections.prepare_backups(db, correction_missing)
+        # IRL-1 B4a：版本 16 的 PRISMA 快照表同属属主库，走同一条有序迁移链
+        # （同备份口径：可验证才复用，临时名校验后原子替换）。
+        from coscreen import review_prisma_snapshots as prisma_snapshots
+        snapshot_missing = prisma_snapshots.missing_versions(db)
+        if snapshot_missing:
+            prisma_snapshots.prepare_backup(db)
         with closing(workflow.connect_for_initial_migration(db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             # v9 先建本模块 8 张表：v10 的 occurrence/meta 旁表以它们为外键。
@@ -238,6 +244,7 @@ def migrate(db: str | Path) -> None:
                 conn.execute('INSERT INTO workflow_migrations VALUES(?,?)', (MIGRATION_VERSION, now()))
             identity.apply_versions(conn, missing)
             corrections.apply_versions(conn, correction_missing)
+            prisma_snapshots.apply_versions(conn, snapshot_missing)
     except sqlite3.DatabaseError as exc:
         raise StorageUnavailable('import review storage unavailable: %s' % exc) from exc
 
