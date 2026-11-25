@@ -1,0 +1,1001 @@
+# 逐用例对照：基线 3083689 vs 集成分支
+
+- 基线文件: `D:/rf-irl-scratch/base/full-logs/base-3083689.junit.xml`（提交 `3083689`）
+- 集成文件: `D:/rf-irl-scratch/int/final/final.junit.xml`（集成分支 `c62654a`，八步第 1 步整目录单进程）
+- 基线合计（去重用例键）: {'passed': 4973, 'skipped': 10, 'failure': 1} (共 4984 个键)
+- 集成合计（去重用例键）: {'passed': 5756, 'skipped': 12, 'failure': 1} (共 5769 个键)
+- 同名重复键: 基线 0 / 集成 0
+
+## 1) 新增用例: 785
+
+- `ActiveViewMatrixRegression`: 1
+- `ArchiveAlignmentTests`: 2
+- `ArchiveFieldAlignmentTests`: 1
+- `AttemptDateTests`: 3
+- `AwaitingConsistencyTests`: 1
+- `BaselineOutputTests`: 1
+- `BatchClassificationScalingTests`: 1
+- `BundleContractTests`: 8
+- `BundlePrivacyScanTests`: 1
+- `CaliberFieldTests`: 1
+- `CapabilitiesContractPins`: 37
+- `CatalogueArchivedTests`: 1
+- `Combo1OrderIndependentTests`: 2
+- `Combo2WithdrawKeepsSourceTests`: 2
+- `Combo3SplitStaleReplayTests`: 1
+- `Combo4TeamUnresolvedBlocksFinalTests`: 1
+- `CommandTests`: 14
+- `CompositeLayoutOverlongKeyTests`: 1
+- `CompositePackageTests`: 3
+- `ConflictPins`: 1
+- `ConflictTests`: 1
+- `ContentClassBoundaryTests`: 7
+- `ContextVersionParameterizedTests`: 5
+- `CorruptMigrationVersionTests`: 1
+- `CoverageRegression`: 4
+- `CrossLibraryMarkingTests`: 3
+- `CurrentExportTests`: 1
+- `CursorBindingTests`: 1
+- `DeterministicZipTests`: 8
+- `DigestContentSensitivityTests`: 7
+- `DigestDeepEditTests`: 4
+- `DraftMarkerTests`: 4
+- `DuplicatesTwoBranchTests`: 1
+- `EntryMatrixTests`: 6
+- `EquivalenceTests`: 4
+- `EvidencePins`: 4
+- `ExceptionNarrowingTests`: 1
+- `ExportPins`: 2
+- `FailARegression`: 1
+- `FailBRegression`: 2
+- `FailCRegression`: 2
+- `FailDRegression`: 3
+- `FieldProvenanceTests`: 29
+- `FigureCellsTests`: 5
+- `FingerprintValueTests`: 1
+- `FlowArithmeticTests`: 11
+- `FourthOutputTests`: 1
+- `FullExportPins`: 3
+- `FullTextDispositionFallbackTests`: 1
+- `GradeAffectedRowTests`: 2
+- `GuardEndpointMatrixTests`: 5
+- `GuardHttpTests`: 11
+- `GuardUnitTests`: 13
+- `GuidanceTextTests`: 3
+- `HandoffSeedTests`: 22
+- `HoldForReplacementTests`: 1
+- `HttpMigrationTests`: 2
+- `ImportEntries`: 5
+- `ImportIdentityTests`: 9
+- `ImportReceiptTests`: 1
+- `IncludedSetAlignmentTests`: 6
+- `IncludedSetCaliberTimepointTests`: 1
+- `IncompleteExportPins`: 5
+- `InvalidVersionFieldTests`: 2
+- `JointReproductionTests`: 6
+- `L02L04L07EffectConflictTests`: 1
+- `L02TwoReportsOneStudyTests`: 1
+- `L03CompanionTests`: 2
+- `L05SampleScopeTests`: 3
+- `L07RetrievalMarkingTests`: 1
+- `LegacyContextVersionTests`: 4
+- `LegacyOnlyPackageTests`: 1
+- `LintApiPins`: 6
+- `LintPureFunctionPins`: 16
+- `ListStudiesConnectionTests`: 2
+- `MarkingPinTests`: 2
+- `MatrixScenarioTests`: 8
+- `MemberRunReviewGateTests`: 6
+- `Migration18IdempotencyTests`: 1
+- `MigrationAndCellInvariantTests`: 2
+- `MigrationTests`: 5
+- `MigrationUnitTests`: 14
+- `MojibakeGateTests`: 2
+- `MutationGuardTests`: 4
+- `Nc1Regression`: 2
+- `Nf2bRegression`: 1
+- `NoScreeningWritesPins`: 1
+- `NpRegression`: 2
+- `Nr1Regression`: 1
+- `Ns1Regression`: 1
+- `OriginalsStateTests`: 3
+- `OtherSourceDuplicateTests`: 1
+- `OwnerUnresolvableTests`: 3
+- `P01IdentificationChainTests`: 2
+- `P02CorrectionDispositionTests`: 1
+- `P03MixedSourcesAndUnknownTests`: 2
+- `P04P05P08PackageRoundtripTests`: 1
+- `P04UpdateReviewTests`: 1
+- `P06UnknownVsZeroTests`: 3
+- `P07DtaTemplateCompatibilityTests`: 1
+- `PackageSnapshotHeaderTests`: 2
+- `PermissionsAndArchiveTests`: 3
+- `PersonalRoleGatePinTests`: 1
+- `PreflightMatchesManifestTests`: 1
+- `PressPins`: 27
+- `PreviewCellValuesShapeTests`: 4
+- `PreviewDetailsGateTests`: 9
+- `PrismaMultimapTests`: 3
+- `PrismaWizardBehaviourTests`: 3
+- `PrismaWizardSourceContractTests`: 7
+- `PurgeCascadeTests`: 3
+- `ReadOnlyTests`: 1
+- `ReasonStorageUnitTests`: 3
+- `ReceiptMarkingShapeTests`: 2
+- `ReceiptProgressTests`: 2
+- `RecordsEndpointTests`: 4
+- `ReproductionApiTests`: 28
+- `ReviewRegressionTests`: 12
+- `ReviewStatusRuleTests`: 2
+- `RevisionPins`: 4
+- `RoundtripAndGateTests`: 6
+- `RunReviewIdempotencyTests`: 3
+- `RunReviewStatusFaultTests`: 3
+- `RunReviewTests`: 11
+- `S01ArchiveAlignmentTests`: 1
+- `S01RetrievalTests`: 5
+- `SameSecondRewritePinTests`: 2
+- `SameSnapshotExportTests`: 3
+- `SaveStudyArchiveTests`: 1
+- `SaveStudyLinksOmissionTests`: 3
+- `ScopeReconcilerTests`: 1
+- `ScopeTests`: 4
+- `ScreeningTotalTests`: 1
+- `SearchRunBindingTests`: 1
+- `SecondOutputTests`: 1
+- `ShapeGranularityTests`: 5
+- `SnapshotIdempotencyTests`: 4
+- `SnapshotPrivacyTests`: 1
+- `SnapshotProbeParityTests`: 1
+- `SnapshotStabilityTests`: 3
+- `SnapshotStoreFaultTests`: 1
+- `SoloActiveViewTests`: 1
+- `SoloFaultInjectionTests`: 2
+- `StagedRecordsDraftTests`: 1
+- `StagedRowWithdrawalTests`: 1
+- `StopCertificateTests`: 1
+- `StrongEvidenceIdentityPins`: 12
+- `StudyLinkCommandTests`: 3
+- `StudyLinkTests`: 4
+- `SupportLevelTests`: 11
+- `TaskPackageSnapshotTests`: 2
+- `TeamActiveViewTests`: 1
+- `TeamCorrectionTests`: 4
+- `TeamDecisionPermissionsTests`: 3
+- `TeamExportTests`: 3
+- `TeamFieldProvenanceTests`: 3
+- `TeamGuardEndpointMatrixTests`: 1
+- `TeamGuardTests`: 3
+- `TeamModeTests`: 1
+- `TeamPermissionTests`: 4
+- `TeamRemediationTests`: 4
+- `TeamReviewMarkingTests`: 2
+- `TeamStudyCommandTests`: 4
+- `TeamTraceCurrentProgressTests`: 1
+- `TermsPins`: 23
+- `TestAcceptanceMatrix`: 8
+- `TestDriverValuesParticipateInJudgment`: 3
+- `TestEvidenceWrite`: 1
+- `TestHarnessNeverFakesGreen`: 5
+- `TestIndependentRComparison`: 11
+- `TestOfflineRRun`: 1
+- `TestPMPredictionIntervalMargin`: 1
+- `TestRScriptParses`: 1
+- `TestRebuildBundleStructure`: 3
+- `TestRouteRegistration`: 5
+- `TestSpecContract`: 2
+- `TestTemplateIsolation`: 7
+- `TestToleranceSingleSource`: 4
+- `ThirdOutputDefaultPathTests`: 1
+- `ThirdOutputTests`: 1
+- `UnknownStatusFailClosedTests`: 2
+- `UnreadableRelationUnitTests`: 4
+- `UploadAndPermissionPins`: 15
+- `VerificationShapeTests`: 5
+- `WithdrawReimportTests`: 2
+- `WorkCountAndContextVersionTests`: 4
+- `test_irl2_r_evidence`: 15
+
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_cjk_and_special_characters_in_csv -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_direction_conflict_and_unknown -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_legacy_run_without_digest_or_versions -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_md_without_raw_means_keeps_effect_only_path -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_shared_cluster_design_is_rejected -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_smd_exact_and_legacy_declarations_stay_separate -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_two_run_versions_keep_old_bytes -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestAcceptanceMatrix::test_zero_cell_saves_and_double_zero_rejected -> passed
+  - build.tests.test_irl2_acceptance_matrix.TestOfflineRRun::test_manifest_digest_matches_and_script_runs_offline -> passed
+  - build.tests.test_irl2_r_evidence::test_approved_shapes_are_exactly_the_evidenced_shapes -> passed
+  - build.tests.test_irl2_r_evidence::test_every_evidence_record_passed_with_complete_fields -> passed
+  - build.tests.test_irl2_r_evidence::test_evidence_can_be_regenerated_and_matches_numerically -> passed
+  - build.tests.test_irl2_r_evidence::test_evidence_directory_exists_and_has_index -> passed
+  - build.tests.test_irl2_r_evidence::test_evidence_files_are_lf_and_utf8 -> passed
+  - build.tests.test_irl2_r_evidence::test_evidence_names_no_absolute_local_path -> passed
+  - build.tests.test_irl2_r_evidence::test_index_sha256_matches_files_on_disk -> passed
+  - build.tests.test_irl2_r_evidence::test_make_evidence_tool_is_committed_and_path_parameterized -> passed
+  - build.tests.test_irl2_r_evidence::test_profile_promotion_is_shape_complete -> passed
+  - build.tests.test_irl2_r_evidence::test_profile_promotion_traces_to_evidence -> passed
+  - build.tests.test_irl2_r_evidence::test_rebuild_formula_promotion_traces_to_passing_rebuild_summary -> passed
+  - build.tests.test_irl2_r_evidence::test_rebuild_formula_without_evidence_would_be_caught -> passed
+  - build.tests.test_irl2_r_evidence::test_regeneration_tool_is_not_a_test_dependency -> passed
+  - build.tests.test_irl2_r_evidence::test_swapped_smd_j_evidence_would_be_caught -> passed
+  - build.tests.test_irl2_r_evidence::test_unreferenced_shape_would_break_the_table -> passed
+  - build.tests.test_irl2_r_reproduction.TestDriverValuesParticipateInJudgment::test_driver_ci_and_tau2_offsets_fail -> passed
+  - build.tests.test_irl2_r_reproduction.TestDriverValuesParticipateInJudgment::test_driver_offset_fails_the_comparison -> passed
+  - build.tests.test_irl2_r_reproduction.TestDriverValuesParticipateInJudgment::test_indistinguishable_branch_fails -> passed
+  - build.tests.test_irl2_r_reproduction.TestEvidenceWrite::test_evidence_is_written_only_when_configured -> skipped
+  - build.tests.test_irl2_r_reproduction.TestHarnessNeverFakesGreen::test_rebuild_formula_choice_uses_metadata_not_measure -> passed
+  - build.tests.test_irl2_r_reproduction.TestHarnessNeverFakesGreen::test_rebuild_not_generated_without_promoted_formula -> passed
+  - build.tests.test_irl2_r_reproduction.TestHarnessNeverFakesGreen::test_report_effect_only_rows_are_not_rebuilt -> passed
+  - build.tests.test_irl2_r_reproduction.TestHarnessNeverFakesGreen::test_reproduction_harness_reports_skip_not_pass -> passed
+  - build.tests.test_irl2_r_reproduction.TestHarnessNeverFakesGreen::test_skip_status_is_distinct_from_pass_and_fail -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_cjk_bundle_runs_with_utf8_locale -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_dl_normal -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_fixed_normal_closed_form -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_hksj_scaling_assertion_rejects_unscaled_variants -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_hksj_upward_scaling_and_scaled_prediction_interval -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_md_summary_arms_rebuild_matches -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_or_zero_cell_rebuild_matches -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_pm_hksj_matches_adhoc -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_reml_normal_and_prediction_interval -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_smd_approx_j_rebuild_uses_declared_formula -> passed
+  - build.tests.test_irl2_r_reproduction.TestIndependentRComparison::test_smd_exact_j_rebuild_matches_escalc_ls2 -> passed
+  - build.tests.test_irl2_r_reproduction.TestRebuildBundleStructure::test_rebuild_script_has_no_free_text -> passed
+  - build.tests.test_irl2_r_reproduction.TestRebuildBundleStructure::test_smd_cases_cover_both_j_declarations -> passed
+  - build.tests.test_irl2_r_reproduction.TestRebuildBundleStructure::test_zero_cell_row_keeps_counts_and_correction -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_bundle_contains_no_task_level_identifier_keys -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_bundle_headers_and_contents -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_bundle_never_leaks_a_chinese_task_name -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_bundle_over_size_limit_is_structured_413 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_complex_models_return_data_only_bundles_not_500 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_corrupt_snapshot_is_409_with_unreadable -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_corrupt_snapshot_report_replay_is_409 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_exactly_max_effects_is_downloadable -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_language_case_insensitive_and_unsupported -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_non_numeric_estimate_is_409_on_both_endpoints -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_non_participant_cannot_read -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_old_bundle_survives_a_new_run -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_preview_and_bundle_are_frozen_when_library_changes -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_preview_shape_and_files -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_preview_shape_is_present_even_when_not_verified -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_read_only_team_member_can_preview_and_download -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_report_run_id_is_frozen_when_library_changes -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_report_run_id_returns_saved_labels -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_report_without_run_id_is_unchanged -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_requires_login -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_run_is_invisible_inside_another_users_task -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_scope_mismatch_is_409 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_specification_is_identical_across_two_downloads -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_synthesis_run_id_scope_mismatch_is_409 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_synthesis_with_run_id_returns_saved_result -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_too_many_effects_is_413 -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_two_tasks_with_identical_data_produce_byte_identical_bundles -> passed
+  - build.tests.test_irl2_reproduction_api.ReproductionApiTests::test_unknown_run_is_404 -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_analysis_input_declares_both_scales -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_ratio_measure_uses_log_scale -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_required_files_and_roles -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_script_has_no_free_text_and_only_enums -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_source_inputs_always_present -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_special_characters_roundtrip -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_specification_is_byte_stable_without_timestamp -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundleContractTests::test_two_runs_after_regroup_keep_old_bundle -> passed
+  - build.tests.test_irl2_reproduction_bundle.BundlePrivacyScanTests::test_members_never_contain_task_name_derivatives -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_default_limit_boundary_around_eight_mebibytes -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_default_limit_is_eight_mebibytes -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_entries_sorted_and_stored_with_fixed_time -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_limit_boundary_is_inclusive -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_limit_enforced -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_non_bytes_rejected -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_path_escape_rejected -> passed
+  - build.tests.test_irl2_reproduction_bundle.DeterministicZipTests::test_same_input_same_bytes -> passed
+  - build.tests.test_irl2_reproduction_bundle.MutationGuardTests::test_m1_digest_absent_never_promotes_even_with_verified_profile -> passed
+  - build.tests.test_irl2_reproduction_bundle.MutationGuardTests::test_m2_hksj_crosscheck_uses_adhoc_literal -> passed
+  - build.tests.test_irl2_reproduction_bundle.MutationGuardTests::test_m3_bundle_contains_no_absolute_local_path -> passed
+  - build.tests.test_irl2_reproduction_bundle.MutationGuardTests::test_m4_pilot_result_preserves_saved_values_verbatim -> passed
+  - build.tests.test_irl2_reproduction_bundle.ShapeGranularityTests::test_mixed_zero_cell_shapes_never_promote -> passed
+  - build.tests.test_irl2_reproduction_bundle.ShapeGranularityTests::test_smd_approximate_j_uses_its_own_evidence_not_the_exact_one -> passed
+  - build.tests.test_irl2_reproduction_bundle.ShapeGranularityTests::test_smd_shape_without_matching_evidence_stays_r_starter -> passed
+  - build.tests.test_irl2_reproduction_bundle.ShapeGranularityTests::test_uncorrected_or_uses_no_zero_cell_evidence -> passed
+  - build.tests.test_irl2_reproduction_bundle.ShapeGranularityTests::test_uncorrected_or_without_evidence_stays_r_starter -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_complete_run_without_verified_profile_is_r_starter -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_complex_model_family_is_data_only -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_corrupt_snapshot_is_unavailable_and_refuses -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_direction_unverified_downgrades -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_measure_outside_phase1_is_data_only -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_missing_effect_versions_downgrade_and_flag_inexact -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_missing_effects_is_data_only -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_missing_project_id_is_accepted_without_leaking_scope_flags -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_scope_mismatch_raises -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_unsupported_language_rejected -> passed
+  - build.tests.test_irl2_reproduction_bundle.SupportLevelTests::test_verified_profile_promotes_only_complete_runs -> passed
+  - build.tests.test_irl2_reproduction_bundle.VerificationShapeTests::test_data_only_still_reports_shape -> passed
+  - build.tests.test_irl2_reproduction_bundle.VerificationShapeTests::test_preview_response_carries_the_same_shape -> passed
+  - build.tests.test_irl2_reproduction_bundle.VerificationShapeTests::test_r_starter_always_reports_shape_and_reasons -> passed
+  - build.tests.test_irl2_reproduction_bundle.VerificationShapeTests::test_shape_unavailable_reports_null_and_reason_code -> passed
+  - build.tests.test_irl2_reproduction_bundle.VerificationShapeTests::test_verified_runs_keep_shape_and_have_no_unreproducible_reasons -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestPMPredictionIntervalMargin::test_pm_normal_prediction_interval_has_wide_margin -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRScriptParses::test_all_first_phase_profiles_parse -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRouteRegistration::test_audit_response_not_imported_by_new_endpoints -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRouteRegistration::test_registered_before_review_imports -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRouteRegistration::test_registration_is_one_line_factory_call -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRouteRegistration::test_routes_in_openapi -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestRouteRegistration::test_run_id_is_optional_query_parameter -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestSpecContract::test_critical_value_branches_are_declared -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestSpecContract::test_verified_profiles_are_fully_qualified -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_bundle_paths_are_fixed_names -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_display_transform_only_touches_effect_scale_items -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_out_of_range_enums_rejected -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_pi_mode_depends_on_model_and_k -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_rebuild_template_has_no_free_text_channel -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_template_renders_with_enums_only -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestTemplateIsolation::test_template_source_has_no_formatting_calls -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestToleranceSingleSource::test_pm_and_reml_prediction_interval_inherit_estimator_root -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestToleranceSingleSource::test_python_compare_results_uses_same_profile_for_pi -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestToleranceSingleSource::test_rendered_tolerance_matches_python_table -> passed
+  - build.tests.test_irl2_reproduction_static_gates.TestToleranceSingleSource::test_template_has_no_local_tolerance_constants -> passed
+  - build.tests.test_irl3_benchmark_runs.ConflictPins::test_thesis_versus_journal_same_title_is_type_conflict -> passed
+  - build.tests.test_irl3_benchmark_runs.EvidencePins::test_ambiguous_item_own_doi_is_rejected_but_record_doi_accepted -> passed
+  - build.tests.test_irl3_benchmark_runs.EvidencePins::test_ambiguous_to_matched_requires_strong_evidence -> passed
+  - build.tests.test_irl3_benchmark_runs.EvidencePins::test_cross_type_same_doi_is_never_auto_matched -> passed
+  - build.tests.test_irl3_benchmark_runs.EvidencePins::test_matched_with_benchmark_own_doi_is_rejected -> passed
+  - build.tests.test_irl3_benchmark_runs.ExportPins::test_csv_export_has_bom_and_formula_guard -> passed
+  - build.tests.test_irl3_benchmark_runs.ExportPins::test_export_format_invalid -> passed
+  - build.tests.test_irl3_benchmark_runs.FullExportPins::test_repeat_source_counts_once_with_duplicate_evidence -> passed
+  - build.tests.test_irl3_benchmark_runs.FullExportPins::test_ten_item_benchmark_reports_seven_of_eight -> passed
+  - build.tests.test_irl3_benchmark_runs.FullExportPins::test_title_only_item_is_ambiguous_never_matched -> passed
+  - build.tests.test_irl3_benchmark_runs.IncompleteExportPins::test_count_only_requires_counted_total -> passed
+  - build.tests.test_irl3_benchmark_runs.IncompleteExportPins::test_count_only_run_yields_null_ratio_and_not_evaluable -> passed
+  - build.tests.test_irl3_benchmark_runs.IncompleteExportPins::test_non_truncation_warning_does_not_downgrade_completeness -> passed
+  - build.tests.test_irl3_benchmark_runs.IncompleteExportPins::test_truncated_export_is_lower_bound_and_never_not_matched -> passed
+  - build.tests.test_irl3_benchmark_runs.IncompleteExportPins::test_truncation_marker_still_downgrades -> passed
+  - build.tests.test_irl3_benchmark_runs.NoScreeningWritesPins::test_quality_run_does_not_touch_screening_or_prisma -> passed
+  - build.tests.test_irl3_benchmark_runs.RevisionPins::test_benchmark_set_revision_conflict_and_new_revision -> passed
+  - build.tests.test_irl3_benchmark_runs.RevisionPins::test_benchmark_set_update_requires_expected_revision -> passed
+  - build.tests.test_irl3_benchmark_runs.RevisionPins::test_run_item_revision_conflict -> passed
+  - build.tests.test_irl3_benchmark_runs.RevisionPins::test_stale_cursor_after_item_update -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_candidate_confirmable_identity_and_multi_ref_units -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_cross_type_same_doi_candidate_cannot_confirm -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_doi_conflict_candidate_cannot_confirm_same_title_item -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_metadata_conflict_candidate_cannot_confirm -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_normalized_own_identifier_confirmed_by_result_set -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_own_identifier_absent_from_result_set_stays_rejected -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_pmid_conflict_candidate_cannot_confirm_absent_item -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_pmid_only_ghosts_cannot_be_confirmed_by_export_pmid -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_same_ref_with_any_conflicting_record_is_not_confirmable -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_unrelated_record_identifiers_cannot_lift_absent_items -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_weak_match_without_conflicts_stays_confirmable -> passed
+  - build.tests.test_irl3_benchmark_runs.StrongEvidenceIdentityPins::test_wide_conflict_candidate_pool_does_not_leak_a_confirmable_doi -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_endpoint_413_envelope_is_self_consistent -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_huge_path_ids_are_structured_404_not_500 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_list_cursors_go_stale_when_sets_change -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_malformed_cursor_offset_is_stale_cursor_not_500 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_member_cannot_write_but_can_read -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_missing_file_for_complete_run_is_400 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_negative_offset_cursor_is_stale_409 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_non_integer_payload_fields_are_structured_4xx -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_numeric_body_fields_never_500 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_numeric_query_params_never_500 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_overlong_digit_strings_are_structured_4xx -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_run_list_cursor_goes_stale_when_run_added -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_unicode_digit_forms_are_structured_4xx -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_upload_oversize_is_413 -> passed
+  - build.tests.test_irl3_benchmark_runs.UploadAndPermissionPins::test_upload_wrong_extension_is_415 -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_backup_gone_returns_503_when_landed_backup_vanishes -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_backup_internal_error_leaves_no_residue -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_backup_name_collision_after_old_program_writeback -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_capabilities_shape_and_version -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_capabilities_write_false_for_member -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_clock_skew_keeps_just_landed_backup_and_meta_alive -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_concurrent_first_upgrade_by_two_processes -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_cursor_pagination_walks_benchmark_sets -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_detail_endpoints_expose_store_schema -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_detail_store_schema_on_legacy_store -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_directory_at_backup_path_is_kept_and_extra_backup_taken -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_existing_unusable_backup_is_kept_and_extra_backup_taken -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_extra_backups_are_pruned_to_two_per_version_label -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_fallback_landing_without_hardlink_support -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_fallback_midcopy_failure_leaves_no_partial_file -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_fallback_never_overwrites_foreign_placeholder -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_first_upgrade_leaves_verifiable_backup -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_foreign_backup_is_preserved_and_extra_backup_taken -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_foreign_named_same_prefix_files_survive_three_rounds -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_fresh_library_gets_no_backup_file -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_garbage_version_marker_backs_up_then_self_heals -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_invalid_purpose_is_400 -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_items_over_cap_are_rejected -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_landing_filesystem_error_is_structured_503_and_retryable -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_legacy_v1_store_returns_empty_and_store_schema -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_limit_bounds_are_422 -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_m2_m3_m4_routes_are_registered -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_malformed_cursor_is_rejected -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_openapi_contains_quality_paths -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_outsider_write_is_403_with_inherited_envelope -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_prune_orders_sequence_suffixes_numerically -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_readonly_open_leaves_no_backup_and_second_write_has_zero_ddl -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_same_microsecond_second_round_keeps_both_extras -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_two_processes_same_stamp_both_succeed -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_unknown_benchmark_set_is_structured_404 -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_unknown_run_is_structured_404 -> passed
+  - build.tests.test_irl3_capabilities_contract.CapabilitiesContractPins::test_version_label_forms_are_normalized_before_filename -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_capabilities_publish_lint_matrix -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_empty_query_is_400 -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_lint_draft_with_manual_review_points -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_lint_endpoint_returns_positions -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_outsider_is_forbidden_with_inherited_envelope -> passed
+  - build.tests.test_irl3_lint.LintApiPins::test_unknown_dialect_is_400 -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_capability_entry_declares_honest_checks -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_draft_lists_degradation_points -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_draft_only_when_supported_and_error_free -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_ebscohost_field_check_reports_unknown_prefix -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_fullwidth_parentheses_are_equivalent -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_mixed_dialect_is_flagged -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_multiline_positions_and_original_preserved -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_no_third_party_imports -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_normal_query_has_no_errors_in_every_dialect -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_proximity_is_not_equivalent_across_dialects -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_same_input_same_output -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_translator_warnings_point_at_real_offsets -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_unbalanced_parentheses_reports_line_and_column -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_unsupported_dialect_raises -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_unsupported_translation_pair_keeps_lint_only -> passed
+  - build.tests.test_irl3_lint.LintPureFunctionPins::test_whitespace_is_never_trimmed -> passed
+  - build.tests.test_irl3_press.PressPins::test_appendix_appends_receipts_with_version_and_unfinished -> passed
+  - build.tests.test_irl3_press.PressPins::test_appendix_details_export -> passed
+  - build.tests.test_irl3_press.PressPins::test_appendix_unchanged_without_receipts -> passed
+  - build.tests.test_irl3_press.PressPins::test_author_may_respond_to_comment -> passed
+  - build.tests.test_irl3_press.PressPins::test_client_supplied_actor_is_ignored -> passed
+  - build.tests.test_irl3_press.PressPins::test_comment_blocks_confirmation -> passed
+  - build.tests.test_irl3_press.PressPins::test_confirm_all_yields_confirmed -> passed
+  - build.tests.test_irl3_press.PressPins::test_invalid_dimension_and_state_are_400 -> passed
+  - build.tests.test_irl3_press.PressPins::test_missing_expected_revision_is_400 -> passed
+  - build.tests.test_irl3_press.PressPins::test_non_participant_cannot_create_peer_review -> passed
+  - build.tests.test_irl3_press.PressPins::test_old_review_readable_after_revision_and_marked_superseded -> passed
+  - build.tests.test_irl3_press.PressPins::test_only_reviewer_may_update_review -> passed
+  - build.tests.test_irl3_press.PressPins::test_outsider_cannot_read_reviews -> passed
+  - build.tests.test_irl3_press.PressPins::test_peer_requires_another_user -> passed
+  - build.tests.test_irl3_press.PressPins::test_peer_review_by_other_participant -> passed
+  - build.tests.test_irl3_press.PressPins::test_repeat_create_is_idempotent -> passed
+  - build.tests.test_irl3_press.PressPins::test_reviewer_cannot_overwrite_author_response -> passed
+  - build.tests.test_irl3_press.PressPins::test_revision_conflict -> passed
+  - build.tests.test_irl3_press.PressPins::test_self_mode_requires_author -> passed
+  - build.tests.test_irl3_press.PressPins::test_self_review_has_six_not_started_checks -> passed
+  - build.tests.test_irl3_press.PressPins::test_solo_task_reports_peer_review_false -> passed
+  - build.tests.test_irl3_press.PressPins::test_status_derivation -> passed
+  - build.tests.test_irl3_press.PressPins::test_strategy_version_mismatch_is_409 -> passed
+  - build.tests.test_irl3_press.PressPins::test_submit_with_not_started_is_rejected -> passed
+  - build.tests.test_irl3_press.PressPins::test_team_task_reports_peer_review_true -> passed
+  - build.tests.test_irl3_press.PressPins::test_unknown_review_is_structured_404 -> passed
+  - build.tests.test_irl3_press.PressPins::test_unknown_strategy_is_404 -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_abbreviation_defines_phrase_in_real_prose -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_abbreviation_definition_inner_stopword_is_stripped -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_abbreviation_merges_with_phrase -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_abbreviation_rejects_long_non_phrase_prefix -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_chinese_cjk_ngrams -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_cross_process_output_is_byte_identical_under_hash_seed -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_document_count_differs_from_occurrence_count -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_hyphen_and_case_variants_merge_keeping_spellings -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_independent_validation_excluded_by_default_with_evidence -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_independent_validation_reuse_is_flagged -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_invalid_language_is_400 -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_invalid_params_are_400 -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_missing_hits_point_at_failed_benchmark_items -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_missing_sources_is_400 -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_outsider_is_forbidden -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_phrase_ties_and_multi_abbreviations_are_ordered -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_reads_own_screener_library_only -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_repeated_runs_are_byte_identical -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_source_hits_are_locatable -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_term_run_is_readable_after_creation -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_unknown_benchmark_set_is_404 -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_unverified_controlled_terms_stay_pending -> passed
+  - build.tests.test_irl3_terms.TermsPins::test_verified_controlled_term_stays_verified -> passed
+  - build.tests.test_irl_active_views.CurrentExportTests::test_ris_and_highlights_exclude_archived_then_restore -> passed
+  - build.tests.test_irl_active_views.EquivalenceTests::test_exports_empty_exclusion_byte_identical_to_golden -> passed
+  - build.tests.test_irl_active_views.EquivalenceTests::test_sof_unaffected_row_byte_identical -> passed
+  - build.tests.test_irl_active_views.EquivalenceTests::test_stage1_excluding_empty_matches_get_progress -> passed
+  - build.tests.test_irl_active_views.EquivalenceTests::test_stage2_excluding_empty_matches_get_stage2_progress -> passed
+  - build.tests.test_irl_active_views.GradeAffectedRowTests::test_affected_row_blank_but_stored_values_kept -> passed
+  - build.tests.test_irl_active_views.GradeAffectedRowTests::test_manuscript_grade_section_blank_certainty -> passed
+  - build.tests.test_irl_active_views.ImportReceiptTests::test_import_receipt_excludes_archived_and_unknown -> passed
+  - build.tests.test_irl_active_views.OwnerUnresolvableTests::test_helper_translates_owner_unavailable_to_structured_503 -> passed
+  - build.tests.test_irl_active_views.OwnerUnresolvableTests::test_owner_unresolvable_read_endpoints_global_string_503 -> passed
+  - build.tests.test_irl_active_views.OwnerUnresolvableTests::test_receipts_still_200_and_writes_effective -> passed
+  - build.tests.test_irl_active_views.ReceiptProgressTests::test_decision_and_stage2_receipts_exclude_archived -> passed
+  - build.tests.test_irl_active_views.ReceiptProgressTests::test_title_duplicate_receipts_follow_archive_and_unknown -> passed
+  - build.tests.test_irl_active_views.ScreeningTotalTests::test_batch_detail_screening_total_follows_archive -> passed
+  - build.tests.test_irl_active_views.SoloActiveViewTests::test_progress_and_exports_follow_archive_then_restore -> passed
+  - build.tests.test_irl_active_views.SoloFaultInjectionTests::test_coding_result_solo_progress_excludes_archived_and_503 -> passed
+  - build.tests.test_irl_active_views.SoloFaultInjectionTests::test_storage_fault_503_on_progress_stage2queue_export -> passed
+  - build.tests.test_irl_active_views.StopCertificateTests::test_check_excludes_archived_and_503_on_read_failure -> passed
+  - build.tests.test_irl_active_views.TeamActiveViewTests::test_owner_and_member_views_stay_consistent -> passed
+  - build.tests.test_irl_active_views.TeamTraceCurrentProgressTests::test_member_current_progress_excludes_owner_archived -> passed
+  - build.tests.test_irl_analysis_guard.GuardEndpointMatrixTests::test_binary_pooling_same_409 -> passed
+  - build.tests.test_irl_analysis_guard.GuardEndpointMatrixTests::test_corrupted_owner_row_read_response_carries_warn -> passed
+  - build.tests.test_irl_analysis_guard.GuardEndpointMatrixTests::test_derived_output_endpoints_clean_without_relations -> passed
+  - build.tests.test_irl_analysis_guard.GuardEndpointMatrixTests::test_derived_output_endpoints_degrade_instead_of_409 -> passed
+  - build.tests.test_irl_analysis_guard.GuardEndpointMatrixTests::test_every_guard_reaching_endpoint_returns_same_409 -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_blank_reason_is_a_structured_400 -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_create_run_returns_structured_409_with_pairs -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_effect_without_alternatives_is_not_required -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_empty_reason_string_rejected_by_model -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_missing_reason_flags_required_and_selection_gaps -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_no_relations_run_unchanged -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_private_suggestion_run_warns_only -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_read_endpoint_synthesis_maps_to_same_409 -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_recorded_design_rejection_bytes_identical -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_select_reason_roundtrip_and_reselect_replaces -> passed
+  - build.tests.test_irl_analysis_guard.GuardHttpTests::test_select_without_body_keeps_legacy_behavior -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_confirmed_relation_blocks_read_and_write_paths -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_confirmed_relation_types_study_and_partial_block_too -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_dependent_model_path_still_works_with_confirmed_relation -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_merged_into_one_study_run_succeeds_with_variant_kept -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_no_relations_behavior_unchanged_with_state_table -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_no_relations_behavior_unchanged_without_state_table -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_private_suggestion_warns_but_does_not_block -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_recorded_design_rejection_shape_unchanged -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_recorded_design_takes_precedence_over_new_guard -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_relation_with_non_selected_report_is_ignored -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_same_study_relation_not_crossed -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_seam_same_report_two_studies_blocks_without_declaration -> passed
+  - build.tests.test_irl_analysis_guard.GuardUnitTests::test_uncertain_and_independent_types_do_not_block -> passed
+  - build.tests.test_irl_analysis_guard.ReasonStorageUnitTests::test_read_paths_tolerate_missing_table -> passed
+  - build.tests.test_irl_analysis_guard.ReasonStorageUnitTests::test_reason_rows_do_not_block_effect_schema_rebuild -> passed
+  - build.tests.test_irl_analysis_guard.ReasonStorageUnitTests::test_select_effect_library_call_writes_and_replaces -> passed
+  - build.tests.test_irl_analysis_guard.SnapshotStabilityTests::test_confirmed_pairs_sorted_regardless_of_json_link_order -> passed
+  - build.tests.test_irl_analysis_guard.SnapshotStabilityTests::test_selection_gaps_is_ascending -> passed
+  - build.tests.test_irl_analysis_guard.SnapshotStabilityTests::test_suggested_pairs_and_sha256_invariant_under_links_order -> passed
+  - build.tests.test_irl_analysis_guard.TeamGuardEndpointMatrixTests::test_every_guard_endpoint_reads_owner_relations_in_team_mode -> passed
+  - build.tests.test_irl_analysis_guard.TeamGuardTests::test_member_library_relations_do_not_affect_owner_guard -> passed
+  - build.tests.test_irl_analysis_guard.TeamGuardTests::test_member_private_suggestion_in_owner_db_warns_only -> passed
+  - build.tests.test_irl_analysis_guard.TeamGuardTests::test_member_run_409_from_owner_confirmed_relation -> passed
+  - build.tests.test_irl_analysis_guard.UnreadableRelationUnitTests::test_corrupted_confirmed_row_skipped_and_flagged -> passed
+  - build.tests.test_irl_analysis_guard.UnreadableRelationUnitTests::test_links_not_a_list_counts_unreadable -> passed
+  - build.tests.test_irl_analysis_guard.UnreadableRelationUnitTests::test_relation_index_issues_pure_helper -> passed
+  - build.tests.test_irl_analysis_guard.UnreadableRelationUnitTests::test_unreadable_warn_appended_after_suggested -> passed
+  - build.tests.test_irl_common_counts.BaselineOutputTests::test_baseline_counts_and_ids -> passed
+  - build.tests.test_irl_common_counts.FourthOutputTests::test_archive_then_restore_returns_to_baseline -> passed
+  - build.tests.test_irl_common_counts.SecondOutputTests::test_r2_substudy_real_semantics_then_two_studies -> passed
+  - build.tests.test_irl_common_counts.ThirdOutputDefaultPathTests::test_withdraw_one_cross_library_source_default_path -> passed
+  - build.tests.test_irl_common_counts.ThirdOutputTests::test_withdraw_one_cross_library_source -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_capabilities_match_real_endpoints -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_cleanup_interrupted_then_retry -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_field_provenance_preserved_after_withdraw -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_idempotent_replay_returns_same_receipt -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_original_already_missing_reports_410 -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_preview_withdraw_and_restore_unactivated -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_purge_original_and_purge_withdrawn_scopes -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_replace_staged_hold -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_scope_limits_and_invalid_command -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_split_historical_merge_with_original_rows -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_split_without_original_uses_recovery_occurrence -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_stale_preview_after_write -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_withdraw_last_source -> passed
+  - build.tests.test_irl_corrections_commands.CommandTests::test_withdraw_one_source_keeps_shared_report -> passed
+  - build.tests.test_irl_corrections_team.TeamCorrectionTests::test_member_cannot_commit_owner_preview -> passed
+  - build.tests.test_irl_corrections_team.TeamCorrectionTests::test_member_retry_same_key_one_receipt -> passed
+  - build.tests.test_irl_corrections_team.TeamCorrectionTests::test_member_write_after_preview_blocks_commit -> passed
+  - build.tests.test_irl_corrections_team.TeamCorrectionTests::test_owner_only_purge -> passed
+  - build.tests.test_irl_cross_stage.Combo1OrderIndependentTests::test_i02_i04_l01_order_independent -> passed
+  - build.tests.test_irl_cross_stage.Combo1OrderIndependentTests::test_retry_same_import_is_idempotent -> passed
+  - build.tests.test_irl_cross_stage.Combo2WithdrawKeepsSourceTests::test_c02_c03_p02_default_path_keeps_report -> passed
+  - build.tests.test_irl_cross_stage.Combo2WithdrawKeepsSourceTests::test_c02_c03_p02_keep_other_source_and_manual_fields -> passed
+  - build.tests.test_irl_cross_stage.Combo3SplitStaleReplayTests::test_c04_c05_c06_stale_preview_then_replay -> passed
+  - build.tests.test_irl_cross_stage.Combo4TeamUnresolvedBlocksFinalTests::test_s01_s02_p06_unresolved_blocks_final -> passed
+  - build.tests.test_irl_cross_stage_outputs.CaliberFieldTests::test_prisma_metrics_carries_caliber -> passed
+  - build.tests.test_irl_cross_stage_outputs.DraftMarkerTests::test_current_and_frozen_export_has_no_draft_marker -> passed
+  - build.tests.test_irl_cross_stage_outputs.DraftMarkerTests::test_incomplete_figure_has_draft_marker -> passed
+  - build.tests.test_irl_cross_stage_outputs.DraftMarkerTests::test_manuscript_carries_draft_note_and_review_status -> passed
+  - build.tests.test_irl_cross_stage_outputs.DraftMarkerTests::test_requires_review_figure_has_draft_marker -> passed
+  - build.tests.test_irl_cross_stage_outputs.DuplicatesTwoBranchTests::test_other_source_duplicates_counted_in_figure -> passed
+  - build.tests.test_irl_cross_stage_outputs.ExceptionNarrowingTests::test_version_probe_programming_error_surfaces -> passed
+  - build.tests.test_irl_cross_stage_outputs.FigureCellsTests::test_figure_screened_equals_cells_sum -> passed
+  - build.tests.test_irl_cross_stage_outputs.FigureCellsTests::test_manuscript_inline_figure_matches_cells -> passed
+  - build.tests.test_irl_cross_stage_outputs.FigureCellsTests::test_null_cell_draws_dash_not_zero -> passed
+  - build.tests.test_irl_cross_stage_outputs.FigureCellsTests::test_snapshot_article_figure_uses_snapshot_cells -> passed
+  - build.tests.test_irl_cross_stage_outputs.FigureCellsTests::test_unconfirmed_source_type_counted_and_annotated -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_archive_one_of_two_reports_table_and_manuscript_drop_one -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_archive_unavailable_is_503_not_silent_empty -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_characteristics_section_prefers_included_articles -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_included_set_helper_matches_archived_projection -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_table1_study_dimension_and_archived_exclusion -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetAlignmentTests::test_table_rows_equal_included_reports_and_manuscript -> passed
+  - build.tests.test_irl_cross_stage_outputs.IncludedSetCaliberTimepointTests::test_three_timepoints_caliber_table -> passed
+  - build.tests.test_irl_cross_stage_outputs.L02L04L07EffectConflictTests::test_effect_conflict_revised_synthesis_and_previous_versions -> passed
+  - build.tests.test_irl_cross_stage_outputs.Migration18IdempotencyTests::test_migrate_twice_is_noop -> passed
+  - build.tests.test_irl_cross_stage_outputs.P04P05P08PackageRoundtripTests::test_update_review_package_roundtrip_matches_outputs -> passed
+  - build.tests.test_irl_cross_stage_outputs.P07DtaTemplateCompatibilityTests::test_dta_template_save_and_readback_with_counts -> passed
+  - build.tests.test_irl_cross_stage_outputs.PackageSnapshotHeaderTests::test_multi_mode_snapshots_send_plural_header -> passed
+  - build.tests.test_irl_cross_stage_outputs.PackageSnapshotHeaderTests::test_no_snapshot_sends_no_headers -> passed
+  - build.tests.test_irl_cross_stage_outputs.SameSnapshotExportTests::test_exports_report_actual_snapshot_and_reject_unknown -> passed
+  - build.tests.test_irl_cross_stage_outputs.SameSnapshotExportTests::test_old_snapshot_survives_archive_and_export_stays_stable -> passed
+  - build.tests.test_irl_cross_stage_outputs.SameSnapshotExportTests::test_outsider_cannot_read_other_task_snapshot -> passed
+  - build.tests.test_irl_cross_stage_outputs.TaskPackageSnapshotTests::test_manifest_snapshot_ids_and_export_record -> passed
+  - build.tests.test_irl_cross_stage_outputs.TaskPackageSnapshotTests::test_package_without_snapshot_records_empty_set -> passed
+  - build.tests.test_irl_cross_stage_outputs.UnknownStatusFailClosedTests::test_unknown_status_figure_is_draft -> passed
+  - build.tests.test_irl_cross_stage_outputs.UnknownStatusFailClosedTests::test_unknown_status_manuscript_is_draft_and_no_legacy_fallback -> passed
+  - build.tests.test_irl_entry_unification.BatchClassificationScalingTests::test_per_row_json_parse_count_does_not_grow_with_batch -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_d69_year_diff_type_conflict_with_equal_doi_awaits -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_d69_year_diff_with_type_and_carrier_conflict_awaits -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_d69_year_diff_without_type_or_carrier_conflict_is_weak -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_e6_axis_author_differs_is_weak -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_e6_axis_shared_journal_level_identifier_is_weak -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_e6_axis_single_side_doi_is_weak -> passed
+  - build.tests.test_irl_entry_unification.ContentClassBoundaryTests::test_e6_axis_year_differs_is_weak -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_d69_preprint_vs_published_awaits_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_e1_same_doi_same_report_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_e2_same_doi_type_conflict_awaits_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_e3_same_title_author_year_type_conflict_awaits_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_e4_same_journal_different_locator_awaits_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.EntryMatrixTests::test_e6_weak_similarity_activates_on_every_entry -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e11_batch_and_reverse_order_agree -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e5_reimport_is_idempotent -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e6_axis_author_differs_activates_without_review -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e6_axis_shared_journal_level_identifier_activates_without_review -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e6_axis_single_side_doi_activates_without_review -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e6_axis_year_differs_activates_without_review -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e7_no_transitive_swallow -> passed
+  - build.tests.test_irl_entry_unification.MatrixScenarioTests::test_e9_distinct_dois_never_merge -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t10_restore -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t10c_restore_does_not_count_needs_review_as_restored -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t11_preview_details_pagination_reaches_all -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t11b_field_rows_survive_details_budget_near_max_scope -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t12_retain_active_keeps_fields -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t13_locked_field_not_recomputed -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t14_migration_19 -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t15_provenance_refreshed_after_write_paths -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t16_purge_removes_field_rows -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t17_context_version_and_title_refresh -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t19_no_hash_or_absolute_paths -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t1_article_matches_active_source_payload -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t20_replace_uses_replacement_value -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t21_keep_manual_row_does_not_trip_fuse -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t22_projection_resolve_matches_store -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t23_restore_excludes_keep_rows_from_restored_count -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t23b_restore_excludes_keep_no_source_from_restored_count -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t2_import_writes_provenance_rows -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t2b_import_statement_count_is_linear -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t2c_withdraw_preview_statement_count_is_linear -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t3_worked_example_combo -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t3b_first_response_fields_and_replay_agree -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t3c_needs_review_first_response -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t4_manual_revision_kept_without_flag -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t5_unknown_field_needs_review_then_rechecked -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t6_conflicting_survivors_need_review -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t7_survivor_confirms_value -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t8_earlier_withdrawn_source -> passed
+  - build.tests.test_irl_field_provenance.FieldProvenanceTests::test_t9_fuse_field_changed_since_preview -> passed
+  - build.tests.test_irl_field_provenance_team.TeamFieldProvenanceTests::test_member_library_fields_untouched -> passed
+  - build.tests.test_irl_field_provenance_team.TeamFieldProvenanceTests::test_member_without_manage_gets_403 -> passed
+  - build.tests.test_irl_field_provenance_team.TeamFieldProvenanceTests::test_read_only_task_returns_task_read_only -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_every_sample_step_is_a_real_api_operation -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_manifest_has_no_password_or_token_fields -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_manifest_lists_all_eleven_scenarios -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_refuses_main_checkout -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_refuses_repository_build_data_dir -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_refuses_without_yes -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_samples_cover_required_task1_stages -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_samples_parse_and_are_desensitised -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_10_field_provenance -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_10_samples_show_withdraw_commit_and_restore -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_11_prisma_baseline_and_snapshot -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_1_identity_review -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_2_withdraw_after_screening -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_3_restore_after_withdraw -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_4_split_merged_report -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_5_two_reports_one_study -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_6_one_report_two_studies -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_7_fulltext_not_retrieved -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_8_team_roles_and_conflict -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_scenario_9_blocked_cleanup -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_stdout_prints_passwords_once_and_states_server_mode -> passed
+  - build.tests.test_irl_handoff_seed.HandoffSeedTests::test_task2_bundle_samples_expose_text_members -> passed
+  - build.tests.test_irl_identity_occurrences.HoldForReplacementTests::test_hold_blocks_plain_activation -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_capabilities_and_occurrence_cursor -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_confirmed_different_not_overwritten_by_reimport_or_ai -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_reimport_idempotent_counts -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_reverse_order_and_batch_same_disposition -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_same_doi_same_report_one_screen_item -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_same_doi_type_conflict_goes_to_review -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_sequential_thesis_journal_not_merged -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_weak_similarity_and_shared_identifier_are_candidates -> passed
+  - build.tests.test_irl_identity_occurrences.ImportIdentityTests::test_weak_similarity_stays_legacy_title_candidate -> passed
+  - build.tests.test_irl_identity_occurrences.MigrationTests::test_old_database_upgrade_is_idempotent_with_backup -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_awaiting_identity_review_not_counted_as_duplicate -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_awaiting_occurrence_provenance_not_complete -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_brand_new_record_reports_zero_duplicates -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_confirmed_duplicate_counted_on_plain_path -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_confirmed_duplicate_counted_on_researched_path -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_held_content_cannot_be_activated_via_reimport -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_identity_decision_records_basis_and_keeper -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_identity_decision_refreshes_disposition_and_counts -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_malformed_cursor_is_structured_error -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_occurrence_search_matches_non_latin -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_researched_path_staged_batch_is_not_a_duplicate_yet -> passed
+  - build.tests.test_irl_identity_occurrences.ReviewRegressionTests::test_same_bibliography_different_volume_not_merged -> passed
+  - build.tests.test_irl_identity_occurrences.SearchRunBindingTests::test_search_run_id_bound_to_batch_and_file -> passed
+  - build.tests.test_irl_import_entries.ImportEntries::test_csv_entry -> passed
+  - build.tests.test_irl_import_entries.ImportEntries::test_eric_entry -> passed
+  - build.tests.test_irl_import_entries.ImportEntries::test_living_review_update_entry -> passed
+  - build.tests.test_irl_import_entries.ImportEntries::test_ris_entry -> passed
+  - build.tests.test_irl_import_entries.ImportEntries::test_zotero_entry -> passed
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_bundle_carries_review_status_and_pending_review_text -> passed
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_evidence_record_carries_review_marker -> skipped
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_replay_and_recompute_unchanged_without_relations -> passed
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_replay_survives_marking_and_clears_after_confirm -> passed
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_reproduction_digest_matches_producer_key_set -> passed
+  - build.tests.test_irl_joint_reproduction.JointReproductionTests::test_unknown_review_status_is_not_reported_as_current -> passed
+  - build.tests.test_irl_marking_pins.MarkingPinTests::test_pin1_withdraw_receipt_counts_cross_library_hits -> passed
+  - build.tests.test_irl_marking_pins.MarkingPinTests::test_pin2_new_commands_review_required_on_hit_without_unavailable -> passed
+  - build.tests.test_irl_marking_pins.SameSecondRewritePinTests::test_highlight_note_patch_invalidates_old_preview -> passed
+  - build.tests.test_irl_marking_pins.SameSecondRewritePinTests::test_same_second_rewrite_invalidates_old_preview -> passed
+  - build.tests.test_irl_merge_scenarios.AwaitingConsistencyTests::test_awaiting_row_is_consistent_across_views -> passed
+  - build.tests.test_irl_merge_scenarios.LegacyContextVersionTests::test_context_version_returns_unavailable_without_state_table -> passed
+  - build.tests.test_irl_merge_scenarios.LegacyContextVersionTests::test_legacy_first_requests_never_500 -> passed
+  - build.tests.test_irl_merge_scenarios.ListStudiesConnectionTests::test_archive_read_failure_still_raises -> passed
+  - build.tests.test_irl_merge_scenarios.ListStudiesConnectionTests::test_list_studies_does_not_open_a_second_connection -> passed
+  - build.tests.test_irl_merge_scenarios.SaveStudyArchiveTests::test_save_study_respects_archive_semantics -> passed
+  - build.tests.test_irl_merge_scenarios.WithdrawReimportTests::test_withdrawn_awaiting_row_is_not_resurrected -> passed
+  - build.tests.test_irl_merge_scenarios.WithdrawReimportTests::test_withdrawn_staged_row_survives_both_entries -> passed
+  - build.tests.test_irl_no_mojibake.GuidanceTextTests::test_dependent_inputs_guidance_constant_is_readable_chinese -> passed
+  - build.tests.test_irl_no_mojibake.GuidanceTextTests::test_http_409_guidance_is_verbatim_utf8 -> passed
+  - build.tests.test_irl_no_mojibake.GuidanceTextTests::test_same_report_guidance_constant_is_readable_chinese -> passed
+  - build.tests.test_irl_no_mojibake.MojibakeGateTests::test_detector_actually_catches_known_mojibake -> passed
+  - build.tests.test_irl_no_mojibake.MojibakeGateTests::test_no_double_encoded_text_in_source -> passed
+  - build.tests.test_irl_package_version.CompositePackageTests::test_composite_package_is_version_two_backup_not_packaged -> passed
+  - build.tests.test_irl_package_version.CompositePackageTests::test_mixed_layouts_are_version_two -> passed
+  - build.tests.test_irl_package_version.CompositePackageTests::test_old_reader_danger_on_composite_member_evidence -> passed
+  - build.tests.test_irl_package_version.CorruptMigrationVersionTests::test_non_integer_migration_versions_are_unknown_not_500 -> passed
+  - build.tests.test_irl_package_version.InvalidVersionFieldTests::test_invalid_fields_are_structured_4xx -> passed
+  - build.tests.test_irl_package_version.InvalidVersionFieldTests::test_trace_import_endpoints_reject_structured -> passed
+  - build.tests.test_irl_package_version.LegacyOnlyPackageTests::test_legacy_package_is_version_one_and_old_reader_sql_works -> passed
+  - build.tests.test_irl_package_version.OriginalsStateTests::test_absent_review_reports_layout_is_reported -> passed
+  - build.tests.test_irl_package_version.OriginalsStateTests::test_missing_table_is_null_not_zero -> passed
+  - build.tests.test_irl_package_version.OriginalsStateTests::test_removed_counted_after_cleanup -> passed
+  - build.tests.test_irl_package_version.PreflightMatchesManifestTests::test_inventory_fields_equal_manifest_fields -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_data_version_one_without_min_reader_is_accepted -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_data_version_three_without_min_reader_is_rejected -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_data_version_two_without_min_reader_is_accepted -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_manifest_without_version_fields_is_accepted -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_min_reader_three_rejected_before_any_write -> passed
+  - build.tests.test_irl_package_version.RoundtripAndGateTests::test_roundtrip_keeps_composite_layout -> passed
+  - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_keeps_prior_snapshot -> passed
+  - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_one_of_two_reports_on_same_study -> passed
+  - build.tests.test_irl_prisma_reconcile.ArchiveFieldAlignmentTests::test_archive_decrements_cells_and_fields_together -> passed
+  - build.tests.test_irl_prisma_reconcile.CursorBindingTests::test_cursor_from_one_cell_rejected_on_another -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_analysis_runs_stays_append_only -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_effect_dta_scope_inplace_update_changes_version -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_every_digest_table_detects_insert_update_delete -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_highlight_note_patch_changes_version -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_no_write_means_stable_version -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_same_second_decision_flip_is_stale -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_unbounded_json_columns_are_concatenated_whole -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestDeepEditTests::test_coding_dimensions_deep_same_length_edit_detected -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestDeepEditTests::test_real_http_dimension_option_rename_same_length_changes_version -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestDeepEditTests::test_review_rob_deep_same_length_edit_detected -> passed
+  - build.tests.test_irl_prisma_reconcile.DigestDeepEditTests::test_title_duplicate_members_deep_same_length_edit_detected -> passed
+  - build.tests.test_irl_prisma_reconcile.FingerprintValueTests::test_value_only_change_leaves_current -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_archive_keeps_arithmetic_balanced -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_eligible_row_stays_identified_leaves_dedup -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_flow_arithmetic_selfcheck_unit -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_import_error_row_leaves_identification -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_legacy_task_not_checkable_does_not_change_freeze -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_mismatch_blocks_freeze_over_http -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_resolution_for_still_active_report_warns -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_retained_last_row_not_in_destination -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_team_flow_arithmetic_and_preview -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_unique_unverified_row_leaves_identification_only -> passed
+  - build.tests.test_irl_prisma_reconcile.FlowArithmeticTests::test_withdrawn_row_in_information_cell_not_identification -> passed
+  - build.tests.test_irl_prisma_reconcile.MigrationAndCellInvariantTests::test_every_old_field_number_has_matching_cell -> passed
+  - build.tests.test_irl_prisma_reconcile.MigrationAndCellInvariantTests::test_migration_16_tables_and_version -> passed
+  - build.tests.test_irl_prisma_reconcile.OtherSourceDuplicateTests::test_other_source_duplicate_withdrawal_updates_dedup_and_arithmetic -> passed
+  - build.tests.test_irl_prisma_reconcile.P01IdentificationChainTests::test_identified_export_parsed_dedup_chain -> passed
+  - build.tests.test_irl_prisma_reconcile.P01IdentificationChainTests::test_parse_failed_unknown_stays_null -> passed
+  - build.tests.test_irl_prisma_reconcile.P02CorrectionDispositionTests::test_duplicate_source_withdrawal_revises_identification -> passed
+  - build.tests.test_irl_prisma_reconcile.P03MixedSourcesAndUnknownTests::test_manual_basis_and_version_traceable -> passed
+  - build.tests.test_irl_prisma_reconcile.P03MixedSourcesAndUnknownTests::test_registry_mix_and_unknown_null -> passed
+  - build.tests.test_irl_prisma_reconcile.P04UpdateReviewTests::test_update_review_counts_new_report_not_new_study -> passed
+  - build.tests.test_irl_prisma_reconcile.P06UnknownVsZeroTests::test_confirmed_zero_is_zero_not_null -> passed
+  - build.tests.test_irl_prisma_reconcile.P06UnknownVsZeroTests::test_missing_fulltext_blocks_freeze -> passed
+  - build.tests.test_irl_prisma_reconcile.P06UnknownVsZeroTests::test_unresolved_grouping_is_not_confirmed_zero -> passed
+  - build.tests.test_irl_prisma_reconcile.PreviewCellValuesShapeTests::test_no_change_gives_empty_list -> passed
+  - build.tests.test_irl_prisma_reconcile.PreviewCellValuesShapeTests::test_no_permission_degrades_to_null_with_issue -> passed
+  - build.tests.test_irl_prisma_reconcile.PreviewCellValuesShapeTests::test_normal_preview_gives_list -> passed
+  - build.tests.test_irl_prisma_reconcile.PreviewCellValuesShapeTests::test_storage_fault_makes_preview_503 -> passed
+  - build.tests.test_irl_prisma_reconcile.RecordsEndpointTests::test_cell_records_paginate_and_match_count -> passed
+  - build.tests.test_irl_prisma_reconcile.RecordsEndpointTests::test_csv_mode_unchanged -> passed
+  - build.tests.test_irl_prisma_reconcile.RecordsEndpointTests::test_snapshot_records_readable -> passed
+  - build.tests.test_irl_prisma_reconcile.RecordsEndpointTests::test_stale_cursor_409 -> passed
+  - build.tests.test_irl_prisma_reconcile.ReviewStatusRuleTests::test_uncertain_required_cell_blocks_freeze -> passed
+  - build.tests.test_irl_prisma_reconcile.ReviewStatusRuleTests::test_unknown_required_cell_is_incomplete_not_requires_review -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotIdempotencyTests::test_data_change_after_preview_blocks_or_stales -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotIdempotencyTests::test_freeze_requires_idempotency_key -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotIdempotencyTests::test_same_key_replays_same_snapshot -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotIdempotencyTests::test_snapshot_missing_or_wrong_mode_is_explicit -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotPrivacyTests::test_snapshot_tables_and_response_have_no_secrets_or_paths -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotProbeParityTests::test_forbidden_member_same_status_for_known_and_unknown_snapshot -> passed
+  - build.tests.test_irl_prisma_reconcile.SnapshotStoreFaultTests::test_latest_snapshot_read_failure_is_503 -> passed
+  - build.tests.test_irl_prisma_reconcile.StagedRecordsDraftTests::test_staged_rows_force_incomplete_and_block_freeze -> passed
+  - build.tests.test_irl_prisma_reconcile.StagedRowWithdrawalTests::test_staged_row_withdrawal_lands_in_no_destination_cell -> passed
+  - build.tests.test_irl_prisma_reconcile.TeamModeTests::test_team_cells_and_freeze -> passed
+  - build.tests.test_irl_prisma_reconcile.TeamPermissionTests::test_degraded_task_is_task_read_only -> passed
+  - build.tests.test_irl_prisma_reconcile.TeamPermissionTests::test_member_without_adjudication_is_forbidden -> passed
+  - build.tests.test_irl_prisma_reconcile.TeamPermissionTests::test_owner_stage_not_paused_is_stage_locked -> passed
+  - build.tests.test_irl_prisma_reconcile.TeamPermissionTests::test_team_preview_metric_changes_match_team_cells -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardBehaviourTests::test_loc_tpl_keeps_user_text_but_localizes_enums -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardBehaviourTests::test_missing_items_only_returns_truly_missing -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardBehaviourTests::test_reason_library_options_are_not_presets -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_generate_guard_source_lines_unchanged -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_language_engine_honours_verbatim -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_missing_items_filters_filled_entries -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_prisma_view_marked_verbatim -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_reason_templates_consistent_with_message_rules -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_svg_export_excludes_container_marker -> passed
+  - build.tests.test_irl_prisma_wizard_static.PrismaWizardSourceContractTests::test_user_text_args_stay_verbatim -> passed
+  - build.tests.test_irl_remediation_round.ActiveViewMatrixRegression::test_archived_report_absent_from_every_active_view -> passed
+  - build.tests.test_irl_remediation_round.CoverageRegression::test_awaiting_record_not_in_title_or_fuzzy_groups -> passed
+  - build.tests.test_irl_remediation_round.CoverageRegression::test_replace_keeps_same_report_id -> passed
+  - build.tests.test_irl_remediation_round.CoverageRegression::test_same_digest_does_not_block_purge_original -> passed
+  - build.tests.test_irl_remediation_round.CoverageRegression::test_split_does_not_copy_original_decision -> passed
+  - build.tests.test_irl_remediation_round.FailARegression::test_withdraw_staged_leaves_pending_and_blocks_activate -> passed
+  - build.tests.test_irl_remediation_round.FailBRegression::test_split_rejects_foreign_decision -> passed
+  - build.tests.test_irl_remediation_round.FailBRegression::test_split_rejects_report_key_as_object_id -> passed
+  - build.tests.test_irl_remediation_round.FailCRegression::test_purge_original_downloads_410_for_history_and_batch_ids -> passed
+  - build.tests.test_irl_remediation_round.FailCRegression::test_zero_byte_policy_is_symmetric_across_both_download_paths -> passed
+  - build.tests.test_irl_remediation_round.FailDRegression::test_archive_helper_raises_on_storage_fault -> passed
+  - build.tests.test_irl_remediation_round.FailDRegression::test_archive_read_failure_returns_503 -> passed
+  - build.tests.test_irl_remediation_round.FailDRegression::test_archive_storage_fault_returns_503_on_every_active_view -> passed
+  - build.tests.test_irl_remediation_round.Nc1Regression::test_annotation_write_invalidates_preview -> passed
+  - build.tests.test_irl_remediation_round.Nc1Regression::test_each_work_store_write_invalidates_preview -> passed
+  - build.tests.test_irl_remediation_round.Nf2bRegression::test_provenance_complete_after_activation -> passed
+  - build.tests.test_irl_remediation_round.NpRegression::test_preview_details_pages_1200_rows_without_loss -> passed
+  - build.tests.test_irl_remediation_round.NpRegression::test_preview_details_reachable_240 -> passed
+  - build.tests.test_irl_remediation_round.Nr1Regression::test_recovery_occurrence_not_counted_as_pending -> passed
+  - build.tests.test_irl_remediation_round.Ns1Regression::test_attachment_cleanup_outside_task_is_refused -> passed
+  - build.tests.test_irl_remediation_team.TeamRemediationTests::test_archive_storage_fault_503_for_owner_and_members -> passed
+  - build.tests.test_irl_remediation_team.TeamRemediationTests::test_archive_view_matrix_for_owner_and_members -> passed
+  - build.tests.test_irl_remediation_team.TeamRemediationTests::test_member_archive_read_failure_returns_503 -> passed
+  - build.tests.test_irl_remediation_team.TeamRemediationTests::test_members_do_not_see_archived_report -> passed
+  - build.tests.test_irl_report_state.AttemptDateTests::test_attempt_date_accepts_date_only -> passed
+  - build.tests.test_irl_report_state.AttemptDateTests::test_attempt_date_rejects_datetime -> passed
+  - build.tests.test_irl_report_state.AttemptDateTests::test_attempt_date_rejects_non_date -> passed
+  - build.tests.test_irl_report_state.FullTextDispositionFallbackTests::test_stage2_exclude_maps_to_excluded_protocol -> passed
+  - build.tests.test_irl_report_state.L02TwoReportsOneStudyTests::test_l02_unique_kept_conflict_not_double_counted -> passed
+  - build.tests.test_irl_report_state.L03CompanionTests::test_l03_companion_persists_and_study_retained -> passed
+  - build.tests.test_irl_report_state.L03CompanionTests::test_l03_companion_requires_primary_and_reason -> passed
+  - build.tests.test_irl_report_state.L05SampleScopeTests::test_l05_http_409_same_report_cross_study -> passed
+  - build.tests.test_irl_report_state.L05SampleScopeTests::test_l05_one_report_two_studies_requires_independent_declaration -> passed
+  - build.tests.test_irl_report_state.L05SampleScopeTests::test_l05_same_sample_relations_block_automatic_path -> passed
+  - build.tests.test_irl_report_state.L07RetrievalMarkingTests::test_l07_retrieval_change_marks_run_requires_review -> passed
+  - build.tests.test_irl_report_state.PermissionsAndArchiveTests::test_archived_report_rejected_for_both_commands -> passed
+  - build.tests.test_irl_report_state.PermissionsAndArchiveTests::test_degraded_task_is_task_read_only -> passed
+  - build.tests.test_irl_report_state.PermissionsAndArchiveTests::test_unknown_scope_issue_params_never_leak_absolute_path -> passed
+  - build.tests.test_irl_report_state.PurgeCascadeTests::test_all_marking_kinds_preview_warn_on_unreadable_library -> passed
+  - build.tests.test_irl_report_state.PurgeCascadeTests::test_purge_withdrawn_cascades_report_state -> passed
+  - build.tests.test_irl_report_state.PurgeCascadeTests::test_report_state_counts_as_work_but_not_purge_blocking -> passed
+  - build.tests.test_irl_report_state.ReceiptMarkingShapeTests::test_mark_across_converts_absolute_paths_to_library_names -> passed
+  - build.tests.test_irl_report_state.ReceiptMarkingShapeTests::test_receipt_marking_passes_library_names_and_drops_hit -> passed
+  - build.tests.test_irl_report_state.S01ArchiveAlignmentTests::test_archive_decrements_sought_and_not_retrieved_together -> passed
+  - build.tests.test_irl_report_state.S01RetrievalTests::test_s01_full_disposition_makes_zero_evidenced -> passed
+  - build.tests.test_irl_report_state.S01RetrievalTests::test_s01_partial_coverage_is_not_certain -> passed
+  - build.tests.test_irl_report_state.S01RetrievalTests::test_s01_partial_retrieval_is_certain_one_not_retrieved -> passed
+  - build.tests.test_irl_report_state.S01RetrievalTests::test_s01_retrieved_blocks_leaving_when_included -> passed
+  - build.tests.test_irl_report_state.S01RetrievalTests::test_s01_unrecorded_is_null_not_zero -> passed
+  - build.tests.test_irl_report_state.TeamReviewMarkingTests::test_member_library_locked_then_unlocked_marks -> passed
+  - build.tests.test_irl_report_state.TeamReviewMarkingTests::test_unreadable_member_library_preview_warn_and_receipt -> passed
+  - build.tests.test_irl_report_state.WorkCountAndContextVersionTests::test_only_retrieval_counts_as_work -> passed
+  - build.tests.test_irl_report_state.WorkCountAndContextVersionTests::test_preview_then_disposition_change_is_stale -> passed
+  - build.tests.test_irl_report_state.WorkCountAndContextVersionTests::test_preview_then_retrieval_change_is_stale -> passed
+  - build.tests.test_irl_report_state.WorkCountAndContextVersionTests::test_preview_then_sample_scope_change_is_stale -> passed
+  - build.tests.test_irl_study_commands.CatalogueArchivedTests::test_before_and_after_archive_default_and_true -> passed
+  - build.tests.test_irl_study_commands.ConflictTests::test_l06_conflicts_surface_not_folded -> passed
+  - build.tests.test_irl_study_commands.ContextVersionParameterizedTests::test_link_role_change_invalidates -> passed
+  - build.tests.test_irl_study_commands.ContextVersionParameterizedTests::test_merge_invalidates -> passed
+  - build.tests.test_irl_study_commands.ContextVersionParameterizedTests::test_new_analysis_run_invalidates -> passed
+  - build.tests.test_irl_study_commands.ContextVersionParameterizedTests::test_new_study_invalidates -> passed
+  - build.tests.test_irl_study_commands.ContextVersionParameterizedTests::test_rename_study_invalidates -> passed
+  - build.tests.test_irl_study_commands.CrossLibraryMarkingTests::test_baseline_marks_member_and_counts_cross_library -> passed
+  - build.tests.test_irl_study_commands.CrossLibraryMarkingTests::test_locked_member_library_is_reported_not_silent -> passed
+  - build.tests.test_irl_study_commands.CrossLibraryMarkingTests::test_recovery_after_unlock_backfills_member_run -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test10_member_repeat_confirm_keeps_cleared_at -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test11_member_cannot_confirm_shared_run -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test12_owner_cannot_confirm_member_run -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test13_owner_marks_member_run_then_member_clears -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test14_degraded_task_is_task_read_only -> passed
+  - build.tests.test_irl_study_commands.MemberRunReviewGateTests::test9_member_confirms_own_run -> passed
+  - build.tests.test_irl_study_commands.MigrationTests::test_backfill_is_idempotent -> passed
+  - build.tests.test_irl_study_commands.MigrationTests::test_read_paths_tolerate_missing_tables -> passed
+  - build.tests.test_irl_study_commands.MigrationTests::test_single_owner_library_has_all_three_tables -> passed
+  - build.tests.test_irl_study_commands.MigrationTests::test_versions_registered_exactly -> passed
+  - build.tests.test_irl_study_commands.PersonalRoleGatePinTests::test_personal_owner_preview_with_can_manage_false_is_forbidden -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test1_non_owner_reconciler_reads_own_details_and_commits -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test2_reconciler_cannot_read_owner_preview -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test3_coder_cannot_read_any_details -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test4_owner_reading_foreign_or_missing_preview_is_404 -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test5_role_gate_payload_for_revoked_and_wrong_role -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test6_details_ignores_stage_gate_but_commit_still_locks -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test7_non_task_fact_preview_still_requires_owner -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test8_degraded_task_is_task_read_only -> passed
+  - build.tests.test_irl_study_commands.PreviewDetailsGateTests::test9_degraded_owner_reading_foreign_preview_is_409 -> passed
+  - build.tests.test_irl_study_commands.ReadOnlyTests::test_degraded_task_is_task_read_only -> passed
+  - build.tests.test_irl_study_commands.RunReviewIdempotencyTests::test_audit_operation_row_written -> passed
+  - build.tests.test_irl_study_commands.RunReviewIdempotencyTests::test_different_key_does_not_refresh_cleared_at -> passed
+  - build.tests.test_irl_study_commands.RunReviewIdempotencyTests::test_same_key_replays_first_receipt -> passed
+  - build.tests.test_irl_study_commands.RunReviewStatusFaultTests::test_missing_table_is_current_without_unknown -> passed
+  - build.tests.test_irl_study_commands.RunReviewStatusFaultTests::test_read_error_is_current_with_unknown -> passed
+  - build.tests.test_irl_study_commands.RunReviewStatusFaultTests::test_table_without_row_is_current_without_unknown -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_l07_alias_resolution_on_later_edit -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_l07_archived_report_add_rejected -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_l07_dependencies_list_exact_affected_runs -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_l07_requires_review_then_confirm_then_recompute -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_link_role_change_via_command_bumps_and_invalidates -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_new_run_records_dependencies -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_remove_linked_report_with_analysis_is_blocked -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_remove_report_with_rob_data_blocked -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_selection_collision_blocks_merge_move -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_work_counts_cleared_run_not_counted -> passed
+  - build.tests.test_irl_study_commands.RunReviewTests::test_work_counts_counts_dependencies_and_requires_review -> passed
+  - build.tests.test_irl_study_commands.StudyLinkCommandTests::test_l01_two_reports_one_study -> passed
+  - build.tests.test_irl_study_commands.StudyLinkCommandTests::test_l04_one_report_two_studies_split_also_link -> passed
+  - build.tests.test_irl_study_commands.StudyLinkCommandTests::test_l04b_no_data_copied_on_merge -> passed
+  - build.tests.test_irl_study_commands.TeamStudyCommandTests::test_member_run_marked_requires_review_in_member_library -> passed
+  - build.tests.test_irl_study_commands.TeamStudyCommandTests::test_member_without_adjudication_is_forbidden -> passed
+  - build.tests.test_irl_study_commands.TeamStudyCommandTests::test_owner_stage_not_paused_is_stage_locked -> passed
+  - build.tests.test_irl_study_commands.TeamStudyCommandTests::test_owner_with_all_paused_can_preview -> passed
+  - build.tests.test_irl_study_links.HttpMigrationTests::test_failed_upgrade_returns_structured_503 -> passed
+  - build.tests.test_irl_study_links.HttpMigrationTests::test_first_http_save_upgrades_and_surfaces_context -> passed
+  - build.tests.test_irl_study_links.LegacyContextVersionTests::test_legacy_first_read_returns_null_context_version -> passed
+  - build.tests.test_irl_study_links.LegacyContextVersionTests::test_null_context_becomes_opaque_after_workflow_migrate -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_backup_is_taken_while_holding_write_lock -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_backup_verification_failure_keeps_old_file -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_copy_failure_rolls_back_and_retry_succeeds -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_external_view_fails_closed_without_changes -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_index_failure_rolls_back_and_retry_succeeds -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_legacy_layout_upgrades_on_first_save -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_new_fk_violation_rolls_back -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_partial_composite_is_treated_as_single -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_preexisting_dangling_link_survives_upgrade -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_read_paths_do_not_upgrade_or_write -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_review_reports_history_table_is_not_a_conflict -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_second_save_does_no_structural_write -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_stale_backup_replaced_not_reused -> passed
+  - build.tests.test_irl_study_links.MigrationUnitTests::test_two_processes_first_save_upgrades_once -> passed
+  - build.tests.test_irl_study_links.PrismaMultimapTests::test_one_report_two_studies_counts_both -> passed
+  - build.tests.test_irl_study_links.PrismaMultimapTests::test_single_association_numbers_unchanged -> passed
+  - build.tests.test_irl_study_links.PrismaMultimapTests::test_two_reports_one_study_counts_once -> passed
+  - build.tests.test_irl_study_links.SaveStudyLinksOmissionTests::test_explicit_empty_links_still_resets -> passed
+  - build.tests.test_irl_study_links.SaveStudyLinksOmissionTests::test_save_without_links_preserves_metadata_and_version -> passed
+  - build.tests.test_irl_study_links.SaveStudyLinksOmissionTests::test_save_without_links_syncs_report_set_only -> passed
+  - build.tests.test_irl_study_links.ScopeReconcilerTests::test_reconciler_member_reads_owner_graph -> passed
+  - build.tests.test_irl_study_links.ScopeTests::test_member_personal_reads_own_draft -> passed
+  - build.tests.test_irl_study_links.ScopeTests::test_owner_shared_reads_owner_graph -> passed
+  - build.tests.test_irl_study_links.ScopeTests::test_solo_task_shared_equals_personal -> passed
+  - build.tests.test_irl_study_links.ScopeTests::test_worker_shared_denied_for_plain_coder -> passed
+  - build.tests.test_irl_study_links.StudyLinkTests::test_include_archived_filters_links_but_not_reports -> passed
+  - build.tests.test_irl_study_links.StudyLinkTests::test_ipd_request_for_archived_report_is_rejected -> passed
+  - build.tests.test_irl_study_links.StudyLinkTests::test_l01_two_reports_one_study -> passed
+  - build.tests.test_irl_study_links.StudyLinkTests::test_l04_one_report_two_studies_then_remove_one -> passed
+  - build.tests.test_irl_team_decisions.TeamDecisionPermissionsTests::test_member_without_adjudication_is_forbidden -> passed
+  - build.tests.test_irl_team_decisions.TeamDecisionPermissionsTests::test_owner_stage_not_paused_is_stage_locked -> passed
+  - build.tests.test_irl_team_decisions.TeamDecisionPermissionsTests::test_owner_with_all_paused_can_preview -> passed
+  - build.tests.test_irl_team_outputs.TeamExportTests::test_mode_mismatch_is_404_both_ways -> passed
+  - build.tests.test_irl_team_outputs.TeamExportTests::test_team_read_gate_precedes_404 -> passed
+  - build.tests.test_irl_team_outputs.TeamExportTests::test_team_snapshot_consumed_by_all_exports -> passed
+  - build.tests.test_r7_mm6_key_migration.CompositeLayoutOverlongKeyTests::test_composite_two_rows_same_key_migrate_without_conflict -> passed
+
+## 2) 基线通过 → 现在失败/出错: 0
+
+（无）
+
+## 2b) 基线失败/出错 → 现在通过: 0
+
+（无）
+
+## 3) 跳过状态变化: 0
+
+（无）
+
+## 4) 消失的用例: 0
+
+（无）
+
+## 全文增量用例清单（新增 + 消失 = 0 才说明测试只增未丢）

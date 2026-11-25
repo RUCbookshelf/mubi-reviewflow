@@ -1,0 +1,15 @@
+test_w6_openapi_export.py	exit=0	15 passed in 11.68s	15.4s
+test_scan_dynamic_sql.py	exit=0	25 passed in 3.40s	7.0s
+test_216_entrypoint_coverage.py	exit=0	8 passed in 5.28s	8.9s
+test_216_team_entry_static_gate.py	exit=0	5 passed in 2.30s	6.5s
+test_r9_l7c_static_gates.py	exit=0	29 passed in 184.15s (0:03:04)	187.9s
+test_irl_prisma_wizard_static.py	exit=0	10 passed in 0.49s	4.2s
+test_irl_no_mojibake.py	exit=0	5 passed in 1.07s	4.9s
+test_irl_joint_reproduction.py	exit=0	6 passed in 4.75s	8.4s
+test_irl_handoff_seed.py	exit=0	22 passed in 59.00s	62.7s
+test_irl2_r_reproduction.py	exit=0	23 passed in 36.29s	40.1s
+test_irl2_r_evidence.py	exit=0	15 passed in 59.08s	62.7s
+test_irl2_acceptance_matrix.py	exit=0	9 passed in 2.43s	6.2s
+test_irl2_reproduction_api.py	exit=0	28 passed in 10.82s	14.5s
+test_irl2_reproduction_bundle.py	exit=0	42 passed in 4.97s	8.6s
+test_irl2_reproduction_static_gates.py	exit=0	20 passed in 5.51s	9.2s
