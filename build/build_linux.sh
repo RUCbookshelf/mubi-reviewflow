@@ -104,7 +104,8 @@ PACKAGED_DATA="$WORK/packaged-data"
   --add-data "$ROOT/VERSION:." \
   --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
-  --collect-all pandas --exclude-module pandas.tests \
+  --paths "$BUILD/pandas_collect" --additional-hooks-dir "$BUILD/pandas_collect" \
+  --hidden-import reviewflow_pandas_collection --exclude-module pandas.tests \
   --hidden-import pandas.plotting._matplotlib --collect-data babel \
   --hidden-import custom_backend.auth_recovery \
   "$BUILD/launcher.py" --distpath "$WORK/dist" --workpath "$WORK/pyinstaller"
