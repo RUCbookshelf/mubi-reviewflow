@@ -3,7 +3,7 @@
   "action": "occurrences",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/import-batches/13bc34c98da442699cdae678be8d9c0a/occurrences",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-5daa/import-batches/8376d07ebaa541d48c3e8d50d81f97c6/occurrences",
     "query": {
       "limit": 100
     },
@@ -16,13 +16,13 @@
       "content-type": "application/json"
     },
     "body": {
-      "context_version": "v2.8.7.b40b9d607c438eb801af57dd",
+      "context_version": "v2.8.7.536c344717b5c659f18e8921",
       "items": [
         {
-          "occurrence_id": "occ-29a81fe082fe891205280a6f",
-          "batch_id": "13bc34c98da442699cdae678be8d9c0a",
-          "file_id": "448383e3556d5a8837dde878910d0f85",
-          "record_id": "890f0869612b46e1b659645ca367a6ef",
+          "occurrence_id": "occ-8b34c74970af9b6cf2980ca2",
+          "batch_id": "8376d07ebaa541d48c3e8d50d81f97c6",
+          "file_id": "7949f1702d304d943a840f2ba19d87e4",
+          "record_id": "c40a8742363f4a2e8eb4c580f2086d97",
           "row_index": 1,
           "source_id": "9b48edc0-0335-528c-98a7-d400139bc33c",
           "search_run_id": null,

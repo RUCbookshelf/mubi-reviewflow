@@ -31,7 +31,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景04历史误并待拆split-808a`
+- 任务 id: `场景04历史误并待拆split-144b`
 - 任务名: `场景04 历史误并待拆`
 - 脚本实测：`{"confirmed_duplicate_count": 1, "occurrence_count": 2, "report_count": 1, "report_key": "MG1"}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

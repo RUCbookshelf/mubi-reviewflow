@@ -32,8 +32,8 @@
 
 ## 演示任务上的实测状态
 
-- `expected`: `["study-1da74890bc29", "study-64d79d184f58"]`
-- `studies_with_report`: `["study-1da74890bc29", "study-64d79d184f58"]`
+- `expected`: `["study-3d06d6fb92eb", "study-84748e359145"]`
+- `studies_with_report`: `["study-3d06d6fb92eb", "study-84748e359145"]`
 - `study_count`: `3`
 
 参考口令 / 下一步：在研究页看同一报告出现在两项研究里。
@@ -43,7 +43,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景06一报告两研究two-studies-5660`
+- 任务 id: `场景06一报告两研究two-studies-7dc9`
 - 任务名: `场景06 一报告两研究`
-- 脚本实测：`{"expected": ["study-189abad2d539", "study-30971dd59373"], "studies_with_report": ["study-189abad2d539", "study-30971dd59373"], "study_count": 3}`
+- 脚本实测：`{"expected": ["study-018bc48f970a", "study-76b139e97429"], "studies_with_report": ["study-018bc48f970a", "study-76b139e97429"], "study_count": 3}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

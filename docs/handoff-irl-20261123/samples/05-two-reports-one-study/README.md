@@ -31,7 +31,7 @@
 
 - `included_reports_value`: `2`
 - `included_studies_value`: `1`
-- `study_id`: `"study-236e34669521"`
+- `study_id`: `"study-68953a13104e"`
 - `study_links`: `2`
 
 参考口令 / 下一步：在研究页查看归组；可演示合并/拆分研究命令。
@@ -41,7 +41,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景05两报告一研究one-study-f0f1`
+- 任务 id: `场景05两报告一研究one-study-c72a`
 - 任务名: `场景05 两报告一研究`
-- 脚本实测：`{"included_reports_value": 2, "included_studies_value": 1, "study_id": "study-52710b1cc081", "study_links": 2}`
+- 脚本实测：`{"included_reports_value": 2, "included_studies_value": 1, "study_id": "study-d5cee38b436f", "study_links": 2}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

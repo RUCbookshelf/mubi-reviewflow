@@ -3,7 +3,7 @@
   "action": "business-role-irl_adjudicator",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/collaboration/business-role/2",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-5ee6/collaboration/business-role/2",
     "query": {},
     "headers": {},
     "body": {
@@ -18,7 +18,7 @@
     "body": {
       "role": {
         "business_role": "reconciler",
-        "changed_at": "2026-11-25T14:17:36.442Z",
+        "changed_at": "2026-11-25T14:56:17.435Z",
         "is_owner": false,
         "previous_config": "ok",
         "previous_role": "reconciler",

@@ -27,7 +27,7 @@
 
 - `assessed`: `2`
 - `screened_total`: `2`
-- `withdrawable_batch`: `"4293df4a84144218842816c6f618eb9c"`
+- `withdrawable_batch`: `"29b7c0cbe9964054b56c3591b7c917ec"`
 - `withdrawable_occurrences`: `1`
 
 参考口令 / 下一步：在筛选页打开撤回入口，撤回第二批的来源行，确认计数去向。
@@ -37,7 +37,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景02已筛后撤回withdraw-034b`
+- 任务 id: `场景02已筛后撤回withdraw-ee04`
 - 任务名: `场景02 已筛后撤回`
-- 脚本实测：`{"assessed": 2, "screened_total": 2, "withdrawable_batch": "35efcc1ec9084625b96552f80f5d8ad6", "withdrawable_occurrences": 1}`
+- 脚本实测：`{"assessed": 2, "screened_total": 2, "withdrawable_batch": "32c59c1b391142c3890ac692fb07b9b5", "withdrawable_occurrences": 1}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

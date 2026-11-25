@@ -3,7 +3,7 @@
   "action": "import-group-search-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景06一报告两研究two-studies-演示-b5b2/import",
+    "path": "/api/tasks/场景06一报告两研究two-studies-演示-53cc/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "36da0422eb664b0d9cea0b0ed5a35f4a",
+      "id": "6a2f5c8dfd90429699099b49b616fbd9",
       "owner_id": "1",
-      "history_id": "bd99aaef3a4141039076b0582fe19d3d",
+      "history_id": "3a5486f49f0f494a9c6f6819b3431d72",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:29.158474+00:00",
-      "batch_id": "36da0422eb664b0d9cea0b0ed5a35f4a",
+      "created_at": "2026-11-25T14:56:11.861528+00:00",
+      "batch_id": "6a2f5c8dfd90429699099b49b616fbd9",
       "staged": false,
       "raw_source_records": 2,
       "input_rows": 2,
@@ -55,7 +55,7 @@
           "filename": "group-search.ris",
           "digest": "4bacadb107badd38847859ed3049602146cf00247a21a89455ea96cadd3e3eba",
           "source_id": "3b287c7b-5482-55f7-8fc5-816d07fb17de",
-          "file_id": "83892af386b58bf8aeabcb0f8a59a146",
+          "file_id": "81cf79d4c9c70ccec963adc3f819bf03",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 2,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 2,
       "unique_after_exact_dedup": 2,
-      "import_id": "bd99aaef3a4141039076b0582fe19d3d",
+      "import_id": "3a5486f49f0f494a9c6f6819b3431d72",
       "policy_version": 4,
       "progress": {
         "total": 2,

@@ -3,7 +3,7 @@
   "action": "candidates",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景01等待身份复核identity-演示-3bf0/import-batches/d897c074e46e47868e6d3a10536f1fa5/candidates",
+    "path": "/api/tasks/场景01等待身份复核identity-演示-ca28/import-batches/cf8d6c9c09614713aaaab0284718d201/candidates",
     "query": {
       "view": "all"
     },
@@ -18,22 +18,22 @@
     "body": {
       "candidates": [
         {
-          "id": "ca18067be5154992ad894efe196bf37a",
-          "signature": "70b1cb106b265b12c67acd148a3d077b477328ee44965d5f99edec14c2a16c9c",
+          "id": "bac582ecd258485ba2143448b782d2aa",
+          "signature": "26bc4bfac8f84c1862f8afa22421395eec3c336dee656af2661d1863220f7a7c",
           "kind": "identity_conflict",
           "status": "pending",
           "keeper_key": null,
           "keeper_record_id": null,
           "decided_by": null,
-          "created_at": "2026-11-25T14:17:17.943064+00:00",
-          "updated_at": "2026-11-25T14:17:17.943064+00:00",
+          "created_at": "2026-11-25T14:56:03.057774+00:00",
+          "updated_at": "2026-11-25T14:56:03.057774+00:00",
           "match_reason_codes": "[\"identity_doi_equal\", \"publication_conflict\"]",
           "conflict_fields": "[\"item_type\", \"journal\"]",
           "match_policy_version": 1,
-          "review_id": "ca18067be5154992ad894efe196bf37a",
+          "review_id": "bac582ecd258485ba2143448b782d2aa",
           "members": [
             {
-              "candidate_id": "ca18067be5154992ad894efe196bf37a",
+              "candidate_id": "bac582ecd258485ba2143448b782d2aa",
               "ref_type": "active",
               "ref_id": "IR1",
               "article": {
@@ -54,11 +54,11 @@
               }
             },
             {
-              "candidate_id": "ca18067be5154992ad894efe196bf37a",
+              "candidate_id": "bac582ecd258485ba2143448b782d2aa",
               "ref_type": "record",
-              "ref_id": "6b852c6e96b24906ab903994c5417043",
+              "ref_id": "7239f1ecd32a49a7a1aced2cf5d4b0c1",
               "record": {
-                "id": "6b852c6e96b24906ab903994c5417043",
+                "id": "7239f1ecd32a49a7a1aced2cf5d4b0c1",
                 "source_id": "b83c3f58-f7e7-548d-9c58-32cc479db2de",
                 "digest": "521be6d5b4f668f61f9a381c0a0e8ca7d4935cbcb32e8facb3ece8280848ae1b",
                 "row_index": 1,
@@ -69,10 +69,10 @@
                 "target_record_id": null,
                 "outcome": "identity_conflict",
                 "state": "staged",
-                "created_at": "2026-11-25T14:17:17.942062+00:00",
-                "record_id": "6b852c6e96b24906ab903994c5417043",
+                "created_at": "2026-11-25T14:56:03.051614+00:00",
+                "record_id": "7239f1ecd32a49a7a1aced2cf5d4b0c1",
                 "resolved_canonical_key": null,
-                "resolved_target_record_id": "6b852c6e96b24906ab903994c5417043",
+                "resolved_target_record_id": "7239f1ecd32a49a7a1aced2cf5d4b0c1",
                 "row_locator": "record:1",
                 "original": {
                   "abstract": "",
@@ -105,7 +105,7 @@
                 "metadata": null,
                 "candidate_statuses": [
                   {
-                    "review_id": "ca18067be5154992ad894efe196bf37a",
+                    "review_id": "bac582ecd258485ba2143448b782d2aa",
                     "status": "pending"
                   }
                 ]

@@ -3,7 +3,7 @@
   "action": "occurrences",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-3e63/import-batches/4293df4a84144218842816c6f618eb9c/occurrences",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-0ce8/import-batches/29b7c0cbe9964054b56c3591b7c917ec/occurrences",
     "query": {
       "limit": 100
     },
@@ -16,13 +16,13 @@
       "content-type": "application/json"
     },
     "body": {
-      "context_version": "v2.7.6.841c2c77f4076c98d8bad332",
+      "context_version": "v2.7.6.948f328efcb5da680b873d9e",
       "items": [
         {
-          "occurrence_id": "occ-ba8998467d6cafd1df6890b5",
-          "batch_id": "4293df4a84144218842816c6f618eb9c",
-          "file_id": "1cb48d091bb5abd81e4bd370faf41088",
-          "record_id": "554b150adf5544de917315600584528d",
+          "occurrence_id": "occ-ecf4f9303ef725dfb55bbce9",
+          "batch_id": "29b7c0cbe9964054b56c3591b7c917ec",
+          "file_id": "31537f1643ba2d2a05da0abde648264b",
+          "record_id": "51fd446a41af419faf8c9dfa1f7d3cd8",
           "row_index": 1,
           "source_id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
           "search_run_id": null,

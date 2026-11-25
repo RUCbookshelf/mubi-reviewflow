@@ -31,7 +31,7 @@
 - `operation_count`: `1`
 - `purge_can_commit`: `false`
 - `purge_issues`: `["purge_blocked"]`
-- `withdraw_operation_id`: `"op-c498e36b2ce24a65b057"`
+- `withdraw_operation_id`: `"op-baf3b9da68cb4daf8496"`
 
 参考口令 / 下一步：打开导入历史看 410；在清理页看受阻原因与待处理项。
 
@@ -40,7 +40,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景09受阻及待处理清理cleanup-ac82`
+- 任务 id: `场景09受阻及待处理清理cleanup-70b9`
 - 任务名: `场景09 受阻及待处理清理`
-- 脚本实测：`{"download_code": "original_removed", "download_status": 410, "operation_count": 1, "purge_can_commit": false, "purge_issues": ["purge_blocked"], "withdraw_operation_id": "op-03082d77d60e42f985e2"}`
+- 脚本实测：`{"download_code": "original_removed", "download_status": 410, "operation_count": 1, "purge_can_commit": false, "purge_issues": ["purge_blocked"], "withdraw_operation_id": "op-7620ba01d5394244b40d"}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

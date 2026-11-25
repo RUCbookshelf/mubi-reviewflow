@@ -3,7 +3,7 @@
   "action": "collaboration-business-role",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/collaboration/business-role",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-5ee6/collaboration/business-role",
     "query": {},
     "headers": {},
     "body": null

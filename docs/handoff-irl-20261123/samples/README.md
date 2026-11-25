@@ -51,10 +51,10 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
 | 10 | `10-field-provenance/` | 16 | 「接受元数据」把 B 库 url 取进来、撤回预览的**字段行**（`object_kind="field"`、`effect="recompute"`）与四个 `fields_*` 计数、提交回执 `field_changes`、**恢复**的字段层逆操作（`fields_restored=1` / `fields_restore_conflicts=0`、`field_changes[].action="restore"`）、`capabilities.fields_needs_review` |
 | 11 | `11-prisma-baseline-snapshot/` | 43 | 六行基准的 PRISMA 数字、冻结快照 `snapshot_id`、同一 `snapshot_id` 的流程图 / 稿件 / 证据地图、对照任务的草稿标记头 `X-ReviewFlow-Review-Status` |
 
-| 20 | `20-task2-reproduction/` | 15 | 同一 `run_id` 的复算预览（`support_level` / `script` / `files`）、ZIP 包内清单与 `README.md` / `specification.json` / `manifest.json` 原文、不支持语言 400、不存在的运行 404 |
+| 20 | `20-task2-reproduction/` | 15 | 同一 `run_id` 的复算预览（`support_level` / `script` / `files`）；包下载步记**包内文件清单**（成员名 + 未压缩大小 + sha256）与四份**文本成员原文**（`manifest.json` 的 `review` 块 / `specification.json` / `README.md` / `run_analysis.R`）；不支持语言 400、不存在的运行 404 |
 | 21 | `21-task3-search-quality/` | 13 | 基准集（`benchmark_items`）、一次回测（`quality_run_id` / `summary`）、候选词提取、语法校验与非法方言 400、PRESS 自查、基准集不存在 404 |
 
-合计 **214 个文件**（201 步 JSON + 13 个子目录 `README.md`）。
+合计 **215 个文件** = 201 步 JSON + 13 个子目录 `README.md` + 本总索引 `README.md`（口径：`samples/` 下的全部文件，**含本索引**）。
 
 ## 未覆盖 / 边界（如实登记）
 

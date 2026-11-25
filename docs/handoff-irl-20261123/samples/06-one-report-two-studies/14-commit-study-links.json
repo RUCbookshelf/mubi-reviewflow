@@ -3,14 +3,14 @@
   "action": "commit-study-links",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景06一报告两研究two-studies-演示-b5b2/review-corrections/commit",
+    "path": "/api/tasks/场景06一报告两研究two-studies-演示-53cc/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-6a"
     },
     "body": {
-      "preview_id": "p-6e0fb22f86cd461ba84d",
-      "context_version": "v2.7.7.c76002eed0eeff53d1c95b35"
+      "preview_id": "p-9448c5ed70b84a60b1e9",
+      "context_version": "v2.7.7.f729aeac17c68fe980735497"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-68e037c767904d278535",
+      "operation_id": "op-2f508b5b324e47cca1b3",
       "kind": "edit_study_links",
       "status": "completed",
-      "context_version": "v2.7.7.c76002eed0eeff53d1c95b35",
-      "created_at": "2026-11-25T14:17:31.433757+00:00",
+      "context_version": "v2.7.7.f729aeac17c68fe980735497",
+      "created_at": "2026-11-25T14:56:13.721443+00:00",
       "counts": {
         "studies": 1,
         "reports": 1,
@@ -35,7 +35,7 @@
       "affected_batch_ids": [],
       "created_report_ids": [],
       "created_study_ids": [
-        "study-64d79d184f58"
+        "study-84748e359145"
       ],
       "review_required": false,
       "restore_available": false,

@@ -3,7 +3,7 @@
   "action": "report-evidence",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/report-evidence",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-c0dc/report-evidence",
     "query": {
       "catalogue": "true"
     },
@@ -37,7 +37,7 @@
       "can_write": true,
       "can_adjudicate": true,
       "proposals": [],
-      "context_version": "v2.8.8.5479bba64624b75cb1c1be25",
+      "context_version": "v2.8.8.b1b123df60ec68787b1e9765",
       "conflicts": [],
       "reports": [
         {

@@ -3,14 +3,14 @@
   "action": "preview-withdraw-library-b",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/preview",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "withdraw",
       "scope": {
         "occurrence_ids": [
-          "occ-b9c26b490d469c06f7a0dd33"
+          "occ-ea61926fb3f843433a29fd54"
         ]
       },
       "options": {
@@ -24,9 +24,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-41b910ca30324cba93fb",
-      "context_version": "v2.8.7.ac50c3ec4004b230e5332150",
-      "expires_at": "2026-11-25T14:32:43.812957+00:00",
+      "preview_id": "p-86613f3072194e019587",
+      "context_version": "v2.8.7.aab60757a4b24b28160ad4bf",
+      "expires_at": "2026-11-25T15:11:23.631179+00:00",
       "can_commit": true,
       "kind": "withdraw",
       "counts": {
@@ -56,7 +56,7 @@
         },
         {
           "object_kind": "occurrence",
-          "object_id": "occ-b9c26b490d469c06f7a0dd33",
+          "object_id": "occ-ea61926fb3f843433a29fd54",
           "effect": "withdraw",
           "label": "not_identified"
         },

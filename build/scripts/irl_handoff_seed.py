@@ -94,7 +94,9 @@ SCENARIOS = (
      "/review-corrections/operations"),
     (10, "field-provenance", "字段来源与撤回",
      "同一份报告从两个库导入（两条来源行），两库在期刊名 / 摘要 / 网址上取值不同；"
-     "留 B 库那条可撤回。**人工修订的识别靠值比对，界面上暂时没有编辑入口**。",
+     "**起始状态任务上 B 库那条仍可撤回**（未提交、未恢复）。撤回 → 提交 → 恢复"
+     "的完整链在演示任务与样例里，`fields_restored` 等回执字段不要在起始任务上找。"
+     "**人工修订的识别靠值比对，界面上暂时没有编辑入口**。",
      "在更正预览里撤回 B 库来源行，看逐字段的「重算 / 保留」行与四个计数。",
      "/review-corrections/preview(withdraw)、/commit、/capabilities"
      "(fields_needs_review)"),
@@ -110,7 +112,12 @@ SCENARIO_BY_ID = {item[0]: item for item in SCENARIOS}
 
 #: 个别场景的样例 README 追加说明（事实性的、易被误读的点）。
 SCENARIO_EXTRA_NOTES = {
-    10: ("**人工修订没有界面入口**：后端没有编辑题录字段的接口，本脚本也不直接"
+    10: ("**起始状态任务没有「已撤回」这一步**：`--data-dir` 里的场景 10 任务停在"
+         "「B 库那条来源行可以撤回」（预览可提交）。完整的「撤回 → 提交 → 恢复」"
+         "链录在**演示任务**上（本目录的 JSON），`fields_restored` / "
+         "`field_changes` / `fields_restore_conflicts` 这些回执字段只出现在"
+         "演示任务与样例里，**不要在起始状态任务上找**。\n\n"
+         "**人工修订没有界面入口**：后端没有编辑题录字段的接口，本脚本也不直接"
          "改库。样例里「字段被重算」来自撤掉 B 库来源行（该字段的值只由它提供），"
          "不是人工编辑；人工修订的识别依据是值比对。"),
     11: ("**协议排除理由行 `handoff-wr-1` 是预置的参考数据**：脚本直接写库"
@@ -131,12 +138,6 @@ _OMIT_KEYS = {"password", "new_password", "secret"}
 
 #: 路径参数归一（``/api/tasks/{x}/import`` → ``/api/tasks/{}/import``）。
 #: 路径里像「参数值」的段（UUID、长 hex、数字、带临时后缀的生成 id）。
-_PATH_PARAM_SEGMENT = re.compile(
-    r"^(?:\d+|[0-9a-f]{8,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"|occ-[0-9a-f]+|op-[0-9a-f]+|ps-[0-9a-f]+|study-[0-9a-f]+|bi-\d+-\d+"
-    r"|run-[\w-]+|reg-[\w-]+|.*-演示-?[0-9a-f]*)$")
-
-
 def route_templates(app) -> list[tuple[str, str]]:
     """应用的真实路由表：``[(方法, 归一化路径模板)]``（只收 ``/api/`` 操作）。
 
@@ -254,7 +255,13 @@ class Recorder:
 
     def record(self, action: str, method: str, path: str, *,
                query=None, body=None, headers=None, response=None,
-               extra=None) -> None:
+               extra=None, body_override=None) -> None:
+        """记录一步请求/响应。
+
+        ``body_override`` 用于**二进制响应**（如复算包 ZIP）：响应体会被写死的
+        ``response.text`` 是有损的，改由调用方给出结构化摘要（包内清单 + 文本
+        成员原文），避免样例里出现乱码字节流。
+        """
         if self.scenario_dir is None or response is None:
             return
         # 真实 API 操作校验（复审 M4 的钉子）：路径/方法必须命中路由表。
@@ -284,7 +291,9 @@ class Recorder:
                                        "x-reviewflow-task-version",
                                        "location")
                 },
-                "body": self._scrubbed_body(response),
+                "body": (self._scrub(body_override)
+                         if body_override is not None
+                         else self._scrubbed_body(response)),
             },
         }
         if extra:
@@ -1171,11 +1180,13 @@ def scenario_10_field_provenance(seed: Seeder, *, demo: bool = False) -> dict:
             "report_live_after_restore": report in after_commit,
             "b_row_withdrawable_again": report in after_commit,
         })
-        detail = ("撤 B 库来源行 → 预览逐字段列出重算 → 提交（该字段重算为空）"
-                  " → 恢复（字段层回写原值）。起始状态任务只做到「B 行可撤回」。"
-                  "人工修订的识别靠值比对（界面暂无编辑入口）")
+        detail = ("（演示任务）撤 B 库来源行 → 预览逐字段列出重算 → 提交"
+                  "（该字段重算为空）→ 恢复（字段层回写原值）；"
+                  "fields_restored / field_changes 只在这里与样例里出现。")
     else:
-        detail = ("起始状态：两库同 DOI、B 库那条来源行可撤回（预览可提交）。"
+        detail = ("起始状态任务：两库同 DOI，B 库那条来源行**可撤回**"
+                  "（撤回预览可提交）；本任务上不做提交与恢复——"
+                  "完整链在演示任务与 samples/10-field-provenance 里。"
                   "人工修订的识别靠值比对（界面暂无编辑入口）")
     return {
         "task_id": task_id, "account": "irl_owner",
@@ -1678,33 +1689,40 @@ def _task2_samples(seed: Seeder, *, demo: bool = False) -> dict:
     bundle = seed.get("reproduction-bundle",
                       base + "/analysis/runs/%s/reproduction/bundle" % run_id,
                       record=seed.samples)
-    # ZIP 不入库：记录包内文件清单与三份关键文件的原文
+    # ZIP 不入库：**不再**把二进制流按文本记录（有损）。这一步改成记「包内
+    # 文件清单（成员名 + 未压缩大小 + sha256）」与「文本成员原文」，前端据此
+    # 能直接对照 manifest.json 里的 review 块、specification.json 的请求规格、
+    # README.md 的说明与 run_analysis.R 的脚本。
+    import hashlib
     import io
     import zipfile
-    import hashlib
+
+    TEXT_MEMBERS = ("manifest.json", "specification.json", "README.md",
+                    "run_analysis.R")
     listing = []
-    readme = spec_json = manifest_json = None
+    texts: dict[str, str] = {}
     try:
         with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
             for name in sorted(archive.namelist()):
                 data = archive.read(name)
-                listing.append({"path": name, "bytes": len(data),
+                listing.append({"name": name,
+                                "uncompressed_bytes": len(data),
                                 "sha256": hashlib.sha256(data).hexdigest()})
-                if name.endswith("README.md") and readme is None:
-                    readme = data.decode("utf-8", "replace")
-                elif name.endswith("specification.json") and spec_json is None:
-                    spec_json = data.decode("utf-8", "replace")
-                elif name.endswith("manifest.json") and manifest_json is None:
-                    manifest_json = data.decode("utf-8", "replace")
+                if any(name.endswith(member) for member in TEXT_MEMBERS):
+                    texts[name] = data.decode("utf-8", "replace")
     except zipfile.BadZipFile:
         listing = []
     seed.recorder.record(
         "bundle-contents", "GET",
         base + "/analysis/runs/%s/reproduction/bundle" % run_id,
         response=bundle,
-        extra={"bundle_files": listing, "readme": readme,
-               "specification_json": spec_json, "manifest_json": manifest_json})
-    # 不支持的语言 / 别人的运行 → 4xx（错误信封）
+        body_override={
+            "content_type": bundle.headers.get("content-type"),
+            "content_length": len(bundle.content),
+            "bundle_files": listing,
+            "text_members": texts,
+        })
+    # 包里 manifest 的 review 块必须四个字段齐全（前端靠它判断复核状态）
     seed.get("reproduction-unsupported-language",
              base + "/analysis/runs/%s/reproduction" % run_id,
              query={"language": "python"}, expect=(400,), record=seed.samples)
@@ -1712,11 +1730,22 @@ def _task2_samples(seed: Seeder, *, demo: bool = False) -> dict:
              base + "/analysis/runs/run-does-not-exist/reproduction",
              query={"language": "r"}, expect=(404,), allow=(403, 409),
              record=seed.samples)
+
+    manifest_text = next((value for name, value in texts.items()
+                          if name.endswith("manifest.json")), "")
+    manifest_review = {}
+    if manifest_text:
+        try:
+            manifest_review = (json.loads(manifest_text).get("review") or {})
+        except ValueError:
+            manifest_review = {}
     return {
         "task_id": task_id,
         "support_level": preview.get("support_level"),
         "script_version": preview.get("script_version"),
         "bundle_files": len(listing),
+        "bundle_text_members": sorted(texts),
+        "manifest_review": manifest_review,
     }
 
 

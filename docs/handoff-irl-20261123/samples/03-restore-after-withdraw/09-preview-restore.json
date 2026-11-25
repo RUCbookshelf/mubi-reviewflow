@@ -3,13 +3,13 @@
   "action": "preview-restore",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/review-corrections/preview",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-bcea/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "restore",
       "scope": {
-        "operation_id": "op-06c73fe7882d4bffb2ab"
+        "operation_id": "op-2ba20acc2e86432ca49f"
       },
       "options": {}
     }
@@ -20,9 +20,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-b316d11f0ad044e0ba17",
-      "context_version": "v2.6.5.cd4919a4595deb449f6a6f98",
-      "expires_at": "2026-11-25T14:32:23.296053+00:00",
+      "preview_id": "p-715909c0271e4d18a620",
+      "context_version": "v2.6.5.d1fe51fde767a8e3d43dd53b",
+      "expires_at": "2026-11-25T15:11:06.864860+00:00",
       "can_commit": true,
       "kind": "restore",
       "counts": {
@@ -39,7 +39,7 @@
       "effects": [
         {
           "object_kind": "occurrence",
-          "object_id": "occ-a03ef2fcd6059080e8bb5f1e",
+          "object_id": "occ-7fc2c32219b80efcee758791",
           "effect": "restore",
           "label": ""
         },

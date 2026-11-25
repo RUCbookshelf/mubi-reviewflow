@@ -57,15 +57,15 @@
 
 - `draft_preview_status`: `200`
 - `draft_review_status`: `"incomplete"`
-- `draft_task_id`: `"场景11共同计数基准与同快照导出prisma-draft-演示-6260"`
+- `draft_task_id`: `"场景11共同计数基准与同快照导出prisma-draft-演示-d98b"`
 - `duplicates`: `2`
 - `freeze_status`: `200`
 - `identified`: `6`
 - `included_reports`: `2`
 - `reports_assessed`: `3`
 - `screened`: `3`
-- `snapshot_id`: `"ps-b58ac32d9a99448e8168"`
-- `study_id`: `"study-e171252066d3"`
+- `snapshot_id`: `"ps-d8201f7a2935447282cc"`
+- `study_id`: `"study-2f811d3fdc02"`
 
 参考口令 / 下一步：冻结快照，再用 snapshot_id 调流程图 / 稿件 / 证据地图，数字应一致。
 
@@ -74,9 +74,9 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景11共同计数基准与同快照导出prisma-baseline-6982`
+- 任务 id: `场景11共同计数基准与同快照导出prisma-baseline-dad4`
 - 任务名: `场景11 共同计数基准与同快照导出`
-- 脚本实测：`{"draft_preview_status": 200, "draft_review_status": "incomplete", "draft_task_id": "场景11共同计数基准与同快照导出prisma-draft-64f1", "duplicates": 2, "freeze_status": 200, "identified": 6, "included_reports": 2, "reports_assessed": 3, "screened": 3, "snapshot_id": "ps-2a5ec45fe6bb490ea96c", "study_id": "study-79cde9196bcc"}`
+- 脚本实测：`{"draft_preview_status": 200, "draft_review_status": "incomplete", "draft_task_id": "场景11共同计数基准与同快照导出prisma-draft-23e7", "duplicates": 2, "freeze_status": 200, "identified": 6, "included_reports": 2, "reports_assessed": 3, "screened": 3, "snapshot_id": "ps-f4e94b2f5dcc4af2b205", "study_id": "study-bd547866a5a3"}`
 
 **协议排除理由行 `handoff-wr-1` 是预置的参考数据**：脚本直接写库（产品对该理由表只有读接口 `GET /reason-library`），业务结论仍由真实命令 `set_report_disposition` 写入。
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

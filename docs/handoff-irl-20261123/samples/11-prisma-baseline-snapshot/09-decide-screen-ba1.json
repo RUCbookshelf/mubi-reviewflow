@@ -3,7 +3,7 @@
   "action": "decide-screen-ba1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/decisions",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/decisions",
     "query": {},
     "headers": {},
     "body": {

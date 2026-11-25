@@ -47,7 +47,7 @@
 
 ## 起始状态任务（`--data-dir` 里交付给前端的那一份）
 
-- 任务 id: `场景08成员只读冲突team-ed9c`
+- 任务 id: `场景08成员只读冲突team-7370`
 - 任务名: `场景08 成员只读 / 冲突`
 - 脚本实测：`{"business_roles": ["coder", "reconciler"], "member_decision": "exclude", "participant_count": 4, "stale_commit_code": "stale_preview", "stale_commit_status": 409}`
 > 本目录的 JSON 已脱敏：口令类键整体移除、令牌类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

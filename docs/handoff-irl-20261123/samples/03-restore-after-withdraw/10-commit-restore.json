@@ -3,14 +3,14 @@
   "action": "commit-restore",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/review-corrections/commit",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-bcea/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-3-restore"
     },
     "body": {
-      "preview_id": "p-b316d11f0ad044e0ba17",
-      "context_version": "v2.6.5.cd4919a4595deb449f6a6f98"
+      "preview_id": "p-715909c0271e4d18a620",
+      "context_version": "v2.6.5.d1fe51fde767a8e3d43dd53b"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-538f42c005c44ce793ab",
+      "operation_id": "op-6110045e4a0a409a9ce5",
       "kind": "restore",
       "status": "completed",
-      "context_version": "v2.6.5.cd4919a4595deb449f6a6f98",
-      "created_at": "2026-11-25T14:17:23.510788+00:00",
+      "context_version": "v2.6.5.d1fe51fde767a8e3d43dd53b",
+      "created_at": "2026-11-25T14:56:07.027554+00:00",
       "counts": {
         "occurrences": 1,
         "reports_restored": 1,
@@ -34,7 +34,7 @@
         "analysis_runs_incomplete": false
       },
       "affected_batch_ids": [
-        "496b5d8c82194649830673448de95531"
+        "21d3b9986c8d4d84b1b0628ee9dd2dd2"
       ],
       "created_report_ids": [],
       "created_study_ids": [],

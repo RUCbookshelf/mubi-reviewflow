@@ -3,7 +3,7 @@
   "action": "screening-readonly-off",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/collaboration/members/4/screening",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-5ee6/collaboration/members/4/screening",
     "query": {},
     "headers": {},
     "body": {
@@ -18,7 +18,7 @@
     "body": {
       "member": {
         "screening_enabled": false,
-        "updated_at": "2026-11-25T14:17:36.800Z",
+        "updated_at": "2026-11-25T14:56:17.735Z",
         "updated_by": 1,
         "user_id": 4,
         "username": "irl_readonly"

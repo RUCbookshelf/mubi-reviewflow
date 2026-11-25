@@ -3,7 +3,7 @@
   "action": "prisma-metrics",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-3e63/prisma-metrics",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-0ce8/prisma-metrics",
     "query": {},
     "headers": {},
     "body": null
@@ -109,7 +109,7 @@
         "left": 2,
         "right": 2
       },
-      "context_version": "v2.7.6.841c2c77f4076c98d8bad332",
+      "context_version": "v2.7.6.948f328efcb5da680b873d9e",
       "snapshot_id": null,
       "review_status": "incomplete",
       "cells": [

@@ -3,7 +3,7 @@
   "action": "prisma-metrics",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/prisma-metrics",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-1d99/prisma-metrics",
     "query": {},
     "headers": {},
     "body": null
@@ -69,24 +69,6 @@
       },
       "sources": [
         {
-          "id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
-          "name": "other-source.ris",
-          "active": true,
-          "reserved": false,
-          "source_id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
-          "identification": "confirmed",
-          "source_type": "other",
-          "provider": "",
-          "suggestion": "",
-          "evidence_json": "{\"filename\": \"other-source.ris\"}",
-          "identity": "filename:other-source.ris",
-          "record_count": 1,
-          "linked_count": 1,
-          "files": [
-            "other-source.ris"
-          ]
-        },
-        {
           "id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
           "name": "search-b.ris",
           "active": true,
@@ -121,6 +103,24 @@
           "files": [
             "search-a.ris"
           ]
+        },
+        {
+          "id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+          "name": "other-source.ris",
+          "active": true,
+          "reserved": false,
+          "source_id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+          "identification": "confirmed",
+          "source_type": "other",
+          "provider": "",
+          "suggestion": "",
+          "evidence_json": "{\"filename\": \"other-source.ris\"}",
+          "identity": "filename:other-source.ris",
+          "record_count": 1,
+          "linked_count": 1,
+          "files": [
+            "other-source.ris"
+          ]
         }
       ],
       "coverage_complete": true,
@@ -134,7 +134,7 @@
         "left": 6,
         "right": 6
       },
-      "context_version": "v2.16.18.b528de7c6b8c2f091d477767",
+      "context_version": "v2.16.18.d7730c390bdcfaefd823ab25",
       "snapshot_id": null,
       "review_status": "requires_review",
       "cells": [
@@ -410,7 +410,7 @@
         }
       ],
       "study_ids": [
-        "study-e171252066d3"
+        "study-2f811d3fdc02"
       ],
       "report_ids": [
         "BA1",

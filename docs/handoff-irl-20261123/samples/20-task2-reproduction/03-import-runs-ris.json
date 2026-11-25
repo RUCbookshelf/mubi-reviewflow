@@ -3,7 +3,7 @@
   "action": "import-runs-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-c904/import",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-2b61/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "7a009f0c2e6849e88c55f2b4e07850e8",
+      "id": "b483f4f61d234a0da9b2243a4d3fc517",
       "owner_id": "1",
-      "history_id": "64ff4713225f4ab9b4873be095cf521a",
+      "history_id": "bd99d393800b44ed9d6e49c8f52e3ced",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T14:17:52.454160+00:00",
-      "batch_id": "7a009f0c2e6849e88c55f2b4e07850e8",
+      "created_at": "2026-11-25T14:56:30.711163+00:00",
+      "batch_id": "b483f4f61d234a0da9b2243a4d3fc517",
       "staged": false,
       "raw_source_records": 2,
       "input_rows": 2,
@@ -55,7 +55,7 @@
           "filename": "runs.ris",
           "digest": "174a9df9ee3f74e69c679cc448e7870bb75df3e9c6ca842d6b735635a82789f0",
           "source_id": "dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
-          "file_id": "4502e67bb6f91ca0ba5b29acf5fa0b68",
+          "file_id": "fcda6f820d950d568bb9ba58534f5263",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 2,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 2,
       "unique_after_exact_dedup": 2,
-      "import_id": "64ff4713225f4ab9b4873be095cf521a",
+      "import_id": "bd99d393800b44ed9d6e49c8f52e3ced",
       "policy_version": 4,
       "progress": {
         "total": 2,

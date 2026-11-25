@@ -22,9 +22,11 @@
 ## 实测摘要
 
 - `bundle_files`: `9`
+- `bundle_text_members`: `["README.md", "manifest.json", "run_analysis.R", "specification.json"]`
+- `manifest_review`: `{"input_pending_review": false, "note": "", "review_marked_at": null, "review_reason": null, "review_status": "current"}`
 - `script_version`: `"reviewflow.reproduction.r.v1"`
 - `support_level`: `"reproducible_pilot"`
-- `task_id`: `"场景11共同计数基准与同快照导出task2-reproduction-演示-c904"`
+- `task_id`: `"场景11共同计数基准与同快照导出task2-reproduction-演示-2b61"`
 
 > 已脱敏：令牌类键替换为 `<redacted>`，口令类键整体移除，临时目录路径
 > 替换为 `<tmp>`。

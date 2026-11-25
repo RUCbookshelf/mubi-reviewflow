@@ -3,13 +3,13 @@
   "action": "preview-restore",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/preview",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-be1b/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "restore",
       "scope": {
-        "operation_id": "op-83a0597f128e44a1be1d"
+        "operation_id": "op-2e16d3fc553b4005ba36"
       },
       "options": {}
     }
@@ -20,9 +20,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-ab24f5116cba41ffb928",
-      "context_version": "v2.9.9.6066cb98ee467fd34caa1791",
-      "expires_at": "2026-11-25T14:32:44.429495+00:00",
+      "preview_id": "p-45fa932415e343449c6e",
+      "context_version": "v2.9.9.b03e2f46752f3738902fce44",
+      "expires_at": "2026-11-25T15:11:24.075780+00:00",
       "can_commit": true,
       "kind": "restore",
       "counts": {
@@ -39,7 +39,7 @@
       "effects": [
         {
           "object_kind": "occurrence",
-          "object_id": "occ-b9c26b490d469c06f7a0dd33",
+          "object_id": "occ-ea61926fb3f843433a29fd54",
           "effect": "restore",
           "label": ""
         },

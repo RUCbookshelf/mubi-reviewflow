@@ -3,7 +3,7 @@
   "action": "invite-irl_readonly",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/collaboration/invite",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-5ee6/collaboration/invite",
     "query": {},
     "headers": {},
     "body": {
@@ -18,7 +18,7 @@
     },
     "body": {
       "grant": {
-        "granted_at": "2026-11-25T14:17:36.104Z",
+        "granted_at": "2026-11-25T14:56:17.194Z",
         "granted_by": 1,
         "role": "reconciler",
         "source_registration": {
