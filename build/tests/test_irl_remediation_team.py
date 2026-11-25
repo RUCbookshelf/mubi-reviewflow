@@ -4,6 +4,11 @@
 真实建队（移植 test_irl_corrections_team 的真实配方：真实成员库/真实协作库/
 真实 HTTP，零 mock），server 模式（成员分支经属主库归档键过滤）。
 
+``REVIEWFLOW_MODE=server`` 用**类作用域**的 ``mock.patch.dict`` 设置
+（``setUpClass`` 进、类清理时退出），不在模块级赋值——模块级 env 会污染
+同进程里后收集的套件（复审 R1 的 M-3；本文件是同一类污染源的既有样本）。
+断言一律未改动。
+
   F-D  归档键读取失败 → 成员 /articles 与队列 503 storage_unavailable
   F-E  属主撤回最后来源并归档 → 每个成员的 /articles 不再出现、restore 后恢复
   D1-68 活动视图 × 端点矩阵（属主 + 两个成员，含 /coding/queue）
@@ -29,7 +34,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_t1d_team_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
-os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -66,6 +70,10 @@ def ris(title: str, source_key: str) -> bytes:
 class TeamRemediationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 类作用域 server 模式（与 test_216_owner_auto_prepare.py 同款写法）；
+        # 类结束时由 _class_cleanups 恢复入口值，不泄漏给同进程后续套件。
+        cls.enterClassContext(
+            mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
         cls.users = {}
@@ -80,7 +88,6 @@ class TeamRemediationTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.client.__exit__(None, None, None)
         gc.collect()
-
     @classmethod
     def _auth(cls, name):
         return {"Authorization": "Bearer " + cls.users[name]["token"]}

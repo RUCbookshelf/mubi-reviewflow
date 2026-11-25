@@ -461,7 +461,17 @@ class LegacyContextVersionTests(_Base):
 
     端点分两类：更正命令族要求已登记属主（legacy 任务 403 是权限口径，不是
     500）；研究图端点对 legacy 任务可用。两类都必须「首个请求不 500」。
+
+    **本文件不设 ``REVIEWFLOW_MODE``**（复审 R1 的 M-3：其它模块在收集期把
+    server 模式留下了，本文件必须两种模式都自保）。产品在 server 模式下对
+    legacy（无协作属主记录）任务的写入/协作类请求一律 fail-closed 409
+    ``collaboration_owner_unset``（``main.py`` 的全局闸门）；desktop 模式下
+    这类任务可见可用（403 权限口径 / 200 可读）。两条路径共同的硬不变量是
+    **绝不 5xx**，各模式的期望分别断言。
     """
+
+    def _server_mode(self) -> bool:
+        return os.environ.get("REVIEWFLOW_MODE") == "server"
 
     def _legacy_task(self) -> tuple[str, Path]:
         """只有 task.json 的 legacy 任务（无属主记录、无筛选库）。"""
@@ -476,21 +486,40 @@ class LegacyContextVersionTests(_Base):
     def test_legacy_first_requests_never_500(self):
         task_id, root = self._legacy_task()
         base = f"/api/tasks/{task_id}"
-        # 研究图：首次 200 且 context_version 为 null（不是空串）。
+        server = self._server_mode()
+        # 研究图：desktop 首次 200 且 context_version 为 null（不是空串）；
+        # server 下 legacy 任务被协作属主闸门先拦成 409（fail-closed 设计）。
         first = self.client.get(base + "/analysis/studies", headers=self.headers)
-        self.assertEqual(first.status_code, 200, first.text)
-        self.assertIsNone(first.json()["context_version"],
-                          "无 workflow_state 必须如实给 null")
-        # 更正命令族：权限口径 403，绝不是 500。
+        self.assertLess(first.status_code, 500, first.text)
+        if server:
+            self.assertEqual(first.status_code, 409, first.text)
+            self.assertEqual(first.json()["detail"]["error_code"],
+                             "collaboration_owner_unset", first.text)
+        else:
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertIsNone(first.json()["context_version"],
+                              "无 workflow_state 必须如实给 null")
+        # 更正命令族：desktop 权限口径 403；server 下同一 fail-closed 409。
         for path in ("/review-corrections/capabilities",
                      "/review-corrections/operations",
                      "/import-batches"):
             response = self.client.get(base + path, headers=self.headers)
-            self.assertEqual(response.status_code, 403,
-                             (path, response.status_code, response.text))
-        # 第二次请求同样不 500（库已被上一次懒建）。
-        self.assertEqual(self.client.get(base + "/analysis/studies",
-                                         headers=self.headers).status_code, 200)
+            self.assertLess(response.status_code, 500,
+                            (path, response.status_code, response.text))
+            if server:
+                self.assertEqual(response.status_code, 409,
+                                 (path, response.status_code, response.text))
+                self.assertEqual(response.json()["detail"]["error_code"],
+                                 "collaboration_owner_unset",
+                                 (path, response.text))
+            else:
+                self.assertEqual(response.status_code, 403,
+                                 (path, response.status_code, response.text))
+        # 第二次请求同样不 5xx（desktop 下库已被上一次懒建，仍可读）。
+        again = self.client.get(base + "/analysis/studies", headers=self.headers)
+        self.assertLess(again.status_code, 500, again.text)
+        if not server:
+            self.assertEqual(again.status_code, 200, again.text)
         self.assertIsNotNone(root, "legacy 目录仍在")
 
     def test_context_version_returns_unavailable_without_state_table(self):

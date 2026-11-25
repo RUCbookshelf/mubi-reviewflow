@@ -899,6 +899,9 @@ def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
         linked += 1
     if added or linked:
         refresh_statuses(conn)
+        # T1-G / D1-82 §4.3：文章行刚被写完，同事务刷新这些报告的字段来源行。
+        from coscreen import review_field_provenance as field_prov
+        field_prov.refresh_for_batch(conn, batch_id)
         workflow.bump_catalog_revision(db, conn=conn)
     return {'activated_new': added, 'activated_source_records': linked}
 
@@ -1203,6 +1206,10 @@ def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: 
     from coscreen import review_identity as identity
     if workflow.has_table(conn, 'workflow_import_occurrences'):
         identity.sync_occurrence_dispositions(conn, batch_id)
+    # T1-G / D1-82 §4.3 收口点②：候选决定 + 保留者补空之后刷新受影响报告的
+    # 字段来源（补空可能改了 articles 的列，值比对据此重算来源归属）。
+    from coscreen import review_field_provenance as field_prov
+    field_prov.refresh_for_records(conn, record_ids)
     if status == 'duplicate' and fill and any(
             fill.get(key) for key in ('articles', 'fields', 'doi_collision', 'skipped')):
         return {'merge_fill': fill}
@@ -1342,6 +1349,10 @@ def decide_metadata(conn: sqlite3.Connection, batch_id: str, rid: str, action: s
         written = current
     conn.execute('UPDATE workflow_import_metadata SET action=?,accepted_json=?,decided_by=?,decided_at=? WHERE record_id=?',
                  (action, dumps(metadata(written)), actor, now(), rid))
+    # T1-G / D1-82 §4.3 收口点③：接受元数据（含 AI 预填的采纳）之后刷新该报告
+    # 的字段来源。``keep_existing`` 不改文章行，刷新是幂等的、不会误报。
+    from coscreen import review_field_provenance as field_prov
+    field_prov.refresh_provenance(conn, key)
     return {'doi_collision': collision} if collision else None
 
 
