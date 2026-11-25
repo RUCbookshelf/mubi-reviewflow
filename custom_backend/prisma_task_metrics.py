@@ -1373,6 +1373,13 @@ def register_prisma_task_metrics(app, require_user):
                        limit: int = Query(default=50, ge=1, le=100),
                        cursor: str | None = Query(default=None),
                        user: dict=Depends(require_user)):
+        """记录清单：``cell_id`` 时按快照/当前派生分页（JSON）；否则是 CSV 导出。
+
+        D1-88：CSV 导出不支持指定快照——冻结快照只存了每格的记录清单，没有
+        CSV 的来源信息与当前结论等列。不带 ``cell_id`` 却给了 ``snapshot_id``
+        时返回 422（``invalid_command`` / ``csv_export_not_available_for_snapshot``），
+        绝不静默退回当前数据；冻结快照的记录请用带 ``cell_id`` 的 JSON 分页读取。
+        """
         runtime=app.state.review_workflow
         # R6-C3（复审扫尾）：锁键用规范 task_id（尾点别名不得分键）
         task_id=runtime.task_lookup(task_id).task_id
@@ -1390,6 +1397,17 @@ def register_prisma_task_metrics(app, require_user):
                 return _records_json(runtime, ctx, user, mode=mode,
                                      cell_id=cell_id, snapshot_id=snapshot_id,
                                      limit=limit, cursor=cursor)
+            if snapshot_id is not None:
+                # D1-88：CSV 导出（不带 ``cell_id``）不支持指定快照——冻结快照
+                # 只存了每格的记录清单，没有 CSV 的十二列，无法按快照重放。
+                # 不得静默退回当前数据：明确 422。团队任务先过团队读门（无权
+                # 读者仍 403，且不泄露快照是否存在）；本判断不依赖快照存在性。
+                if mode == 'team' and ctx.task_kind == 'team':
+                    require_team_read(ctx)
+                raise HTTPException(422, {
+                    'code': 'invalid_command',
+                    'params': {'field': 'snapshot_id',
+                               'reason': 'csv_export_not_available_for_snapshot'}})
             if mode == 'team' and ctx.task_kind == 'team':
                 # P22：records 的 team 投影（初始/全文两列=当前团队结论；
                 # 来源坏键空结论＋unavailable 计数，不伪空排除）。N4：

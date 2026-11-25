@@ -31388,6 +31388,7 @@
     },
     "/api/tasks/{task_id}/prisma-metrics/records": {
       "get": {
+        "description": "记录清单：``cell_id`` 时按快照/当前派生分页（JSON）；否则是 CSV 导出。\n\nD1-88：CSV 导出不支持指定快照——冻结快照只存了每格的记录清单，没有\nCSV 的来源信息与当前结论等列。不带 ``cell_id`` 却给了 ``snapshot_id``\n时返回 422（``invalid_command`` / ``csv_export_not_available_for_snapshot``），\n绝不静默退回当前数据；冻结快照的记录请用带 ``cell_id`` 的 JSON 分页读取。",
         "operationId": "metric_records_api_tasks__task_id__prisma_metrics_records_get",
         "parameters": [
           {
