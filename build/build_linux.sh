@@ -14,16 +14,19 @@ case "$APPIMAGE_ARCH" in
   x86_64)
     APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
     APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    APPIMAGE_RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     ;;
   aarch64)
     APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"
     APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    APPIMAGE_RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
     ;;
   *)
     echo "ERROR: unsupported APPIMAGE_ARCH '$APPIMAGE_ARCH' (supported: x86_64, aarch64)" >&2
     exit 1
     ;;
 esac
+APPIMAGE_RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${APPIMAGE_ARCH}"
 
 # F1-3: two builds from the same checkout share $WORK and $DIST (build_macos.sh
 # writes into the same $DIST), and one instance's `rm -rf` used to delete the
@@ -215,7 +218,11 @@ APPIMAGETOOL="$WORK/appimagetool-${APPIMAGE_ARCH}.AppImage"
 curl -fL --retry 3 "$APPIMAGETOOL_URL" -o "$APPIMAGETOOL"
 printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$APPIMAGETOOL" | sha256sum --check --strict -
 chmod +x "$APPIMAGETOOL"
-ARCH="$APPIMAGE_ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$DIST/ReviewFlow-${APPIMAGE_ARCH}.AppImage"
+# Pin the runtime as well: appimagetool otherwise fetches a moving runtime.
+APPIMAGE_RUNTIME="$WORK/runtime-${APPIMAGE_ARCH}"
+curl -fL --retry 3 "$APPIMAGE_RUNTIME_URL" -o "$APPIMAGE_RUNTIME"
+printf '%s  %s\n' "$APPIMAGE_RUNTIME_SHA256" "$APPIMAGE_RUNTIME" | sha256sum --check --strict -
+ARCH="$APPIMAGE_ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --runtime-file "$APPIMAGE_RUNTIME" "$APPDIR" "$DIST/ReviewFlow-${APPIMAGE_ARCH}.AppImage"
 chmod +x "$DIST/ReviewFlow-${APPIMAGE_ARCH}.AppImage"
 # F1-5: record the bare artifact name so SHA256SUMS.txt stays portable - the
 # previous absolute-path entry could only be re-verified on the build machine

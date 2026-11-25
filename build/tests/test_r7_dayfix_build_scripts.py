@@ -47,6 +47,8 @@ PINNED_URL_RE = re.compile(
     r'(?P<tag>[0-9][0-9.]*)/appimagetool-x86_64\.AppImage"'
 )
 PINNED_SHA_RE = re.compile(r'APPIMAGETOOL_SHA256="([0-9a-f]{64})"')
+RUNTIME_SHA_RE = re.compile(r'APPIMAGE_RUNTIME_SHA256="([0-9a-f]{64})"')
+FAKE_RUNTIME = b"synthetic type2 runtime\n"
 
 
 def _p(path: Path) -> str:
@@ -100,7 +102,10 @@ for arg in "$@"; do
   prev="$arg"
 done
 printf '%s\\n' "$url" >> "$RF_CURL_LOG"
-cat "$RF_FAKE_PAYLOAD" > "$out"
+case "$url" in
+  */type2-runtime/*) cat "${RF_FAKE_PAYLOAD}.runtime" > "$out" ;;
+  *) cat "$RF_FAKE_PAYLOAD" > "$out" ;;
+esac
 """
 
 # What the stub curl "downloads": a tiny sh tool that records its arguments and
@@ -108,7 +113,7 @@ cat "$RF_FAKE_PAYLOAD" > "$out"
 # download that failed its digest gate, RF_TOOL_LOG appears and the nail goes red.
 FAKE_APPIMAGETOOL = """#!/bin/sh
 printf '%s\\n' "$@" > "$RF_TOOL_LOG"
-out="$2"
+for out in "$@"; do :; done
 mkdir -p "$(dirname "$out")"
 printf 'fake-appimage' > "$out"
 """
@@ -141,6 +146,8 @@ def _fake_tree(tmp_path: Path, *, digest_override: str | None = None) -> tuple[P
     if digest_override is not None:
         assert PINNED_SHA_RE.search(script), "pinned digest constant missing from script"
         script = PINNED_SHA_RE.sub(f'APPIMAGETOOL_SHA256="{digest_override}"', script)
+        runtime_digest = hashlib.sha256(FAKE_RUNTIME).hexdigest()
+        script = RUNTIME_SHA_RE.sub(f'APPIMAGE_RUNTIME_SHA256="{runtime_digest}"', script)
     (tree / "build" / "build_linux.sh").write_text(script, encoding="utf-8", newline="\n")
     (tree / "build" / "requirements-app.txt").write_text("fastapi>=0.110\n", encoding="utf-8")
     (tree / "build" / "launcher.py").write_text("print('launcher')\n", encoding="utf-8")
@@ -160,6 +167,7 @@ def _fake_tree(tmp_path: Path, *, digest_override: str | None = None) -> tuple[P
     stubs = tmp_path / "pathstubs"
     payload = tmp_path / "fake-appimagetool"
     payload.write_text(FAKE_APPIMAGETOOL, encoding="utf-8", newline="\n")
+    (tmp_path / "fake-appimagetool.runtime").write_bytes(FAKE_RUNTIME)
     payload.chmod(0o755)
     python_stub = tmp_path / "python-stub.sh"
     python_stub.write_text(PYTHON_STUB_BODY, encoding="utf-8", newline="\n")
@@ -255,6 +263,42 @@ def test_f1_1_curl_receives_the_pinned_url(tmp_path):
     requested = curl_log.read_text(encoding="utf-8").strip().splitlines()
     assert requested and all("releases/download" in url for url in requested), requested
     assert all("/continuous/" not in url for url in requested), requested
+
+
+@pytest.mark.parametrize(("arch", "digest"), [
+    ("x86_64", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
+    ("aarch64", "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"),
+])
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+def test_pinned_runtime_is_verified_and_passed_to_appimagetool(tmp_path, monkeypatch, arch, digest):
+    script = (REPO / "build" / "build_linux.sh").read_text(encoding="utf-8")
+    branch = script.split(f"  {arch})", 1)[1].split(";;", 1)[0]
+    assert f'APPIMAGE_RUNTIME_SHA256="{digest}"' in branch
+    monkeypatch.setenv("APPIMAGE_ARCH", arch)
+    tool_digest = hashlib.sha256(FAKE_APPIMAGETOOL.encode("utf-8")).hexdigest()
+    tree, stubs, python_stub = _fake_tree(tmp_path, digest_override=tool_digest)
+    proc, curl_log, tool_log = _run_build(tree, stubs, tmp_path, python_stub)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    urls = curl_log.read_text(encoding="utf-8").splitlines()
+    assert len(urls) == 2
+    assert urls[1] == f"https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-{arch}"
+    args = tool_log.read_text(encoding="utf-8").splitlines()
+    assert args[0] == "--runtime-file"
+    assert args[1].endswith(f"/work-linux/runtime-{arch}")
+    assert (tree / "build" / "work-linux" / f"runtime-{arch}").read_bytes() == FAKE_RUNTIME
+    assert args[-1].endswith(f"/ReviewFlow-{arch}.AppImage")
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+def test_runtime_digest_mismatch_aborts_before_tool_execution(tmp_path):
+    tool_digest = hashlib.sha256(FAKE_APPIMAGETOOL.encode("utf-8")).hexdigest()
+    tree, stubs, python_stub = _fake_tree(tmp_path, digest_override=tool_digest)
+    (tmp_path / "fake-appimagetool.runtime").write_bytes(b"different runtime\n")
+    proc, curl_log, tool_log = _run_build(tree, stubs, tmp_path, python_stub)
+    assert proc.returncode != 0
+    assert len(curl_log.read_text(encoding="utf-8").splitlines()) == 2
+    assert not tool_log.exists()
+    assert not (tree / "build" / "dist" / "ReviewFlow-x86_64.AppImage").exists()
 
 
 # ----------------------------------------------------------------------------- F1-2
