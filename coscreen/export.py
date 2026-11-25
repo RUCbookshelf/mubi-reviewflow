@@ -298,6 +298,7 @@ def export_articles_ris(
     out_ris: StrPath,
     decision_filter: str = "include",
     decision_source: str = "stage1",
+    exclude_keys: set[str] | None = None,
 ) -> Path:
     """把按决策筛选后的非重复文献导出为 RIS 文件；返回写入路径。
 
@@ -307,6 +308,9 @@ def export_articles_ris(
     - 顺序 = 文献导入顺序（import_order），两次调用字节级一致（确定性）；
     - UTF-8 无 BOM，CRLF 行尾（RIS 惯例）；记录间以一个空行分隔；
     - 空选择写空文件（RIS 无表头概念），同样返回路径。
+
+    ``exclude_keys``（T1-F 二轮/D1-72 当前导出口径）：已归档报告键，缺省
+    None = 旧行为。
     """
     if decision_source == "stage1":
         decisions = {d["zotero_key"]: d for d in db_mod.list_decisions(db_path)}
@@ -316,10 +320,12 @@ def export_articles_ris(
         raise ValueError(
             f"未知 decision_source: {decision_source!r}，必须为 'stage1' 或 'stage2'"
         )
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     selected = [
         art
         for art in db_mod.list_articles(db_path)  # 非重复、按 import_order
         if decisions.get(art.zotero_key, {}).get("decision") == decision_filter
+        and art.zotero_key not in excluded
     ]
     blocks = [
         "\r\n".join(
@@ -354,7 +360,8 @@ def _markdown_inline(value: object) -> str:
     return _MARKDOWN_NEWLINE_RE.sub(" ", text)
 
 
-def export_highlights_markdown(db_path: StrPath, out_md: StrPath) -> Path:
+def export_highlights_markdown(db_path: StrPath, out_md: StrPath, *,
+                               exclude_keys: set[str] | None = None) -> Path:
     """把高亮笔记导出为 Markdown；返回写入路径。
 
     结构：每篇有高亮的文献一个二级标题（按文献导入顺序），其下按页码升序
@@ -366,8 +373,11 @@ def export_highlights_markdown(db_path: StrPath, out_md: StrPath) -> Path:
     titles = {a.zotero_key: (a.title or "（无标题）") for a in all_articles}
     orders = {a.zotero_key: i for i, a in enumerate(all_articles)}
 
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     by_key: dict[str, list] = {}
     for hl in highlights:
+        if hl.zotero_key in excluded:  # T1-F 二轮/D1-72：归档报告不高亮导出
+            continue
         by_key.setdefault(hl.zotero_key, []).append(hl)
     # 文献按导入顺序排列；无对应文献条目的高亮（理论不存在）垫底按键序
     ordered_keys = sorted(
