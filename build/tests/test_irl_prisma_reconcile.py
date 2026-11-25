@@ -2015,6 +2015,60 @@ class DigestContentSensitivityTests(Helpers):
             self.assertNotEqual(after_delete, after_update,
                                 "%s 删除未改摘要" % table)
 
+    def test_analysis_runs_stays_append_only(self):
+        """``analysis_runs`` 的摘要只取 COUNT + MAX(created_at)，**不拼 JSON 内容**
+        （R2 补充：单行 `result_json` 可达数 MB，拼进 GROUP_CONCAT 会让每次
+        context_version 计算多等零点几秒）。
+
+        这条摘要之所以安全，唯一依据是「库层两个不可变触发器 + 产品无
+        UPDATE/DELETE」。将来谁去掉触发器，本用例会红，提醒重新评估摘要。
+        """
+        task_id, base, db = self.new_task("r2-append-only")
+        store_mod.migrate(db)
+        with closing(sqlite3.connect(str(db))) as conn:
+            triggers = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' "
+                "AND tbl_name='analysis_runs'")}
+        self.assertIn("analysis_runs_no_update", triggers, triggers)
+        self.assertIn("analysis_runs_no_delete", triggers, triggers)
+        # 触发器体确实是 RAISE(ABORT)（不只是同名空触发器）。
+        with closing(sqlite3.connect(str(db))) as conn:
+            for name in ("analysis_runs_no_update", "analysis_runs_no_delete"):
+                sql = conn.execute(
+                    "SELECT COALESCE(sql,'') FROM sqlite_master WHERE type='trigger' "
+                    "AND name=?", (name,)).fetchone()[0]
+                self.assertIn("RAISE(ABORT", sql.replace(" ", ""), (name, sql))
+        # 摘要 SQL 本身也不再拼内容列。
+        from coscreen import review_corrections as corrections
+        entry = dict((table, (count_sql, max_sql))
+                     for table, count_sql, max_sql in corrections._DIGEST_SQL)
+        count_sql, max_sql = entry["analysis_runs"]
+        self.assertIn("COUNT(*)", count_sql)
+        for forbidden in ("specification_json", "input_snapshot_json", "result_json"):
+            self.assertNotIn(forbidden, max_sql,
+                             "analysis_runs 摘要不得拼 %s" % forbidden)
+
+    def test_bounded_json_columns_do_not_concat_full_content(self):
+        """R2 补充：单行无体积上限的 JSON 列不整列拼进摘要。
+
+        ``coding_dimensions.options_json`` / ``review_rob.domains_json`` /
+        ``title_duplicate_reviews.members_json`` 的请求模型都不限制元素长度 /
+        键值长度，单行可以很大；摘要用 ``length()`` + ``substr(...,1,512)``
+        代替整列，既对内容敏感又有界。
+        """
+        from coscreen import review_corrections as corrections
+        entry = dict((table, max_sql)
+                     for table, _count, max_sql in corrections._DIGEST_SQL)
+        for table, column in (("coding_dimensions", "options_json"),
+                              ("review_rob", "domains_json"),
+                              ("title_duplicate_reviews", "members_json")):
+            max_sql = entry[table]
+            self.assertIn("length(%s)" % column, max_sql,
+                          "%s 摘要应含 length(%s)" % (table, column))
+            self.assertIn("substr(%s,1,512)" % column, max_sql,
+                          "%s 摘要应只取 %s 的前 512 字节" % (table, column))
+
+
     def test_no_write_means_stable_version(self):
         task_id, base, db = self.new_task("r2-stable")
         self.assertEqual(self._digest(task_id), self._digest(task_id),
