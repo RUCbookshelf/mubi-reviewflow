@@ -1,12 +1,12 @@
 # 逐用例对照：基线 3083689 vs 集成分支
 
 - 基线文件: `D:/rf-irl-scratch/base/full-logs/base-3083689.junit.xml`（提交 `3083689`）
-- 集成文件: `D:/rf-irl-scratch/int/final/final.junit.xml`（集成分支 `c62654a`，八步第 1 步整目录单进程）
+- 集成文件: `D:/rf-irl-scratch/int/final/final.junit.xml`（集成分支最终提交 `0a71692`，八步第 1 步整目录单进程）
 - 基线合计（去重用例键）: {'passed': 4973, 'skipped': 10, 'failure': 1} (共 4984 个键)
-- 集成合计（去重用例键）: {'passed': 5756, 'skipped': 12, 'failure': 1} (共 5769 个键)
+- 集成合计（去重用例键）: {'passed': 5762, 'skipped': 12, 'failure': 1} (共 5775 个键)
 - 同名重复键: 基线 0 / 集成 0
 
-## 1) 新增用例: 785
+## 1) 新增用例: 791
 
 - `ActiveViewMatrixRegression`: 1
 - `ArchiveAlignmentTests`: 2
@@ -34,6 +34,7 @@
 - `CorruptMigrationVersionTests`: 1
 - `CoverageRegression`: 4
 - `CrossLibraryMarkingTests`: 3
+- `CsvSnapshotRejectionTests`: 6
 - `CurrentExportTests`: 1
 - `CursorBindingTests`: 1
 - `DeterministicZipTests`: 8
@@ -761,6 +762,12 @@
   - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_keeps_prior_snapshot -> passed
   - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_one_of_two_reports_on_same_study -> passed
   - build.tests.test_irl_prisma_reconcile.ArchiveFieldAlignmentTests::test_archive_decrements_cells_and_fields_together -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test1_csv_with_unknown_snapshot_is_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test2_csv_with_existing_frozen_snapshot_is_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test3_csv_without_snapshot_is_byte_identical -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test4_team_member_without_read_gets_403_before_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test5_json_branch_with_snapshot_unchanged -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test6_team_csv_with_snapshot_is_422_after_read_gate -> passed
   - build.tests.test_irl_prisma_reconcile.CursorBindingTests::test_cursor_from_one_cell_rejected_on_another -> passed
   - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_analysis_runs_stays_append_only -> passed
   - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_effect_dta_scope_inplace_update_changes_version -> passed

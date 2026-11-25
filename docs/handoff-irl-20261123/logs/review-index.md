@@ -1,38 +1,40 @@
 # 各阶段复审结论一览
 
 只摘结论与必须修 / 应修条数；正文（含本机路径等环境细节）不入库。
+条数取各报告「必须修」「应修」标题下的条目（标题自带条数的照抄，正文写「无」记 0，无该标题记 `-`）。
 
 | 报告 | 结论 | 必须修 | 应修 |
 |---|---|---|---|
 | `t1/B1/REVIEW.md` | FAIL | - | - |
 | `t1/B2/REVIEW.md` | FAIL | - | - |
-| `t1/B3a/REVIEW.md` | FAIL | - | - |
-| `t1/B3b1/REVIEW.md` | PASS-with-notes | 1 | 2 |
+| `t1/B3a/REVIEW.md` | FAIL | 1 | 4 |
+| `t1/B3b1/REVIEW.md` | PASS-with-notes | - | - |
 | `t1/B3b2/REVIEW.md` | PASS-with-notes | - | - |
-| `t1/B3c/REVIEW-DELTA.md` | FAIL | 1 | 3 |
-| `t1/B3c/REVIEW.md` | FAIL | - | - |
+| `t1/B3c/REVIEW-DELTA.md` | FAIL | 2 | 2 |
+| `t1/B3c/REVIEW.md` | FAIL | 1 | 1 |
 | `t1/B4a/REVIEW.md` | PASS-with-notes | - | - |
 | `t1/B4b1/REVIEW.md` | PASS-with-notes | - | - |
-| `t1/B4b2/REVIEW.md` | FAIL | - | 1 |
+| `t1/B4b2/REVIEW.md` | FAIL | - | - |
 | `t1/B4P/REVIEW.md` | PASS-with-notes | - | 2 |
 | `t1/D/REVIEW.md` | PASS-with-notes | 1 | 1 |
 | `t1/E/REVIEW.md` | PASS-with-notes | - | - |
-| `t1/F/REVIEW.md` | PASS-with-notes | 0 | 3 |
+| `t1/F/REVIEW.md` | PASS-with-notes | - | - |
 | `t1/G/REVIEW.md` | PASS-with-notes | - | - |
 | `t1/MERGE/REVIEW.md` | PASS-with-notes | 0 | 2 |
 | `t2/A/REVIEW.md` | FAIL | - | - |
-- `t2/B/REVIEW.md`：# T2-B 独立复审（只读检出 <本机路径>，detached @`362e55f`）
-- `t2/FINAL-REVIEW/REVIEW.md`：# T2-FINAL 异构终审（独立复审者，只读检出 <本机路径>，detached @`91392b2`）
+| `t2/B/REVIEW.md` | FAIL | - | - |
+| `t2/FINAL-REVIEW/REVIEW.md` | PASS-with-notes | 0 | 1 |
 | `t3/A/REVIEW.md` | FAIL | - | - |
 | `t3/B/REVIEW.md` | FAIL | - | - |
 | `t3/C/REVIEW.md` | FAIL | - | - |
-| `t3/D/REVIEW.md` | FAIL | 1 | 5 |
-| `t3/E/REVIEW.md` | FAIL | 1 | 3 |
+| `t3/D/REVIEW.md` | FAIL | 4 | 2 |
+| `t3/E/REVIEW.md` | FAIL | 3 | 4 |
 | `int/INT-A/REVIEW.md` | PASS | - | - |
-| `int/INT-B/REVIEW.md` | PASS-with-notes | - | 1 |
-| `int/INT-D/REVIEW.md` | PASS-with-notes | - | - |
-| `fix-prisma/REVIEW-R2.md` | PASS-with-notes | - | 1 |
-| `fix-prisma/REVIEW-R3-HETERO.md` | PASS-with-notes | - | 1 |
+| `int/INT-B/REVIEW.md` | PASS-with-notes | - | - |
+| `int/INT-D/REVIEW.md` | PASS-with-notes | 0 | 1 |
+| `int/INT-E/REVIEW.md` | PASS-with-notes | 0 | 0 |
+| `fix-prisma/REVIEW-R2.md` | PASS-with-notes | 0 | 4 |
+| `fix-prisma/REVIEW-R3-HETERO.md` | PASS-with-notes | 0 | 1 |
 | `fix-prisma/REVIEW.md` | PASS-with-notes | - | - |
 
 ## 各报告首行（定位用）
@@ -53,9 +55,9 @@
 - `t1/F/REVIEW.md`：VERDICT: PASS-with-notes
 - `t1/G/REVIEW.md`：# T1-G 字段来源与更正 · 独立复审报告（g-flash）
 - `t1/MERGE/REVIEW.md`：# 任务 1 · 合并步骤 独立复审（复审者：异构模型 g-flash 新实例；受审 `f10ea24..e580570`）
-- `t2/A/REVIEW.md`：# T2-A 独立复审（提交 `00204bc`，只读检出 <本机路径>）
-- `t2/B/REVIEW.md`：# T2-B 独立复审（只读检出 <本机路径>，detached @`362e55f`）
-- `t2/FINAL-REVIEW/REVIEW.md`：# T2-FINAL 异构终审（独立复审者，只读检出 <本机路径>，detached @`91392b2`）
+- `t2/A/REVIEW.md`：# T2-A 独立复审（提交 `00204bc`，只读检出 `<本机路径>）
+- `t2/B/REVIEW.md`：# T2-B 独立复审（只读检出 `<本机路径>，detached @`362e55f`）
+- `t2/FINAL-REVIEW/REVIEW.md`：# T2-FINAL 异构终审（独立复审者，只读检出 `<本机路径> detached @`91392b2`）
 - `t3/A/REVIEW.md`：# T3-A 独立复审报告 · 检索质检 M1 基准文献回测
 - `t3/B/REVIEW.md`：# T3-B 独立复审 · 检索质检 M2 候选词 / M3 语法校验 / M4 PRESS 复核
 - `t3/C/REVIEW.md`：# T3-C 限时再复审 · 检索质检 M1–M4 整改提交 `8bfcebad`
@@ -64,6 +66,7 @@
 - `int/INT-A/REVIEW.md`：# INT-A 集成收尾独立复审（g-flash）
 - `int/INT-B/REVIEW.md`：# 集成收尾 · INT-B 独立复审（复审者 g-flash，常驻复审实例）
 - `int/INT-D/REVIEW.md`：# INT-D 独立复审报告（g-flash；作者 oc-ds）
+- `int/INT-E/REVIEW.md`：# INT-E 独立复审报告（g-flash；作者 oc-ds）
 - `fix-prisma/REVIEW-R2.md`：# 独立复审（第二轮）— PRISMA 向导补充修复提交 `14515ee`
 - `fix-prisma/REVIEW-R3-HETERO.md`：# 异构终审（R3-HETERO）— `fix/irl-prisma-wizard-user-reported` @ `33e92b8`
 - `fix-prisma/REVIEW.md`：# 独立复审 — PRISMA 向导两处用户报告缺陷（2026-11-23/24）

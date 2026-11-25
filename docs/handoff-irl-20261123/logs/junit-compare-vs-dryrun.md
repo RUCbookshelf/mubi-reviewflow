@@ -1,12 +1,12 @@
 # 逐用例对照：集成预演 dcfcfe9 vs 集成分支
 
 - 基线文件: `D:/rf-irl-scratch/int/dryrun/int.junit.xml`（集成预演 HEAD `dcfcfe9`）
-- 集成文件: `D:/rf-irl-scratch/int/final/final.junit.xml`（集成分支 `c62654a`，八步第 1 步整目录单进程）
+- 集成文件: `D:/rf-irl-scratch/int/final/final.junit.xml`（集成分支最终提交 `0a71692`，八步第 1 步整目录单进程）
 - 基线合计（去重用例键）: {'passed': 5256, 'skipped': 11, 'failure': 3} (共 5270 个键)
-- 集成合计（去重用例键）: {'passed': 5756, 'skipped': 12, 'failure': 1} (共 5769 个键)
+- 集成合计（去重用例键）: {'passed': 5762, 'skipped': 12, 'failure': 1} (共 5775 个键)
 - 同名重复键: 基线 0 / 集成 0
 
-## 1) 新增用例: 503
+## 1) 新增用例: 509
 
 - `ActiveViewMatrixRegression`: 1
 - `ArchiveAlignmentTests`: 2
@@ -31,6 +31,7 @@
 - `CorruptMigrationVersionTests`: 1
 - `CoverageRegression`: 4
 - `CrossLibraryMarkingTests`: 3
+- `CsvSnapshotRejectionTests`: 6
 - `CurrentExportTests`: 1
 - `CursorBindingTests`: 1
 - `DigestContentSensitivityTests`: 7
@@ -454,6 +455,12 @@
   - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_keeps_prior_snapshot -> passed
   - build.tests.test_irl_prisma_reconcile.ArchiveAlignmentTests::test_archive_one_of_two_reports_on_same_study -> passed
   - build.tests.test_irl_prisma_reconcile.ArchiveFieldAlignmentTests::test_archive_decrements_cells_and_fields_together -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test1_csv_with_unknown_snapshot_is_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test2_csv_with_existing_frozen_snapshot_is_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test3_csv_without_snapshot_is_byte_identical -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test4_team_member_without_read_gets_403_before_422 -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test5_json_branch_with_snapshot_unchanged -> passed
+  - build.tests.test_irl_prisma_reconcile.CsvSnapshotRejectionTests::test6_team_csv_with_snapshot_is_422_after_read_gate -> passed
   - build.tests.test_irl_prisma_reconcile.CursorBindingTests::test_cursor_from_one_cell_rejected_on_another -> passed
   - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_analysis_runs_stays_append_only -> passed
   - build.tests.test_irl_prisma_reconcile.DigestContentSensitivityTests::test_effect_dta_scope_inplace_update_changes_version -> passed
@@ -690,16 +697,27 @@
 四条都属 `build/tests/test_irl3_capabilities_contract.py`，在集成预演之后（`2ccec7f`，
 「备份改为只增不改」，D3-32/33/34）随备份策略改设计而改名，一处一对一：
 
-| 预演里的旧名 | 集成里的新名 | 本次结果 |
+| 预演里的旧名 | 集成里的新名 | 本轮结果 |
 |---|---|---|
 | `test_byte_copy_fallback_leaves_no_handle_and_no_tmp` | `test_backup_internal_error_leaves_no_residue` | passed |
 | `test_directory_at_backup_path_is_structured_503_and_retryable` | `test_directory_at_backup_path_is_kept_and_extra_backup_taken` | passed |
 | `test_foreign_backup_is_quarantined_and_new_backup_taken` | `test_foreign_backup_is_preserved_and_extra_backup_taken` | passed |
 | `test_truncated_existing_backup_is_quarantined_and_write_succeeds` | `test_existing_unusable_backup_is_kept_and_extra_backup_taken` | passed |
 
-同一次改动还新增 `test_landing_filesystem_error_is_structured_503_and_retryable`、
-`test_version_label_forms_are_normalized_before_filename`、
-`test_extra_backups_are_pruned_to_two_per_version_label` 三条，均 passed。
-新文件名下该套件本次 21 条全绿；因此"消失"是改名引起的键变化，没有测试被删除。
+新名下该套件本轮 21 条全绿；"消失"是改名引起的键变化，没有测试被删除。
+
+### 本轮相对第一轮的净增量（+6，无删除）
+
+第一轮 HEAD `c62654a` → 本轮 `0a71692`，junit 键由 5769 变 5775，逐键对比后
+**只多 6 条、一条不少**，即小修 `15b136d` 新增的 `CsvSnapshotRejectionTests`：
+
+- `test1_csv_with_unknown_snapshot_is_422`
+- `test2_csv_with_existing_frozen_snapshot_is_422`
+- `test3_csv_without_snapshot_is_byte_identical`
+- `test4_team_member_without_read_gets_403_before_422`
+- `test5_json_branch_with_snapshot_unchanged`
+- `test6_team_csv_with_snapshot_is_422_after_read_gate`
+
+六条本轮全部 passed。
 
 ## 全文增量用例清单（新增 + 消失 = 0 才说明测试只增未丢）
