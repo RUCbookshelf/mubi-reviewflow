@@ -313,6 +313,10 @@ def restore(conn, batch: str, actor: str) -> dict:
     for candidate in before.get('candidates') or []:
         conn.execute('UPDATE workflow_import_field_merges SET undone=1 '
                      'WHERE undone=0 AND candidate_id=?', (candidate['id'],))
+    # T1-G / D1-82 §4.3 收口点④bis：撤销字段合并也会改写 articles 的列，
+    # 同事务按新值刷新受影响报告的字段来源。
+    from coscreen import review_field_provenance as field_prov
+    field_prov.refresh_for_records(conn, [r['id'] for r in before['records']])
     conn.execute("UPDATE workflow_import_undo SET state='undone' WHERE id=?", (row['id'],))
     return {'undone': True, 'subject_id': row['subject_id'], 'kind': row['kind']}
 
