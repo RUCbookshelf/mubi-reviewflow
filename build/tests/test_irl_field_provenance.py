@@ -652,6 +652,45 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
             self.assertIsNone(field_prov.build_projection(conn)
                               .resolve("t22-chained"))
             self.assertIsNone(store.record_target(conn, "t22-chained")[0])
+            # 收尾 S-2 观察③：**循环指向**。``Projection.resolve`` 走不动就
+            # 返回 None；``store.record_target`` 抛 ValueError、调用方按不可解析
+            # 处理——两侧口径等价，这里显式钉住（此前只钉了链与不可解析行）。
+            conn.execute("UPDATE workflow_source_records SET canonical_key=NULL,"
+                         "target_record_id='t22-loop-a' WHERE id='t22-loop-b'")
+            conn.execute("UPDATE workflow_source_records SET canonical_key=NULL,"
+                         "target_record_id='t22-loop-b' WHERE id='t22-loop-a'")
+            conn.execute(
+                "INSERT OR REPLACE INTO workflow_source_records(id,source_id,digest,"
+                "row_index,filename,original_json,article_json,incoming_key,"
+                "staged_key,canonical_key,target_record_id,outcome,state,created_at) "
+                "VALUES('t22-loop-a',(SELECT source_id FROM workflow_source_records "
+                "WHERE id=?), 'd-loop',1000,'t22.ris','{}','{}','t22-loop-a',"
+                "'t22-loop-a',NULL,'t22-loop-b','new','staged','2020-01-01T00:00:00+00:00')",
+                (by_key["C4"],))
+            conn.commit()
+            for rid in ("t22-loop-a", "t22-loop-b"):
+                self.assertIsNone(field_prov.build_projection(conn).resolve(rid),
+                                  rid)
+                with self.assertRaises((ValueError, KeyError)):
+                    store.record_target(conn, rid)
+            # articles 上的循环同样等价：``store.canonical`` 抛 ValueError，
+            # 投影对同一循环返回 None（调用方按不可解析处理）。
+            conn.execute("UPDATE articles SET is_duplicate_of='C1' WHERE zotero_key='C2'")
+            conn.execute("UPDATE articles SET is_duplicate_of='C2' WHERE zotero_key='C1'")
+            conn.commit()
+            projection_loop = field_prov.build_projection(conn)
+            with self.assertRaises(ValueError):
+                store.canonical(conn, "C2")
+            self.assertIsNone(projection_loop._canonical_of("C2"))
+            self.assertIsNone(projection_loop._canonical_of("C1"))
+            # 指向循环的暂存行也解析不到（与 record_target 的抛错等价）。
+            conn.execute("UPDATE workflow_source_records SET canonical_key='C2',"
+                         "target_record_id=NULL WHERE id=?", (by_key["C4"],))
+            conn.commit()
+            with self.assertRaises(ValueError):
+                store.record_target(conn, by_key["C4"])
+            self.assertIsNone(field_prov.build_projection(conn)
+                              .resolve(by_key["C4"]))
 
     # T4：人工修订的值 → keep_manual，不写待核。
     def test_t4_manual_revision_kept_without_flag(self):
@@ -921,6 +960,170 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
         caps = self.capabilities(base)
         self.assertEqual(caps["fields_needs_review_count"], 0, caps)
         del preview, needs
+
+    # T23（收尾 S-1）：``keep_manual`` / ``keep_no_source`` 行**不计入**
+    # ``fields_restored``。它们的「当前值 == after」恒真，一旦把恢复判定从
+    # ``recompute`` 放宽到 ``recompute + keep_manual``，计数会被悄悄带偏
+    # （值不会真回写，但口径错了）。
+    def test_t23_restore_excludes_keep_rows_from_restored_count(self):
+        task, base = self.new_task("t1g-t23")
+        # A 提供 journal；B 提供不同的 abstract，二者同 DOI 共报告。
+        self.upload(base, "a.ris", ris("Journal A", abstract="abs A", source_key="A1"))
+        self.upload(base, "b.ris", ris("", abstract="abs B", url="http://b",
+                                       source_key="B1"))
+        key = self.article_keys(task)[0]
+        # 人工改 title（来源写过、哈希对不上 → keep_manual）。
+        self.db_exec(task, "UPDATE articles SET title='Manual title' WHERE zotero_key=?",
+                     (key,))
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview, receipt = self.withdraw(base, task, [a_occ], key="t23-withdraw")
+        changes = {row["field"]: row["action"] for row in receipt["field_changes"]}
+        self.assertEqual(changes, {"journal": "recompute", "abstract": "recompute",
+                                   "title": "keep_manual"}, changes)
+        self.assertEqual(receipt["fields"]["recomputed"], 2, receipt)
+        self.assertEqual(receipt["fields"]["kept_manual"], 1, receipt)
+        restore = self.preview(base, {
+            "kind": "restore", "scope": {"operation_id": receipt["operation_id"]},
+            "options": {}}).json()
+        # 计划里只有两个 recompute 行可恢复；keep_manual 行**不计数**。
+        self.assertEqual(restore["counts"]["fields_restored"], 2, restore["counts"])
+        self.assertEqual(restore["counts"]["fields_restore_conflicts"], 0,
+                         restore["counts"])
+        restored = self.commit(base, restore, "t23-restore").json()
+        self.assertEqual(restored["counts"]["fields_restored"], 2, restored["counts"])
+        self.assertEqual(restored["counts"]["fields_restore_conflicts"], 0,
+                         restored["counts"])
+        # 人工修订的值未被回写覆盖。
+        self.assertEqual(self.article(task, key)["title"], "Manual title")
+
+    # T23b（收尾 S-1）：``keep_no_source``（情形 A：最后来源被撤但显式保留）
+    # 的行同样不计入 ``fields_restored``。
+    def test_t23b_restore_excludes_keep_no_source_from_restored_count(self):
+        task, base = self.new_task("t1g-t23b")
+        self.upload(base, "a.ris", ris("Journal A", abstract="abs A", url="http://a",
+                                       source_key="A1"))
+        key = self.article_keys(task)[0]
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview, receipt = self.withdraw(base, task, [a_occ], retain=[key],
+                                        key="t23b-withdraw")
+        self.assertEqual(receipt["fields"]["kept_no_source"], 8, receipt)
+        self.assertEqual(receipt["fields"]["recomputed"], 0, receipt)
+        restore = self.preview(base, {
+            "kind": "restore", "scope": {"operation_id": receipt["operation_id"]},
+            "options": {}}).json()
+        # 8 条 keep_no_source 行全部「当前值 == after」，但一条都不许计入。
+        self.assertEqual(restore["counts"]["fields_restored"], 0, restore["counts"])
+        self.assertEqual(restore["counts"]["fields_restore_conflicts"], 0,
+                         restore["counts"])
+        restored = self.commit(base, restore, "t23b-restore").json()
+        self.assertEqual(restored["counts"]["fields_restored"], 0, restored["counts"])
+
+    # T11b（收尾 S-3）：接近范围上限的撤回——**字段行与 occurrence 行分开
+    # 预算**，两类都能经详情分页完整到达。此前两者共享 ``MAX_SCOPE``，字段行
+    # 排在 occurrence 行之后，极端命令会把字段行整段挤出可分页范围。
+    def test_t11b_field_rows_survive_details_budget_near_max_scope(self):
+        from coscreen import review_corrections as corrections
+        task, base = self.new_task("t1g-t11b")
+        # 先走一次真实导入，拿到 source / batch 脚手架（不计入本用例的断言）。
+        self.upload(base, "seed.ris", ris(source_key="SEED"))
+        seed = self.db_rows(task, "SELECT batch_id,source_id FROM "
+                                  "workflow_import_files")[0]
+        batch_id, source_id = seed["batch_id"], seed["source_id"]
+        reports = 500            # 500 报告 × 2 来源行 = 1000 occurrence
+        fields = list(FIELDS)
+        records, occurrences, articles = [], [], []
+        for index in range(reports):
+            key = "S%04d" % index
+            # 文章行：八个字段全非空，但与两个来源行的取值都不同 →
+            # §4.4 第 10 行（从未有来源行 → 未知 → 待核），每报告 8 条字段行。
+            values = {field: "article-%s-%s" % (key, field) for field in fields}
+            articles.append((key, values))
+            for tag, state, disposition in (("A", "active", "active"),
+                                            ("B", "staged", "staged")):
+                rid = "rec-%s-%s" % (key, tag)
+                payload = dict(values)
+                payload.update(zotero_key=key, source_format="ris",
+                               raw_json="{}", content_hash="h-" + rid)
+                payload.update({field: "source-%s-%s" % (rid[:12], field)
+                                for field in fields})
+                records.append((rid, source_id, "d-" + rid, index,
+                                "bulk.ris", json.dumps(payload), json.dumps(payload),
+                                rid, rid, key, None, "new", state,
+                                "2020-01-01T00:00:00+00:00"))
+                occurrences.append(("occ-%s-%s" % (key, tag), batch_id, 0, rid,
+                                    index, source_id, None, disposition, "",
+                                    "", "complete", "2020-01-01T00:00:00+00:00",
+                                    "2020-01-01T00:00:00+00:00"))
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.executemany(
+                "INSERT INTO workflow_source_records(id,source_id,digest,row_index,"
+                "filename,original_json,article_json,incoming_key,staged_key,"
+                "canonical_key,target_record_id,outcome,state,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", records)
+            conn.executemany(
+                "INSERT INTO workflow_import_occurrences(occurrence_id,batch_id,"
+                "file_index,record_id,row_index,source_id,search_run_id,disposition,"
+                "disposition_reason,legacy_outcome,provenance_status,disposition_at,"
+                "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", occurrences)
+            for key, values in articles:
+                conn.execute(
+                    "INSERT INTO articles(zotero_key,item_type,title,authors,journal,"
+                    "year,doi,abstract,url,is_duplicate_of,import_order) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,NULL,0)",
+                    (key, "JOUR", values["title"], values["authors"],
+                     values["journal"], 2020, values["doi"], values["abstract"],
+                     values["url"]))
+        scope = ["occ-S%04d-B" % index for index in range(reports)]
+        preview = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": scope},
+            "reason": {"code": "wrong_source"},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": "S%04d" % index, "action": "retain_active",
+                             "basis": "人工核对后保留"} for index in range(reports)]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview = preview.json()
+        self.assertTrue(preview["can_commit"], preview["issues"][:3])
+        # 500 次撤回 × 8 个未知字段 → 4000 条字段行；另 500 occurrence 明细
+        # + 500 报告级 keep 行 = 1000 条非字段行。
+        self.assertEqual(preview["counts"]["fields_needs_review"], 4000,
+                         preview["counts"])
+        self.assertEqual(preview["details_total"], 5000, preview["details_total"])
+        # 关键：字段行**没有**被预算挤掉。
+        self.assertFalse(preview["details_truncated"], preview["details_total"])
+        self.assertIsNotNone(preview["details_next_cursor"])
+        # 翻页取全：500 个 occurrence 行 + 4000 个字段行，无重复无遗漏。
+        seen_occurrence: set[str] = set()
+        seen_field: set[str] = set()
+        cursor = None
+        pages = 0
+        while True:
+            query = "?limit=100" + ("&cursor=" + cursor if cursor else "")
+            page = self.client.get(
+                f"{base}/review-corrections/preview/{preview['preview_id']}/details"
+                + query, headers=self.headers)
+            self.assertEqual(page.status_code, 200, page.text)
+            body = page.json()
+            pages += 1
+            for item in body["items"]:
+                if item["object_kind"] == "field":
+                    self.assertNotIn(item["object_id"], seen_field, item)
+                    seen_field.add(item["object_id"])
+                elif item["object_kind"] == "occurrence":
+                    self.assertNotIn(item["object_id"], seen_occurrence, item)
+                    seen_occurrence.add(item["object_id"])
+            cursor = body["next_cursor"]
+            if not cursor:
+                break
+            self.assertLess(pages, 100, "分页未收敛")
+        self.assertEqual(len(seen_occurrence), 500, len(seen_occurrence))
+        self.assertEqual(len(seen_field), 4000, len(seen_field))
+        # 每条字段行都对应一个范围内的报告（字段行没串报告）。
+        expected_fields = {"S%04d/%s" % (index, field)
+                           for index in range(reports) for field in fields}
+        self.assertEqual(seen_field, expected_fields)
 
     # T11：200 行以上字段行经详情分页完整可达（无重复无遗漏）。
     def test_t11_preview_details_pagination_reaches_all(self):
