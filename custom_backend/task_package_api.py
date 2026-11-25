@@ -90,6 +90,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
 from coscreen import fulltext as fulltext_mod
+from coscreen import review_package_exports as package_exports
 from coscreen import review_report_links as report_links_mod
 from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
@@ -1068,18 +1069,25 @@ def _package_originals_state(info: Any, snapshots: Mapping[str, Path]
 
 
 def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str, Any]:
-    """清单附加字段（B4-P，裁定 D1-12）：数据版本与逐库布局。
+    """清单附加字段（B4-P，裁定 D1-12）：数据版本、逐库布局与冻结快照集合。
 
     ``data_version``/``min_reader``：包内任一筛选员库成员（``db/*.db``）
     的 ``review_reports`` 为复合布局 → 2，否则 1。判据全部对收集阶段
     的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出走同一
-    函数，保证两边逐字段一致。``snapshot_ids`` 属 B4 主体，不在本阶段。
+    函数，保证两边逐字段一致。
+
+    ``snapshot_ids``（B4b-1）：导出时任务里**已冻结**的 PRISMA 快照，按模式
+    分组（``{mode: [snapshot_id, …]}``，无快照 → 空字典）。只读收集阶段的
+    属主库快照：包内携带的就是那一刻的库，清单里的快照集合因此与包内数据
+    同源。读障碍 → 503 ``storage_unavailable``（不把「读不到」写成「无快照」）。
     """
     snapshots = {source["arcname"]: Path(source["path"])
                  for source in collected["sources"]
                  if str(source["arcname"]).startswith("db/")}
     schema_versions: list[dict[str, Any]] = []
     data_version = 1
+    owner_slug = _package_owner_slug(info)
+    snapshot_ids: dict[str, list[str]] = {}
     for arcname in sorted(snapshots):
         try:
             layout, versions = _db_member_version(snapshots[arcname])
@@ -1092,6 +1100,12 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
         })
         if layout == "composite":
             data_version = 2
+        if owner_slug is not None and arcname == f"db/{owner_slug}.db":
+            try:
+                snapshot_ids = package_exports.frozen_snapshot_ids(
+                    snapshots[arcname])
+            except sqlite3.DatabaseError as exc:
+                raise TaskPackageError("storage_unavailable", status=503) from exc
     try:
         originals_state = _package_originals_state(info, snapshots)
     except sqlite3.DatabaseError as exc:
@@ -1101,7 +1115,46 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
         "min_reader": data_version,
         "schema_versions": schema_versions,
         "originals_state": originals_state,
+        "snapshot_ids": snapshot_ids,
     }
+
+
+def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
+    """迁移 18：把最近一次导出的清单口径与快照集合记一行（失败仅日志）。
+
+    包已生成且即将发出，记录是审计线索不是导出前置条件：任何异常都只写
+    warning，绝不改变响应（导出行为与 B4-P 逐字一致）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except Exception as exc:  # noqa: BLE001 - 记录失败不得影响导出
+        logger.warning("任务包导出记录：属主解析失败（仅记日志）：%r", exc)
+        return
+    slug = None
+    if owner is not None:
+        slug = tasks_mod.slugify_screener(str(owner["owner_username"]))
+    else:
+        screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+        if len(screeners) == 1:
+            slug = tasks_mod.slugify_screener(screeners[0])
+        else:
+            slugs = sorted(Path(path).stem for path in (info.db_files or []))
+            if len(slugs) == 1:
+                slug = slugs[0]
+    if slug is None:
+        logger.warning("任务包导出记录：无法唯一判定属主库，跳过记录")
+        return
+    owner_db = Path(info.dir) / f"{slug}.db"
+    try:
+        package_exports.migrate(owner_db)
+        package_exports.record_export(
+            owner_db, package_schema=PACKAGE_SCHEMA,
+            data_version=int(summary.get("data_version") or 1),
+            min_reader=int(summary.get("min_reader") or 1),
+            snapshot_ids=summary.get("snapshot_ids") or {})
+    except Exception as exc:  # noqa: BLE001 - 记录失败不得影响导出
+        logger.warning("任务包导出记录写入失败（仅记日志）：%r", exc)
 
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
@@ -1146,6 +1199,7 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
             "options": {"include_pdfs": bool(include_pdfs)},
             "data_version": versioning["data_version"],
             "min_reader": versioning["min_reader"],
+            "snapshot_ids": versioning["snapshot_ids"],
             "schema_versions": versioning["schema_versions"],
             "originals_state": versioning["originals_state"],
             "members": members,
@@ -1186,7 +1240,10 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
         }
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
-    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
+    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total,
+                      "snapshot_ids": manifest.get("snapshot_ids") or {},
+                      "data_version": manifest["data_version"],
+                      "min_reader": manifest["min_reader"]}
 
 
 def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
@@ -1214,6 +1271,7 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "options": {"include_pdfs": bool(include_pdfs)},
         "data_version": versioning["data_version"],
         "min_reader": versioning["min_reader"],
+        "snapshot_ids": versioning["snapshot_ids"],
         "schema_versions": versioning["schema_versions"],
         "originals_state": versioning["originals_state"],
         "members": [
@@ -3033,6 +3091,9 @@ def register_task_package_routes(
         except BaseException:
             _PACKAGE_OP_LOCK.release()
             raise
+        # B4b-1 / 迁移 18：记一行最近导出（审计/回读）。包已生成并即将发出，
+        # 记录失败**不**改变导出结果（日志如实记录），也不阻塞下载。
+        _record_package_export(info, summary)
         filename = _ascii_filename(f"task_package_{info.task_id}.zip", "task_package.zip")
         headers = {
             "Content-Disposition": f'attachment; filename="{filename}"',
@@ -3043,6 +3104,15 @@ def register_task_package_routes(
             "X-Package-Pdfs-Skipped": str(summary["summary"]["pdf_skipped"]),
             "X-Package-Bytes": str(summary["total_bytes"]),
         }
+        # 快照集合作为下载头一并给出（与清单里的 snapshot_ids 同源）：0 个
+        # 快照时不下发该头（不伪一个空串），便于前端区分「有/无」。
+        snapshot_flat = sorted({sid for values in
+                                (summary.get("snapshot_ids") or {}).values()
+                                for sid in (values or ())})
+        if snapshot_flat:
+            headers["X-ReviewFlow-Snapshot-Ids"] = ",".join(snapshot_flat)
+            if len(snapshot_flat) == 1:
+                headers["X-ReviewFlow-Snapshot-Id"] = snapshot_flat[0]
         return _stream_file(zip_path, "application/zip", headers, cleanup_dir=workdir,
                             finally_hook=_PACKAGE_OP_LOCK.release)
 
