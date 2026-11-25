@@ -184,6 +184,29 @@ class Helpers(unittest.TestCase):
             base + "/prisma-metrics/snapshots",
             headers={**self.headers, "Idempotency-Key": key}, json=payload)
 
+    def occurrences(self, base: str) -> dict:
+        """``(filename, report_id) -> [occurrence_id, ...]``（B 库的行用来撤）。"""
+        out: dict = {}
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            names = {item["file_id"]: item["filename"] for item in body["files"]}
+            rows = self.client.get(
+                f"{base}/import-batches/{batch['id']}/occurrences?limit=100",
+                headers=self.headers).json()["items"]
+            for item in rows:
+                out.setdefault((names.get(item["file_id"]), item["report_id"]),
+                               []).append(item["occurrence_id"])
+        return out
+
+    def cell_ids(self, base: str, cell_id: str) -> list:
+        response = self.client.get(base + "/prisma-metrics/records",
+                                   headers=self.headers,
+                                   params={"cell_id": cell_id, "limit": 100})
+        self.assertEqual(response.status_code, 200, response.text)
+        return sorted(item["object_id"] for item in response.json()["items"])
+
     def ready_fixture(self, name: str, *, reports=("K1", "K2"),
                       study: str | None = "S1"):
         """两篇数据库来源报告：初筛纳入、全文纳入、检索已取得、已归组。"""
@@ -1410,29 +1433,6 @@ class FlowArithmeticTests(TeamFixtureMixin, Helpers):
         analysis.save_study(db, "S1", "Study one", ["R1", "R3"])
         return task_id, base, db
 
-    def occurrences(self, base: str) -> dict:
-        """``(filename, report_id) -> [occurrence_id, ...]``（B 库的行用来撤）。"""
-        out: dict = {}
-        for batch in self.client.get(base + "/import-batches",
-                                     headers=self.headers).json()["batches"]:
-            body = self.client.get(f"{base}/import-batches/{batch['id']}",
-                                   headers=self.headers).json()
-            names = {item["file_id"]: item["filename"] for item in body["files"]}
-            rows = self.client.get(
-                f"{base}/import-batches/{batch['id']}/occurrences?limit=100",
-                headers=self.headers).json()["items"]
-            for item in rows:
-                out.setdefault((names.get(item["file_id"]), item["report_id"]),
-                               []).append(item["occurrence_id"])
-        return out
-
-    def cell_ids(self, base: str, cell_id: str) -> list:
-        response = self.client.get(base + "/prisma-metrics/records",
-                                   headers=self.headers,
-                                   params={"cell_id": cell_id, "limit": 100})
-        self.assertEqual(response.status_code, 200, response.text)
-        return sorted(item["object_id"] for item in response.json()["items"])
-
     def values(self, payload: dict) -> dict:
         return {cell["cell_id"]: cell["value"] for cell in payload["cells"]}
 
@@ -1444,6 +1444,44 @@ class FlowArithmeticTests(TeamFixtureMixin, Helpers):
                          payload["flow_arithmetic"])
 
     # 1. 共同计数基准：撤 B 库的 R1 来源行（import_error + retain_active）
+    def test_resolution_for_still_active_report_warns(self):
+        """整改 R3 建议 2：对「仍有其它活动来源」的报告给归档选择 → warn 不静默。
+
+        撤 B 库那条行（`import_error`）时给同报告的 `archive_with_history`：
+        报告另一来源仍活动 → 归档不会发生；预览必须明说（warn，不阻断）。
+        """
+        task_id, base, db = self.common_counts_fixture("fa-res-warn")
+        occ = self.occurrences(base)[("b-db.ris", "R1")][0]
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self.headers,
+            json={"kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+                  "options": {"count_disposition": "import_error_outside_scope",
+                              "report_resolutions": [
+                                  {"report_id": "R1",
+                                   "action": "archive_with_history",
+                                   "basis": "合成数据：要求归档"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_commit"], body)
+        issues = [i for i in body["issues"]
+                  if i["code"] == "report_resolution_not_applicable"]
+        self.assertEqual(len(issues), 1, body["issues"])
+        self.assertEqual(issues[0]["severity"], "warn")
+        self.assertEqual(issues[0]["params"]["report_id"], "R1")
+        self.assertEqual(issues[0]["params"]["requested_action"],
+                         "archive_with_history")
+        # 提交也确实没有归档（与 warn 一致）
+        commit = self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self.headers, "Idempotency-Key": "fa-res-warn-1"},
+            json={"preview_id": body["preview_id"],
+                  "context_version": body["context_version"]})
+        self.assertEqual(commit.status_code, 200, commit.text)
+        self.assertEqual(commit.json()["counts"]["reports_archived"], 0)
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM review_correction_report_archive").fetchone()[0], 0)
+
     def test_import_error_row_leaves_identification(self):
         task_id, base, db = self.common_counts_fixture("fa-import-error")
         before = self.metrics(base)
@@ -2048,13 +2086,14 @@ class DigestContentSensitivityTests(Helpers):
             self.assertNotIn(forbidden, max_sql,
                              "analysis_runs 摘要不得拼 %s" % forbidden)
 
-    def test_bounded_json_columns_do_not_concat_full_content(self):
-        """R2 补充：单行无体积上限的 JSON 列不整列拼进摘要。
+    def test_unbounded_json_columns_are_concatenated_whole(self):
+        """整改 R3 须修 1.1：三列恢复**整列拼接**（不得用 length/前 512）。
 
-        ``coding_dimensions.options_json`` / ``review_rob.domains_json`` /
-        ``title_duplicate_reviews.members_json`` 的请求模型都不限制元素长度 /
-        键值长度，单行可以很大；摘要用 ``length()`` + ``substr(...,1,512)``
-        代替整列，既对内容敏感又有界。
+        R2 补充曾把这三列改成 ``length()`` + ``substr(...,1,512)``，复审实测
+        第 513 字节之后的「总长度不变」改写不可检出（``DimensionIn.options``
+        的元素无长度上限，经真实接口可达）。这三表的行数与单行体积都很小，
+        整列拼接的成本与 ``analysis_runs`` 的 500 KB × 100 场景不是一个量级，
+        所以恢复整列，并在此钉住「不得再退化成长度/前缀」。
         """
         from coscreen import review_corrections as corrections
         entry = dict((table, max_sql)
@@ -2063,10 +2102,12 @@ class DigestContentSensitivityTests(Helpers):
                               ("review_rob", "domains_json"),
                               ("title_duplicate_reviews", "members_json")):
             max_sql = entry[table]
-            self.assertIn("length(%s)" % column, max_sql,
-                          "%s 摘要应含 length(%s)" % (table, column))
-            self.assertIn("substr(%s,1,512)" % column, max_sql,
-                          "%s 摘要应只取 %s 的前 512 字节" % (table, column))
+            self.assertIn("%s||" % column, max_sql,
+                          "%s 摘要应整列拼接 %s" % (table, column))
+            self.assertNotIn("length(%s)" % column, max_sql,
+                             "%s 不得用 length(%s) 代替内容" % (table, column))
+            self.assertNotIn("substr(%s," % column, max_sql,
+                             "%s 不得只取 %s 的前缀" % (table, column))
 
 
     def test_no_write_means_stable_version(self):
@@ -2318,6 +2359,291 @@ class SnapshotProbeParityTests(TeamFixtureMixin, Helpers):
                          (known.status_code, known.text,
                           unknown.status_code, unknown.text))
         self.assertEqual(known.status_code, 403, (known.text, unknown.text))
+
+
+class DigestDeepEditTests(Helpers):
+    """整改 R3 须修 1.1：三列整列拼接 —— 第 513 字节之后的**同长深部改写**也检出。
+
+    R2 补充曾把 ``coding_dimensions.options_json`` / ``review_rob.domains_json`` /
+    ``title_duplicate_reviews.members_json`` 改成 ``length()`` + 前 512 字节，
+    复审实测「第 513 字节后总长不变」的改写摘要不变且经真实接口可达。
+    """
+
+    def _digest(self, task_id, db):
+        from coscreen import review_corrections as corrections
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        return corrections._member_revision_digest(Path(info.dir), db)
+
+    def _write(self, db, sql, params=()):
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute(sql, params)
+
+    def _long_json(self, items):
+        return json.dumps(items, ensure_ascii=False)
+
+    def test_coding_dimensions_deep_same_length_edit_detected(self):
+        task_id, base, db = self.new_task("r3-dim-deep")
+        store_mod.migrate(db)
+        # 60 个选项、每个 20 字符 → 远超 1024 字节，改写点落在第 513 字节之后。
+        options = ["OPT%02d-%s" % (i, "x" * 14) for i in range(60)]
+        self._write(
+            db,
+            "INSERT INTO coding_dimensions(id,name,dtype,options_json,multi_select,"
+            "unit,description,section,position,created_at) "
+            "VALUES(301,'DeepDim','choice',?,0,'','','',301,'t')",
+            (self._long_json(options),))
+        before = self._digest(task_id, db)
+        self.assertGreater(len(self._long_json(options)), 1024)
+        # 改第 55 个选项（远在第 513 字节之后），保持总长不变。
+        edited = list(options)
+        edited[55] = edited[55][:-1] + "y"
+        self.assertEqual(len(self._long_json(edited)), len(self._long_json(options)))
+        self._write(db, "UPDATE coding_dimensions SET options_json=? WHERE id=301",
+                    (self._long_json(edited),))
+        after = self._digest(task_id, db)
+        self.assertNotEqual(after, before,
+                            "coding_dimensions.options_json 深部同长改写未改摘要")
+
+    def test_review_rob_deep_same_length_edit_detected(self):
+        task_id, base, db = self.new_task("r3-rob-deep")
+        store_mod.migrate(db)
+        db_mod.upsert_articles(db, [Article(zotero_key="RD1", title="Rob Deep")], [])
+        self._write(db, "INSERT OR REPLACE INTO review_studies(id,label) VALUES('RS','s')")
+        domains = {"d%d" % i: {"judgement": "low", "note": "n%02d-%s" % (i, "x" * 20)}
+                   for i in range(40)}
+        payload = json.dumps(domains, ensure_ascii=False, sort_keys=True)
+        self.assertGreater(len(payload), 1024)
+        self._write(
+            db,
+            "INSERT INTO review_rob(study_id,comparison,outcome,timepoint,framework,"
+            "reviewer,domains_json,overall,overall_rationale,source_key,source_locator,"
+            "updated_at) VALUES('RS','c','o','t','RoB2','me',?,'low','x','RD1','','t')",
+            (payload,))
+        before = self._digest(task_id, db)
+        edited = json.loads(payload)
+        edited["d39"]["note"] = edited["d39"]["note"][:-1] + "y"
+        edited_payload = json.dumps(edited, ensure_ascii=False, sort_keys=True)
+        self.assertEqual(len(edited_payload), len(payload))
+        self._write(db, "UPDATE review_rob SET domains_json=? WHERE study_id='RS'",
+                    (edited_payload,))
+        after = self._digest(task_id, db)
+        self.assertNotEqual(after, before,
+                            "review_rob.domains_json 深部同长改写未改摘要")
+
+    def test_title_duplicate_members_deep_same_length_edit_detected(self):
+        task_id, base, db = self.new_task("r3-members-deep")
+        store_mod.migrate(db)
+        db_mod.upsert_articles(db, [Article(zotero_key="MD1", title="Members Deep")], [])
+        members = ["KEY%03d-%s" % (i, "x" * 16) for i in range(50)]
+        payload = json.dumps(members, ensure_ascii=False)
+        self.assertGreater(len(payload), 1024)
+        self._write(
+            db,
+            "INSERT INTO title_duplicate_reviews(review_id,normalized_title,status,"
+            "members_json,keeper_key,decision_by,created_at,updated_at) "
+            "VALUES('RTD','t','not_duplicate',?,'MD1','me','t','t')", (payload,))
+        before = self._digest(task_id, db)
+        edited = list(members)
+        edited[45] = edited[45][:-1] + "y"
+        edited_payload = json.dumps(edited, ensure_ascii=False)
+        self.assertEqual(len(edited_payload), len(payload))
+        self._write(db, "UPDATE title_duplicate_reviews SET members_json=? "
+                        "WHERE review_id='RTD'", (edited_payload,))
+        after = self._digest(task_id, db)
+        self.assertNotEqual(after, before,
+                            "title_duplicate_reviews.members_json 深部同长改写未改摘要")
+
+    def test_real_http_dimension_option_rename_same_length_changes_version(self):
+        """真实接口：改一个选项、保持总长 → ``context_version`` 变。"""
+        task_id, base, db = self.new_task("r3-dim-http")
+        options = ["OPT%02d-%s" % (i, "x" * 14) for i in range(60)]
+        created = self.client.post(
+            base + "/coding/dimensions", headers=self.headers,
+            json={"name": "HttpDeepDim", "dtype": "choice", "options": options,
+                  "multi_select": False, "unit": "", "description": "",
+                  "section": ""})
+        self.assertEqual(created.status_code, 201, created.text)
+        dim_id = created.json()["id"]
+        before = self.context_version(base)
+        # 重命名第 55 个选项，保持总长（末字符 x → y）。
+        edited = list(options)
+        edited[55] = edited[55][:-1] + "y"
+        self.assertEqual(sum(map(len, edited)), sum(map(len, options)))
+        response = self.client.put(
+            base + "/coding/dimensions/%d" % dim_id, headers=self.headers,
+            json={"options": edited})
+        self.assertEqual(response.status_code, 200, response.text)
+        after = self.context_version(base)
+        self.assertNotEqual(after, before,
+                            "经真实接口改选项后 context_version 未变")
+        # 库里确实落在第 513 字节之后
+        with closing(sqlite3.connect(str(db))) as conn:
+            stored = conn.execute(
+                "SELECT options_json FROM coding_dimensions WHERE id=?",
+                (dim_id,)).fetchone()[0]
+        self.assertGreater(len(stored), 1024)
+        self.assertIn(edited[55], stored)
+        self.assertNotIn(options[55] + '"', stored)
+
+
+class StagedRowWithdrawalTests(Helpers):
+    """整改 R3 建议 4（m04）：撤回时还停在暂存的行**不进去向格**。
+
+    复审变异 m04（暂存行进去向格）在作者套件上全绿——夹具从未撤过 staged 行。
+    """
+
+    def test_staged_row_withdrawal_lands_in_no_destination_cell(self):
+        task_id, base, db = self.new_task("r3-staged")
+        # 第一份文件直接激活（R1），第二份文件停在暂存（S1）。
+        self.import_ris(base, "live.ris", [("R1", "Rep R1", "10.5/r1")])
+        self.set_source_type(base, "live.ris", "database")
+        self.decide(base, "R1", "include")
+        # 未激活批：上传后不进候选确认即保持 staged（held 或暂存）。
+        staged = self.import_ris(base, "staged.ris", [("S1", "Rep S1", "")])
+        # 找到仍为 staged 的来源行 / occurrence。
+        with closing(sqlite3.connect(str(db))) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id,state FROM workflow_source_records ORDER BY filename")]
+        staged_records = [r["id"] for r in rows if r["state"] == "staged"]
+        self.assertTrue(staged_records, rows)
+        before = self._snapshot(base)
+        # 撤回该暂存批（import_error，用户对暂存批的常见处置）。
+        self.command(base, {
+            "kind": "withdraw",
+            "scope": {"batch_id": staged["batch_id"]},
+            "options": {"count_disposition": "import_error_outside_scope"}},
+            "r3-staged-1")
+        after = self._snapshot(base)
+        # 三个去向格都是 +0
+        for cell_id in ("records_removed_before_screening.import_error_outside_scope",
+                        "records_removed_before_screening."
+                        "eligible_search_removed_before_screening",
+                        "records_removed_before_screening.correction_after_screening"):
+            self.assertEqual(after[cell_id], before[cell_id],
+                             "%s 不得因撤回暂存行而增加" % cell_id)
+        # records_withdrawn.total +1
+        self.assertEqual(after["records_withdrawn.total"],
+                         before["records_withdrawn.total"] + 1)
+        # 识别数不变
+        self.assertEqual(after["records_identified.db_registry"],
+                         before["records_identified.db_registry"])
+        # 撤回时的来源行状态确实是 withdrawn（不是 active）
+        with closing(sqlite3.connect(str(db))) as conn:
+            states = {r[0] for r in conn.execute(
+                "SELECT state FROM workflow_source_records WHERE id IN (%s)"
+                % ",".join("?" * len(staged_records)), staged_records)}
+        self.assertEqual(states, {"withdrawn"}, states)
+
+    def _snapshot(self, base):
+        payload = self.metrics(base)
+        return {cell["cell_id"]: cell["value"] for cell in payload["cells"]}
+
+
+class OtherSourceDuplicateTests(Helpers):
+    """整改 R3 建议 4（nE）：其它来源分支的去重基数也排除已撤回行。
+
+    复审变异 nE（other 分支去重仍含已撤回行）在作者套件上全绿——所有夹具都
+    没有「其它来源的重复行」。
+    """
+
+    def test_other_source_duplicate_withdrawal_updates_dedup_and_arithmetic(self):
+        task_id, base, db = self.new_task("r3-otherdup")
+        # 同一篇报告的**两条**其它来源行（website）：同题同 DOI。
+        self.import_ris(base, "web.ris", [("O1", "Rep O1", "10.8/o1")])
+        self.import_ris(base, "web2.ris", [("O1b", "Rep O1", "10.8/o1")])
+        self.set_source_type(base, "web.ris", "website")
+        self.set_source_type(base, "web2.ris", "website")
+        self.decide(base, "O1", "include")
+        self.decide(base, "O1", "include", "stage2")
+        self.set_retrieval(base, "O1", "retrieved", "r3-od-retr")
+        analysis.save_study(db, "OS", "Other study", ["O1"])
+        before = self.metrics(base)
+        before_cells = self.cells(before)
+        # 两条 other 识别行 → 去重 1（同一报告两条来源）
+        self.assertEqual(before_cells["records_identified.other_sources"]["value"], 2)
+        self.assertEqual(before_cells["duplicates_removed.other_sources"]["value"], 1)
+        self.assertEqual(before["flow_arithmetic"]["status"], "ok",
+                         before["flow_arithmetic"])
+        # 撤回其中一条 other 来源行，按「筛选前移除」处置（行**留在识别数**、
+        # 但必须离开去重基数——这正是 nE 变异要区分的规则）。
+        occs = self.occurrences(base)
+        # 第二条同 DOI 来源行在导入时被并入同一报告，其 report_id 是主报告键。
+        occ = occs[("web2.ris", "O1")][0]
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {
+                "count_disposition": "eligible_search_removed_before_screening",
+                "report_resolutions": [
+                    {"report_id": "O1", "action": "retain_active",
+                     "basis": "web.ris 仍有同报告来源"}]}},
+            "r3-otherdup-1")
+        after = self.metrics(base)
+        after_cells = self.cells(after)
+        # 识别 other 仍 2（行留在识别数）；去重 other 1 → 0（行离开去重基数）
+        self.assertEqual(after_cells["records_identified.other_sources"]["value"], 2)
+        self.assertEqual(after_cells["duplicates_removed.other_sources"]["value"], 0)
+        self.assertEqual(
+            after_cells["records_removed_before_screening."
+                        "eligible_search_removed_before_screening"]["value"], 1)
+        self.assertEqual(after["flow_arithmetic"]["status"], "ok",
+                         after["flow_arithmetic"])
+        # 识别格 id 清单仍是两条**来源记录**（撤回的这条仍留在识别数）
+        with closing(sqlite3.connect(str(db))) as conn:
+            withdrawn_record = conn.execute(
+                "SELECT record_id FROM workflow_import_occurrences "
+                "WHERE occurrence_id=?", (occ,)).fetchone()[0]
+        ids = self.cell_ids(base, "records_identified.other_sources")
+        self.assertEqual(len(ids), 2, ids)
+        self.assertIn(withdrawn_record, ids)
+        # 去重格的清单里不再含它
+        dedup_ids = self.cell_ids(base, "duplicates_removed.other_sources")
+        self.assertNotIn(withdrawn_record, dedup_ids)
+
+
+class SnapshotPrivacyTests(Helpers):
+    """整改 R3 建议 5：冻结快照不得包含令牌 / 口令 / 服务器绝对路径。"""
+
+    FORBIDDEN = (
+        "Bearer ", "eyJhbGciOi", "password", "passwd", "secret",
+        "C:\\", "D:\\", "E:\\", "/home/", "/Users/", "/var/", "/tmp/",
+        "access_token", "refresh_token", "api_key",
+    )
+
+    def test_snapshot_tables_and_response_have_no_secrets_or_paths(self):
+        task_id, base, db = self.ready_fixture("r3-privacy")
+        frozen = self.freeze(base, "r3-privacy-freeze")
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()["snapshot_id"]
+        # 1) 逐表逐列读原文
+        blobs = []
+        with closing(sqlite3.connect(str(db))) as conn:
+            conn.row_factory = sqlite3.Row
+            for table in ("prisma_metric_snapshots", "prisma_snapshot_cells",
+                          "prisma_snapshot_records"):
+                for row in conn.execute(
+                        "SELECT * FROM %s WHERE snapshot_id=?" % table,
+                        (snapshot_id,)):
+                    blobs.append((table, dict(row)))
+            created_by = conn.execute(
+                "SELECT created_by FROM prisma_metric_snapshots WHERE snapshot_id=?",
+                (snapshot_id,)).fetchone()[0]
+        self.assertEqual(created_by, str(self.user["user_id"]),
+                         "created_by 必须是用户 id，不是用户名/令牌")
+        for table, row in blobs:
+            for column, value in row.items():
+                text = "" if value is None else str(value)
+                for needle in self.FORBIDDEN:
+                    self.assertNotIn(needle, text,
+                                     "%s.%s 含禁止串 %r" % (table, column, needle))
+        # 2) GET 响应同样检查
+        response = self.metrics(base, snapshot_id=snapshot_id)
+        serialized = json.dumps(response, ensure_ascii=False)
+        for needle in ("Bearer ", "eyJhbGciOi", "password", "secret",
+                       "C:\\\\", "D:\\\\", "E:\\\\", "/home/", "/Users/"):
+            self.assertNotIn(needle, serialized,
+                             "GET ?snapshot_id= 响应含 %r" % needle)
 
 
 if __name__ == "__main__":
