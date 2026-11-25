@@ -119,3 +119,20 @@ PyInstaller 仍为 1,096 个被排除的 pandas 测试隐藏导入记录找不�
 两平台的真实成品均通过应用健康检查、事件流、导入更名、去重、筛选、主动学习排序、PDF、效应量存储、DOCX、PPTX、轨迹 PNG 及任务包恢复。Linux 在禁用外网的容器复验，缺少系统 Cairo 的环境仍能栅格化。旧包恢复的账号差异仍按此前记录。Windows 本次为解包运行，干净图形主机上的安装、注册与卸载待验。原生 Apple Silicon 安装与运行待验。
 
 Windows 安装包位于 `D:/r25freshwin/build/Output/ReviewFlow-Setup-x64.exe`。Linux AppImage 位于 WSL 的 `/home/ubuntu/rf-dbee137.SDMjeT/build/dist/ReviewFlow-x86_64.AppImage`。原始证据分别归档在 `out/product-audit/resumed-20261125/windows-dbee137/` 与 `out/product-audit/resumed-20261125/linux-dbee137/`。该批成品以 `dbee137` 为产品源码快照。
+
+## `395ab3c` Windows 和 Linux 成品
+
+| 平台 | 下载字节 | SHA-256 | 构建及内容核对 |
+|---|---|---|---|
+| Windows x64 | 217,929,684 | `f8d1edda5c13f1d95c4d29b5443fba17f6866f48f7b0c962154a2012afda87c0` | 标准源码构建使用已核对的下载缓存。展开 15,734 个文件共 585,620,082 字节，493 个发布应用文件逐项一致。 |
+| Linux x64 | 157,239,800 | `400e3f0d43936a0ee763a6e3a0cab54b7a4f51d78440345c246b7371db56c86f` | 标准脚本从 Git 源码归档全新冻结。使用缓存依赖和打包器，打包器仍从网络获取连续构建的 AppImage 运行时。校验 313 个应用文件并登记 173 个冻结条目。 |
+
+两个成品实际通过首屏、事件流、题录导入与去重、筛选、主动学习、PDF、效应量、DOCX、PPTX、轨迹 PNG 和旧版任务包恢复。Windows 另通过当前版任务包恢复、跨端口 CORS 预检和关联报告脚本的实际 HTTP 字节比对。Linux 在断网容器验证，缺少系统 Cairo 时仍可栅格化。两平台均有跨账号旧包时默认筛选列表为空的观察，仍按前文记录。Windows 使用解包程序验收。干净主机图形安装、注册和卸载以及 Apple Silicon 原生运行待验。
+
+Windows 成品在 `E:/r25w395/build/Output/ReviewFlow-Setup-x64.exe`。Linux 成品在 `E:/mubi-reviewflow/out/product-audit/resumed-20261125/linux-395ab3c/ReviewFlow-x86_64.AppImage`。原始结果分别归档在 `out/product-audit/resumed-20261125/windows-395ab3c/` 和 `linux-395ab3c/`。
+
+## `f41b284` 固定运行时后的 Linux 成品
+
+标准脚本在已核验的审查暂存目录重新冻结 `f41b284` 源码并生成 Linux x64 AppImage，大小 157,243,896 字节，SHA-256 为 `3e0d5dd4fa8bfd7e37c0094a1ea2814bd390e0440ccfa909883b622dd0a5dfc1`。源码归档没有 Git 元数据，构建日志保持正常验证告警并无 Git 帮助文字。脚本校验固定 AppImage 运行时的 SHA-256，打包器未从连续渠道二次下载。冻结验证核对 313 个发布应用文件并登记 173 项冻结条目。
+
+断网容器重新通过缺少系统 Cairo 时的栅格化、启动、事件流、导入、去重、筛选、主动学习、PDF、效应量、DOCX、PPTX、轨迹 PNG 和旧任务包恢复。运行验证用容器内存临时目录保持 D 盘余量。成品、校验和和原始日志在 `E:/mubi-reviewflow/out/product-audit/resumed-20261125/linux-f41b284/`。aarch64 下载参数与摘要通过模拟检查，实际 Linux 成品为 x86_64。旧版内核上的 AppImage 运行仍待验证。本成品早于普通任务删除修复 `c76193e`。
