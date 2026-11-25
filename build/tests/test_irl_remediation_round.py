@@ -625,6 +625,12 @@ class Nc1Regression(Helpers, unittest.TestCase):
                  (active_key, stamp, stamp)),
                 ("INSERT OR REPLACE INTO title_duplicate_members(review_id,zotero_key,"
                  "imported_in_batch) VALUES('nc1-td',?,0)", (active_key,)))),
+            # 整改 R2：coding_dimensions 原先不在 _DIGEST_SQL 里（D-1 结构层
+            # 盲区），现在纳入摘要，这里同步登记该存储。
+            ("coding_dimensions", direct(
+                ("INSERT OR REPLACE INTO coding_dimensions(id,name,dtype,options_json,"
+                 "multi_select,unit,description,section,position,created_at) "
+                 "VALUES(9,'R2Dim','text','[]',0,'','','',9,?)", (stamp,)))),
             # B3b-2：报告级检索/处置/样本范围（迁移 15）也进摘要。
             ("review_report_retrieval", direct(
                 ("INSERT OR REPLACE INTO review_report_retrieval("
@@ -655,8 +661,9 @@ class Nc1Regression(Helpers, unittest.TestCase):
         self.assertEqual({name for name, _ in stores},
                          {table for table, _c, _m in corrections._DIGEST_SQL},
                          "参数化用例必须覆盖 _DIGEST_SQL 的每一个存储")
-        # 18 = 14 B2 工作存储 + 4 B3b-1 研究图/依赖表；B3b-2 再续 3 张报告状态表。
-        self.assertEqual(len(stores), 21, len(stores))
+        # 18 = 14 B2 工作存储 + 4 B3b-1 研究图/依赖表；B3b-2 再续 3 张报告状态表；
+        # 整改 R2 再加 coding_dimensions（D-1 结构层盲区）。
+        self.assertEqual(len(stores), 22, len(stores))
         self.assertEqual(len(stores), len(corrections._DIGEST_SQL), len(stores))
         for index, (name, write) in enumerate(stores):
             preview = self.preview(base, {
