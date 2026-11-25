@@ -33413,7 +33413,7 @@
     },
     "/api/tasks/{task_id}/review-corrections/runs/{run_id}/review": {
       "post": {
-        "description": "人工确认某次分析运行「仍然有效」，状态回到 ``current``（D1-47）。\n\n重算走既有计算入口（新运行），本端点**不**重算、不改旧运行——\n只写运行所在库的 ``analysis_run_review_status``（记 cleared_by/cleared_at）。\n\nS-2：``Idempotency-Key`` 参与幂等。在 ``review_correction_operations`` 记\n一条 ``run_review`` 操作（任务+主体+键），同键重放走 ``operation_by_key``\n返回**首次**回执（``cleared_at`` 不被刷新）；不同键重复确认对已 ``current``\n的运行是幂等空操作——状态与 ``cleared_at`` 均不改，仅追加审计操作行。\n运行按 owner/actor 两个候选库查；缺表/无运行 → 404。",
+        "description": "人工确认某次分析运行「仍然有效」，状态回到 ``current``（D1-47）。\n\n重算走既有计算入口（新运行），本端点**不**重算、不改旧运行——\n只写运行所在库的 ``analysis_run_review_status``（记 cleared_by/cleared_at）。\n\nS-2：``Idempotency-Key`` 参与幂等。在 ``review_correction_operations`` 记\n一条 ``run_review`` 操作（任务+主体+键），同键重放走 ``operation_by_key``\n返回**首次**回执（``cleared_at`` 不被刷新）；不同键重复确认对已 ``current``\n的运行是幂等空操作——状态与 ``cleared_at`` 均不改，仅追加审计操作行。\n\nD1-87：运行先查**调用者自己的库**（``ctx.actor_db``），再查属主库。\n命中自己的库即放行（团队成员确认自己的私有运行；降级任务仍 409）；\n只命中属主库（成员确认共享运行）须 ``can_manage``，否则 403；都未命中\n属主 404、非属主 403。成员确认自己库里的运行时**只**写该库的\n``analysis_run_review_status``，不往属主库写任何东西（也不迁移成员库），\n重复确认按同一状态行幂等（``cleared_at`` 不变）；属主路径逐字节不变。",
         "operationId": "confirm_run_review_api_tasks__task_id__review_corrections_runs__run_id__review_post",
         "parameters": [
           {

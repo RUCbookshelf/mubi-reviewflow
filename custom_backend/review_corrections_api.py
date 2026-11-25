@@ -15,10 +15,15 @@
 * ``POST T/review-corrections/recovery-occurrences``：人工补录的暂存题录，
   仅供拆出命令使用，不进有效识别与筛选。
 
-权限：全部命令都要求属主/导入管理身份（``ctx.can_manage``），与既有
-``ImportRuntime.authorize`` 的「导入只写属主目录」一致；永久清理与原件
-删除同样只留给属主。错误一律用本模块的 ``detail.code``（契约 §2），不改
-旧端点的 409 形状。所有 SQL 都在 ``review_corrections`` 的常量语句里。
+权限：写命令按命令类别取门——任务级事实命令（``TASK_FACT_KINDS``：研究图
+三条 + 报告状态两条）走 ``_require_study_write``（单人/legacy 要求属主
+``ctx.can_manage``；团队要求 ``consensus:write`` 裁决角色且独立阶段全暂停），
+其余命令与永久清理、原件删除仍只留给属主。``GET .../preview/{id}/details``
+是只读端点，读门取**该预览所属命令的角色门**（D1-86）：作者本人 + 团队
+任务级事实预览走 ``_require_study_role``（同一 ``authorize_team_action``
+调用，**不含阶段门**），其它 kind 仍须属主。错误一律用本模块的
+``detail.code``（契约 §2），不改旧端点的 409 形状。所有 SQL 都在
+``review_corrections`` 的常量语句里。
 """
 from __future__ import annotations
 
@@ -185,17 +190,15 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         if not ctx.can_manage:
             raise _error(403, 'forbidden', {})
 
-    def _require_study_write(ctx, user):
-        """任务级事实命令的写门（B3b-1 / B3b-2 / D1-45 / D1-47）。
+    def _require_study_role(ctx, user):
+        """任务级事实命令的**角色门**（不含阶段门；D1-86 从写门拆出）。
 
-        B3b-2 的 ``set_retrieval``/``set_report_disposition`` 与研究图命令同一道门
-        （任务级事实，不是筛选员的个人决定）：
+        与 :func:`_require_study_write` 用同一个 ``authorize_team_action`` 调用与
+        同一份结构化 403 载荷——两处的角色判据因此不可能分叉。
 
         * 只读/降级任务 → ``409 task_read_only``；
         * 单人/legacy：属主（``ctx.can_manage``）否则 ``403 forbidden``；
-        * 团队：须 ``consensus:write`` 裁决角色（``authorize_team_action``），
-          且独立阶段（screen/fulltext/coding）**全部暂停**，否则
-          ``409 stage_locked``（契约码；旧端点的 ``stage_paused`` 不动）。
+        * 团队：须 ``consensus:write`` 裁决角色。
         """
         if ctx.info.degraded:
             raise _error(409, 'task_read_only', {})
@@ -212,13 +215,29 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'message': str(exc)}) from exc
             if not allowed:
                 raise _error(403, 'forbidden', {})
+        else:
+            if not ctx.can_manage:
+                raise _error(403, 'forbidden', {})
+
+    def _require_study_write(ctx, user):
+        """任务级事实命令的写门（B3b-1 / B3b-2 / D1-45 / D1-47）。
+
+        B3b-2 的 ``set_retrieval``/``set_report_disposition`` 与研究图命令同一道门
+        （任务级事实，不是筛选员的个人决定）：
+
+        * 角色门见 :func:`_require_study_role`（降级 409 / 单人属主 / 团队
+          ``consensus:write``）；
+        * 团队任务还须独立阶段（screen/fulltext/coding）**全部暂停**，否则
+          ``409 stage_locked``（契约码；旧端点的 ``stage_paused`` 不动）。
+
+        阶段门是**写**的前提，只留在本函数：details 的读门只取角色门（D1-86）。
+        """
+        _require_study_role(ctx, user)
+        if ctx.task_kind == 'team':
             policy = workflow.settings(ctx.owner_db)
             if any(policy['stages'][stage]['mode'] != 'paused'
                    for stage in ('screen', 'fulltext', 'coding')):
                 raise _error(409, 'stage_locked', {})
-        else:
-            if not ctx.can_manage:
-                raise _error(403, 'forbidden', {})
 
     # ------------------------------------------------------------------
     # 写窗口
@@ -470,14 +489,24 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         cursor: str | None = Query(default=None),
                         user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
-        _require_manage(ctx)
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 row = conn.execute(
                     'SELECT * FROM review_correction_previews WHERE preview_id=? AND task_id=?',
                     (preview_id, str(ctx.info.task_id))).fetchone()
+                # D1-86：details 的读门 = 该预览所属命令的**角色门**，不含阶段门。
+                # 先取预览行（不存在的预览对属主 404、对非属主 403——与修改前一致，
+                # 不区分「不存在」与「不是作者」）。
                 if row is None or str(row['actor_id']) != str(user['user_id']):
-                    raise _error(404, 'not_found', {'preview_id': preview_id})
+                    if ctx.can_manage:
+                        raise _error(404, 'not_found', {'preview_id': preview_id})
+                    raise _error(403, 'forbidden', {})
+                # 是本作者的预览：降级任务 409；研究图 / 报告状态类在团队任务走
+                # 与写门同一个角色判据（``consensus:write``）；其它 kind 仍须属主。
+                if row['kind'] in corrections.TASK_FACT_KINDS:
+                    _require_study_role(ctx, user)
+                else:
+                    _require_manage(ctx)
                 _expired(row)
                 after = 0
                 if cursor:
@@ -626,18 +655,81 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         一条 ``run_review`` 操作（任务+主体+键），同键重放走 ``operation_by_key``
         返回**首次**回执（``cleared_at`` 不被刷新）；不同键重复确认对已 ``current``
         的运行是幂等空操作——状态与 ``cleared_at`` 均不改，仅追加审计操作行。
-        运行按 owner/actor 两个候选库查；缺表/无运行 → 404。
+
+        D1-87：运行先查**调用者自己的库**（``ctx.actor_db``），再查属主库。
+        命中自己的库即放行（团队成员确认自己的私有运行；降级任务仍 409）；
+        只命中属主库（成员确认共享运行）须 ``can_manage``，否则 403；都未命中
+        属主 404、非属主 403。成员确认自己库里的运行时**只**写该库的
+        ``analysis_run_review_status``，不往属主库写任何东西（也不迁移成员库），
+        重复确认按同一状态行幂等（``cleared_at`` 不变）；属主路径逐字节不变。
         """
         if body.verdict != 'still_valid':
             raise _error(422, 'invalid_command', {'field': 'verdict'})
         if not idempotency_key:
             raise _error(422, 'invalid_command', {'field': 'Idempotency-Key'})
         ctx = _context(task_id, user)
-        _require_manage(ctx)
+        if ctx.info.degraded:
+            raise _error(409, 'task_read_only', {})
         note = (body.note or '').strip() or '人工确认（未附说明）'
         actor_id = str(user['user_id'])
         request_sha = corrections.canonical_request(
             {'run_id': run_id, 'verdict': body.verdict, 'note': note})
+        if not ctx.can_manage:
+            # D1-87 成员路径：只处理调用者自己库里的运行（共享运行在属主库 → 403）。
+            actor_db = Path(ctx.actor_db)
+
+            def _has_run(path: Path) -> bool:
+                if not path.is_file():
+                    return False
+                with closing(workflow.connect(path, read_only=True)) as probe:
+                    if not workflow.has_table(probe, 'analysis_runs') or not \
+                            workflow.has_table(probe, 'analysis_run_review_status'):
+                        return False
+                    return probe.execute('SELECT 1 FROM analysis_runs WHERE run_id=?',
+                                         (run_id,)).fetchone() is not None
+
+            try:
+                if not _has_run(actor_db):
+                    # 未命中自己的库：共享运行（只命中属主库）与完全不存在的运行
+                    # 对成员同一条 403（与修改前一致，不泄露存在性）。
+                    raise _error(403, 'forbidden', {})
+                cleared_at = corrections.now()
+                with closing(workflow.connect(actor_db)) as conn, conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    previous = conn.execute(
+                        'SELECT status,reason,cleared_at,cleared_by FROM '
+                        'analysis_run_review_status WHERE run_id=?',
+                        (run_id,)).fetchone()
+                    already_current = (previous is not None
+                                       and previous[0] == 'current'
+                                       and (previous[2] or '') != '')
+                    previous_reason = (previous[1] if previous else '') or ''
+                    if already_current:
+                        # 不同键重复确认：幂等空操作——不刷新 cleared_at/cleared_by。
+                        cleared_at = previous[2]
+                        cleared_by = (previous[3] or '') or actor_id
+                    else:
+                        cleared_by = actor_id
+                        conn.execute(
+                            '''INSERT INTO analysis_run_review_status(
+                                 run_id,status,marked_at,reason,cleared_at,cleared_by,
+                                 operation_id)
+                               VALUES(?, 'current', '', '', ?, ?, '')
+                               ON CONFLICT(run_id) DO UPDATE SET
+                                 status='current', cleared_at=excluded.cleared_at,
+                                 cleared_by=excluded.cleared_by''',
+                            (run_id, cleared_at, cleared_by))
+                # 成员路径不写属主库（也不迁移成员库）：回执形状与属主路径相同。
+                return {
+                    'run_id': run_id,
+                    'review_status': 'current',
+                    'cleared_at': cleared_at,
+                    'cleared_by': cleared_by,
+                    'note': note,
+                    'previous_reason': previous_reason,
+                }
+            except sqlite3.DatabaseError as exc:
+                raise _storage_error(exc) from exc
         # 幂等重放：同主体 + 同任务 + 同键 + 同规范请求 → 返回首次回执。
         with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
             existing = corrections.operation_by_key(conn, actor_id, idempotency_key)
