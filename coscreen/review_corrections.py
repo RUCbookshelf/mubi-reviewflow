@@ -470,74 +470,113 @@ def _sqlite_files(task_dir: Path) -> list[Path]:
 #: 条目已含 ``SUM(effective_version)`` 以捕获「改了又改回」。SQL 文本恒为字面量
 #: 常量（扫描闸门要求）；没有时间列的表用 ``MAX(rowid)`` 捕捉增删改写。
 _DIGEST_SQL = (
+    # 整改 R2 / D-1：每张表的 max_sql 改成**对内容敏感**的聚合——时间列
+    # 之外还把键与内容列按键排序后 `GROUP_CONCAT` 进摘要，这样「同一秒原地
+    # 改写」与「只改不被时间列覆盖的列」都会让 ``context_version`` 变。
+    # SQL 文本恒为字面量常量（扫描闸门要求）；``char(30)`` / ``char(31)``
+    # 是字段 / 行分隔符（不可打印，避免与真实文本冲突）。
     ('decisions',
-     'SELECT COUNT(*) FROM decisions', 'SELECT MAX(updated_at) FROM decisions'),
+     'SELECT COUNT(*) FROM decisions',
+     "SELECT COALESCE(GROUP_CONCAT(zotero_key||char(30)||decision||char(30)||COALESCE(exclusion_reason,'')||char(30)||COALESCE(notes,'')||char(30)||COALESCE(tags,'')||char(30)||COALESCE(screened_at,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT zotero_key,decision,exclusion_reason,notes,tags,screened_at,updated_at FROM decisions ORDER BY zotero_key)"),
     ('stage2_decisions',
-     'SELECT COUNT(*) FROM stage2_decisions', 'SELECT MAX(updated_at) FROM stage2_decisions'),
+     'SELECT COUNT(*) FROM stage2_decisions',
+     "SELECT COALESCE(GROUP_CONCAT(zotero_key||char(30)||decision||char(30)||COALESCE(exclusion_reason,'')||char(30)||COALESCE(notes,'')||char(30)||COALESCE(tags,'')||char(30)||COALESCE(screened_at,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT zotero_key,decision,exclusion_reason,notes,tags,screened_at,updated_at FROM stage2_decisions ORDER BY zotero_key)"),
     ('highlights',
-     'SELECT COUNT(*) FROM highlights', 'SELECT MAX(created_at) FROM highlights'),
+     'SELECT COUNT(*) FROM highlights',
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||zotero_key||char(30)||page||char(30)||color||char(30)||COALESCE(note,'')||char(30)||text, char(31)), '')"
+     " FROM (SELECT id,zotero_key,page,color,note,text FROM highlights ORDER BY zotero_key,page,id)"),
     ('fulltexts',
-     'SELECT COUNT(*) FROM fulltexts', 'SELECT MAX(added_at) FROM fulltexts'),
+     'SELECT COUNT(*) FROM fulltexts',
+     "SELECT COALESCE(GROUP_CONCAT(zotero_key||char(30)||filename||char(30)||sha256||char(30)||n_pages||char(30)||COALESCE(added_at,''), char(31)), '')"
+     " FROM (SELECT zotero_key,filename,sha256,n_pages,added_at FROM fulltexts ORDER BY zotero_key)"),
     ('coding_values',
-     'SELECT COUNT(*) FROM coding_values', 'SELECT MAX(updated_at) FROM coding_values'),
+     'SELECT COUNT(*) FROM coding_values',
+     "SELECT COALESCE(GROUP_CONCAT(dimension_id||char(30)||zotero_key||char(30)||COALESCE(value,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT dimension_id,zotero_key,value,updated_at FROM coding_values ORDER BY dimension_id,zotero_key)"),
     ('coding_notes',
-     'SELECT COUNT(*) FROM coding_notes', 'SELECT MAX(updated_at) FROM coding_notes'),
+     'SELECT COUNT(*) FROM coding_notes',
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||dimension_id||char(30)||zotero_key||char(30)||COALESCE(text,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT id,dimension_id,zotero_key,text,updated_at FROM coding_notes ORDER BY id)"),
+    ('coding_dimensions',
+     'SELECT COUNT(*) FROM coding_dimensions',
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||name||char(30)||dtype||char(30)||options_json||char(30)||multi_select||char(30)||COALESCE(unit,'')||char(30)||COALESCE(description,'')||char(30)||COALESCE(section,'')||char(30)||position, char(31)), '')"
+     " FROM (SELECT id,name,dtype,options_json,multi_select,unit,description,section,position FROM coding_dimensions ORDER BY id)"),
     ('review_reports',
      'SELECT COUNT(*) FROM review_reports',
-     'SELECT COALESCE(MAX(study_id),\'\') || \'/\' || COALESCE(SUM(effective_version),0) '
-     'FROM review_reports'),
+     "SELECT COALESCE(GROUP_CONCAT(zotero_key||char(30)||study_id||char(30)||COALESCE(role,'')||char(30)||COALESCE(locator,'')||char(30)||COALESCE(basis,''), char(31)), '')"
+     " FROM (SELECT zotero_key,study_id,role,locator,basis FROM review_reports ORDER BY study_id,zotero_key)"),
     ('review_studies',
      'SELECT COUNT(*) FROM review_studies',
-     'SELECT COALESCE(MAX(updated_at),\'\') || \'/\' || COALESCE(('
-     'SELECT GROUP_CONCAT(id || \':\' || label, char(31)) '
-     'FROM (SELECT id,label FROM review_studies ORDER BY id)),\'\') '
-     'FROM review_studies'),
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||label, char(31)), '')"
+     " FROM (SELECT id,label FROM review_studies ORDER BY id)"),
     ('review_study_aliases',
      'SELECT COUNT(*) FROM review_study_aliases',
-     'SELECT MAX(created_at) FROM review_study_aliases'),
+     "SELECT COALESCE(GROUP_CONCAT(alias_id||char(30)||study_id||char(30)||COALESCE(merged_from,'')||char(30)||COALESCE(split_to,'')||char(30)||COALESCE(operation_id,'')||char(30)||COALESCE(created_at,''), char(31)), '')"
+     " FROM (SELECT alias_id,study_id,merged_from,split_to,operation_id,created_at FROM review_study_aliases ORDER BY alias_id)"),
     ('review_effects',
-     'SELECT COUNT(*) FROM review_effects', 'SELECT MAX(result_id) FROM review_effects'),
+     'SELECT COUNT(*) FROM review_effects',
+     "SELECT COALESCE(GROUP_CONCAT(result_id||char(30)||study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||measure||char(30)||estimate||char(30)||se||char(30)||source_key||char(30)||selected||char(30)||COALESCE(source_locator,''), char(31)), '')"
+     " FROM (SELECT result_id,study_id,comparison,outcome,timepoint,measure,estimate,se,source_key,selected,source_locator FROM review_effects ORDER BY result_id)"),
     ('review_rob',
-     'SELECT COUNT(*) FROM review_rob', 'SELECT MAX(updated_at) FROM review_rob'),
+     'SELECT COUNT(*) FROM review_rob',
+     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||framework||char(30)||reviewer||char(30)||domains_json||char(30)||overall||char(30)||overall_rationale||char(30)||source_key||char(30)||COALESCE(source_locator,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT study_id,comparison,outcome,timepoint,framework,reviewer,domains_json,overall,overall_rationale,source_key,source_locator,updated_at FROM review_rob ORDER BY study_id,comparison,outcome,timepoint,framework,reviewer)"),
     ('review_dta_results',
      'SELECT COUNT(*) FROM review_dta_results',
-     'SELECT MAX(study_id) FROM review_dta_results'),
+     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||index_test||char(30)||target_condition||char(30)||threshold||char(30)||reference_standard||char(30)||tp||char(30)||fp||char(30)||fn||char(30)||tn||char(30)||source_key||char(30)||COALESCE(source_locator,''), char(31)), '')"
+     " FROM (SELECT study_id,index_test,target_condition,threshold,reference_standard,tp,fp,fn,tn,source_key,source_locator FROM review_dta_results ORDER BY study_id,index_test,target_condition,threshold,reference_standard)"),
     ('review_qual_findings',
      'SELECT COUNT(*) FROM review_qual_findings',
-     'SELECT MAX(created_at) FROM review_qual_findings'),
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||study_id||char(30)||source_key||char(30)||finding||char(30)||illustration||char(30)||locator||char(30)||credibility||char(30)||COALESCE(reviewer,'')||char(30)||COALESCE(created_at,''), char(31)), '')"
+     " FROM (SELECT id,study_id,source_key,finding,illustration,locator,credibility,reviewer,created_at FROM review_qual_findings ORDER BY id)"),
     ('analysis_runs',
-     'SELECT COUNT(*) FROM analysis_runs', 'SELECT MAX(created_at) FROM analysis_runs'),
+     'SELECT COUNT(*) FROM analysis_runs',
+     "SELECT COALESCE(GROUP_CONCAT(run_id||char(30)||COALESCE(created_at,'')||char(30)||specification_json||char(30)||input_snapshot_json||char(30)||result_json||char(30)||COALESCE(software_version,''), char(31)), '')"
+     " FROM (SELECT run_id,created_at,specification_json,input_snapshot_json,result_json,software_version FROM analysis_runs ORDER BY run_id)"),
     ('analysis_run_report_dependencies',
      'SELECT COUNT(*) FROM analysis_run_report_dependencies',
-     'SELECT MAX(rowid) FROM analysis_run_report_dependencies'),
+     "SELECT COALESCE(GROUP_CONCAT(run_id||char(30)||report_id||char(30)||study_id||char(30)||COALESCE(evidence_version,''), char(31)), '')"
+     " FROM (SELECT run_id,report_id,study_id,evidence_version FROM analysis_run_report_dependencies ORDER BY run_id,report_id)"),
     ('analysis_run_review_status',
      'SELECT COUNT(*) FROM analysis_run_review_status',
-     'SELECT MAX(marked_at) FROM analysis_run_review_status'),
-    # B3b-2：报告级检索/处置/样本范围（D1-34：预览计数的每个工作存储都进摘要；
-    # 无时间列的样本范围用 MAX(rowid) 捕捉增删）。
+     "SELECT COALESCE(GROUP_CONCAT(run_id||char(30)||status||char(30)||COALESCE(marked_at,'')||char(30)||COALESCE(reason,'')||char(30)||COALESCE(cleared_at,'')||char(30)||COALESCE(cleared_by,'')||char(30)||COALESCE(operation_id,''), char(31)), '')"
+     " FROM (SELECT run_id,status,marked_at,reason,cleared_at,cleared_by,operation_id FROM analysis_run_review_status ORDER BY run_id)"),
     ('review_report_retrieval',
      'SELECT COUNT(*) FROM review_report_retrieval',
-     'SELECT MAX(updated_at) FROM review_report_retrieval'),
+     "SELECT COALESCE(GROUP_CONCAT(report_id||char(30)||status||char(30)||COALESCE(attempt_date,'')||char(30)||COALESCE(evidence,'')||char(30)||COALESCE(updated_at,'')||char(30)||COALESCE(operation_id,'')||char(30)||COALESCE(actor_id,''), char(31)), '')"
+     " FROM (SELECT report_id,status,attempt_date,evidence,updated_at,operation_id,actor_id FROM review_report_retrieval ORDER BY report_id)"),
     ('review_report_disposition',
      'SELECT COUNT(*) FROM review_report_disposition',
-     'SELECT MAX(updated_at) FROM review_report_disposition'),
+     "SELECT COALESCE(GROUP_CONCAT(report_id||char(30)||status||char(30)||COALESCE(study_id,'')||char(30)||COALESCE(primary_report_id,'')||char(30)||COALESCE(reason_code,'')||char(30)||COALESCE(note,'')||char(30)||COALESCE(updated_at,'')||char(30)||COALESCE(operation_id,'')||char(30)||COALESCE(actor_id,''), char(31)), '')"
+     " FROM (SELECT report_id,status,study_id,primary_report_id,reason_code,note,updated_at,operation_id,actor_id FROM review_report_disposition ORDER BY report_id)"),
     ('review_report_sample_scopes',
      'SELECT COUNT(*) FROM review_report_sample_scopes',
-     'SELECT MAX(rowid) FROM review_report_sample_scopes'),
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||report_id||char(30)||study_id||char(30)||scope_json||char(30)||version||char(30)||COALESCE(created_at,'')||char(30)||COALESCE(actor_id,''), char(31)), '')"
+     " FROM (SELECT id,report_id,study_id,scope_json,version,created_at,actor_id FROM review_report_sample_scopes ORDER BY id)"),
     ('title_duplicate_reviews',
      'SELECT COUNT(*) FROM title_duplicate_reviews',
-     'SELECT MAX(updated_at) FROM title_duplicate_reviews'),
+     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||normalized_title||char(30)||status||char(30)||members_json||char(30)||keeper_key||char(30)||decision_by||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     " FROM (SELECT review_id,normalized_title,status,members_json,keeper_key,decision_by,updated_at FROM title_duplicate_reviews ORDER BY review_id)"),
     ('title_duplicate_members',
      'SELECT COUNT(*) FROM title_duplicate_members',
-     'SELECT MAX(rowid) FROM title_duplicate_members'),
+     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||zotero_key||char(30)||imported_in_batch, char(31)), '')"
+     " FROM (SELECT review_id,zotero_key,imported_in_batch FROM title_duplicate_members ORDER BY review_id,zotero_key)"),
 )
+
 
 #: 旧布局回退（复合键升级前缺 ``effective_version``/``updated_at`` 列）：同一张表
 #: 的列缺失时改用仍存在的列，避免单表 schema 差异把整库摘要拖成 ``unreadable``。
 #: 键为表名，值为替换 ``max_sql`` 的字面量常量。
 _DIGEST_FALLBACK = {
-    'review_reports': 'SELECT MAX(study_id) FROM review_reports',
-    'review_studies': 'SELECT MAX(label) FROM review_studies',
+    # 整改 R2：旧布局（单键、无 role/locator/basis）仍要**对内容敏感**——
+    # 用两列拼串，而不是与内容无关的 MAX(study_id)。
+    'review_reports': "SELECT COALESCE(GROUP_CONCAT(zotero_key||char(30)||study_id, "
+                      "char(31)), '') FROM (SELECT zotero_key,study_id "
+                      "FROM review_reports ORDER BY zotero_key)", 
+    'review_studies': "SELECT COALESCE(GROUP_CONCAT(id||char(30)||label, char(31)), '') "
+                      "FROM (SELECT id,label FROM review_studies ORDER BY id)",
     'analysis_run_report_dependencies': 'SELECT MAX(rowid) FROM analysis_run_report_dependencies',
     'analysis_run_review_status': 'SELECT MAX(rowid) FROM analysis_run_review_status',
     'review_study_aliases': 'SELECT MAX(rowid) FROM review_study_aliases',
@@ -1426,9 +1465,10 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
                        if row['disposition'] not in ('withdrawn', 'purged')]
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
-            'metric_changes': _preview_cell_changes(
+            'metric_changes': _metric_changes_or_mark(
                 conn, task_dir=task_dir, archive_add=archived_extra,
-                withdrawn_add=withdrawn_extra, cell_values=cell_values),
+                withdrawn_add=withdrawn_extra, cell_values=cell_values,
+                issues=issues),
             'can_commit': not any(
                 issue['severity'] == 'block' for issue in issues),
             'stage_counts': stage_counts, 'per_occurrence_stage': per_occurrence_stage,
@@ -1528,12 +1568,12 @@ def _preview_restore(conn, command, options, task_dir, history_path,
                                    and effect['effect'] == 'restore' for effect in effects)]
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
-            'metric_changes': _preview_cell_changes(
+            'metric_changes': _metric_changes_or_mark(
                 conn, task_dir=task_dir,
                 archive_remove=restore.get('archived_reports') or [],
                 withdrawn_remove=[item['occurrence_id']
                                   for item in restored_occurrences],
-                cell_values=cell_values),
+                cell_values=cell_values, issues=issues),
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
             'restore': restore,
@@ -3146,29 +3186,32 @@ def record_operation_result(conn, *, task_id: str, actor_id: str, kind: str,
 
 def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
                           archive_remove=(), withdrawn_add=(),
-                          withdrawn_remove=(), cell_values=None) -> list[dict]:
+                          withdrawn_remove=(), cell_values=None) -> list[dict] | None:
     """按「提交后的预期状态」算出的 PRISMA 格变化（§3.3c / 契约 §2）。
 
     预览只做推算、不落任何状态。``cell_values``（整改 R1 建议 2）由 HTTP 层
     注入「与读端点同口径」的求值器 ``(simulate) -> {cell_id: 值}``——团队任务
     必须按 team 投影算，否则预览的格与 team 模式的 ``cells`` 不一致；未注入时
-    退回模块内最小的 personal ctx（既有直调方）。算不出来（缺库/读障碍/团队
-    投影不可用）→ 空列表（预览不因统计侧故障而假报数字）。
+    退回模块内最小的 personal ctx（既有直调方）。
+
+    整改 R2 第 III 部分：返回 ``None`` = **不可用**（无权读团队数字），由调用方
+    把 ``metric_changes`` 置 ``null`` 并加 issue；``[]`` = 可读且**确无变化**。
+    存储故障不在这里吞（``cell_values`` 会原样抛出，与读端点同码）。
     """
     if cell_values is not None:
         before = cell_values(None)
         if before is None:
-            return []
+            return None
         after = cell_values({'archive_add': list(archive_add),
                              'archive_remove': list(archive_remove),
                              'withdrawn_add': list(withdrawn_add),
                              'withdrawn_remove': list(withdrawn_remove)})
         if after is None:
-            return []
+            return None
     else:
         before = _preview_cells(conn, task_dir)
         if before is None:
-            return []
+            return None
         after = _preview_cells(
             conn, task_dir,
             simulate={'archive_add': list(archive_add),
@@ -3176,13 +3219,22 @@ def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
                       'withdrawn_add': list(withdrawn_add),
                       'withdrawn_remove': list(withdrawn_remove)})
         if after is None:
-            return []
+            return None
     changes = []
     for cell_id in sorted(set(before) | set(after)):
         old, new = before.get(cell_id), after.get(cell_id)
         if old == new:
             continue
         changes.append({'cell_id': cell_id, 'before': old, 'after': new})
+    return changes
+
+
+def _metric_changes_or_mark(conn, *, issues, **kwargs):
+    """``_preview_cell_changes`` 的出口：不可用 → ``None`` + ``metric_changes_unavailable``。"""
+    changes = _preview_cell_changes(conn, **kwargs)
+    if changes is None:
+        issues.append(_issue('metric_changes_unavailable', 'warn',
+                             reason='forbidden'))
     return changes
 
 

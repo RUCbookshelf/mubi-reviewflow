@@ -432,7 +432,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             'effects': [{'object_kind': kind, 'object_id': object_id,
                          'effect': effect, 'label': label}
                         for kind, object_id, effect, label in stored[:50]],
-            'metric_changes': plan.get('metric_changes') or [],
+            # 整改 R2 第 III 部分：``None`` = 无权读团队数字（不可用），如实给
+            # ``null``；``[]`` = 确无变化（两者不得混淆）。
+            'metric_changes': plan.get('metric_changes'),
             'issues': plan.get('issues') or [],
             'details_next_cursor': next_cursor,
             'details_total': len(rows),

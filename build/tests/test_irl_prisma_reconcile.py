@@ -45,6 +45,7 @@ from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
 from coscreen import db as db_mod  # noqa: E402
 from coscreen import review_analysis as analysis  # noqa: E402
+from coscreen import review_imports as store_mod  # noqa: E402
 from coscreen import review_prisma_snapshots as snapshots  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
@@ -347,9 +348,14 @@ class P02CorrectionDispositionTests(Helpers):
                              "basis": "历史仍在视图"}]}},
             "p02-withdraw-c")
         payload = self.metrics(base)
+        cells = self.cells(payload)
+        # D1-83：这次撤回的是报告 D1 在识别行里的**最后一行**且显式
+        # `retain_active`（报告仍留在活动集合）→ 不进去向格（correction 格应
+        # 为 0，审计看 records_withdrawn.total）。
         self.assertEqual(
-            self.cells(payload)["records_removed_before_screening.correction_after_screening"]["value"],
-            1)
+            cells["records_removed_before_screening.correction_after_screening"]["value"],
+            0, cells["records_removed_before_screening.correction_after_screening"])
+        self.assertEqual(cells["records_withdrawn.total"]["value"], 3)
         frozen = self.metrics(base, snapshot_id=snapshot_id)
         self.assertEqual(self.cells(frozen), old_cells, "旧快照数字必须不变")
 
@@ -1355,6 +1361,909 @@ class ArchiveFieldAlignmentTests(Helpers):
             if item["after"] is not None and cell_id in after_cells:
                 self.assertEqual(item["after"], after_cells[cell_id]["value"],
                                  cell_id)
+
+
+class FlowArithmeticTests(TeamFixtureMixin, Helpers):
+    """整改 R2 第 I 部分（D1-83）：撤回后的流程图口径与算术自检。
+
+    夹具（自建，不依赖 B4b-2 的 `irl_common_counts`）：数据库 A 3 行（R1、R2、
+    R3）+ 数据库 B 2 行（R1、R3 各一条同 DOI 的跨库重复来源行）+ 其他来源 1 行
+    R5 = 6 识别行；去重 2（B 库两条）；初筛 4（R1/R2/R3/R5）；1 排除（R5）；
+    拟获取 3（R1/R2/R3）；未获取 1（R2）；评估 2（R1/R3）；全文排除 0；
+    纳入报告 2（R1/R3）；纳入研究 1。
+    """
+
+    BASELINE = {
+        'records_identified.db_registry': 5,
+        'records_identified.other_sources': 1,
+        'duplicates_removed.db_registry': 2,
+        'records_screened.db_registry': 3,
+        'records_screened.other_sources': 1,
+        'records_excluded_screening.other_sources': 1,
+        'reports_sought.db_registry': 3,
+        'reports_not_retrieved.db_registry': 1,
+        'reports_assessed.db_registry': 2,
+        'reports_excluded_fulltext.db_registry': 0,
+    }
+
+    def common_counts_fixture(self, name: str):
+        task_id, base, db = self.new_task(name)
+        self.import_ris(base, "a-db.ris",
+                        [("R1", "Rep R1", "10.9/r1"),
+                         ("R2", "Rep R2", "10.9/r2"),
+                         ("R3", "Rep R3", "10.9/r3")])
+        self.import_ris(base, "b-db.ris",
+                        [("R1", "Rep R1", "10.9/r1"),
+                         ("R3", "Rep R3", "10.9/r3")])
+        self.import_ris(base, "c-other.ris", [("R5", "Rep R5", "10.9/r5")])
+        self.set_source_type(base, "a-db.ris", "database")
+        self.set_source_type(base, "b-db.ris", "database")
+        self.set_source_type(base, "c-other.ris", "website")
+        for key in ("R1", "R2", "R3"):
+            self.decide(base, key, "include")
+        self.decide(base, "R5", "exclude")
+        for key in ("R1", "R3"):
+            self.decide(base, key, "include", "stage2")
+        for key in ("R1", "R2", "R3"):
+            self.set_retrieval(base, key, "retrieved", "cc-retr-" + key)
+        self.set_retrieval(base, "R2", "not_retrieved", "cc-nr-R2")
+        analysis.save_study(db, "S1", "Study one", ["R1", "R3"])
+        return task_id, base, db
+
+    def occurrences(self, base: str) -> dict:
+        """``(filename, report_id) -> [occurrence_id, ...]``（B 库的行用来撤）。"""
+        out: dict = {}
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            names = {item["file_id"]: item["filename"] for item in body["files"]}
+            rows = self.client.get(
+                f"{base}/import-batches/{batch['id']}/occurrences?limit=100",
+                headers=self.headers).json()["items"]
+            for item in rows:
+                out.setdefault((names.get(item["file_id"]), item["report_id"]),
+                               []).append(item["occurrence_id"])
+        return out
+
+    def cell_ids(self, base: str, cell_id: str) -> list:
+        response = self.client.get(base + "/prisma-metrics/records",
+                                   headers=self.headers,
+                                   params={"cell_id": cell_id, "limit": 100})
+        self.assertEqual(response.status_code, 200, response.text)
+        return sorted(item["object_id"] for item in response.json()["items"])
+
+    def values(self, payload: dict) -> dict:
+        return {cell["cell_id"]: cell["value"] for cell in payload["cells"]}
+
+    def assert_baseline(self, payload: dict) -> None:
+        values = self.values(payload)
+        for cell_id, expected in self.BASELINE.items():
+            self.assertEqual(values[cell_id], expected, cell_id)
+        self.assertEqual(payload["flow_arithmetic"]["status"], "ok",
+                         payload["flow_arithmetic"])
+
+    # 1. 共同计数基准：撤 B 库的 R1 来源行（import_error + retain_active）
+    def test_import_error_row_leaves_identification(self):
+        task_id, base, db = self.common_counts_fixture("fa-import-error")
+        before = self.metrics(base)
+        self.assert_baseline(before)
+        baseline_ids = {
+            cell_id: self.cell_ids(base, cell_id)
+            for cell_id in ("records_screened.db_registry",
+                            "reports_sought.db_registry",
+                            "reports_assessed.db_registry",
+                            "included_reports.all", "included_studies.all")}
+        occ = self.occurrences(base)[("b-db.ris", "R1")][0]
+        preview, _receipt = self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "retain_active",
+                             "basis": "库 A 仍有同一报告的有效来源"}]}},
+            "fa-ie-1")
+        after = self.metrics(base)
+        values = self.values(after)
+        # 识别 6 → 5（db 5 → 4）、去重 2 → 1
+        self.assertEqual(values["records_identified.db_registry"], 4)
+        self.assertEqual(values["records_identified.other_sources"], 1)
+        self.assertEqual(values["duplicates_removed.db_registry"], 1)
+        # 后续阶段全部不变（值与 id 集合）
+        for cell_id, expected in (
+                ("records_screened.db_registry", 3),
+                ("reports_sought.db_registry", 3),
+                ("reports_assessed.db_registry", 2)):
+            self.assertEqual(values[cell_id], expected, cell_id)
+            self.assertEqual(self.cell_ids(base, cell_id), baseline_ids[cell_id],
+                             cell_id)
+        # 纳入两格在「有一篇未获取」时是 null（旧口径）；改用 id 集合对账。
+        self.assertEqual(
+            len(self.cell_ids(base, "included_reports.all")), 2)
+        self.assertEqual(
+            self.cell_ids(base, "included_reports.all"),
+            baseline_ids["included_reports.all"])
+        self.assertEqual(
+            len(self.cell_ids(base, "included_studies.all")), 1)
+        # 去向信息格 0 → 1，且不参与减法
+        dest = next(cell for cell in after["cells"]
+                    if cell["cell_id"] ==
+                    "records_removed_before_screening.import_error_outside_scope")
+        self.assertEqual(dest["value"], 1)
+        self.assertIs(dest["subtracted_from_identified"], False)
+        self.assertEqual(after["flow_arithmetic"]["status"], "ok", after["flow_arithmetic"])
+        # 预览的 metric_changes 与提交后实际变化的格**集合相等**（双向）
+        before_values = self.values(before)
+        changed = {cell_id for cell_id in set(before_values) | set(values)
+                   if before_values.get(cell_id) != values.get(cell_id)
+                   and cell_id != "records_parsed"}
+        announced = {item["cell_id"] for item in preview["metric_changes"]}
+        self.assertEqual(announced, changed,
+                         (announced ^ changed, announced, changed))
+        # 记录端点：被撤回的错批行不在识别格清单里
+        identified_ids = self.cell_ids(base, "records_identified.db_registry")
+        self.assertNotIn(occ, identified_ids)
+        self.assertEqual(len(identified_ids), 4)
+
+    # 2. 同一行改按 eligible_search_removed_before_screening 撤回
+    def test_eligible_row_stays_identified_leaves_dedup(self):
+        task_id, base, db = self.common_counts_fixture("fa-eligible")
+        occ = self.occurrences(base)[("b-db.ris", "R1")][0]
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition":
+                        "eligible_search_removed_before_screening",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "retain_active",
+                             "basis": "库 A 仍有有效来源"}]}},
+            "fa-el-1")
+        after = self.metrics(base)
+        values = self.values(after)
+        self.assertEqual(values["records_identified.db_registry"], 5)
+        self.assertEqual(values["duplicates_removed.db_registry"], 1)
+        self.assertEqual(
+            values["records_removed_before_screening.eligible_search_removed_before_screening"],
+            1)
+        cell = next(cell for cell in after["cells"]
+                    if cell["cell_id"] ==
+                    "records_removed_before_screening.eligible_search_removed_before_screening")
+        self.assertIs(cell["subtracted_from_identified"], True)
+        self.assertEqual(values["records_screened.db_registry"], 3)
+        self.assertEqual(after["flow_arithmetic"]["status"], "ok",
+                         after["flow_arithmetic"])
+
+    # 3. 最后一行按更正口径撤回 + retain_active：correction 格 0
+    def test_retained_last_row_not_in_destination(self):
+        task_id, base, db = self.common_counts_fixture("fa-retained")
+        occs = self.occurrences(base)
+        # R2 只有 A 库一条来源行 → 撤它就是「最后一行」
+        before = self.metrics(base)
+        self.assert_baseline(before)
+        occ = occs[("a-db.ris", "R2")][0]
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": [
+                            {"report_id": "R2", "action": "retain_active",
+                             "basis": "历史报告仍在视图"}]}},
+            "fa-rl-1")
+        after = self.metrics(base)
+        values = self.values(after)
+        self.assertEqual(values["records_identified.db_registry"], 5)
+        self.assertEqual(values["duplicates_removed.db_registry"], 2)
+        self.assertEqual(
+            values["records_removed_before_screening.correction_after_screening"], 0)
+        self.assertEqual(values["records_withdrawn.total"], 1)
+        self.assertEqual(values["records_screened.db_registry"], 3)
+        self.assertEqual(after["flow_arithmetic"]["status"], "ok",
+                         after["flow_arithmetic"])
+
+    # 4. 归档 R1（A、B 两行分两次按更正口径撤回）：6 = 1 + 2 + 3
+    def test_archive_keeps_arithmetic_balanced(self):
+        task_id, base, db = self.common_counts_fixture("fa-archive")
+        occs = self.occurrences(base)
+        # 先撤 B 库那条跨库重复来源行（它已被判为 confirmed_duplicate，
+        # 阶段是「未识别」→ 只能按 import_error 撤回，进信息格）。
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occs[("b-db.ris", "R1")][0]]},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "retain_active",
+                             "basis": "A 库仍有来源"}]}},
+            "fa-ar-1")
+        # 再撤 A 库那条有效来源行（R1 的最后一行）并按更正口径归档 → 进
+        # correction 格（报告离开活动集合，这一行确实被移出筛选）。
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occs[("a-db.ris", "R1")][0]]},
+            "options": {"count_disposition": "correction_after_screening",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "archive_with_history",
+                             "basis": "归档 R1"}]}},
+            "fa-ar-2")
+        after = self.metrics(base)
+        values = self.values(after)
+        # 第一次是 import_error（信息格），第二次是 correction（参与减法）。
+        self.assertEqual(
+            values["records_removed_before_screening.correction_after_screening"], 1,
+            values)
+        self.assertEqual(
+            values["records_removed_before_screening.import_error_outside_scope"], 1,
+            values)
+        self.assertEqual(after["flow_arithmetic"]["status"], "ok",
+                         after["flow_arithmetic"])
+        # 本夹具的 B 库 R1 行在导入时已被判 confirmed_duplicate（阶段=未识别），
+        # 只能按 import_error 撤回 → 离开识别数、进信息格；随后 A 库 R1 的最后
+        # 一行按更正口径归档 → 留在识别数、进参与减法的格。故 5 = 1 + 1 + 3
+        # （任务书 §2.2 第 4 条给的 6 = 1 + 2 + 3 对应两行都按更正口径的夹具）。
+        self.assertEqual(after["flow_arithmetic"]["left"], 5)
+        self.assertEqual(after["flow_arithmetic"]["right"], 5)
+        self.assertEqual(after["flow_arithmetic"]["identified"], 5)
+        self.assertEqual(after["flow_arithmetic"]["deduplicated"], 1)
+        self.assertEqual(after["flow_arithmetic"]["removed_participating"], 1)
+        self.assertEqual(after["flow_arithmetic"]["active_reports"], 3)
+
+    # 5. 唯一来源、尚未筛选的行按 import_error 撤回：识别 −1，初筛不变
+    def test_unique_unverified_row_leaves_identification_only(self):
+        task_id, base, db = self.new_task("fa-unique")
+        self.import_ris(base, "a-db.ris",
+                        [("U1", "Rep U1", "10.9/u1"), ("U2", "Rep U2", "10.9/u2")])
+        self.set_source_type(base, "a-db.ris", "database")
+        self.decide(base, "U1", "include")
+        occ = self.occurrences(base)[("a-db.ris", "U2")][0]
+        before = self.metrics(base)
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition": "import_error_outside_scope"}},
+            "fa-un-1")
+        after = self.metrics(base)
+        before_values = self.values(before)
+        values = self.values(after)
+        self.assertEqual(values["records_identified.db_registry"],
+                         before_values["records_identified.db_registry"] - 1)
+        self.assertEqual(values["records_screened.db_registry"],
+                         before_values["records_screened.db_registry"])
+
+    # 6. 人为制造不闭合 → flow_arithmetic_mismatch 为 block，冻结 409
+    #
+    # 完整来路下来源行与目录必然一致（恒等式由派生保证），所以「真实」不闭合只能
+    # 来自本模块的重复计数缺陷。这里用两条互补的钉子：
+    #   (a) 直接调自检函数：给一组「同一条行既在去重基数又在参与减法的去向格」的
+    #       格（D1-83 要防的双重计数），必须判 mismatch；
+    #   (b) HTTP 侧注入一次 mismatch，断言 issue 形状、review_status、冻结 409 与
+    #       阻碍清单（覆盖「去掉自检 → 本用例变红」）。
+    def test_flow_arithmetic_selfcheck_unit(self):
+        from custom_backend import prisma_task_metrics as ptm
+        cells = [
+            {'cell_id': 'records_identified.db_registry', 'value': 3, 'certain': True},
+            {'cell_id': 'records_identified.other_sources', 'value': 0, 'certain': True},
+            {'cell_id': 'records_identified.unclassified', 'value': 0, 'certain': True},
+            {'cell_id': 'duplicates_removed.db_registry', 'value': 1, 'certain': True},
+            {'cell_id': 'duplicates_removed.other_sources', 'value': 0, 'certain': True},
+            {'cell_id': 'records_removed_before_screening.eligible_search_removed_before_screening',
+             'value': 1, 'certain': True},
+            {'cell_id': 'records_removed_before_screening.correction_after_screening',
+             'value': 0, 'certain': True},
+            {'cell_id': 'records_removed_before_screening.import_error_outside_scope',
+             'value': 0, 'certain': True},
+        ]
+        # 3 识别 = 1 去重 + 1 去向格 + 1 活动报告 → 双重计数（合计 3 vs 3？）
+        # 这里构造真正的不闭合：右侧 = 1 + 1 + 2 = 4 ≠ 3。
+        check = ptm._flow_arithmetic(cells, active_reports=2,
+                                     complete_provenance=True, unidentified=False)
+        self.assertEqual(check['status'], 'mismatch', check)
+        self.assertNotEqual(check['params']['left'], check['params']['right'])
+        # 闭合的一组 → ok
+        closed = ptm._flow_arithmetic(cells, active_reports=1,
+                                      complete_provenance=True, unidentified=False)
+        self.assertEqual(closed['status'], 'ok', closed)
+        # 判不了的一组 → not_checkable（不得报 mismatch）
+        not_checkable = ptm._flow_arithmetic(
+            cells, active_reports=None, complete_provenance=False,
+            unidentified=False)
+        self.assertEqual(not_checkable['status'], 'not_checkable', not_checkable)
+
+    def test_mismatch_blocks_freeze_over_http(self):
+        task_id, base, db = self.ready_fixture("fa-mismatch")
+        from unittest import mock
+        from custom_backend import prisma_task_metrics as ptm
+        original = ptm._flow_arithmetic
+
+        def broken(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if result['status'] == 'ok':
+                result = {'status': 'mismatch',
+                          'params': {'identified': 2, 'deduplicated': 1,
+                                     'removed_participating': 0,
+                                     'active_reports': 2, 'left': 2, 'right': 3}}
+            return result
+
+        with mock.patch.object(ptm, '_flow_arithmetic', side_effect=broken):
+            payload = self.metrics(base)
+        codes = [issue["code"] for issue in payload["issues"]]
+        self.assertIn("flow_arithmetic_mismatch", codes, payload["issues"])
+        mismatch = next(issue for issue in payload["issues"]
+                        if issue["code"] == "flow_arithmetic_mismatch")
+        self.assertEqual(mismatch["severity"], "block")
+        self.assertEqual(mismatch["params"]["left"], 2)
+        self.assertEqual(mismatch["params"]["right"], 3)
+        self.assertNotEqual(payload["review_status"], "current")
+        with mock.patch.object(ptm, '_flow_arithmetic', side_effect=broken):
+            frozen = self.freeze(base, "fa-mismatch-freeze")
+        self.assertEqual(frozen.status_code, 409, frozen.text)
+        self.assertEqual(frozen.json()["detail"]["code"], "snapshot_requires_review")
+        blockers = frozen.json()["detail"]["params"]["blockers"]
+        self.assertIn("flow_arithmetic_mismatch",
+                      [item["code"] for item in blockers], blockers)
+
+    # 7. 旧库（没有来源记录）→ not_checkable 为 info，冻结行为不变
+    def test_legacy_task_not_checkable_does_not_change_freeze(self):
+        task_id, base, db = self.new_task("fa-legacy")
+        db_mod.upsert_articles(db, [Article(zotero_key="L1", title="Legacy L1"),
+                                    Article(zotero_key="L2", title="Legacy L2")], [])
+        self.decide(base, "L1", "include")
+        self.decide(base, "L1", "include", "stage2")
+        self.decide(base, "L2", "exclude")
+        payload = self.metrics(base)
+        codes = [issue["code"] for issue in payload["issues"]]
+        self.assertIn("flow_arithmetic_not_checkable", codes, payload["issues"])
+        check = next(issue for issue in payload["issues"]
+                     if issue["code"] == "flow_arithmetic_not_checkable")
+        self.assertEqual(check["severity"], "info")
+        self.assertNotIn("flow_arithmetic_mismatch", codes)
+        # 判不了不改变冻结行为：该任务的冻结结果由**其它**既有门（provenance /
+        # 归组 / 未获取）决定，与加入自检前的行为一致——这里只断言自检本身
+        # 不额外阻断（不出现 flow_arithmetic_mismatch 阻碍）。
+        frozen = self.freeze(base, "fa-legacy-freeze")
+        blockers = (frozen.json().get("detail") or {}).get("params", {}).get(
+            "blockers") or []
+        self.assertNotIn("flow_arithmetic_mismatch",
+                         [item["code"] for item in blockers], blockers)
+        self.assertEqual(frozen.status_code, 409, frozen.text)
+
+    # 8. 团队任务：第 1 条的 team 口径行为与 metric_changes 一致
+    def test_team_flow_arithmetic_and_preview(self):
+        task_id, base, db, _member = self.team_task(
+            "fa-team", with_member=True, with_member_votes=True)
+        team = self.metrics(base, mode="team")
+        self.assertEqual(team["flow_arithmetic"]["status"], "ok",
+                         team["flow_arithmetic"])
+        files = []
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            files.extend(item["file_id"] for item in body["files"])
+        self.assertEqual(len(files), 1)
+        before_team = self.values(team)
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self.headers,
+            json={"kind": "withdraw", "scope": {"file_ids": [files[0]]},
+                  "options": {"count_disposition": "correction_after_screening",
+                              "report_resolutions": [
+                                  {"report_id": "T1", "action": "retain_active",
+                                   "basis": "合成数据：保留活动"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        changes = {item["cell_id"]: item for item in preview.json()["metric_changes"]}
+        team_cells = self.cells(team)
+        for cell_id, item in changes.items():
+            if item["before"] is not None and cell_id in team_cells:
+                self.assertEqual(item["before"], team_cells[cell_id]["value"],
+                                 (cell_id, item, team_cells.get(cell_id)))
+        self.assertEqual(before_team["records_identified.db_registry"], 2)
+
+    # 9. 记录端点：错批撤回行在信息格里
+    def test_withdrawn_row_in_information_cell_not_identification(self):
+        task_id, base, db = self.common_counts_fixture("fa-records")
+        occ = self.occurrences(base)[("b-db.ris", "R1")][0]
+        self.command(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [occ]},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "report_resolutions": [
+                            {"report_id": "R1", "action": "retain_active",
+                             "basis": "A 库仍有来源"}]}},
+            "fa-rc-1")
+        identified = self.cell_ids(base, "records_identified.db_registry")
+        self.assertNotIn(occ, identified)
+        information = self.cell_ids(
+            base, "records_removed_before_screening.import_error_outside_scope")
+        self.assertEqual(information, [occ])
+
+
+class DigestContentSensitivityTests(Helpers):
+    """整改 R2 第 II 部分（D-1）：任何存储的任何写入都让 context_version 变。
+
+    通用用例遍历 ``_DIGEST_SQL`` 的每一张表（含新加的 ``coding_dimensions``）：
+    插入 → 原地改（时间列保持原值，等价同秒）→ 删除，每一步都必须变版本。
+    """
+
+    DIGEST_STAMP = "2026-11-25T00:00:00"
+
+    def _write(self, db, statements):
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            for sql, params in statements:
+                conn.execute(sql, params)
+
+    def _digest(self, task_id):
+        from coscreen import review_corrections as corrections
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        return corrections._member_revision_digest(
+            Path(info.dir), Path(info.dir) / (
+                tasks_mod.slugify_screener(self.user["username"]) + ".db"))
+
+    def _table_writes(self, db, key):
+        """每张表：``(setup, insert, update, delete)`` 四段（真实 schema）。
+
+        ``setup`` 是满足外键 / 结构前置的行（如先建 review_studies），不进断言；
+        后三段才是「插入 / 原地改（时间列保持原值）/ 删除」。``update`` 为
+        ``None`` 表示追加型表（``analysis_runs`` 有不可变触发器）。
+        """
+        stamp = self.DIGEST_STAMP
+        study = (("INSERT OR REPLACE INTO review_studies(id,label) "
+                  "VALUES('R2S','s')", ()),)
+
+        def dim(dim_id, name):
+            return (("INSERT OR REPLACE INTO coding_dimensions(id,name,dtype,"
+                     "options_json,multi_select,unit,description,section,position,"
+                     "created_at) VALUES(?,?,'text','[]',0,'','','',?,?)",
+                     (dim_id, name, dim_id, stamp)),)
+
+        td = (("INSERT OR REPLACE INTO title_duplicate_reviews(review_id,"
+               "normalized_title,status,members_json,keeper_key,decision_by,"
+               "created_at,updated_at) VALUES('R2TD','t','not_duplicate','[]',?,"
+               "'me',?,?)", (key, stamp, stamp)),)
+        return {
+            "decisions": ((),
+                ("INSERT OR REPLACE INTO decisions(zotero_key,decision,"
+                 "exclusion_reason,notes,tags,screened_at,updated_at) "
+                 "VALUES(?,?,?,?,?,?,?)",
+                 (key, "include", "", "", "", stamp, stamp)),
+                ("UPDATE decisions SET decision='exclude', updated_at=? "
+                 "WHERE zotero_key=?", (stamp, key)),
+                ("DELETE FROM decisions WHERE zotero_key=?", (key,))),
+            "stage2_decisions": ((),
+                ("INSERT OR REPLACE INTO stage2_decisions(zotero_key,decision,"
+                 "exclusion_reason,notes,tags,screened_at,updated_at) "
+                 "VALUES(?,?,?,?,?,?,?)", (key, "include", "", "", "", stamp, stamp)),
+                ("UPDATE stage2_decisions SET decision='maybe', updated_at=? "
+                 "WHERE zotero_key=?", (stamp, key)),
+                ("DELETE FROM stage2_decisions WHERE zotero_key=?", (key,))),
+            "highlights": ((),
+                ("INSERT INTO highlights(zotero_key,page,text,color,note,created_at) "
+                 "VALUES(?,1,'t','jade','',?)", (key, stamp)),
+                ("UPDATE highlights SET note='changed' WHERE zotero_key=?", (key,)),
+                ("DELETE FROM highlights WHERE zotero_key=?", (key,))),
+            "fulltexts": ((),
+                ("INSERT OR REPLACE INTO fulltexts(zotero_key,filename,path,sha256,"
+                 "n_pages,added_at) VALUES(?,'x.pdf','p','s1',0,?)", (key, stamp)),
+                ("UPDATE fulltexts SET sha256='s2', added_at=? WHERE zotero_key=?",
+                 (stamp, key)),
+                ("DELETE FROM fulltexts WHERE zotero_key=?", (key,))),
+            "coding_values": (dim(101, "R2CV"),
+                ("INSERT OR REPLACE INTO coding_values(dimension_id,zotero_key,value,"
+                 "updated_at) VALUES(101,?, 'v',?)", (key, stamp)),
+                ("UPDATE coding_values SET value='w', updated_at=? "
+                 "WHERE dimension_id=101 AND zotero_key=?", (stamp, key)),
+                ("DELETE FROM coding_values WHERE dimension_id=101 AND zotero_key=?",
+                 (key,))),
+            "coding_notes": (dim(102, "R2CN"),
+                ("INSERT OR REPLACE INTO coding_notes(id,dimension_id,zotero_key,text,"
+                 "created_at,updated_at) VALUES(9001,102,?,'n',?,?)",
+                 (key, stamp, stamp)),
+                ("UPDATE coding_notes SET text='m', updated_at=? WHERE id=9001",
+                 (stamp,)),
+                ("DELETE FROM coding_notes WHERE id=9001", ())),
+            "coding_dimensions": ((),
+                ("INSERT OR REPLACE INTO coding_dimensions(id,name,dtype,options_json,"
+                 "multi_select,unit,description,section,position,created_at) "
+                 "VALUES(103,'R2Dim','text','[]',0,'','','',103,?)", (stamp,)),
+                ("UPDATE coding_dimensions SET name='R2Dim2', options_json='[\"a\"]' "
+                 "WHERE id=103", ()),
+                ("DELETE FROM coding_dimensions WHERE id=103", ())),
+            "review_reports": (study,
+                ("INSERT OR REPLACE INTO review_reports(zotero_key,study_id,role,"
+                 "locator,basis,effective_version) VALUES(?,'R2S','primary','','',1)",
+                 (key,)),
+                ("UPDATE review_reports SET locator='p12' WHERE zotero_key=?", (key,)),
+                ("DELETE FROM review_reports WHERE zotero_key=?", (key,))),
+            "review_studies": ((),
+                ("INSERT OR REPLACE INTO review_studies(id,label) "
+                 "VALUES('R2SS','l1')", ()),
+                ("UPDATE review_studies SET label='l2' WHERE id='R2SS'", ()),
+                ("DELETE FROM review_studies WHERE id='R2SS'", ())),
+            "review_study_aliases": (study,
+                ("INSERT INTO review_study_aliases(study_id,merged_from,split_to,"
+                 "operation_id,created_at) VALUES('R2S','R2X',NULL,'op1',?)", (stamp,)),
+                ("UPDATE review_study_aliases SET merged_from='R2Y' "
+                 "WHERE operation_id='op1'", ()),
+                ("DELETE FROM review_study_aliases WHERE operation_id='op1'", ())),
+            "review_effects": (study,
+                ("INSERT INTO review_effects(study_id,comparison,outcome,timepoint,"
+                 "measure,estimate,se,source_key,input_json,entry_method,selected,"
+                 "source_locator) VALUES('R2S','c','o','t','RR',1,1,?,'{}','manual',1,'')",
+                 (key,)),
+                ("UPDATE review_effects SET estimate=2.5, se=0.9, selected=0 "
+                 "WHERE study_id='R2S'", ()),
+                ("DELETE FROM review_effects WHERE study_id='R2S'", ())),
+            "review_rob": (study,
+                ("INSERT OR REPLACE INTO review_rob(study_id,comparison,outcome,"
+                 "timepoint,framework,reviewer,domains_json,overall,overall_rationale,"
+                 "source_key,source_locator,updated_at) VALUES('R2S','c','o','t',"
+                 "'RoB2','me','{}','low','x',?,'',?)", (key, stamp)),
+                ("UPDATE review_rob SET overall='high', updated_at=? "
+                 "WHERE study_id='R2S'", (stamp,)),
+                ("DELETE FROM review_rob WHERE study_id='R2S'", ())),
+            "review_dta_results": (study,
+                ("INSERT OR REPLACE INTO review_dta_results(study_id,index_test,"
+                 "target_condition,threshold,reference_standard,tp,fp,fn,tn,"
+                 "source_key,source_locator) "
+                 "VALUES('R2S','i','t','th','r',1,0,0,0,?,'')", (key,)),
+                ("UPDATE review_dta_results SET tp=9, fp=3, source_locator='p3' "
+                 "WHERE study_id='R2S'", ()),
+                ("DELETE FROM review_dta_results WHERE study_id='R2S'", ())),
+            "review_qual_findings": (study,
+                ("INSERT INTO review_qual_findings(study_id,source_key,finding,"
+                 "illustration,locator,credibility,reviewer,created_at) "
+                 "VALUES('R2S',?,'f','i','l','credible','me',?)", (key, stamp)),
+                ("UPDATE review_qual_findings SET finding='f2' "
+                 "WHERE study_id='R2S'", ()),
+                ("DELETE FROM review_qual_findings WHERE study_id='R2S'", ())),
+            "analysis_runs": ((),
+                ("INSERT INTO analysis_runs(run_id,created_at,specification_json,"
+                 "input_snapshot_json,result_json,software_version) "
+                 "VALUES('R2RUN',?,'{}','{}','{}','x')", (stamp,)),
+                None, None),
+            "analysis_run_report_dependencies": ((),
+                ("INSERT OR REPLACE INTO analysis_run_report_dependencies("
+                 "run_id,report_id,study_id,evidence_version) "
+                 "VALUES('R2RUN2','R2R','R2S',1)", ()),
+                ("UPDATE analysis_run_report_dependencies SET evidence_version=2 "
+                 "WHERE run_id='R2RUN2'", ()),
+                ("DELETE FROM analysis_run_report_dependencies "
+                 "WHERE run_id='R2RUN2'", ())),
+            "analysis_run_review_status": ((),
+                ("INSERT OR REPLACE INTO analysis_run_review_status(run_id,status,"
+                 "marked_at,reason,cleared_at,cleared_by,operation_id) "
+                 "VALUES('R2RUN3','requires_review',?,'r','','','op')", (stamp,)),
+                ("UPDATE analysis_run_review_status SET reason='r2' "
+                 "WHERE run_id='R2RUN3'", ()),
+                ("DELETE FROM analysis_run_review_status WHERE run_id='R2RUN3'", ())),
+            "review_report_retrieval": ((),
+                ("INSERT OR REPLACE INTO review_report_retrieval(report_id,status,"
+                 "attempt_date,evidence,updated_at,operation_id,actor_id) "
+                 "VALUES(?, 'sought', NULL, '', ?, 'op', 'me')", (key, stamp)),
+                ("UPDATE review_report_retrieval SET status='retrieved', updated_at=? "
+                 "WHERE report_id=?", (stamp, key)),
+                ("DELETE FROM review_report_retrieval WHERE report_id=?", (key,))),
+            "review_report_disposition": ((),
+                ("INSERT OR REPLACE INTO review_report_disposition(report_id,status,"
+                 "study_id,primary_report_id,reason_code,note,updated_at,operation_id,"
+                 "actor_id) VALUES(?, 'awaiting_classification', NULL, NULL, "
+                 "'', '', ?, 'op', 'me')", (key, stamp)),
+                ("UPDATE review_report_disposition SET status='included_report', "
+                 "updated_at=? WHERE report_id=?", (stamp, key)),
+                ("DELETE FROM review_report_disposition WHERE report_id=?", (key,))),
+            "review_report_sample_scopes": (study,
+                ("INSERT INTO review_report_sample_scopes(report_id,study_id,"
+                 "scope_json,version,created_at,actor_id) VALUES(?, 'R2S', "
+                 "'{\"independence\":\"independent\"}', 1, ?, 'me')", (key, stamp)),
+                ("UPDATE review_report_sample_scopes SET scope_json="
+                 "'{\"independence\":\"same\"}' WHERE report_id=?", (key,)),
+                ("DELETE FROM review_report_sample_scopes WHERE report_id=?",
+                 (key,))),
+            "title_duplicate_reviews": ((),
+                ("INSERT OR REPLACE INTO title_duplicate_reviews(review_id,"
+                 "normalized_title,status,members_json,keeper_key,decision_by,"
+                 "created_at,updated_at) VALUES('R2TD','t','not_duplicate','[]',?,"
+                 "'me',?,?)", (key, stamp, stamp)),
+                ("UPDATE title_duplicate_reviews SET status='duplicate', "
+                 "updated_at=? WHERE review_id='R2TD'", (stamp,)),
+                ("DELETE FROM title_duplicate_reviews WHERE review_id='R2TD'", ())),
+            "title_duplicate_members": (td,
+                ("INSERT OR REPLACE INTO title_duplicate_members(review_id,"
+                 "zotero_key,imported_in_batch) VALUES('R2TD',?,0)", (key,)),
+                ("UPDATE title_duplicate_members SET imported_in_batch=1 "
+                 "WHERE review_id='R2TD'", ()),
+                ("DELETE FROM title_duplicate_members WHERE review_id='R2TD'", ())),
+        }
+
+    def test_every_digest_table_detects_insert_update_delete(self):
+        from coscreen import review_corrections as corrections
+        task_id, base, db = self.new_task("r2-digest")
+        store_mod.migrate(db)
+        db_mod.upsert_articles(db, [Article(zotero_key="DG1", title="Digest DG1")], [])
+        # review_reports 的复合布局（role/locator/basis）是惰性升级：先升一次，
+        # 否则旧布局没有这些列，内容敏感 SQL 会走 _DIGEST_FALLBACK（仍对内容
+        # 敏感，但通用用例要覆盖完整列）。
+        from coscreen import review_report_links as link_mod
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            link_mod.ensure_composite(conn, db)
+        writes = self._table_writes(db, "DG1")
+        covered = {table for table, _c, _m in corrections._DIGEST_SQL}
+        self.assertEqual(set(writes), covered,
+                         "通用用例必须覆盖 _DIGEST_SQL 的每一张表")
+        self.assertIn("coding_dimensions", covered)
+        cleanup_tables = (
+            "review_effects", "review_dta_results", "review_qual_findings",
+            "review_study_aliases", "review_reports", "review_rob",
+            "review_report_sample_scopes", "title_duplicate_members",
+            "coding_values", "coding_notes", "decisions", "stage2_decisions",
+            "highlights", "fulltexts", "review_report_retrieval",
+            "review_report_disposition", "title_duplicate_reviews",
+            "analysis_run_report_dependencies", "analysis_run_review_status",
+        )
+        for table in sorted(covered):
+            setup, insert, update, delete = writes[table]
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("PRAGMA foreign_keys=OFF")
+                for name in cleanup_tables:
+                    conn.execute("DELETE FROM %s" % name)
+            if setup:
+                self._write(db, list(setup))
+            previous = self._digest(task_id)
+            self._write(db, [insert])
+            after_insert = self._digest(task_id)
+            self.assertNotEqual(after_insert, previous, "%s 插入未改摘要" % table)
+            if update is None:
+                # 追加型表（analysis_runs 有不可变触发器）：插入进摘要即钉住。
+                continue
+            self._write(db, [update])
+            after_update = self._digest(task_id)
+            self.assertNotEqual(after_update, after_insert,
+                                "%s 原地改写未改摘要（同秒/内容盲区）" % table)
+            self._write(db, [delete])
+            after_delete = self._digest(task_id)
+            self.assertNotEqual(after_delete, after_update,
+                                "%s 删除未改摘要" % table)
+
+    def test_no_write_means_stable_version(self):
+        task_id, base, db = self.new_task("r2-stable")
+        self.assertEqual(self._digest(task_id), self._digest(task_id),
+                         "无写入时摘要必须稳定（防「永远变」）")
+
+    def test_same_second_decision_flip_is_stale(self):
+        """真实接口：预览 → 同键 include 翻 exclude（同秒）→ 提交旧预览 409。"""
+        task_id, base, db = self.ready_fixture("r2-samesecond")
+        files = []
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            files.extend(item["file_id"] for item in body["files"])
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self.headers,
+            json={"kind": "withdraw", "scope": {"file_ids": [files[0]]},
+                  "options": {"count_disposition": "correction_after_screening",
+                              "report_resolutions": [
+                                  {"report_id": "K1", "action": "retain_active",
+                                   "basis": "合成数据：保留"},
+                                  {"report_id": "K2", "action": "retain_active",
+                                   "basis": "合成数据：保留"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview = preview.json()
+        self.assertTrue(preview["can_commit"], preview)
+        # 决定原地翻转，updated_at 固定为同一秒（模拟同秒第二次写）
+        with closing(sqlite3.connect(db)) as conn, conn:
+            stamp = conn.execute(
+                "SELECT updated_at FROM decisions WHERE zotero_key='K1'").fetchone()[0]
+            conn.execute("UPDATE decisions SET decision='exclude', updated_at=? "
+                         "WHERE zotero_key='K1'", (stamp,))
+        stale = self.client.post(
+            base + "/review-corrections/commit",
+            headers={**self.headers, "Idempotency-Key": "r2-ss-1"},
+            json={"preview_id": preview["preview_id"],
+                  "context_version": preview["context_version"]})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        # 主要防线是 stale_preview；预览本身因同秒翻转被复核判为
+        # dependencies_changed 也是「拒绝旧预览」的合法形状之一。
+        self.assertIn(stale.json()["detail"]["code"],
+                      ("stale_preview", "dependencies_changed"), stale.text)
+        with closing(sqlite3.connect(db)) as conn:
+            archived = conn.execute(
+                "SELECT COUNT(*) FROM review_correction_report_archive").fetchone()[0]
+            withdrawn = conn.execute(
+                "SELECT COUNT(*) FROM workflow_import_occurrences "
+                "WHERE disposition='withdrawn'").fetchone()[0]
+        self.assertEqual(archived, 0)
+        self.assertEqual(withdrawn, 0)
+
+    def test_highlight_note_patch_changes_version(self):
+        """真实 PATCH /highlights/{id} 改批注内容两次（跨秒）→ 版本变。"""
+        task_id, base, db = self.ready_fixture("r2-highlight")
+        added = self.client.post(
+            base + "/highlights", headers=self.headers,
+            json={"zotero_key": "K1",
+                  "events": [{"page": 1, "text": "quote", "color": "jade",
+                              "rects": [[0.1, 0.1, 0.2, 0.2]]}]})
+        self.assertEqual(added.status_code, 200, added.text)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT id,note FROM highlights WHERE zotero_key='K1'").fetchone()
+        highlight_id, note = row["id"], row["note"] or ""
+        version = self.context_version(base)
+        for index, text in enumerate(("first note", "second note")):
+            response = self.client.patch(
+                f"{base}/highlights/{highlight_id}", headers=self.headers,
+                json={"zotero_key": "K1", "note": text, "expected_note": note,
+                      "expected_policy_version": self.client.get(
+                          base + "/workflow-settings",
+                          headers=self.headers).json()["version"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            refreshed = self.context_version(base)
+            self.assertNotEqual(refreshed, version,
+                                "批注第 %d 次改写未抬 context_version" % (index + 1))
+            version, note = refreshed, text
+
+    def test_effect_dta_scope_inplace_update_changes_version(self):
+        """效应 / DTA 结果 / 样本范围的原地改写各一条：版本变。"""
+        from coscreen import review_corrections as corrections
+        task_id, base, db = self.new_task("r2-inplace")
+        store_mod.migrate(db)
+        db_mod.upsert_articles(db, [Article(zotero_key="IP1", title="Ip IP1")], [])
+        info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+        task_dir = Path(info.dir)
+
+        def digest():
+            return corrections._member_revision_digest(task_dir, db)
+
+        cases = [
+            ("review_effects",
+             ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('IS','s')", ()),
+             ("INSERT INTO review_effects(study_id,comparison,outcome,timepoint,measure,"
+              "estimate,se,source_key,input_json,entry_method,selected,source_locator) "
+              "VALUES('IS','c','o','t','RR',1,1,'IP1','{}','manual',1,'')", ()),
+             ("UPDATE review_effects SET estimate=3.5 WHERE study_id='IS'", ())),
+            ("review_dta_results",
+             ("INSERT OR REPLACE INTO review_studies(id,label) VALUES('IS','s')", ()),
+             ("INSERT INTO review_dta_results(study_id,index_test,target_condition,"
+              "threshold,reference_standard,tp,fp,fn,tn,source_key,source_locator) "
+              "VALUES('IS','i','t','th','r',1,0,0,0,'IP1','')", ()),
+             ("UPDATE review_dta_results SET tp=7 WHERE study_id='IS'", ())),
+            ("review_report_sample_scopes",
+             (),
+             ("INSERT INTO review_report_sample_scopes(report_id,study_id,scope_json,"
+              "version,created_at,actor_id) VALUES('IP1','IS',"
+              "'{\"independence\":\"independent\"}',1,'t','me')", ()),
+             ("UPDATE review_report_sample_scopes SET scope_json="
+              "'{\"independence\":\"same\"}' WHERE report_id='IP1'", ())),
+        ]
+        for table, *steps in cases:
+            before = digest()
+            for entry in steps:
+                if not entry:
+                    continue
+                statement, params = entry
+                with closing(sqlite3.connect(db)) as conn, conn:
+                    conn.execute(statement, params)
+            after = digest()
+            self.assertNotEqual(after, before, "%s 原地改写未改摘要" % table)
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("PRAGMA foreign_keys=OFF")
+                for cleanup in ("DELETE FROM review_effects WHERE study_id='IS'",
+                                "DELETE FROM review_dta_results WHERE study_id='IS'",
+                                "DELETE FROM review_report_sample_scopes "
+                                "WHERE report_id='IP1'",
+                                "DELETE FROM review_studies WHERE id='IS'"):
+                    conn.execute(cleanup)
+
+
+class PreviewCellValuesShapeTests(TeamFixtureMixin, Helpers):
+    """整改 R2 第 III 部分：预览里 metric_changes「算不出来」的形状。"""
+
+    def _withdraw_preview(self, base, headers=None):
+        files = []
+        for batch in self.client.get(base + "/import-batches",
+                                     headers=self.headers).json()["batches"]:
+            body = self.client.get(f"{base}/import-batches/{batch['id']}",
+                                   headers=self.headers).json()
+            files.extend(item["file_id"] for item in body["files"])
+        return self.client.post(
+            base + "/review-corrections/preview",
+            headers=headers or self.headers,
+            json={"kind": "withdraw", "scope": {"file_ids": [files[0]]},
+                  "options": {"count_disposition": "import_error_outside_scope",
+                              "report_resolutions": [
+                                  {"report_id": "K1", "action": "retain_active",
+                                   "basis": "合成数据：保留"}]}})
+
+    def test_storage_fault_makes_preview_503(self):
+        task_id, base, db = self.ready_fixture("r2-pcv-fault")
+        from unittest import mock
+        from custom_backend import prisma_task_metrics as ptm
+        with mock.patch.object(ptm, 'summary',
+                               side_effect=sqlite3.DatabaseError("disk I/O error")):
+            response = self._withdraw_preview(base)
+        self.assertEqual(response.status_code, 503, response.text)
+        detail = response.json()["detail"]
+        self.assertIn("storage_unavailable", detail["error_code"])
+
+    def test_no_permission_degrades_to_null_with_issue(self):
+        """无权读团队数字 → 200 + metric_changes null + issue（不是 []）。"""
+        task_id, base, db, _member = self.team_task("r2-pcv-forbidden")
+        from unittest import mock
+        from fastapi import HTTPException
+        from custom_backend import prisma_task_metrics as ptm
+
+        # 让**真实**的 preview_cell_values 走到「无权读团队数字」分支：mock
+        # summary 抛 403（读门的真形状），由 preview_cell_values 收窄成 None。
+        def forbidden(*args, **kwargs):
+            raise HTTPException(403, 'Team PRISMA metrics require the task owner '
+                                     'or Adjudicator.')
+
+        with mock.patch.object(ptm, 'summary', side_effect=forbidden):
+            response = self._withdraw_preview(base)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIsNone(body["metric_changes"], body["metric_changes"])
+        codes = [issue["code"] for issue in body["issues"]]
+        self.assertIn("metric_changes_unavailable", codes, body["issues"])
+        issue = next(i for i in body["issues"]
+                     if i["code"] == "metric_changes_unavailable")
+        self.assertEqual(issue["severity"], "warn")
+        self.assertEqual(issue["params"]["reason"], "forbidden")
+
+    def test_normal_preview_gives_list(self):
+        task_id, base, db = self.ready_fixture("r2-pcv-normal")
+        response = self._withdraw_preview(base)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsInstance(response.json()["metric_changes"], list)
+        self.assertTrue(response.json()["metric_changes"])
+
+    def test_no_change_gives_empty_list(self):
+        """确无变化 → ``[]``（与不可用的 ``None`` 区分）。
+
+        撤回类命令总会改 ``records_withdrawn.total``，HTTP 层难有「零格变化」的
+        合法命令；因此这一条在 ``_metric_changes_or_mark`` 这一层精确断言形状：
+        求值器两次结果相同 → ``[]`` 且不加 issue；求值器返回 ``None``（无权）→
+        ``None`` 且加 `metric_changes_unavailable`。HTTP 侧的两端（可用→list、
+        不可用→null+issue）由本类其余用例与 ``test_normal_preview_gives_list`` /
+        ``test_no_permission_degrades_to_null_with_issue`` 覆盖。
+        """
+        from coscreen import review_corrections as corrections
+        same = {'a': 1, 'b': None}
+        issues: list = []
+        result = corrections._metric_changes_or_mark(
+            None, issues=issues, cell_values=lambda simulate: dict(same))
+        self.assertEqual(result, [])
+        self.assertEqual(issues, [])
+
+        issues = []
+        result = corrections._metric_changes_or_mark(
+            None, issues=issues, cell_values=lambda simulate: None)
+        self.assertIsNone(result)
+        self.assertEqual([i["code"] for i in issues],
+                         ["metric_changes_unavailable"])
+        self.assertEqual(issues[0]["params"]["reason"], "forbidden")
+
+
+class SnapshotProbeParityTests(TeamFixtureMixin, Helpers):
+    """整改 R2 第 III 部分顺手的钉子（R1 遗留）：无权成员用存在 / 不存在的
+    snapshot_id 请求记录端点，必须得到**同一个**状态码。"""
+
+    def test_forbidden_member_same_status_for_known_and_unknown_snapshot(self):
+        task_id, base, db, member = self.team_task("r2-parity", with_member=True)
+        # 直接落一行合法的冻结快照（团队任务在夹具里尚未对账，真实冻结会被拒；
+        # 本用例只关心「存在 vs 不存在」的状态码是否一致）。
+        snapshots.migrate(db)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO prisma_metric_snapshots(snapshot_id,context_version,mode,"
+                "review_status,cells_json,issues_json,study_ids_json,report_ids_json,"
+                "created_by,created_at,frozen,metrics_json) VALUES('ps-parity','t',"
+                "'team','current','[]','[]',NULL,NULL,'x','2026-01-01',1,'{}')")
+        snapshot_id = "ps-parity"
+        known = self.client.get(
+            base + "/prisma-metrics/records", headers=member["headers"],
+            params={"cell_id": "included_reports.all", "snapshot_id": snapshot_id,
+                    "mode": "team"})
+        unknown = self.client.get(
+            base + "/prisma-metrics/records", headers=member["headers"],
+            params={"cell_id": "included_reports.all",
+                    "snapshot_id": "ps-doesnotexist", "mode": "team"})
+        self.assertEqual(known.status_code, unknown.status_code,
+                         (known.status_code, known.text,
+                          unknown.status_code, unknown.text))
+        self.assertEqual(known.status_code, 403, (known.text, unknown.text))
 
 
 if __name__ == "__main__":

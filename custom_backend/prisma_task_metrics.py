@@ -249,6 +249,15 @@ COUNT_DISPOSITION_CELLS = {
     'correction_after_screening': 'records_removed_before_screening.correction_after_screening',
 }
 
+#: D1-83：哪些处置的去向格**参与**「Σ识别 = Σ去重 + Σ去向格 + 活动报告数」的减法。
+#: ``import_error_outside_scope`` 的行直接离开识别数（信息格，不参与减法）；另两种
+#: 留在识别数、离开去重数、计入参与减法的去向格。前端据此算图，不靠猜。
+SUBTRACTED_FROM_IDENTIFIED = {
+    'import_error_outside_scope': False,
+    'eligible_search_removed_before_screening': True,
+    'correction_after_screening': True,
+}
+
 #: 冻结前必须「有数且确定」的格（未知时冻结被拒并列出阻碍）。
 MANDATORY_CELLS = (
     'records_identified.db_registry',
@@ -295,10 +304,14 @@ def _issue(code: str, severity: str, **params) -> dict:
 
 
 def _cell(cell_id: str, value, origin: str, *, certain: bool = True,
-          issue_codes=(), basis: str = '', items=None) -> dict:
+          issue_codes=(), basis: str = '', items=None,
+          subtracted_from_identified=None) -> dict:
     cell = {'cell_id': cell_id, 'value': value, 'origin': origin,
             'certain': bool(certain), 'issue_codes': list(issue_codes),
             'basis': basis}
+    # D1-83：三个去向格各带 ``subtracted_from_identified``（前端据此算图）。
+    if subtracted_from_identified is not None:
+        cell['subtracted_from_identified'] = bool(subtracted_from_identified)
     if items is not None:
         cell['_items'] = list(items)
     return cell
@@ -326,7 +339,8 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
                   not_retrieved_certain, ready, complete_provenance,
                   unidentified, staged_records, withdrawn_rows,
                   parsed_rows, parse_failed, parse_failed_complete,
-                  retrieval_rows) -> list[dict]:
+                  retrieval_rows, flow_destination=None,
+                  other_duplicate_count=None, other_dedup_items=None) -> list[dict]:
     """由 ``fields`` 的同一批事实逐格派生（值必须与旧字段逐项相同）。
 
     ``fields`` 里的逐来源列表（``identified_rows_db`` 等）的每个 ``n`` 都已按
@@ -334,6 +348,7 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
     未知 / 缺导入来源」的部分——未知显式，不折进数据库列。
     """
     cells: list[dict] = []
+    flow_destination = flow_destination or {}
     # ---- 识别（按来源「行」计；未知类型单独成格，合计可对账）----
     db_total = sum(row['n'] for row in db_rows)
     other_total = sum(row['n'] for row in other_rows)
@@ -388,10 +403,23 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
         issue_codes=[] if duplicates_db is not None else ['provenance_incomplete'],
         basis='数据库/注册库来源行中命中既有报告的重复行',
         items=duplicate_items))
-    cells.append(_cell(
-        'duplicates_removed.other_sources', None, 'unavailable', certain=False,
-        issue_codes=['not_derived_by_caliber'],
-        basis='其他来源分支未按重复行拆分（不伪零）'))
+    # D1-83：其他来源分支的去重基数也按「未撤回的识别行」算（与 db 分支同规则）。
+    # 旧 ``duplicates_removed.other_sources`` 值恒 ``null``（旧 fields 没有该数），
+    # 但为了算术自检可判，格内给出可算值；旧字段保持 ``None`` 不变。
+    if other_duplicate_count is None:
+        cells.append(_cell(
+            'duplicates_removed.other_sources', None, 'unavailable', certain=False,
+            issue_codes=['not_derived_by_caliber'],
+            basis='其他来源分支未按重复行拆分（不伪零）'))
+    else:
+        cells.append(_cell(
+            'duplicates_removed.other_sources', int(other_duplicate_count), 'derived',
+            basis='其他来源分支中命中既有报告的重复行（未撤回的识别行）',
+            items=[{'object_kind': 'record', 'object_id': row['id'],
+                    'reason': 'duplicate_of:' + str(articles.get(row['canonical_key'], {}).get('is_duplicate_of')),
+                    'counted': True}
+                   for row in (other_dedup_items or ())
+                   if articles.get(row['canonical_key'], {}).get('is_duplicate_of')]))
     # ---- 暂存 / 撤回去向（§3.3b）----
     cells.append(_cell(
         'records_staged.pending_activation', int(len(staged_records)), 'derived',
@@ -399,15 +427,14 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
         items=[{'object_kind': 'record', 'object_id': row['id'],
                 'reason': 'pending_activation', 'counted': True}
                for row in staged_records]))
-    tally = Counter()
-    for row in withdrawn_rows:
-        tally[row['disposition_reason'] or 'unspecified'] += 1
     for disposition, cell_id in COUNT_DISPOSITION_CELLS.items():
-        rows = [row for row in withdrawn_rows
-                if (row['disposition_reason'] or '') == disposition]
+        # D1-83：去向格只数「确实被移出筛选」的行——最后一行的来源被撤但报告
+        # 保留活动、以及撤回时还停在暂存的行，都不进去向格（审计看 total）。
+        rows = list(flow_destination.get(disposition) or [])
         cells.append(_cell(
-            cell_id, int(tally.get(disposition, 0)), 'derived',
+            cell_id, int(len(rows)), 'derived',
             basis='撤回来源行按 count_disposition 的处置去向',
+            subtracted_from_identified=SUBTRACTED_FROM_IDENTIFIED[disposition],
             items=[{'object_kind': 'occurrence', 'object_id': row['occurrence_id'],
                     'reason': disposition, 'counted': True} for row in rows]))
     # 撤回去向的合计（与暂存格互补：两者之和 == 导入过的原始题录行数）。
@@ -557,6 +584,137 @@ def _difference_cell(cells: list[dict]) -> dict:
                  'derived', basis='导出 − 成功解析（负值表示解析多于导出）')
 
 
+def _live_record_ids(originals, occurrences, withdrawn_extra=(), withdrawn_remove=()):
+    """仍有非撤回 occurrence 的来源行 id（无 occurrence 的 legacy 直插行也算 live）。
+
+    ``withdrawn_extra`` / ``withdrawn_remove`` 供预览模拟「提交后会怎样」。
+    """
+    drop = {str(item.get('occurrence_id')) for item in (withdrawn_extra or ())}
+    restore = {str(item) for item in (withdrawn_remove or ())}
+    dispositions: dict[str, list] = {}
+    for occurrence in occurrences:
+        occ_id = str(occurrence['occurrence_id'])
+        record_id = str(occurrence['record_id'])
+        state = str(occurrence['disposition'])
+        if occ_id in drop:
+            state = 'withdrawn'
+        elif occ_id in restore:
+            state = 'active'
+        dispositions.setdefault(record_id, []).append(state)
+    live: set = set()
+    for row in originals:
+        record_id = str(row['id'])
+        states = dispositions.get(record_id)
+        if not states:
+            live.add(record_id)       # legacy 直插：无 occurrence，视为活动
+        elif any(state not in ('withdrawn', 'purged') for state in states):
+            live.add(record_id)
+    return live
+
+
+def _flow_rows(originals, withdrawn_rows, live_records, archived=frozenset()):
+    """D1-83：一条已撤回 / 已清理的来源行在流程图算术里**只被计一次**。
+
+    返回 ``{'identified_records', 'dedup_records', 'destination', 'retained_last'}``：
+
+    * ``import_error_outside_scope`` 的行离开识别数（信息格，不参与减法）；
+    * ``eligible_search_removed_before_screening`` / ``correction_after_screening``
+      留在识别数、离开去重数、进入参与减法的去向格；
+    * 例外一：某个仍留在活动集合里的报告在识别行里的**最后一行**被撤（用户显式
+      ``retain_active``，且报告不在归档表）→ 留在识别数，但不进去向格；
+    * 例外二：撤回时这一行还停在待激活（来源行 ``state`` 已置 withdrawn，从未进过
+      识别行）→ 不进识别行、也不进去向格（审计看 ``records_withdrawn.total``）。
+
+    ``live_records`` = 仍有非撤回 occurrence 的来源行 id；``archived`` = 归档报告键
+    （含预览的 ``archive_add``）。
+    """
+    identified = {row['id'] for row in originals
+                  if row['state'] == 'active' and row['canonical_key']}
+    dedup = set(identified)
+    destination: dict[str, list] = {key: [] for key in COUNT_DISPOSITION_CELLS}
+    retained_last: list = []
+    archived = {str(key) for key in (archived or ())}
+    live = set(live_records)
+    for row in withdrawn_rows:
+        disposition = row.get('disposition_reason') or ''
+        if row.get('record_state') != 'active':
+            # 撤回时停在暂存（state 已置 withdrawn）或来源行缺失：从未进过识别行。
+            continue
+        record_id = row.get('record_id')
+        key = row.get('record_key') or row.get('canonical_key')
+        if not key or record_id not in identified:
+            continue
+        if disposition == 'import_error_outside_scope':
+            identified.discard(record_id)
+            dedup.discard(record_id)
+            destination['import_error_outside_scope'].append(row)
+            continue
+        if disposition in ('eligible_search_removed_before_screening',
+                           'correction_after_screening'):
+            # 去重基数不再含这一行（规则表「去重数 不计」）。
+            dedup.discard(record_id)
+            other_live_row = any(
+                other['state'] == 'active' and other['canonical_key'] == key
+                and other['id'] in live and other['id'] != record_id
+                for other in originals)
+            if not other_live_row and str(key) not in archived:
+                # 报告组里已无别的活动来源行、且报告仍在活动集合：这一行是
+                # 识别行里的最后一行，保留活动 → 不进去向格。
+                retained_last.append(row)
+                continue
+            destination[disposition].append(row)
+            continue
+        # 其它/未知处置：保守地留在识别数、不进去向格（审计看 total）。
+    return {'identified_records': identified, 'dedup_records': dedup,
+            'destination': destination, 'retained_last': retained_last}
+
+
+def _flow_arithmetic(cells: list[dict], *, active_reports,
+                     complete_provenance: bool, unidentified: bool) -> dict:
+    """D1-83 的算术自检：Σ识别 = Σ去重 + Σ参与减法的去向格 + 活动报告数。
+
+    返回 ``{'status': 'ok'|'mismatch'|'not_checkable', 'params': {...}}``。
+
+    只在能判定时判：来路完整（``complete_provenance``）、来源类型都确认
+    （``unidentified`` 为假）、相关格都有数且确定。判不了 → ``not_checkable``
+    （info；**不改变冻结行为**）。
+    """
+    by_id = {cell['cell_id']: cell for cell in cells}
+    identified_cells = ('records_identified.db_registry',
+                        'records_identified.other_sources',
+                        'records_identified.unclassified')
+    dedup_cells = ('duplicates_removed.db_registry',
+                   'duplicates_removed.other_sources')
+    reasons = []
+    if not complete_provenance:
+        reasons.append('provenance_incomplete')
+    if unidentified:
+        reasons.append('source_type_unknown')
+    if active_reports is None:
+        reasons.append('active_reports_unknown')
+    for cell_id in identified_cells + dedup_cells:
+        cell = by_id.get(cell_id)
+        if cell is None or cell.get('value') is None:
+            reasons.append('cell_unknown:' + cell_id)
+        elif not cell.get('certain'):
+            reasons.append('cell_uncertain:' + cell_id)
+    if reasons:
+        return {'status': 'not_checkable', 'params': {'reasons': reasons}}
+    identified = sum(by_id[cell_id]['value'] for cell_id in identified_cells)
+    dedup = sum(by_id[cell_id]['value'] for cell_id in dedup_cells)
+    subtracted = sum(
+        by_id[cell_id]['value']
+        for disposition, cell_id in COUNT_DISPOSITION_CELLS.items()
+        if SUBTRACTED_FROM_IDENTIFIED[disposition])
+    lhs = int(identified)
+    rhs = int(dedup) + int(subtracted) + int(active_reports)
+    params = {'identified': lhs, 'deduplicated': int(dedup),
+              'removed_participating': int(subtracted),
+              'active_reports': int(active_reports),
+              'left': lhs, 'right': rhs}
+    return {'status': 'ok' if lhs == rhs else 'mismatch', 'params': params}
+
+
 def _cell_known(cell: dict | None) -> bool:
     """格是否「已知」（有数，或明确标为不适用——如没有拟获取报告时的未获取）。"""
     if cell is None:
@@ -669,7 +827,64 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                 return key
             active_keys = {k for k,a in articles.items() if a['is_duplicate_of'] is None}
             originals = [dict(r) for r in conn.execute('SELECT * FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
-            active = [r for r in originals if r['state'] == 'active' and r['canonical_key']]
+            # B4a：暂存/撤回去向（§3.3b）、解析行数与解析失败数（D1-24）、
+            # 检索状态清单（D1-13）。逐条读成普通 dict/list，事务外只用纯数据。
+            staged_records = []
+            if workflow.has_table(conn, 'workflow_source_records'):
+                staged_records = [dict(row) for row in conn.execute(
+                    '''SELECT r.id,r.source_id,r.canonical_key FROM workflow_source_records r
+                       WHERE r.state='staged' AND NOT EXISTS(
+                         SELECT 1 FROM workflow_import_occurrences o
+                         WHERE o.record_id=r.id AND o.disposition IN ('withdrawn','purged'))''')]
+            withdrawn_rows = []
+            all_occurrences: list = []
+            if workflow.has_table(conn, 'workflow_import_occurrences'):
+                # D1-83：撤回行的处置理由 + 来源行当时的 ``state``（已激活行被撤回
+                # 后仍是 active；撤回时停在暂存的行被置 withdrawn——D1-29）。
+                withdrawn_rows = [dict(row) for row in conn.execute(
+                    '''SELECT o.occurrence_id,o.record_id,o.disposition,
+                              o.disposition_reason,r.state AS record_state,
+                              r.canonical_key AS record_key,r.source_id AS record_source
+                       FROM workflow_import_occurrences o
+                       LEFT JOIN workflow_source_records r ON r.id=o.record_id
+                       WHERE o.disposition IN ('withdrawn','purged')
+                       ORDER BY o.batch_id,o.file_index,o.row_index''')]
+                all_occurrences = [dict(row) for row in conn.execute(
+                    'SELECT occurrence_id,record_id,disposition '
+                    'FROM workflow_import_occurrences')]
+            # D1-83：识别行 / 去重基数的口径（在原始 active 行上按撤回处置过滤）。
+            # 预览的 simulate 在同一次派生里模拟归档与撤回效果，保证预览宣布的格
+            # 变化与提交后读到的一致。
+            flow_withdrawn = list(withdrawn_rows)
+            flow_archived = set(_archived_owner_keys(ctx))
+            if simulate:
+                flow_archived |= {str(key) for key in (simulate.get('archive_add') or ())}
+                flow_archived -= {str(key) for key in (simulate.get('archive_remove') or ())}
+                # 预览的 ``withdrawn_add`` 行只带 occurrence/record/disposition_reason；
+                # 这里补齐来源行的 ``state`` / ``canonical_key``（模拟行在提交后仍
+                # 是 active——「撤回时已在识别行」的判据就是来源行状态）。
+                by_record = {str(row['id']): row for row in originals}
+                for item in (simulate.get('withdrawn_add') or ()):
+                    original = by_record.get(str(item.get('record_id'))) or {}
+                    flow_withdrawn.append({
+                        'occurrence_id': item.get('occurrence_id'),
+                        'record_id': item.get('record_id'),
+                        'disposition': 'withdrawn',
+                        'disposition_reason': item.get('disposition_reason') or '',
+                        'record_state': item.get('record_state') or original.get('state'),
+                        'record_key': item.get('record_key') or original.get('canonical_key'),
+                        'record_source': item.get('record_source') or original.get('source_id')})
+                drop = {str(item) for item in (simulate.get('withdrawn_remove') or ())}
+                flow_withdrawn = [row for row in flow_withdrawn
+                                  if str(row['occurrence_id']) not in drop]
+            live_records = _live_record_ids(
+                originals, all_occurrences,
+                withdrawn_extra=simulate.get('withdrawn_add') if simulate else (),
+                withdrawn_remove=simulate.get('withdrawn_remove') if simulate else ())
+            flow = _flow_rows(originals, flow_withdrawn, live_records,
+                              archived=flow_archived)
+            active = [r for r in originals if r['state'] == 'active' and r['canonical_key']
+                      and r['id'] in flow['identified_records']]
             represented = {root(r['canonical_key']) for r in active}
             complete_provenance = active_keys <= represented and represented <= active_keys
             counts = Counter(r['source_id'] for r in active)
@@ -688,7 +903,16 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
             other_keys = {k for k,types in record_types.items() if types and None not in types and not types & {'database','register'}}
             db_keys = active_keys - other_keys
             database_records = [r for r in active if catalog.get(r['source_id'],{}).get('source_type') in {'database','register'}]
-            duplicate_count = len(database_records) - len({root(r['canonical_key']) for r in database_records}) if complete_provenance and not unidentified else None
+            dedup_base = [r for r in database_records if r['id'] in flow['dedup_records']]
+            other_dedup_base = [r for r in active
+                                if catalog.get(r['source_id'], {}).get('source_type')
+                                and catalog.get(r['source_id'], {}).get('source_type')
+                                not in {'database', 'register'}
+                                and r['id'] in flow['dedup_records']]
+            duplicate_count = len(dedup_base) - len({root(r['canonical_key']) for r in dedup_base}) if complete_provenance and not unidentified else None
+            other_duplicate_count = (len(other_dedup_base)
+                                    - len({root(r['canonical_key']) for r in other_dedup_base})
+                                    if complete_provenance and not unidentified else None)
             # 一份报告可以挂多项研究（B3a 复合键）：必须按 multimap 聚合，
             # 原先的单值 dict 会静默只保留最后一个研究（DESIGN-B3 §A.1 #10）。
             group_links: dict[str, list[str]] = {}
@@ -696,15 +920,6 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                 for key, study in conn.execute(
                         'SELECT zotero_key,study_id FROM review_reports ORDER BY study_id'):
                     group_links.setdefault(key, []).append(study)
-            # B4a：暂存/撤回去向（§3.3b）、解析行数与解析失败数（D1-24）、
-            # 检索状态清单（D1-13）。逐条读成普通 dict/list，事务外只用纯数据。
-            staged_records = []
-            if workflow.has_table(conn, 'workflow_source_records'):
-                staged_records = [dict(row) for row in conn.execute(
-                    '''SELECT r.id,r.source_id,r.canonical_key FROM workflow_source_records r
-                       WHERE r.state='staged' AND NOT EXISTS(
-                         SELECT 1 FROM workflow_import_occurrences o
-                         WHERE o.record_id=r.id AND o.disposition IN ('withdrawn','purged'))''')]
             parsed_rows = [{'id': row[0]} for row in conn.execute(
                 'SELECT id FROM workflow_source_records ORDER BY filename,row_index,id')] \
                 if workflow.has_table(conn, 'workflow_source_records') else None
@@ -716,13 +931,6 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                 if meta and all(value is not None for value in meta):
                     parse_failed = int(sum(meta))
                     parse_failed_complete = True
-            withdrawn_rows = []
-            if workflow.has_table(conn, 'workflow_import_occurrences'):
-                withdrawn_rows = [dict(row) for row in conn.execute(
-                    '''SELECT occurrence_id,record_id,disposition,disposition_reason
-                       FROM workflow_import_occurrences
-                       WHERE disposition IN ('withdrawn','purged')
-                       ORDER BY batch_id,file_index,row_index''')]
             retrieval_rows = []
             if workflow.has_table(conn, 'review_report_retrieval'):
                 retrieval_rows = [tuple(row) for row in conn.execute(
@@ -759,18 +967,15 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     # 旧字段一律随之排除（逐个列出）：reports_sought_db、reports_sought_other、
     # reports_assessed_db、reports_assessed_other、reports_not_retrieved_db（分母），
     # 以及由 second→included 派生的 reports_of_included_studies / studies_included。
-    # 归档键读失败 → 503（D1-32），不静默放行。
-    archived_owner = _archived_owner_keys(ctx)
-    if simulate:
-        archived_owner = set(archived_owner)
-        archived_owner |= {str(key) for key in (simulate.get('archive_add') or ())}
-        archived_owner -= {str(key) for key in (simulate.get('archive_remove') or ())}
-        if simulate.get('withdrawn_add'):
-            withdrawn_rows = list(withdrawn_rows) + list(simulate['withdrawn_add'])
-        if simulate.get('withdrawn_remove'):
-            drop = {str(item) for item in simulate['withdrawn_remove']}
-            withdrawn_rows = [row for row in withdrawn_rows
-                              if str(row['occurrence_id']) not in drop]
+    # 归档键读失败 → 503（D1-32），不静默放行。``flow_archived`` 已在上面按
+    # simulate 叠加算好（同一次读取，不重复开库）。
+    archived_owner = set(flow_archived)
+    if simulate and simulate.get('withdrawn_add'):
+        withdrawn_rows = list(withdrawn_rows) + list(simulate['withdrawn_add'])
+    if simulate and simulate.get('withdrawn_remove'):
+        drop = {str(item) for item in simulate['withdrawn_remove']}
+        withdrawn_rows = [row for row in withdrawn_rows
+                          if str(row['occurrence_id']) not in drop]
     sought -= archived_owner
     second = {k:v for k,v in second.items() if k in sought}
     included = {k for k,v in second.items() if v['decision']=='include'}
@@ -853,7 +1058,10 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
         staged_records=staged_records, withdrawn_rows=withdrawn_rows,
         parsed_rows=parsed_rows, parse_failed=parse_failed,
         parse_failed_complete=parse_failed_complete,
-        retrieval_rows=retrieval_rows)
+        retrieval_rows=retrieval_rows,
+        flow_destination=flow['destination'],
+        other_duplicate_count=other_duplicate_count,
+        other_dedup_items=other_dedup_base)
     # 人工核准：本次请求显式给出的 manual_cells 优先；否则沿用最近一次冻结
     # 里的人工值（可追溯：basis 记录了理由、确认人与所依据的 context_version）。
     if manual_cells is None:
@@ -900,6 +1108,25 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     if not_retrieved is not None and not not_retrieved_certain:
         issues.append(_issue('retrieval_coverage_incomplete', 'warn',
                              scope=len(sought)))
+    # D1-83 算术自检：Σ识别 = Σ去重 + Σ参与减法的去向格 + 活动报告数。
+    # 活动报告数取**目录侧**的非重复、未归档文章数（独立于来源行，才有判别力）。
+    # 活动报告数 = 识别行覆盖的非重复报告数，**排除已归档报告**（D1-72：归档
+    # 报告离开活动集合，它的来源行按去向格计一次）。恒等式正常闭合；一旦同一
+    # 行被重复计入（既留在去重基数、又进去向格）就破，正是 D1-83 要防的错误。
+    flow_check = _flow_arithmetic(
+        cells, active_reports=(
+            len({r['canonical_key'] for r in active
+                 if r['canonical_key'] not in archived_owner})
+            if complete_provenance else None),
+        complete_provenance=complete_provenance, unidentified=unidentified)
+    payload['flow_arithmetic'] = {'status': flow_check['status'],
+                                  **flow_check['params']}
+    if flow_check['status'] == 'mismatch':
+        issues.append(_issue('flow_arithmetic_mismatch', 'block',
+                             **flow_check['params']))
+    elif flow_check['status'] == 'not_checkable':
+        issues.append(_issue('flow_arithmetic_not_checkable', 'info',
+                             **flow_check['params']))
     tentative = []
     if unidentified or not complete_provenance:
         tentative.append('identification')
@@ -950,12 +1177,26 @@ def preview_cell_values(ctx, runtime, mode: str, simulate=None):
     整改 R1 建议 2：团队任务里预览不能按 personal 口径推算（属主个人 decisions
     与团队投影是两套数），否则预览宣布的 ``metric_changes`` 与 team 模式的
     ``cells`` 不一致。调用方（预览端点）把本函数作为 ``cell_values`` 传给
-    ``review_corrections.plan``；算不出来时返回 ``None``（预览如实不给数）。
+    ``review_corrections.plan``。
+
+    整改 R2 第 III 部分：**统一收窄异常**——
+    * 存储故障（``sqlite3.DatabaseError``，本模块已在 ``summary`` 里译成 503 的
+      ``HTTPException``）与团队投影不可用（``TeamFlowUnavailableError`` → 503）
+      原样抛出，与读端点同一个状态码（D1-32：读失败不静默放行；不重试就伪装成
+      「没有变化」是错的）；
+    * 只有「当前身份无权读团队数字」（403）降级为 ``None``——预览仍 200，
+      ``metric_changes: null``，另加一条 `metric_changes_unavailable` issue；
+    * 编程错误直接冒到 500，不被吞（禁止 ``except Exception``）。
+
+    返回 ``None`` = 不可用；``{}`` = 可读但没有格（调用方按「确无变化」处理）。
     """
     try:
         payload = summary(ctx, mode, runtime=runtime, simulate=simulate)
-    except Exception:
-        return None
+    except HTTPException as exc:
+        # 403 = 当前身份无权读团队数字（既有读门）→ 降级，不算存储故障。
+        if exc.status_code == 403:
+            return None
+        raise                     # 503 等存储故障 → 原样抛（与读端点同码）
     return {cell['cell_id']: cell['value'] for cell in payload.get('cells') or []}
 
 
