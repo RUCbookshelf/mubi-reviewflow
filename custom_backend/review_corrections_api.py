@@ -406,11 +406,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                  expires.isoformat(), int(bool(plan['can_commit'])),
                  json.dumps(plan.get('issues') or [], ensure_ascii=False),
                  corrections.now()))
-            conn.execute('UPDATE review_correction_previews SET field_changes_json=?,'
-                         'field_counts_json=? WHERE preview_id=?',
-                         (json.dumps(field_changes, ensure_ascii=False),
-                          json.dumps(plan.get('field_counts') or {}, ensure_ascii=False),
-                          preview_id))
+            conn.execute('UPDATE review_correction_previews SET field_changes_json=? '
+                         'WHERE preview_id=?',
+                         (json.dumps(field_changes, ensure_ascii=False), preview_id))
             conn.executemany(
                 'INSERT INTO review_correction_preview_details(preview_id,seq,object_kind,'
                 'object_id,effect,label) VALUES(?,?,?,?,?,?)',
@@ -529,11 +527,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 逐行核对前值（只有撤回 / 替换类命令有计划）。
                     corrections._ensure_preview_columns(conn)
                     planned = conn.execute(
-                        'SELECT field_changes_json,field_counts_json FROM '
-                        'review_correction_previews WHERE preview_id=?',
-                        (body.preview_id,)).fetchone()
+                        'SELECT field_changes_json FROM review_correction_previews '
+                        'WHERE preview_id=?', (body.preview_id,)).fetchone()
                     stored_changes = json.loads(planned[0] or '[]') if planned else []
-                    stored_counts = json.loads(planned[1] or '{}') if planned else {}
                     if stored_changes:
                         try:
                             corrections.check_field_fuse(conn, stored_changes)
@@ -556,7 +552,6 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 重算的结果。重算只用于其它对象面（依赖/归档）的可用性判断。
                     plan = dict(plan)
                     plan['field_changes'] = stored_changes
-                    plan['field_counts'] = stored_counts
                     operation_id, receipt = corrections.execute(
                         conn, command, plan, task_id=str(fresh.info.task_id),
                         actor_id=str(user['user_id']), owner_db=fresh.owner_db,

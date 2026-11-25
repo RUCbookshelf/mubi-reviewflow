@@ -189,6 +189,32 @@ class Helpers:
         with closing(sqlite3.connect(self.owner_db(task_id))) as conn, conn:
             conn.execute(sql, params)
 
+    def count_statements(self, base: str, name: str, payload: bytes) -> int:
+        """导入一个文件期间执行的 SQL 语句数（连接工厂 + trace 回调，确定性）。
+
+        F1 / 整改 R1 的守卫：语句数必须随记录数**线性**增长。旧实现每报告都
+        扫一遍全库 occurrence（二次方），这个比值会远大于 4。
+        """
+        counter = {"n": 0}
+        real_connect = sqlite3.connect
+
+        def traced_connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+
+            def _trace(statement, _conn=conn):
+                counter["n"] += 1
+
+            conn.set_trace_callback(_trace)
+            return conn
+
+        sqlite3.connect = traced_connect
+        try:
+            counter["n"] = 0
+            self.upload(base, name, payload)
+        finally:
+            sqlite3.connect = real_connect
+        return counter["n"]
+
     def provenance(self, task_id: str, record_id: str | None = None) -> list[dict]:
         if record_id is None:
             return self.db_rows(task_id, "SELECT * FROM workflow_field_provenance "
@@ -291,6 +317,78 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
                             if row["record_id"] in providers else fallback)
                 self.assertEqual(row["source_id"], expected, (field, row))
 
+    # T2b（F1 / 整改 R1）：导入的 SQL 语句数随记录数线性增长，不是二次方。
+    def test_t2b_import_statement_count_is_linear(self):
+        def payload(count: int) -> bytes:
+            return ris_many([
+                ["TY  - JOUR", f"TI  - Linear synthetic report {index}",
+                 "AU  - Tanner, Mei", "PY  - 2020", f"JO  - Journal {index}",
+                 f"DO  - 10.99999/t1g.lin.{index}", f"AB  - abstract {index}",
+                 "ER  - "] for index in range(count)])
+
+        small_task, small_base = self.new_task("t1g-t2b-small")
+        small = self.count_statements(small_base, "small.ris", payload(200))
+        large_task, large_base = self.new_task("t1g-t2b-large")
+        large = self.count_statements(large_base, "large.ris", payload(600))
+        # 200 → 600 是 3 倍记录；线性实现应接近 3，二次方实现会远大于 4。
+        ratio = large / max(1, small)
+        self.assertLess(ratio, 4, {"statements_200": small, "statements_600": large,
+                                   "ratio": ratio})
+        # 同一任务里的规模增长不能带来「每个报告再扫一遍全库」的痕迹：
+        # 600 条的绝对语句数也要有上界（每条记录约数十条语句量级）。
+        self.assertLess(large, small * 4, {"statements_200": small,
+                                           "statements_600": large})
+        del small_task, large_task
+
+    # T2c（F1 / 整改 R1）：撤回预览的 SQL 语句数也随范围线性增长。
+    # 守住「逐报告重复算全库扫描」这一处（_remaining_reports / work_counts）。
+    def test_t2c_withdraw_preview_statement_count_is_linear(self):
+        def bulk_payload(count: int) -> bytes:
+            return ris_many([
+                ["TY  - JOUR", f"TI  - Withdraw linear report {index}",
+                 "AU  - Tanner, Mei", "PY  - 2020", f"JO  - Journal {index}",
+                 f"DO  - 10.99999/t1g.wlin.{index}", f"AB  - abstract {index}",
+                 "ER  - "] for index in range(count)])
+
+        def occurrences_of(task_id: str) -> list[str]:
+            out = []
+            for batch in self.client.get(f"/api/tasks/{task_id}/import-batches",
+                                        headers=self.headers).json()["batches"]:
+                out.extend(row["occurrence_id"] for row in
+                           self.occurrences(task_id, batch["id"]))
+            return out
+
+        def measure(count: int) -> int:
+            task, base = self.new_task(f"t1g-t2c-{count}")
+            self.upload_batch(base, [("bulk.ris", bulk_payload(count))])
+            chosen = occurrences_of(task)[:count]
+            counter = {"n": 0}
+            real_connect = sqlite3.connect
+
+            def traced_connect(*args, **kwargs):
+                conn = real_connect(*args, **kwargs)
+                conn.set_trace_callback(
+                    lambda statement: counter.__setitem__("n", counter["n"] + 1))
+                return conn
+
+            sqlite3.connect = traced_connect
+            try:
+                counter["n"] = 0
+                response = self.preview(base, {
+                    "kind": "withdraw", "scope": {"occurrence_ids": chosen},
+                    "reason": {"code": "wrong_source"},
+                    "options": {"count_disposition": "import_error_outside_scope"}})
+                self.assertEqual(response.status_code, 200, response.text)
+            finally:
+                sqlite3.connect = real_connect
+            return counter["n"]
+
+        small = measure(60)
+        large = measure(180)
+        ratio = large / max(1, small)
+        self.assertLess(ratio, 4, {"statements_60": small, "statements_180": large,
+                                   "ratio": ratio})
+
     # T3：§4.4 算例整条走完（C02 × C03 × P02）。
     def test_t3_worked_example_combo(self):
         task, base = self.new_task("t1g-t3")
@@ -343,11 +441,19 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
                                             "needs_review": 0, "kept_no_source": 0},
                          receipt)
         changes = {row["field"]: row for row in receipt["field_changes"]}
-        self.assertEqual(set(changes), {"journal", "abstract"}, changes)
+        # F2：``field_changes`` **四类全列**——人工修订的 year 也必须在回执里
+        # 可见（前端据此告诉用户「哪些字段因人工修订被保留」）。
+        self.assertEqual(set(changes), {"journal", "abstract", "year"}, changes)
         self.assertEqual(changes["journal"]["before"], "J A")
         self.assertEqual(changes["journal"]["after"], "")
+        self.assertEqual(changes["journal"]["action"], "recompute")
         self.assertEqual(changes["abstract"]["before"], "abs A")
         self.assertEqual(changes["abstract"]["after"], "abs B")
+        self.assertEqual(changes["abstract"]["action"], "recompute")
+        keep = changes["year"]
+        self.assertEqual(keep["action"], "keep_manual", keep)
+        self.assertEqual(str(keep["before"]), "2021", keep)
+        self.assertEqual(str(keep["after"]), "2021", keep)
         self.assertFalse(receipt["review_required"], receipt)
         # 识别数减 1，决定与编码不动
         identified = self.db_rows(
@@ -585,6 +691,52 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
         self.assertEqual(article2["abstract"], "abs A", article2)
         self.assertEqual(restored2["counts"]["fields_restored"], 1,
                          restored2["counts"])
+        # F2：预览与回执的冲突数一致（此前回执恒为 0）。
+        self.assertEqual(restored2["counts"]["fields_restore_conflicts"], 1,
+                         restored2["counts"])
+        self.assertEqual(restore2["counts"]["fields_restore_conflicts"],
+                         restored2["counts"]["fields_restore_conflicts"])
+
+    # T10c（F2）：带待核字段的撤回在恢复后，``fields_restored`` 只数真正回写的
+    # 字段；待核标记已清；``needs_review`` 行不计入已恢复。
+    def test_t10c_restore_does_not_count_needs_review_as_restored(self):
+        task, base = self.new_task("t1g-t10c")
+        self.upload(base, "a.ris", ris("J A", abstract="abs A", source_key="A1"))
+        self.upload(base, "b.ris", ris(journal="", abstract="abs B", source_key="B1"))
+        key = self.article_keys(task)[0]
+        # 模拟预来源时代的旧数据：这张表从未写过，且若干字段的现值哪个来源都
+        # 对不上 → 判定表第 10 行（未知 → 待核）。
+        self.db_exec(task, "DELETE FROM workflow_field_provenance")
+        self.db_exec(task, "UPDATE articles SET title='Legacy title', "
+                           "journal='Legacy journal', abstract='Legacy abstract' "
+                           "WHERE zotero_key=?", (key,))
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview, receipt = self.withdraw(base, task, [a_occ], key="t10c-withdraw")
+        self.assertEqual(receipt["fields"]["recomputed"], 0, receipt)
+        self.assertGreater(receipt["fields"]["needs_review"], 0, receipt)
+        needs = receipt["fields"]["needs_review"]
+        flagged_before = self.db_rows(
+            task, "SELECT record_id,field FROM workflow_field_provenance "
+                  "WHERE needs_review=1")
+        self.assertTrue(flagged_before, flagged_before)
+        restore = self.preview(base, {
+            "kind": "restore", "scope": {"operation_id": receipt["operation_id"]},
+            "options": {}}).json()
+        # needs_review 行不恢复、不计数（旧实现会把它们计进 fields_restored）。
+        self.assertEqual(restore["counts"]["fields_restored"], 0, restore)
+        self.assertEqual(restore["counts"]["fields_restore_conflicts"], 0, restore)
+        restored = self.commit(base, restore, "t10c-restore")
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(restored.json()["counts"]["fields_restored"], 0,
+                         restored.json()["counts"])
+        # 待核标记按那次操作号清除。
+        self.assertEqual(self.db_rows(
+            task, "SELECT field FROM workflow_field_provenance "
+                  "WHERE needs_review=1"), [])
+        caps = self.capabilities(base)
+        self.assertEqual(caps["fields_needs_review_count"], 0, caps)
+        del preview, needs
 
     # T11：200 行以上字段行经详情分页完整可达（无重复无遗漏）。
     def test_t11_preview_details_pagination_reaches_all(self):
@@ -972,6 +1124,94 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
         self.assertEqual([row["title"] for row in articles
                           if row["zotero_key"] == key],
                          ["Survivor synthetic title"], articles)
+
+    # T20（F3 / 整改 R1）：真实 replace——旧批与替换批同一字段取值不同。
+    # 核对最终值、来源行哈希与回执 ``fields``：字段计划与激活的先后不能把值
+    # 改回旧口径。
+    def test_t20_replace_uses_replacement_value(self):
+        task, base = self.new_task("t1g-t20")
+        original = self.upload(base, "orig.ris", ris(
+            "Journal Same", doi="10.99999/t1g.f3", abstract="abstract v1",
+            source_key="R1"))
+        held = self.client.post(
+            base + "/import", headers=self.headers,
+            files={"file": ("repl.ris", ris(
+                "Journal Same", doi="10.99999/t1g.f3", abstract="abstract v2",
+                source_key="R2"), "text/plain")},
+            data={"hold_for_replacement": "true"})
+        self.assertEqual(held.status_code, 200, held.text)
+        held = held.json()
+        key = self.article_keys(task)[0]
+        self.assertEqual(self.article(task, key)["abstract"], "abstract v1")
+        preview = self.preview(base, {
+            "kind": "replace", "scope": {"batch_id": original["batch_id"]},
+            "reason": {"code": "corrected_version"},
+            "options": {"count_disposition": "import_error_outside_scope",
+                        "replacement_batch_id": held["batch_id"]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview = preview.json()
+        self.assertTrue(preview["can_commit"], preview)
+        # 预览按旧值 → 替换值算一个 recompute。
+        self.assertEqual(preview["counts"]["fields_recomputed"], 1, preview["counts"])
+        field_rows = [row for row in preview["effects"] if row["object_kind"] == "field"]
+        self.assertEqual(len(field_rows), 1, field_rows)
+        self.assertEqual(field_rows[0]["object_id"], f"{key}/abstract", field_rows)
+        receipt = self.commit(base, preview, "t20-replace")
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        receipt = receipt.json()
+        # 最终值是**替换批**的值（不是旧口径）。
+        self.assertEqual(self.article(task, key)["abstract"], "abstract v2")
+        self.assertEqual(receipt["fields"], {"recomputed": 1, "kept_manual": 0,
+                                            "needs_review": 0, "kept_no_source": 0},
+                         receipt)
+        self.assertEqual(receipt["field_changes"], [
+            {"report_id": key, "field": "abstract", "before": "abstract v1",
+             "after": "abstract v2", "action": "recompute"}], receipt["field_changes"])
+        # 存活来源行的 abstract 哈希等于替换后的值；被撤来源行的历史行保留旧值。
+        live_ids = {row["id"] for row in self.db_rows(
+            task, "SELECT r.id FROM workflow_source_records r "
+                  "JOIN workflow_import_occurrences o ON o.record_id=r.id "
+                  "WHERE o.disposition NOT IN ('withdrawn','purged')")}
+        self.assertTrue(live_ids, live_ids)
+        live_rows = [row for row in self.provenance(task)
+                     if row["record_id"] in live_ids and row["field"] == "abstract"]
+        self.assertEqual(len(live_rows), 1, live_rows)
+        self.assertEqual(live_rows[0]["value_hash"],
+                         field_prov.value_hash("abstract v2"), live_rows)
+        for row in live_rows:
+            self.assertEqual(row["needs_review"], 0, row)
+
+    # T21（F2 / 整改 R1）：``keep_manual`` 行只是信息项——保险丝不核它的前值，
+    # 预览后备注字段再被改也不阻断提交，且该值原样保留。
+    def test_t21_keep_manual_row_does_not_trip_fuse(self):
+        task, base = self.new_task("t1g-t21")
+        self.upload(base, "a.ris", ris("J A", abstract="abs A", source_key="A1"))
+        self.upload(base, "b.ris", ris("", abstract="abs B", source_key="B1"))
+        key = self.article_keys(task)[0]
+        self.db_exec(task, "UPDATE articles SET title='First manual title' "
+                           "WHERE zotero_key=?", (key,))
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [a_occ]},
+            "reason": {"code": "wrong_source"},
+            "options": {"count_disposition": "import_error_outside_scope"}}).json()
+        # 预览响应的字段例项在 ``effects``（``details`` 同源）；``field_changes``
+        # 是提交计划的键，不在 HTTP 预览载荷里。
+        keep_rows = [row for row in preview["effects"]
+                     if row["object_kind"] == "field" and row["effect"] == "keep_manual"]
+        self.assertTrue(keep_rows, preview["effects"])
+        self.assertEqual({row["object_id"] for row in keep_rows}, {f"{key}/title"},
+                         keep_rows)
+        receipt = self.commit(base, preview, "t21-withdraw")
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        receipt = receipt.json()
+        # 不因 keep_manual 行报 field_changed_since_preview；值原样保留。
+        self.assertEqual(self.article(task, key)["title"], "First manual title")
+        self.assertEqual(receipt["fields"]["kept_manual"], 1, receipt)
+        keep = [row for row in receipt["field_changes"]
+                if row["action"] == "keep_manual"]
+        self.assertEqual(len(keep), 1, receipt["field_changes"])
 
     # T19：响应与回执里不出现 value_hash 与服务器绝对路径。
     def test_t19_no_hash_or_absolute_paths(self):
