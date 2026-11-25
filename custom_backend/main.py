@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Literal
 
 import asyncio
+import errno
 import json
 import hashlib
 import csv
@@ -4266,6 +4267,17 @@ def delete_task(
         else:
             try:
                 trash_path = tasks_mod.delete_task(task_id, DATA_DIR)
+            except OSError as exc:
+                cross_volume = exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17
+                if cross_volume:
+                    key = "tasks.trash_cross_volume"
+                    message = "任务仍在原处。任务与回收站必须位于同一文件系统，请调整存储位置。"
+                else:
+                    key = "tasks.trash_move_failed"
+                    message = "任务仍在原处。请检查任务占用和回收站访问权限后重试。"
+                raise HTTPException(409, {"error_code": key.rsplit(".", 1)[-1],
+                                          "message_key": key, "params": {},
+                                          "detail": message, "message": message}) from exc
             except ValueError as exc:
                 raise _bad(str(exc), 409) from exc
     finally:

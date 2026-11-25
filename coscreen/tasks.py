@@ -598,7 +598,10 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
             raise ValueError("任务有操作进行中（导入/分析等），请等待完成后再删除。")
     dst = trash_root(data_dir) / f"{_now_iso().replace(':', '')}_{info.task_id}"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(info.dir), str(dst))
+    if os.path.lexists(dst):
+        raise FileExistsError("Recycle-bin entry already exists")
+    # Never fall back to copy-and-delete: an open file can leave a partial task.
+    os.rename(info.dir, dst)
     return dst
 
 
