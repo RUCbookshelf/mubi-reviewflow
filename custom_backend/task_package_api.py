@@ -90,6 +90,8 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
 from coscreen import fulltext as fulltext_mod
+from coscreen import review_package_exports as package_exports
+from coscreen import review_report_links as report_links_mod
 from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
@@ -101,6 +103,7 @@ __all__ = [
     "MAX_PACKAGE_BYTES",
     "MAX_MEMBER_BYTES",
     "MAX_UNCOMPRESSED_BYTES",
+    "PACKAGE_READER_VERSION",
     "PACKAGE_SCHEMA",
     "PACKAGE_TEMP_TTL_SECONDS",
     "TaskPackageError",
@@ -111,6 +114,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PACKAGE_SCHEMA = "reviewflow.task-package/1"
+#: 本程序的任务包读取器版本（B4-P，裁定 D1-12）。1 = 只能安全读取单键
+#: ``review_reports`` 布局的筛选员库；2 = 额外能读取复合主键
+#: ``(study_id, zotero_key)`` 布局。旧版程序在复合布局库上
+#: ``INSERT … ON CONFLICT(zotero_key)`` 直接报错、``DELETE … WHERE
+#: zotero_key=?`` 会**静默删掉该报告在所有研究里的关联**（DESIGN-B3 §B.5
+#: 实测），故清单 ``min_reader`` 大于本常量的包必须在写入任何内容之前
+#: 结构化拒绝（409 ``package_requires_newer_reader``）。旧包（清单无该
+#: 字段）缺省按 1 照常接受。
+PACKAGE_READER_VERSION = 2
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -965,6 +977,194 @@ def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPack
     })
 
 
+def _sqlite_master_has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,)).fetchone() is not None
+
+
+def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
+    """对筛选员库快照**只读**判定布局与迁移版本（B4-P）。
+
+    返回 ``(review_reports_layout, workflow_migrations)``。表不存在按
+    ``absent``（:func:`coscreen.review_report_links.layout` 对缺表回
+    ``single``，这里按清单口径区分）；无版本表的库迁移版本如实给
+    ``None``（未知，不编 0）。全程 ``mode=ro`` 连接，不触发任何写入
+    或惰性升级。
+    """
+    with closing(_open_read_only(snapshot)) as conn:
+        has_reports = _sqlite_master_has_table(conn, "review_reports")
+        layout = report_links_mod.layout(conn) if has_reports else "absent"
+        if _sqlite_master_has_table(conn, "workflow_migrations"):
+            try:
+                versions = sorted(int(row[0]) for row in conn.execute(
+                    "SELECT version FROM workflow_migrations").fetchall())
+            except (TypeError, ValueError):
+                # D1-63：损坏/伪造库可能存非整数版本号（TEXT/NULL/BLOB），
+                # 无法确信整个列表 → 该成员如实按「未知」报 null（与缺表
+                # 同口径），绝不 500。
+                versions = None
+        else:
+            versions = None
+    return layout, versions
+
+
+def _package_owner_slug(info: Any) -> str | None:
+    """属主筛选员库的成员 slug（``db/<slug>.db`` 的 ``<slug>``）。
+
+    团队任务取协作库 owner；legacy 单人任务取唯一筛选员/唯一库。
+    无法唯一判定时 ``None``（originals_state 如实报 ``null``）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except task_collaboration.CollaborationStoreCorruptError as exc:
+        raise TaskPackageError("storage_corrupt", status=409) from exc
+    except task_collaboration.OwnerUnavailableError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    if owner is not None:
+        return tasks_mod.slugify_screener(str(owner["owner_username"]))
+    screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+    if len(screeners) == 1:
+        return tasks_mod.slugify_screener(screeners[0])
+    slugs = sorted(Path(path).stem for path in (info.db_files or []))
+    if len(slugs) == 1:
+        return slugs[0]
+    return None
+
+
+#: ``workflow_import_file_meta.archive_state`` 的已知取值（B2 命令链）；
+#: 未列出的取值只进 ``total``（如实计数，不擅自归类）。
+_ORIGINALS_STATES = ("available", "missing", "cleanup_pending", "removed")
+
+
+def _package_originals_state(info: Any, snapshots: Mapping[str, Path]
+                             ) -> dict[str, int] | None:
+    """属主库 ``workflow_import_file_meta.archive_state`` 计数。
+
+    表不存在 = 未知 = ``None``（不伪 0）；属主库不在包内或无法唯一判定
+    属主时同样 ``None``。
+    """
+    slug = _package_owner_slug(info)
+    if slug is None or f"db/{slug}.db" not in snapshots:
+        return None
+    try:
+        with closing(_open_read_only(Path(snapshots[f"db/{slug}.db"]))) as conn:
+            if not _sqlite_master_has_table(conn, "workflow_import_file_meta"):
+                return None
+            rows = conn.execute(
+                "SELECT archive_state, COUNT(*) FROM workflow_import_file_meta"
+                " GROUP BY archive_state").fetchall()
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    counts = {name: 0 for name in _ORIGINALS_STATES}
+    total = 0
+    for state, count in rows:
+        total += int(count)
+        name = str(state)
+        if name in counts:
+            counts[name] = int(count)
+    counts["total"] = total
+    return counts
+
+
+def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str, Any]:
+    """清单附加字段（B4-P，裁定 D1-12）：数据版本、逐库布局与冻结快照集合。
+
+    ``data_version``/``min_reader``：包内任一筛选员库成员（``db/*.db``）
+    的 ``review_reports`` 为复合布局 → 2，否则 1。判据全部对收集阶段
+    的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出走同一
+    函数，保证两边逐字段一致。
+
+    ``snapshot_ids``（B4b-1）：导出时任务里**已冻结**的 PRISMA 快照，按模式
+    分组（``{mode: [snapshot_id, …]}``，无快照 → 空字典）。只读收集阶段的
+    属主库快照：包内携带的就是那一刻的库，清单里的快照集合因此与包内数据
+    同源。读障碍 → 503 ``storage_unavailable``（不把「读不到」写成「无快照」）。
+    """
+    snapshots = {source["arcname"]: Path(source["path"])
+                 for source in collected["sources"]
+                 if str(source["arcname"]).startswith("db/")}
+    schema_versions: list[dict[str, Any]] = []
+    data_version = 1
+    owner_slug = _package_owner_slug(info)
+    snapshot_ids: dict[str, list[str]] = {}
+    for arcname in sorted(snapshots):
+        try:
+            layout, versions = _db_member_version(snapshots[arcname])
+        except sqlite3.DatabaseError as exc:
+            raise TaskPackageError("storage_unavailable", status=503) from exc
+        schema_versions.append({
+            "member": arcname,
+            "review_reports_layout": layout,
+            "workflow_migrations": versions,
+        })
+        if layout == "composite":
+            data_version = 2
+        if owner_slug is not None and arcname == f"db/{owner_slug}.db":
+            try:
+                snapshot_ids = package_exports.frozen_snapshot_ids(
+                    snapshots[arcname])
+            except sqlite3.DatabaseError as exc:
+                raise TaskPackageError("storage_unavailable", status=503) from exc
+    try:
+        originals_state = _package_originals_state(info, snapshots)
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    return {
+        "data_version": data_version,
+        "min_reader": data_version,
+        "schema_versions": schema_versions,
+        "originals_state": originals_state,
+        "snapshot_ids": snapshot_ids,
+    }
+
+
+def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
+    """迁移 18：把最近一次导出的清单口径与快照集合记一行（失败仅日志）。
+
+    包已生成且即将发出，记录是审计线索不是导出前置条件：**环境读不到**
+    （``sqlite3.Error`` / ``OSError`` / 属主解析失败的那两类具名异常）只写
+    warning，绝不改变响应（导出行为与 B4-P 逐字一致）；编程错误不在此列——
+    以 500 暴露，不吞成「已跳过记录」（B4b-1 整改 R1 第 4 条）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except (task_collaboration.OwnerUnavailableError, OSError) as exc:
+        # 属主暂时读不到（锁忙/协作库损坏）：记录跳过，导出不受影响。
+        logger.warning("任务包导出记录：属主解析失败（%s: %s，跳过记录）：%r",
+                       type(exc).__name__, exc, exc)
+        return
+    slug = None
+    if owner is not None:
+        slug = tasks_mod.slugify_screener(str(owner["owner_username"]))
+    else:
+        screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+        if len(screeners) == 1:
+            slug = tasks_mod.slugify_screener(screeners[0])
+        else:
+            slugs = sorted(Path(path).stem for path in (info.db_files or []))
+            if len(slugs) == 1:
+                slug = slugs[0]
+    if slug is None:
+        logger.warning("任务包导出记录：无法唯一判定属主库，跳过记录")
+        return
+    owner_db = Path(info.dir) / f"{slug}.db"
+    try:
+        package_exports.migrate(owner_db)
+        package_exports.record_export(
+            owner_db, package_schema=PACKAGE_SCHEMA,
+            data_version=int(summary.get("data_version") or 1),
+            min_reader=int(summary.get("min_reader") or 1),
+            snapshot_ids=summary.get("snapshot_ids") or {})
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        # 环境读不到：记录跳过，导出照常。``ValueError`` 覆盖「版本表存了非
+        # 整数版本号」这一类**数据损坏**（D1-63 已裁定按未知处理、不 500）；
+        # 编程错误（TypeError/AttributeError 等）不在此列，照常 500。
+        logger.warning("任务包导出记录写入失败（%s: %s，仅记日志）：%r",
+                       type(exc).__name__, exc, exc)
+
+
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                        workdir: Path) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
@@ -994,6 +1194,8 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 raise _package_limit_error(written_total, pdf_bytes,
                                            len(collected["fulltexts"]))
         member_hash = {member["path"]: member["sha256"] for member in members}
+        # B4-P（D1-12）：对收集阶段的快照只读判定（见 _package_version_fields）。
+        versioning = _package_version_fields(info, collected)
         manifest = {
             "schema": PACKAGE_SCHEMA,
             "created_at": _utc_now(),
@@ -1003,6 +1205,11 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "screeners": list(info.screeners),
             },
             "options": {"include_pdfs": bool(include_pdfs)},
+            "data_version": versioning["data_version"],
+            "min_reader": versioning["min_reader"],
+            "snapshot_ids": versioning["snapshot_ids"],
+            "schema_versions": versioning["schema_versions"],
+            "originals_state": versioning["originals_state"],
             "members": members,
             "slug_map": {},
             "fulltexts": [
@@ -1041,7 +1248,10 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
         }
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
-    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
+    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total,
+                      "snapshot_ids": manifest.get("snapshot_ids") or {},
+                      "data_version": manifest["data_version"],
+                      "min_reader": manifest["min_reader"]}
 
 
 def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
@@ -1050,6 +1260,9 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
         collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+        # B4-P（D1-12）：与 _build_package_zip 同一判定函数、同在快照上只读，
+        # 保证「预览看到的」与「包里的清单」逐字段一致。
+        versioning = _package_version_fields(info, collected)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
@@ -1064,6 +1277,11 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
         "options": {"include_pdfs": bool(include_pdfs)},
+        "data_version": versioning["data_version"],
+        "min_reader": versioning["min_reader"],
+        "snapshot_ids": versioning["snapshot_ids"],
+        "schema_versions": versioning["schema_versions"],
+        "originals_state": versioning["originals_state"],
         "members": [
             {"path": source["arcname"], "size": source["size"]}
             for source in collected["sources"]
@@ -1195,6 +1413,20 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_version_field(manifest: dict[str, Any], field: str) -> int:
+    """清单版本整数字段（``min_reader``/``data_version``，B4-P）。
+
+    旧包（无该字段）缺省按 1；布尔值是 ``int`` 子类、浮点非整数、小于 1
+    均按既有结构化 400 口径（``package_invalid{manifest_field_invalid}``）
+    拒绝，绝不 500。
+    """
+    value = manifest.get(field, 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise TaskPackageError("package_invalid", params={
+            "reason": "manifest_field_invalid", "field": field})
+    return value
+
+
 def validate_import_package(path: str | Path, *, package_sha256: str | None = None
                             ) -> dict[str, Any]:
     """校验整包并返回解析结果；任何不一致抛 :class:`TaskPackageError`。"""
@@ -1248,6 +1480,23 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
         if not isinstance(manifest, dict) or manifest.get("schema") != PACKAGE_SCHEMA:
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+
+        # B4-P（D1-12）：清单声明的数据版本与最低读取器在 schema 校验之后、
+        # 任何成员摘要/落盘之前校验。旧读取器打开复合布局库会静默删掉该
+        # 报告在所有研究里的关联（DESIGN-B3 §B.5），过新的包必须在这里
+        # 结构化 409 拒绝（预检与导入两个入口共用本函数，口径唯一）。
+        min_reader = _manifest_version_field(manifest, "min_reader")
+        data_version = _manifest_version_field(manifest, "data_version")
+        # D1-64（裁定定稿，纯 max 语义）：有效最低读取器 =
+        # max(min_reader 缺省 1, data_version 缺省 1)，不超过当前读取器
+        # 版本即接受（读取器够新却报「需要更新的读取器」是错误提示）。
+        # 两字段皆缺的旧包 → 均按 1，照常接受；省略声明的形态不可能由
+        # 本程序导出产生，不另设拒绝规则。
+        min_reader = max(min_reader, data_version)
+        if min_reader > PACKAGE_READER_VERSION:
+            raise TaskPackageError("package_requires_newer_reader", status=409,
+                                   params={"min_reader": min_reader,
+                                           "reader_version": PACKAGE_READER_VERSION})
 
         listed = manifest.get("members")
         if not isinstance(listed, list):
@@ -2847,6 +3096,10 @@ def register_task_package_routes(
         try:
             zip_path, summary, workdir = await _run_or_error(_build)
             digest = await _run_or_error(_sha256_file, zip_path)
+            # B4b-1 / 迁移 18：记一行最近导出（审计/回读）。包已生成并即将发出，
+            # 记录失败**不**改变导出结果（日志如实记录），也不阻塞下载。放在
+            # 持锁 try 内：任何异常都必须走下面的 release，绝不漏锁。
+            _record_package_export(info, summary)
         except BaseException:
             _PACKAGE_OP_LOCK.release()
             raise
@@ -2860,6 +3113,15 @@ def register_task_package_routes(
             "X-Package-Pdfs-Skipped": str(summary["summary"]["pdf_skipped"]),
             "X-Package-Bytes": str(summary["total_bytes"]),
         }
+        # 快照集合作为下载头一并给出（与清单里的 snapshot_ids 同源）：0 个
+        # 快照时不下发该头（不伪一个空串），便于前端区分「有/无」。
+        snapshot_flat = sorted({sid for values in
+                                (summary.get("snapshot_ids") or {}).values()
+                                for sid in (values or ())})
+        if snapshot_flat:
+            headers["X-ReviewFlow-Snapshot-Ids"] = ",".join(snapshot_flat)
+            if len(snapshot_flat) == 1:
+                headers["X-ReviewFlow-Snapshot-Id"] = snapshot_flat[0]
         return _stream_file(zip_path, "application/zip", headers, cleanup_dir=workdir,
                             finally_hook=_PACKAGE_OP_LOCK.release)
 

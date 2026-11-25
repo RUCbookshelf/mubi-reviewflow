@@ -1137,38 +1137,71 @@ _ELIGIBLE_ARTICLE_SQL = (
 )
 
 
-def get_stage2_progress(db_path: StrPath) -> dict:
+def get_stage2_progress(db_path: StrPath,
+                        *, exclude_keys: set[str] | None = None) -> dict:
     """复筛进度：只统计已纳入初筛且非重复的文献。
 
     复筛队列是初筛纳入条目的子集（2.1.5 W1 起仅 ``include``；``maybe`` 不再
     入队），因此尚未开始初筛时 total 为 0；
     返回 {"total", "screened", "remaining", "include", "exclude", "maybe"}。
     进度与队列共用 :data:`_ELIGIBLE_ARTICLE_SQL`，两者统计到的文献集合一致。
+
+    ``exclude_keys``（T1-F/D1-72 活动视图口径）：已归档报告键——总数与已完成
+    **同时**排除（不得出现 screened>total）。缺省 None/空集 = 旧行为，执行
+    的 SQL 与实现逐字不变（等价性用例 test_irl_active_views）。``coscreen/db.py``
+    禁改，初筛一侧的排除实现见 ``review_corrections.get_progress_excluding``。
     """
     counts = {"include": 0, "exclude": 0, "maybe": 0}
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     with closing(_connect(db_path)) as conn:
-        total = conn.execute(
-            "SELECT COUNT(*) FROM articles a "
-            "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided'))"
-        ).fetchone()[0]
-        for decision, cnt in conn.execute(
-            "SELECT s.decision, COUNT(*) FROM stage2_decisions s "
-            "JOIN articles a ON a.zotero_key = s.zotero_key "
-            "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided')) "
-            "GROUP BY s.decision"
-        ):
-            if decision in counts:
-                counts[decision] = cnt
+        if not excluded:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM articles a "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided'))"
+            ).fetchone()[0]
+            for decision, cnt in conn.execute(
+                "SELECT s.decision, COUNT(*) FROM stage2_decisions s "
+                "JOIN articles a ON a.zotero_key = s.zotero_key "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided')) "
+                "GROUP BY s.decision"
+            ):
+                if decision in counts:
+                    counts[decision] = cnt
+        else:
+            # 排除集非空：同一 WHERE 的键化变体，Python 侧过滤（不做字符串
+            # 拼接 SQL；COUNT 与键化变体逐行同义）。
+            total = sum(
+                1 for (key,) in conn.execute(
+                    "SELECT a.zotero_key FROM articles a "
+                    "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                    "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                    "SELECT 1 FROM title_duplicate_members m "
+                    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                    "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                    "AND r.status IN ('pending','undecided'))"
+                ) if str(key) not in excluded)
+            for decision, key in conn.execute(
+                "SELECT s.decision, s.zotero_key FROM stage2_decisions s "
+                "JOIN articles a ON a.zotero_key = s.zotero_key "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided')) "
+            ):
+                if decision in counts and str(key) not in excluded:
+                    counts[decision] += 1
     screened = sum(counts.values())
     return {
         "total": total,

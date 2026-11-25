@@ -6,9 +6,9 @@
 # 对应源码处另有注释；本包新增的 52 条按「不触产品 .py」约束只在此处逐条写
 # 定性依据（源码注释随下次触碰该文件时补记）。
 custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
-custom_backend/research_trace_api.py:324#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
-custom_backend/research_trace_api.py:360#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
-custom_backend/research_trace_api.py:382#跨库 UNION ALL 分支数随 store 数变化且分支内 schema 为 ATTACH 标识符；数据过滤值全部为 ? 参数
+custom_backend/research_trace_api.py:352#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/research_trace_api.py:388#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
+custom_backend/research_trace_api.py:410#跨库 UNION ALL 分支数随 store 数变化且分支内 schema 为 ATTACH 标识符；数据过滤值全部为 ? 参数
 # ---- 2.1.5 waveA 泳道 S1（coscreen）：仅 SQLite 语法无法绑定、且值来自内部
 # 元数据/固定常量的 3 处；每条对应源码处均已有注释说明。----
 # 【行号复原（四线汇合实钉）：M-04 重建 DDL 改拼注册表后 749→751、1344→1345
@@ -23,11 +23,11 @@ coscreen/db.py:836#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取�
 coscreen/review_workflow.py:160#executescript 不支持参数绑定；脚本由模块内固定 _SCHEMA 常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- review67（2026-11-12）：两处新命中皆非外部输入 ——
 coscreen/db.py:563#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
-coscreen/analysis_storage.py:517#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置）；拼入内容仅为 '?'，id 值经参数绑定
+coscreen/analysis_storage.py:587#IN(?) 占位符个数由选中效应 result_id 数量决定（review67 M-03 独立性守卫前置；B3b-1 的 _run_review_status 29 行插在其前使 518→547；B3b-2 的 sample_scopes 4 行插在其前使 586→587）；拼入内容仅为 '?'，id 值经参数绑定
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。
-custom_backend/review_workflow_api.py:1839#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
+custom_backend/review_workflow_api.py:1871#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
 custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固定常量（data_tables 族内部映射，同 research_trace.py:743；SQLite 标识符不能参数绑定），拼入内容非外部输入，语句本身无数据值参数
 # ============================================================================
 # SQLGATE 对齐包（2026-11-20）：2.1.6 夜间各波新增的 52 处动态拼装点逐条
@@ -93,7 +93,7 @@ coscreen/team_vote_ledger.py:417#表名取自固定 _STAGE_TABLES 映射的字�
 coscreen/team_vote_ledger.py:502#表名由 _stage_table 在固定 _STAGE_TABLES 映射内解析（未知 stage 直接 ValueError），其余全为字面量，stage 参数绑定
 coscreen/team_vote_ledger.py:724#表名同上取自固定 _STAGE_TABLES 映射；stage/key 参数绑定
 # ---- custom_backend/main.py：IN(?) 分块占位符 ----
-custom_backend/main.py:2438#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定（IRL-3 上传规则插入 3 行使 2435→2438 re-key）
+custom_backend/main.py:2491#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
 # ---- custom_backend/team_keyed_domain.py：固定 required_schema 表名 + IN 占位符 + 固定续页分支 ----
 custom_backend/team_keyed_domain.py:60#IN(?) 占位符个数由固定 required_schema 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 custom_backend/team_keyed_domain.py:77#PRAGMA 表名取自固定 required_schema 的字面量表名，非外部输入

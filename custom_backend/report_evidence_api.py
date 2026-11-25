@@ -24,6 +24,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import research_trace, task_collaboration, review_workflow
+from coscreen import review_corrections as corrections
 
 LIMIT = 2_000_000
 # 轨迹写入预算：单条事件增量载荷超过前者、或单次保存累计超过后者时，降级为摘要+哈希，
@@ -79,6 +80,10 @@ class RelationIn(UndoIn):
     # 从 200 变 409，杜绝「确认了负责人没看过的关系」。缺省 None=旧客户端
     # 行为不变（前端随后端批补齐携带）。
     expected_pair_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # B3b-2 §3.3：可选的结构化样本范围声明（附加字段；旧客户端不传零影响）。
+    # confirm 时同事务写一行 `review_report_sample_scopes`（scope_json 记来源恢复、
+    # 样本标识、组别、时间点与定位；independence 另放同对象）。unlink 忽略。
+    sample_scope: dict | None = None
 
 
 def _entry_subjects(entry):
@@ -643,6 +648,78 @@ def validate(state, report_keys):
     return value
 
 
+def validate_sample_scope(scope) -> dict:
+    """``sample_scope`` 的字段校验（B3b-2 §3.3）。
+
+    ``scope_json`` 至少含 ``independence``/``sample_identifier``/``group``/
+    ``timepoint``/``locator``/``source_restoration``（值可空，但键要在——声明必须
+    显式）；``independence`` ∈ ``independent|same|partially_overlapping|uncertain``。
+    额外字段放行（更细的结构），但必须是可序列化 JSON 且不透支体积。
+    """
+    if not isinstance(scope, dict):
+        raise HTTPException(422, "sample_scope must be an object.")
+    required = corrections.SAMPLE_SCOPE_FIELDS
+    missing = [field for field in required if field not in scope]
+    if missing:
+        raise HTTPException(422, f"sample_scope is missing fields: {', '.join(missing)}.")
+    independence = scope.get("independence")
+    if independence not in corrections.SAMPLE_INDEPENDENCE:
+        raise HTTPException(422, "Unknown sample_scope independence value.")
+    try:
+        encoded = json.dumps(scope, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        raise HTTPException(422, "sample_scope must contain valid JSON values.") from None
+    if len(encoded) > 20000:
+        raise HTTPException(422, "sample_scope exceeds 20000 bytes.")
+    return scope
+
+
+def _write_sample_scopes(c, *, report_pairs: set, scope: dict, actor: str) -> int:
+    """为每条（报告, 研究）写一行样本范围声明；同一对追加新版本（读取取最新）。
+
+    表缺失（旧库）→ 不写（迁移 15 由 ``review_corrections.migrate`` 建立）。
+    """
+    if not review_workflow.has_table(c, "review_report_sample_scopes"):
+        return 0
+    payload = json.dumps(scope, ensure_ascii=False, sort_keys=True)
+    written = 0
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for report_id, study_id in sorted(report_pairs):
+        if not study_id:
+            continue
+        row = c.execute(
+            "SELECT COALESCE(MAX(version),0) FROM review_report_sample_scopes "
+            "WHERE report_id=? AND study_id=?", (report_id, study_id)).fetchone()
+        version = int(row[0] or 0) + 1
+        c.execute(
+            "INSERT INTO review_report_sample_scopes(report_id,study_id,scope_json,"
+            "version,created_at,actor_id) VALUES(?,?,?,?,?,?)",
+            (report_id, study_id, payload, version, stamp, actor))
+        written += 1
+    return written
+
+
+def _sample_scope_entries(c) -> dict:
+    """GET 用的样本范围（按报告对：最新的 (report, study) → scope）。
+
+    关系是报告对级别；这里按「该报告对涉及的研究」聚合成一份 ``sample_scope``
+    列表，供 GET 条目追加。缺表 → 空映射（旧库）。
+    """
+    if not review_workflow.has_table(c, "review_report_sample_scopes"):
+        return {}
+    rows = c.execute(
+        "SELECT report_id,study_id,scope_json,version "
+        "FROM review_report_sample_scopes ORDER BY report_id,study_id,version").fetchall()
+    latest: dict = {}
+    for report_id, study_id, raw, version in rows:
+        try:
+            scope = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        latest[(str(report_id), str(study_id))] = scope
+    return latest
+
+
 def register_report_evidence_routes(app, require_user):
     async def size_guard(request: Request):
         # 先按 Content-Length 提前拒绝超限请求，避免把明显超过 2MB 的请求体完整读入内存后再比较；
@@ -702,6 +779,133 @@ def register_report_evidence_routes(app, require_user):
             r.update(key=r["zotero_key"], id=r["zotero_key"], author=r["authors"], source="; ".join(sources.get(r["zotero_key"], [])) or raw.get("source_file", ""))
         return rows
 
+    def catalogue_reports(c, ctx, *, include_archived=False):
+        """``catalogue=true`` 逐报告附加字段（D1-42 / B3b-1 §3.3）。
+
+        * ``lifecycle_state``：来自 B2 的归档表（唯一事实源，D1-50）；
+        * ``study_ids``：属主库的关联聚合（空数组 = 未归组，不是未知）；
+        * ``retrieval_state``：``review_report_retrieval.status``；无行 → ``null``
+          （未知不伪零，D1-13）；
+        * ``full_text_disposition``：显式处置行优先，否则既有全文决定映射；未决/未
+          取得 → ``null``（契约 §2 读法）；
+        * ``include_archived`` 缺省 false → 只返回在用报告；为 true 时**保留**归档
+          项，逐项带 ``lifecycle_state: "archived"``（R1 修 S-1 / D1-42）。
+        """
+        base = reports(c)
+        try:
+            archived = corrections.archived_report_keys(c)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
+        study_map: dict[str, list[str]] = {}
+        if review_workflow.has_table(c, "review_reports"):
+            for key, study_id in c.execute(
+                    "SELECT zotero_key,study_id FROM review_reports ORDER BY study_id"):
+                study_map.setdefault(key, []).append(study_id)
+        retrieval: dict[str, str] = {}
+        if review_workflow.has_table(c, "review_report_retrieval"):
+            retrieval = {row[0]: row[1] for row in c.execute(
+                "SELECT report_id,status FROM review_report_retrieval")}
+        out = []
+        for item in base:
+            key = item["zotero_key"]
+            state = "archived" if key in archived else "live"
+            item["lifecycle_state"] = state
+            item["study_ids"] = study_map.get(key, [])
+            item["retrieval_state"] = retrieval.get(key)
+            # 显式处置行优先；否则由既有全文决定映射（未决 → null）。
+            try:
+                item["full_text_disposition"] = corrections.full_text_disposition(c, key)
+            except sqlite3.DatabaseError:
+                item["full_text_disposition"] = None
+            if state == "archived" and not include_archived:
+                continue
+            out.append(item)
+        return out
+
+    def _confirmed_conflicts(c):
+        """L06：相互矛盾的已确认关系（响应顶层 ``conflicts[]``）。
+
+        只读共享确认工作区（``actor='*'``）。判据偏向保守、**不自动折叠**、
+        不抹除既有证据：同一报告对同时出现「同研究/同样本」与「不同研究」的
+        确认关系；或 ``same`` 传递链（A~B、B~C）与显式 ``independent``（A~C）
+        冲突。逐条给出双方关系 id 与原因码；既有 ``state.links[].status`` 枚举
+        不动。
+        """
+        if not review_workflow.has_table(c, "report_evidence_state"):
+            return []
+        row = c.execute("SELECT state FROM report_evidence_state WHERE actor='*'").fetchone()
+        if row is None:
+            return []
+        try:
+            links = json.loads(row[0]).get("links") or []
+        except (TypeError, ValueError):
+            return []
+        same_types = {"study", "sample"}
+        different_types = {"independent"}
+        by_pair: dict[frozenset, list[dict]] = {}
+        for link in links:
+            if not isinstance(link, dict):
+                continue
+            a, b = link.get("a"), link.get("b")
+            if not a or not b:
+                continue
+            by_pair.setdefault(frozenset((str(a), str(b))), []).append(link)
+        conflicts: list[dict] = []
+
+        def pair_conflict(pair, same_links, diff_links, reason):
+            conflicts.append({
+                "reason_code": reason,
+                "reports": sorted(pair),
+                "link_ids": [l.get("id") for l in same_links] + [l.get("id") for l in diff_links],
+                "same_ids": [l.get("id") for l in same_links],
+                "different_ids": [l.get("id") for l in diff_links],
+            })
+        # 直接冲突：同一对既有 same 又有 different。
+        for pair, items in by_pair.items():
+            sames = [l for l in items if l.get("type") in same_types]
+            diffs = [l for l in items if l.get("type") in different_types]
+            if sames and diffs:
+                pair_conflict(pair, sames, diffs, "same_and_different_pair")
+        # 传递冲突：same 链 A~B~C，但 A~C 显式不同研究。
+        adjacency: dict[str, set[str]] = {}
+        for pair, items in by_pair.items():
+            if any(l.get("type") in same_types for l in items):
+                a, b = tuple(pair)
+                adjacency.setdefault(a, set()).add(b)
+                adjacency.setdefault(b, set()).add(a)
+        for pair, items in by_pair.items():
+            diffs = [l for l in items if l.get("type") in different_types]
+            if not diffs:
+                continue
+            a, b = tuple(pair)
+            # 只有当 a、b 之间存在「经由第三个节点」的 same 路径才冲突。
+            bridged = any(
+                b in adjacency.get(mid, set()) for mid in adjacency.get(a, set())
+                if mid != b)
+            if bridged:
+                same_ids = []
+                for mid in adjacency.get(a, set()):
+                    if mid == b:
+                        continue
+                    for link in by_pair.get(frozenset((a, mid)), []):
+                        if link.get("type") in same_types:
+                            same_ids.append(link.get("id"))
+                    for link in by_pair.get(frozenset((mid, b)), []):
+                        if link.get("type") in same_types:
+                            same_ids.append(link.get("id"))
+                pair_conflict(pair, [{"id": i} for i in same_ids], diffs,
+                              "transitive_same_vs_different")
+        # 去重（同一对可能同时命中直接与传递判据）。
+        seen = set()
+        unique = []
+        for item in conflicts:
+            marker = (item["reason_code"], tuple(item["reports"]))
+            if marker in seen:
+                continue
+            seen.add(marker)
+            unique.append(item)
+        return unique
+
     def response(c, actor, write, adjudicate, *, shared_visible=False):
         revision, state, undo = read(c, actor)
         shared_revision, shared, shared_undo = read(c, "*")
@@ -711,6 +915,26 @@ def register_report_evidence_routes(app, require_user):
                   "can_write": write, "can_adjudicate": adjudicate}
         if adjudicate:
             result["proposals"] = [{**link, "actor_id": row["actor"]} for row in c.execute("SELECT actor,state FROM report_evidence_state WHERE actor!='*'") for link in json.loads(row["state"])["links"]]
+        # B3b-2 §3.3：条目的 ``sample_scope``（缺失为 null）。按 (report, study)
+        # 的最新声明聚合——一条关系对可能因报告挂多研究而有多个研究声明。
+        scopes = _sample_scope_entries(c)
+        if scopes:
+            def attach(entries):
+                for entry in entries:
+                    report_ids = {str(entry.get("a")), str(entry.get("b"))}
+                    declarations = [
+                        item for (report_id, _study), item in scopes.items()
+                        if report_id in report_ids]
+                    entry["sample_scope"] = declarations[0] if declarations else None
+            attach(result["confirmed"])
+            if "proposals" in result:
+                attach(result["proposals"])
+        else:
+            for entry in result["confirmed"]:
+                entry.setdefault("sample_scope", None)
+            if "proposals" in result:
+                for entry in result["proposals"]:
+                    entry.setdefault("sample_scope", None)
         return result
 
     def fresh_permission(c, ctx, user, *, shared=False):
@@ -801,7 +1025,9 @@ def register_report_evidence_routes(app, require_user):
                                f"{len(subjects) - TRACE_SUBJECT_LIMIT} more changed subjects are omitted."})
 
     @app.get("/api/tasks/{task_id}/report-evidence")
-    def get_state(task_id: str, catalogue: bool = Query(False), user: dict = Depends(require_user)):
+    def get_state(task_id: str, catalogue: bool = Query(False),
+                  include_archived: bool = Query(False),
+                  user: dict = Depends(require_user)):
         # fix-r1 R4：与他人提案的可见性（adjudicate）随独立阶段暂停状态派生，
         # 与 settings PUT / 角色切换 API 同持 canonical task 锁取一致快照——
         # 阶段恢复后不再向在途/后续 GET 返回他人提案。
@@ -809,7 +1035,17 @@ def register_report_evidence_routes(app, require_user):
             ctx, actor, write, adjudicate = context(task_id, user)
             with closing(connect(ctx.owner_db)) as c:
                 data = response(c, actor, write, adjudicate, shared_visible=ctx.report_evidence_shared_visible)
-                if catalogue: data["reports"] = reports(c)
+                # B3b-1 §3.3：顶层 context_version 与 conflicts[]（L06）；两者
+                # 都只读，不改既有字段形状（links[].status 枚举不动）。
+                try:
+                    data["context_version"] = corrections.context_version(
+                        c, ctx.info.dir, ctx.owner_db)["token"]
+                except sqlite3.DatabaseError as exc:
+                    raise _storage_unavailable(exc) from exc
+                data["conflicts"] = _confirmed_conflicts(c)
+                if catalogue:
+                    data["reports"] = catalogue_reports(
+                        c, ctx, include_archived=bool(include_archived))
                 return data
 
     @app.put("/api/tasks/{task_id}/report-evidence", dependencies=[Depends(size_guard)])
@@ -919,6 +1155,26 @@ def register_report_evidence_routes(app, require_user):
                     # 共享 id 与提案保持一致（不改写、不注入提案人 user id），前端按 id+字段比对
                     # 已确认关系的逻辑不受影响；跨成员同 id 的已确认关系可以并存，由 unlink 唯一定位。
                     shared["links"].append({**proposal, "status": "agreed", "actor_id": body.actor_id})
+                    # B3b-2 §3.3：确认共享关系时同事务写样本范围声明。声明的粒度是
+                    # (报告, 研究)：把 scope 落到关系双方各自当前挂的研究上（一份报告
+                    # 挂两项研究时——L04 的合法双研究——一次声明即覆盖两对，这正是
+                    # D1-49(a) 放行所需的显式「独立子研究」声明）。
+                    if body.sample_scope is not None:
+                        scope = validate_sample_scope(body.sample_scope)
+                        links_by_report: dict[str, set[str]] = {}
+                        if review_workflow.has_table(c, "review_reports"):
+                            for report_id, study_id in c.execute(
+                                    "SELECT zotero_key,study_id FROM review_reports "
+                                    "WHERE zotero_key IN (?,?)",
+                                    (proposal["a"], proposal["b"])):
+                                links_by_report.setdefault(str(report_id), set()).add(
+                                    str(study_id))
+                        pairs_written = {
+                            (report_id, study_id)
+                            for report_id in (str(proposal["a"]), str(proposal["b"]))
+                            for study_id in links_by_report.get(report_id, set())}
+                        _write_sample_scopes(c, report_pairs=pairs_written,
+                                             scope=scope, actor=actor)
                 else:
                     # validate 只保证单个成员工作区内 id 唯一，共享库可能存在（含 2.1.3 已落库的）
                     # 同 id 已确认关系；仅按 id 匹配会一次解除所有同 id 关系。至少按 (id, actor_id)

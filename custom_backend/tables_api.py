@@ -65,8 +65,10 @@ from coscreen import appraisal as appraisal_core
 from coscreen import coding as coding_mod
 from coscreen import db as db_mod
 from coscreen import grade_assessor as grade
+from coscreen import included_reports as included_mod
 from coscreen import publication_bias as publication_bias_mod
 from coscreen import review_analysis as analysis_mod
+from coscreen import review_corrections as corrections_mod
 from coscreen import sof_judgments as sof_judgments_core
 from coscreen import task_collaboration as collaboration_mod
 from coscreen.export import coding_matrix_table
@@ -74,6 +76,10 @@ from custom_backend.synthesis_report import _analysis_estimate, _display_value, 
 
 #: Table 1 CSV 的固定前两列（与编码矩阵一致，见 export.CODING_MATRIX_HEAD_COLUMNS）。
 TABLE1_HEAD = ("zotero_key", "title")
+
+#: 研究维度列名（``study_dimension=True`` 时追加在字段列之后；与既有保留列
+#: ``zotero_key``/``title`` 及用户可命名的维度名区分，不从用户命名空间取）。
+TABLE1_STUDY_COLUMN = "study_ids"
 
 #: SoF 列（中文表头，按此顺序输出）。
 SOF_COLUMNS = (
@@ -107,12 +113,19 @@ _DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.do
 
 
 class CharacteristicsIn(BaseModel):
-    """Table 1 请求体（设计 §三：``{fields, inclusion, format, sort}``）。"""
+    """Table 1 请求体（设计 §三：``{fields, inclusion, format, sort}``）。
+
+    ``study_dimension``（B4b-1）：是否在行里加「研究」维度。缺省 ``false`` =
+    旧列集合逐字不变（编码矩阵同构用例、字段勾选用例都钉着旧列序）；置
+    ``true`` 时在字段列之后追加一列 ``study_ids``（报告→研究关联，逗号
+    分隔、升序），让「一份报告挂多项研究」在 Table 1 里可见。
+    """
 
     fields: list[str | int] | None = None
     inclusion: Literal["stage1_stage2", "stage1", "matrix"] = "stage1_stage2"
     format: Literal["csv", "docx"] = "csv"
     sort: Literal["import_order", "author_year"] = "import_order"
+    study_dimension: bool = False
 
 
 class SofIn(BaseModel):
@@ -369,26 +382,54 @@ def _resolve_fields(dimensions: list[dict], fields: list[str | int] | None) -> l
     return selected
 
 
-def _table1_payload(db_path: Path, body: CharacteristicsIn) -> dict:
-    """Table 1 数据（列/行/分组/作者-年份），供三种出口共用。"""
+def _table1_payload(db_path: Path, body: CharacteristicsIn, *,
+                   archived_keys: set[str] | None = None,
+                   study_links: dict[str, list[str]] | None = None) -> dict:
+    """Table 1 数据（列/行/分组/作者-年份），供三种出口共用。
+
+    ``archived_keys``（D1-72 / B4b-1）：查看者属主库里的已归档报告键，传给
+    ``coding_matrix_table(exclude_keys=…)``——Table 1 的纳入过滤分支此前没接线
+    这个排除，归档报告（含其编码值）会残留在当前表里。缺省 ``None`` = 库级
+    旧行为（不排除），供既有直调用例保持不变。
+
+    ``study_links``（B4b-1 研究维度）：``{report_id: [study_id, …]}``。给了且
+    ``body.study_dimension`` 为真时，字段列之后追加 ``study_ids`` 列（逗号
+    分隔、升序）；缺省 ``None`` 不加该列（与旧列集合逐字一致）。
+    """
+    study_dimension = bool(getattr(body, "study_dimension", False)) and study_links is not None
     if not Path(db_path).is_file():
         # 无库时方案里没有任何维度：给了字段名就一定是未知字段（评审 r1 项：
         # 原实现在这里提前返回，`fields=["不存在的字段"]` 会错误地回到 200）。
         if body.fields:
             raise _error("tables_field_unknown", "tables.field_unknown",
                          params={"field": str(body.fields[0]), "available": []})
-        return {"columns": ["zotero_key", "title"], "dimensions": [], "rows": [],
+        columns = ["zotero_key", "title"]
+        if study_dimension:
+            columns = [*columns, TABLE1_STUDY_COLUMN]
+        return {"columns": columns, "dimensions": [], "rows": [],
                 "author_year": {}, "inclusion": body.inclusion, "sort": body.sort}
     include_keys = None
     if body.inclusion == "stage1":
         include_keys = coding_mod.coding_queue(str(db_path), "stage1")
     elif body.inclusion == "stage1_stage2":
         include_keys = coding_mod.coding_queue(str(db_path))  # 缺省 = 初筛+复筛均纳入
-    table = coding_matrix_table(db_path, include_keys=include_keys)
+    elif body.inclusion == "matrix":
+        # 矩阵全量口径同样排除已归档报告（D1-72）。归档键为 None 时保持旧行为。
+        pass
+    table = coding_matrix_table(db_path, include_keys=include_keys,
+                                exclude_keys=archived_keys or None)
     selected = _resolve_fields(table["dimensions"], body.fields)
     columns = list(TABLE1_HEAD) + [dim["column"] for dim in selected]
-    rows = [{column: source.get(column, "") or "" for column in columns}
-            for source in table["rows"]]
+    if study_dimension:
+        columns = [*columns, TABLE1_STUDY_COLUMN]
+    rows = []
+    for source in table["rows"]:
+        row = {column: source.get(column, "") or "" for column in columns}
+        if study_dimension:
+            row[TABLE1_STUDY_COLUMN] = ",".join(
+                sorted(str(study) for study in (study_links or {}).get(
+                    source["zotero_key"], ())))
+        rows.append(row)
     articles = {article.zotero_key: article for article in
                 db_mod.list_articles(db_path, include_duplicates=True)}
     author_year = {row["zotero_key"]: _author_label(articles.get(row["zotero_key"]))
@@ -400,9 +441,12 @@ def _table1_payload(db_path: Path, body: CharacteristicsIn) -> dict:
             (getattr(articles.get(row["zotero_key"]), "year", None) or 0),
             order.get(row["zotero_key"], len(order)),
         ))
-    return {"columns": columns, "dimensions": selected, "rows": rows,
-            "author_year": author_year,
-            "inclusion": body.inclusion, "sort": body.sort}
+    payload = {"columns": columns, "dimensions": selected, "rows": rows,
+               "author_year": author_year,
+               "inclusion": body.inclusion, "sort": body.sort}
+    if study_dimension:
+        payload["study_dimension"] = True
+    return payload
 
 
 def _table1_notes() -> list[str]:
@@ -553,7 +597,8 @@ def _effect_strata(db_path: Path) -> dict[tuple[str, str, str, str], list[dict]]
 
 
 def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict],
-                 body: SofIn) -> tuple[str, str, dict]:
+                 body: SofIn,
+                 relations: dict | None = None) -> tuple[str, str, dict]:
     """返回 (单元格文本, 未评价原因（空串=有值）, 明细)。"""
     comparison, outcome, timepoint, measure = key
     detail: dict[str, Any] = {"measure": measure, "n_studies": len(rows)}
@@ -562,7 +607,8 @@ def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict]
     if len(rows) >= 2:
         try:
             result = analysis_mod.synthesize(db_path, comparison, outcome, timepoint,
-                                             measure, body.model, body.ci_method)
+                                             measure, body.model, body.ci_method,
+                                             relation_index=relations)
         except ValueError as exc:
             detail["synthesis_error"] = str(exc)
             return "", str(exc), detail
@@ -629,7 +675,8 @@ def _imprecision_signal(result: dict, measure: str) -> dict:
 
 
 def _sof_rows(db_path: Path, info: Any, body: SofIn,
-              judgments: dict[tuple[str, str, str, str], dict] | None = None
+              judgments: dict[tuple[str, str, str, str], dict] | None = None,
+              relations: dict | None = None
               ) -> tuple[list[dict], list[str], dict]:
     """装配 SoF 行；返回 (rows, 全局脚注, 参数回显)。
 
@@ -670,13 +717,21 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
         group = strata[key]
         try:
             selected = analysis_mod.selected_effects(db_path, comparison, outcome,
-                                                     timepoint, measure)
+                                                     timepoint, measure,
+                                                     relation_index=relations)
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：守卫命中 → 该格走既有降级路径留空并标待复核，不 409 整表。
+            selected = []
+            selection_error = ("待复核：同一样本的报告被挂在不同研究"
+                               "（dependent_inputs_undeclared）")
         except ValueError as exc:  # 变体未选定 / 设计重叠：如实留空，不 500
             selected = []
             selection_error = str(exc)
         else:
             selection_error = ""
-        effect_text, effect_reason, effect_detail = _effect_cell(db_path, key, selected, body)
+        guard_hit = selection_error.startswith("待复核")
+        effect_text, effect_reason, effect_detail = _effect_cell(db_path, key, selected,
+                                                                 body, relations)
         result = effect_detail.get("result") or {}
         label = f"{outcome}（{timepoint}）· {measure}"
         row_notes: list[str] = []
@@ -838,6 +893,9 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
                        "grade": {"initial_design": body.initial_design,
                                  "suggestions": suggestions, "quality": quality_detail}},
         })
+        if guard_hit:  # D1-71：受影响行不以正常数据出现（效应格已置空）并带原因码
+            rows[-1]["review_required"] = True
+            rows[-1]["review_reason_code"] = "dependent_inputs_undeclared"
         if selection_error:
             rows[-1]["footnotes"].append(
                 f"「{label}」效应选择异常：{selection_error}（未合并）。")
@@ -976,6 +1034,7 @@ def register_tables_routes(
     library_unavailable_message: str,
     arbitration_store: Callable[[str, dict], Any] | None = None,
     arbitration_read_store: Callable[[str, dict], Any] | None = None,
+    guard_relations: Callable[[Any, Path], dict | None] | None = None,
 ) -> None:
     """在 ``app`` 上注册 W7 两个表生成端点 + 判定写回端点（main.py 一行调用）。
 
@@ -1049,14 +1108,31 @@ def register_tables_routes(
         info = _info(task_id, user)
         # 只读：ensure=False，库不存在时不懒建（零写入；缺库 = 空表）
         db_path = screener_db(info, screener or user["username"], ensure=False)
+        # D1-72 / B4b-1：当前 Table 1 排除已归档报告（含其编码值）。归档键从
+        # 属主库读（团队成员视角亦然）；读失败 = 未知 → 503 storage_unavailable，
+        # 绝不当作「没有归档」。历史上不可确认的库（缺表）→ 空集（旧任务无归档语义）。
         try:
-            payload = _table1_payload(Path(db_path), body)
+            archived_keys = corrections_mod.archived_report_keys_for(Path(db_path))
+        except corrections_mod.ArchiveUnavailable as exc:
+            logger.warning("Table 1 归档键读取失败（降级 503）：%r", exc)
+            raise _library_unavailable() from exc
+        try:
+            study_links = (
+                included_mod.report_study_map(Path(db_path))
+                if getattr(body, "study_dimension", False) else None)
+        except sqlite3.DatabaseError as exc:
+            raise _map_library_db_error("characteristics-studies", exc) from exc
+        try:
+            payload = _table1_payload(Path(db_path), body,
+                                      archived_keys=archived_keys,
+                                      study_links=study_links)
         except sqlite3.DatabaseError as exc:
             # 终审 #05：外部工具持锁（OperationalError locked/busy）或库损坏
             # 不再落全局 500——契约 §四「库被占用」承诺 503 稍后重试。
             raise _map_library_db_error("characteristics", exc) from exc
         if detail:
-            return {
+            study_dimension = bool(payload.get("study_dimension"))
+            body_out = {
                 "table": "characteristics",
                 "generated_at": _today(),
                 "inclusion": payload["inclusion"],
@@ -1064,14 +1140,23 @@ def register_tables_routes(
                 "columns": [{"id": dim["id"], "name": dim["name"],
                              "column": dim["column"], "section": dim["section"]}
                             for dim in payload["dimensions"]],
-                "rows": [{"zotero_key": row["zotero_key"], "title": row.get("title", ""),
-                          "authors_year": payload["author_year"].get(row["zotero_key"], ""),
-                          "values": {dim["column"]: row.get(dim["column"], "") or ""
-                                     for dim in payload["dimensions"]}}
-                         for row in payload["rows"]],
+                "rows": [],
                 "n_rows": len(payload["rows"]),
                 "notes": _table1_notes(),
             }
+            for row in payload["rows"]:
+                item = {"zotero_key": row["zotero_key"], "title": row.get("title", ""),
+                        "authors_year": payload["author_year"].get(
+                            row["zotero_key"], ""),
+                        "values": {dim["column"]: row.get(dim["column"], "") or ""
+                                   for dim in payload["dimensions"]}}
+                if study_dimension:
+                    item["study_ids"] = row.get(TABLE1_STUDY_COLUMN, "")
+                body_out["rows"].append(item)
+            # 研究维度是可选追加键：未请求时响应键集合与旧版逐字一致。
+            if study_dimension:
+                body_out["study_dimension"] = True
+            return body_out
         if body.format == "docx":
             return _file_response(_table1_docx(payload), _DOCX_MEDIA,
                                   f"table1-{task_id}.docx")
@@ -1107,8 +1192,10 @@ def register_tables_routes(
             if not _may_read_consensus_evidence(task_id, user):
                 judgments = {key_: _redact_judgment_block(block)
                              for key_, block in judgments.items()}
+        relations = guard_relations(info, Path(db_path)) if guard_relations else None
         try:
-            rows, notes, params = _sof_rows(Path(db_path), info, body, judgments)
+            rows, notes, params = _sof_rows(Path(db_path), info, body, judgments,
+                                            relations=relations)
         except sqlite3.DatabaseError as exc:
             # 终审 #05：与 Table 1 同口径——库被持锁/损坏 → 503，不落全局 500。
             raise _map_library_db_error("sof", exc) from exc
@@ -1172,8 +1259,17 @@ def register_tables_routes(
             sof_body = SofIn(outcomes=[key[1]], model=body.model,
                              ci_method=body.ci_method, rob_tool=rob_tool,
                              initial_design=body.initial_design)
+            adopt_relations = guard_relations(info, Path(db_path)) if guard_relations else None
+            try:  # D1-70：采纳路径同样评估守卫判据——命中即结构化 409（无可采纳）
+                analysis_mod.selected_effects(Path(db_path), key[0], key[1], key[2],
+                                              key[3], relation_index=adopt_relations)
+            except analysis_mod.DependentSynthesisInputs:
+                raise
+            except sqlite3.DatabaseError as exc:
+                raise _map_library_db_error("sof-judgment-adopt", exc) from exc
             try:
-                rows, _notes, _params = _sof_rows(Path(db_path), info, sof_body)
+                rows, _notes, _params = _sof_rows(Path(db_path), info, sof_body,
+                                                  relations=adopt_relations)
             except sqlite3.DatabaseError as exc:
                 raise _map_library_db_error("sof-judgment-adopt", exc) from exc
             row = next((item for item in rows

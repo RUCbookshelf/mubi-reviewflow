@@ -221,22 +221,50 @@ def _current_progress(paths: dict[str, Any], actor_id: int | str) -> dict[str, A
         fulltext_progress = dict(unavailable)
         coding_progress = dict(unavailable)
     else:
+        # T1-F/D1-72：current 进度走活动视图口径——已归档报告不计入当前数字
+        # （总数与已完成同时排除）。归档标记只写属主库：solo/属主视角
+        # ``personal`` 即属主库；团队成员的库没有归档表 → 空集，行为不变
+        # （本模块拿不到「属主库≠personal」的路径，该场景按任务书留给主控
+        # 裁定）。归档读失败（ArchiveUnavailable ⊂ OperationalError）按本
+        # 模块既有口径把三段一起降级为 unavailable——绝不伪装成「无归档」。
+        from coscreen import review_corrections as _corrections
+        # T1-F 小整改：归档标记只写属主库——宿主经 register_research_trace_
+        # routes 传入的 ``shared`` 解析器即属主库（main._coding_owner_db），
+        # 成员视角据此过滤；solo/legacy shared=None → 退回 personal（旧口径）。
+        owner_or_personal = paths.get("shared") or personal
         try:
-            screen = {**db.get_progress(personal), "available": True,
-                      "scope": "personal current screening decisions"}
-        except (OSError, sqlite3.Error, ValueError):
+            archived = _corrections.archived_report_keys_for(owner_or_personal)
+        except (_corrections.ArchiveUnavailable, OSError, ValueError):
+            archived = None  # 归档未知 = 三段全部不可用（读失败不放行）
+        if archived is None:
             screen = dict(unavailable)
-        try:
-            fulltext_progress = {**fulltext.get_stage2_progress(personal), "available": True,
-                                 "scope": "personal current full-text decisions"}
-        except (OSError, sqlite3.Error, ValueError):
             fulltext_progress = dict(unavailable)
-        try:
-            coding_progress = {**coding.coding_progress(personal), "available": True,
-                               "scope": "personal current coding values",
-                               "completion_rule": "Every current queue paper needs non-empty values and evidence for the current owner-required fields; mapping gaps remain incomplete; an empty scheme reports coded=0."}
-        except (OSError, sqlite3.Error, ValueError):
             coding_progress = dict(unavailable)
+        else:
+            try:
+                screen = {**(_corrections.get_progress_excluding(personal, archived)
+                             if archived else db.get_progress(personal)),
+                          "available": True,
+                          "scope": "personal current screening decisions"}
+            except (OSError, sqlite3.Error, ValueError):
+                screen = dict(unavailable)
+            try:
+                fulltext_progress = {**(fulltext.get_stage2_progress(personal, exclude_keys=archived)
+                                        if archived else fulltext.get_stage2_progress(personal)),
+                                     "available": True,
+                                     "scope": "personal current full-text decisions"}
+            except (OSError, sqlite3.Error, ValueError):
+                fulltext_progress = dict(unavailable)
+            try:
+                coding_progress = {**(coding.coding_progress(
+                    personal,
+                    queue=[k for k in coding.coding_queue(personal) if k not in archived])
+                    if archived else coding.coding_progress(personal)),
+                    "available": True,
+                    "scope": "personal current coding values",
+                    "completion_rule": "Every current queue paper needs non-empty values and evidence for the current owner-required fields; mapping gaps remain incomplete; an empty scheme reports coded=0."}
+            except (OSError, sqlite3.Error, ValueError):
+                coding_progress = dict(unavailable)
     shared = paths.get("shared")
     rater_progress: dict[str, Any] = {
         "available": False, "scope": "latest records for authenticated actor only",

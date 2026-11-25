@@ -62,6 +62,7 @@ from starlette.concurrency import run_in_threadpool
 from coscreen import coding as coding_mod
 from coscreen import task_collaboration as collaboration_mod
 from coscreen import review_analysis as analysis_mod
+from coscreen import review_report_links as report_links_mod
 from coscreen import advanced_analysis as advanced_mod
 from coscreen import network_analysis as network_mod
 from coscreen import dose_analysis as dose_mod
@@ -869,6 +870,45 @@ async def _collaboration_owner_unavailable_handler(
     )
 
 
+#: D1-49(a)：409 恢复指引（同一报告跨两研究）。
+_SAME_REPORT_GUIDANCE = (
+    "该报告对这两项研究都声明了"
+    "独立子研究（sample_scope.independence=independent）或归到同一研究后再合并。")
+
+#: D1-49(b)：409 恢复指引（前端按 detail.code 国际化，guidance 为默认文案）。
+_DEPENDENT_INPUTS_GUIDANCE = (
+    "把相互关联的报告归到同一项研究，或为相关效应登记 cluster/sample 效应设计后"
+    "改用依赖模型分析（dependent GLS / 多水平 REML）。")
+
+
+@app.exception_handler(analysis_mod.SameReportCrossStudyInputs)
+async def _same_report_cross_study_handler(
+        request: Request, exc: analysis_mod.SameReportCrossStudyInputs) -> JSONResponse:
+    """D1-49(a)：同一报告跨两个不同研究各贡献选中效应 → 结构化 409。
+
+    读路径（selected_effects 的各调用方）与写路径（POST /analysis/runs）共用；
+    params.pairs 逐对给出两条效应的 result_id、报告键与两个研究 id。同一份报告
+    对这两个研究都有 sample_scope.independence="independent" 声明时放行。
+    """
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "same_report_cross_study",
+        "params": {"pairs": exc.pairs, "guidance": _SAME_REPORT_GUIDANCE}}})
+
+
+@app.exception_handler(analysis_mod.DependentSynthesisInputs)
+async def _dependent_synthesis_inputs_handler(
+        request: Request, exc: analysis_mod.DependentSynthesisInputs) -> JSONResponse:
+    """标准独立综合输入守卫（D1-49b）→ 结构化 409（契约 detail.code + params）。
+
+    读路径（synthesize / leave-one-out / 敏感性等 selected_effects 调用方）
+    与写路径（POST /analysis/runs）共用同一映射；params.pairs 逐对给出两条
+    效应/报告/研究 id 与关系类型，params.guidance 给恢复指引。
+    """
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "dependent_inputs_undeclared",
+        "params": {"pairs": exc.pairs, "guidance": _DEPENDENT_INPUTS_GUIDANCE}}})
+
+
 # ---------------------------------------------------------------------------
 # 鉴权依赖与请求模型
 # ---------------------------------------------------------------------------
@@ -1098,10 +1138,18 @@ class CodingValueIn(BaseModel):
     value: str = Field(default="", max_length=4000)
 
 
+class StudyLinkIn(BaseModel):
+    report_id: str = Field(min_length=1, max_length=300)
+    role: Literal["primary", "supplementary", "other"] = "primary"
+    locator: str = Field(default="", max_length=500)
+    basis: str = Field(default="", max_length=2000)
+
+
 class StudyIn(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     label: str = Field(min_length=1, max_length=300)
     reports: list[str] = Field(min_length=1, max_length=100)
+    links: list[StudyLinkIn] | None = Field(default=None, max_length=100)
 
 
 class EffectIn(BaseModel):
@@ -1123,6 +1171,11 @@ class EffectIn(BaseModel):
 class EffectDirectionConfirmationIn(BaseModel):
     effect_direction: Literal["first_vs_second", "second_vs_first"]
     source_locator: str = Field(default="", max_length=500)
+
+
+class EffectSelectIn(BaseModel):
+    # D1-48：选择理由可选（旧前端不传照常工作）。
+    reason: str | None = Field(default=None, min_length=1, max_length=4000)
 
 
 class ArmEffectIn(BaseModel):
@@ -2629,6 +2682,156 @@ def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
     return _task_payload(info)
 
 
+def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
+                                   user: dict) -> set[str]:
+    """活动视图用的归档报告键（服务器模式下成员视角读属主库）。
+
+    IRL-1 B2/D1-32/F-E：归档标记只写属主库，团队成员的库永远空集——
+    成员视角必须按**属主库**的归档键过滤。读失败 = 未知：本函数抛
+    503 ``storage_unavailable``，绝不静默当作无归档（否则归档报告会被
+    放回一个仍可写入的活动视图）。
+
+    ``list_articles`` 与 ``coding_queue_ep`` 此前各有一段逐字相同的「解析
+    属主库 → 读归档键 → 译 503」；抽到此处后两个端点共用同一份口径
+    （纯重构：同样的 503 载荷、同样的 ``message_key``，行为不变）。
+    """
+    from coscreen import review_corrections as _corrections
+    try:
+        if _server_mode():
+            owner = collaboration_mod.get_owner(_collaboration_store(info),
+                                                task_id=info.task_id)
+            if owner is not None and owner["owner_user_id"] != user["user_id"]:
+                source = info.dir / (
+                    f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
+            else:
+                source = db
+        else:
+            source = db
+        return _corrections.archived_report_keys_for(source)
+    except (_corrections.ArchiveUnavailable,
+            collaboration_mod.OwnerUnavailableError) as exc:
+        # D1-76/复审应修 A：属主库自身不可解析（协作库损坏/锁忙、Owner 读取
+        # 失败——OwnerUnavailableError 是 CollaborationStoreCorruptError 的
+        # 父类）与归档表读失败同译：一律结构化 503 storage_unavailable，
+        # 文本 503 不再从这条路径漏出（读端点全部同形）。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
+
+
+def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
+                              snapshot_id: str, *, mode: str = "reviewer",
+                              ctx=None) -> dict:
+    """按 id 读冻结 PRISMA 快照（带权限与可重现性校验），绝不回退当前值。
+
+    * 快照不存在 / 模式不符 → 404 ``not_found``（team 快照只能配 ``mode=team``）；
+    * 快照行缺逐格（残缺/不可重现）→ 409 ``snapshot_expired``。
+
+    B4b-1 整改 R1：``mode`` 与 ``GET prisma-metrics`` 同一套约定；团队读门由
+    调用方在任何 404 之前执行（``prisma_task_metrics.require_team_read``），
+    本函数只管「该模式的快照存在且可重现」。权限沿用任务可见性
+    （``_task_or_404`` 已在调用点执行）；快照位于属主库，同一任务内可读。
+    """
+    from contextlib import closing
+
+    from coscreen import review_prisma_snapshots as _snapshots
+    from coscreen import review_workflow as _workflow
+
+    ctx = ctx or app.state.review_workflow.context(info.task_id, user)
+    try:
+        # 只读连接必须给 sqlite3.Row（快照读原语按列名取值）；_connect 的元组
+        # 行会在这里 TypeError。
+        with closing(_workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            frozen = _snapshots.load_snapshot(conn, snapshot_id)
+    except sqlite3.DatabaseError as exc:
+        logger.warning("冻结快照读取失败（降级 503）：%r", exc)
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+    if frozen is None or frozen.get("mode") != mode:
+        raise HTTPException(404, {"error_code": "not_found",
+                                  "message_key": "prisma_metrics.not_found",
+                                  "params": {"snapshot_id": snapshot_id},
+                                  "details": None,
+                                  "message": "快照不存在或不属于所请求的导出模式。"})
+    if not frozen.get("cells"):
+        raise HTTPException(409, {
+            "error_code": "snapshot_expired",
+            "message_key": "prisma_metrics.snapshot_expired",
+            "params": {"snapshot_id": snapshot_id},
+            "retryable": False,
+            "message": "该快照已不可重现，请选择仍可读取的历史版本或重新预览。"})
+    return frozen
+
+
+
+def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
+                          *, mode: str = "reviewer") -> dict:
+    """当前派生输出的版本 / 状态 / 问题 / 逐格（同一 ``summary`` 载荷，只调用一次）。
+
+    与 B4a ``GET prisma-metrics`` 同一判定与同一函数，因此导出的「实际版本」、
+    图形计数与指标页显示永远同源；未冻结/数据已变 → ``snapshot_id`` 为
+    ``None``（如实表示「当前派生」，不伪装成某份快照）。
+
+    R1：``mode`` 透传（team 任务配 team 口径）；**只**捕获环境读不到的两类
+    （``sqlite3.Error`` / ``OSError``）——标记失败不阻断导出，但编程错误必须
+    以 500 暴露、不被吞成「无版本」。额外容忍「该任务未登记到本 runtime」
+    这一既有直调用例的接缝（调用方只 patch ``_task_or_404``）：明细如实缺省。
+    """
+    from custom_backend import prisma_task_metrics as ptm
+
+    # S3（R2）：降级缝 fail-closed——``review_status`` 取不到时给显式的
+    # ``unknown``，让稿件/图形按草稿标注，而不是静默按「无标记」出数。
+    empty = {"snapshot_id": None, "review_status": "unknown", "issues": [],
+             "cells": None, "included_set_caliber": None}
+    try:
+        ctx = app.state.review_workflow.context(info.task_id, user)
+    except HTTPException as exc:
+        # 该任务在本 runtime 里不可解析（既有直调用例只 patch 了 _task_or_404、
+        # 任务目录未注册到 runtime）。非 404 照常透出；404 时退到**只读兜底
+        # ctx**（属主库 = 筛选员库）——这样仍能算出与接口同一份 cells/状态，
+        # 不把可算的情形误标 unknown（S3 的 fail-closed 只留给真正读不到）。
+        if exc.status_code != 404:
+            raise
+        logger.warning("状态探针退到只读兜底 ctx（runtime 未登记该任务）：%r", exc)
+        # 该接缝只存在于「调用方绕过 runtime、直接 patch _task_or_404」的既有
+        # 单测/直调里（生产上二者绑同一任务目录）；此处按旧口径出数并标 unknown
+        # 草稿，而**生产降级**（sqlite/OS 读不到）走 fail-closed 占位。
+        return {**empty, "legacy_fallback": True}
+    try:
+        payload = ptm.summary(ctx, mode, runtime=app.state.review_workflow)
+    except HTTPException:
+        raise
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("导出状态探针失败（%s: %s，如实置空）：%r",
+                       type(exc).__name__, exc, exc)
+        return empty
+    return {"snapshot_id": payload.get("snapshot_id"),
+            "review_status": payload.get("review_status"),
+            "issues": list(payload.get("issues") or []),
+            "cells": list(payload.get("cells") or []),
+            "included_set_caliber": payload.get("included_set_caliber")}
+
+
+def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
+                      stage2: bool = False) -> tuple[dict, bool]:
+    """写操作回执的进度（T1-F 小整改/D1-72）：归档键读得到 → 与 /progress
+    同口径排除已归档报告（总数与已完成同时排除）；**读失败不 503**——写
+    已经成功，回执必须如实报成功：按旧口径出快照，由调用方在进度块旁标注
+    ``archive_state_unknown: true``（读成功不带该字段，旧客户端零影响）。
+    返回 (progress, archive_state_unknown)。"""
+    from coscreen import review_corrections as _corrections
+    try:
+        _archived = _archived_report_keys_for_view(info, db, user)
+    except HTTPException:
+        # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
+        # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
+        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
+    if not _archived:
+        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), False
+    progress = (get_stage2_progress(db, exclude_keys=_archived) if stage2
+                else _corrections.get_progress_excluding(db, _archived))
+    return progress, False
+
+
 def _collaboration_store(info: tasks_mod.TaskInfo) -> Path:
     path = collaboration_mod.shared_store_path(info.dir)
     if not is_within(path, info.dir):
@@ -3768,8 +3971,11 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     except collaboration_mod.CollaborationStoreCorruptError:
         raise  # 全局处理器：desktop 409 修复指引 / server 503 fail-closed
     except collaboration_mod.OwnerUnavailableError as exc:
-        # R6-C6：读取失败绝不返回伪空表（统计清零）——503 重试语义
-        raise HTTPException(503, "任务参与者状态暂时无法确认，请稍后重试。") from exc
+        # R6-C6：读取失败绝不返回伪空表（统计清零）——503 重试语义。
+        # D1-76/复审应修 A：与本端点其余归档/属主读取路径同形，统一结构化信封。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
     accounts = [account for uid in ids
                 if (account := auth.get_user_by_id(uid)) is not None]
     user_ids = {account["username"]: account["id"] for account in accounts}
@@ -3781,10 +3987,20 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
         _ensure_owner_team_storage(info, user)
     # 冻结裁定（问题①）：只读仲裁会话汇总随行输出（member.arbitration.*；
     # 缺会话/缺映射 = 两阶段零值；绝不带队列条目/votes/筛选员姓名）。
-    members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
-                                 owner_db=_coding_owner_db(info),
-                                 collaboration_store=store,
-                                 arbitration_user_ids=user_ids)
+    # IRL-1 T1-F/D1-72：team-progress 与单人 /progress 同口径——属主库归档
+    # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
+    # 视角与属主视角都按属主库归档键排除，口径一致）。
+    from coscreen import review_corrections as _corrections
+    try:
+        members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
+                                     owner_db=_coding_owner_db(info),
+                                     collaboration_store=store,
+                                     arbitration_user_ids=user_ids)
+    except (_corrections.ArchiveUnavailable,
+            collaboration_mod.OwnerUnavailableError) as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
     grants = collaboration_mod.list_role_grants(store, actor_user_id=owner['owner_user_id'], task_id=info.task_id)
     # R2：属主读取前完成一次性回填（升级前 reconciler -> 开），再批量取开关；
     # 非 reconciler（含属主）恒为 True，不受该开关约束。回填只在属主请求时
@@ -4307,6 +4523,13 @@ def list_articles(
                               "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     db = _screener_db(info, screener or user["username"])
     articles = db_mod.list_articles(db, include_duplicates=include_duplicates)
+    # IRL-1 B2/D1-32/F-E：撤回最后来源并选择归档的报告移出活动视图（历史读取
+    # 仍经批次 occurrence 详情可用）。归档标记只写属主库，团队成员的库永远
+    # 空集——成员视角必须按**属主库**的归档键过滤。读失败 = 未知：返回可重试
+    # 503 storage_unavailable，绝不静默当作无归档（否则归档报告被放回）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        articles = [a for a in articles if a.zotero_key not in _archived]
     review = db_mod.title_duplicate_review_progress(db)
     return {"articles": [_article_dump(a) for a in articles], "total": len(articles),
             "title_review_pending": review["pending_groups"],
@@ -4412,6 +4635,8 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         if content_hash and content_hash not in key_by_hash:
             key_by_hash[content_hash] = article.zotero_key
         existing_by_key.setdefault(article.zotero_key, article)
+    # 同批兄弟：content_hash -> 已处理的本批条目（IRL-1 D1-1 同批顺序无关）
+    batch_by_hash: dict[str, object] = {}
     for article in incoming:
         if not article.raw.get("_generated_key"):
             continue
@@ -4426,17 +4651,29 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         )
         # r8 #9：content_hash 层（在 _record_id/_fallback_id 之后），带
         # CLI 同款首作者/年份门；不满足时视为未命中，落 base_key/后缀路径。
+        # IRL-1（D1-1）：生成键自动复用还须「类型相容且载体相容」。同题同
+        # 作者同年但 TY 不同（THES/JOUR）或期刊不同，只是**候选线索**，不再
+        # 复用键：给该行独立键并留下 identity 复核提示，由 prepare 转为
+        # awaiting_identity_review（不静默生成一份新报告）。
         hash_key = None
         if known_key is None:
             content_hash = str(getattr(article, "content_hash", "") or "")
             target = key_by_hash.get(content_hash) if content_hash else None
             if target is not None:
                 db_art = existing_by_key.get(target)
-                if db_art is not None and (
-                        _first_authors_compatible(article, db_art)
-                        and years_compatible(getattr(article, "year", None),
-                                             getattr(db_art, "year", None))):
-                    hash_key = target
+                if db_art is not None and _first_authors_compatible(article, db_art):
+                    from coscreen import review_identity as _identity  # noqa: PLC0415
+                    # 类型/载体/年份任一项可证冲突 → 不复用键，转人工复核。
+                    conflicts = _identity.publication_conflict_fields(article, db_art)
+                    if conflicts:
+                        raw["_identity_review_hint"] = {
+                            "key": target,
+                            "reason_codes": ["generated_key_publication_conflict"],
+                            "conflict_fields": conflicts,
+                        }
+                    elif years_compatible(getattr(article, "year", None),
+                                          getattr(db_art, "year", None)):
+                        hash_key = target
         identity = str(raw.get("_record_id") or "").strip() \
             or str(raw.get("_fallback_id") or "").strip()
         if known_key:
@@ -4446,6 +4683,19 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         elif base_key not in occupied:
             chosen = base_key
         else:
+            # IRL-1（D1-1/D1-2）：同批同内容但出版线索冲突（类型/载体/年份）
+            # 的兄弟行同样不得「静默生成新键」——记下复核提示，由 prepare
+            # 整组转为 awaiting_identity_review（组内有矛盾时整组待核）。
+            sibling = batch_by_hash.get(str(getattr(article, "content_hash", "") or ""))
+            if sibling is not None:
+                from coscreen import review_identity as _identity  # noqa: PLC0415
+                conflicts = _identity.publication_conflict_fields(article, sibling)
+                if conflicts:
+                    raw["_identity_review_hint"] = {
+                        "key": sibling.zotero_key,
+                        "reason_codes": ["generated_key_publication_conflict"],
+                        "conflict_fields": conflicts,
+                    }
             suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
             chosen = f"{base_key}-{suffix}"
             serial = 2
@@ -4456,6 +4706,9 @@ def _stabilize_generated_import_keys(existing: list, incoming: list) -> None:
         occupied.add(chosen)
         if identity:
             key_by_identity[identity] = chosen
+        content_hash = str(getattr(article, "content_hash", "") or "")
+        if content_hash:
+            batch_by_hash.setdefault(content_hash, article)
 
 
 def _title_review_groups(exact_survivors: list, incoming_keys: set,
@@ -4572,16 +4825,21 @@ def _count_title_groups_with_incoming(groups: list[list], incoming_keys: set) ->
 async def import_articles(
     task_id: str, file: UploadFile = File(...), job_id: str | None = Form(default=None),
     source_id: str | None = Form(default=None), screener: str | None = None,
+    search_run_id: str | None = Form(default=None),
+    hold_for_replacement: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
     return await app.state.review_imports.upload(task_id, user, [file], batch=False,
-        source_ids=[source_id] if source_id else None, job_id=job_id, screener=screener)
+        source_ids=[source_id] if source_id else None, job_id=job_id, screener=screener,
+        search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
 
 
 @app.post("/api/tasks/{task_id}/import-batch")
 async def import_articles_batch(
     task_id: str, files: list[UploadFile] = File(...), job_id: str | None = Form(default=None),
     source_ids: str | None = Form(default=None), screener: str | None = None,
+    search_run_id: str | None = Form(default=None),
+    hold_for_replacement: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
     try:
@@ -4591,7 +4849,8 @@ async def import_articles_batch(
     if selected_sources is not None and not isinstance(selected_sources, list):
         raise HTTPException(400, "source_ids must be a JSON array aligned with files.")
     return await app.state.review_imports.upload(task_id, user, files, batch=True,
-        source_ids=selected_sources, job_id=job_id, screener=screener)
+        source_ids=selected_sources, job_id=job_id, screener=screener,
+        search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
 
 
 @app.get("/api/tasks/{task_id}/import-progress/{job_id}")
@@ -4644,9 +4903,15 @@ def decide_title_duplicate_review(
     if not found:
         raise _bad("标题候选组不存在。", 404)
     tasks_mod.touch_task(info.task_id, DATA_DIR)
-    return {"progress": db_mod.title_duplicate_review_progress(db),
-            "screening": db_mod.get_progress(db),
-            "undo_available": db_mod.title_duplicate_undo_available(db, user["username"])}
+    # T1-F 小整改/D1-72：裁决回执的 screening 与 /progress 同口径；读失败
+    # 不 503（写已成功），按旧口径快照 + archive_state_unknown。
+    _screening, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"progress": db_mod.title_duplicate_review_progress(db),
+                "screening": _screening,
+                "undo_available": db_mod.title_duplicate_undo_available(db, user["username"])}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
+    return _payload
 
 
 @app.post("/api/tasks/{task_id}/title-duplicate-undo")
@@ -4662,8 +4927,13 @@ def undo_title_duplicate_review(
     if not restored:
         raise _bad("没有可撤销的人工核验操作。", 404)
     tasks_mod.touch_task(info.task_id, DATA_DIR)
-    return {"progress": db_mod.title_duplicate_review_progress(db),
-            "screening": db_mod.get_progress(db)}
+    # T1-F 小整改/D1-72：撤销回执同裁决口径。
+    _screening, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"progress": db_mod.title_duplicate_review_progress(db),
+                "screening": _screening}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/title-duplicate-reviews/export")
@@ -4732,7 +5002,11 @@ def list_import_history(
     if ctx.owner is not None:
         with closing(review_workflow.connect(ctx.owner_db, read_only=True)) as conn:
             if review_workflow.has_table(conn, "workflow_import_batches"):
-                pending_import_records = conn.execute("SELECT COUNT(*) FROM workflow_source_records WHERE state='staged'").fetchone()[0]
+                pending_import_records = conn.execute(
+                    "SELECT COUNT(*) FROM workflow_source_records r WHERE r.state='staged' "
+                    "AND NOT EXISTS(SELECT 1 FROM workflow_import_members m "
+                    "JOIN workflow_import_batches b ON b.id=m.batch_id "
+                    "WHERE m.record_id=r.id AND b.import_type='recovery')").fetchone()[0]
                 for item in imports:
                     bid = item["result"].get("batch_id")
                     if bid:
@@ -4745,6 +5019,71 @@ def list_import_history(
                         except KeyError:
                             item["result"].update(status="failed", screening_ready=False)
     return {"imports": imports, "next_offset": next_offset, "pending_import_records": pending_import_records}
+
+
+def _import_original_removed(info, user: dict, import_ref: str, file_index: int) -> bool:
+    """下载 410 判据：该文件的原件已被更正清理，或旧版本归档本就缺失。
+
+    ``import_ref`` 既可能是工作流批次 id，也可能是独立历史库的导入 id
+    （既有下载路径的历史命名沿用后者）。只按服务端文件定位，不借文件名
+    推定归属；读失败按「不可判定」返回 False，保持既有 404 行为。
+    """
+    from contextlib import closing as _closing
+    from coscreen import review_workflow as _workflow
+    try:
+        ctx = app.state.review_workflow.context(info.task_id, user)
+    except HTTPException:
+        return False
+    if ctx.owner is None:
+        return False
+    batch_id, history_ref = import_ref, import_ref
+    try:
+        with _closing(_workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            row = conn.execute(
+                "SELECT id,history_id FROM workflow_import_batches WHERE id=? OR history_id=?",
+                (import_ref, import_ref)).fetchone()
+            if row is not None:
+                batch_id, history_ref = row[0], row[1]
+            state = conn.execute(
+                "SELECT m.archive_state FROM workflow_import_file_meta m "
+                "WHERE m.batch_id=? AND m.file_index=?", (batch_id, file_index)).fetchone()
+            located = state is not None or conn.execute(
+                "SELECT 1 FROM workflow_import_files WHERE batch_id=? AND file_index=?",
+                (batch_id, file_index)).fetchone() is not None
+    except Exception:  # noqa: BLE001 - 判据不可得时退回既有 404
+        return False
+    if state is not None and state[0] in ("removed", "cleanup_pending", "missing"):
+        return True
+    # 工作流侧确实登记了这个文件、独立历史库里却已没有载荷（旧版修剪）。
+    return located and _history_payload_missing(info, history_ref, file_index)
+
+
+def _history_payload_missing(info, import_id: str, file_index: int) -> bool:
+    """历史库里该 file 的载荷是否已不可用（D1-68/NF-5 口径统一）。
+
+    判据与历史 id 下载路径（``import_history.get_import_file``）**同一口径**：
+    只按**显式** ``archive_state`` 判（非 ``available`` 即已清理/缺失）或历史
+    行确实不存在；**不按字节长度**判。0 字节但未标记的行是「本来就存了空载荷」
+    的历史样例，两条路径都照原样返回（上传层本就拒空文件，此分支只为不误伤
+    直呼存储层造出的合法零字节行）。
+
+    读失败按「不可判定」返回 False，保持既有 404 行为。
+    """
+    from contextlib import closing as _closing
+    path = _import_history_db(info)
+    if not path.is_file():
+        return False
+    try:
+        with _closing(import_history_mod._connect(path)) as conn:
+            payload = conn.execute(
+                "SELECT content IS NULL, archive_state FROM import_files "
+                "WHERE import_id=? AND file_index=?",
+                (import_id, file_index)).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    if payload is None:
+        return True
+    return bool(payload[0]) or (payload[1] or "available") != "available"
 
 
 @app.get("/api/tasks/{task_id}/import-history/{batch_id}/files/{file_id}")
@@ -4760,6 +5099,11 @@ def download_import_file(
         _import_history_db(info), task_id=task_id,
         screener=screener or user["username"], import_id=batch_id, file_index=file_id,
     )
+    if found is None and _import_original_removed(info, user, batch_id, file_id):
+        # IRL-1 B2（C07）：原件已被更正命令清理、或旧版本归档本就缺失——
+        # 如实返回 410，不伪装成 404、也不静默当作可下载。
+        raise HTTPException(410, {"code": "original_removed", "params": {
+            "batch_id": batch_id, "file_id": file_id}})
     if found is None:
         raise _bad("导入原文件不存在。", 404)
     filename, content = found
@@ -4778,10 +5122,27 @@ def download_import_file(
 def progress(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
+    # IRL-1 T1-F/D1-72：活动视图口径——已归档报告（review_correction_report_archive）
+    # 不计入任何当前数字；总数与已完成**同时**排除（不得出现 screened>total、
+    # 「剩余 N 而队列为空」）。归档键按属主库读（成员视角同口径），读失败由
+    # _archived_report_keys_for_view 抛 503 storage_unavailable，绝不静默放行。
+    # 无归档键（空集）保持旧调用形状：行为逐字节不变。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        from coscreen import review_corrections as _corrections
+        stage1 = _corrections.get_progress_excluding(db, _archived)
+        stage2 = get_stage2_progress(db, exclude_keys=_archived)
+        _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
+        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
+                                            queue=_queue)
+    else:
+        stage1 = db_mod.get_progress(db)
+        stage2 = get_stage2_progress(db)
+        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
     return {
-        "stage1": db_mod.get_progress(db),
-        "stage2": get_stage2_progress(db),
-        "coding": coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db),
+        "stage1": stage1,
+        "stage2": stage2,
+        "coding": coding,
         # 只读软判定：被关成员的筛选页据此渲染引导文案；读取永不因该开关被拦。
         "screening_enabled": _screening_allowed_for_read(info, user),
     }
@@ -4906,11 +5267,16 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
                 raise pilot_screening_api.enforce_error(blocked_set)
             _save_decision_checked(db, body, db_mod.save_decision, trace_context=_trace_context(info, user))
     tasks_mod.touch_task(info.task_id, DATA_DIR)
+    # T1-F 小整改/D1-72：写回执进度与 /progress 同口径排除已归档报告；归档
+    # 键读失败时写已成功、不得 503——按旧口径快照 + archive_state_unknown。
+    _progress, _arch_unknown = _receipt_progress(info, db, user)
+    _payload = {"saved": True, "progress": _progress}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
     if member_headers:
         # S3（P15 信封头透传）：真实 HTTP 响应携带回执/幂等头。
-        return JSONResponse({"saved": True, "progress": db_mod.get_progress(db)},
-                            headers=member_headers)
-    return {"saved": True, "progress": db_mod.get_progress(db)}
+        return JSONResponse(_payload, headers=member_headers)
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
@@ -4967,10 +5333,14 @@ def save_stage2_decision(task_id: str, body: DecisionIn, screener: str | None = 
             runtime.check_maybe(workflow, "fulltext", body.decision)
             _save_decision_checked(db, body, save_stage2, trace_context=_trace_context(info, user))
     tasks_mod.touch_task(info.task_id, DATA_DIR)
+    # T1-F 小整改/D1-72：复筛写回执同初筛口径（stage2 版）。
+    _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=True)
+    _payload = {"saved": True, "progress": _progress}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
     if member_headers:
-        return JSONResponse({"saved": True, "progress": get_stage2_progress(db)},
-                            headers=member_headers)
-    return {"saved": True, "progress": get_stage2_progress(db)}
+        return JSONResponse(_payload, headers=member_headers)
+    return _payload
 
 
 @app.get("/api/tasks/{task_id}/stage2/queue")
@@ -4985,6 +5355,11 @@ def stage2_queue_ep(task_id: str, screener: str | None = None,
     screener_name = screener or user["username"]
     db = _screener_db(info, screener_name)
     keys = stage2_queue(db, mode="own")
+    # IRL-1 T1-F/D1-72：旧复筛队列端点同口径——已归档报告移出队列（total 同步
+    # 缩小）；归档键读失败由辅助抛 503 storage_unavailable。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        keys = [k for k in keys if k not in _archived]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
     settings = _load_al_settings(info, screener_name)
     if settings["strategy"] == _CLUSTER_STRATEGY and len(keys) > 1:
@@ -5360,7 +5735,13 @@ def export_matrix_ep(task_id: str, screener: str | None = None,
         # 复审 r2：ProgrammingError（调用写法缺陷）不吞——仲裁先例口径
         # （screening_arbitration.py:498/:520），缺陷照常上抛。
         db = _screener_db(info, screener or user["username"])
-        data = _run_export(lambda out: export_coding_matrix(db, out), ".csv")
+        # IRL-1 T1-F/D1-72：编码矩阵导出走活动视图口径——归档报告（含其编码
+        # 值）不导出；归档键读失败由辅助抛 503。exclude_keys 缺省 None = 库级
+        # 旧行为；已冻结快照/历史导出不受影响。
+        _archived = _archived_report_keys_for_view(info, db, user)
+        data = _run_export(
+            lambda out: export_coding_matrix(db, out, exclude_keys=_archived or None),
+            ".csv")
     except sqlite3.ProgrammingError:
         raise
     except sqlite3.DatabaseError as exc:
@@ -5379,8 +5760,13 @@ def export_ris_ep(
 ) -> Response:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
+    # IRL-1 T1-F 二轮/D1-72：题录导出是当前导出——归档报告不导出；归档键读
+    # 失败同 /export/matrix（辅助抛结构化 503）。
+    _archived = _archived_report_keys_for_view(info, db, user)
     data = _run_export(
-        lambda out: export_articles_ris(db, out, decision_filter=decision, decision_source=source),
+        lambda out: export_articles_ris(db, out, decision_filter=decision,
+                                        decision_source=source,
+                                        exclude_keys=_archived or None),
         ".ris",
     )
     return _file_response(data, "application/x-research-info-systems; charset=utf-8", "included.ris")
@@ -5391,7 +5777,12 @@ def export_highlights_ep(task_id: str, screener: str | None = None,
                          user: dict = Depends(require_user)) -> Response:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    data = _run_export(lambda out: export_highlights_markdown(db, out), ".md")
+    # IRL-1 T1-F 二轮/D1-72：高亮导出是当前导出——归档报告（含高亮原文）不
+    # 导出；归档键读失败同 /export/matrix（辅助抛结构化 503）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    data = _run_export(lambda out: export_highlights_markdown(db, out,
+                                                              exclude_keys=_archived or None),
+                       ".md")
     return _file_response(data, "text/markdown; charset=utf-8", "highlights.md")
 
 
@@ -6031,12 +6422,25 @@ def coding_queue_ep(task_id: str, screener: str | None = None,
         keys = coding_mod.coding_queue(db)
     except ValueError as exc:
         raise _bad(str(exc)) from exc
+    # IRL-1 T1-D2/D1-68：已归档报告同样是本队列的活动视图排除项（与
+    # /articles、各 work-queue 同口径）。归档标记只写属主库，团队成员的库
+    # 永远空集——成员视角必须读**属主库**的归档键。读失败 = 未知：返回可
+    # 重试 503 storage_unavailable，绝不静默当作无归档（否则归档报告会被
+    # 放回一个仍可写入的编码队列）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        keys = [k for k in keys if k not in _archived]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
     items = [
         {"zotero_key": k, "title": by_key[k].title, "year": by_key[k].year}
         for k in keys if k in by_key
     ]
-    return {"queue": items, "total": len(items), "progress": coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)}
+    # 进度与队列同口径：把已过滤的键集交给 coding_progress（否则
+    # progress.total 仍把归档报告算在队列里）。
+    return {"queue": items, "total": len(items),
+            "progress": coding_mod.coding_progress(
+                db, owner_db=_coding_owner_db(info) or db,
+                queue=[k for k in keys if k in by_key])}
 
 
 @app.get("/api/tasks/{task_id}/coding/scheme")
@@ -6102,19 +6506,63 @@ def analysis_effect_estimators(user: dict = Depends(require_user)) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/analysis/studies")
-def analysis_studies(task_id: str, user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    return {"studies": analysis_mod.list_studies(db)}
+def analysis_studies(task_id: str,
+                     scope: Literal["personal", "shared"] = Query(default="personal"),
+                     include_archived: bool = Query(default=False),
+                     user: dict = Depends(require_user)) -> dict:
+    # D1-8/D1-46：scope=shared 读属主库（团队共享图，成员须当前 reconciler），
+    # personal 读本人筛选库；单人/legacy 任务两者指向同一文件，返回同一图。
+    # 归档报告按 include_archived 过滤（reports[] 恒为在用报告）。
+    from contextlib import closing
+    from coscreen import review_corrections as corrections
+    from coscreen import review_workflow as workflow_mod
+    ctx = app.state.review_workflow.context(task_id, user)
+    owner_db = _coding_owner_db(ctx.info)
+    if scope == "shared" and owner_db is not None and owner_db != ctx.actor_db:
+        if _coding_authorize(ctx.info, user, "coding:read_all") is not True:
+            raise HTTPException(403, "Task access denied.")
+        db = owner_db
+    else:
+        db = ctx.actor_db
+    with closing(db_mod._connect(db)) as conn:
+        if workflow_mod.has_table(conn, "workflow_state"):
+            token = corrections.context_version(conn, ctx.info.dir, owner_db or db)["token"]
+        else:
+            # D1-60：库里没有工作流状态表（legacy/未迁移库）→ 如实给 null
+            # （此库没有版本追踪），不得 500、不得给静默空串。
+            token = None
+    try:
+        studies = analysis_mod.list_studies(db, include_archived=include_archived)
+    except corrections.ArchiveUnavailable as exc:
+        # D1-32「失败即关闭」：归档键读失败是**未知**，不是「没有归档」——
+        # 必须译成可重试 503，绝不把归档报告当成在用报告返回。
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+    return {"context_version": token, "scope": scope, "studies": studies}
 
 
 @app.post("/api/tasks/{task_id}/analysis/studies")
 def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(require_user)) -> dict:
+    from coscreen import review_corrections as corrections
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
-        analysis_mod.save_study(db, body.id, body.label, body.reports)
+        analysis_mod.save_study(
+            db, body.id, body.label, body.reports,
+            links=[item.model_dump() for item in body.links] if body.links else None)
+    except report_links_mod.ReviewReportsUpgradeError as exc:
+        # D1-51：库需升级但升级失败 → 结构化 503；绝不退回旧 SQL 静默成功。
+        # N-3：layout_conflict 须人工移除冲突对象，不可自动恢复 → 不可重试。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {"reason": exc.code},
+                                  "retryable": exc.code != report_links_mod.REASON_LAYOUT_CONFLICT}) from exc
     except ValueError as exc:
         raise _bad(exc) from exc
-    return {"studies": analysis_mod.list_studies(db)}
+    try:
+        return {"studies": analysis_mod.list_studies(db)}
+    except corrections.ArchiveUnavailable as exc:
+        # 保存已成功；读回态失败同样是「未知」——503 可重试，不让调用方
+        # 误以为研究图为空（D1-32 同一口径）。
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
 
 
 @app.get("/api/tasks/{task_id}/analysis/summary")
@@ -6162,10 +6610,14 @@ def analysis_effect_versions(task_id: str, result_ids: list[int] = Query(),
 
 @app.post("/api/tasks/{task_id}/analysis/effects/{result_id}/select")
 def analysis_select_effect(task_id: str, result_id: int,
+                           body: EffectSelectIn | None = None,
                            user: dict = Depends(require_user)) -> dict:
+    # D1-48：reason 可选（旧前端不传 body 照常工作）；chosen_by 由服务端记录操作者。
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
-        analysis_mod.select_effect(db, result_id)
+        analysis_mod.select_effect(db, result_id,
+                                   reason=body.reason if body is not None else None,
+                                   chosen_by=user["username"])
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"effects": analysis_mod.list_effects(db)}
@@ -6439,24 +6891,76 @@ def _saved_synthesis_run(task_id: str, db, run_id: str, requested: dict) -> dict
     return run
 
 
+def _guard_relations(info: tasks_mod.TaskInfo, db: Path) -> dict | None:
+    """D1-59：综合输入守卫的关系来源固定为属主库。
+
+    ``report_evidence_state``（个人行 actor=<用户> 与共享行 actor='*'）一律存
+    放在属主库（custom_backend/report_evidence_api.py 只连 ctx.owner_db；
+    legacy 无属主记录时 WorkflowContext 的 owner_db 也取 actor_db 兜底）——
+    团队任务里成员自己的筛选员库读不到共享裁决，守卫必须改从属主库取关系，
+    与效应/运行存放在哪个筛选员库无关。这里只读（mode=ro：不建库、零写入）
+    算出关系索引，由各分析端点经 keyword-only ``relation_index`` 传给库层；
+    库层不传时沿用「从传入连接算」的旧行为（向后兼容）。属主库不存在时返回
+    None（尚无任何关系可读）；索引同时供读响应明示 relations_unreadable
+    warn（D1-58，见 relation_index_issues）。
+    """
+    from contextlib import closing
+
+    from coscreen import review_workflow
+
+    owner = collaboration_mod.get_owner(_collaboration_store(info), task_id=info.task_id)
+    if owner is None:
+        owner_db = db  # legacy（无属主记录）：筛选库即属主库（WorkflowContext 同口径）
+    else:
+        owner_db = _screener_db(info, str(owner["owner_username"]), ensure=False)
+    if not Path(owner_db).is_file():
+        return None
+    with closing(review_workflow.connect(owner_db, read_only=True)) as conn:
+        return analysis_mod.report_relation_index(conn)
+
+
+def _run_review_fields(run: dict) -> dict:
+    """冻结回放的复核状态附加字段（D1-75 / D2-29，只读，旧客户端零影响）。
+
+    ``analysis_storage.load_analysis_run`` 直接返回 ``review_status`` /
+    ``review_reason`` / ``review_marked_at``；旧路径缺这些键时按「无待复核」
+    给 ``current``。读复核状态表出错时它给 ``current`` + ``review_status_unknown``
+    ——「未知」不能当成「确认有效」，这里如实改标 ``unknown`` 并保留该标记。
+    """
+    if run.get("review_status_unknown"):
+        return {"review_status": "unknown", "review_reason": None,
+                "review_marked_at": None, "review_status_unknown": True}
+    return {"review_status": run.get("review_status") or "current",
+            "review_reason": run.get("review_reason") or None,
+            "review_marked_at": run.get("review_marked_at") or None}
+
+
 @app.get("/api/tasks/{task_id}/analysis/synthesis")
 def analysis_synthesis(task_id: str, comparison: str, outcome: str, timepoint: str,
                        measure: str, model: str, ci_method: str, run_id: str | None = None,
                        user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
     if run_id is not None:
         # 只读回放：给出 run_id 时直接返回保存结果，不重算；范围不符即 409。
+        # 回放先于读关系索引（D1-75）：冻结回放是读历史，不受当前关系状态影响。
         run = _saved_synthesis_run(task_id, db, run_id, {
             "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
             "measure": measure, "model": model, "ci_method": ci_method})
         result = dict(run["result"])
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        result.update(_run_review_fields(run))
         return result
+    relations = _guard_relations(info, db)
     try:
-        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+        result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method,
+                                         relation_index=relations)
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        issues = analysis_mod.relation_index_issues(relations or {})
+        if issues:
+            result["issues"] = issues  # D1-58：行损坏 → 依赖检查未能完整执行，读响应明示
         return result
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -6469,10 +6973,12 @@ def analysis_create_run(task_id: str, body: SynthesisRunIn,
     from coscreen.analysis_storage import create_synthesis_run
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         specification = body.model_dump(exclude={"coding_freeze_id"})
         freeze = _run_coding_freeze(info, user, body.coding_freeze_id)
-        return create_synthesis_run(db, specification, task_id, freeze)
+        return create_synthesis_run(db, specification, task_id, freeze,
+                                    relation_index=relations)
     except ValueError as exc:
         raise HTTPException(400, {"error_code": "analysis_invalid_spec",
                                   "message_key": "analysis.invalid_spec", "params": {},
@@ -6652,7 +7158,8 @@ def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timep
                               format: str = Query(pattern="^(docx|pptx|tex)$"),
                               run_id: str | None = None,
                               user: dict = Depends(require_user)) -> Response:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
     if run_id is not None:
         # 只读回放：结果与来源标签都取自保存运行，不重算、不按当前库补历史。
         # 快照没有保存研究显示名，故以 study_id 作标签（不借用当前标题）。
@@ -6682,9 +7189,12 @@ def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timep
             })
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
+        result.update(_run_review_fields(run))
     else:
+        relations = _guard_relations(info, db)
         try:
-            result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method)
+            result = analysis_mod.synthesize(db, comparison, outcome, timepoint, measure, model, ci_method,
+                                             relation_index=relations)
             from custom_backend.heterogeneity_view import heterogeneity_intervals
             result["heterogeneity_intervals"] = heterogeneity_intervals(result)
         except ValueError as exc:
@@ -6737,7 +7247,9 @@ def analysis_binary_pooling(task_id: str, comparison: str, outcome: str, timepoi
     if method not in {"mh", "peto"} or measure not in {"RR", "OR", "RD"} or \
        (method == "peto" and measure != "OR"):
         raise _bad("MH supports RR, OR or RD; Peto supports OR only")
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     from coscreen.binary_arm_data import list_binary_arms
     chosen = (comparison, outcome, timepoint)
     raw_rows = [row for row in list_binary_arms(db)
@@ -6745,7 +7257,7 @@ def analysis_binary_pooling(task_id: str, comparison: str, outcome: str, timepoi
     rows_by_study = {row["study_id"]: {**row, "input_data": row["arms"], "entry_method": "binary arms"}
                      for row in raw_rows}
     try:
-        selected_rows = analysis_mod.selected_effects(db, *chosen)
+        selected_rows = analysis_mod.selected_effects(db, *chosen, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     for row in selected_rows:
@@ -6963,10 +7475,13 @@ def analysis_multilevel_random_intercept(task_id: str, body: MultilevelRandomIn,
 def analysis_leave_one_out(task_id: str, comparison: str, outcome: str, timepoint: str,
                            measure: str, model: str, ci_method: str,
                            user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         return {"results": analysis_mod.leave_one_out(db, comparison, outcome, timepoint,
-                                                      measure, model, ci_method)}
+                                                      measure, model, ci_method,
+                                                      relation_index=relations)}
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -6977,9 +7492,12 @@ def analysis_influence(task_id: str, comparison: str, outcome: str, timepoint: s
                        user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.influence_diagnostics import influence_diagnostics
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = {"model": model, "measure": measure,
                   "results": influence_diagnostics(rows, measure, model),
                   "method_sources": [
@@ -7007,10 +7525,13 @@ def analysis_bayesian_normal_meta(task_id: str, body: BayesianNormalMetaIn,
                                   user: dict = Depends(require_user),
                                   format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.bayesian_normal_meta import fit_bayesian_normal_meta
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+                                             body.timepoint, body.measure,
+                                             relation_index=relations)
         result = fit_bayesian_normal_meta(rows, mu_prior_mean=body.mu_prior_mean,
                                           mu_prior_sd=body.mu_prior_sd,
                                           tau_prior_scale=body.tau_prior_scale)
@@ -7043,9 +7564,12 @@ def analysis_tau2_profile_interval(task_id: str, comparison: str, outcome: str,
                                    user: dict = Depends(require_user),
                                    format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.tau_profile_interval import profile_likelihood_tau2_interval
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         effects = [math.log(row["estimate"]) if measure in analysis_mod.RATIOS else row["estimate"]
                    for row in rows]
         result = profile_likelihood_tau2_interval(effects, [row["se"] ** 2 for row in rows])
@@ -7084,7 +7608,9 @@ def analysis_advanced(task_id: str, method: str, comparison: str, outcome: str,
                "cumulative": advanced_mod.cumulative}
     if method not in methods:
         raise _bad("unknown advanced analysis method")
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     args = (db, comparison, outcome, timepoint, measure)
     try:
         if method in {"subgroup", "meta-regression", "cumulative"}:
@@ -7100,7 +7626,7 @@ def analysis_advanced(task_id: str, method: str, comparison: str, outcome: str,
             if model not in {"fixed", "random", "random_pm", "random_reml"}:
                 raise ValueError("unsupported cumulative synthesis model")
             args += (model,)
-        return methods[method](*args)
+        return methods[method](*args, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -7111,9 +7637,12 @@ def analysis_publication_bias(task_id: str, comparison: str, outcome: str, timep
                               format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.publication_bias import diagnose_publication_bias
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = diagnose_publication_bias(rows, measure, method)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7142,9 +7671,12 @@ def analysis_publication_bias(task_id: str, comparison: str, outcome: str, timep
 def analysis_orwin(task_id: str, body: OrwinIn, user: dict = Depends(require_user),
                    format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.orwin_fail_safe import calculate_orwin_fail_safe
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
         result = calculate_orwin_fail_safe(rows, body.measure, body.target_effect, body.missing_effect)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7168,9 +7700,12 @@ def analysis_orwin(task_id: str, body: OrwinIn, user: dict = Depends(require_use
 @app.post("/api/tasks/{task_id}/analysis/publication-bias/trim-fill")
 def analysis_trim_fill(task_id: str, body: TrimFillIn, user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
         if body.estimator == "L0" and body.pooling_method == "FE":
             from coscreen.trim_fill import trim_and_fill
             result = trim_and_fill(rows, body.measure, body.side)
@@ -7202,9 +7737,12 @@ def analysis_pet_peese(task_id: str, comparison: str, outcome: str, timepoint: s
                        measure: str, user: dict = Depends(require_user),
                        format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.pet_peese import diagnose_pet_peese
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint, measure,
+                                             relation_index=relations)
         result = diagnose_pet_peese(rows, measure)
     except ValueError as exc:
         raise _bad(exc) from exc
@@ -7235,13 +7773,16 @@ def analysis_meta_regression_multiple(task_id: str, body: MultiMetaRegressionIn,
                                       format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.meta_regression_model import fit_meta_regression
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     dims = {dim["id"]: dim for dim in coding_mod.list_dimensions(db)}
     ids = [item.dimension_id for item in body.moderators]
     if len(set(ids)) != len(ids) or any(dim_id not in dims for dim_id in ids):
         raise _bad("moderator dimensions must be distinct and exist in this task")
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure)
+        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome, body.timepoint, body.measure,
+                                             relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     if body.vcov_type is None:
@@ -7314,9 +7855,12 @@ def analysis_meta_regression_multiple(task_id: str, body: MultiMetaRegressionIn,
 @app.get("/api/tasks/{task_id}/analysis/network")
 def analysis_network(task_id: str, outcome: str, timepoint: str, measure: str,
                      reference: str, user: dict = Depends(require_user)) -> dict:
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        return network_mod.synthesize(db, outcome, timepoint, measure, reference)
+        return network_mod.synthesize(db, outcome, timepoint, measure, reference,
+                                      relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
 
@@ -7894,11 +8438,13 @@ def analysis_rob_sensitivity(task_id: str, body: RobSensitivityIn,
                              user: dict = Depends(require_user),
                              format: str | None = Query(default=None, pattern="^(docx|pptx|csv|tex)$")) -> dict:
     from coscreen.rob_sensitivity import analyze
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
         result = analyze(db, body.comparison, body.outcome, body.timepoint, body.measure,
                          body.framework, user["username"], body.exclude_judgements,
-                         body.model, body.ci_method)
+                         body.model, body.ci_method, relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     result['method_sources'] = [
@@ -7907,7 +8453,8 @@ def analysis_rob_sensitivity(task_id: str, body: RobSensitivityIn,
     if format:
         from custom_backend.analysis_audit_report import audit_response
         rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+                                             body.timepoint, body.measure,
+                                             relation_index=relations)
         table = dict(title='Risk-of-bias exclusion sensitivity',
                      columns=['Analysis', 'Studies', 'Pooled', '95% CI low', '95% CI high', 'Excluded study IDs'],
                      rows=[[label, item['n_studies'], item['pooled'], item['ci_low'], item['ci_high'],
@@ -8447,10 +8994,22 @@ def analysis_sensitivity_view(task_id: str, body: SensitivityViewIn,
     只读：仅读取 selected_effects，不产生任何写库副作用。"""
     from coscreen.sensitivity_view import sensitivity_view
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
-                                             body.timepoint, body.measure)
+        try:
+            rows = analysis_mod.selected_effects(db, body.comparison, body.outcome,
+                                                 body.timepoint, body.measure,
+                                                 relation_index=relations)
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：派生视图按节降级——该视图只有这一节，守卫命中不给整
+            # 端点 409：返回 200 + 待复核标记（矩阵不可算，cells 为空）。
+            return {"review_required": True,
+                    "review_reason": ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）"),
+                    "comparison": body.comparison, "outcome": body.outcome,
+                    "timepoint": body.timepoint, "measure": body.measure,
+                    "cells": [], "k": 0}
         if body.bootstrap_n is not None and body.bootstrap_interval_type is None:
             raise ValueError("Choose percentile or basic bootstrap intervals")
         if body.bootstrap_n is None and body.bootstrap_interval_type is not None:
@@ -8677,6 +9236,10 @@ register_review_import_routes(app, require_user, parse_upload=_parse_upload_to_a
     title_groups=_title_review_groups, history_path=_import_history_db,
     touch=lambda info: tasks_mod.touch_task(info.task_id, DATA_DIR, throttle=0))
 
+from custom_backend.review_corrections_api import register_review_corrections_routes
+
+register_review_corrections_routes(app, require_user, _task_or_404)
+
 
 register_workspace_undo_routes(app, require_user, _task_or_404, _screener_db, _trace_context, DATA_DIR,
                                member_mutate_notified=_member_mutate_notified,
@@ -8851,7 +9414,11 @@ register_task_package_routes(app, require_user, _task_or_404, _task_visible_to,
 from custom_backend.tables_api import register_tables_routes
 register_tables_routes(app, require_user, _task_or_404, _task_visible_to, _screener_db,
                        SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, _arbitration_store,
-                       _arbitration_read_store)
+                       _arbitration_read_store, _guard_relations)
+
+# IRL-1 B4b-1：正文图形的同快照出口（SVG/PNG/PDF + X-ReviewFlow-Snapshot-Id）。
+from custom_backend.figure_exports import register_figure_routes
+register_figure_routes(app, require_user, _task_or_404, _screener_db)
 
 # 2.1.5 W9：撤稿/更正关注（Crossref works 的 update-to/updated-by；显式手动
 # 触发、分批游标、两表落协作库可加幂等、出站仅配置的 Crossref base）。
@@ -8868,16 +9435,19 @@ for module_name, register_name, dependencies in [
       _team_trace_clear_entry, _team_trace_write_guard_entry)),
     ("study_intervals", "register_study_interval_routes", (app, require_user, _task_or_404)),
     ("nnt_view", "register_nnt_routes", (app, require_user, _task_or_404)),
-    ("rosenberg_view", "register_rosenberg_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("rosenberg_view", "register_rosenberg_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                     _guard_relations)),
     ("peters_view", "register_peters_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("network_ranking_view", "register_network_ranking_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
-    ("subgroup_view", "register_subgroup_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("subgroup_view", "register_subgroup_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                   _guard_relations)),
     ("paired_binary_entry", "register_paired_binary_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("summary_stats_entry", "register_summary_stats_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("survival_summary_entry", "register_survival_summary_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("dta_exploratory_lr", "register_dta_exploratory_lr_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("dose_arm_entry", "register_dose_arm_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
-    ("bayesian_robust_view", "register_bayesian_robust_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
+    ("bayesian_robust_view", "register_bayesian_robust_routes", (app, require_user, _task_or_404, _screener_db, _bad,
+                                                                 _guard_relations)),
     ("ipd_extended_view", "register_ipd_extended_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("coding_consensus_api", "register_coding_consensus_routes",
      (app, require_user, _task_or_404, _collaboration_store, _coding_authorize,
@@ -9043,25 +9613,71 @@ def get_evidence_map(
     x: EvidenceMapDimension = Query(description="X 轴维度（行标签）"),
     y: EvidenceMapDimension = Query(description="Y 轴维度（列标签，须不同于 x）"),
     clusters: int = Query(default=8, ge=1, le=64, description="TF-IDF 主题聚类数"),
+    snapshot_id: str | None = Query(default=None, max_length=128),
+    mode: Literal["reviewer", "team"] = Query(default="reviewer"),
     user: dict = Depends(require_user),
 ) -> dict:
     """生成证据地图数据（规格 §6.3；纯本地计算，不联网、不写库）。
 
-    文献取当前筛选员库（重复条目已按 is_duplicate_of 过滤）。返回
-    {"matrix", "x_labels", "y_labels", "clusters", "gaps"}：matrix[i][j] 为
+    B4b-1 / D1-72：证据地图是**当前分析类输出**，文献取**纳入集合**（纳入
+    报告，排除已归档报告；归档键读失败 → 503 ``storage_unavailable``，不当
+    「无归档」）。带 ``snapshot_id`` 时改用该冻结快照的 ``report_ids``（同一
+    快照导出；缺失/残缺 → 404 / 409 ``snapshot_expired``，绝不回退当前值）。
+    返回 {"matrix", "x_labels", "y_labels", "clusters", "gaps"}，并追加
+    ``snapshot_id``（实际版本）与 ``included_report_ids``：matrix[i][j] 为
     (x_labels[i], y_labels[j]) 组合的文献数；gaps 为计数 0 的单元格（研究
-    缺口）。维度取值非法 → 422（Literal/范围校验）；x==y → 400（业务校验）。
+    缺口）。维度取值非法 → 422；x==y → 400。
     """
+    from coscreen import included_reports as included_mod
+    from custom_backend import prisma_task_metrics as _ptm
     from coscreen.evidence_mapper import generate_evidence_map
 
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    articles = db_mod.list_articles(db, include_duplicates=False)
+    info = _task_or_404(task_id)
+    db = _screener_db(info, user["username"])
+    view_ctx = app.state.review_workflow.context(task_id, user)
+    # R1：团队读门先于任何 404（与 GET prisma-metrics 同一判定）。
+    if mode == "team" and view_ctx.task_kind == "team":
+        _ptm.require_team_read(view_ctx)
+    review_status = "unknown"
+    if snapshot_id is not None:
+        frozen = _frozen_snapshot_or_error(info, user, snapshot_id,
+                                           mode=mode, ctx=view_ctx)
+        frozen_reports = frozen.get("report_ids")
+        if not isinstance(frozen_reports, list):
+            raise HTTPException(409, {
+                "error_code": "snapshot_expired",
+                "message_key": "prisma_metrics.snapshot_expired",
+                "params": {"snapshot_id": snapshot_id,
+                           "reason": "report_ids_unknown"},
+                "retryable": False,
+                "message": "该快照未确定纳入报告集合，不能用于同一快照导出。"})
+        included_ids = [str(key) for key in frozen_reports]
+        used_snapshot_id = snapshot_id
+        review_status = frozen.get("review_status") or "current"
+    else:
+        archived = _archived_report_keys_for_view(info, db, user)
+        included_ids = included_mod.included_report_ids(db, archived)
+        state = _current_output_state(info, user, db, mode=mode)
+        used_snapshot_id = state.get("snapshot_id")
+        review_status = state.get("review_status")
+    wanted = set(included_ids)
+    articles = [article for article in
+                db_mod.list_articles(db, include_duplicates=False)
+                if article.zotero_key in wanted]
     try:
-        return generate_evidence_map(
-            [article.to_dict() for article in articles], x, y, cluster_count=clusters
-        )
+        payload = generate_evidence_map(
+            [article.to_dict() for article in articles], x, y,
+            cluster_count=clusters)
     except ValueError as exc:
         raise _bad(exc) from exc
+    payload = dict(payload)
+    payload["snapshot_id"] = used_snapshot_id
+    payload["included_report_ids"] = list(included_ids)
+    # R1 / §5：草稿口径与快照口径要能被前端区分。
+    payload["included_set_caliber"] = included_mod.INCLUDED_SET_CALIBER
+    payload["mode"] = mode
+    payload["review_status"] = review_status
+    return payload
 
 
 # ---- Batch W7 endpoints (additive) ----
@@ -9160,13 +9776,16 @@ def grade_auto_suggest(task_id: str,
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     try:
-        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint)
+        rows = analysis_mod.selected_effects(db, comparison, outcome, timepoint,
+                                             relation_index=relations)
         if not rows:
             raise ValueError("该比较/结局/时间点下没有已选定的效应量，无法自动预填")
         measure = rows[0]["measure"]
         synthesis = analysis_mod.synthesize(db, comparison, outcome, timepoint,
-                                            measure, model=model)
+                                            measure, model=model,
+                                            relation_index=relations)
     except ValueError as exc:
         raise _bad(exc) from exc
     # 展示尺度 CI（比值类为自然尺度）优先；不可表示时退回分析尺度。
@@ -9183,7 +9802,8 @@ def grade_auto_suggest(task_id: str,
     if total_events is not None:
         imprecision["total_events"] = total_events
     try:  # Egger 回归：<10 项研究或单组指标不可用 → 发表偏倚留空由用户手动评估
-        egger = advanced_mod.small_study_effects(db, comparison, outcome, timepoint, measure)
+        egger = advanced_mod.small_study_effects(db, comparison, outcome, timepoint, measure,
+                                                 relation_index=relations)
         publication_bias = {"p_value": egger["egger_p"], "n_studies": egger["n_studies"]}
     except ValueError:
         publication_bias = None
@@ -9274,6 +9894,7 @@ def grade_export(task_id: str,
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    relations = _guard_relations(info, db)
     columns = ("comparison", "outcome", "timepoint", "outcome_type",
                *_GRADE_DOWNGRADE_COLUMNS,
                *_GRADE_UPGRADE_COLUMNS, "signal_sources", "override_notes",
@@ -9301,12 +9922,18 @@ def grade_export(task_id: str,
         if not isinstance(signal_sources, dict):
             signal_sources = {}
         stored_final = signals.get("final_quality")
+        guard_note = None
         try:  # 研究数为尽力补充：效应量缺失时留空，不影响导出
             n_studies = len(analysis_mod.selected_effects(
-                db, record["comparison"], record["outcome"], record["timepoint"]))
+                db, record["comparison"], record["outcome"], record["timepoint"],
+                relation_index=relations))
+        except analysis_mod.DependentSynthesisInputs:
+            # D1-66：逐行降级——该节标待复核、研究数留空，导出照常 200。
+            n_studies = None
+            guard_note = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
         except ValueError:
             n_studies = None
-        assessments.append({
+        row_assessment = {
             "comparison": record["comparison"], "outcome": record["outcome"],
             "timepoint": record["timepoint"], "outcome_type": record["outcome_type"],
             "signal_sources": signal_sources,
@@ -9323,9 +9950,28 @@ def grade_export(task_id: str,
             "n_studies": n_studies,
             "override_notes": record["override_notes"],
             "assessor": record["assessor"], "created_at": record["created_at"],
-        })
+        }
+        if guard_note:  # D1-66：仅守卫命中的行附带待复核标记（无关系时逐字节不变）
+            row_assessment["review_note"] = guard_note
+            row_assessment["review_required"] = True  # D1-71：行级标记 + 原因码
+            row_assessment["review_reason_code"] = "dependent_inputs_undeclared"
+        assessments.append(row_assessment)
+    render_items = [dict(item) for item in assessments]
+    for item in render_items:
+        note = item.get("review_note")
+        if note:  # D1-71：受影响行在 Comments 列带待复核，不以正常行出现
+            item["comments"] = note
+            if item.get("override_notes"):
+                item["override_notes"] = note + "；" + str(item["override_notes"])
+            # D1-73：受影响行的总体置信度与降级、升级计数一起置空——证据概要
+            # 表该行只留 Comments 的待复核说明（build_sof_table 对带
+            # review_required 的行渲染空格）；assessments 里保存的原值不变，
+            # 修复关系后还能继续用。
+            item["final_quality"] = None
+            item["downgrades"] = None
+            item["upgrades"] = None
     try:
-        sof = grade_assessor.build_sof_table(assessments)
+        sof = grade_assessor.build_sof_table(render_items)
     except ValueError as exc:
         raise _bad(exc) from exc
     sof["n_assessments"] = len(assessments)
@@ -9591,7 +10237,14 @@ def check_stop_certificate(
 
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    progress = db_mod.get_progress(db)
+    # T1-F 小整改/D1-72：证书数学用当前活动数字——与 /progress 同口径排除
+    # 已归档报告；这是读接口，归档键读失败按 D1-32 结构化 503（不静默放行）。
+    _archived = _archived_report_keys_for_view(info, db, user)
+    if _archived:
+        from coscreen import review_corrections as _corrections
+        progress = _corrections.get_progress_excluding(db, _archived)
+    else:
+        progress = db_mod.get_progress(db)
     total = int(progress["total"])
     screened = int(progress["screened"])
     found_relevant = int(progress["include"])
@@ -10557,6 +11210,13 @@ class ManuscriptIn(BaseModel):
     model/ci_method 为附加可选参数：生成稿件时对各效应量层重新合成所需
     （与 /analysis/grade/auto-suggest 的 model 查询参数同一做法，显式可覆盖、
     默认 random/normal，并在输出 meta 与方法学段落中如实记录）。
+
+    ``snapshot_id``（B4b-1）：指定一份已冻结的 PRISMA 快照时，稿件的纳入
+    报告/研究集合与该快照逐字一致（同一冻结版本），并在下载头
+    ``X-ReviewFlow-Snapshot-Id`` 与预览 JSON 的 ``snapshot_id`` 回显；旧版
+    无权、缺失或不再可重现 → 404 / 409 ``snapshot_expired``，绝不悄悄换成
+    当前版本。``articles_scope="library"`` 取回旧行为（全库非重复题录，不做
+    纳入过滤），缺省 ``"included"`` = 纳入集合（裁定 D1-11）。
     """
     format: Literal["docx", "latex", "markdown"] = "docx"
     sections: list[str] = Field(default_factory=lambda: ["all"], max_length=25)
@@ -10564,6 +11224,9 @@ class ManuscriptIn(BaseModel):
     reference_style: Literal["ama", "vancouver", "apa"] = "ama"
     model: Literal["fixed", "random", "random_pm", "random_reml"] = "random"
     ci_method: Literal["normal", "hksj"] = "normal"
+    snapshot_id: str | None = Field(default=None, max_length=128)
+    articles_scope: Literal["included", "library"] = "included"
+    mode: Literal["reviewer", "team"] = "reviewer"
 
 
 def _manuscript_ref_dict(article) -> dict:
@@ -10597,20 +11260,80 @@ def _manuscript_ref_dict(article) -> dict:
 
 
 def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
-                             model: str, ci_method: str) -> dict:
-    """汇总稿件全部数据源（纯读取：方案/文献/决策/效应量/RoB/GRADE/文献计量）。"""
+                             model: str, ci_method: str, *,
+                             snapshot_id: str | None = None,
+                             articles_scope: str = "included",
+                             mode: str = "reviewer") -> dict:
+    """汇总稿件全部数据源（纯读取：方案/文献/决策/效应量/RoB/GRADE/文献计量）。
+
+    B4b-1 / 裁定 D1-11：研究特征与参考文献所用的 ``articles`` **默认取纳入
+    集合**（纳入报告，排除已归档报告）；``articles_scope="library"`` 取回旧
+    行为「全库非重复题录」。响应新增 ``included_report_ids`` /
+    ``included_study_ids`` / ``snapshot_id``：三者与 Table 1、流程图引用同一
+    份集合（``snapshot_id`` 非空即该集合来自这一份冻结版本）。
+
+    归档键读失败（D1-32）→ 503 ``storage_unavailable``，绝不当作「没有归档」
+    （由 ``_archived_report_keys_for_view`` 抛出结构化 503）。
+    """
     from contextlib import closing
 
     from coscreen import __version__
+    from coscreen import included_reports as included_mod
+    from custom_backend import prisma_task_metrics as _ptm
+
+    # R1：团队读门先于任何快照 404（与 GET prisma-metrics 同一判定）。只在
+    # team 模式下解析 runtime context——reviewer 路径保持既有的「只 patch
+    # _task_or_404 也能直调」兼容（既有用例依赖这一点）。
+    view_ctx = None
+    if mode == "team":
+        view_ctx = app.state.review_workflow.context(info.task_id, user)
+        if view_ctx.task_kind == "team":
+            _ptm.require_team_read(view_ctx)
 
     raw_task = tasks_mod._read_task_json(info.dir) or {}  # noqa: SLF001  与 update_task 同一条读路径
     protocol = raw_task.get("protocol")
     try:
         db = _screener_db(info, user["username"])
+        relations = _guard_relations(info, db)
 
         # --- 文献与 PRISMA 流程计数（当前筛选员库口径；含重复条目=检索识别数）---
         all_articles = db_mod.list_articles(db, include_duplicates=True)
         unique_articles = db_mod.list_articles(db, include_duplicates=False)
+        # 指定冻结快照时，纳入集合取该快照的 report_ids（同一冻结版本）；快照
+        # 未确定报告集合（null）→ 明确失效，绝不换成当前版本。快照已冻结，
+        # 不需要（也不应该）再读当前归档键——归档后的旧快照仍必须可读。
+        resolved_snapshot_id = None
+        if snapshot_id is not None:
+            frozen = _frozen_snapshot_or_error(info, user, snapshot_id,
+                                               mode=mode, ctx=view_ctx)
+            frozen_reports = frozen.get("report_ids")
+            if not isinstance(frozen_reports, list):
+                raise HTTPException(409, {
+                    "error_code": "snapshot_expired",
+                    "message_key": "prisma_metrics.snapshot_expired",
+                    "params": {"snapshot_id": snapshot_id,
+                               "reason": "report_ids_unknown"},
+                    "retryable": False,
+                    "message": "该快照未确定纳入报告集合，不能用于同一快照导出。"})
+            included_report_ids = [str(key) for key in frozen_reports]
+            resolved_snapshot_id = snapshot_id
+        else:
+            # B4b-1 / D1-11 + D1-72：纳入集合 = 纳入报告（排除已归档报告）。
+            # 归档键从属主库读（团队成员视角亦然），读失败 → 503（D1-32），
+            # 不当「无归档」。
+            archived_for_view = _archived_report_keys_for_view(info, db, user)
+            included_report_ids = included_mod.included_report_ids(
+                db, archived_for_view)
+        included_article_set = {article.zotero_key: article
+                                for article in all_articles
+                                if article.zotero_key in set(included_report_ids)}
+        if articles_scope == "library":
+            article_rows = unique_articles  # 旧行为：全库非重复题录（不做纳入过滤）
+        else:
+            article_rows = [article for article in all_articles
+                            if article.zotero_key in included_article_set]
+        included_study_ids = included_mod.included_study_ids(
+            db, included_report_ids)
         stage1 = db_mod.get_progress(db)
         stage2 = get_stage2_progress(db)
         # r8 #4：duplicates_removed 只计**实际打标移除**的行（is_duplicate_of 非
@@ -10633,6 +11356,34 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             "stage2_assessed": stage2["screened"],
             "stage2_included": stage2["include"],
         }
+        # 同一快照 / 当前派生：流程图、正文计数都从**对账格**取（R1 第 2 条）。
+        prisma_cells = None
+        data_has_cells = True
+        review_status = None
+        issues = []
+        if snapshot_id is not None:
+            prisma_cells = list(frozen.get("cells") or [])
+            review_status = frozen.get("review_status") or "current"
+            issues = list(frozen.get("issues") or [])
+        else:
+            # 一次取齐版本 / 状态 / 问题 / 逐格（同一 summary 载荷，不重复调用）。
+            state = _current_output_state(info, user, db, mode=mode)
+            prisma_cells = state.get("cells")
+            review_status = state.get("review_status") or "unknown"
+            issues = state.get("issues") or []
+            if state.get("legacy_fallback"):
+                # 直调接缝：不给 cells 键，让 builder 用旧 prisma + 草稿标注。
+                prisma_cells = None
+                data_has_cells = False
+            else:
+                data_has_cells = True
+            # S2（R2）：当前派生且与最近冻结一致时，实际版本也在这里一次带回，
+            # 供 generate/preview 复用（不再二次调用状态探针）。
+            resolved_snapshot_id = state.get("snapshot_id")
+            # S3（R2）fail-closed 的落点在下游：``prisma_cells`` 键存在但为空时
+            # manuscript_builder._prisma_counts 返回 None（正文留占位 + 草稿
+            # 说明），因此不再清空旧 prisma——既有直调方（只读该字典的
+            # 单测）保持可用，而稿件/图形/证据地图都不回退旧口径。
 
         # --- 提取与合成（已选定效应量按比较/结局/时间点分组，逐层重新合成）---
         effects = analysis_mod.list_effects(db)
@@ -10649,16 +11400,24 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                      "result": None, "error": None, "egger": None, "egger_note": None}
             try:
                 result = analysis_mod.synthesize(db, comparison, outcome, timepoint,
-                                                 measure, model, ci_method)
+                                                 measure, model, ci_method,
+                                                 relation_index=relations)
                 for effect in result["effects"]:  # 森林图用研究标签而非裸 id
                     effect["study_label"] = study_labels.get(effect["study_id"],
                                                              effect["study_id"])
                 entry["result"] = result
+            except analysis_mod.DependentSynthesisInputs:
+                # D1-66：逐层降级——该节标待复核，其余层照常（不整端点 409）。
+                entry["error"] = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
             except ValueError as exc:  # 层内不可合成（<2 项研究/混池等）→ 如实记为 error
                 entry["error"] = str(exc)
             try:  # Egger：<10 项研究或单组指标不可用 → note 说明，发表偏倚节如实呈现
                 entry["egger"] = advanced_mod.small_study_effects(
-                    db, comparison, outcome, timepoint, measure)
+                    db, comparison, outcome, timepoint, measure,
+                    relation_index=relations)
+            except analysis_mod.DependentSynthesisInputs:
+                # D1-66：同上，Egger 节降级为待复核说明。
+                entry["egger_note"] = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
             except ValueError as exc:
                 entry["egger_note"] = str(exc)
             syntheses.append(entry)
@@ -10709,12 +11468,18 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     signals = {}
                 if not isinstance(signals, dict):
                     signals = {}
+                grade_note = None  # 须在 try 之前初始化（修前在 except 后无条件复位=死代码）
                 try:
                     n_studies = len(analysis_mod.selected_effects(
-                        db, record["comparison"], record["outcome"], record["timepoint"]))
+                        db, record["comparison"], record["outcome"], record["timepoint"],
+                        relation_index=relations))
+                except analysis_mod.DependentSynthesisInputs:
+                    # D1-66/D1-71：GRADE 节逐行降级——研究数留空并标待复核，稿件照常出。
+                    n_studies = None
+                    grade_note = ("待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）")
                 except ValueError:
                     n_studies = None
-                assessments.append({
+                row_assessment = {
                     "comparison": record["comparison"], "outcome": record["outcome"],
                     "timepoint": record["timepoint"],
                     "initial_design": signals.get("initial_design", "rct"),
@@ -10729,9 +11494,26 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                     "final_quality": signals.get("final_quality"),
                     "n_studies": n_studies,
                     "override_notes": record["override_notes"],
-                })
+                }
+                if grade_note:  # D1-66：仅守卫命中的行标待复核（无关系时逐字节不变）
+                    row_assessment["grade_review_note"] = grade_note
+                assessments.append(row_assessment)
+            render_items = [dict(item) for item in assessments]
+            for item, raw in zip(render_items, assessments):
+                note = raw.get("grade_review_note")
+                if note:  # D1-71：受影响行在 Comments 列带待复核，不以正常行出现
+                    item["comments"] = note
+                    if item.get("override_notes"):
+                        item["override_notes"] = note + "；" + str(item["override_notes"])
+                    # D1-73：与单人分支同口径——稿件 GRADE 表该行总体置信度与
+                    # 降级列一起留空；review_required 只加在渲染行上，原始
+                    # assessments（含保存的原值）不带该标记。
+                    item["review_required"] = True
+                    item["final_quality"] = None
+                    item["downgrades"] = None
+                    item["upgrades"] = None
             try:
-                sof = grade_assessor.build_sof_table(assessments)
+                sof = grade_assessor.build_sof_table(render_items)
             except ValueError:
                 sof = None
             grade = {"n_assessments": len(assessments), "sof": sof}
@@ -10747,7 +11529,21 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         "task": {"task_id": info.task_id, "display_name": info.display_name},
         "protocol": protocol if isinstance(protocol, dict) else None,
         "prisma": prisma,
-        "articles": [_manuscript_ref_dict(a) for a in unique_articles],
+        "articles": [_manuscript_ref_dict(a) for a in article_rows],
+        # B4b-1：纳入集合单列（研究特征/参考文献都只读集合内的条目）。
+        "included_articles": [_manuscript_ref_dict(a)
+                              for a in all_articles
+                              if a.zotero_key in included_article_set],
+        "included_report_ids": list(included_report_ids),
+        "included_study_ids": list(included_study_ids),
+        "snapshot_id": resolved_snapshot_id,
+        "articles_scope": "library" if articles_scope == "library" else "included",
+        # R1：流程图/正文计数走对账格；未核对的导出带 review_status 与 issues。
+        **({"prisma_cells": prisma_cells} if data_has_cells else {}),
+        "review_status": review_status,
+        "issues": issues,
+        "mode": mode,
+        "included_set_caliber": included_mod.INCLUDED_SET_CALIBER,
         "extraction": extraction,
         "rob": rob,
         "syntheses": syntheses,
@@ -10786,7 +11582,10 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
     if body.model == "fixed" and body.ci_method == "hksj":
         raise _bad("固定效应模型不支持 HKSJ 置信区间（与 /analysis/synthesis 同一约束）。", 400)
     info = _task_or_404(task_id)
-    data = _collect_manuscript_data(info, user, body.model, body.ci_method)
+    data = _collect_manuscript_data(
+        info, user, body.model, body.ci_method,
+        snapshot_id=body.snapshot_id, articles_scope=body.articles_scope,
+        mode=body.mode)
     manuscript = _build_manuscript_or_400(data, body.sections, body.include_figures,
                                           body.reference_style)
     media_type, suffix = _MANUSCRIPT_MEDIA[body.format]
@@ -10796,7 +11595,17 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
         payload = manuscript_builder.render_latex(manuscript).encode("utf-8")
     else:
         payload = manuscript_builder.render_markdown(manuscript).encode("utf-8")
-    return _file_response(payload, media_type, f"{task_id}-manuscript.{suffix}")
+    response = _file_response(payload, media_type,
+                              f"{task_id}-manuscript.{suffix}")
+    # 同一快照导出：回显实际使用的版本。S2（R2）：复用 _collect_manuscript_data
+    # 已取回的同一载荷，不再二次调用 _current_output_state。
+    used_snapshot_id = data.get("snapshot_id")
+    current_status = data.get("review_status")
+    if used_snapshot_id:
+        response.headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
+    if current_status and not body.snapshot_id:
+        response.headers["X-ReviewFlow-Review-Status"] = str(current_status)
+    return response
 
 
 @app.get("/api/tasks/{task_id}/analysis/manuscript/preview")
@@ -10807,6 +11616,11 @@ def manuscript_preview(task_id: str,
                            default="random", pattern="^(fixed|random|random_pm|random_reml)$"),
                        ci_method: str = Query(
                            default="normal", pattern="^(normal|hksj)$"),
+                       snapshot_id: str | None = Query(default=None, max_length=128),
+                       articles_scope: str = Query(
+                           default="included", pattern="^(included|library)$"),
+                       mode: str = Query(
+                           default="reviewer", pattern="^(reviewer|team)$"),
                        user: dict = Depends(require_user)) -> dict:
     """返回 Markdown 预览（全部章节；图表内联为 data-URI SVG，前端直接渲染）。"""
     from coscreen import manuscript_builder
@@ -10814,11 +11628,26 @@ def manuscript_preview(task_id: str,
     if model == "fixed" and ci_method == "hksj":
         raise _bad("固定效应模型不支持 HKSJ 置信区间（与 /analysis/synthesis 同一约束）。", 400)
     info = _task_or_404(task_id)
-    data = _collect_manuscript_data(info, user, model, ci_method)
+    data = _collect_manuscript_data(
+        info, user, model, ci_method,
+        snapshot_id=snapshot_id, articles_scope=articles_scope, mode=mode)
     manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style)
+    # S2（R2）：同上——同一载荷一次取齐，不重复调用。
+    used_snapshot_id = data.get("snapshot_id")
+    review_status = data.get("review_status")
     return {
         "markdown": manuscript_builder.render_markdown(manuscript),
         "meta": manuscript["meta"],
+        # B4b-1：同一快照导出——纳入集合与版本随预览一起给出。
+        "snapshot_id": used_snapshot_id,
+        "included_report_ids": data.get("included_report_ids") or [],
+        "included_study_ids": data.get("included_study_ids") or [],
+        "articles_scope": data.get("articles_scope"),
+        # R1：未核对导出的草稿语义与前端据以区分的口径标记。
+        "mode": data.get("mode"),
+        "review_status": review_status,
+        "issues": data.get("issues") or [],
+        "included_set_caliber": data.get("included_set_caliber"),
         "sections": [{"key": section["key"], "title": section["title"],
                       "source": section["source"],
                       "placeholder": section["placeholder"]}

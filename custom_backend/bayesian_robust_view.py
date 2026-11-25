@@ -38,14 +38,17 @@ METHOD_SOURCES = [
 ]
 
 
-def register_bayesian_robust_routes(app, require_user, task_or_404, screener_db, bad):
+def register_bayesian_robust_routes(app, require_user, task_or_404, screener_db, bad, guard_relations):
     def calculate(task_id, body, user, grid, format):
         from coscreen.review_analysis import selected_effects
         from coscreen.bayesian_robust_meta import fit_bayesian_robust_meta, prior_sensitivity_grid
         from custom_backend.source_provenance import source_articles
-        path = screener_db(task_or_404(task_id),user['username'])
+        info = task_or_404(task_id)
+        path = screener_db(info, user['username'])
+        relations = guard_relations(info, path)  # D1-70：团队模式读属主库关系索引
         try:
-            rows = selected_effects(path,body.comparison,body.outcome,body.timepoint,body.measure)
+            rows = selected_effects(path,body.comparison,body.outcome,body.timepoint,
+                                    body.measure,relation_index=relations)
             result = (prior_sensitivity_grid(rows,priors=[prior.model_dump() for prior in body.priors])
                       if grid else fit_bayesian_robust_meta(rows,**body.prior.model_dump()))
             # review67 L-42：删除 FISHER_Z 分支的死 replace 与 no-op 重赋值——

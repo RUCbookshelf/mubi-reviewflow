@@ -857,7 +857,24 @@ class WorkflowRuntime:
             complete = key in self._coding_evidence_read(
                 coding_evidence.complete_keys,
                 ctx.actor_db, ctx.owner_db, [key])
-            progress = coding.coding_progress(ctx.actor_db, owner_db=ctx.owner_db)
+            # IRL-1 T1-F/D1-72：单人写回的进度回显走活动视图口径——已归档报告
+            # 不计入 total/coded（团队分支不动：写窗按键口径另行裁定）。归档
+            # 标记只写属主库，ctx.owner_db 即属主库；读失败按本运行时既有的
+            # 503 口径（_screener_library_503），绝不当作无归档。空集保持旧
+            # 调用形状（行为逐字节不变）。
+            from coscreen import review_corrections as _corrections
+            try:
+                archived = (_corrections.archived_report_keys_for(ctx.owner_db)
+                            if ctx.owner_db is not None else set())
+            except _corrections.ArchiveUnavailable as exc:
+                raise self._screener_library_503() from exc
+            if archived:
+                queue = [k for k in coding.coding_queue(ctx.actor_db)
+                         if k not in archived]
+                progress = coding.coding_progress(ctx.actor_db, owner_db=ctx.owner_db,
+                                                  queue=queue)
+            else:
+                progress = coding.coding_progress(ctx.actor_db, owner_db=ctx.owner_db)
         else:
             complete = key in self._coding_evidence_read(
                 coding_evidence.complete_keys,
@@ -1103,6 +1120,15 @@ class WorkflowRuntime:
 
     def eligible(self, ctx: WorkflowContext, stage: str) -> tuple[list[dict], dict]:
         rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
+        # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
+        # D1-32：读失败 = 未知 → 503（fail-closed），不得放行归档报告。
+        from coscreen import review_corrections as corrections
+        try:
+            archived = corrections.archived_report_keys_for(ctx.owner_db)
+        except corrections.ArchiveUnavailable as exc:
+            raise self._screener_library_503() from exc
+        if archived:
+            rows = [row for row in rows if row["zotero_key"] not in archived]
         # Owner's per-key title review status is authoritative for every reviewer.
         if ctx.owner_db.is_file():
             # 包 I：owner 库坏库/锁忙 → 503（不再 500）。
@@ -1453,10 +1479,16 @@ class WorkflowRuntime:
         ctx = self.context(task_id, user)
         self.sync_catalog(ctx)
         # 队列是全域名单：canonical 域先行（坏库/锁忙 → 503，包 I 收口）。
+        # D1-32：归档键读失败 = 未知 → 503（fail-closed）。
+        from coscreen import review_corrections as corrections
+        try:
+            archived = corrections.archived_report_keys_for(ctx.owner_db)
+        except corrections.ArchiveUnavailable as exc:
+            raise self._screener_library_503() from exc
         domain = tuple(
             row["zotero_key"] for row in self.article_rows(
                 ctx.owner_db, compact=True)
-            if row.get("is_duplicate_of") is None)
+            if row.get("is_duplicate_of") is None and row["zotero_key"] not in archived)
         if not domain:
             state = store.settings(ctx.owner_db)
             empty = {"total": 0, "completed": 0, "pending": 0}

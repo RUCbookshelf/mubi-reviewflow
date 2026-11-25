@@ -56,51 +56,99 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
-def _screen_progress(conn: sqlite3.Connection, table: str) -> dict[str, object]:
+def _screen_progress(conn: sqlite3.Connection, table: str, *,
+                     exclude_keys: set[str] | None = None) -> dict[str, object]:
+    """exclude_keys（T1-F/D1-72 活动视图口径）：已归档报告键，总数与已完成
+    同时排除。缺省 None/空集 = 旧行为（执行的 SQL 逐字不变）。排除路径用同
+    一 WHERE 的键化变体 + Python 过滤，不做字符串拼接 SQL；updated_at 只在
+    未排除行上取 MAX（整行与活动视图口径自洽）。"""
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     if not _has_table(conn, "articles"):
         return {"completed": 0, "total": 0, "updated_at": None}
     # table 只来自固定枚举（decisions / stage2_decisions）；scope 片段是否会追加
     # 也由固定条件决定，因此各分支各写一条字面量 SQL，不做字符串拼接。
     scoped = table == 'stage2_decisions' and _has_table(conn, 'decisions')
-    if scoped:
-        total = int(conn.execute(
-            "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL "
+    if not excluded:
+        if scoped:
+            total = int(conn.execute(
+                "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL "
+                "AND EXISTS(SELECT 1 FROM decisions initial WHERE initial.zotero_key=a.zotero_key "
+                "AND initial.decision IN ('include','maybe'))"
+            ).fetchone()[0])
+        else:
+            total = int(conn.execute(
+                "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL"
+            ).fetchone()[0])
+    elif scoped:
+        keys = [row[0] for row in conn.execute(
+            "SELECT a.zotero_key FROM articles a WHERE is_duplicate_of IS NULL "
             "AND EXISTS(SELECT 1 FROM decisions initial WHERE initial.zotero_key=a.zotero_key "
             "AND initial.decision IN ('include','maybe'))"
-        ).fetchone()[0])
+        ).fetchall()]
+        total = sum(1 for key in keys if str(key) not in excluded)
     else:
-        total = int(conn.execute(
-            "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL"
-        ).fetchone()[0])
+        keys = [row[0] for row in conn.execute(
+            "SELECT a.zotero_key FROM articles a WHERE is_duplicate_of IS NULL"
+        ).fetchall()]
+        total = sum(1 for key in keys if str(key) not in excluded)
     if not _has_table(conn, table):
         return {"completed": 0, "total": total, "updated_at": None}
-    if scoped:
-        completed, updated_at = conn.execute(
-            "SELECT COUNT(*), MAX(d.updated_at) FROM stage2_decisions d "
-            "JOIN articles a ON a.zotero_key=d.zotero_key "
-            "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?) "
-            "AND EXISTS(SELECT 1 FROM decisions initial WHERE initial.zotero_key=a.zotero_key "
-            "AND initial.decision IN ('include','maybe'))",
-            tuple(config.DECISIONS),
-        ).fetchone()
-    elif table == 'stage2_decisions':
-        completed, updated_at = conn.execute(
-            "SELECT COUNT(*), MAX(d.updated_at) FROM stage2_decisions d "
-            "JOIN articles a ON a.zotero_key=d.zotero_key "
-            "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
-            tuple(config.DECISIONS),
-        ).fetchone()
+    if not excluded:
+        if scoped:
+            completed, updated_at = conn.execute(
+                "SELECT COUNT(*), MAX(d.updated_at) FROM stage2_decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?) "
+                "AND EXISTS(SELECT 1 FROM decisions initial WHERE initial.zotero_key=a.zotero_key "
+                "AND initial.decision IN ('include','maybe'))",
+                tuple(config.DECISIONS),
+            ).fetchone()
+        elif table == 'stage2_decisions':
+            completed, updated_at = conn.execute(
+                "SELECT COUNT(*), MAX(d.updated_at) FROM stage2_decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
+                tuple(config.DECISIONS),
+            ).fetchone()
+        else:
+            completed, updated_at = conn.execute(
+                "SELECT COUNT(*), MAX(d.updated_at) FROM decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
+                tuple(config.DECISIONS),
+            ).fetchone()
     else:
-        completed, updated_at = conn.execute(
-            "SELECT COUNT(*), MAX(d.updated_at) FROM decisions d "
-            "JOIN articles a ON a.zotero_key=d.zotero_key "
-            "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
-            tuple(config.DECISIONS),
-        ).fetchone()
+        if scoped:
+            rows = conn.execute(
+                "SELECT d.zotero_key, d.updated_at FROM stage2_decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?) "
+                "AND EXISTS(SELECT 1 FROM decisions initial WHERE initial.zotero_key=a.zotero_key "
+                "AND initial.decision IN ('include','maybe'))",
+                tuple(config.DECISIONS),
+            ).fetchall()
+        elif table == 'stage2_decisions':
+            rows = conn.execute(
+                "SELECT d.zotero_key, d.updated_at FROM stage2_decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
+                tuple(config.DECISIONS),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT d.zotero_key, d.updated_at FROM decisions d "
+                "JOIN articles a ON a.zotero_key=d.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND d.decision IN (?, ?, ?)",
+                tuple(config.DECISIONS),
+            ).fetchall()
+        kept = [row for row in rows if str(row[0]) not in excluded]
+        completed = len(kept)
+        updated_at = max((row[1] for row in kept if row[1] is not None), default=None)
     return {"completed": int(completed), "total": total, "updated_at": updated_at}
 
 
-def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path) -> dict[str, object]:
+def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path, *,
+                     exclude_keys: set[str] | None = None) -> dict[str, object]:
     if not all(_has_table(conn, name) for name in ("articles", "decisions")):
         return {"completed": 0, "total": 0, "updated_at": None}
 
@@ -121,6 +169,11 @@ def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path) -
         if _has_table(conn, 'stage2_decisions'):
             maybe = {r[0] for r in conn.execute("SELECT zotero_key FROM stage2_decisions WHERE decision='maybe'")}
             queue = [key for key in queue if key not in maybe]
+    # T1-F/D1-72：已归档报告移出队列——total 与 completed 同时排除
+    # （complete_keys 只统计队列内键，队列过滤即全覆盖）。空集 = 旧行为。
+    if exclude_keys:
+        excluded = {str(key) for key in exclude_keys}
+        queue = [key for key in queue if str(key) not in excluded]
     total = len(queue)
     dimensions = ([row[0] for row in conn.execute("SELECT id FROM coding_dimensions")]
                   if _has_table(conn, "coding_dimensions") else [])
@@ -168,6 +221,14 @@ def list_team_progress(
     on the previous contract: no ``"arbitration"`` key at all.
     """
     task_dir = _safe_task_dir(task_id, data_dir)
+    # T1-F/D1-72：属主库归档键整批读一次（属主行与成员行同口径排除——标记
+    # 只写属主库）。读失败抛 ArchiveUnavailable，由调用端点译成 503
+    # storage_unavailable（D1-32，不静默当作无归档）。owner_db 未给（旧直接
+    # 调用方）保持旧行为：不过滤。
+    archived_keys: set[str] = set()
+    if owner_db is not None:
+        from coscreen import review_corrections
+        archived_keys = review_corrections.archived_report_keys_for(owner_db)
     arbitration: dict[str, dict[str, dict]] = {}
     if collaboration_store is not None:
         from coscreen.arbitration_session import session_progress
@@ -212,9 +273,12 @@ def list_team_progress(
         with closing(_readonly_connection(resolved)) as conn:
             row = {
                 "username": username,
-                "stage1": _screen_progress(conn, "decisions"),
-                "stage2": _screen_progress(conn, "stage2_decisions"),
-                "coding": _coding_progress(conn, resolved, owner_db or resolved),
+                "stage1": _screen_progress(conn, "decisions",
+                                           exclude_keys=archived_keys),
+                "stage2": _screen_progress(conn, "stage2_decisions",
+                                           exclude_keys=archived_keys),
+                "coding": _coding_progress(conn, resolved, owner_db or resolved,
+                                           exclude_keys=archived_keys),
             }
             if member_arbitration is not None:
                 row["arbitration"] = member_arbitration

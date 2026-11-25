@@ -162,19 +162,19 @@ SCANNER = _load_scanner()
 EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
-    ("custom_backend/research_trace_api.py", 324),
-    ("custom_backend/research_trace_api.py", 360),
-    ("custom_backend/research_trace_api.py", 382),
+    ("custom_backend/research_trace_api.py", 352),
+    ("custom_backend/research_trace_api.py", 388),
+    ("custom_backend/research_trace_api.py", 410),
     # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行 ----
     ("coscreen/db.py", 563),
     ("coscreen/db.py", 836),
     ("coscreen/db.py", 1430),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
-    ("coscreen/analysis_storage.py", 517),
+    ("coscreen/analysis_storage.py", 587),  # B3b-1: 518→547→586；B3b-2: →587 (sample_scopes 4 行)
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 160),
-    # ---- P23 keyed read（1232→1251→1529 三度 re-key）----
-    ("custom_backend/review_workflow_api.py", 1839),  # 中性历史读取服务提取，仅行号改变。
+    # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
+    ("custom_backend/review_workflow_api.py", 1871),  # B2 队列归档过滤 + T1-D 归档读失败 503 插入行。
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
@@ -230,7 +230,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2438),  # IRL-3 上传规则插入 3 行 2435→2438（2026-11-23）；此前 S2S3 壳插行 2421→2435（2026-11-21）
+    ("custom_backend/main.py", 2491),  # INT-A 合并后 re-key（此前两侧各记 2438 / 2488）
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
