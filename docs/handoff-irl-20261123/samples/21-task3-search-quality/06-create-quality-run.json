@@ -1,0 +1,48 @@
+{
+  "step": 6,
+  "action": "create-quality-run",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/runs",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "quality_run_id": 1,
+      "strategy_ref": {
+        "strategy_id": 1,
+        "version": 1,
+        "snapshot_id": null
+      },
+      "set_ref": {
+        "set_id": 1,
+        "revision": 1
+      },
+      "summary": {
+        "ambiguous": 0,
+        "completeness": "complete",
+        "counted_total": null,
+        "eligible": 0,
+        "hit_ratio": null,
+        "ineligible": 0,
+        "issues": [],
+        "matched": 0,
+        "not_evaluable": 0,
+        "not_matched": 0,
+        "pending": 2,
+        "pending_distinct": 2,
+        "ratio_kind": "confirmed",
+        "result_set_incomplete": false,
+        "unknown": 2
+      },
+      "revision": 1,
+      "issues": []
+    }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "step": 20,
+  "action": "preview-disposition-ba1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "set_report_disposition",
+      "scope": {
+        "report_id": "BA1"
+      },
+      "options": {
+        "status": "included_report"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-f214b8bb08b642978e63",
+      "context_version": "v2.12.14.9549c610222161e0e865562f",
+      "expires_at": "2026-11-25T13:37:22.968693+00:00",
+      "can_commit": true,
+      "kind": "set_report_disposition",
+      "counts": {
+        "reports": 1,
+        "studies": 0,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "report",
+          "object_id": "BA1",
+          "effect": "keep",
+          "label": "unchanged"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_reports.all",
+          "before": null,
+          "after": null,
+          "certain": false,
+          "note": "derived from dispositions and study links after commit"
+        }
+      ],
+      "issues": [
+        {
+          "code": "included_study_pending_confirmation",
+          "severity": "warn",
+          "params": {
+            "report_id": "BA1"
+          }
+        }
+      ],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

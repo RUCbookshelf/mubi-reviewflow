@@ -1,0 +1,35 @@
+{
+  "step": 5,
+  "action": "decide-screen-u1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "U1",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 5,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 2,
+        "screened": 1,
+        "remaining": 1,
+        "include": 1,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

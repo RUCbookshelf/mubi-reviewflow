@@ -1,0 +1,35 @@
+{
+  "step": 9,
+  "action": "decide-screen-fa1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "FA1",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 8,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 1,
+        "screened": 1,
+        "remaining": 0,
+        "include": 1,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

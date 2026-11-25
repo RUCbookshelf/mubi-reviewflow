@@ -1,0 +1,77 @@
+{
+  "step": 5,
+  "action": "create-benchmark-set",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/benchmark-sets",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "Synthetic benchmark",
+      "purpose": "term_development",
+      "items": [
+        {
+          "title": "Sampling frame in synthetic learning studies",
+          "doi": "10.handoff/b1",
+          "expected_eligibility": "eligible",
+          "provenance": "synthetic"
+        },
+        {
+          "title": "Unrelated synthetic trial",
+          "doi": "10.handoff/b9",
+          "expected_eligibility": "ineligible",
+          "provenance": "synthetic"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "set_id": 1,
+      "revision": 1,
+      "name": "Synthetic benchmark",
+      "purpose": "term_development",
+      "items": [
+        {
+          "authors": "",
+          "benchmark_item_id": "bi-1-1",
+          "doi": "10.handoff/b1",
+          "expected_eligibility": "eligible",
+          "item_type": "",
+          "ordinal": 1,
+          "pmid": "",
+          "provenance": "synthetic",
+          "report_id": "",
+          "title": "Sampling frame in synthetic learning studies",
+          "year": null
+        },
+        {
+          "authors": "",
+          "benchmark_item_id": "bi-1-2",
+          "doi": "10.handoff/b9",
+          "expected_eligibility": "ineligible",
+          "item_type": "",
+          "ordinal": 2,
+          "pmid": "",
+          "provenance": "synthetic",
+          "report_id": "",
+          "title": "Unrelated synthetic trial",
+          "year": null
+        }
+      ],
+      "item_count": 2,
+      "content_sha256": "eb92b2de07febc47fa3058ee773b0f1e946eb41bee3c6e98ac1fdb5e3c4ddb8d",
+      "created_by": "irl_owner",
+      "created_at": "2026-11-25T21:22:29+08:00",
+      "current_revision": 1,
+      "available_revisions": [
+        1
+      ],
+      "store_schema": 3
+    }
+  }
+}

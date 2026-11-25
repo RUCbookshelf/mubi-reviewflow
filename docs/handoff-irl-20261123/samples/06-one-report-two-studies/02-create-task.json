@@ -1,0 +1,32 @@
+{
+  "step": 2,
+  "action": "create-task",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "场景06 一报告两研究（two-studies）"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "task_id": "场景06一报告两研究two-studies-48d3",
+      "name": "场景06 一报告两研究（two-studies）",
+      "description": "",
+      "screeners": [
+        "irl_owner"
+      ],
+      "created_at": "2026-11-25T21:22:06",
+      "last_used_at": "2026-11-25T21:22:06",
+      "archived": false,
+      "degraded": false,
+      "active_screeners_status": "compatibility"
+    }
+  }
+}

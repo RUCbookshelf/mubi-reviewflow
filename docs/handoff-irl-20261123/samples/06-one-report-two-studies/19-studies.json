@@ -1,0 +1,80 @@
+{
+  "step": 19,
+  "action": "studies",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/analysis/studies",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "context_version": "v2.10.10.3fd6e1bfabc41a9f76564edf",
+      "scope": "personal",
+      "studies": [
+        {
+          "id": "study-35dbb6a44377",
+          "label": "Handoff study beta",
+          "reports": [
+            "U1"
+          ],
+          "links": [
+            {
+              "study_id": "study-35dbb6a44377",
+              "report_id": "U1",
+              "role": "primary",
+              "locator": "",
+              "basis": "",
+              "effective_version": 1,
+              "updated_at": "2026-11-25T13:22:09+00:00",
+              "lifecycle_state": "live"
+            }
+          ]
+        },
+        {
+          "id": "study-370221c8f99f",
+          "label": "Handoff study alpha",
+          "reports": [
+            "U1"
+          ],
+          "links": [
+            {
+              "study_id": "study-370221c8f99f",
+              "report_id": "U1",
+              "role": "primary",
+              "locator": "",
+              "basis": "",
+              "effective_version": 1,
+              "updated_at": "2026-11-25T13:22:08+00:00",
+              "lifecycle_state": "live"
+            }
+          ]
+        },
+        {
+          "id": "study-d4d6148fd7c3",
+          "label": "Handoff study gamma",
+          "reports": [
+            "U2"
+          ],
+          "links": [
+            {
+              "study_id": "study-d4d6148fd7c3",
+              "report_id": "U2",
+              "role": "primary",
+              "locator": "",
+              "basis": "",
+              "effective_version": 1,
+              "updated_at": "2026-11-25T13:22:09+00:00",
+              "lifecycle_state": "live"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

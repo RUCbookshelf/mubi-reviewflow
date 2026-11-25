@@ -1,0 +1,91 @@
+{
+  "step": 9,
+  "action": "preview-restore",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景03撤回后恢复restore-7a1c/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "restore",
+      "scope": {
+        "operation_id": "op-d2fa8fdd859346a4be50"
+      },
+      "options": {}
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-6467ab97cd654ce88f8f",
+      "context_version": "v2.6.5.9b87963931c3081a3bb19696",
+      "expires_at": "2026-11-25T13:37:02.719413+00:00",
+      "can_commit": true,
+      "kind": "restore",
+      "counts": {
+        "files": 1,
+        "occurrences": 1,
+        "reports_restored": 1,
+        "reports_retained": 0,
+        "reports_archived": 0,
+        "restorable": 1,
+        "unrestorable": 0,
+        "fields_restored": 0,
+        "fields_restore_conflicts": 0
+      },
+      "effects": [
+        {
+          "object_kind": "occurrence",
+          "object_id": "occ-4279c937b44b1130da3723f5",
+          "effect": "restore",
+          "label": ""
+        },
+        {
+          "object_kind": "report",
+          "object_id": "RS1",
+          "effect": "restore",
+          "label": ""
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_reports.all",
+          "before": 0,
+          "after": null
+        },
+        {
+          "cell_id": "included_studies.all",
+          "before": 0,
+          "after": null
+        },
+        {
+          "cell_id": "records_removed_before_screening.correction_after_screening",
+          "before": 1,
+          "after": 0
+        },
+        {
+          "cell_id": "records_screened.db_registry",
+          "before": 0,
+          "after": 1
+        },
+        {
+          "cell_id": "records_withdrawn.total",
+          "before": 1,
+          "after": 0
+        },
+        {
+          "cell_id": "reports_sought.db_registry",
+          "before": 0,
+          "after": 1
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 2,
+      "details_truncated": false
+    }
+  }
+}

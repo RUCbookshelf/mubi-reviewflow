@@ -1,0 +1,195 @@
+{
+  "step": 7,
+  "action": "batch-detail",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/import-batches/ad926772a8c047498fa52125f1ea6d75",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "ad926772a8c047498fa52125f1ea6d75",
+      "owner_id": "1",
+      "history_id": "29a5a107e4c54417a1a6cf7f7417f01e",
+      "import_type": "single",
+      "protected": 0,
+      "status": "staged",
+      "created_at": "2026-11-25T13:22:18.098386+00:00",
+      "batch_id": "ad926772a8c047498fa52125f1ea6d75",
+      "staged": true,
+      "raw_source_records": 1,
+      "input_rows": 1,
+      "canonical_unique": 1,
+      "staged_new": 0,
+      "existing_source_links": 1,
+      "metadata_review_count": 1,
+      "candidate_groups": 0,
+      "pending_candidate_groups": 0,
+      "pending_records": 1,
+      "active_records": 0,
+      "activated_new_total": 0,
+      "activated_source_records_total": 0,
+      "current_screening_total": 1,
+      "files": [
+        {
+          "file_index": 0,
+          "filename": "library-b.ris",
+          "digest": "8b2925a6c34c9cd5c9e34971f762d81fa8943c138f56e1d13170677434444ecd",
+          "source_id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
+          "file_id": "b3f8ef52007a700ff5529704a9b909b2",
+          "search_run_id": null,
+          "archive_state": "available",
+          "active_occurrences": 0,
+          "withdrawn_occurrences": 0,
+          "confirmed_duplicate_occurrences": 0,
+          "awaiting_identity_review_occurrences": 0,
+          "identified_occurrences": 1,
+          "unknown_provenance_count": 1,
+          "disposition_counts": {
+            "awaiting_identity_review": 0,
+            "staged": 1,
+            "active": 0,
+            "confirmed_duplicate": 0,
+            "withdrawn": 0,
+            "purged": 0
+          }
+        }
+      ],
+      "disposition_counts": {
+        "awaiting_identity_review": 0,
+        "staged": 1,
+        "active": 0,
+        "confirmed_duplicate": 0,
+        "withdrawn": 0,
+        "purged": 0
+      },
+      "awaiting_identity_review_count": 0,
+      "unknown_provenance_count": 1,
+      "search_run_id": null,
+      "hold_for_replacement": false,
+      "parse_failed_count": null,
+      "records": [
+        {
+          "id": "8248f57955474617a0155d449402d1c5",
+          "source_id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
+          "digest": "8b2925a6c34c9cd5c9e34971f762d81fa8943c138f56e1d13170677434444ecd",
+          "row_index": 1,
+          "filename": "library-b.ris",
+          "incoming_key": "FB1",
+          "staged_key": "FB1",
+          "canonical_key": "FA1",
+          "target_record_id": null,
+          "outcome": "exact_doi",
+          "state": "staged",
+          "created_at": "2026-11-25T13:22:18.099385+00:00",
+          "record_id": "8248f57955474617a0155d449402d1c5",
+          "resolved_canonical_key": "FA1",
+          "resolved_target_record_id": "8248f57955474617a0155d449402d1c5",
+          "row_locator": "record:1",
+          "original": {
+            "abstract": "abstract from library B",
+            "authors": "Tanner, Mei",
+            "content_hash": "09e4b1e80a2dd1a8415ac88a6c818ff10cd75489",
+            "doi": "10.handoff/fields",
+            "item_type": "JOUR",
+            "journal": "",
+            "raw_json": "{\"abstract\": \"abstract from library B\", \"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/fields\", \"id\": \"FB1\", \"title\": \"Field provenance synthetic report\", \"type_of_reference\": \"JOUR\", \"urls\": [\"https://example.test/field-b\"], \"year\": \"2024\"}",
+            "source_format": "ris",
+            "title": "Field provenance synthetic report",
+            "url": "https://example.test/field-b",
+            "year": 2024,
+            "zotero_key": "FB1"
+          },
+          "article": {
+            "abstract": "abstract from library B",
+            "authors": "Tanner, Mei",
+            "content_hash": "09e4b1e80a2dd1a8415ac88a6c818ff10cd75489",
+            "doi": "10.handoff/fields",
+            "item_type": "JOUR",
+            "journal": "",
+            "raw_json": "{\"abstract\": \"abstract from library B\", \"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/fields\", \"id\": \"FB1\", \"source_file\": \"library-b.ris\", \"title\": \"Field provenance synthetic report\", \"type_of_reference\": \"JOUR\", \"urls\": [\"https://example.test/field-b\"], \"year\": \"2024\"}",
+            "source_format": "ris",
+            "title": "Field provenance synthetic report",
+            "url": "https://example.test/field-b",
+            "year": 2024,
+            "zotero_key": "FB1"
+          },
+          "metadata": {
+            "record_id": "8248f57955474617a0155d449402d1c5",
+            "canonical_key": "FA1",
+            "action": null,
+            "decided_by": null,
+            "decided_at": null,
+            "before": {
+              "abstract": "abstract from library A",
+              "authors": "Tanner, Mei",
+              "content_hash": "09e4b1e80a2dd1a8415ac88a6c818ff10cd75489",
+              "doi": "10.handoff/fields",
+              "import_order": 0,
+              "is_duplicate_of": null,
+              "item_type": "JOUR",
+              "journal": "Journal Alpha",
+              "raw_json": "{\"abstract\": \"abstract from library A\", \"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/fields\", \"id\": \"FA1\", \"journal_name\": \"Journal Alpha\", \"source_file\": \"library-a.ris\", \"title\": \"Field provenance synthetic report\", \"type_of_reference\": \"JOUR\", \"year\": \"2024\"}",
+              "source_format": "ris",
+              "title": "Field provenance synthetic report",
+              "url": "",
+              "year": 2024,
+              "zotero_key": "FA1"
+            },
+            "incoming": {
+              "abstract": "abstract from library B",
+              "authors": "Tanner, Mei",
+              "content_hash": "09e4b1e80a2dd1a8415ac88a6c818ff10cd75489",
+              "doi": "10.handoff/fields",
+              "item_type": "JOUR",
+              "journal": "",
+              "raw_json": "{\"abstract\": \"abstract from library B\", \"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/fields\", \"id\": \"FB1\", \"source_file\": \"library-b.ris\", \"title\": \"Field provenance synthetic report\", \"type_of_reference\": \"JOUR\", \"urls\": [\"https://example.test/field-b\"], \"year\": \"2024\"}",
+              "source_format": "ris",
+              "title": "Field provenance synthetic report",
+              "url": "https://example.test/field-b",
+              "year": 2024,
+              "zotero_key": "FB1"
+            },
+            "accepted": null,
+            "current": {
+              "item_type": "JOUR",
+              "title": "Field provenance synthetic report",
+              "authors": "Tanner, Mei",
+              "journal": "Journal Alpha",
+              "year": 2024,
+              "doi": "10.handoff/fields",
+              "abstract": "abstract from library A",
+              "url": ""
+            },
+            "stale": false
+          },
+          "candidate_statuses": [],
+          "attention_reason": "metadata",
+          "review_priority": 1
+        }
+      ],
+      "review_counts": {
+        "attention": 1,
+        "completed": 0,
+        "ready": 0,
+        "needs_review": 1
+      },
+      "policy_version": 7,
+      "view": "all",
+      "view_total": 1,
+      "next_offset": null,
+      "can_manage": true,
+      "context_version": "v1.7.6",
+      "undo": {
+        "available": false
+      },
+      "legacy_undo_allowed": true
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "step": 12,
+  "action": "benchmark-set-not-found",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/benchmark-sets/999999",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "error_code": "benchmark_set_not_found",
+        "message_key": "search_quality.benchmark_set_not_found",
+        "params": {
+          "set_id": 999999
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "step": 8,
+  "action": "commit-retrieval-u1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/review-corrections/commit",
+    "query": {},
+    "headers": {
+      "Idempotency-Key": "handoff-retr-u1"
+    },
+    "body": {
+      "preview_id": "p-786f1132bf4e43df95a8",
+      "context_version": "v2.5.5.355baa7e2e35781933d619f4"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "operation_id": "op-e76addf4cc534a6da58d",
+      "kind": "set_retrieval",
+      "status": "completed",
+      "context_version": "v2.5.5.355baa7e2e35781933d619f4",
+      "created_at": "2026-11-25T13:22:08.073958+00:00",
+      "counts": {
+        "reports": 1,
+        "analysis_runs": 0,
+        "analysis_runs_incomplete": false
+      },
+      "affected_batch_ids": [],
+      "created_report_ids": [],
+      "created_study_ids": [],
+      "review_required": false,
+      "restore_available": false,
+      "invalidate": [
+        "imports",
+        "full_text_queue",
+        "coding",
+        "studies",
+        "analysis",
+        "prisma",
+        "report_evidence",
+        "manuscript"
+      ],
+      "issues": [],
+      "review_marking": {
+        "marked": {},
+        "unavailable": []
+      }
+    }
+  }
+}

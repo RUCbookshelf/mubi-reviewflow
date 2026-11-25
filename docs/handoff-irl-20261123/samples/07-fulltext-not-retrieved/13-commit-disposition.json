@@ -1,0 +1,54 @@
+{
+  "step": 13,
+  "action": "commit-disposition",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/review-corrections/commit",
+    "query": {},
+    "headers": {
+      "Idempotency-Key": "handoff-7-disposition"
+    },
+    "body": {
+      "preview_id": "p-4134f851b13a4fe781e3",
+      "context_version": "v2.7.7.d305e3f6057d3230c0c609b8"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "operation_id": "op-2cb3f196227440e8baa4",
+      "kind": "set_report_disposition",
+      "status": "completed",
+      "context_version": "v2.7.7.d305e3f6057d3230c0c609b8",
+      "created_at": "2026-11-25T13:22:11.678714+00:00",
+      "counts": {
+        "reports": 1,
+        "studies": 0,
+        "analysis_runs": 0,
+        "analysis_runs_incomplete": false
+      },
+      "affected_batch_ids": [],
+      "created_report_ids": [],
+      "created_study_ids": [],
+      "review_required": false,
+      "restore_available": false,
+      "invalidate": [
+        "full_text_queue",
+        "coding",
+        "studies",
+        "analysis",
+        "prisma",
+        "report_evidence",
+        "manuscript"
+      ],
+      "issues": [],
+      "review_marking": {
+        "marked": {},
+        "unavailable": []
+      }
+    }
+  }
+}

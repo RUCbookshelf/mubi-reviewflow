@@ -1,0 +1,35 @@
+{
+  "step": 12,
+  "action": "decide-screen-bo1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "BO1",
+      "decision": "exclude",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 9,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 4,
+        "screened": 4,
+        "remaining": 0,
+        "include": 3,
+        "exclude": 1,
+        "maybe": 0
+      }
+    }
+  }
+}

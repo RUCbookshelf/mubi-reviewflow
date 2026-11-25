@@ -1,0 +1,43 @@
+{
+  "step": 6,
+  "action": "set-source-type-library-b-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/sources/62b96a2f-5362-55c8-a44f-e07e6314031c",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "library-b.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 6
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
+        "name": "library-b.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"library-b.ris\"}",
+        "identity": "filename:library-b.ris",
+        "record_count": 1,
+        "linked_count": 0,
+        "files": [
+          "library-b.ris"
+        ]
+      },
+      "version": 7
+    }
+  }
+}

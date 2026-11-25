@@ -1,0 +1,43 @@
+{
+  "step": 4,
+  "action": "set-source-type-batch-a-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景01等待身份复核identity-7738/sources/af1bcb50-5eb3-5177-84b1-0b4f922751d8",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "batch-a.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 4
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "af1bcb50-5eb3-5177-84b1-0b4f922751d8",
+        "name": "batch-a.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "af1bcb50-5eb3-5177-84b1-0b4f922751d8",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"batch-a.ris\"}",
+        "identity": "filename:batch-a.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "batch-a.ris"
+        ]
+      },
+      "version": 5
+    }
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "step": 6,
+  "action": "preview-withdraw",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景03撤回后恢复restore-7a1c/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "withdraw",
+      "scope": {
+        "file_ids": [
+          "ab8be593d3a56bdbabb8f05a7df61d7b"
+        ]
+      },
+      "options": {
+        "count_disposition": "correction_after_screening",
+        "report_resolutions": [
+          {
+            "report_id": "RS1",
+            "action": "archive_with_history",
+            "basis": "合成数据：撤回后演示恢复"
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-03f651c79ed74311bd21",
+      "context_version": "v2.5.4.8c2bf0a63d28c7fa12b48cd9",
+      "expires_at": "2026-11-25T13:37:02.340500+00:00",
+      "can_commit": true,
+      "kind": "withdraw",
+      "counts": {
+        "files": 1,
+        "occurrences": 1,
+        "reports_retained": 0,
+        "reports_archived": 1,
+        "decisions": 1,
+        "attachments": 0,
+        "annotations": 0,
+        "coding_values": 0,
+        "studies": 0,
+        "analysis_runs": 0,
+        "active_queue_removed": 1,
+        "purge_bytes": 0,
+        "fields_recomputed": 0,
+        "fields_kept_manual": 0,
+        "fields_needs_review": 0,
+        "fields_kept_no_source": 0
+      },
+      "effects": [
+        {
+          "object_kind": "report",
+          "object_id": "RS1",
+          "effect": "archive",
+          "label": ""
+        },
+        {
+          "object_kind": "occurrence",
+          "object_id": "occ-4279c937b44b1130da3723f5",
+          "effect": "withdraw",
+          "label": "screened"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_reports.all",
+          "before": null,
+          "after": 0
+        },
+        {
+          "cell_id": "included_studies.all",
+          "before": null,
+          "after": 0
+        },
+        {
+          "cell_id": "records_removed_before_screening.correction_after_screening",
+          "before": 0,
+          "after": 1
+        },
+        {
+          "cell_id": "records_screened.db_registry",
+          "before": 1,
+          "after": 0
+        },
+        {
+          "cell_id": "records_withdrawn.total",
+          "before": 0,
+          "after": 1
+        },
+        {
+          "cell_id": "reports_sought.db_registry",
+          "before": 1,
+          "after": 0
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 2,
+      "details_truncated": false
+    }
+  }
+}

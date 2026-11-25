@@ -1,0 +1,83 @@
+{
+  "step": 31,
+  "action": "capabilities",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/capabilities",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "contract_version": 1,
+      "context_version": "v2.16.18.389ed6c101c4d45a16ec19a6",
+      "task_read_only": false,
+      "can_manage": true,
+      "can_read": true,
+      "can_write": true,
+      "actions": {
+        "read_capabilities": true,
+        "read_occurrences": true,
+        "read_preview_details": true,
+        "read_operations": true,
+        "read_operation_detail": true,
+        "preview_withdraw": true,
+        "preview_replace": true,
+        "preview_restore": true,
+        "preview_split_report": true,
+        "preview_purge_original": true,
+        "preview_purge_withdrawn": true,
+        "preview_edit_study_links": true,
+        "preview_merge_studies": true,
+        "preview_split_study": true,
+        "preview_set_retrieval": true,
+        "preview_set_report_disposition": true,
+        "commit": true,
+        "retry_cleanup": true,
+        "recovery_occurrence": true,
+        "confirm_run_review": true
+      },
+      "read_actions": {
+        "read_capabilities": true,
+        "read_occurrences": true,
+        "read_preview_details": true,
+        "read_operations": true,
+        "read_operation_detail": true
+      },
+      "write_actions": {
+        "preview_withdraw": true,
+        "preview_replace": true,
+        "preview_restore": true,
+        "preview_split_report": true,
+        "preview_purge_original": true,
+        "preview_purge_withdrawn": true,
+        "preview_edit_study_links": true,
+        "preview_merge_studies": true,
+        "preview_split_study": true,
+        "preview_set_retrieval": true,
+        "preview_set_report_disposition": true,
+        "commit": true,
+        "retry_cleanup": true,
+        "recovery_occurrence": true,
+        "confirm_run_review": true
+      },
+      "provenance_status": "complete",
+      "provenance": {
+        "status": "complete",
+        "articles": 4,
+        "complete": 4,
+        "partial": 0,
+        "unknown": 0
+      },
+      "pending_identity_review": 0,
+      "fields_needs_review_count": 0,
+      "fields_needs_review": [],
+      "fields_needs_review_truncated": false
+    }
+  }
+}

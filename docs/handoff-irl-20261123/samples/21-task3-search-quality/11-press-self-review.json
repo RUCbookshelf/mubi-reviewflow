@@ -1,0 +1,261 @@
+{
+  "step": 11,
+  "action": "press-self-review",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/press-reviews",
+    "query": {},
+    "headers": {},
+    "body": {
+      "strategy_id": 1,
+      "mode": "self"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "review_id": 1,
+      "strategy_ref": {
+        "strategy_id": 1,
+        "version": 1,
+        "snapshot_id": null
+      },
+      "mode": "self",
+      "status": "draft",
+      "stored_status": "draft",
+      "author": {
+        "user_id": 1,
+        "username": "irl_owner"
+      },
+      "reviewer": {
+        "user_id": 1,
+        "username": "irl_owner"
+      },
+      "checks": [
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "question_translation",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        },
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "boolean_proximity",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        },
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "subject_terms",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        },
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "free_text",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        },
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "spelling_syntax_lines",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        },
+        {
+          "comment": "",
+          "confirmed_at": "",
+          "confirmed_by": "",
+          "dimension": "limits_filters",
+          "locator": {
+            "concept_key": "",
+            "end_line": null,
+            "kind": "line",
+            "start_line": null
+          },
+          "response": "",
+          "response_by": "",
+          "revision": 0,
+          "state": "not_started"
+        }
+      ],
+      "progress": {
+        "done": 0,
+        "total": 6,
+        "changes_requested": 0
+      },
+      "revision": 1,
+      "created_at": "2026-11-25T21:22:29+08:00",
+      "updated_at": "2026-11-25T21:22:29+08:00",
+      "events": [
+        {
+          "event_id": 1,
+          "action": "create",
+          "actor": {
+            "user_id": 1,
+            "username": "irl_owner",
+            "role": "self"
+          },
+          "before": {},
+          "after": {
+            "checks": [
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "question_translation",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              },
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "boolean_proximity",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              },
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "subject_terms",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              },
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "free_text",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              },
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "spelling_syntax_lines",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              },
+              {
+                "comment": "",
+                "confirmed_at": "",
+                "confirmed_by": "",
+                "dimension": "limits_filters",
+                "locator": {
+                  "concept_key": "",
+                  "end_line": null,
+                  "kind": "line",
+                  "start_line": null
+                },
+                "response": "",
+                "response_by": "",
+                "revision": 0,
+                "state": "not_started"
+              }
+            ]
+          },
+          "created_at": "2026-11-25T21:22:29+08:00"
+        }
+      ],
+      "events_count": 1,
+      "store_schema": 3,
+      "created": true
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "step": 4,
+  "action": "set-source-type-runs-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/sources/dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "runs.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 4
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
+        "name": "runs.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"runs.ris\"}",
+        "identity": "filename:runs.ris",
+        "record_count": 2,
+        "linked_count": 2,
+        "files": [
+          "runs.ris"
+        ]
+      },
+      "version": 5
+    }
+  }
+}

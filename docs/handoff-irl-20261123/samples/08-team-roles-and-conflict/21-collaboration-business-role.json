@@ -1,0 +1,79 @@
+{
+  "step": 21,
+  "action": "collaboration-business-role",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景08成员只读冲突team-5142/collaboration/business-role",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "roles": [
+        {
+          "user_id": 1,
+          "is_owner": true,
+          "participant": true,
+          "role": "reconciler",
+          "source": "choice",
+          "conflict": false,
+          "screening_enabled": false,
+          "required_screener": false,
+          "config": "ok",
+          "grants": [],
+          "username": "irl_owner"
+        },
+        {
+          "user_id": 2,
+          "is_owner": false,
+          "participant": true,
+          "role": "reconciler",
+          "source": "choice",
+          "conflict": false,
+          "screening_enabled": true,
+          "required_screener": true,
+          "config": "ok",
+          "grants": [
+            "reconciler"
+          ],
+          "username": "irl_adjudicator"
+        },
+        {
+          "user_id": 3,
+          "is_owner": false,
+          "participant": true,
+          "role": "coder",
+          "source": "choice",
+          "conflict": false,
+          "screening_enabled": null,
+          "required_screener": true,
+          "config": "ok",
+          "grants": [
+            "coder"
+          ],
+          "username": "irl_member"
+        },
+        {
+          "user_id": 4,
+          "is_owner": false,
+          "participant": true,
+          "role": "reconciler",
+          "source": "choice",
+          "conflict": false,
+          "screening_enabled": false,
+          "required_screener": false,
+          "config": "ok",
+          "grants": [
+            "reconciler"
+          ],
+          "username": "irl_readonly"
+        }
+      ]
+    }
+  }
+}

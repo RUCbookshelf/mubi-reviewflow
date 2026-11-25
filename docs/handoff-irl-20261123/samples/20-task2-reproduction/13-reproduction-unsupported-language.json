@@ -1,0 +1,30 @@
+{
+  "step": 13,
+  "action": "reproduction-unsupported-language",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/analysis/runs/d192208c-8576-42cc-8c34-9ede344dd147/reproduction",
+    "query": {
+      "language": "python"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "error_code": "analysis_reproduction_language_unsupported",
+        "message_key": "analysis.reproduction.analysis_reproduction_language_unsupported",
+        "params": {
+          "language": "python"
+        },
+        "details": "unsupported reproduction language: python",
+        "message": "unsupported reproduction language: python"
+      }
+    }
+  }
+}

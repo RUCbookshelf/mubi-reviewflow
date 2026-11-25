@@ -1,0 +1,117 @@
+{
+  "step": 38,
+  "action": "import-draft-ris",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-draft-9e2c/import",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "b13703db45fc4e4e8294f4f9ee707400",
+      "owner_id": "1",
+      "history_id": "51b9b7c662ac44a2a2ac843bbaf461ae",
+      "import_type": "single",
+      "protected": 0,
+      "status": "active",
+      "created_at": "2026-11-25T13:22:26.121386+00:00",
+      "batch_id": "b13703db45fc4e4e8294f4f9ee707400",
+      "staged": false,
+      "raw_source_records": 1,
+      "input_rows": 1,
+      "canonical_unique": 1,
+      "staged_new": 0,
+      "existing_source_links": 1,
+      "metadata_review_count": 0,
+      "candidate_groups": 0,
+      "pending_candidate_groups": 0,
+      "pending_records": 0,
+      "active_records": 1,
+      "activated_new_total": 1,
+      "activated_source_records_total": 1,
+      "current_screening_total": 1,
+      "disposition_counts": {
+        "awaiting_identity_review": 0,
+        "staged": 0,
+        "active": 1,
+        "confirmed_duplicate": 0,
+        "withdrawn": 0,
+        "purged": 0
+      },
+      "awaiting_identity_review_count": 0,
+      "unknown_provenance_count": 0,
+      "search_run_id": null,
+      "hold_for_replacement": false,
+      "parse_failed_count": null,
+      "source_files": [
+        {
+          "file_index": 0,
+          "filename": "draft.ris",
+          "digest": "7c0854dc409ae81191582f9d7ebd228da2c64ed435c1544f7670d963ab57b378",
+          "source_id": "4fa8c582-a8c5-5958-8a83-911bfa675fd2",
+          "file_id": "25f8ea075b524a5585ec0499490ec56f",
+          "search_run_id": null,
+          "archive_state": "available",
+          "active_occurrences": 1,
+          "withdrawn_occurrences": 0,
+          "confirmed_duplicate_occurrences": 0,
+          "awaiting_identity_review_occurrences": 0,
+          "identified_occurrences": 1,
+          "unknown_provenance_count": 0,
+          "disposition_counts": {
+            "awaiting_identity_review": 0,
+            "staged": 0,
+            "active": 1,
+            "confirmed_duplicate": 0,
+            "withdrawn": 0,
+            "purged": 0
+          }
+        }
+      ],
+      "activated_new": 1,
+      "activated_source_records": 1,
+      "n_imported": 1,
+      "n_duplicates": 0,
+      "n_new": 1,
+      "n_existing": 0,
+      "exact_match_hits": 0,
+      "exact_duplicate_groups": 0,
+      "exact_duplicate_excess": 0,
+      "fuzzy_candidate_excess": 0,
+      "duplicates_against_db": 0,
+      "title_candidate_groups_including_exact": 0,
+      "title_candidate_excess_including_exact": 0,
+      "title_review_groups": 0,
+      "title_review_pending": 0,
+      "title_review_pending_records": 0,
+      "title_review_excess": 0,
+      "note": "",
+      "screening_ready": true,
+      "identity_summary": {
+        "confirmed_duplicate_count": 0,
+        "awaiting_identity_review_count": 0,
+        "activated_count": 1,
+        "staged_count": 0,
+        "parse_failed_count": null
+      },
+      "n_parsed": 1,
+      "unique_after_exact_dedup": 1,
+      "import_id": "51b9b7c662ac44a2a2ac843bbaf461ae",
+      "policy_version": 4,
+      "progress": {
+        "total": 1,
+        "screened": 0,
+        "remaining": 1,
+        "include": 0,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

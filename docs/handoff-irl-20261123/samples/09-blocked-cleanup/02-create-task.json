@@ -1,0 +1,32 @@
+{
+  "step": 2,
+  "action": "create-task",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "场景09 受阻及待处理清理（cleanup）"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "task_id": "场景09受阻及待处理清理cleanup-bd07",
+      "name": "场景09 受阻及待处理清理（cleanup）",
+      "description": "",
+      "screeners": [
+        "irl_owner"
+      ],
+      "created_at": "2026-11-25T21:22:15",
+      "last_used_at": "2026-11-25T21:22:15",
+      "archived": false,
+      "degraded": false,
+      "active_screeners_status": "compatibility"
+    }
+  }
+}

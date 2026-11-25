@@ -1,0 +1,51 @@
+{
+  "step": 4,
+  "action": "finalize-search-strategy",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/strategies/1/finalize",
+    "query": {},
+    "headers": {},
+    "body": {
+      "executed_at": "2026-11-01"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "strategy": {
+        "id": 1,
+        "title": "Synthetic strategy",
+        "database": "pubmed",
+        "query_text": "synthetic AND learning",
+        "syntax_note": "synthetic",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/?term=synthetic%20AND%20learning",
+        "status": "final",
+        "version": 1,
+        "prev_id": null,
+        "snapshot_id": null,
+        "source": "manual",
+        "subscribe": false,
+        "last_check_at": "",
+        "last_count": null,
+        "last_run_date": "",
+        "hit_count": null,
+        "hit_source": "",
+        "hit_at": "",
+        "executed_at": "2026-11-01",
+        "note": "",
+        "created_by": "irl_owner",
+        "created_at": "2026-11-25T21:22:28+08:00",
+        "updated_at": "2026-11-25T21:22:28+08:00"
+      },
+      "superseded": [],
+      "chain": {
+        "prev_id": null,
+        "version": 1
+      }
+    }
+  }
+}
