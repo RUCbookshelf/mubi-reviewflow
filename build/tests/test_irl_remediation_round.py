@@ -655,6 +655,8 @@ class Nc1Regression(Helpers, unittest.TestCase):
         self.assertEqual({name for name, _ in stores},
                          {table for table, _c, _m in corrections._DIGEST_SQL},
                          "参数化用例必须覆盖 _DIGEST_SQL 的每一个存储")
+        # 18 = 14 B2 工作存储 + 4 B3b-1 研究图/依赖表；B3b-2 再续 3 张报告状态表。
+        self.assertEqual(len(stores), 21, len(stores))
         self.assertEqual(len(stores), len(corrections._DIGEST_SQL), len(stores))
         for index, (name, write) in enumerate(stores):
             preview = self.preview(base, {

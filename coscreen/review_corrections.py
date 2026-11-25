@@ -8,8 +8,9 @@
 * **14** 更正命令协议表（B2）。
 * **15** ``review_report_retrieval`` / ``review_report_disposition`` /
   ``review_report_sample_scopes``：报告级检索状态、全文阶段处置与样本范围声明
-  （属主库为权威）。同批幂等补 ``review_correction_operations`` 的
-  ``review_marking_json`` 列（跨库复核标记结果，B3b-1 复审整改的接缝）。
+  （属主库为权威）。``review_correction_operations`` 的追加列（含
+  ``review_marking_json``）由 ``_ensure_operation_columns`` 惰性补齐（唯一补列
+  方式，B3b-1 R1）。
 * **17** ``analysis_run_report_dependencies`` / ``analysis_run_review_status``：
   跟着运行所在的库（D1-44）。建表同批做一次幂等回填（源为
   ``analysis_runs.input_snapshot_json`` 的 ``effects[]``）。
@@ -222,6 +223,8 @@ CREATE TABLE IF NOT EXISTS review_correction_operations(
  restore_available INTEGER NOT NULL DEFAULT 0,
  restore_json TEXT NOT NULL DEFAULT '{}',
  cleanup_json TEXT NOT NULL DEFAULT '{}',
+ review_marking_json TEXT NOT NULL DEFAULT '{}',
+ result_json TEXT NOT NULL DEFAULT '{}',
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(task_id, actor_id, idempotency_key));
 CREATE INDEX IF NOT EXISTS review_correction_operations_kind
@@ -417,13 +420,6 @@ def apply_versions(conn: sqlite3.Connection, versions: list[int]) -> list[int]:
             for statement in _REPORT_STATE_SCHEMA.split(';'):
                 if statement.strip():
                     conn.execute(statement)
-            # B3b-1 复审整改：跨库复核标记结果写进回执（``review_marking``）。
-            # 缺列才加——14 建表时没有这一列，旧库也不会重复加。
-            columns = {row[1] for row in conn.execute(
-                'PRAGMA table_info(review_correction_operations)')}
-            if 'review_marking_json' not in columns:
-                conn.execute("ALTER TABLE review_correction_operations "
-                             "ADD COLUMN review_marking_json TEXT NOT NULL DEFAULT '{}'")
         elif version == CORRECTIONS_VERSION:
             for statement in _SCHEMA.split(';'):
                 if statement.strip():
@@ -1944,14 +1940,19 @@ def _resolve_study_in_map(mapping: dict[str, str], study_id: str) -> str:
     return current
 
 
-def scan_affected_runs(task_dir: str | Path, owner_db: str | Path,
-                       study_ids, report_ids) -> dict:
-    """跨库列出受影响的运行，并**如实报告无法检查的库**（B3b-1 复审整改）。
+def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
+                                   study_ids, report_ids) -> dict:
+    """跨库列出受影响的运行。
 
-    返回 ``{'runs': {库路径: [run_id...]}, 'unavailable': [{path, code}]}``。
-    与旧版差异：读失败不再静默吞成「没有命中」——``library_unreadable``（库
-    损坏/打不开）与 ``library_locked``（锁忙）分别记入 ``unavailable``，调用方
-    据此在预览给 warn、在回执标 ``review_required``（未知不等于没有）。
+    返回 ``{'hits': {库路径: [run_id...]}, 'unavailable': [{library, code}]}``：
+
+    * ``hits``：命中运行的库（**内部用绝对路径作键**，不对外序列化）及其 run_id
+      （D1-44：依赖表在**运行所在的库**；研究/报告的命中判据在读取时经**属主库的
+      aliases** 解析，合并后的源研究 id 归到目标）；
+    * ``unavailable``：**读扫描失败**的库（扫描期 ``sqlite3.Error``/``OSError``）
+      逐条记 ``{'library': 库文件名, 'code': 'library_unreadable'}``——D1-32 口径：
+      读失败是**未知**，不得当作「没有命中」。**D1-78**：对外只用库文件名（相对
+      任务目录），绝不暴露服务器绝对路径。缺依赖表（旧库）不算失败（空集即真实空）。
     """
     studies = {str(s) for s in study_ids}
     reports = {str(r) for r in report_ids}
@@ -1960,54 +1961,33 @@ def scan_affected_runs(task_dir: str | Path, owner_db: str | Path,
     try:
         with closing(workflow.connect(owner_db, read_only=True)) as owner_conn:
             mapping = _alias_map(owner_conn)
-    except (sqlite3.Error, OSError) as exc:
-        # 属主库读不到 → 无法解析 aliases，也就无法判定任何成员库的命中。
-        unavailable.append({'path': str(owner_db), 'code': _library_code(exc)})
-        return {'runs': {}, 'unavailable': unavailable}
-    resolved_studies = {_resolve_study_in_map(mapping, sid) for sid in studies}
-    for path in _sqlite_files(Path(task_dir)):
-        try:
-            with closing(workflow.connect(path, read_only=True)) as conn:
-                if not workflow.has_table(
-                        conn, 'analysis_run_report_dependencies'):
+            resolved_studies = {_resolve_study_in_map(mapping, sid) for sid in studies}
+            # 报告目标研究：命中关系库的依赖（run 所在库）。
+            for path in _sqlite_files(Path(task_dir)):
+                try:
+                    with closing(workflow.connect(path, read_only=True)) as conn:
+                        if not workflow.has_table(
+                                conn, 'analysis_run_report_dependencies'):
+                            continue
+                        rows = conn.execute(
+                            'SELECT run_id,report_id,study_id '
+                            'FROM analysis_run_report_dependencies').fetchall()
+                except (sqlite3.Error, OSError):
+                    unavailable.append({'library': Path(path).name,
+                                        'code': 'library_unreadable'})
                     continue
-                rows = conn.execute(
-                    'SELECT run_id,report_id,study_id '
-                    'FROM analysis_run_report_dependencies').fetchall()
-        except (sqlite3.Error, OSError) as exc:
-            unavailable.append({'path': str(path), 'code': _library_code(exc)})
-            continue
-        hits = sorted({run_id for run_id, report_id, dep_study in rows
-                       if report_id in reports
-                       or _resolve_study_in_map(mapping, str(dep_study))
-                       in resolved_studies})
-        if hits:
-            out[str(path)] = hits
-    return {'runs': out, 'unavailable': unavailable}
-
-
-def _library_code(exc: Exception) -> str:
-    """把库读取/写入障碍分类成稳定原因码（回执与预览共用）。"""
-    text = str(exc).lower()
-    if 'locked' in text or 'busy' in text:
-        return 'library_locked'
-    return 'library_unreadable'
-
-
-def affected_runs_across_libraries(task_dir: str | Path, owner_db: str | Path,
-                                   study_ids, report_ids) -> dict[str, list[str]]:
-    """跨库列出受影响的运行：``{库路径: [run_id...]}``。
-
-    D1-44：依赖表在**运行所在的库**（属主库与各成员库）；研究/报告的命中判据
-    在读取时经 **属主库的 aliases** 解析（合并后的源研究 id 归到目标）。缺表
-    的库按空集跳过（读路径容忍，不 500）。
-
-    保留此薄包装供既有调用方使用；需要区分「没有命中」与「库读不到」时应直接
-    调 :func:`scan_affected_runs`。
-    """
-    return scan_affected_runs(task_dir, owner_db, study_ids, report_ids)['runs']
-
-
+                hits = sorted({run_id for run_id, report_id, dep_study in rows
+                               if report_id in reports
+                               or _resolve_study_in_map(mapping, str(dep_study))
+                               in resolved_studies})
+                if hits:
+                    out[str(path)] = hits
+    except (sqlite3.Error, OSError):
+        # 属主库本身不可读：所有命中判据未知（含 aliases 解析）。
+        return {'hits': out,
+                'unavailable': [{'library': Path(owner_db).name,
+                                 'code': 'library_unreadable'}, *unavailable]}
+    return {'hits': out, 'unavailable': unavailable}
 def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
                                 study_ids, report_ids, *, operation_id: str,
                                 reason: str, conn=None,
@@ -2018,49 +1998,49 @@ def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
     行**就地**用该连接标记（避免对同一文件再开写连接造成自锁）；其余库各开
     独立写事务。不改写依赖行、不动 ``analysis_runs``。
 
-    返回新形状::
+    返回结构化结果（M-1，供回执与操作记录透传，禁止静默；**D1-78** 对外只用
+    库文件名、绝不暴露绝对路径）：
 
-        {'marked': {库路径: 本次新标记数}, 'unavailable': [{path, code}]}
-
-    ``code`` ∈ ``library_unreadable`` / ``library_locked``。**写失败也进
-    ``unavailable``**——旧版把它们吞成 0，回执看不出标记没落地（B3b-1 复审
-    整改）。缺复核状态表的旧库按「无事可标」计 0（不算不可检查）。
+    * ``{'marked': {库文件名: 本次新标记数}, 'unavailable': [{library, code}]}``；
+    * ``code``：读扫描失败 ``library_unreadable``，写标记失败 ``library_locked``
+      （锁/写事务失败）；两者与「无命中 0 行」区分开；
+    * 读扫描与写阶段可能各报同一库一次，按 ``(library, code)`` 去重；
+    * 缺复核状态表（旧库）跳过并计入 0（真实空，不是失败）。
     """
-    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
     marked: dict[str, int] = {}
-    unavailable: list[dict] = list(scan['unavailable'])
+    unavailable: list[dict] = []
     current = Path(current_db).resolve() if current_db is not None else None
-    for path, run_ids in scan['runs'].items():
+    scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
+    unavailable.extend(scan['unavailable'])
+    for path, run_ids in scan['hits'].items():
+        library = Path(path).name
         try:
             if current is not None and Path(path).resolve() == current and conn is not None:
                 if not workflow.has_table(conn, 'analysis_run_review_status'):
-                    marked[path] = 0
+                    marked[library] = 0
                     continue
-                marked[path] = _mark_runs_requires_review(
+                marked[library] = _mark_runs_requires_review(
                     conn, run_ids, operation_id=operation_id, reason=reason)
                 continue
             with closing(workflow.connect(path)) as other, other:
                 other.execute('BEGIN IMMEDIATE')
                 if not workflow.has_table(other, 'analysis_run_review_status'):
                     other.rollback()
-                    marked[path] = 0
+                    marked[library] = 0
                     continue
-                marked[path] = _mark_runs_requires_review(
+                marked[library] = _mark_runs_requires_review(
                     other, run_ids, operation_id=operation_id, reason=reason)
-        except (sqlite3.Error, OSError) as exc:
-            unavailable.append({'path': str(path), 'code': _library_code(exc)})
-    # 读扫描阶段与写阶段可能各报同一库一次：按 (path, code) 去重。
+        except (sqlite3.Error, OSError):
+            unavailable.append({'library': library, 'code': 'library_locked'})
     seen: set = set()
     unique: list[dict] = []
     for item in unavailable:
-        marker = (item['path'], item['code'])
+        marker = (item['library'], item['code'])
         if marker in seen:
             continue
         seen.add(marker)
         unique.append(item)
     return {'marked': marked, 'unavailable': unique}
-
-
 def _study_metric_changes(conn, before_studies: int, before_links: int,
                           after_studies: int, after_links: int) -> list[dict]:
     """可算的计数变化（研究数、关系数）；不可算的指标如实给 ``None``（不伪零）。"""
@@ -2128,6 +2108,34 @@ def _validate_relation_id(conn, relation_id: str | None, report_ids: set[str]) -
         return _issue('relation_out_of_scope', 'block', relation_id=relation_id,
                       reports=sorted(pair - report_ids))
     return None
+
+
+def _main_db_path(conn) -> str:
+    """当前连接的主库文件路径（``PRAGMA database_list`` 的 main 行）。"""
+    try:
+        for row in conn.execute('PRAGMA database_list'):
+            if row[1] == 'main':
+                return str(row[2])
+    except sqlite3.Error:
+        pass
+    return ''
+
+
+def _library_unavailable_issues(task_dir, owner_db) -> list[dict]:
+    """预览阶段（只读）：研究图命令扫描依赖库，读不到的库给一条 ``warn`` 级
+    ``library_unavailable`` issue（M-1 第 3 点）。
+
+    **不**做成 ``block``：WAL 下成员普通读写不阻塞预览扫描，仅损坏/权限才会
+    触发；即便触发，block 会让属主在成员离线带锁期间永远改不了共享图。回执 +
+    操作记录 + 本 warn 已满足「不静默」（未知不等于没有）。
+    ``affected_runs_across_libraries`` 只读、零写入。**D1-78**：issue 参数只用库
+    文件名（``library``），不暴露服务器绝对路径。
+    """
+    from pathlib import Path as _Path
+    scan = affected_runs_across_libraries(_Path(task_dir), _Path(owner_db), set(), set())
+    return [_issue('library_unavailable', 'warn', library=item['library'],
+                   reason_code=item['code'])
+            for item in scan['unavailable']]
 
 
 def _preview_edit_study_links(conn, command, options) -> dict:
@@ -2561,7 +2569,7 @@ def _full_text_scope(conn, task_dir, report_id: str) -> dict:
                     if row is not None and row[0] == 'exclude':
                         screened_conflicts = True
         except (sqlite3.Error, OSError) as exc:
-            unreadable.append({'path': path, 'code': _library_code(exc)})
+            unreadable.append({'path': path, 'code': 'library_unreadable'})
     if found_stage2:
         return {'state': 'in_scope', 'certain': True, 'unreadable': unreadable}
     if unreadable:
@@ -2683,16 +2691,19 @@ def _preview_set_disposition(conn, command, options, task_dir,
     # 「只能在有效全文范围内确认」：判定不清就列进 issues，不猜（不 block）。
     scope = _full_text_scope(conn, task_dir, report_id)
     if scope['state'] == 'unknown':
+        # D1-78：不得泄露绝对路径——只给库文件名与原因码。
         issues.append(_issue('full_text_scope_unknown', 'warn',
                              report_id=report_id,
-                             unreadable=scope['unreadable']))
+                             unreadable=[{'library': Path(str(item['path'])).name,
+                                          'code': item['code']}
+                                         for item in scope['unreadable']]))
     elif scope['state'] == 'not_in_scope':
         issues.append(_issue('report_outside_full_text_scope', 'block',
                              report_id=report_id))
     if scope['unreadable'] and scope['state'] != 'unknown':
         for item in scope['unreadable']:
             issues.append(_issue('library_unavailable', 'warn',
-                                 library=_library_label(item['path']),
+                                 library=Path(str(item['path'])).name,
                                  reason_code=item['code']))
     # `excluded_protocol` 的主理由必须取自现行筛选协议理由库。
     if status == 'excluded_protocol':
@@ -2811,13 +2822,14 @@ def _execute_set_retrieval(conn, plan_data, options, actor_id: str,
          (options.get('evidence') or ''), stamp, operation_id, actor_id))
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'retrieval_changed')
-    matched, unavailable = _marking_totals(marking)
-    return {'counts': {'reports': 1, 'analysis_runs': matched or
-                       len(plan_data.get('affected_runs') or [])},
+    hit = _marking_hit(marking)
+    return {'counts': {'reports': 1,
+                       'analysis_runs': max(hit, len(plan_data.get('affected_runs') or []))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [],
-            'review_required': bool(matched) or bool(unavailable),
+            'review_required': (bool(marking['unavailable']) or hit > 0),
             'review_marking': _receipt_marking(marking),
+            'issues': _marking_issues(marking),
             'report_ids': [report_id]}
 
 
@@ -2845,14 +2857,14 @@ def _execute_set_disposition(conn, plan_data, options, actor_id: str,
          stamp, operation_id, actor_id))
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'disposition_changed')
-    matched, unavailable = _marking_totals(marking)
+    hit = _marking_hit(marking)
     return {'counts': {'reports': 1, 'studies': 1 if options.get('study_id') else 0,
-                       'analysis_runs': matched or
-                       len(plan_data.get('affected_runs') or [])},
+                       'analysis_runs': max(hit, len(plan_data.get('affected_runs') or []))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [],
-            'review_required': bool(matched) or bool(unavailable),
+            'review_required': (bool(marking['unavailable']) or hit > 0),
             'review_marking': _receipt_marking(marking),
+            'issues': _marking_issues(marking),
             'report_ids': [report_id]}
 
 
@@ -2870,8 +2882,12 @@ def plan(conn, command: dict, *, task_dir, history_path) -> dict:
         result = _preview_purge_withdrawn(conn, command, options, task_dir, history_path)
     elif kind == 'edit_study_links':
         result = _preview_edit_study_links(conn, command, options)
+        result['issues'] = [*(result.get('issues') or []),
+                            *_library_unavailable_issues(task_dir, _main_db_path(conn))]
     elif kind == 'merge_studies':
         result = _preview_merge_studies(conn, command, options)
+        result['issues'] = [*(result.get('issues') or []),
+                            *_library_unavailable_issues(task_dir, _main_db_path(conn))]
     elif kind == 'split_study':
         result = _preview_split_study(conn, command, options)
     elif kind == 'set_retrieval':
@@ -2914,21 +2930,16 @@ def _append_library_unavailable(result: dict, kind: str, conn,
     report_ids = set(result.get('affected_report_ids') or [])
     if not study_ids and not report_ids:
         return
-    owner_db = getattr(conn, '_reviewflow_path', None)
-    if owner_db is None:
-        try:
-            owner_db = conn.execute('PRAGMA database_list').fetchone()[2]
-        except sqlite3.Error:
-            return
+    owner_db = _main_db_path(conn)
     if not owner_db:
         return
-    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
+    scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
     if not scan['unavailable']:
         return
     issues = result.setdefault('issues', [])
     for item in scan['unavailable']:
         issues.append(_issue('library_unavailable', 'warn',
-                             library=_library_label(item['path']),
+                             library=item['library'],
                              reason_code=item['code']))
     # warn 不改变 can_commit；但若此前 can_commit 由「issues 里没有 block」推出，
     # 追加 warn 后仍成立——这里不重算，仅确保 issues 顺序与既有约定一致。
@@ -2955,6 +2966,7 @@ def operation_by_key(conn, actor_id: str, idempotency_key: str):
 
 
 def receipt_payload(row, *, cleanup: dict | None = None) -> dict:
+    keys = row.keys() if hasattr(row, 'keys') else ()
     data = {
         'operation_id': row['operation_id'],
         'kind': row['kind'],
@@ -2970,20 +2982,43 @@ def receipt_payload(row, *, cleanup: dict | None = None) -> dict:
         'invalidate': json.loads(row['invalidate_json'] or '[]'),
         'issues': json.loads(row['issues_json'] or '[]'),
     }
+    # B3b-1 R1（M-1）：研究图命令的跨库标记按库明细透传到回执。旧库无该列时
+    # 如实给空结构（不是「确认无命中」——只有命令写入时才有数据）。
+    if 'review_marking_json' in keys:
+        data['review_marking'] = json.loads(row['review_marking_json'] or '{}')
+    else:
+        data['review_marking'] = {}
+    if not isinstance(data['review_marking'], dict):
+        data['review_marking'] = {}
+    data['review_marking'].setdefault('marked', {})
+    data['review_marking'].setdefault('unavailable', [])
     cleanup = cleanup if cleanup is not None else json.loads(row['cleanup_json'] or '{}')
     if cleanup.get('targets'):
         data['cleanup_targets'] = cleanup['targets']
-    # B3b-1 复审整改：跨库复核标记结果（旧回执行无该列/空对象时给空结构）。
-    try:
-        data['review_marking'] = json.loads(row['review_marking_json'] or '{}') or {
-            'marked': {}, 'unavailable': []}
-    except (IndexError, KeyError, TypeError, ValueError):
-        data['review_marking'] = {'marked': {}, 'unavailable': []}
-    if not isinstance(data['review_marking'], dict):
-        data['review_marking'] = {'marked': {}, 'unavailable': []}
-    data['review_marking'].setdefault('marked', {})
-    data['review_marking'].setdefault('unavailable', [])
     return data
+
+
+def _ensure_operation_columns(conn: sqlite3.Connection) -> None:
+    """惰性补齐操作表的追加列（幂等）。
+
+    * ``review_marking_json``（M-1）：跨库 requires_review 标记的按库明细必须
+      落库（此前静默丢弃）。复用操作表、新增一列而非塞 ``cleanup_json``（后者
+      是文件清理待办语义，混用会污染回执的 ``cleanup_targets``）。
+    * ``result_json``（S-2）：确认端点 ``run_review`` 的回执载荷（幂等重放要
+      原样返回首次结果）。与 ``restore_json``（撤销快照）语义区分。
+
+    旧库首次写入时补列；表不存在则跳过（迁移 14 未跑，写路径另有门）。
+    """
+    if not workflow.has_table(conn, 'review_correction_operations'):
+        return
+    columns = {row[1] for row in conn.execute(
+        'PRAGMA table_info(review_correction_operations)')}
+    if 'review_marking_json' not in columns:
+        conn.execute("ALTER TABLE review_correction_operations "
+                     "ADD COLUMN review_marking_json TEXT NOT NULL DEFAULT '{}'")
+    if 'result_json' not in columns:
+        conn.execute("ALTER TABLE review_correction_operations "
+                     "ADD COLUMN result_json TEXT NOT NULL DEFAULT '{}'")
 
 
 def _insert_operation(conn, *, operation_id: str, task_id: str, actor_id: str,
@@ -2993,6 +3028,7 @@ def _insert_operation(conn, *, operation_id: str, task_id: str, actor_id: str,
                       restore_available: bool, restore: dict,
                       review_marking: dict | None = None) -> str:
     stamp = now()
+    _ensure_operation_columns(conn)
     conn.execute(
         '''INSERT INTO review_correction_operations(
             operation_id,task_id,actor_id,kind,status,idempotency_key,request_sha256,
@@ -3010,8 +3046,37 @@ def _insert_operation(conn, *, operation_id: str, task_id: str, actor_id: str,
          json.dumps(issues, ensure_ascii=False), int(bool(review_required)),
          int(bool(restore_available)),
          json.dumps(restore, ensure_ascii=False),
-         json.dumps(review_marking or {}, ensure_ascii=False), stamp, stamp))
+         json.dumps(review_marking or {'marked': {}, 'unavailable': []},
+                    ensure_ascii=False), stamp, stamp))
     return operation_id
+
+
+def record_run_review_operation(conn, *, task_id: str, actor_id: str,
+                                idempotency_key: str, request_sha256: str,
+                                context: str, run_id: str, receipt: dict) -> str:
+    """确认端点（S-2）审计行：在 ``review_correction_operations`` 记一条
+    ``run_review`` 操作，回执载荷存 ``result_json`` 供同键重放原样返回。
+
+    调用方须持有写事务。``kind='run_review'`` 与六类/三类命令区分；``counts``
+    只放运行相关计数，``created_study_ids`` 等为空；``review_marking`` 为空结构
+    （确认不改图）。幂等冲突（同键并发）由唯一约束抛 IntegrityError，调用方译
+    成 409。
+    """
+    operation_id = 'op-' + uuid.uuid4().hex[:20]
+    _insert_operation(
+        conn, operation_id=operation_id, task_id=task_id, actor_id=actor_id,
+        kind='run_review', idempotency_key=idempotency_key,
+        request_sha256=request_sha256, context=context,
+        counts={'runs': 1, 'run_id': run_id}, batch_ids=[],
+        created_reports=[], created_studies=[], invalidate=['analysis'],
+        issues=[], review_required=False, restore_available=False,
+        restore={'occurrences': [], 'archived_reports': []},
+        review_marking={'marked': {}, 'unavailable': []})
+    conn.execute('UPDATE review_correction_operations SET result_json=? '
+                 'WHERE operation_id=?',
+                 (json.dumps(receipt, ensure_ascii=False), operation_id))
+    return operation_id
+
 
 def _archive(conn, report_id: str, operation_id: str, basis: str) -> None:
     conn.execute(
@@ -3341,73 +3406,61 @@ def _write_alias(conn, *, study_id: str, merged_from: str | None,
         (study_id, merged_from, split_to, operation_id, now()))
 
 
+def _marking_issues(marking: dict) -> list[dict]:
+    """把跨库标记结果的 ``unavailable`` 逐条译成 ``library_unavailable`` warn issue。
+
+    M-1：确认端点的回执与预览同口径——有库不可检查（读或写失败）就必须在
+    ``issues`` 里给出可机读条目，而不是只体现在 ``review_required`` 布尔上。
+    **D1-78**：issue 参数用库文件名 ``library``，不暴露绝对路径。
+    """
+    return [_issue('library_unavailable', 'warn', library=item['library'],
+                   reason_code=item['code'])
+            for item in (marking or {}).get('unavailable') or []]
+
+
 def _mark_across(conn, plan_data, task_dir, owner_db, operation_id, reason):
     """执行阶段：把本次涉及的研究/报告命中的运行跨库标 requires_review。
 
     涉及范围 = 预览算出的 ``affected_study_ids``/``affected_report_ids``（属主/
     当前库）；与同库用 ``conn`` 就地标记，其余库各开独立写事务（D1-44）。
-    返回 ``{'marked': {库路径: 新增标记数}, 'unavailable': [{path, code}],
-    'hit': 跨库命中合计}``——``marked``/``unavailable`` 原样进回执
-    ``review_marking``（B3b-1 复审整改：写/读失败必须可见，不得静默吞成 0）；
-    ``hit`` 供 ``counts.analysis_runs`` 用（重复提交也如实给命中总数，不低报）。
+
+    返回形状（M-1 / D1-78，单一实现）：::
+
+        {'marked': {库文件名: 本次新标记数},
+         'unavailable': [{library, code}],
+         'hit': 跨库命中合计}
+
+    ``marked``/``unavailable`` 原样进回执 ``review_marking`` 与操作记录（写/读
+    失败必须可见，不得静默吞成 0）；对外只用库文件名，绝不暴露绝对路径。
+    ``hit`` 是命中总数（不是「本次新标记数」）——``counts.analysis_runs`` 用它，
+    重复提交不低报；它是内部字段，``_receipt_marking`` 出口时剥掉。
     """
     study_ids = set(plan_data.get('affected_study_ids') or [])
     report_ids = set(plan_data.get('affected_report_ids') or [])
-    scan = scan_affected_runs(task_dir, owner_db, study_ids, report_ids)
+    scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
     marking = mark_requires_review_across(
         task_dir, owner_db, study_ids, report_ids,
         operation_id=operation_id, reason=reason,
         conn=conn, current_db=owner_db)
-    summary = _review_marking_summary(marking)
-    summary['hit'] = sum(len(v) for v in scan['runs'].values())
-    return summary
+    marking['hit'] = sum(len(v) for v in scan['hits'].values())
+    return marking
 
 
-def _library_label(path) -> str:
-    """出口一律用**库文件名**（相对任务目录），绝不泄露服务器绝对路径（D1-78）。"""
-    try:
-        return Path(str(path)).name
-    except (TypeError, ValueError):
-        return str(path)
-
-
-def _review_marking_summary(marking) -> dict:
-    """把 ``_mark_across`` 的返回统一成 ``{marked, unavailable}``（容错旧形状）。
-
-    旧形状是 ``{库路径: 数}``——合并期其它分支可能还没换；调用方一律经这里
-    取值，两种形状都能正确处理。
-    """
+def _marking_hit(marking) -> int:
+    """跨库命中合计（``_mark_across`` 的内部 ``hit`` 字段；缺省回落新标记数）。"""
     if not isinstance(marking, dict):
-        return {'marked': {}, 'unavailable': []}
-    if 'marked' in marking or 'unavailable' in marking:
-        return {'marked': dict(marking.get('marked') or {}),
-                'unavailable': list(marking.get('unavailable') or [])}
-    return {'marked': dict(marking), 'unavailable': []}
-
-
-def _marking_totals(marking) -> tuple[int, int]:
-    """``(跨库命中合计, 不可检查库数)``：``counts.analysis_runs`` 用命中合计
-    （而不是只数「本次新标」——重复提交时新标为 0，不得把影响面报成 0）。"""
-    summary = _review_marking_summary(marking)
-    hit = summary.get('hit')
-    if hit is None:
-        hit = sum(int(v or 0) for v in summary['marked'].values())
-    return int(hit), len(summary['unavailable'])
+        return 0
+    if 'hit' in marking:
+        return int(marking.get('hit') or 0)
+    return sum(int(v or 0) for v in (marking.get('marked') or {}).values())
 
 
 def _receipt_marking(marking) -> dict:
-    """回执字段只放协定的两个键（不含内部的 ``hit``）。
-
-    D1-78（修订）：``marked`` 的键与 ``unavailable[].library`` 一律是**库文件名**
-    （相对任务目录），出口不出现绝对路径。
-    """
-    summary = _review_marking_summary(marking)
-    marked = {_library_label(path): int(count or 0)
-              for path, count in summary['marked'].items()}
-    unavailable = [{'library': _library_label(item.get('path')),
-                    'code': item.get('code') or 'library_unreadable'}
-                   for item in summary['unavailable']]
-    return {'marked': marked, 'unavailable': unavailable}
+    """回执字段只放协定的两个键（内部 ``hit`` 不进回执；库文件名，D1-78）。"""
+    if not isinstance(marking, dict):
+        return {'marked': {}, 'unavailable': []}
+    return {'marked': dict(marking.get('marked') or {}),
+            'unavailable': list(marking.get('unavailable') or [])}
 
 
 def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
@@ -3469,15 +3522,18 @@ def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
     affected = plan_data.get('affected_runs') or []
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'study_graph_changed')
-    matched, unavailable = _marking_totals(marking)
+    hit = _marking_hit(marking)
     return {'counts': {'studies': 1 if new_label else 0,
                        'reports': len(add) + len(remove),
                        'links_added': len(add), 'links_removed': len(remove),
-                       'analysis_runs': max(matched, len(affected))},
+                       'analysis_runs': max(hit, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [study_id] if new_label else [],
-            'review_required': bool(affected) or bool(unavailable),
-            'review_marking': _receipt_marking(marking)}
+            'review_required': (bool(affected)
+                                or bool(marking['unavailable'])
+                                or hit > 0),
+            'review_marking': _receipt_marking(marking),
+            'issues': _marking_issues(marking)}
 
 
 def _execute_merge_studies(conn, plan_data, options, actor_id: str,
@@ -3526,15 +3582,18 @@ def _execute_merge_studies(conn, plan_data, options, actor_id: str,
     affected = plan_data.get('affected_runs') or []
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'studies_merged')
-    matched, unavailable = _marking_totals(marking)
+    hit = _marking_hit(marking)
     return {'counts': {'studies_moved': len(sources),
                        'links_moved': len(moved_links),
                        'analysis_moved': moved_rows,
-                       'analysis_runs': max(matched, len(affected))},
+                       'analysis_runs': max(hit, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [],
-            'review_required': bool(affected) or bool(unavailable),
-            'review_marking': _receipt_marking(marking)}
+            'review_required': (bool(affected)
+                                or bool(marking['unavailable'])
+                                or hit > 0),
+            'review_marking': _receipt_marking(marking),
+            'issues': _marking_issues(marking)}
 
 
 def _execute_split_study(conn, plan_data, options, actor_id: str,
@@ -3595,15 +3654,18 @@ def _execute_split_study(conn, plan_data, options, actor_id: str,
     affected = plan_data.get('affected_runs') or []
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'study_split')
-    matched, unavailable = _marking_totals(marking)
+    hit = _marking_hit(marking)
     return {'counts': {'studies': 1, 'links_moved': len(moved_ids),
                        'links_copied': len(copied_ids),
                        'analysis_moved': moved_rows,
-                       'analysis_runs': max(matched, len(affected))},
+                       'analysis_runs': max(hit, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [new_id],
-            'review_required': bool(affected) or bool(unavailable),
-            'review_marking': _receipt_marking(marking)}
+            'review_required': (bool(affected)
+                                or bool(marking['unavailable'])
+                                or hit > 0),
+            'review_marking': _receipt_marking(marking),
+            'issues': _marking_issues(marking)}
 
 
 def _queue_cleanup(conn, operation_id: str, target_kind: str, target_id: str) -> None:
@@ -3799,16 +3861,19 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
                                owner_db, operation_id,
                                '%-s_changed' % ('report' if kind == 'split_report'
                                                 else kind))
-        matched, unavailable = _marking_totals(marking)
+        hit = _marking_hit(marking)
         result = dict(result)
         result['review_marking'] = _receipt_marking(marking)
-        result['review_required'] = bool(result.get('review_required')) or \
-            bool(matched) or bool(unavailable)
+        result['review_required'] = (
+            bool(result.get('review_required'))
+            or bool(marking['unavailable']) or hit > 0)
         counts = dict(result.get('counts') or {})
-        # 不低报：命中合计与既有计数取较大者（既有计数只算本库的直接依赖）。
-        counts['analysis_runs'] = max(int(counts.get('analysis_runs') or 0),
-                                      int(matched))
+        # 不低报：跨库命中合计与既有计数取较大者（既有计数只算本库的直接依赖）。
+        counts['analysis_runs'] = max(int(counts.get('analysis_runs') or 0), int(hit))
         result['counts'] = counts
+        # 回执 issues 与预览同口径：有库不可检查就给可机读条目。
+        result['issues'] = [*(result.get('issues') or []),
+                            *_marking_issues(marking)]
     # B3b-1 复审整改：回收不同库的标记结果时如实标「跨库合计不完整」
     # （有库不可检查时 counts.analysis_runs 是下界，不得当作完整合计）。
     if result.get('review_marking') is not None:
@@ -3830,10 +3895,10 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
         context=context, counts=result.get('counts') or {}, batch_ids=batch_ids,
         created_reports=result.get('created_reports') or [],
         created_studies=result.get('created_studies') or [],
-        invalidate=invalidate, issues=[],
+        invalidate=invalidate, issues=result.get('issues') or [],
         review_required=bool(result.get('review_required')),
         restore_available=restore_available, restore=restore,
-        review_marking=result.get('review_marking') or {})
+        review_marking=result.get('review_marking'))
     # 归档标记补上真正的 operation_id（预览规划时尚未生成）。
     conn.execute('UPDATE review_correction_report_archive SET operation_id=? '
                  "WHERE operation_id='pending'", (operation_id,))

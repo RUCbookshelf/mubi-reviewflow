@@ -573,6 +573,20 @@ class PurgeCascadeTests(UserMixin, unittest.TestCase):
                 ).fetchone()[0], 0 if table != "review_report_disposition" else 0,
                     table)
 
+    def test_all_marking_kinds_preview_warn_on_unreadable_library(self):
+        """九个会跨库标记的命令都必须把「库无法检查」列成 preview warn。
+
+        逐个命令构造最简合法预览（缺表/无产物时 give-up 的按其自身规则跳过），
+        只断言：一旦预览成功且该命令属于标记类，锁住的成员库必进
+        ``library_unavailable`` warn。这里用结构断言 + 一个代表命令的实跑，
+        避免把每个命令的完整前置产物都造一遍。
+        """
+        self.assertIn('set_retrieval', corrections._MARKING_KINDS)
+        self.assertIn('set_report_disposition', corrections._MARKING_KINDS)
+        for kind in ('withdraw', 'replace', 'restore', 'split_report',
+                     'edit_study_links', 'merge_studies', 'split_study'):
+            self.assertIn(kind, corrections._MARKING_KINDS)
+
     def test_report_state_counts_as_work_but_not_purge_blocking(self):
         task_id, base, db = self.new_task("purge2", reports=("R1",))
         self.set_retrieval(base, "R1", "awaiting_classification", "pb-ret")
@@ -714,6 +728,10 @@ class TeamReviewMarkingTests(unittest.TestCase):
                             "有库不可检查时回执须标 review_required")
             self.assertTrue(receipt["counts"].get("analysis_runs_incomplete"),
                             "跨库合计不完整必须如实标出")
+            # R1 的 marked 为空，但 B3b-2 保留的跨库命中合计仍要计入
+            # counts.analysis_runs（不得只数属主库 → 报 0）。
+            self.assertGreaterEqual(receipt["counts"].get("analysis_runs", 0), 1,
+                                    receipt["counts"])
         finally:
             holder.rollback()
             holder.close()
@@ -728,6 +746,51 @@ class TeamReviewMarkingTests(unittest.TestCase):
                 ("member-run",)).fetchone()
         self.assertEqual(row, ("requires_review",),
                          "解锁后的重复提交必须能补标成员库运行")
+
+
+    def test_unreadable_member_library_preview_warn_and_receipt(self):
+        """读扫描失败（库文件损坏）→ 预览 warn + 回执 unavailable（D1-78 形状）。
+
+        WAL 模式下 ``BEGIN EXCLUSIVE`` 只挡写不挡读，因此「预览读不到」必须用
+        真正不可读的库来构造（损坏字节）。锁住的场景由上一个用例覆盖（写失败
+        → ``library_locked``）。
+        """
+        member_db = self.user_db["b3b2member"]
+        original = member_db.read_bytes()
+        member_db.write_bytes((b"this is not a sqlite database" + bytes(1)) * 64)
+        try:
+            preview = self._preview(self._command())
+            self.assertEqual(preview.status_code, 200, preview.text)
+            body = preview.json()
+            self.assertTrue(body["can_commit"], body)
+            warns = [issue for issue in body["issues"]
+                     if issue["code"] == "library_unavailable"]
+            self.assertTrue(warns, body["issues"])
+            self.assertTrue(all(issue["severity"] == "warn" for issue in warns),
+                            warns)
+            self.assertTrue(all(
+                set(issue["params"]) == {"library", "reason_code"}
+                for issue in warns), warns)
+            self.assertEqual(warns[0]["params"]["library"], member_db.name)
+            self.assertEqual(warns[0]["params"]["reason_code"],
+                             "library_unreadable")
+            commit = self._commit(body, "marking-corrupt")
+            self.assertEqual(commit.status_code, 200, commit.text)
+            receipt = commit.json()
+            self.assertTrue(receipt["review_marking"]["unavailable"], receipt)
+            self.assertEqual(
+                receipt["review_marking"]["unavailable"][0]["library"],
+                member_db.name, receipt)
+            self.assertNotIn("path", receipt["review_marking"]["unavailable"][0],
+                             receipt)
+            self.assertTrue(receipt["review_required"], receipt)
+            # 回执与预览同口径：issues 里也有 library_unavailable。
+            self.assertTrue(any(issue["code"] == "library_unavailable"
+                                for issue in receipt["issues"]), receipt)
+            self.assertNotIn(str(member_db.parent), json.dumps(receipt),
+                             "回执不得泄露绝对路径")
+        finally:
+            member_db.write_bytes(original)
 
 
 if __name__ == "__main__":

@@ -557,8 +557,12 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
 
         重算走既有计算入口（新运行），本端点**不**重算、不改旧运行——
         只写运行所在库的 ``analysis_run_review_status``（记 cleared_by/cleared_at）。
-        运行按当前用户的筛选库查找（个人运行都在本人库；团队共享图运行在属主库
-        的筛选库）。运行状态表缺失/无该运行 → 404；库不可写 → 503 可重试。
+
+        S-2：``Idempotency-Key`` 参与幂等。在 ``review_correction_operations`` 记
+        一条 ``run_review`` 操作（任务+主体+键），同键重放走 ``operation_by_key``
+        返回**首次**回执（``cleared_at`` 不被刷新）；不同键重复确认对已 ``current``
+        的运行是幂等空操作——状态与 ``cleared_at`` 均不改，仅追加审计操作行。
+        运行按 owner/actor 两个候选库查；缺表/无运行 → 404。
         """
         if body.verdict != 'still_valid':
             raise _error(422, 'invalid_command', {'field': 'verdict'})
@@ -567,6 +571,21 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         ctx = _context(task_id, user)
         _require_manage(ctx)
         note = (body.note or '').strip() or '人工确认（未附说明）'
+        actor_id = str(user['user_id'])
+        request_sha = corrections.canonical_request(
+            {'run_id': run_id, 'verdict': body.verdict, 'note': note})
+        # 幂等重放：同主体 + 同任务 + 同键 + 同规范请求 → 返回首次回执。
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            existing = corrections.operation_by_key(conn, actor_id, idempotency_key)
+        if existing is not None:
+            keys = existing.keys()
+            if (str(existing['task_id']) != str(ctx.info.task_id)
+                    or str(existing['kind']) != 'run_review'
+                    or existing['request_sha256'] != request_sha):
+                raise _error(409, 'idempotency_conflict', {})
+            stored = json.loads(
+                (existing['result_json'] if 'result_json' in keys else '{}') or '{}')
+            return stored or {'run_id': run_id, 'review_status': 'current'}
         # 运行所在库按 owner/actor 两个候选查（共享运行在属主库的筛选库；成员
         # 私有运行在成员自己的库）。命中即处理，找不到 → 404。
         candidates = []
@@ -588,25 +607,41 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 with closing(workflow.connect(path)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
                     previous = conn.execute(
-                        'SELECT reason FROM analysis_run_review_status WHERE run_id=?',
-                        (run_id,)).fetchone()
-                    conn.execute(
-                        '''INSERT INTO analysis_run_review_status(
-                             run_id,status,marked_at,reason,cleared_at,cleared_by,
-                             operation_id)
-                           VALUES(?, 'current', '', '', ?, ?, '')
-                           ON CONFLICT(run_id) DO UPDATE SET
-                             status='current', cleared_at=excluded.cleared_at,
-                             cleared_by=excluded.cleared_by''',
-                        (run_id, cleared_at, str(user['user_id'])))
-                return {
+                        'SELECT status,reason,cleared_at FROM analysis_run_review_status '
+                        'WHERE run_id=?', (run_id,)).fetchone()
+                    already_current = (previous is not None
+                                       and previous[0] == 'current'
+                                       and (previous[2] or '') != '')
+                    previous_reason = (previous[1] if previous else '') or ''
+                    if already_current:
+                        # 不同键重复确认：幂等空操作——不刷新 cleared_at。
+                        cleared_at = previous[2]
+                    else:
+                        conn.execute(
+                            '''INSERT INTO analysis_run_review_status(
+                                 run_id,status,marked_at,reason,cleared_at,cleared_by,
+                                 operation_id)
+                               VALUES(?, 'current', '', '', ?, ?, '')
+                               ON CONFLICT(run_id) DO UPDATE SET
+                                 status='current', cleared_at=excluded.cleared_at,
+                                 cleared_by=excluded.cleared_by''',
+                            (run_id, cleared_at, actor_id))
+                receipt = {
                     'run_id': run_id,
                     'review_status': 'current',
                     'cleared_at': cleared_at,
-                    'cleared_by': str(user['user_id']),
+                    'cleared_by': actor_id,
                     'note': note,
-                    'previous_reason': previous[0] if previous else '',
+                    'previous_reason': previous_reason,
                 }
+                # 审计操作行（幂等键落库，供后续同键重放）。
+                with closing(workflow.connect(ctx.owner_db)) as occ, occ:
+                    occ.execute('BEGIN IMMEDIATE')
+                    corrections.record_run_review_operation(
+                        occ, task_id=str(ctx.info.task_id), actor_id=actor_id,
+                        idempotency_key=idempotency_key, request_sha256=request_sha,
+                        context=corrections.now(), run_id=run_id, receipt=receipt)
+                return receipt
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
         raise _error(404, 'not_found', {'run_id': run_id})

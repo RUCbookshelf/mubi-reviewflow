@@ -26,6 +26,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from contextlib import closing
@@ -420,6 +421,75 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertGreaterEqual(counts.get("run_dependency", 0), 1)
         self.assertGreaterEqual(counts.get("run_requires_review", 0), 1)
 
+    def test_work_counts_cleared_run_not_counted(self):
+        """B-3 / 变异 r5：已确认（current）的运行不得计入 run_requires_review。"""
+        from coscreen import review_workflow as workflow
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_run_review_status("
+                "run_id,status,marked_at,reason,cleared_at,cleared_by,operation_id) "
+                "VALUES(?, 'current', '', '', '2026-01-01T00:00:00', '1', '')",
+                (self.run_id,))
+        with closing(workflow.connect(self.db)) as conn:
+            counts = corrections.work_counts(conn, "R1")
+        self.assertEqual(counts.get("run_requires_review", 0), 0,
+                         "已确认运行不得计入 run_requires_review")
+        # 依赖行仍在（历史事实）→ run_dependency 仍 >0。
+        self.assertGreaterEqual(counts.get("run_dependency", 0), 1)
+
+    def test_link_role_change_via_command_bumps_and_invalidates(self):
+        """B-3 / 变异 r6：命令改同一关联角色 → effective_version+1，旧预览 409。"""
+        from coscreen import review_workflow as workflow
+        # 预览一个后续命令（挂 R2），再用命令改 R1 的角色 → 旧预览必须 stale。
+        preview = self.preview(self.base, {
+            "kind": "edit_study_links", "scope": {"study_id": "S2"},
+            "options": {"add": [{"report_id": "R3", "role": "supplementary"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_commit"], body)
+        with closing(workflow.connect(self.db)) as conn:
+            before = conn.execute(
+                "SELECT effective_version FROM review_reports "
+                "WHERE study_id='S1' AND zotero_key='R1'").fetchone()[0]
+        # 用命令改 S1/R1 的角色（primary → other）。
+        _, _receipt = self.do(self.base, {
+            "kind": "edit_study_links", "scope": {"study_id": "S1"},
+            "options": {"add": [{"report_id": "R1", "role": "other",
+                                 "locator": "rev"}]}}, "r6-role-change")
+        with closing(workflow.connect(self.db)) as conn:
+            after = conn.execute(
+                "SELECT effective_version FROM review_reports "
+                "WHERE study_id='S1' AND zotero_key='R1'").fetchone()[0]
+        self.assertEqual(after, before + 1,
+                         "命令改角色必须让 effective_version 递增")
+        # 旧预览（角色改动前算的 context_version）必须 409 stale_preview。
+        stale = self.commit(self.base, body, "r6-stale")
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["code"], "stale_preview")
+
+    def test_remove_report_with_rob_data_blocked(self):
+        """B-3 / 变异 r10：移除只有 RoB 数据的报告未给处置 → can_commit:false。
+
+        用 R2（setUp 里 R1 有效应、R2 无任何分析数据）——只挂 RoB 行，确保
+        阻挡来自 RoB 依赖而非效应依赖；变异删 `_STUDY_ANALYSIS_ROWS['rob']`
+        时本用例必红。
+        """
+        with closing(sqlite3.connect(str(self.db))) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO review_rob(study_id,comparison,outcome,"
+                "timepoint,framework,reviewer,domains_json,overall,overall_rationale,"
+                "source_key,source_locator,updated_at) "
+                "VALUES('S1','A vs B','pain','12w','RoB2','me','{}','low','x',"
+                "'R2','','t')")
+        preview = self.preview(self.base, {
+            "kind": "edit_study_links", "scope": {"study_id": "S1"},
+            "options": {"remove": [{"report_id": "R2"}]}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertFalse(body["can_commit"], body)
+        self.assertTrue(any(issue["code"] == "analysis_dependency"
+                            for issue in body["issues"]), body["issues"])
+
     def test_new_run_records_dependencies(self):
         """新运行（迁移 17 之后创建）也必须写依赖行（save_analysis_run 内联）。"""
         from coscreen import review_workflow as workflow
@@ -553,6 +623,172 @@ class ReadOnlyTests(UserMixin, unittest.TestCase):
             "options": {"add": [{"report_id": "R1", "role": "primary"}]}})
         self.assertEqual(preview.status_code, 409, preview.text)
         self.assertEqual(preview.json()["detail"]["code"], "task_read_only")
+
+
+class CatalogueArchivedTests(UserMixin, unittest.TestCase):
+    """S-1（应修）：``catalogue=true&include_archived=true`` 必须保留归档项。
+
+    四格：归档前/后 × 缺省/false 与 true。归档前两格都用例覆盖；归档用 B2 归档表。
+    """
+
+    def _catalogue(self, base, query=""):
+        response = self.client.get(base + "/report-evidence?catalogue=true" + query,
+                                   headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return {item["zotero_key"]: item for item in response.json()["reports"]}
+
+    def test_before_and_after_archive_default_and_true(self):
+        task_id, base, db = self.new_task("cat", reports=("R1", "R2"))
+        # 归档走 B2 的归档表（唯一事实源）；先跑迁移链建表。
+        store_mod.migrate(db)
+        # 归档前：缺省与 true 都含 R1/R2，均 lifecycle_state=live。
+        before_default = self._catalogue(base)
+        before_true = self._catalogue(base, "&include_archived=true")
+        self.assertEqual(set(before_default), {"R1", "R2"})
+        self.assertEqual(set(before_true), {"R1", "R2"})
+        self.assertEqual(before_default["R1"]["lifecycle_state"], "live")
+        self.assertEqual(before_true["R1"]["lifecycle_state"], "live")
+        # 归档 R2（B2 归档表是唯一事实源）。
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute("INSERT INTO review_correction_report_archive"
+                         "(report_id,operation_id,basis,archived_at) "
+                         "VALUES('R2','op-cat','test','t')")
+        # 归档后 + 缺省：不含 R2。
+        after_default = self._catalogue(base)
+        self.assertEqual(set(after_default), {"R1"})
+        # 归档后 + true：含 R2，逐项 lifecycle_state=archived。
+        after_true = self._catalogue(base, "&include_archived=true")
+        self.assertEqual(set(after_true), {"R1", "R2"})
+        self.assertEqual(after_true["R2"]["lifecycle_state"], "archived")
+        self.assertEqual(after_true["R1"]["lifecycle_state"], "live")
+        # 归档项仍带 study_ids（空数组=未归组）与两个 null 未知字段。
+        self.assertEqual(after_true["R2"]["study_ids"], [])
+        self.assertIsNone(after_true["R2"]["retrieval_state"])
+        self.assertIsNone(after_true["R2"]["full_text_disposition"])
+
+
+class RunReviewIdempotencyTests(UserMixin, unittest.TestCase):
+    """S-2（应修）：确认端点 ``Idempotency-Key`` 参与幂等 + 审计操作行。"""
+
+    def setUp(self):
+        task_id, base, db = self.new_task("cfidem")
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2"])
+        analysis.save_study(db, "S2", "Study 2", ["R3"])
+        analysis.save_effect(db, "S1", "A vs B", "pain", "12w", "MD", 0.2, 0.1, "R1")
+        analysis.save_effect(db, "S2", "A vs B", "pain", "12w", "MD", 0.4, 0.12, "R3")
+        created = self.client.post(base + "/analysis/runs", headers=self.headers,
+                                   json={"comparison": "A vs B", "outcome": "pain",
+                                         "timepoint": "12w", "measure": "MD",
+                                         "model": "random", "ci_method": "normal"})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.task_id, self.base, self.db = task_id, base, db
+        self.run_id = created.json()["run_id"]
+        store_mod.migrate(db)
+        with closing(sqlite3.connect(str(db))) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_run_review_status(run_id,status,"
+                "marked_at,reason,cleared_at,cleared_by,operation_id) "
+                "VALUES(?, 'requires_review','t','study_graph_changed','','','op')",
+                (self.run_id,))
+
+    def _confirm(self, key):
+        return self.client.post(
+            f"{self.base}/review-corrections/runs/{self.run_id}/review",
+            headers={**self.headers, "Idempotency-Key": key},
+            json={"verdict": "still_valid"})
+
+    def test_same_key_replays_first_receipt(self):
+        first = self._confirm("cf-same")
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self._confirm("cf-same")
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(first.json(), second.json(), "同键重放必须返回首次回执")
+        self.assertEqual(first.json()["cleared_at"], second.json()["cleared_at"],
+                         "同键重放不得刷新 cleared_at")
+
+    def test_different_key_does_not_refresh_cleared_at(self):
+        first = self._confirm("cf-k1")
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self._confirm("cf-k2")
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["cleared_at"], first.json()["cleared_at"],
+                         "不同键重复确认不得刷新 cleared_at（幂等空操作）")
+        with closing(sqlite3.connect(str(self.db))) as conn:
+            row = conn.execute("SELECT status,cleared_at FROM analysis_run_review_status "
+                               "WHERE run_id=?", (self.run_id,)).fetchone()
+        self.assertEqual(row, ("current", first.json()["cleared_at"]))
+
+    def test_audit_operation_row_written(self):
+        first = self._confirm("cf-audit")
+        self.assertEqual(first.status_code, 200, first.text)
+        with closing(sqlite3.connect(str(self.db))) as conn:
+            rows = conn.execute(
+                "SELECT kind,status FROM review_correction_operations "
+                "WHERE kind='run_review'").fetchall()
+        self.assertEqual(rows, [("run_review", "completed")],
+                         "确认端点必须落一条 run_review 审计操作行")
+
+
+class RunReviewStatusFaultTests(unittest.TestCase):
+    """B-1：``load_analysis_run`` 附加字段的三态口径（缺表/无行/读故障）。
+
+    * 状态表缺失 → ``review_status: current`` 且**不带** ``review_status_unknown``；
+    * 表在但无行 → 同上（不带 unknown）；
+    * 读字段出错 → ``review_status: current`` + ``review_status_unknown: true``。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="rf_b3b1_b1_")
+        self.addCleanup(self.tmp.cleanup)
+
+    def _db_with_run(self, *, with_status_table: bool):
+        db = str(Path(self.tmp.name) / (uuid.uuid4().hex[:8] + ".db"))
+        db_mod.init_db(db)
+        from coscreen import analysis_storage
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO analysis_runs(run_id,created_at,specification_json,"
+                "input_snapshot_json,result_json,software_version) "
+                "VALUES('r1','t','{}','{}','{}','x')")
+            if with_status_table:
+                conn.execute(
+                    "CREATE TABLE analysis_run_review_status(run_id TEXT PRIMARY KEY,"
+                    " status TEXT NOT NULL, marked_at TEXT NOT NULL DEFAULT '',"
+                    " reason TEXT NOT NULL DEFAULT '', cleared_at TEXT NOT NULL DEFAULT '',"
+                    " cleared_by TEXT NOT NULL DEFAULT '', operation_id TEXT NOT NULL DEFAULT '')")
+        return db
+
+    def _load(self, db):
+        from coscreen import analysis_storage
+        with closing(sqlite3.connect(db)) as conn:
+            return analysis_storage.load_analysis_run(conn, 'r1')
+
+    def test_missing_table_is_current_without_unknown(self):
+        db = self._db_with_run(with_status_table=False)
+        record = self._load(db)
+        self.assertEqual(record["review_status"], "current")
+        self.assertNotIn("review_status_unknown", record,
+                         "缺表是真实空集，不是未知——不得带 unknown 标记")
+
+    def test_table_without_row_is_current_without_unknown(self):
+        db = self._db_with_run(with_status_table=True)
+        record = self._load(db)
+        self.assertEqual(record["review_status"], "current")
+        self.assertNotIn("review_status_unknown", record,
+                         "表在但无行是真实 current，不是未知")
+
+    def test_read_error_is_current_with_unknown(self):
+        db = self._db_with_run(with_status_table=True)
+        from coscreen import analysis_storage
+        with closing(sqlite3.connect(db)) as conn:
+            # 删掉 status 列制造读故障（SELECT status 报 no such column）。
+            conn.execute("ALTER TABLE analysis_run_review_status RENAME TO _tmp")
+            conn.execute("CREATE TABLE analysis_run_review_status(run_id TEXT PRIMARY KEY)")
+            conn.commit()
+            record = analysis_storage.load_analysis_run(conn, 'r1')
+        self.assertEqual(record["review_status"], "current")
+        self.assertTrue(record.get("review_status_unknown"),
+                        "读故障必须带 review_status_unknown 标记（未知≠确认有效）")
 
 
 # ---------------------------------------------------------------------------
@@ -776,6 +1012,242 @@ class TeamStudyCommandTests(unittest.TestCase):
             rows = conn.execute("SELECT run_id,status FROM analysis_run_review_status").fetchall()
         self.assertEqual(rows, [("member-run", "requires_review")],
                          "成员库运行必须被标 requires_review")
+
+
+class CrossLibraryMarkingTests(unittest.TestCase):
+    """M-1（复审必须修）：跨库 requires_review 标记失败不得静默；回执如实报。
+
+    真实团队任务 + 真实 HTTP；成员库直插运行/依赖行；成员库 `BEGIN EXCLUSIVE`
+    模拟「成员在线筛选持写锁」。类内每条用例自建独立任务，避免顺序耦合。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.users = {}
+        for name in ("clm-own", "clm-mem"):
+            user = auth_mod.create_user(name + "-" + uuid.uuid4().hex[:5],
+                                        "B3b1-CLM-2026-xyz")
+            cls.users[name] = {
+                "user_id": user["id"], "username": user["username"],
+                "token": auth_mod.create_access_token(user["id"], user["username"])}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+        gc.collect()
+
+    def _auth(self, name):
+        return {"Authorization": "Bearer " + self.users[name]["token"]}
+
+    def _make_team(self) -> dict:
+        collab = importlib.import_module("coscreen.task_collaboration")
+        cdb = importlib.import_module("coscreen.db")
+        wf = importlib.import_module("coscreen.review_workflow")
+        links = importlib.import_module("coscreen.review_report_links")
+        tasks = importlib.import_module("coscreen.tasks")
+        owner = self.users["clm-own"]
+        task_id = self.client.post(
+            "/api/tasks", json={"name": "clm-" + uuid.uuid4().hex[:6]},
+            headers=self._auth("clm-own")).json()["task_id"]
+        info = tasks.find_task(task_id, main_mod.DATA_DIR)
+        task_dir = info.dir
+        cdb_path = collab.shared_store_path(task_dir)
+        if not cdb_path.is_file():
+            collab.initialize_task_store(
+                task_dir, task_id=task_id, owner_user_id=owner["user_id"],
+                owner_username=owner["username"])
+        collab.set_business_role(cdb_path, actor_user_id=owner["user_id"],
+                                 user_id=owner["user_id"],
+                                 business_role="reconciler", task_id=task_id)
+        slug = tasks.slugify_screener
+        user_db = {name: task_dir / f"{slug(u['username'])}.db"
+                   for name, u in self.users.items()}
+        member_uid = self.users["clm-mem"]["user_id"]
+        collab.grant_role(cdb_path, actor_user_id=owner["user_id"],
+                          user_id=member_uid, role="coder", task_id=task_id)
+        collab.set_business_role(cdb_path, actor_user_id=owner["user_id"],
+                                 user_id=member_uid, business_role="coder",
+                                 task_id=task_id)
+        for name, path in user_db.items():
+            cdb.init_db(path)
+            wf.migrate(path)
+            store_mod.migrate(path)
+            with closing(sqlite3.connect(str(path))) as conn:
+                links.ensure_composite(conn, path)
+            with closing(sqlite3.connect(str(path))) as conn, conn:
+                conn.execute("INSERT INTO articles(zotero_key,title,is_duplicate_of,"
+                             "import_order) VALUES('R1','Report 1',NULL,0),"
+                             "('R2','Report 2',NULL,1),('R3','Report 3',NULL,2)")
+                if name == "clm-own":
+                    conn.execute("UPDATE workflow_state SET team_latched=1 "
+                                 "WHERE singleton=1")
+        owner_db = user_db["clm-own"]
+        member_db = user_db["clm-mem"]
+        with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO review_studies(id,label,updated_at) "
+                         "VALUES('S1','Shared','t')")
+            conn.execute("INSERT OR REPLACE INTO review_reports(zotero_key,study_id,"
+                         "role,locator,basis,effective_version) "
+                         "VALUES('R1','S1','primary','','',1)")
+            stages = {s: {"mode": "paused", "source_ids": []}
+                      for s in ("screen", "fulltext", "coding")}
+            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+                         (json.dumps(stages),))
+        snapshot = {"effects": [{"source_key": "R1", "study_id": "S1",
+                                 "effect_version_id": 1}]}
+        with closing(sqlite3.connect(str(member_db))) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_runs(run_id,created_at,"
+                "specification_json,input_snapshot_json,result_json,software_version) "
+                "VALUES('member-run','t','{}', ?, '{}','x')",
+                (json.dumps(snapshot),))
+            conn.execute(
+                "INSERT OR REPLACE INTO analysis_run_report_dependencies("
+                "run_id,report_id,study_id,evidence_version) "
+                "VALUES('member-run','R1','S1',1)")
+        return {'task_id': task_id, 'owner_db': owner_db, 'member_db': member_db}
+
+    def _commit(self, task_id, key, report="R2"):
+        command = {"kind": "edit_study_links", "scope": {"study_id": "S1"},
+                   "options": {"add": [{"report_id": report,
+                                        "role": "supplementary"}]}}
+        preview = self.client.post(
+            f"/api/tasks/{task_id}/review-corrections/preview",
+            headers=self._auth("clm-own"), json=command)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_commit"], body)
+        return self.client.post(
+            f"/api/tasks/{task_id}/review-corrections/commit",
+            headers={**self._auth("clm-own"), "Idempotency-Key": key},
+            json={"preview_id": body["preview_id"],
+                  "context_version": body["context_version"]})
+
+    def _member_status(self, member_db):
+        with closing(sqlite3.connect(str(member_db))) as conn:
+            return conn.execute("SELECT run_id,status FROM analysis_run_review_status"
+                                ).fetchall()
+
+    def test_baseline_marks_member_and_counts_cross_library(self):
+        """无障碍基线：回执 review_marking.marked[成员库文件名]==1，counts.analysis_runs 含跨库命中。
+
+        D1-78：键必须是库**文件名**，回执里不得出现任何服务器绝对路径。
+        """
+        team = self._make_team()
+        commit = self._commit(team['task_id'], "clm-base", report="R2")
+        self.assertEqual(commit.status_code, 200, commit.text)
+        receipt = commit.json()
+        marked = receipt["review_marking"]["marked"]
+        member_name = team['member_db'].name
+        self.assertEqual(marked.get(member_name), 1,
+                         f"marked 键必须是库文件名 {member_name}，实际={receipt['review_marking']}")
+        self.assertNotIn(str(team['member_db']), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现成员库绝对路径")
+        self.assertNotIn(str(team['owner_db']), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现属主库绝对路径")
+        self.assertGreaterEqual(receipt["counts"]["analysis_runs"], 1,
+                                "counts.analysis_runs 必须含跨库命中")
+        self.assertEqual(self._member_status(team['member_db']),
+                         [("member-run", "requires_review")])
+
+    def test_locked_member_library_is_reported_not_silent(self):
+        """成员库持独占锁提交 → 200，回执 unavailable 非空、issues 含 library_unavailable、操作记录落库。"""
+        team = self._make_team()
+        member_db = team['member_db']
+        lock = sqlite3.connect(str(member_db), timeout=2)
+        lock.execute("PRAGMA busy_timeout=1000")
+        acquired = False
+        try:
+            for _ in range(10):
+                try:
+                    lock.execute("BEGIN EXCLUSIVE")
+                    acquired = True
+                    break
+                except sqlite3.OperationalError:
+                    gc.collect()
+                    time.sleep(0.2)
+            self.assertTrue(acquired, "无法取得成员库独占锁")
+            commit = self._commit(team['task_id'], "clm-lock", report="R2")
+        finally:
+            try:
+                lock.rollback()
+            except sqlite3.Error:
+                pass
+            lock.close()
+        self.assertEqual(commit.status_code, 200, commit.text)
+        receipt = commit.json()
+        self.assertTrue(receipt["review_marking"]["unavailable"],
+                        f"锁住成员库必须报 unavailable，实际={receipt['review_marking']}")
+        # 写标记失败的原因码是 library_locked（与读扫描失败 library_unreadable 分开）。
+        self.assertTrue(any(i["code"] == "library_locked"
+                            for i in receipt["review_marking"]["unavailable"]))
+        # D1-78：unavailable 的标识是库文件名 library，不得是绝对路径。
+        self.assertEqual({item["library"] for item in
+                          receipt["review_marking"]["unavailable"]},
+                         {member_db.name})
+        self.assertNotIn(str(member_db), json.dumps(receipt, ensure_ascii=False),
+                         "回执不得出现成员库绝对路径")
+        # 回执 issues 用统一 issue code library_unavailable（与预览同口径），
+        # params 只用库文件名 library（D1-78）。
+        issue = next(i for i in receipt["issues"]
+                     if i["code"] == "library_unavailable")
+        self.assertEqual(issue["params"]["library"], member_db.name)
+        self.assertIn("reason_code", issue["params"])
+        self.assertNotIn("path", issue["params"],
+                         "issue 参数不得带 path（D1-78 不泄露路径）")
+        self.assertTrue(receipt["review_required"],
+                        "有库不可检查时 review_required 也必须为 true（未知≠没有）")
+        # 冻结期成员库运行未被标（锁下写不进去）——如实保持 current/无行。
+        self.assertNotIn(("member-run", "requires_review"),
+                         self._member_status(member_db))
+        # 操作记录落库 review_marking（不静默），且同样只用库文件名。
+        with closing(sqlite3.connect(str(team['owner_db']))) as conn:
+            row = conn.execute(
+                "SELECT review_marking_json FROM review_correction_operations "
+                "WHERE operation_id=?", (receipt["operation_id"],)).fetchone()
+        self.assertIsNotNone(row)
+        stored = json.loads(row[0])
+        self.assertTrue(stored["unavailable"])
+        self.assertEqual({item["library"] for item in stored["unavailable"]},
+                         {member_db.name})
+        self.assertNotIn(str(member_db), row[0],
+                         "操作记录不得出现成员库绝对路径")
+
+    def test_recovery_after_unlock_backfills_member_run(self):
+        """解锁后对同一研究再提交一次合法研究图命令 → 成员库运行被补标。"""
+        team = self._make_team()
+        member_db = team['member_db']
+        lock = sqlite3.connect(str(member_db), timeout=2)
+        lock.execute("PRAGMA busy_timeout=1000")
+        try:
+            acquired = False
+            for _ in range(10):
+                try:
+                    lock.execute("BEGIN EXCLUSIVE")
+                    acquired = True
+                    break
+                except sqlite3.OperationalError:
+                    gc.collect()
+                    time.sleep(0.2)
+            self.assertTrue(acquired)
+            committed = self._commit(team['task_id'], "clm-lock2", report="R2")
+            self.assertEqual(committed.status_code, 200, committed.text)
+        finally:
+            try:
+                lock.rollback()
+            except sqlite3.Error:
+                pass
+            lock.close()
+        self.assertNotIn(("member-run", "requires_review"),
+                         self._member_status(member_db))
+        # 解锁后对同一研究再提交（换成 R3 的空-新增，图确有变化；标记幂等）。
+        commit2 = self._commit(team['task_id'], "clm-recover", report="R3")
+        self.assertEqual(commit2.status_code, 200, commit2.text)
+        self.assertEqual(self._member_status(member_db),
+                         [("member-run", "requires_review")],
+                         "解锁后的恢复提交必须补标成员库运行")
 
 
 if __name__ == "__main__":
