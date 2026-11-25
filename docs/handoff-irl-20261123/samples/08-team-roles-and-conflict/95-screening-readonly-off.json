@@ -1,0 +1,29 @@
+{
+  "step": 95,
+  "action": "screening-readonly-off",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/collaboration/members/4/screening",
+    "query": {},
+    "headers": {},
+    "body": {
+      "screening_enabled": false
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "member": {
+        "screening_enabled": false,
+        "updated_at": "2026-11-25T13:10:14.034Z",
+        "updated_by": 1,
+        "user_id": 4,
+        "username": "irl_readonly"
+      },
+      "membership_committed": true
+    }
+  }
+}

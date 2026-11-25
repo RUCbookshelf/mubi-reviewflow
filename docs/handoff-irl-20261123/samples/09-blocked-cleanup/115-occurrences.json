@@ -1,0 +1,43 @@
+{
+  "step": 115,
+  "action": "occurrences",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-d886/import-batches/47b2ea17637d408f939cf415051be911/occurrences",
+    "query": {
+      "limit": 100
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "context_version": "v2.8.7.c812ef62d300fbdc68233e37",
+      "items": [
+        {
+          "occurrence_id": "occ-d8cc84cb6c35d46b85d23074",
+          "batch_id": "47b2ea17637d408f939cf415051be911",
+          "file_id": "3ec4278cec81d44275033e870c8afc3c",
+          "record_id": "abdfa21f28fd49a585924f5b1e14cc94",
+          "row_index": 1,
+          "source_id": "9b48edc0-0335-528c-98a7-d400139bc33c",
+          "search_run_id": null,
+          "report_id": "CL1",
+          "title": "Cleanup scenario report A",
+          "item_type": "JOUR",
+          "doi": "10.handoff/cl1",
+          "disposition": "withdrawn",
+          "disposition_reason": "correction_after_screening",
+          "provenance_status": "complete",
+          "legacy_outcome": "new",
+          "candidate_id": null
+        }
+      ],
+      "next_cursor": null
+    }
+  }
+}

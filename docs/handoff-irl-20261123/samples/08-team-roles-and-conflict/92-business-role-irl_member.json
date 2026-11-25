@@ -1,0 +1,32 @@
+{
+  "step": 92,
+  "action": "business-role-irl_member",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/collaboration/business-role/3",
+    "query": {},
+    "headers": {},
+    "body": {
+      "business_role": "coder"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "role": {
+        "business_role": "coder",
+        "changed_at": "2026-11-25T13:10:13.793Z",
+        "is_owner": false,
+        "previous_config": "ok",
+        "previous_role": "coder",
+        "set_by": 1,
+        "user_id": 3,
+        "username": "irl_member"
+      },
+      "membership_committed": true
+    }
+  }
+}

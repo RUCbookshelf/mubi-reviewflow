@@ -1,0 +1,43 @@
+{
+  "step": 123,
+  "action": "set-source-type-library-a-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-2a4a/sources/6ed34931-94cb-5ba3-885f-aae43042b840",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "library-a.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 5
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "6ed34931-94cb-5ba3-885f-aae43042b840",
+        "name": "library-a.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "6ed34931-94cb-5ba3-885f-aae43042b840",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"library-a.ris\"}",
+        "identity": "filename:library-a.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "library-a.ris"
+        ]
+      },
+      "version": 6
+    }
+  }
+}

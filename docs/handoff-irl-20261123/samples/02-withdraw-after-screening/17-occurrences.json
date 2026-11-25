@@ -1,0 +1,43 @@
+{
+  "step": 17,
+  "action": "occurrences",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-e355/import-batches/70e6aa914cb247d9ad7e2e3f341bd7ba/occurrences",
+    "query": {
+      "limit": 100
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "context_version": "v2.7.6.00c404b060ab6d85d1fec290",
+      "items": [
+        {
+          "occurrence_id": "occ-e30c78b3d96217f441b6ffc9",
+          "batch_id": "70e6aa914cb247d9ad7e2e3f341bd7ba",
+          "file_id": "4e7efed627f7af39686e41d0f22caafa",
+          "record_id": "68de8724dbf44c6cab839178d707a09d",
+          "row_index": 1,
+          "source_id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
+          "search_run_id": null,
+          "report_id": "W2",
+          "title": "Withdraw scenario report two",
+          "item_type": "JOUR",
+          "doi": "10.handoff/w2",
+          "disposition": "active",
+          "disposition_reason": "",
+          "provenance_status": "complete",
+          "legacy_outcome": "new",
+          "candidate_id": null
+        }
+      ],
+      "next_cursor": null
+    }
+  }
+}

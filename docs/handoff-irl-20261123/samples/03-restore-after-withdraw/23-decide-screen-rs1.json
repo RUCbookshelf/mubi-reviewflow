@@ -1,0 +1,35 @@
+{
+  "step": 23,
+  "action": "decide-screen-rs1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景03撤回后恢复restore-5e4b/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "RS1",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 5,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 1,
+        "screened": 1,
+        "remaining": 0,
+        "include": 1,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

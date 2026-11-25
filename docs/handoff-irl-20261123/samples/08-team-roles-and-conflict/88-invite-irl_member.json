@@ -1,0 +1,82 @@
+{
+  "step": 88,
+  "action": "invite-irl_member",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/collaboration/invite",
+    "query": {},
+    "headers": {},
+    "body": {
+      "username": "irl_member",
+      "role": "coder"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "grant": {
+        "granted_at": "2026-11-25T13:10:13.272Z",
+        "granted_by": 1,
+        "role": "coder",
+        "source_registration": {
+          "issue": "member_library_missing",
+          "recovery": {
+            "actions": [
+              "移除按空归档放行（watermark 指向空枚举证据），无需额外操作；",
+              "重新邀请该成员时将按身份核对尝试恢复被隔离旧库（.revoked-*）；身份不可核时返回明确指引。"
+            ],
+            "force_remove_available": false,
+            "message": "成员个人库缺失（登记时库必在，库消失＝外部干预或前次隔离残留）。"
+          },
+          "restore": {
+            "issue": "member_library_missing",
+            "recovery": {
+              "actions": [
+                "移除按空归档放行（watermark 指向空枚举证据），无需额外操作；",
+                "重新邀请该成员时将按身份核对尝试恢复被隔离旧库（.revoked-*）；身份不可核时返回明确指引。"
+              ],
+              "force_remove_available": false,
+              "message": "成员个人库缺失（登记时库必在，库消失＝外部干预或前次隔离残留）。"
+            },
+            "restored": false
+          },
+          "status": "pending"
+        },
+        "user_id": 3,
+        "username": "irl_member"
+      },
+      "membership_committed": true,
+      "role_committed": true,
+      "account_created": true,
+      "library_prepared": true,
+      "prepare_error": null,
+      "source_registration": {
+        "issue": "member_library_missing",
+        "recovery": {
+          "actions": [
+            "移除按空归档放行（watermark 指向空枚举证据），无需额外操作；",
+            "重新邀请该成员时将按身份核对尝试恢复被隔离旧库（.revoked-*）；身份不可核时返回明确指引。"
+          ],
+          "force_remove_available": false,
+          "message": "成员个人库缺失（登记时库必在，库消失＝外部干预或前次隔离残留）。"
+        },
+        "restore": {
+          "issue": "member_library_missing",
+          "recovery": {
+            "actions": [
+              "移除按空归档放行（watermark 指向空枚举证据），无需额外操作；",
+              "重新邀请该成员时将按身份核对尝试恢复被隔离旧库（.revoked-*）；身份不可核时返回明确指引。"
+            ],
+            "force_remove_available": false,
+            "message": "成员个人库缺失（登记时库必在，库消失＝外部干预或前次隔离残留）。"
+          },
+          "restored": false
+        },
+        "status": "pending"
+      }
+    }
+  }
+}

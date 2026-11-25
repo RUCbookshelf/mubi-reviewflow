@@ -1,0 +1,35 @@
+{
+  "step": 16,
+  "action": "decide-stage2-w2",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-e355/stage2/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "W2",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 7,
+      "exclusion_reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 2,
+        "screened": 2,
+        "remaining": 0,
+        "include": 2,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

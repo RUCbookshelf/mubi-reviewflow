@@ -1,0 +1,80 @@
+{
+  "step": 159,
+  "action": "preview-study-links",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-828a/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "edit_study_links",
+      "scope": {
+        "new_study_label": "Baseline study"
+      },
+      "options": {
+        "add": [
+          {
+            "report_id": "BA1",
+            "role": "primary",
+            "locator": ""
+          },
+          {
+            "report_id": "BA3",
+            "role": "primary",
+            "locator": ""
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-00a66256477a4ea7bcd2",
+      "context_version": "v2.15.17.3e5350c0d72438ea55461586",
+      "expires_at": "2026-11-25T13:25:24.258925+00:00",
+      "can_commit": true,
+      "kind": "edit_study_links",
+      "counts": {
+        "studies": 1,
+        "reports": 2,
+        "links_added": 2,
+        "links_removed": 0,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "study_link",
+          "object_id": "BA1",
+          "effect": "move",
+          "label": "primary"
+        },
+        {
+          "object_kind": "study_link",
+          "object_id": "BA3",
+          "effect": "move",
+          "label": "primary"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_studies.all",
+          "before": 0,
+          "after": 1
+        },
+        {
+          "cell_id": "included_reports.all",
+          "before": null,
+          "after": null
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 2,
+      "details_truncated": false
+    }
+  }
+}

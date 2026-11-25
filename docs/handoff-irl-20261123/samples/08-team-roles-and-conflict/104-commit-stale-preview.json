@@ -1,0 +1,30 @@
+{
+  "step": 104,
+  "action": "commit-stale-preview",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/review-corrections/commit",
+    "query": {},
+    "headers": {
+      "Idempotency-Key": "handoff-8-stale"
+    },
+    "body": {
+      "preview_id": "p-5b90bead470e4b699a80",
+      "context_version": "v2.7.6.795316b3029745ea6df69b3a"
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "code": "stale_preview",
+        "params": {
+          "context_version": "v2.7.6.3c2aa7f648484ab58b3ae9d0"
+        }
+      }
+    }
+  }
+}

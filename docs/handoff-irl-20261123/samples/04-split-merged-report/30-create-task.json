@@ -1,0 +1,32 @@
+{
+  "step": 30,
+  "action": "create-task",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "场景04 历史误并待拆（split）"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "task_id": "场景04历史误并待拆split-788a",
+      "name": "场景04 历史误并待拆（split）",
+      "description": "",
+      "screeners": [
+        "irl_owner"
+      ],
+      "created_at": "2026-11-25T21:10:04",
+      "last_used_at": "2026-11-25T21:10:04",
+      "archived": false,
+      "degraded": false,
+      "active_screeners_status": "compatibility"
+    }
+  }
+}

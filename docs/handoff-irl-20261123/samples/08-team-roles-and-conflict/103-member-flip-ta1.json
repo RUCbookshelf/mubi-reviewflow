@@ -1,0 +1,35 @@
+{
+  "step": 103,
+  "action": "member-flip-TA1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "TA1",
+      "decision": "exclude",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 7,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 2,
+        "screened": 1,
+        "remaining": 1,
+        "include": 0,
+        "exclude": 1,
+        "maybe": 0
+      }
+    }
+  }
+}

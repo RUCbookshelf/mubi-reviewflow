@@ -1,0 +1,59 @@
+{
+  "step": 57,
+  "action": "preview-retrieval-u1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景06一报告两研究two-studies-fe83/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "set_retrieval",
+      "scope": {
+        "report_id": "U1"
+      },
+      "options": {
+        "status": "retrieved",
+        "attempt_date": null,
+        "evidence": "synthetic"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-349489088cb54a32b2cd",
+      "context_version": "v2.5.5.0250ebb86c9a2323b4edc033",
+      "expires_at": "2026-11-25T13:25:09.061371+00:00",
+      "can_commit": true,
+      "kind": "set_retrieval",
+      "counts": {
+        "reports": 1,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "report",
+          "object_id": "U1",
+          "effect": "move",
+          "label": "retrieved"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "reports_not_retrieved.db_registry",
+          "before": null,
+          "after": null,
+          "certain": false,
+          "note": "recalculated after commit"
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

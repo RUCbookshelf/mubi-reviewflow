@@ -1,0 +1,35 @@
+{
+  "step": 153,
+  "action": "decide-stage2-ba3",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-828a/stage2/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "BA3",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 13,
+      "exclusion_reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 3,
+        "screened": 2,
+        "remaining": 1,
+        "include": 2,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

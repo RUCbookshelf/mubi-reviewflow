@@ -1,0 +1,203 @@
+# 场景 11 · 共同计数基准与同快照导出
+
+起始状态：六行基准（库 A 三行、库 B 两行、其它来源一行），筛选完成可冻结；另有一个只做完初筛、未核对的对照任务。
+
+## 这一串请求在做什么
+
+- `01-login-irl_owner.json`
+- `02-create-task.json`
+- `03-import-batch-a-ris.json`
+- `04-set-source-type-batch-a-ris.json`
+- `05-import-batch-b-ris.json`
+- `06-candidates.json`
+- `07-login-irl_owner.json`
+- `08-create-task.json`
+- `09-import-search-a-ris.json`
+- `10-set-source-type-search-a-ris.json`
+- `11-import-search-b-ris.json`
+- `12-set-source-type-search-b-ris.json`
+- `13-decide-screen-w1.json`
+- `14-decide-stage2-w1.json`
+- `15-decide-screen-w2.json`
+- `16-decide-stage2-w2.json`
+- `17-occurrences.json`
+- `18-prisma-metrics.json`
+- `19-login-irl_owner.json`
+- `20-create-task.json`
+- `21-import-restore-ris.json`
+- `22-set-source-type-restore-ris.json`
+- `23-decide-screen-rs1.json`
+- `24-preview-withdraw.json`
+- `25-commit-withdraw.json`
+- `26-operations.json`
+- `27-preview-restore.json`
+- `28-commit-restore.json`
+- `29-login-irl_owner.json`
+- `30-create-task.json`
+- `31-import-merged-1-ris.json`
+- `32-import-merged-2-ris.json`
+- `33-set-source-type-merged-1-ris.json`
+- `34-set-source-type-merged-2-ris.json`
+- `35-login-irl_owner.json`
+- `36-create-task.json`
+- `37-import-group-search-ris.json`
+- `38-set-source-type-group-search-ris.json`
+- `39-decide-screen-t1.json`
+- `40-decide-stage2-t1.json`
+- `41-preview-retrieval-t1.json`
+- `42-commit-retrieval-t1.json`
+- `43-decide-screen-t2.json`
+- `44-decide-stage2-t2.json`
+- `45-preview-retrieval-t2.json`
+- `46-commit-retrieval-t2.json`
+- `47-preview-study-links.json`
+- `48-commit-study-links.json`
+- `49-prisma-metrics.json`
+- `50-studies.json`
+- `51-login-irl_owner.json`
+- `52-create-task.json`
+- `53-import-group-search-ris.json`
+- `54-set-source-type-group-search-ris.json`
+- `55-decide-screen-u1.json`
+- `56-decide-stage2-u1.json`
+- `57-preview-retrieval-u1.json`
+- `58-commit-retrieval-u1.json`
+- `59-decide-screen-u2.json`
+- `60-decide-stage2-u2.json`
+- `61-preview-retrieval-u2.json`
+- `62-commit-retrieval-u2.json`
+- `63-preview-study-links.json`
+- `64-commit-study-links.json`
+- `65-preview-study-links.json`
+- `66-commit-study-links.json`
+- `67-preview-study-links.json`
+- `68-commit-study-links.json`
+- `69-studies.json`
+- `70-login-irl_owner.json`
+- `71-create-task.json`
+- `72-import-not-retrieved-ris.json`
+- `73-set-source-type-not-retrieved-ris.json`
+- `74-decide-screen-n1.json`
+- `75-decide-screen-n2.json`
+- `76-preview-retrieved.json`
+- `77-commit-retrieved.json`
+- `78-preview-not-retrieved.json`
+- `79-commit-not-retrieved.json`
+- `80-decide-stage2-n1.json`
+- `81-preview-disposition.json`
+- `82-commit-disposition.json`
+- `83-prisma-metrics.json`
+- `84-report-evidence.json`
+- `85-login-irl_owner.json`
+- `86-create-task.json`
+- `87-invite-irl_adjudicator.json`
+- `88-invite-irl_member.json`
+- `89-invite-irl_readonly.json`
+- `90-business-role-irl_owner.json`
+- `91-business-role-irl_adjudicator.json`
+- `92-business-role-irl_member.json`
+- `93-business-role-irl_readonly.json`
+- `94-screening-adjudicator-on.json`
+- `95-screening-readonly-off.json`
+- `96-import-team-a-ris.json`
+- `97-import-team-b-ris.json`
+- `98-set-source-type-team-a-ris.json`
+- `99-set-source-type-team-b-ris.json`
+- `100-login-irl_member.json`
+- `101-member-decide-ta1.json`
+- `102-preview-team-links.json`
+- `103-member-flip-ta1.json`
+- `104-commit-stale-preview.json`
+- `105-collaboration-business-role.json`
+- `106-login-irl_owner.json`
+- `107-create-task.json`
+- `108-import-cleanup-a-ris.json`
+- `109-import-cleanup-b-ris.json`
+- `110-set-source-type-cleanup-a-ris.json`
+- `111-set-source-type-cleanup-b-ris.json`
+- `112-decide-screen-cl1.json`
+- `113-preview-withdraw.json`
+- `114-commit-withdraw.json`
+- `115-occurrences.json`
+- `116-preview-purge-withdrawn.json`
+- `117-operations.json`
+- `118-download-removed-original.json`
+- `119-login-irl_owner.json`
+- `120-create-task.json`
+- `121-import-library-a-ris.json`
+- `122-import-library-b-ris.json`
+- `123-set-source-type-library-a-ris.json`
+- `124-set-source-type-library-b-ris.json`
+- `125-batch-detail.json`
+- `126-accept-metadata-url.json`
+- `127-decide-screen-fa1.json`
+- `128-preview-withdraw-library-b.json`
+- `129-preview-details.json`
+- `130-capabilities.json`
+- `131-commit-withdraw.json`
+- `132-login-irl_owner.json`
+- `133-create-task.json`
+- `134-import-search-a-ris.json`
+- `135-import-search-b-ris.json`
+- `136-import-other-source-ris.json`
+- `137-set-source-type-search-a-ris.json`
+- `138-set-source-type-search-b-ris.json`
+- `139-set-source-type-other-source-ris.json`
+- `140-decide-screen-ba1.json`
+- `141-decide-screen-ba2.json`
+- `142-decide-screen-ba3.json`
+- `143-decide-screen-bo1.json`
+- `144-preview-retrieval-ba2.json`
+- `145-commit-retrieval-ba2.json`
+- `146-preview-retrieval-ba1.json`
+- `147-commit-retrieval-ba1.json`
+- `148-preview-retrieval-ba3.json`
+- `149-commit-retrieval-ba3.json`
+- `150-decide-stage2-ba1.json`
+- `151-preview-disposition-ba1.json`
+- `152-commit-disposition-ba1.json`
+- `153-decide-stage2-ba3.json`
+- `154-preview-disposition-ba3.json`
+- `155-commit-disposition-ba3.json`
+- `156-decide-stage2-ba2.json`
+- `157-preview-disposition-ba2.json`
+- `158-commit-disposition-ba2.json`
+- `159-preview-study-links.json`
+- `160-commit-study-links.json`
+- `161-prisma-metrics.json`
+- `162-capabilities.json`
+- `163-freeze-snapshot.json`
+- `164-figure-prisma-flow.json`
+- `165-manuscript-preview.json`
+- `166-evidence-map.json`
+- `167-manuscript-preview-draft.json`
+- `168-create-task.json`
+- `169-import-draft-ris.json`
+- `170-set-source-type-draft-ris.json`
+- `171-decide-screen-dr1.json`
+- `172-manuscript-preview-unreviewed.json`
+- `173-figure-draft-marker.json`
+
+## 重点看哪几个字段
+
+见各步 `response.body` 中的关键字段（脚本已在清单里列出实测状态）
+
+## 实测状态（脚本运行时读取）
+
+- `draft_preview_status`: `200`
+- `draft_review_status`: `"incomplete"`
+- `draft_task_id`: `"场景11共同计数基准与同快照导出prisma-draft-f61f"`
+- `duplicates`: `2`
+- `freeze_status`: `200`
+- `identified`: `6`
+- `included_reports`: `2`
+- `reports_assessed`: `3`
+- `screened`: `3`
+- `snapshot_id`: `"ps-226771f68c094be48660"`
+- `study_id`: `"study-912217ca7ff1"`
+
+参考口令 / 下一步：冻结快照，再用 snapshot_id 调流程图 / 稿件 / 证据地图，数字应一致。
+
+接口：`/prisma-metrics、/prisma-metrics/snapshots、/figures/prisma-flow、/analysis/manuscript/preview、/tables/characteristics、/evidence-map`
+
+> 本目录的 JSON 已脱敏：`token` / `password` 类键替换为 `<redacted>`，临时目录绝对路径替换为 `<tmp>`。

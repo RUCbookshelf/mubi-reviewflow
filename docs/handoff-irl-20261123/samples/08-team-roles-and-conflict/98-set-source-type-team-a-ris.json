@@ -1,0 +1,43 @@
+{
+  "step": 98,
+  "action": "set-source-type-team-a-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景08成员只读冲突team-f6b0/sources/03c5087f-b4f5-55da-a408-ae331fe00615",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "team-a.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 5
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "03c5087f-b4f5-55da-a408-ae331fe00615",
+        "name": "team-a.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "03c5087f-b4f5-55da-a408-ae331fe00615",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"team-a.ris\"}",
+        "identity": "filename:team-a.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "team-a.ris"
+        ]
+      },
+      "version": 6
+    }
+  }
+}

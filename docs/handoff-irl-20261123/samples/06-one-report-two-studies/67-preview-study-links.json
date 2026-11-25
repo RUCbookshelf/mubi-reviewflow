@@ -1,0 +1,69 @@
+{
+  "step": 67,
+  "action": "preview-study-links",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景06一报告两研究two-studies-fe83/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "edit_study_links",
+      "scope": {
+        "new_study_label": "Handoff study gamma"
+      },
+      "options": {
+        "add": [
+          {
+            "report_id": "U2",
+            "role": "primary",
+            "locator": ""
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-2b1df1933c784522b71c",
+      "context_version": "v2.9.9.533489db8e4d764d56e828c8",
+      "expires_at": "2026-11-25T13:25:10.299327+00:00",
+      "can_commit": true,
+      "kind": "edit_study_links",
+      "counts": {
+        "studies": 1,
+        "reports": 1,
+        "links_added": 1,
+        "links_removed": 0,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "study_link",
+          "object_id": "U2",
+          "effect": "move",
+          "label": "primary"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_studies.all",
+          "before": 2,
+          "after": 3
+        },
+        {
+          "cell_id": "included_reports.all",
+          "before": null,
+          "after": null
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

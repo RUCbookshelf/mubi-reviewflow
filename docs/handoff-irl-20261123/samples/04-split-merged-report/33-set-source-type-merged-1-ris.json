@@ -1,0 +1,43 @@
+{
+  "step": 33,
+  "action": "set-source-type-merged-1-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景04历史误并待拆split-788a/sources/2e42e6fb-6d0e-5d94-887f-4a85e59c9c59",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "merged-1.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 5
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "2e42e6fb-6d0e-5d94-887f-4a85e59c9c59",
+        "name": "merged-1.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "2e42e6fb-6d0e-5d94-887f-4a85e59c9c59",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"merged-1.ris\"}",
+        "identity": "filename:merged-1.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "merged-1.ris"
+        ]
+      },
+      "version": 6
+    }
+  }
+}

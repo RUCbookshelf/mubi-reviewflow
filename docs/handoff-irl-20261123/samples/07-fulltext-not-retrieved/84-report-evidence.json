@@ -1,0 +1,78 @@
+{
+  "step": 84,
+  "action": "report-evidence",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-583a/report-evidence",
+    "query": {
+      "catalogue": "true"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "revision": 0,
+      "state": {
+        "links": [],
+        "drafts": [],
+        "method": "jbi",
+        "review": "quant",
+        "interpretations": {},
+        "confidence": {},
+        "duplicatePairs": {},
+        "question": {},
+        "appraisals": {},
+        "appraisalTool": "jbi",
+        "analysisChoices": {}
+      },
+      "undo_available": false,
+      "shared_revision": 0,
+      "shared_undo_available": false,
+      "confirmed": [],
+      "can_write": true,
+      "can_adjudicate": true,
+      "proposals": [],
+      "context_version": "v2.8.8.84fd4ffdb75158af49d29e38",
+      "conflicts": [],
+      "reports": [
+        {
+          "zotero_key": "N1",
+          "title": "Not-retrieved report N1",
+          "authors": "Tanner, Mei",
+          "year": 2024,
+          "journal": "Journal of Synthetic Reports",
+          "doi": "10.handoff/n1",
+          "key": "N1",
+          "id": "N1",
+          "author": "Tanner, Mei",
+          "source": "not-retrieved.ris",
+          "lifecycle_state": "live",
+          "study_ids": [],
+          "retrieval_state": "retrieved",
+          "full_text_disposition": "included_report"
+        },
+        {
+          "zotero_key": "N2",
+          "title": "Not-retrieved report N2",
+          "authors": "Tanner, Mei",
+          "year": 2024,
+          "journal": "Journal of Synthetic Reports",
+          "doi": "10.handoff/n2",
+          "key": "N2",
+          "id": "N2",
+          "author": "Tanner, Mei",
+          "source": "not-retrieved.ris",
+          "lifecycle_state": "live",
+          "study_ids": [],
+          "retrieval_state": "not_retrieved",
+          "full_text_disposition": null
+        }
+      ]
+    }
+  }
+}

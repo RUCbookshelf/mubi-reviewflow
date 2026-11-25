@@ -1,0 +1,78 @@
+{
+  "step": 117,
+  "action": "operations",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-d886/review-corrections/operations",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "operation_id": "op-7144a61e19164c9e9f14",
+          "kind": "withdraw",
+          "status": "completed",
+          "context_version": "v2.7.6.1ac7d5c56e014959a3849237",
+          "created_at": "2026-11-25T13:10:17.659601+00:00",
+          "counts": {
+            "files": 1,
+            "occurrences": 1,
+            "reports_retained": 0,
+            "reports_archived": 1,
+            "active_queue_removed": 1,
+            "decisions": 1,
+            "attachments": 0,
+            "annotations": 0,
+            "coding_values": 0,
+            "studies": 0,
+            "analysis_runs": 0,
+            "purge_bytes": 0,
+            "fields_recomputed": 0,
+            "fields_kept_manual": 0,
+            "fields_needs_review": 0,
+            "fields_kept_no_source": 0,
+            "analysis_runs_incomplete": false
+          },
+          "affected_batch_ids": [
+            "47b2ea17637d408f939cf415051be911"
+          ],
+          "created_report_ids": [],
+          "created_study_ids": [],
+          "review_required": true,
+          "restore_available": true,
+          "invalidate": [
+            "imports",
+            "title_queue",
+            "full_text_queue",
+            "coding",
+            "studies",
+            "analysis",
+            "prisma",
+            "report_evidence",
+            "manuscript",
+            "ml_queue"
+          ],
+          "issues": [],
+          "review_marking": {
+            "marked": {},
+            "unavailable": []
+          },
+          "fields": {
+            "recomputed": 0,
+            "kept_manual": 0,
+            "needs_review": 0,
+            "kept_no_source": 0
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  }
+}

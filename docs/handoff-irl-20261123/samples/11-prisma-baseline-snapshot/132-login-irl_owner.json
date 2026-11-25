@@ -1,0 +1,29 @@
+{
+  "step": 132,
+  "action": "login-irl_owner",
+  "request": {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "query": {},
+    "headers": {},
+    "body": {
+      "username": "irl_owner",
+      "_omitted_credential_fields": 1
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "token": "<redacted>",
+      "user": {
+        "id": 1,
+        "username": "irl_owner"
+      },
+      "warnings": [],
+      "expires_in": 86400
+    }
+  }
+}

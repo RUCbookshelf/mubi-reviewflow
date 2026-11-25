@@ -1,0 +1,130 @@
+{
+  "step": 6,
+  "action": "candidates",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景01等待身份复核identity-d5a6/import-batches/939adb0806b34ef5a3736aff9cf8ea6b/candidates",
+    "query": {
+      "view": "all"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "candidates": [
+        {
+          "id": "75abdecd8baa4b3aadb5c07cd1d62592",
+          "signature": "7c9dd8541e35ba9bd1874d89b6a9708b025142243ce1588ca9121e6d3ca6a172",
+          "kind": "identity_conflict",
+          "status": "pending",
+          "keeper_key": null,
+          "keeper_record_id": null,
+          "decided_by": null,
+          "created_at": "2026-11-25T13:10:00.392782+00:00",
+          "updated_at": "2026-11-25T13:10:00.392782+00:00",
+          "match_reason_codes": "[\"identity_doi_equal\", \"publication_conflict\"]",
+          "conflict_fields": "[\"item_type\", \"journal\"]",
+          "match_policy_version": 1,
+          "review_id": "75abdecd8baa4b3aadb5c07cd1d62592",
+          "members": [
+            {
+              "candidate_id": "75abdecd8baa4b3aadb5c07cd1d62592",
+              "ref_type": "active",
+              "ref_id": "IR1",
+              "article": {
+                "zotero_key": "IR1",
+                "item_type": "JOUR",
+                "title": "Identity review synthetic report",
+                "authors": "Tanner, Mei",
+                "journal": "Journal of Synthetic Reports",
+                "year": 2024,
+                "doi": "10.handoff/identity",
+                "abstract": "",
+                "url": "",
+                "source_format": "ris",
+                "raw_json": "{\"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/identity\", \"id\": \"IR1\", \"journal_name\": \"Journal of Synthetic Reports\", \"source_file\": \"batch-a.ris\", \"title\": \"Identity review synthetic report\", \"type_of_reference\": \"JOUR\", \"year\": \"2024\"}",
+                "content_hash": "d6478fac57bd2fa2f482ae96fa01bd121e617a07",
+                "is_duplicate_of": null,
+                "import_order": 0
+              }
+            },
+            {
+              "candidate_id": "75abdecd8baa4b3aadb5c07cd1d62592",
+              "ref_type": "record",
+              "ref_id": "e30795cc43a5422eaba29cabd580f32e",
+              "record": {
+                "id": "e30795cc43a5422eaba29cabd580f32e",
+                "source_id": "b83c3f58-f7e7-548d-9c58-32cc479db2de",
+                "digest": "521be6d5b4f668f61f9a381c0a0e8ca7d4935cbcb32e8facb3ece8280848ae1b",
+                "row_index": 1,
+                "filename": "batch-b.ris",
+                "incoming_key": "IR2",
+                "staged_key": "IR2",
+                "canonical_key": null,
+                "target_record_id": null,
+                "outcome": "identity_conflict",
+                "state": "staged",
+                "created_at": "2026-11-25T13:10:00.392782+00:00",
+                "record_id": "e30795cc43a5422eaba29cabd580f32e",
+                "resolved_canonical_key": null,
+                "resolved_target_record_id": "e30795cc43a5422eaba29cabd580f32e",
+                "row_locator": "record:1",
+                "original": {
+                  "abstract": "",
+                  "authors": "Tanner, Mei",
+                  "content_hash": "d6478fac57bd2fa2f482ae96fa01bd121e617a07",
+                  "doi": "10.handoff/identity",
+                  "item_type": "THES",
+                  "journal": "University Theses Repository",
+                  "raw_json": "{\"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/identity\", \"id\": \"IR2\", \"journal_name\": \"University Theses Repository\", \"title\": \"Identity review synthetic report\", \"type_of_reference\": \"THES\", \"year\": \"2024\"}",
+                  "source_format": "ris",
+                  "title": "Identity review synthetic report",
+                  "url": "",
+                  "year": 2024,
+                  "zotero_key": "IR2"
+                },
+                "article": {
+                  "abstract": "",
+                  "authors": "Tanner, Mei",
+                  "content_hash": "d6478fac57bd2fa2f482ae96fa01bd121e617a07",
+                  "doi": "10.handoff/identity",
+                  "item_type": "THES",
+                  "journal": "University Theses Repository",
+                  "raw_json": "{\"authors\": [\"Tanner, Mei\"], \"doi\": \"10.handoff/identity\", \"id\": \"IR2\", \"journal_name\": \"University Theses Repository\", \"source_file\": \"batch-b.ris\", \"title\": \"Identity review synthetic report\", \"type_of_reference\": \"THES\", \"year\": \"2024\"}",
+                  "source_format": "ris",
+                  "title": "Identity review synthetic report",
+                  "url": "",
+                  "year": 2024,
+                  "zotero_key": "IR2"
+                },
+                "metadata": null,
+                "candidate_statuses": [
+                  {
+                    "review_id": "75abdecd8baa4b3aadb5c07cd1d62592",
+                    "status": "pending"
+                  }
+                ]
+              }
+            }
+          ],
+          "bulk_eligible": false,
+          "bulk_ineligible_reason": "identity_conflict",
+          "suggested_keeper": {
+            "keeper_key": "IR1",
+            "keeper_record_id": null,
+            "reasons": [
+              "active_member"
+            ]
+          }
+        }
+      ],
+      "total": 1,
+      "next_offset": null
+    }
+  }
+}
