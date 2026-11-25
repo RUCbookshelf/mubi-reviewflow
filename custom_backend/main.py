@@ -2759,31 +2759,6 @@ def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
     return frozen
 
 
-def _fallback_view_ctx(info: tasks_mod.TaskInfo, user: dict):
-    """只读兜底 ctx（S3/R2）：属主库按单一筛选员/唯一库推定。
-
-    仅用于「任务未登记到 runtime」的既有直调接缝（调用方只 patch 了
-    _task_or_404）；不写库、不建库。属主库判定与
-    task_package_api._package_owner_slug 同一口径。
-    """
-    from types import SimpleNamespace
-
-    screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
-    if len(screeners) == 1:
-        slug = tasks_mod.slugify_screener(screeners[0])
-    else:
-        slugs = sorted(Path(path).stem for path in (info.db_files or []))
-        slug = slugs[0] if len(slugs) == 1 else None
-    owner_db = (Path(info.dir) / f"{slug}.db") if slug else Path(info.dir)
-    user_db = Path(info.dir) / (
-        tasks_mod.slugify_screener(str(user.get("username") or "")) + ".db")
-    actor_db = user_db if user_db.is_file() else owner_db
-    return SimpleNamespace(
-        info=info, user=user, owner_db=owner_db, actor_db=actor_db,
-        owner={"owner_user_id": 0, "owner_username": (
-            screeners[0] if screeners else "")},
-        task_kind="personal", can_manage=False, collaboration_db=owner_db)
-
 
 def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
                           *, mode: str = "reviewer") -> dict:
