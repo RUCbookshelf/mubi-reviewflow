@@ -115,19 +115,24 @@ for arg in "$@"; do
   prev="$arg"
 done
 printf '%s\\n' "$url" >> "$RF_CURL_LOG"
-cat "$RF_FAKE_PAYLOAD" > "$out"
+case "$url" in
+  */type2-runtime/*) cat "${RF_FAKE_PAYLOAD}.runtime" > "$out" ;;
+  *) cat "$RF_FAKE_PAYLOAD" > "$out" ;;
+esac
 """
 
 FAKE_APPIMAGETOOL = """#!/bin/sh
 # records the environment the build hands to appimagetool (F1-4/F1-6), then
 # produces the expected artifact so the later stages can run.
 printf 'AER=%s ARCH=%s\\n' "${APPIMAGE_EXTRACT_AND_RUN:-}" "${ARCH:-}" > "$RF_TOOL_LOG"
-out="$2"
+for out in "$@"; do :; done
 mkdir -p "$(dirname "$out")"
 printf 'fake-appimage' > "$out"
 """
 
 PINNED_SHA_RE = re.compile(r'APPIMAGETOOL_SHA256="([0-9a-f]{64})"')
+RUNTIME_SHA_RE = re.compile(r'APPIMAGE_RUNTIME_SHA256="([0-9a-f]{64})"')
+FAKE_RUNTIME = b"synthetic type2 runtime\n"
 
 
 def _stub(base: Path, rel: str, body: str) -> Path:
@@ -148,11 +153,14 @@ def _fake_tree(tmp_path: Path, *, serve_stub_digest: bool = False) -> tuple[Path
     script = _read(LINUX)
     payload = tmp_path / "fake-appimagetool"
     payload.write_text(FAKE_APPIMAGETOOL, encoding="utf-8", newline="\n")
+    (tmp_path / "fake-appimagetool.runtime").write_bytes(FAKE_RUNTIME)
     payload.chmod(0o755)
     if serve_stub_digest:
         assert PINNED_SHA_RE.search(script), "pinned digest constant missing from script"
         digest = hashlib.sha256(payload.read_bytes()).hexdigest()
         script = PINNED_SHA_RE.sub(f'APPIMAGETOOL_SHA256="{digest}"', script)
+        runtime_digest = hashlib.sha256(FAKE_RUNTIME).hexdigest()
+        script = RUNTIME_SHA_RE.sub(f'APPIMAGE_RUNTIME_SHA256="{runtime_digest}"', script)
     (tree / "build" / "build_linux.sh").write_text(script, encoding="utf-8", newline="\n")
     (tree / "build" / "requirements-app.txt").write_text("fastapi>=0.110\n", encoding="utf-8")
     (tree / "build" / "launcher.py").write_text("print('launcher')\n", encoding="utf-8")
