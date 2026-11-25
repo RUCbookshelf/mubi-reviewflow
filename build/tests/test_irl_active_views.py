@@ -1230,71 +1230,75 @@ class OwnerUnresolvableTests(Helpers, unittest.TestCase):
                                       "reason": "", "notes": "", "tags": None,
                                       "expected_policy_version": version})
 
-    @unittest.skip("T1-F 二轮未收敛：undo 路由的归档读位置在计数阈值内（≤6 次 "
-                   "get_owner），延迟注入打不中；step(1)(2) 的回执断言已单独验证。"
-                   "见 REPORT.md 第二次小整改·未完成项——换 ArchiveUnavailable "
-                   "确定性注入后仍红，需下一轮定位")
     def test_receipts_still_200_and_writes_effective(self):
-        """D1-76：写已提交、归档/属主读取失败 → 四类回执仍 200、写入生效、
-        进度块旁带 archive_state_unknown（flag 委托式：写分类先成功）。"""
+        """D1-76（确定性版，复审 D2-1 要点 1）：单一注入 = 归档表改名重建为缺
+        ``report_id`` 列（真实 ``ArchiveUnavailable``），``get_owner`` 保持健康。
+        四类写回执（决策保存 ×2、标题重复裁决与撤销、导入提交）在归档键读失败
+        下断言：200、写入落库、进度块旁 ``archive_state_unknown: true``；
+        注入前读成功时不带该字段。"""
         task, base, key_a, key_b = self._setup("irl-t1f-ou")
         self._pending_group(task, key_a, "ou-td")
-        stamp = "2026-01-01T00:00:00"
-        version = self.client.get(base + "/workflow-settings",
-                                  headers=self.headers).json()["version"]
-        with self._owner_broken(task, "raise") as flag:
-            # 相位 1（flag 关）：pending 组先裁决（否则成员被禁筛）——裁决回执
-            # 成功且未过滤；随后 B、A 初筛纳入（写已提交、回执未过滤）
-            resp = self.client.post(base + "/title-duplicate-reviews/ou-td",
-                                    headers=self.headers,
-                                    json={"decision": "not_duplicate", "keeper_key": ""})
-            self.assertEqual(resp.status_code, 200, resp.text[:200])
-            self.assertNotIn("archive_state_unknown", resp.json())
-            resp = self._post_decision(base, key_b, "include", "screen")
-            self.assertEqual(resp.status_code, 200, resp.text[:200])
-            self.assertNotIn("archive_state_unknown", resp.json())
-            resp = self._post_decision(base, key_a, "include", "screen")
-            self.assertEqual(resp.status_code, 200, resp.text[:200])
-            self.assertNotIn("archive_state_unknown", resp.json())
-            # 相位 2（flag 开）：归档/属主读取失败——回执 200 + unknown。
-            # 版本号在翻 flag 前取好（flag 开时 workflow-settings GET 也会 503）。
-            v_full = self.client.get(base + "/workflow-settings",
-                                     headers=self.headers).json()["version"]
-            flag["fail"] = True
-            flag["n"] = 0  # 计数按请求归零：本请求第 7 次（提交后的归档读）才失败
-            resp = self._post_decision(base, key_a, "include", "fulltext",
-                                       version=v_full)
-            self.assertEqual(resp.status_code, 200, (resp.text[:200]))
-            self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
-            # (3) 标题重复撤销回执（撤销 ou-td）：撤销路由的归档读位于 ≤6 次
-            # get_owner（计数口径打不中）——改用确定的归档表读失败
-            # （ArchiveUnavailable，同样被 _receipt_progress 捕获 → 200+unknown）。
-            _break_archive_table(self.owner_db(task))
-            resp = self.client.post(base + "/title-duplicate-undo",
-                                    headers=self.headers)
-            self.assertEqual(resp.status_code, 200, resp.text[:200])
-            self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
-            resp = self.client.post(base + "/import", headers=self.headers,
-                                    files={"file": ("c.ris",
-                                                    ris("Owner unresolvable study C", "OU-C"),
-                                                    "text/plain")})
-            self.assertEqual(resp.status_code, 200, resp.text[:200])
-            self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
-        # 注入解除：写入已生效（直接查库，确定性）
+        # 健康库：裁决 ou-td（解除 A 的禁筛）、A、B 初筛纳入——回执 200 无标记
+        resp = self.client.post(base + "/title-duplicate-reviews/ou-td",
+                                headers=self.headers,
+                                json={"decision": "not_duplicate", "keeper_key": ""})
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertNotIn("archive_state_unknown", resp.json())
+        resp = self._post_decision(base, key_b, "include", "screen")
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertNotIn("archive_state_unknown", resp.json())
+        resp = self._post_decision(base, key_a, "include", "screen")
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertNotIn("archive_state_unknown", resp.json())
+        # 注入 A：归档键读失败（写已成功，回执不得 503）
+        _break_archive_table(self.owner_db(task))
+        # (1) 初筛决策回执：B 改 exclude → 200 + unknown，写入落库
+        resp = self._post_decision(base, key_b, "exclude", "screen")
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
+        # (2) 复筛决策回执：A 初筛纳入 → 可复筛
+        resp = self._post_decision(base, key_a, "include", "fulltext")
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
+        # (3) 标题重复裁决回执：ou-td-2（成员 B）→ not_duplicate
+        self._pending_group(task, key_b, "ou-td-2")
+        resp = self.client.post(base + "/title-duplicate-reviews/ou-td-2",
+                                headers=self.headers,
+                                json={"decision": "not_duplicate", "keeper_key": ""})
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
+        # (4) 标题重复撤销回执：撤销 ou-td → pending
+        resp = self.client.post(base + "/title-duplicate-undo",
+                                headers=self.headers)
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
+        # (5) 导入提交回执：受保护任务 → 暂存导入，批次数 +1
+        resp = self.client.post(base + "/import", headers=self.headers,
+                                files={"file": ("c.ris",
+                                                ris("Owner unresolvable study C", "OU-C"),
+                                                "text/plain")})
+        self.assertEqual(resp.status_code, 200, resp.text[:200])
+        self.assertTrue(resp.json().get("archive_state_unknown"), resp.text[:200])
+        # 写入落库（直接查库，确定性；坏归档表不影响这些表）
         with closing(sqlite3.connect(self.owner_db(task))) as conn:
             decisions = dict(conn.execute(
                 "SELECT zotero_key, decision FROM decisions"))
-            td_status = [row[0] for row in conn.execute(
-                "SELECT status FROM title_duplicate_reviews "
-                "WHERE review_id='ou-td'")]
-            batches = list(conn.execute("SELECT COUNT(*) FROM workflow_import_batches"))
-        self.assertEqual(decisions.get(key_b), "include", decisions)
+            stage2 = dict(conn.execute(
+                "SELECT zotero_key, decision FROM stage2_decisions"))
+            td = dict(conn.execute(
+                "SELECT review_id, status FROM title_duplicate_reviews "
+                "WHERE review_id IN ('ou-td','ou-td-2')"))
+            batches = list(conn.execute("SELECT COUNT(*) FROM workflow_import_batches"))[0][0]
+        self.assertEqual(decisions.get(key_b), "exclude", decisions)
         self.assertEqual(decisions.get(key_a), "include", decisions)
-        # undo 回执把组撤回 pending（写已生效的佐证）
-        self.assertEqual(td_status, [("pending",)], td_status)
-        self.assertGreaterEqual(batches[0][0], 2, batches)
+        self.assertEqual(stage2.get(key_a), "include", stage2)
+        # 撤销回执撤销的是**最后一次**裁决（ou-td-2）→ ou-td-2 回 pending
+        # （undo 的写已生效佐证）；ou-td 保持 not_duplicate
+        self.assertEqual(td.get("ou-td"), "not_duplicate", td)
+        self.assertEqual(td.get("ou-td-2"), "pending", td)
+        self.assertGreaterEqual(batches, 3, batches)
 
-    def test_read_endpoints_structured_503(self):
+    def test_owner_unresolvable_read_endpoints_global_string_503(self):
         task, base, key_a, key_b = self._setup("irl-t1f-ou2")
         for mode in ("raise", "lock"):
             with self.subTest(mode=mode):
@@ -1316,6 +1320,37 @@ class OwnerUnresolvableTests(Helpers, unittest.TestCase):
                         # （写回执：200 + archive_state_unknown，见 receipts 用例）。
                         self.assertIsInstance(detail, str, (mode, path, detail))
                         self.assertIn("任务属主状态暂时无法确认", detail, (mode, path))
+
+    def test_helper_translates_owner_unavailable_to_structured_503(self):
+        """复审 S-1：辅助（_archived_report_keys_for_view）是第一个失败点时
+        （/progress 第 3 次 get_owner 即辅助那次，前两次为可见性/守卫），
+        OwnerUnavailableError 必须被译成结构化 503 storage_unavailable——
+        撤掉辅助里的 OwnerUnavailableError 捕获，本用例变红（复审变异 n3）。"""
+        task, base = self.new_task("irl-t1f-ou3")
+        self.upload(base, "a.ris", ris("Structured probe report A", "SU-A"))
+        info = tasks_mod.find_task(task, main_mod.DATA_DIR)
+        store_path = self.collab.shared_store_path(info.dir)
+        if not store_path.is_file():
+            self.collab.initialize_task_store(
+                info.dir, task_id=task,
+                owner_user_id=self.user["user_id"],
+                owner_username=self.user["username"])
+        original = self.collab.get_owner
+        state = {"n": 0}
+
+        def flaky(store, **kwargs):
+            state["n"] += 1
+            if state["n"] >= 3:  # 第 3 次 = _archived_report_keys_for_view 那次
+                raise self.collab.OwnerUnavailableError("injected")
+            return original(store, **kwargs)
+
+        with mock.patch.object(self.collab, "get_owner", side_effect=flaky):
+            resp = self.client.get(base + "/progress", headers=self.headers)
+        self.assertEqual(resp.status_code, 503, resp.text[:200])
+        detail = resp.json()["detail"]
+        self.assertTrue(isinstance(detail, dict)
+                        and detail.get("error_code") == "storage_unavailable",
+                        (detail,))
 
 
 # ---------------------------------------------------------------------------
