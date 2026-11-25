@@ -1,0 +1,54 @@
+{
+  "step": 27,
+  "action": "commit-disposition-ba2",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/commit",
+    "query": {},
+    "headers": {
+      "Idempotency-Key": "handoff-11-dsp-ba2"
+    },
+    "body": {
+      "preview_id": "p-956034828e48494cbb8f",
+      "context_version": "v2.14.16.9ba25ee62ade082675f8a998"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "operation_id": "op-8e2ace78ad7f45de8918",
+      "kind": "set_report_disposition",
+      "status": "completed",
+      "context_version": "v2.14.16.9ba25ee62ade082675f8a998",
+      "created_at": "2026-11-25T13:22:23.942633+00:00",
+      "counts": {
+        "reports": 1,
+        "studies": 0,
+        "analysis_runs": 0,
+        "analysis_runs_incomplete": false
+      },
+      "affected_batch_ids": [],
+      "created_report_ids": [],
+      "created_study_ids": [],
+      "review_required": false,
+      "restore_available": false,
+      "invalidate": [
+        "full_text_queue",
+        "coding",
+        "studies",
+        "analysis",
+        "prisma",
+        "report_evidence",
+        "manuscript"
+      ],
+      "issues": [],
+      "review_marking": {
+        "marked": {},
+        "unavailable": []
+      }
+    }
+  }
+}

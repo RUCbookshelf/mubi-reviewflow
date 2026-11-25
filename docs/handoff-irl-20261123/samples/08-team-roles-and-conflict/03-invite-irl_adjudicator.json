@@ -1,0 +1,33 @@
+{
+  "step": 3,
+  "action": "invite-irl_adjudicator",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景08成员只读冲突team-5142/collaboration/invite",
+    "query": {},
+    "headers": {},
+    "body": {
+      "username": "irl_adjudicator",
+      "role": "reconciler"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "grant": {
+        "user_id": 2,
+        "role": "reconciler",
+        "granted_by": 1,
+        "granted_at": "2026-11-25T13:22:12.241Z",
+        "username": "irl_adjudicator"
+      },
+      "source_registration": {
+        "status": "pending",
+        "issue": "member_library_missing"
+      }
+    }
+  }
+}

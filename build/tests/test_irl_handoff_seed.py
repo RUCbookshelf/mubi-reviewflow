@@ -254,9 +254,11 @@ class HandoffSeedTests(unittest.TestCase):
         samples = self._SHARED["samples"]
         files = sorted(samples.rglob("*.json"))
         self.assertGreaterEqual(len(files), 100, "样例文件太少：%d" % len(files))
-        # 十一个场景子目录都在
+        # 十一个场景子目录都在（另有任务 2 / 任务 3 两组样例）
         dirs = sorted(item.name for item in samples.iterdir() if item.is_dir())
-        self.assertEqual(len(dirs), 11, dirs)
+        scenario_dirs = [name for name in dirs if name[:2].isdigit()
+                         and int(name[:2]) <= 11]
+        self.assertEqual(len(scenario_dirs), 11, dirs)
         for number in range(1, 12):
             prefix = "%02d-" % number
             self.assertTrue(any(name.startswith(prefix) for name in dirs), dirs)
@@ -300,6 +302,14 @@ class HandoffSeedTests(unittest.TestCase):
         # 过期预览 409 与原件缺失 410
         self.assertIn("stale_preview", corpus)
         self.assertIn("original_removed", corpus)
+        # 任务 2：同一 run_id 的复算预览与 ZIP（包内清单 / 脚本 / 规格）
+        self.assertIn("support_level", corpus)
+        self.assertIn("reproduction", corpus)
+        self.assertIn("run_analysis.r", corpus)
+        # 任务 3：基准集、回测、候选词、语法校验、PRESS 自查
+        self.assertIn("quality_run_id", corpus)
+        self.assertIn("benchmark_item", corpus)
+        self.assertIn("dialect", corpus)
         # 研究图命令的预览 / 提交 / 待复核标记
         self.assertIn("edit_study_links", corpus)
         self.assertIn("created_study_ids", corpus)

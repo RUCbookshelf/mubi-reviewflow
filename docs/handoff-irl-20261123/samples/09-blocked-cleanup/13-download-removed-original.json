@@ -1,0 +1,26 @@
+{
+  "step": 13,
+  "action": "download-removed-original",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/import-history/22f7c133573340069c3fef822b54acc3/files/0",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 410,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "code": "original_removed",
+        "params": {
+          "batch_id": "22f7c133573340069c3fef822b54acc3",
+          "file_id": 0
+        }
+      }
+    }
+  }
+}

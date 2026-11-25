@@ -1,0 +1,43 @@
+{
+  "step": 8,
+  "action": "set-source-type-other-source-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/sources/64e39635-8b01-5fef-9358-34d0e28f7d37",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "other-source.ris",
+      "active": true,
+      "source_type": "other",
+      "expected_version": 8
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+        "name": "other-source.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+        "identification": "confirmed",
+        "source_type": "other",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"other-source.ris\"}",
+        "identity": "filename:other-source.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "other-source.ris"
+        ]
+      },
+      "version": 9
+    }
+  }
+}

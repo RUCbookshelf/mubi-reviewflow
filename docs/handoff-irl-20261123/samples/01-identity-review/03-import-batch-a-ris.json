@@ -3,7 +3,7 @@
   "action": "import-batch-a-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景01等待身份复核identity-d5a6/import",
+    "path": "/api/tasks/场景01等待身份复核identity-7738/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "c8de1b5b41dd40289374251d2a5c7855",
+      "id": "aae19cc1381f4c519824ef61083488e7",
       "owner_id": "1",
-      "history_id": "442029a166c049598b70eb479b2c473e",
+      "history_id": "b0ae868ed71d4dac9d526e4b6653fb18",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T13:10:00.098762+00:00",
-      "batch_id": "c8de1b5b41dd40289374251d2a5c7855",
+      "created_at": "2026-11-25T13:21:58.438588+00:00",
+      "batch_id": "aae19cc1381f4c519824ef61083488e7",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "batch-a.ris",
           "digest": "5f727fff1fbe65df7b072710bdca05f5eba4d31ec496f3fa694b37b2431ba59a",
           "source_id": "af1bcb50-5eb3-5177-84b1-0b4f922751d8",
-          "file_id": "b4fa423af9b055ce2caf3532bebb06d3",
+          "file_id": "06eefb1a4caf6320925dbd5c9c14b650",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 1,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 1,
-      "import_id": "442029a166c049598b70eb479b2c473e",
+      "import_id": "b0ae868ed71d4dac9d526e4b6653fb18",
       "policy_version": 4,
       "progress": {
         "total": 1,

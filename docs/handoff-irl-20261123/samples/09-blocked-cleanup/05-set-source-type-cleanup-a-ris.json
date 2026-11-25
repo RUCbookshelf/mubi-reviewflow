@@ -1,0 +1,43 @@
+{
+  "step": 5,
+  "action": "set-source-type-cleanup-a-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/sources/9b48edc0-0335-528c-98a7-d400139bc33c",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "cleanup-a.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 5
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "9b48edc0-0335-528c-98a7-d400139bc33c",
+        "name": "cleanup-a.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "9b48edc0-0335-528c-98a7-d400139bc33c",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"cleanup-a.ris\"}",
+        "identity": "filename:cleanup-a.ris",
+        "record_count": 1,
+        "linked_count": 1,
+        "files": [
+          "cleanup-a.ris"
+        ]
+      },
+      "version": 6
+    }
+  }
+}

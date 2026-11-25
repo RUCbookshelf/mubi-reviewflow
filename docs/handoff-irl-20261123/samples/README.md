@@ -28,7 +28,7 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
 - 令牌类键（`token` / `access_token` / `refresh_token` / `idempotency_key`）
   的值替换为 `"<redacted>"`；
 - 口令类键（`password` / `new_password` / `secret`）**整个键移除**，只留
-  `_omitted_credential_fields` 计数——所以全文不会出现 `"password"` 这个词；
+  `_omitted_credential_fields` 计数——所以样例 JSON 全文不会出现口令键名；
 - 临时数据目录的绝对路径替换为 `<tmp>`；
 - 时间戳原样保留（便于对照）。
 
@@ -48,7 +48,10 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
 | 10 | `10-field-provenance/` | 14 | 「接受元数据」把 B 库 url 取进来、撤回预览的**字段行**（`object_kind="field"`、`effect="recompute"`）与四个 `fields_*` 计数、回执 `field_changes`、`capabilities.fields_needs_review` |
 | 11 | `11-prisma-baseline-snapshot/` | 43 | 六行基准的 PRISMA 数字、冻结快照 `snapshot_id`、同一 `snapshot_id` 的流程图 / 稿件 / 证据地图、对照任务的草稿标记头 `X-ReviewFlow-Review-Status` |
 
-合计 **184 个文件**（170 步 JSON + 11 个场景 `README.md` + 本索引等）。
+| 20 | `20-task2-reproduction/` | 15 | 同一 `run_id` 的复算预览（`support_level` / `script` / `files`）、ZIP 包内清单与 `README.md` / `specification.json` / `manifest.json` 原文、不支持语言 400、不存在的运行 404 |
+| 21 | `21-task3-search-quality/` | 13 | 基准集（`benchmark_items`）、一次回测（`quality_run_id` / `summary`）、候选词提取、语法校验与非法方言 400、PRESS 自查、基准集不存在 404 |
+
+合计 **212 个文件**（199 步 JSON + 13 个子目录 `README.md`）。
 
 ## 未覆盖 / 边界（如实登记）
 
@@ -56,9 +59,10 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
   场景 10 的样例演示的是「两库字段不同 → 接受 B 库 url → 撤回 B 库来源行 →
   该字段被重算」；「用户手工改过一个字段」这一路径在界面上暂无入口，识别
   依据是值比对（与 `test_irl_field_provenance.py::T4` 同一口径）。
-- **任务 2 / 任务 3 的样例**：本批样例只覆盖任务 1 的十一个场景。任务 2（复算
-  预览 / ZIP）与任务 3（检索质检）的动作链较长且各有独立套件
-  （`build/tests/test_irl2_*.py`、`test_irl3_*.py`），本轮未纳入样例生成；
+- **任务 2 / 任务 3 的样例**：`20-task2-reproduction/` 与
+  `21-task3-search-quality/` 覆盖模板 §2 要求的主要接口链（复算预览与 ZIP、
+  基准集与回测、候选词、语法校验、PRESS）。少数边角（复算的「仅数据」状态与
+  损坏快照、任务 3 的「旧策略修订 / 导出不全 / 过期写入」）没有单独造数，
   见报告「未验证范围」。
 - **团队成员的只读对照**：`irl_readonly` 是「有 reconciler 授权但关闭筛选
   参与权」。产品的参与权开关**只对 reconciler 目标开放**（coder 目标返回

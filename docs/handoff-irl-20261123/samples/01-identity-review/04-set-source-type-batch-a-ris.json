@@ -3,7 +3,7 @@
   "action": "set-source-type-batch-a-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景01等待身份复核identity-d5a6/sources/af1bcb50-5eb3-5177-84b1-0b4f922751d8",
+    "path": "/api/tasks/场景01等待身份复核identity-7738/sources/af1bcb50-5eb3-5177-84b1-0b4f922751d8",
     "query": {},
     "headers": {},
     "body": {

@@ -18,7 +18,7 @@
 ## 实测状态（脚本运行时读取）
 
 - `awaiting_identity_review_count`: `1`
-- `batch_b_id`: `"939adb0806b34ef5a3736aff9cf8ea6b"`
+- `batch_b_id`: `"b0f08b0b34ca4b1aaf518baa529c5ab3"`
 - `candidate_kinds`: `["identity_conflict"]`
 - `identity_candidate_count`: `1`
 

@@ -1,0 +1,253 @@
+{
+  "step": 9,
+  "action": "create-analysis-run",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/analysis/runs",
+    "query": {},
+    "headers": {},
+    "body": {
+      "comparison": "C",
+      "outcome": "O",
+      "timepoint": "T",
+      "measure": "MD",
+      "model": "random",
+      "ci_method": "normal"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "run_id": "d192208c-8576-42cc-8c34-9ede344dd147",
+      "specification": {
+        "comparison": "C",
+        "outcome": "O",
+        "timepoint": "T",
+        "measure": "MD",
+        "model": "random",
+        "ci_method": "normal",
+        "project_id": "场景11共同计数基准与同快照导出task2-reproduction-2891",
+        "algorithm_version": "legacy_inverse_variance_v1",
+        "result_selection": "selected_exact_stratum",
+        "exclusion_rules": [],
+        "random_seed": null
+      },
+      "input_snapshot": {
+        "effects": [
+          {
+            "effect_version_id": 1,
+            "revision": 1,
+            "result_id": 1,
+            "study_id": "s1",
+            "comparison": "C",
+            "outcome": "O",
+            "timepoint": "T",
+            "measure": "MD",
+            "estimate": 0.5,
+            "se": 0.2,
+            "source_key": "RP1",
+            "entry_method": "manual",
+            "selected": 1,
+            "source_locator": "",
+            "input_data": {
+              "effect_direction": "first_vs_second"
+            }
+          },
+          {
+            "effect_version_id": 2,
+            "revision": 1,
+            "result_id": 2,
+            "study_id": "s2",
+            "comparison": "C",
+            "outcome": "O",
+            "timepoint": "T",
+            "measure": "MD",
+            "estimate": 1.0,
+            "se": 0.2,
+            "source_key": "RP2",
+            "entry_method": "manual",
+            "selected": 1,
+            "source_locator": "",
+            "input_data": {
+              "effect_direction": "first_vs_second"
+            }
+          }
+        ],
+        "source_articles": {
+          "RP1": {
+            "zotero_key": "RP1",
+            "title": "Reproduction sample report one",
+            "authors": "Tanner, Mei",
+            "journal": "Journal of Synthetic Reports",
+            "year": 2024,
+            "doi": "10.handoff/rp1",
+            "url": ""
+          },
+          "RP2": {
+            "zotero_key": "RP2",
+            "title": "Reproduction sample report two",
+            "authors": "Tanner, Mei",
+            "journal": "Journal of Synthetic Reports",
+            "year": 2024,
+            "doi": "10.handoff/rp2",
+            "url": ""
+          }
+        },
+        "n_effects": 2,
+        "n_studies": 2,
+        "n_clusters": 2,
+        "cluster_assumption": "one independent study per selected effect",
+        "coding_freeze": null,
+        "selection_gaps": [
+          1,
+          2
+        ],
+        "issues": [],
+        "method_sources": [
+          "Harrer et al. (2022), Doing Meta-Analysis with R, chapters 3–5.",
+          "Borenstein et al. (2021), Introduction to Meta-Analysis, 2nd ed., chapters 11–14.",
+          "Higgins & Thompson (2002), Quantifying heterogeneity in a meta-analysis, Statistics in Medicine 21:1539–1558. DOI: 10.1002/sim.1186.",
+          "DerSimonian & Laird (1986), Meta-analysis in clinical trials, Controlled Clinical Trials 7(3):177–188. DOI: 10.1016/0197-2456(86)90046-2."
+        ],
+        "method_source_refs": [
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "harrer_inverse_variance",
+            "source_version": "2022, 1st ed.",
+            "citation": "Harrer et al. (2022), Doing Meta-Analysis with R, chapters 3–5."
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "borenstein_inverse_variance",
+            "source_version": "2021, 2nd ed.",
+            "citation": "Borenstein et al. (2021), Introduction to Meta-Analysis, 2nd ed., chapters 11–14."
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "higgins_thompson_i2",
+            "source_version": "2002",
+            "citation": "Higgins & Thompson (2002), Quantifying heterogeneity in a meta-analysis, Statistics in Medicine 21:1539–1558. DOI: 10.1002/sim.1186.",
+            "doi": "10.1002/sim.1186"
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "dersimonian_laird",
+            "source_version": "1986",
+            "citation": "DerSimonian & Laird (1986), Meta-analysis in clinical trials, Controlled Clinical Trials 7(3):177–188. DOI: 10.1016/0197-2456(86)90046-2.",
+            "doi": "10.1016/0197-2456(86)90046-2"
+          }
+        ],
+        "data_sha256": "07215dcd89b16307cb8cfc6316e2bb51e21efe44f6d707208880bf09cd9f185e"
+      },
+      "result": {
+        "n_studies": 2,
+        "study_ids": [
+          "s1",
+          "s2"
+        ],
+        "measure": "MD",
+        "model": "random",
+        "method": "DerSimonian-Laird inverse variance",
+        "ci_method": "normal 95%",
+        "effect_scale": "natural",
+        "pooled_analysis": 0.75,
+        "ci_analysis_low": 0.26000000000000006,
+        "ci_analysis_high": 1.24,
+        "prediction_interval_analysis_95": null,
+        "pooled": 0.75,
+        "ci_low": 0.26000000000000006,
+        "ci_high": 1.24,
+        "prediction_interval_95": null,
+        "q": 3.1249999999999996,
+        "q_df": 1,
+        "q_p": 0.07709987174354203,
+        "i2_percent": 68.0,
+        "tau2": 0.08499999999999998,
+        "warnings": [
+          "Random-effects uncertainty may be understated with few studies; check a Hartung-Knapp sensitivity analysis."
+        ],
+        "effects": [
+          {
+            "result_id": 1,
+            "study_id": "s1",
+            "comparison": "C",
+            "outcome": "O",
+            "timepoint": "T",
+            "measure": "MD",
+            "estimate": 0.5,
+            "se": 0.2,
+            "source_key": "RP1",
+            "input_data": {
+              "effect_direction": "first_vs_second"
+            },
+            "entry_method": "manual",
+            "selected": 1,
+            "source_locator": ""
+          },
+          {
+            "result_id": 2,
+            "study_id": "s2",
+            "comparison": "C",
+            "outcome": "O",
+            "timepoint": "T",
+            "measure": "MD",
+            "estimate": 1.0,
+            "se": 0.2,
+            "source_key": "RP2",
+            "input_data": {
+              "effect_direction": "first_vs_second"
+            },
+            "entry_method": "manual",
+            "selected": 1,
+            "source_locator": ""
+          }
+        ],
+        "method_sources": [
+          "Harrer et al. (2022), Doing Meta-Analysis with R, chapters 3–5.",
+          "Borenstein et al. (2021), Introduction to Meta-Analysis, 2nd ed., chapters 11–14.",
+          "Higgins & Thompson (2002), Quantifying heterogeneity in a meta-analysis, Statistics in Medicine 21:1539–1558. DOI: 10.1002/sim.1186.",
+          "DerSimonian & Laird (1986), Meta-analysis in clinical trials, Controlled Clinical Trials 7(3):177–188. DOI: 10.1016/0197-2456(86)90046-2."
+        ],
+        "method_source_refs": [
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "harrer_inverse_variance",
+            "source_version": "2022, 1st ed.",
+            "citation": "Harrer et al. (2022), Doing Meta-Analysis with R, chapters 3–5."
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "borenstein_inverse_variance",
+            "source_version": "2021, 2nd ed.",
+            "citation": "Borenstein et al. (2021), Introduction to Meta-Analysis, 2nd ed., chapters 11–14."
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "higgins_thompson_i2",
+            "source_version": "2002",
+            "citation": "Higgins & Thompson (2002), Quantifying heterogeneity in a meta-analysis, Statistics in Medicine 21:1539–1558. DOI: 10.1002/sim.1186.",
+            "doi": "10.1002/sim.1186"
+          },
+          {
+            "registry": "coscreen.method_sources",
+            "registry_version": 1,
+            "source_id": "dersimonian_laird",
+            "source_version": "1986",
+            "citation": "DerSimonian & Laird (1986), Meta-analysis in clinical trials, Controlled Clinical Trials 7(3):177–188. DOI: 10.1016/0197-2456(86)90046-2.",
+            "doi": "10.1016/0197-2456(86)90046-2"
+          }
+        ]
+      }
+    }
+  }
+}

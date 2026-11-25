@@ -6,54 +6,20 @@
 
 - `01-login-irl_owner.json`
 - `02-create-task.json`
-- `03-import-batch-a-ris.json`
-- `04-set-source-type-batch-a-ris.json`
-- `05-import-batch-b-ris.json`
-- `06-candidates.json`
-- `07-login-irl_owner.json`
-- `08-create-task.json`
-- `09-import-search-a-ris.json`
-- `10-set-source-type-search-a-ris.json`
-- `11-import-search-b-ris.json`
-- `12-set-source-type-search-b-ris.json`
-- `13-decide-screen-w1.json`
-- `14-decide-stage2-w1.json`
-- `15-decide-screen-w2.json`
-- `16-decide-stage2-w2.json`
-- `17-occurrences.json`
-- `18-prisma-metrics.json`
-- `19-login-irl_owner.json`
-- `20-create-task.json`
-- `21-import-restore-ris.json`
-- `22-set-source-type-restore-ris.json`
-- `23-decide-screen-rs1.json`
-- `24-preview-withdraw.json`
-- `25-commit-withdraw.json`
-- `26-operations.json`
-- `27-preview-restore.json`
-- `28-commit-restore.json`
-- `29-login-irl_owner.json`
-- `30-create-task.json`
-- `31-import-merged-1-ris.json`
-- `32-import-merged-2-ris.json`
-- `33-set-source-type-merged-1-ris.json`
-- `34-set-source-type-merged-2-ris.json`
-- `35-login-irl_owner.json`
-- `36-create-task.json`
-- `37-import-group-search-ris.json`
-- `38-set-source-type-group-search-ris.json`
-- `39-decide-screen-t1.json`
-- `40-decide-stage2-t1.json`
-- `41-preview-retrieval-t1.json`
-- `42-commit-retrieval-t1.json`
-- `43-decide-screen-t2.json`
-- `44-decide-stage2-t2.json`
-- `45-preview-retrieval-t2.json`
-- `46-commit-retrieval-t2.json`
-- `47-preview-study-links.json`
-- `48-commit-study-links.json`
-- `49-prisma-metrics.json`
-- `50-studies.json`
+- `03-import-group-search-ris.json`
+- `04-set-source-type-group-search-ris.json`
+- `05-decide-screen-t1.json`
+- `06-decide-stage2-t1.json`
+- `07-preview-retrieval-t1.json`
+- `08-commit-retrieval-t1.json`
+- `09-decide-screen-t2.json`
+- `10-decide-stage2-t2.json`
+- `11-preview-retrieval-t2.json`
+- `12-commit-retrieval-t2.json`
+- `13-preview-study-links.json`
+- `14-commit-study-links.json`
+- `15-prisma-metrics.json`
+- `16-studies.json`
 
 ## 重点看哪几个字段
 
@@ -63,7 +29,7 @@
 
 - `included_reports_value`: `2`
 - `included_studies_value`: `1`
-- `study_id`: `"study-4442b209bccb"`
+- `study_id`: `"study-89940a351efa"`
 - `study_links`: `2`
 
 参考口令 / 下一步：在研究页查看归组；可演示合并/拆分研究命令。

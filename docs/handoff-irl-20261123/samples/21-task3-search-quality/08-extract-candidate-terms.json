@@ -1,0 +1,82 @@
+{
+  "step": 8,
+  "action": "extract-candidate-terms",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/terms",
+    "query": {},
+    "headers": {},
+    "body": {
+      "sources": {
+        "benchmark_sets": [
+          {
+            "set_id": 1
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "run_id": 1,
+      "sources_used": {
+        "article_count": 0,
+        "benchmark_sets": [
+          {
+            "item_count": 2,
+            "purpose": "term_development",
+            "revision": 1,
+            "set_id": 1
+          }
+        ],
+        "manual_terms": 0
+      },
+      "params": {
+        "language": "en",
+        "max_terms": 200,
+        "min_document_count": 2,
+        "n_max": 3,
+        "normalization": "nfkc_casefold_space",
+        "stopwords_version": 1
+      },
+      "excluded": {},
+      "created_by": "irl_owner",
+      "created_at": "2026-11-25T21:22:29+08:00",
+      "terms": [
+        {
+          "ordinal": 0,
+          "term": "synthetic",
+          "normalized": "synthetic",
+          "document_count": 2,
+          "occurrence_count": 2,
+          "variants": [],
+          "abbreviation": false,
+          "controlled_source": "",
+          "verification": "unverified",
+          "source_hits": [
+            {
+              "field": "title",
+              "ref": "bi-1-1",
+              "snippet": "Sampling frame in synthetic learning studies",
+              "source": "benchmark"
+            },
+            {
+              "field": "title",
+              "ref": "bi-1-2",
+              "snippet": "Unrelated synthetic trial",
+              "source": "benchmark"
+            }
+          ],
+          "missing_hits": [],
+          "source_hits_total": 2,
+          "missing_hits_total": 0
+        }
+      ],
+      "issues": []
+    }
+  }
+}

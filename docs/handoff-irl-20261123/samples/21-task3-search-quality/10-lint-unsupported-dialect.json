@@ -1,0 +1,36 @@
+{
+  "step": 10,
+  "action": "lint-unsupported-dialect",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/lint",
+    "query": {},
+    "headers": {},
+    "body": {
+      "query": "synthetic",
+      "dialect": "klingon"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "error_code": "dialect_invalid",
+        "message_key": "search_quality.dialect_invalid",
+        "params": {
+          "dialect": "klingon",
+          "target_dialect": null,
+          "allowed": [
+            "pubmed",
+            "wos",
+            "eric",
+            "ebscohost"
+          ]
+        }
+      }
+    }
+  }
+}

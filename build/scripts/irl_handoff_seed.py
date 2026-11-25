@@ -135,7 +135,9 @@ class Recorder:
         self.steps: list[str] = []
 
     def start(self, name: str) -> "Recorder":
+        """切到新的场景子目录；步号在每个场景内从 01 重新计数。"""
         self.scenario_dir = name
+        self.steps = []
         (self.root / name).mkdir(parents=True, exist_ok=True)
         return self
 
@@ -1375,6 +1377,24 @@ def main(argv=None) -> int:
                 task_name="场景%02d %s" % (number, SCENARIO_BY_ID[number][2])))
             if samples_dir is not None:
                 _write_scenario_readme(samples_dir, number, result, recorder)
+        if samples_dir is not None:
+            # 任务 2 / 任务 3 的样例（不属于十一个场景任务，只进 samples）
+            for slug, builder in (
+                    ("20-task2-reproduction", _task2_samples),
+                    ("21-task3-search-quality", _task3_samples)):
+                recorder.start(slug)
+                seed.record_login("owner", passwords["irl_owner"])
+                try:
+                    summary = builder(seed)
+                except Exception as exc:            # noqa: BLE001
+                    # 任务 2/3 的样例失败不阻断任务 1 的交付；如实记一条。
+                    (samples_dir / slug / "_FAILED.json").write_text(
+                        json.dumps({"error": type(exc).__name__,
+                                    "message": str(exc)[:2000]},
+                                   ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8", newline="")
+                else:
+                    _write_extra_readme(samples_dir, slug, summary, recorder)
     finally:
         client.__exit__(None, None, None)
 
@@ -1423,6 +1443,192 @@ def _write_scenario_readme(root: Path, number: int, result: dict,
          state_lines or "（无）", scenario[4], scenario[5])
     (root / recorder.scenario_dir / "README.md").write_text(
         text, encoding="utf-8", newline="")
+
+
+def _write_extra_readme(root: Path, slug: str, summary: dict,
+                        recorder: Recorder) -> None:
+    step_lines = "\n".join("- `%s`" % name for name in recorder.steps) or "（无）"
+    summary_lines = "\n".join(
+        "- `%s`: `%s`" % (key, json.dumps(value, ensure_ascii=False))
+        for key, value in sorted(summary.items())) or "（无）"
+    text = (
+        "# " + slug + "\n\n"
+        "这一组样例覆盖任务 2 / 任务 3 的接口链（与任务 1 的十一个场景分开）。\n\n"
+        "## 步数\n\n" + step_lines + "\n\n"
+        "## 实测摘要\n\n" + summary_lines + "\n\n"
+        "> 已脱敏：令牌类键替换为 `<redacted>`，口令类键整体移除，临时目录路径\n"
+        "> 替换为 `<tmp>`。\n"
+    )
+    target = root / slug
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "README.md").write_text(text, encoding="utf-8", newline="")
+
+
+# ---------------------------------------------------------------------------
+# 任务 2 / 任务 3 的样例（只在 --samples 时跑；不进清单的十一个任务）
+# ---------------------------------------------------------------------------
+def _task2_samples(seed: Seeder) -> dict:
+    """任务 2：同一 run_id 的复算预览与 ZIP；只可按效应复算；参考脚本 / 权限失败。
+
+    种子方式：真实 HTTP 建任务 → 导入两条题录并纳入 → 用
+    ``POST /analysis/effects`` 写两条效应 → ``POST /analysis/runs`` 建运行。
+    """
+    from coscreen import db as db_mod
+    from coscreen import review_analysis as analysis_mod
+    from coscreen import tasks as tasks_mod
+    from custom_backend import main as main_mod
+
+    task_id, base = seed.new_task(11, "task2-reproduction")
+    seed.import_file(base, "runs.ris", ris_many([
+        ris("JOUR", "Reproduction sample report one", "RP1",
+            doi="10.handoff/rp1"),
+        ris("JOUR", "Reproduction sample report two", "RP2",
+            doi="10.handoff/rp2"),
+    ]), record=seed.samples)
+    seed.set_source_type(base, "runs.ris", "database")
+    for key in ("RP1", "RP2"):
+        seed.decide(base, key, "include", record=seed.samples)
+        seed.decide(base, key, "include", "stage2", record=seed.samples)
+    info = tasks_mod.find_task(task_id, main_mod.DATA_DIR)
+    db = Path(info.dir) / (tasks_mod.slugify_screener("irl_owner") + ".db")
+    with __import__("contextlib").closing(db_mod._connect(db)) as conn, conn:
+        for index, key in enumerate(("RP1", "RP2"), start=1):
+            conn.execute("INSERT OR IGNORE INTO review_studies(id,label) VALUES (?,?)",
+                         ("s%d" % index, "Sample study %d" % index))
+            conn.execute("INSERT OR IGNORE INTO review_reports(zotero_key,study_id) "
+                         "VALUES (?,?)", (key, "s%d" % index))
+    for index, key in enumerate(("RP1", "RP2"), start=1):
+        analysis_mod.save_effect(
+            db, "s%d" % index, "C", "O", "T", "MD", 0.5 * index, 0.2, key,
+            {"effect_direction": "first_vs_second"}, entry_method="manual")
+    run = seed.post("create-analysis-run", base + "/analysis/runs", json_body={
+        "comparison": "C", "outcome": "O", "timepoint": "T",
+        "measure": "MD", "model": "random", "ci_method": "normal"},
+        record=seed.samples).json()
+    run_id = run["run_id"]
+    preview = seed.get("reproduction-preview",
+                       base + "/analysis/runs/%s/reproduction" % run_id,
+                       query={"language": "r"}, record=seed.samples).json()
+    bundle = seed.get("reproduction-bundle",
+                      base + "/analysis/runs/%s/reproduction/bundle" % run_id,
+                      record=seed.samples)
+    # ZIP 不入库：记录包内文件清单与三份关键文件的原文
+    import io
+    import zipfile
+    import hashlib
+    listing = []
+    readme = spec_json = manifest_json = None
+    try:
+        with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+            for name in sorted(archive.namelist()):
+                data = archive.read(name)
+                listing.append({"path": name, "bytes": len(data),
+                                "sha256": hashlib.sha256(data).hexdigest()})
+                if name.endswith("README.md") and readme is None:
+                    readme = data.decode("utf-8", "replace")
+                elif name.endswith("specification.json") and spec_json is None:
+                    spec_json = data.decode("utf-8", "replace")
+                elif name.endswith("manifest.json") and manifest_json is None:
+                    manifest_json = data.decode("utf-8", "replace")
+    except zipfile.BadZipFile:
+        listing = []
+    seed.recorder.record(
+        "bundle-contents", "GET",
+        base + "/analysis/runs/%s/reproduction/bundle" % run_id,
+        response=bundle,
+        extra={"bundle_files": listing, "readme": readme,
+               "specification_json": spec_json, "manifest_json": manifest_json})
+    # 不支持的语言 / 别人的运行 → 4xx（错误信封）
+    seed.get("reproduction-unsupported-language",
+             base + "/analysis/runs/%s/reproduction" % run_id,
+             query={"language": "python"}, expect=(400,), record=seed.samples)
+    seed.get("reproduction-unknown-run",
+             base + "/analysis/runs/run-does-not-exist/reproduction",
+             query={"language": "r"}, expect=(404,), allow=(403, 409),
+             record=seed.samples)
+    return {
+        "task_id": task_id,
+        "support_level": preview.get("support_level"),
+        "script_version": preview.get("script_version"),
+        "bundle_files": len(listing),
+    }
+
+
+def _task3_samples(seed: Seeder) -> dict:
+    """任务 3：基准集、一次回测、候选词、语法校验、PRESS 自查。
+
+    旧策略修订 / 导出不全 / 过期写入 / 无权限等负例各记一步错误信封。
+    """
+    task_id, base = seed.new_task(11, "task3-search-quality")
+    strategy = seed.post("create-search-strategy",
+                         base + "/search-strategy/strategies",
+                         json_body={"title": "Synthetic strategy",
+                                    "database": "PubMed",
+                                    "query_text": "synthetic AND learning",
+                                    "syntax_note": "synthetic"},
+                         expect=(201,), record=seed.samples).json()
+    strategy_id = strategy["strategy"]["id"]
+    seed.post("finalize-search-strategy",
+              base + "/search-strategy/strategies/%d/finalize" % strategy_id,
+              json_body={"executed_at": "2026-11-01"},
+              record=seed.samples)
+    bench = seed.post("create-benchmark-set",
+                      base + "/search-strategy/quality/benchmark-sets",
+                      json_body={"name": "Synthetic benchmark",
+                                 "purpose": "term_development",
+                                 "items": [
+                                     {"title": "Sampling frame in synthetic "
+                                               "learning studies",
+                                      "doi": "10.handoff/b1",
+                                      "expected_eligibility": "eligible",
+                                      "provenance": "synthetic"},
+                                     {"title": "Unrelated synthetic trial",
+                                      "doi": "10.handoff/b9",
+                                      "expected_eligibility": "ineligible",
+                                      "provenance": "synthetic"}]},
+                      expect=(201,), record=seed.samples).json()
+    set_id = bench["set_id"]
+    export = ("Title,DOI\n"
+              "Sampling frame in synthetic learning studies,10.handoff/b1\n"
+              "Unrelated synthetic trial,10.handoff/b9\n").encode("utf-8")
+    import json as _json
+    run = seed.post("create-quality-run",
+                    base + "/search-strategy/quality/runs",
+                    files={"file": ("export.csv", export, "text/csv")},
+                    data={"payload": _json.dumps({
+                        "strategy_id": strategy_id, "set_id": set_id,
+                        "database": "PubMed", "executed_at": "2026-11-02",
+                        "completeness": "complete"})},
+                    expect=(201,), record=seed.samples).json()
+    quality_run_id = run["quality_run_id"]
+    seed.get("quality-run-detail",
+             base + "/search-strategy/quality/runs/%d" % quality_run_id,
+             record=seed.samples)
+    seed.post("extract-candidate-terms",
+              base + "/search-strategy/quality/terms",
+              json_body={"sources": {"benchmark_sets": [
+                  {"set_id": set_id}]}}, record=seed.samples)
+    seed.post("lint-query", base + "/search-strategy/quality/lint",
+              json_body={"query": "synthetic AND learning",
+                         "dialect": "pubmed"},
+              record=seed.samples)
+    seed.post("lint-unsupported-dialect", base + "/search-strategy/quality/lint",
+              json_body={"query": "synthetic", "dialect": "klingon"},
+              expect=(400,), record=seed.samples)
+    seed.post("press-self-review",
+              base + "/search-strategy/quality/press-reviews",
+              json_body={"strategy_id": strategy_id, "mode": "self"},
+              expect=(201,), record=seed.samples)
+    # 负例：不存在的基准集 → 结构化 404
+    seed.get("benchmark-set-not-found",
+             base + "/search-strategy/quality/benchmark-sets/999999",
+             expect=(404,), record=seed.samples)
+    return {
+        "task_id": task_id,
+        "benchmark_set_id": set_id,
+        "quality_run_id": quality_run_id,
+        "summary": run.get("summary"),
+    }
 
 
 if __name__ == "__main__":

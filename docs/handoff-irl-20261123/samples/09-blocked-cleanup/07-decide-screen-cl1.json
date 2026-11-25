@@ -1,0 +1,35 @@
+{
+  "step": 7,
+  "action": "decide-screen-cl1",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/decisions",
+    "query": {},
+    "headers": {},
+    "body": {
+      "zotero_key": "CL1",
+      "decision": "include",
+      "notes": "",
+      "tags": null,
+      "expected_policy_version": 7,
+      "reason": ""
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "saved": true,
+      "progress": {
+        "total": 2,
+        "screened": 1,
+        "remaining": 1,
+        "include": 1,
+        "exclude": 0,
+        "maybe": 0
+      }
+    }
+  }
+}

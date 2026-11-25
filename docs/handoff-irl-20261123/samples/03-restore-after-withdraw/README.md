@@ -6,32 +6,14 @@
 
 - `01-login-irl_owner.json`
 - `02-create-task.json`
-- `03-import-batch-a-ris.json`
-- `04-set-source-type-batch-a-ris.json`
-- `05-import-batch-b-ris.json`
-- `06-candidates.json`
-- `07-login-irl_owner.json`
-- `08-create-task.json`
-- `09-import-search-a-ris.json`
-- `10-set-source-type-search-a-ris.json`
-- `11-import-search-b-ris.json`
-- `12-set-source-type-search-b-ris.json`
-- `13-decide-screen-w1.json`
-- `14-decide-stage2-w1.json`
-- `15-decide-screen-w2.json`
-- `16-decide-stage2-w2.json`
-- `17-occurrences.json`
-- `18-prisma-metrics.json`
-- `19-login-irl_owner.json`
-- `20-create-task.json`
-- `21-import-restore-ris.json`
-- `22-set-source-type-restore-ris.json`
-- `23-decide-screen-rs1.json`
-- `24-preview-withdraw.json`
-- `25-commit-withdraw.json`
-- `26-operations.json`
-- `27-preview-restore.json`
-- `28-commit-restore.json`
+- `03-import-restore-ris.json`
+- `04-set-source-type-restore-ris.json`
+- `05-decide-screen-rs1.json`
+- `06-preview-withdraw.json`
+- `07-commit-withdraw.json`
+- `08-operations.json`
+- `09-preview-restore.json`
+- `10-commit-restore.json`
 
 ## 重点看哪几个字段
 
@@ -43,7 +25,7 @@
 - `report_back_in_articles`: `true`
 - `reports_archived`: `1`
 - `restore_occurrences`: `1`
-- `withdraw_operation_id`: `"op-c95e20846f174643b210"`
+- `withdraw_operation_id`: `"op-d2fa8fdd859346a4be50"`
 
 参考口令 / 下一步：在更正历史里找到这次撤回，点恢复，数字回到撤回前。
 

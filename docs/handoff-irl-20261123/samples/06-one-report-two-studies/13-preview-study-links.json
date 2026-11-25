@@ -1,0 +1,69 @@
+{
+  "step": 13,
+  "action": "preview-study-links",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "edit_study_links",
+      "scope": {
+        "new_study_label": "Handoff study alpha"
+      },
+      "options": {
+        "add": [
+          {
+            "report_id": "U1",
+            "role": "primary",
+            "locator": ""
+          }
+        ]
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-492368a8ec624120b6b9",
+      "context_version": "v2.7.7.9407b9db25ae532de8634122",
+      "expires_at": "2026-11-25T13:37:08.744028+00:00",
+      "can_commit": true,
+      "kind": "edit_study_links",
+      "counts": {
+        "studies": 1,
+        "reports": 1,
+        "links_added": 1,
+        "links_removed": 0,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "study_link",
+          "object_id": "U1",
+          "effect": "move",
+          "label": "primary"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "included_studies.all",
+          "before": 0,
+          "after": 1
+        },
+        {
+          "cell_id": "included_reports.all",
+          "before": null,
+          "after": null
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

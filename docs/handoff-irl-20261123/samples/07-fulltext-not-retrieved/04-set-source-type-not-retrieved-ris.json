@@ -1,0 +1,43 @@
+{
+  "step": 4,
+  "action": "set-source-type-not-retrieved-ris",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/sources/096803b8-2462-534b-b901-c0ad5ba4b3a3",
+    "query": {},
+    "headers": {},
+    "body": {
+      "name": "not-retrieved.ris",
+      "active": true,
+      "source_type": "database",
+      "expected_version": 4
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "source": {
+        "id": "096803b8-2462-534b-b901-c0ad5ba4b3a3",
+        "name": "not-retrieved.ris",
+        "active": true,
+        "reserved": false,
+        "source_id": "096803b8-2462-534b-b901-c0ad5ba4b3a3",
+        "identification": "confirmed",
+        "source_type": "database",
+        "provider": "",
+        "suggestion": "",
+        "evidence_json": "{\"filename\": \"not-retrieved.ris\"}",
+        "identity": "filename:not-retrieved.ris",
+        "record_count": 2,
+        "linked_count": 2,
+        "files": [
+          "not-retrieved.ris"
+        ]
+      },
+      "version": 5
+    }
+  }
+}

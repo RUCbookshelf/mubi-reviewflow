@@ -1,0 +1,59 @@
+{
+  "step": 7,
+  "action": "preview-retrieved",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "set_retrieval",
+      "scope": {
+        "report_id": "N1"
+      },
+      "options": {
+        "status": "retrieved",
+        "attempt_date": null,
+        "evidence": "synthetic"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-15a4d7cb826e484aaeb4",
+      "context_version": "v2.5.5.f1dad39dfe7b50ad47c76562",
+      "expires_at": "2026-11-25T13:37:10.891112+00:00",
+      "can_commit": true,
+      "kind": "set_retrieval",
+      "counts": {
+        "reports": 1,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "report",
+          "object_id": "N1",
+          "effect": "move",
+          "label": "retrieved"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "reports_not_retrieved.db_registry",
+          "before": null,
+          "after": null,
+          "certain": false,
+          "note": "recalculated after commit"
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

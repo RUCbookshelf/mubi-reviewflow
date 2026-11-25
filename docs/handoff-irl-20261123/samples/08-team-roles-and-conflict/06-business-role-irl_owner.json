@@ -1,0 +1,32 @@
+{
+  "step": 6,
+  "action": "business-role-irl_owner",
+  "request": {
+    "method": "PUT",
+    "path": "/api/tasks/场景08成员只读冲突team-5142/collaboration/business-role/1",
+    "query": {},
+    "headers": {},
+    "body": {
+      "business_role": "reconciler"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "role": {
+        "business_role": "reconciler",
+        "changed_at": "2026-11-25T13:22:12.905Z",
+        "is_owner": true,
+        "previous_config": "unconfigured",
+        "previous_role": null,
+        "set_by": 1,
+        "user_id": 1,
+        "username": "irl_owner"
+      },
+      "membership_committed": true
+    }
+  }
+}

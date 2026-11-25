@@ -1,0 +1,59 @@
+{
+  "step": 17,
+  "action": "preview-retrieval-ba3",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "set_retrieval",
+      "scope": {
+        "report_id": "BA3"
+      },
+      "options": {
+        "status": "retrieved",
+        "attempt_date": null,
+        "evidence": "synthetic"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-a8cf1bb07fd9495abafa",
+      "context_version": "v2.11.13.a3e2f787e8b6127fb9212b30",
+      "expires_at": "2026-11-25T13:37:22.538828+00:00",
+      "can_commit": true,
+      "kind": "set_retrieval",
+      "counts": {
+        "reports": 1,
+        "analysis_runs": 0
+      },
+      "effects": [
+        {
+          "object_kind": "report",
+          "object_id": "BA3",
+          "effect": "move",
+          "label": "retrieved"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "reports_not_retrieved.db_registry",
+          "before": 1,
+          "after": null,
+          "certain": false,
+          "note": "recalculated after commit"
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 1,
+      "details_truncated": false
+    }
+  }
+}

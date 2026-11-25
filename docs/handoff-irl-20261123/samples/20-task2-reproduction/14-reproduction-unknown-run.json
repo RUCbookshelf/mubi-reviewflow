@@ -1,0 +1,28 @@
+{
+  "step": 14,
+  "action": "reproduction-unknown-run",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/analysis/runs/run-does-not-exist/reproduction",
+    "query": {
+      "language": "r"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "detail": {
+        "error_code": "analysis_run_not_found",
+        "message_key": "analysis.run_not_found",
+        "params": {},
+        "details": null,
+        "message": "analysis run not found"
+      }
+    }
+  }
+}

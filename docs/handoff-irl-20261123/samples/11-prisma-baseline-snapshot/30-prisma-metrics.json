@@ -1,0 +1,422 @@
+{
+  "step": 30,
+  "action": "prisma-metrics",
+  "request": {
+    "method": "GET",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/prisma-metrics",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "fields": {
+        "identified_rows_db": [
+          {
+            "source_type": "database",
+            "name": "search-a.ris",
+            "n": 3,
+            "source_id": "cc87b111-a766-544b-9619-a862c518637b"
+          },
+          {
+            "source_type": "database",
+            "name": "search-b.ris",
+            "n": 2,
+            "source_id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca"
+          }
+        ],
+        "identified_rows_other": [
+          {
+            "source_type": "other",
+            "name": "other-source.ris",
+            "n": 1,
+            "source_id": "64e39635-8b01-5fef-9358-34d0e28f7d37"
+          }
+        ],
+        "sources_scope": "db_reg_other",
+        "duplicates_removed": 2,
+        "records_screened": 3,
+        "records_excluded_screening": 0,
+        "reports_sought_db": 3,
+        "reports_sought_other": 0,
+        "reports_assessed_db": 3,
+        "reports_assessed_other": 0,
+        "reports_of_included_studies": 2,
+        "studies_included": 1,
+        "reports_not_retrieved_db": 1,
+        "reports_not_retrieved_other": null,
+        "screening_exclusion_reasons": [],
+        "exclusion_reasons_db": [],
+        "exclusion_reasons_other": []
+      },
+      "warnings": [
+        "Retrieval failures cannot be inferred from reports awaiting assessment.",
+        "Some exclusion reasons need confirmation."
+      ],
+      "task_kind": "personal",
+      "mode": "reviewer",
+      "version": 16,
+      "complete": true,
+      "pending": {
+        "unscreened": 0,
+        "team_unresolved": 0,
+        "fulltext_unresolved": 0,
+        "staged_records": 0
+      },
+      "sources": [
+        {
+          "id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+          "name": "other-source.ris",
+          "active": true,
+          "reserved": false,
+          "source_id": "64e39635-8b01-5fef-9358-34d0e28f7d37",
+          "identification": "confirmed",
+          "source_type": "other",
+          "provider": "",
+          "suggestion": "",
+          "evidence_json": "{\"filename\": \"other-source.ris\"}",
+          "identity": "filename:other-source.ris",
+          "record_count": 1,
+          "linked_count": 1,
+          "files": [
+            "other-source.ris"
+          ]
+        },
+        {
+          "id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
+          "name": "search-b.ris",
+          "active": true,
+          "reserved": false,
+          "source_id": "8783f839-d36c-5f2d-8fd0-17388d7d3eca",
+          "identification": "confirmed",
+          "source_type": "database",
+          "provider": "",
+          "suggestion": "",
+          "evidence_json": "{\"filename\": \"search-b.ris\"}",
+          "identity": "filename:search-b.ris",
+          "record_count": 2,
+          "linked_count": 2,
+          "files": [
+            "search-b.ris"
+          ]
+        },
+        {
+          "id": "cc87b111-a766-544b-9619-a862c518637b",
+          "name": "search-a.ris",
+          "active": true,
+          "reserved": false,
+          "source_id": "cc87b111-a766-544b-9619-a862c518637b",
+          "identification": "confirmed",
+          "source_type": "database",
+          "provider": "",
+          "suggestion": "",
+          "evidence_json": "{\"filename\": \"search-a.ris\"}",
+          "identity": "filename:search-a.ris",
+          "record_count": 3,
+          "linked_count": 3,
+          "files": [
+            "search-a.ris"
+          ]
+        }
+      ],
+      "coverage_complete": true,
+      "reports_not_retrieved_certain": true,
+      "flow_arithmetic": {
+        "status": "ok",
+        "identified": 6,
+        "deduplicated": 2,
+        "removed_participating": 0,
+        "active_reports": 4,
+        "left": 6,
+        "right": 6
+      },
+      "context_version": "v2.16.18.389ed6c101c4d45a16ec19a6",
+      "snapshot_id": null,
+      "review_status": "requires_review",
+      "cells": [
+        {
+          "cell_id": "records_identified.db_registry",
+          "value": 5,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "来源类型为 database|register 的活跃导入行"
+        },
+        {
+          "cell_id": "records_identified.other_sources",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "其他来源类型的活跃导入行"
+        },
+        {
+          "cell_id": "records_identified.unclassified",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "来源类型未知的活跃导入行（尚未确认来源，无法分入数据库列）"
+        },
+        {
+          "cell_id": "duplicates_removed.db_registry",
+          "value": 2,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "数据库/注册库来源行中命中既有报告的重复行"
+        },
+        {
+          "cell_id": "duplicates_removed.other_sources",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "其他来源分支中命中既有报告的重复行（未撤回的识别行）"
+        },
+        {
+          "cell_id": "records_staged.pending_activation",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "仍待激活且未被撤回的源记录"
+        },
+        {
+          "cell_id": "records_removed_before_screening.import_error_outside_scope",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "撤回来源行按 count_disposition 的处置去向",
+          "subtracted_from_identified": false
+        },
+        {
+          "cell_id": "records_removed_before_screening.eligible_search_removed_before_screening",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "撤回来源行按 count_disposition 的处置去向",
+          "subtracted_from_identified": true
+        },
+        {
+          "cell_id": "records_removed_before_screening.correction_after_screening",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "撤回来源行按 count_disposition 的处置去向",
+          "subtracted_from_identified": true
+        },
+        {
+          "cell_id": "records_withdrawn.total",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "已撤回或已清理的来源行合计"
+        },
+        {
+          "cell_id": "records_screened.db_registry",
+          "value": 3,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "数据库/注册库列键域内已有初筛决定的题录（排除已归档报告）"
+        },
+        {
+          "cell_id": "records_screened.other_sources",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "其他来源题录中已有初筛决定的"
+        },
+        {
+          "cell_id": "records_excluded_screening.db_registry",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "数据库/注册库列键域内初筛排除（排除已归档报告）"
+        },
+        {
+          "cell_id": "records_excluded_screening.other_sources",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "其他来源题录中初筛排除的"
+        },
+        {
+          "cell_id": "reports_sought.db_registry",
+          "value": 3,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "初筛纳入/待定的数据库分支报告（排除已归档）"
+        },
+        {
+          "cell_id": "reports_sought.other_sources",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "初筛纳入/待定的其他来源报告（排除已归档）"
+        },
+        {
+          "cell_id": "reports_not_retrieved.db_registry",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "拟获取报告中检索状态为 not_retrieved 的（迁移 15）"
+        },
+        {
+          "cell_id": "reports_not_retrieved.other_sources",
+          "value": null,
+          "origin": "unavailable",
+          "certain": false,
+          "issue_codes": [
+            "not_retrieved_not_recorded"
+          ],
+          "basis": "其他来源分支未派生未获取数（不伪零）"
+        },
+        {
+          "cell_id": "reports_assessed.db_registry",
+          "value": 3,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "已完成全文评估的数据库分支报告（排除已归档）"
+        },
+        {
+          "cell_id": "reports_assessed.other_sources",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "已完成全文评估的其他来源报告（排除已归档）"
+        },
+        {
+          "cell_id": "reports_excluded_fulltext.db_registry",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "全文阶段按协议排除的数据库分支报告（排除已归档）"
+        },
+        {
+          "cell_id": "reports_excluded_fulltext.other_sources",
+          "value": 0,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "全文阶段按协议排除的其他来源报告（排除已归档）"
+        },
+        {
+          "cell_id": "included_reports.all",
+          "value": 2,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "全文阶段纳入的报告（排除已归档）"
+        },
+        {
+          "cell_id": "included_studies.all",
+          "value": 1,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "经「报告 → 研究」关联派生的纳入研究（排除已归档）"
+        },
+        {
+          "cell_id": "search_hits_reported",
+          "value": null,
+          "origin": "unavailable",
+          "certain": false,
+          "issue_codes": [
+            "manual_value_missing"
+          ],
+          "basis": "人工填报的检索命中数（未填报前为未知）"
+        },
+        {
+          "cell_id": "records_exported",
+          "value": null,
+          "origin": "unavailable",
+          "certain": false,
+          "issue_codes": [
+            "manual_value_missing"
+          ],
+          "basis": "人工填报的导出行数（未填报前为未知）"
+        },
+        {
+          "cell_id": "records_parsed",
+          "value": 6,
+          "origin": "derived",
+          "certain": true,
+          "issue_codes": [],
+          "basis": "导入时成功解析并落库的原始题录行"
+        },
+        {
+          "cell_id": "parse_failed",
+          "value": null,
+          "origin": "unavailable",
+          "certain": false,
+          "issue_codes": [
+            "parse_failed_unknown"
+          ],
+          "basis": "批次记录的解析失败行数合计（解析器不可计数时为未知）"
+        },
+        {
+          "cell_id": "records_parsed.difference_from_exported",
+          "value": null,
+          "origin": "unavailable",
+          "certain": false,
+          "issue_codes": [
+            "manual_value_missing"
+          ],
+          "basis": "导出与解析差异（两端都已知才给数）"
+        }
+      ],
+      "issues": [
+        {
+          "code": "parse_failed_unknown",
+          "severity": "info",
+          "params": {
+            "message": "解析失败数不可计数，保持未知。"
+          }
+        },
+        {
+          "code": "manual_value_missing",
+          "severity": "info",
+          "params": {
+            "cell_id": "search_hits_reported",
+            "message": "该项需要人工填报后才有数字。"
+          }
+        },
+        {
+          "code": "manual_value_missing",
+          "severity": "info",
+          "params": {
+            "cell_id": "records_exported",
+            "message": "该项需要人工填报后才有数字。"
+          }
+        }
+      ],
+      "study_ids": [
+        "study-ea8a8a0ce752"
+      ],
+      "report_ids": [
+        "BA1",
+        "BA3"
+      ],
+      "included_set_caliber": "coding_queue_stage2_include_excluding_archived"
+    }
+  }
+}

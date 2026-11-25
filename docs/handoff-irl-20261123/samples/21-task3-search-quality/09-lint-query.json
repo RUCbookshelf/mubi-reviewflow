@@ -1,0 +1,43 @@
+{
+  "step": 9,
+  "action": "lint-query",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/lint",
+    "query": {},
+    "headers": {},
+    "body": {
+      "query": "synthetic AND learning",
+      "dialect": "pubmed"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "original_query": "synthetic AND learning",
+      "supported": true,
+      "dialect": "pubmed",
+      "target_dialect": null,
+      "fatal": false,
+      "issues": [],
+      "translated_draft": null,
+      "capabilities": {
+        "full_parse": false,
+        "parser_backend": "builtin",
+        "contract_version": 1,
+        "checks": [
+          "parentheses",
+          "quotes",
+          "boolean",
+          "fields",
+          "proximity",
+          "truncation",
+          "unmapped"
+        ]
+      }
+    }
+  }
+}
