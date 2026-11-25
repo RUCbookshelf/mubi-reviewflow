@@ -469,6 +469,190 @@ class FieldProvenanceTests(Helpers, unittest.TestCase):
         abstract = next(row for row in survivors if row["field"] == "abstract")
         self.assertEqual(abstract["value_hash"], field_prov.value_hash("abs B"), abstract)
 
+    # T3b（整改 R2）：提交**首次响应**的 ``fields`` 必须正确（不是全零），
+    # 且同键重放、``GET …/operations/{id}``、库里持久化的 ``review_required``
+    # 四处一致。加固 R1 的 `_field_receipt` 方向错误（`.get(action)` 恒 None）。
+    def test_t3b_first_response_fields_and_replay_agree(self):
+        task, base = self.new_task("t1g-t3b")
+        self.upload(base, "a.ris", ris("J A", abstract="abs A", source_key="A1"))
+        self.upload(base, "b.ris", ris("", abstract="abs B", source_key="B1"))
+        key = self.article_keys(task)[0]
+        self.db_exec(task, "UPDATE articles SET year='2021' WHERE zotero_key=?", (key,))
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview_body = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [a_occ]},
+            "reason": {"code": "wrong_source"},
+            "options": {"count_disposition": "import_error_outside_scope"}})
+        self.assertEqual(preview_body.status_code, 200, preview_body.text)
+        preview = preview_body.json()
+        self.assertTrue(preview["can_commit"], preview)
+        first = self.commit(base, preview, "t3b-key")
+        self.assertEqual(first.status_code, 200, first.text)
+        first = first.json()
+        expected_fields = {"recomputed": 2, "kept_manual": 1, "needs_review": 0,
+                           "kept_no_source": 0}
+        # (a) 首次响应的 ``fields`` 四桶正确（改前全零）。
+        self.assertEqual(first["fields"], expected_fields, first)
+        # ``field_changes`` 三行、四类动作里出现的三类都在。
+        self.assertEqual(len(first["field_changes"]), 3, first["field_changes"])
+        actions = {row["field"]: row["action"] for row in first["field_changes"]}
+        self.assertEqual(actions, {"journal": "recompute", "abstract": "recompute",
+                                   "year": "keep_manual"}, actions)
+        # (b) 同键重放与 operations 读取与首次响应逐字相等。
+        replay = self.commit(base, preview, "t3b-key")
+        self.assertEqual(replay.status_code, 200, replay.text)
+        replay = replay.json()
+        stored = self.client.get(
+            f"{base}/review-corrections/operations/{first['operation_id']}",
+            headers=self.headers)
+        self.assertEqual(stored.status_code, 200, stored.text)
+        stored = stored.json()
+        for label, other in (("replay", replay), ("operations", stored)):
+            self.assertEqual(other["operation_id"], first["operation_id"], label)
+            self.assertEqual(other["fields"], first["fields"], label)
+            self.assertEqual(other["counts"], first["counts"], label)
+            self.assertEqual(other["field_changes"], first["field_changes"], label)
+            self.assertEqual(other["review_required"], first["review_required"], label)
+        # 持久化的列也要与回执一致（改前写过 0 而回执说 true）。
+        row = self.db_rows(task, "SELECT review_required,restore_json FROM "
+                                 "review_correction_operations WHERE operation_id=?",
+                           (first["operation_id"],))[0]
+        self.assertEqual(int(row["review_required"]), 0, row)
+        self.assertFalse(first["review_required"], first)
+        # 直接钉 `_field_receipt` 自身的输出：HTTP 响应的 ``fields`` 是从
+        # ``counts`` 派生的，会**掩盖** `_field_receipt` 的方向错误（整改 R1
+        # 的回归正是这样躲过用例）。这里用库里持久化的同一份计划直接调它，
+        # 断言四个桶与预览计数逐项相等。
+        from coscreen import review_corrections as corrections
+        stored_plan = json.loads(row["restore_json"] or "{}").get("field_changes") or []
+        self.assertEqual(len(stored_plan), 3, stored_plan)
+        receipt_direct = corrections._field_receipt(stored_plan)["fields"]
+        self.assertEqual(receipt_direct, expected_fields, receipt_direct)
+        self.assertEqual(receipt_direct["recomputed"],
+                         int(first["counts"]["fields_recomputed"]), receipt_direct)
+        self.assertEqual(receipt_direct["kept_manual"],
+                         int(first["counts"]["fields_kept_manual"]), receipt_direct)
+        self.assertEqual(receipt_direct["needs_review"],
+                         int(first["counts"]["fields_needs_review"]), receipt_direct)
+        self.assertEqual(receipt_direct["kept_no_source"],
+                         int(first["counts"]["fields_kept_no_source"]), receipt_direct)
+
+    # T3c（整改 R2）：带 ``needs_review`` 的场景，首次响应的
+    # ``fields.needs_review`` 与 ``review_required`` 都正确，且与重放一致。
+    def test_t3c_needs_review_first_response(self):
+        task, base = self.new_task("t1g-t3c")
+        self.upload(base, "a.ris", ris("J A", abstract="abs A", source_key="A1"))
+        self.upload(base, "b.ris", ris("", abstract="abs B", source_key="B1"))
+        key = self.article_keys(task)[0]
+        # 两个未知字段（从未有来源行）→ 待核。
+        self.db_exec(task, "DELETE FROM workflow_field_provenance")
+        self.db_exec(task, "UPDATE articles SET title='Legacy title', "
+                           "journal='Legacy journal' WHERE zotero_key=?", (key,))
+        a_record = self.record_id_for(task, key)
+        a_occ = self.occurrence_id_for(task, a_record)
+        preview = self.preview(base, {
+            "kind": "withdraw", "scope": {"occurrence_ids": [a_occ]},
+            "reason": {"code": "wrong_source"},
+            "options": {"count_disposition": "import_error_outside_scope"}}).json()
+        self.assertEqual(preview["counts"]["fields_needs_review"], 2, preview["counts"])
+        first = self.commit(base, preview, "t3c-key")
+        self.assertEqual(first.status_code, 200, first.text)
+        first = first.json()
+        self.assertEqual(first["fields"]["needs_review"], 2, first)
+        # abstract 只由被撤来源给出、幸存来源另有值 → 1 个 recompute（§4.4 第 4 行）。
+        self.assertEqual(first["fields"]["recomputed"], 1, first)
+        self.assertTrue(first["review_required"], first)
+        flagged = [row for row in first["field_changes"]
+                   if row["action"] == "needs_review"]
+        self.assertEqual({row["field"] for row in flagged}, {"title", "journal"}, flagged)
+        replay = self.commit(base, preview, "t3c-key").json()
+        self.assertEqual(replay["fields"], first["fields"])
+        self.assertEqual(replay["review_required"], first["review_required"])
+        row = self.db_rows(task, "SELECT review_required FROM "
+                                 "review_correction_operations WHERE operation_id=?",
+                           (first["operation_id"],))[0]
+        self.assertEqual(int(row["review_required"]), 1, row)
+
+    # T22（整改 R2）：``Projection.resolve`` / ``_canonical_of`` 是
+    # ``store.record_target`` / ``store.canonical`` 的 Python 复刻——逐记录比对，
+    # 防两份实现将来分叉。夹具覆盖：多跳重复指向链、已归档报告、无 canonical
+    # 的暂存行、target_record_id 链、以及整条链都解析不到的行。
+    def test_t22_projection_resolve_matches_store(self):
+        from coscreen import review_imports as store
+        task, base = self.new_task("t1g-t22")
+        for key in ("C1", "C2", "C3", "C4"):
+            self.upload(base, f"{key.lower()}.ris",
+                        ris(f"J {key}", doi=f"10.99999/t1g.t22.{key}",
+                            abstract=f"abs {key}", source_key=key))
+        records = self.db_rows(task, "SELECT id,canonical_key,target_record_id "
+                                     "FROM workflow_source_records")
+        by_key = {}
+        for row in records:
+            payload = self.db_rows(
+                task, "SELECT article_json FROM workflow_source_records WHERE id=?",
+                (row["id"],))[0]
+            by_key[json.loads(payload["article_json"]).get("zotero_key")] = row["id"]
+        # 造一条真实的重复指向链 C2 → C3 → C1（articles.is_duplicate_of），
+        # 以及一条无 canonical 的暂存行（target 指向 C4 的链尾）。
+        self.db_exec(task, "UPDATE articles SET is_duplicate_of='C3' WHERE zotero_key='C2'")
+        self.db_exec(task, "UPDATE articles SET is_duplicate_of='C1' WHERE zotero_key='C3'")
+        # 归档 C2（归档键只影响活动视图，不影响身份解析）。
+        self.db_exec(task, "INSERT OR REPLACE INTO review_correction_report_archive("
+                           "report_id,operation_id,basis,archived_at) "
+                           "VALUES('C2','op-test','test','2020-01-01T00:00:00+00:00')")
+        # 一条已清理到 target 的暂存记录：canonical 为空、target 指向 C4。
+        staged = self.db_rows(task, "SELECT id FROM workflow_source_records "
+                                    "WHERE id=? AND canonical_key IS NOT NULL",
+                              (by_key["C4"],))
+        self.assertTrue(staged, by_key)
+        self.db_exec(task, "INSERT INTO workflow_source_records("
+                           "id,source_id,digest,row_index,filename,original_json,"
+                           "article_json,incoming_key,staged_key,canonical_key,"
+                           "target_record_id,outcome,state,created_at) "
+                           "SELECT 't22-chained',source_id,digest,999,'t22.ris',"
+                           "original_json,article_json,'t22-chained','t22-chained',"
+                           "NULL,id,'new','staged','2020-01-01T00:00:00+00:00' "
+                           "FROM workflow_source_records WHERE id=?", (by_key["C4"],))
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            projection = field_prov.build_projection(conn)
+            rows = conn.execute("SELECT id FROM workflow_source_records").fetchall()
+            compared = 0
+            for row in rows:
+                rid = row["id"]
+                try:
+                    expected = store.record_target(conn, rid)[0]
+                except (ValueError, KeyError):
+                    expected = None
+                self.assertEqual(projection.resolve(rid), expected,
+                                 (rid, expected, projection.resolve(rid)))
+                compared += 1
+        # 夹具确实覆盖到链与不可解析行（否则这条钉子形同虚设）：4 条来源
+        # 记录 + 1 条手工链尾行。
+        self.assertGreaterEqual(compared, 5, compared)
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            projection = field_prov.build_projection(conn)
+            # 多跳链：C2 与 C3 都解析到同一个回报键。
+            self.assertEqual(projection.resolve(by_key["C2"]),
+                             store.canonical(conn, "C2"))
+            self.assertEqual(projection.resolve(by_key["C3"]),
+                             store.canonical(conn, "C3"))
+            self.assertEqual(projection.resolve(by_key["C2"]),
+                             projection.resolve(by_key["C3"]))
+            # target 链尾：无 canonical 的暂存行沿 target 走到 C4 的 canonical。
+            chained = projection.resolve("t22-chained")
+            self.assertEqual(chained, store.record_target(conn, "t22-chained")[0])
+            self.assertIsNotNone(chained, "链尾应解析出报告键")
+            # 整条链都解析不到的行：两侧同为 None。
+            conn.execute("UPDATE workflow_source_records SET canonical_key=NULL,"
+                         "target_record_id=NULL WHERE id='t22-chained'")
+            conn.commit()
+            self.assertIsNone(field_prov.build_projection(conn)
+                              .resolve("t22-chained"))
+            self.assertIsNone(store.record_target(conn, "t22-chained")[0])
+
     # T4：人工修订的值 → keep_manual，不写待核。
     def test_t4_manual_revision_kept_without_flag(self):
         task, base = self.new_task("t1g-t4")

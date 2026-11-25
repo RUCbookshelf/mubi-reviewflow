@@ -3612,13 +3612,27 @@ def _planned_field_counts(field_changes) -> dict:
     return counts
 
 
+#: 字段 action（``recompute`` 这些）→ 回执 ``fields`` 的计数桶名（§4.5）。
+#:
+#: 注意**三个名字空间**不能混用：预览 ``counts`` 用 ``fields_recomputed``，
+#: 计划行用 ``recompute``，回执 ``fields`` 用 ``recomputed``。整改 R1 把
+#: ``_FIELD_COUNTS``（预览名 → action）反过来当查找表用，``.get('recompute')``
+#: 恒为 None，四个桶永远是 0（整改 R2 修）。这里显式列全，不做字符串变换。
+_FIELD_BUCKETS = {
+    'recompute': 'recomputed',
+    'keep_manual': 'kept_manual',
+    'needs_review': 'needs_review',
+    'keep_no_source': 'kept_no_source',
+}
+
+
 def _field_receipt(field_changes) -> dict:
     """回执 ``fields`` + ``field_changes``（四类全列；≤200 条，超出只给计数）。"""
     changes = [dict(item) for item in (field_changes or [])]
     fields = {'recomputed': 0, 'kept_manual': 0, 'needs_review': 0,
               'kept_no_source': 0}
     for item in changes:
-        bucket = _FIELD_COUNTS.get(item.get('action'))
+        bucket = _FIELD_BUCKETS.get(item.get('action'))
         if bucket:
             fields[bucket] += 1
     payload = {'fields': fields}
