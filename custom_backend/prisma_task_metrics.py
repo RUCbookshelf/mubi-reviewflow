@@ -165,13 +165,22 @@ def _owner_active_keys(ctx) -> set | None:
         raise _storage_unavailable(exc) from exc
 
 
-def _team_current_projection_or_403(runtime, ctx, item_keys):
-    """P22：team 模式当前团队投影（owner/Adjudicator 门与旧 outcomes 同形状
-    403；受保护按键只读 scope，零持久化）。"""
+def require_team_read(ctx) -> None:
+    """team 模式读门（属主或 ``coding:read_all`` 角色）；拒绝 403 沿用既有形状。
+
+    B4b-1 整改 R1：稿件 / 证据地图 / 图形出口也要读团队数字，必须与
+    ``GET prisma-metrics?mode=team`` **同一判定**（不复制第二份权限判断）。
+    """
     if not ctx.can_manage and not task_collaboration.has_team_action_role(
             ctx.collaboration_db, user_id=ctx.user['user_id'],
             action='coding:read_all', task_id=ctx.info.task_id):
         raise HTTPException(403, 'Team PRISMA metrics require the task owner or Adjudicator.')
+
+
+def _team_current_projection_or_403(runtime, ctx, item_keys):
+    """P22：team 模式当前团队投影（owner/Adjudicator 门与旧 outcomes 同形状
+    403；受保护按键只读 scope，零持久化）。"""
+    require_team_read(ctx)
     from custom_backend.team_current_results import current_team_projection
     return current_team_projection(
         runtime, ctx.info, ctx.user, item_keys=item_keys)
@@ -1165,6 +1174,9 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     payload['issues'] = issues
     payload['study_ids'] = study_ids
     payload['report_ids'] = report_ids
+    # B4b-1 R1 §5：纳入口径标记（前端据以区分草稿口径与快照口径）。
+    from coscreen.included_reports import INCLUDED_SET_CALIBER
+    payload['included_set_caliber'] = INCLUDED_SET_CALIBER
     if with_items:
         payload['_cell_items'] = {cell['cell_id']: list(cell.get('_items') or [])
                                   for cell in cells}
@@ -1505,10 +1517,8 @@ def register_prisma_task_metrics(app, require_user):
                                       'params': {'field': 'cursor'}}) from exc
 
     def _require_team_read(ctx):
-        if not ctx.can_manage and not task_collaboration.has_team_action_role(
-                ctx.collaboration_db, user_id=ctx.user['user_id'],
-                action='coding:read_all', task_id=ctx.info.task_id):
-            raise HTTPException(403, 'Team PRISMA metrics require the task owner or Adjudicator.')
+        # B4b-1 R1：复用模块级同一判定（不复制权限判断）。
+        require_team_read(ctx)
 
     @app.get('/api/tasks/{task_id}/prisma-metrics')
     def task_metrics(task_id: str, mode: Literal['reviewer','team']='reviewer',

@@ -33,7 +33,8 @@ from coscreen.models import Article
 #: 11 身份候选列 + workflow_import_identity_events、13 provenance 回填；
 #: 皆由 ``coscreen.review_identity`` 拥有，本模块的 migrate 在同一
 #: BEGIN IMMEDIATE 序列里按序应用。B2 追加 14（更正命令收据/预览/清理队列），
-#: 由 ``coscreen.review_corrections`` 拥有、同链应用。
+#: 由 ``coscreen.review_corrections`` 拥有、同链应用。B4a 追加 16（PRISMA
+#: 冻结快照）、B4b-1 追加 18（任务包导出记录），各由自己的模块拥有、同链应用。
 MIGRATION_VERSION = 9
 METADATA_FIELDS = ('item_type', 'title', 'authors', 'journal', 'year', 'doi', 'abstract', 'url')
 _SCHEMA = '''
@@ -234,6 +235,11 @@ def migrate(db: str | Path) -> None:
         snapshot_missing = prisma_snapshots.missing_versions(db)
         if snapshot_missing:
             prisma_snapshots.prepare_backup(db)
+        # IRL-1 B4b-1：版本 18 的任务包导出记录表同属属主库，同链、同备份口径。
+        from coscreen import review_package_exports as package_exports
+        package_missing = package_exports.missing_versions(db)
+        if package_missing:
+            package_exports.prepare_backup(db)
         with closing(workflow.connect_for_initial_migration(db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             # v9 先建本模块 8 张表：v10 的 occurrence/meta 旁表以它们为外键。
@@ -245,6 +251,7 @@ def migrate(db: str | Path) -> None:
             identity.apply_versions(conn, missing)
             corrections.apply_versions(conn, correction_missing)
             prisma_snapshots.apply_versions(conn, snapshot_missing)
+            package_exports.apply_versions(conn, package_missing)
     except sqlite3.DatabaseError as exc:
         raise StorageUnavailable('import review storage unavailable: %s' % exc) from exc
 

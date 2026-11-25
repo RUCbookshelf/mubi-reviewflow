@@ -150,9 +150,12 @@ class MigrationTests(UserMixin, unittest.TestCase):
         self.assertIn(17, corrections.VERSIONS)
         self.assertEqual(sorted(corrections.VERSIONS), [12, 14, 15, 17])
         # B4a：迁移 16（PRISMA 快照）由独立模块拥有，号段全仓唯一。
-        from coscreen import review_prisma_snapshots
+        from coscreen import review_package_exports, review_prisma_snapshots
         self.assertEqual(review_prisma_snapshots.VERSIONS, (16,))
         self.assertNotIn(16, corrections.VERSIONS)
+        # B4b-1：迁移 18（任务包导出记录）同样由独立模块拥有、同链应用。
+        self.assertEqual(review_package_exports.VERSIONS, (18,))
+        self.assertNotIn(18, corrections.VERSIONS)
 
     def test_single_owner_library_has_all_three_tables(self):
         task_id, base, db = self.new_task("mig-solo")

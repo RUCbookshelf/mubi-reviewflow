@@ -220,7 +220,10 @@ class LegacyOnlyPackageTests(Base):
         self.assertEqual(manifest["originals_state"],
                          {"available": 1, "missing": 0, "cleanup_pending": 0,
                           "removed": 0, "total": 1})
-        self.assertNotIn("snapshot_ids", manifest)
+        # B4b-1：清单现在**总是**带 snapshot_ids（无冻结快照 → 空字典，不是
+        # 缺键也不是 null）。B4-P 的旧钉「不在清单里」随本阶段落地改为等值
+        # 空集——不是放宽，是把「该字段由 B4 主体加」换成具体取值。
+        self.assertEqual(manifest["snapshot_ids"], {})
 
         # 旧读取器三条 SQL（基线 save_study 原句）对打包后的库副本一切正常。
         copy = Path(tempfile.mkdtemp(prefix="rf_irl1_b4p_old_")) / "member.db"
