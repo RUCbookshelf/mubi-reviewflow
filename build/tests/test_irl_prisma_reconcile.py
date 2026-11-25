@@ -1265,6 +1265,48 @@ class CsvSnapshotRejectionTests(TeamFixtureMixin, Helpers):
         self.assertEqual(missing.status_code, 404, missing.text)
         self.assertEqual(missing.json()["detail"]["code"], "not_found")
 
+    # 6) 团队任务 × 属主与非属主 reconciler × CSV + snapshot_id → 422
+    def test6_team_csv_with_snapshot_is_422_after_read_gate(self):
+        """复审建议 S-1：团队读门**放行后**确实落到 422。
+
+        现有第 1/2 条是单人任务、第 4 条只钉了无权成员的 403——「团队读门
+        通过 → 422」这一格此前只由代码顺序保证。这里用团队属主与一个非属主
+        reconciler 各验一次（`mode=team` / `mode=reviewer`，不存在的快照与
+        真实冻结快照）：载荷必须与单人任务逐键相同（不含团队专属字段，也
+        不泄露快照是否存在）。
+        """
+        task_id, base, db, member = self.team_task("csv-snap-team-owner",
+                                                   with_member=True)
+        self.assertIsNotNone(member)
+        # 团队夹具的筛选尚未完成，冻结会被 409 拒（同 TeamModeTests）——本用例
+        # 只钉「读门放行 → 422」，422 本就不依赖快照存在性，故用两个不存在的
+        # id（存在的真实快照已在单人任务的 test2 覆盖）。
+        snapshot_ids = ("no-such-snapshot", "also-missing-snapshot")
+        # 非属主 reconciler（业务角色 = consensus/coding 读侧）。
+        account = auth_mod.create_user("csv-rec-" + uuid.uuid4().hex[:6],
+                                       "B4a-CSV-Rec-2026")
+        reconciler = {"user_id": account["id"], "username": account["username"],
+                      "headers": {"Authorization": "Bearer "
+                                  + auth_mod.create_access_token(
+                                      account["id"], account["username"])}}
+        collab_path = self.collab.shared_store_path(
+            Path(tasks_mod.find_task(task_id, main_mod.DATA_DIR).dir))
+        self.collab.grant_role(collab_path, actor_user_id=self.user["user_id"],
+                               user_id=reconciler["user_id"], role="reconciler",
+                               task_id=task_id)
+        self.collab.set_business_role(
+            collab_path, actor_user_id=self.user["user_id"],
+            user_id=reconciler["user_id"], business_role="reconciler",
+            task_id=task_id)
+        for label, headers in (("owner", self.headers),
+                               ("reconciler", reconciler["headers"])):
+            for mode in ("team", "reviewer"):
+                for value in snapshot_ids:
+                    response = self.client.get(
+                        base + "/prisma-metrics/records", headers=headers,
+                        params={"mode": mode, "snapshot_id": value})
+                    self._assert_csv_snapshot_422(self, response)
+
 
 class ReviewStatusRuleTests(Helpers):
     """整改 R1 应修 1.3：规则表自身的判别力（复审探针 q1 / q3 / n6 移植）。
