@@ -1,6 +1,6 @@
 # BACKEND_TO_FRONTEND —— 导入更正·多份报告·PRISMA 对账 / 分析代码与 R 复算导出 / 检索质检（后端交付回执）
 
-> 状态：**定稿候选（2026-11-26）**。三条任务线与两处 PRISMA 缺陷修复都已在集成分支上，通过了各自的独立复审，并在最终实现提交 `0a71692` 上通过了全量验证。两份异构终审的结论：【待终审】（见 §0.3）。
+> 状态：**定稿（2026-11-26）**。三条任务线与两处 PRISMA 缺陷修复都已在集成分支上，通过了各自的独立复审，并在最终实现提交 `0a71692` 上通过了全量验证。两份异构终审的结论是 PASS 与 PASS-with-notes（须修均为 0，见 §0.3）。
 > 依据 `07-backend-to-frontend-template.md` 的四节结构。有关联的复审结论与日志用相对路径给出。
 
 ## 0. 先读这三条
@@ -34,7 +34,8 @@
   - 任务 1：`t1-b1.md`（首轮 FAIL，发现并入下一轮整改）、`t1-b2.md`（首轮 FAIL → 两轮整改，差额 PASS 记在 `t1-d.md` 末节）、`t1-b3a.md`（首轮 FAIL → 增量整改 → 差额复审 FAIL → 第四轮整改，随 `t1-merge.md` 的主线复审放行）、`t1-b3b1.md` 与 `t1-b3b2.md`（首轮均 PASS-with-notes；差额 PASS-with-notes / PASS）、`t1-b3c.md` + `t1-b3c-delta.md`（首轮 FAIL → 两轮整改 → Delta-2 PASS-with-notes）、`t1-b4p.md`（PASS-with-notes，含差额 PASS）、`t1-d.md`（PASS-with-notes，含 Delta PASS；查出的一条残留转入收尾阶段）、`t1-e.md`（PASS-with-notes，含 Delta PASS）、`t1-f.md`（PASS-with-notes，含 Delta-2 PASS-with-notes）、`t1-merge.md`（PASS-with-notes）、`t1-b4a.md` + `t1-b4a-delta.md`（PASS-with-notes；含 R3 差额 PASS-with-notes）、`t1-b4b1.md`（PASS-with-notes；收尾整改的差额复审无必须修）、`t1-b4b2.md`（首轮 FAIL）+ `t1-b4b2-delta.md`（PASS-with-notes；收尾小整改经主控核对通过）、`t1-g.md`（PASS-with-notes，无「须修」；收尾差额复核通过）。
   - 任务 2：`t2-a.md`、`t2-b.md`（均 FAIL）→ 整改 → `t2-final.md`（终审 PASS-with-notes）。
   - 任务 3：`t3-a.md` 至 `t3-e.md` 五轮首轮均为 FAIL，逐轮整改；`t3-e.md` 内含差额复核 1–3，最终 PASS-with-notes、无必须修（最终提交 `26ddcca`）。
-  - 集成阶段：`int-a.md`（PASS，须修 0）、`int-b.md`（PASS-with-notes，须修 0；收尾小整改后的差额复审见 `int-b-delta.md`）、`int-c0.md`（合跑修复，只动测试文件；由全量验证覆盖）、`int-d.md`（预览明细读门与运行复核确认的权限修正；PASS-with-notes，收尾差额复核 PASS）、`int-e.md`（记录清单 CSV 导出不再静默忽略快照编号；PASS-with-notes，须修 0）、`int-c.md`（全量验证，两轮：第一轮在 `c62654a` 上、第二轮在最终提交 `0a71692` 上，均对基线零回归；复审见终审甲）；两份终审 `final-a.md`、`final-b.md`【待填】。
+  - 集成阶段：`int-a.md`（PASS，须修 0）、`int-b.md`（PASS-with-notes，须修 0；收尾小整改后的差额复审见 `int-b-delta.md`）、`int-c0.md`（合跑修复，只动测试文件；由全量验证覆盖）、`int-d.md`（预览明细读门与运行复核确认的权限修正；PASS-with-notes，收尾差额复核 PASS）、`int-e.md`（记录清单 CSV 导出不再静默忽略快照编号；PASS-with-notes，须修 0）、`int-c.md`（全量验证，两轮：第一轮在 `c62654a` 上、第二轮在最终提交 `0a71692` 上，均对基线零回归；复审见终审甲）；两份终审：`final-a.md`（**PASS**——须修 0、应修 0、建议 2；并入正确性、联验、全量验证的如实性、交接文档接口与验证部分，其中不实 / 夸大 / 过时陈述 0 条，6 个跨线变异全部变红）与 `final-b.md`（**PASS-with-notes**——须修 0、应修 1、建议 4；造数脚本、样例、可复现性与交接文档的样例 / 权限部分）。
+  - 终审乙的应修 A-1（「样例卫生测试缺 JWT 断言」）经主控复核**不成立**：该测试里有 JWT 形态与 `Bearer ` 断言；复审者的变异是把脱敏改成「省略该键」，令牌并不会落进样例，属等价变异——主控用「令牌键不再脱敏」的变异复测，该测试变红。它提出的两条文档措辞订正（起始状态任务共 12 个、场景 10 的恢复链只录在演示任务上）已采纳；建议 B-1（清单测试的键名黑名单只认单数 `password`）属实，作为后续加固项保留，本次未改。
 
 ## 1. 交付版本和运行
 
@@ -75,7 +76,7 @@
 ### 1.4 权限与数据
 
 - 全部验证使用**合成数据**与独立测试目录；文档与夹具不含可用令牌、密码或私人研究数据。
-- 合成账号与验收任务由一键造数脚本创建：`python -X utf8 build/scripts/irl_handoff_seed.py --data-dir <独立数据目录> --yes`（可选：`--samples <目录>` 逐动作录制请求 / 响应、`--manifest` 输出清单、`--only 1,3,11` 只建指定场景）。脚本在自己的进程里设好数据目录与服务器模式，然后走真实的 HTTP 处理路径（不是直接写库造业务结论）。每次运行建四个账号：`irl_owner`（属主）、`irl_adjudicator`（有裁决权的成员）、`irl_member`（普通成员）、`irl_readonly`（有裁决授权但被关掉筛选参与权的只读成员），以及十一个场景各一个起始状态任务（任务名带场景编号）。**不带 `--samples` 时只建这十一个起始状态任务**；带 `--samples` 时会另建十一个名称带「-演示」的任务并把动作链走完（演示任务与起始状态任务在同一个数据目录里，靠任务名区分）。所以做界面验收请用不带 `--samples` 的运行；要重新录制样例，请另用一个数据目录。脚本不建「无关用户」——要演示无权限访问，自行注册一个新账号即可。**护栏**：数据目录落在仓库的 `build/data/` 之内或主检出之内会拒绝运行；没有 `--yes` 会先停下要求确认。
+- 合成账号与验收任务由一键造数脚本创建：`python -X utf8 build/scripts/irl_handoff_seed.py --data-dir <独立数据目录> --yes`（可选：`--samples <目录>` 逐动作录制请求 / 响应、`--manifest` 输出清单、`--only 1,3,11` 只建指定场景）。脚本在自己的进程里设好数据目录与服务器模式，然后走真实的 HTTP 处理路径（不是直接写库造业务结论）。每次运行建四个账号：`irl_owner`（属主）、`irl_adjudicator`（有裁决权的成员）、`irl_member`（普通成员）、`irl_readonly`（有裁决授权但被关掉筛选参与权的只读成员），以及十一个场景的起始状态任务（任务名带场景编号；场景 11 多一个未核对的对照任务，所以一共是 12 个任务）。**不带 `--samples` 时只建这些起始状态任务**；带 `--samples` 时会另建十一个名称带「-演示」的任务并把动作链走完（演示任务与起始状态任务在同一个数据目录里，靠任务名区分）。所以做界面验收请用不带 `--samples` 的运行；要重新录制样例，请另用一个数据目录。脚本不建「无关用户」——要演示无权限访问，自行注册一个新账号即可。**护栏**：数据目录落在仓库的 `build/data/` 之内或主检出之内会拒绝运行；没有 `--yes` 会先停下要求确认。
 - 登录方式：四个账号的密码每次运行随机生成，**只在脚本的标准输出里打印一次**，请从输出里复制；清单、样例和本文档都不保存密码，样例里的令牌一律是 `"<redacted>"`。取令牌：`POST /api/auth/login`；之后每个请求带 `Authorization: Bearer <令牌>`。
 - 服务器模式下团队入口才可见：用造数产出的数据目录启动应用时必须设 `REVIEWFLOW_MODE=server`，否则看不到团队入口（脚本自己运行时已设好）。
 
@@ -216,7 +217,7 @@ PRISMA 对账与快照相关的错误有**两种载荷形状，按入口区分**
 | 7 | `samples/07-fulltext-not-retrieved/` | 一篇报告标记为「未取得全文」 | `set_retrieval(not_retrieved)` 回执、`reports_not_retrieved.db_registry=1` 且 `certain=true` |
 | 8 | `samples/08-team-roles-and-conflict/` | 团队任务：属主、裁决成员、普通成员、只读成员 | 成员写决定后，属主用旧预览提交得 **409 `stale_preview`** |
 | 9 | `samples/09-blocked-cleanup/` | 已撤回并归档，原件已清理 | `purge_withdrawn` 预览 `can_commit=false` + `purge_blocked`、下载原件得 **410 `original_removed`** |
-| 10 | `samples/10-field-provenance/` | 两个来源的字段不同；B 库那条来源行可撤回 | 撤回预览的字段行与四个 `fields_*` 计数、逐行明细、提交回执 `field_changes`、`capabilities.fields_needs_review`；随后**恢复**的预览与回执（`fields_restored`、`field_changes[].action = "restore"`，值回到原值） |
+| 10 | `samples/10-field-provenance/` | 两个来源的字段不同；B 库那条来源行可撤回 | 撤回预览的字段行与四个 `fields_*` 计数、逐行明细、提交回执 `field_changes`、`capabilities.fields_needs_review`；随后**恢复**的预览与回执（`fields_restored`、`field_changes[].action = "restore"`，值回到原值）。**撤回 → 恢复的全链录在演示任务上；起始任务停在「B 库那条仍可撤回」，可以照着样例亲手走一遍** |
 | 11 | `samples/11-prisma-baseline-snapshot/` | 六行共同计数基准，已冻结快照；另有未核对的对照任务 | 六行的 PRISMA 数字、冻结回执的 `snapshot_id`、同一 `snapshot_id` 的流程图 / 稿件 / 证据地图、对照任务的草稿标记响应头 |
 
 样例是在另建的「-演示」任务上录的，起始状态任务不会被演示动作改动。所以每个场景都可以照着样例亲手走一遍——例如场景 10 的起始任务里 B 库那条来源行仍可撤回：撤回预览 → 提交 → 恢复。
@@ -246,6 +247,7 @@ PRISMA 对账与快照相关的错误有**两种载荷形状，按入口区分**
   - 受保护（已开始研究）任务的导入不自动激活——这是既有行为；摘要字段五入口同形（`staged`、`activated_new_total`、`n_duplicates`、`disposition_counts`、`identity_summary`、`parse_failed_count`）。
   - 同批分类的性能接近线性（5000 条约 5 秒；此前为平方级，5000 条要 4 分钟）。
   - 边界：命令行工具与「更新检索」的库函数路径仍是另一套机制（没有任何 HTTP 产品路径会走到）；`search_run_id` 的自动接线属于后续范围。
+- **列表顺序不保证**：`/analysis/studies` 的列表与 PRISMA 对账里的 `sources[]`，在不同运行之间顺序可能不同。前端按 id / label 定位条目，不要依赖下标。
 - `n_duplicates` 保持兼容：旧（非保护）路径仍由激活统计派生；受保护（已开始研究）路径由处置计数派生——两条路径对同一事件给出同一语义。
 - 研究与报告：一份报告可挂多项研究、一项研究可有多份报告；`GET …/analysis/studies?scope=shared|personal`（缺省 `personal`，旧客户端可见集合不变）；`links[]` 每项含 `study_id, report_id, role, locator, basis, effective_version`；`include_archived=true` 时归档报告带 `lifecycle_state:"archived"` 出现在 `links[]`，`reports[]`（旧字段）恒只含在用报告。
 - 综合输入守卫：两份报告之间有**已确认的共享关系**（同一研究 / 同样本 / 部分重叠）却挂在不同研究、各贡献一个选中效应 → 标准独立综合返回 409 `dependent_inputs_undeclared`（`detail.params.pairs` + `guidance`）；私有建议只给警告；没有任何关系时行为不变。守卫读的关系来源固定为属主库。
@@ -299,7 +301,7 @@ PRISMA 对账与快照相关的错误有**两种载荷形状，按入口区分**
   - **任务包**：清单新增 `snapshot_ids`（按模式分组的冻结快照，`{mode: [snapshot_id, …]}`，没有时是 `{}`）；迁移 **18** 建 `workflow_package_exports` 只记录最近一次导出，记录失败只写日志、不改变导出结果。
   - 关于新增的图形出口：契约写的是「原有入口增加 `snapshot_id`」，但后端此前没有独立的图形出口（流程图只内联在稿件里）；验收 P08 要求「从同一快照导出 SVG / PDF / PNG」且验收层含 API，所以补了这个只读端点。PNG / PDF 走稿件已有的同一转换路径，没有新增依赖。
 - 效应选择理由：接口层可选；不传则效应列表里 `selection_reason_required=true`、运行快照 `selection_gaps` 列出缺理由的效应。**前端应把理由做成必填输入**（新界面）。
-- **相对契约（`02-api-contract.md`）与任务书（`01-backend-handoff.md`）的实际差异**（主控逐句核对过两份文件；各线复审完成后未再订正——终审如再提出，在此更新）：
+- **相对契约（`02-api-contract.md`）与任务书（`01-backend-handoff.md`）的实际差异**（主控逐句核对过两份文件；各线复审与两份终审均未再对此提出订正）：
   1. 契约错误表里的 503 **`storage_busy` 没有实现**：数据库锁忙与读不到一律返回 503 `storage_unavailable`（`retryable: true`），恢复动作与契约写的相同（未完成的命令可按原键重试；状态未知先查回执）。
   2. `effects.effect` 的取值超出契约枚举：撤回预览的字段行用 `recompute | keep_manual | needs_review | keep_no_source`，恢复预览的字段行用 `restore | requires_review | keep | clear_flag`。前端按「未知取值原样展示、不当成功」处理即可。
   3. 任务书「确认 `same_study` 时提示明确创建 / 选择研究及关联报告」：关系确认接口的响应里**没有提示字段**；服务端的硬约束是综合输入守卫（同一报告为两个不同研究各贡献一个选中效应 → 结构化 409 并带 `guidance`）。「确认关系时引导用户归组」要在界面上做。
@@ -429,7 +431,7 @@ python -X utf8 build/scripts/irl_handoff_seed.py --data-dir <独立数据目录>
 
 ## 4. 接入风险与已知差异
 
-按当前最终状态整理；全量验证与终审如有新增事项，在此补充。
+按最终状态整理；两份终审没有提出新的接入风险（终审乙的一条观察——列表顺序不保证——已写进 §2.1）。
 
 **会阻塞界面入口的**
 
