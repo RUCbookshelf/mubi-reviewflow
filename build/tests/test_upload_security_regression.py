@@ -1562,7 +1562,7 @@ class UploadSecurityTests(unittest.TestCase):
             f"/api/tasks/{self.task}/import",
             headers={"Origin": origin,
                      "Access-Control-Request-Method": "POST",
-                     "Access-Control-Request-Headers": "authorization,content-type"})
+                     "Access-Control-Request-Headers": "authorization,content-type,x-request-id"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.headers.get("access-control-allow-origin"), origin)
         self.assertIn("POST", r.headers.get("access-control-allow-methods", ""))
