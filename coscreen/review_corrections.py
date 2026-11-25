@@ -501,7 +501,7 @@ _DIGEST_SQL = (
      " FROM (SELECT id,dimension_id,zotero_key,text,updated_at FROM coding_notes ORDER BY id)"),
     ('coding_dimensions',
      'SELECT COUNT(*) FROM coding_dimensions',
-     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||name||char(30)||dtype||char(30)||length(options_json)||char(30)||substr(options_json,1,512)||char(30)||multi_select||char(30)||COALESCE(unit,'')||char(30)||COALESCE(description,'')||char(30)||COALESCE(section,'')||char(30)||position, char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(id||char(30)||name||char(30)||dtype||char(30)||options_json||char(30)||multi_select||char(30)||COALESCE(unit,'')||char(30)||COALESCE(description,'')||char(30)||COALESCE(section,'')||char(30)||position, char(31)), '')"
      " FROM (SELECT id,name,dtype,options_json,multi_select,unit,description,section,position FROM coding_dimensions ORDER BY id)"),
     ('review_reports',
      'SELECT COUNT(*) FROM review_reports',
@@ -521,7 +521,7 @@ _DIGEST_SQL = (
      " FROM (SELECT result_id,study_id,comparison,outcome,timepoint,measure,estimate,se,source_key,selected,source_locator FROM review_effects ORDER BY result_id)"),
     ('review_rob',
      'SELECT COUNT(*) FROM review_rob',
-     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||framework||char(30)||reviewer||char(30)||length(domains_json)||char(30)||substr(domains_json,1,512)||char(30)||overall||char(30)||overall_rationale||char(30)||source_key||char(30)||COALESCE(source_locator,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(study_id||char(30)||comparison||char(30)||outcome||char(30)||timepoint||char(30)||framework||char(30)||reviewer||char(30)||domains_json||char(30)||overall||char(30)||overall_rationale||char(30)||source_key||char(30)||COALESCE(source_locator,'')||char(30)||COALESCE(updated_at,''), char(31)), '')"
      " FROM (SELECT study_id,comparison,outcome,timepoint,framework,reviewer,domains_json,overall,overall_rationale,source_key,source_locator,updated_at FROM review_rob ORDER BY study_id,comparison,outcome,timepoint,framework,reviewer)"),
     ('review_dta_results',
      'SELECT COUNT(*) FROM review_dta_results',
@@ -565,7 +565,7 @@ _DIGEST_SQL = (
      " FROM (SELECT id,report_id,study_id,scope_json,version,created_at,actor_id FROM review_report_sample_scopes ORDER BY id)"),
     ('title_duplicate_reviews',
      'SELECT COUNT(*) FROM title_duplicate_reviews',
-     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||normalized_title||char(30)||status||char(30)||length(members_json)||char(30)||substr(members_json,1,512)||char(30)||keeper_key||char(30)||decision_by||char(30)||COALESCE(updated_at,''), char(31)), '')"
+     "SELECT COALESCE(GROUP_CONCAT(review_id||char(30)||normalized_title||char(30)||status||char(30)||members_json||char(30)||keeper_key||char(30)||decision_by||char(30)||COALESCE(updated_at,''), char(31)), '')"
      " FROM (SELECT review_id,normalized_title,status,members_json,keeper_key,decision_by,updated_at FROM title_duplicate_reviews ORDER BY review_id)"),
     ('title_duplicate_members',
      'SELECT COUNT(*) FROM title_duplicate_members',
@@ -1437,6 +1437,13 @@ def _preview_withdraw(conn, command, scope, resolution_options, task_dir,
         remaining = _remaining_reports(conn, {row['occurrence_id'] for row in scope['occurrences']})
         last_source = key not in remaining
         if not last_source:
+            # 整改 R3 建议 2：`report_resolutions` 只对「失去最后一行来源」
+            # 的报告有意义。对仍有其它活动来源的报告给了选择时，如实告诉
+            # 用户该选择不会被应用（warn，不阻断提交——数字本身不受影响）。
+            if key in resolutions:
+                issues.append(_issue('report_resolution_not_applicable', 'warn',
+                                     report_id=key,
+                                     requested_action=resolutions[key].get('action')))
             counts['reports_retained'] += 1
             effects.append({'object_kind': 'report', 'object_id': key,
                             'effect': 'keep', 'label': ''})
@@ -3247,7 +3254,12 @@ def _metric_changes_or_mark(conn, *, issues, **kwargs):
 
 
 def _preview_cells(conn, task_dir, simulate=None):
-    """一格 → 值的映射（读障碍返回 ``None``，调用方按「算不出」处理）。"""
+    """一格 → 值的映射（读障碍返回 ``None``，调用方按「算不出」处理）。
+
+    整改 R3 建议 3：与第 III 部分同一口径——**不吞**存储故障与编程错误。
+    ``summary`` 已把 sqlite 族故障译成 503 ``HTTPException``，这里原样上抛
+    （与读端点同码）；其余异常冒到 500，不被伪装成「算不出」。
+    """
     from pathlib import Path as _Path
     from types import SimpleNamespace
     from custom_backend import prisma_task_metrics as metrics_mod
@@ -3257,10 +3269,7 @@ def _preview_cells(conn, task_dir, simulate=None):
     ctx = SimpleNamespace(owner_db=_Path(db), actor_db=_Path(db),
                           task_kind='personal', can_manage=True,
                           info=SimpleNamespace(dir=_Path(task_dir) if task_dir else None))
-    try:
-        payload = metrics_mod.summary(ctx, 'reviewer', simulate=simulate)
-    except Exception:
-        return None
+    payload = metrics_mod.summary(ctx, 'reviewer', simulate=simulate)
     return {cell['cell_id']: cell['value'] for cell in payload.get('cells') or []}
 
 
