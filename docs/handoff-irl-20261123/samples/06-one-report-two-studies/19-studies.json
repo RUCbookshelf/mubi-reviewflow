@@ -3,7 +3,7 @@
   "action": "studies",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/analysis/studies",
+    "path": "/api/tasks/场景06一报告两研究two-studies-演示-b5b2/analysis/studies",
     "query": {},
     "headers": {},
     "body": null
@@ -14,62 +14,62 @@
       "content-type": "application/json"
     },
     "body": {
-      "context_version": "v2.10.10.3fd6e1bfabc41a9f76564edf",
+      "context_version": "v2.10.10.468ae8a9477472f9b5f027db",
       "scope": "personal",
       "studies": [
         {
-          "id": "study-35dbb6a44377",
+          "id": "study-1da74890bc29",
           "label": "Handoff study beta",
           "reports": [
             "U1"
           ],
           "links": [
             {
-              "study_id": "study-35dbb6a44377",
+              "study_id": "study-1da74890bc29",
               "report_id": "U1",
               "role": "primary",
               "locator": "",
               "basis": "",
               "effective_version": 1,
-              "updated_at": "2026-11-25T13:22:09+00:00",
+              "updated_at": "2026-11-25T14:17:31+00:00",
               "lifecycle_state": "live"
             }
           ]
         },
         {
-          "id": "study-370221c8f99f",
+          "id": "study-64d79d184f58",
           "label": "Handoff study alpha",
           "reports": [
             "U1"
           ],
           "links": [
             {
-              "study_id": "study-370221c8f99f",
+              "study_id": "study-64d79d184f58",
               "report_id": "U1",
               "role": "primary",
               "locator": "",
               "basis": "",
               "effective_version": 1,
-              "updated_at": "2026-11-25T13:22:08+00:00",
+              "updated_at": "2026-11-25T14:17:31+00:00",
               "lifecycle_state": "live"
             }
           ]
         },
         {
-          "id": "study-d4d6148fd7c3",
+          "id": "study-9550ff7c508c",
           "label": "Handoff study gamma",
           "reports": [
             "U2"
           ],
           "links": [
             {
-              "study_id": "study-d4d6148fd7c3",
+              "study_id": "study-9550ff7c508c",
               "report_id": "U2",
               "role": "primary",
               "locator": "",
               "basis": "",
               "effective_version": 1,
-              "updated_at": "2026-11-25T13:22:09+00:00",
+              "updated_at": "2026-11-25T14:17:32+00:00",
               "lifecycle_state": "live"
             }
           ]

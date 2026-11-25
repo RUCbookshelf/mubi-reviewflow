@@ -3,7 +3,7 @@
   "action": "prisma-metrics",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/prisma-metrics",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/prisma-metrics",
     "query": {},
     "headers": {},
     "body": null
@@ -86,7 +86,7 @@
         "left": 2,
         "right": 2
       },
-      "context_version": "v2.8.8.4c25e099c83b260bd1cde254",
+      "context_version": "v2.8.8.5479bba64624b75cb1c1be25",
       "snapshot_id": null,
       "review_status": "incomplete",
       "cells": [

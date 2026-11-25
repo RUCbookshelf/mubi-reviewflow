@@ -3,13 +3,13 @@
   "action": "freeze-snapshot",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/prisma-metrics/snapshots",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/prisma-metrics/snapshots",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-11-freeze"
     },
     "body": {
-      "context_version": "v2.16.18.389ed6c101c4d45a16ec19a6",
+      "context_version": "v2.16.18.b528de7c6b8c2f091d477767",
       "mode": "reviewer",
       "manual_cells": []
     }
@@ -140,8 +140,8 @@
         "left": 6,
         "right": 6
       },
-      "context_version": "v2.16.18.389ed6c101c4d45a16ec19a6",
-      "snapshot_id": "ps-4c87f5306c684b3b913c",
+      "context_version": "v2.16.18.b528de7c6b8c2f091d477767",
+      "snapshot_id": "ps-b58ac32d9a99448e8168",
       "review_status": "current",
       "cells": [
         {
@@ -416,7 +416,7 @@
         }
       ],
       "study_ids": [
-        "study-ea8a8a0ce752"
+        "study-e171252066d3"
       ],
       "report_ids": [
         "BA1",

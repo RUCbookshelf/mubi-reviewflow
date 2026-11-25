@@ -7,7 +7,7 @@
     "query": {},
     "headers": {},
     "body": {
-      "name": "场景03 撤回后恢复（restore）"
+      "name": "场景03 撤回后恢复（restore-演示）"
     }
   },
   "response": {
@@ -16,14 +16,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "task_id": "场景03撤回后恢复restore-7a1c",
-      "name": "场景03 撤回后恢复（restore）",
+      "task_id": "场景03撤回后恢复restore-演示-a891",
+      "name": "场景03 撤回后恢复（restore-演示）",
       "description": "",
       "screeners": [
         "irl_owner"
       ],
-      "created_at": "2026-11-25T21:22:01",
-      "last_used_at": "2026-11-25T21:22:01",
+      "created_at": "2026-11-25T22:17:21",
+      "last_used_at": "2026-11-25T22:17:21",
       "archived": false,
       "degraded": false,
       "active_screeners_status": "compatibility"

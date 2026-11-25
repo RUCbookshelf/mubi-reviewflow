@@ -3,7 +3,7 @@
   "action": "create-analysis-run",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/analysis/runs",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-c904/analysis/runs",
     "query": {},
     "headers": {},
     "body": {
@@ -21,7 +21,7 @@
       "content-type": "application/json"
     },
     "body": {
-      "run_id": "d192208c-8576-42cc-8c34-9ede344dd147",
+      "run_id": "63469483-5f43-4baf-ba1f-706a3b42bbee",
       "specification": {
         "comparison": "C",
         "outcome": "O",
@@ -29,7 +29,7 @@
         "measure": "MD",
         "model": "random",
         "ci_method": "normal",
-        "project_id": "场景11共同计数基准与同快照导出task2-reproduction-2891",
+        "project_id": "场景11共同计数基准与同快照导出task2-reproduction-演示-c904",
         "algorithm_version": "legacy_inverse_variance_v1",
         "result_selection": "selected_exact_stratum",
         "exclusion_rules": [],

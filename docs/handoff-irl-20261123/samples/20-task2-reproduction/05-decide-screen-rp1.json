@@ -3,7 +3,7 @@
   "action": "decide-screen-rp1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/decisions",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-c904/decisions",
     "query": {},
     "headers": {},
     "body": {

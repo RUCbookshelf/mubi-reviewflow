@@ -3,7 +3,7 @@
   "action": "set-source-type-group-search-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景05两报告一研究one-study-3a2a/sources/3b287c7b-5482-55f7-8fc5-816d07fb17de",
+    "path": "/api/tasks/场景05两报告一研究one-study-演示-9f57/sources/3b287c7b-5482-55f7-8fc5-816d07fb17de",
     "query": {},
     "headers": {},
     "body": {

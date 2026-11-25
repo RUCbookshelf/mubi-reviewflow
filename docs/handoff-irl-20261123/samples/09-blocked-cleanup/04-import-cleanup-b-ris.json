@@ -3,7 +3,7 @@
   "action": "import-cleanup-b-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/import",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "c611af8d37484e34b28aa245b13b55ad",
+      "id": "ec90e9f6c4c64781a64e8c634fd8990e",
       "owner_id": "1",
-      "history_id": "a1450794b9ad47e9bbd05a4b9ff13195",
+      "history_id": "608fedcf713942238ba28f6bda3042c5",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T13:22:16.016850+00:00",
-      "batch_id": "c611af8d37484e34b28aa245b13b55ad",
+      "created_at": "2026-11-25T14:17:39.733530+00:00",
+      "batch_id": "ec90e9f6c4c64781a64e8c634fd8990e",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "cleanup-b.ris",
           "digest": "c3892a1b35f6c794f99512619800c44ef463248bd7bd8c43c76b51ecd4c01dea",
           "source_id": "ff92451e-4d41-5866-a0f5-af4977f83d49",
-          "file_id": "7374a4b0996d02412749c9e8417f67f9",
+          "file_id": "a1391d8904e9966f8b8fdf22a877a52c",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 1,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 1,
-      "import_id": "a1450794b9ad47e9bbd05a4b9ff13195",
+      "import_id": "608fedcf713942238ba28f6bda3042c5",
       "policy_version": 5,
       "progress": {
         "total": 2,

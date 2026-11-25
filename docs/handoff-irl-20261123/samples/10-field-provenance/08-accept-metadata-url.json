@@ -3,7 +3,7 @@
   "action": "accept-metadata-url",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/import-batches/ad926772a8c047498fa52125f1ea6d75/metadata/8248f57955474617a0155d449402d1c5",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/import-batches/552cc33552db4a01b57366e3086fd2a7/metadata/6b0d97e46e714e86841bb1f00687b0d3",
     "query": {},
     "headers": {},
     "body": {
@@ -20,14 +20,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "ad926772a8c047498fa52125f1ea6d75",
+      "id": "552cc33552db4a01b57366e3086fd2a7",
       "owner_id": "1",
-      "history_id": "29a5a107e4c54417a1a6cf7f7417f01e",
+      "history_id": "6369036dd6d945ffaf63258421188dbc",
       "import_type": "single",
       "protected": 0,
       "status": "staged",
-      "created_at": "2026-11-25T13:22:18.098386+00:00",
-      "batch_id": "ad926772a8c047498fa52125f1ea6d75",
+      "created_at": "2026-11-25T14:17:42.208967+00:00",
+      "batch_id": "552cc33552db4a01b57366e3086fd2a7",
       "staged": true,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -48,7 +48,7 @@
           "filename": "library-b.ris",
           "digest": "8b2925a6c34c9cd5c9e34971f762d81fa8943c138f56e1d13170677434444ecd",
           "source_id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
-          "file_id": "b3f8ef52007a700ff5529704a9b909b2",
+          "file_id": "67e43d1419dac981121f440a002d9a3b",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 0,
@@ -84,7 +84,7 @@
       "review_updates": {
         "records": [
           {
-            "id": "8248f57955474617a0155d449402d1c5",
+            "id": "6b0d97e46e714e86841bb1f00687b0d3",
             "source_id": "62b96a2f-5362-55c8-a44f-e07e6314031c",
             "digest": "8b2925a6c34c9cd5c9e34971f762d81fa8943c138f56e1d13170677434444ecd",
             "row_index": 1,
@@ -95,10 +95,10 @@
             "target_record_id": null,
             "outcome": "exact_doi",
             "state": "staged",
-            "created_at": "2026-11-25T13:22:18.099385+00:00",
-            "record_id": "8248f57955474617a0155d449402d1c5",
+            "created_at": "2026-11-25T14:17:42.208967+00:00",
+            "record_id": "6b0d97e46e714e86841bb1f00687b0d3",
             "resolved_canonical_key": "FA1",
-            "resolved_target_record_id": "8248f57955474617a0155d449402d1c5",
+            "resolved_target_record_id": "6b0d97e46e714e86841bb1f00687b0d3",
             "row_locator": "record:1",
             "original": {
               "abstract": "abstract from library B",
@@ -129,11 +129,11 @@
               "zotero_key": "FB1"
             },
             "metadata": {
-              "record_id": "8248f57955474617a0155d449402d1c5",
+              "record_id": "6b0d97e46e714e86841bb1f00687b0d3",
               "canonical_key": "FA1",
               "action": "field_picks",
               "decided_by": "1",
-              "decided_at": "2026-11-25T13:22:18.823751+00:00",
+              "decided_at": "2026-11-25T14:17:42.973507+00:00",
               "before": {
                 "abstract": "abstract from library A",
                 "authors": "Tanner, Mei",
@@ -204,7 +204,7 @@
         "available": true,
         "entry_id": 1,
         "kind": "metadata",
-        "subject_id": "8248f57955474617a0155d449402d1c5"
+        "subject_id": "6b0d97e46e714e86841bb1f00687b0d3"
       },
       "legacy_undo_allowed": false
     }

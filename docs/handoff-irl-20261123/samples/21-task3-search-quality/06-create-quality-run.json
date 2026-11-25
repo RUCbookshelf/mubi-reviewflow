@@ -3,7 +3,7 @@
   "action": "create-quality-run",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/runs",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-演示-e5c9/search-strategy/quality/runs",
     "query": {},
     "headers": {},
     "body": null

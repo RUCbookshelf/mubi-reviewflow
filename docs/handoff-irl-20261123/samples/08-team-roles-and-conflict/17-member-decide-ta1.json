@@ -3,7 +3,7 @@
   "action": "member-decide-TA1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景08成员只读冲突team-5142/decisions",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/decisions",
     "query": {},
     "headers": {},
     "body": {

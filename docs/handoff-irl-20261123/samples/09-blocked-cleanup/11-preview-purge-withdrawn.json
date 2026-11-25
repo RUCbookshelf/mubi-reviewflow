@@ -3,14 +3,14 @@
   "action": "preview-purge-withdrawn",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/review-corrections/preview",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "purge_withdrawn",
       "scope": {
         "occurrence_ids": [
-          "occ-a2cad485d2ee57d2dbb9fb12"
+          "occ-29a81fe082fe891205280a6f"
         ]
       },
       "options": {
@@ -25,9 +25,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-b9cbe7cc952545bd8b62",
-      "context_version": "v2.8.7.a385ed877de311a1f1092076",
-      "expires_at": "2026-11-25T13:37:17.188355+00:00",
+      "preview_id": "p-6676cee5b2aa4a59b38d",
+      "context_version": "v2.8.7.b40b9d607c438eb801af57dd",
+      "expires_at": "2026-11-25T14:32:41.062681+00:00",
       "can_commit": false,
       "kind": "purge_withdrawn",
       "counts": {
@@ -47,7 +47,7 @@
         },
         {
           "object_kind": "file",
-          "object_id": "dd49f078afcd125e14fafe6fa8008ec6",
+          "object_id": "448383e3556d5a8837dde878910d0f85",
           "effect": "remove_payload",
           "label": ""
         }

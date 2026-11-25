@@ -3,7 +3,7 @@
   "action": "figure-draft-marker",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-draft-9e2c/figures/prisma-flow",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-draft-演示-6260/figures/prisma-flow",
     "query": {
       "format": "svg"
     },

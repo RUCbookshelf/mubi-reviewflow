@@ -18,8 +18,11 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
 ```
 
 造数脚本会在 `<临时数据目录>` 里建四个合成账号与十一个场景任务；`--samples`
-指定的目录里另建**演示任务**并把每个场景的动作链完整走一遍（与 `--data-dir`
-里的「起始状态任务」分开，互不影响）。脚本运行的输出里会打印账号密码
+指定的目录里另建**演示任务**（任务名带「演示」）并把每个场景的动作链完整走一遍。
+**演示任务与 `--data-dir` 里的起始状态任务是两个独立的任务**：起始状态任务
+停在「前端可以直接把动作做完」那一刻（例如场景 10 的 B 库来源行仍可撤回、
+场景 3 的撤回操作仍可恢复），演示任务上才把撤回 / 恢复等动作真正提交。
+脚本运行的输出里会打印账号密码
 （**只打印一次**，文档不保存），并说明这批任务需要
 `REVIEWFLOW_MODE=server` 才能在界面上看到团队入口。
 
@@ -45,13 +48,13 @@ python -X utf8 build/scripts/irl_handoff_seed.py \
 | 7 | `07-fulltext-not-retrieved/` | 16 | `set_retrieval(not_retrieved)` 回执、`reports_not_retrieved.db_registry=1` 且 `certain=true`、目录端点 `retrieval_state` |
 | 8 | `08-team-roles-and-conflict/` | 22 | 邀请三名成员、设置业务角色、成员登录与写决定、**旧预览提交 409 `stale_preview`** |
 | 9 | `09-blocked-cleanup/` | 14 | 撤回后的 `purge_withdrawn` 预览 `can_commit=false` + `purge_blocked`、原件已清理的下载 **410 `original_removed`** |
-| 10 | `10-field-provenance/` | 14 | 「接受元数据」把 B 库 url 取进来、撤回预览的**字段行**（`object_kind="field"`、`effect="recompute"`）与四个 `fields_*` 计数、回执 `field_changes`、`capabilities.fields_needs_review` |
+| 10 | `10-field-provenance/` | 16 | 「接受元数据」把 B 库 url 取进来、撤回预览的**字段行**（`object_kind="field"`、`effect="recompute"`）与四个 `fields_*` 计数、提交回执 `field_changes`、**恢复**的字段层逆操作（`fields_restored=1` / `fields_restore_conflicts=0`、`field_changes[].action="restore"`）、`capabilities.fields_needs_review` |
 | 11 | `11-prisma-baseline-snapshot/` | 43 | 六行基准的 PRISMA 数字、冻结快照 `snapshot_id`、同一 `snapshot_id` 的流程图 / 稿件 / 证据地图、对照任务的草稿标记头 `X-ReviewFlow-Review-Status` |
 
 | 20 | `20-task2-reproduction/` | 15 | 同一 `run_id` 的复算预览（`support_level` / `script` / `files`）、ZIP 包内清单与 `README.md` / `specification.json` / `manifest.json` 原文、不支持语言 400、不存在的运行 404 |
 | 21 | `21-task3-search-quality/` | 13 | 基准集（`benchmark_items`）、一次回测（`quality_run_id` / `summary`）、候选词提取、语法校验与非法方言 400、PRESS 自查、基准集不存在 404 |
 
-合计 **212 个文件**（199 步 JSON + 13 个子目录 `README.md`）。
+合计 **214 个文件**（201 步 JSON + 13 个子目录 `README.md`）。
 
 ## 未覆盖 / 边界（如实登记）
 

@@ -3,7 +3,7 @@
   "action": "decide-screen-rs1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景03撤回后恢复restore-7a1c/decisions",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/decisions",
     "query": {},
     "headers": {},
     "body": {

@@ -1,9 +1,9 @@
 {
-  "step": 12,
+  "step": 11,
   "action": "capabilities",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/review-corrections/capabilities",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/capabilities",
     "query": {},
     "headers": {},
     "body": null
@@ -15,7 +15,7 @@
     },
     "body": {
       "contract_version": 1,
-      "context_version": "v2.8.7.e390bb2337bef587c029f89d",
+      "context_version": "v2.8.7.ac50c3ec4004b230e5332150",
       "task_read_only": false,
       "can_manage": true,
       "can_read": true,

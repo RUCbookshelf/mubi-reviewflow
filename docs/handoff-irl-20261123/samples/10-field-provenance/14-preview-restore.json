@@ -1,0 +1,66 @@
+{
+  "step": 14,
+  "action": "preview-restore",
+  "request": {
+    "method": "POST",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/preview",
+    "query": {},
+    "headers": {},
+    "body": {
+      "kind": "restore",
+      "scope": {
+        "operation_id": "op-83a0597f128e44a1be1d"
+      },
+      "options": {}
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "preview_id": "p-ab24f5116cba41ffb928",
+      "context_version": "v2.9.9.6066cb98ee467fd34caa1791",
+      "expires_at": "2026-11-25T14:32:44.429495+00:00",
+      "can_commit": true,
+      "kind": "restore",
+      "counts": {
+        "files": 1,
+        "occurrences": 1,
+        "reports_restored": 0,
+        "reports_retained": 0,
+        "reports_archived": 0,
+        "restorable": 1,
+        "unrestorable": 0,
+        "fields_restored": 1,
+        "fields_restore_conflicts": 0
+      },
+      "effects": [
+        {
+          "object_kind": "occurrence",
+          "object_id": "occ-b9c26b490d469c06f7a0dd33",
+          "effect": "restore",
+          "label": ""
+        },
+        {
+          "object_kind": "field",
+          "object_id": "FA1/url",
+          "effect": "restore",
+          "label": " → https://example.test/field-b"
+        }
+      ],
+      "metric_changes": [
+        {
+          "cell_id": "records_withdrawn.total",
+          "before": 1,
+          "after": 0
+        }
+      ],
+      "issues": [],
+      "details_next_cursor": null,
+      "details_total": 2,
+      "details_truncated": false
+    }
+  }
+}

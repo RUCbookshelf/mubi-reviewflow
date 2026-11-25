@@ -23,8 +23,8 @@
 
 - `bundle_files`: `9`
 - `script_version`: `"reviewflow.reproduction.r.v1"`
-- `support_level`: `"r_starter"`
-- `task_id`: `"场景11共同计数基准与同快照导出task2-reproduction-2891"`
+- `support_level`: `"reproducible_pilot"`
+- `task_id`: `"场景11共同计数基准与同快照导出task2-reproduction-演示-c904"`
 
 > 已脱敏：令牌类键替换为 `<redacted>`，口令类键整体移除，临时目录路径
 > 替换为 `<tmp>`。

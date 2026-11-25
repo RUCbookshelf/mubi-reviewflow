@@ -3,7 +3,7 @@
   "action": "set-source-type-library-a-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/sources/6ed34931-94cb-5ba3-885f-aae43042b840",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/sources/6ed34931-94cb-5ba3-885f-aae43042b840",
     "query": {},
     "headers": {},
     "body": {

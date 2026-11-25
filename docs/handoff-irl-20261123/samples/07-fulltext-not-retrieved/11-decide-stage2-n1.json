@@ -3,7 +3,7 @@
   "action": "decide-stage2-n1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/stage2/decisions",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/stage2/decisions",
     "query": {},
     "headers": {},
     "body": {

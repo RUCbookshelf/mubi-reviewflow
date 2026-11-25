@@ -22,7 +22,7 @@
 - `benchmark_set_id`: `1`
 - `quality_run_id`: `1`
 - `summary`: `{"ambiguous": 0, "completeness": "complete", "counted_total": null, "eligible": 0, "hit_ratio": null, "ineligible": 0, "issues": [], "matched": 0, "not_evaluable": 0, "not_matched": 0, "pending": 2, "pending_distinct": 2, "ratio_kind": "confirmed", "result_set_incomplete": false, "unknown": 2}`
-- `task_id`: `"场景11共同计数基准与同快照导出task3-search-quality-6cbd"`
+- `task_id`: `"场景11共同计数基准与同快照导出task3-search-quality-演示-e5c9"`
 
 > 已脱敏：令牌类键替换为 `<redacted>`，口令类键整体移除，临时目录路径
 > 替换为 `<tmp>`。

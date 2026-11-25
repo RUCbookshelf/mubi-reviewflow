@@ -3,7 +3,7 @@
   "action": "set-source-type-search-a-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景02已筛后撤回withdraw-34c4/sources/cc87b111-a766-544b-9619-a862c518637b",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-3e63/sources/cc87b111-a766-544b-9619-a862c518637b",
     "query": {},
     "headers": {},
     "body": {

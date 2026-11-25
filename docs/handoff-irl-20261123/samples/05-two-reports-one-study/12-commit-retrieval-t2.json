@@ -3,14 +3,14 @@
   "action": "commit-retrieval-t2",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景05两报告一研究one-study-3a2a/review-corrections/commit",
+    "path": "/api/tasks/场景05两报告一研究one-study-演示-9f57/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-retr-t2"
     },
     "body": {
-      "preview_id": "p-e5c09ca8ce48444b93ba",
-      "context_version": "v2.6.6.a9c8db4b15ff6946afac7ed0"
+      "preview_id": "p-6031683cc1e54ca38f79",
+      "context_version": "v2.6.6.3255ba2fabb6e1ea56f1a649"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-a51e29a8cfe847828310",
+      "operation_id": "op-04d2ebf07251409e80c0",
       "kind": "set_retrieval",
       "status": "completed",
-      "context_version": "v2.6.6.a9c8db4b15ff6946afac7ed0",
-      "created_at": "2026-11-25T13:22:06.287771+00:00",
+      "context_version": "v2.6.6.3255ba2fabb6e1ea56f1a649",
+      "created_at": "2026-11-25T14:17:27.908914+00:00",
       "counts": {
         "reports": 1,
         "analysis_runs": 0,

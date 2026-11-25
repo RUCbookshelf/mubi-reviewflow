@@ -3,14 +3,14 @@
   "action": "preview-withdraw",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景09受阻及待处理清理cleanup-bd07/review-corrections/preview",
+    "path": "/api/tasks/场景09受阻及待处理清理cleanup-演示-618d/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
       "kind": "withdraw",
       "scope": {
         "file_ids": [
-          "dd49f078afcd125e14fafe6fa8008ec6"
+          "448383e3556d5a8837dde878910d0f85"
         ]
       },
       "options": {
@@ -31,9 +31,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-248d2d8b995b4a8e85e0",
-      "context_version": "v2.7.6.d5c5709e2aed7cf01d99c05d",
-      "expires_at": "2026-11-25T13:37:16.836932+00:00",
+      "preview_id": "p-4e42369b94b34d4c9ea6",
+      "context_version": "v2.7.6.538576c7e08088f3a720b461",
+      "expires_at": "2026-11-25T14:32:40.634831+00:00",
       "can_commit": true,
       "kind": "withdraw",
       "counts": {
@@ -63,7 +63,7 @@
         },
         {
           "object_kind": "occurrence",
-          "object_id": "occ-a2cad485d2ee57d2dbb9fb12",
+          "object_id": "occ-29a81fe082fe891205280a6f",
           "effect": "withdraw",
           "label": "screened"
         }
