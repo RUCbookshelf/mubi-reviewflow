@@ -3,7 +3,7 @@
   "action": "decide-stage2-w1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景02已筛后撤回withdraw-34c4/stage2/decisions",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-3e63/stage2/decisions",
     "query": {},
     "headers": {},
     "body": {

@@ -1,9 +1,9 @@
 {
-  "step": 11,
+  "step": 12,
   "action": "preview-details",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景10字段来源与撤回field-provenance-dccc/review-corrections/preview/p-f054a721d4cf42259705/details",
+    "path": "/api/tasks/场景10字段来源与撤回field-provenance-演示-b3f9/review-corrections/preview/p-41b910ca30324cba93fb/details",
     "query": {
       "limit": 100
     },
@@ -16,8 +16,8 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-f054a721d4cf42259705",
-      "context_version": "v2.8.7.e390bb2337bef587c029f89d",
+      "preview_id": "p-41b910ca30324cba93fb",
+      "context_version": "v2.8.7.ac50c3ec4004b230e5332150",
       "items": [
         {
           "seq": 1,
@@ -29,7 +29,7 @@
         {
           "seq": 2,
           "object_kind": "occurrence",
-          "object_id": "occ-cea8f4a8eb73767c7fdaae46",
+          "object_id": "occ-b9c26b490d469c06f7a0dd33",
           "effect": "withdraw",
           "label": "not_identified"
         },

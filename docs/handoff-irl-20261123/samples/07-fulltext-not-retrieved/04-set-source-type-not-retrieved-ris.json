@@ -3,7 +3,7 @@
   "action": "set-source-type-not-retrieved-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/sources/096803b8-2462-534b-b901-c0ad5ba4b3a3",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/sources/096803b8-2462-534b-b901-c0ad5ba4b3a3",
     "query": {},
     "headers": {},
     "body": {

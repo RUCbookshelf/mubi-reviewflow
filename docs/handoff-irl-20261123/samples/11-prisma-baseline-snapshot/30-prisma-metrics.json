@@ -3,7 +3,7 @@
   "action": "prisma-metrics",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/prisma-metrics",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/prisma-metrics",
     "query": {},
     "headers": {},
     "body": null
@@ -134,7 +134,7 @@
         "left": 6,
         "right": 6
       },
-      "context_version": "v2.16.18.389ed6c101c4d45a16ec19a6",
+      "context_version": "v2.16.18.b528de7c6b8c2f091d477767",
       "snapshot_id": null,
       "review_status": "requires_review",
       "cells": [
@@ -410,7 +410,7 @@
         }
       ],
       "study_ids": [
-        "study-ea8a8a0ce752"
+        "study-e171252066d3"
       ],
       "report_ids": [
         "BA1",

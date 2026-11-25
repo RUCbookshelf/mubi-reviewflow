@@ -3,9 +3,9 @@
   "action": "evidence-map",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/evidence-map",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/evidence-map",
     "query": {
-      "snapshot_id": "ps-4c87f5306c684b3b913c",
+      "snapshot_id": "ps-b58ac32d9a99448e8168",
       "x": "year",
       "y": "journal"
     },
@@ -62,7 +62,7 @@
         }
       ],
       "gaps": [],
-      "snapshot_id": "ps-4c87f5306c684b3b913c",
+      "snapshot_id": "ps-b58ac32d9a99448e8168",
       "included_report_ids": [
         "BA1",
         "BA3"

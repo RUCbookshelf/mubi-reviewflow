@@ -3,7 +3,7 @@
   "action": "set-source-type-restore-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景03撤回后恢复restore-7a1c/sources/91d9b91e-f42e-5a92-8f5a-059bb52400d8",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/sources/91d9b91e-f42e-5a92-8f5a-059bb52400d8",
     "query": {},
     "headers": {},
     "body": {

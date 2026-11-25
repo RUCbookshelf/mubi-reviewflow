@@ -3,7 +3,7 @@
   "action": "studies",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景05两报告一研究one-study-3a2a/analysis/studies",
+    "path": "/api/tasks/场景05两报告一研究one-study-演示-9f57/analysis/studies",
     "query": {},
     "headers": {},
     "body": null
@@ -14,11 +14,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "context_version": "v2.8.8.9ca1d966ffe9d4ebd5baf2d7",
+      "context_version": "v2.8.8.220d40c1f68f166d7fbba742",
       "scope": "personal",
       "studies": [
         {
-          "id": "study-89940a351efa",
+          "id": "study-236e34669521",
           "label": "Handoff shared study",
           "reports": [
             "T1",
@@ -26,23 +26,23 @@
           ],
           "links": [
             {
-              "study_id": "study-89940a351efa",
+              "study_id": "study-236e34669521",
               "report_id": "T1",
               "role": "primary",
               "locator": "",
               "basis": "",
               "effective_version": 1,
-              "updated_at": "2026-11-25T13:22:06+00:00",
+              "updated_at": "2026-11-25T14:17:28+00:00",
               "lifecycle_state": "live"
             },
             {
-              "study_id": "study-89940a351efa",
+              "study_id": "study-236e34669521",
               "report_id": "T2",
               "role": "primary",
               "locator": "",
               "basis": "",
               "effective_version": 1,
-              "updated_at": "2026-11-25T13:22:06+00:00",
+              "updated_at": "2026-11-25T14:17:28+00:00",
               "lifecycle_state": "live"
             }
           ]

@@ -3,7 +3,7 @@
   "action": "reproduction-preview",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/analysis/runs/d192208c-8576-42cc-8c34-9ede344dd147/reproduction",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-c904/analysis/runs/63469483-5f43-4baf-ba1f-706a3b42bbee/reproduction",
     "query": {
       "language": "r"
     },
@@ -17,15 +17,11 @@
     },
     "body": {
       "language": "r",
-      "support_level": "r_starter",
+      "support_level": "reproducible_pilot",
       "support_reasons": [
         {
-          "code": "input_partial",
-          "detail": "The saved inputs are usable but incomplete or carry a digest that does not match."
-        },
-        {
-          "code": "digest_mismatch",
-          "detail": "The stored snapshot does not match its data_sha256."
+          "code": "digest_verified",
+          "detail": "Snapshot digest matches."
         },
         {
           "code": "profile_verified",
@@ -34,9 +30,9 @@
       ],
       "script": "#!/usr/bin/env Rscript\n# ReviewFlow reproduction script, template reviewflow.reproduction.r.v1.\n# ReviewFlow results are exploratory. This script recomputes the saved run from\n# its frozen inputs and is a starting point for a formal analysis in R.\n\noptions(stringsAsFactors = FALSE, warn = 1)\n\nscript_version <- \"reviewflow.reproduction.r.v1\"\nmeasure_code <- \"MD\"\nmodel_code <- \"DL\"\nci_mode <- \"normal\"\npi_mode <- \"none\"\nalpha <- 0.05\n\nlocale_candidates <- c(\"en_US.UTF-8\", \"English_United States.utf8\", \"C.UTF-8\", \"UTF-8\")\nlocale_ok <- FALSE\nfor (candidate in locale_candidates) {\n  attempt <- tryCatch(Sys.setlocale(\"LC_CTYPE\", candidate), error = function(e) \"\")\n  if (!is.na(attempt) && nzchar(attempt) && attempt != \"C\") {\n    locale_ok <- TRUE\n    break\n  }\n}\nif (!locale_ok) {\n  warning(\"Could not set a UTF-8 LC_CTYPE; non-ASCII paths or fields may fail.\")\n}\n\nscript_dir <- local({\n  args <- commandArgs(trailingOnly = FALSE)\n  file_arg <- grep(\"^--file=\", args, value = TRUE)\n  if (length(file_arg) > 0) {\n    return(dirname(normalizePath(sub(\"^--file=\", \"\", file_arg[[1]]), mustWork = FALSE)))\n  }\n  normalizePath(getwd())\n})\n\ninput_path <- file.path(script_dir, \"analysis_input.csv\")\nspec_path <- file.path(script_dir, \"specification.json\")\npilot_path <- file.path(script_dir, \"pilot_result.json\")\nresults_path <- file.path(script_dir, \"r_results.csv\")\ncomparison_path <- file.path(script_dir, \"comparison.csv\")\nsession_path <- file.path(script_dir, \"sessionInfo.txt\")\n\nstopifnot(file.exists(input_path), file.exists(spec_path))\nif (!requireNamespace(\"metafor\", quietly = TRUE)) {\n  stop(\"metafor is required: install.packages('metafor')\")\n}\n\n# specification.json is read (not eval'd) and used as a consistency check: the\n# enums baked into this script must match the declared design. Unknown/missing\n# fields only warn, so a bundle can still be inspected.\nif (requireNamespace(\"jsonlite\", quietly = TRUE)) {\n  spec_doc <- tryCatch(jsonlite::fromJSON(spec_path, simplifyVector = TRUE),\n                       error = function(e) NULL)\n  if (!is.null(spec_doc) && !is.null(spec_doc$design)) {\n    declared <- spec_doc$design\n    # specification.json stores the ReviewFlow model family; the script carries\n    # the R method code. Compare through the same mapping used to render it.\n    declared_model <- switch(as.character(declared$model),\n                             \"fixed\" = \"FE\", \"random\" = \"DL\", \"random_pm\" = \"PM\",\n                             \"random_reml\" = \"REML\", as.character(declared$model))\n    for (pair in list(list(\"measure\", measure_code, declared$measure),\n                      list(\"model\", model_code, declared_model),\n                      list(\"ci_method\", ci_mode, declared$ci_method))) {\n      field <- pair[[1]]\n      expected <- pair[[2]]\n      actual <- pair[[3]]\n      if (!is.null(actual) && !identical(as.character(actual), expected)) {\n        stop(paste(\"specification.json disagrees with the script on\", field, \":\", actual))\n      }\n    }\n  }\n}\n\nread_char_table <- function(path) {\n  if (requireNamespace(\"readr\", quietly = TRUE)) {\n    return(as.data.frame(readr::read_csv(\n      path, col_types = readr::cols(.default = \"c\"),\n      na = character(), progress = FALSE)))\n  }\n  utils::read.csv(path, colClasses = \"character\", fileEncoding = \"UTF-8-BOM\",\n                  check.names = FALSE, na.strings = character())\n}\n\ndat <- read_char_table(input_path)\nrequired <- c(\"result_id\", \"study_id\", \"source_key\", \"measure\", \"yi\", \"vi\")\nmissing_columns <- setdiff(required, names(dat))\nif (length(missing_columns) > 0) {\n  stop(paste(\"analysis_input.csv is missing columns:\",\n             paste(missing_columns, collapse = \", \")))\n}\nif (nrow(dat) < 2) {\n  stop(\"analysis_input.csv must contain at least two effects\")\n}\nif (any(is.na(dat$result_id) | !nzchar(dat$result_id))) {\n  stop(\"Empty result_id after reading analysis_input.csv; check locale and encoding.\")\n}\nif (any(is.na(dat$study_id) | !nzchar(dat$study_id))) {\n  stop(\"Empty study_id after reading analysis_input.csv; check locale and encoding.\")\n}\nif (length(unique(dat$measure)) != 1 || unique(dat$measure) != measure_code) {\n  stop(\"analysis_input.csv measures do not match the specification\")\n}\n\nyi <- suppressWarnings(as.numeric(dat$yi))\nvi <- suppressWarnings(as.numeric(dat$vi))\nif (any(!is.finite(yi)) || any(!is.finite(vi)) || any(vi <= 0)) {\n  stop(\"yi must be finite and vi must be finite and positive\")\n}\n\nk <- length(yi)\ndf <- k - 1\n\nfit <- if (model_code == \"FE\") {\n  metafor::rma.uni(yi = yi, vi = vi, method = \"FE\")\n} else if (model_code == \"DL\") {\n  metafor::rma.uni(yi = yi, vi = vi, method = \"DL\")\n} else if (model_code == \"PM\") {\n  metafor::rma.uni(yi = yi, vi = vi, method = \"PM\")\n} else if (model_code == \"REML\") {\n  metafor::rma.uni(yi = yi, vi = vi, method = \"REML\",\n                   control = list(threshold = 1e-12, maxiter = 1000))\n} else {\n  stop(\"unknown model code\")\n}\n\nw_fixed <- 1 / vi\nfixed_effect <- sum(w_fixed * yi) / sum(w_fixed)\nq_value <- sum(w_fixed * (yi - fixed_effect)^2)\nq_df <- df\nq_p <- stats::pchisq(q_value, q_df, lower.tail = FALSE)\ni2_percent <- if (q_value > 0) max(0, (q_value - q_df) / q_value) * 100 else 0\n\ntau2 <- if (is.null(fit$tau2) || is.na(fit$tau2)) 0 else as.numeric(fit$tau2)\ntau2_method <- \"metafor\"\nif (model_code == \"PM\") {\n  pm_equation <- function(value) {\n    weights <- 1 / (vi + value)\n    mean_value <- sum(weights * yi) / sum(weights)\n    sum(weights * (yi - mean_value)^2) - (k - 1)\n  }\n  if (q_value - q_df <= 0) {\n    tau2 <- 0\n  } else {\n    upper <- max(1e-8, as.numeric(fit$tau2), max(vi))\n    guard <- 0\n    while (pm_equation(upper) > 0 && guard < 200) {\n      upper <- upper * 2\n      guard <- guard + 1\n    }\n    tau2 <- stats::uniroot(pm_equation, c(0, upper), tol = 1e-12)$root\n  }\n  tau2_method <- \"reviewflow_pm_equation\"\n}\n\nw_random <- if (model_code == \"FE\") w_fixed else 1 / (vi + tau2)\npooled <- sum(w_random * yi) / sum(w_random)\nse <- sqrt(1 / sum(w_random))\nse_used <- se\ncritical <- if (ci_mode == \"hksj\") {\n  stats::qt(1 - alpha / 2, df)\n} else if (model_code == \"REML\") {\n  stats::qnorm(1 - alpha / 2)\n} else {\n  1.96\n}\nci_method_used <- if (ci_mode == \"hksj\") {\n  \"reviewflow_hksj_adhoc\"\n} else if (model_code == \"REML\") {\n  \"reviewflow_normal_exact\"\n} else {\n  \"reviewflow_normal_1.96\"\n}\n\nhksj_scale <- NA_real_\nhksj_s2 <- NA_real_\nif (ci_mode == \"hksj\") {\n  s2 <- sum(w_random * (yi - pooled)^2) / df\n  hksj_s2 <- s2\n  hksj_scale <- sqrt(max(1, s2))\n  se_used <- se * hksj_scale\n}\nci_low <- pooled - critical * se_used\nci_high <- pooled + critical * se_used\n\npi_low <- NA_real_\npi_high <- NA_real_\npi_method <- \"none\"\npi_spread <- NA_real_\nif (pi_mode == \"t_k_minus_2\" && model_code != \"FE\" && k >= 3) {\n  pi_critical <- stats::qt(1 - alpha / 2, k - 2)\n  pi_spread <- pi_critical * sqrt(tau2 + se_used^2)\n  pi_low <- pooled - pi_spread\n  pi_high <- pooled + pi_spread\n  pi_method <- \"reviewflow_t_k_minus_2\"\n}\n\n# Reference values from metafor, kept for comparison only.\nref_pooled <- as.numeric(fit$b)\nref_se <- as.numeric(fit$se)\nref_ci_low <- as.numeric(fit$ci.lb)\nref_ci_high <- as.numeric(fit$ci.ub)\nref_method <- \"metafor_rma\"\nref_pi_low <- NA_real_\nref_pi_high <- NA_real_\nref_pi_method <- \"metafor_predict\"\nif (model_code != \"FE\" && k >= 3) {\n  prediction <- tryCatch(stats::predict(fit), error = function(e) NULL)\n  if (!is.null(prediction)) {\n    ref_pi_low <- as.numeric(prediction$pi.lb)\n    ref_pi_high <- as.numeric(prediction$pi.ub)\n  }\n}\nif (ci_mode == \"hksj\") {\n  fit_adhoc <- tryCatch(\n    metafor::rma.uni(yi = yi, vi = vi, method = model_code, test = \"adhoc\"),\n    error = function(e) NULL)\n  if (!is.null(fit_adhoc)) {\n    ref_se <- as.numeric(fit_adhoc$se)\n    ref_ci_low <- as.numeric(fit_adhoc$ci.lb)\n    ref_ci_high <- as.numeric(fit_adhoc$ci.ub)\n    ref_method <- \"metafor_rma_test_adhoc\"\n  }\n}\n\n# Display transform applies to the effect scale only: the pooled estimate, its\n# interval and the prediction interval. Never to se/tau2/q/q_df/q_p/i2/n.\ndisplay_value <- function(value) {\n  if (!is.finite(value)) {\n    return(NA_real_)\n  }\n  if (measure_code %in% c(\"RR\", \"OR\", \"HR\", \"RATE_RATIO\")) {\n    return(tryCatch(exp(value), error = function(e) NA_real_))\n  }\n  value\n}\n\nformat_number <- function(value) {\n  if (is.null(value) || length(value) != 1 || is.na(value) || !is.finite(value)) {\n    return(\"\")\n  }\n  sprintf(\"%.17g\", as.numeric(value))\n}\n\n# Items whose value lives on the effect scale (ratio measures are logged before\n# pooling, so their display form is exp(x)). Everything else is reported as-is.\neffect_scale_items <- c(\"pooled\", \"ci_low\", \"ci_high\", \"pi_low\", \"pi_high\")\ndisplay_for <- function(item, value) {\n  if (item %in% effect_scale_items) {\n    return(display_value(value))\n  }\n  if (!is.finite(value)) {\n    return(NA_real_)\n  }\n  value\n}\n\nrows <- list()\nadd_row <- function(item, value, method, ref_value, ref_method_value, notes) {\n  rows[[length(rows) + 1]] <<- data.frame(\n    item = item,\n    value_analysis = format_number(value),\n    value_display = format_number(display_for(item, value)),\n    method = method,\n    r_reference_analysis = format_number(ref_value),\n    r_reference_display = format_number(display_for(item, ref_value)),\n    r_reference_method = ref_method_value,\n    notes = notes,\n    stringsAsFactors = FALSE)\n}\nadd_row(\"pooled\", pooled, \"reviewflow_inverse_variance\", ref_pooled, ref_method, \"\")\nadd_row(\"ci_low\", ci_low, ci_method_used, ref_ci_low, ref_method, \"\")\nadd_row(\"ci_high\", ci_high, ci_method_used, ref_ci_high, ref_method, \"\")\nadd_row(\"se\", se_used, if (ci_mode == \"hksj\") \"reviewflow_hksj_adhoc\" else \"reviewflow_normal\",\n        ref_se, ref_method, \"analysis-scale standard error actually used for the interval\")\n# The two HKSJ quantities that are easy to get wrong silently: the upward\n# scaling (s2 > 1 only) and the fact that the prediction interval uses the\n# SCALED standard error. Both are exported so an offline checker can assert\n# the branch actually ran instead of coinciding with the unscaled value.\nadd_row(\"se_unscaled\", se, \"reviewflow_inverse_variance\", NA_real_, \"\",\n        \"standard error before HKSJ scaling\")\nadd_row(\"hksj_s2\", hksj_s2, \"reviewflow_hksj_s2\", NA_real_, \"\",\n        \"s2 = sum(w*(y-pooled)^2)/(k-1); scale=sqrt(max(1,s2))\")\nadd_row(\"hksj_scale\", hksj_scale, \"reviewflow_hksj_scale\", NA_real_, \"\",\n        \"sqrt(max(1,s2)); NA when the interval rule is not HKSJ\")\nadd_row(\"pi_spread\", pi_spread, pi_method, NA_real_, \"\",\n        \"half-width of the prediction interval (uses se_used)\")\nadd_row(\"tau2\", tau2, tau2_method, as.numeric(fit$tau2), \"metafor\", \"\")\nadd_row(\"q\", q_value, \"reviewflow_fixed_Q\", as.numeric(fit$QE), \"metafor_QE\", \"\")\nadd_row(\"q_df\", q_df, \"k_minus_1\", as.numeric(fit$k) - 1, \"k_minus_1\", \"\")\nadd_row(\"q_p\", q_p, \"reviewflow_chi2_sf\", as.numeric(fit$QEp), \"metafor_QEp\", \"\")\nadd_row(\"i2_percent\", i2_percent, \"reviewflow_fixed_Q\", as.numeric(fit$I2), \"metafor_I2\",\n        \"percent, basis is the fixed inverse-variance Q\")\nadd_row(\"pi_low\", pi_low, pi_method, ref_pi_low, ref_pi_method, \"\")\nadd_row(\"pi_high\", pi_high, pi_method, ref_pi_high, ref_pi_method, \"\")\nadd_row(\"n_studies\", k, \"input_rows\", as.numeric(fit$k), \"metafor\", \"\")\n\nresults <- do.call(rbind, rows)\nutils::write.table(results, results_path, sep = \",\", row.names = FALSE,\n                   quote = TRUE, fileEncoding = \"UTF-8\")\n\n# comparison.csv: item-level differences against the saved ReviewFlow result.\n# The tolerance for each item comes from the SAME table the Python comparator\n# uses (coscreen.reproduction_compare.TOLERANCE_PROFILES): the block below is\n# generated from it at render time, so a bundle cannot carry two different\n# thresholds for the same item (主控 D2-26).\n# Generated from coscreen.reproduction_compare.TOLERANCE_PROFILES -- the same\n# table the offline Python comparator uses. Do not edit here.\ntolerance_abs <- c(\n  pooled = 1e-12,\n  ci_low = 1e-12,\n  ci_high = 1e-12,\n  tau2 = 1e-12,\n  q = 1e-12,\n  i2_percent = 1e-12,\n  pi_low = 1e-06,\n  pi_high = 1e-06\n)\ntolerance_rel <- c(\n  pooled = 1e-09,\n  ci_low = 1e-09,\n  ci_high = 1e-09,\n  tau2 = 1e-09,\n  q = 1e-09,\n  i2_percent = 1e-09,\n  pi_low = 1e-06,\n  pi_high = 1e-06\n)\nitem_profiles <- c(\n  pooled = \"closed_form\",\n  ci_low = \"closed_form\",\n  ci_high = \"closed_form\",\n  tau2 = \"closed_form_heterogeneity\",\n  q = \"closed_form_heterogeneity\",\n  i2_percent = \"closed_form_heterogeneity\",\n  pi_low = \"prediction_interval\",\n  pi_high = \"prediction_interval\"\n)\n\n\ncomparison_rows <- list()\nformat_tolerance <- function(value) {\n  if (is.null(value) || length(value) != 1 || is.na(value)) return(\"\")\n  sprintf(\"%.1e\", as.numeric(value))\n}\nadd_comparison <- function(item, reviewflow, recomputed, note) {\n  abs_tol <- tolerance_abs[[item]]\n  rel_tol <- tolerance_rel[[item]]\n  numeric_ok <- !is.null(reviewflow) && length(reviewflow) == 1 && is.finite(reviewflow) &&\n    !is.null(recomputed) && length(recomputed) == 1 && is.finite(recomputed)\n  abs_diff <- if (numeric_ok) abs(recomputed - reviewflow) else NA_real_\n  rel_diff <- if (numeric_ok) {\n    if (reviewflow == 0) abs_diff else abs_diff / abs(reviewflow)\n  } else {\n    NA_real_\n  }\n  passed <- if (!numeric_ok) NA else {\n    (abs_diff <= abs_tol) || (!is.na(rel_diff) && rel_diff <= rel_tol)\n  }\n  comparison_rows[[length(comparison_rows) + 1]] <<- data.frame(\n    item = item,\n    reviewflow = format_number(reviewflow),\n    r_recomputed = format_number(recomputed),\n    abs_diff = format_number(abs_diff),\n    rel_diff = format_number(rel_diff),\n    tolerance_abs = format_tolerance(abs_tol),\n    tolerance_rel = format_tolerance(rel_tol),\n    tolerance_profile = item_profiles[[item]],\n    pass = if (is.na(passed)) \"\" else if (passed) \"true\" else \"false\",\n    note = note,\n    stringsAsFactors = FALSE)\n}\n\nif (file.exists(pilot_path) && requireNamespace(\"jsonlite\", quietly = TRUE)) {\n  pilot <- jsonlite::fromJSON(pilot_path, simplifyVector = FALSE)\n  saved <- pilot$reviewflow_result\n  add_comparison(\"pooled\", as.numeric(saved$pooled_analysis), pooled,\n                 \"estimator convergence differences are expected\")\n  add_comparison(\"ci_low\", as.numeric(saved$ci_analysis_low), ci_low,\n                 \"interval rule declared in specification.json\")\n  add_comparison(\"ci_high\", as.numeric(saved$ci_analysis_high), ci_high,\n                 \"interval rule declared in specification.json\")\n  saved_tau2 <- saved$tau2\n  if (!is.null(saved_tau2) && length(saved_tau2) == 1 && is.finite(as.numeric(saved_tau2))) {\n    add_comparison(\"tau2\", as.numeric(saved_tau2), tau2, \"tau-squared estimator\")\n  }\n  add_comparison(\"q\", as.numeric(saved$q), q_value, \"fixed inverse-variance Q\")\n  add_comparison(\"i2_percent\", as.numeric(saved$i2_percent), i2_percent,\n                 \"percent, fixed Q basis\")\n  saved_pi <- saved$prediction_interval_analysis_95\n  if (!is.null(saved_pi) && length(saved_pi) == 2) {\n    add_comparison(\"pi_low\", as.numeric(saved_pi[[1]]), pi_low,\n                   \"t(k-2) with the used standard error\")\n    add_comparison(\"pi_high\", as.numeric(saved_pi[[2]]), pi_high,\n                   \"t(k-2) with the used standard error\")\n  }\n  comparison <- do.call(rbind, comparison_rows)\n} else {\n  comparison <- data.frame(\n    item = \"pilot_result_unavailable\",\n    reviewflow = \"\", r_recomputed = \"\", abs_diff = \"\", rel_diff = \"\",\n    tolerance_abs = \"\", tolerance_rel = \"\", tolerance_profile = \"\", pass = \"\",\n    note = \"pilot_result.json could not be read\",\n    stringsAsFactors = FALSE)\n}\nutils::write.table(comparison, comparison_path, sep = \",\", row.names = FALSE,\n                   quote = TRUE, fileEncoding = \"UTF-8\")\n\ndigest_lines <- character(0)\ndigest_lines <- c(digest_lines, paste(\"script_version:\", script_version))\ndigest_lines <- c(digest_lines, paste(\"locale:\", Sys.getlocale(\"LC_CTYPE\")))\ndigest_lines <- c(digest_lines, paste(\"R:\", R.version.string))\ndigest_lines <- c(digest_lines, paste(\"metafor:\", as.character(utils::packageVersion(\"metafor\"))))\ndigest_lines <- c(digest_lines, capture.output(utils::sessionInfo()))\n# sha256 first (DESIGN §4.3 step 6); md5 is only a fallback and the line says so.\nsha256_text <- NULL\nif (requireNamespace(\"tools\", quietly = TRUE) &&\n    !is.null(get0(\"sha256sum\", envir = asNamespace(\"tools\")))) {\n  sha256_text <- tryCatch(as.character(tools::sha256sum(input_path)),\n                          error = function(e) NULL)\n}\nif (!is.null(sha256_text) && !is.na(sha256_text) && nzchar(sha256_text)) {\n  digest_lines <- c(digest_lines, paste(\"analysis_input.csv sha256:\", sha256_text))\n} else if (requireNamespace(\"tools\", quietly = TRUE)) {\n  digest_lines <- c(digest_lines, paste(\"analysis_input.csv md5 (sha256 unavailable):\",\n                                        tools::md5sum(input_path)))\n} else {\n  digest_lines <- c(digest_lines, \"analysis_input.csv digest: unavailable\")\n}\nwriteLines(digest_lines, session_path, useBytes = TRUE)\n\ncat(\"ReviewFlow reproduction finished:\", results_path, \"\\n\")\n",
       "script_version": "reviewflow.reproduction.r.v1",
-      "run_id": "d192208c-8576-42cc-8c34-9ede344dd147",
+      "run_id": "63469483-5f43-4baf-ba1f-706a3b42bbee",
       "snapshot_hash": "07215dcd89b16307cb8cfc6316e2bb51e21efe44f6d707208880bf09cd9f185e",
-      "created_at": "2026-11-25T13:22:28.242056+00:00",
+      "created_at": "2026-11-25T14:17:53.484309+00:00",
       "software_version": "2.1.5",
       "analysis": {
         "comparison": "C",
@@ -49,22 +45,20 @@
         "n_studies": 2
       },
       "limitations": [
-        "The saved snapshot is incomplete or its digest does not match; treat values as provisional.",
-        "The stored snapshot does not match its data_sha256.",
-        "raw arm inputs unavailable; effects cannot be rebuilt",
-        "The input snapshot is partial; the script uses the stored effect values only."
+        "The saved snapshot is complete and its digest matches.",
+        "raw arm inputs unavailable; effects cannot be rebuilt"
       ],
       "files": [
         {
           "path": "README.md",
           "role": "support",
-          "sha256": "9c068b726a7934c0428a5e91826e0bdd822f5c0ffce8e75e3934e28af4bbbeac",
-          "bytes": 5322
+          "sha256": "3be538d80be059e21647cbbb1028514c45105b87a4058e22b19e99b1a5880a5e",
+          "bytes": 5046
         },
         {
           "path": "analysis_input.csv",
           "role": "data",
-          "sha256": "e7c5482d8fa586d1614e183820d23499e4e4a4a33489dcc4ff529fd157153708",
+          "sha256": "474e2dbbdbf04a9887c37dd1fa05707b9dea31e28ae991a007a2a535016b030b",
           "bytes": 631
         },
         {
@@ -76,7 +70,7 @@
         {
           "path": "pilot_result.json",
           "role": "result",
-          "sha256": "dd8f2255a53d67ab5944c96f4f26c025cae33ebf70f0ddf16526181ca6e19504",
+          "sha256": "15425835fc9413a0f1d2a07d70c3252a7902b48197b3b9e50533a19c47c95cd0",
           "bytes": 3702
         },
         {
@@ -88,20 +82,20 @@
         {
           "path": "selection.csv",
           "role": "selection",
-          "sha256": "04b5e4c7e2e0ad821e6c26db33ae5b514d20c330c6381488cd8f54cf5b012b35",
+          "sha256": "ca4f777c405f0f0ee322aed9b44a13bfe7610a9dad49fe1766294d55b4eba109",
           "bytes": 858
         },
         {
           "path": "source_inputs.csv",
           "role": "data",
-          "sha256": "53e7c3832ac3f6518104da63f3beaf028fe73d899e5483773691222dc8190ebb",
+          "sha256": "d10974d740ea0f79081026d6d22035a07dc3a7a420d18b848ac7b873935876d0",
           "bytes": 646
         },
         {
           "path": "specification.json",
           "role": "specification",
-          "sha256": "222030c61102edc933d20b23cf0467b1835f9db3ba65b133ae25af168562883e",
-          "bytes": 3748
+          "sha256": "e9a028dce950f510e283f1060a138495e7251358d70c21a807a9a5091e49b477",
+          "bytes": 3906
         }
       ],
       "can_download": true,
@@ -120,8 +114,15 @@
         "tolerance_profile": "closed_form",
         "max_relative_difference": "1.3553038121063604e-14",
         "evidence_ref": "dl-normal.json",
-        "unreproducible_reasons": []
+        "unreproducible_reasons": [],
+        "review_status": "current",
+        "review_reason": null,
+        "review_marked_at": null
       },
+      "review_status": "current",
+      "review_reason": null,
+      "review_marked_at": null,
+      "input_pending_review": false,
       "rebuild": {
         "script_version": null,
         "available": false,

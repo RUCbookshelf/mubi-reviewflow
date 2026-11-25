@@ -3,7 +3,7 @@
   "action": "set-source-type-runs-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-2891/sources/dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task2-reproduction-演示-c904/sources/dfe058ca-60a4-5198-9dd1-53b9daf3d1e1",
     "query": {},
     "headers": {},
     "body": {

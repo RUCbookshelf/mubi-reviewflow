@@ -3,7 +3,7 @@
   "action": "set-source-type-draft-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-draft-9e2c/sources/4fa8c582-a8c5-5958-8a83-911bfa675fd2",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-draft-演示-6260/sources/4fa8c582-a8c5-5958-8a83-911bfa675fd2",
     "query": {},
     "headers": {},
     "body": {

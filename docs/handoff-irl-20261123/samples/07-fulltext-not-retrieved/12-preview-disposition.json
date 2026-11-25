@@ -3,7 +3,7 @@
   "action": "preview-disposition",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/review-corrections/preview",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
@@ -22,9 +22,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-4134f851b13a4fe781e3",
-      "context_version": "v2.7.7.d305e3f6057d3230c0c609b8",
-      "expires_at": "2026-11-25T13:37:11.528371+00:00",
+      "preview_id": "p-29e6050b723d47aa9b18",
+      "context_version": "v2.7.7.ba472ce3799f6cb9feddaa73",
+      "expires_at": "2026-11-25T14:32:34.708931+00:00",
       "can_commit": true,
       "kind": "set_report_disposition",
       "counts": {

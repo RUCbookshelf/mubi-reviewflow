@@ -3,7 +3,7 @@
   "action": "preview-study-links",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景06一报告两研究two-studies-48d3/review-corrections/preview",
+    "path": "/api/tasks/场景06一报告两研究two-studies-演示-b5b2/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
@@ -28,9 +28,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-d346dc94e53142749d37",
-      "context_version": "v2.8.8.f92cbaeecb620cd17bde6ea5",
-      "expires_at": "2026-11-25T13:37:09.004514+00:00",
+      "preview_id": "p-624442ca53cc425894b4",
+      "context_version": "v2.8.8.3bd83eac7b50c33bb92b832f",
+      "expires_at": "2026-11-25T14:32:31.586631+00:00",
       "can_commit": true,
       "kind": "edit_study_links",
       "counts": {

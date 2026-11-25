@@ -3,7 +3,7 @@
   "action": "import-restore-ris",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景03撤回后恢复restore-7a1c/import",
+    "path": "/api/tasks/场景03撤回后恢复restore-演示-a891/import",
     "query": {},
     "headers": {},
     "body": null
@@ -14,14 +14,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "id": "04135574b1b74050b590464dbe0116a1",
+      "id": "496b5d8c82194649830673448de95531",
       "owner_id": "1",
-      "history_id": "2e7fac8a1e2b40eab4d3771cd374f457",
+      "history_id": "a12949c551d94b5889ce940ccc6d3ffe",
       "import_type": "single",
       "protected": 0,
       "status": "active",
-      "created_at": "2026-11-25T13:22:01.684812+00:00",
-      "batch_id": "04135574b1b74050b590464dbe0116a1",
+      "created_at": "2026-11-25T14:17:21.716899+00:00",
+      "batch_id": "496b5d8c82194649830673448de95531",
       "staged": false,
       "raw_source_records": 1,
       "input_rows": 1,
@@ -55,7 +55,7 @@
           "filename": "restore.ris",
           "digest": "6eecf407a7c89002790aa81b13fe1e7540af7479938ccc720e481503ae55e74a",
           "source_id": "91d9b91e-f42e-5a92-8f5a-059bb52400d8",
-          "file_id": "ab8be593d3a56bdbabb8f05a7df61d7b",
+          "file_id": "d69bff7e899d91c9b424ac687806060a",
           "search_run_id": null,
           "archive_state": "available",
           "active_occurrences": 1,
@@ -102,7 +102,7 @@
       },
       "n_parsed": 1,
       "unique_after_exact_dedup": 1,
-      "import_id": "2e7fac8a1e2b40eab4d3771cd374f457",
+      "import_id": "a12949c551d94b5889ce940ccc6d3ffe",
       "policy_version": 4,
       "progress": {
         "total": 1,

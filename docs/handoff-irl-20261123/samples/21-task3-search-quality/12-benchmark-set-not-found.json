@@ -3,7 +3,7 @@
   "action": "benchmark-set-not-found",
   "request": {
     "method": "GET",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/quality/benchmark-sets/999999",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-演示-e5c9/search-strategy/quality/benchmark-sets/999999",
     "query": {},
     "headers": {},
     "body": null

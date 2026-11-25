@@ -3,7 +3,7 @@
   "action": "create-search-strategy",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-6cbd/search-strategy/strategies",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出task3-search-quality-演示-e5c9/search-strategy/strategies",
     "query": {},
     "headers": {},
     "body": {
@@ -41,8 +41,8 @@
         "executed_at": "",
         "note": "",
         "created_by": "irl_owner",
-        "created_at": "2026-11-25T21:22:28+08:00",
-        "updated_at": "2026-11-25T21:22:28+08:00"
+        "created_at": "2026-11-25T22:17:54+08:00",
+        "updated_at": "2026-11-25T22:17:54+08:00"
       }
     }
   }

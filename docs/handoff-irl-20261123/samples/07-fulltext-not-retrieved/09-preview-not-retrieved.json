@@ -3,7 +3,7 @@
   "action": "preview-not-retrieved",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景07全文实际未取得not-retrieved-13ae/review-corrections/preview",
+    "path": "/api/tasks/场景07全文实际未取得not-retrieved-演示-bb3e/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
@@ -24,9 +24,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-6ec328e1ca9041ee89af",
-      "context_version": "v2.6.6.2bd71a7f0193991be3f55aa4",
-      "expires_at": "2026-11-25T13:37:11.140258+00:00",
+      "preview_id": "p-0c1253e7e7a24c5f8105",
+      "context_version": "v2.6.6.4b0743b15cefbd9cc4e45bf2",
+      "expires_at": "2026-11-25T14:32:34.104292+00:00",
       "can_commit": true,
       "kind": "set_retrieval",
       "counts": {

@@ -3,14 +3,14 @@
   "action": "commit-disposition-ba1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/commit",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-11-dsp-ba1"
     },
     "body": {
-      "preview_id": "p-f214b8bb08b642978e63",
-      "context_version": "v2.12.14.9549c610222161e0e865562f"
+      "preview_id": "p-58c29518235140e08be4",
+      "context_version": "v2.12.14.8a89cb61e52fb874e2a03670"
     }
   },
   "response": {
@@ -19,11 +19,11 @@
       "content-type": "application/json"
     },
     "body": {
-      "operation_id": "op-7ed6d6658ce341229676",
+      "operation_id": "op-f20ed87b7fe24aaca3fb",
       "kind": "set_report_disposition",
       "status": "completed",
-      "context_version": "v2.12.14.9549c610222161e0e865562f",
-      "created_at": "2026-11-25T13:22:23.113929+00:00",
+      "context_version": "v2.12.14.8a89cb61e52fb874e2a03670",
+      "created_at": "2026-11-25T14:17:48.424968+00:00",
       "counts": {
         "reports": 1,
         "studies": 0,

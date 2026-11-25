@@ -3,7 +3,7 @@
   "action": "decide-screen-w2",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景02已筛后撤回withdraw-34c4/decisions",
+    "path": "/api/tasks/场景02已筛后撤回withdraw-演示-3e63/decisions",
     "query": {},
     "headers": {},
     "body": {

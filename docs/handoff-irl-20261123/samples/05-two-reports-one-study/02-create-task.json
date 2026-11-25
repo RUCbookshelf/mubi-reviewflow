@@ -7,7 +7,7 @@
     "query": {},
     "headers": {},
     "body": {
-      "name": "场景05 两报告一研究（one-study）"
+      "name": "场景05 两报告一研究（one-study-演示）"
     }
   },
   "response": {
@@ -16,14 +16,14 @@
       "content-type": "application/json"
     },
     "body": {
-      "task_id": "场景05两报告一研究one-study-3a2a",
-      "name": "场景05 两报告一研究（one-study）",
+      "task_id": "场景05两报告一研究one-study-演示-9f57",
+      "name": "场景05 两报告一研究（one-study-演示）",
       "description": "",
       "screeners": [
         "irl_owner"
       ],
-      "created_at": "2026-11-25T21:22:04",
-      "last_used_at": "2026-11-25T21:22:04",
+      "created_at": "2026-11-25T22:17:25",
+      "last_used_at": "2026-11-25T22:17:25",
       "archived": false,
       "degraded": false,
       "active_screeners_status": "compatibility"

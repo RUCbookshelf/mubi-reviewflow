@@ -3,14 +3,14 @@
   "action": "commit-stale-preview",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景08成员只读冲突team-5142/review-corrections/commit",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/review-corrections/commit",
     "query": {},
     "headers": {
       "Idempotency-Key": "handoff-8-stale"
     },
     "body": {
-      "preview_id": "p-637caa2223f243aca651",
-      "context_version": "v2.7.6.b5af5a4e2247bb97c7fc91f8"
+      "preview_id": "p-424d1e0765a64f6e8ac1",
+      "context_version": "v2.7.6.6aac673be5a950093df27e9d"
     }
   },
   "response": {
@@ -22,7 +22,7 @@
       "detail": {
         "code": "stale_preview",
         "params": {
-          "context_version": "v2.7.6.d0797bcead5a34f4823f392c"
+          "context_version": "v2.7.6.b9b9f90752881808913b3911"
         }
       }
     }

@@ -3,7 +3,7 @@
   "action": "screening-adjudicator-on",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景08成员只读冲突team-5142/collaboration/members/2/screening",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/collaboration/members/2/screening",
     "query": {},
     "headers": {},
     "body": {
@@ -18,7 +18,7 @@
     "body": {
       "member": {
         "screening_enabled": true,
-        "updated_at": "2026-11-25T13:22:13.245Z",
+        "updated_at": "2026-11-25T14:17:36.712Z",
         "updated_by": 1,
         "user_id": 2,
         "username": "irl_adjudicator"

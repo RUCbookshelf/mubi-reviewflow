@@ -3,7 +3,7 @@
   "action": "decide-stage2-t1",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景05两报告一研究one-study-3a2a/stage2/decisions",
+    "path": "/api/tasks/场景05两报告一研究one-study-演示-9f57/stage2/decisions",
     "query": {},
     "headers": {},
     "body": {

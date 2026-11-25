@@ -3,7 +3,7 @@
   "action": "preview-disposition-ba2",
   "request": {
     "method": "POST",
-    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-9c68/review-corrections/preview",
+    "path": "/api/tasks/场景11共同计数基准与同快照导出prisma-baseline-演示-05fd/review-corrections/preview",
     "query": {},
     "headers": {},
     "body": {
@@ -23,9 +23,9 @@
       "content-type": "application/json"
     },
     "body": {
-      "preview_id": "p-956034828e48494cbb8f",
-      "context_version": "v2.14.16.9ba25ee62ade082675f8a998",
-      "expires_at": "2026-11-25T13:37:23.791139+00:00",
+      "preview_id": "p-0324f46f91d44c1198b5",
+      "context_version": "v2.14.16.3c613ee5b210eae4a823a06f",
+      "expires_at": "2026-11-25T14:32:49.270940+00:00",
       "can_commit": true,
       "kind": "set_report_disposition",
       "counts": {

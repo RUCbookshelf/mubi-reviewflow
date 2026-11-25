@@ -3,7 +3,7 @@
   "action": "set-source-type-team-b-ris",
   "request": {
     "method": "PUT",
-    "path": "/api/tasks/场景08成员只读冲突team-5142/sources/65c6db2d-f384-5d92-a895-edac3e34469c",
+    "path": "/api/tasks/场景08成员只读冲突team-演示-7e63/sources/65c6db2d-f384-5d92-a895-edac3e34469c",
     "query": {},
     "headers": {},
     "body": {
