@@ -1,0 +1,124 @@
+# 验收矩阵条目 -> 用例 对照表（自动扫描测试文件里的验收编号；供抽查，不是验收结论）
+
+[I01] 1
+    test_irl_identity_occurrences.py::test_same_doi_same_report_one_screen_item @ int
+[I02] 4
+    test_irl_cross_stage.py::test_i02_i04_l01_order_independent @ int
+    test_irl_entry_unification.py::test_e2_same_doi_type_conflict_awaits_on_every_entry @ int
+    test_irl_identity_occurrences.py::test_same_doi_same_report_one_screen_item @ int
+    test_irl_identity_occurrences.py::test_same_doi_type_conflict_goes_to_review @ int
+[I03] 4
+    test_irl_entry_unification.py::test_e2_same_doi_type_conflict_awaits_on_every_entry @ int
+    test_irl_entry_unification.py::test_e3_same_title_author_year_type_conflict_awaits_on_every_entry @ int
+    test_irl_identity_occurrences.py::test_same_doi_type_conflict_goes_to_review @ int
+    test_irl_identity_occurrences.py::test_sequential_thesis_journal_not_merged @ int
+[I04] 5
+    test_irl_cross_stage.py::test_i02_i04_l01_order_independent @ int
+    test_irl_cross_stage.py::test_retry_same_import_is_idempotent @ int
+    test_irl_identity_occurrences.py::test_reimport_idempotent_counts @ int
+    test_irl_identity_occurrences.py::test_reverse_order_and_batch_same_disposition @ int
+    test_irl_identity_occurrences.py::test_sequential_thesis_journal_not_merged @ int
+[I05] 2
+    test_irl_identity_occurrences.py::test_reimport_idempotent_counts @ int
+    test_irl_identity_occurrences.py::test_weak_similarity_and_shared_identifier_are_candidates @ int
+[I06] 0
+[I07] 2
+    test_irl_identity_occurrences.py::test_confirmed_different_not_overwritten_by_reimport_or_ai @ int
+    test_irl_identity_occurrences.py::test_weak_similarity_stays_legacy_title_candidate @ int
+[C01] 2
+    test_irl_corrections_commands.py::test_preview_withdraw_and_restore_unactivated @ int
+    test_irl_corrections_commands.py::test_replace_staged_hold @ int
+[C02] 6
+    test_irl_corrections_commands.py::test_replace_staged_hold @ int
+    test_irl_corrections_commands.py::test_withdraw_last_source @ int
+    test_irl_corrections_commands.py::test_withdraw_one_source_keeps_shared_report @ int
+    test_irl_cross_stage.py::test_c02_c03_p02_keep_other_source_and_manual_fields @ int
+    test_irl_field_provenance.py::test_t2c_withdraw_preview_statement_count_is_linear @ int
+    test_irl_field_provenance.py::test_t3_worked_example_combo @ int
+[C03] 5
+    test_irl_corrections_commands.py::test_field_provenance_preserved_after_withdraw @ int
+    test_irl_corrections_commands.py::test_withdraw_last_source @ int
+    test_irl_cross_stage.py::test_c02_c03_p02_keep_other_source_and_manual_fields @ int
+    test_irl_field_provenance.py::test_t2c_withdraw_preview_statement_count_is_linear @ int
+    test_irl_field_provenance.py::test_t3_worked_example_combo @ int
+[C04] 3
+    test_irl_corrections_team.py::test_member_write_after_preview_blocks_commit @ int
+    test_irl_cross_stage.py::test_c02_c03_p02_keep_other_source_and_manual_fields @ int
+    test_irl_cross_stage.py::test_c04_c05_c06_stale_preview_then_replay @ int
+[C05] 4
+    test_irl_corrections_commands.py::test_field_provenance_preserved_after_withdraw @ int
+    test_irl_corrections_commands.py::test_split_historical_merge_with_original_rows @ int
+    test_irl_corrections_commands.py::test_split_without_original_uses_recovery_occurrence @ int
+    test_irl_cross_stage.py::test_c04_c05_c06_stale_preview_then_replay @ int
+[C06] 7
+    test_irl_corrections_commands.py::test_cleanup_interrupted_then_retry @ int
+    test_irl_corrections_commands.py::test_idempotent_replay_returns_same_receipt @ int
+    test_irl_corrections_commands.py::test_original_already_missing_reports_410 @ int
+    test_irl_corrections_commands.py::test_stale_preview_after_write @ int
+    test_irl_corrections_team.py::test_member_retry_same_key_one_receipt @ int
+    test_irl_corrections_team.py::test_member_write_after_preview_blocks_commit @ int
+    test_irl_cross_stage.py::test_c04_c05_c06_stale_preview_then_replay @ int
+[C07] 5
+    test_irl_corrections_commands.py::test_original_already_missing_reports_410 @ int
+    test_irl_corrections_commands.py::test_purge_original_and_purge_withdrawn_scopes @ int
+    test_irl_corrections_commands.py::test_split_without_original_uses_recovery_occurrence @ int
+    test_irl_corrections_team.py::test_member_cannot_commit_owner_preview @ int
+    test_irl_corrections_team.py::test_owner_only_purge @ int
+[S01] 2
+    test_irl_cross_stage.py::test_s01_s02_p06_unresolved_blocks_final @ int
+    test_irl_report_state.py::test_archive_decrements_sought_and_not_retrieved_together @ int
+[S02] 1
+    test_irl_cross_stage.py::test_s01_s02_p06_unresolved_blocks_final @ int
+[L01] 4
+    test_irl_common_counts.py::test_r2_substudy_real_semantics_then_two_studies @ int
+    test_irl_cross_stage.py::test_i02_i04_l01_order_independent @ int
+    test_irl_study_commands.py::test_read_paths_tolerate_missing_tables @ int
+    test_irl_study_links.py::test_l01_two_reports_one_study @ int
+[L02] 4
+    test_irl_analysis_guard.py::test_seam_same_report_two_studies_blocks_without_declaration @ int
+    test_irl_cross_stage_outputs.py::test_effect_conflict_revised_synthesis_and_previous_versions @ int
+    test_irl_report_state.py::test_l02_unique_kept_conflict_not_double_counted @ int
+    test_irl_report_state.py::test_l05_http_409_same_report_cross_study @ int
+[L03] 2
+    test_irl_report_state.py::test_attempt_date_rejects_non_date @ int
+    test_irl_report_state.py::test_l03_companion_persists_and_study_retained @ int
+[L04] 6
+    test_irl_analysis_guard.py::test_seam_same_report_two_studies_blocks_without_declaration @ int
+    test_irl_common_counts.py::test_r2_substudy_real_semantics_then_two_studies @ int
+    test_irl_cross_stage_outputs.py::test_effect_conflict_revised_synthesis_and_previous_versions @ int
+    test_irl_study_commands.py::test_read_paths_tolerate_missing_tables @ int
+    test_irl_study_links.py::test_l01_two_reports_one_study @ int
+    test_irl_study_links.py::test_l04_one_report_two_studies_then_remove_one @ int
+[L05] 2
+    test_irl_analysis_guard.py::test_seam_same_report_two_studies_blocks_without_declaration @ int
+    test_irl_report_state.py::test_l03_companion_requires_primary_and_reason @ int
+[L06] 1
+    test_irl_study_commands.py::test_l04b_no_data_copied_on_merge @ int
+[L07] 4
+    test_irl_cross_stage_outputs.py::test_effect_conflict_revised_synthesis_and_previous_versions @ int
+    test_irl_report_state.py::test_l02_unique_kept_conflict_not_double_counted @ int
+    test_irl_report_state.py::test_l07_retrieval_change_marks_run_requires_review @ int
+    test_irl_study_commands.py::test_l06_conflicts_surface_not_folded @ int
+[P01] 1
+    test_irl_prisma_reconcile.py::test_identified_export_parsed_dedup_chain @ int
+[P02] 5
+    test_irl_cross_stage.py::test_c02_c03_p02_default_path_keeps_report @ int
+    test_irl_cross_stage.py::test_c02_c03_p02_keep_other_source_and_manual_fields @ int
+    test_irl_field_provenance.py::test_t2c_withdraw_preview_statement_count_is_linear @ int
+    test_irl_field_provenance.py::test_t3_worked_example_combo @ int
+    test_irl_prisma_reconcile.py::test_duplicate_source_withdrawal_revises_identification @ int
+[P03] 1
+    test_irl_prisma_reconcile.py::test_registry_mix_and_unknown_null @ int
+[P04] 2
+    test_irl_cross_stage_outputs.py::test_update_review_package_roundtrip_matches_outputs @ int
+    test_irl_prisma_reconcile.py::test_update_review_counts_new_report_not_new_study @ int
+[P05] 2
+    test_irl_cross_stage_outputs.py::test_table_rows_equal_included_reports_and_manuscript @ int
+    test_irl_cross_stage_outputs.py::test_update_review_package_roundtrip_matches_outputs @ int
+[P06] 2
+    test_irl_cross_stage.py::test_s01_s02_p06_unresolved_blocks_final @ int
+    test_irl_prisma_reconcile.py::test_unresolved_grouping_is_not_confirmed_zero @ int
+[P07] 1
+    test_irl_cross_stage_outputs.py::test_dta_template_save_and_readback_with_counts @ int
+[P08] 1
+    test_irl_cross_stage_outputs.py::test_update_review_package_roundtrip_matches_outputs @ int
