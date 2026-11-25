@@ -12,7 +12,11 @@
   ``conflict_fields`` / ``match_policy_version`` 三列，以及
   ``workflow_import_identity_events``（每次身份判定与人工确认的持久依据）。
 * v13 ``workflow_record_provenance``（record 级来路状态）与
-  ``workflow_field_provenance``（字段级来路，B2 起写入；B1 只建表）。
+  ``workflow_field_provenance``（字段级来路；v13 只建表，写入自 T1-G 起由
+  ``coscreen.review_field_provenance`` 在导入各收口点与撤回 / 恢复命令里完成）。
+* v19 ``workflow_field_provenance`` 补三列：``needs_review``（该字段当前是否
+  待核）、``rechecked_at``（待核被来源确认而清除的时刻，空 = 没发生过）、
+  ``flagged_by``（写入待核标记的那次更正的操作号）。
 
 ``file_id``/``search_run_id`` 放在同主键的旁表而不是给 ``workflow_import_files``
 加列：该表在既有测试与 ``copy_prepared`` 中大量使用位置 INSERT，加列会令
@@ -40,11 +44,13 @@ from coscreen.dedup import (
 )
 
 #: 已占用版本（``workflow_migrations`` 全仓唯一）：10 occurrences、11 identity、
-#: 13 provenance。12/14–19 属 B2–B4（见 DESIGN §9.1）。
+#: 13 provenance、19 字段来源补列。12/14–18 属 B2–B4（见 DESIGN §9.1）。
 OCCURRENCE_VERSION = 10
 IDENTITY_VERSION = 11
 PROVENANCE_VERSION = 13
-VERSIONS = (OCCURRENCE_VERSION, IDENTITY_VERSION, PROVENANCE_VERSION)
+FIELD_PROVENANCE_VERSION = 19
+VERSIONS = (OCCURRENCE_VERSION, IDENTITY_VERSION, PROVENANCE_VERSION,
+            FIELD_PROVENANCE_VERSION)
 
 #: 身份准则版本：随判定口径变化递增；每次判定与人工确认都持久化本值。
 IDENTITY_POLICY_VERSION = 1
@@ -222,11 +228,36 @@ def _apply_v13(conn: sqlite3.Connection) -> None:
             ON CONFLICT(record_id) DO NOTHING''', (row[0], status, IDENTITY_POLICY_VERSION, stamp))
 
 
+def _apply_v19(conn: sqlite3.Connection) -> None:
+    """v19：``workflow_field_provenance`` 补三列（缺列才加，二跑零写入）。
+
+    这张表在已发布版本里只有 v13 的四列；``needs_review``/``flagged_by`` 都用
+    ``NOT NULL DEFAULT``（旧行为「未提供来源」），``rechecked_at`` 空串表示
+    「没发生过」。表不存在（v13 未跑）时什么都不做——``ALTER TABLE`` 会抛错，
+    而这种情况只可能出现在迁移链被破坏的库上，交由调用方报错。
+    """
+    columns = {row[1] for row in conn.execute(
+        'PRAGMA table_info(workflow_field_provenance)')}
+    if not columns:
+        return
+    if 'needs_review' not in columns:
+        conn.execute('ALTER TABLE workflow_field_provenance '
+                     'ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0')
+    if 'rechecked_at' not in columns:
+        conn.execute("ALTER TABLE workflow_field_provenance "
+                     "ADD COLUMN rechecked_at TEXT NOT NULL DEFAULT ''")
+    if 'flagged_by' not in columns:
+        conn.execute("ALTER TABLE workflow_field_provenance "
+                     "ADD COLUMN flagged_by TEXT NOT NULL DEFAULT ''")
+
+
 _APPLIERS = {OCCURRENCE_VERSION: _apply_v10, IDENTITY_VERSION: _apply_v11,
-             PROVENANCE_VERSION: _apply_v13}
+             PROVENANCE_VERSION: _apply_v13,
+             FIELD_PROVENANCE_VERSION: _apply_v19}
 _BACKUPS = {OCCURRENCE_VERSION: '.pre-irl10-occ.bak',
             IDENTITY_VERSION: '.pre-irl11-identity.bak',
-            PROVENANCE_VERSION: '.pre-irl13-prov.bak'}
+            PROVENANCE_VERSION: '.pre-irl13-prov.bak',
+            FIELD_PROVENANCE_VERSION: '.pre-irl19-fieldprov.bak'}
 
 
 def missing_versions(db: str | Path) -> list[int]:

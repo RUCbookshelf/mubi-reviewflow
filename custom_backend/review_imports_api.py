@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from coscreen import db as db_mod, import_history, import_sources, review_imports as store, review_workflow as workflow
 from coscreen import import_review_undo as review_undo
+from coscreen import review_field_provenance as review_field_prov
 from coscreen.dedup import find_duplicates, find_title_candidate_groups
 from coscreen.models import Article
 
@@ -250,6 +251,9 @@ class ImportRuntime:
                             # review_imports.activate）。
                             activation = self.initial_save(conn, fresh.owner_db, bid, legacy)
                         store.refresh_statuses(conn)
+                        # T1-G / D1-82 §4.3 收口点①：导入结束（含激活）后，在同一
+                        # 事务里按最终文章值为本批来源行刷新字段来源。
+                        review_field_prov.refresh_for_batch(conn, bid)
                         # sec29b（W2 写闸热路径一·导入提交）：条件推进。复用
                         # review_workflow_api.WorkflowRuntime.bump_version——
                         # self.workflow 即 app.state.review_workflow 同一实例，
