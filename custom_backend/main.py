@@ -8766,7 +8766,8 @@ register_criteria_panel_routes(app, require_user, _task_or_404, _task_visible_to
 from custom_backend.task_package_api import register_task_package_routes
 register_task_package_routes(app, require_user, _task_or_404, _task_visible_to,
                              _server_mode, DATA_DIR, _UPLOAD_SIZE_RULES,
-                             _prepare_invited_member_storage=_prepare_invited_member_storage)
+                             _prepare_invited_member_storage=_prepare_invited_member_storage,
+                             task_lock=app.state.review_workflow.lock)
 
 # 2.1.5 W7：表生成（Table 1 / SoF）——只读装配 + 文件流导出；纳入过滤/字段
 # 勾选/排序与 docx 排版在本模块，编码值单一事实源 = coscreen.export.coding_matrix_table。

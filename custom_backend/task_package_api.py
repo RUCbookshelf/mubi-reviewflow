@@ -77,7 +77,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -895,7 +895,8 @@ def _relativize_snapshot_fulltexts(snapshot: Path, info: Any, data_dir: str | Pa
 
 
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
-                             workdir: Path, include_search: bool = True) -> dict[str, Any]:
+                             workdir: Path, include_search: bool,
+                             snapshot_lock: AbstractContextManager[Any]) -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
@@ -947,29 +948,32 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
             backup_status = search_package.backup_status(search_snapshot, search_backup)
         except ValueError as exc:
             raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
-    for db_file in info.db_files:
-        source_slug = db_file.stem
-        snapshot = _snapshot_sqlite(
-            db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
-        # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
-        # 尺寸在改写后重读）。
-        _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
-        sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+    # Team workflow writes can span several databases. Keep their copies under
+    # the same task lock and release it before collecting PDFs or building the ZIP.
+    with snapshot_lock:
+        for db_file in info.db_files:
+            source_slug = db_file.stem
+            snapshot = _snapshot_sqlite(
+                db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
+            # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
+            # 尺寸在改写后重读）。
+            _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
+            sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
 
-    collab = _collaboration_store(info)
-    if collab.is_file():
-        snapshot = _snapshot_sqlite(
-            collab, workdir, "collaboration.db", allowed_roots=task_roots)
-        sources.append({"arcname": "collaboration.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        collab = _collaboration_store(info)
+        if collab.is_file():
+            snapshot = _snapshot_sqlite(
+                collab, workdir, "collaboration.db", allowed_roots=task_roots)
+            sources.append({"arcname": "collaboration.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
 
-    history = info.dir / "import_history.sqlite3"
-    if history.is_file():
-        snapshot = _snapshot_sqlite(
-            history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
-        sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        history = info.dir / "import_history.sqlite3"
+        if history.is_file():
+            snapshot = _snapshot_sqlite(
+                history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
+            sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
+                            "size": snapshot.stat().st_size})
 
     pdf_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -1012,11 +1016,11 @@ def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPack
 
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
-                       workdir: Path, include_search: bool = True) -> tuple[Path, dict[str, Any]]:
+                       workdir: Path, include_search: bool,
+                       snapshot_lock: AbstractContextManager[Any]) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
-    collected = (_collect_package_sources(info, data_dir, include_pdfs, workdir)
-                 if include_search else
-                 _collect_package_sources(info, data_dir, include_pdfs, workdir, False))
+    collected = _collect_package_sources(
+        info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
         raise _package_limit_error(collected["total_bytes"], pdf_bytes,
@@ -1096,14 +1100,13 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
 
 
 def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
-                       include_search: bool = True
+                       include_search: bool, snapshot_lock: AbstractContextManager[Any],
                        ) -> dict[str, Any]:
     """导出前体检：不生成 zip，只算成员与体积（SQLite 快照落临时目录后删除）。"""
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
-        collected = (_collect_package_sources(info, data_dir, include_pdfs, workdir)
-                     if include_search else
-                     _collect_package_sources(info, data_dir, include_pdfs, workdir, False))
+        collected = _collect_package_sources(
+            info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
@@ -2801,7 +2804,9 @@ def register_task_package_routes(
     server_mode: Callable[[], bool] | None = None,
     data_dir: str | Path = "data",
     upload_rules: list | None = None,
-    *, _prepare_invited_member_storage: Callable[[Any, dict], dict],
+    *,
+    _prepare_invited_member_storage: Callable[[Any, dict], dict],
+    task_lock: Callable[[str], AbstractContextManager[Any]],
 ) -> None:
     """在 ``app`` 上注册 W5 端点（main.py 注册区一行调用）。"""
 
@@ -2961,7 +2966,7 @@ def register_task_package_routes(
         _acquire_package_op_lock_or_409()
         try:
             return await _run_or_error(_package_inventory, info, data_dir,
-                                       include_pdfs, include_search)
+                                       include_pdfs, include_search, task_lock(info.task_id))
         finally:
             _PACKAGE_OP_LOCK.release()
 
@@ -2978,7 +2983,7 @@ def register_task_package_routes(
             workdir = Path(tempfile.mkdtemp(prefix="rf-package-export-"))
             try:
                 zip_path, summary = _build_package_zip(
-                    info, data_dir, include_pdfs, workdir, include_search)
+                    info, data_dir, include_pdfs, workdir, include_search, task_lock(info.task_id))
             except Exception:
                 shutil.rmtree(workdir, ignore_errors=True)
                 raise

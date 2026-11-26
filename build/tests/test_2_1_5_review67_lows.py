@@ -17,7 +17,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -593,7 +593,7 @@ class PackageExportStreamGateTests(unittest.TestCase):
         grown = workdir / "grown.bin"
         grown.write_bytes(b"x" * 600)
 
-        def fake_collect(info, data_dir, include_pdfs, workdir_):
+        def fake_collect(info, data_dir, include_pdfs, workdir_, include_search, snapshot_lock):
             return {
                 "sources": [
                     {"arcname": "a.bin", "path": grown, "size": 300},   # stat 期 300
@@ -607,7 +607,7 @@ class PackageExportStreamGateTests(unittest.TestCase):
         with mock.patch.object(tp, "_collect_package_sources", fake_collect), \
                 mock.patch.object(tp, "MAX_PACKAGE_BYTES", 1000):
             with self.assertRaises(tp.TaskPackageError) as caught:
-                tp._build_package_zip(info, "unused", True, workdir)
+                tp._build_package_zip(info, "unused", True, workdir, True, nullcontext())
         self.assertEqual(caught.exception.code, "package_too_large")
         self.assertEqual(caught.exception.params["limit_bytes"], 1000)
         self.assertEqual(caught.exception.params["total_bytes"], 1200,

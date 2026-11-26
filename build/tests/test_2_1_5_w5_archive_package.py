@@ -2501,6 +2501,39 @@ class Sec29PreflightMutexPins(_ApiBase):
     （rf-package-preflight-* 工作目录可落满 2GB）与导入体检上传暂存
     （rf-package-upload-*，2GB + 全成员双遍哈希）同样是磁盘/CPU 大占用。"""
 
+    def test_package_snapshots_hold_the_workflow_write_lock(self):
+        self.new_task()
+        runtime = self.client.app.state.review_workflow
+        lock = runtime.lock(self.task)
+        original = task_package_api._snapshot_sqlite
+
+        for method, route in (("GET", "preflight"), ("POST", "export")):
+            with self.subTest(route=route):
+                probes = []
+
+                def probe_lock():
+                    acquired = lock.acquire(blocking=False)
+                    probes.append(acquired)
+                    if acquired:
+                        lock.release()
+
+                def snapshot_under_probe(*args, **kwargs):
+                    observer = threading.Thread(target=probe_lock)
+                    observer.start()
+                    observer.join(timeout=5)
+                    self.assertFalse(observer.is_alive())
+                    return original(*args, **kwargs)
+
+                with mock.patch.object(task_package_api, "_snapshot_sqlite", snapshot_under_probe):
+                    response = self.client.request(
+                        method, f"/api/tasks/{self.task}/package/{route}", headers=self.auth())
+
+                self.assertEqual(response.status_code, 200)
+                self.assertGreaterEqual(len(probes), 2)
+                self.assertFalse(any(probes), probes)
+                self.assertTrue(lock.acquire(blocking=False))
+                lock.release()
+
     def test_both_preflights_409_while_operation_in_flight(self):
         self.new_task()
         lock = task_package_api._PACKAGE_OP_LOCK
