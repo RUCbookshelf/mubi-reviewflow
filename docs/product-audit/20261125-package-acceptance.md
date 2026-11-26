@@ -145,3 +145,9 @@ Windows 成品在 `E:/r25w395/build/Output/ReviewFlow-Setup-x64.exe`。Linux 成
 | Linux x64 | 157,268,472 | `521d845bbcaf109ef15cb3c993d14b65ee2d7a78bc1702cab1a10ae6a5778a75` | 标准脚本重新冻结。断网成品和缺少系统 Cairo 的栅格化检查通过。 |
 
 两份成品都通过旧搜索状态迁移、草稿新增编辑、快照、带检索的第 2 版包、显式省略检索的第 1 版包和实际恢复。两种恢复都关闭自动检查。Windows 的直接解包验收和 Linux 的断网验证使用相同的搜索工作流。两个成品基于 `f56b066`，之后的 `e36048f` 只调整界面文案和说明。干净 Windows 图形安装、卸载和 Apple Silicon 原生验收待测。日志见 `out/product-audit/resumed-20261125/windows-f56/` 和 `linux-f56b066/`。
+
+## `c8cfb8d` Linux 数值模块裁剪成品
+
+标准脚本从 `c8cfb8d` 源码归档构建 Linux x64 AppImage。成品 147,261,944 字节，SHA-256 为 `67bfbe0de60dc03f4339da97fb9b47b261d0b7ef0165dd851dd04d362e93f224`。比 `f56b066` 基线小 10,006,528 字节（6.36%）。从两份成品抽取的冻结档案核对通过，裁剪了 SciPy、scikit-learn 和 statsmodels 的 1,136 个测试模块，保留两个明确要求保留的模块。共同条目的类型、长度和摘要一致。
+
+离线容器重新通过无系统 Cairo 时的栅格化、启动、事件流、导入与去重、筛选、学习排序、PDF、效应量、DOCX、PPTX、轨迹 PNG 以及旧版和现版任务包恢复。PM 与 HKSJ、Egger 和 SVM 的 JSON 结果与独立基线相同。成品在 `D:/rf-audit-validation-20261126/linux-c8cfb8d/ReviewFlow-x86_64.AppImage`。日志、脚本与归档摘要在 `out/product-audit/resumed-20261126/linux-c8cfb8d/`。
