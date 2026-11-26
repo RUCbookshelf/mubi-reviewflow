@@ -572,7 +572,8 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
     - **U5-P2**：本进程持锁（后端请求期任务锁）且规范名在途计数 >1 时同样
       拒绝——DELETE 请求自身占 1，>1 说明还有导入/分析等操作在跑。计数钩子
       由 ``register_inflight_counter`` 注册（custom_backend 中间件）；未注册
-      （CLI/测试直调）时保持旧行为（本进程持锁不算占用）。
+      （CLI/测试直调）时保持旧行为（本进程持锁不算占用）。锁文件暂不可读时，
+      仍可按当前进程登记的同一路径识别本进程持锁。
     """
     info = find_task(task_id, data_dir)
     if info is None:
@@ -587,7 +588,9 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
         raise ValueError(
             f"任务正被其他窗口使用（PID {holder.get('pid')}），请先关闭后再删除。"
         )
-    if holder and holder.get("pid") == os.getpid():
+    pid = os.getpid()
+    local_owner = holder.get("pid") if holder else _HELD_LOCKS.get(lock_path)
+    if local_owner == pid:
         inflight = 0
         if _inflight_requests is not None:
             try:  # 计数钩子异常不阻断删除（退回旧行为：仅本请求持锁）

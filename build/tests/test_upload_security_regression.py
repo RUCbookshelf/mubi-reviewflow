@@ -111,6 +111,21 @@ class UploadSecurityTests(unittest.TestCase):
     def _task_locks(self):
         return sorted(p.name for p in self.info.dir.glob("*.lock"))
 
+    def test_direct_delete_checks_local_writes_when_lock_metadata_is_unreadable(self):
+        from unittest import mock
+
+        lock = tasks_mod.acquire_task_lock(self.task, backend_main.DATA_DIR)
+        self.assertIsNotNone(lock)
+        TaskLockMiddleware._held[self.task] = [2, lock, 2]
+        try:
+            with mock.patch.object(tasks_mod, "lock_holder", return_value=None):
+                with self.assertRaisesRegex(ValueError, "任务有操作进行中"):
+                    tasks_mod.delete_task(self.task, backend_main.DATA_DIR)
+            self.assertTrue(self.info.dir.is_dir())
+        finally:
+            TaskLockMiddleware._held.pop(self.task, None)
+            tasks_mod.release_task_lock(lock, force=True)
+
     # ------------------------------------------------------------------
     # U5-P1：锁别名——URL 尾点等别名必须命中规范名锁，不得派生第二把锁
     # ------------------------------------------------------------------
