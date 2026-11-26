@@ -231,7 +231,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2494),  # PRISMA 快照响应头中的动态占位符查询
+    ("custom_backend/main.py", 2528),  # PRISMA 快照响应头中的动态占位符查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
