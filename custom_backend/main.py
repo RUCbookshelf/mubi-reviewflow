@@ -2930,17 +2930,34 @@ def collaboration_repair_store(task_id: str, user: dict = Depends(require_user))
 
     授权：协作库不可读时无法核验属主/角色，以参与证据代替
     （_probable_task_participant：task.json 筛选员登记或任务目录内个人库）。
-    库未损坏/任务未启用协作时 409（无可修复对象）。"""
+    未登记的旧团队由负责人原地修复协议登记。其余未损坏的协作库返回 409。"""
     info = _task_or_404(task_id)
     store = _collaboration_store(info)
     corrupt = False
     try:
-        collaboration_mod.get_owner(store, task_id=info.task_id)
+        owner = collaboration_mod.get_owner(store, task_id=info.task_id)
     except collaboration_mod.CollaborationStoreCorruptError:
         corrupt = True
     except collaboration_mod.OwnerUnavailableError:
         raise  # 全局处理器：503 重试语义（锁/暂时读失败）
     if not corrupt:
+        if owner is not None and _task_is_team(info):
+            from custom_backend.team_screening_write import prepare_legacy_team_registration
+            from custom_backend.team_source_lifecycle import verify_repaired_team_protocol
+
+            try:
+                prepared = prepare_legacy_team_registration(app.state.review_workflow, info, user)
+                if (prepared is not None and not prepared["unverified_participants"]
+                        and not prepared["unconfigured_participants"]
+                        and not prepared["unverified_screeners"]):
+                    verified = verify_repaired_team_protocol(app.state.review_workflow, info, user)
+                    prepared["coverage_state"] = verified["coverage_state"]
+            except HTTPException:
+                raise
+            except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+                raise _team_management_http_error(exc) from exc
+            if prepared is not None:
+                return prepared
         raise HTTPException(409, "协作权限库未损坏（或任务未启用协作），无需修复。")
     if not _probable_task_participant(info, user):
         raise HTTPException(403, "仅任务参与者可执行协作库修复。")

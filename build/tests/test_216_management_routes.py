@@ -370,6 +370,58 @@ class ManagementRoutesTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 3. fresh trusted create vs legacy import provenance
     # ------------------------------------------------------------------
+    def test_owner_repairs_legacy_registration_after_member_library_is_restored(self):
+        from coscreen import db, task_collaboration, tasks, team_terminal_registry
+
+        owner = self.users["p18owner"]
+        member = self.users["p18membera"]
+        data_dir = self.main_mod.DATA_DIR
+        info = tasks.create_task("Legacy team " + uuid.uuid4().hex[:8], data_dir=data_dir)
+        store = task_collaboration.shared_store_path(info.dir)
+        task_collaboration.initialize_task_store(
+            info.dir, task_id=info.task_id, owner_user_id=owner["user_id"],
+            owner_username=owner["username"])
+        task_collaboration.grant_role(
+            store, task_id=info.task_id, actor_user_id=owner["user_id"],
+            user_id=member["user_id"], role="coder")
+        with closing(sqlite3.connect(store)) as conn, conn:
+            conn.execute("DROP TABLE collaboration_member_settings")
+            conn.execute("DROP TABLE collaboration_settings")
+        for account in (owner, member):
+            tasks.register_screener(info.task_id, account["username"], data_dir)
+        db.init_db(info.dir / (tasks.slugify_screener(owner["username"]) + ".db"))
+        member_path = info.dir / (tasks.slugify_screener(member["username"]) + ".db")
+        route = f"/api/tasks/{info.task_id}/collaboration"
+        owner_headers = self._auth("p18owner")
+
+        forbidden = self.client.post(route + "/repair", headers=self._auth("p18membera"))
+        self.assertEqual(forbidden.status_code, 403, forbidden.text)
+        pending = self.client.post(route + "/repair", headers=owner_headers)
+        self.assertEqual(pending.status_code, 200, pending.text)
+        self.assertEqual(pending.json()["coverage_state"], "legacy_pending_verification")
+        self.assertEqual(pending.json()["unverified_participants"], [member["user_id"]])
+        self.assertFalse(member_path.exists())
+        instance = self._protocol(store)["task_instance_id"]
+
+        db.init_db(member_path)
+        for account, role in ((owner, "coder"), (member, "reconciler")):
+            changed = self.client.put(
+                route + f"/business-role/{account['user_id']}",
+                headers=owner_headers, json={"business_role": role})
+            self.assertEqual(changed.status_code, 200, changed.text)
+        verified = self.client.post(route + "/repair", headers=owner_headers)
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertEqual(verified.json()["coverage_state"], "legacy_verified")
+        with closing(sqlite3.connect(store)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            header = team_terminal_registry.read_task_discovery_header_on(conn, task_id=info.task_id)
+            self.assertEqual(header.binding.task_instance_id, instance)
+            self.assertEqual(header.coverage_status, "legacy_forward_only")
+            self.assertTrue(header.coverage_evidence["prior_history_unknown"])
+        repeat = self.client.post(route + "/repair", headers=owner_headers)
+        self.assertEqual(repeat.status_code, 409, repeat.text)
+
     def test_fresh_create_and_legacy_import_provenance(self):
         # (a) 夹具任务由真实 create_task 建立：协议行=显式登记的 fresh 来源。
         self.assertIsNotNone(self.created_protocol)

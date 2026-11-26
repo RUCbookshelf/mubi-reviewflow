@@ -848,6 +848,10 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
     2026-11-15 裁定锚）；任一 required 成员 fresh 票面缺席/分歧 → 不是
     一致，不造完成档案（C03 fail-closed）；F2 绑定不完整 → 不伪造。
     """
+    if not any(entry["is_owner"] for entry in roster):
+        # Before the owner's first role choice, the partial roster cannot
+        # establish completion even when its current votes are unanimous.
+        return False
     try:
         persisted = read_seal_on(
             inputs.target_conn, task_instance_id=instance,
@@ -1426,6 +1430,38 @@ def adopt_team_protocol_on(inputs, *, request_id: str,
         "forward_coverage_start": verified.get("adopted_at"),
         "receipt": receipt,
     }
+
+
+def verify_repaired_team_protocol(runtime, info, user: Mapping) -> Mapping:
+    """Start forward coverage after owner repair can verify the whole roster."""
+    from uuid import uuid4
+
+    from custom_backend.team_screening_write import retained_team_write_inputs
+
+    with retained_team_write_inputs(
+            runtime, info, dict(user), target_kind="collab",
+            operation=TeamOperation(name=_MANAGEMENT_OPERATION_NAME,
+                                    stage=_MANAGEMENT_OPERATION_STAGE),
+            item_keys=(_MANAGEMENT_SENTINEL_KEY,)) as inputs:
+        if user["user_id"] != _owner_of(inputs):
+            raise TeamManagementError("not_owner", "only the task owner may verify legacy coverage")
+        instance = inputs.plan.binding.task_instance_id
+        participants = _participants(inputs)
+        roster, _ = _roster_and_required(inputs)
+        if ({entry["user_id"] for entry in participants} != {entry["uid"] for entry in roster}
+                or not set(inputs.ctx.info.screeners).issubset(entry["username"] for entry in roster)):
+            return {"coverage_state": "legacy_pending_verification"}
+        for entry in roster:
+            source = active_source_on(inputs.collab_conn, task_instance_id=instance,
+                                      source_user_id=entry["uid"])
+            expected = _member_path(inputs.ctx.info, entry["username"])
+            if (source is None or expected is None
+                    or resolve_source_identity(task_dir=Path(inputs.ctx.info.dir), source=source)
+                    != expected.resolve(strict=True)):
+                return {"coverage_state": "legacy_pending_verification"}
+        return adopt_team_protocol_on(
+            inputs, request_id=uuid4().hex,
+            request_sha256=seal_sha256({"task_instance_id": instance, "operation": "team_protocol:adopt"}))
 
 
 # ---------------------------------------------------------------------------
