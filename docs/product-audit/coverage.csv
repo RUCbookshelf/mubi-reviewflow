@@ -1845,3 +1845,5 @@ docs/API_REFERENCE.md,2295bc2f03115a8c4742e68376d2168e2a76b72a,28368,candidate@d
 docs/deployment/UBUNTU_SERVER.md,0cb7dd4dbe29f9ed57894324de7491224b0d55ea,55576,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,packaging,source-reviewed,out/product-audit/packaging-reviewed.json
 docs/openapi.json,46b0dbcf37521f364374623f829bda01aadd5e4c,989013,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,root,automated-check,out/product-audit/root-reviewed.json|out/product-audit/syntax-historical-evidence.json
 docs/deployment/UBUNTU_SERVER.md,93d456bbb016cebd8abf2106d8fd3964b0f612a2,57983,candidate@1d794726678647aa36c471b67ea2e3442497d31f,packaging,focused-review,docs/product-audit/findings.md
+coscreen/review_analysis.py,9382344a974e7dd629fa86f3d81d41c9216833bb,45912,candidate@4e86b0bc06f1e250baa0eed99ec0c96715eb476d,science-or-integrations,focused-review,docs/product-audit/findings.md
+build/tests/test_r67_stat_fixes.py,fa1bedf5716b29b5aa4a895d4632e9a3845bc758,20831,candidate@4e86b0bc06f1e250baa0eed99ec0c96715eb476d,packaging-or-validation,focused-review,docs/product-audit/findings.md
