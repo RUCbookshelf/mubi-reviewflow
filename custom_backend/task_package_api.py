@@ -2448,6 +2448,7 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
     from types import SimpleNamespace as _ShimInfo
     from custom_backend import team_source_lifecycle as team_lifecycle
     from custom_backend.appraisal_api import prepare_appraisal_storage_for
+    from coscreen import db as screener_db_mod
     from coscreen import team_terminal_registry as _registry
     from coscreen.team_vote_ledger import library_identity_header_on
 
@@ -2464,8 +2465,18 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
                 "owner_slug": owner_slug}
 
     # -- 1) 属主+成员库 schema 准备（复用产品两步；失败=typed 导入失败） ----
-    # targets[0]=属主（包内缺库时由 _screener_db ensure 按产品原语建）；其余
-    # 为包内实际落盘的成员库（manifest db_members，缺文件者跳过不凭空建库）。
+    # 协议已改绑到本次导入者。导入者可能没有包内个人库，先在尚未发布的
+    # 临时任务目录初始化，避免日常读取入口把它误判为已登记库丢失。
+    owner_db = _contained(task_dir, f"{owner_slug}.db")
+    if not owner_db.exists():
+        try:
+            screener_db_mod.init_db(owner_db)
+        except (OSError, sqlite3.Error) as exc:
+            raise TaskPackageError("import_failed", params={
+                "reason": "team_storage_prepare_failed", "member": owner_slug,
+                "detail": f"{type(exc).__name__}: {exc}"}) from exc
+
+    # 除属主外只准备包内已落盘的库。
     targets: list[str] = [owner_slug]
     seen: set[str] = {owner_slug}
     for slug in member_slugs:
