@@ -363,6 +363,26 @@ class TaskDeletePolicyTests(unittest.TestCase):
         self.assertFalse(old2.exists(), "31 天前条目应在 POST /api/tasks 触点被清")
         self.assertTrue(fresh.is_dir())
 
+    def test_nail6a_get_sends_task_list_before_sweeping(self):
+        delivery = []
+
+        async def observe_response(scope, receive, send):
+            async def tracked_send(message):
+                await send(message)
+                if message["type"] == "http.response.body" and not message.get("more_body"):
+                    delivery.append("response")
+
+            await app(scope, receive, tracked_send)
+
+        client = TestClient(observe_response)
+        self.addCleanup(client.close)
+        with mock.patch.object(backend_main, "_sweep_trash_logged",
+                               side_effect=lambda: delivery.append("sweep")):
+            response = client.get("/api/tasks", headers=self.auth())
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(delivery, ["response", "sweep"])
+
     def test_nail6b_sweep_ttl0_disables_auto_cleanup(self):
         expired = _fabricate_trash_entry(datetime.now() - timedelta(days=400),
                                          "ttl0-" + self._testMethodName)

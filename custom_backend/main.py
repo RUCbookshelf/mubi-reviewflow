@@ -52,7 +52,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -2518,7 +2518,9 @@ def _task_payload(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> 
 
 @app.get("/api/tasks")
 def list_all_tasks(
-    include_archived: bool = False, user: dict = Depends(require_user)
+    background_tasks: BackgroundTasks,
+    include_archived: bool = False,
+    user: dict = Depends(require_user),
 ) -> dict:
     # R6-S2（评审三轮）：列表读打开**所有**任务的 task.json（出货前端每 30s
     # 轮询 loadTasks），且不在 /api/tasks/{id}/** 的任务锁中间件计数内——
@@ -2567,8 +2569,8 @@ def list_all_tasks(
     finally:
         if entered:
             TaskLockMiddleware.exit_list_read()
-    # F2 触点之一：列表读出口惰性清扫回收站（结果只进日志，响应形状不变）。
-    _sweep_trash_logged()
+    # F2 触点之一：发出任务列表后清扫过期回收站条目。
+    background_tasks.add_task(_sweep_trash_logged)
     return payload
 
 
