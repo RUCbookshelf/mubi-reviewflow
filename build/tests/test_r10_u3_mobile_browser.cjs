@@ -2,8 +2,8 @@
 /* r10-u3 移动端泳道 —— 真实浏览器行为测试（Playwright · 隔离实例 · 窄视口）。
  *
  * 运行（由 build/tests/test_r10_u3_mobile_gate.py 起停实例后驱动；也可手工）：
- *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   REVIEWFLOW_PLAYWRIGHT=playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=/path/to/installed/browsers \
  *   REVIEWFLOW_R10U3_URL=http://127.0.0.1:<port> \
  *   node build/tests/test_r10_u3_mobile_browser.cjs        （exit 0 = 全部通过）
  *
@@ -103,7 +103,8 @@ async function token() {
 
 (async () => {
   const authToken = await token();
-  const browser = await chromium.launch({ headless: true });
+  const executablePath = process.env.REVIEWFLOW_CHROMIUM_EXECUTABLE || undefined;
+  const browser = await chromium.launch({ headless: true, executablePath });
   let checks = 0;
   const check = async (name, fn) => {
     try { await fn(); checks++; console.log('PASS', name); }

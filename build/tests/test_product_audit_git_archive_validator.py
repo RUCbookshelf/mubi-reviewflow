@@ -1,4 +1,5 @@
 """Git-free archive and normal checkout validation remain equally strict."""
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,7 +30,7 @@ def tree(tmp_path):
 
 def run_validator(tree):
     return subprocess.run([NODE, str(tree / 'build/validate_team_prisma_static.js')],
-                          cwd=tree, capture_output=True, text=True, timeout=30)
+                          cwd=tree, env=os.environ.copy(), capture_output=True, text=True, timeout=30)
 
 
 def test_archive_fallback_has_no_git_help_and_still_rejects_bad_source(tree):
@@ -45,7 +46,7 @@ def test_archive_fallback_has_no_git_help_and_still_rejects_bad_source(tree):
 
 def test_checkout_changed_and_untracked_files_remain_validated(tree):
     def git(*args):
-        subprocess.run([GIT, *args], cwd=tree, check=True, capture_output=True, text=True, timeout=30)
+        subprocess.run([GIT, *args], cwd=tree, env=os.environ.copy(), check=True, capture_output=True, text=True, timeout=30)
 
     tracked = tree / 'custom_frontend/changed.js'
     tracked.write_text('const valid = 1;\n', encoding='utf-8')
