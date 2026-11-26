@@ -310,6 +310,47 @@ BOUNDED = {
 }
 
 
+@pytest.mark.skipif(os.name == "nt" or BASH is None, reason="POSIX server launcher requires Bash")
+@pytest.mark.parametrize(("worker_args", "allowed"), [
+    ((), True),
+    (("--workers", "1"), True),
+    (("--workers=1",), True),
+    (("--workers", "+01"), True),
+    (("--workers", "2"), False),
+    (("--workers=2",), False),
+    (("--workers=0",), False),
+    (("--workers",), False),
+])
+def test_server_launcher_accepts_only_one_worker(tmp_path, worker_args, allowed):
+    launcher = tmp_path / "custom_backend" / "start.sh"
+    launcher.parent.mkdir()
+    launcher.write_bytes((REPO / "custom_backend" / "start.sh").read_bytes())
+    bin_dir = tmp_path / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name, content in {
+        "python": "exit 0",
+        "pip": "echo pip-invoked",
+        "uvicorn": "printf '%s\\n' \"$@\"",
+    }.items():
+        stub = bin_dir / name
+        stub.write_text(f"#!/bin/bash\n{content}\n", encoding="utf-8")
+        stub.chmod(0o700)
+
+    result = subprocess.run(
+        [BASH, str(launcher), "--port", "9292", *worker_args],
+        env={**os.environ, "WEB_CONCURRENCY": "4"}, capture_output=True,
+        encoding="utf-8", timeout=10, check=False,
+    )
+    if allowed:
+        assert result.returncode == 0, result.stderr
+        assert "--workers\n1\n" in result.stdout
+        assert "--port\n9292\n" in result.stdout
+    else:
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "--workers 1" in result.stderr
+        assert result.stdout == ""
+
+
 @pytest.mark.parametrize("script_name", ["build_linux.sh", "build_macos.sh"])
 def test_f1_2_directly_installed_build_tools_are_version_bounded(script_name):
     text = (REPO / "build" / script_name).read_text(encoding="utf-8")
