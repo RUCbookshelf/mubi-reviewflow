@@ -47,6 +47,7 @@ import tempfile
 import threading
 import traceback
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -8025,15 +8026,18 @@ def fulltext_pdf(task_id: str, zotero_key: str, screener: str | None = None,
     meta = get_fulltext(db, zotero_key)
     if meta is None:
         raise _bad("该文献尚未上传 PDF。", 404)
-    resolved = Path(meta.path).resolve()
+    task_root = info.dir.resolve()
+    stored_path = Path(meta.path)
+    resolved = stored_path.resolve() if stored_path.is_absolute() else tasks_mod.resolve_fulltext_raw(
+        meta.path, db, DATA_DIR, allowed_roots=(task_root,))
     # 终审 #39 r3：全文读取合法根收窄为**仅任务目录**（与 task_package 导出侧
     # 同口径）。旧口径还接受共享平铺池 {data_dir}/pdfs——自造/恶意导入库行
     # 可把行 path 指向池内他人文件，借本端点逐字节读出（r3 实测复现）。
     # 现行写入端（upload/pdf_fetch）都落在 info.dir/pdfs，正常文献不受影响；
     # 存量未迁移平铺池行将得到 404（先迁移到任务目录即恢复，契约已披露）。
-    if not is_within(resolved, info.dir.resolve()):
+    if resolved is None or not is_within(resolved, task_root):
         raise _bad("PDF 文件不存在或已移动。", 404)
-    data = load_pdf_bytes(meta)
+    data = load_pdf_bytes(replace(meta, path=str(resolved)))
     if data is None:
         raise _bad("PDF 文件不存在或已移动。", 404)
     # U5-P6：inline PDF 的文件名同样走「ASCII 回退 + 百分号编码 UTF-8」双写

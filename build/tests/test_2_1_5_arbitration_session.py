@@ -541,12 +541,12 @@ class ArbitrationSessionTests(unittest.TestCase):
         outside = Path(tempfile.mkdtemp(prefix="b1arb_outside_")) / "K1.pdf"
         outside.write_bytes(b"%PDF-1.4\n% outside task dir\n")
         self._put_fulltext_row(self.owner_db, "K1", outside)
-        # 对照腿：任务目录内（真实写入路径）→ 可用
+        # A historical task-relative path still refers to the in-task PDF.
         pdfs_dir = self.info.dir / "pdfs"
         pdfs_dir.mkdir(parents=True, exist_ok=True)
         inside = pdfs_dir / "K2.pdf"
         inside.write_bytes(b"%PDF-1.4\n% inside task dir\n")
-        self._put_fulltext_row(self.owner_db, "K2", inside)
+        self._put_fulltext_row(self.owner_db, "K2", inside.relative_to(self.info.dir))
 
         items = {item["zotero_key"]: item
                  for item in self._open(stage="stage2").json()["items"]}

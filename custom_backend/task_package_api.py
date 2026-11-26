@@ -608,17 +608,8 @@ def _safe_fulltext_path(info: Any, data_dir: str | Path, raw: str, db_file: Path
     :func:`_fulltext_allowed_roots`）——被篡改/恶意导入的库行不能把任意
     本机文件读进导出包。
     """
-    resolved = tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir)
-    if resolved is None:
-        return None
-    actual = Path(resolved).resolve()
-    for root in _fulltext_allowed_roots(info):
-        try:
-            actual.relative_to(root)
-            return actual
-        except ValueError:
-            continue
-    return None
+    return tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir,
+                                          allowed_roots=tuple(_fulltext_allowed_roots(info)))
 
 
 def _fulltext_entries(info: Any, data_dir: str | Path) -> dict[str, dict[str, Any]]:

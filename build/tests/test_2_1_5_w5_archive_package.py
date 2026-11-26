@@ -239,6 +239,22 @@ class _ApiBase(unittest.TestCase):
 
 
 class ArchiveExportPins(_ApiBase):
+    def test_task_relative_pdf_can_be_read_and_archived(self):
+        self.new_task()
+        pdf = self.add_pdf('K01')
+        meta = fulltext_mod.get_fulltext(self.owner_db, 'K01')
+        relative = Path(meta.path).relative_to(self.info.dir.resolve()).as_posix()
+        tasks_mod.set_fulltext_path(self.owner_db, 'K01', relative)
+
+        archive = self.archive()
+        self.assertEqual(archive.status_code, 200, archive.text)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as exported:
+            self.assertEqual(exported.read('K01-Wang-2021.pdf'), pdf)
+
+        opened = self.client.get(f'/api/tasks/{self.task}/fulltext/K01', headers=self.auth())
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual(opened.content, pdf)
+
     def test_two_outlets_share_names_and_summary_headers(self):
         self.new_task()
         self.add_pdf("K01")

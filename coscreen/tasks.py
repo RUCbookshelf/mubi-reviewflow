@@ -1053,21 +1053,29 @@ def set_fulltext_path(db_path: str | Path, zotero_key: str, new_path: str) -> No
 
 
 def resolve_fulltext_raw(
-    raw: str, db_path: str | Path, data_dir: str | Path = "data"
+    raw: str, db_path: str | Path, data_dir: str | Path = "data", *,
+    allowed_roots: tuple[Path, ...] | None = None,
 ) -> Path | None:
     """把 fulltexts.path 的历史取值解析为真实文件路径（找不到返回 None）。
 
     历史行可能是 绝对路径、应用根相对（data/pdfs/x.pdf）或任务目录相对
     （pdfs/x.pdf）：按 应用根 CWD -> data_dir 父目录 -> 数据库父目录 的固定
-    顺序探测，返回第一个存在的候选；全部不存在时返回 None。
+    顺序探测，返回第一个存在的候选。运行中读取可通过 allowed_roots 将候选
+    限定在已解析的任务目录内，迁移仍可探测旧目录。
     """
     p = Path(raw)
-    if p.is_absolute():
+    if p.is_absolute() and allowed_roots is None:
         return p if p.is_file() else None
-    bases = (Path.cwd(), Path(data_dir).resolve().parent, Path(db_path).parent)
+    candidates = (p,) if p.is_absolute() else tuple(base / p for base in (
+        Path.cwd(), Path(data_dir).resolve().parent, Path(db_path).parent))
     seen: set[Path] = set()
-    for base in bases:
-        cand = (base / p).resolve()
+    for candidate in candidates:
+        try:
+            cand = candidate.resolve()
+            if allowed_roots is not None and not any(cand.is_relative_to(root) for root in allowed_roots):
+                continue
+        except (OSError, RuntimeError, ValueError):
+            continue
         if cand in seen:
             continue
         seen.add(cand)
