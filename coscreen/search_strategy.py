@@ -1426,6 +1426,18 @@ def create_strategy(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     return get_strategy(conn, sid)
 
 
+def _preserve_press_target(conn: sqlite3.Connection, strategy_id: int) -> None:
+    # Older unmigrated stores have no PRESS table.
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'search_quality_press_reviews'"
+    ).fetchone() and conn.execute(
+        "SELECT 1 FROM search_quality_press_reviews WHERE strategy_id = ? LIMIT 1",
+        (int(strategy_id),)
+    ).fetchone():
+        raise SearchStrategyError("strategy_has_press_review", id=int(strategy_id))
+
+
 def update_draft(conn: sqlite3.Connection, strategy_id: int,
                  data: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
     """编辑草稿（仅 draft；每个可选字段一条常量 SQL，无动态拼装）。"""
@@ -1437,19 +1449,21 @@ def update_draft(conn: sqlite3.Connection, strategy_id: int,
             if current["status"] != "draft":
                 raise SearchStrategyError("strategy_not_draft",
                                           status=current["status"])
+            database = (_clean_database(data["database"])
+                        if "database" in data else current["database"])
+            query = (_clean_query(data["query_text"])
+                     if "query_text" in data else current["query_text"])
+            if database != current["database"] or query != current["query_text"]:
+                _preserve_press_target(conn, strategy_id)
             if "title" in data:
                 conn.execute(
                     "UPDATE search_strategies SET title = ?, updated_at = ? WHERE id = ?",
                     (_clean_title(data.get("title")), now, int(strategy_id)))
-            database = current["database"]
             if "database" in data:
-                database = _clean_database(data.get("database"))
                 conn.execute(
                     "UPDATE search_strategies SET database = ?, updated_at = ? WHERE id = ?",
                     (database, now, int(strategy_id)))
-            query = current["query_text"]
             if "query_text" in data:
-                query = _clean_query(data.get("query_text"))
                 conn.execute(
                     "UPDATE search_strategies SET query_text = ?, updated_at = ? WHERE id = ?",
                     (query, now, int(strategy_id)))
@@ -1579,6 +1593,7 @@ def delete_draft(conn: sqlite3.Connection, strategy_id: int) -> None:
             if current["status"] != "draft":
                 raise SearchStrategyError("final_not_deletable",
                                           status=current["status"])
+            _preserve_press_target(conn, strategy_id)
             conn.execute("DELETE FROM search_strategies WHERE id = ? AND status = 'draft'",
                          (int(strategy_id),))
             _commit(conn)

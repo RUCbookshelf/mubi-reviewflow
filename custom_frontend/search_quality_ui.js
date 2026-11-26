@@ -44,7 +44,7 @@
           const data = await ctx.fetch(endpoint(path, {...params, cursor: append ? cursor : null}));
           return {data, append};
         } catch (error) {
-          if (!append || error.code !== 'stale_cursor') throw error;
+          if (!append || error.errorCode !== 'stale_cursor') throw error;
           return {data: await ctx.fetch(endpoint(path, params)), append: false, refreshed: true};
         }
       }, ({data, append, refreshed}) => {

@@ -32,6 +32,7 @@
     '#rfSearchStrategy .rf-strategy-field[hidden]{display:none}',
     '#rfSearchStrategy .rf-strategy-field>span{font-size:.8rem;color:var(--muted)}',
     '#rfSearchStrategy .rf-strategy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px 12px;margin:8px 0}',
+    '#rfSearchStrategy .rf-strategy-fields[hidden]{display:none}',
     '#rfSearchStrategy .rf-strategy-card{margin:8px 0;padding:12px;background:var(--bg);min-width:0;overflow-wrap:anywhere}',
     '#rfSearchStrategy .rf-strategy-card:hover{box-shadow:none}',
     '#rfSearchStrategy .rf-strategy-card pre{margin:8px 0;font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere}',
@@ -41,6 +42,10 @@
     '#rfSearchStrategy .rf-quality-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere}',
     '#rfSearchStrategy .rf-quality-workspace form>.row{margin-block:8px}',
     '#rfSearchStrategy .rf-quality-workspace .input{width:100%;min-width:0}',
+    '#rfSearchStrategy .rf-press-query{padding-inline-start:2.75em}',
+    '#rfSearchStrategy .rf-press-query li{white-space:pre-wrap;overflow-wrap:anywhere;padding-inline-start:.35em}',
+    '#rfSearchStrategy .rf-press-query li[data-selected]{background:var(--primary-light);color:var(--primary-dark)}',
+    '#rfSearchStrategy .rf-press-inline{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
     '#rfSearchStrategy .input[type=checkbox]{width:auto;accent-color:var(--primary)}',
     '#rfSearchStrategy .rf-strategy-tabs{gap:4px;padding-bottom:8px;border-bottom:1px solid var(--border)}',
     '#rfSearchStrategy .rf-strategy-tabs>.btn{border-color:transparent;color:var(--muted);min-height:34px;white-space:normal;transition:background-color 140ms ease,color 140ms ease}',
@@ -148,7 +153,10 @@
 
   function renderQuality(s, querySource) {
     panel.replaceChildren();
-    if (querySource) {
+    if (querySource?.pressStrategyId) {
+      s.qualityView = 'press';
+      s.qualityPress = {strategyId: String(querySource.pressStrategyId)};
+    } else if (querySource) {
       s.qualityView = 'lint';
       s.qualityLint = { query: querySource.query_text, dialect: querySource.database, focus: true };
     }
@@ -180,6 +188,7 @@
     if (capabilities.modules?.m3_query_lint) views.push(['lint', 'lint']);
     if (capabilities.modules?.m1_benchmark_runs) views.push(['sets', 'benchmark_sets'], ['runs', 'backtests']);
     if (capabilities.modules?.m2_term_candidates) views.push(['terms', 'candidate_terms']);
+    if (capabilities.modules?.m4_press_review) views.push(['press', 'press_entry']);
     if (!views.length) {
       panel.append(hint('search_quality.unavailable'));
       return;
@@ -227,6 +236,20 @@
         getBuilder(s).addCandidate(term);
       },
     }, s.qualityTerms ||= {});
+    if (s.qualityView === 'press') return window.RFSearchQualityPress.render(host, {
+      ...ctx,
+      actor: S.user || {},
+      refreshStrategies: () => ask(s, '/strategies'),
+      revise: id => run(async active => {
+        const {strategy} = await ask(active, '/strategies/' + id + '/revise', 'POST', {});
+        await load(active);
+        return strategy;
+      }, (active, strategy) => {
+        show('library');
+        editDraft(active, strategy);
+        document.dispatchEvent(new Event('reviewflow:search-strategies-changed'));
+      }),
+    }, s.qualityPress ||= {});
     s.qualityLint ||= {};
     window.RFSearchQualityLint.render(host, {
       dialects: s.qualityCapabilities.dialects,
@@ -496,7 +519,8 @@
       const evidence = strategy.hit_count == null ? null : hint('search_strategy.evidence_count',
         { n: strategy.hit_count, source: T('search_strategy.hit_' + strategy.hit_source) });
       const ops = row(copy(strategy.query_text), externalLink(strategy.url),
-        button('search_quality.lint', () => show('quality', strategy)));
+        button('search_quality.lint', () => show('quality', strategy)),
+        button('search_quality.press_entry', () => show('quality', {pressStrategyId: strategy.id})));
       if (s.listing.can_manage) {
         ops.append(button(strategy.subscribe ? 'search_strategy.unsubscribe' : 'search_strategy.subscribe',
           () => mutate(path + '/subscribe', 'PUT', { subscribe: !strategy.subscribe })),

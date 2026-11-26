@@ -23,7 +23,10 @@ import os
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
 fixture = tempfile.TemporaryDirectory(prefix="rf_irl3_press_")
 os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
@@ -332,6 +335,14 @@ class PressPins(unittest.TestCase):
                      if row["dimension"] == DIMENSIONS[2])
         self.assertEqual(check["response"], "作者答复：已补 MeSH")
         self.assertEqual(check["response_by"], "author")
+        confirmed = self._put(body["review_id"], {
+            "expected_revision": body["revision"],
+            "checks": [{"dimension": DIMENSIONS[2], "state": "confirmed",
+                        "response": check["response"]}]},
+            headers=self.member_auth)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        body = confirmed.json()
+        self.assertEqual(body["checks"][2]["response_by"], "author")
         # 评审人再 PUT 改写回复 → 403 not_review_owner，且原文未被抹掉
         overwrite = self._put(body["review_id"], {
             "expected_revision": body["revision"],
@@ -384,6 +395,56 @@ class PressPins(unittest.TestCase):
         self.assertEqual(detail["error_code"], "revision_conflict")
         self.assertEqual(detail["params"]["actual_revision"], 2)
         _dump("press.update.revision_conflict.err.json", stale.json())
+
+    def test_simultaneous_review_updates_cannot_overwrite_same_revision(self):
+        strategy = self._strategy()
+        review = self._review(strategy).json()
+        synchronize = Barrier(2)
+        clean = quality._clean_checks
+
+        def clean_together(*args, **kwargs):
+            result = clean(*args, **kwargs)
+            synchronize.wait(timeout=10)
+            return result
+
+        def edit(dimension):
+            return self._put(review["review_id"], {
+                "expected_revision": 1,
+                "checks": [{"dimension": dimension, "state": "in_progress"}],
+            })
+
+        with patch.object(quality, "_clean_checks", clean_together):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(edit, DIMENSIONS[:2]))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+        body = self.client.get(f"{self.base}/press-reviews/{review['review_id']}",
+                               headers=self.auth).json()
+        self.assertEqual(body["revision"], 2)
+        self.assertEqual(body["events_count"], 2)
+        self.assertEqual(sum(row["state"] == "in_progress" for row in body["checks"]), 1)
+
+    def test_review_pins_draft_query_and_allows_a_new_version(self):
+        strategy = self._strategy("alpha[tiab]")
+        path = f"{self.sbase}/strategies/{strategy}"
+        receipt = self._review(strategy).json()
+        self.assertEqual(receipt["strategy"]["query_text"], "alpha[tiab]")
+        changed = self.client.put(path, json={"query_text": "beta[tiab]"}, headers=self.auth)
+        deleted = self.client.delete(path, headers=self.auth)
+        for attempt in (changed, deleted):
+            self.assertEqual(attempt.status_code, 409, attempt.text)
+            self.assertEqual(attempt.json()["detail"]["error_code"], "strategy_has_press_review")
+        renamed = self.client.put(path, json={"title": "Renamed"}, headers=self.auth)
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        revision = self.client.post(path + "/revise", headers=self.auth)
+        self.assertEqual(revision.status_code, 201, revision.text)
+        new_id = revision.json()["strategy"]["id"]
+        edit = self.client.put(f"{self.sbase}/strategies/{new_id}",
+                               json={"query_text": "beta[tiab]"}, headers=self.auth)
+        self.assertEqual(edit.status_code, 200, edit.text)
+        old = self.client.get(f"{self.base}/press-reviews/{receipt['review_id']}", headers=self.auth)
+        self.assertEqual(old.status_code, 200, old.text)
+        self.assertEqual(old.json()["status"], "superseded")
+        self.assertEqual(old.json()["strategy"]["query_text"], "alpha[tiab]")
 
     def test_missing_expected_revision_is_400(self):
         strategy = self._strategy()

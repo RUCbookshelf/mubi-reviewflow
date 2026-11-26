@@ -2477,9 +2477,9 @@ def _clean_checks(value: object,
                     reason=("response_owned_by_author"
                             if effective_owner == "author"
                             else "response_owned_by_reviewer"))
-            entry["response"] = new_response
-            entry["response_by"] = (role if role and new_response
-                                    else owner if new_response else "")
+            if changed:
+                entry["response"] = new_response
+                entry["response_by"] = (role or owner) if new_response else ""
     return [current[dimension] for dimension in PRESS_DIMENSIONS]
 
 
@@ -2559,6 +2559,16 @@ def _review_row(conn: sqlite3.Connection, row: sqlite3.Row,
         "updated_at": row["updated_at"],
     }
     if events:
+        try:
+            strategy = _strategy_for_review(conn, int(row["strategy_id"]))
+        except QualityError as exc:
+            if exc.code != "strategy_not_found":
+                raise
+            strategy = None
+        review["strategy"] = ({"title": strategy["title"],
+                               "database": strategy["database"],
+                               "query_text": strategy["query_text"]}
+                              if strategy is not None else None)
         rows = conn.execute(
             "SELECT * FROM search_quality_press_events WHERE review_id = ?"
             " ORDER BY id", (int(row["id"]),)).fetchall()
@@ -2584,40 +2594,34 @@ def create_press_review(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     strategy_id = _as_int(data.get("strategy_id"), field="strategy_id")
     strategy_id = _sql_id(strategy_id, code="strategy_not_found",
                           id=str(strategy_id))
-    strategy = _strategy_for_review(conn, strategy_id)
-    version = data.get("strategy_version")
-    version = (_as_int(version, field="strategy_version")
-               if version not in (None, "") else int(strategy["version"]))
-    if int(strategy["version"]) != version:
-        raise QualityError("strategy_version_mismatch",
-                           strategy_id=strategy_id, version=version,
-                           actual_version=int(strategy["version"]))
-    snapshot_id = data.get("snapshot_id")
-    if snapshot_id not in (None, ""):
-        snapshot_id = _as_int(snapshot_id, field="snapshot_id")
-        try:
-            _core.get_snapshot(conn, snapshot_id)
-        except _core.SearchStrategyError as exc:
-            raise QualityError(exc.code, **exc.params) from None
-    else:
-        snapshot_id = strategy.get("snapshot_id")
     mode = str(data.get("mode") or "").strip().lower()
     if mode not in PRESS_MODES:
         raise QualityError("press_mode_invalid", mode=mode)
 
     reviewer_id = int(reviewer["user_id"])
-    existing = conn.execute(
-        "SELECT * FROM search_quality_press_reviews"
-        " WHERE strategy_id = ? AND strategy_version = ?"
-        "   AND reviewer_user_id = ? AND mode = ?",
-        (strategy_id, version, reviewer_id, mode)).fetchone()
-    if existing is not None:
-        return _review_row(conn, existing, events=True), False
-
     checks = _blank_checks()
     with _core._WRITE_LOCK:
         _core._begin(conn)
         try:
+            strategy = _strategy_for_review(conn, strategy_id)
+            version = int(strategy["version"])
+            expected = data.get("strategy_version")
+            if expected not in (None, "") and _as_int(expected, field="strategy_version") != version:
+                raise QualityError("strategy_version_mismatch", strategy_id=strategy_id,
+                                   version=expected, actual_version=version)
+            snapshot_id = strategy.get("snapshot_id")
+            requested_snapshot = data.get("snapshot_id")
+            if (requested_snapshot not in (None, "")
+                    and _as_int(requested_snapshot, field="snapshot_id") != snapshot_id):
+                raise QualityError("press_snapshot_mismatch")
+            existing = conn.execute(
+                "SELECT * FROM search_quality_press_reviews"
+                " WHERE strategy_id = ? AND strategy_version = ?"
+                " AND reviewer_user_id = ? AND mode = ?",
+                (strategy_id, version, reviewer_id, mode)).fetchone()
+            if existing is not None:
+                _core._commit(conn)
+                return _review_row(conn, existing, events=True), False
             cursor = conn.execute(
                 "INSERT INTO search_quality_press_reviews"
                 " (strategy_id, strategy_version, strategy_snapshot_id,"
@@ -2785,6 +2789,9 @@ def update_press_review(conn: sqlite3.Connection, review_id: int,
             action = "add_comment"
         else:
             action = "set_check"
+        if "state" in changes and after["state"] != "confirmed":
+            after["confirmed_by"] = ""
+            after["confirmed_at"] = ""
         after["revision"] = int(before.get("revision") or 0) + 1
         events.append((action, {"dimension": dimension, "check": before},
                        {"dimension": dimension, "changes": changes,
@@ -2807,11 +2814,19 @@ def update_press_review(conn: sqlite3.Connection, review_id: int,
     with _core._WRITE_LOCK:
         _core._begin(conn)
         try:
-            conn.execute(
+            attempted = conn.execute(
                 "UPDATE search_quality_press_reviews SET checks_json = ?,"
-                " status = ?, revision = ?, updated_at = ? WHERE id = ?",
+                " status = ?, revision = ?, updated_at = ? WHERE id = ? AND revision = ?",
                 (canonical_json(after_checks), status, new_revision, now,
-                 int(review_id)))
+                 int(review_id), expected))
+            if attempted.rowcount != 1:
+                current_revision = conn.execute(
+                    "SELECT revision FROM search_quality_press_reviews WHERE id = ?",
+                    (int(review_id),)).fetchone()
+                if current_revision is None:
+                    raise QualityError("press_review_not_found", review_id=review_id)
+                raise QualityError("revision_conflict", expected_revision=expected,
+                                   actual_revision=int(current_revision["revision"]))
             for action, before, after in events:
                 conn.execute(
                     "INSERT INTO search_quality_press_events"

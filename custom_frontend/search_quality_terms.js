@@ -24,7 +24,7 @@
         const request = token => ctx.fetch(endpoint(path, {limit: 50, cursor: token}));
         try { return {data: await request(append ? cursor : null), append}; }
         catch (error) {
-          if (!append || error.code !== 'stale_cursor') throw error;
+          if (!append || error.errorCode !== 'stale_cursor') throw error;
           return {data: await request(null), append: false};
         }
       }, result => {

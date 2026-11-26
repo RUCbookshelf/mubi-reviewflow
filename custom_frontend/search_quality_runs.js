@@ -61,7 +61,7 @@
         const request = cursor => ctx.fetch(endpoint('/benchmark-sets', {limit: 50, cursor}));
         try { return {data: await request(append ? cursor : null), append}; }
         catch (error) {
-          if (!append || error.code !== 'stale_cursor') throw error;
+          if (!append || error.errorCode !== 'stale_cursor') throw error;
           return {data: await request(null), append: false};
         }
       }, ({data, append}) => {
