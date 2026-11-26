@@ -372,3 +372,14 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - `2372f24` 的两个 Uvicorn 进程可在不同本地端口使用同一个合成数据目录启动。测试只请求健康端点。桌面启动器持有的控制目录实例锁无法覆盖此类组合。
 - `f8226c9` 在后端启动时锁定实际数据目录。第二个后端收到含目录的冲突消息并退出。不同目录可同时使用，原进程退出后可重新打开相同目录。Windows 与 WSL2 Ubuntu 的真实进程测试均通过，覆盖桌面和服务器模式、同一路径的不同写法及进程终止后的释放。Windows 上读取正在加锁的文件会报权限错误，迁移清单现只保留研究数据，并用 RIS 验证了该边界。
 - Windows 3.12 定向组合 133 项通过，调整测试客户端直连回环后，最终启动和迁移用例在 Windows 与 Ubuntu 各通过 6 项。GitNexus 对应用入口返回低风险，对迁移排除函数返回未知，暂存变化映射遗漏由实际文件差异和测试交叉核对。证据 `D:/rf-audit-validation-20261126/audit-backend-data-directory/`。本轮验证适用于启用标准 ASGI 启动流程的同机进程。
+
+## 桌面启动反馈和 Linux 成品
+
+- `daa8e60` 修正桌面子进程在后端尚未启动时返回成功的问题。Uvicorn 0.41 的真实桌面入口在目录冲突后原返回 0，修正后返回 3。Uvicorn 0.54 已在其启动异常路径返回 3。两套 Windows 环境分别通过 6 项与 50 项定向检查。首次 0.54 组合测试与另一运行共用 pytest 临时根，换用隔离根后通过。日志 `D:/rf-audit-validation-20261126/audit-desktop-startup-result/`。
+- `daa8e60` 的 Linux x64 AppImage 为 147,286,520 字节，与 `1d79472` 同体积，校验摘要不同。实际包验证 314 个应用载荷文件，记录 175 个冻结条目，另以离线容器验收启动、同目录冲突退出、历史相对 PDF 路径、任务包恢复、编码字段身份、图文和 Office 导出。构建目录与测试容器均已回收。证据 `D:/rf-audit-validation-20261126/audit-linux-daa8e60/`。
+
+## 历史团队库升级后的角色写入
+
+- `v2.0.0` 至 `v2.1.5` 的 15 个发布标签逐一测试原目录升级。14 个标签成功建立旧版合成团队库并完整回读账号、成员、初复筛决定、RIS 原件和 PDF。升级后负责人首次写入复筛时需要显式设置业务角色，14 个团队的角色更新均返回 503 `team.flow.unavailable`，内层为 `task_not_registered`。从 `v2.1.5` 升至目录锁引入前的 `1d79472` 也复现。15 个用例的合成目录已回收。矩阵 `D:/rf-audit-validation-20261126/audit-release-upgrades-daa8e60-full/matrix.json`，对照 `D:/rf-audit-validation-20261126/audit-release-upgrade-1d79472-role-baseline/matrix.json`。
+- `v2.0.2` 在该标签自身的 RIS 导入阶段即返回 500。隔离重跑定位到 `AttributeError: 'Article' object has no attribute 'is_duplicate_of'`，该标签尚需独立验证既有数据目录升级。复现 `D:/rf-audit-validation-20261126/audit-release-upgrade-daa8e60-v2.0.2-retry/matrix.json`。
+- 写窗口的 `build_keyed_read_plan` 在缺少协议登记时停止。`adopt_team_protocol_on` 从已打开的窗口读取 `inputs.plan.binding`，当前生产入口未调用它，单元测试通过替换窗口提供绑定。旧数据需在正常写窗口前完成身份核对和初始绑定，并如实保留历史覆盖未知的状态。诊断证据 `D:/rf-audit-validation-20261126/audit-release-upgrades-daa8e60-diagnose/`。修复及写入回归仍待完成。
