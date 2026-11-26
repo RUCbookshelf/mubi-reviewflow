@@ -141,7 +141,7 @@ def _git(cwd, *args):
     proc = subprocess.run(
         ["git", "-c", "user.name=rel-guard-test", "-c", "user.email=rel@example.com",
          *args],
-        cwd=str(cwd), capture_output=True, text=True, timeout=60,
+        cwd=str(cwd), env=os.environ.copy(), capture_output=True, text=True, timeout=60,
     )
     assert proc.returncode == 0, f"git {args} 失败:\n{proc.stderr}"
     return proc

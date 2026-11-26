@@ -97,9 +97,11 @@ class PkgITeamQueueTests(unittest.TestCase):
         from custom_backend import auth as auth_mod
         from custom_backend import main as main_mod
 
+        # Windows can drop empty Git config values when a fixture restores os.environ.
+        # Pass the mapping so Git gets the same values Python sees.
         baseline = subprocess.run(
             ["git", "show", f"{BEFORE_COMMIT}:{BEFORE_FILE}"],
-            cwd=REPO_ROOT, capture_output=True, check=True, timeout=30,
+            cwd=REPO_ROOT, env=os.environ.copy(), capture_output=True, check=True, timeout=30,
         ).stdout
         baseline_hash = hashlib.sha256(baseline).hexdigest()
         assert baseline_hash == BEFORE_SHA256, baseline_hash

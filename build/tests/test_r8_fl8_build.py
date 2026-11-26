@@ -763,7 +763,7 @@ def test_f1_10_gitattributes_pins_sh_lf_without_repo_wide_rules():
     if GIT:
         proc = subprocess.run(
             [GIT, "-C", str(REPO), "check-attr", "eol", "--", "build/build_linux.sh"],
-            capture_output=True, text=True, timeout=60,
+            env=os.environ.copy(), capture_output=True, text=True, timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.strip().endswith("lf"), proc.stdout
