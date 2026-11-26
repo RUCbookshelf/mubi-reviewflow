@@ -309,6 +309,11 @@ class ManagementRoutesTests(unittest.TestCase):
         self.assertTrue(collab2.is_file())
         with open(collab2, "wb") as fh:
             fh.write(b"not-a-sqlite-database-anymore")
+        registration_only = self.client.post(
+            f"/api/tasks/{task2}/collaboration/repair?legacy_registration=true", headers=owner_headers)
+        self.assertGreaterEqual(registration_only.status_code, 400, registration_only.text)
+        self.assertEqual(collab2.read_bytes(), b"not-a-sqlite-database-anymore")
+        self.assertFalse(list(collab2.parent.glob("collaboration.db.corrupt-*")))
         repaired = self.client.post(
             f"/api/tasks/{task2}/collaboration/repair", headers=owner_headers)
         self.assertEqual(repaired.status_code, 200, repaired.text)
@@ -392,15 +397,26 @@ class ManagementRoutesTests(unittest.TestCase):
         db.init_db(info.dir / (tasks.slugify_screener(owner["username"]) + ".db"))
         member_path = info.dir / (tasks.slugify_screener(member["username"]) + ".db")
         route = f"/api/tasks/{info.task_id}/collaboration"
+        repair_route = route + "/repair?legacy_registration=true"
+        progress_route = f"/api/tasks/{info.task_id}/team-progress"
         owner_headers = self._auth("p18owner")
 
-        forbidden = self.client.post(route + "/repair", headers=self._auth("p18membera"))
+        progress = self.client.get(progress_route, headers=owner_headers)
+        self.assertEqual(progress.status_code, 200, progress.text)
+        self.assertEqual(progress.json()["legacy_registration"], "unregistered")
+        self.assertIsNone(self._protocol(store))
+        member_progress = self.client.get(progress_route, headers=self._auth("p18membera"))
+        self.assertEqual(member_progress.status_code, 200, member_progress.text)
+        self.assertIsNone(member_progress.json()["legacy_registration"])
+        forbidden = self.client.post(repair_route, headers=self._auth("p18membera"))
         self.assertEqual(forbidden.status_code, 403, forbidden.text)
-        pending = self.client.post(route + "/repair", headers=owner_headers)
+        pending = self.client.post(repair_route, headers=owner_headers)
         self.assertEqual(pending.status_code, 200, pending.text)
         self.assertEqual(pending.json()["coverage_state"], "legacy_pending_verification")
         self.assertEqual(pending.json()["unverified_participants"], [member["user_id"]])
         self.assertFalse(member_path.exists())
+        self.assertEqual(self.client.get(progress_route, headers=owner_headers)
+                         .json()["legacy_registration"], "pending_verification")
         instance = self._protocol(store)["task_instance_id"]
 
         db.init_db(member_path)
@@ -409,7 +425,7 @@ class ManagementRoutesTests(unittest.TestCase):
                 route + f"/business-role/{account['user_id']}",
                 headers=owner_headers, json={"business_role": role})
             self.assertEqual(changed.status_code, 200, changed.text)
-        verified = self.client.post(route + "/repair", headers=owner_headers)
+        verified = self.client.post(repair_route, headers=owner_headers)
         self.assertEqual(verified.status_code, 200, verified.text)
         self.assertEqual(verified.json()["coverage_state"], "legacy_verified")
         with closing(sqlite3.connect(store)) as conn:
@@ -419,7 +435,13 @@ class ManagementRoutesTests(unittest.TestCase):
             self.assertEqual(header.binding.task_instance_id, instance)
             self.assertEqual(header.coverage_status, "legacy_forward_only")
             self.assertTrue(header.coverage_evidence["prior_history_unknown"])
-        repeat = self.client.post(route + "/repair", headers=owner_headers)
+        progress = self.client.get(progress_route, headers=owner_headers)
+        self.assertIsNone(progress.json()["legacy_registration"])
+        role_view = {row["user_id"]: row for row in progress.json()["members"]}
+        self.assertEqual(role_view[owner["user_id"]]["business_role"], "coder")
+        self.assertEqual(role_view[member["user_id"]]["business_role"], "reconciler")
+        self.assertFalse(role_view[member["user_id"]]["business_screening_enabled"])
+        repeat = self.client.post(repair_route, headers=owner_headers)
         self.assertEqual(repeat.status_code, 409, repeat.text)
 
     def test_fresh_create_and_legacy_import_provenance(self):

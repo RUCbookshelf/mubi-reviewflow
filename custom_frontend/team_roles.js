@@ -1,7 +1,9 @@
 /* Original SVG role emblems. Text labels remain the primary role indication. */
 window.teamMemberIdentity = function(member, ownerId) {
   const identity=el('div',{class:'team-identity'},el('strong',{text:member.username,translate:'no'}));
-  const roles=[...(member.user_id===ownerId?['owner']:[]),...(member.roles||[])];
+  const businessRoles = member.business_role_config === undefined
+    ? (member.roles || []) : (member.business_role ? [member.business_role] : []);
+  const roles=[...(member.user_id===ownerId?['owner']:[]),...businessRoles];
   for(const role of [...new Set(roles)]){
     const label={owner:'Task owner',coder:'Coder',reconciler:'Adjudicator'}[role];
     if(!label)continue;
@@ -14,6 +16,9 @@ window.teamMemberIdentity = function(member, ownerId) {
       coder:'M8 5H5v16h13v-6M9 3h6v4H9V3Zm0 9h3m-3 4h2m3-3 6-6 2 2-6 6-3 1 1-3Z',
       reconciler:'M12 3v17M7 21h10M4 7h16M7 7l-4 8h8L7 7Zm10 0-4 8h8l-4-8ZM3 15c0 3 8 3 8 0m2 0c0 3 8 3 8 0'
     }[role]);svg.append(path);badge.prepend(svg);identity.append(badge);
+  }
+  if (member.business_role_config === 'unconfigured' || member.business_role_config === 'conflict') {
+    identity.append(el('small', {text:T('待配置业务角色')}));
   }
   return identity;
 };

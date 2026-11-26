@@ -2921,8 +2921,27 @@ def collaboration_roles(task_id: str, user: dict = Depends(require_user)) -> dic
         path, actor_user_id=user["user_id"], task_id=info.task_id)}
 
 
+def _repair_legacy_team_registration(info, user) -> dict | None:
+    from custom_backend.team_screening_write import prepare_legacy_team_registration
+    from custom_backend.team_source_lifecycle import verify_repaired_team_protocol
+
+    try:
+        prepared = prepare_legacy_team_registration(app.state.review_workflow, info, user)
+        if (prepared is not None and not prepared["unverified_participants"]
+                and not prepared["unconfigured_participants"]
+                and not prepared["unverified_screeners"]):
+            verified = verify_repaired_team_protocol(app.state.review_workflow, info, user)
+            prepared["coverage_state"] = verified["coverage_state"]
+        return prepared
+    except HTTPException:
+        raise
+    except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+        raise _team_management_http_error(exc) from exc
+
+
 @app.post("/api/tasks/{task_id}/collaboration/repair")
-def collaboration_repair_store(task_id: str, user: dict = Depends(require_user)) -> dict:
+def collaboration_repair_store(task_id: str, user: dict = Depends(require_user),
+                               legacy_registration: bool = False) -> dict:
     """受支持的修库动作（R6-C4/#30）：把**永久损坏**的 collaboration.db 原地
     改名隔离（collaboration.db.corrupt-{时间戳}，备份保留、不删除任何数据），
     任务随即可按 legacy 口径继续管理——desktop 模式立即可见可管理；server
@@ -2930,7 +2949,12 @@ def collaboration_repair_store(task_id: str, user: dict = Depends(require_user))
 
     授权：协作库不可读时无法核验属主/角色，以参与证据代替
     （_probable_task_participant：task.json 筛选员登记或任务目录内个人库）。
-    未登记的旧团队由负责人原地修复协议登记。其余未损坏的协作库返回 409。"""
+    未登记的旧团队由负责人原地修复协议登记。legacy_registration=true 只允许该动作。"""
+    if legacy_registration:
+        info, _ = _collaboration_owner_store(task_id, user, desktop_team_ok=True)
+        if _task_is_team(info) and (prepared := _repair_legacy_team_registration(info, user)) is not None:
+            return prepared
+        raise HTTPException(409, "此任务无待维修的旧团队登记。")
     info = _task_or_404(task_id)
     store = _collaboration_store(info)
     corrupt = False
@@ -2942,20 +2966,7 @@ def collaboration_repair_store(task_id: str, user: dict = Depends(require_user))
         raise  # 全局处理器：503 重试语义（锁/暂时读失败）
     if not corrupt:
         if owner is not None and _task_is_team(info):
-            from custom_backend.team_screening_write import prepare_legacy_team_registration
-            from custom_backend.team_source_lifecycle import verify_repaired_team_protocol
-
-            try:
-                prepared = prepare_legacy_team_registration(app.state.review_workflow, info, user)
-                if (prepared is not None and not prepared["unverified_participants"]
-                        and not prepared["unconfigured_participants"]
-                        and not prepared["unverified_screeners"]):
-                    verified = verify_repaired_team_protocol(app.state.review_workflow, info, user)
-                    prepared["coverage_state"] = verified["coverage_state"]
-            except HTTPException:
-                raise
-            except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
-                raise _team_management_http_error(exc) from exc
+            prepared = _repair_legacy_team_registration(info, user)
             if prepared is not None:
                 return prepared
         raise HTTPException(409, "协作权限库未损坏（或任务未启用协作），无需修复。")
@@ -3866,15 +3877,31 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
             # team-progress 读变成 503（标记写入可在下次属主请求重试）。
             logger.warning("Screening backfill deferred for task %s (store busy)", info.task_id)
     screening_flags = collaboration_mod.list_screening_flags(store, task_id=info.task_id)
+    team = _task_is_team(info)
+    business_roles = {}
+    repair = None
+    if team:
+        from custom_backend.team_screening_write import team_panel_configuration
+
+        try:
+            business_roles, repair = team_panel_configuration(
+                store, info.task_id, include_repair=can_manage)
+        except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+            raise _team_management_http_error(exc) from exc
     # P24 需求 3（team-progress 当前补充）：窄活动名单投影与历史口径并存——
     # ``members``/``grants`` 等历史身份视图字节不变（历史身份/raw 导出不全局
     # 删），新增键只给"当前在册"窄投影（与任务卡 active_screeners 同源同形；
     # 读取失败按 _task_roster_projection 的省略键口径，绝不伪装空名单）。
     roster_projection = _task_roster_projection(info)
-    return {"members": [{**member, "user_id": user_ids[member["username"]],
-                         "roles": sorted({g['role'] for g in grants if g['user_id'] == user_ids[member["username"]]}),
-                         "screening_enabled": screening_flags.get(user_ids[member["username"]], True)}
-                        for member in members],
+    for member in members:
+        uid = user_ids[member["username"]]
+        member.update(user_id=uid, roles=sorted({g['role'] for g in grants if g['user_id'] == uid}),
+                      screening_enabled=screening_flags.get(uid, True))
+        if uid in business_roles:
+            role = business_roles[uid]
+            member.update(business_role=role["role"], business_role_config=role["config"],
+                          business_screening_enabled=role["screening_enabled"])
+    return {"members": members, "team": team, "legacy_registration": repair,
             "can_manage": can_manage, "owner_user_id": owner["owner_user_id"],
             "grants": grants if can_manage else [],
             **roster_projection}

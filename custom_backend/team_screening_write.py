@@ -767,6 +767,30 @@ def _preflight_prepare_identities(
     return participant_entries
 
 
+def _legacy_team_header(conn: sqlite3.Connection, task_id: str):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'team_task_protocol'").fetchone():
+        return read_task_discovery_header_on(conn, task_id=task_id)
+    return None
+
+
+def team_panel_configuration(path: Path, task_id: str, *, include_repair: bool) -> tuple[dict, str | None]:
+    """Read effective roles and the owner's repair status without changing the store."""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        state = _read_role_state(conn, task_id)
+        if state.get("classification") != "owner_match":
+            _fail("unconfirmed_task_state", "team panel has no confirmed owner binding")
+        repair = None
+        if include_repair:
+            header = _legacy_team_header(conn, task_id)
+            if header is None:
+                repair = "unregistered"
+            elif header.coverage_status == "pending_verification":
+                repair = "pending_verification"
+        return {row["user_id"]: row for row in state["participants"]}, repair
+
+
 def prepare_legacy_team_registration(
     runtime: WorkflowRuntime, info: object, user: dict,
 ) -> dict | None:
@@ -789,12 +813,9 @@ def prepare_legacy_team_registration(
         with closing(sqlite3.connect(collab_path.as_uri() + "?mode=ro", uri=True)) as reader:
             reader.row_factory = sqlite3.Row
             reader.execute("BEGIN")
-            if reader.execute(
-                "SELECT 1 FROM sqlite_master WHERE name = 'team_task_protocol'"
-            ).fetchone():
-                header = read_task_discovery_header_on(reader, task_id=task_id)
-                if header is not None and header.coverage_status != "pending_verification":
-                    return None
+            header = _legacy_team_header(reader, task_id)
+            if header is not None and header.coverage_status != "pending_verification":
+                return None
 
         owner_path, owner_entry = _inspect_task_path(
             _slug_path(base_dir, owner_name), base_dir,

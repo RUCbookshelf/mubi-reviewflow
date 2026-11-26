@@ -250,6 +250,10 @@ html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .team-member{display:grid;grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto));gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
 .team-member small{display:block;color:var(--muted);font-size:.72rem}
 .team-heading{display:flex;align-items:center;gap:12px}
+.team-repair{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.team-repair[hidden]{display:none}
+.team-repair p{margin:0;flex:1 1 20rem}
+#teamMessage:empty{margin:0}
 .team-member.can-manage{grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto)) 36px}
 .team-member strong{overflow-wrap:anywhere}
 .team-member-actions{position:relative;justify-self:end}
@@ -1019,13 +1023,14 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <section class="card" id="teamPanel" hidden aria-labelledby="teamTitle">
     <div class="team-heading"><h3 id="teamTitle" style="margin:0">团队进度</h3><span class="hint" id="teamStorage" style="margin-left:auto">此服务器保存任务数据</span></div>
     <p class="hint">这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。</p>
+    <div class="team-repair" id="teamRepair" hidden></div>
+    <p class="hint" id="teamMessage" role="status"></p>
     <div class="team-list" id="teamList" aria-live="polite"></div>
     <div class="row" id="teamInvite" hidden style="margin-top:14px">
       <input class="input" id="teamInviteName" placeholder="已注册用户的用户名" aria-label="已注册用户的用户名" style="max-width:220px">
       <select class="input" id="teamInviteRole" aria-label="协作权限" style="width:230px;max-width:100%"><option value="coder">筛选与编码员（Coder）</option><option value="reconciler">裁决员（Adjudicator）</option></select>
       <button class="btn b-out" id="teamInviteBtn" type="button">添加成员</button>
     </div>
-    <p class="hint" id="teamMessage" role="status"></p>
   </section>
   <h3 style="margin:16px 0 8px">功能一览</h3>
   <div class="steps">
@@ -2295,7 +2300,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <div id="toasts" aria-live="polite" aria-relevant="additions"></div>
 
 <script src="./prisma_citations.js?v=20260929-ui3"></script>
-<script src="./team_roles.js?v=20261012-team1"></script>
+<script src="./team_roles.js?v=20261127-team2"></script>
 <script>
 'use strict';
 /* ReviewFlow login citation atlas */
@@ -5289,7 +5294,7 @@ function createBackground(canvas) {
 })();
 </script>
 <script src="./analysis_locale.js?v=20261121-dictionary"></script>
-<script src="./interface_locale.js?v=20261121-dictionary"></script>
+<script src="./interface_locale.js?v=20261127-team2"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261121-dictionary"></script>
@@ -5937,7 +5942,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('focusin', event => {
   if (!event.target.closest('.team-member-actions')) closeTeamMemberMenus();
 });
-function teamMemberActions(taskId, member, grants, isOwner) {
+function teamMemberActions(taskId, member, grants, isOwner, isTeam) {
   const actions = el('div', {class:'team-member-actions', 'data-task-id':taskId});
   const menuId = 'team-member-menu-' + member.user_id;
   const trigger = el('button', {type:'button', class:'team-more', text:'···', translate:'no',
@@ -5946,17 +5951,16 @@ function teamMemberActions(taskId, member, grants, isOwner) {
   const menu = el('div', {id:menuId, class:'team-member-menu', role:'menu',
     'aria-label':T('管理成员 {0}', member.username)});
   menu.hidden = true;
-  if (isOwner) {
+  if (isOwner && !isTeam) {
     const owner = el('button', {type:'button', role:'menuitem', text:T('任务属主')});
     owner.disabled = true; menu.append(owner);
   } else {
-    const roles = grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role);
     const change = el('button', {type:'button', role:'menuitem', class:'team-change-role',
       text:T('更改角色'), 'aria-expanded':'false', 'aria-controls':menuId + '-roles'});
     const choices = el('div', {id:menuId + '-roles', class:'team-role-options', role:'group', 'aria-label':T('更改角色')});
     choices.hidden = true;
     for (const [role, label] of [['coder','筛选与编码员（Coder）'], ['reconciler','裁决员（Adjudicator）']]) {
-      const selected = roles.length === 1 && roles[0] === role;
+      const selected = member.business_role === role && member.business_role_config === 'ok';
       const choice = el('button', {type:'button', role:'menuitemradio', 'data-role':role,
         'aria-checked':String(selected), text:T(label)});
       choice.addEventListener('click', () => {
@@ -5970,11 +5974,8 @@ function teamMemberActions(taskId, member, grants, isOwner) {
       change.setAttribute('aria-expanded', String(!choices.hidden));
       if (!choices.hidden) choices.querySelector('button').focus();
     });
-    /* R2：裁决员成员卡加「允许参与筛选」开关（仅属主/can_manage 可见可用）。
-       开关状态来自 team-progress 的 screening_enabled；变更走 mutateTeamMember
-       既有并发防护（同一时刻只允许一个成员变更在途）。 */
-    if (roles.includes('reconciler') && !roles.includes('coder')) {
-      const enabled = member.screening_enabled !== false;
+    if (member.business_role === 'reconciler' && member.business_role_config === 'ok') {
+      const enabled = member.business_screening_enabled === true;
       const toggle = el('button', {type:'button', role:'menuitemcheckbox',
         class:'team-screening-toggle', 'aria-checked':String(enabled),
         text:T(enabled ? '允许参与筛选（已开启）' : '允许参与筛选（已关闭）')});
@@ -5984,11 +5985,14 @@ function teamMemberActions(taskId, member, grants, isOwner) {
       });
       menu.append(toggle);
     }
-    const remove = el('button', {type:'button', role:'menuitem', class:'team-remove', text:T('移除')});
-    remove.addEventListener('click', () => {
-      closeTeamMemberMenus(); removeTeamMember(taskId, member, grants);
-    });
-    menu.append(change, choices, remove);
+    menu.append(change, choices);
+    if (!isOwner) {
+      const remove = el('button', {type:'button', role:'menuitem', class:'team-remove', text:T('移除')});
+      remove.addEventListener('click', () => {
+        closeTeamMemberMenus(); removeTeamMember(taskId, member, grants);
+      });
+      menu.append(remove);
+    }
   }
   const visibleItems = () => Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled && !button.closest('[hidden]'));
   trigger.addEventListener('click', () => {
@@ -6087,6 +6091,20 @@ async function connectEvents() {
     });
   } catch (_) { /* Unsupported/restricted EventSource falls back to polling. */ }
 }
+function renderTeamRepair(taskId, data) {
+  const repair = $('#teamRepair');
+  repair.replaceChildren();
+  repair.hidden = !data.can_manage || !data.legacy_registration;
+  if (repair.hidden) return;
+  const needsRegistration = data.legacy_registration === 'unregistered';
+  const button = el('button', {type:'button', class:'btn b-out',
+    text:T(needsRegistration ? '登记旧团队库' : '验证旧团队库')});
+  button.addEventListener('click', () => repairTeamRegistration(taskId, data.members));
+  repair.append(el('p', {class:'hint', text:T(needsRegistration
+    ? '登记旧团队库后，可继续配置团队角色。'
+    : '配置所有成员的业务角色，并确认成员库可用后，再验证旧团队库。')}), button);
+}
+
 async function refreshTeam() {
   const panel = $('#teamPanel');
   panel.hidden = runtimeMode !== 'server' || !S.task;
@@ -6100,27 +6118,44 @@ async function refreshTeam() {
     const signature = JSON.stringify([taskId,data,document.documentElement.lang]);
     if (panel.dataset.renderSignature === signature) return;
     panel.dataset.renderSignature = signature;
-    $('#teamInvite').hidden = !data.can_manage;
+    const canChangeTeam = data.can_manage && data.legacy_registration !== 'unregistered';
+    $('#teamInvite').hidden = !canChangeTeam;
     $('#teamMessage').textContent = '';
+    renderTeamRepair(taskId, data);
     const list = $('#teamList'); list.textContent = '';
     for (const member of data.members) {
       const count = (stage, label) => el('span', {},
         el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
         el('small', {text: label}));
-      const roles = member.roles || [];
-      const arbOnly = roles.includes('reconciler') && !roles.includes('coder');
-      const row = el('div', {class:data.can_manage ? 'team-member can-manage' : 'team-member'},
+      const arbOnly = member.business_role === 'reconciler' && member.business_role_config === 'ok';
+      const row = el('div', {class:canChangeTeam ? 'team-member can-manage' : 'team-member'},
         teamMemberIdentity(member, data.owner_user_id),
         count(arbOnly ? member.arbitration?.stage1 : member.stage1, T(arbOnly ? '初筛裁决' : '文献初筛')),
         count(arbOnly ? member.arbitration?.stage2 : member.stage2, T(arbOnly ? '复筛裁决' : '文献复筛')),
         count(member.coding, T('数据提取与编码')));
-      if (data.can_manage) row.append(teamMemberActions(taskId, member, data.grants || [], member.user_id === data.owner_user_id));
+      if (canChangeTeam) row.append(teamMemberActions(taskId, member, data.grants || [],
+        member.user_id === data.owner_user_id, data.team));
       list.append(row);
     }
     if (!data.members.length) list.append(el('p', {class:'hint', text:T('暂无成员进度。')}));
   } catch (error) {
     if (ticket === teamVersion) $('#teamMessage').textContent = error.message;
   }
+}
+async function repairTeamRegistration(taskId, members) {
+  const result = await mutateTeamMember(taskId,
+    () => api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/repair?legacy_registration=true', {method:'POST'}));
+  if (!result || S.task?.task_id !== taskId) return;
+  if (result.coverage_state === 'legacy_verified') {
+    $('#teamMessage').textContent = T('旧团队库已验证，可以继续筛选。');
+    return;
+  }
+  const names = ids => ids.map(id => members.find(member => member.user_id === id)?.username ?? id).join('、');
+  const messages = [T('旧团队库已登记，等待验证。')];
+  if (result.unconfigured_participants?.length) messages.push(T('待配置业务角色：{0}。', names(result.unconfigured_participants)));
+  if (result.unverified_participants?.length) messages.push(T('待核实成员库：{0}。', names(result.unverified_participants)));
+  if (result.unverified_screeners?.length) messages.push(T('待核实历史筛选员：{0}。', result.unverified_screeners.join('、')));
+  $('#teamMessage').textContent = messages.join(' ');
 }
 async function removeTeamMember(taskId, member, grants) {
   if (teamMutationTaskId || S.task?.task_id !== taskId) return;
@@ -6137,26 +6172,16 @@ async function removeTeamMember(taskId, member, grants) {
   }, T('已将 {0} 从任务中移除', member.username));
 }
 async function changeTeamMemberRole(taskId, member, role) {
-  if (teamMutationTaskId || S.task?.task_id !== taskId || member.user_id === S.user?.user_id || !['coder','reconciler'].includes(role)) return;
-  const path = '/api/tasks/' + encodeURIComponent(taskId);
-  await mutateTeamMember(taskId, async () => {
-    const data = await api(path + '/team-progress');
-    const roles = data.grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role);
-    // Grant the chosen role first so switching roles never removes task access.
-    if (!roles.includes(role)) await api(path + '/collaboration/roles', {
-      method:'POST', body:{user_id:member.user_id, role}});
-    for (const oldRole of roles.filter(value => value !== role)) {
-      await api(path + '/collaboration/roles/' + encodeURIComponent(member.user_id) + '/' + oldRole, {method:'DELETE'});
-    }
-  }, T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
+  if (!['coder','reconciler'].includes(role)) return;
+  await mutateTeamMember(taskId, () => api('/api/tasks/' + encodeURIComponent(taskId) +
+    '/collaboration/business-role/' + encodeURIComponent(member.user_id), {method:'PUT', body:{business_role:role}}),
+  T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
 }
 async function setMemberScreening(taskId, member, enabled) {
   /* R2：属主按成员开关裁决员的初筛/复筛参与权；与角色变更共用
      mutateTeamMember（单飞锁 + 成功后 loadTasks/refreshTeam + 失败回显）。 */
   if (teamMutationTaskId || S.task?.task_id !== taskId || typeof enabled !== 'boolean') return;
-  const roles = member.roles || [];
-  // 双角色（coder+reconciler）按 coder 口径不受开关约束，不提供无效果的操作。
-  if (!roles.includes('reconciler') || roles.includes('coder')) return;
+  if (member.business_role !== 'reconciler' || member.business_role_config !== 'ok') return;
   await mutateTeamMember(taskId, async () => {
     await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/members/' +
       encodeURIComponent(member.user_id) + '/screening',
@@ -6166,18 +6191,19 @@ async function setMemberScreening(taskId, member, enabled) {
 async function mutateTeamMember(taskId, action, successMessage) {
   if (teamMutationTaskId || S.task?.task_id !== taskId) return;
   teamMutationTaskId = taskId; teamVersion++;
-  const controls = Array.from($('#teamPanel').querySelectorAll('button'));
+  const controls = Array.from($('#teamPanel').querySelectorAll('button:enabled'));
   controls.forEach(button => { button.disabled = true; });
-  let failure = null;
+  let failure = null, result;
   try {
-    await action();
+    result = await action();
   } catch (error) { failure = error; }
   finally { teamMutationTaskId = null; controls.forEach(button => { button.disabled = false; }); }
   // Reload even after a partial failure so any already-revoked role is reflected.
   try { await loadTasks(); await refreshTeam(); } catch (error) { failure = failure || error; }
   if (failure) {
     if (S.task?.task_id === taskId) $('#teamMessage').textContent = failure.message;
-  } else toast(successMessage);
+  } else if (successMessage) toast(successMessage);
+  return result;
 }
 $('#teamInviteBtn').addEventListener('click', async () => {
   if (!S.task) return;

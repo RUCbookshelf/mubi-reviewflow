@@ -23902,7 +23902,7 @@
     },
     "/api/tasks/{task_id}/collaboration/repair": {
       "post": {
-        "description": "受支持的修库动作（R6-C4/#30）：把**永久损坏**的 collaboration.db 原地\n改名隔离（collaboration.db.corrupt-{时间戳}，备份保留、不删除任何数据），\n任务随即可按 legacy 口径继续管理——desktop 模式立即可见可管理；server\n模式可再经 rebind 端点由历史参与者重新登记属主。\n\n授权：协作库不可读时无法核验属主/角色，以参与证据代替\n（_probable_task_participant：task.json 筛选员登记或任务目录内个人库）。\n库未损坏/任务未启用协作时 409（无可修复对象）。",
+        "description": "受支持的修库动作（R6-C4/#30）：把**永久损坏**的 collaboration.db 原地\n改名隔离（collaboration.db.corrupt-{时间戳}，备份保留、不删除任何数据），\n任务随即可按 legacy 口径继续管理——desktop 模式立即可见可管理；server\n模式可再经 rebind 端点由历史参与者重新登记属主。\n\n授权：协作库不可读时无法核验属主/角色，以参与证据代替\n（_probable_task_participant：task.json 筛选员登记或任务目录内个人库）。\n未登记的旧团队由负责人原地修复协议登记。legacy_registration=true 只允许该动作。",
         "operationId": "collaboration_repair_store_api_tasks__task_id__collaboration_repair_post",
         "parameters": [
           {
@@ -23912,6 +23912,16 @@
             "schema": {
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "legacy_registration",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Legacy Registration",
+              "type": "boolean"
             }
           },
           {
