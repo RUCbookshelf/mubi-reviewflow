@@ -8,6 +8,10 @@
 # content - it only fixes what fresh checkouts write to the worktree.
 *.sh text eol=lf
 
+# cmd.exe label calls need CRLF in Windows build and repair scripts.
+# The stored blobs remain LF, as with the shell scripts above.
+/build/*.bat text eol=crlf
+
 # The navigation-map generator preserves this document's line endings.
 /custom_frontend/NAVIGATION_MAP.md text eol=lf
 

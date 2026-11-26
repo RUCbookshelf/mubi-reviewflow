@@ -99,6 +99,8 @@
     ["coding_values","编码值","Coding values","Valeurs codées","Значения кодирования","Valores de codificación","コーディング値","Valores de codificação","Kodierwerte","Vrednosti kodiranja","코딩 값"],
     ["studies","相关研究","Studies","Études","Исследования","Estudios","関連する研究","Estudos","Studien","Studije","관련 연구"],
     ["analysis_runs","分析运行","Analysis runs","Exécutions d’analyse","Запуски анализа","Ejecuciones de análisis","分析実行","Execuções de análise","Analyseläufe","Pokretanja analize","분석 실행 기록"],
+    ["reports_removed","移除的报告","Reports removed","Rapports supprimés","Удалённые отчёты","Informes eliminados","削除した報告","Relatórios removidos","Entfernte Berichte","Uklonjeni izveštaji","제거한 보고서"],
+    ["purge_blocked","无法清理的项目","Items blocked from cleanup","Éléments dont le nettoyage est bloqué","Элементы, которые нельзя удалить","Elementos que no se pueden eliminar","削除できない項目","Itens que não puderam ser excluídos","Elemente, die nicht bereinigt werden können","Stavke koje nije moguće očistiti","정리할 수 없는 항목"],
     ["purge_bytes","清理字节数","Bytes to remove","Octets à supprimer","Байт для удаления","Bytes que se eliminarán","削除するバイト数","Bytes a excluir","Zu löschende Bytes","Bajtova za uklanjanje","삭제할 바이트 수"],
     ["replacement_occurrences","替换来源条目","Replacement source entries","Entrées sources de remplacement","Исходные записи для замены","Entradas de reemplazo","置換元の項目","Entradas de substituição","Ersatz-Quelleinträge","Zamenske izvorne stavke","교체 출처 항목"],
     ["original_unavailable","原文件不可用","Original file unavailable","Fichier original indisponible","Исходный файл недоступен","Archivo original no disponible","元ファイルは利用できません","Arquivo original indisponível","Originaldatei nicht verfügbar","Izvorna datoteka nije dostupna","원본 파일을 사용할 수 없음"],
