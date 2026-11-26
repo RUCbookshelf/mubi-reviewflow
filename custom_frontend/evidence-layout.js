@@ -30,6 +30,7 @@
     more:'M5 12h.01M12 12h.01M19 12h.01',
     refresh:'M20 8a8 8 0 1 0 0 8M20 3v5h-5',
     document:'M14 2H5v20h14V7zM14 2v5h5M8 12h8M8 16h8',
+    reportStatus:'M14 2H5v20h14V7zM14 2v5h5m-11 7 2 2 5-5',
     link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
     check:'m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6',
     history:'M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2',
@@ -131,14 +132,14 @@
     // target still share the original parent. Its empty former dock takes no space.
     if (toolbar && criteria) move(criteria, toolbar);
     collect('fulltext', 'fulltext', 'document', textLabel('当前文献','Current document'), ['#ftReload']);
-    collect('fulltext', 'fulltext', 'reports', textLabel('报告工具','Report tools'), ['#mp-full-link', '#rf-retraction-start', '#rf-retraction-history']);
+    collect('fulltext', 'fulltext', 'reports', textLabel('报告工具','Report tools'), ['#mp-report-status', '#mp-full-link', '#rf-retraction-start', '#rf-retraction-history']);
     collect('coding', 'bench', 'export', textLabel('编码导出','Coding export'), ['#cbExport']);
     collect('coding', 'bench', 'help', textLabel('帮助','Help'), ['[data-rf-help-entry="bench"]']);
     for (const [selector,kind,label] of [
       ['#ftSideToggle','note'],['#rfFulltextFocus','focus'],
       ['section[data-p="fulltext"] .rf-criteria-toggle','criteria'],
       ['#ftReload','document',textLabel('重新载入当前 PDF','Reload current PDF')],
-      ['#mp-full-link','link'],['#rf-retraction-start','check'],['#rf-retraction-history','history'],
+      ['#mp-report-status','reportStatus'],['#mp-full-link','link'],['#rf-retraction-start','check'],['#rf-retraction-history','history'],
       ['#cbExport','download'],['[data-rf-help-entry="bench"]','help'],['#cbPdfToggle','view'],['#mp-coding-entry','link'],
       ['section[data-p="fulltext"] .wf-queue-tools>button','refresh',textLabel('刷新复筛队列','Refresh screening queue')],
       ['section[data-p="bench"] .wf-queue-tools>button','refresh',textLabel('刷新编码队列','Refresh coding queue')]

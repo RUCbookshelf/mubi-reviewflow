@@ -23,7 +23,7 @@
 .correction-filters :is(input, select) { min-width: 0; width: 100%; }
 .correction-actions { margin-block: 10px; }
 .correction-editor, .correction-editor label { display: grid; gap: 6px; }
-.correction-editor label[hidden] { display: none; }
+.correction-editor [hidden] { display: none; }
 .correction-editor .hint:empty { display: none; }
 .correction-editor { margin-block: 12px; }
 .correction-editor .correction-check { display: flex; align-items: flex-start; gap: 8px; }

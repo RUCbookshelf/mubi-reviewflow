@@ -26,7 +26,7 @@
   };
 
   let active;
-  function open(batchId, trigger) {
+  function open(batchId, trigger, reportId) {
     if (!S.task || active) return;
     const taskId = S.task.task_id;
     const screener = S.screener;
@@ -38,8 +38,8 @@
     const current = () => dialog.open && active === session && S.task?.task_id === taskId && S.screener === screener;
     const get = (path, options) => api(path, {signal: abort.signal, ...options});
     const head = el('header', {class: 'correction-heading'});
-    const heading = el('h2', {id: 'correction-heading', text: t(batchId ? 'open' : 'history')});
-    const close = button(T('关闭'), () => dialog.close());
+    const heading = el('h2', {id: 'correction-heading', text: t(reportId ? 'report_status' : batchId ? 'open' : 'history')});
+    const close = button(T('关闭'), () => session.close());
     const nav = el('div', {class: 'row'});
     const feedback = el('p', {class: 'correction-feedback', role: 'status'});
     const body = el('div', {class: 'correction-content'});
@@ -47,13 +47,16 @@
     head.append(heading, close);
     dialog.append(head, nav, feedback, body);
     dialog.addEventListener('close', () => {
-      abort.abort();
-      if (active === session) active = null;
       dialog.remove();
+      if (active) return;
       if (trigger?.isConnected) trigger.focus();
       else document.querySelector('.import-history .correction-history-button')?.focus();
     }, {once: true});
-    session.close = () => dialog.close();
+    session.close = () => {
+      abort.abort();
+      if (active === session) active = null;
+      dialog.close();
+    };
     document.body.append(dialog);
     dialog.showModal();
 
@@ -66,7 +69,7 @@
       stale_preview: 'preview_no_longer_valid', preview_expired: 'preview_no_longer_valid',
       stale_context: 'preview_no_longer_valid', field_changed_since_preview: 'preview_no_longer_valid',
       stale_cursor: 'list_changed',
-      forbidden: 'permission', task_read_only: 'read_only',
+      forbidden: 'permission', task_read_only: 'read_only', stage_locked: 'stage_locked',
     };
     function showError(error) {
       const known = errors[code(error)];
@@ -87,6 +90,11 @@
       try {
         capabilities = await get(apiRoot + '/capabilities');
         if (!current()) return;
+        if (reportId) {
+          nav.append(button(t('report_status'), () => browseReport()));
+          await browseReport();
+          return;
+        }
         if (session.batchButton && allowed('read_occurrences')) nav.append(session.batchButton);
         if (allowed('read_operations')) nav.append(session.historyButton);
         if (batchId && allowed('read_occurrences')) await browse();
@@ -97,6 +105,131 @@
         if (error.status === 404) feedback.textContent = t('unavailable');
         else showError(error);
       }
+    }
+
+    async function browseReport(receipt) {
+      const same = startView();
+      feedback.textContent = T('正在加载…');
+      try {
+        const catalogue = await get(task + '/report-evidence?catalogue=true&status_report_id=' + enc(reportId));
+        if (!same()) return;
+        feedback.textContent = '';
+        const report = catalogue.reports?.find(entry => entry.zotero_key === reportId);
+        if (!report) {
+          feedback.textContent = t('report_missing');
+          return;
+        }
+        body.append(el('h3', {text: report.title || reportId}), pairs([
+          ['set_retrieval', label(report.retrieval_state || 'unrecorded')],
+          ['set_report_disposition', label(report.full_text_disposition || 'unrecorded')],
+        ]), note(t('report_fact_note')));
+        if (receipt) {
+          feedback.textContent = label('completed');
+          body.append(note(receipt.operation_id));
+          if (receipt.review_required) body.append(note(t('analysis_review_required')));
+        }
+        if (!capabilities.can_write_task_facts) {
+          feedback.textContent = t(errors[capabilities.task_fact_block] || 'permission');
+          return;
+        }
+        const reportScope = {report_id: reportId};
+        const actions = el('div', {class: 'row'});
+        actions.append(button(label('set_retrieval'), () => command('set_retrieval', reportScope,
+          report.title || reportId, editor => retrievalEditor(editor, report, catalogue.status_details?.retrieval))));
+        actions.append(button(label('set_report_disposition'), async () => {
+          if (writeInProgress) return;
+          for (const control of actions.querySelectorAll('button')) control.disabled = true;
+          feedback.textContent = T('正在加载…');
+          try {
+            const [studies, reasons] = await Promise.allSettled([
+              get(task + '/analysis/studies?scope=shared'),
+              get(task + '/reason-library?stage=fulltext'),
+            ]);
+            if (!same()) return;
+            command('set_report_disposition', reportScope, report.title || reportId, editor =>
+              dispositionEditor(editor, report, catalogue.reports, studies.value?.studies, reasons.value?.entries,
+                catalogue.status_details?.disposition));
+          } finally {
+            for (const control of actions.querySelectorAll('button')) control.disabled = false;
+          }
+        }));
+        body.append(actions);
+      } catch (error) {
+        if (same()) showError(error);
+      }
+    }
+
+    function field(name, control) {
+      return el('label', {}, el('span', {text: label(name)}), control);
+    }
+
+    function retrievalEditor(editor, report, previous) {
+      const status = el('select', {}, option('', t('choose_status')),
+        ...['sought', 'retrieved', 'not_retrieved', 'awaiting_classification'].map(value => option(value)));
+      status.value = report.retrieval_state || '';
+      const attempt = el('input', {type: 'date', class: 'input'});
+      const evidence = el('textarea', {class: 'ta', rows: '2', maxlength: '2000'});
+      attempt.value = previous?.attempt_date || '';
+      evidence.value = previous?.evidence || '';
+      editor.append(field('set_retrieval', status), field('attempt_date', attempt), field('retrieval_evidence', evidence));
+      return () => status.value ? {status: status.value, attempt_date: attempt.value || null, evidence: evidence.value.trim()} : null;
+    }
+
+    function dispositionEditor(editor, report, reports, studies, reasons, previous) {
+      const statuses = ['included_report', 'companion_not_used', 'excluded_protocol', 'awaiting_classification'];
+      const status = el('select', {}, option('', t('choose_status')), ...statuses.map(value => option(value)));
+      status.value = report.full_text_disposition || '';
+      const study = el('select', {}, option('', t('choose_study')));
+      for (const entry of studies || []) study.append(option(entry.id, entry.label || entry.id));
+      const primary = el('select', {});
+      const reason = el('select', {}, option('', t('choose_reason')));
+      for (const entry of reasons || []) reason.append(option(entry.id, entry.text));
+      const savedReason = (reasons || []).find(entry => [entry.id, entry.text].includes(previous?.reason_code));
+      reason.value = savedReason?.id || '';
+      const notes = el('textarea', {class: 'ta', rows: '2', maxlength: '2000'});
+      notes.value = previous?.note || '';
+      const noteField = field('disposition_note', notes);
+      const companionFields = el('div', {class: 'correction-editor'}, field('study', study),
+        field('primary_report', primary), note(t(studies?.length ? 'companion_help' : 'no_studies')));
+      const reasonField = field('protocol_reason', reason);
+      if (!reasons?.length) reasonField.append(note(t('no_reasons')));
+
+      function setReports() {
+        primary.replaceChildren(option('', t('choose_primary')));
+        if (!study.value) return;
+        for (const entry of reports) {
+          if (entry.zotero_key !== reportId && entry.study_ids?.includes(study.value)) {
+            primary.append(option(entry.zotero_key, entry.title || entry.zotero_key));
+          }
+        }
+      }
+
+      function setStatus() {
+        companionFields.hidden = status.value !== 'companion_not_used';
+        reasonField.hidden = status.value !== 'excluded_protocol';
+      }
+      study.addEventListener('change', setReports);
+      status.addEventListener('change', setStatus);
+      study.value = previous?.study_id || '';
+      setReports();
+      primary.value = previous?.primary_report_id || '';
+      setStatus();
+      editor.append(field('set_report_disposition', status), companionFields, reasonField, noteField);
+
+      return () => {
+        const options = {status: status.value, note: notes.value.trim()};
+        if (!options.status) return null;
+        if (options.status === 'companion_not_used') {
+          if (!study.value || !primary.value || !options.note) return null;
+          options.study_id = study.value;
+          options.primary_report_id = primary.value;
+        }
+        if (options.status === 'excluded_protocol') {
+          if (!reason.value) return null;
+          options.reason_code = reason.value;
+        }
+        return options;
+      };
     }
 
     async function browse() {
@@ -246,8 +379,9 @@
         el('span', {text: [label(item.object_kind), item.label || item.object_id].filter(Boolean).join(' · ')})));
     }
 
-    function command(kind, scope, scopeLabel) {
-      if (!allowed('preview_' + kind) || !allowed('commit') || capabilities.context_version == null) return;
+    function command(kind, scope, scopeLabel, reportEditor) {
+      const canWrite = reportEditor ? capabilities.can_write_task_facts : allowed('preview_' + kind) && allowed('commit');
+      if (!canWrite || capabilities.context_version == null) return;
       const same = startView();
       const destructive = purgeKinds.has(kind);
       const removesSources = kind === 'withdraw' || kind === 'replace';
@@ -273,7 +407,8 @@
         fetchReplacementBatches();
       }
       if (removesSources) editor.append(el('label', {}, el('span', {text: t('prisma_count')}), count));
-      editor.append(el('label', {}, el('span', {text: t('reason')}), reason));
+      const readReportOptions = reportEditor?.(editor);
+      if (!readReportOptions) editor.append(field('reason', reason));
       if (kind === 'purge_withdrawn') editor.append(el('label', {class: 'correction-check'},
         includeAttachments, el('span', {text: t('include_attachments')})));
       if (destructive) editor.append(el('label', {class: 'correction-check'},
@@ -333,9 +468,13 @@
           replacement.focus();
           return;
         }
+        const options = readReportOptions ? readReportOptions() : {};
+        if (!options) {
+          feedback.textContent = t('complete_report_options');
+          return;
+        }
         resetOutcome();
         setBusy(true);
-        const options = {};
         if (destructive) options.acknowledged = true;
         if (kind === 'purge_withdrawn' && includeAttachments.checked) options.include_unreferenced_attachments = true;
         if (kind === 'replace') options.replacement_batch_id = replacement.value;
@@ -436,7 +575,8 @@
           uncertain = false;
           setBusy(false);
           publish(receipt);
-          history(receipt);
+          if (reportId) await browseReport(receipt);
+          else history(receipt);
         } catch (error) {
           if (!same()) return;
           if (error.status === 0 || error.status >= 500) {
@@ -547,11 +687,12 @@
     }
 
     dialog.addEventListener('cancel', event => {
-      if (writeInProgress) event.preventDefault();
+      event.preventDefault();
+      if (!writeInProgress) session.close();
     });
     load();
   }
 
   document.addEventListener('reviewflow:task-context-changed', () => active?.close());
-  window.RFImportCorrections = {open};
+  window.RFImportCorrections = {open, openReport: (reportId, trigger) => open(null, trigger, reportId)};
 })();

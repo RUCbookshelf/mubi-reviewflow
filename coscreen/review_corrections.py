@@ -2807,6 +2807,17 @@ def _current_disposition(conn, report_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def report_status_details(conn, report_id: str) -> dict:
+    """Editable fields for the two explicit report status records."""
+    retrieval = _current_retrieval(conn, report_id) or {}
+    disposition = _current_disposition(conn, report_id) or {}
+    return {
+        'retrieval': {key: retrieval.get(key) for key in ('attempt_date', 'evidence')},
+        'disposition': {key: disposition.get(key) for key in
+                        ('study_id', 'primary_report_id', 'reason_code', 'note')},
+    }
+
+
 def full_text_disposition(conn, report_id: str) -> str | None:
     """报告的全文阶段处置（契约 §2 读法）。
 

@@ -281,6 +281,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     def capabilities(task_id: str, user: dict = Depends(require_user)):
         ctx = _context(task_id, user)
         try:
+            task_fact_block = None
+            try:
+                _require_study_write(ctx, user)
+            except HTTPException as exc:
+                if exc.status_code not in (403, 409):
+                    raise
+                task_fact_block = exc.detail.get('error_code') or exc.detail.get('code') or 'forbidden'
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
                 provenance = review_identity.provenance_summary(conn)
                 # 写能力：只对属主/导入管理身份开放，且任务非只读。
@@ -299,6 +306,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'context_version': _context_version(conn, ctx)['token'],
                     'task_read_only': bool(ctx.info.degraded),
                     'can_manage': bool(ctx.can_manage),
+                    'can_write_task_facts': task_fact_block is None,
+                    'task_fact_block': task_fact_block,
                     'can_read': readable,
                     'can_write': writable,
                     'actions': actions,

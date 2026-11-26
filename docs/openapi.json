@@ -32187,6 +32187,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "status_report_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status Report Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

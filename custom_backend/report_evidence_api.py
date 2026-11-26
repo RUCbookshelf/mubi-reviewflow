@@ -1027,6 +1027,7 @@ def register_report_evidence_routes(app, require_user):
     @app.get("/api/tasks/{task_id}/report-evidence")
     def get_state(task_id: str, catalogue: bool = Query(False),
                   include_archived: bool = Query(False),
+                  status_report_id: str | None = Query(None, max_length=256),
                   user: dict = Depends(require_user)):
         # fix-r1 R4：与他人提案的可见性（adjudicate）随独立阶段暂停状态派生，
         # 与 settings PUT / 角色切换 API 同持 canonical task 锁取一致快照——
@@ -1046,6 +1047,13 @@ def register_report_evidence_routes(app, require_user):
                 if catalogue:
                     data["reports"] = catalogue_reports(
                         c, ctx, include_archived=bool(include_archived))
+                    editable = adjudicate if ctx.task_kind == "team" else ctx.can_manage and not ctx.info.degraded
+                    if status_report_id and editable and any(
+                            report["zotero_key"] == status_report_id for report in data["reports"]):
+                        try:
+                            data["status_details"] = corrections.report_status_details(c, status_report_id)
+                        except sqlite3.DatabaseError as exc:
+                            raise _storage_unavailable(exc) from exc
                 return data
 
     @app.put("/api/tasks/{task_id}/report-evidence", dependencies=[Depends(size_guard)])

@@ -193,6 +193,14 @@ class S01RetrievalTests(UserMixin, unittest.TestCase):
                           "未评估的报告不得伪零")
         self.assertEqual(catalogue["B"]["retrieval_state"], "not_retrieved")
         self.assertEqual(catalogue["C"]["retrieval_state"], "retrieved")
+        edit = self.client.get(
+            base + "/report-evidence", headers=self.headers,
+            params={"catalogue": "true", "status_report_id": "B"},
+        )
+        self.assertEqual(edit.status_code, 200, edit.text)
+        self.assertEqual(edit.json()["status_details"]["retrieval"], {
+            "attempt_date": "2026-11-20", "evidence": "publisher paywall",
+        })
 
     def test_s01_unrecorded_is_null_not_zero(self):
         task_id, base, db = self._four_reports()
