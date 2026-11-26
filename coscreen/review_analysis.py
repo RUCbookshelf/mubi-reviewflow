@@ -663,7 +663,8 @@ def _screened_inverse_variance_weights(rows: list[dict]) -> list[float]:
     return weights
 
 
-def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str) -> dict:
+def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str, *,
+                     direction_reference: str = "Comparison") -> dict:
     require_compatible_effects(rows, measure)
     from scipy.stats import chi2, norm, t  # statistical dependency, installed with statsmodels
 
@@ -762,7 +763,7 @@ def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str)
                    or not row["input_data"].get("effect_direction")]
         if unknown:
             warnings.append("Effect direction is unconfirmed for: " + ", ".join(unknown) +
-                            ". Check each source against Comparison before interpreting this pool.")
+                            f". Check each source against {direction_reference} before interpreting this pool.")
     ci_low_analysis, ci_high_analysis = pooled-critical*pooled_se, pooled+critical*pooled_se
     pooled_display = display(pooled)
     ci_low_display, ci_high_display = display(ci_low_analysis), display(ci_high_analysis)

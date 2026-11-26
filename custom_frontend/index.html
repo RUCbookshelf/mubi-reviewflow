@@ -10065,7 +10065,8 @@ $('#anDoseRun').addEventListener('click', () => {
     if (ticket === anDoseAuditGeneration && S.task?.task_id === taskId)
       $('#anDoseAudit').append(anAuditReportButtons(taskApi() + '/analysis/dose/synthesis', q,
         'reviewflow_linear_dose_audit', () => ticket === anDoseAuditGeneration));
-    return JSON.stringify(result, null, 2) + '\n' +
+    const warnings = result.warnings?.length ? T('提醒') + '\n' + result.warnings.join('\n') + '\n\n' : '';
+    return warnings + JSON.stringify(result, null, 2) + '\n' +
       T('撰写论文或报告时，请引用实际使用的方法原始文献及参考书籍，并按期刊格式核对；仅引用本软件不足以说明方法来源。');
   }, ['anOutcome','anTimepoint','anMeasure','anDoseModel'], '计算中… {0} 秒', [$('#anDoseSave')]);
 });

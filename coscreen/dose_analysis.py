@@ -184,7 +184,8 @@ def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
         slopes.append({"study_id": row["study_id"], "estimate": slope,
                        "se": se, "source_key": row["source_key"],
                        "source_locator": (row["input_data"] or {}).get("source_locator", "")})
-    pooled = _synthesize_rows(slopes, "MD", model, "hksj" if model != "fixed" else "normal")
+    pooled = _synthesize_rows(slopes, "MD", model, "hksj" if model != "fixed" else "normal",
+                              direction_reference="the stated reference dose")
     warning = ("Assumes a linear response and correctly specified within-study covariance; "
                "inspect dose shape before interpretation.")
     if skipped:
@@ -196,4 +197,4 @@ def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
             "pooled_slope": pooled["pooled"], "ci_low": pooled["ci_low"],
             "ci_high": pooled["ci_high"], "tau2": pooled["tau2"],
             "unreadable_studies": [row["study_id"] for row in skipped],
-            "warning": warning}
+            "warning": warning, "warnings": pooled["warnings"]}

@@ -204,6 +204,56 @@ class F375DoseInformationUnderflowTests(unittest.TestCase):
         self.assertEqual(0.044721359549995794, fixed["study_slopes"][0]["se"])
 
 
+def test_linear_dose_synthesis_preserves_reference_direction_warning_in_audit_exports():
+    import csv
+    from io import BytesIO, StringIO
+
+    client, headers, db_path, task = _http_task("linear-dose-warning")
+    _save_simple_curve(db_path, "S1", "R1")
+    _save_simple_curve(db_path, "S2", "R2")
+    route = f"/api/tasks/{task}/analysis/dose/synthesis"
+    params = {"outcome": "CVD", "timepoint": "5y", "measure": "RR", "model": "fixed"}
+    response = client.get(route, headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert "Assumes a linear response" in result["warning"]
+    (warning,) = result["warnings"]
+    assert "S1, S2" in warning
+    assert "the stated reference dose" in warning
+    assert "Comparison" not in warning
+
+    for format in ("csv", "docx", "pptx", "tex"):
+        export = client.get(route, headers=headers, params={**params, "format": format})
+        assert export.status_code == 200, (format, export.text[:300])
+        if format == "csv":
+            fields = {row["Field"]: row["Value"] for row in
+                      csv.DictReader(StringIO(export.content.decode("utf-8-sig")))}
+            assert fields["warnings[0]"] == warning
+        elif format == "tex":
+            assert warning in export.text
+        elif format == "docx":
+            from docx import Document
+
+            document = Document(BytesIO(export.content))
+            assert any(
+                [cell.text for cell in row.cells] == ["warnings[0]", warning]
+                for table in document.tables
+                for row in table.rows
+            )
+        else:
+            from pptx import Presentation
+
+            presentation = Presentation(BytesIO(export.content))
+            paragraphs = (
+                paragraph.text
+                for slide in presentation.slides
+                for shape in slide.shapes
+                if shape.has_text_frame and shape.text_frame.word_wrap
+                for paragraph in shape.text_frame.paragraphs
+            )
+            assert f"warnings[0]: {warning}" in " ".join(" ".join(paragraphs).split())
+
+
 class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
     """b13·F3-76（高危）：一行坏 JSON brick 全部剂量端点。
 
