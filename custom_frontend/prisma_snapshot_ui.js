@@ -1,0 +1,359 @@
+/* Task reconciliation and frozen exports share one explicit task/mode selection. */
+(() => {
+  'use strict';
+  const mode = document.getElementById('prMetricMode');
+  if (!mode) return;
+
+  const scope = () => [S.task?.task_id, S.user?.user_id, S.screener, mode.value].join('|');
+  const get = (suffix = '', params = {}, options) => api(taskApi() + '/prisma-metrics' + suffix +
+    '?' + new URLSearchParams({mode: mode.value, ...params}), options);
+  const node = (tag, text, attrs = {}, ...children) =>
+    el(tag, {...attrs, ...(text == null ? {} : {text})}, ...children);
+  const note = text => node('p', text, {class: 'hint'});
+  const button = (label, onclick) => node('button', T(label), {type: 'button', class: 'btn b-out sm', onclick});
+  const manualIds = ['search_hits_reported', 'records_exported'];
+  const cellLabels = {
+    'included_studies.all': '纳入研究', 'included_reports.all': '纳入报告',
+    search_hits_reported: '数据库网页命中数', records_exported: '数据库导出记录数',
+    'records_identified.unclassified': '来源类型待核的题录',
+    records_identified: '识别题录', duplicates_removed: '去重题录',
+    records_screened: '已初筛题录', records_excluded_screening: '初筛排除题录',
+    reports_sought: '拟获取全文', reports_not_retrieved: '未取得全文',
+    reports_assessed: '已评估全文', reports_excluded_fulltext: '全文排除报告',
+    'records_staged.pending_activation': '待激活题录',
+    'records_withdrawn.total': '已撤回题录',
+    records_parsed: '已解析题录', parse_failed: '解析失败题录',
+    'records_parsed.difference_from_exported': '解析数与导出数之差',
+  };
+  const branches = {db_registry: '数据库与注册平台', other_sources: '其他来源'};
+  const statusLabels = {current: '已对账', requires_review: '待复核', incomplete: '待补全'};
+  const issueLabels = {
+    included_study_pending_confirmation: '纳入报告仍有待归组',
+    cell_unknown: '计数待确认',
+    included_study: '纳入研究',
+    included_report: '纳入报告',
+    report: '报告',
+    study: '研究',
+    snapshot_requires_review: '请先完成对账。',
+    snapshot_expired: '此冻结版本无法还原。',
+    stale_cursor: '明细已经变化，请关闭并重新打开。',
+  };
+  const cellText = id => {
+    const [name, branch] = id.split('.');
+    if (cellLabels[id]) return T(cellLabels[id]);
+    if (cellLabels[name] && branches[branch]) return T(cellLabels[name]) + ' · ' + T(branches[branch]);
+    if (name === 'records_removed_before_screening') return T('筛前移除') + ' · ' + issueText({code: branch});
+    return id.replaceAll('_', ' ').replace('.', ' · ');
+  };
+  const issueText = ({code, message, params} = {}) => {
+    message ||= params?.message;
+    if (!code) return message || '';
+    if (Object.hasOwn(issueLabels, code)) return T(issueLabels[code]);
+    const key = 'import_correction.' + code;
+    const localized = T(key);
+    return localized === key ? message || code.replaceAll('_', ' ') : localized;
+  };
+  const errorText = error => issueText({code: error.code || error.errorCode, message: error.message});
+  const section = node('section', null, {class: 'pr-task-metrics rf-prisma-reconciliation'});
+  const controls = node('div', null, {class: 'rf-prisma-actions'});
+  const status = node('p', '', {class: 'hint', role: 'status', tabindex: '-1'});
+  const content = node('div');
+  const snapshot = node('input', null, {class: 'input', type: 'text', maxlength: '128', autocomplete: 'off'});
+  const snapshotField = node('label', null, {}, node('span', T('冻结版本编号')), snapshot);
+  const live = button('查看当前对账', () => load());
+  const open = button('打开冻结版本', () => {
+    const id = snapshot.value.trim();
+    if (!id) { status.textContent = T('请输入冻结版本编号。'); snapshot.focus(); return; }
+    load(id);
+  });
+  const title = node('h3', T('PRISMA 对账与冻结版本'));
+  controls.append(live, snapshotField, open);
+  section.append(title, controls, status, content);
+  mode.closest('.pr-task-metrics').after(section);
+
+  let view;
+  let selection;
+  let pending;
+  const manualDraft = new Map();
+  let recordDialog;
+  let request = 0;
+  const selected = () => selection?.scope === scope() ? selection.params : null;
+  const changeSelection = params => {
+    if (JSON.stringify(selected()) === JSON.stringify(params)) return;
+    selection = params ? {scope: scope(), params} : null;
+    document.dispatchEvent(new Event('reviewflow:prisma-export-selection-changed'));
+  };
+  const sameVersion = (actual, expected) => {
+    if (expected && actual !== expected) throw new Error(T('导出版本与所选冻结版本不一致。'));
+  };
+  window.RFPrismaSnapshots = {
+    selection: selected,
+    sameVersion,
+    describe: (id, reviewStatus) => id ? T('冻结版本') + ' · ' + id :
+      reviewStatus ? T(statusLabels[reviewStatus] || '待复核') : '',
+    exportContext: () => {
+      const params = selected();
+      const context = params?.snapshot_id ? T('冻结版本') + ' · ' + params.snapshot_id :
+        T('当前纳入集合');
+      return [context, T(params?.mode === 'team' ? 'Team consolidated outcomes' : 'Current reviewer')].join(' · ');
+    },
+  };
+
+  function clear() {
+    request++;
+    pending = null;
+    manualDraft.clear();
+    recordDialog?.close();
+    snapshot.value = '';
+    live.disabled = open.disabled = snapshot.disabled = false;
+    content.inert = false;
+    view = null;
+    if (selection) {
+      selection = null;
+      document.dispatchEvent(new Event('reviewflow:prisma-export-selection-changed'));
+    }
+    status.textContent = '';
+    content.replaceChildren();
+  }
+
+  async function load(id) {
+    if (!S.task) { status.textContent = T('Select a task to import metrics. Manual entry is still available.'); return; }
+    const token = ++request, taskScope = scope();
+    recordDialog?.close();
+    live.disabled = open.disabled = snapshot.disabled = true;
+    content.inert = true;
+    status.textContent = T('Loading task metrics…');
+    try {
+      const [result, capabilities] = await Promise.all([
+        get('', id ? {snapshot_id: id} : {}),
+        id ? null : api(taskApi() + '/review-corrections/capabilities'),
+      ]);
+      if (request !== token || taskScope !== scope()) return;
+      sameVersion(result.snapshot_id, id);
+      if (!Array.isArray(result.cells)) throw new Error(T('当前服务暂不支持冻结版本。'));
+      view = {result, capabilities, id, scope: taskScope};
+      pending = null;
+      snapshot.value = id || '';
+      changeSelection({mode: result.mode, ...(id ? {snapshot_id: id} : {})});
+      render();
+    } catch (error) {
+      if (request === token && taskScope === scope()) status.textContent = errorText(error);
+    } finally {
+      if (request === token && taskScope === scope()) {
+        live.disabled = open.disabled = snapshot.disabled = false;
+        content.inert = false;
+      }
+    }
+  }
+
+  function render() {
+    const {result, capabilities, id} = view;
+    const describe = window.RFPrismaSnapshots.describe;
+    status.textContent = describe(id, result.review_status);
+    const pinned = button('使用最近确认的版本', () => load(result.snapshot_id));
+    const actions = node('div', null, {class: 'rf-prisma-actions', role: 'group', 'aria-label': T('下载流程图')});
+    if (!id && result.review_status === 'current' && result.snapshot_id) actions.append(pinned);
+    actions.append(node('span', T('下载流程图')));
+    for (const format of ['svg', 'png', 'pdf']) actions.append(button(format.toUpperCase(), event => figure(format, event.currentTarget)));
+    if (id) {
+      actions.append(button('复制版本编号', async () => {
+        try {
+          await navigator.clipboard.writeText(id);
+          if (view?.id === id) status.textContent = T('版本编号已复制。');
+        } catch (error) { if (view?.id === id) status.textContent = errorText(error); }
+      }));
+    }
+    content.replaceChildren(actions);
+    const included = node('dl', null, {class: 'rf-prisma-cells'});
+    const details = node('dl', null, {class: 'rf-prisma-cells'});
+    for (const cell of result.cells) {
+      const label = cellText(cell.cell_id);
+      const metric = node('div', null, {class: 'rf-prisma-cell'});
+      const value = cell.value == null ? T('Needs confirmation') : String(cell.value);
+      const count = manualIds.includes(cell.cell_id) || cell.value == null ?
+        node('strong', value) : button(value, event => records(cell, event.currentTarget));
+      if (count.tagName === 'BUTTON') count.setAttribute('aria-label', label + ' · ' + value);
+      const source = cell.origin === 'manual' ? cell.basis :
+        cell.value != null && !cell.certain ? T('待复核') : '';
+      metric.append(node('dt', label), node('dd', null, {}, count, source ? note(source) : null));
+      (cell.cell_id.startsWith('included_') ? included : details).append(metric);
+    }
+    content.append(included);
+    const issues = node('ul', null, {class: 'rf-prisma-issues'});
+    const diagnostic = node('ul', null, {class: 'rf-prisma-issues'});
+    for (const issue of result.issues || []) {
+      (issue.severity === 'info' ? diagnostic : issues).append(node('li', [issue.params?.cell_id && cellText(issue.params.cell_id),
+        issueText(issue)].filter(Boolean).join(' · ')));
+    }
+    if (issues.childElementCount) content.append(issues);
+    if (!id && capabilities?.can_write_task_facts) content.append(freezeForm(result));
+    else if (!id && capabilities?.task_fact_block) content.append(note(issueText({code: capabilities.task_fact_block})));
+    content.append(node('details', null, {}, node('summary', T('查看全部对账指标')),
+      diagnostic.childElementCount ? diagnostic : null, details));
+  }
+
+  function freezeForm(result) {
+    const form = node('form', null, {class: 'rf-prisma-freeze'});
+    const fields = manualIds.map(cellId => {
+      const draft = manualDraft.get(cellId);
+      const value = node('input', null, {type: 'number', min: '0', step: '1', class: 'input', value: draft?.value});
+      const basis = node('input', null, {type: 'text', maxlength: '2000', class: 'input', value: draft?.basis});
+      const save = () => manualDraft.set(cellId, {value: value.value, basis: basis.value});
+      value.addEventListener('input', save);
+      basis.addEventListener('input', save);
+      return { cellId, value, basis, row: node('div', null, {class: 'rf-prisma-manual'},
+        node('label', null, {}, node('span', cellText(cellId)), value),
+        node('label', null, {}, node('span', T('填报依据')), basis)) };
+    });
+    const add = node('details', null, {}, node('summary', T('补录检索数（可选）')), ...fields.map(field => field.row));
+    add.open = fields.some(field => field.value.value || field.basis.value);
+    const submit = node('button', T('冻结当前对账版本'), {type: 'submit', class: 'btn b-inc sm'});
+    const blockers = node('ul', null, {class: 'rf-prisma-issues', 'aria-live': 'polite'});
+    form.append(add, submit, blockers);
+    const version = request;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled || view?.result !== result || view.scope !== scope()) return;
+      const manualCells = [];
+      for (const field of fields) {
+        const value = field.value.value, basis = field.basis.value.trim();
+        if (!value && !basis) continue;
+        if (!value || !basis || !Number.isSafeInteger(Number(value))) {
+          blockers.replaceChildren(node('li', T('请填写非负整数和依据，或将两项同时留空。')));
+          add.open = true;
+          (value ? field.basis : field.value).focus();
+          return;
+        }
+        manualCells.push({cell_id: field.cellId, value: Number(value), basis});
+      }
+      const taskScope = scope(), current = view;
+      const body = {context_version: result.context_version, mode: result.mode, manual_cells: manualCells};
+      const signature = JSON.stringify(body);
+      if (pending?.signature !== signature) pending = {signature, key: crypto.randomUUID()};
+      const active = () => scope() === taskScope && view === current;
+      submit.disabled = live.disabled = open.disabled = true;
+      blockers.replaceChildren();
+      try {
+        const frozen = await api(taskApi() + '/prisma-metrics/snapshots', {
+          method: 'POST', body, idempotencyKey: pending.key,
+        });
+        if (!active()) return;
+        if (!frozen.snapshot_id) throw new Error(T('未收到冻结版本编号。'));
+        pending = null;
+        manualDraft.clear();
+        snapshot.value = frozen.snapshot_id;
+        view = {...current, result: frozen, id: frozen.snapshot_id};
+        changeSelection({mode: frozen.mode, snapshot_id: frozen.snapshot_id});
+        render();
+        status.focus();
+      } catch (error) {
+        if (!active()) return;
+        blockers.append(node('li', errorText(error)));
+        for (const blocker of error.params?.blockers || []) {
+          blockers.append(node('li', [blocker.params?.cell_id && cellText(blocker.params.cell_id),
+            issueText(blocker)].filter(Boolean).join(' · ')));
+        }
+      } finally {
+        if (scope() === taskScope && request === version) submit.disabled = live.disabled = open.disabled = false;
+      }
+    });
+    return form;
+  }
+
+  async function figure(format, trigger) {
+    const current = view, params = selected() || {};
+    const active = () => current === view && scope() === current.scope;
+    trigger.disabled = true;
+    try {
+      const response = await api(taskApi() + '/figures/prisma-flow?' +
+        new URLSearchParams({format, ...params}), {response: true});
+      sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);
+      const blob = await response.blob();
+      if (!active()) return;
+      download(blob, 'prisma-flow.' + format);
+      status.textContent = window.RFPrismaSnapshots.describe(
+        response.headers.get('X-ReviewFlow-Snapshot-Id'), response.headers.get('X-ReviewFlow-Review-Status'));
+    } catch (error) { if (active()) status.textContent = errorText(error); }
+    finally { trigger.disabled = false; }
+  }
+
+  function download(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = node('a', null, {download: filename, href: url});
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+
+  function records(cell, trigger) {
+    const current = view;
+    const params = {cell_id: cell.cell_id, ...(current.id ? {snapshot_id: current.id} : {})};
+    const dialog = node('dialog', null, {class: 'wf-source-dialog rf-prisma-records', 'aria-label': cellText(cell.cell_id)});
+    const list = node('ul', null, {class: 'rf-prisma-issues'});
+    const message = node('p', '', {role: 'status', class: 'hint'});
+    const items = [];
+    let cursor;
+    const more = button('加载更多', () => loadPage());
+    more.hidden = true;
+    const close = button('关闭', () => dialog.close());
+    const save = button('下载已载入明细 JSON', () => {
+      const data = {snapshot_id: current.id, mode: current.result.mode, cell_id: cell.cell_id,
+        complete: !cursor, items};
+      download(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}),
+        'prisma-' + current.id + '-records.json');
+    });
+    save.hidden = true;
+    dialog.append(node('h3', cellText(cell.cell_id)), list, message, close, more);
+    if (current.id) dialog.append(save);
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => {
+      if (recordDialog === dialog) recordDialog = null;
+      dialog.remove();
+      if (trigger.isConnected) trigger.focus();
+    }, {once: true});
+    recordDialog = dialog;
+    dialog.showModal();
+    loadPage();
+
+    async function loadPage() {
+      const active = () => dialog.open && current === view && scope() === current.scope;
+      more.disabled = true;
+      message.textContent = T('Loading task metrics…');
+      try {
+        const page = await get('/records', {...params, ...(cursor ? {cursor} : {})});
+        if (!active()) return;
+        sameVersion(page.snapshot_id, current.id);
+        for (const item of page.items) {
+          items.push(item);
+          list.append(node('li', [issueText({code: item.object_kind}), item.object_id,
+            item.reason && issueText({code: item.reason}),
+            item.counted === false && T('未计入本格')].filter(Boolean).join(' · ')));
+        }
+        cursor = page.next_cursor;
+        more.hidden = !cursor;
+        save.hidden = !items.length;
+        message.textContent = list.childElementCount ? '' : T('此计数没有明细记录。');
+      } catch (error) {
+        if (!active()) return;
+        more.hidden = error.code === 'stale_cursor' || !cursor;
+        message.textContent = errorText(error);
+      } finally { more.disabled = false; }
+    }
+  }
+
+  mode.addEventListener('change', clear);
+  document.addEventListener('reviewflow:task-context-changed', clear);
+  const markLiveChanged = () => {
+    if (view && !view.id) status.textContent = T('Task data changed. Refresh explicitly to review new metrics.');
+  };
+  document.addEventListener('reviewflow:correction-committed', markLiveChanged);
+  document.addEventListener('reviewflow:workflow-changed', markLiveChanged);
+  document.addEventListener('reviewflow:language-changed', () => {
+    title.textContent = T('PRISMA 对账与冻结版本');
+    live.textContent = T('查看当前对账');
+    snapshotField.firstElementChild.textContent = T('冻结版本编号');
+    open.textContent = T('打开冻结版本');
+    if (view?.id) render();
+  });
+})();

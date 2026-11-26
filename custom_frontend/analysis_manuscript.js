@@ -143,6 +143,7 @@
 
     const genBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('生成并下载') });
     const previewBtn = el('button', { class: 'btn b-out', type: 'button', text: T('Markdown 预览') });
+    const snapshotLine = el('p', {class: 'rf-ms-snapshot hint'});
     const statusLine = el('p', { class: 'rf-ms-status hint', role: 'status' });
     const previewCap = el('p', { class: 'hint', style: 'margin:0 0 6px' });
     const previewBox = el('div', { class: 'rf-ms-preview', hidden: '' });
@@ -152,8 +153,12 @@
         el('b', { style: 'font-size:.82rem', text: T('稿件章节') }), allBtn),
       sectionsBox, controls,
       el('div', { class: 'rf-ms-actions' }, genBtn, previewBtn),
-      statusLine, previewCap, previewBox);
+      snapshotLine, statusLine, previewCap, previewBox);
     anchor.after(panel);
+
+    function showScope() {
+      snapshotLine.textContent = window.RFPrismaSnapshots?.exportContext() || '';
+    }
 
     /* ---- 请求参数收集 ---- */
     function selectedSections() {
@@ -191,13 +196,17 @@
         const body = {
           format: params.format, sections: keys, include_figures: figCheck.checked,
           reference_style: params.reference_style, model: params.model, ci_method: params.ci_method,
+          ...window.RFPrismaSnapshots?.selection(),
         };
         ticket = ++version;
         genBtn.disabled = true;
         genBtn.dataset.requestTicket = String(ticket);
         statusLine.textContent = T('正在生成稿件…');
         try {
-          const blob = await api(taskApi() + '/analysis/manuscript/generate', { method: 'POST', body, blob: true });
+          const response = await api(taskApi() + '/analysis/manuscript/generate', {method: 'POST', body, response: true});
+          if (ticket !== version) return;
+          window.RFPrismaSnapshots?.sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), body.snapshot_id);
+          const blob = await response.blob();
           if (ticket !== version) return;
           const name = S.task.task_id + '-manuscript.' + FORMAT_EXT[params.format];
           const a = document.createElement('a');
@@ -205,7 +214,9 @@
           a.download = name;
           document.body.appendChild(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-          statusLine.textContent = T('✓ 已生成并下载：') + name;
+          const source = window.RFPrismaSnapshots?.describe(response.headers.get('X-ReviewFlow-Snapshot-Id'),
+            response.headers.get('X-ReviewFlow-Review-Status'));
+          statusLine.textContent = [T('✓ 已生成并下载：') + name, source].filter(Boolean).join(' · ');
           if (typeof toast === 'function') toast(T('✓ 已下载：') + name, 'inc');
         } finally {
           if (genBtn.dataset.requestTicket === String(ticket)) genBtn.disabled = false;
@@ -225,9 +236,10 @@
         if (typeof api !== 'function' || typeof taskApi !== 'function') return;
         if (!guardTask()) return;
         const params = currentParams();
-        const q = '?reference_style=' + encodeURIComponent(params.reference_style) +
-          '&model=' + encodeURIComponent(params.model) +
-          '&ci_method=' + encodeURIComponent(params.ci_method);
+        const selection = window.RFPrismaSnapshots?.selection();
+        const q = '?' + new URLSearchParams({
+          reference_style: params.reference_style, model: params.model, ci_method: params.ci_method, ...selection,
+        });
         ticket = ++version;
         previewBtn.disabled = true;
         previewBtn.dataset.requestTicket = String(ticket);
@@ -235,6 +247,7 @@
         try {
           const d = await api(taskApi() + '/analysis/manuscript/preview' + q);
           if (ticket !== version) return;
+          window.RFPrismaSnapshots?.sameVersion(d.snapshot_id, selection?.snapshot_id);
           previewData = d;
           renderPreview(d);
           statusLine.textContent = T('✓ 预览已生成（全部章节；含图内联为 SVG）。');
@@ -255,6 +268,8 @@
       const meta = (d && d.meta) || {};
       const manual = ((d && d.sections) || []).filter(s => s && s.placeholder).map(s => s.title);
       const capParts = [T('预览为全部章节的 Markdown；下载文件按上方勾选与格式生成。')];
+      const source = window.RFPrismaSnapshots?.describe(d.snapshot_id, d.review_status);
+      if (source) capParts.unshift(source);
       const software = meta.software ? meta.software + (meta.version ? ' ' + meta.version : '') : '';
       if (software) capParts.push(T('生成器：{0}', String(software)));
       if (meta.generated_at) capParts.push(T('生成时间：{0}', String(meta.generated_at)));
@@ -371,6 +386,7 @@
         previewBtn.textContent = T('Markdown 预览');
         sectionsBox.setAttribute('aria-label', T('稿件章节'));
         panel.setAttribute('aria-label', T('撰写稿件'));
+        showScope();
         for (const node of sectionsBox.querySelectorAll('.rf-ms-manual')) node.textContent = T('需手动撰写');
         if (previewData) renderPreview(previewData);
       } catch (e) { /* 单点故障 */ }
@@ -379,7 +395,7 @@
     /* ---- 事件接入 ---- */
     document.addEventListener('reviewflow:analysis-loaded', safe(syncModelFromAnalysis));
     document.addEventListener('reviewflow:analysis-core-loaded', safe(syncModelFromAnalysis));
-    document.addEventListener('reviewflow:analysis-task-changed', safe(() => {
+    const resetOutput = safe(() => {
       version++;
       previewData = null;
       previewBox.hidden = true;
@@ -387,11 +403,17 @@
       statusLine.textContent = '';
       genBtn.disabled = false;
       previewBtn.disabled = false;
+      showScope();
+    });
+    document.addEventListener('reviewflow:prisma-export-selection-changed', resetOutput);
+    document.addEventListener('reviewflow:analysis-task-changed', safe(() => {
+      resetOutput();
       modelTouched = false;
       syncModelFromAnalysis();
     }));
     document.addEventListener('reviewflow:language-changed', safe(refreshLang));
 
     syncModelFromAnalysis();
+    showScope();
   } catch (e) { /* 单点故障：模块初始化失败不影响主应用与 /api/health */ }
 })();

@@ -200,6 +200,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+    expose_headers=["X-ReviewFlow-Snapshot-Id", "X-ReviewFlow-Review-Status"],
     max_age=600,
 )
 app.add_middleware(SecurityHeadersMiddleware)
