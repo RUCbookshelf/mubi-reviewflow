@@ -151,3 +151,14 @@ Windows 成品在 `E:/r25w395/build/Output/ReviewFlow-Setup-x64.exe`。Linux 成
 标准脚本从 `c8cfb8d` 源码归档构建 Linux x64 AppImage。成品 147,261,944 字节，SHA-256 为 `67bfbe0de60dc03f4339da97fb9b47b261d0b7ef0165dd851dd04d362e93f224`。比 `f56b066` 基线小 10,006,528 字节（6.36%）。从两份成品抽取的冻结档案核对通过，裁剪了 SciPy、scikit-learn 和 statsmodels 的 1,136 个测试模块，保留两个明确要求保留的模块。共同条目的类型、长度和摘要一致。
 
 离线容器重新通过无系统 Cairo 时的栅格化、启动、事件流、导入与去重、筛选、学习排序、PDF、效应量、DOCX、PPTX、轨迹 PNG 以及旧版和现版任务包恢复。PM 与 HKSJ、Egger 和 SVM 的 JSON 结果与独立基线相同。成品在 `D:/rf-audit-validation-20261126/linux-c8cfb8d/ReviewFlow-x86_64.AppImage`。日志、脚本与归档摘要在 `out/product-audit/resumed-20261126/linux-c8cfb8d/`。
+
+## `8ea639f` 的 Windows 和 Linux 成品
+
+| 平台 | 下载字节 | SHA-256 | 验收 |
+|---|---:|---|---|
+| Windows x64 | 217,915,986 | `6aedda3b130c627a6fee7a3c5ba9199d6113bcb435d2d69c960c6f4919c267a9` | 从干净检出构建后解包，496 个应用文件与同一 Git 版本一致，修复批处理保留 CRLF。 |
+| Linux x64 | 147,307,000 | `c14f7c13ba7f98bf084d17c3c4df56187505b88b510ba3aef48deac2c3593940` | 从 Git 归档冻结，314 个应用文件通过核对，记录 175 个冻结条目。在无系统 Cairo 的离线容器验收。 |
+
+两平台通过启动、前端与事件流、旧相对路径 PDF、导入与去重、筛选、主动学习、Office 和轨迹 PNG 导出。恢复现有任务包后编码字段身份保持一致，也实测读回早期任务包。Linux 另通过同目录第二个后端拒绝检查。Windows 第一轮构建预检引用了错误的批处理名，独立成品核对首次也因指向正在修改的源树而中止。更正后以两个干净检出完成构建和解包验收。
+
+与 `f56b066` 的同平台基线相比，Linux 成品减少 9,961,472 字节（6.33%），Windows 成品减少 25,040 字节（0.01%）。证据在 `D:/rf-audit-validation-20261126/audit-windows-8ea639f/` 和 `D:/rf-audit-validation-20261126/audit-linux-8ea639f/`。本次 Windows 验收运行解包后的成品，干净主机的图形安装与卸载及 Apple Silicon 原生验收待测。
