@@ -200,7 +200,11 @@ class JointReproductionTests(Base):
         run_id = self._create_run(base)
         self._touch_run(base, "first-review-marker")
         before = self._preview(base, run_id).json()
-        self.set_retrieval(base, "R2", "retrieved", "second-review-marker")
+        _, new_change = self.require_command(
+            base, {"kind": "set_retrieval", "scope": {"report_id": "R2"},
+                   "options": {"status": "retrieved", "evidence": "synthetic"}},
+            "second-review-marker")
+        self.assertEqual(sum(new_change["review_marking"]["marked"].values()), 0)
         after = self._preview(base, run_id).json()
         self.assertNotEqual(before["review_marked_at"], after["review_marked_at"])
 

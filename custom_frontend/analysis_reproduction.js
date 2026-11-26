@@ -8,6 +8,13 @@
   const support = new Set(['reproducible_pilot', 'r_starter', 'data_only', 'unavailable']);
   const models = {fixed:'固定效应', random:'随机效应 · DL', random_pm:'随机效应 · PM', random_reml:'随机效应 · REML'};
   const intervals = {normal:'正态 / Wald · 95%', hksj:'修正 HKSJ · 95%（随机效应）'};
+  const reviewReasons = new Map([
+    ['retrieval_changed', 'set_retrieval'], ['disposition_changed', 'set_report_disposition'],
+    ['study_graph_changed', 'edit_study_links'], ['edit_study_links', 'edit_study_links'],
+    ['merge_studies', 'merge_studies'], ['split_study', 'split_study'],
+    ['withdraw_changed', 'withdraw_selected'], ['replace_changed', 'replace'],
+    ['restore_changed', 'restore'], ['report_changed', 'split_report'],
+  ]);
   const scope = () => JSON.stringify([S.task?.task_id, S.user?.id, S.user?.username, AUTH_TOKEN]);
   let panel;
   let startingSave = false;
@@ -118,9 +125,10 @@
     if (warning) {
       content.append(el('p', {class:'hint', text:label(warning)}));
       if (warning === 'requires_review') {
+        const reason = reviewReasons.get(preview.review_reason);
         content.append(facts([
           [label('review_marked'), dateLabel(preview.review_marked_at)],
-          [label('review_reason'), preview.review_reason],
+          [label('review_reason'), reason ? T('import_correction.' + reason) : preview.review_reason],
         ]));
         if (preview.review_marked_at) {
           content.append(reviewForm(preview, reviewPath, isCurrent, refresh));
