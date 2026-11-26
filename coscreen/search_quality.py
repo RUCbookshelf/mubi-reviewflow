@@ -324,6 +324,13 @@ def evaluate_item(item: Mapping[str, Any],
 # 计数与表达（设计 §5.5）
 # ---------------------------------------------------------------------------
 
+def _retrieval_ratio(matched: int, denominator: int) -> dict[str, Any] | None:
+    if not denominator:
+        return None
+    return {"numerator": matched, "denominator": denominator,
+            "text": f"{matched}/{denominator}"}
+
+
 def compute_summary(items: list[Mapping[str, Any]], *,
                     completeness: str,
                     counted_total: int | None = None,
@@ -372,8 +379,10 @@ def compute_summary(items: list[Mapping[str, Any]], *,
         ratio_kind = "unavailable"
     else:
         ratio_kind = "confirmed" if completeness == "complete" else "lower_bound"
-        hit_ratio = ({"numerator": matched, "denominator": eligible,
-                      "text": f"{matched}/{eligible}"} if eligible else None)
+        # In a partial export, absent eligible references could still have
+        # been retrieved. Include them in the denominator of the lower bound.
+        denominator = eligible if completeness == "complete" else len(eligible_rows)
+        hit_ratio = _retrieval_ratio(matched, denominator)
     result_set_incomplete = completeness != "complete"
     if result_set_incomplete and completeness != "count_only":
         issues.append({"code": "search_quality.result_set_incomplete",
@@ -902,6 +911,12 @@ def _clean_executed_at(value: object) -> str:
 
 
 def _run_row(row: sqlite3.Row, summary: dict[str, Any] | None) -> dict[str, Any]:
+    summary = summary if summary is not None else _json_or(row["summary_json"], {})
+    if summary.get("ratio_kind") == "lower_bound":
+        # Older saved summaries already recorded both denominator components.
+        # Correct the derived value on read without rewriting their evidence.
+        denominator = summary.get("eligible", 0) + summary.get("not_evaluable", 0)
+        summary = {**summary, "hit_ratio": _retrieval_ratio(summary.get("matched", 0), denominator)}
     return {
         "quality_run_id": int(row["id"]),
         "strategy_ref": {"strategy_id": int(row["strategy_id"]),
@@ -920,8 +935,7 @@ def _run_row(row: sqlite3.Row, summary: dict[str, Any] | None) -> dict[str, Any]
         "completeness": row["completeness"],
         "counted_total": row["counted_total"],
         "search_run_id": row["search_run_id"],
-        "summary": summary if summary is not None else _json_or(
-            row["summary_json"], {}),
+        "summary": summary,
         "revision": int(row["revision"]),
         "created_by": row["created_by"],
         "created_at": row["created_at"],
@@ -1631,6 +1645,24 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
     with _core._WRITE_LOCK:
         _core._begin(conn)
         try:
+            # Recheck under the writer transaction. Two reviewers can open the
+            # same item, and different items still share the run revision.
+            actual = conn.execute(
+                "SELECT MAX(revision) FROM search_quality_run_items"
+                " WHERE run_id = ? AND benchmark_item_id = ?",
+                (int(run_id), str(benchmark_item_id))).fetchone()[0]
+            if actual != expected:
+                raise QualityError("revision_conflict", expected_revision=expected,
+                                   actual_revision=actual)
+            run = conn.execute(
+                "SELECT revision, completeness, counted_total, summary_json"
+                " FROM search_quality_runs WHERE id = ?", (int(run_id),)).fetchone()
+            previous = _json_or(run["summary_json"], {})
+            parse_warnings = [
+                message for issue in previous.get("issues", [])
+                if issue.get("code") == "search_quality.parse_warning"
+                for message in issue.get("params", {}).get("messages", [])
+            ]
             conn.execute(
                 "INSERT INTO search_quality_run_items"
                 " (run_id, benchmark_item_id, revision, match_state,"
@@ -1647,7 +1679,7 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
                 [{"match_state": row["match_state"],
                   "index_status": row["index_status"]} for row in rows],
                 completeness=str(run["completeness"]),
-                counted_total=run["counted_total"])
+                counted_total=run["counted_total"], parse_warnings=parse_warnings)
             run_revision = int(run["revision"]) + 1
             conn.execute(
                 "INSERT INTO search_quality_run_summaries"
@@ -1658,14 +1690,11 @@ def update_run_item(conn: sqlite3.Connection, run_id: int,
                 "UPDATE search_quality_runs SET revision = ?, summary_json = ?,"
                 " updated_at = ? WHERE id = ?",
                 (run_revision, canonical_json(summary), now, int(run_id)))
+            updated = next(row for row in rows if row["benchmark_item_id"] == str(benchmark_item_id))
             _core._commit(conn)
         except Exception:
             _core._rollback(conn)
             raise
-    updated = conn.execute(
-        "SELECT * FROM search_quality_run_items WHERE run_id = ?"
-        " AND benchmark_item_id = ? ORDER BY revision DESC LIMIT 1",
-        (int(run_id), str(benchmark_item_id))).fetchone()
     return {"item": _item_dict(updated), "summary": summary,
             "revision": run_revision}
 

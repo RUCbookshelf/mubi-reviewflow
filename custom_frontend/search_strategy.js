@@ -37,6 +37,10 @@
     '#rfSearchStrategy .rf-strategy-card pre{margin:8px 0;font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere}',
     '#rfSearchStrategy .rf-quality-issues{padding-inline-start:1.25rem}',
     '#rfSearchStrategy .rf-quality-issues summary{cursor:pointer}',
+    '#rfSearchStrategy .rf-quality-workspace{padding-block-start:8px;min-width:0}',
+    '#rfSearchStrategy .rf-quality-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere}',
+    '#rfSearchStrategy .rf-quality-workspace form>.row{margin-block:8px}',
+    '#rfSearchStrategy .rf-quality-workspace .input{width:100%;min-width:0}',
     '#rfSearchStrategy .input[type=checkbox]{width:auto;accent-color:var(--primary)}',
     '#rfSearchStrategy .rf-strategy-tabs{gap:4px;padding-bottom:8px;border-bottom:1px solid var(--border)}',
     '#rfSearchStrategy .rf-strategy-tabs>.btn{border-color:transparent;color:var(--muted);min-height:34px;white-space:normal;transition:background-color 140ms ease,color 140ms ease}',
@@ -95,7 +99,15 @@
       const result = await action(s);
       if (state === s && done) await done(s, result);
     } catch (error) {
-      if (state === s) notice.textContent = window.RFServerMessage?.(error.messageKey, error.params) || error.message;
+      if (state === s) {
+        const messages = [window.RFServerMessage?.(error.messageKey, error.params) || error.message];
+        const guidance = error.params?.guidance;
+        if (error.messageKey?.startsWith('search_quality.') && typeof guidance === 'string') {
+          const localized = window.RFServerMessage('search_quality.guidance.' + guidance);
+          if (localized) messages.push(localized);
+        }
+        notice.textContent = messages.join(' ');
+      }
     } finally {
       if (state === s) {
         s.busy = false;
@@ -136,9 +148,13 @@
 
   function renderQuality(s, querySource) {
     panel.replaceChildren();
-    if (querySource) s.qualityLint = { query: querySource.query_text, dialect: querySource.database, focus: true };
+    if (querySource) {
+      s.qualityView = 'lint';
+      s.qualityLint = { query: querySource.query_text, dialect: querySource.database, focus: true };
+    }
     if (!s.qualityCapabilities) {
       panel.append(hint('search_quality.loading'));
+      let loaded = false;
       run(async active => {
         try { return await ask(active, '/quality/capabilities'); }
         catch (error) {
@@ -149,16 +165,61 @@
         }
       }, (active, capabilities) => {
         active.qualityCapabilities = capabilities;
-        renderQuality(active);
+        loaded = true;
+      }).then(() => {
+        if (loaded && state === s) renderQuality(s);
       });
       return;
     }
-    if (!s.qualityCapabilities.actions?.read || !s.qualityCapabilities.modules?.m3_query_lint) {
+    const capabilities = s.qualityCapabilities;
+    if (!capabilities.actions?.read) {
       panel.append(hint('search_quality.unavailable'));
       return;
     }
+    const views = [];
+    if (capabilities.modules?.m3_query_lint) views.push(['lint', 'lint']);
+    if (capabilities.modules?.m1_benchmark_runs) views.push(['sets', 'benchmark_sets'], ['runs', 'backtests']);
+    if (!views.length) {
+      panel.append(hint('search_quality.unavailable'));
+      return;
+    }
+    if (!views.some(([key]) => key === s.qualityView)) s.qualityView = views[0][0];
+    const nav = el('div', {class: 'row rf-strategy-tabs', role: 'group', 'aria-label': T('search_quality.entry')});
+    const host = el('div', {class: 'rf-quality-workspace'});
+    const showView = key => {
+      s.qualityView = key;
+      [...nav.children].forEach(control => control.setAttribute('aria-pressed', String(control.dataset.view === key)));
+      renderQualityView(s, host);
+    };
+    nav.append(...views.map(([key, label]) => button('search_quality.' + label, () => showView(key), {
+      'data-view': key, 'aria-pressed': String(s.qualityView === key),
+    })));
+    panel.append(nav, host);
+    renderQualityView(s, host);
+  }
+
+  function renderQualityView(s, host) {
+    host.replaceChildren();
+    const view = s.qualityView;
+    const current = () => state === s && s.qualityView === view && host.isConnected;
+    const ctx = {
+      capabilities: s.qualityCapabilities,
+      strategies: s.listing.strategies,
+      databaseLabel: dbKey,
+      base: s.base + '/quality',
+      fetch: (path, options) => api(s.base + '/quality' + path, options),
+      run: async (action, done) => {
+        if (!current()) return;
+        let success = false, value;
+        await run(action, (_, data) => { success = true; value = data; });
+        if (success && current()) done?.(value);
+      },
+      current,
+    };
+    if (s.qualityView === 'sets') return window.RFSearchQualityBenchmarks.render(host, ctx);
+    if (s.qualityView === 'runs') return window.RFSearchQualityRuns.render(host, ctx);
     s.qualityLint ||= {};
-    window.RFSearchQualityLint.render(panel, {
+    window.RFSearchQualityLint.render(host, {
       dialects: s.qualityCapabilities.dialects,
       draft: s.qualityLint,
       strategies: s.listing.strategies,

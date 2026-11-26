@@ -420,6 +420,9 @@ class IncompleteExportPins(QualityBase):
         self.assertEqual(after["ratio_kind"], "lower_bound")
         self.assertTrue(after["result_set_incomplete"])
         self.assertIsNotNone(after["hit_ratio"])
+        self.assertLess(after["eligible"], 8, "the truncated export has unevaluable references")
+        self.assertEqual(after["hit_ratio"]["denominator"], 8)
+        self.assertEqual(after["hit_ratio"]["numerator"], after["matched"])
 
     def test_non_truncation_warning_does_not_downgrade_completeness(self):
         """来源键降级等非截断告警不得把完整导出降为 partial（A 的 F-2）。
@@ -450,6 +453,11 @@ class IncompleteExportPins(QualityBase):
         items = self._items(payload["quality_run_id"])
         b08 = items[f"bi-{set_id}-8"]
         self.assertEqual(b08["match_state"], "not_matched")
+        run_id = payload["quality_run_id"]
+        self._confirm_all_eligible(run_id)
+        updated = self.client.get(f"{self.base}/runs/{run_id}", headers=self.auth).json()
+        self.assertEqual([issue for issue in updated["summary"]["issues"]
+                          if issue["code"] == "search_quality.parse_warning"], warning_issues)
 
     def test_truncation_marker_still_downgrades(self):
         """截断告警仍降级（F-2 的边界：只有截断类才降级）。"""
@@ -1160,6 +1168,38 @@ class RevisionPins(QualityBase):
         _dump("runs.items.revision_conflict.err.json", stale.json())
         self.assertEqual(stale.json()["detail"]["error_code"],
                          "revision_conflict")
+
+    def test_parallel_item_reviews_advance_distinct_run_revisions(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from unittest.mock import patch
+
+        strategy = self._strategy()
+        set_id = self._benchmark()
+        run_id = self._run(set_id, strategy, EXPORT_FULL_RIS).json()["quality_run_id"]
+        items = self._items(run_id)
+        ready = Barrier(2)
+        validate = quality._validate_evidence
+
+        def prepare(*args, **kwargs):
+            result = validate(*args, **kwargs)
+            ready.wait(timeout=10)
+            return result
+
+        def review(number):
+            item = items[f"bi-{set_id}-{number}"]
+            return self.client.put(
+                f"{self.base}/runs/{run_id}/items/{item['benchmark_item_id']}", headers=self.auth,
+                json={"expected_revision": item["revision"], "index_status": "confirmed_eligible",
+                      "evidence": {"kind": "attachment", "value": f"Index evidence {number}"}})
+
+        with patch.object(quality, "_validate_evidence", prepare), ThreadPoolExecutor(2) as pool:
+            replies = list(pool.map(review, (8, 9)))
+        self.assertEqual([reply.status_code for reply in replies], [200, 200])
+        self.assertEqual({reply.json()["revision"] for reply in replies}, {2, 3})
+        latest = self.client.get(f"{self.base}/runs/{run_id}", headers=self.auth).json()
+        self.assertEqual(latest["revision"], 3)
+        self.assertEqual(latest["summary"]["eligible"], 2)
 
     def test_stale_cursor_after_item_update(self):
         strategy = self._strategy()
