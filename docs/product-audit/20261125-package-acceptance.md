@@ -202,3 +202,9 @@ Windows 从干净检出构建，保留两份批处理的 CRLF。使用同提交�
 Windows 解包与另外一份精确提交检出核对 496 个载荷文件，均一致。Windows 包内运行时通过离线修复，Linux 在无系统 Cairo 的独立容器通过栅格化。构建和验收均退出 0，临时源码及运行数据已回收。详细证据在 D:/rf-audit-validation-20261126/audit-windows-b97aede/ 与 audit-linux-b97aede/。
 
 成品对应 b97aede，后续 ea0e483 的 PDF 键盘交互已完成源码浏览器与定向验证。干净 Windows 图形安装及卸载、原生 macOS arm64 仍待验。
+
+## 38189df Linux 成品
+
+- 精确源码提交 38189df120705caa6cd849bb76708f8291236647 在 WSL2 Ubuntu 构建。验收使用独立离线容器，AppImage 字节为 147,315,192，与 b97aede 相同。SHA-256 为 5d366dc22282d8b826f59b25c1e962920cea5159d81207eaca46211a35ab19d4。
+- 构建内 314 个应用文件通过完整比对，175 个冻结条目另有入口与源文件摘要记录。离线运行核对 PDF 批注键盘入口的已提交 JS 摘要、三种剂量反应模型、CSV、Word、PowerPoint 和 LaTeX 的提醒内容。启动、事件流、RIS 重复去重、排序、历史 PDF 读取与归档、任务回收恢复、跨账号和旧任务包恢复均通过。
+- 包内键盘修复的执行证据来自此前用同一份源码完成的实际浏览器键盘回归。此次包内通过 HTTP 读取资源校验内容。安装包构建目录和验收容器已回收。记录在 D:/rf-audit-validation-20261126/audit-linux-38189df/。

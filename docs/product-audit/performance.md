@@ -200,3 +200,7 @@ Linux 使用同一冻结启动器和 AppImage 打包器。`8cbc75a` 到 `cb224f7
 | 样本范围 | 214.59–228.68 ms | 215.32–231.37 ms |
 
 候选中位数增加 1.80 ms（0.81%），样本区间重叠。另以受控并发测试确认，无关任务的元数据文件仍保持打开时，删除已能成功返回。原始样本在 `D:/rf-audit-validation-20261126/audit-task-metadata-guard/paired-list-performance.json`。
+
+## 剂量反应修复后的 Linux 成品尺寸
+
+同一离线构建环境中的 b97aede 与 38189df 均为 147,315,192 字节。直接读取两份 AppImage 的 SquashFS 清单。两个版本各有 3,543 个常规文件路径，路径对应的未压缩逻辑字节从 371,755,948 变为 371,757,713，增加 1,765 字节。计量未展开文件系统块占用和链接目标，也未在宿主磁盘留解包副本。原始记录在 D:/rf-audit-validation-20261126/audit-linux-38189df/size-measurements.json。

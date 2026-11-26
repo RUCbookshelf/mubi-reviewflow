@@ -480,3 +480,8 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - 38189df 把合并层提醒传至接口、结果页和审计导出，提示按研究所列参照剂量核对方向。线性 GLS 估计、合并区间、方差计算和现有假设说明保持原有行为。共享合并对照的默认用语不变。
 - Windows 108 项定向回归和 37 个子用例通过。接口回读 CSV、Word、PowerPoint 和 LaTeX 均核对到完整提醒。合成浏览器任务中，固定效应、DL 和 Paule–Mandel 三种模型都在数值前显示提醒。测试数据和服务已回收。日志、截图与浏览器读回记录在 D:/rf-audit-validation-20261126/audit-linear-dose-warnings/。
 - GitNexus 将共享合并函数的影响标为中等，解析到 7 个直接调用处。剂量模块函数为低风险，内联浏览器入口未被解析。暂存分析未映射符号，以实际差异、调用点和运行结果核对四个修改文件。现有两平台安装包对应 b97aede。
+
+## 剂量反应 Linux 复验与报告下载审查
+
+- 用现有离线构建缓存创建独立 Ubuntu 环境。对照 46caeb6 和 38189df 的真实接口，固定效应、DL 和 Paule–Mandel 三种模型的原有 JSON 字段逐项一致。38189df 的新提醒可从响应及 CSV 读回。108 项定向测试和 37 个子用例通过，临时环境已回收。最初复验脚本引用了一个尚未创建的测试数据目录，补齐目录后通过原有保护门。证据在 D:/rf-audit-validation-20261126/audit-linear-dose-warnings/ubuntu-offline-regression.log。
+- 共享报告下载入口记录任务与结果代次，校验起始和结束状态。GitNexus 解析到 23 个直接引用，标记高影响。源码与 Node 隔离检查核对了 GET 四种格式、POST 请求体、过期入口阻止请求、失效请求完成或报错时抑制输出、有效请求出错后的重试。六项通过，记录在 D:/rf-audit-validation-20261126/audit-linear-dose-warnings/audit-download-controller.json。此处的浏览器响应由隔离夹具控制。
