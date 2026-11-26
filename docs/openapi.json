@@ -13366,6 +13366,82 @@
         "summary": "Analysis Calculate"
       }
     },
+    "/api/tasks/{task_id}/analysis/complex-run-inputs": {
+      "get": {
+        "description": "Read selected effects with their displayed version and cluster assignment.",
+        "operationId": "analysis_complex_run_inputs_api_tasks__task_id__analysis_complex_run_inputs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "comparison",
+            "required": true,
+            "schema": {
+              "title": "Comparison",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "measure",
+            "required": true,
+            "schema": {
+              "title": "Measure",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Analysis Complex Run Inputs Api Tasks  Task Id  Analysis Complex Run Inputs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Analysis Complex Run Inputs"
+      }
+    },
     "/api/tasks/{task_id}/analysis/cross-tab": {
       "get": {
         "operationId": "analysis_cross_tab_api_tasks__task_id__analysis_cross_tab_get",

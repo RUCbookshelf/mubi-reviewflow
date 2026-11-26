@@ -689,3 +689,42 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         run_id = save_analysis_run(conn, run_spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": run_spec,
             "input_snapshot": snapshot, "result": result}
+
+
+def list_complex_run_inputs(conn: sqlite3.Connection, comparison: str, measure: str) -> list[dict]:
+    """Expose the exact selected rows and the current design in one read snapshot."""
+    rows = conn.execute(
+        """SELECT e.result_id, e.study_id, e.outcome, e.timepoint, e.source_key,
+                  e.estimate, e.se, v.effect_version_id, v.revision,
+                  d.cluster_id, d.sample_id, d.structure_note, d.revision
+           FROM review_effects e
+           LEFT JOIN review_effect_versions v ON v.effect_version_id=(
+               SELECT latest.effect_version_id FROM review_effect_versions latest
+               WHERE latest.result_id=e.result_id ORDER BY latest.revision DESC LIMIT 1
+           ) AND v.selected=e.selected AND v.study_id=e.study_id
+             AND v.comparison=e.comparison AND v.outcome=e.outcome
+             AND v.timepoint=e.timepoint AND v.measure=e.measure
+             AND v.source_key=e.source_key AND v.estimate=e.estimate AND v.se=e.se
+             AND v.input_json=e.input_json AND v.entry_method=e.entry_method
+             AND v.source_locator=e.source_locator
+           LEFT JOIN review_effect_design d ON d.result_id=e.result_id
+           WHERE e.selected=1 AND e.comparison=? AND e.measure=?
+           ORDER BY e.study_id,e.outcome,e.timepoint,e.result_id""",
+        (comparison, measure),
+    ).fetchall()
+    fields = ("result_id", "study_id", "outcome", "timepoint", "source_key",
+              "estimate", "se", "effect_version_id", "effect_revision")
+    design_fields = ("cluster_id", "sample_id", "structure_note", "revision")
+    return [dict(zip(fields, row[:9]), design=dict(zip(design_fields, row[9:]))
+                 if row[12] is not None else None) for row in rows]
+
+
+def require_run_design_revisions(designs: list[dict], expected: object) -> None:
+    """Keep the run tied to the declarations the user reviewed at submission."""
+    if expected is None:
+        return  # Existing API callers may omit optimistic locking.
+    revisions = {str(design["result_id"]): design["revision"] for design in designs}
+    if (not isinstance(expected, dict) or any(type(value) is not int for value in expected.values())
+            or expected != revisions):
+        from coscreen.dependent_effects import KernelError
+        raise KernelError("effect_design_conflict", "effect design revisions changed")

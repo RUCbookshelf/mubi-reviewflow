@@ -170,8 +170,8 @@
     }
   }
 
-  function open(origin, browseHistory = false) {
-    if (!S.task || (!browseHistory && !anLastForestResult) || panel?.open) return;
+  function open(origin, browseHistory = false, savedRunId = null) {
+    if (!S.task || (!browseHistory && !savedRunId && !anLastForestResult) || panel?.open) return;
     const requestedScope = scope();
     const base = taskApi();
     const dialog = el('dialog', {class:'analysis-r-dialog', 'aria-labelledby':'analysis-r-title'});
@@ -263,6 +263,10 @@
       }
     }
 
+    if (savedRunId) {
+      void load(savedRunId, null, true);
+      return;
+    }
     if (browseHistory) {
       void loadHistory();
       return;
@@ -296,6 +300,7 @@
 
   trigger.addEventListener('click', () => open(trigger));
   historyTrigger.addEventListener('click', () => open(historyTrigger, true));
+  window.RFAnalysisReproduction = {openSaved: (origin, runId) => open(origin, false, runId)};
   document.addEventListener('reviewflow:analysis-synthesis-invalidating', () => {
     trigger.disabled = true;
     if (!startingSave) closePanel();

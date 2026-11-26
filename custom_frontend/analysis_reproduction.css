@@ -47,6 +47,26 @@
 }
 .analysis-r-review > label, .analysis-r-review textarea { width: 100%; }
 .analysis-r-review p { margin: 0; }
+.analysis-run-form { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.analysis-run-form:not([hidden]), .analysis-run-design { display: grid; gap: 10px; }
+.analysis-run-form label { min-width: 0; }
+.analysis-run-form label:not([hidden]) > :is(select, textarea, input:not([type="checkbox"])) {
+  width: 100%;
+  display: block;
+}
+.analysis-run-form input[type="checkbox"] { margin-inline-start: 8px; vertical-align: middle; }
+.analysis-run-effects {
+  max-height: 42dvh;
+  overflow: auto;
+  padding: 0 0 0 26px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 12px);
+}
+.analysis-run-effects > li { padding: 8px 10px 8px 2px; border-block-end: 1px solid var(--border); }
+.analysis-run-effects > li:last-child { border-block-end: 0; }
+.analysis-run-effects p { margin: 4px 0; }
+.analysis-run-status { margin-block: 12px; }
 
 @media (max-width: 520px) {
   .analysis-r-dialog { width: 100vw; max-width: 100vw; max-height: 100dvh; border-radius: 0; padding-bottom: max(16px, env(safe-area-inset-bottom)); }

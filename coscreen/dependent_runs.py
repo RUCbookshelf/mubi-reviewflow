@@ -8,7 +8,9 @@ import math
 from contextlib import closing
 
 from coscreen import __version__, db
-from coscreen.analysis_storage import attach_method_sources, effect_designs, save_analysis_run
+from coscreen.analysis_storage import (
+    attach_method_sources, effect_designs, require_run_design_revisions, save_analysis_run,
+)
 from coscreen.dependent_effects import fit_dependent_gls, leave_one_cluster_out, rho_sensitivity
 from coscreen.pool_compatibility import require_compatible_effects
 from coscreen.review_analysis import RATIOS
@@ -226,6 +228,7 @@ def create_dependent_gls_run(db_path, task_id: str, request: dict,
         if any(row["measure"] != measure for row in selected):
             raise ValueError("all selected results must use the declared measure")
         designs = effect_designs(conn, ids)
+        require_run_design_revisions(designs, request.get("expected_design_revisions"))
         source_articles = {}
         for key in sorted({row["source_key"] for row in selected}):
             source = conn.execute(

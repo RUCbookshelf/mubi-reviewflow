@@ -6999,7 +6999,8 @@ def analysis_create_dependent_gls_run(task_id: str, body: dict,
         freeze = _run_coding_freeze(info, user, freeze_id)
         return create_dependent_gls_run(db, task_id, request, freeze)
     except KernelError as exc:
-        raise HTTPException(400, {"error_code": exc.code,
+        status = 409 if exc.code == "effect_design_conflict" else 400
+        raise HTTPException(status, {"error_code": exc.code,
                                   "message_key": "analysis.dependent_gls_invalid", "params": exc.details,
                                   "details": str(exc), "message": str(exc)}) from exc
     except ValueError as exc:
@@ -7021,7 +7022,8 @@ def analysis_create_multilevel_run(task_id: str, body: dict,
         freeze = _run_coding_freeze(info, user, freeze_id)
         return create_multilevel_run(db, task_id, request, freeze)
     except KernelError as exc:
-        raise HTTPException(400, {"error_code": exc.code,
+        status = 409 if exc.code == "effect_design_conflict" else 400
+        raise HTTPException(status, {"error_code": exc.code,
                                   "message_key": "analysis.multilevel_invalid", "params": exc.details,
                                   "details": str(exc), "message": str(exc)}) from exc
     except ValueError as exc:

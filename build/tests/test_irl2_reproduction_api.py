@@ -396,6 +396,60 @@ class ReproductionApiTests(unittest.TestCase):
                 "moderators": [], "inference": {}}
         return create_multilevel_run(path, task, body)["run_id"]
 
+    def test_complex_run_inputs_bind_displayed_effect_and_design_versions(self):
+        task = self._new_task(self.owner, "irl2-complex-form")
+        path = self._seed(task, self.owner, outcomes=("O1", "O2"))["path"]
+        review_analysis.save_effect(path, "s1", "C", "O2", "T", "MD", 1.8, 0.31, "k1",
+                                    {"effect_direction": "first_vs_second"}, entry_method="manual")
+        base = f"/api/tasks/{task}/analysis"
+        headers = self.owner["headers"]
+        inputs = self.client.get(base + "/complex-run-inputs", headers=headers,
+                                 params={"comparison": "C", "measure": "MD"})
+        self.assertEqual(inputs.status_code, 200, inputs.text)
+        rows = inputs.json()["effects"]
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(row["design"] is None and row["effect_version_id"] for row in rows))
+        changed = next(row for row in rows if row["study_id"] == "s1" and row["outcome"] == "O2")
+        self.assertEqual(changed["estimate"], 1.8)
+        self.assertGreater(changed["effect_revision"], 1)
+
+        def set_design(row, revision, basis):
+            result = self.client.put(f"{base}/effects/{row['result_id']}/design", headers=headers,
+                                     json={"cluster_id": row["study_id"], "sample_id": row["study_id"],
+                                           "structure_note": basis, "expected_revision": revision})
+            self.assertEqual(result.status_code, 200, result.text)
+
+        for row in rows:
+            set_design(row, 0, "Same sample for effects from one study")
+        refs = [{key: row[key] for key in ("result_id", "effect_version_id")} for row in rows]
+        revisions = {str(row["result_id"]): 1 for row in rows}
+        body = {"construct_confirmed": True, "measure": "MD", "effect_refs": refs,
+                "expected_design_revisions": revisions, "working_covariance": {"kind": "independent"}}
+        gls = {**body, "design_effect_ids": list(revisions), "design_columns": ["Intercept"],
+               "design_matrix": [[1.0] for _ in rows]}
+        set_design(rows[0], 1, "Updated sample rationale in another tab")
+        for endpoint, request in (("dependent-gls", gls), ("multilevel-reml", body)):
+            rejected = self.client.post(f"{base}/{endpoint}/runs", headers=headers, json=request)
+            self.assertEqual(rejected.status_code, 409, rejected.text)
+            self.assertEqual(rejected.json()["detail"]["error_code"], "effect_design_conflict")
+        self.assertEqual(self.client.get(base + "/runs", headers=headers).json()["runs"], [])
+
+        revisions[str(rows[0]["result_id"])] = 2
+        for endpoint, request in (("dependent-gls", gls), ("multilevel-reml", body)):
+            saved = self.client.post(f"{base}/{endpoint}/runs", headers=headers, json=request)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            result = saved.json()
+            self.assertEqual([row["effect_version_id"] for row in result["input_snapshot"]["effects"]],
+                             [row["effect_version_id"] for row in rows])
+            self.assertEqual(result["input_snapshot"]["effect_designs"][0]["revision"], 2)
+            if endpoint == "multilevel-reml":
+                self.assertEqual(result["result"]["sampling_error_assumption"],
+                                 "independent_within_studies")
+            preview = self._preview(task, result["run_id"], self.owner)
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(preview.json()["run_id"], result["run_id"])
+            self.assertEqual(preview.json()["snapshot_hash"], result["input_snapshot"]["data_sha256"])
+
     def test_scope_mismatch_is_409(self):
         task = self._new_task(self.owner, "irl2-mismatch")
         seeded = self._seed(task, self.owner)

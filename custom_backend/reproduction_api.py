@@ -28,7 +28,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 
 from coscreen import db, review_workflow
-from coscreen.analysis_storage import list_analysis_runs, load_analysis_run
+from coscreen.analysis_storage import list_analysis_runs, list_complex_run_inputs, load_analysis_run
 from coscreen.reproduction import (
     ReproductionError,
     ReproductionTooLarge,
@@ -102,6 +102,17 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
         except (sqlite3.DatabaseError, OSError) as exc:
             raise _error(503, "analysis_run_history_unavailable", "Analysis history is unavailable") from exc
         return {"runs": [], "next_before": None}
+
+    @app.get("/api/tasks/{task_id}/analysis/complex-run-inputs")
+    def analysis_complex_run_inputs(task_id: str, comparison: str, measure: str,
+                                    response: Response,
+                                    user: dict = Depends(require_user)) -> dict:
+        """Read selected effects with their displayed version and cluster assignment."""
+        response.headers["Cache-Control"] = "no-store"
+        path = screener_db(task_or_404(task_id), user["username"])
+        with closing(db._connect(path)) as conn:
+            effects = list_complex_run_inputs(conn, comparison, measure)
+        return {"effects": effects}
 
     @app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction")
     def analysis_run_reproduction(task_id: str, run_id: str, language: str = "r",

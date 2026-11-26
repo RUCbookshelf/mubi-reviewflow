@@ -10,7 +10,9 @@ from contextlib import closing
 import numpy as np
 
 from coscreen import __version__, db
-from coscreen.analysis_storage import attach_method_sources, effect_designs, save_analysis_run
+from coscreen.analysis_storage import (
+    attach_method_sources, effect_designs, require_run_design_revisions, save_analysis_run,
+)
 from coscreen.dependent_effects import (
     KernelError,
     build_working_covariance,
@@ -162,6 +164,7 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
         if any(item["measure"] != measure for item in effects):
             raise ValueError("all selected effects must use the declared measure")
         designs = effect_designs(conn, ids)
+        require_run_design_revisions(designs, request.get("expected_design_revisions"))
         design_matrix, design_columns, moderator_versions = _moderator_design(conn, ids, request)
         source_articles = {}
         for key in sorted({item["source_key"] for item in effects}):
@@ -223,7 +226,7 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
     result = fit_multilevel_meta_regression(
         rows, design_matrix, design_columns,
         design_effect_ids=[str(value) for value in ids],
-        within_study_covariances=blocks,
+        within_study_covariances=None if kind == "independent" else blocks,
         constraints=inference.get("constraints"),
         constraint_names=inference.get("constraint_names"),
         null_values=inference.get("null_values"), level=inference.get("level", .95))

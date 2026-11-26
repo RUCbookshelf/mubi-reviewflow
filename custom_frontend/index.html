@@ -1763,7 +1763,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <option value="random_reml_un">随机效应 REML（2–8 个结局）</option></select>
       <button class="btn b-out" id="anDependentPrepare" type="button">载入已选结果</button>
       <button class="btn b-inc" id="anDependentRun" type="button">运行联合合并</button>
-      <button class="btn b-out" id="anDependentExport" type="button" disabled>导出联合分析 JSON</button></div>
+      <button class="btn b-out" id="anDependentExport" type="button" disabled>导出联合分析 JSON</button>
+      <button class="btn b-out" type="button" data-analysis-complex-run="dependent-gls">保存 GLS 试算</button></div>
     <div id="anDependentBlocks" aria-live="polite"></div>
     <div id="anDependentResult" aria-live="polite"></div>
     <p class="hint">Fixed-effect GLS does not estimate between-study heterogeneity. Two- to eight-outcome REML estimates between-study variances and correlations; three or more outcomes need at least three overlapping studies per outcome pair and reject singular boundary fits. Five to eight outcomes require more computation and sufficient studies for stable covariance estimates. Covariance and SE² use the same analysis scale.</p>
@@ -1776,7 +1777,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <div id="anMultilevelCandidates" aria-live="polite"></div>
     <label><input id="anMultilevelComparable" type="checkbox"> 我已核对所选效应代表相同的临床构念、单位和方向。</label>
     <div class="row"><label>研究内抽样误差 <select class="input" id="anMultilevelSampling"><option value="">请选择抽样误差假设</option><option value="independent_within_studies">假定研究内相互独立</option><option value="supplied_known_within_study_covariance">为每项研究提供完整协方差</option></select></label>
-      <button class="btn b-inc" id="anMultilevelRun" type="button">运行三层 REML</button></div>
+      <button class="btn b-inc" id="anMultilevelRun" type="button">运行三层 REML</button>
+      <button class="btn b-out" type="button" data-analysis-complex-run="multilevel-reml">保存三层 REML 试算</button></div>
     <label id="anMultilevelCovarianceLabel" hidden>按研究 ID 编写协方差 JSON，矩阵顺序须与所选结果一致。数值使用已存 SE 的分析尺度（比值为 log，相关为 Fisher z）；每个对角值须等于对应结果的 SE²。
       <textarea class="ta" id="anMultilevelCovariances" aria-label="研究内协方差矩阵 JSON" placeholder='{"study-1":[[0.04,0.01],[0.01,0.09]]}'></textarea></label>
     <div id="anMultilevelResult" aria-live="polite"></div>
@@ -10357,11 +10359,13 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_intervals.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_paired_interval.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_nnt.js?v=20260929-ui3"></script>
-<link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl-r4">
+<link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl-r6">
 <link rel="stylesheet" href="./review_corrections.css?v=20261126-irl-status-r2">
 <link rel="stylesheet" href="./analysis_study_graph.css?v=20261126-irl-graph">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261126-irl-r5"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r5"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r6"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs_locale.js?v=20261126-irl-r3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs.js?v=20261126-irl-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_report_export.js?v=20261126-irl-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_estimator_sensitivity.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_sensitivity_view.js?v=2.1.4-r4"></script>
