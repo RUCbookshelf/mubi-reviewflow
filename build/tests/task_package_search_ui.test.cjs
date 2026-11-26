@@ -19,7 +19,9 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
     button(key, callback) { const node = element('button'); buttons.set(key, callback); return node; },
     context: () => 'current', open: () => ui
   };
-  const preflight = {features: ['search_state'], search_backup: 'missing', source_task: {screeners: []},
+  const preflight = {schema:'reviewflow.task-package/3', features: ['search_state', 'coding_images'],
+    search_backup: 'missing', source_task: {screeners: []}, coding_images: {count:2, skipped:1},
+    members_over_limit: true, member_limit: 20_000, over_limit: true,
     members: [], fulltexts: {}, total_bytes: 0, package_sha256: 'abc'};
   const scope = {window: {RFTaskDialog: dialog}, document, el: element,
     S: {task: {task_id: 'synthetic', name: 'Synthetic'}, user: {}, page: 'home'},
@@ -28,20 +30,26 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
     FormData: class { append() {} }, Intl, URL, setTimeout, console};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../custom_frontend/task_transfer.js'), 'utf8'), scope);
   await buttons.get('taskPackage.package.entry')();
-  for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability', 'taskPackage.package.backupMissing']) {
+  for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability',
+    'taskPackage.package.backupMissing', 'taskPackage.package.codingImages', 'taskPackage.package.memberLimit']) {
     assert.ok(copies.includes(key), `export preview omitted ${key}`);
   }
   copies.length = 0;
   await buttons.get('taskPackage.import.entry')();
   await buttons.get('taskPackage.import.preview')();
-  for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability', 'taskPackage.package.backupMissing']) {
+  for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability',
+    'taskPackage.package.backupMissing', 'taskPackage.package.codingImages']) {
     assert.ok(copies.includes(key), `import preview omitted ${key}`);
   }
   copies.length = 0;
   preflight.features = [];
+  preflight.schema = 'reviewflow.task-package/1';
+  delete preflight.coding_images;
   preflight.search_backup = 'not_required';
   await buttons.get('taskPackage.import.preview')();
   assert.ok(copies.includes('taskPackage.package.searchMissing'));
+  assert.ok(copies.includes('taskPackage.import.legacyCodingImages'));
+  assert.ok(!copies.includes('taskPackage.package.codingImages'));
   assert.ok(!copies.includes('taskPackage.package.searchIncluded'));
 });
 
@@ -49,8 +57,10 @@ test('all search package notices exist in ten locales', () => {
   let entries;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../custom_frontend/batch6_locale.js'), 'utf8'),
     {RFLang: {register(value) { entries = value; }}});
-  for (const key of ['includeSearch', 'searchOmitted', 'searchIncluded', 'searchMissing', 'portability', 'backupMissing']) {
-    const row = entries.find(item => item.aliases.includes('taskPackage.package.' + key));
+  for (const key of ['package.includeSearch', 'package.searchOmitted', 'package.searchIncluded',
+    'package.searchMissing', 'package.portability', 'package.backupMissing', 'package.codingImages',
+    'package.memberLimit', 'import.legacyCodingImages']) {
+    const row = entries.find(item => item.aliases.includes('taskPackage.' + key));
     assert.ok(row && row.length === 10 && row.every(value => typeof value === 'string' && value.length > 0), key);
   }
 });
@@ -98,4 +108,5 @@ test('search option refreshes preflight and controls the exported package', asyn
   assert.match(requests.at(-1).path, /include_search=true/);
   await buttons.get('taskPackage.archive.entry')();
   assert.match(requests.at(-1).path, /include_search=false/);
+  assert.match(requests.at(-1).path, /archive_only=true/);
 });

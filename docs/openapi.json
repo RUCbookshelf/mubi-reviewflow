@@ -28592,6 +28592,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "archive_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archive Only",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

@@ -89,6 +89,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from coscreen import coding_evidence, coding_image_package
 from coscreen import fulltext as fulltext_mod
 from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
@@ -113,6 +114,7 @@ logger = logging.getLogger(__name__)
 
 PACKAGE_SCHEMA = "reviewflow.task-package/1"
 PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
+PACKAGE_SCHEMA_V3 = "reviewflow.task-package/3"
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -710,7 +712,8 @@ def _zip_info(arcname: str) -> zipfile.ZipInfo:
 
 
 def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
-                     *, allowed_roots: Iterable[Path]) -> tuple[str, int]:
+                     *, allowed_roots: Iterable[Path],
+                     expected_size: int | None = None) -> tuple[str, int]:
     """把**已校验且位于允许根内**的磁盘文件流式写入 zip，返回 (sha256, size)。"""
     actual = Path(path).resolve()
     allowed = False
@@ -730,6 +733,9 @@ def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
         while chunk := source.read(_CHUNK):
             digest.update(chunk)
             size += len(chunk)
+            if expected_size is not None and size > expected_size:
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": arcname, "reason": "coding_image_changed"})
             target.write(chunk)
     return digest.hexdigest(), size
 
@@ -950,6 +956,7 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
             raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
     # Team workflow writes can span several databases. Keep their copies under
     # the same task lock and release it before collecting PDFs or building the ZIP.
+    member_snapshots: list[tuple[Path, dict[str, Any]]] = []
     with snapshot_lock:
         for db_file in info.db_files:
             source_slug = db_file.stem
@@ -960,6 +967,7 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
             _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
             sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
                             "size": snapshot.stat().st_size})
+            member_snapshots.append((db_file, sources[-1]))
 
         collab = _collaboration_store(info)
         if collab.is_file():
@@ -974,6 +982,25 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                 history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
             sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
                             "size": snapshot.stat().st_size})
+
+    coding_image_count = 0
+    coding_images_missing = 0
+    for live_db, db_source in member_snapshots:
+        try:
+            image_sources, missing = coding_image_package.collect_images(db_source["path"], live_db)
+            db_source["size"] = db_source["path"].stat().st_size
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            raise TaskPackageError("package_member_invalid", params={
+                "member": f"db/{live_db.name}",
+                "reason": str(exc) if isinstance(exc, ValueError) else "coding_image_unreadable",
+            }) from exc
+        for image in image_sources:
+            sources.append({
+                "arcname": image.member, "path": image.path, "size": image.size,
+                "image_sha256": image.digest,
+            })
+        coding_image_count += len(image_sources)
+        coding_images_missing += missing
 
     pdf_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -1000,10 +1027,19 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         "redacted_fields": redacted,
         "search_members": search_members,
         "search_backup": backup_status,
+        "coding_images": {"count": coding_image_count, "skipped": coding_images_missing},
         "fulltexts": pdf_entries,
         "skipped_fulltexts": skipped,
         "total_bytes": sum(item["size"] for item in sources),
     }
+
+
+def _schema_and_features(collected: Mapping[str, Any]) -> tuple[str, list[str]]:
+    features = [search_package.FEATURE] if collected["search_members"] else []
+    images = collected["coding_images"]
+    if images["count"] or images["skipped"]:
+        return PACKAGE_SCHEMA_V3, [*features, coding_image_package.FEATURE]
+    return (PACKAGE_SCHEMA_V2 if features else PACKAGE_SCHEMA), features
 
 
 def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPackageError:
@@ -1021,10 +1057,13 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
     collected = _collect_package_sources(
         info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
         raise _package_limit_error(collected["total_bytes"], pdf_bytes,
                                    len(collected["fulltexts"]))
+    if len(collected["sources"]) + 1 > MAX_MEMBERS:
+        raise TaskPackageError("package_member_invalid", params={"reason": "too_many_members"})
 
     allowed_roots = [workdir.resolve()] + _fulltext_allowed_roots(info)
     members: list[dict[str, Any]] = []
@@ -1033,8 +1072,14 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                          compresslevel=6) as archive:
         written_total = 0
         for source in collected["sources"]:
+            image_digest = source.get("image_sha256")
+            permitted_roots = [source["path"].parent] if image_digest else allowed_roots
             digest, size = _add_file_to_zip(
-                archive, source["arcname"], source["path"], allowed_roots=allowed_roots)
+                archive, source["arcname"], source["path"], allowed_roots=permitted_roots,
+                expected_size=source["size"] if image_digest else None)
+            if image_digest and (digest != image_digest or size != source["size"]):
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": source["arcname"], "reason": "coding_image_changed"})
             members.append({"path": source["arcname"], "sha256": digest, "size": size})
             written_total += size
             # review67 L-30：流中总量复核（对齐归档导出终审 #44 的闸）——
@@ -1047,7 +1092,7 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                                            len(collected["fulltexts"]))
         member_hash = {member["path"]: member["sha256"] for member in members}
         manifest = {
-            "schema": PACKAGE_SCHEMA_V2 if collected["search_members"] else PACKAGE_SCHEMA,
+            "schema": schema,
             "created_at": _utc_now(),
             "source_task": {
                 "task_id": info.task_id,
@@ -1091,12 +1136,25 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "total_bytes": written_total,
             },
         }
-        if collected["search_members"]:
-            manifest["features"] = [search_package.FEATURE]
+        if features:
+            manifest["features"] = features
+        if search_package.FEATURE in features:
             manifest["search_backup"] = collected["search_backup"]
+        if schema == PACKAGE_SCHEMA_V3:
+            manifest["coding_images"] = collected["coding_images"]
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
     return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
+
+
+def _archive_inventory(info: Any, data_dir: str | Path) -> dict[str, Any]:
+    items, _, _ = _archive_candidates(info, data_dir, "all")
+    size = sum(item["path"].stat().st_size for item in items)
+    return {
+        "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
+        "bytes": size,
+        "over_limit": size > MAX_ARCHIVE_EXPORT_BYTES,
+    }
 
 
 def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
@@ -1109,17 +1167,17 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
             info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     total = collected["total_bytes"]
+    over_members = len(collected["sources"]) + 1 > MAX_MEMBERS
     # 终审 #44：归档导出上限的预检提前提示（archive-export 只打 PDF，scope=all
     # 的全文量是任意 scope 的上界；导出/体检共用 _archive_candidates 的同一计数）。
-    archive_items, _archive_skipped, _archive_reasons = _archive_candidates(
-        info, data_dir, "all")
-    archive_bytes = sum(item["path"].stat().st_size for item in archive_items)
     return {
-        "schema": PACKAGE_SCHEMA_V2 if collected["search_members"] else PACKAGE_SCHEMA,
-        "features": [search_package.FEATURE] if collected["search_members"] else [],
+        "schema": schema,
+        "features": features,
         "search_backup": collected["search_backup"],
+        "coding_images": collected["coding_images"],
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
         "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
@@ -1136,13 +1194,12 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
         "slug_map": {},
         "total_bytes": total,
         "limit_bytes": MAX_PACKAGE_BYTES,
-        "over_limit": total > MAX_PACKAGE_BYTES,
-        "suggest_exclude_pdfs": total > MAX_PACKAGE_BYTES and include_pdfs,
-        "archive_export": {
-            "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
-            "bytes": archive_bytes,
-            "over_limit": archive_bytes > MAX_ARCHIVE_EXPORT_BYTES,
-        },
+        "over_limit": total > MAX_PACKAGE_BYTES or over_members,
+        "members_over_limit": over_members,
+        "member_limit": MAX_MEMBERS,
+        "suggest_exclude_pdfs": include_pdfs and (total > MAX_PACKAGE_BYTES or (
+            over_members and len(collected["sources"]) + 1 - len(collected["fulltexts"]) <= MAX_MEMBERS)),
+        "archive_export": _archive_inventory(info, data_dir),
         "redacted_fields": collected["redacted_fields"],
     }
 
@@ -1186,7 +1243,7 @@ def _strict_search_json(value: bytes | str) -> Any:
 
 
 def _validate_member_name(name: str) -> None:
-    if not name or not _MEMBER_NAME_RE.match(name):
+    if not name or not (_MEMBER_NAME_RE.fullmatch(name) or coding_image_package.MEMBER_RE.fullmatch(name)):
         raise TaskPackageError("package_invalid", params={"reason": "member_name_invalid"})
     pure = PurePosixPath(name)
     if pure.is_absolute() or ".." in pure.parts or "\\" in name or "\x00" in name:
@@ -1205,6 +1262,10 @@ def _check_member_declared(info: zipfile.ZipInfo) -> None:
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and info.file_size > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if info.file_size > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1218,6 +1279,10 @@ def _check_member_actual(info: zipfile.ZipInfo, size_so_far: int,
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and size_so_far > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if size_so_far > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1278,6 +1343,48 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _validate_coding_image_members(
+    archive: zipfile.ZipFile, db_members: list[str],
+    expected: dict[str, dict[str, Any]], summary: Any,
+) -> dict[str, list[tuple[int, str]]]:
+    """Validate library references before preview and commit use the package."""
+    count = 0
+    skipped = 0
+    bindings_by_db: dict[str, list[tuple[int, str]]] = {}
+    image_members = {name for name in expected if coding_image_package.MEMBER_RE.fullmatch(name)}
+    for name in db_members:
+        with tempfile.TemporaryDirectory(prefix="rf-package-preflight-") as directory:
+            db = _extract_member(archive, name, Path(directory), "image-source.db")
+            try:
+                bindings, missing = coding_image_package.image_bindings(
+                    db, PurePosixPath(name).stem, expected)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": name, "reason": "coding_image_binding_invalid"}) from exc
+        if bindings:
+            bindings_by_db[name] = bindings
+        for _, image_member in bindings:
+            if image_member not in image_members:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_binding_invalid"})
+            image_members.remove(image_member)
+            payload = _read_member_bounded(
+                archive, archive.getinfo(image_member), coding_image_package.MAX_BYTES,
+                reason="coding_image_too_large")
+            try:
+                coding_image_package.validate_member_content(payload, image_member)
+            except ValueError as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_content_invalid"}) from exc
+        count += len(bindings)
+        skipped += missing
+    if (image_members or not isinstance(summary, dict)
+            or type(summary.get("count")) is not int or type(summary.get("skipped")) is not int
+            or summary != {"count": count, "skipped": skipped} or not (count or skipped)):
+        raise TaskPackageError("package_invalid", params={"reason": "coding_image_binding_invalid"})
+    return bindings_by_db
+
+
 def validate_import_package(path: str | Path, *, package_sha256: str | None = None
                             ) -> dict[str, Any]:
     """校验整包并返回解析结果；任何不一致抛 :class:`TaskPackageError`。"""
@@ -1329,14 +1436,23 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 必须有界读取（伪造 central directory 谎报小尺寸不能换整块入内存）。
         manifest = _strict_json(_read_member_bounded(
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
-        if not isinstance(manifest, dict) or manifest.get("schema") not in (PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2):
+        if not isinstance(manifest, dict) or manifest.get("schema") not in (
+                PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
         features = manifest.get("features", [])
-        if manifest["schema"] == PACKAGE_SCHEMA:
-            if set(names) & search_package.MEMBERS:
-                raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
-        elif features != [search_package.FEATURE]:
+        includes_search = bool(set(names) & search_package.MEMBERS)
+        includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3
+        if not includes_images and any(coding_image_package.MEMBER_RE.fullmatch(name) for name in names):
             raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        if manifest["schema"] == PACKAGE_SCHEMA:
+            if includes_search:
+                raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        elif manifest["schema"] == PACKAGE_SCHEMA_V2 and features != [search_package.FEATURE]:
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        elif includes_images:
+            expected_features = [search_package.FEATURE] if includes_search else []
+            if features != [*expected_features, coding_image_package.FEATURE]:
+                raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
 
         listed = manifest.get("members")
         if not isinstance(listed, list):
@@ -1393,7 +1509,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
                     raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": search_package.DB_MEMBER}) from exc
             finally:
                 shutil.rmtree(search_dir, ignore_errors=True)
-        if manifest["schema"] == PACKAGE_SCHEMA_V2 and manifest.get("search_backup") != search_backup_status:
+        if (manifest["schema"] == PACKAGE_SCHEMA_V2 or includes_search) \
+                and manifest.get("search_backup") != search_backup_status:
             raise TaskPackageError("package_invalid", params={"reason": "search_backup_status_invalid"})
 
         # 终审 #41：task.sanitized.json 独立上限（曾无上限整读，preflight 阶段
@@ -1435,6 +1552,9 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if header != b"SQLite format 3\x00":
                 raise TaskPackageError("package_invalid", params={
                     "reason": "member_not_sqlite", "member": name})
+        image_summary = manifest.get("coding_images") if includes_images else {"count": 0, "skipped": 0}
+        image_bindings = (_validate_coding_image_members(archive, db_members, expected, image_summary)
+                          if includes_images else {})
 
         # 2.1.5-sec29（发现 3）：协作库改绑前置条件在预检层即成立——改绑会
         # 失败/可被绕过的包，导入侧将被结构化拒绝，预检不得放行（不假 200）。
@@ -1498,6 +1618,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             for name in sorted(expected)
         ],
         "search_backup": search_backup_status,
+        "coding_images": image_summary,
+        "coding_image_bindings": image_bindings,
         "fulltexts": fulltexts,
         "skipped_fulltexts": skipped,
         "total_bytes": path.stat().st_size,
@@ -2519,10 +2641,27 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
             for name in parsed["db_members"]:
                 source_slug = PurePosixPath(name).stem
                 target_name = f"{slug_map[source_slug]}.db"
-                _extract_member(archive, name, temp_dir, target_name,
-                                total_before=extracted_total)
+                target_db = _extract_member(archive, name, temp_dir, target_name,
+                                            total_before=extracted_total)
                 extracted_total += archive.getinfo(name).file_size
                 db_names.append(target_name)
+                bindings = parsed["coding_image_bindings"].get(name, [])
+                if bindings:
+                    assets = coding_evidence.assets_dir(target_db)
+                    assets.mkdir(parents=True, exist_ok=True)
+                    final_assets = coding_evidence.assets_dir(final_dir / target_name)
+                    paths: list[tuple[str, int]] = []
+                    for image_id, member in bindings:
+                        filename = PurePosixPath(member).name
+                        _extract_member(archive, member, assets, filename,
+                                        total_before=extracted_total)
+                        extracted_total += archive.getinfo(member).file_size
+                        paths.append((str(final_assets / filename), image_id))
+                    try:
+                        coding_image_package.rebind_image_paths(target_db, paths)
+                    except (OSError, sqlite3.Error, ValueError) as exc:
+                        raise TaskPackageError("package_invalid", params={
+                            "member": name, "reason": "coding_image_binding_invalid"}) from exc
 
             collab_target = _contained(temp_dir, "collaboration.db")
             if "collaboration.db" in archive.namelist():
@@ -2732,6 +2871,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         "fulltexts_restored": restored,
         "fulltexts_neutralized": neutralized,
         "fulltexts_skipped": len(parsed.get("skipped_fulltexts") or []),
+        "coding_images": parsed["coding_images"],
         "package_sha256": parsed["package_sha256"],
         "team_provenance": team_provenance,
     }
@@ -2955,6 +3095,7 @@ def register_task_package_routes(
     @app.get("/api/tasks/{task_id}/package/preflight")
     async def package_preflight(task_id: str, include_pdfs: bool = Query(default=True),
                                 include_search: bool = Query(default=True),
+                                archive_only: bool = Query(default=False),
                                 user: dict = Depends(require_user)) -> dict:
         info = _manage_info(task_id, user)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
@@ -2965,6 +3106,8 @@ def register_task_package_routes(
         # 锁，非阻塞抢锁；抢不到 409 operation_busy（与其他端点同一口径）。
         _acquire_package_op_lock_or_409()
         try:
+            if archive_only:
+                return {"archive_export": await _run_or_error(_archive_inventory, info, data_dir)}
             return await _run_or_error(_package_inventory, info, data_dir,
                                        include_pdfs, include_search, task_lock(info.task_id))
         finally:
@@ -3039,8 +3182,9 @@ def register_task_package_routes(
         return {
             "package_sha256": parsed["package_sha256"],
             "schema": manifest.get("schema"),
-            "features": manifest.get("features", []) if manifest.get("schema") == PACKAGE_SCHEMA_V2 else [],
+            "features": manifest.get("features", []) if manifest.get("schema") != PACKAGE_SCHEMA else [],
             "search_backup": parsed["search_backup"],
+            "coding_images": parsed["coding_images"],
             "source_task": manifest.get("source_task") or {},
             "members": parsed["members"],
             "slug_map": _slug_map_for(parsed["db_members"]),

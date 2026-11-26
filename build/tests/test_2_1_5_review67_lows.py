@@ -600,6 +600,7 @@ class PackageExportStreamGateTests(unittest.TestCase):
                     {"arcname": "b.bin", "path": grown, "size": 300},
                 ],
                 "task_payload": {}, "redacted_fields": [], "fulltexts": [],
+                "search_members": [], "coding_images": {"count": 0, "skipped": 0},
                 "skipped_fulltexts": [], "total_bytes": 600,            # 预检通过
             }
 

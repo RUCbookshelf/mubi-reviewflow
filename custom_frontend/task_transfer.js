@@ -13,6 +13,10 @@
   const entry = (key, action, id) => button(prefix + key, action, {id});
   const hint = {class:'hint'};
   const taskPath = id => '/api/tasks/' + encodeURIComponent(id);
+  function codingImageSummary(counts) {
+    if (!counts?.count && !counts?.skipped) return null;
+    return copy('p', 'package.codingImages', {n:fmt(counts.count), skipped:fmt(counts.skipped)}, hint);
+  }
 
   document.head.append(el('style', {text: `
     #rf-task-transfer-exports>.row{margin:0}
@@ -175,7 +179,8 @@
       ui.status.textContent = t('working');
       try {
         limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked)
-          + '&include_search=' + String(!archive && includeSearch.checked));
+          + '&include_search=' + String(!archive && includeSearch.checked)
+          + (archive ? '&archive_only=true' : ''));
         if (!active()) return;
         ui.status.textContent = '';
         if (archive) {
@@ -191,10 +196,16 @@
             copy('p', 'package.totalBytes', {bytes:bytes(limits.total_bytes)}, hint),
             el('p', {...hint, text:T('筛选员：{0}', (limits.source_task?.screeners || []).join('、') || '—')}),
             memberList(limits.members));
+          const images = codingImageSummary(limits.coding_images);
+          if (images) preflight.append(images);
           preflight.append(copy('p', !includeSearch.checked ? 'package.searchOmitted' : limits.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
             copy('p', 'package.portability', null, hint));
           if (limits.search_backup === 'missing') preflight.append(copy('p', 'package.backupMissing', null, hint));
-          if (limits.over_limit) preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
+          if (limits.members_over_limit) {
+            preflight.append(copy('p', 'package.memberLimit', {n:fmt(limits.member_limit)}, hint));
+          } else if (limits.over_limit) {
+            preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
+          }
           retryNoPdfs.hidden = limits.suggest_exclude_pdfs !== true;
         }
       } catch (error) {
@@ -296,11 +307,15 @@
           copy('p', 'package.members', {n:fmt(data.members?.length)}, hint),
           copy('p', 'package.totalBytes', {bytes:bytes(data.total_bytes)}, hint),
           copy('p', 'package.fulltexts', {n:fmt(data.fulltexts?.count), skipped:fmt(data.fulltexts?.skipped)}, hint),
+          codingImageSummary(data.coding_images),
           el('p', {...hint, text:T('筛选员：{0}', (data.source_task?.screeners || []).join('、') || '—')}),
           memberList(data.members),
           slugList(data.slug_map)
         ];
         if (data.warnings?.includes('fulltext_files_missing')) parts.push(copy('p', 'import.skippedWarning', null, hint));
+        if (data.schema && !data.features?.includes('coding_images')) {
+          parts.push(copy('p', 'import.legacyCodingImages', null, hint));
+        }
         parts.push(copy('p', data.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
           copy('p', 'package.portability', null, hint));
         if (data.search_backup === 'missing') parts.push(copy('p', 'package.backupMissing', null, hint));
@@ -328,6 +343,7 @@
         previewBox.replaceChildren(...[
           copy('p', 'import.done', {name:result.display_name}),
           copy('p', 'import.restored', {n:fmt(result.fulltexts_restored), m:fmt(result.fulltexts_skipped)}),
+          codingImageSummary(result.coding_images),
           result.fulltexts_neutralized ? copy('p', 'import.neutralized', {n:fmt(result.fulltexts_neutralized)}, hint) : null,
           slugList(result.member_slug_map)
         ].filter(Boolean));
