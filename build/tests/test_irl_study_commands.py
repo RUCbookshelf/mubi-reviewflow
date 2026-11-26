@@ -212,6 +212,35 @@ class MigrationTests(UserMixin, unittest.TestCase):
 
 class StudyLinkCommandTests(UserMixin, unittest.TestCase):
 
+    def test_split_and_merge_move_effect_to_command_destination(self):
+        _, base, db = self.new_task("move-effect")
+        analysis.save_study(db, "S1", "Study 1", ["R1", "R2"])
+        analysis.save_effect(db, "S1", "A vs B", "pain", "12w", "MD", 0.2, 0.1, "R2")
+        with closing(sqlite3.connect(db)) as conn:
+            effect_id = conn.execute("SELECT result_id FROM review_effects").fetchone()[0]
+        resolutions = [{"object_kind": "effect", "object_id": str(effect_id), "action": "move"}]
+
+        _, split = self.do(base, {
+            "kind": "split_study", "scope": {"study_id": "S1"},
+            "options": {"new_study_label": "Follow-up study",
+                        "report_links": [{"report_id": "R2", "action": "move"}],
+                        "resolutions": resolutions},
+        }, "effect-split")
+        split_id, = split["created_study_ids"]
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT result_id, study_id, source_key FROM review_effects"
+            ).fetchall(), [(effect_id, split_id, "R2")])
+
+        self.do(base, {
+            "kind": "merge_studies", "scope": {"study_id": "S1"},
+            "options": {"source_study_ids": [split_id], "resolutions": resolutions},
+        }, "effect-merge")
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT result_id, study_id, source_key FROM review_effects"
+            ).fetchall(), [(effect_id, "S1", "R2")])
+
     def test_l01_two_reports_one_study(self):
         task_id, base, db = self.new_task("l01")
         with closing(sqlite3.connect(db)) as conn, conn:

@@ -530,6 +530,48 @@ class P04UpdateReviewTests(Helpers):
 class P06UnknownVsZeroTests(Helpers):
     """P06：归组未知 vs 经确认的零；未核对只能算草稿；冻结给具体阻碍。"""
 
+    def test_study_correction_preview_matches_prisma_after_commit(self):
+        _, base, db = self.new_task("study-preview")
+        titles = [("Z1", "Report for two studies", ""),
+                  ("Z2", "Thesis report", ""),
+                  ("Z3", "Third study report", "")]
+        self.import_ris(base, "study-preview.ris", titles)
+        self.set_source_type(base, "study-preview.ris", "database")
+        for report, _, _ in titles:
+            self.decide(base, report, "include")
+            self.decide(base, report, "include", "stage2")
+            self.set_retrieval(base, report, "retrieved", "retr-" + report)
+        analysis.save_study(db, "S1", "First study", ["Z1", "Z2"])
+        analysis.save_study(db, "S2", "Second study", ["Z1"])
+        reports_cell = "included_reports.all"
+        studies_cell = "included_studies.all"
+
+        def check_change(command, key, before, after):
+            original = self.cells(self.metrics(base))
+            self.assertEqual(original[studies_cell]["value"], before)
+            preview, receipt = self.command(base, command, key)
+            self.assertEqual(preview["metric_changes"], [
+                {"cell_id": studies_cell, "before": before, "after": after},
+            ])
+            updated = self.cells(self.metrics(base))
+            self.assertEqual(updated[studies_cell]["value"], after)
+            self.assertEqual(updated[reports_cell]["value"], 3)
+            return receipt
+
+        check_change({
+            "kind": "edit_study_links", "scope": {"new_study_label": "Third study"},
+            "options": {"add": [{"report_id": "Z3", "role": "primary"}]},
+        }, "link-study", None, 3)
+        split = check_change({
+            "kind": "split_study", "scope": {"study_id": "S1"},
+            "options": {"new_study_label": "Thesis cohort",
+                        "report_links": [{"report_id": "Z2", "action": "move"}]},
+        }, "split-study", 3, 4)
+        check_change({
+            "kind": "merge_studies", "scope": {"study_id": "S1"},
+            "options": {"source_study_ids": split["created_study_ids"]},
+        }, "merge-study", 4, 3)
+
     def test_unresolved_grouping_is_not_confirmed_zero(self):
         task_id, base, db = self.new_task("p06")
         self.import_ris(base, "p06.ris", [("Z1", "Zero candidate report", ""),

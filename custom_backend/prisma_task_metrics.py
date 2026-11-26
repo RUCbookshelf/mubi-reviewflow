@@ -822,7 +822,10 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
 
         {'archive_add': [...], 'archive_remove': [...],
          'withdrawn_add': [{occurrence_id, record_id, disposition_reason}],
-         'withdrawn_remove': [occurrence_id, ...]}
+         'withdrawn_remove': [occurrence_id, ...],
+         'study_links_add': [(report_id, study_id), ...],
+         'study_links_remove': [(report_id, study_id), ...],
+         'study_links_remove_studies': [study_id, ...]}
 
     读端点从不传它。
     """
@@ -924,11 +927,17 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                                     if complete_provenance and not unidentified else None)
             # 一份报告可以挂多项研究（B3a 复合键）：必须按 multimap 聚合，
             # 原先的单值 dict 会静默只保留最后一个研究（DESIGN-B3 §A.1 #10）。
-            group_links: dict[str, list[str]] = {}
+            group_links: dict[str, set[str]] = {}
+            link_simulation = simulate or {}
+            removed_studies = set(link_simulation.get('study_links_remove_studies', ()))
+            removed_links = set(link_simulation.get('study_links_remove', ()))
             if workflow.has_table(conn, 'review_reports'):
                 for key, study in conn.execute(
                         'SELECT zotero_key,study_id FROM review_reports ORDER BY study_id'):
-                    group_links.setdefault(key, []).append(study)
+                    if study not in removed_studies and (key, study) not in removed_links:
+                        group_links.setdefault(key, set()).add(study)
+            for key, study in link_simulation.get('study_links_add', ()):
+                group_links.setdefault(key, set()).add(study)
             parsed_rows = [{'id': row[0]} for row in conn.execute(
                 'SELECT id FROM workflow_source_records ORDER BY filename,row_index,id')] \
                 if workflow.has_table(conn, 'workflow_source_records') else None

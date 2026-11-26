@@ -2337,24 +2337,22 @@ def mark_requires_review_across(task_dir: str | Path, owner_db: str | Path,
         seen.add(marker)
         unique.append(item)
     return {'marked': marked, 'unavailable': unique}
-def _study_metric_changes(conn, before_studies: int, before_links: int,
-                          after_studies: int, after_links: int) -> list[dict]:
-    """可算的计数变化（研究数、关系数）；不可算的指标如实给 ``None``（不伪零）。"""
-    return [
-        {'cell_id': 'included_studies.all', 'before': before_studies,
-         'after': after_studies},
-        {'cell_id': 'included_reports.all', 'before': None, 'after': None},
-    ]
-
-
-def _graph_counts(conn) -> tuple[int, int]:
-    studies = 0
-    links = 0
-    if workflow.has_table(conn, 'review_studies'):
-        studies = conn.execute('SELECT COUNT(*) FROM review_studies').fetchone()[0]
-    if workflow.has_table(conn, 'review_reports'):
-        links = conn.execute('SELECT COUNT(*) FROM review_reports').fetchone()[0]
-    return int(studies), int(links)
+def _study_link_changes(kind, options, result) -> dict:
+    """Project only membership changes. A newly created study needs a distinct key."""
+    if kind == 'merge_studies':
+        target = result['target_study_id']
+        return {'study_links_add': [(row['report_id'], target)
+                                    for row in result['moved_links']],
+                'study_links_remove_studies': options['source_study_ids']}
+    if kind == 'split_study':
+        target = 'preview-study-' + uuid.uuid4().hex
+        moved, copied = result['moved_report_ids'], result['copied_report_ids']
+        return {'study_links_add': [(key, target) for key in (*moved, *copied)],
+                'study_links_remove': [(key, result['source_study_id']) for key in moved]}
+    target = result['study_id'] or 'preview-study-' + uuid.uuid4().hex
+    return {'study_links_add': [(row['report_id'], target) for row in options.get('add') or ()],
+            'study_links_remove': [(row['report_id'], target)
+                                   for row in options.get('remove') or ()]}
 
 
 def _validate_study_reports_live(conn, report_ids: list[str]) -> list[dict]:
@@ -2507,18 +2505,12 @@ def _preview_edit_study_links(conn, command, options) -> dict:
     for run_id in sorted(affected):
         details.append({'object_kind': 'analysis_run', 'object_id': run_id,
                         'effect': 'requires_review', 'label': ''})
-    before_studies, before_links = _graph_counts(conn)
-    after_studies = before_studies if study_id else before_studies + 1
-    after_links = before_links + len([i for i in add_ids if i not in existing]) \
-        - len([i for i in remove_ids if i in existing])
     counts = {'studies': 1 if study_id else 1, 'reports': len(add_ids) + len(remove_ids),
               'links_added': len([i for i in add_ids if i not in existing]),
               'links_removed': len([i for i in remove_ids if i in existing]),
               'analysis_runs': len(affected)}
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
-            'metric_changes': _study_metric_changes(
-                conn, before_studies, before_links, after_studies, after_links),
             'can_commit': not any(i['severity'] == 'block' for i in issues),
             'affected_runs': sorted(affected),
             'affected_study_ids': [study_id] if study_id else [],
@@ -2581,7 +2573,8 @@ def _selection_collision(conn, row: dict, target_study_id: str) -> bool:
     return hit is not None
 
 
-def _resolution_rows(conn, source_ids: list[str], resolutions: list[dict]) -> list[dict]:
+def _resolution_rows(conn, source_ids: list[str], resolutions: list[dict], *,
+                     destination_study_id: str | None = None) -> list[dict]:
     """校验 resolutions 逐行覆盖源研究的分析数据；返回需排程的行。
 
     * ``move``：改 ``study_id`` 到 ``target_study_id``；
@@ -2599,10 +2592,17 @@ def _resolution_rows(conn, source_ids: list[str], resolutions: list[dict]) -> li
             if choice is None:
                 plan.append({**row, 'action': None})
                 continue
-            target = choice.get('target_study_id')
             action = choice['action']
-            if action == 'move' and target and _selection_collision(conn, row, target):
-                action = 'selection_collision'
+            target = choice.get('target_study_id')
+            if action == 'move':
+                target = target or destination_study_id
+                if target:
+                    if not _study_exists(conn, target):
+                        raise CommandError(422, 'invalid_command',
+                                           {'field': 'resolutions.target_study_id',
+                                            'reason': 'study_not_found', 'study_id': target})
+                    if _selection_collision(conn, row, target):
+                        action = 'selection_collision'
             plan.append({**row, 'action': action, 'target_study_id': target})
     return plan
 
@@ -2642,7 +2642,7 @@ def _preview_merge_studies(conn, command, options) -> dict:
             raise CommandError(404, 'not_found', {'study_id': source_id})
     moved, merge_issues = _merge_link_resolution(conn, target_id, sources)
     issues.extend(merge_issues)
-    plan = _resolution_rows(conn, sources, resolutions)
+    plan = _resolution_rows(conn, sources, resolutions, destination_study_id=target_id)
     unresolved = [row for row in plan if row['action'] is None]
     for row in plan:
         action = row['action'] or 'requires_review'
@@ -2675,15 +2675,11 @@ def _preview_merge_studies(conn, command, options) -> dict:
     for run_id in sorted(affected):
         details.append({'object_kind': 'analysis_run', 'object_id': run_id,
                         'effect': 'requires_review', 'label': ''})
-    before_studies, before_links = _graph_counts(conn)
     counts = {'studies_moved': len(sources), 'links_moved': len(moved),
               'analysis_runs': len(affected), 'conflicts': len(merge_issues),
               'unresolved_analysis': len(unresolved)}
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
-            'metric_changes': _study_metric_changes(
-                conn, before_studies, before_links, before_studies,
-                before_links - (len(moved) - len(moved))),
             'can_commit': not any(i['severity'] == 'block' for i in issues),
             'affected_runs': sorted(affected), 'moved_links': moved,
             'analysis_plan': plan, 'target_study_id': target_id,
@@ -2753,14 +2749,10 @@ def _preview_split_study(conn, command, options) -> dict:
     for run_id in sorted(affected):
         details.append({'object_kind': 'analysis_run', 'object_id': run_id,
                         'effect': 'requires_review', 'label': ''})
-    before_studies, before_links = _graph_counts(conn)
     counts = {'studies': 1, 'links_moved': len(moved_ids),
               'links_copied': len(copied_ids), 'analysis_runs': len(affected)}
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues,
-            'metric_changes': _study_metric_changes(
-                conn, before_studies, before_links, before_studies + 1,
-                before_links + len(copied_ids)),
             'can_commit': not any(i['severity'] == 'block' for i in issues),
             'affected_runs': sorted(affected), 'new_study_label': label,
             'source_study_id': study_id,
@@ -3218,6 +3210,10 @@ def plan(conn, command: dict, *, task_dir, history_path,
         result['scope_occurrences'] = scope['occurrences']
         result['scope_batches'] = scope['batch_ids']
         result['scope_reports'] = sorted(scope['reports'])
+    if kind in STUDY_KINDS and cell_values is not None:
+        result['metric_changes'] = _metric_changes_or_mark(
+            conn, issues=result['issues'], cell_values=cell_values,
+            projection=_study_link_changes(kind, options, result))
     # B3b-1 复审整改：凡会跨库标 requires_review 的命令，预览里把「库无法检查」
     # 如实列成 warn（不是 block——看得见的未知不阻断合法提交）。
     _append_library_unavailable(result, kind, conn, task_dir)
@@ -3443,7 +3439,7 @@ def record_operation_result(conn, *, task_id: str, actor_id: str, kind: str,
 
 def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
                           archive_remove=(), withdrawn_add=(),
-                          withdrawn_remove=(), cell_values=None) -> list[dict] | None:
+                          withdrawn_remove=(), cell_values=None, projection=None) -> list[dict] | None:
     """按「提交后的预期状态」算出的 PRISMA 格变化（§3.3c / 契约 §2）。
 
     预览只做推算、不落任何状态。``cell_values``（整改 R1 建议 2）由 HTTP 层
@@ -3455,26 +3451,21 @@ def _preview_cell_changes(conn, *, task_dir=None, archive_add=(),
     把 ``metric_changes`` 置 ``null`` 并加 issue；``[]`` = 可读且**确无变化**。
     存储故障不在这里吞（``cell_values`` 会原样抛出，与读端点同码）。
     """
+    simulate = {'archive_add': list(archive_add), 'archive_remove': list(archive_remove),
+                'withdrawn_add': list(withdrawn_add), 'withdrawn_remove': list(withdrawn_remove),
+                **(projection or {})}
     if cell_values is not None:
         before = cell_values(None)
         if before is None:
             return None
-        after = cell_values({'archive_add': list(archive_add),
-                             'archive_remove': list(archive_remove),
-                             'withdrawn_add': list(withdrawn_add),
-                             'withdrawn_remove': list(withdrawn_remove)})
+        after = cell_values(simulate)
         if after is None:
             return None
     else:
         before = _preview_cells(conn, task_dir)
         if before is None:
             return None
-        after = _preview_cells(
-            conn, task_dir,
-            simulate={'archive_add': list(archive_add),
-                      'archive_remove': list(archive_remove),
-                      'withdrawn_add': list(withdrawn_add),
-                      'withdrawn_remove': list(withdrawn_remove)})
+        after = _preview_cells(conn, task_dir, simulate=simulate)
         if after is None:
             return None
     changes = []
@@ -4258,7 +4249,8 @@ def _execute_split_study(conn, plan_data, options, actor_id: str,
                            {'issues': [{'code': 'selection_collision',
                                         'severity': 'block', 'params': {}}]})
     moved_rows = _apply_analysis_plan(
-        conn, [{**row, 'action': (row['action'] or 'review_required')}
+        conn, [{**row, 'action': (row['action'] or 'review_required'),
+                'target_study_id': row.get('target_study_id') or new_id}
                for row in plan_rows],
         operation_id=operation_id, reason='split_study')
     conn.execute('UPDATE review_studies SET updated_at=? WHERE id IN (?,?)',

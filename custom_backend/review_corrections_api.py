@@ -174,8 +174,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
 
         团队任务须用 team 投影：属主个人 decisions 与团队结论是两套数，按
         personal 推算会让预览宣布的格与 `GET ?mode=team` 的 `cells` 不一致。
-        只对会跨阶段改数的命令（撤回/替换/恢复）注入；其余命令的格变化不在
-        本阶段范畴，保持既有空列表。
+        导入更正与研究归组使用同一个求值器。
         """
         from custom_backend import prisma_task_metrics as metrics_mod
         mode = 'team' if ctx.task_kind == 'team' else 'reviewer'
@@ -645,6 +644,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 raise _error(409, 'stale_preview',
                              {'context_version': body.context_version}) from exc
             raise
+        except corrections.CommandError as exc:
+            raise _error(exc.status, exc.code, exc.params) from exc
         except sqlite3.IntegrityError as exc:
             # 同键并发抢占（单进程锁外极小窗口）：按幂等冲突如实拒绝，不重做。
             raise _error(409, 'idempotency_conflict', {}) from exc
