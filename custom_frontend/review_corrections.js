@@ -66,6 +66,8 @@
     let writeInProgress = false;
     const namesByReport = new Map();
     const allowed = name => capabilities?.actions?.[name] === true;
+    const canSplit = () => capabilities?.split_source_picker && allowed('preview_split_report') &&
+      allowed('commit') && window.RFReportSplit;
     const errors = {
       stale_preview: 'preview_no_longer_valid', preview_expired: 'preview_no_longer_valid',
       stale_context: 'preview_no_longer_valid', field_changed_since_preview: 'preview_no_longer_valid',
@@ -82,6 +84,14 @@
       body.replaceChildren();
       const view = ++section;
       return () => current() && section === view;
+    }
+
+    function splitReport(id, name, initialSources = []) {
+      if (!canSplit()) return;
+      command('split_report', {report_id: id}, name, (host, same, setWrite) =>
+        window.RFReportSplit.mount(host, {
+          apiRoot, get, reportId: id, initialSources, current: same, showError, setWrite,
+        }));
     }
 
     async function load() {
@@ -176,6 +186,7 @@
           ['set_retrieval', label(report.retrieval_state || 'unrecorded')],
           ['set_report_disposition', label(report.full_text_disposition || 'unrecorded')],
         ]), note(t('report_fact_note')));
+        if (canSplit()) body.append(button(label('split_report'), () => splitReport(reportId, report.title || reportId)));
         if (receipt) {
           feedback.textContent = label('completed');
           body.append(note(receipt.operation_id));
@@ -315,7 +326,7 @@
       const actions = el('div', {class: 'row correction-actions'});
       const more = button(t('more'), () => fetchPage(cursor));
       more.hidden = true;
-      const selected = new Set();
+      const selected = new Map();
       let params = {};
       let cursor;
       let version;
@@ -342,10 +353,15 @@
         }
         if (filename) add('purge_withdrawn', scope, filename);
         if (selected.size) {
-          const rowScope = {occurrence_ids: [...selected]};
+          const rowScope = {occurrence_ids: [...selected.keys()]};
           add('withdraw', rowScope, t('selected', selected.size), t('withdraw_selected'));
           add('replace', rowScope, t('selected', selected.size), t('replace_selected'));
           add('purge_withdrawn', rowScope, t('selected', selected.size), t('purge_selected'));
+          const rows = [...selected.values()];
+          const id = rows[0].report_id;
+          if (canSplit() && rows.every(row => window.RFReportSplit.eligible(row) && row.report_id === id)) {
+            actions.append(button(label('split_report'), () => splitReport(id, rows[0].title || id, rows)));
+          }
         }
       }
 
@@ -391,7 +407,7 @@
                   feedback.textContent = t('selection_limit');
                   return;
                 }
-                if (checkbox.checked) selected.add(entry.occurrence_id);
+                if (checkbox.checked) selected.set(entry.occurrence_id, entry);
                 else selected.delete(entry.occurrence_id);
                 showActions();
               });
@@ -428,9 +444,12 @@
       [el('dt', {text: label(key)}), el('dd', {text: String(value)})]));
     function effects(items, impactEditor, onChange) {
       return items.map(item => {
+        const screening = item.object_kind === 'decision' || item.object_kind === 'fulltext_decision';
+        const decisions = {include: '纳入', exclude: '排除', maybe: '暂不确定'};
+        const caption = screening && decisions[item.label] ? T(decisions[item.label]) : item.label;
         const row = el('li', {},
           el('strong', {text: label(item.effect)}),
-          el('span', {text: [label(item.object_kind), item.label || item.object_id].filter(Boolean).join(' · ')}));
+          el('span', {text: [label(item.object_kind), caption || item.object_id].filter(Boolean).join(' · ')}));
         const controls = impactEditor?.(item, onChange);
         if (controls) row.append(controls);
         return row;
@@ -438,7 +457,9 @@
     }
 
     function command(kind, scope, scopeLabel, reportEditor) {
-      const canWrite = reportEditor ? capabilities.can_write_task_facts : allowed('preview_' + kind) && allowed('commit');
+      const splitting = kind === 'split_report';
+      const canWrite = reportEditor && !splitting ? capabilities.can_write_task_facts :
+        allowed('preview_' + kind) && allowed('commit');
       if (!canWrite || capabilities.context_version == null) return;
       const same = startView();
       const destructive = purgeKinds.has(kind);
@@ -465,7 +486,7 @@
         fetchReplacementBatches();
       }
       if (removesSources) editor.append(el('label', {}, el('span', {text: t('prisma_count')}), count));
-      const extension = reportEditor?.(editor);
+      const extension = reportEditor?.(editor, same, setBusy);
       if (!extension) editor.append(field('reason', reason));
       if (kind === 'purge_withdrawn') editor.append(el('label', {class: 'correction-check'},
         includeAttachments, el('span', {text: t('include_attachments')})));
@@ -528,10 +549,10 @@
           replacement.focus();
           return;
         }
-        const draft = taskFact ? extension.read() : {options: extension ? extension() : {}};
+        const draft = extension?.read ? extension.read() : {options: extension ? extension() : {}};
         const options = draft?.options;
         if (!options) {
-          feedback.textContent = t('complete_report_options');
+          feedback.textContent = splitting ? T('report_split.no_selection') : t('complete_report_options');
           return;
         }
         resetOutcome();
@@ -572,7 +593,8 @@
           outcome.append(el('ul', {class: 'correction-list'}, ...metricChanges.map(item =>
             el('li', {text: [label(item.cell_id),
               String(item.before ?? '—') + ' → ' + String(item.after ?? '—')].join(' · ')}))));
-        } else outcome.append(note(t(metricChanges == null ? 'metrics_unavailable' : 'metrics_unchanged')));
+        } else outcome.append(note(t(splitting ? 'split_prisma_recalculate' :
+          metricChanges == null ? 'metrics_unavailable' : 'metrics_unchanged')));
 
         const reportLabels = new Map((response.effects || []).filter(item => item.object_kind === 'report' && item.label)
           .map(item => [item.object_id, item.label]));
@@ -615,7 +637,7 @@
           const detailCount = taskFact && !response.details_next_cursor && !response.details_truncated ?
             rows.childElementCount : response.details_total;
           const details = el('details', {}, el('summary', {text: t('details', detailCount)}));
-          if (taskFact && !response.can_commit) details.open = true;
+          if (splitting || taskFact && !response.can_commit) details.open = true;
           details.append(rows);
           if (response.details_truncated) details.append(note(t('details_truncated')));
           let cursor = response.details_next_cursor;
@@ -662,7 +684,8 @@
             feedback.textContent = label('completed');
             body.append(note(receipt.operation_id), pairs(Object.entries(receipt.counts || {})));
             if (receipt.review_required) body.append(note(t('analysis_review_required')));
-          } else if (reportId) await browseReport(receipt);
+          } else if (splitting) history(receipt);
+          else if (reportId) await browseReport(receipt);
           else history(receipt);
         } catch (error) {
           if (!same()) return;
@@ -703,7 +726,8 @@
         detail.replaceChildren(title);
         if (!Number.isNaN(date.getTime())) detail.append(note(date.toLocaleString(RFLang.get())));
         if (receipt.operation_id) detail.append(note(receipt.operation_id));
-        detail.append(pairs(Object.entries(receipt.counts || {})));
+        const counts = Object.entries(receipt.counts || {});
+        detail.append(pairs(receipt.kind === 'split_report' ? counts.filter(([, value]) => value) : counts));
         if (receipt.fields) {
           detail.append(el('h4', {text: t('fields')}),
             pairs(Object.entries(receipt.fields).map(([key, value]) => ['fields_' + key, value])));
@@ -726,6 +750,16 @@
             el('ul', {class: 'correction-list'}, ...receipt.cleanup_targets.map(target => el('li', {text: target}))));
         }
         const actions = el('div', {class: 'row'});
+        if (receipt.kind === 'split_report') {
+          for (const id of receipt.created_report_ids || []) {
+            actions.append(button(t('open_split_report'), () => {
+              reportId = id;
+              nav.replaceChildren(button(t('report_status'), () => browseReport()),
+                session.historyButton);
+              browseReport();
+            }));
+          }
+        }
         if (receipt.restore_available && allowed('preview_restore') && allowed('commit')) {
           actions.append(button(t('restore'), () => command('restore', {operation_id: receipt.operation_id},
             label(receipt.kind) + ' · ' + receipt.operation_id)));

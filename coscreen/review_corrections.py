@@ -1018,17 +1018,23 @@ def _validate_options(kind: str, options: dict) -> None:
                                {'field': 'occurrence_ids',
                                 'reason': 'one_of_occurrence_ids_or_recovery'})
         if occurrences is not None:
-            if not isinstance(occurrences, list) or not occurrences:
+            if (not isinstance(occurrences, list) or not occurrences
+                    or any(not isinstance(item, str) or not item for item in occurrences)):
                 raise CommandError(422, 'invalid_command',
                                    {'field': 'occurrence_ids'})
             if len(occurrences) > MAX_SCOPE:
                 raise CommandError(413, 'scope_too_large',
                                    {'limit': MAX_SCOPE, 'count': len(occurrences)})
+        if recovery is not None and (not isinstance(recovery, str) or not recovery):
+            raise CommandError(422, 'invalid_command', {'field': 'recovery_occurrence_id'})
         assignments = options.get('assignments', [])
         if not isinstance(assignments, list):
             raise CommandError(422, 'invalid_command', {'field': 'assignments'})
         for item in assignments:
             if not isinstance(item, dict) or set(item) - {'object_kind', 'object_id', 'action'}:
+                raise CommandError(422, 'invalid_command', {'field': 'assignments'})
+            if any(not isinstance(item.get(key), str) or not item[key]
+                   for key in ('object_kind', 'object_id')):
                 raise CommandError(422, 'invalid_command', {'field': 'assignments'})
             if item.get('action') not in ('keep_original', 'move_to_split',
                                           'review_required'):
@@ -1815,26 +1821,79 @@ def _split_candidates(conn, report_id: str, options: dict) -> list[dict]:
             (recovery,)).fetchone()
         if row is None:
             raise CommandError(404, 'not_found', {'recovery_occurrence_id': recovery})
+        linked = conn.execute(
+            '''SELECT 1 FROM workflow_import_identity_events
+               WHERE occurrence_id=? AND action='recovery_occurrence' AND identity_token=?''',
+            (recovery, 'report:' + report_id)).fetchone()
+        if not linked or row['disposition'] != 'awaiting_identity_review':
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'recovery_occurrence_id', 'reason': 'not_pending_for_report'})
         return [dict(row)]
     occurrences = options.get('occurrence_ids') or []
     if len(occurrences) > MAX_SCOPE:
         raise CommandError(413, 'scope_too_large',
                            {'limit': MAX_SCOPE, 'count': len(occurrences)})
-    found = []
-    for occurrence_id in occurrences:
-        row = conn.execute(
-            'SELECT * FROM workflow_import_occurrences WHERE occurrence_id=?',
-            (occurrence_id,)).fetchone()
-        if row is None:
-            raise CommandError(404, 'not_found', {'occurrence_id': occurrence_id})
+    found = _occurrences_by_ids(conn, occurrences)
+    for row in found:
         key = _report_of(conn, row['record_id'])
         if key != report_id:
             raise CommandError(422, 'invalid_command',
                                {'field': 'occurrence_ids',
-                                'occurrence_id': occurrence_id,
+                                'occurrence_id': row['occurrence_id'],
                                 'reason': 'not_in_report'})
-        found.append(dict(row))
+        if row['disposition'] not in ('active', 'confirmed_duplicate'):
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'occurrence_ids',
+                                'occurrence_id': row['occurrence_id'],
+                                'reason': 'source_not_active'})
+    # Reimports share the stored source row. Its active occurrences represent the same
+    # citation and move together. The preview lists them before any state changes.
+    explicit = {row['occurrence_id'] for row in found}
+    for record_id in dict.fromkeys(row['record_id'] for row in found):
+        for repeat in conn.execute(
+            '''SELECT * FROM workflow_import_occurrences WHERE record_id=?
+               AND disposition IN ('active','confirmed_duplicate')
+               ORDER BY batch_id,file_index,row_index,occurrence_id''', (record_id,)):
+            if repeat['occurrence_id'] not in explicit:
+                found.append(dict(repeat))
+            if len(found) > MAX_SCOPE:
+                raise CommandError(413, 'scope_too_large',
+                                   {'limit': MAX_SCOPE, 'count': len(found)})
     return found
+
+
+def split_source_page(conn, report_id: str, *, after: str, limit: int) -> dict:
+    report = conn.execute(
+        '''SELECT zotero_key AS report_id,title,authors,year,item_type,doi FROM articles
+           WHERE zotero_key=? AND is_duplicate_of IS NULL''', (report_id,)).fetchone()
+    if report is None or report_id in archived_report_keys(conn):
+        raise CommandError(404, 'not_found', {'report_id': report_id})
+    rows = conn.execute(
+        '''WITH RECURSIVE
+           aliases(key) AS (
+               SELECT ? UNION SELECT a.zotero_key FROM articles a JOIN aliases j ON a.is_duplicate_of=j.key
+           ),
+           records(id) AS (
+               SELECT r.id FROM workflow_source_records r JOIN aliases j ON r.canonical_key=j.key
+               UNION
+               SELECT r.id FROM workflow_source_records r JOIN records j ON r.target_record_id=j.id
+               WHERE r.canonical_key IS NULL OR r.canonical_key=''
+           ),
+           candidate_occs(id) AS (
+               SELECT o.occurrence_id FROM workflow_import_occurrences o JOIN records r ON r.id=o.record_id
+               WHERE o.disposition IN ('active','confirmed_duplicate')
+               UNION
+               SELECT o.occurrence_id FROM workflow_import_occurrences o
+               JOIN workflow_import_identity_events e ON e.occurrence_id=o.occurrence_id
+               WHERE e.action='recovery_occurrence' AND e.identity_token=?
+                 AND o.disposition='awaiting_identity_review'
+           )
+           SELECT o.* FROM candidate_occs c JOIN workflow_import_occurrences o ON o.occurrence_id=c.id
+           WHERE c.id>? ORDER BY c.id LIMIT ?''',
+        (report_id, 'report:' + report_id, after, limit + 1)).fetchall()
+    items = [identity.occurrence_item(conn, row) for row in rows[:limit]]
+    return {'report': dict(report), 'items': items,
+            'next_id': items[-1]['occurrence_id'] if len(rows) > limit else None}
 
 
 def _assignment_rows(conn, report_id: str, item: dict) -> list:
@@ -1893,73 +1952,106 @@ def _assignment_rows(conn, report_id: str, item: dict) -> list:
     return [row]
 
 
-def _validate_assignments(conn, report_id: str, options: dict) -> dict[str, dict]:
-    """预览阶段逐项校验 assignments 归属（D1-30）；返回 object_id → 行。
-
-    只接受服务端为该报告列出的可移动对象（逐对象 id）。任何越界/不存在的
-    对象在预览即 422，绝不进入提交（否则可把别的报告的工作搬走）。
-    """
-    resolved: dict[str, dict] = {}
+def _validate_assignments(conn, report_id: str, options: dict) -> dict[tuple[str, str], str]:
+    """Validate assignments independently even when two kinds share the same row key."""
+    resolved: dict[tuple[str, str], str] = {}
     for item in options.get('assignments', []) or []:
-        if _MOVABLE.get(item.get('object_kind')) is None:
-            # 不可移动的对象种类由既有 assignment_not_movable 处理。
-            continue
-        for row in _assignment_rows(conn, report_id, item):
-            resolved[str(item['object_id'])] = item
+        key = (item['object_kind'], item['object_id'])
+        if key in resolved:
+            raise CommandError(422, 'invalid_command',
+                               {'field': 'assignments', 'reason': 'duplicate_object'})
+        if key[0] in _MOVABLE:
+            _assignment_rows(conn, report_id, item)
+        resolved[key] = item['action']
     return resolved
+
+
+def _split_assignment_objects(conn, report_id: str) -> list[dict]:
+    """Give the preview an addressable row and a human-readable value for each movable item."""
+    queries = {
+        'decision': 'SELECT zotero_key, decision FROM decisions WHERE zotero_key=?',
+        'fulltext_decision': 'SELECT zotero_key, decision FROM stage2_decisions WHERE zotero_key=?',
+        'attachment': 'SELECT zotero_key, filename FROM fulltexts WHERE zotero_key=?',
+        'annotation': 'SELECT id, substr(text, 1, 160) FROM highlights WHERE zotero_key=? ORDER BY page,id',
+        'coding_value': '''SELECT v.rowid, substr(COALESCE(d.name || ' · ', '') || v.value, 1, 160)
+                           FROM coding_values v LEFT JOIN coding_dimensions d ON d.id=v.dimension_id
+                           WHERE v.zotero_key=? ORDER BY d.position,v.rowid''',
+        'coding_note': '''SELECT n.id, substr(COALESCE(d.name || ' · ', '') || COALESCE(n.text, ''), 1, 160)
+                          FROM coding_notes n LEFT JOIN coding_dimensions d ON d.id=n.dimension_id
+                          WHERE n.zotero_key=? ORDER BY d.position,n.id''',
+    }
+    result = []
+    for kind, query in queries.items():
+        if not workflow.has_table(conn, _MOVABLE[kind]):
+            continue
+        for object_id, caption in conn.execute(query, (report_id,)):
+            result.append({'object_kind': kind, 'object_id': str(object_id),
+                           'label': str(caption or '')[:160]})
+    return result
 
 
 def _preview_split(conn, command, options, task_dir, history_path) -> dict:
     report_id = command['scope']['report_id']
-    row = conn.execute('SELECT * FROM articles WHERE zotero_key=?',
+    row = conn.execute('SELECT 1 FROM articles WHERE zotero_key=? AND is_duplicate_of IS NULL',
                        (report_id,)).fetchone()
-    if row is None:
+    if row is None or report_id in archived_report_keys(conn):
         raise CommandError(404, 'not_found', {'report_id': report_id})
     candidates = _split_candidates(conn, report_id, options)
     issues: list[dict] = []
-    effects: list[dict] = []
     details: list[dict] = []
     work = work_counts(conn, report_id)
-    # D1-30：预览即逐项校验可移动对象归属（越界 → 422）。
-    _validate_assignments(conn, report_id, options)
-    assignments = {item['object_id']: item for item in options.get('assignments', [])}
+    assignments = _validate_assignments(conn, report_id, options)
+    effect_names = {'move_to_split': 'move', 'keep_original': 'keep',
+                    'review_required': 'requires_review'}
+    objects = _split_assignment_objects(conn, report_id)
+    for item in objects:
+        key = (item['object_kind'], item['object_id'])
+        action = assignments.get(key, 'review_required')
+        details.append({**item, 'effect': effect_names[action]})
     for kind, number in sorted(work.items()):
-        if number:
+        if number and kind not in _MOVABLE:
             details.append({'object_kind': kind, 'object_id': report_id,
-                            'effect': 'review_required', 'label': ''})
-    for item in options.get('assignments', []):
-        table = _MOVABLE.get(item['object_kind'])
-        if item['action'] == 'move_to_split' and table is None:
+                            'effect': 'requires_review', 'label': str(number)})
+    for (kind, object_id), action in assignments.items():
+        if kind not in _MOVABLE and action == 'move_to_split':
             issues.append(_issue('assignment_not_movable', 'block',
-                                 object_kind=item['object_kind'],
-                                 object_id=item['object_id']))
-        elif item['action'] == 'move_to_split':
-            effects.append({'object_kind': item['object_kind'],
-                            'object_id': item['object_id'],
-                            'effect': 'move', 'label': ''})
-        elif item['action'] == 'keep_original':
-            effects.append({'object_kind': item['object_kind'],
-                            'object_id': item['object_id'],
-                            'effect': 'keep', 'label': ''})
-        else:
-            effects.append({'object_kind': item['object_kind'],
-                            'object_id': item['object_id'],
-                            'effect': 'requires_review', 'label': ''})
+                                 object_kind=kind, object_id=object_id))
+    if work.get('attachment') and work.get('annotation'):
+        moving_pdf = assignments.get(('attachment', report_id)) == 'move_to_split'
+        moving_notes = sum(action == 'move_to_split' for (kind, _), action in assignments.items()
+                           if kind == 'annotation')
+        if moving_notes != (work['annotation'] if moving_pdf else 0):
+            issues.append(_issue('split_pdf_annotations_together', 'block'))
+    selected_count = len(set(options.get('occurrence_ids') or ())) or 1
+    if len(candidates) > selected_count:
+        issues.append(_issue('split_shared_source_occurrences', 'info',
+                             selected=selected_count, total=len(candidates)))
+    for source in candidates:
+        item = identity.occurrence_item(conn, source)
+        details.append({'object_kind': 'occurrence', 'object_id': source['occurrence_id'],
+                        'effect': 'move', 'label': ' · '.join(filter(None, (
+                            item['title'], item['filename'], str(source['row_index']))))[:200]})
+    pending_proposals = sum(conn.execute(
+        'SELECT 1 FROM workflow_import_metadata WHERE record_id=? AND action IS NULL',
+        (record_id,)).fetchone() is not None
+        for record_id in {source['record_id'] for source in candidates})
+    resolved = [action for (kind, _), action in assignments.items() if kind in _MOVABLE]
     counts = {'occurrences': len(candidates), 'split_reports': 1,
-              'assignments_moved': sum(1 for item in assignments.values()
-                                       if item['action'] == 'move_to_split'),
-              'assignments_review_required': _counts_sum(work) - sum(
-                  1 for item in assignments.values()
-                  if item['action'] in ('move_to_split', 'keep_original')),
-              'decisions': work.get('decision', 0),
+              'assignments_moved': resolved.count('move_to_split'),
+              'assignments_review_required': _counts_sum(work) - len(resolved)
+                  + resolved.count('review_required'),
+              'metadata_proposals_closed': pending_proposals,
+              'decisions': work.get('decision', 0) + work.get('fulltext_decision', 0),
               'attachments': work.get('attachment', 0),
               'annotations': work.get('annotation', 0),
               'coding_values': work.get('coding_value', 0),
               'studies': work.get('study_link', 0)}
-    return {'counts': counts, 'effects': effects, 'details': details,
-            'issues': issues, 'metric_changes': [],
+    return {'counts': counts, 'effects': [], 'details': details,
+            'issues': issues, 'metric_changes': None,
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'candidates': candidates,
+            'scope_batches': sorted({source['batch_id'] for source in candidates}),
+            'scope_reports': [report_id],
             # B3b-2 §3.5：历史拆出影响原报告；拆出后的新报告由提交回执给出。
             'affected_report_ids': [command['scope']['report_id']],
             'affected_study_ids': []}
@@ -3843,11 +3935,15 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
     candidates = plan_data.get('candidates') or []
     if not candidates:
         raise CommandError(409, 'dependencies_changed', {'reason': 'no_candidates'})
+    report_id = plan_data['report_id']
+    assignments = _validate_assignments(conn, report_id, options)
+    original = dict(conn.execute('SELECT * FROM articles WHERE zotero_key=?',
+                                 (report_id,)).fetchone())
     new_key = 'split-' + uuid.uuid4().hex[:24]
     payload = _split_payload(conn, candidates[0])
     payload['zotero_key'] = new_key
     payload.setdefault('raw', {})
-    payload['raw']['_split_from'] = plan_data.get('report_id') or ''
+    payload['raw']['_split_from'] = report_id
     article = Article.from_dict({
         field: payload.get(field) for field in
         ('zotero_key', 'item_type', 'title', 'authors', 'journal', 'year',
@@ -3856,9 +3952,22 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
     db_mod.upsert_articles(Path(owner_db), [article], [], conn=conn,
                            preserve_existing=True)
     for occurrence in candidates:
+        # Unselected references must keep their old report even when their target moves.
+        # Selected rows get a new explicit target in the next pass.
+        conn.execute(
+            '''UPDATE workflow_source_records SET canonical_key=?,target_record_id=NULL
+               WHERE target_record_id=? AND (canonical_key IS NULL OR canonical_key='')''',
+            (report_id, occurrence['record_id']))
+    closed = 0
+    for occurrence in candidates:
         conn.execute('''UPDATE workflow_source_records SET canonical_key=?,target_record_id=NULL,
             outcome='split_report',state='active' WHERE id=?''',
             (new_key, occurrence['record_id']))
+        closed += conn.execute(
+            '''UPDATE workflow_import_metadata SET action='keep_existing',accepted_json=?,
+               decided_by=?,decided_at=? WHERE record_id=? AND action IS NULL''',
+            (json.dumps(store.metadata(original), ensure_ascii=False), actor_id, now(),
+             occurrence['record_id'])).rowcount
         workflow.associate_sources(Path(owner_db), [new_key],
                                    [occurrence['source_id'] or workflow.UNASSIGNED],
                                    conn=conn)
@@ -3873,17 +3982,12 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
                              reason_codes=['split_report'], actor_id=actor_id)
     moved = {'decision': 0, 'fulltext_decision': 0, 'annotation': 0,
              'attachment': 0, 'coding_value': 0, 'coding_note': 0}
-    report_id = plan_data.get('report_id') or ''
-    assignments = {item['object_id']: item for item in options.get('assignments', [])}
-    for object_id, item in assignments.items():
-        if item['action'] != 'move_to_split':
+    for (kind, object_id), action in assignments.items():
+        if action != 'move_to_split':
             continue
-        table_name = _MOVABLE.get(item['object_kind'])
+        table_name = _MOVABLE.get(kind)
         if table_name is None:
             continue
-        # D1-30：提交时再校验一次归属（同一别名行按**逐对象 id** 改写，绝不
-        # 按报告键整表搬移；预览与提交读取同一事实并在事务内复核）。
-        _assignment_rows(conn, report_id, item)
         if table_name == 'decisions':
             conn.execute('UPDATE decisions SET zotero_key=? WHERE zotero_key=?',
                          (new_key, object_id))
@@ -3902,13 +4006,15 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
         else:
             conn.execute('UPDATE coding_notes SET zotero_key=? WHERE id=?',
                          (new_key, int(object_id)))
-        moved[item['object_kind']] += 1
+        moved[kind] += 1
     # T1-G / D1-82 §4.3 收口点⑥：拆出会在属主库新建文章行（新报告），按新值
     # 刷新它的字段来源；原报告也一并刷（来源行已改指向）。
     from coscreen import review_field_provenance as field_prov
     field_prov.refresh_for_records(conn, [item['record_id'] for item in candidates])
+    field_prov.refresh_provenance(conn, report_id)
     return {'counts': {'occurrences': len(candidates), 'split_reports': 1,
                        'assignments_moved': sum(moved.values()),
+                       'metadata_proposals_closed': closed,
                        'decisions': moved['decision'] + moved['fulltext_decision'],
                        'attachments': moved['attachment'],
                        'annotations': moved['annotation'],

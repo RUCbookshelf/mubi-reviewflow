@@ -821,18 +821,24 @@ def occurrence_item(conn: sqlite3.Connection, row) -> dict:
             article_json = json.loads(raw[0])
         except (TypeError, ValueError):
             article_json = {}
-    file_row = conn.execute('SELECT file_id FROM workflow_import_file_meta WHERE batch_id=? AND file_index=?',
-                            (row['batch_id'], row['file_index'])).fetchone()
+    file_row = conn.execute(
+        '''SELECT m.file_id, f.filename FROM workflow_import_files f
+           LEFT JOIN workflow_import_file_meta m ON m.batch_id=f.batch_id AND m.file_index=f.file_index
+           WHERE f.batch_id=? AND f.file_index=?''',
+        (row['batch_id'], row['file_index'])).fetchone()
     return {
         'occurrence_id': row['occurrence_id'],
         'batch_id': row['batch_id'],
         'file_id': file_row[0] if file_row else None,
+        'filename': file_row[1] if file_row else '',
         'record_id': record_id,
         'row_index': row['row_index'],
         'source_id': row['source_id'],
         'search_run_id': row['search_run_id'],
         'report_id': key,
         'title': article_json.get('title') or '',
+        'authors': article_json.get('authors') or '',
+        'year': article_json.get('year'),
         'item_type': article_json.get('item_type') or '',
         'doi': article_json.get('doi') or None,
         'disposition': row['disposition'],

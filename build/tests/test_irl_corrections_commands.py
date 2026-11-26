@@ -373,6 +373,80 @@ class CommandTests(Helpers, unittest.TestCase):
         row = self.occurrences(task, uploaded["batch_id"])[0]
         self.assertEqual(row["report_id"], new_key, row)
 
+    def test_split_moves_reimports_and_keeps_unselected_aliases_and_work_separate(self):
+        task, base = self.new_task("split-assignments")
+        original = ris("JOUR", "Canonical report", "Journal A", doi="10.99999/split.test",
+                       source_key="S1")
+        first = self.upload(base, "same.ris", original)
+        second = self.upload(base, "same.ris", original)
+        third = self.upload(base, "different.ris", ris(
+            "JOUR", "Canonical report", "Journal A", doi="10.99999/split.test",
+            source_key="S2"))
+        root = self.occurrences(task, first["batch_id"])[0]
+        repeated = self.occurrences(task, second["batch_id"])[0]
+        other = self.occurrences(task, third["batch_id"])[0]
+        self.assertEqual(root["record_id"], repeated["record_id"])
+        self.assertNotEqual(root["record_id"], other["record_id"])
+        report = root["report_id"]
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            # Older imports could point to an intermediate source row.
+            conn.execute("UPDATE workflow_source_records SET canonical_key=NULL,target_record_id=? "
+                         "WHERE id=?", (root["record_id"], other["record_id"]))
+            conn.execute(
+                "INSERT OR REPLACE INTO workflow_import_metadata"
+                "(record_id,canonical_key,before_json,incoming_json) VALUES(?,?,?,?)",
+                (root["record_id"], report, "{}", "{}"))
+        self.decide(base, report)
+        self.decide(base, report, stage="stage2")
+        url = base + f"/review-corrections/reports/{report}/split-sources"
+        page = self.client.get(url, params={"limit": 2}, headers=self.headers)
+        self.assertEqual(page.status_code, 200, page.text)
+        body = page.json()
+        self.assertEqual(body["report"]["title"], "Canonical report")
+        tail = self.client.get(url, params={"cursor": body["next_cursor"], "limit": 2},
+                               headers=self.headers)
+        self.assertEqual(tail.status_code, 200, tail.text)
+        self.assertEqual({item["occurrence_id"] for item in body["items"] + tail.json()["items"]},
+                         {item["occurrence_id"] for item in (root, repeated, other)})
+
+        command = {"kind": "split_report", "scope": {"report_id": report},
+                   "options": {"occurrence_ids": [root["occurrence_id"]],
+                               "assignments": [
+                                   {"object_kind": "decision", "object_id": report,
+                                    "action": "keep_original"},
+                                   {"object_kind": "fulltext_decision", "object_id": report,
+                                    "action": "move_to_split"},
+                               ]}}
+        preview = self.preview(base, command)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        data = preview.json()
+        self.assertTrue(data["can_commit"], data)
+        self.assertEqual(data["counts"]["occurrences"], 2)
+        self.assertEqual(data["counts"]["metadata_proposals_closed"], 1)
+        self.assertEqual({(item["object_kind"], item["effect"]) for item in data["effects"]},
+                         {("decision", "keep"), ("fulltext_decision", "move"), ("occurrence", "move")})
+        receipt = self.commit(base, data, "split-distinct-objects")
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        saved = receipt.json()
+        new_key, = saved["created_report_ids"]
+        self.assertEqual(saved["counts"]["metadata_proposals_closed"], 1)
+        proposals = self.db_rows(task, "SELECT action FROM workflow_import_metadata WHERE record_id=?",
+                                 (root["record_id"],))
+        self.assertEqual(proposals, [{"action": "keep_existing"}])
+        self.assertEqual(self.occurrences(task, first["batch_id"])[0]["report_id"], new_key)
+        self.assertEqual(self.occurrences(task, second["batch_id"])[0]["report_id"], new_key)
+        self.assertEqual(self.occurrences(task, third["batch_id"])[0]["report_id"], report)
+        self.assertEqual(self.db_rows(task, "SELECT zotero_key FROM decisions"),
+                         [{"zotero_key": report}])
+        self.assertEqual(self.db_rows(task, "SELECT zotero_key FROM stage2_decisions"),
+                         [{"zotero_key": new_key}])
+        operations = base + "/review-corrections/operations"
+        for batch in (first, second):
+            history = self.client.get(operations, params={"batch_id": batch["batch_id"]},
+                                      headers=self.headers)
+            self.assertEqual(history.status_code, 200, history.text)
+            self.assertIn(saved["operation_id"], {item["operation_id"] for item in history.json()["items"]})
+
     # C05（无原件）：人工补录暂存题录后拆出。
     def test_split_without_original_uses_recovery_occurrence(self):
         task, base = self.new_task("irl-c05-recovery")
@@ -388,6 +462,13 @@ class CommandTests(Helpers, unittest.TestCase):
         self.assertEqual(recovery.status_code, 200, recovery.text)
         recovery = recovery.json()
         self.assertTrue(recovery["occurrence_id"].startswith("occ-"), recovery)
+        url = base + f"/review-corrections/reports/{key}/split-sources"
+        sources = self.client.get(url, headers=self.headers)
+        self.assertEqual(sources.status_code, 200, sources.text)
+        pending = [item for item in sources.json()["items"]
+                   if item["disposition_reason"] == "recovery_occurrence"]
+        self.assertEqual([(item["occurrence_id"], item["title"]) for item in pending],
+                         [(recovery["occurrence_id"], "Manually typed synthetic report")])
         # 补录题录不进有效识别与文献表
         self.assertEqual(len(self.article_keys(task)), 1)
         command = {"kind": "split_report", "scope": {"report_id": key},
@@ -397,6 +478,37 @@ class CommandTests(Helpers, unittest.TestCase):
         receipt = self.commit(base, preview, "c05-key-2").json()
         self.assertEqual(len(receipt["created_report_ids"]), 1, receipt)
         self.assertIn(receipt["created_report_ids"][0], self.article_keys(task))
+        remaining = self.client.get(url, headers=self.headers).json()["items"]
+        self.assertNotIn(recovery["occurrence_id"], {item["occurrence_id"] for item in remaining})
+
+    def test_split_keeps_pdf_with_its_annotations(self):
+        task, base = self.new_task("split-pdf")
+        batch = self.upload(base, "report.ris", ris("JOUR", TITLE, "Journal F", source_key="SPDF"))
+        key = self.article_keys(task)[0]
+        occurrence = self.occurrences(task, batch["batch_id"])[0]
+        with closing(sqlite3.connect(self.owner_db(task))) as conn, conn:
+            conn.execute("INSERT INTO fulltexts VALUES(?,?,?,?,?,?)",
+                         (key, "synthetic.pdf", "pdf/synthetic.pdf", "synthetic", 2, "now"))
+            aid = conn.execute(
+                "INSERT INTO highlights(zotero_key,page,text,created_at) VALUES(?,?,?,?)",
+                (key, 2, "Synthetic text", "now")).lastrowid
+        assignments = [{"object_kind": "annotation", "object_id": str(aid), "action": "move_to_split"}]
+        command = {"kind": "split_report", "scope": {"report_id": key},
+                   "options": {"occurrence_ids": [occurrence["occurrence_id"]],
+                               "assignments": assignments}}
+        preview = self.preview(base, command).json()
+        self.assertFalse(preview["can_commit"], preview)
+        self.assertIn("split_pdf_annotations_together", [item["code"] for item in preview["issues"]])
+        assignments.append({"object_kind": "attachment", "object_id": key, "action": "move_to_split"})
+        preview = self.preview(base, command).json()
+        self.assertTrue(preview["can_commit"], preview)
+        response = self.commit(base, preview, "split-linked-pdf")
+        self.assertEqual(response.status_code, 200, response.text)
+        new_key, = response.json()["created_report_ids"]
+        self.assertEqual(self.db_rows(task, "SELECT zotero_key, filename FROM fulltexts"),
+                         [{"zotero_key": new_key, "filename": "synthetic.pdf"}])
+        self.assertEqual(self.db_rows(task, "SELECT zotero_key, id FROM highlights"),
+                         [{"zotero_key": new_key, "id": aid}])
 
     # C07：purge_original 只清字节；purge_withdrawn 清无引用题录并列受阻。
     def test_purge_original_and_purge_withdrawn_scopes(self):

@@ -309,6 +309,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'task_fact_block': task_fact_block,
                     'can_read': readable,
                     'can_write': writable,
+                    'split_source_picker': writable,
                     'actions': actions,
                     'read_actions': read_actions,
                     'write_actions': write_actions,
@@ -372,6 +373,34 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     item.pop('_file_index', None)
                 return {'context_version': version, 'items': items,
                         'next_cursor': next_cursor}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_error(exc) from exc
+
+    @app.get('/api/tasks/{task_id}/review-corrections/reports/{report_id}/split-sources')
+    def split_sources(task_id: str, report_id: str,
+                      limit: int = Query(default=50, ge=1, le=100),
+                      cursor: str | None = Query(default=None),
+                      user: dict = Depends(require_user)):
+        """List eligible citation occurrences for a report and pending manual recoveries."""
+        ctx = _context(task_id, user)
+        _require_manage(ctx)
+        try:
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                version = _context_version(conn, ctx)['token']
+                after = ''
+                if cursor:
+                    payload = _decode_cursor(cursor)
+                    if payload.get('v') != version or payload.get('r') != report_id:
+                        raise _error(409, 'stale_cursor', {'context_version': version})
+                    after = payload.get('o')
+                    if not isinstance(after, str):
+                        raise _error(422, 'invalid_command', {'field': 'cursor'})
+                page = corrections.split_source_page(conn, report_id, after=after, limit=limit)
+                next_id = page.pop('next_id')
+                return {**page, 'context_version': version, 'next_cursor': (
+                    _encode_cursor({'v': version, 'r': report_id, 'o': next_id}) if next_id else None)}
+        except corrections.CommandError as exc:
+            raise _error(exc.status, exc.code, exc.params) from exc
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
 
