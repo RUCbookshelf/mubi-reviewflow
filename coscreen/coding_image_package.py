@@ -3,6 +3,7 @@
 from contextlib import closing
 from dataclasses import dataclass
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
@@ -82,6 +83,80 @@ def rebind_image_paths(database: Path, paths: list[tuple[str, int]]) -> None:
         changed = conn.executemany("UPDATE coding_note_images SET path=? WHERE id=?", paths)
         if changed.rowcount != len(paths):
             raise ValueError("coding_image_binding_invalid")
+
+
+def _has_local_state_table(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT type, sql FROM sqlite_master WHERE name=? COLLATE NOCASE", (name,)
+    ).fetchone()
+    if row is None:
+        return False
+    if (row[0] != "table" or not (row[1] or "").lstrip().upper().startswith("CREATE TABLE ")
+            or conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE",
+                (name,),
+            ).fetchone()):
+        raise ValueError("coding_local_state_schema_invalid")
+    return True
+
+
+def _without_history_image_paths(raw: str) -> str:
+    try:
+        document = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("coding_history_invalid") from exc
+    if not isinstance(document, dict):
+        return raw
+    changed = False
+    # Older screen/fulltext guards may contain complete snapshots instead of digests.
+    for field in ("evidence", "coding_evidence"):
+        snapshots = document.get(field)
+        if not isinstance(snapshots, dict):
+            continue
+        for state in snapshots.values():
+            images = state.get("images") if isinstance(state, dict) else None
+            if not isinstance(images, list):
+                continue
+            for image in images:
+                if isinstance(image, list) and len(image) > 2 and isinstance(image[2], str) and image[2]:
+                    image[2] = ""
+                    changed = True
+    return json.dumps(document, separators=(",", ":")) if changed else raw
+
+
+def strip_local_coding_state(database: Path, *, legacy: bool = False) -> None:
+    """Strip ephemeral upload tickets and historical paths from a task package copy."""
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute("PRAGMA trusted_schema=OFF")
+        try:
+            has_uploads = _has_local_state_table(conn, "workflow_evidence_uploads")
+            has_history = _has_local_state_table(conn, "workspace_undo")
+        except sqlite3.DatabaseError as exc:
+            # V1/V2 import already tolerates opaque members with a SQLite header.
+            # There is no readable catalog to adjust in these older members.
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if legacy and code in {sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT}:
+                return
+            raise
+        conn.execute("PRAGMA secure_delete=ON")
+        if has_uploads:
+            conn.execute("DELETE FROM workflow_evidence_uploads")
+        if not has_history:
+            return
+        last_id = 0
+        while rows := conn.execute(
+            "SELECT id,before_json,after_json FROM workspace_undo WHERE id>? "
+            "AND (instr(before_json, ?)>0 OR instr(after_json, ?)>0) "
+            "ORDER BY id LIMIT 128", (last_id, '"images"', '"images"')
+        ).fetchall():
+            changes = []
+            for record_id, before, after in rows:
+                portable_before = _without_history_image_paths(before)
+                portable_after = _without_history_image_paths(after)
+                if (portable_before, portable_after) != (before, after):
+                    changes.append((portable_before, portable_after, record_id))
+            conn.executemany("UPDATE workspace_undo SET before_json=?,after_json=? WHERE id=?", changes)
+            last_id = rows[-1][0]
 
 
 def collect_images(snapshot: Path, live_db: Path) -> tuple[list[ImageSource], int]:

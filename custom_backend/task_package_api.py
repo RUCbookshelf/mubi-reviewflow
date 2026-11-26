@@ -988,6 +988,7 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
     for live_db, db_source in member_snapshots:
         try:
             image_sources, missing = coding_image_package.collect_images(db_source["path"], live_db)
+            coding_image_package.strip_local_coding_state(db_source["path"])
             db_source["size"] = db_source["path"].stat().st_size
         except (OSError, sqlite3.Error, ValueError) as exc:
             raise TaskPackageError("package_member_invalid", params={
@@ -2645,6 +2646,12 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                                             total_before=extracted_total)
                 extracted_total += archive.getinfo(name).file_size
                 db_names.append(target_name)
+                try:
+                    coding_image_package.strip_local_coding_state(
+                        target_db, legacy=parsed["manifest"]["schema"] != PACKAGE_SCHEMA_V3)
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    raise TaskPackageError("package_invalid", params={
+                        "member": name, "reason": "coding_local_state_invalid"}) from exc
                 bindings = parsed["coding_image_bindings"].get(name, [])
                 if bindings:
                     assets = coding_evidence.assets_dir(target_db)

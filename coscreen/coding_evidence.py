@@ -769,27 +769,64 @@ def stage_upload(db: str | Path, task_id: str, actor_id: int, key: str, dim: int
 
 
 def cleanup_staging(conn: sqlite3.Connection, db: str | Path) -> None:
-    # Attached files, including detached images retained by Undo, are never collected.
     root = assets_dir(db)
     if root.resolve() != root:
         return
     cutoff = time.time() - STAGING_MAX_AGE
-    for uid, raw in conn.execute('SELECT id,path FROM workflow_evidence_uploads WHERE attached=0 AND created_at<?', (cutoff,)).fetchall():
+    expired = conn.execute('SELECT id,path FROM workflow_evidence_uploads WHERE attached=0 AND created_at<?',
+                           (cutoff,)).fetchall()
+    undo_paths = None
+    for uid, raw in expired:
         path = Path(raw)
         if path.is_symlink() or path.resolve().parent != root:
             continue
         if conn.execute('SELECT 1 FROM coding_note_images WHERE path=?', (raw,)).fetchone():
+            continue
+        if undo_paths is None:
+            undo_paths = _undo_image_paths(conn)
+        if raw in undo_paths:
             continue
         try:
             path.unlink(missing_ok=True)
         except OSError:
             continue
         conn.execute('DELETE FROM workflow_evidence_uploads WHERE id=?', (uid,))
-    _sweep_orphan_files(conn, root, cutoff)
+    _sweep_orphan_files(conn, root, cutoff, undo_paths=undo_paths)
 
 
-def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float) -> None:
-    """反向清扫：磁盘上过期、且没有任何行（上传行/已附着图片行）引用的文件。
+def _undo_image_paths(conn: sqlite3.Connection) -> set[str]:
+    if not workflow.has_table(conn, 'workspace_undo'):
+        return set()
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(workspace_undo)')}
+    if 'superseded' in columns:
+        snapshots = conn.execute(
+            "SELECT before_json FROM workspace_undo WHERE stage='coding' AND undone=0 AND superseded=0")
+    else:
+        snapshots = conn.execute(
+            "SELECT before_json FROM workspace_undo WHERE stage='coding' AND undone=0")
+
+    paths: set[str] = set()
+    for (raw,) in snapshots:
+        snapshot = json.loads(raw)
+        if not isinstance(snapshot, dict):
+            raise ValueError('Invalid coding undo snapshot.')
+        evidence = snapshot.get('evidence', {})
+        if not isinstance(evidence, dict):
+            raise ValueError('Invalid evidence in coding undo snapshot.')
+        for state in evidence.values():
+            if not isinstance(state, dict) or not isinstance(images := state.get('images', []), list):
+                raise ValueError('Invalid image list in coding undo snapshot.')
+            for image in images:
+                if not isinstance(image, list) or len(image) < 3 or not isinstance(image[2], str):
+                    raise ValueError('Invalid image in coding undo snapshot.')
+                if image[2]:
+                    paths.add(image[2])
+    return paths
+
+
+def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float, *,
+                        undo_paths: set[str] | None = None) -> None:
+    """反向清扫：回收未被上传、当前图片或有效撤销快照引用的过期文件。
 
     修复前清扫只遍历 ``workflow_evidence_uploads`` 行，写盘成功但入账失败
     （断电/崩溃/进程被杀）留下的文件没有任何行可见，因此永不回收（b11·F3-15）。
@@ -818,6 +855,11 @@ def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float) -> 
         except OSError:
             continue
         if str(entry) in referenced:
+            continue
+        if undo_paths is None:
+            # Any snapshot error aborts cleanup before the first file is removed.
+            undo_paths = _undo_image_paths(conn)
+        if str(entry) in undo_paths:
             continue
         try:
             entry.unlink()
