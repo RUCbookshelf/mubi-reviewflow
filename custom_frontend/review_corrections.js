@@ -101,11 +101,17 @@
         }
         if (reportId) {
           nav.append(button(t('report_status'), () => browseReport()));
+          if (allowed('read_operations') && Array.isArray(capabilities.fields_needs_review)) {
+            nav.append(button(t('field_review'), () => fieldReview()));
+          }
           await browseReport();
           return;
         }
         if (session.batchButton && allowed('read_occurrences')) nav.append(session.batchButton);
         if (allowed('read_operations')) nav.append(session.historyButton);
+        if (allowed('read_operations') && Array.isArray(capabilities.fields_needs_review)) {
+          nav.append(button(t('field_review'), () => fieldReview()));
+        }
         if (batchId && allowed('read_occurrences')) await browse();
         else if (allowed('read_operations')) await history();
         else feedback.textContent = t('permission');
@@ -114,6 +120,44 @@
         if (error.status === 404) feedback.textContent = t('unavailable');
         else showError(error);
       }
+    }
+
+    async function fieldReview() {
+      const same = startView();
+      feedback.textContent = T('正在加载…');
+      try {
+        capabilities = await get(apiRoot + '/capabilities');
+        if (!same()) return;
+        const flags = (capabilities.fields_needs_review || []).filter(item => !reportId || item.report_id === reportId);
+        feedback.textContent = '';
+        const heading = el('h3', {text: t('field_review'), tabindex: '-1'});
+        body.append(heading);
+        if (capabilities.fields_needs_review_truncated) body.append(note(t('field_review_limited')));
+        if (!flags.length) body.append(note(t(capabilities.fields_needs_review_truncated ? 'no_visible_flags' : 'no_field_flags')));
+        const labels = {
+          item_type: '文献类型', title: '题名', authors: '作者', journal: '期刊',
+          year: '年份', doi: 'DOI', abstract: '摘要', url: 'URL',
+        };
+        const list = el('ul', {class: 'correction-list'});
+        for (const flag of flags) {
+          const item = el('li', {},
+            el('strong', {text: T(labels[flag.field] || flag.field)}),
+            el('span', {text: namesByReport.get(flag.report_id) || flag.report_id}));
+          const operationId = flag.flagged_by_operation_id;
+          if (operationId) item.append(button(t('view_flag_correction'), async event => {
+            const control = event.currentTarget;
+            control.disabled = true;
+            try {
+              const result = await get(apiRoot + '/operations/' + enc(operationId));
+              if (same()) history(result);
+            } catch (error) { if (same()) showError(error); }
+            finally { control.disabled = false; }
+          }));
+          list.append(item);
+        }
+        if (flags.length) body.append(list);
+        heading.focus();
+      } catch (error) { if (same()) showError(error); }
     }
 
     async function browseReport(receipt) {
@@ -660,7 +704,11 @@
         if (!Number.isNaN(date.getTime())) detail.append(note(date.toLocaleString(RFLang.get())));
         if (receipt.operation_id) detail.append(note(receipt.operation_id));
         detail.append(pairs(Object.entries(receipt.counts || {})));
-        if (receipt.fields) detail.append(el('h4', {text: t('fields')}), pairs(Object.entries(receipt.fields)));
+        if (receipt.fields) {
+          detail.append(el('h4', {text: t('fields')}),
+            pairs(Object.entries(receipt.fields).map(([key, value]) => ['fields_' + key, value])));
+        }
+        if (receipt.fields?.needs_review) detail.append(button(t('field_review'), () => fieldReview()));
         if (receipt.field_changes?.length) {
           const changes = el('details', {}, el('summary', {text: t('details', receipt.field_changes.length)}));
           const value = entry => {
