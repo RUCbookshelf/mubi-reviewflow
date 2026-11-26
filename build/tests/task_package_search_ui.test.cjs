@@ -30,6 +30,7 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
     FormData: class { append() {} }, Intl, URL, setTimeout, console};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../custom_frontend/task_transfer.js'), 'utf8'), scope);
   await buttons.get('taskPackage.package.entry')();
+  assert.ok(!copies.includes('taskPackage.import.workspaceUndo'));
   for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability',
     'taskPackage.package.backupMissing', 'taskPackage.package.codingImages', 'taskPackage.package.memberLimit']) {
     assert.ok(copies.includes(key), `export preview omitted ${key}`);
@@ -37,6 +38,7 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
   copies.length = 0;
   await buttons.get('taskPackage.import.entry')();
   await buttons.get('taskPackage.import.preview')();
+  assert.ok(copies.includes('taskPackage.import.workspaceUndo'));
   for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability',
     'taskPackage.package.backupMissing', 'taskPackage.package.codingImages']) {
     assert.ok(copies.includes(key), `import preview omitted ${key}`);

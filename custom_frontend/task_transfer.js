@@ -317,7 +317,8 @@
           parts.push(copy('p', 'import.legacyCodingImages', null, hint));
         }
         parts.push(copy('p', data.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
-          copy('p', 'package.portability', null, hint));
+          copy('p', 'package.portability', null, hint),
+          copy('p', 'import.workspaceUndo', null, hint));
         if (data.search_backup === 'missing') parts.push(copy('p', 'package.backupMissing', null, hint));
         previewBox.replaceChildren(...parts.filter(Boolean));
         ui.status.textContent = '';
