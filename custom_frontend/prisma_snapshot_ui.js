@@ -89,6 +89,7 @@
   window.RFPrismaSnapshots = {
     selection: selected,
     sameVersion,
+    cellText,
     describe: (id, reviewStatus) => id ? T('冻结版本') + ' · ' + id :
       reviewStatus ? T(statusLabels[reviewStatus] || '待复核') : '',
     exportContext: () => {

@@ -149,7 +149,7 @@ def _release_read_handle(conn: sqlite3.Connection, *,
 @contextmanager
 def protected_keyed_read_scope(
     runtime, info, user, *, operation: TeamOperation,
-    item_keys,
+    item_keys, owner_preview=None,
 ) -> Iterator[TeamReadScope]:
     """C07 只读段：canonical 锁＋collab IMMEDIATE 屏障内的按键只读作用域。
 
@@ -202,6 +202,15 @@ def protected_keyed_read_scope(
                 raise TeamFlowUnavailableError(
                     "unconfirmed_task_state",
                     detail="readonly context task id differs from canonical id")
+            if owner_preview is not None:
+                path, preview_conn = owner_preview
+                preview_path = Path(path).resolve()
+                if (preview_path != Path(ctx.owner_db).resolve()
+                        or not preview_conn.in_transaction
+                        or not preview_conn.execute("PRAGMA query_only").fetchone()[0]):
+                    raise TeamFlowUnavailableError(
+                        "connection_contract", detail="invalid owner preview connection")
+                owner_preview = preview_path, preview_conn
             try:
                 plan = build_keyed_read_plan(
                     ctx, collab_conn=barrier, operation=operation,
@@ -223,7 +232,7 @@ def protected_keyed_read_scope(
                 ctx.info, accounts_db=accounts_path, collab_path=None,
                 owner_path=None, member_paths={}, connections={},
                 missing_members=frozenset(), fresh=True, collab_conn=barrier)
-            scope.attach_keyed_plan(plan, readers, unreadable)
+            scope.attach_keyed_plan(plan, readers, unreadable, owner_preview=owner_preview)
             try:
                 yield scope
             finally:

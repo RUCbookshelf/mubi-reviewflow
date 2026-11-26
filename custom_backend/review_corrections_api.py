@@ -436,6 +436,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'retryable': exc.code != link_mod.REASON_LAYOUT_CONFLICT}) from exc
         try:
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                initial = _context_version(conn, ctx) if command['kind'] == 'split_report' else None
                 try:
                     plan = corrections.plan(
                         conn, command, task_dir=ctx.info.dir,
@@ -444,6 +445,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 except corrections.CommandError as exc:
                     raise _error(exc.status, exc.code, exc.params) from exc
                 version = _context_version(conn, ctx)
+                if initial is not None and initial['token'] != version['token']:
+                    raise _error(409, 'stale_preview', {'context_version': version['token']})
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
         preview_id = 'p-' + corrections.uuid.uuid4().hex[:20]

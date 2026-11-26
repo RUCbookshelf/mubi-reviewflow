@@ -23,7 +23,7 @@ import csv
 import io
 import sqlite3
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -177,13 +177,14 @@ def require_team_read(ctx) -> None:
         raise HTTPException(403, 'Team PRISMA metrics require the task owner or Adjudicator.')
 
 
-def _team_current_projection_or_403(runtime, ctx, item_keys):
+def _team_current_projection_or_403(runtime, ctx, item_keys, *, owner_preview=None):
     """P22：team 模式当前团队投影（owner/Adjudicator 门与旧 outcomes 同形状
     403；受保护按键只读 scope，零持久化）。"""
     require_team_read(ctx)
     from custom_backend.team_current_results import current_team_projection
     return current_team_projection(
-        runtime, ctx.info, ctx.user, item_keys=item_keys)
+        runtime, ctx.info, ctx.user, item_keys=item_keys,
+        owner_preview=(ctx.owner_db, owner_preview) if owner_preview is not None else None)
 
 
 def _team_flow_http(exc):
@@ -813,8 +814,18 @@ def _latest_manual_cells(ctx, mode: str) -> list[dict]:
             if cell.get('origin') == 'reviewed_manual']
 
 
+def _split_preview_decisions(conn, table: str) -> dict:
+    # The split projection reads the caller's private connection. Keep the
+    # generic latest reader and its storage-failure behavior independent.
+    if not workflow.has_table(conn, table):
+        return {}
+    rows = (conn.execute('SELECT * FROM stage2_decisions')
+            if table == 'stage2_decisions' else conn.execute('SELECT * FROM decisions'))
+    return {row['zotero_key']: dict(row) for row in rows}
+
+
 def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
-            manual_cells=None, simulate=None) -> dict:
+            manual_cells=None, simulate=None, owner_preview=None) -> dict:
     """任务指标（旧 fields + B4a 的 cells/review_status/issues/ids）。
 
     ``simulate`` 只供**更正预览**模拟「提交后会怎样」（§3.3c：预览宣布的
@@ -830,7 +841,9 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     读端点从不传它。
     """
     try:
-        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+        owner_reader = (nullcontext(owner_preview) if owner_preview is not None
+                        else closing(workflow.connect(ctx.owner_db, read_only=True)))
+        with owner_reader as conn:
             articles = {r['zotero_key']: dict(r) for r in conn.execute('SELECT zotero_key,is_duplicate_of FROM articles')}
             def root(key):
                 seen = set()
@@ -969,13 +982,17 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
             TeamFlowUnavailableError)
         try:
             team_projection = _team_current_projection_or_403(
-                runtime, ctx, tuple(sorted(active_keys)))
+                runtime, ctx, tuple(sorted(active_keys)), owner_preview=owner_preview)
         except TeamFlowUnavailableError as exc:
             # N4：typed 503（如 legacy F2 未登记 → completion_source_
             # unresolved），不逃逸成通用 500。
             raise _team_flow_http(exc) from exc
         first, first_unresolved, second, second_unresolved = \
             outcomes_from_current_team(team_projection, domain=active_keys)
+    elif owner_preview is not None and Path(ctx.actor_db).resolve() == Path(ctx.owner_db).resolve():
+        first = _split_preview_decisions(owner_preview, 'decisions')
+        second = _split_preview_decisions(owner_preview, 'stage2_decisions')
+        first_unresolved = second_unresolved = 0
     else:
         first, first_unresolved = outcomes(ctx, 'stage1', mode)
         second, second_unresolved = outcomes(ctx, 'stage2', mode)
@@ -1212,7 +1229,15 @@ def preview_cell_values(ctx, runtime, mode: str, simulate=None):
     返回 ``None`` = 不可用；``{}`` = 可读但没有格（调用方按「确无变化」处理）。
     """
     try:
-        payload = summary(ctx, mode, runtime=runtime, simulate=simulate)
+        split = (simulate or {}).get('split_report')
+        if split is None:
+            payload = summary(ctx, mode, runtime=runtime, simulate=simulate)
+        else:
+            from coscreen.review_corrections import split_preview_library
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as source, \
+                    closing(sqlite3.connect(':memory:')) as preview:
+                split_preview_library(source, preview, split, ctx.owner_db, str(ctx.user['user_id']))
+                payload = summary(ctx, mode, runtime=runtime, owner_preview=preview)
     except HTTPException as exc:
         # 403 = 当前身份无权读团队数字（既有读门）→ 降级，不算存储故障。
         if exc.status_code == 403:

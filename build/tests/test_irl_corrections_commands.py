@@ -473,9 +473,27 @@ class CommandTests(Helpers, unittest.TestCase):
         self.assertEqual(len(self.article_keys(task)), 1)
         command = {"kind": "split_report", "scope": {"report_id": key},
                    "options": {"recovery_occurrence_id": recovery["occurrence_id"]}}
+
+        def current_cells():
+            response = self.client.get(base + "/prisma-metrics?mode=reviewer",
+                                       headers=self.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return {cell["cell_id"]: cell["value"] for cell in response.json()["cells"]}
+
+        before = current_cells()
         preview = self.preview(base, command).json()
         self.assertTrue(preview["can_commit"], preview)
+        self.assertEqual(current_cells(), before)
+        self.assertEqual(self.article_keys(task), [key])
+        announced = {item["cell_id"]: (item["before"], item["after"])
+                     for item in preview["metric_changes"]}
+        self.assertEqual(announced["records_staged.pending_activation"], (1, 0))
         receipt = self.commit(base, preview, "c05-key-2").json()
+        after = current_cells()
+        actual = {cell: (before.get(cell), after.get(cell))
+                  for cell in before.keys() | after.keys()
+                  if before.get(cell) != after.get(cell)}
+        self.assertEqual(announced, actual)
         self.assertEqual(len(receipt["created_report_ids"]), 1, receipt)
         self.assertIn(receipt["created_report_ids"][0], self.article_keys(task))
         remaining = self.client.get(url, headers=self.headers).json()["items"]

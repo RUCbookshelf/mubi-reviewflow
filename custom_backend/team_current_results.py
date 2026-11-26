@@ -299,7 +299,7 @@ def current_team_results(scope, *, item_keys) -> Mapping[str, object]:
     }
 
 
-def current_team_projection(runtime, info, user, *, item_keys):
+def current_team_projection(runtime, info, user, *, item_keys, owner_preview=None):
     """PRISMA metrics/records 的 team 投影：受保护按键只读 scope 内一次派生。
 
     零持久化（manager 退出只 ROLLBACK）；调用方（prisma_task_metrics）自行
@@ -309,7 +309,7 @@ def current_team_projection(runtime, info, user, *, item_keys):
     operation = TeamOperation(name="team_current_results", stage="coding")
     with protected_keyed_read_scope(
             runtime, info, user, operation=operation,
-            item_keys=item_keys) as scope:
+            item_keys=item_keys, owner_preview=owner_preview) as scope:
         return current_team_results(scope, item_keys=item_keys)
 
 

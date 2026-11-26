@@ -590,11 +590,13 @@
         const metricChanges = response.metric_changes;
         outcome.append(el('h4', {text: t('prisma_count')}));
         if (metricChanges?.length) {
+          const cellText = window.RFPrismaSnapshots?.cellText || label;
+          const countText = value => value == null ? T('计数待确认') : String(value);
           outcome.append(el('ul', {class: 'correction-list'}, ...metricChanges.map(item =>
-            el('li', {text: [label(item.cell_id),
-              String(item.before ?? '—') + ' → ' + String(item.after ?? '—')].join(' · ')}))));
-        } else outcome.append(note(t(splitting ? 'split_prisma_recalculate' :
-          metricChanges == null ? 'metrics_unavailable' : 'metrics_unchanged')));
+            el('li', {text: [cellText(item.cell_id),
+              countText(item.before) + ' → ' + countText(item.after)].join(' · ')}))));
+        } else outcome.append(note(t(metricChanges != null ? 'metrics_unchanged' :
+          splitting ? 'split_prisma_recalculate' : 'metrics_unavailable')));
 
         const reportLabels = new Map((response.effects || []).filter(item => item.object_kind === 'report' && item.label)
           .map(item => [item.object_id, item.label]));

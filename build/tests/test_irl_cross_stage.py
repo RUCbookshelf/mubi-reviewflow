@@ -130,6 +130,38 @@ class CrossStageBase(Base):
             conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1",
                          (json.dumps(stages),))
 
+    def assert_preview_matches_actual(self, base: str, preview: dict,
+                                      key: str) -> dict:
+        """组合层双向对账：预览 ``metric_changes`` == 提交后实测逐格变化。
+
+        与 ``test_irl_common_counts.py`` 的辅助同一口径（``null`` 明确失败；
+        R2 落地后识别/去重会随撤回变化，届时改这里的期望数字而不是对账）。
+        """
+        announced = preview.get("metric_changes")
+        self.assertNotIn(
+            "metric_changes_unavailable",
+            {issue["code"] for issue in preview.get("issues") or ()},
+            "预览报告 metric_changes_unavailable（算不出来）——本组合场景应当算得出来")
+        self.assertIsNotNone(
+            announced, "预览 metric_changes 为 null——本组合场景应当算得出来")
+        announced_pairs = {item["cell_id"]: (item["before"], item["after"])
+                           for item in announced}
+        self.assertEqual(len(announced_pairs), len(announced),
+                         "预览重复宣布同一格: %s" % announced)
+        before = self.cell_values(self.metrics(base))
+        receipt = self.commit(base, preview, key)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        after = self.cell_values(self.metrics(base))
+        actual_pairs = {cell_id: (before.get(cell_id), after.get(cell_id))
+                        for cell_id in set(before) | set(after)
+                        if before.get(cell_id) != after.get(cell_id)}
+        self.assertEqual(set(announced_pairs), set(actual_pairs),
+                         "预览宣布的变化格集合必须等于提交后实际变化的格集合")
+        for cell_id in actual_pairs:
+            self.assertEqual(announced_pairs[cell_id], actual_pairs[cell_id],
+                             cell_id)
+        return receipt.json()
+
 
 class Combo1OrderIndependentTests(CrossStageBase):
     """I02×I04×L01：同 DOI 的学位论文与期刊，顺序无关，合并归组可追溯。"""
@@ -354,38 +386,6 @@ class Combo2WithdrawKeepsSourceTests(CrossStageBase):
         self.assertTrue(preview["can_commit"], preview)
         return before, preview, report
 
-    def assert_preview_matches_actual(self, base: str, preview: dict,
-                                      key: str) -> dict:
-        """组合层双向对账：预览 ``metric_changes`` == 提交后实测逐格变化。
-
-        与 ``test_irl_common_counts.py`` 的辅助同一口径（``null`` 明确失败；
-        R2 落地后识别/去重会随撤回变化，届时改这里的期望数字而不是对账）。
-        """
-        announced = preview.get("metric_changes")
-        self.assertNotIn(
-            "metric_changes_unavailable",
-            {issue["code"] for issue in preview.get("issues") or ()},
-            "预览报告 metric_changes_unavailable（算不出来）——本组合场景应当算得出来")
-        self.assertIsNotNone(
-            announced, "预览 metric_changes 为 null——本组合场景应当算得出来")
-        announced_pairs = {item["cell_id"]: (item["before"], item["after"])
-                           for item in announced}
-        self.assertEqual(len(announced_pairs), len(announced),
-                         "预览重复宣布同一格: %s" % announced)
-        before = self.cell_values(self.metrics(base))
-        receipt = self.commit(base, preview, key)
-        self.assertEqual(receipt.status_code, 200, receipt.text)
-        after = self.cell_values(self.metrics(base))
-        actual_pairs = {cell_id: (before.get(cell_id), after.get(cell_id))
-                        for cell_id in set(before) | set(after)
-                        if before.get(cell_id) != after.get(cell_id)}
-        self.assertEqual(set(announced_pairs), set(actual_pairs),
-                         "预览宣布的变化格集合必须等于提交后实际变化的格集合")
-        for cell_id in actual_pairs:
-            self.assertEqual(announced_pairs[cell_id], actual_pairs[cell_id],
-                             cell_id)
-        return receipt.json()
-
     def _assert_report_and_work_kept(self, base: str, db, report: str) -> None:
         """C02：另一数据库的贡献与报告保留；C03：人工字段保留。"""
         self.assertIn(report, self.article_keys(base))
@@ -518,9 +518,7 @@ class Combo3SplitStaleReplayTests(CrossStageBase):
         preview = body.json()
         self.assertTrue(preview["can_commit"], preview)
         self.assertEqual(preview["counts"]["occurrences"], 1, preview)
-        receipt = self.commit(base, preview, stale_key)
-        self.assertEqual(receipt.status_code, 200, receipt.text)
-        receipt = receipt.json()
+        receipt = self.assert_preview_matches_actual(base, preview, stale_key)
         created = receipt["created_report_ids"]
         self.assertEqual(len(created), 1, receipt)
         # 同键重放：同一回执、新报告只生成一次

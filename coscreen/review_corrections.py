@@ -3382,6 +3382,13 @@ def plan(conn, command: dict, *, task_dir, history_path,
         result['metric_changes'] = _metric_changes_or_mark(
             conn, issues=result['issues'], cell_values=cell_values,
             projection=_study_link_changes(kind, options, result))
+    elif kind == 'split_report' and cell_values is not None and result['can_commit']:
+        result['metric_changes'] = _metric_changes_or_mark(
+            conn, issues=result['issues'], cell_values=cell_values,
+            projection={'split_report': {
+                'report_id': command['scope']['report_id'],
+                'candidates': result['candidates'], 'options': options,
+            }})
     # B3b-1 复审整改：凡会跨库标 requires_review 的命令，预览里把「库无法检查」
     # 如实列成 warn（不是 block——看得见的未知不阻断合法提交）。
     _append_library_unavailable(result, kind, conn, task_dir)
@@ -4099,6 +4106,23 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [new_key], 'created_studies': [],
             'review_required': True}
+
+
+def split_preview_library(source, preview, split, owner_db, actor_id: str) -> None:
+    """Project one report split on a private SQLite copy through the commit logic."""
+    def check_source(status, _remaining, _total):
+        # backup() would retry an inaccessible source even past its busy timeout.
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise sqlite3.OperationalError('database is locked')
+
+    source.backup(preview, progress=check_source)
+    preview.row_factory = sqlite3.Row
+    preview.execute('PRAGMA foreign_keys=ON')
+    preview.execute('BEGIN')
+    _execute_split(preview, split, split['options'], actor_id, owner_db)
+    preview.commit()
+    preview.execute('PRAGMA query_only=ON')
+    preview.execute('BEGIN')
 
 
 # ---------------------------------------------------------------------------

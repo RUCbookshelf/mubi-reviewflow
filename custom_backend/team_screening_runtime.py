@@ -728,7 +728,8 @@ class TeamReadScope:
 
     def attach_keyed_plan(self, plan: KeyedReadPlan,
                           witness_readers: Mapping[Path, sqlite3.Connection] | None = None,
-                          unreadable_witness_paths: frozenset[Path] = frozenset()) -> None:
+                          unreadable_witness_paths: frozenset[Path] = frozenset(),
+                          *, owner_preview: tuple[Path, sqlite3.Connection] | None = None) -> None:
         """P09：附着受保护只读 scope 的按键读取计划与 holder 见证连接。
 
         一个 scope 恰附着一次（二次附着＝``connection_contract`` 编程错误）。
@@ -744,6 +745,12 @@ class TeamReadScope:
         self._keyed_plan = plan
         self._witness_readers = dict(witness_readers or {})
         self._unreadable_witness_paths = frozenset(unreadable_witness_paths)
+        if owner_preview is not None:
+            # Borrowed by the split preview for the validated canonical owner only.
+            path, conn = owner_preview
+            self._owned_by_key[path] = conn
+            if path in self._witness_readers:
+                self._witness_readers[path] = conn
 
     def keyed_plan(self) -> KeyedReadPlan | None:
         """当前附着的 KeyedReadPlan；None＝无完成事实知识的按键视图。"""
