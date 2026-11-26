@@ -192,6 +192,7 @@
     "Завршено {0}/4",
     "{0}/4 완료"
   ],
+  Object.assign(["核验：{0} 组候选 · {1} 项信息变更","Review: {0} candidate groups · {1} metadata changes","Vérification : {0} groupes candidats · {1} modifications de métadonnées","Проверка: групп кандидатов — {0} · изменений метаданных — {1}","Revisión: {0} grupos candidatos · {1} cambios de metadatos","確認：候補 {0} 組 · メタデータ変更 {1} 件","Revisão: {0} grupos candidatos · {1} alterações de metadados","Prüfung: {0} Kandidatengruppen · {1} Metadatenänderungen","Provera: {0} grupa kandidata · {1} izmena metapodataka","검토: 후보 그룹 {0}개 · 메타데이터 변경 {1}건"], {aliases:['import.identity.review_counts']}),
   [
     "核验：{0} 组重复候选 · {1} 项信息变更",
     "Review: {0} duplicate groups · {1} metadata changes",

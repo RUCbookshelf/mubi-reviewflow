@@ -58,13 +58,14 @@
   card.hidden=!S.user||!S.task||S.page!=='import'||workflow.complete;
   document.body.classList.toggle('rf-import-guide-open',!card.hidden&&card.open);
   if(card.hidden)return;
-  const taskLabels=[T('导入文献'),T('Review: {0} duplicate groups · {1} metadata changes',workflow.groups,workflow.metadata),T('Activate reviewed imports: {0} waiting',workflow.waiting),T('检查轨迹是否开启')];
+  const reviewLabel=T('import.identity.review_counts',workflow.groups,workflow.metadata);
+  const taskLabels=[T('导入文献'),reviewLabel,T('Activate reviewed imports: {0} waiting',workflow.waiting),T('检查轨迹是否开启')];
   title.textContent=card.open?T('Import checklist'):taskLabels[workflow.done.findIndex(done=>!done)];card.setAttribute('aria-label',T('Import checklist'));
   count.textContent=T('{0}/4 completed',workflow.completed);
   summary.title=T(card.open?'收起为胶囊':'展开引导');chevron.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   list.replaceChildren();
   row(T('导入文献'),imported,()=>focusArea('dropZone'));
-  row(workflow.known?T('Review: {0} duplicate groups · {1} metadata changes',workflow.groups,workflow.metadata):T('Checking review progress…'),reviewed,()=>focusReview().catch(()=>{error=true;render();}),Number(progress?.candidate_groups||0)>0?T('Title checks: {0}/{1} groups resolved',Math.max(0,Number(progress.candidate_groups)-Number(progress.pending_groups||0)),progress.candidate_groups):null);
+  row(workflow.known?reviewLabel:T('Checking review progress…'),reviewed,()=>focusReview().catch(()=>{error=true;render();}),Number(progress?.candidate_groups||0)>0?T('Title checks: {0}/{1} groups resolved',Math.max(0,Number(progress.candidate_groups)-Number(progress.pending_groups||0)),progress.candidate_groups):null);
   row(workflow.known?T('Activate reviewed imports: {0} waiting',workflow.waiting):T('Checking activation progress…'),workflow.done[2],()=>focusReview(true).catch(()=>{error=true;render();}));
   row(T('检查轨迹是否开启'),!!state.traceVisited,async()=>{if(await go('trace'))visitTrace();});
   message.textContent=error?T('引导进度加载失败，请点击重试。'):T('Click to collapse into a capsule. Completed checklist items disappear automatically.');

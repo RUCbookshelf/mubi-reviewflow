@@ -13,7 +13,7 @@
     参数的，不重渲染就会「句子变了、records/groups 还是旧语言」）；缓存也让
     切换语言不多发一次 /import-batches 请求。 */
  let listBatches=null,listTotal=0,listHasNext=false,listView=false;
- let batchOptions=[];const reports=new Map(),keepers=new Map(),fieldEdits=new Map(),labels={duplicate:'Duplicate checks',metadata:'Information differences',ready:'Ready to add to task',completed:'已完成',later:'Review later'};
+ let batchOptions=[];const reports=new Map(),keepers=new Map(),fieldEdits=new Map(),labels={duplicate:'Duplicate checks',identity:'import.identity.pending',metadata:'Information differences',ready:'Ready to add to task',completed:'已完成',later:'Review later'};
  /* r10-U2（批准单 §五 F46 ＋ 导入12项 #2）：动作名统一为一套动词＋名词——
    「加入任务 / Add to task」。此前同一动作在四个 locale 文件里以
    Activate reviewed records / Activate resolved records（reviewed↔resolved
@@ -25,7 +25,7 @@
  /* r10-U2（F32）：页签计数单位常显（触屏看不到 tooltip）。单位随分类真实计量
    单位给出——记录类「条记录」、候选组类「组」。计数为 0 时不再显示「≥ 0」
    （加载相位未知前缀只对非零计数有意义）。 */
- const tabUnit={duplicate:'groups',metadata:'records',ready:'records',completed:'records',later:'groups'};
+ const tabUnit={duplicate:'groups',identity:'groups',metadata:'records',ready:'records',completed:'records',later:'groups'};
  const TAB_UNIT_TEXT={records:'records',groups:'groups'};
  let deferredCache=null,renderSignature='',noticeSignature='';
  const queueCache=new Map(),compactViewport=matchMedia('(max-width:760px)');
@@ -46,7 +46,33 @@
     队列项与阅读卡使用同一函数，两处徽标语义一致。 */
  function completionBadge(item){if(item.legacy)return '已核验';return item.members?(item.members.length>0&&item.members.every(m=>m.ref_type==='active'||m.record?.state==='active')?'已启用':'已核验待启用'):'已启用';}
  function title(item){return (item.article||item.members?.[0]?.article||item.members?.[0]?.record?.article||item.members?.[0]||item.original||{}).title||item.normalized_title||item.incoming_key||T('Untitled record');}
- function category(item){if(item.members)return ['duplicate','not_duplicate'].includes(item.status)?'completed':item.status==='undecided'||deferred().has(id(item))?'later':'duplicate';const reason=M.reason(item);return reason==='completed'?'completed':deferred().has(id(item))?'later':reason==='metadata'?'metadata':reason==='ready'?'ready':'later';}
+ function category(item){
+   if(item.members){
+     if(['duplicate','not_duplicate'].includes(item.status))return 'completed';
+     if(item.status==='undecided'||deferred().has(id(item)))return 'later';
+     return item.kind==='identity_conflict'?'identity':'duplicate';
+   }
+   const reason=M.reason(item);
+   return reason==='completed'?'completed':deferred().has(id(item))?'later':reason==='metadata'?'metadata':reason==='ready'?'ready':'later';
+ }
+ function pendingIdentityCount(batchInfo){
+   const count=batchInfo?.awaiting_identity_review_count??batchInfo?.identity_summary?.awaiting_identity_review_count;
+   return Number.isInteger(count)&&count>0?count:0;
+ }
+ const identityFields={item_type:'Record type',journal:'import.identity.publication',year:'Year',doi:'DOI',title:'Title',authors:'Authors'};
+ const recordTypes={JOUR:'import.identity.journal_article',THES:'import.identity.thesis',RPRT:'import.identity.report'};
+ function importRecordType(value){
+   const type=String(value);
+   const key=recordTypes[type.trim().toUpperCase()];
+   return key?T(key):type;
+ }
+ function identityConflictFields(value){
+   if(typeof value==='string'){
+     try{value=JSON.parse(value);}catch(_){return [];}
+   }
+   if(!Array.isArray(value))return [];
+   return [...new Set(value.filter(field=>Object.hasOwn(identityFields,field)).map(field=>T(identityFields[field])))];
+ }
  /* 高4（r4 修正，计数一致性核心）：列表呈现必须保证三口径一致——
    ①“待启用”页签计数 ②启用按钮计数「启用已核验记录 (N)」 ③实际可启用记录
    （后端 /activate 启用全部 attention_reason==='ready' 的暂存记录，与
@@ -115,12 +141,25 @@
  I.remember=report=>{if(report?.batch_id)reports.set(report.batch_id,report);};I.active=()=>!!active;
  I.assign=async files=>{if(assigning)return null;assigning=true;const scope=W.scope();try{await W.refresh('import',false);if(scope!==W.scope())throw Error(T('The task changed. Reload the queue.'));if(!W.settings()?.can_manage)throw Error(T('Only the task owner can import sources.'));return files.map(()=>'auto');}finally{assigning=false;}};
  I.exportCurrent=()=>active?download(taskApi()+'/import-batches/'+encodeURIComponent(active)+'/export','import-'+active+'.csv'):toast(T('Select an import batch first.'),'warn');
- I.received=async report=>{I.remember(report);if(report.batch_id){tab='duplicate';selected=null;page=0;await I.open(report.batch_id);}await I.notice();};
+ I.received=async report=>{
+   I.remember(report);
+   if(report.batch_id){
+     tab=pendingIdentityCount(report)?'identity':'duplicate';
+     selected=null;
+     page=0;
+     await I.open(report.batch_id,false,tab);
+   }
+   await I.notice();
+ };
  I.notice=async()=>{if(!S.task)return;const scope=W.scope(),result=await api(taskApi()+'/import-history?limit=1&offset=0');if(scope!==W.scope())return;const count=Number(result.pending_import_records||0);U.reviewCount?.(count);const notice=document.getElementById('wf-pending-imports'),signature=JSON.stringify([scope,count,RFLang.get()]);if(notice&&noticeSignature!==signature){noticeSignature=signature;notice.hidden=!count;if(count)notice.replaceChildren(n('b','Imports awaiting review and activation'),n('p','Existing saved work remains available while additional records are staged.'),l('p',count),b('Open import review',async()=>{if(await go('import'))I.list();}));}return result;};
  I.listIfEmpty=()=>{if(!host.children.length&&!host.hasAttribute('aria-busy'))I.list(false);};
   /* r14（批次列表语言切换）：列表渲染单独成函数，数据来自 I.list 缓存的
     listBatches/listTotal/listHasNext——语言切换时直接重渲染，不再请求。 */
- function renderList(){host.replaceChildren(n('h3','Your imports'),n('p','Open a batch to review incoming records. Existing saved work stays available.'));for(const item of listBatches){const card=n('article',null,{class:'history-batch'}),counts=n('p');/* r10-U2（导入12项 #7-A）：批次卡片五个数字单位不同（前四项是记录，末项是候选【组】）——每项都带单位，用户不再把组数与记录数相加。r13（批次统计显示回归）：数字必须以**原始值**进 T()——index.html 的 RFLang.t 对每个 {n} 参数做 String()，此前传 U.literal 的 <span> 元素，五个数全显示成 "[object HTMLSpanElement]"（十语言同坏；2.1.3 传纯数字），单位仍随数字显示，故参数为「数字+已译单位」字符串。 */counts.textContent=T('Source records: {0} · Activated: {1} · Staged: {2} · Metadata proposals: {3} · Pending candidates: {4}',String(item.raw_source_records||0)+' '+T('records'),String(item.active_records||0)+' '+T('records'),String(item.pending_records||0)+' '+T('records'),String(item.metadata_review_count||0)+' '+T('records'),String(item.pending_candidate_groups||0)+' '+T('groups'));card.append(l('h3',batchLabel(item)),counts,b('Review / resume',()=>I.open(item.batch_id||item.id)));host.append(card);}if(!listBatches.length)host.append(n('p','Import a RIS file to begin.'),b('Duplicate checks',()=>I.open(null)));if(listTotal>20){const prev=b('Previous page',()=>{listPage=Math.max(0,listPage-1);I.list();}),next=b('Next page',()=>{listPage++;I.list();});prev.disabled=!listPage;next.disabled=!listHasNext;host.append(prev,next);}}
+ function renderList(){host.replaceChildren(n('h3','Your imports'),n('p','Open a batch to review incoming records. Existing saved work stays available.'));for(const item of listBatches){const card=n('article',null,{class:'history-batch'}),counts=n('p');/* r10-U2（导入12项 #7-A）：批次卡片五个数字单位不同（前四项是记录，末项是候选【组】）——每项都带单位，用户不再把组数与记录数相加。r13（批次统计显示回归）：数字必须以**原始值**进 T()——index.html 的 RFLang.t 对每个 {n} 参数做 String()，此前传 U.literal 的 <span> 元素，五个数全显示成 "[object HTMLSpanElement]"（十语言同坏；2.1.3 传纯数字），单位仍随数字显示，故参数为「数字+已译单位」字符串。 */counts.textContent=T('Source records: {0} · Activated: {1} · Staged: {2} · Metadata proposals: {3} · Pending candidates: {4}',String(item.raw_source_records||0)+' '+T('records'),String(item.active_records||0)+' '+T('records'),String(item.pending_records||0)+' '+T('records'),String(item.metadata_review_count||0)+' '+T('records'),String(item.pending_candidate_groups||0)+' '+T('groups'));card.append(l('h3',batchLabel(item)),counts);
+   const identities=pendingIdentityCount(item);
+   if(identities)card.append(l('p',T('import.identity.count',identities),{class:'hint'}));
+   card.append(b('Review / resume',()=>I.open(item.batch_id||item.id,false,identities?'identity':'duplicate')));
+   host.append(card);}if(!listBatches.length)host.append(n('p','Import a RIS file to begin.'),b('Duplicate checks',()=>I.open(null)));if(listTotal>20){const prev=b('Previous page',()=>{listPage=Math.max(0,listPage-1);I.list();}),next=b('Next page',()=>{listPage++;I.list();});prev.disabled=!listPage;next.disabled=!listHasNext;host.append(prev,next);}}
  I.list=async(show=true)=>{if(show)U.showImport('review');if(!S.task){host.replaceChildren(n('p','请先选择任务'));return;}active=null;listView=true;const t=++ticket,scope=W.scope();host.setAttribute('aria-busy','true');try{const result=await api(taskApi()+'/import-batches?limit=20&offset='+listPage*20);if(t!==ticket||scope!==W.scope())return;batchOptions=result.batches||[];U.importPolicy(result);listBatches=batchOptions;listTotal=Number(result.total||0);listHasNext=result.next_offset!=null;renderList();}catch(error){/* review67 L-35：只有当前请求可更新列表失败状态。 */
     if(t===ticket&&scope===W.scope()){
       listBatches=null;
@@ -138,7 +177,7 @@
     activate 的 finally 对当前 loader 无条件恢复续拉（已加载页保留）。 */
  let activationEpoch=0,activationInFlight=false;
  function loadingStatus(){return ImportReviewLoading.status(loadState,()=>loader?.resume());}
- I.open=async(batchId,preserve=false)=>{listView=false;const old=preserve?view():null,cached=preserve?{records,groups,legacy,batch,legacyUndo}:null,priority={records:records.findIndex(r=>id(r)===selected),candidates:groups.findIndex(r=>id(r)===selected),groups:legacy.findIndex(r=>id(r)===selected)};if(active!==batchId){tab='duplicate';selected=null;page=0;dirty=false;mergeFeedback=null;errorMessage='';}active=batchId;overlays=ImportReviewUpdates.create();savedBatch=null;savedLegacyUndo=null;reviewVersion=W.version()||0;U.showImport('review');const t=++ticket,scope=W.scope(),epoch=activationEpoch,valid=()=>t===ticket&&scope===W.scope()&&active===batchId&&(!activationInFlight||epoch===activationEpoch);/* 高5（F31 重开批次/30 秒轮询重放加载动画）：preserve 重开且缓存可用时，
+ I.open=async(batchId,preserve=false,initialTab='duplicate')=>{listView=false;const old=preserve?view():null,cached=preserve?{records,groups,legacy,batch,legacyUndo}:null,priority={records:records.findIndex(r=>id(r)===selected),candidates:groups.findIndex(r=>id(r)===selected),groups:legacy.findIndex(r=>id(r)===selected)};if(active!==batchId){tab=initialTab;selected=null;page=0;dirty=false;mergeFeedback=null;errorMessage='';}active=batchId;overlays=ImportReviewUpdates.create();savedBatch=null;savedLegacyUndo=null;reviewVersion=W.version()||0;U.showImport('review');const t=++ticket,scope=W.scope(),epoch=activationEpoch,valid=()=>t===ticket&&scope===W.scope()&&active===batchId&&(!activationInFlight||epoch===activationEpoch);/* 高5（F31 重开批次/30 秒轮询重放加载动画）：preserve 重开且缓存可用时，
    起始状态按缓存记为 complete 而非 initial——屏上数据继续可用，后台加载静默
    合并；首轮 notify 的 initial/background 也被压住（见 loader 回调），只有
    failed/complete 才改变可见状态，30 秒轮询（refresh 仅在 complete 态触发）
@@ -172,12 +211,14 @@
      busy,redraw,refresh:()=>I.open(active,true)
    });/* #12：撤销窗口说明单独成行（顶部 .status-message 的既有文案 'Saved' 保持逐字不变）。 */if(errorMessage===T('Saved')&&saveNote){const note=n('p',null,{class:'save-undo-note',role:'status','aria-live':'polite',style:'font-size:.72rem;color:var(--muted);margin:0 0 4px'});note.textContent=saveNote;host.append(note);}
 
-  const tabs=n('div',null,{class:'tabs-wrap'}),nav=n('nav',null,{class:'tabs',role:'tablist','aria-label':T('Import review')}),indicator=n('span',null,{class:'indicator'});tabs.append(nav);for(const [key,label] of Object.entries(labels)){const button=b(label,()=>{const old=view();tab=key;page=0;selected=null;dirty=false;render();position(old);},'tab');button.disabled=busy;button.setAttribute('role','tab');button.id='wf-review-tab-'+key;button.setAttribute('aria-selected',String(key===tab));button.tabIndex=key===tab?0:-1;button.setAttribute('aria-controls','wf-import-attention');/* r10-U2（F32）：计数常显单位小字（触屏读不到 title/aria）；「≥」只在
-   加载未完成且计数非零时出现——空分类不再显示「≥ 0」。 */{const count=Number(counts[key])||0,unknown=loadState?.phase!=='complete'&&count>0;button.append(l('span',(unknown?'≥ ':'')+count,{class:'count'}),n('span',TAB_UNIT_TEXT[tabUnit[key]],{class:'count-unit'}));}nav.append(button);}nav.append(indicator);host.append(tabs);nav.onkeydown=e=>{if(busy)return;const keys=Object.keys(labels),index=keys.indexOf(tab);let next;if(e.key==='ArrowRight')next=(index+1)%keys.length;if(e.key==='ArrowLeft')next=(index+keys.length-1)%keys.length;if(e.key==='Home')next=0;if(e.key==='End')next=keys.length-1;if(next!=null){e.preventDefault();tab=keys[next];page=0;selected=null;render();document.getElementById('wf-review-tab-'+tab)?.focus({preventScroll:true});}};function moveBar(animate){cancelAnimationFrame(indicatorFrame);const chosen=nav.querySelector('[aria-selected=true]');if(!chosen?.isConnected||!chosen.getClientRects().length)return;const x=chosen.offsetLeft,w=chosen.offsetWidth;if(!animate||!previous||matchMedia('(prefers-reduced-motion:reduce)').matches){indicator.style.left=x+'px';indicator.style.width=w+'px';return;}const start=performance.now(),left=previous.left,right=left+previous.width,forward=x>=left,ease=t=>1-Math.pow(1-Math.max(0,Math.min(1,t)),3);function step(now){if(!chosen.isConnected)return;const t=now-start;let a=left+(x-left)*ease((t-(forward?100:0))/360),z=right+(x+w-right)*ease((t-(forward?0:100))/360);const bump=Math.sin(Math.PI*Math.min(1,Math.max(0,(t-330)/130)))*2;forward?z+=bump:a-=bump;indicator.style.left=a+'px';indicator.style.width=Math.max(2,z-a)+'px';if(t<460)indicatorFrame=requestAnimationFrame(step);else{indicator.style.left=x+'px';indicator.style.width=w+'px';}}indicatorFrame=requestAnimationFrame(step);}indicatorFrame=requestAnimationFrame(()=>moveBar(true));let firstResize=true;indicatorObserver=new ResizeObserver(()=>{if(firstResize){firstResize=false;return;}moveBar(false);});indicatorObserver.observe(nav);
+  const tabs=n('div',null,{class:'tabs-wrap'}),nav=n('nav',null,{class:'tabs',role:'tablist','aria-label':T('Import review')}),indicator=n('span',null,{class:'indicator'});tabs.append(nav);
+  const visibleTabs=Object.keys(labels).filter(key=>key!=='identity'||counts.identity>0||tab==='identity');
+  for(const key of visibleTabs){const label=labels[key];const button=b(label,()=>{const old=view();tab=key;page=0;selected=null;dirty=false;render();position(old);},'tab');button.disabled=busy;button.setAttribute('role','tab');button.id='wf-review-tab-'+key;button.setAttribute('aria-selected',String(key===tab));button.tabIndex=key===tab?0:-1;button.setAttribute('aria-controls','wf-import-attention');/* r10-U2（F32）：计数常显单位小字（触屏读不到 title/aria）；「≥」只在
+   加载未完成且计数非零时出现——空分类不再显示「≥ 0」。 */{const count=Number(counts[key])||0,unknown=loadState?.phase!=='complete'&&count>0;button.append(l('span',(unknown?'≥ ':'')+count,{class:'count'}),n('span',TAB_UNIT_TEXT[tabUnit[key]],{class:'count-unit'}));}nav.append(button);}nav.append(indicator);host.append(tabs);nav.onkeydown=e=>{if(busy)return;const keys=visibleTabs,index=keys.indexOf(tab);let next;if(e.key==='ArrowRight')next=(index+1)%keys.length;if(e.key==='ArrowLeft')next=(index+keys.length-1)%keys.length;if(e.key==='Home')next=0;if(e.key==='End')next=keys.length-1;if(next!=null){e.preventDefault();tab=keys[next];page=0;selected=null;render();document.getElementById('wf-review-tab-'+tab)?.focus({preventScroll:true});}};function moveBar(animate){cancelAnimationFrame(indicatorFrame);const chosen=nav.querySelector('[aria-selected=true]');if(!chosen?.isConnected||!chosen.getClientRects().length)return;const x=chosen.offsetLeft,w=chosen.offsetWidth;if(!animate||!previous||matchMedia('(prefers-reduced-motion:reduce)').matches){indicator.style.left=x+'px';indicator.style.width=w+'px';return;}const start=performance.now(),left=previous.left,right=left+previous.width,forward=x>=left,ease=t=>1-Math.pow(1-Math.max(0,Math.min(1,t)),3);function step(now){if(!chosen.isConnected)return;const t=now-start;let a=left+(x-left)*ease((t-(forward?100:0))/360),z=right+(x+w-right)*ease((t-(forward?0:100))/360);const bump=Math.sin(Math.PI*Math.min(1,Math.max(0,(t-330)/130)))*2;forward?z+=bump:a-=bump;indicator.style.left=a+'px';indicator.style.width=Math.max(2,z-a)+'px';if(t<460)indicatorFrame=requestAnimationFrame(step);else{indicator.style.left=x+'px';indicator.style.width=w+'px';}}indicatorFrame=requestAnimationFrame(step);}indicatorFrame=requestAnimationFrame(()=>moveBar(true));let firstResize=true;indicatorObserver=new ResizeObserver(()=>{if(firstResize){firstResize=false;return;}moveBar(false);});indicatorObserver.observe(nav);
   const space=n('div',null,{class:'review-space',id:'wf-import-attention',role:'tabpanel','aria-labelledby':'wf-review-tab-'+tab}),side=n('aside',null,{class:'queue-side'}),label=n('div',null,{class:'queue-label'}),queue=n('div',null,{class:'queue'});label.append(n('span','Review queue'),l('span',visible.length));side.append(label,queue);{/* r10-U2（导入12项 #10-A）：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组，
    组头常显并给出该组该做什么；其它页签保持单一队列。 */let seenGroup='';for(const item of visible.slice(page*20,page*20+20)){if(tab==='later'){const group=laterGroup(item);if(group!==seenGroup){seenGroup=group;const head=n('div',null,{class:'queue-group-label','data-later-group':group,style:'display:flex;justify-content:space-between;gap:6px;margin:2px 0 0;padding:4px 2px;font-size:11px;font-weight:600;color:var(--muted);border-top:1px solid var(--border)'}),count=visible.filter(entry=>laterGroup(entry)===group).length;head.append(n('span',LATER_GROUP_LABEL[group]),l('span',count));queue.append(head);}}const key=id(item),aiBadge=AI?.badge(active,item),rowSignature=JSON.stringify([item,tab,busy,RFLang.get(),category(item),scopeBadge(item),aiBadge?.outerHTML]),cached=queueCache.get(key);if(cached?.signature===rowSignature){cached.button.classList.toggle('active',key===selected);cached.button.setAttribute('aria-current',String(key===selected));queue.append(cached.button);continue;}const button=b('',()=>{const old=view();selected=key;dirty=false;render();position(old);},'queue-item'+(key===selected?' active':''));queueCache.set(key,{signature:rowSignature,button});button.disabled=busy;button.id='wf-queue-'+encodeURIComponent(key);button.setAttribute('aria-current',String(key===selected));/* 高4（评审修正）：队列项同款状态徽标（仅已完成分类），与阅读卡同一 completionBadge，语义一致。 */if(category(item)==='completed'){const state=completionBadge(item);button.append(n('span',state,{class:'badge'+(state==='已核验待启用'?' amber':'')}));}/* r10-U2（F30）：稍后处理栏的两个来源徽标（依赖阻塞/仅本浏览器）。 */{const scope=scopeBadge(item);if(scope)button.append(n('span',scope,{class:'badge amber'}));}button.append(l('span',title(item),{class:'qtitle'}));if(aiBadge)button.append(aiBadge);queue.append(button);}}if(visible.length>20){const prev=b('Previous page',()=>{page--;selected=null;render();}),next=b('Next page',()=>{page++;selected=null;render();});prev.disabled=page===0;next.disabled=(page+1)*20>=visible.length;side.append(prev,next);}const main=n('div',null,{class:'main-panel'}),item=visible.find(item=>id(item)===selected);main.append(item?(held?.key===selected&&held.tab===tab&&held.card?.dataset.reviewFingerprint===JSON.stringify(item)?held.card:reader(item)):legacySelected?reader(legacySelected):empty());const mobileNav=n('div',null,{class:'record-nav'}),pick=n('select',null,{'aria-label':T('Choose a review record')});for(const [index,r] of (compactViewport.matches?visible:[]).entries())pick.append(l('option',(index+1)+'/'+visible.length+' · '+title(r),{value:id(r)}));pick.value=selected||'';pick.disabled=busy||!visible.length;pick.onchange=()=>{const old=view();selected=pick.value;dirty=false;render();position(old);};const at=visible.findIndex(r=>id(r)===selected),step=delta=>{const old=view();selected=id(visible[at+delta]);dirty=false;render();position(old);},prev=b('',()=>step(-1)),next=b('',()=>step(1));prev.append(icon('chevron'));prev.classList.add('previous');prev.setAttribute('aria-label',T('Previous record'));next.append(icon('chevron'));next.setAttribute('aria-label',T('Next record'));prev.disabled=busy||at<=0;next.disabled=busy||at<0||at>=visible.length-1;mobileNav.append(prev,pick,next);space.append(side,mobileNav,main);host.append(space);const legacyBox=legacySection();if(legacyBox)host.append(legacyBox);/* r10-U2（F34）：撤销按钮禁用时按原因给 title——启用后核验窗口关闭
    （本地记录的启用事实或服务端已无可用撤销）/ 本次尚无保存 / 无管理权；
-   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],select[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
+   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],select[data-import-field],textarea[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
    不是「启用（过滤）」；副标题明确它不作出纳入决定、不改变筛选结果。 */
  help.append(n('b','Add reviewed records to the task'),n('p','Adds resolved records or source links. This is not an inclusion decision; unresolved candidates and information differences stay staged.'));const activate=write(ADD_TO_TASK,confirmActivation,!active||!ImportReviewUpdates.canActivate(batch,busy));activate.classList.add('primary');activate.append(l('span',' ('+readyCount()+')'));bar.append(help,activate);host.append(bar);const controls=n('div',null,{class:'report-actions'});controls.append(b('All batches',I.list),b('Export provenance CSV',I.exportCurrent),b('Refresh',()=>I.open(active,true)));host.append(controls);const shown=new Set(visible.slice(page*20,page*20+20).map(id));for(const key of queueCache.keys())if(!shown.has(key))queueCache.delete(key);for(const control of controls.querySelectorAll('button'))control.disabled=busy;if(!batch.can_manage)host.querySelector('.status-message').textContent=T('The task owner reviews metadata and activates records.');
  }
@@ -191,8 +232,10 @@
 if(item.legacy){const decided=['duplicate','not_duplicate'].includes(item.status);kicker.append(n('span',decided?'已核验':'待核验',{class:'badge'+(decided?'':' amber')}));}/* 高4（F29 已完成栏两种状态无区分）：已完成分类混合“已启用记录”与
    “已核验待启用候选”，按条目实际状态加徽标区分，避免反复再启用或漏启用。 */if(tab==='completed'){const state=completionBadge(item);kicker.append(n('span',state,{class:'badge'+(state==='已核验待启用'?' amber':'')}));}/* r10-U2（导入12项 #1-A）：已完成栏混合三类终态——记录已加入任务 /
    组结论已存且全组已激活 / 任务级遗留核验。kicker 加流向徽章讲清，
-   已决但未启用的组去向另在保存后提示（见 toast）。 */{const flow=item.legacy?'Task-level, outside this batch':!item.members&&M.reason(item)==='completed'?'Added to the task':item.members&&item.members.length>0&&item.members.every(m=>m.ref_type==='active'||m.record?.state==='active')?'Group decided; all records added to the task':'';if(flow)kicker.append(n('span',flow,{class:'badge hint-flow'}));}kicker.append(l('small',item.filename||T(item.legacy?'Task duplicate checks':'Source record'),{class:'hint'}));head.append(kicker,item.members?n('h3','Are these records the same article?'):l('h3',title(item)));kicker.querySelector('.hint')?.remove();const body=n('div',null,{class:'card-body'}),actions=n('div',null,{class:'card-actions'}),help=n('div',null,{class:'result-help'});card.append(head,body,actions,help);item.members?candidateReader(item,body,actions,help):recordReader(item,body,actions,help);return card;}
- function recordCard(member,choice,showTitle=true){const article=member.article||member.record?.article||member.record?.original||member,card=n('div',null,{class:'record'});if(member.ref_type==='active'||member.imported_in_batch===0)card.append(n('span','Current bibliographic information',{class:'badge'}));if(choice)card.append(choice);if(showTitle)card.append(l('h3',article.title||member.ref_id||'—'));let raw=article.raw||{};if(article.raw_json){try{raw=JSON.parse(article.raw_json);}catch(_){}}const dl=n('dl');for(const [field,key] of [['authors','Authors'],['year','Year'],['journal','Journal'],['doi','DOI']])dl.append(n('dt',key),l('dd',article[field]||'—'));dl.append(n('dt','Source file'),l('dd',member.record?.filename||member.source_file||raw.source_file||'—'));card.append(dl,U.details('View original source record',l('pre',JSON.stringify(member.record?.original||raw||member,null,2))));return card;}
+   已决但未启用的组去向另在保存后提示（见 toast）。 */{const flow=item.legacy?'Task-level, outside this batch':!item.members&&M.reason(item)==='completed'?'Added to the task':item.members&&item.members.length>0&&item.members.every(m=>m.ref_type==='active'||m.record?.state==='active')?'Group decided; all records added to the task':'';if(flow)kicker.append(n('span',flow,{class:'badge hint-flow'}));}kicker.append(l('small',item.filename||T(item.legacy?'Task duplicate checks':'Source record'),{class:'hint'}));const heading=item.kind==='identity_conflict'?'import.identity.question':'Are these records the same article?';
+head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.querySelector('.hint')?.remove();const body=n('div',null,{class:'card-body'}),actions=n('div',null,{class:'card-actions'}),help=n('div',null,{class:'result-help'});card.append(head,body,actions,help);item.members?candidateReader(item,body,actions,help):recordReader(item,body,actions,help);return card;}
+ function recordCard(member,choice,showTitle=true,identity=false){const article=member.article||member.record?.article||member.record?.original||member,card=n('div',null,{class:'record'});if(member.ref_type==='active'||member.imported_in_batch===0)card.append(n('span','Current bibliographic information',{class:'badge'}));if(choice)card.append(choice);if(showTitle)card.append(l('h3',article.title||member.ref_id||'—'));let raw=article.raw||{};if(article.raw_json){try{raw=JSON.parse(article.raw_json);}catch(_){}}const dl=n('dl');for(const [field,key] of [['authors','Authors'],['year','Year'],['journal',identity?'import.identity.publication':'Journal'],['doi','DOI']])dl.append(n('dt',key),l('dd',article[field]||'—'));dl.append(n('dt','Source file'),l('dd',member.record?.filename||member.source_file||raw.source_file||'—'));if(article.item_type)dl.prepend(n('dt','Record type'),l('dd',importRecordType(article.item_type)));
+   card.append(dl,U.details('View original source record',l('pre',JSON.stringify(member.record?.original||raw||member,null,2))));return card;}
  function redraw(){const old=view();render();position(old,true);}
  const memberId=member=>member.ref_id||member.zotero_key;
  const reviewKey=item=>W.scope()+':'+active+':'+id(item);
@@ -231,21 +274,28 @@ if(item.legacy){const decided=['duplicate','not_duplicate'].includes(item.status
    const compare=n('div',null,{class:'compare'}),members=item.members||[];
    const activeMembers=members.filter(member=>member.ref_type==='active'),key=reviewKey(item);
    const final=['duplicate','not_duplicate'].includes(item.status);
+   const identity=item.kind==='identity_conflict';
+   const basis=()=>fieldEdits.get(key)?.basis?.trim()||undefined;
+   if(identity&&!final){
+     body.append(n('p','import.identity.explanation',{class:'hint'}));
+     const fields=identityConflictFields(item.conflict_fields);
+     if(fields.length)body.append(l('p',T('import.identity.conflict_fields',fields.join(' · ')),{class:'hint'}));
+   }
    /* review67 L-34：已裁决记录只显示已保存结果。 */
    let keeper=final?(item.keeper_key||item.keeper_record_id):defaultKeeper(item);
    if(!members.some(member=>memberId(member)===keeper))keeper=undefined;
    const reason=keeperReasons(item),ineligible=bulkReason(item);
-   const suggestion=AI?.suggestion(active,item);
+   const suggestion=identity?null:AI?.suggestion(active,item);
    const hint=n('p',null,{class:'hint'});
    const updateHint=()=>{hint.textContent=keeper&&keeper===suggestedId(item)&&reason
      ?T('import.review.keeper_reason',{keeper:keeperCaption(item,keeper),reasons:reason}):'';hint.hidden=!hint.textContent;};
    if(suggestion)body.append(AI.summary(suggestion));
-   if(!final){updateHint();body.append(hint);if(ineligible)body.append(l('p',ineligible,{class:'hint'}));}
+   if(!final){updateHint();body.append(hint);if(ineligible&&!identity)body.append(l('p',ineligible,{class:'hint'}));}
    const conflictTools=n('div');
    function renderConflict(){
      const member=members.find(row=>memberId(row)===keeper);
      conflictTools.replaceChildren();
-     if(!item.legacy&&!final&&member&&batch.can_manage&&activeMembers.length<2){
+     if(!identity&&!item.legacy&&!final&&member&&batch.can_manage&&activeMembers.length<2){
        const controls=AI?.conflict({batchId:active,item,keeper:keeperFields(member),busy,redraw,
          refresh:()=>I.open(active,true),apply:payload=>mutate(item,{status:'duplicate',keeper,...payload})});
        if(controls)conflictTools.append(controls);
@@ -257,22 +307,40 @@ if(item.legacy){const decided=['duplicate','not_duplicate'].includes(item.status
      radio.dataset.importBlocked=String(final||(!item.legacy&&activeMembers.length>0&&member.ref_type!=='active'));
      radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';
      radio.onchange=()=>{keepers.set(key,value);keeper=value;dirty=true;updateHint();renderConflict();};
-     choice.append(radio,n('span','Retain this record'));
-     compare.append(recordCard(member,choice));
+     choice.append(radio,n('span',identity?'import.identity.keeper':'Retain this record'));
+     compare.append(recordCard(member,choice,true,identity));
    }
    body.append(compare,conflictTools);
    renderConflict();
    if(!final){
-     const confirm=write('Confirm duplicate and retain selected',()=>mutate(item,{status:'duplicate',keeper}),!keeper||activeMembers.length>1);
-     const different=write('Not duplicates — keep all',()=>mutate(item,{status:'not_duplicate'}));
-     if(!suggestion||(!suggestion.degraded&&suggestion.verdict==='same'))confirm.classList.add('primary');
+     if(identity){
+       const label=n('label','import.identity.basis',{class:'identity-basis'});
+       const input=n('textarea',null,{rows:2,maxlength:2000,'data-import-field':''});
+       input.value=fieldEdits.get(key)?.basis||'';
+       input.disabled=busy||!batch.can_manage;
+       input.oninput=()=>{fieldEdits.set(key,{basis:input.value});dirty=true;};
+       label.append(input);
+       body.append(label);
+     }
+     const confirm=write(identity?'import.identity.same':'Confirm duplicate and retain selected',
+       ()=>mutate(item,identity?{status:'duplicate',keeper,basis:basis()}:{status:'duplicate',keeper}),
+       !keeper||activeMembers.length>1||(identity&&members.length<2));
+     const different=write(identity?'import.identity.separate':'Not duplicates — keep all',
+       ()=>mutate(item,identity?{status:'not_duplicate',basis:basis()}:{status:'not_duplicate'}));
+     if(!identity&&(!suggestion||(!suggestion.degraded&&suggestion.verdict==='same')))confirm.classList.add('primary');
      if(suggestion&&!suggestion.degraded&&suggestion.verdict==='different')different.classList.add('primary');
      const later=write('Review later',()=>mutate(item,{status:'undecided'}));
      later.classList.add('later');
      actions.append(confirm,different,later);
      help.hidden=activeMembers.length<=1;
      if(activeMembers.length>1)help.textContent=T('Multiple active records cannot be merged here. Their saved work remains available.');
-   }else{body.append(n('p',item.status==='duplicate'?'Duplicate confirmed':'Not duplicates'));help.hidden=true;}
+   }else{
+     const result=identity
+       ? (item.status==='duplicate'?'import.identity.same_saved':'import.identity.separate_saved')
+       : (item.status==='duplicate'?'Duplicate confirmed':'Not duplicates');
+     body.append(n('p',result));
+     help.hidden=true;
+   }
  }
  function metadataTable(metadata,picks,suggestion){
    const table=n('table',null,{class:'wf-metadata-table'}),thead=n('thead'),head=n('tr'),tbody=n('tbody');
@@ -428,7 +496,11 @@ if(item.legacy){const decided=['duplicate','not_duplicate'].includes(item.status
    await saveRequest(path,body,result=>{
      fieldEdits.delete(reviewKey(item));
      defer(id(item),payload.status==='undecided');
-     if(item.members&&['duplicate','not_duplicate'].includes(payload.status)&&item.members.some(m=>m.ref_type!=='active'&&m.record?.state!=='active'))followUp='The group decision is saved; its staged member records moved to Ready to add to task.';
+     if(item.kind==='identity_conflict'&&payload.status==='duplicate'){
+       followUp='import.identity.merge_next';
+     }else if(item.members&&['duplicate','not_duplicate'].includes(payload.status)&&item.members.some(m=>m.ref_type!=='active'&&m.record?.state!=='active')){
+       followUp='The group decision is saved; its staged member records moved to Ready to add to task.';
+     }
      if(item.legacy){
        const row={...item,status:payload.status,keeper_key:payload.keeper||null};
        overlays.apply({legacy:[row]});legacy=overlays.merge('legacy',legacy);

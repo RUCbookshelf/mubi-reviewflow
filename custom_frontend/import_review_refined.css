@@ -33,6 +33,8 @@
 #wf-import-review .main-panel>.card .card-head{flex:0 0 auto;min-height:0;max-height:none;overflow:visible;padding:16px 18px 10px}
 #wf-import-review .card-head h3{font-size:1.1rem;line-height:1.45;margin:4px 0}
 #wf-import-review .card-body{flex:1;min-height:0;max-height:360px;overflow:auto;padding:12px 18px}
+#wf-import-review .identity-basis{display:grid;gap:6px;margin-top:12px}
+#wf-import-review .identity-basis textarea{width:100%;box-sizing:border-box;resize:vertical}
 #wf-import-review .card-actions{display:flex;flex-wrap:wrap;margin-top:auto;padding:12px 18px;min-height:66px;border-top:1px solid var(--border);gap:8px}
 #wf-import-review .card-actions button{font-size:.8rem;min-width:0}
 #wf-import-review .compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
