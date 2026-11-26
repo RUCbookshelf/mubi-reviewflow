@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 import zipfile
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -269,7 +269,10 @@ def _info_from_json(task_dir: Path, raw: dict) -> TaskInfo:
 
 
 def list_tasks(
-    data_dir: str | Path = "data", include_archived: bool = False
+    data_dir: str | Path = "data",
+    include_archived: bool = False,
+    *,
+    task_read_guard: Callable[[Path], AbstractContextManager[None]] | None = None,
 ) -> list[TaskInfo]:
     """扫描注册表：目录清单 × task.json 合并。
 
@@ -282,8 +285,12 @@ def list_tasks(
     if not root.is_dir():
         return []
     infos: list[TaskInfo] = []
-    for task_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        raw = _read_task_json(task_dir)
+    guard = task_read_guard if task_read_guard is not None else nullcontext
+    for task_dir in sorted(root.iterdir()):
+        with guard(task_dir):
+            if not task_dir.is_dir():
+                continue
+            raw = _read_task_json(task_dir)
         if raw is None:
             continue  # 目录刚创建、还没有 task.json：跳过（create_task 的瞬态）
         if raw == {}:

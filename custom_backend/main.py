@@ -256,10 +256,8 @@ class TaskLockMiddleware:
     - **R6-S2 三轮（读排空 + 全局列表互斥）**：move 前有界排空在途**读**
       （读请求持 SQLite/文件句柄，Windows 上未排空即 move 会触发
       shutil.move 的 copytree+rmtree 回退半删）；全局 ``GET /api/tasks``
-      列表读（不在 /api/tasks/{id}/** 计数内，但会打开所有任务的
-      task.json）经 ``try_enter_list_read`` 与 deleting 标记**同临界区**
-      原子准入——删除进行中列表先等、准入后登记、DELETE 排空等待，
-      双向无「已过检查未计数」窗口。
+      列表按实际任务目录登记元数据和协作库读取。DELETE 只等待目标目录的
+      列表读取。任务创建仍通过 ``try_enter_list_read`` 保护全注册表查重与任务初始化。
     - **r6 #43（注释降级声明）**：``_list_readers``/``_precheck_readers``/
       ``_held``/``_deleting`` 均为**进程内**状态——多 worker（uvicorn
       ``--workers``>1 / 多实例）部署下，DELETE 落在 A worker 时看不到
@@ -284,9 +282,7 @@ class TaskLockMiddleware:
     # 删除进行中的规范 task_id（R6-S2）：置位期间中间件对该任务的一切
     # 请求（含 GET）回 409，move 完成或删除失败后清除。
     _deleting: set[str] = set()
-    # 在途的全局任务列表读数（R6-S2 三轮）：GET /api/tasks 不匹配
-    # /api/tasks/{id}/** 的中间件路径正则，但 list_tasks 会打开**所有**
-    # 任务的 task.json——DELETE 等目录扫描，权限和详情查询按单个任务排空。
+    # 任务创建会扫描全注册表。列表的文件读则按实际目录计数。
     _list_readers: int = 0
     _list_task_readers: dict[str, int] = {}
     _finished_deletes: int = 0
@@ -317,7 +313,7 @@ class TaskLockMiddleware:
             return entry[2] if entry else 0
 
     @classmethod
-    def read_inflight(cls, task_id: str) -> int:
+    def read_inflight(cls, task_id: str, *, directory_name: str | None = None) -> int:
         """该任务当前在本进程内的**在途读请求**数（总在途 − 写在途）。
 
         DELETE 不以读请求作为 409 依据（R6-S2），但 move 前必须等它排空
@@ -327,16 +323,15 @@ class TaskLockMiddleware:
         with cls._guard:
             entry = cls._held.get(task_id)
             request_readers = max(0, entry[0] - entry[2]) if entry else 0
-            return request_readers + cls._list_task_readers.get(task_id, 0)
+            directory_key = os.path.normcase(directory_name or task_id)
+            return request_readers + cls._list_task_readers.get(directory_key, 0)
 
     @classmethod
     def try_enter_list_read(cls) -> bool:
         """全局任务列表读的**准入**（R6-S2 三轮；与 deleting 同临界区原子判定）。
 
-        列表读（``GET /api/tasks``，出货前端每 30s 轮询）会打开所有任务的
-        task.json，且不在 ``/api/tasks/{id}/**`` 中间件计数内——评审三轮
-        实测：列表持 task.json 时 DELETE 照样触发 copytree+rmtree 半删。
-        准入规则（与 ``_begin_delete`` 同一把 ``_guard``，无竞态窗口）：
+        创建任务时的重名检查会打开各任务的 task.json。准入规则与
+        ``_begin_delete`` 使用同一把 ``_guard``：
 
         - 任一任务删除进行中 → 返回 False（调用方有界等待后重试，等待上限
           超过删除自身的排空超时 + 余量，删除失败/完成后标志即清）；
@@ -361,25 +356,32 @@ class TaskLockMiddleware:
 
     @classmethod
     @contextmanager
-    def list_task_read(cls, task_id: str, finished_deletes: int):
+    def list_task_read(cls, directory_name: str, finished_deletes: int):
+        directory_key = os.path.normcase(directory_name)
         with cls._guard:
-            if task_id in cls._deleting or finished_deletes != cls._finished_deletes:
+            if cls._deleting or finished_deletes != cls._finished_deletes:
                 raise HTTPException(503, cls.LIST_DELETE_BUSY)
-            cls._list_task_readers[task_id] = cls._list_task_readers.get(task_id, 0) + 1
+            cls._list_task_readers[directory_key] = cls._list_task_readers.get(directory_key, 0) + 1
         try:
             yield
         finally:
             with cls._guard:
-                remaining = cls._list_task_readers[task_id] - 1
+                remaining = cls._list_task_readers[directory_key] - 1
                 if remaining:
-                    cls._list_task_readers[task_id] = remaining
+                    cls._list_task_readers[directory_key] = remaining
                 else:
-                    del cls._list_task_readers[task_id]
+                    del cls._list_task_readers[directory_key]
 
     @classmethod
-    def finished_deletes(cls) -> int:
-        with cls._guard:
-            return cls._finished_deletes
+    def wait_for_list_snapshot(cls) -> int:
+        deadline = time.monotonic() + cls.READ_DRAIN_TIMEOUT + 1.0
+        while True:
+            with cls._guard:
+                if not cls._deleting:
+                    return cls._finished_deletes
+            if time.monotonic() >= deadline:
+                raise HTTPException(503, cls.LIST_DELETE_BUSY)
+            time.sleep(0.02)
 
     @classmethod
     def check_list_after_projection(cls, finished_deletes: int) -> None:
@@ -2624,23 +2626,18 @@ def list_all_tasks(
     include_archived: bool = False,
     user: dict = Depends(require_user),
 ) -> dict:
-    # The registry scan reads every task.json. Protect the scan from directory
-    # moves, then release the global reader before opening any SQLite database.
-    deadline = time.monotonic() + TaskLockMiddleware.READ_DRAIN_TIMEOUT + 1.0
-    while not TaskLockMiddleware.try_enter_list_read():
-        if time.monotonic() >= deadline:
-            raise HTTPException(503, TaskLockMiddleware.LIST_DELETE_BUSY)
-        time.sleep(0.02)
-    try:
-        finished_deletes = TaskLockMiddleware.finished_deletes()
-        infos = tasks_mod.list_tasks(DATA_DIR, include_archived=include_archived)
-    finally:
-        TaskLockMiddleware.exit_list_read()
+    finished_deletes = TaskLockMiddleware.wait_for_list_snapshot()
+    infos = tasks_mod.list_tasks(
+        DATA_DIR,
+        include_archived=include_archived,
+        task_read_guard=lambda directory: TaskLockMiddleware.list_task_read(
+            directory.name, finished_deletes),
+    )
 
     rows = []
     for info in infos:
         # Protect task-owned files while checking visibility and capturing the row.
-        with TaskLockMiddleware.list_task_read(info.task_id, finished_deletes):
+        with TaskLockMiddleware.list_task_read(info.dir.name, finished_deletes):
             try:
                 visible = _task_visible_to(info, user, for_listing=True)
                 degraded = info.degraded
@@ -4362,7 +4359,8 @@ def delete_task(
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
         deadline = time.monotonic() + TaskLockMiddleware.READ_DRAIN_TIMEOUT
-        while (TaskLockMiddleware.read_inflight(info.task_id) > 0
+        directory_name = TaskLockMiddleware._url_task_key(task_id)
+        while (TaskLockMiddleware.read_inflight(info.task_id, directory_name=directory_name) > 0
                or TaskLockMiddleware.list_readers() > 0
                # L-01：取锁前可见性预检（URL 键计数，按任务别名族归一）在途
                # 时不得 move——预检段的 task.json/collaboration.db 句柄未释放
@@ -4370,8 +4368,8 @@ def delete_task(
                # （r9 复审：整表等空会让无关任务的慢预检把本任务 DELETE
                # 拖满 5s 超时 409）。
                or TaskLockMiddleware.precheck_readers_for(info.task_id) > 0):
-            # 排空对象含全局任务列表读（R6-S2 三轮：列表持 task.json 时
-            # move 同样半删）；排不空 → 受控 409，任务原样保留。
+            # 本任务的列表读和创建任务的注册表扫描也必须排空。
+            # 排不空时返回受控 409，并保留原目录。
             if time.monotonic() >= deadline:
                 raise _bad("任务或任务列表仍有读取请求未完成，请稍后重试删除。", 409)
             time.sleep(0.02)

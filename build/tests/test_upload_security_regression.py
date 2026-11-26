@@ -417,17 +417,12 @@ class UploadSecurityTests(unittest.TestCase):
         holder = {"stop": threading.Event()}
         original = tasks_mod.list_tasks
 
-        def holding_list(data_dir, include_archived=False, **kwargs):
-            handle = open(self.info.dir / "task.json", "r", encoding="utf-8")
-            try:
-                entered.set()
-                holder["stop"].wait(timeout=hold_seconds)
-            finally:
-                handle.close()
-            # Exercise the real visibility and response projection for the task
-            # whose file this test holds. Other tests share DATA_DIR and may
-            # leave enough tasks there to exceed the unrelated drain deadline.
-            info = tasks_mod.find_task(self.task, data_dir)
+        def holding_list(data_dir, include_archived=False, *, task_read_guard):
+            with task_read_guard(self.info.dir):
+                with (self.info.dir / "task.json").open(encoding="utf-8"):
+                    entered.set()
+                    holder["stop"].wait(timeout=hold_seconds)
+                info = tasks_mod.find_task(self.task, data_dir)
             return [info] if info is not None and (include_archived or not info.archived) else []
 
         def install():
@@ -457,7 +452,8 @@ class UploadSecurityTests(unittest.TestCase):
             worker = threading.Thread(target=do_list)
             worker.start()
             self.assertTrue(entered.wait(timeout=10), "列表读未进入持有段")
-            r = self.client.delete(f"/api/tasks/{self.task}", headers=self.auth())
+            delete_id = self.task.upper() if os.name == "nt" else self.task
+            r = self.client.delete(f"/api/tasks/{delete_id}", headers=self.auth())
             holder["stop"].set()
         finally:
             holder["stop"].set()
@@ -541,6 +537,51 @@ class UploadSecurityTests(unittest.TestCase):
         worker.join(timeout=15)
         self.assertEqual(result["resp"].status_code, 200, result["resp"].text)
         self.assertEqual(TaskLockMiddleware._list_readers, 0)
+
+    def test_task_metadata_read_does_not_delay_unrelated_delete(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest import mock
+
+        other = self.client.post(
+            "/api/tasks", json={"name": self._testMethodName + " other"}, headers=self.auth())
+        self.assertEqual(other.status_code, 201, other.text)
+        other_id = other.json()["task_id"]
+        original_read = tasks_mod._read_task_json
+        reading = threading.Event()
+        release = threading.Event()
+
+        def hold_metadata(task_dir):
+            if task_dir == self.info.dir:
+                with (task_dir / "task.json").open(encoding="utf-8"):
+                    reading.set()
+                    release.wait(10)
+                    return original_read(task_dir)
+            return original_read(task_dir)
+
+        def read_list():
+            with TestClient(app) as client:
+                return client.get("/api/tasks", headers=self.auth())
+
+        with (mock.patch.object(tasks_mod, "_read_task_json", hold_metadata),
+              mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
+              ThreadPoolExecutor(max_workers=1) as executor):
+            listing = executor.submit(read_list)
+            try:
+                self.assertTrue(reading.wait(10), "Task list did not open the metadata")
+                deleted = self.client.delete(f"/api/tasks/{other_id}", headers=self.auth())
+            finally:
+                release.set()
+            response = listing.result(10)
+
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertTrue(self.info.dir.is_dir())
+        fresh = self.client.get("/api/tasks", headers=self.auth())
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        ids = {row["task_id"] for row in fresh.json()["tasks"]}
+        self.assertIn(self.task, ids)
+        self.assertNotIn(other_id, ids)
 
     def test_list_waiting_on_another_database_does_not_block_delete(self):
         self._assert_delete_during_list(other_first=True)

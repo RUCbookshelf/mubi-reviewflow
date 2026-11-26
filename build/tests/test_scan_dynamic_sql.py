@@ -231,7 +231,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2527),  # 任务列表的成员账号查询，继续使用绑定参数。
+    ("custom_backend/main.py", 2529),  # 任务列表的成员账号查询，继续使用绑定参数。
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
