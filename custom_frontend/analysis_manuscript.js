@@ -87,6 +87,10 @@
     ];
     const FORMAT_EXT = { docx: 'docx', latex: 'tex', markdown: 'md' };
     const REF_STYLES = [['ama', 'AMA'], ['vancouver', 'Vancouver'], ['apa', 'APA']];
+    const ARTICLE_SCOPES = [
+      ['included', '仅纳入文献'],
+      ['library', '当前全库文献（含未纳入）'],
+    ];
     const MODELS = [
       ['', '（未选择，将采用默认：随机效应 · DL）'],
       ['fixed', '固定效应 · 共同效应'], ['random', '随机效应 · DL'],
@@ -127,6 +131,9 @@
       FORMATS.map(([v, label]) => el('option', { value: v, text: T(label) })));
     const refSel = el('select', { class: 'input', 'aria-label': T('参考文献格式') },
       REF_STYLES.map(([v, label]) => el('option', { value: v, text: T(label) })));
+    const articleScopeLabel = el('span', { text: T('稿件文献范围') });
+    const articleScopeSel = el('select', { class: 'input' },
+      ARTICLE_SCOPES.map(([v, label]) => el('option', { value: v, text: T(label) })));
     const modelSel = el('select', { class: 'input', 'aria-label': T('合并模型（稿件重算合成用）') },
       MODELS.map(([v, label]) => el('option', { value: v, text: T(label) })));
     const ciSel = el('select', { class: 'input', 'aria-label': T('置信区间方法（稿件重算合成用）') },
@@ -137,6 +144,7 @@
     const controls = el('div', { class: 'rf-ms-controls' },
       el('label', {}, el('span', { text: T('格式') }), formatSel),
       el('label', {}, el('span', { text: T('参考文献格式') }), refSel),
+      el('label', {}, articleScopeLabel, articleScopeSel),
       el('label', {}, el('span', { text: T('合并模型') }), modelSel),
       el('label', {}, el('span', { text: T('置信区间方法') }), ciSel),
       el('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, figCheck, el('span', { text: T('嵌入图表（森林图 / PRISMA 流程图）') })));
@@ -157,7 +165,11 @@
     anchor.after(panel);
 
     function showScope() {
-      snapshotLine.textContent = window.RFPrismaSnapshots?.exportContext() || '';
+      const snapshots = window.RFPrismaSnapshots;
+      const context = snapshots?.exportContext();
+      const libraryWithSnapshot = articleScopeSel.value === 'library' && snapshots?.selection()?.snapshot_id;
+      snapshotLine.textContent = [context, libraryWithSnapshot &&
+        T('流程图沿用冻结快照。研究特征和参考文献取自当前文献库。')].filter(Boolean).join(' ');
     }
 
     /* ---- 请求参数收集 ---- */
@@ -169,6 +181,7 @@
       return {
         format: formatSel.value || 'docx',
         reference_style: refSel.value || 'ama',
+        articles_scope: articleScopeSel.value || 'included',
         model: modelSel.value || 'random',
         ci_method: ciSel.value || 'normal',
       };
@@ -196,6 +209,7 @@
         const body = {
           format: params.format, sections: keys, include_figures: figCheck.checked,
           reference_style: params.reference_style, model: params.model, ci_method: params.ci_method,
+          articles_scope: params.articles_scope,
           ...window.RFPrismaSnapshots?.selection(),
         };
         ticket = ++version;
@@ -238,7 +252,8 @@
         const params = currentParams();
         const selection = window.RFPrismaSnapshots?.selection();
         const q = '?' + new URLSearchParams({
-          reference_style: params.reference_style, model: params.model, ci_method: params.ci_method, ...selection,
+          reference_style: params.reference_style, model: params.model, ci_method: params.ci_method,
+          articles_scope: params.articles_scope, ...selection,
         });
         ticket = ++version;
         previewBtn.disabled = true;
@@ -373,13 +388,17 @@
         hint.textContent = T('根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。Discussion、Limitations 和 Conclusions 三节需由作者撰写。');
         allBtn.textContent = T(sectionChecks.every(c => c.checked) ? '全不选' : '全选');
         /* 先记当前值再重建选项（replaceChildren 会清掉选中态） */
-        const keep = { format: formatSel.value, ref: refSel.value, model: modelSel.value, ci: ciSel.value };
+        const keep = { format: formatSel.value, ref: refSel.value, scope: articleScopeSel.value,
+          model: modelSel.value, ci: ciSel.value };
         formatSel.replaceChildren(...FORMATS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         refSel.replaceChildren(...REF_STYLES.map(([v, label]) => el('option', { value: v, text: T(label) })));
+        articleScopeLabel.textContent = T('稿件文献范围');
+        articleScopeSel.replaceChildren(...ARTICLE_SCOPES.map(([v, label]) => el('option', { value: v, text: T(label) })));
         modelSel.replaceChildren(...MODELS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         ciSel.replaceChildren(...CI_METHODS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         formatSel.value = keep.format || 'docx';
         refSel.value = keep.ref || 'ama';
+        articleScopeSel.value = keep.scope || 'included';
         if (!modelTouched) syncModelFromAnalysis();
         else { modelSel.value = keep.model || ''; ciSel.value = keep.ci || ''; }
         genBtn.textContent = T('生成并下载');
@@ -405,8 +424,10 @@
       previewBtn.disabled = false;
       showScope();
     });
+    articleScopeSel.addEventListener('change', resetOutput);
     document.addEventListener('reviewflow:prisma-export-selection-changed', resetOutput);
     document.addEventListener('reviewflow:analysis-task-changed', safe(() => {
+      articleScopeSel.value = 'included';
       resetOutput();
       modelTouched = false;
       syncModelFromAnalysis();

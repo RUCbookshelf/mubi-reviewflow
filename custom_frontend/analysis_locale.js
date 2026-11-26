@@ -2174,6 +2174,54 @@
     "참고문헌 형식"
   ],
   [
+    "稿件文献范围",
+    "References covered by the manuscript",
+    "Périmètre des références du manuscrit",
+    "Охват литературы в рукописи",
+    "Alcance de las referencias del manuscrito",
+    "原稿に収録する文献の範囲",
+    "Âmbito das referências do manuscrito",
+    "Literaturumfang des Manuskripts",
+    "Obuhvat literature u rukopisu",
+    "원고에 포함할 문헌 범위"
+  ],
+  [
+    "仅纳入文献",
+    "Included reports only",
+    "Rapports inclus uniquement",
+    "Только включённые публикации",
+    "Solo informes incluidos",
+    "採用文献のみ",
+    "Apenas relatórios incluídos",
+    "Nur eingeschlossene Berichte",
+    "Samo uključeni izveštaji",
+    "포함된 문헌만"
+  ],
+  [
+    "当前全库文献（含未纳入）",
+    "Entire current library (including reports not included)",
+    "Bibliothèque actuelle complète (y compris les rapports non inclus)",
+    "Вся текущая библиотека (включая невключённые публикации)",
+    "Toda la biblioteca actual (también los informes no incluidos)",
+    "現在のライブラリの全件（未採用の文献を含む）",
+    "Toda a biblioteca atual (incluindo relatórios não incluídos)",
+    "Gesamte aktuelle Bibliothek (einschließlich nicht eingeschlossener Berichte)",
+    "Cela trenutna biblioteka (sa neuključenim izveštajima)",
+    "현재 문헌함 전체 (미포함 문헌 포함)"
+  ],
+  [
+    "流程图沿用冻结快照。研究特征和参考文献取自当前文献库。",
+    "The flow diagram uses the frozen snapshot. Study characteristics and references use the current library.",
+    "Le diagramme de flux utilise l’instantané figé. Les caractéristiques des études et les références proviennent de la bibliothèque actuelle.",
+    "Диаграмма отбора использует зафиксированный снимок. Характеристики исследований и ссылки берутся из текущей библиотеки.",
+    "El diagrama de flujo usa la instantánea congelada. Las características y referencias proceden de la biblioteca actual.",
+    "フロー図には固定済みスナップショットを使用します。研究特性と参考文献は現在のライブラリに基づきます。",
+    "O fluxograma usa o instantâneo congelado. As características dos estudos e as referências vêm da biblioteca atual.",
+    "Das Flussdiagramm nutzt den eingefrorenen Stand. Studienmerkmale und Literaturangaben stammen aus der aktuellen Bibliothek.",
+    "Dijagram toka koristi zamrznuti snimak. Karakteristike studija i reference potiču iz trenutne biblioteke.",
+    "흐름도는 확정된 스냅샷을 사용합니다. 연구 특성과 참고문헌은 현재 문헌함을 사용합니다."
+  ],
+  [
     "合并模型（稿件重算合成用）",
     "Pooling model (for the manuscript re-synthesis)",
     "Modèle de synthèse (pour la resynthèse du manuscrit)",
