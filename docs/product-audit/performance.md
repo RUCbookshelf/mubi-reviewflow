@@ -171,3 +171,9 @@ Linux 使用同一冻结启动器和 AppImage 打包器。`8cbc75a` 到 `cb224f7
 | 四候选 | 30,000 | 180,477／547 | 14.739／0.108 |
 
 快照序列化结果在上述两种入口和三组数据量中均与旧版一致。结果衡量数据库快照调用成本。完整样本见 `D:/rf-audit-validation-20261126/audit-import-undo-members/performance.json`。
+
+## 霞鹜文楷与 Noto Sans SC 的 WOFF2 试验
+
+在 `cf6e2cb` 的两份 TTF 上试用无表变换的 WOFF2。霞鹜文楷由 13,949,472 降至 6,353,000 字节，Noto Sans SC 由 17,772,300 降至 8,490,924 字节。字符映射、字形顺序和除 `head` 外的字体表字节一致，Noto Sans SC 的可变轴保留。
+
+使用相同 XZ 预设逐文件压缩，两个转换后的文件共增加 687,416 字节。这项代理测量不足以确认安装包会减小，本次保留当前字体资源。试验只保留测量记录，未保留试制字体。证据在 `D:/rf-audit-validation-20261126/audit-single-backend/woff2-untransformed-pilot.json`。
