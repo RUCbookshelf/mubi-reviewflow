@@ -32,7 +32,7 @@ def test_only_test_bytecode_with_source_is_pruned(tmp_path):
     assert module.prune_test_bytecode(app) == {"removed_files": 1, "saved_bytes": expected_bytes}
     assert runtime_cache.is_file() and bytecode_only_cache.is_file()
     assert test_source.is_file() and wheel.read_bytes() == b"offline repair"
-    result = subprocess.run([sys.executable, "-c",
+    result = subprocess.run([sys.executable, "-E", "-c",
                              "import sys; sys.path.insert(0, sys.argv[1]); "
                              "from example.tests.example_test import VALUE; "
                              "assert VALUE == 42", str(packages)],
