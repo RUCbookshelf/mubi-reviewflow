@@ -1844,3 +1844,4 @@ custom_frontend/zotero_import.js,c4cccf1e07587d5b542e4e209712797fcc29e3a3,44485,
 docs/API_REFERENCE.md,2295bc2f03115a8c4742e68376d2168e2a76b72a,28368,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,root,focused-review,out/product-audit/resumed-20261122/root-contract-evidence.json
 docs/deployment/UBUNTU_SERVER.md,0cb7dd4dbe29f9ed57894324de7491224b0d55ea,55576,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,packaging,source-reviewed,out/product-audit/packaging-reviewed.json
 docs/openapi.json,46b0dbcf37521f364374623f829bda01aadd5e4c,989013,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,root,automated-check,out/product-audit/root-reviewed.json|out/product-audit/syntax-historical-evidence.json
+docs/deployment/UBUNTU_SERVER.md,93d456bbb016cebd8abf2106d8fd3964b0f612a2,57983,candidate@1d794726678647aa36c471b67ea2e3442497d31f,packaging,focused-review,docs/product-audit/findings.md
