@@ -884,6 +884,6 @@ def test_mm9_12_verifier_outputs_are_git_ignored():
     ):
         proc = subprocess.run(
             [GIT, "-C", str(REPO), "check-ignore", "-q", path],
-            capture_output=True,
+            env=os.environ.copy(), capture_output=True,
         )
         assert proc.returncode == 0, f"{path} must be git-ignored (exit {proc.returncode})"

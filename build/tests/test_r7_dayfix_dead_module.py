@@ -18,6 +18,7 @@ deletion (index.html never loaded the module) and must stay green.
 from __future__ import annotations
 
 import re
+import os
 import subprocess
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def _repo_text_files() -> list[Path]:
     # 集不受任何未跟踪目录影响，守卫语义（发布树零残留引用）不变。
     listed = subprocess.run(
         ["git", "ls-files"],
-        cwd=REPO, capture_output=True, text=True, check=True,
+        cwd=REPO, env=os.environ.copy(), capture_output=True, text=True, check=True,
     ).stdout
     files: list[Path] = []
     for line in listed.splitlines():

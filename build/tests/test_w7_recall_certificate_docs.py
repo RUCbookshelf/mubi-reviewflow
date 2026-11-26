@@ -250,7 +250,7 @@ class MethodologyCorpusIsCommittable(unittest.TestCase):
             proc = subprocess.run(
                 [GIT, "-C", str(REPO), "check-ignore", "-v",
                  f"docs/methodology/{rel}"],
-                capture_output=True, text=True,
+                env=os.environ.copy(), capture_output=True, text=True,
             )
             self.assertEqual(
                 proc.returncode, 1,
@@ -271,7 +271,7 @@ class MethodologyCorpusIsCommittable(unittest.TestCase):
         """
         proc = subprocess.run(
             [GIT, "-C", str(REPO), "add", "--dry-run", "--", "docs/methodology"],
-            capture_output=True, text=True,
+            env=os.environ.copy(), capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, f"git add --dry-run 失败:\n{proc.stderr}")
         listed = proc.stdout
@@ -281,7 +281,7 @@ class MethodologyCorpusIsCommittable(unittest.TestCase):
                 continue  # ① 未跟踪/已改动，dry-run 确实会带上它
             tracked = subprocess.run(
                 [GIT, "-C", str(REPO), "ls-files", "--error-unmatch", "--", repo_rel],
-                capture_output=True, text=True,
+                env=os.environ.copy(), capture_output=True, text=True,
             )
             self.assertEqual(
                 tracked.returncode, 0,

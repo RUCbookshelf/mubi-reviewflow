@@ -30,6 +30,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -600,7 +601,7 @@ class ScannerRealTreeTest(unittest.TestCase):
         result = subprocess.run(
             ["git", "-C", str(ROOT), "status", "--porcelain", "--",
              "build/scripts/scan_dynamic_sql.whitelist"],
-            capture_output=True, text=True, encoding="utf-8")
+            env=os.environ.copy(), capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0,
                          "git 不可用或不在仓库内，无法核对白名单未改动")
         self.assertEqual(result.stdout.strip(), "",

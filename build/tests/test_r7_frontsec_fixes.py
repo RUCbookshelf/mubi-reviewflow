@@ -29,6 +29,7 @@ import json
 import pathlib
 import re
 import shutil
+import os
 import subprocess
 import unittest
 
@@ -70,7 +71,7 @@ WORKTREE = "__WORKTREE__"  # 比一切已提交都新的哨兵（工作树未提
 
 def _git(args):
     proc = subprocess.run(
-        ["git"] + args, cwd=str(REPO), capture_output=True, text=True,
+        ["git", *args], cwd=str(REPO), env=os.environ.copy(), capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=120,
     )
     if proc.returncode != 0:
