@@ -322,3 +322,5 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - 在保留 Git 原始 LF 字节的源码投影中，`cmd.exe` 找不到实际存在的 `resolve_where` 和 `stagecopy` 标签，安装包构建因此中断。本机关闭自动行尾转换的 Git 检出也得到 LF。提交 `91dc4f9` 仅为 `build/*.bat` 增加 CRLF 检出属性，两支脚本的 Git 对象未变。
 - 从 `core.autocrlf=false` 的干净检出构建 217,914,414 字节的 Inno 安装包。SHA-256 为 `02b4a7f7fa7c23ef4e9b1d1c1f7a6d3b245cb026856adb82868fd565ac01c0d4`。构建内闸门及独立解包验证通过。495 项安装载荷检查无差异，修复脚本保留 CRLF。
 - 独立验收经实际程序验证事件流、导入与去重、筛选、旧相对路径 PDF 读取及归档、分析导出和早期任务包恢复。测试目录已回收。日志为 `D:/rf-audit-validation-20261126/audit-windows-91dc4f9/installer-acceptance.log`。范围是从成品解包启动，干净 Windows 图形安装仍未验证。
+
+- 补查台账中四份仅盘点的文档对象。当前 Windows 指南已与实跑批处理、校验器数量和现有发布触发条件对齐，并注明源码 ZIP 的 CRLF 要求。v2.1.3 的指南与同标签 Inno／NSIS 选择、启动冒烟和工作流入口做了历史比对。20260929-ui3 界面更新说明记录当时的构建与检查范围。导航图对注册表的方法数量、页面标签、旧名称和临时目录中的生成行尾完成自动核对，5 项通过，原地生成按测试默认设置跳过。证据为 D:/rf-audit-validation-20261126/audit-navigation-map.log。
