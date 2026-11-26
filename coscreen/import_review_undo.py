@@ -68,25 +68,20 @@ def snapshot(conn, kind: str, subject: str) -> dict:
     members_by_candidate: dict[str, list] = {}
     active_by_candidate: dict[str, list] = {}
     if candidate_ids:
-        for candidate_id, ref_id in conn.execute(
+        # Include active members because confirming a duplicate can fill blanks
+        # on an existing article. Fetch both types only for the selected candidates.
+        for candidate_id, ref_type, ref_id in conn.execute(
                 "".join((
-                    "SELECT candidate_id,ref_id FROM workflow_import_candidate_members ",
-                    "WHERE ref_type='record' AND candidate_id IN (",
+                    "SELECT candidate_id,ref_type,ref_id FROM workflow_import_candidate_members ",
+                    "WHERE ref_type IN ('record','active') AND candidate_id IN (",
                     ",".join('?' for _ in candidate_ids), ")",
                 )),
                 tuple(candidate_ids)):
-            members_by_candidate.setdefault(candidate_id, []).append(ref_id)
-        # 已入任务成员的文献行也必须进快照：确认重复的「只补空」会改写保留条目
-        # （B3），撤销必须能把该行题录还原（NULL/空串保真）。
-        for candidate_id, ref_id in conn.execute(
-                "SELECT candidate_id,ref_id FROM workflow_import_candidate_members "
-                "WHERE ref_type='active'"):
-            if candidate_id in candidate_ids:
-                active_by_candidate.setdefault(candidate_id, []).append(ref_id)
-        for candidate_id in members_by_candidate:
-            members_by_candidate[candidate_id].sort()
-        for candidate_id in active_by_candidate:
-            active_by_candidate[candidate_id].sort()
+            members = members_by_candidate if ref_type == 'record' else active_by_candidate
+            members.setdefault(candidate_id, []).append(ref_id)
+        for members in (members_by_candidate, active_by_candidate):
+            for refs in members.values():
+                refs.sort()
     part_ids = []
     for action in parts:
         part_kind, part_id = action['kind'], action['id']
