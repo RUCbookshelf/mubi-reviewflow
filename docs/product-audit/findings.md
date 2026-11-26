@@ -426,9 +426,14 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 
 - `8ea639f` 的 Windows 全量进度日志定位到任务包恢复失败。在同提交和 Python 3.12 的隔离检出中复跑八项，均返回 `team_storage_prepare_failed`。恢复先改绑协作协议，再尝试建立导入者的个人库。日常读写的缺库保护此时把导入者的首次建库识别为已登记库缺失。同账号恢复已有个人库，因此先前的成品检查未触发此错误。
 - `0548dc1` 在发布恢复目录前显式初始化缺少的导入者库，再复用原存储准备。原始成员库、协议历史和日常缺库保护沿用原入口。恢复失败仍按原有边界回收暂存目录。GitNexus 分析为低风险，直接调用方只有 `_apply_import`。
-- Windows 定向回归 150 项及 26 个子用例通过，覆盖带与不带 PDF、不同账号、旧版包、并发导入、缺库保护和两项静态闸门。复现与验收均回收临时检出及合成任务。记录位于 `D:/rf-audit-validation-20261126/audit-single-backend/`。运行中的全量回归以 `8ea639f` 为准，修复版另行验证。
+- Windows 定向回归 150 项及 26 个子用例通过，覆盖带与不带 PDF、不同账号、旧版包、并发导入、缺库保护和两项静态闸门。复现与验收均回收临时检出及合成任务。记录位于 `D:/rf-audit-validation-20261126/audit-single-backend/`。
 - `cf6e2cb` 的 Ubuntu 定向回归 11 项和 2 个子用例通过。Windows 成品也验证了跨账号恢复带历史协议的任务、旧决定回读和新属主库检查。七项辅助验证全部通过。[Windows 成品验收](20261125-package-acceptance.md#cf6e2cb-windows-的跨账号恢复)
 
 ### 语言字典缓存断言
 
 - `8ea639f` 全量中的六模块组合失败。隔离复跑确认唯一内部失败来自旧缓存令牌和摘要，产品入口已经引用 `20261127-library`。`63c715c` 同步测试中的令牌与字节摘要，两项定向检查通过，包含原六模块子进程。另行复跑的检索任务包兼容性用例已通过。证据在 `D:/rf-audit-validation-20261126/audit-single-backend/` 的 `additional-full-replay.log` 和 `cache-fixture-replay.log`。
+
+### `8ea639f` 全量结果与复跑
+
+- `8ea639f` 的 Windows 全量测试结束，5,048 项通过、13 项失败、21 项跳过，另有 1,941 个子用例通过。临时检出与合成工作区已回收。按 JUnit 逐项确认，11 项包含任务包新属主缺库错误，2 项对应词典缓存断言。所有失败均被后续定向复跑覆盖。证据 `D:/rf-audit-validation-20261126/audit-full-8ea639f/failure-disposition.json`。
+- `e2ee699` 从干净隔离检出启动八步完整验证。该次运行包含任务包修复、缓存断言更新与 Windows 暂存目录裁剪。状态在 `D:/rf-audit-validation-20261126/audit-full-e2ee699/validation.process.json`。
