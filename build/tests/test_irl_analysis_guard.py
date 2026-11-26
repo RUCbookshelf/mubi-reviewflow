@@ -538,6 +538,89 @@ class GuardHttpTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
              self.account["user"]["username"]),
         ])
 
+    def test_selection_rationale_rejects_a_stale_editor(self):
+        task_id, db = self._fixture(confirm=False, third=False)
+        variant = analysis.save_effect(db, "S2", *STRATUM, "MD", 0.61, 0.26, "r2",
+                                       append=True)
+        base = f"/api/tasks/{task_id}/analysis/effects"
+        headers = self.account["headers"]
+        rows = self.client.get(base, headers=headers).json()["effects"]
+        selected = next(item["result_id"] for item in rows
+                        if item["study_id"] == "S2" and item["selected"])
+        initial = {"expected_selected_result_id": selected, "expected_selected_reason": None}
+        reply = self.client.post(f"{base}/{selected}/select", headers=headers,
+                                 json={**initial, "reason": "Primary report"})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        stale = self.client.post(f"{base}/{variant}/select", headers=headers,
+                                 json={**initial, "reason": "Stale editor"})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["code"], "effect_selection_changed")
+        rows = self.client.get(base, headers=headers).json()["effects"]
+        row = next(item for item in rows if item["result_id"] == selected)
+        self.assertEqual((row["selected"], row["selection_reason"]), (1, "Primary report"))
+        switched = self.client.post(
+            f"{base}/{variant}/select", headers=headers,
+            json={**initial, "expected_selected_reason": "Primary report", "reason": "Complete outcome"})
+        self.assertEqual(switched.status_code, 200, switched.text)
+        stale_switch = self.client.post(f"{base}/{selected}/select", headers=headers,
+                                        json={**initial, "reason": "Stale selection"})
+        self.assertEqual(stale_switch.status_code, 409, stale_switch.text)
+
+    def test_sample_scope_edits_exact_link_and_guards_analysis(self):
+        task_id, db = self._fixture(confirm=False, third=False)
+        analysis.save_study(db, "S2", "Study 2", ["r1", "r2"])
+        variant = analysis.save_effect(db, "S2", *STRATUM, "MD", 0.62, 0.24, "r1",
+                                       append=True)
+        analysis.select_effect(db, variant)
+        base = f"/api/tasks/{task_id}"
+        headers = self.account["headers"]
+
+        def run():
+            return self.client.post(base + "/analysis/runs", headers=headers, json=_spec())
+
+        def preview(study_id, identifier, version=0, independence="independent"):
+            response = self.client.post(
+                base + "/review-corrections/preview", headers=headers,
+                json={"kind": "edit_study_links", "scope": {"study_id": study_id},
+                      "options": {"sample_scope": {
+                          "report_id": "r1", "expected_version": version,
+                          "independence": independence, "sample_identifier": identifier,
+                          "group": "", "timepoint": "T", "locator": "Table 2",
+                          "source_restoration": "", "basis": "Separate recruitment"}}})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        def commit(plan):
+            self.assertTrue(plan["can_commit"], plan)
+            response = self.client.post(
+                base + "/review-corrections/commit",
+                headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+                json={"preview_id": plan["preview_id"], "context_version": plan["context_version"]})
+            self.assertEqual(response.status_code, 200, response.text)
+
+        self.assertEqual(run().json()["detail"]["code"], "same_report_cross_study")
+        commit(preview("S1", "Cohort A"))
+        studies = self.client.get(base + "/analysis/studies", headers=headers).json()["studies"]
+        scopes = {(study["id"], link["report_id"]): link.get("sample_scope")
+                  for study in studies for link in study["links"]}
+        self.assertEqual(scopes["S1", "r1"]["_version"], 1)
+        self.assertEqual(scopes["S1", "r1"]["sample_identifier"], "Cohort A")
+        self.assertIsNone(scopes["S2", "r1"])
+        self.assertEqual(run().status_code, 409)
+        for plan, code in [(preview("S2", " cohort a "), "sample_scope_duplicate_identifier"),
+                           (preview("S1", "Cohort A"), "sample_scope_changed")]:
+            self.assertFalse(plan["can_commit"], plan)
+            self.assertIn(code, [issue["code"] for issue in plan["issues"]])
+        commit(preview("S2", "Cohort B"))
+        valid = run()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        run_id = valid.json()["run_id"]
+        commit(preview("S2", "Cohort B", version=1, independence="partially_overlapping"))
+        self.assertEqual(run().json()["detail"]["code"], "same_report_cross_study")
+        saved = self.client.get(base + f"/analysis/runs/{run_id}", headers=headers)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["review_status"], "requires_review")
+
     def test_missing_reason_flags_required_and_selection_gaps(self):
         """不传理由 → required 标记 + 快照 selection_gaps 含该 id；不阻止运行。"""
         task_id, db = self._fixture(confirm=False, third=False)

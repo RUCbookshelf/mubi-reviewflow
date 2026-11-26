@@ -2632,6 +2632,30 @@
       },
       "EffectSelectIn": {
         "properties": {
+          "expected_selected_reason": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Selected Reason"
+          },
+          "expected_selected_result_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Selected Result Id"
+          },
           "reason": {
             "anyOf": [
               {

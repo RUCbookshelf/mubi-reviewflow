@@ -311,6 +311,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'can_read': readable,
                     'can_write': writable,
                     'split_source_picker': writable,
+                    'sample_scope_edit': task_fact_block is None,
                     'actions': actions,
                     'read_actions': read_actions,
                     'write_actions': write_actions,

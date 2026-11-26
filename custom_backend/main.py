@@ -1177,6 +1177,8 @@ class EffectDirectionConfirmationIn(BaseModel):
 class EffectSelectIn(BaseModel):
     # D1-48：选择理由可选（旧前端不传照常工作）。
     reason: str | None = Field(default=None, min_length=1, max_length=4000)
+    expected_selected_result_id: int | None = Field(default=None, ge=0)
+    expected_selected_reason: str | None = Field(default=None, max_length=4000)
 
 
 class ArmEffectIn(BaseModel):
@@ -6616,9 +6618,12 @@ def analysis_select_effect(task_id: str, result_id: int,
     # D1-48：reason 可选（旧前端不传 body 照常工作）；chosen_by 由服务端记录操作者。
     db = _screener_db(_task_or_404(task_id), user["username"])
     try:
-        analysis_mod.select_effect(db, result_id,
-                                   reason=body.reason if body is not None else None,
-                                   chosen_by=user["username"])
+        selection = body or EffectSelectIn()
+        analysis_mod.select_effect(db, result_id, reason=selection.reason, chosen_by=user["username"],
+                                   expected_selected_result_id=selection.expected_selected_result_id,
+                                   expected_selected_reason=selection.expected_selected_reason)
+    except analysis_mod.EffectSelectionChanged as exc:
+        raise HTTPException(409, {"code": "effect_selection_changed"}) from exc
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"effects": analysis_mod.list_effects(db)}

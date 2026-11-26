@@ -681,20 +681,11 @@ def _write_sample_scopes(c, *, report_pairs: set, scope: dict, actor: str) -> in
     """
     if not review_workflow.has_table(c, "review_report_sample_scopes"):
         return 0
-    payload = json.dumps(scope, ensure_ascii=False, sort_keys=True)
     written = 0
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for report_id, study_id in sorted(report_pairs):
         if not study_id:
             continue
-        row = c.execute(
-            "SELECT COALESCE(MAX(version),0) FROM review_report_sample_scopes "
-            "WHERE report_id=? AND study_id=?", (report_id, study_id)).fetchone()
-        version = int(row[0] or 0) + 1
-        c.execute(
-            "INSERT INTO review_report_sample_scopes(report_id,study_id,scope_json,"
-            "version,created_at,actor_id) VALUES(?,?,?,?,?,?)",
-            (report_id, study_id, payload, version, stamp, actor))
+        corrections.write_sample_scope(c, report_id, study_id, scope, actor)
         written += 1
     return written
 

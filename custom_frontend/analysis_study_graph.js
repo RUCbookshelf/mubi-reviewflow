@@ -112,7 +112,6 @@
         studies,
         reports, reportsError, memberships,
         reportNames: new Map(reports.map(item => [memberId(item), item.title || memberId(item)])),
-        relations: catalogue.value?.confirmed || [],
         capabilities: capabilities.value,
       };
       render();
@@ -193,25 +192,28 @@
         }));
         item.append(related);
       }
-      const scopes = loaded.relations
-        .filter(rel => (rel.a === id || rel.b === id) && rel.sample_scope?.study_id === selected.id)
-        .map(rel => rel.sample_scope);
-      if (scopes.length) {
-        for (const sample of scopes) item.append(note([t('sample_scope'),
-          sample.independence ? t(sample.independence) : '',
-          sample.basis || sample.locator].filter(Boolean).join(' · ')));
+      const sample = link.sample_scope;
+      if (sample) {
+        item.append(note([t('sample_scope'), sample.independence ? t(sample.independence) : '',
+          sample.sample_identifier, sample.group, sample.timepoint, sample.locator].filter(Boolean).join(' · ')));
+        if (sample.basis) item.append(note(sample.basis));
+        if (sample.source_restoration) item.append(note(sample.source_restoration));
       }
 
       if (canWrite && link.lifecycle_state !== 'archived') {
-        item.append(el('div', {class: 'study-graph-actions'},
+        const linkActions = el('div', {class: 'study-graph-actions'},
           button(t('edit_link'), event => linkEditor(event.currentTarget, selected, link)),
-          button(t('unlink'), event => unlinkEditor(event.currentTarget, selected, link))));
+          button(t('unlink'), event => unlinkEditor(event.currentTarget, selected, link)));
+        if (loaded.capabilities?.sample_scope_edit) linkActions.append(
+          button(t(sample ? 'edit_sample_scope' : 'add_sample_scope'),
+            event => sampleScopeEditor(event.currentTarget, selected, link)));
+        item.append(linkActions);
       }
       detail.append(item);
     }
   }
 
-  function command(trigger, kind, study, title, build) {
+  function command(trigger, kind, study, title, build, includeNote = true) {
     if (!sameScope() || !graphCanWrite()) return;
     const graphs = loaded.studies;
     window.RFImportCorrections?.openTaskFact({
@@ -222,14 +224,14 @@
         const resolutions = new Map();
         const noteInput = el('textarea', {class: 'ta', rows: '2', maxlength: '2000'});
         const readOptions = build(editor);
-        editor.append(field(correction('reason'), noteInput));
+        if (includeNote) editor.append(field(correction('reason'), noteInput));
         editor.addEventListener('input', () => resolutions.clear());
         return {
           read() {
             const draft = readOptions();
             if (!draft) return null;
             if (resolutions.size) draft.options.resolutions = [...resolutions.values()];
-            return {...draft, note: noteInput.value.trim()};
+            return {...draft, note: includeNote ? noteInput.value.trim() : draft.note};
           },
           impact(item, invalidate) {
             if (!analysisKinds.has(item.object_kind) ||
@@ -269,6 +271,34 @@
         };
       },
     }, trigger);
+  }
+
+  function sampleScopeEditor(trigger, study, link) {
+    command(trigger, 'edit_study_links', study, t('sample_scope'), editor => {
+      const prior = link.sample_scope || {};
+      const fields = ['sample_identifier', 'group', 'timepoint', 'locator', 'source_restoration', 'basis'];
+      const choices = ['independent', 'same', 'partially_overlapping', 'uncertain'];
+      const independence = el('select', {}, option('', t('choose_independence')),
+        ...choices.map(key => option(key, t(key))));
+      independence.value = prior.independence || '';
+      const values = new Map(fields.map(key => {
+        const control = el('textarea', {class:'ta', maxlength:'2000', rows:key === 'basis' ? 3 : 1});
+        control.value = typeof prior[key] === 'string' ? prior[key] : '';
+        return [key, control];
+      }));
+      const hint = note(t('sample_scope_help'));
+      hint.hidden = independence.value !== 'independent';
+      independence.addEventListener('change', () => { hint.hidden = independence.value !== 'independent'; });
+      editor.append(note(reportTitle(link.report_id)), field(t('choose_independence'), independence),
+        hint, ...fields.map(key => field(t(key === 'sample_identifier' ? key : 'sample_' + key), values.get(key))));
+      return () => {
+        const data = Object.fromEntries(fields.map(key => [key, values.get(key).value.trim()]));
+        if (!independence.value || !data.basis ||
+            (independence.value === 'independent' && (!data.sample_identifier || !data.locator))) return null;
+        return {options:{sample_scope:{...data, independence:independence.value,
+          report_id:link.report_id, expected_version:prior._version ?? 0}}, note:data.basis};
+      };
+    }, false);
   }
 
   function linkEditor(trigger, study, existing) {
@@ -391,5 +421,12 @@
     }
   });
   document.getElementById('anPersonalStudyEditorLabel').textContent = t('personal_editor');
+  window.RFAnalysisStudyGraph = {showStudy(studyId) {
+    scope.value = 'shared';
+    search.value = '';
+    wantedStudy = studyId;
+    location.hash = '#workspace/analysis/data/studies';
+    if (isReadablePage()) void load();
+  }};
   refreshVisible();
 })();

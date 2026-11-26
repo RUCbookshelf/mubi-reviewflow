@@ -309,10 +309,14 @@ def list_studies(db: DbPath, *, include_archived: bool = True) -> list[dict]:
         # 只读连接；读失败仍按 D1-32「失败即关闭」上抛 ArchiveUnavailable。
         archived = _archived_report_keys(conn)
         studies = conn.execute("SELECT id,label FROM review_studies ORDER BY id").fetchall()
+        scopes = sample_scope_index(conn)["declarations"]
         grouped: dict[str, list[dict]] = {}
         for item in link_mod.links(conn):
             entry = dict(item)
             entry["lifecycle_state"] = "archived" if entry["report_id"] in archived else "live"
+            sample_scope = scopes.get((entry["report_id"], entry["study_id"]))
+            if sample_scope is not None:
+                entry["sample_scope"] = sample_scope
             grouped.setdefault(entry["study_id"], []).append(entry)
     result = []
     for sid, label in studies:
@@ -657,8 +661,13 @@ def list_effects(db: DbPath) -> list[dict]:
     return effects
 
 
+class EffectSelectionChanged(ValueError):
+    """The selected alternative or its rationale differs from the editor's view."""
+
+
 def select_effect(db: DbPath, result_id: int, *, reason: str | None = None,
-                  chosen_by: str = "") -> int:
+                  chosen_by: str = "", expected_selected_result_id: int | None = None,
+                  expected_selected_reason: str | None = None) -> int:
     """Atomically select one saved result within its study and analysis stratum.
 
     ``reason``/``chosen_by`` 为 keyword-only 可选（D1-48；既有位置参数不
@@ -672,11 +681,30 @@ def select_effect(db: DbPath, result_id: int, *, reason: str | None = None,
         ).fetchone()
         if target is None:
             raise ValueError("effect result does not exist")
+        if expected_selected_result_id is not None:
+            current = conn.execute(
+                "SELECT result_id FROM review_effects "
+                "WHERE study_id=? AND comparison=? AND outcome=? AND timepoint=? AND selected=1",
+                target,
+            ).fetchall()
+            ids = [row[0] for row in current]
+            if ids != ([expected_selected_result_id] if expected_selected_result_id else []):
+                raise EffectSelectionChanged("Selected effect changed. Reload the current results.")
+            if expected_selected_result_id:
+                has_reasons = conn.execute(_SELECTION_REASONS_EXISTS_SQL).fetchone()
+                saved = conn.execute(
+                    "SELECT reason FROM review_result_selection_reasons WHERE result_id=?",
+                    (expected_selected_result_id,),
+                ).fetchone() if has_reasons else None
+                current_reason = saved[0] if saved else None
+                if current_reason != expected_selected_reason:
+                    raise EffectSelectionChanged("Selection rationale changed. Reload the current results.")
         conn.execute(
-            "UPDATE review_effects SET selected=0 WHERE study_id=? AND comparison=? AND outcome=? AND timepoint=?",
-            target,
+            "UPDATE review_effects SET selected=0 WHERE study_id=? AND comparison=? "
+            "AND outcome=? AND timepoint=? AND result_id<>? AND selected=1",
+            (*target, result_id),
         )
-        conn.execute("UPDATE review_effects SET selected=1 WHERE result_id=?", (result_id,))
+        conn.execute("UPDATE review_effects SET selected=1 WHERE result_id=? AND selected=0", (result_id,))
         if reason is not None:
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError("selection reason must be a nonempty string when provided")

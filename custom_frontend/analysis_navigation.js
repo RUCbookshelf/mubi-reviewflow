@@ -230,7 +230,7 @@
   const heterogeneityNote=$id('anHeterogeneityNote');
   const raw=h('details',{class:'an-support-details an-raw-record'},h('summary',{text:T('查看原始计算记录')}),
     h('p',{class:'hint',text:T('原始字段保留用于核查，不作为界面文案翻译。')}),$id('anSynthesisResult'));
-  panels.results.append(previous,empty,$id('anSynthesisOverview'),figure,warnings);
+  panels.results.append(previous,empty,$id('anSynthesisInputReview'),$id('anSynthesisOverview'),figure,warnings);
   const heterogeneityEmpty=h('p',{id:'anHeterogeneityEmpty',class:'hint',text:T('先运行合并分析，再查看异质性统计量。')});
   panels.heterogeneity.append(h('p',{class:'an-view-description',text:T('此处复用最近一次合并分析，不单独生成新的检验结果。')}),heterogeneityEmpty,heterogeneityNote);
   panels.methods.append(raw);

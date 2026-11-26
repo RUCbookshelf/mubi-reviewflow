@@ -1181,7 +1181,9 @@ def _validate_link_options(options: dict) -> None:
         remove = []
     if not isinstance(add, list) or not isinstance(remove, list):
         raise CommandError(422, 'invalid_command', {'field': 'add'})
-    if not add and not remove:
+    if 'sample_scope' in options:
+        _validate_sample_scope_edit(options)
+    elif not add and not remove:
         raise CommandError(422, 'invalid_command',
                            {'field': 'add', 'reason': 'nothing_to_change'})
     if len(add) + len(remove) > MAX_SCOPE:
@@ -1207,6 +1209,32 @@ def _validate_link_options(options: dict) -> None:
     if set(added) & set(removed):
         raise CommandError(422, 'invalid_command',
                            {'field': 'add', 'reason': 'same_report_added_and_removed'})
+
+
+def _validate_sample_scope_edit(options: dict) -> None:
+    edit = options['sample_scope']
+    if (not isinstance(edit, dict)
+            or set(edit) != {'report_id', 'expected_version', 'basis', *SAMPLE_SCOPE_FIELDS}
+            or options.get('add') or options.get('remove') or options.get('relation_id')
+            or options.get('resolutions')):
+        raise CommandError(422, 'invalid_command', {'field': 'sample_scope'})
+    version = edit['expected_version']
+    if type(version) is not int or version < 0:
+        raise CommandError(422, 'invalid_command', {'field': 'sample_scope.expected_version'})
+    for field in ('report_id', 'basis', *SAMPLE_SCOPE_FIELDS):
+        if not isinstance(edit[field], str) or len(edit[field]) > 2000:
+            raise CommandError(422, 'invalid_command', {'field': 'sample_scope.' + field})
+    try:
+        size = len(json.dumps(edit, ensure_ascii=False).encode('utf-8'))
+    except UnicodeError as exc:
+        raise CommandError(422, 'invalid_command', {'field': 'sample_scope'}) from exc
+    if (edit['independence'] not in SAMPLE_INDEPENDENCE or not edit['report_id'].strip()
+            or size > 20000):
+        raise CommandError(422, 'invalid_command', {'field': 'sample_scope'})
+    required = ('basis', 'locator', 'sample_identifier') if edit['independence'] == 'independent' else ('basis',)
+    for field in required:
+        if not edit[field].strip():
+            raise CommandError(422, 'invalid_command', {'field': 'sample_scope.' + field})
 
 
 def _validate_merge_options(options: dict) -> None:
@@ -2536,6 +2564,14 @@ def _preview_edit_study_links(conn, command, options) -> dict:
     existing = _study_links(conn, study_id) if study_id else {}
     if study_id and not _study_exists(conn, study_id):
         raise CommandError(404, 'not_found', {'study_id': study_id})
+    sample_edit = options.get('sample_scope')
+    sample_ids = set()
+    if sample_edit is not None:
+        report_id = sample_edit['report_id']
+        sample_ids.add(report_id)
+        issues.extend(_preview_sample_scope_edit(conn, study_id, report_id, existing, sample_edit))
+        details.append({'object_kind': 'study_link', 'object_id': report_id,
+                        'effect': 'keep', 'label': sample_edit['independence']})
     if study_id and not existing and not add:
         # 空研究不允许仅改名/仅移除（无意义且违反 save_study 的「至少一报告」）。
         issues.append(_issue('study_has_no_reports', 'block', study_id=study_id))
@@ -2592,12 +2628,12 @@ def _preview_edit_study_links(conn, command, options) -> dict:
         else:
             effects.append({'object_kind': 'study_link', 'object_id': item['report_id'],
                             'effect': 'move', 'label': role})
-    affected = _runs_for_studies(conn, {study_id} if study_id else set(),
-                                set(add_ids) | set(remove_ids))
+    affected_reports = set(add_ids) | set(remove_ids) | sample_ids
+    affected = _runs_for_studies(conn, {study_id} if study_id else set(), affected_reports)
     for run_id in sorted(affected):
         details.append({'object_kind': 'analysis_run', 'object_id': run_id,
                         'effect': 'requires_review', 'label': ''})
-    counts = {'studies': 1 if study_id else 1, 'reports': len(add_ids) + len(remove_ids),
+    counts = {'studies': 1, 'reports': len(affected_reports),
               'links_added': len([i for i in add_ids if i not in existing]),
               'links_removed': len([i for i in remove_ids if i in existing]),
               'analysis_runs': len(affected)}
@@ -2606,8 +2642,48 @@ def _preview_edit_study_links(conn, command, options) -> dict:
             'can_commit': not any(i['severity'] == 'block' for i in issues),
             'affected_runs': sorted(affected),
             'affected_study_ids': [study_id] if study_id else [],
-            'affected_report_ids': sorted(set(add_ids) | set(remove_ids)),
+            'affected_report_ids': sorted(affected_reports),
             'study_id': study_id, 'new_study_label': new_label}
+
+
+def _preview_sample_scope_edit(conn, study_id, report_id, existing, edit) -> list[dict]:
+    from coscreen import review_analysis
+
+    if report_id not in existing:
+        return [_issue('sample_scope_requires_link', 'block', report_id=report_id)]
+    issues = _validate_study_reports_live(conn, [report_id])
+    if issues:
+        return issues
+    if not workflow.has_table(conn, 'review_report_sample_scopes'):
+        return [_issue('sample_scope_unavailable', 'block', report_id=report_id)]
+    if _sample_scope_version(conn, report_id, study_id) != edit['expected_version']:
+        return [_issue('sample_scope_changed', 'block', report_id=report_id)]
+    if edit['independence'] != 'independent':
+        return []
+    identifier = edit['sample_identifier'].strip().casefold()
+    for (other_report, other_study), scope in review_analysis.sample_scope_index(conn)['declarations'].items():
+        if (other_report == report_id and other_study != study_id
+                and scope.get('independence') == 'independent'
+                and str(scope.get('sample_identifier') or '').strip().casefold() == identifier
+                and report_id in _study_links(conn, other_study)):
+            return [_issue('sample_scope_duplicate_identifier', 'block', report_id=report_id,
+                           study_id=other_study)]
+    return []
+
+
+def _sample_scope_version(conn, report_id: str, study_id: str) -> int:
+    return int(conn.execute(
+        'SELECT COALESCE(MAX(version),0) FROM review_report_sample_scopes '
+        'WHERE report_id=? AND study_id=?', (report_id, study_id)).fetchone()[0])
+
+
+def write_sample_scope(conn, report_id: str, study_id: str, scope: dict, actor_id: str) -> None:
+    version = _sample_scope_version(conn, report_id, study_id) + 1
+    conn.execute(
+        'INSERT INTO review_report_sample_scopes(report_id,study_id,scope_json,'
+        'version,created_at,actor_id) VALUES(?,?,?,?,?,?)',
+        (report_id, study_id, json.dumps(scope, ensure_ascii=False, sort_keys=True),
+         version, _utc_now(), actor_id))
 
 
 def _merge_link_resolution(conn, target_id: str,
@@ -4230,12 +4306,18 @@ def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
              link_mod.DEFAULT_EFFECTIVE_VERSION))
     conn.execute('UPDATE review_studies SET updated_at=? WHERE id=?',
                  (stamp, study_id))
+    sample_edit = options.get('sample_scope')
+    if sample_edit is not None:
+        report_id = sample_edit['report_id']
+        payload = {key: value.strip() for key, value in sample_edit.items()
+                   if key not in ('report_id', 'expected_version')}
+        write_sample_scope(conn, report_id, study_id, payload, actor_id)
     affected = plan_data.get('affected_runs') or []
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'study_graph_changed')
     hit = _marking_hit(marking)
     return {'counts': {'studies': 1 if new_label else 0,
-                       'reports': len(add) + len(remove),
+                       'reports': len(add) + len(remove) + int(sample_edit is not None),
                        'links_added': len(add), 'links_removed': len(remove),
                        'analysis_runs': max(hit, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},

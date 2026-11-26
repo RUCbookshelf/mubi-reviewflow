@@ -289,6 +289,11 @@ table{width:100%;border-collapse:collapse;font-size:.85rem}
 #anEffectVariants caption{text-align:left;font-weight:700;padding:4px 0 8px}
 #anEffectVariants .an-variant-selected{background:var(--primary-light)}
 #anEffectVariants td,#anEffectVariants th{vertical-align:top}
+.analysis-effect-choice{display:grid;gap:6px;justify-items:start;max-width:240px;overflow-wrap:anywhere}
+.analysis-effect-choice p,#anSynthesisInputReview p{margin:0}
+#anSynthesisInputReview{padding:12px;border:1px solid var(--border);border-radius:var(--radius,12px)}
+#anSynthesisInputReview:empty{display:none}
+#anSynthesisInputReview .row{flex-wrap:wrap}
 #anEstimatorComparison{overflow-x:auto}
 #anSensitivityResult{overflow-x:auto}
 #anSensitivityResult table{min-width:720px}
@@ -1692,6 +1697,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <select class="input" id="anCiMethod" aria-label="置信区间方法"><option value="">选择区间方法</option><option value="normal">正态 / Wald · 95%</option><option value="hksj">修正 HKSJ · 95%（随机效应）</option></select>
       <button class="btn b-inc" id="anSynthesize">运行合并分析</button><button class="btn b-out" id="anLeaveOneOut">留一法分析</button><button class="btn b-out" id="anInfluenceRun">研究影响诊断</button><button class="btn b-out" id="anExport">导出效应量 CSV</button><button class="btn b-out" id="anForestExport" disabled>导出森林图 SVG</button></div>
     <div id="anSynthesisOverview" class="an-synthesis-overview" aria-live="polite" hidden></div>
+    <div id="anSynthesisInputReview" aria-live="polite"></div>
     <p class="hint">这些模型仅供选择。请核对 Harrer 等（2022）《Doing Meta-Analysis with R》§§4.1.2.1–2，102–104 页的原文，并引用实际使用的模型、方差估计和区间方法。</p>
     <div class="row"><button class="btn b-out" id="anReproduction" type="button" disabled>代码与 R 复算</button><button class="btn b-out" id="anRunHistory" type="button">历史运行</button><button class="btn b-out" id="anReportDocx" disabled>导出 Word 报告</button><button class="btn b-out" id="anReportPptx" disabled>导出 PowerPoint 报告</button><button class="btn b-out" id="anReportTex" disabled>导出 LaTeX 报告</button><button class="btn b-out" id="anSynthesisCsv" disabled>导出合并分析审计 CSV</button><span class="hint">.tex 文件需用 XeLaTeX 和 ctex 宏包编译。</span></div>
     <p class="hint">报告使用当前选中的研究结果和模型设置。发表前请核对来源定位，并引用所用方法和研究报告。</p>
@@ -9561,6 +9567,7 @@ function invalidateForest() {
   $('#anSynthesize').disabled = false;
   anLastForestResult = null;
   $('#anSynthesisResult').textContent = '';
+  $('#anSynthesisInputReview').replaceChildren();
   $('#anSynthesisOverview').hidden = true;
   $('#anSynthesisOverview').replaceChildren();
   $('#anHeterogeneityNote').textContent = '';
@@ -9954,6 +9961,7 @@ async function anRunSynthesis(saveRun = false) {
         stat('I²', `${fmt(result.i2_percent)}%`)));
     overview.hidden = false;
     renderForest(result);
+    window.RFAnalysisInputReview?.show(result);
     document.dispatchEvent(new CustomEvent('reviewflow:analysis-synthesis-ready', {detail:result}));
     return result;
   } catch (e) {
@@ -9962,7 +9970,13 @@ async function anRunSynthesis(saveRun = false) {
        localized:…} 的顶层 localized）会被浏览器丢弃，event.localized 恒为
        undefined。这里统一 e.rfLocalized（本地校验 Error 与 errOf 已翻译的
        ApiError 都会设该标记）。 */
-    if (ticket === anSynthesisGeneration) { $('#anSynthesisResult').textContent = e.message; document.dispatchEvent(new CustomEvent('reviewflow:analysis-synthesis-failed', {detail:{message:e.message, localized:e.rfLocalized === true}})); toast(T('分析未完成，请查看错误详情。'), 'warn'); }
+    if (ticket === anSynthesisGeneration) {
+      $('#anSynthesisResult').textContent = e.message;
+      window.RFAnalysisInputReview?.show(null, e);
+      document.dispatchEvent(new CustomEvent('reviewflow:analysis-synthesis-failed',
+        {detail:{message:e.message, localized:e.rfLocalized === true}}));
+      toast(T('分析未完成，请查看错误详情。'), 'warn');
+    }
   } finally {
     if (ticket === anSynthesisGeneration) { clearInterval(anSynthesisTimer); $('#anSynthesize').disabled = false; }
   }
@@ -10353,7 +10367,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_ranks.js?v=20261030-r8fl5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_node_split.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_arms.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_result_variants.js?v=20260929-ui3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_input_review_locale.js?v=20261126-irl"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_result_variants.js?v=20261126-irl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_single_group_counts.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_peters.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_intervals.js?v=20260929-ui3"></script>
@@ -10378,7 +10393,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_likelihood_ratios.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_exploratory_lr.js?v=20261030-r8fl4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r7"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
@@ -10393,7 +10408,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_split.js?v=20261126-split-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261126-irl-report-split-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-guard"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261126-irl-corrections-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
