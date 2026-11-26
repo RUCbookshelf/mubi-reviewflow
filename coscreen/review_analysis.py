@@ -669,22 +669,19 @@ def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str)
 
     y = [math.log(r["estimate"]) if measure in RATIOS else r["estimate"] for r in rows]
     w = _screened_inverse_variance_weights(rows)
-    fixed = sum(a*b for a, b in zip(w, y)) / sum(w)
+    total_w = sum(w)
+    fixed = sum(a*b for a, b in zip(w, y)) / total_w
     q = sum(a*(b-fixed)**2 for a, b in zip(w, y))
     df = len(rows) - 1
-    c = sum(w) - sum(a*a for a in w) / sum(w)
-    # L-05（review67）：权重极端悬殊（任一 w>√float_max≈1.34e154，即 se<~2.7e-78
-    # 的荒谬域，save_effect 合法输入）时 Σw² 溢出为 inf，上面的字面式把 c 变成
-    # -inf，τ² 被静默钳 0——实测双研究 se=1e-80 输出 i2=100% 但 CI 宽为 0 的自
-    # 相矛盾结果。此时改用数学等价的成对式 c = 2·Σw·Σᵢ<ⱼ rᵢrⱼ（r=w/Σw）按可
-    # 用精度重算（各 r≤1，成对积求和既不溢出也不吞掉小权重对应的 catastrophic
-    # cancellation）；正常域仍走字面式，合法输入逐位不变（MM10-01 口径）。
-    if not math.isfinite(c):
-        total_w = sum(w)
-        shares = [weight / total_w for weight in w]
-        pair_sum = sum(shares[i] * shares[j]
-                       for i in range(len(shares)) for j in range(i + 1, len(shares)))
-        c = 2.0 * total_w * pair_sum
+    c = total_w - sum(a*a for a in w) / total_w
+    if not math.isfinite(c) or c <= total_w * math.sqrt(sys.float_info.epsilon):
+        # C = sum(w_i * (1 - w_i / total_w)). For the largest weight,
+        # sum the other weights directly to avoid subtracting nearly equal floats.
+        # For every other weight, its share is at most one half.
+        largest_index = w.index(max(w))
+        other_weights = w[:largest_index] + w[largest_index + 1:]
+        c = (w[largest_index] / total_w) * math.fsum(other_weights)
+        c += math.fsum(weight * (1.0 - weight / total_w) for weight in other_weights)
     tau2 = max(0.0, (q-df)/c) if c > 0 else 0.0
     if model == "random_pm":
         import numpy as np
