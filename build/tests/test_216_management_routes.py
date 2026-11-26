@@ -457,6 +457,55 @@ class ManagementRoutesTests(unittest.TestCase):
         repeat = self.client.post(repair_route, headers=owner_headers)
         self.assertEqual(repeat.status_code, 409, repeat.text)
 
+    def test_open_restores_only_after_a_registered_library_is_returned(self):
+        from coscreen import db, tasks
+        from coscreen.models import Article
+
+        headers = self._auth("p18owner")
+        created = self.client.post("/api/tasks", json={"name": "Missing personal library"},
+                                   headers=headers)
+        created.raise_for_status()
+        task_id = created.json()["task_id"]
+        info = tasks.find_task(task_id, self.main_mod.DATA_DIR)
+        owner_db = info.dir / "p18owner.db"
+        self.assertEqual(self._protocol(info.dir / "collaboration.db")["coverage_state"],
+                         "new_covered")
+        db.upsert_articles(owner_db, [Article(ITEM, title="Personal screening")], [])
+        db.save_decision(owner_db, ITEM, "include", notes="Existing screening decision")
+
+        cases = ((task_id, "p18owner", owner_db),
+                 (self.task_id, "p18membera", self.user_db["p18membera"]))
+        for task, username, path in cases:
+            with self.subTest(username=username):
+                before = db.get_decision(path, ITEM)
+                saved = path.with_suffix(".saved")
+                path.rename(saved)
+                route = f"/api/tasks/{task}/articles"
+                try:
+                    opened = self.client.get(route, headers=self._auth(username))
+                    self.assertEqual(opened.status_code, 503, opened.text)
+                    self.assertEqual(opened.json()["detail"]["error_code"], "screening_library_missing")
+                    self.assertFalse(path.exists())
+                    if username != "p18owner":
+                        queue = self.client.get(f"/api/tasks/{task}/work-queue/screen",
+                                                headers=self._auth(username))
+                        self.assertEqual(queue.status_code, 503, queue.text)
+                        self.assertFalse(path.exists())
+                finally:
+                    saved.replace(path)
+                opened = self.client.get(route, headers=self._auth(username))
+                self.assertEqual(opened.status_code, 200, opened.text)
+                self.assertEqual(db.get_decision(path, ITEM), before)
+
+        invitation = self.client.post(f"/api/tasks/{task_id}/collaboration/invite", headers=headers,
+                                      json={"username": "p18membere", "role": "coder"})
+        self.assertEqual(invitation.status_code, 201, invitation.text)
+        pending_path = info.dir / "p18membere.db"
+        self.assertFalse(pending_path.exists())
+        opened = self.client.get(f"/api/tasks/{task_id}/articles", headers=self._auth("p18membere"))
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertTrue(pending_path.is_file())
+
     def test_fresh_create_and_legacy_import_provenance(self):
         # (a) 夹具任务由真实 create_task 建立：协议行=显式登记的 fresh 来源。
         self.assertIsNotNone(self.created_protocol)

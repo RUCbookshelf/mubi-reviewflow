@@ -1730,23 +1730,49 @@ def _task_or_404(task_id: str) -> tasks_mod.TaskInfo:
     return info
 
 
-def _guard_missing_team_owner_library(info: tasks_mod.TaskInfo, slug: str) -> None:
-    """Require restoration of a missing catalog for an established team."""
+def _guard_missing_screening_library(info: tasks_mod.TaskInfo, screener: str, slug: str) -> None:
+    """Require the original library when independent task records establish its identity."""
+    from contextlib import closing
+
+    from coscreen.team_terminal_registry import (
+        TerminalRegistryPayloadInvalid,
+        TerminalRegistryUnavailable,
+        active_source_on,
+        read_task_discovery_header_on,
+    )
+
     store = _collaboration_store(info)
     try:
         owner = collaboration_mod.get_owner(store, task_id=info.task_id)
-        if owner is None or tasks_mod.slugify_screener(owner["owner_username"]).casefold() != slug.casefold():
+        if owner is None:
             return
-        if not collaboration_mod.has_non_owner_grants(
-                store, task_id=info.task_id, owner_user_id=owner["owner_user_id"]):
+        owner_id = owner["owner_user_id"]
+        is_owner = tasks_mod.slugify_screener(owner["owner_username"]).casefold() == slug.casefold()
+        account = None if is_owner else auth.get_user(screener)
+        with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            recorded = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_task_protocol'"
+            ).fetchone()
+            header = read_task_discovery_header_on(conn, task_id=info.task_id) if recorded else None
+            if header is not None and header.binding.owner_user_id != owner_id:
+                raise collaboration_mod.OwnerUnavailableError("protocol and task owner disagree")
+            registered = header is not None and (is_owner or (
+                account is not None and active_source_on(
+                    conn, task_instance_id=header.binding.task_instance_id,
+                    source_user_id=account["id"]) is not None))
+        if not registered and not (is_owner and collaboration_mod.has_non_owner_grants(
+                store, task_id=info.task_id, owner_user_id=owner_id)):
             return
     except collaboration_mod.CollaborationStoreCorruptError:
         raise
-    except collaboration_mod.OwnerUnavailableError as exc:
+    except (collaboration_mod.OwnerUnavailableError, TerminalRegistryPayloadInvalid,
+            TerminalRegistryUnavailable) as exc:
         raise HTTPException(503, "任务属主状态暂时无法确认，请稍后重试。") from exc
     raise HTTPException(503, {
-        "error_code": "team_owner_library_missing",
-        "message": "团队负责人的资料库缺失。请恢复原库后重试。",
+        "error_code": "screening_library_missing",
+        "message": "资料库缺失。请恢复原库后重试。",
     })
 
 
@@ -1785,7 +1811,7 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
     if ensure:
         try:
             if not db.exists():
-                _guard_missing_team_owner_library(info, slug)
+                _guard_missing_screening_library(info, screener, slug)
             db_mod.init_db(db)  # 幂等：确保表齐全（首次使用即建库）
         except sqlite3.ProgrammingError:
             raise  # 调用写法缺陷不伪装成库不可用（tables_api 复审 #05 先例）
@@ -4421,6 +4447,7 @@ def list_articles(
                     sync_shared_articles(
                         info.dir, owner_username=owner["owner_username"],
                         member_username=user["username"],
+                        initialize_member=lambda: _screener_db(info, user["username"]),
                     )
                 except ReservedScreenerCollisionError:
                     # r6 #29：升级前已存在的撞名授权成员收敛为 409 撞名改名指引

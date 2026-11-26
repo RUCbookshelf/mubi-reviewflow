@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -96,12 +97,14 @@ def _read_owner_articles(path: Path) -> list[tuple]:
 def sync_shared_articles(
     task_dir: str | Path, *, owner_username: str, member_username: str,
     catalog_revision: int | None = None,
+    initialize_member: Callable[[], Path] | None = None,
 ) -> int:
     """Upsert only the owner's article rows into a member DB; return rows synced.
 
     The caller must pass server-verified task owner/member identities after its
     collaboration authorization check. Member-only articles and every decision,
-    full-text, and coding table remain untouched.
+    full-text, and coding table remain untouched. Server callers supply their
+    library initializer so a missing registered library cannot be replaced.
     """
     owner_db = _user_db_path(task_dir, owner_username)
     member_db = _user_db_path(task_dir, member_username)
@@ -121,7 +124,10 @@ def sync_shared_articles(
     # 按原样上抛，调用方既有 409/400 语义不变。
     try:
         if not member_db.is_file():
-            db_mod.init_db(member_db)
+            if initialize_member is None:
+                db_mod.init_db(member_db)
+            else:
+                initialize_member()
         import_store.migrate(member_db)
 
         owner_identity = owner_db.name
