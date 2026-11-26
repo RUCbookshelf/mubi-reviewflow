@@ -599,6 +599,7 @@ class TestB08N5DateWindowDisclosureBackend(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 EMAPPER_DRIVER = r"""
+globalThis.window = globalThis;
 __byId['rfLivingReviewPanel'] = new El('section');
 __docQ['.page[data-p="analysis"] .an-workspace'] = new El('div');
 loadModule('evidence_mapper.js');
@@ -880,8 +881,8 @@ class TestVersionTokenBump(unittest.TestCase):
     ASSETS = {
         "analysis_grade.js": "20261112-ui-polish",
         "protocol_designer.js": "20261112-ui-polish",
-        "evidence_mapper.js": "20261030-r8fl5",
-        "import_export_workspace.js": "20261101-r10u2",
+        "evidence_mapper.js": "20261126-snapshot-r2",
+        "import_export_workspace.js": "20261126-irl-corrections-r2",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",
         "analysis_subgroup_random.js": "20261030-r8fl5",
