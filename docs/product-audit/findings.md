@@ -382,4 +382,10 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 
 - `v2.0.0` 至 `v2.1.5` 的 15 个发布标签逐一测试原目录升级。14 个标签成功建立旧版合成团队库并完整回读账号、成员、初复筛决定、RIS 原件和 PDF。升级后负责人首次写入复筛时需要显式设置业务角色，14 个团队的角色更新均返回 503 `team.flow.unavailable`，内层为 `task_not_registered`。从 `v2.1.5` 升至目录锁引入前的 `1d79472` 也复现。15 个用例的合成目录已回收。矩阵 `D:/rf-audit-validation-20261126/audit-release-upgrades-daa8e60-full/matrix.json`，对照 `D:/rf-audit-validation-20261126/audit-release-upgrade-1d79472-role-baseline/matrix.json`。
 - `v2.0.2` 在该标签自身的 RIS 导入阶段即返回 500。隔离重跑定位到 `AttributeError: 'Article' object has no attribute 'is_duplicate_of'`，该标签尚需独立验证既有数据目录升级。复现 `D:/rf-audit-validation-20261126/audit-release-upgrade-daa8e60-v2.0.2-retry/matrix.json`。
-- 写窗口的 `build_keyed_read_plan` 在缺少协议登记时停止。`adopt_team_protocol_on` 从已打开的窗口读取 `inputs.plan.binding`，当前生产入口未调用它，单元测试通过替换窗口提供绑定。旧数据需在正常写窗口前完成身份核对和初始绑定，并如实保留历史覆盖未知的状态。诊断证据 `D:/rf-audit-validation-20261126/audit-release-upgrades-daa8e60-diagnose/`。修复及写入回归仍待完成。
+- 在 `daa8e60` 上，写窗口的 `build_keyed_read_plan` 在缺少协议登记时停止。`adopt_team_protocol_on` 从已打开的窗口读取 `inputs.plan.binding`，当时的生产入口未调用它，单元测试通过替换窗口提供绑定。旧数据需在正常写窗口前完成身份核对和初始绑定，并如实保留历史覆盖未知的状态。诊断证据 `D:/rf-audit-validation-20261126/audit-release-upgrades-daa8e60-diagnose/`。
+
+### 旧团队登记与写入恢复
+
+- `734bf1a` 将已有的协作维修接口接入旧库登记。任务负责人完成库身份核对、成员设置表回填和协议登记后可保存业务角色。成员库或历史来源尚不能核实时保留待验证状态，并返回待处理成员。由负责人再次确认且来源、角色齐全时登记前向覆盖，证据仍标记既往历史未知。负责人尚未配置角色时，名册变化可继续进行，但不得由缺少负责人的名册记录一致决定。
+- 14 个标签分别以自身创建团队任务，升级后保留账号、名单、初复筛决定和 RIS/PDF，成功登记、配置角色、导入新文献并保存两阶段决定，重启后读回结果。`v2.0.2` 自身新导入的异常仍可复现。另以 `v2.0.1` 建立研究库，实测 `v2.0.2` 能打开原目录后再升至 `734bf1a`，同一流程通过。两组均完成本地 SQLite 快速检查与临时目录回收。证据 `D:/rf-audit-validation-20261126/audit-legacy-team-repair-matrix/` 和 `D:/rf-audit-validation-20261126/audit-legacy-team-repair-existing-v202/`。
+- 31 项定向测试通过，含缺失成员库不自动创建、恢复成员库后沿用同一任务实例、无权限成员拒绝、缺失旧设置表回填和损坏库隔离。`1360dd6` 的八步验证已通过，含 5,056 Python 项、1,939 子用例和 174 Node 项。当前修补提交的全量验证已在 Python 3.12 环境启动。应用界面的负责人维护入口和实际研究库迁移仍待验收。
