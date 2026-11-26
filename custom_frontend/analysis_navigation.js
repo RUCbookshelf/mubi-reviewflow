@@ -201,7 +201,7 @@
   const head=h('header',{class:'an-analysis-header'});
   const title=h('h3',{text:T('合并分析')});
   const status=h('span',{id:'anRunStatus',class:'an-run-state','role':'status',text:T('未运行')});
-  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'),$id('anReproduction'));
+  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'),$id('anReproduction'),$id('anRunHistory'));
   const exportTrigger=button('anExportMenuButton','导出','btn an-export-button');
   const exportPopover=h('div',{id:'anExportMenu',class:'an-export-menu',hidden:true});
   exportTrigger.setAttribute('aria-expanded','false'); exportTrigger.setAttribute('aria-controls',exportPopover.id);

@@ -19,15 +19,16 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from coscreen import db
-from coscreen.analysis_storage import load_analysis_run
+from coscreen import db, review_workflow
+from coscreen.analysis_storage import list_analysis_runs, load_analysis_run
 from coscreen.reproduction import (
     ReproductionError,
     ReproductionTooLarge,
@@ -85,6 +86,22 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
                                  task_or_404: Callable[[str], Any],
                                  screener_db: Callable[[Any, str], Any]) -> None:
     """在 ``app`` 上注册复算预览与下载端点（只读）。"""
+
+    @app.get("/api/tasks/{task_id}/analysis/runs")
+    def analysis_run_history(task_id: str, response: Response,
+                             limit: int = Query(default=20, ge=1, le=50),
+                             before: int | None = Query(default=None, gt=0, le=2**63 - 1),
+                             user: dict = Depends(require_user)) -> dict:
+        """List saved runs from the same user library used by replay."""
+        response.headers["Cache-Control"] = "no-store"
+        path = screener_db(task_or_404(task_id), user["username"], ensure=False)
+        try:
+            if path.is_file():
+                with closing(review_workflow.connect(path, read_only=True)) as conn:
+                    return list_analysis_runs(conn, limit, before)
+        except (sqlite3.DatabaseError, OSError) as exc:
+            raise _error(503, "analysis_run_history_unavailable", "Analysis history is unavailable") from exc
+        return {"runs": [], "next_before": None}
 
     @app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction")
     def analysis_run_reproduction(task_id: str, run_id: str, language: str = "r",

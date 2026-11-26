@@ -92,6 +92,7 @@ class RunReviewBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
     verdict: str = Field(min_length=1, max_length=32)
     note: str | None = Field(default=None, max_length=2000)
+    expected_marked_at: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 def _error(status: int, code: str, params: dict | None = None) -> HTTPException:
@@ -715,8 +716,17 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             raise _error(409, 'task_read_only', {})
         note = (body.note or '').strip() or '人工确认（未附说明）'
         actor_id = str(user['user_id'])
-        request_sha = corrections.canonical_request(
-            {'run_id': run_id, 'verdict': body.verdict, 'note': note})
+        request = {'run_id': run_id, 'verdict': body.verdict, 'note': note}
+        if body.expected_marked_at is not None:
+            request['expected_marked_at'] = body.expected_marked_at
+        request_sha = corrections.canonical_request(request)
+
+        def check_marker(previous):
+            if body.expected_marked_at is not None and (
+                previous is None or previous['marked_at'] != body.expected_marked_at
+            ):
+                raise _error(409, 'stale_preview', {'run_id': run_id})
+
         if not ctx.can_manage:
             # D1-87 成员路径：只处理调用者自己库里的运行（共享运行在属主库 → 403）。
             actor_db = Path(ctx.actor_db)
@@ -740,9 +750,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 with closing(workflow.connect(actor_db)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
                     previous = conn.execute(
-                        'SELECT status,reason,cleared_at,cleared_by FROM '
+                        'SELECT status,reason,cleared_at,cleared_by,marked_at FROM '
                         'analysis_run_review_status WHERE run_id=?',
                         (run_id,)).fetchone()
+                    check_marker(previous)
                     already_current = (previous is not None
                                        and previous[0] == 'current'
                                        and (previous[2] or '') != '')
@@ -806,8 +817,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 with closing(workflow.connect(path)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
                     previous = conn.execute(
-                        'SELECT status,reason,cleared_at FROM analysis_run_review_status '
+                        'SELECT status,reason,cleared_at,marked_at FROM analysis_run_review_status '
                         'WHERE run_id=?', (run_id,)).fetchone()
+                    check_marker(previous)
                     already_current = (previous is not None
                                        and previous[0] == 'current'
                                        and (previous[2] or '') != '')

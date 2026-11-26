@@ -6808,6 +6808,19 @@
         "additionalProperties": false,
         "description": "运行复核确认（B3b-1）：``verdict`` 目前只支持 ``still_valid``。\n\n缺省说明文本如实写「人工确认（未附说明）」——不伪造成本轮说明（D1-27 同\n口径）。``note`` 为空/纯空白也归入「未附说明」。",
         "properties": {
+          "expected_marked_at": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Marked At"
+          },
           "note": {
             "anyOf": [
               {
@@ -19971,6 +19984,92 @@
       }
     },
     "/api/tasks/{task_id}/analysis/runs": {
+      "get": {
+        "description": "List saved runs from the same user library used by replay.",
+        "operationId": "analysis_run_history_api_tasks__task_id__analysis_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9223372036854775807,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Analysis Run History Api Tasks  Task Id  Analysis Runs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Analysis Run History"
+      },
       "post": {
         "description": "Explicitly persist a synthesis; legacy GET remains recalculation-only.",
         "operationId": "analysis_create_run_api_tasks__task_id__analysis_runs_post",

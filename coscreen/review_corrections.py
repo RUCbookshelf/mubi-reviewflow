@@ -4033,7 +4033,7 @@ def _mark_runs_requires_review(conn, run_ids: list[str], *, operation_id: str,
                                reason: str) -> int:
     """在运行所在库把命中运行标 ``requires_review``（不改依赖行、不动运行）。
 
-    已有 ``requires_review`` 的行不重复刷新时间戳（幂等）。返回本次标记数。
+    同一更正命令重放不刷新标记。新的更正应使打开的旧复核失效。
     """
     if not run_ids or not workflow.has_table(conn, 'analysis_run_review_status'):
         return 0
@@ -4041,9 +4041,9 @@ def _mark_runs_requires_review(conn, run_ids: list[str], *, operation_id: str,
     marked = 0
     for run_id in sorted(set(run_ids)):
         existing = conn.execute(
-            'SELECT status FROM analysis_run_review_status WHERE run_id=?',
+            'SELECT operation_id FROM analysis_run_review_status WHERE run_id=?',
             (run_id,)).fetchone()
-        if existing is not None and existing[0] == 'requires_review':
+        if operation_id and existing is not None and existing[0] == operation_id:
             continue
         conn.execute(
             '''INSERT INTO analysis_run_review_status(

@@ -1693,7 +1693,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <button class="btn b-inc" id="anSynthesize">运行合并分析</button><button class="btn b-out" id="anLeaveOneOut">留一法分析</button><button class="btn b-out" id="anInfluenceRun">研究影响诊断</button><button class="btn b-out" id="anExport">导出效应量 CSV</button><button class="btn b-out" id="anForestExport" disabled>导出森林图 SVG</button></div>
     <div id="anSynthesisOverview" class="an-synthesis-overview" aria-live="polite" hidden></div>
     <p class="hint">这些模型仅供选择。请核对 Harrer 等（2022）《Doing Meta-Analysis with R》§§4.1.2.1–2，102–104 页的原文，并引用实际使用的模型、方差估计和区间方法。</p>
-    <div class="row"><button class="btn b-out" id="anReproduction" type="button" disabled>代码与 R 复算</button><button class="btn b-out" id="anReportDocx" disabled>导出 Word 报告</button><button class="btn b-out" id="anReportPptx" disabled>导出 PowerPoint 报告</button><button class="btn b-out" id="anReportTex" disabled>导出 LaTeX 报告</button><button class="btn b-out" id="anSynthesisCsv" disabled>导出合并分析审计 CSV</button><span class="hint">.tex 文件需用 XeLaTeX 和 ctex 宏包编译。</span></div>
+    <div class="row"><button class="btn b-out" id="anReproduction" type="button" disabled>代码与 R 复算</button><button class="btn b-out" id="anRunHistory" type="button">历史运行</button><button class="btn b-out" id="anReportDocx" disabled>导出 Word 报告</button><button class="btn b-out" id="anReportPptx" disabled>导出 PowerPoint 报告</button><button class="btn b-out" id="anReportTex" disabled>导出 LaTeX 报告</button><button class="btn b-out" id="anSynthesisCsv" disabled>导出合并分析审计 CSV</button><span class="hint">.tex 文件需用 XeLaTeX 和 ctex 宏包编译。</span></div>
     <p class="hint">报告使用当前选中的研究结果和模型设置。发表前请核对来源定位，并引用所用方法和研究报告。</p>
     <div class="row"><button class="btn b-out" id="anCompareEstimators">比较 DL、PM 和 REML</button>
       <button class="btn b-out" id="anTauProfileRun" type="button">计算 τ² 的 95% REML 轮廓区间</button></div>
@@ -10357,11 +10357,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_intervals.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_paired_interval.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_nnt.js?v=20260929-ui3"></script>
-<link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl">
+<link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl-r4">
 <link rel="stylesheet" href="./review_corrections.css?v=20261126-irl-status-r2">
 <link rel="stylesheet" href="./analysis_study_graph.css?v=20261126-irl-graph">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261126-irl-r2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261126-irl-r4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_report_export.js?v=20261126-irl-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_estimator_sensitivity.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_sensitivity_view.js?v=2.1.4-r4"></script>
@@ -10374,7 +10374,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_likelihood_ratios.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_exploratory_lr.js?v=20261030-r8fl4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>

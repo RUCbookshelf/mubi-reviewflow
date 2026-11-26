@@ -474,6 +474,36 @@ def _record_run_dependencies(conn: sqlite3.Connection, run_id: str,
              effect.get("effect_version_id")))
 
 
+def list_analysis_runs(conn: sqlite3.Connection, limit: int, before: int | None) -> dict:
+    """Browse the append-only run table without loading frozen inputs and results."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_runs'"
+    ).fetchone() is None:
+        return {"runs": [], "next_before": None}
+    if before is None:
+        rows = conn.execute(
+            "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+            "ORDER BY rowid DESC LIMIT ?", (limit + 1,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+            "WHERE rowid < ? ORDER BY rowid DESC LIMIT ?", (before, limit + 1),
+        ).fetchall()
+    runs = []
+    for _, run_id, created_at, raw_spec in rows[:limit]:
+        try:
+            spec = json.loads(raw_spec)
+        except (TypeError, ValueError, RecursionError):
+            spec = None
+        fields = ("comparison", "outcome", "timepoint", "model", "model_scope", "analysis_type")
+        summary = {name: spec[name] for name in fields
+                   if isinstance(spec, dict) and isinstance(spec.get(name), str)}
+        runs.append({"run_id": run_id, "created_at": created_at, "analysis": summary,
+                     **_run_review_status(conn, run_id)})
+    return {"runs": runs, "next_before": rows[limit - 1][0] if len(rows) > limit else None}
+
+
 def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
     row = conn.execute(
         "SELECT run_id,created_at,specification_json,input_snapshot_json,result_json,software_version "

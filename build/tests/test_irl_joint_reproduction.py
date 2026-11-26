@@ -168,6 +168,60 @@ class JointReproductionTests(Base):
                 if key not in REVIEW_KEYS}
 
     # -- 1. 端点联验 ------------------------------------------------------
+    def test_history_pages_saved_runs_without_returning_frozen_inputs(self):
+        _, base, _ = self._task_with_effects("saved run history")
+        _, other_base, _ = self._task_with_effects("separate run history")
+        old = self._create_run(base)
+        latest = self._create_run(base)
+        other = self._create_run(other_base)
+        self._touch_run(base, "history-mark")
+        first = self.client.get(base + "/analysis/runs", headers=self.headers,
+                                params={"limit": 1})
+        self.assertEqual(first.status_code, 200, first.text)
+        page = first.json()
+        self.assertEqual([item["run_id"] for item in page["runs"]], [latest])
+        item = page["runs"][0]
+        self.assertEqual(item["review_status"], "requires_review")
+        self.assertEqual(item["analysis"]["outcome"], SPEC["outcome"])
+        self.assertNotIn("input_snapshot", item)
+        self.assertNotIn("result", item)
+        self.assertIsNotNone(page["next_before"])
+        self._create_run(base)  # Concurrent inserts cannot shift the next page.
+        second = self.client.get(base + "/analysis/runs", headers=self.headers,
+                                 params={"limit": 1, "before": page["next_before"]})
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual([item["run_id"] for item in second.json()["runs"]], [old])
+        self.assertIsNone(second.json()["next_before"])
+        other_page = self.client.get(other_base + "/analysis/runs", headers=self.headers)
+        self.assertEqual([item["run_id"] for item in other_page.json()["runs"]], [other])
+
+    def test_confirmation_requires_the_review_marker_that_was_read(self):
+        _, base, _ = self._task_with_effects("stale run review")
+        run_id = self._create_run(base)
+        self._touch_run(base, "first-review-marker")
+        before = self._preview(base, run_id).json()
+        self.set_retrieval(base, "R2", "retrieved", "second-review-marker")
+        after = self._preview(base, run_id).json()
+        self.assertNotEqual(before["review_marked_at"], after["review_marked_at"])
+
+        def confirm(preview):
+            return self.client.post(
+                f"{base}/review-corrections/runs/{run_id}/review",
+                headers={**self.headers, "Idempotency-Key": "versioned-review"},
+                json={"verdict": "still_valid", "note": "Checked the affected sources",
+                      "expected_marked_at": preview["review_marked_at"]})
+
+        stale = confirm(before)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["code"], "stale_preview")
+        self.assertEqual(self._preview(base, run_id).json()["review_status"], "requires_review")
+        accepted = confirm(after)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json(), confirm(after).json())
+        final = self._preview(base, run_id).json()
+        self.assertEqual(final["review_status"], "current")
+        self.assertEqual(final["snapshot_hash"], before["snapshot_hash"])
+
     def test_replay_survives_marking_and_clears_after_confirm(self):
         task_id, base, db = self._task_with_effects("joint-endpoints")
         run_id = self._create_run(base)
