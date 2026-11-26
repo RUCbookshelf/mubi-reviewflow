@@ -35,6 +35,8 @@
     '#rfSearchStrategy .rf-strategy-card{margin:8px 0;padding:12px;background:var(--bg);min-width:0;overflow-wrap:anywhere}',
     '#rfSearchStrategy .rf-strategy-card:hover{box-shadow:none}',
     '#rfSearchStrategy .rf-strategy-card pre{margin:8px 0;font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere}',
+    '#rfSearchStrategy .rf-quality-issues{padding-inline-start:1.25rem}',
+    '#rfSearchStrategy .rf-quality-issues summary{cursor:pointer}',
     '#rfSearchStrategy .input[type=checkbox]{width:auto;accent-color:var(--primary)}',
     '#rfSearchStrategy .rf-strategy-tabs{gap:4px;padding-bottom:8px;border-bottom:1px solid var(--border)}',
     '#rfSearchStrategy .rf-strategy-tabs>.btn{border-color:transparent;color:var(--muted);min-height:34px;white-space:normal;transition:background-color 140ms ease,color 140ms ease}',
@@ -54,7 +56,8 @@
   const controls = el('div', { class: 'row rf-strategy-tabs' });
   const builderTab = button('search_strategy.builder', () => show('builder'), { 'aria-pressed': 'true' });
   const libraryTab = button('search_strategy.library', () => show('library'), { 'aria-pressed': 'false' });
-  controls.append(builderTab, libraryTab);
+  const qualityTab = button('search_quality.entry', () => show('quality'), { 'aria-pressed': 'false' });
+  controls.append(builderTab, libraryTab, qualityTab);
   content.append(controls, notice, panel);
   box.append(toggle, content);
 
@@ -118,15 +121,51 @@
     if (!state.listing) await run(load, s => show(s.tab));
   }
 
-  function show(tab) {
+  function show(tab, querySource) {
     const s = state;
     if (!s?.listing || !s.timeline) return;
     s.tab = tab;
     builderTab.setAttribute('aria-pressed', String(tab === 'builder'));
     libraryTab.setAttribute('aria-pressed', String(tab === 'library'));
+    qualityTab.setAttribute('aria-pressed', String(tab === 'quality'));
     notice.textContent = '';
     if (tab === 'builder') renderBuilder(s);
+    else if (tab === 'quality') renderQuality(s, querySource);
     else renderLibrary(s);
+  }
+
+  function renderQuality(s, querySource) {
+    panel.replaceChildren();
+    if (querySource) s.qualityLint = { query: querySource.query_text, dialect: querySource.database, focus: true };
+    if (!s.qualityCapabilities) {
+      panel.append(hint('search_quality.loading'));
+      run(async active => {
+        try { return await ask(active, '/quality/capabilities'); }
+        catch (error) {
+          if (error.status === 404) return { actions: { read: false } };
+          throw error;
+        } finally {
+          if (state === active) panel.replaceChildren();
+        }
+      }, (active, capabilities) => {
+        active.qualityCapabilities = capabilities;
+        renderQuality(active);
+      });
+      return;
+    }
+    if (!s.qualityCapabilities.actions?.read || !s.qualityCapabilities.modules?.m3_query_lint) {
+      panel.append(hint('search_quality.unavailable'));
+      return;
+    }
+    s.qualityLint ||= {};
+    window.RFSearchQualityLint.render(panel, {
+      dialects: s.qualityCapabilities.dialects,
+      draft: s.qualityLint,
+      strategies: s.listing.strategies,
+      databaseLabel: dbKey,
+      check: (body, done) => run(active => ask(active, '/quality/lint', 'POST', body), done),
+      copyDraft: (query, done) => run(() => navigator.clipboard.writeText(query), done),
+    });
   }
 
   function externalLink(url, label = 'search_strategy.open_db') {
@@ -263,7 +302,8 @@
         s.listing.can_manage ? check : null, tr('h4', dbKey(entry.database)),
         entry.degraded ? tr('span', 'search_strategy.degraded', undefined, { class: 'chip' }) : null),
         text('pre', entry.query_text), entry.syntax_note ? text('p', entry.syntax_note, { class: 'hint' }) : null,
-        warnings(entry.warnings), row(copy(entry.query_text), externalLink(entry.url), canPreview ? previewButton : null),
+        warnings(entry.warnings), row(copy(entry.query_text), externalLink(entry.url), canPreview ? previewButton : null,
+          button('search_quality.lint', () => show('quality', entry))),
         preview?.status === 'counted' ? hint('search_strategy.preview_count', { n: preview.count })
           : preview ? hint('search_strategy.preview_' + preview.hint)
             : canPreview ? null : hint('search_strategy.preview_run_in_database')));
@@ -377,7 +417,8 @@
       const path = '/strategies/' + strategy.id;
       const evidence = strategy.hit_count == null ? null : hint('search_strategy.evidence_count',
         { n: strategy.hit_count, source: T('search_strategy.hit_' + strategy.hit_source) });
-      const ops = row(copy(strategy.query_text), externalLink(strategy.url));
+      const ops = row(copy(strategy.query_text), externalLink(strategy.url),
+        button('search_quality.lint', () => show('quality', strategy)));
       if (s.listing.can_manage) {
         ops.append(button(strategy.subscribe ? 'search_strategy.unsubscribe' : 'search_strategy.subscribe',
           () => mutate(path + '/subscribe', 'PUT', { subscribe: !strategy.subscribe })),
