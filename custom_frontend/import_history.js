@@ -28,6 +28,7 @@
   first.disabled=offset===0;next.disabled=nextOffset==null;
   first.addEventListener('click',()=>{offset=0;load();});
   next.addEventListener('click',()=>{offset=nextOffset;load();});
+  footer.append(first,next);
   body.append(footer);
  }
 
