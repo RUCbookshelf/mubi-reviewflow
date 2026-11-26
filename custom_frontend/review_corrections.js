@@ -1,0 +1,557 @@
+/* The server determines correction eligibility and the effects of each command. */
+(() => {
+  'use strict';
+
+  const t = (key, ...args) => T('import_correction.' + key, ...args);
+  const enc = encodeURIComponent;
+  const code = error => error.code || error.errorCode;
+  const purgeKinds = new Set(['purge_original', 'purge_withdrawn']);
+  const countDispositions = [
+    'import_error_outside_scope', 'eligible_search_removed_before_screening',
+    'correction_after_screening',
+  ];
+  const label = (key = '') => {
+    const translation = t(key);
+    return translation === 'import_correction.' + key ? String(key).replaceAll('_', ' ').replaceAll('.', ' · ') : translation;
+  };
+  const button = (text, onclick, primary = false) => el('button', {
+    type: 'button', class: 'btn ' + (primary ? 'b-inc' : 'b-out'), text, onclick,
+  });
+  const note = text => el('p', {class: 'hint', text});
+  const option = (value, text = label(value)) => el('option', {value, text});
+  const query = values => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(values)) if (value) params.set(key, value);
+    return '?' + params.toString();
+  };
+
+  let active;
+  function open(batchId, trigger) {
+    if (!S.task || active) return;
+    const taskId = S.task.task_id;
+    const screener = S.screener;
+    const task = taskApi();
+    const apiRoot = task + '/review-corrections';
+    const abort = new AbortController();
+    const session = {abort};
+    active = session;
+    const current = () => dialog.open && active === session && S.task?.task_id === taskId && S.screener === screener;
+    const get = (path, options) => api(path, {signal: abort.signal, ...options});
+    const head = el('header', {class: 'correction-heading'});
+    const heading = el('h2', {id: 'correction-heading', text: t(batchId ? 'open' : 'history')});
+    const close = button(T('关闭'), () => dialog.close());
+    const nav = el('div', {class: 'row'});
+    const feedback = el('p', {class: 'correction-feedback', role: 'status'});
+    const body = el('div', {class: 'correction-content'});
+    const dialog = el('dialog', {class: 'import-corrections-dialog', 'aria-labelledby': heading.id});
+    head.append(heading, close);
+    dialog.append(head, nav, feedback, body);
+    dialog.addEventListener('close', () => {
+      abort.abort();
+      if (active === session) active = null;
+      dialog.remove();
+      if (trigger?.isConnected) trigger.focus();
+      else document.querySelector('.import-history .correction-history-button')?.focus();
+    }, {once: true});
+    session.close = () => dialog.close();
+    document.body.append(dialog);
+    dialog.showModal();
+
+    let capabilities;
+    let section = 0;
+    let writeInProgress = false;
+    const namesByReport = new Map();
+    const allowed = name => capabilities?.actions?.[name] === true;
+    const errors = {
+      stale_preview: 'preview_no_longer_valid', preview_expired: 'preview_no_longer_valid',
+      stale_context: 'preview_no_longer_valid', field_changed_since_preview: 'preview_no_longer_valid',
+      stale_cursor: 'list_changed',
+      forbidden: 'permission', task_read_only: 'read_only',
+    };
+    function showError(error) {
+      const known = errors[code(error)];
+      feedback.textContent = known ? t(known) : error.message || t('failed');
+    }
+
+    function startView() {
+      feedback.textContent = '';
+      body.replaceChildren();
+      const view = ++section;
+      return () => current() && section === view;
+    }
+
+    async function load() {
+      session.batchButton = batchId ? button(t('sources'), browse) : null;
+      session.historyButton = button(t('history'), () => history());
+      feedback.textContent = T('正在加载…');
+      try {
+        capabilities = await get(apiRoot + '/capabilities');
+        if (!current()) return;
+        if (session.batchButton && allowed('read_occurrences')) nav.append(session.batchButton);
+        if (allowed('read_operations')) nav.append(session.historyButton);
+        if (batchId && allowed('read_occurrences')) await browse();
+        else if (allowed('read_operations')) await history();
+        else feedback.textContent = t('permission');
+      } catch (error) {
+        if (!current()) return;
+        if (error.status === 404) feedback.textContent = t('unavailable');
+        else showError(error);
+      }
+    }
+
+    async function browse() {
+      const same = startView();
+      feedback.textContent = T('正在加载…');
+      const batchPath = task + '/import-batches/' + enc(batchId);
+      try {
+        const batch = await get(batchPath + '?limit=1');
+        if (!same()) return;
+        feedback.textContent = '';
+        sourceList(batchPath, batch, same);
+      } catch (error) {
+        if (same()) showError(error);
+      }
+    }
+
+    function sourceList(path, batch, same) {
+      const files = (batch.files || []).filter(file => file.file_id);
+      const file = el('select', {'aria-label': t('file')}, option('', t('all_files')));
+      for (const entry of files) file.append(option(entry.file_id, entry.filename));
+      const search = el('input', {type: 'search', class: 'input', 'aria-label': t('search'), placeholder: t('search')});
+      const filter = el('select', {'aria-label': t('status')}, option('', t('all_statuses')));
+      for (const status of ['active', 'confirmed_duplicate', 'staged', 'awaiting_identity_review', 'withdrawn', 'purged']) {
+        filter.append(option(status));
+      }
+      const form = el('form', {class: 'correction-filters'}, file, filter, search,
+        el('button', {type: 'submit', class: 'btn b-out', text: t('filter')}));
+      const list = el('ul', {class: 'correction-list'});
+      const status = el('p', {class: 'hint', role: 'status'});
+      const actions = el('div', {class: 'row correction-actions'});
+      const more = button(t('more'), () => fetchPage(cursor));
+      more.hidden = true;
+      const selected = new Set();
+      let params = {};
+      let cursor;
+      let version;
+      let request = 0;
+      let loading = false;
+      let loaded = false;
+
+      function showActions() {
+        actions.replaceChildren();
+        const writable = allowed('commit') && capabilities.context_version != null;
+        status.textContent = selected.size ? t('selected', selected.size) : '';
+        if (loading || !loaded) return;
+        function add(kind, scope, scopeLabel, actionLabel) {
+          if (writable && allowed('preview_' + kind)) {
+            actions.append(button(actionLabel || label(kind), () => command(kind, scope, scopeLabel)));
+          }
+        }
+        const filename = files.find(entry => entry.file_id === params.file_id)?.filename;
+        const scope = filename ? {file_ids: [params.file_id]} : {batch_id: batchId};
+        add('withdraw', scope, filename || t('whole_batch'), filename ? t('withdraw_file') : t('withdraw_batch'));
+        add('replace', scope, filename || t('whole_batch'));
+        if (filename && files.find(entry => entry.file_id === params.file_id)?.archive_state === 'available') {
+          add('purge_original', scope, filename);
+        }
+        if (filename) add('purge_withdrawn', scope, filename);
+        if (selected.size) {
+          const rowScope = {occurrence_ids: [...selected]};
+          add('withdraw', rowScope, t('selected', selected.size), t('withdraw_selected'));
+          add('replace', rowScope, t('selected', selected.size), t('replace_selected'));
+          add('purge_withdrawn', rowScope, t('selected', selected.size), t('purge_selected'));
+        }
+      }
+
+      async function fetchPage(after) {
+        const id = ++request;
+        loading = true;
+        if (!after) {
+          params = {file_id: file.value, q: search.value.trim(), disposition: filter.value};
+          selected.clear();
+          status.textContent = '';
+          loaded = false;
+          list.replaceChildren();
+          cursor = null;
+        }
+        feedback.textContent = T('正在加载…');
+        actions.replaceChildren();
+        more.disabled = true;
+        try {
+          const response = await get(path + '/occurrences' + query({...params, cursor: after, limit: 50}));
+          if (!same() || id !== request) return;
+          if (after && version !== response.context_version) {
+            await fetchPage();
+            if (same()) feedback.textContent = t('list_changed');
+            return;
+          }
+          version = response.context_version;
+          loaded = true;
+          cursor = response.next_cursor;
+          feedback.textContent = '';
+          for (const entry of response.items || []) {
+            const name = entry.title || entry.occurrence_id;
+            if (entry.report_id && entry.title) namesByReport.set(entry.report_id, entry.title);
+            const caption = el('span', {},
+              el('strong', {text: name}),
+              el('small', {text: [t('row', entry.row_index), label(entry.disposition),
+                files.find(f => f.file_id === entry.file_id)?.filename, entry.doi].filter(Boolean).join(' · ')}));
+            const row = el('li', {});
+            if (allowed('preview_withdraw') || allowed('preview_purge_withdrawn')) {
+              const checkbox = el('input', {type: 'checkbox'});
+              checkbox.addEventListener('change', () => {
+                if (checkbox.checked && selected.size >= 1000) {
+                  checkbox.checked = false;
+                  feedback.textContent = t('selection_limit');
+                  return;
+                }
+                if (checkbox.checked) selected.add(entry.occurrence_id);
+                else selected.delete(entry.occurrence_id);
+                showActions();
+              });
+              row.append(el('label', {}, checkbox, caption));
+            } else row.append(caption);
+            list.append(row);
+          }
+          if (!list.children.length) list.append(el('li', {text: t('no_sources')}));
+        } catch (error) {
+          if (!same() || id !== request) return;
+          if (after && code(error) === 'stale_cursor') {
+            await fetchPage();
+            if (same()) feedback.textContent = t('list_changed');
+            return;
+          }
+          showError(error);
+        } finally {
+          if (same() && id === request) {
+            loading = false;
+            more.disabled = false;
+            more.hidden = !cursor;
+            showActions();
+          }
+        }
+      }
+      form.addEventListener('submit', event => { event.preventDefault(); fetchPage(); });
+      file.addEventListener('change', () => fetchPage());
+      filter.addEventListener('change', () => fetchPage());
+      body.append(form, status, actions, list, more);
+      fetchPage();
+    }
+
+    const pairs = entries => el('dl', {class: 'correction-facts'}, ...entries.flatMap(([key, value]) =>
+      [el('dt', {text: label(key)}), el('dd', {text: String(value)})]));
+    function effects(items) {
+      return items.map(item => el('li', {},
+        el('strong', {text: label(item.effect)}),
+        el('span', {text: [label(item.object_kind), item.label || item.object_id].filter(Boolean).join(' · ')})));
+    }
+
+    function command(kind, scope, scopeLabel) {
+      if (!allowed('preview_' + kind) || !allowed('commit') || capabilities.context_version == null) return;
+      const same = startView();
+      const destructive = purgeKinds.has(kind);
+      const removesSources = kind === 'withdraw' || kind === 'replace';
+      const reason = el('textarea', {class: 'ta', rows: '2', maxlength: '2000'});
+      const editor = el('div', {class: 'correction-editor'});
+      const resolutions = new Map();
+      let preview;
+      let idempotencyKey;
+      let uncertain = false;
+      let busy = false;
+      const outcome = el('div', {class: 'correction-outcome'});
+      const count = el('select', {}, option('', t('select_count')),
+        ...countDispositions.map(value => option(value)));
+      const acknowledgement = el('input', {type: 'checkbox'});
+      const includeAttachments = el('input', {type: 'checkbox'});
+      const replacement = el('select', {}, option('', t('select_replacement')));
+      const replacementStatus = note('');
+      let replacementOffset = 0;
+      const loadReplacements = button(t('more'), fetchReplacementBatches);
+      if (kind === 'replace') {
+        editor.append(el('label', {}, el('span', {text: t('replacement_batch')}), replacement),
+          replacementStatus, loadReplacements);
+        fetchReplacementBatches();
+      }
+      if (removesSources) editor.append(el('label', {}, el('span', {text: t('prisma_count')}), count));
+      editor.append(el('label', {}, el('span', {text: t('reason')}), reason));
+      if (kind === 'purge_withdrawn') editor.append(el('label', {class: 'correction-check'},
+        includeAttachments, el('span', {text: t('include_attachments')})));
+      if (destructive) editor.append(el('label', {class: 'correction-check'},
+        acknowledgement, el('span', {text: t('irreversible')})));
+      const previewButton = button(t('preview'), refreshPreview, true);
+      body.append(el('h3', {text: label(kind)}), note(scopeLabel), editor, previewButton, outcome);
+
+      function setBusy(value) {
+        busy = writeInProgress = value;
+        close.disabled = value;
+        for (const control of nav.querySelectorAll('button')) control.disabled = value;
+        for (const control of editor.querySelectorAll('input, select, textarea')) control.disabled = value || uncertain;
+        previewButton.disabled = value || uncertain;
+      }
+
+      function resetOutcome() {
+        preview = null;
+        idempotencyKey = null;
+        feedback.textContent = '';
+        outcome.replaceChildren();
+      }
+      editor.addEventListener('input', resetOutcome);
+
+      async function fetchReplacementBatches() {
+        if (busy) return;
+        loadReplacements.disabled = true;
+        replacementStatus.textContent = T('正在加载…');
+        try {
+          const result = await get(task + '/import-batches?limit=100&offset=' + replacementOffset);
+          if (!same()) return;
+          for (const entry of result.batches || []) {
+            if (!entry.hold_for_replacement || entry.batch_id === batchId || entry.status !== 'held') continue;
+            const date = new Date(entry.created_at);
+            const names = (entry.files || []).map(file => file.filename).filter(Boolean).join(', ');
+            replacement.append(option(entry.batch_id, [names || entry.batch_id,
+              Number.isNaN(date.getTime()) ? '' : date.toLocaleString(RFLang.get())].filter(Boolean).join(' · ')));
+          }
+          replacementOffset = result.next_offset;
+          loadReplacements.hidden = replacementOffset == null;
+          replacementStatus.textContent = replacement.options.length > 1 ? '' : t('no_replacements');
+        } catch (error) {
+          if (same()) showError(error);
+        } finally {
+          loadReplacements.disabled = false;
+        }
+      }
+
+      async function refreshPreview() {
+        if (busy || uncertain) return;
+        if (destructive && !acknowledgement.checked) {
+          feedback.textContent = t('ack_required');
+          acknowledgement.focus();
+          return;
+        }
+        if (kind === 'replace' && !replacement.value) {
+          feedback.textContent = t('select_replacement');
+          replacement.focus();
+          return;
+        }
+        resetOutcome();
+        setBusy(true);
+        const options = {};
+        if (destructive) options.acknowledged = true;
+        if (kind === 'purge_withdrawn' && includeAttachments.checked) options.include_unreferenced_attachments = true;
+        if (kind === 'replace') options.replacement_batch_id = replacement.value;
+        if (removesSources && count.value) options.count_disposition = count.value;
+        if (removesSources && resolutions.size) options.report_resolutions = [...resolutions.values()];
+        try {
+          const response = await get(apiRoot + '/preview', {method: 'POST', body: {
+            kind, scope, reason: {code: count.value, note: reason.value.trim()}, options,
+          }});
+          if (!same()) return;
+          preview = response;
+          idempotencyKey = crypto.randomUUID();
+          renderPreview(response);
+        } catch (error) {
+          if (same()) showError(error);
+        } finally {
+          if (same()) setBusy(false);
+        }
+      }
+
+      function renderPreview(response) {
+        const resultHeading = el('h4', {text: t('preview'), tabindex: '-1'});
+        outcome.append(resultHeading, pairs(Object.entries(response.counts || {}).filter(([, value]) => value !== 0)));
+        const metricChanges = response.metric_changes;
+        outcome.append(el('h4', {text: t('prisma_count')}));
+        if (metricChanges?.length) {
+          outcome.append(el('ul', {class: 'correction-list'}, ...metricChanges.map(item =>
+            el('li', {text: [label(item.cell_id),
+              String(item.before ?? '—') + ' → ' + String(item.after ?? '—')].join(' · ')}))));
+        } else outcome.append(note(t(metricChanges == null ? 'metrics_unavailable' : 'metrics_unchanged')));
+
+        const reportLabels = new Map((response.effects || []).filter(item => item.object_kind === 'report' && item.label)
+          .map(item => [item.object_id, item.label]));
+        for (const issue of response.issues || []) {
+          const target = issue.params?.report_id;
+          const issueText = el('p', {text: label(issue.code)});
+          outcome.append(issueText);
+          if (removesSources && ['report_resolution_required', 'basis_required'].includes(issue.code) && target) {
+            const choice = el('select', {}, option('', t('select_report_action')),
+              option('retain_active'), option('archive_with_history'));
+            const basis = el('input', {type: 'text', class: 'input', maxlength: '1000', 'aria-label': t('basis')});
+            const basisLabel = el('label', {}, el('span', {text: t('basis')}), basis);
+            choice.value = resolutions.get(target)?.action || '';
+            basis.value = resolutions.get(target)?.basis || '';
+            const update = () => {
+              basisLabel.hidden = choice.value !== 'retain_active';
+              if (choice.value) resolutions.set(target, {report_id: target, action: choice.value, basis: basis.value.trim()});
+              else resolutions.delete(target);
+            };
+            choice.addEventListener('change', update);
+            basis.addEventListener('input', update);
+            update();
+            outcome.append(el('div', {class: 'correction-editor'},
+              el('label', {}, el('span', {text: reportLabels.get(target) || namesByReport.get(target) || target}), choice), basisLabel));
+          }
+        }
+
+        if (response.effects?.length) {
+          const details = el('details', {}, el('summary', {text: t('details', response.details_total)}));
+          const rows = el('ul', {class: 'correction-list'}, ...effects(response.effects));
+          details.append(rows);
+          if (response.details_truncated) details.append(note(t('details_truncated')));
+          let cursor = response.details_next_cursor;
+          if (cursor && allowed('read_preview_details')) {
+            const next = button(t('more'), async () => {
+              next.disabled = true;
+              try {
+                const page = await get(apiRoot + '/preview/' + enc(response.preview_id) + '/details' + query({cursor}));
+                if (!same() || preview !== response) return;
+                rows.append(...effects(page.items || []));
+                cursor = page.next_cursor;
+                next.hidden = !cursor;
+              } catch (error) {
+                if (same() && preview === response) showError(error);
+              } finally { next.disabled = false; }
+            });
+            details.append(next);
+          }
+          outcome.append(details);
+        }
+        if (response.can_commit && response.preview_id && response.context_version) {
+          outcome.append(button(t(destructive ? 'confirm_purge' : 'confirm'), event => commit(event.currentTarget), true));
+        } else outcome.append(note(t('blocked')));
+        resultHeading.focus();
+      }
+
+      async function commit(control) {
+        if (busy || !preview?.can_commit || !idempotencyKey) return;
+        feedback.textContent = '';
+        control.disabled = true;
+        setBusy(true);
+        try {
+          const receipt = await get(apiRoot + '/commit', {
+            method: 'POST', idempotencyKey,
+            body: {preview_id: preview.preview_id, context_version: preview.context_version},
+          });
+          if (!same()) return;
+          uncertain = false;
+          setBusy(false);
+          publish(receipt);
+          history(receipt);
+        } catch (error) {
+          if (!same()) return;
+          if (error.status === 0 || error.status >= 500) {
+            uncertain = true;
+            feedback.textContent = t('retry_same');
+          } else {
+            resetOutcome();
+            showError(error);
+          }
+        } finally {
+          if (same()) { control.disabled = false; setBusy(false); }
+        }
+      }
+    }
+
+    function publish(receipt) {
+      document.dispatchEvent(new CustomEvent('reviewflow:correction-committed', {detail: receipt}));
+      if (receipt.invalidate?.includes('imports')) {
+        document.dispatchEvent(new CustomEvent('reviewflow:import-completed'));
+        refreshProgress();
+      }
+    }
+
+    function history(latest) {
+      const same = startView();
+      const list = el('div', {class: 'correction-history'});
+      const detail = el('div', {class: 'correction-outcome'});
+      let cursor;
+      const more = button(t('more'), () => fetchPage(cursor));
+      more.hidden = true;
+      body.append(el('h3', {text: t('history')}), detail, list, more);
+
+      function showReceipt(receipt) {
+        if (writeInProgress) return;
+        const date = new Date(receipt.created_at);
+        const title = el('h4', {text: label(receipt.kind) + ' · ' + label(receipt.status), tabindex: '-1'});
+        detail.replaceChildren(title);
+        if (!Number.isNaN(date.getTime())) detail.append(note(date.toLocaleString(RFLang.get())));
+        if (receipt.operation_id) detail.append(note(receipt.operation_id));
+        detail.append(pairs(Object.entries(receipt.counts || {})));
+        if (receipt.fields) detail.append(el('h4', {text: t('fields')}), pairs(Object.entries(receipt.fields)));
+        if (receipt.field_changes?.length) {
+          const changes = el('details', {}, el('summary', {text: t('details', receipt.field_changes.length)}));
+          const value = entry => {
+            if (entry == null || entry === '') return '—';
+            return typeof entry === 'object' ? JSON.stringify(entry) : String(entry);
+          };
+          changes.append(el('ul', {class: 'correction-list'}, ...receipt.field_changes.map(item => el('li', {},
+            el('strong', {text: [namesByReport.get(item.report_id) || item.report_id, label(item.field)].join(' · ')}),
+            el('span', {text: value(item.before) + ' → ' + value(item.after)})))));
+          if (receipt.field_changes_truncated) changes.append(note(t('details_truncated')));
+          detail.append(changes);
+        }
+        if (receipt.cleanup_targets?.length) {
+          detail.append(el('h4', {text: t('cleanup_targets')}),
+            el('ul', {class: 'correction-list'}, ...receipt.cleanup_targets.map(target => el('li', {text: target}))));
+        }
+        const actions = el('div', {class: 'row'});
+        if (receipt.restore_available && allowed('preview_restore') && allowed('commit')) {
+          actions.append(button(t('restore'), () => command('restore', {operation_id: receipt.operation_id},
+            label(receipt.kind) + ' · ' + receipt.operation_id)));
+        }
+        if (['cleanup_failed', 'cleanup_pending'].includes(receipt.status) && allowed('retry_cleanup')) {
+          actions.append(button(t('retry_cleanup'), async event => {
+            if (writeInProgress) return;
+            const control = event.currentTarget;
+            writeInProgress = close.disabled = control.disabled = true;
+            for (const entry of nav.querySelectorAll('button')) entry.disabled = true;
+            try {
+              const result = await get(apiRoot + '/operations/' + enc(receipt.operation_id) + '/retry-cleanup', {method: 'POST'});
+              if (same()) { publish(result); history(result); }
+            } catch (error) {
+              if (same()) showError(error);
+            } finally {
+              if (current()) {
+                writeInProgress = close.disabled = control.disabled = false;
+                for (const entry of nav.querySelectorAll('button')) entry.disabled = false;
+              }
+            }
+          }));
+        }
+        detail.append(actions);
+        title.focus();
+      }
+
+      async function fetchPage(after) {
+        feedback.textContent = T('正在加载…');
+        more.disabled = true;
+        try {
+          const page = await get(apiRoot + '/operations' + query({batch_id: batchId, cursor: after, limit: 30}));
+          if (!same()) return;
+          cursor = page.next_cursor;
+          feedback.textContent = '';
+          if (!page.items?.length && !after) list.append(note(t('no_operations')));
+          for (const receipt of page.items || []) {
+            const date = new Date(receipt.created_at);
+            const when = Number.isNaN(date.getTime()) ? '' : date.toLocaleString(RFLang.get());
+            list.append(button([label(receipt.kind), label(receipt.status), when].filter(Boolean).join(' · '), () => showReceipt(receipt)));
+          }
+        } catch (error) {
+          if (same()) showError(error);
+        } finally {
+          if (same()) { more.hidden = !cursor; more.disabled = false; }
+        }
+      }
+      if (latest) showReceipt(latest);
+      fetchPage();
+    }
+
+    dialog.addEventListener('cancel', event => {
+      if (writeInProgress) event.preventDefault();
+    });
+    load();
+  }
+
+  document.addEventListener('reviewflow:task-context-changed', () => active?.close());
+  window.RFImportCorrections = {open};
+})();

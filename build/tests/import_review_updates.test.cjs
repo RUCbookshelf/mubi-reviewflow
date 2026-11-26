@@ -7,3 +7,9 @@ test('bulk eligibility mirror stays retired (backend bulk_eligible is the single
 test('compact copy has ten languages and consistent placeholders',()=>{const rows=[];vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../custom_frontend/import_review_refined_locale.js'),'utf8'),{RFLang:{register:r=>rows.push(...r)}});for(const row of rows){assert.equal(row.length,10);for(const value of row){assert.ok(value.trim());assert.deepEqual(value.match(/\{\d+\}/g)||[],row[1].match(/\{\d+\}/g)||[]);}}});
 
 test('read baseline acknowledges the returned version; loaded ready records do not wait for history',()=>{assert.equal(U.needsReload(9,9),false);assert.equal(U.needsReload(9,10),true);assert.equal(U.canActivate({can_manage:true,review_counts:{ready:7}},false),true);assert.equal(U.canActivate({can_manage:false,review_counts:{ready:7}},false),false);assert.equal(U.canActivate({can_manage:true,review_counts:{ready:0}},false),false);assert.equal(U.canActivate({can_manage:true,review_counts:{ready:7}},true),false);});
+
+test('batches held for replacement stay out of the ordinary activation path', () => {
+  const batch = {can_manage: true, hold_for_replacement: true, review_counts: {ready: 7}};
+  assert.equal(U.canActivate(batch, false), false);
+  assert.equal(U.canActivate({...batch, hold_for_replacement: false}, false), true);
+});
