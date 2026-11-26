@@ -1689,7 +1689,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <button class="btn b-inc" id="anSynthesize">运行合并分析</button><button class="btn b-out" id="anLeaveOneOut">留一法分析</button><button class="btn b-out" id="anInfluenceRun">研究影响诊断</button><button class="btn b-out" id="anExport">导出效应量 CSV</button><button class="btn b-out" id="anForestExport" disabled>导出森林图 SVG</button></div>
     <div id="anSynthesisOverview" class="an-synthesis-overview" aria-live="polite" hidden></div>
     <p class="hint">这些模型仅供选择。请核对 Harrer 等（2022）《Doing Meta-Analysis with R》§§4.1.2.1–2，102–104 页的原文，并引用实际使用的模型、方差估计和区间方法。</p>
-    <div class="row"><button class="btn b-out" id="anReportDocx" disabled>导出 Word 报告</button><button class="btn b-out" id="anReportPptx" disabled>导出 PowerPoint 报告</button><button class="btn b-out" id="anReportTex" disabled>导出 LaTeX 报告</button><button class="btn b-out" id="anSynthesisCsv" disabled>导出合并分析审计 CSV</button><span class="hint">.tex 文件需用 XeLaTeX 和 ctex 宏包编译。</span></div>
+    <div class="row"><button class="btn b-out" id="anReproduction" type="button" disabled>代码与 R 复算</button><button class="btn b-out" id="anReportDocx" disabled>导出 Word 报告</button><button class="btn b-out" id="anReportPptx" disabled>导出 PowerPoint 报告</button><button class="btn b-out" id="anReportTex" disabled>导出 LaTeX 报告</button><button class="btn b-out" id="anSynthesisCsv" disabled>导出合并分析审计 CSV</button><span class="hint">.tex 文件需用 XeLaTeX 和 ctex 宏包编译。</span></div>
     <p class="hint">报告使用当前选中的研究结果和模型设置。发表前请核对来源定位，并引用所用方法和研究报告。</p>
     <div class="row"><button class="btn b-out" id="anCompareEstimators">比较 DL、PM 和 REML</button>
       <button class="btn b-out" id="anTauProfileRun" type="button">计算 τ² 的 95% REML 轮廓区间</button></div>
@@ -9871,7 +9871,7 @@ $('#anEffectSave').addEventListener('click', () => anButtonWithProgress($('#anEf
     anUpdateSmdMethod();
     if (changed && S.task?.task_id === taskId) toast('Saved the previous effect inputs. Review the effect list before saving again.', 'warn');
 }));
-$('#anSynthesize').addEventListener('click', async () => {
+async function anRunSynthesis(saveRun = false) {
   invalidateForest();
   document.dispatchEvent(new Event('reviewflow:analysis-synthesis-running'));
   const ticket = anSynthesisGeneration;
@@ -9882,7 +9882,14 @@ $('#anSynthesize').addEventListener('click', async () => {
     const progress = () => { if (ticket === anSynthesisGeneration) $('#anSynthesisResult').textContent =
       T('正在合并分析…已等待 {0} 秒。', ((performance.now()-started)/1000).toFixed(1)); };
     progress(); anSynthesisTimer = setInterval(progress, 500);
-    const result = await api(taskApi() + '/analysis/synthesis?' + q);
+    let result;
+    if (saveRun) {
+      const runParameters = Object.fromEntries(q);
+      const run = await api(taskApi() + '/analysis/runs', {method:'POST', body:runParameters});
+      result = {...run.result, run_id:run.run_id, run_parameters:runParameters};
+    } else {
+      result = await api(taskApi() + '/analysis/synthesis?' + q);
+    }
     if (ticket !== anSynthesisGeneration) return;
     const methodRefs = ['Harrer et al. (2022), ch. 4; Borenstein et al. (2021), ch. 11–12', 'I² from fixed inverse-variance Q: Higgins & Thompson (2002), Statistics in Medicine 21:1539–1558'];
     if (result.measure === 'MEAN') methodRefs.push('one-group mean: Harrer et al. (2022), §3.2.1, p. 59');
@@ -9937,6 +9944,7 @@ $('#anSynthesize').addEventListener('click', async () => {
     overview.hidden = false;
     renderForest(result);
     document.dispatchEvent(new CustomEvent('reviewflow:analysis-synthesis-ready', {detail:result}));
+    return result;
   } catch (e) {
     /* 高2（评审修正）：localized 必须放进 detail——CustomEvent 的 init 字典
        只认 detail/bubbles/cancelable/composed，多余键（旧写法 {detail:…,
@@ -9947,7 +9955,8 @@ $('#anSynthesize').addEventListener('click', async () => {
   } finally {
     if (ticket === anSynthesisGeneration) { clearInterval(anSynthesisTimer); $('#anSynthesize').disabled = false; }
   }
-});
+}
+$('#anSynthesize').addEventListener('click', () => anRunSynthesis());
 ['anComparison', 'anOutcome', 'anTimepoint', 'anMeasure', 'anModel', 'anCiMethod'].forEach(id => {
   const clear = () => {
     invalidateForest();
@@ -10339,7 +10348,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_intervals.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_paired_interval.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_nnt.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_report_export.js?v=20260929-ui3"></script>
+<link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl">
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261126-irl-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_report_export.js?v=20261126-irl-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_estimator_sensitivity.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_sensitivity_view.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_entry_guidance.js?v=20261002-language-wrap-final1"></script>
@@ -10351,7 +10363,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_likelihood_ratios.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_exploratory_lr.js?v=20261030-r8fl4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261101-r10u4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>

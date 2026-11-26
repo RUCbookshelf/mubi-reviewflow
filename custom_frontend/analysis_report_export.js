@@ -4,9 +4,12 @@ for (const [format, id] of [['docx', 'anReportDocx'], ['pptx', 'anReportPptx'], 
   button.addEventListener('click', () => {
     try {
       const ticket = anSynthesisGeneration;
-      download(taskApi() + '/analysis/report?' + new URLSearchParams({
-        ...Object.fromEntries(anSynthesisQuery()), format,
-      }), `reviewflow_synthesis.${format}`, button,
+      const result = anLastForestResult;
+      const parameters = result?.run_parameters ?? Object.fromEntries(anSynthesisQuery());
+      const query = {...parameters, format};
+      if (result?.run_id) query.run_id = result.run_id;
+      download(taskApi() + '/analysis/report?' + new URLSearchParams(query),
+        `reviewflow_synthesis.${format}`, button,
       () => ticket === anSynthesisGeneration && !!anLastForestResult);
     } catch (error) { toast(error.message, 'warn'); }
   });

@@ -201,7 +201,7 @@
   const head=h('header',{class:'an-analysis-header'});
   const title=h('h3',{text:T('合并分析')});
   const status=h('span',{id:'anRunStatus',class:'an-run-state','role':'status',text:T('未运行')});
-  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'));
+  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'),$id('anReproduction'));
   const exportTrigger=button('anExportMenuButton','导出','btn an-export-button');
   const exportPopover=h('div',{id:'anExportMenu',class:'an-export-menu',hidden:true});
   exportTrigger.setAttribute('aria-expanded','false'); exportTrigger.setAttribute('aria-controls',exportPopover.id);
@@ -262,7 +262,8 @@
     if(id==='anSynthesisCsv') exportPopover.append(h('h4',{text:T('数据与审计记录')}));
     const control=$id(id);control.textContent=T(label);exportPopover.append(control);
   }
-  exportPopover.append(h('p',{class:'hint',text:T('报告会按已应用的设置重新计算。')}));
+  const exportNote=h('p',{class:'hint',text:T('报告会按已应用的设置重新计算。')});
+  exportPopover.append(exportNote);
 
   // The small settings sidebar is an editor, not a second permanent parameter page.
   const committedHolder=h('div',{class:'an-committed-controls',hidden:true});committed.forEach(input=>committedHolder.append(input));
@@ -733,6 +734,12 @@
     heterogeneityEmpty.hidden=!!state.snapshot;
     if(state.snapshot)renderHeterogeneity(state.snapshot.result);
     const hasCurrent=state.status==='ready';
+    const saved=hasCurrent&&!!state.snapshot?.result?.run_id;
+    for (const format of ['Word','PowerPoint','LaTeX']) {
+      const id={Word:'anReportDocx',PowerPoint:'anReportPptx',LaTeX:'anReportTex'}[format];
+      $id(id).textContent=T(saved?'导出 '+format+' 报告':'重新计算并导出 '+format);
+    }
+    exportNote.textContent=T(saved?'analysis.reproduction.saved_export':'报告会按已应用的设置重新计算。');
     empty.hidden=hasCurrent||!!state.snapshot;
     figure.hidden=!hasCurrent;
     stale.hidden=!state.snapshot||hasCurrent;
