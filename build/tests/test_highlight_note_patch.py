@@ -1,7 +1,7 @@
 """Highlight comment persistence/authorization contracts, using only temporary data.
 
-Run this file in an isolated pytest process. RF_PRODUCT_ROOT and
-RF_BACKEND_CANDIDATE optionally select a staged backend before integration.
+RF_PRODUCT_ROOT and RF_BACKEND_CANDIDATE optionally select a staged backend
+before integration. Use a separate pytest process when selecting another tree.
 Team setup uses synthetic accounts in the temporary data directory.
 Authentication decoding uses fixture tokens and no JWT secret is saved.
 """
@@ -32,6 +32,10 @@ def backend(tmp_path_factory):
         patch.syspath_prepend(str(root))
         patch.setenv("COBOOKSHELF_DATA_DIR", str(data))
         patch.setenv("REVIEWFLOW_MODE", "server")
+        from coscreen import tasks
+
+        # Executing the alternate app registers its middleware on the shared tasks module.
+        patch.setattr(tasks, "_inflight_requests", tasks._inflight_requests)
         module_name = "custom_backend._highlight_note_test_app"
         spec = importlib.util.spec_from_file_location(module_name, source)
         module = importlib.util.module_from_spec(spec)
