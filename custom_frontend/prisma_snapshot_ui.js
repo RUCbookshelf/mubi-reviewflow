@@ -231,7 +231,8 @@
       const signature = JSON.stringify(body);
       if (pending?.signature !== signature) pending = {signature, key: crypto.randomUUID()};
       const active = () => scope() === taskScope && view === current;
-      submit.disabled = live.disabled = open.disabled = true;
+      const inputs = [submit, live, open, snapshot, ...fields.flatMap(field => [field.value, field.basis])];
+      for (const input of inputs) input.disabled = true;
       blockers.replaceChildren();
       try {
         const frozen = await api(taskApi() + '/prisma-metrics/snapshots', {
@@ -254,7 +255,9 @@
             issueText(blocker)].filter(Boolean).join(' · ')));
         }
       } finally {
-        if (scope() === taskScope && request === version) submit.disabled = live.disabled = open.disabled = false;
+        if (scope() === taskScope && request === version) {
+          for (const input of inputs) input.disabled = false;
+        }
       }
     });
     return form;
