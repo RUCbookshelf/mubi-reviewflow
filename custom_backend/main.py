@@ -2664,7 +2664,11 @@ def list_all_tasks(
 
 
 @app.post("/api/tasks", status_code=201)
-def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
+def create_task(
+    body: TaskCreateIn,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_user),
+) -> dict:
     # R6-C1（复审收口：create_task 口）：保留名 'collaboration' 撞协作库文件名
     # （slug 同名 collaboration.db），撞名账号一旦成为属主会把整套筛选表灌进
     # 协作库（实测 2→50 张表）并使成员请求 500——与 invite/roles 同文案拒绝。
@@ -2713,9 +2717,9 @@ def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
         raise _bad(str(exc), 409) from exc
     finally:
         TaskLockMiddleware.exit_list_read()
-    # F2 触点之一：建任务出口惰性清扫回收站（结果只进日志，响应形状不变）。
-    _sweep_trash_logged()
-    return _task_payload(info)
+    payload = _task_payload(info)
+    background_tasks.add_task(_sweep_trash_logged)
+    return payload
 
 
 def _collaboration_store(info: tasks_mod.TaskInfo) -> Path:
@@ -4277,10 +4281,10 @@ def update_task(
 
 
 def _sweep_trash_logged() -> None:
-    """F2 触点式惰性清扫回收站：结果只进服务端日志，**绝不扩触点响应**、
-    绝不因清扫异常让触点请求 500。触点 = 任务删除（普通+purge 两种成功）、
-    GET /api/tasks、POST /api/tasks（无定时无后台，与整包 60 分钟清扫同一
-    模式；TTL 口径见 tasks_mod.sweep_trash / REVIEWFLOW_TRASH_TTL_DAYS）。"""
+    """在任务列表、创建和删除成功响应发出后清扫过期回收站条目。
+
+    清扫结果与异常只进入服务端日志。保留时长由 tasks_mod.sweep_trash 管理。
+    """
     try:
         result = tasks_mod.sweep_trash(DATA_DIR)
     except Exception:  # noqa: BLE001  清扫绝不阻断业务触点
@@ -4327,6 +4331,7 @@ def _purge_confirm_mismatch_error(info: tasks_mod.TaskInfo,
 @app.delete("/api/tasks/{task_id}")
 def delete_task(
     task_id: str,
+    background_tasks: BackgroundTasks,
     purge: bool = False,
     confirm: str | None = None,
     user: dict = Depends(require_user),
@@ -4416,7 +4421,7 @@ def delete_task(
                 raise _bad(str(exc), 409) from exc
     finally:
         TaskLockMiddleware._end_delete(info.task_id)
-    _sweep_trash_logged()
+    background_tasks.add_task(_sweep_trash_logged)
     if purge:
         return {"deleted": True, "purged": True}
     return {"deleted": True, "trash": trash_path.name}
