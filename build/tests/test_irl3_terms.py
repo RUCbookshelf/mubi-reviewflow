@@ -163,6 +163,8 @@ class TermsPins(unittest.TestCase):
         # 5 篇文档直接含该短语；t4 只写 ``SRL``，经缩写定义归并 → 6 篇。
         self.assertEqual(srl["document_count"], 6)
         self.assertGreaterEqual(srl["occurrence_count"], 6)
+        self.assertEqual(len(srl["source_hits"]), quality.MAX_HITS)
+        self.assertEqual(srl["source_hits_total"], srl["occurrence_count"])
         spellings = {srl["term"], *srl["variants"]}
         # 连字符与空格两种原拼写都在，且大小写变体被保留
         self.assertTrue(any("self-regulated" in value.casefold()
@@ -314,6 +316,50 @@ ER  -
         row2 = self._by_normalized(body2)["self regulated learning"]
         self.assertTrue(row2["missing_hits"])
         self.assertTrue(row2["missing_hits"][0]["ref"].startswith(f"bi-{set_id}-"))
+
+    def test_missing_diagnosis_reads_all_confirmed_misses_for_matching_revision(self):
+        strategy = self.client.post(
+            f"{self.sbase}/strategies",
+            json={"title": "main", "database": "pubmed", "query_text": "screening"},
+            headers=self.auth).json()["strategy"]["id"]
+        items = [{"doi": f"10.1000/fixture{i}",
+                  "title": f"Screening outcome {i}"} for i in range(105)]
+        items.append({"doi": "10.1000/found", "title": "Retrieved result"})
+        set_id = self._set("dev", "term_development", items)
+        ris = "TY  - JOUR\nTI  - Retrieved result\nDO  - 10.1000/found\nER  - \n"
+        run = self.client.post(f"{self.base}/runs", files={
+            "payload": (None, json.dumps({
+                "strategy_id": strategy, "set_id": set_id, "database": "pubmed",
+                "executed_at": "2026-11-01", "completeness": "complete",
+            })),
+            "file": ("results.ris", ris.encode(), "text/plain"),
+        }, headers=self.auth)
+        self.assertEqual(run.status_code, 201, run.text)
+        run_id = run.json()["quality_run_id"]
+        request = {"sources": {"benchmark_sets": [{"set_id": set_id, "revision": 1}]},
+                   "missing_run_id": run_id, "params": {"n_max": 1}}
+        result = self._terms(request)
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        row = self._by_normalized(body)["screening"]
+        self.assertEqual(row["missing_hits_total"], 105)
+        self.assertEqual(len(row["missing_hits"]), quality.MAX_HITS)
+        self.assertEqual(body["sources_used"]["missing_run"],
+                         {"run_id": run_id, "revision": 1, "applied": True})
+        readback = self.client.get(f"{self.base}/terms/{body['run_id']}", headers=self.auth)
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(self._by_normalized(readback.json())["screening"], row)
+        new_set = self.client.put(f"{self.base}/benchmark-sets/{set_id}", json={
+            "name": "Updated", "purpose": "term_development",
+            "expected_revision": 1, "items": items,
+        }, headers=self.auth)
+        self.assertEqual(new_set.status_code, 200, new_set.text)
+        request["sources"]["benchmark_sets"][0]["revision"] = 2
+        result = self._terms(request)
+        self.assertEqual(result.status_code, 200, result.text)
+        body = result.json()
+        self.assertFalse(body["sources_used"]["missing_run"]["applied"])
+        self.assertEqual(self._by_normalized(body)["screening"]["missing_hits_total"], 0)
 
     # ---- 受控词 ---------------------------------------------------------
     def test_unverified_controlled_terms_stay_pending(self):
@@ -548,6 +594,11 @@ ER  -
                          {"article"})
         # 关键词字段纳入候选
         self.assertIn("homework", self._by_normalized(body))
+
+        explicit = self._terms({"sources": {"manual_terms": ["Cognitive load"]}})
+        self.assertEqual(explicit.status_code, 200, explicit.text)
+        self.assertEqual(explicit.json()["sources_used"]["article_count"], 0)
+        self.assertEqual(set(self._by_normalized(explicit.json())), {"cognitive load"})
 
     # ---- 校验与权限 -----------------------------------------------------
     def test_missing_sources_is_400(self):

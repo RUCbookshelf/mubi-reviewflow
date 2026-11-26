@@ -1338,6 +1338,12 @@ def list_run_items(conn: sqlite3.Connection, run_id: int, *,
             "total": len(rows), "store_schema": store_schema_version(conn)}
 
 
+def unretrieved_benchmark_refs(conn: sqlite3.Connection, run_id: int) -> set[str]:
+    """Read all confirmed misses for the diagnostic run in the caller's snapshot."""
+    return {row["benchmark_item_id"] for row in _latest_item_rows(conn, run_id)
+            if row["match_state"] == "not_matched"}
+
+
 def _evidence_values(item_row: Mapping[str, Any]) -> set[str]:
     """该条目**已候选**的导出记录身份（不含基准条目自身字段）。
 
@@ -1978,7 +1984,7 @@ def extract_terms(
         if entry is None:
             entry = {"normalized": normalized, "spellings": [],
                      "documents": set(), "occurrences": 0, "hits": [],
-                     "missing": [], "first_seen": order}
+                     "missing": [], "missing_total": 0, "first_seen": order}
             entries[normalized] = entry
             order += 1
         if spelling and spelling not in entry["spellings"]:
@@ -1994,7 +2000,7 @@ def extract_terms(
     for document in documents:
         ref = str(document.get("ref") or "")
         source = str(document.get("source") or "")
-        identity = ref or f"{source}:{id(document)}"
+        identity = (source, ref or id(document))
         for field, text in _field_texts(document):
             tokens = (_zh_ngrams(text) if language == "zh"
                       else _en_ngrams(text, n_max))
@@ -2008,9 +2014,11 @@ def extract_terms(
                         "source": source, "ref": ref, "field": field,
                         "snippet": _snippet(text, start, end),
                     })
-                if missing_refs and ref and ref in missing_refs:
-                    entry["missing"].append({"ref": ref,
-                                             "snippet": _snippet(text, start, end)})
+                if source == "benchmark" and missing_refs and ref in missing_refs:
+                    entry["missing_total"] += 1
+                    if len(entry["missing"]) < MAX_HITS:
+                        entry["missing"].append({"ref": ref,
+                                                 "snippet": _snippet(text, start, end)})
 
     # 独立出现的全大写缩写：并作首字母匹配短语候选的变体。
     # 遍历顺序必须确定（T3-C 整改 F1：``set`` 迭代序受哈希种子影响，同一语料
@@ -2074,7 +2082,8 @@ def extract_terms(
         for hit in entry["hits"]:
             if len(target_entry["hits"]) < MAX_HITS:
                 target_entry["hits"].append(hit)
-        target_entry["missing"] += entry["missing"]
+        target_entry["missing"] = (target_entry["missing"] + entry["missing"])[:MAX_HITS]
+        target_entry["missing_total"] += entry["missing_total"]
         entries.pop(normalized, None)
 
     for term in manual_terms or []:
@@ -2140,8 +2149,8 @@ def extract_terms(
             "source_hits": entry["hits"][:MAX_HITS],
             "missing_hits": entry["missing"][:MAX_HITS],
             # 证据列表按设计只保留前 5 条，另给总命中数（避免前端误以为「只有 5 条」）。
-            "source_hits_total": len(entry["hits"]),
-            "missing_hits_total": len(entry["missing"]),
+            "source_hits_total": entry["occurrences"],
+            "missing_hits_total": entry["missing_total"],
             "first_seen": entry["first_seen"],
         })
     # 全序排序：出现报告数 → 出现次数 → 规范化词 → 首次出现位置。
@@ -2186,8 +2195,8 @@ def _candidate_row(row: sqlite3.Row) -> dict[str, Any]:
         # 证据列表按设计只保留前 5 条，``*_total`` 给出总命中数（B 的建议）。
         "source_hits": source_hits,
         "missing_hits": missing_hits,
-        "source_hits_total": (int(source_total)
-                              if source_total is not None else len(source_hits)),
+        "source_hits_total": max(int(row["occurrence_count"]),
+                                 int(source_total or 0), len(source_hits)),
         "missing_hits_total": (int(missing_total)
                                if missing_total is not None
                                else len(missing_hits)),

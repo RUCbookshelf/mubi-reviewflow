@@ -73,7 +73,7 @@
 
   function taskChanged() {
     state = S.task ? {
-      taskId: S.task.task_id, base: taskApi() + '/search-strategy', tab: 'builder', busy: false,
+      taskId: S.task.task_id, taskBase: taskApi(), base: taskApi() + '/search-strategy', tab: 'builder', busy: false,
       listing: null, timeline: null, generated: null, preview: new Map(),
       controls: null, selected: new Set(),
     } : null;
@@ -179,6 +179,7 @@
     const views = [];
     if (capabilities.modules?.m3_query_lint) views.push(['lint', 'lint']);
     if (capabilities.modules?.m1_benchmark_runs) views.push(['sets', 'benchmark_sets'], ['runs', 'backtests']);
+    if (capabilities.modules?.m2_term_candidates) views.push(['terms', 'candidate_terms']);
     if (!views.length) {
       panel.append(hint('search_quality.unavailable'));
       return;
@@ -218,6 +219,14 @@
     };
     if (s.qualityView === 'sets') return window.RFSearchQualityBenchmarks.render(host, ctx);
     if (s.qualityView === 'runs') return window.RFSearchQualityRuns.render(host, ctx);
+    if (s.qualityView === 'terms') return window.RFSearchQualityTerms.render(host, {
+      ...ctx,
+      articles: () => api(s.taskBase + '/articles'),
+      useTerm: term => {
+        show('builder');
+        getBuilder(s).addCandidate(term);
+      },
+    }, s.qualityTerms ||= {});
     s.qualityLint ||= {};
     window.RFSearchQualityLint.render(host, {
       dialects: s.qualityCapabilities.dialects,
@@ -328,7 +337,15 @@
     mode.onchange = updateMode;
     add();
     updateMode();
-    s.controls = { builder, results };
+    function addCandidate(term) {
+      add();
+      const concept = concepts.at(-1);
+      concept.value.value = term;
+      mode.value = 'pico';
+      updateMode();
+      concept.value.focus();
+    }
+    s.controls = { builder, results, addCandidate };
     return s.controls;
   }
 

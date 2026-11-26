@@ -546,7 +546,11 @@ def register_search_quality_routes(
         used_sets: list[dict[str, Any]] = []
         excluded: dict[str, Any] = {}
         reused_holdout = False
+        missing_refs: set[str] = set()
+        missing_run = None
         with closing(_library(task_id, user)) as conn:
+            # Read the selected set versions and the diagnostic run together.
+            conn.execute("BEGIN")
             for entry in requested_sets:
                 if not isinstance(entry, dict):
                     raise _error(400, "benchmark_items_invalid",
@@ -580,6 +584,19 @@ def register_search_quality_routes(
                                   "item_count": int(payload["item_count"]),
                                   "purpose": payload["purpose"]})
                 documents.extend(quality.benchmark_documents(payload["items"]))
+            if body.missing_run_id is not None:
+                diagnostic = _run(quality.get_run, conn, body.missing_run_id)
+                ref = diagnostic["set_ref"]
+                applied = (diagnostic["completeness"] != "count_only"
+                           and any(item["set_id"] == ref["set_id"]
+                                   and item["revision"] == ref["revision"]
+                                   for item in used_sets))
+                missing_run = {"run_id": body.missing_run_id,
+                               "revision": diagnostic["revision"],
+                               "applied": applied}
+                if applied:
+                    missing_refs = _run(quality.unretrieved_benchmark_refs,
+                                        conn, body.missing_run_id)
         if excluded and "reason" not in excluded:
             excluded["reason"] = "default_holdout"
         if reused_holdout:
@@ -587,7 +604,7 @@ def register_search_quality_routes(
 
         # 当前用户自己的筛选员库（只读；库缺失/空库 → 空集）。D3-5：只读
         # 本人库，绝不枚举他人库。
-        if article_keys or "article_keys" in sources or not requested_sets:
+        if "article_keys" in sources:
             own_db = Path(info.dir) / f"{tasks_slug(user['username'])}.db"
             try:
                 own_db.resolve().relative_to(Path(info.dir).resolve())
@@ -599,14 +616,6 @@ def register_search_quality_routes(
             except sqlite3.DatabaseError as exc:
                 logger.warning("筛选员库读取失败（降级 503）：%s", exc)
                 raise _error(503, "storage_unavailable") from None
-
-        missing_refs: set[str] = set()
-        if body.missing_run_id is not None:
-            with closing(_library(task_id, user)) as conn:
-                items = _run(quality.list_run_items, conn, int(body.missing_run_id),
-                             limit=RUN_ITEMS_PAGE_MAX)
-            missing_refs = {row["benchmark_item_id"] for row in items["items"]
-                            if row["match_state"] == "not_matched"}
 
         result = _run(quality.extract_terms, documents,
                       language=body.language, normalization=body.normalization,
@@ -620,14 +629,16 @@ def register_search_quality_routes(
         if excluded.get("development_set_reuse"):
             issues.append({"code": "search_quality.development_set_reused",
                            "params": {}})
+        sources_used = {"benchmark_sets": used_sets,
+                        "article_count": sum(doc["source"] == "article"
+                                             for doc in documents),
+                        "manual_terms": len(manual_terms)}
+        if missing_run is not None:
+            sources_used["missing_run"] = missing_run
         with closing(_library(task_id, user, write=True)) as conn:
             stored = _run(quality.create_term_run, conn, {
                 "result": result,
-                "sources_used": {"benchmark_sets": used_sets,
-                                 "article_count": sum(
-                                     1 for doc in documents
-                                     if doc.get("source") == "article"),
-                                 "manual_terms": len(manual_terms)},
+                "sources_used": sources_used,
                 "excluded": excluded,
             }, actor=user["username"])
         stored["issues"] = issues
