@@ -14,6 +14,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from .data_directory_lease import LOCK_FILENAME
+
 CONFIG_ENV = "REVIEWFLOW_STORAGE_CONFIG"
 ENABLED_ENV = "REVIEWFLOW_STORAGE_ENABLED"
 DATA_ENV = "COBOOKSHELF_DATA_DIR"
@@ -110,7 +112,7 @@ def _excluded_paths(root: Path) -> set[str]:
     """Control files can sit in a user-selected data root; keep them out of moves."""
     control = _absolute(control_dir())
     root = _absolute(root)
-    excludes: set[str] = set()
+    excludes: set[str] = {LOCK_FILENAME} if (root / LOCK_FILENAME).is_file() else set()
     if _inside(control, root) and control != root:
         excludes.add(control.relative_to(root).as_posix() + "/")
     # Windows bootstrap files share LOCALAPPDATA/ReviewFlow with user data.

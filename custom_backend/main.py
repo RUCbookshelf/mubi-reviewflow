@@ -46,7 +46,7 @@ import uuid
 import tempfile
 import threading
 import traceback
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import datetime
 from io import BytesIO
@@ -162,6 +162,7 @@ from custom_backend.security import (
     stem_of,
 )
 from custom_backend.security import SecurityHeadersMiddleware
+from coscreen.data_directory_lease import hold_data_directory
 
 logger = logging.getLogger("cobookshelf.api")
 
@@ -188,12 +189,19 @@ def _cors_origins() -> list[str]:
     return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
 
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    with hold_data_directory(DATA_DIR):
+        yield
+
+
 app = FastAPI(
     title="Co-Bookshelf API",
     version=current_version(),
     docs_url=None,
     redoc_url=None,
     openapi_url=None,  # 产品化：不对外暴露接口文档
+    lifespan=_app_lifespan,
 )
 
 app.add_middleware(
