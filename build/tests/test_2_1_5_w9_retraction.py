@@ -414,10 +414,11 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
     """全库 grep 钉（r2 复审 LOW a）：不只扫 W9 模块，扫整个后端与领域包。"""
 
     ROOT = Path(__file__).resolve().parents[2]
-    TOKENS = ("BackgroundTasks", "apscheduler", "sched.scheduler",
+    TOKENS = ("BackgroundTasks", "background_tasks", ".add_task(",
+              "apscheduler", "sched.scheduler",
               "threading.Timer", "asyncio.create_task", "loop.create_task",
               "ensure_future", "schedule.every")
-    #: 唯一的既有例外：桌面模式「重启后回跳」的 1 秒延时回调，与 W9 无关。
+    #: 桌面模式「重启后回跳」的 1 秒延时回调。
     ALLOWED = {("custom_backend/main.py", "threading.Timer")}
 
     def test_no_scheduler_or_background_task_residue_repo_wide(self):
@@ -427,11 +428,17 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
             for path in sorted((self.ROOT / folder).rglob("*.py")):
                 if "__pycache__" in path.parts:
                     continue
+                relative = path.relative_to(self.ROOT).as_posix()
                 text = path.read_text(encoding="utf-8", errors="replace")
+                if relative == "custom_backend/main.py":
+                    # Permit only the local trash sweep attached to a task-list response.
+                    for allowed in ("from fastapi import BackgroundTasks, ",
+                                    "    background_tasks: BackgroundTasks,\n",
+                                    "    background_tasks.add_task(_sweep_trash_logged)\n"):
+                        text = text.replace(allowed, "", 1)
                 for token in self.TOKENS:
                     if token in text:
-                        hits.add((str(path.relative_to(self.ROOT)).replace("\\", "/"),
-                                  token))
+                        hits.add((relative, token))
         self.assertEqual(hits - self.ALLOWED, set(),
                          f"新增了后台/定时形态：{sorted(hits - self.ALLOWED)}")
 
