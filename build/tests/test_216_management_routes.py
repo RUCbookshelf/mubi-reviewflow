@@ -394,12 +394,21 @@ class ManagementRoutesTests(unittest.TestCase):
             conn.execute("DROP TABLE collaboration_settings")
         for account in (owner, member):
             tasks.register_screener(info.task_id, account["username"], data_dir)
-        db.init_db(info.dir / (tasks.slugify_screener(owner["username"]) + ".db"))
+        owner_path = info.dir / (tasks.slugify_screener(owner["username"]) + ".db")
         member_path = info.dir / (tasks.slugify_screener(member["username"]) + ".db")
         route = f"/api/tasks/{info.task_id}/collaboration"
         repair_route = route + "/repair?legacy_registration=true"
         progress_route = f"/api/tasks/{info.task_id}/team-progress"
         owner_headers = self._auth("p18owner")
+
+        for path in (progress_route, f"/api/tasks/{info.task_id}/articles"):
+            unavailable = self.client.get(path, headers=owner_headers)
+            self.assertEqual(unavailable.status_code, 503, unavailable.text)
+            self.assertFalse(owner_path.exists())
+        failed_repair = self.client.post(repair_route, headers=owner_headers)
+        self.assertEqual(failed_repair.status_code, 503, failed_repair.text)
+        self.assertFalse(owner_path.exists())
+        db.init_db(owner_path)
 
         progress = self.client.get(progress_route, headers=owner_headers)
         self.assertEqual(progress.status_code, 200, progress.text)

@@ -1730,6 +1730,26 @@ def _task_or_404(task_id: str) -> tasks_mod.TaskInfo:
     return info
 
 
+def _guard_missing_team_owner_library(info: tasks_mod.TaskInfo, slug: str) -> None:
+    """Require restoration of a missing catalog for an established team."""
+    store = _collaboration_store(info)
+    try:
+        owner = collaboration_mod.get_owner(store, task_id=info.task_id)
+        if owner is None or tasks_mod.slugify_screener(owner["owner_username"]).casefold() != slug.casefold():
+            return
+        if not collaboration_mod.has_non_owner_grants(
+                store, task_id=info.task_id, owner_user_id=owner["owner_user_id"]):
+            return
+    except collaboration_mod.CollaborationStoreCorruptError:
+        raise
+    except collaboration_mod.OwnerUnavailableError as exc:
+        raise HTTPException(503, "任务属主状态暂时无法确认，请稍后重试。") from exc
+    raise HTTPException(503, {
+        "error_code": "team_owner_library_missing",
+        "message": "团队负责人的资料库缺失。请恢复原库后重试。",
+    })
+
+
 def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True) -> Path:
     """筛选员 -> ``{task_dir}/{slug}.db``（懒建库；路径白名单校验）。
 
@@ -1764,6 +1784,8 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
                       "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     if ensure:
         try:
+            if not db.exists():
+                _guard_missing_team_owner_library(info, slug)
             db_mod.init_db(db)  # 幂等：确保表齐全（首次使用即建库）
         except sqlite3.ProgrammingError:
             raise  # 调用写法缺陷不伪装成库不可用（tables_api 复审 #05 先例）

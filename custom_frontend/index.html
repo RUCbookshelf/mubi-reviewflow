@@ -5294,7 +5294,7 @@ function createBackground(canvas) {
 })();
 </script>
 <script src="./analysis_locale.js?v=20261121-dictionary"></script>
-<script src="./interface_locale.js?v=20261127-team2"></script>
+<script src="./interface_locale.js?v=20261127-team3"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261121-dictionary"></script>
@@ -6139,7 +6139,12 @@ async function refreshTeam() {
     }
     if (!data.members.length) list.append(el('p', {class:'hint', text:T('暂无成员进度。')}));
   } catch (error) {
-    if (ticket === teamVersion) $('#teamMessage').textContent = error.message;
+    if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
+    delete panel.dataset.renderSignature;
+    $('#teamRepair').hidden = true;
+    $('#teamInvite').hidden = true;
+    $('#teamList').replaceChildren();
+    $('#teamMessage').textContent = error.message;
   }
 }
 async function repairTeamRegistration(taskId, members) {
