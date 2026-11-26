@@ -39,6 +39,48 @@ test('replacing a PDF cancels the previous loading task',async()=>{
   const s=scene();await s.open();assert.equal(s.tasks[0].destroyed,false);await s.open();assert.equal(s.tasks[0].destroyed,true);assert.equal(s.tasks[1].destroyed,false);
 });
 
+test('saved PDF overlays provide one full-text button per highlight and retain focus on repaint', () => {
+  const document = { activeElement: null };
+  const layer = {
+    children: [],
+    set textContent(value) { this.children = []; document.activeElement = null; },
+    contains(element) { return this.children.includes(element); },
+    append(element) { this.children.push(element); },
+    querySelector(selector) {
+      return this.children.find(element => selector === `button[data-highlight-id="${element.dataset.highlightId}"]`);
+    },
+  };
+  document.createElement = tag => ({
+    tag, style: {}, dataset: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    focus() { document.activeElement = this; },
+  });
+  const page = { querySelector: () => layer };
+  const rows = [
+    { id: 7, page: 1, text: 'Two lines', rects: [[2, 3, 8, 5], [2, 5, 12, 7]] },
+    { id: 8, page: 1, text: 'No rectangle', rects: [] },
+  ];
+  const context = {
+    document, CSS: { escape: String }, T: value => value, FT_HL_HEX: {},
+    st: { viewer: { getPageView: () => ({ div: page }) }, vp1: { 1: { width: 100, height: 100 } } },
+    opt: { getRows: () => rows, keyboardHighlights: false },
+  };
+  vm.runInNewContext(source.slice(source.indexOf('  function paintOverlays'), source.indexOf('  function paintAll')), context);
+  context.paintOverlays(1);
+  assert.deepEqual(layer.children.map(element => element.tag), ['div', 'div']);
+
+  context.opt.keyboardHighlights = true;
+  context.paintOverlays(1);
+  assert.deepEqual(layer.children.map(element => element.tag), ['button', 'div']);
+  const firstButton = layer.children[0];
+  assert.equal(firstButton.dataset.highlightId, '7');
+  assert.match(firstButton.attributes['aria-label'], /Two lines/);
+  firstButton.focus();
+  context.paintOverlays(1);
+  assert.notEqual(layer.children[0], firstButton);
+  assert.equal(document.activeElement, layer.children[0]);
+});
+
 function readerScene(name) {
   const article = { zotero_key: 'K1' };
   const elements = new Map();

@@ -448,6 +448,8 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
       直接用半透明底色 + 透明度兜底，任何浏览器下文字都透得出来 */
 .our-hl-layer .hrect{position:absolute;border-radius:2px;opacity:.38}
 [data-theme=dark] .our-hl-layer .hrect{opacity:.3;mix-blend-mode:screen}
+.our-hl-layer button.hrect{border:0;padding:0;margin:0;color:var(--ink);pointer-events:none}
+.our-hl-layer button.hrect:focus-visible{outline:3px solid currentColor;outline-offset:2px;opacity:.72}
 .our-hl-layer .hnote{position:absolute;top:-2px;left:-2px;width:0;height:0;border-left:8px solid transparent;border-bottom:8px solid transparent;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
 .pdf-container .pdfViewer{padding:8px 0 16px}
 .pdf-container .pdfViewer .page{border:1px solid var(--border);box-shadow:0 2px 10px rgba(31,42,55,.12);margin:6px auto;background:#fff}
@@ -7420,6 +7422,7 @@ function loadPdfLibs() {   /* ESM 动态导入；失败返回 null（回退 ifra
                                    zoomOut / zoomIn / zoomLevel / full / stage / pageNum
    - getArticle()                  当前文献（{zotero_key,...} 或 null）
    - getRows()                     已入库高亮 [{page,color,rects,note}]（回显用）
+   - keyboardHighlights          让带坐标的已保存高亮可用键盘打开批注
    - saveRow(article,row)          新高亮入库（可空）；row = {kind:'highlight',page,text,color,note,rects}
    - onSaved() / onPageChange(p)   页面级回调（可空） */
 function createPdfStage(opt) {
@@ -7610,13 +7613,24 @@ function createPdfStage(opt) {
         .catch(() => { layer.ftBusy = false; });
       return;
     }
+    const focused = document.activeElement;
+    const focusedId = layer.contains(focused) ? focused.dataset.highlightId : null;
     layer.textContent = '';
     for (const h of rows) {
       if (!Array.isArray(h.rects)) continue;
+      let addTrigger = opt.keyboardHighlights && h.id != null;
       for (const r of h.rects) {
         if (!Array.isArray(r) || r.length !== 4) continue;
-        const d = document.createElement('div');
+        const d = document.createElement(addTrigger ? 'button' : 'div');
         d.className = 'hrect';
+        if (addTrigger) {
+          d.type = 'button';
+          d.dataset.highlightId = String(h.id);
+          d.setAttribute('aria-haspopup', 'dialog');
+          const name = h.text?.trim().slice(0, 100) || T('第 {0} 页', h.page);
+          d.setAttribute('aria-label', T('高亮与批注') + ' · ' + name);
+          addTrigger = false;
+        }
         d.style.left = (r[0] / vp1.width * 100) + '%';
         d.style.top = (r[1] / vp1.height * 100) + '%';
         d.style.width = ((r[2] - r[0]) / vp1.width * 100) + '%';
@@ -7626,6 +7640,7 @@ function createPdfStage(opt) {
         layer.append(d);
       }
     }
+    if (focusedId) layer.querySelector(`button[data-highlight-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll:true});
   }
   function paintAll() {
     if (!st.viewer || !st.doc) return;
@@ -7694,6 +7709,7 @@ const FtPdf = createPdfStage({
   },
   getArticle: () => curFt(),
   getRows: () => S.ftHl || [],
+  keyboardHighlights: true,
   saveRow: async (article, row, scope) => {
     await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: { zotero_key: article.zotero_key, events: [row] } });
   },
@@ -10433,7 +10449,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261122-pdf-recovery"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261127-pdf-focus"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261125-related1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261113-ui-approved2">
