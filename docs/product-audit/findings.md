@@ -316,3 +316,9 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - 组合回归在 Python 3.12.13 上通过 228 项及 33 个子用例。台账增加 9 组，累计 1,843 组路径／Git 对象。证据见 `out/product-audit/resumed-20261126/task-fulltext-paths/`。
 
 - 补查 4 个历史样式对象和 5 个历史 SQL 白名单对象。样式语法解析通过。历史 `mobile_workspace.css` 只在所列版本中的一个入口出现，当前树已移除该文件。4 份白名单的登记位置在对应快照中均可识别。实验分支 `autoresearch/215-perf` 的 `coscreen/db.py` 两条登记行已经过时，现分别指向文档字符串和静态 pragma。当前审查候选的动态 SQL 闸门在组合回归中通过。明细见 `out/product-audit/resumed-20261126/historical-css-and-sql-audit.json`。
+
+### Windows 打包脚本的行尾
+
+- 在保留 Git 原始 LF 字节的源码投影中，`cmd.exe` 找不到实际存在的 `resolve_where` 和 `stagecopy` 标签，安装包构建因此中断。本机关闭自动行尾转换的 Git 检出也得到 LF。提交 `91dc4f9` 仅为 `build/*.bat` 增加 CRLF 检出属性，两支脚本的 Git 对象未变。
+- 从 `core.autocrlf=false` 的干净检出构建 217,914,414 字节的 Inno 安装包。SHA-256 为 `02b4a7f7fa7c23ef4e9b1d1c1f7a6d3b245cb026856adb82868fd565ac01c0d4`。构建内闸门及独立解包验证通过。495 项安装载荷检查无差异，修复脚本保留 CRLF。
+- 独立验收经实际程序验证事件流、导入与去重、筛选、旧相对路径 PDF 读取及归档、分析导出和早期任务包恢复。测试目录已回收。日志为 `D:/rf-audit-validation-20261126/audit-windows-91dc4f9/installer-acceptance.log`。范围是从成品解包启动，干净 Windows 图形安装仍未验证。

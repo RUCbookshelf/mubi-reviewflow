@@ -1,4 +1,5 @@
 path,blob,bytes,refs,owner,status,evidence
+.gitattributes,4d1c08003fbe0deff6c333a0a4186e2a717a6af3,1192,candidate@91dc4f9e6b37b600e6ce7d3b6d42bffb08310af3,packaging-or-validation,focused-review,docs/product-audit/findings.md
 .github/workflows/release.yml,00ea708cbd2edd782bb2e92ce50f8d0379b7fa7b,3415,refs/remotes/origin/release/2.1.2-refined|refs/tags/v2.0.5|refs/tags/v2.0.5.1|refs/tags/v2.0.5.2|refs/tags/v2.0.5.3|refs/tags/v2.1.0|refs/tags/v2.1.1|refs/tags/v2.1.2,packaging-or-validation,focused-review,out/product-audit/terra-release-historical-evidence.json
 .github/workflows/release.yml,21406f77215a2e94798888cd41f9be157d63ed1e,16299,candidate@d61355903fc7e1969be0e8bb800ae095dd9c7365,packaging-or-validation,focused-review,out/product-audit/root-reviewed.json|out/product-audit/terra-0500-reviewed.json
 .github/workflows/release.yml,41581778b21b0f5fe57117c694fb9378ed714c7d,3392,refs/tags/v2.0.3|refs/tags/v2.0.4,packaging-or-validation,focused-review,out/product-audit/terra-release-historical-evidence.json
