@@ -42,7 +42,7 @@ term_misses|漏检文献片段|Missed-reference excerpts|Extraits des référenc
 snippet.benchmark|基准文献|Benchmark reference|Référence du jeu|Эталонная публикация|Referencia del conjunto|基準文献|Referência do conjunto|Referenztitel|Referentni rad|기준 문헌
 snippet.article|个人题录|Personal record|Notice personnelle|Личная запись|Registro personal|個人の文献|Registro pessoal|Persönliche Titelaufnahme|Lični zapis|개인 문헌
 snippet.title|题名|Title|Titre|Заглавие|Título|題名|Título|Titel|Naslov|제목
-snippet.abstract|文献摘要|Article abstract|Résumé de l’article|Аннотация статьи|Resumen del artículo|論文の抄録|Resumo do artigo|Abstract des Artikels|Sažetak rada|논문 초록
+snippet.abstract|文献摘要|Article abstract|Résumé de l’article|Аннотация статьи|Resumen de la publicación|論文の抄録|Resumo do artigo|Abstract des Artikels|Sažetak rada|논문 초록
 snippet.keywords|关键词|Keywords|Mots-clés|Ключевые слова|Palabras clave|キーワード|Palavras-chave|Schlagwörter|Ključne reči|키워드
 term_spelling|选用词形|Select a spelling|Choisir une graphie|Выбрать написание|Seleccionar una variante|表記を選択|Selecionar uma grafia|Schreibweise wählen|Izaberi oblik|표기 선택
 use_candidate|加入构建器的新概念|Add as a new builder concept|Ajouter comme nouveau concept|Добавить как новое понятие|Añadir como concepto nuevo|新しい概念としてビルダーに追加|Adicionar como novo conceito no editor|Als neues Konzept zum Editor hinzufügen|Dodaj kao novi koncept u uređivač|구성기에 새 개념으로 추가

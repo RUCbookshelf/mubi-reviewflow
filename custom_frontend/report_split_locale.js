@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const rows = [
-    ['original_report','原报告','Original report','Rapport d’origine','Исходный отчёт','Informe original','元の報告','Relatório original','Ursprünglicher Bericht','Izvorni izveštaj','원본 보고서'],
+    ['original_report','原报告','Original report','Rapport d’origine','Отчёт до разделения','Informe original','元の報告','Relatório original','Ursprünglicher Bericht','Izvorni izveštaj','원본 보고서'],
     ['split_sources','将拆出的题录','Citations to split out','Notices à séparer','Записи для отделения','Referencias que se separarán','分離する書誌情報','Referências a separar','Abzutrennende Titeldaten','Zapisi za izdvajanje','분리할 서지 레코드'],
     ['choose_method','题录来源','Citation source','Source de la notice','Источник записи','Fuente de la referencia','書誌情報の出典','Fonte da referência','Quelle der Titeldaten','Izvor zapisa','서지 출처'],
     ['original','使用现存来源','Use an existing source','Utiliser une source existante','Использовать существующий источник','Usar una fuente existente','既存の出典を使う','Usar uma fonte existente','Vorhandene Quelle verwenden','Koristi postojeći izvor','기존 출처 사용'],
@@ -30,11 +30,11 @@
     ['import_correction.split_reports','新报告','New reports','Nouveaux rapports','Новые отчёты','Nuevos informes','新しい報告','Novos relatórios','Neue Berichte','Novi izveštaji','새 보고서'],
     ['import_correction.assignments_moved','迁移的工作记录','Moved work records','Éléments de travail déplacés','Перенесённые рабочие записи','Registros de trabajo transferidos','移動した作業記録','Registros de trabalho movidos','Verschobene Arbeitseinträge','Premeštene radne evidencije','이동한 작업 기록'],
     ['import_correction.assignments_review_required','待复核的工作记录','Work records for review','Éléments de travail à vérifier','Рабочие записи для проверки','Registros de trabajo por revisar','確認が必要な作業記録','Registros de trabalho a verificar','Zu prüfende Arbeitseinträge','Radne evidencije za proveru','검토할 작업 기록'],
-    ['import_correction.occurrence','来源条目','Source occurrence','Occurrence source','Экземпляр источника','Ocurrencia de origen','出典の出現記録','Ocorrência de origem','Quellenvorkommen','Pojavljivanje izvora','출처 항목'],
+    ['import_correction.occurrence','来源条目','Source occurrence','Occurrence source','Экземпляр источника','Ocurrencia de origen','出典の出現記録','Ocorrência de origem','Quellenvorkommen','Pojavljivanje izvora','출처의 개별 항목'],
     ['import_correction.decision','初筛决定','Title and abstract decision','Décision sur le titre et le résumé','Решение по заголовку и аннотации','Decisión de título y resumen','一次選別の判定','Decisão de título e resumo','Titel- und Abstractentscheidung','Odluka o naslovu i sažetku','제목 및 초록 선별 결정'],
     ['import_correction.keep','保留归属','Keep assignment','Conserver l’attribution','Сохранить принадлежность','Conservar la asignación','割り当てを保持','Manter atribuição','Zuordnung beibehalten','Zadrži dodelu','배정 유지'],
     ['import_correction.move','迁移','Move','Déplacer','Перенести','Mover','移動','Mover','Verschieben','Premesti','이동'],
-    ['import_correction.requires_review','待复核','Needs review','À vérifier','Требует проверки','Por revisar','要確認','A verificar','Zu prüfen','Za proveru','검토 필요'],
+    ['import_correction.requires_review','待复核','Needs review','Nécessite une vérification','Требует проверки','Por revisar','要確認','A verificar','Zu prüfen','Za proveru','재검토 필요'],
     ['import_correction.metadata_proposals_closed','关闭指向原报告的元数据提案','Metadata proposals for the original report closed','Propositions de métadonnées du rapport d’origine clôturées','Предложения метаданных для исходного отчёта закрыты','Propuestas de metadatos del informe original cerradas','元の報告へのメタデータ提案を終了','Propostas de metadados do relatório original encerradas','Metadatenvorschläge für den ursprünglichen Bericht geschlossen','Zatvoreni predlozi metapodataka za izvorni izveštaj','원본 보고서 메타데이터 제안 종료'],
   ];
   RFLang.register(rows.map(([key, ...translations]) =>

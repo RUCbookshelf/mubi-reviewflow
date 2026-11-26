@@ -13,12 +13,12 @@
   const button = (label, onclick) => node('button', T(label), {type: 'button', class: 'btn b-out sm', onclick});
   const manualIds = ['search_hits_reported', 'records_exported'];
   const cellLabels = {
-    'included_studies.all': '纳入研究', 'included_reports.all': '纳入报告',
+    'included_studies.all': '纳入研究', 'included_reports.all': '纳入综述的报告',
     search_hits_reported: '数据库网页命中数', records_exported: '数据库导出记录数',
     'records_identified.unclassified': '来源类型待核的题录',
     records_identified: '识别题录', duplicates_removed: '去重题录',
     records_screened: '已初筛题录', records_excluded_screening: '初筛排除题录',
-    reports_sought: '拟获取全文', reports_not_retrieved: '未取得全文',
+    reports_sought: '拟获取全文', reports_not_retrieved: '未取得全文的报告',
     reports_assessed: '已评估全文', reports_excluded_fulltext: '全文排除报告',
     'records_staged.pending_activation': '待激活题录',
     'records_withdrawn.total': '已撤回题录',
