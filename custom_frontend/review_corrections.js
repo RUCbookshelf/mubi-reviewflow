@@ -26,7 +26,7 @@
   };
 
   let active;
-  function open(batchId, trigger, reportId) {
+  function open(batchId, trigger, reportId, taskFact) {
     if (!S.task || active) return;
     const taskId = S.task.task_id;
     const screener = S.screener;
@@ -38,7 +38,7 @@
     const current = () => dialog.open && active === session && S.task?.task_id === taskId && S.screener === screener;
     const get = (path, options) => api(path, {signal: abort.signal, ...options});
     const head = el('header', {class: 'correction-heading'});
-    const heading = el('h2', {id: 'correction-heading', text: t(reportId ? 'report_status' : batchId ? 'open' : 'history')});
+    const heading = el('h2', {id: 'correction-heading', text: taskFact?.title || t(reportId ? 'report_status' : batchId ? 'open' : 'history')});
     const close = button(T('关闭'), () => session.close());
     const nav = el('div', {class: 'row'});
     const feedback = el('p', {class: 'correction-feedback', role: 'status'});
@@ -50,6 +50,7 @@
       dialog.remove();
       if (active) return;
       if (trigger?.isConnected) trigger.focus();
+      else if (taskFact?.returnFocus) taskFact.returnFocus();
       else document.querySelector('.import-history .correction-history-button')?.focus();
     }, {once: true});
     session.close = () => {
@@ -90,6 +91,14 @@
       try {
         capabilities = await get(apiRoot + '/capabilities');
         if (!current()) return;
+        if (taskFact) {
+          if (!capabilities.can_write_task_facts) {
+            feedback.textContent = t(errors[capabilities.task_fact_block] || 'permission');
+            return;
+          }
+          command(taskFact.kind, taskFact.scope, taskFact.label, taskFact.editor);
+          return;
+        }
         if (reportId) {
           nav.append(button(t('report_status'), () => browseReport()));
           await browseReport();
@@ -373,10 +382,15 @@
 
     const pairs = entries => el('dl', {class: 'correction-facts'}, ...entries.flatMap(([key, value]) =>
       [el('dt', {text: label(key)}), el('dd', {text: String(value)})]));
-    function effects(items) {
-      return items.map(item => el('li', {},
-        el('strong', {text: label(item.effect)}),
-        el('span', {text: [label(item.object_kind), item.label || item.object_id].filter(Boolean).join(' · ')})));
+    function effects(items, impactEditor, onChange) {
+      return items.map(item => {
+        const row = el('li', {},
+          el('strong', {text: label(item.effect)}),
+          el('span', {text: [label(item.object_kind), item.label || item.object_id].filter(Boolean).join(' · ')}));
+        const controls = impactEditor?.(item, onChange);
+        if (controls) row.append(controls);
+        return row;
+      });
     }
 
     function command(kind, scope, scopeLabel, reportEditor) {
@@ -407,8 +421,8 @@
         fetchReplacementBatches();
       }
       if (removesSources) editor.append(el('label', {}, el('span', {text: t('prisma_count')}), count));
-      const readReportOptions = reportEditor?.(editor);
-      if (!readReportOptions) editor.append(field('reason', reason));
+      const extension = reportEditor?.(editor);
+      if (!extension) editor.append(field('reason', reason));
       if (kind === 'purge_withdrawn') editor.append(el('label', {class: 'correction-check'},
         includeAttachments, el('span', {text: t('include_attachments')})));
       if (destructive) editor.append(el('label', {class: 'correction-check'},
@@ -420,7 +434,9 @@
         busy = writeInProgress = value;
         close.disabled = value;
         for (const control of nav.querySelectorAll('button')) control.disabled = value;
-        for (const control of editor.querySelectorAll('input, select, textarea')) control.disabled = value || uncertain;
+        for (const region of [editor, outcome]) {
+          for (const control of region.querySelectorAll('input, select, textarea')) control.disabled = value || uncertain;
+        }
         previewButton.disabled = value || uncertain;
       }
 
@@ -468,7 +484,8 @@
           replacement.focus();
           return;
         }
-        const options = readReportOptions ? readReportOptions() : {};
+        const draft = taskFact ? extension.read() : {options: extension ? extension() : {}};
+        const options = draft?.options;
         if (!options) {
           feedback.textContent = t('complete_report_options');
           return;
@@ -482,7 +499,8 @@
         if (removesSources && resolutions.size) options.report_resolutions = [...resolutions.values()];
         try {
           const response = await get(apiRoot + '/preview', {method: 'POST', body: {
-            kind, scope, reason: {code: count.value, note: reason.value.trim()}, options,
+            kind, scope: draft.scope || scope,
+            reason: {code: count.value, note: draft.note || reason.value.trim()}, options,
           }});
           if (!same()) return;
           preview = response;
@@ -496,6 +514,12 @@
       }
 
       function renderPreview(response) {
+        let confirm;
+        const requirePreview = () => {
+          preview = null;
+          idempotencyKey = null;
+          if (confirm) confirm.disabled = true;
+        };
         const resultHeading = el('h4', {text: t('preview'), tabindex: '-1'});
         outcome.append(resultHeading, pairs(Object.entries(response.counts || {}).filter(([, value]) => value !== 0)));
         const metricChanges = response.metric_changes;
@@ -533,8 +557,21 @@
         }
 
         if (response.effects?.length) {
-          const details = el('details', {}, el('summary', {text: t('details', response.details_total)}));
-          const rows = el('ul', {class: 'correction-list'}, ...effects(response.effects));
+          const seenEffects = new Set();
+          const renderEffects = items => {
+            const distinct = taskFact ? items.filter(item => {
+              const key = JSON.stringify([item.object_kind, item.object_id, item.effect, item.label]);
+              if (seenEffects.has(key)) return false;
+              seenEffects.add(key);
+              return true;
+            }) : items;
+            return effects(distinct, extension?.impact, requirePreview);
+          };
+          const rows = el('ul', {class: 'correction-list'}, ...renderEffects(response.effects));
+          const detailCount = taskFact && !response.details_next_cursor && !response.details_truncated ?
+            rows.childElementCount : response.details_total;
+          const details = el('details', {}, el('summary', {text: t('details', detailCount)}));
+          if (taskFact && !response.can_commit) details.open = true;
           details.append(rows);
           if (response.details_truncated) details.append(note(t('details_truncated')));
           let cursor = response.details_next_cursor;
@@ -543,12 +580,12 @@
               next.disabled = true;
               try {
                 const page = await get(apiRoot + '/preview/' + enc(response.preview_id) + '/details' + query({cursor}));
-                if (!same() || preview !== response) return;
-                rows.append(...effects(page.items || []));
+                if (!same() || !outcome.contains(rows)) return;
+                rows.append(...renderEffects(page.items || []));
                 cursor = page.next_cursor;
                 next.hidden = !cursor;
               } catch (error) {
-                if (same() && preview === response) showError(error);
+                if (same() && outcome.contains(rows)) showError(error);
               } finally { next.disabled = false; }
             });
             details.append(next);
@@ -556,7 +593,8 @@
           outcome.append(details);
         }
         if (response.can_commit && response.preview_id && response.context_version) {
-          outcome.append(button(t(destructive ? 'confirm_purge' : 'confirm'), event => commit(event.currentTarget), true));
+          confirm = button(t(destructive ? 'confirm_purge' : 'confirm'), event => commit(event.currentTarget), true);
+          outcome.append(confirm);
         } else outcome.append(note(t('blocked')));
         resultHeading.focus();
       }
@@ -575,7 +613,12 @@
           uncertain = false;
           setBusy(false);
           publish(receipt);
-          if (reportId) await browseReport(receipt);
+          if (taskFact) {
+            startView();
+            feedback.textContent = label('completed');
+            body.append(note(receipt.operation_id), pairs(Object.entries(receipt.counts || {})));
+            if (receipt.review_required) body.append(note(t('analysis_review_required')));
+          } else if (reportId) await browseReport(receipt);
           else history(receipt);
         } catch (error) {
           if (!same()) return;
@@ -694,5 +737,9 @@
   }
 
   document.addEventListener('reviewflow:task-context-changed', () => active?.close());
-  window.RFImportCorrections = {open, openReport: (reportId, trigger) => open(null, trigger, reportId)};
+  window.RFImportCorrections = {
+    open,
+    openReport: (reportId, trigger) => open(null, trigger, reportId),
+    openTaskFact: (taskFact, trigger) => open(null, trigger, null, taskFact),
+  };
 })();
