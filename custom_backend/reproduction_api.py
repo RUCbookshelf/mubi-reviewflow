@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
 from typing import Any, Callable
 
 from fastapi import Depends, HTTPException, Query
@@ -74,8 +73,9 @@ def _load_run(task_id: str, run_id: str, user: dict, task_or_404, screener_db) -
 
 def _plan(task_id: str, run: dict, language: str) -> dict:
     try:
+        # Timestamp the manifest with the saved run to keep re-exports stable.
         return build_plan(run, language=language, task_id=task_id,
-                          generated_at=datetime.now(timezone.utc).isoformat())
+                          generated_at=run.get("created_at"))
     except ReproductionTooLarge as exc:
         raise _error(413, exc.code, str(exc), exc.params) from exc
     except ReproductionError as exc:

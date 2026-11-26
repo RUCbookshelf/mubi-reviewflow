@@ -636,17 +636,22 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertIn(run_id, readme)
         self.assertNotIn("Task reference", readme)
 
-    def test_specification_is_identical_across_two_downloads(self):
-        """``specification.json`` 与内容摘要跨次稳定；ZIP 字节只随 generated_at 变。"""
+    def test_same_saved_run_produces_identical_archive_across_downloads(self):
+        """The saved run provides a stable timestamp for repeated exports."""
         task = self._new_task(self.owner, "irl2-stable")
         self._seed(task, self.owner)
         run_id = self._create_run(task, self.owner)
-        first = zipfile.ZipFile(io.BytesIO(self._bundle(task, run_id, self.owner).content))
-        second = zipfile.ZipFile(io.BytesIO(self._bundle(task, run_id, self.owner).content))
-        self.assertEqual(first.read("specification.json"), second.read("specification.json"))
-        self.assertEqual(first.read("analysis_input.csv"), second.read("analysis_input.csv"))
-        self.assertEqual(json.loads(first.read("manifest.json"))["content_sha256"],
-                         json.loads(second.read("manifest.json"))["content_sha256"])
+        first = self._bundle(task, run_id, self.owner)
+        second = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, first.status_code, first.text)
+        self.assertEqual(200, second.status_code, second.text)
+        self.assertTrue(first.content == second.content, "same saved run yielded different archive bytes")
+        with zipfile.ZipFile(io.BytesIO(first.content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(manifest["run"]["created_at"], manifest["generated_at"])
+        package_hash = hashlib.sha256(first.content).hexdigest()
+        self.assertEqual(first.headers["X-Package-Sha256"], package_hash)
+        self.assertEqual(second.headers["X-Package-Sha256"], package_hash)
 
     def test_old_bundle_survives_a_new_run(self):
         """归组修订后两个运行版本并存：旧运行下载内容不变。"""
