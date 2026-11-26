@@ -230,7 +230,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2491),  # INT-A 合并后 re-key（此前两侧各记 2438 / 2488）
+    ("custom_backend/main.py", 2492),  # PRISMA CORS 响应头调整后重新定位
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
