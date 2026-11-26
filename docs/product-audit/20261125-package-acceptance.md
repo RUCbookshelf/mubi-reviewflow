@@ -189,3 +189,16 @@ Windows 成品在 `E:/r25w395/build/Output/ReviewFlow-Setup-x64.exe`。Linux 成
 Windows 从干净检出构建，保留两份批处理的 CRLF。使用同提交另一检出核对解包后的 496 个应用文件，全部一致。用包内运行时通过依赖、聚类、SVG 栅格化、轨迹导出、启动及离线修复。修复探针以夹具完成确认并截取最终启动。Linux 在禁用网络和缺少系统 Cairo 的容器通过栅格化与应用工作流。两份成品均实测通过历史相对路径 PDF 读取和归档、RIS 导入与去重、筛选、学习排序、效应量、Office 和轨迹 PNG、旧任务包及当前包跨账号恢复。原始日志分别在 `D:/rf-audit-validation-20261126/audit-windows-602a503/` 和 `D:/rf-audit-validation-20261126/audit-linux-602a503/`。构建及验收的临时源码和数据已回收。
 
 构建编号对应 `602a503`。七项辅助步骤以仅增加审查文档的 `178cb52` 运行并全部通过。Windows 干净主机的图形安装与卸载、Apple Silicon 原生验收仍待验证。
+
+## b97aede 的回收站恢复成品验收
+
+| 成品 | 下载字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 安装包 | 209,622,382 | 2dab4a72dcd3951225955319fc52a9a593053c520c72085c54513a5e31d79cc1 |
+| Linux x64 AppImage | 147,315,192 | 55767b415bb63b349fdffbba5030f85cfcb4d4424a812ac7e51c4f5f1fe61806 |
+
+两个实际成品均从 b97aede 构建。分别通过 Windows 解包运行时和 Linux 断网容器创建合成任务，移入回收站，核对合成文件字节及请求锁状态，手动移回目录，并在同一运行中的后端保存修改。历史相对路径 PDF、导入去重、筛选、主动学习、Office 和轨迹导出、不同账号及早期任务包恢复同次复验通过。
+
+Windows 解包与另外一份精确提交检出核对 496 个载荷文件，均一致。Windows 包内运行时通过离线修复，Linux 在无系统 Cairo 的独立容器通过栅格化。构建和验收均退出 0，临时源码及运行数据已回收。详细证据在 D:/rf-audit-validation-20261126/audit-windows-b97aede/ 与 audit-linux-b97aede/。
+
+成品对应 b97aede，后续 ea0e483 的 PDF 键盘交互已完成源码浏览器与定向验证。干净 Windows 图形安装及卸载、原生 macOS arm64 仍待验。
