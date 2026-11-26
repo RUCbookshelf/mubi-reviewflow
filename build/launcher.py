@@ -397,7 +397,8 @@ def _run_server(port: int) -> int:
     ))
     backend_main.configure_desktop_restart(lambda: setattr(server, "should_exit", True))
     server.run()
-    return 0
+    # Older Uvicorn versions return from Server.run() after lifespan failure.
+    return 0 if server.started else 3
 
 
 def _spawn_server(port: int, restart_file: Path) -> subprocess.Popen:

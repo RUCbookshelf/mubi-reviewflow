@@ -23,6 +23,7 @@ import importlib
 import os
 import queue
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -225,6 +226,19 @@ def test_backends_cannot_share_a_data_directory():
         assert duplicate is None, "a second backend started with the same data directory"
         assert conflict.returncode == 3, log
         assert "already in use by another ReviewFlow backend" in log
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            desktop_port = probe.getsockname()[1]
+        desktop_env = dict(os.environ, REVIEWFLOW_MODE="desktop", REVIEWFLOW_HOST="127.0.0.1",
+                           REVIEWFLOW_PORT=str(desktop_port), COBOOKSHELF_DATA_DIR=str(primary),
+                           REVIEWFLOW_STORAGE_CONFIG=str(scratch / "desktop-storage.json"))
+        desktop = subprocess.run(
+            [sys.executable, "-B", str(BUILD / "launcher.py"), "--restart-child"],
+            cwd=REPO, env=desktop_env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30)
+        assert "already in use by another ReviewFlow backend" in desktop.stderr
+        assert desktop.returncode == 3, desktop.stdout + desktop.stderr
 
         _, independent, log = start(stack, scratch / "independent", "independent")
         assert independent, log
