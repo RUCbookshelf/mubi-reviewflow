@@ -62,6 +62,23 @@ def test_failed_atomic_move_keeps_task_intact_and_reports_safely(task, monkeypat
     assert tasks._trash_entry_time(destination) is not None
 
 
+def test_recycled_task_can_be_restored_while_the_deleting_backend_is_live(task):
+    client, task_id, path, root = task
+    before = content(path)
+    deleted = client.delete(f'/api/tasks/{task_id}')
+    assert deleted.status_code == 200, deleted.text
+    recycled = root / '.trash' / deleted.json()['trash']
+    assert content(recycled) == before
+    assert not (recycled / f'{task_id}{tasks.LOCK_SUFFIX}').exists()
+
+    recycled.rename(path)
+    assert content(path) == before
+    updated = client.put(f'/api/tasks/{task_id}', json={'description': 'Restored task'})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()['description'] == 'Restored task'
+    assert not (path / f'{task_id}{tasks.LOCK_SUFFIX}').exists()
+
+
 def test_existing_destination_is_never_nested_or_overwritten(task, monkeypatch):
     client, task_id, path, root = task
     before = content(path)

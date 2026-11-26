@@ -612,6 +612,10 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
         raise FileExistsError("Recycle-bin entry already exists")
     # Never fall back to copy-and-delete: an open file can leave a partial task.
     os.rename(info.dir, dst)
+    if local_owner == pid:
+        # The request's lock moved with the task. Release it at its new path
+        # so a manually restored directory can be opened by this process.
+        release_task_lock(dst / lock_path.name)
     return dst
 
 
