@@ -46,6 +46,7 @@ import uuid
 import tempfile
 import threading
 import traceback
+from contextlib import contextmanager
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -276,8 +277,11 @@ class TaskLockMiddleware:
     _deleting: set[str] = set()
     # 在途的全局任务列表读数（R6-S2 三轮）：GET /api/tasks 不匹配
     # /api/tasks/{id}/** 的中间件路径正则，但 list_tasks 会打开**所有**
-    # 任务的 task.json——必须让 DELETE 的排空同样等它。
+    # 任务的 task.json——DELETE 等目录扫描，权限和详情查询按单个任务排空。
     _list_readers: int = 0
+    _list_task_readers: dict[str, int] = {}
+    _finished_deletes: int = 0
+    LIST_DELETE_BUSY = "任务列表暂时不可用（正在执行删除），请稍后重试"
     # 取锁前可见性预检（L-01）的在途读数：键为 **URL** task_id 经
     # ``_url_task_key`` 规范后的键（Windows：长目录名——8.3 短名/大小写/
     # 尾点别名与规范 id 同键，r10；POSIX：原样 URL）。在 find_task 之前
@@ -313,7 +317,8 @@ class TaskLockMiddleware:
         """
         with cls._guard:
             entry = cls._held.get(task_id)
-            return max(0, entry[0] - entry[2]) if entry else 0
+            request_readers = max(0, entry[0] - entry[2]) if entry else 0
+            return request_readers + cls._list_task_readers.get(task_id, 0)
 
     @classmethod
     def try_enter_list_read(cls) -> bool:
@@ -344,6 +349,34 @@ class TaskLockMiddleware:
     def list_readers(cls) -> int:
         with cls._guard:
             return cls._list_readers
+
+    @classmethod
+    @contextmanager
+    def list_task_read(cls, task_id: str, finished_deletes: int):
+        with cls._guard:
+            if task_id in cls._deleting or finished_deletes != cls._finished_deletes:
+                raise HTTPException(503, cls.LIST_DELETE_BUSY)
+            cls._list_task_readers[task_id] = cls._list_task_readers.get(task_id, 0) + 1
+        try:
+            yield
+        finally:
+            with cls._guard:
+                remaining = cls._list_task_readers[task_id] - 1
+                if remaining:
+                    cls._list_task_readers[task_id] = remaining
+                else:
+                    del cls._list_task_readers[task_id]
+
+    @classmethod
+    def finished_deletes(cls) -> int:
+        with cls._guard:
+            return cls._finished_deletes
+
+    @classmethod
+    def check_list_after_projection(cls, finished_deletes: int) -> None:
+        with cls._guard:
+            if cls._deleting or finished_deletes != cls._finished_deletes:
+                raise HTTPException(503, cls.LIST_DELETE_BUSY)
 
     @classmethod
     def precheck_readers(cls, task_id: str) -> int:
@@ -402,6 +435,7 @@ class TaskLockMiddleware:
     def _end_delete(cls, task_id: str) -> None:
         with cls._guard:
             cls._deleting.discard(task_id)
+            cls._finished_deletes += 1
 
     @staticmethod
     def _bearer_token(scope) -> str | None:  # noqa: ANN001
@@ -2522,56 +2556,40 @@ def list_all_tasks(
     include_archived: bool = False,
     user: dict = Depends(require_user),
 ) -> dict:
-    # R6-S2（评审三轮）：列表读打开**所有**任务的 task.json（出货前端每 30s
-    # 轮询 loadTasks），且不在 /api/tasks/{id}/** 的任务锁中间件计数内——
-    # 评审实测列表持 task.json 时 DELETE 触发 copytree+rmtree 半删。准入与
-    # deleting 标记同临界区：删除进行中先有界等待（上限=删除排空超时+余量），
-    # 准入后登记在途列表读供 DELETE 排空；finally 释放（可见性检查还要读各
-    # 任务 collaboration.db，同样在登记期内）。
-    # 集成对账（复审 S2 洞 a/c）：等待超时说明删除异常长（半删目录仍在移动），
-    # 此时**不得未登记就放行**去读半删列表——改 fail-closed 503（前端 30s
-    # 轮询会自动重试）；且只有真正 enter 成功才在 finally 退出，防止把仍在
-    # 活动读者的计数减穿（洞 c）。
+    # The registry scan reads every task.json. Protect the scan from directory
+    # moves, then release the global reader before opening any SQLite database.
     deadline = time.monotonic() + TaskLockMiddleware.READ_DRAIN_TIMEOUT + 1.0
-    entered = False
     while not TaskLockMiddleware.try_enter_list_read():
         if time.monotonic() >= deadline:
-            raise HTTPException(
-                503, "任务列表暂时不可用（正在执行删除），请稍后重试")
+            raise HTTPException(503, TaskLockMiddleware.LIST_DELETE_BUSY)
         time.sleep(0.02)
-    entered = True
     try:
+        finished_deletes = TaskLockMiddleware.finished_deletes()
         infos = tasks_mod.list_tasks(DATA_DIR, include_archived=include_archived)
-        # 水平权限：仅返回当前用户属主/协作参与的任务；legacy 无协作库的任务
-        # 尚无属主记录（显式迁移路径未定），server 模式保持不可见、desktop 模式
-        # 维持历史可见性（见 task_collaboration 模块披露）。属主解析失败
-        # （锁超时/读失败）的任务本轮按不可见降级，不拖垮整个列表（U4-P1）。
-        # 例外（R6-C4/#30）：desktop 模式下协作库**永久损坏**的任务不再静默剔除
-        # （单机安装该故障修复前按 legacy 可见；管理操作会给明确的修库指引），
-        # 且仅对"可能的参与者"（task.json 登记筛选员或任务目录内有其个人库）
-        # 呈现并标 degraded=True——修复前对任意账号可见且 degraded=false；
-        # server 模式维持 fail-closed 不可见。
-        visible = []
-        degraded_ids: set[str] = set()
-        for info in infos:
-            try:
-                if _task_visible_to(info, user, for_listing=True):
-                    visible.append(info)
-            except collaboration_mod.OwnerUnavailableError as exc:
-                if (isinstance(exc, collaboration_mod.CollaborationStoreCorruptError)
-                        and not _server_mode()
-                        and _probable_task_participant(info, user)):
-                    visible.append(info)
-                    degraded_ids.add(info.task_id)
-                continue
-        payload = {"tasks": [_task_payload(i, degraded=i.degraded or i.task_id in degraded_ids)
-                             for i in visible]}
     finally:
-        if entered:
-            TaskLockMiddleware.exit_list_read()
+        TaskLockMiddleware.exit_list_read()
+
+    rows = []
+    for info in infos:
+        # The visibility check and roster projection can both open databases.
+        with TaskLockMiddleware.list_task_read(info.task_id, finished_deletes):
+            try:
+                visible = _task_visible_to(info, user, for_listing=True)
+                degraded = info.degraded
+            except collaboration_mod.OwnerUnavailableError as exc:
+                # In desktop mode, show a repairable entry to likely participants.
+                visible = (isinstance(exc, collaboration_mod.CollaborationStoreCorruptError)
+                           and not _server_mode()
+                           and _probable_task_participant(info, user))
+                degraded = True
+            if visible:
+                rows.append(_task_payload(info, degraded=degraded))
+    # Preserve the existing retry response when a directory move can have
+    # invalidated any row assembled before it.
+    TaskLockMiddleware.check_list_after_projection(finished_deletes)
     # F2 触点之一：发出任务列表后清扫过期回收站条目。
     background_tasks.add_task(_sweep_trash_logged)
-    return payload
+    return {"tasks": rows}
 
 
 @app.post("/api/tasks", status_code=201)
