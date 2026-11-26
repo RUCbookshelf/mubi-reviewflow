@@ -5521,8 +5521,11 @@ async function apiRequest(path, opts = {}) {
           return (d.loc ? field + '：' : '') + (d.msg || '');
         }).join('；');
       } else if (typeof payload === 'object') {
-        const keyed = window.RFServerMessage(payload.message_key, payload.params);
-        const source = [payload.message, payload.detail, payload.details].find(value => typeof value === 'string' && value);
+        const synthesisGuard = ['same_report_cross_study', 'dependent_inputs_undeclared'].includes(payload.code);
+        const key = payload.message_key || (synthesisGuard ? 'study_graph.' + payload.code : undefined);
+        const keyed = window.RFServerMessage(key, payload.params);
+        const source = [payload.message, payload.detail, payload.details, synthesisGuard && payload.params?.guidance]
+          .find(value => typeof value === 'string' && value);
         const message = keyed || (source && T(source));
         translatedHit = Boolean(keyed || (message && message !== source));
         const reasons = Array.isArray(payload.reasons) ? payload.reasons : [];
@@ -10383,7 +10386,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261126-irl-identity"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections_locale.js?v=20261126-irl-field-flags-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261126-irl-field-flags-r2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-graph"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-guard"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261126-irl-corrections-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261112-ui-polish"></script>
