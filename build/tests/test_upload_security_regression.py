@@ -605,37 +605,37 @@ class UploadSecurityTests(unittest.TestCase):
         self.assertIn(self.task, ids)
         self.assertNotIn(other_id, ids)
 
-    def test_delete_waits_for_projection_of_the_same_task(self):
+    def test_delete_waits_for_roster_snapshot_of_the_same_task(self):
         from concurrent.futures import ThreadPoolExecutor
         import threading
         from unittest import mock
 
-        projecting = threading.Event()
-        finish_projection = threading.Event()
-        original_projection = backend_main._task_payload
+        reading_roster = threading.Event()
+        finish_roster = threading.Event()
+        original_snapshot = backend_main._read_task_roster_snapshot
 
-        def block_projection(info, **kwargs):
+        def block_snapshot(info):
             if info.task_id == self.task:
-                projecting.set()
-                self.assertTrue(finish_projection.wait(10), "Projection was not released")
-            return original_projection(info, **kwargs)
+                reading_roster.set()
+                self.assertTrue(finish_roster.wait(10), "Roster snapshot was not released")
+            return original_snapshot(info)
 
         def read_list():
             with TestClient(app) as client:
                 return client.get("/api/tasks", headers=self.auth())
 
         task_url = f"/api/tasks/{self.task}"
-        with (mock.patch.object(backend_main, "_task_payload", block_projection),
+        with (mock.patch.object(backend_main, "_read_task_roster_snapshot", block_snapshot),
               mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
               ThreadPoolExecutor(max_workers=1) as executor):
             listing = executor.submit(read_list)
             try:
-                self.assertTrue(projecting.wait(10), "Task list did not reach the projection")
+                self.assertTrue(reading_roster.wait(10), "Task list did not reach the roster snapshot")
                 deleted = self.client.delete(task_url, headers=self.auth())
                 self.assertEqual(deleted.status_code, 409, deleted.text)
                 self.assertTrue(self.info.dir.is_dir())
             finally:
-                finish_projection.set()
+                finish_roster.set()
             response = listing.result(10)
 
         self.assertEqual(response.status_code, 503, response.text)
@@ -643,6 +643,51 @@ class UploadSecurityTests(unittest.TestCase):
         deleted = self.client.delete(task_url, headers=self.auth())
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertFalse(self.info.dir.exists())
+
+    def test_delete_does_not_wait_for_roster_account_names(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest import mock
+
+        member = backend_main.auth.create_user("roster-boundary@example.test", "Fixture-Password-29")
+        invited = self.client.post(
+            f"/api/tasks/{self.task}/collaboration/invite",
+            json={"username": member["username"], "role": "coder"},
+            headers=self.auth())
+        self.assertEqual(invited.status_code, 201, invited.text)
+
+        reading_accounts = threading.Event()
+        finish_accounts = threading.Event()
+        original_lookup = backend_main._readonly_roster_usernames
+
+        def block_account_lookup(user_ids):
+            reading_accounts.set()
+            self.assertTrue(finish_accounts.wait(10), "Account lookup was not released")
+            return original_lookup(user_ids)
+
+        def read_list():
+            with TestClient(app) as client:
+                return client.get("/api/tasks", headers=self.auth())
+
+        with (mock.patch.object(tasks_mod, "list_tasks", return_value=[self.info]),
+              mock.patch.object(backend_main, "_readonly_roster_usernames", block_account_lookup),
+              mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
+              ThreadPoolExecutor(max_workers=1) as executor):
+            listing = executor.submit(read_list)
+            try:
+                self.assertTrue(reading_accounts.wait(10), "Task list did not reach the account lookup")
+                deleted = self.client.delete(f"/api/tasks/{self.task}", headers=self.auth())
+                self.assertEqual(deleted.status_code, 200, deleted.text)
+                self.assertFalse(self.info.dir.exists())
+            finally:
+                finish_accounts.set()
+            response = listing.result(10)
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(TaskLockMiddleware.read_inflight(self.task), 0)
+        fresh = self.client.get("/api/tasks", headers=self.auth())
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        self.assertNotIn(self.task, {row["task_id"] for row in fresh.json()["tasks"]})
 
     # ------------------------------------------------------------------
     # U5-P4：未认证请求不得取锁/回 409（占用状态预言机与锁文件操作面）

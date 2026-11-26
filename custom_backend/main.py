@@ -2491,8 +2491,8 @@ def _readonly_roster_usernames(user_ids: list[int]) -> dict[int, str]:
         return {}
 
 
-def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
-    """Display-only roster/status; never feed these five states into access gates."""
+def _capture_task_roster_snapshot(info: tasks_mod.TaskInfo) -> tuple[str, list[dict]]:
+    """Read task-owned data and classify storage failures for display."""
     try:
         status, participants = _read_task_roster_snapshot(info)
     except sqlite3.ProgrammingError:
@@ -2503,13 +2503,22 @@ def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
         status = ("unknown" if "no such column" in message
                   or "no such table" in message else "unavailable")
         logger.warning("roster snapshot storage failure (%s)", status)
-        return {"active_screeners_status": status}
+        return status, []
     except OSError:
         logger.warning("roster snapshot filesystem unavailable")
-        return {"active_screeners_status": "unavailable"}
+        return "unavailable", []
+    if status in ("unknown", "unavailable"):
+        logger.warning("roster snapshot is %s", status)
+    return status, participants
+
+
+def _task_roster_projection(
+    info: tasks_mod.TaskInfo, *, snapshot: tuple[str, list[dict]] | None = None,
+) -> dict:
+    """Display-only roster/status; never feed these five states into access gates."""
+    status, participants = (_capture_task_roster_snapshot(info)
+                            if snapshot is None else snapshot)
     if status != "available":
-        if status in ("unknown", "unavailable"):
-            logger.warning("roster snapshot is %s", status)
         return {"active_screeners_status": status}
     usernames = _readonly_roster_usernames([
         entry["user_id"] for entry in participants])
@@ -2529,15 +2538,13 @@ def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
     return {"active_screeners_status": "available", "active_screeners": projected}
 
 
-def _task_payload(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> dict:
-    """任务列表行。``degraded`` 缺省取 task.json 损坏标记；协作库永久损坏的
-    任务由列表调用方显式置 True（r6 #30：修复前 payload degraded=false，用户
-    看不到任何"待修复"提示）。
+def _task_payload_fields(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> dict:
+    """Capture the task-owned fields shared by listing and mutation responses.
 
-    展示投影新增 ``active_screeners_status``；仅 available 附当前团队全员
-    ``active_screeners``。``screeners``（三源登记兼容名单）合同不变。
+    The caller overrides the task.json degradation flag if the collaboration
+    database is corrupt. The account-backed roster is projected separately.
     """
-    payload = {
+    return {
         "task_id": info.task_id,
         "name": info.display_name,
         "description": info.description,
@@ -2547,6 +2554,10 @@ def _task_payload(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> 
         "archived": info.archived,
         "degraded": info.degraded if degraded is None else degraded,
     }
+
+
+def _task_payload(info: tasks_mod.TaskInfo) -> dict:
+    payload = _task_payload_fields(info)
     payload.update(_task_roster_projection(info))
     return payload
 
@@ -2572,7 +2583,7 @@ def list_all_tasks(
 
     rows = []
     for info in infos:
-        # The visibility check and roster projection can both open databases.
+        # Protect task-owned files while checking visibility and capturing the row.
         with TaskLockMiddleware.list_task_read(info.task_id, finished_deletes):
             try:
                 visible = _task_visible_to(info, user, for_listing=True)
@@ -2583,8 +2594,14 @@ def list_all_tasks(
                            and not _server_mode()
                            and _probable_task_participant(info, user))
                 degraded = True
-            if visible:
-                rows.append(_task_payload(info, degraded=degraded))
+            if not visible:
+                continue
+            payload = _task_payload_fields(info, degraded=degraded)
+            roster = _capture_task_roster_snapshot(info)
+        # Resolving display names only opens the account database. At this point
+        # deletion can proceed without risking further reads of the moved task.
+        payload.update(_task_roster_projection(info, snapshot=roster))
+        rows.append(payload)
     # Preserve the existing retry response when a directory move can have
     # invalidated any row assembled before it.
     TaskLockMiddleware.check_list_after_projection(finished_deletes)
