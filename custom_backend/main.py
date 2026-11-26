@@ -3060,12 +3060,12 @@ def collaboration_rebind_owner(task_id: str, body: CollaborationRebindIn,
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         tasks_mod.register_screener(info.task_id, user["username"], DATA_DIR)
-        # P18：repair/rebind 链的显式准备与登记——rebind 重建的协作库是全新
-        # 库，登记 creation_path="trusted_new_task"（与 create_task 同款）；
-        # 此时 owner 尚未选业务角色也能用（登记不依赖业务角色）。失败不回滚
-        # 已完成的属主登记（rebind 语义已成立），仅如实记日志。
+        # 重建协作库后既有任务的历史仍待核实。以旧库流程登记可核实来源；
+        # 登记暂不可用时保留已恢复的管理权。
         try:
-            _register_fresh_team_protocol(info, user)
+            from custom_backend.team_screening_write import prepare_legacy_team_registration
+
+            prepare_legacy_team_registration(app.state.review_workflow, info, user)
         except Exception as exc:  # noqa: BLE001 - 登记失败不撤销已成立 rebind
             logger.warning("rebind team protocol registration deferred: "
                            "task=%s actor=%s: %s", info.task_id,
@@ -3558,13 +3558,12 @@ def _ensure_owner_team_storage(info, user) -> bool:
 
 
 def _register_fresh_team_protocol(info, user) -> dict:
-    """创建/rebind 的显式准备与登记（P18 需求 2：fresh 可信来源标记）。
+    """为新建任务显式准备存储并登记可信来源（P18 需求 2）。
 
     在 collab 上装 F2 registry+receipts+F1 facts（P14 显式 prepare），随后以
     借用写连接登记 protocol 行（``creation_path="trusted_new_task"`` →
-    coverage_state=new_covered）。owner_library_id 取 owner 个人库的真实
-    ledger 身份（库已存在时），缺省回退确定性 uid 十六进制（与成员库登记
-    约定一致）。幂等：已有同绑定 protocol 行原样保留（不换 instance）。
+    coverage_state=new_covered）。owner_library_id 取新任务负责人个人库的
+    真实 ledger 身份。幂等：已有同绑定 protocol 行原样保留（不换 instance）。
     """
     import sqlite3 as _sqlite3
     from contextlib import closing as _closing
@@ -3584,9 +3583,8 @@ def _register_fresh_team_protocol(info, user) -> dict:
     # 且账本已装库不覆写）。读取失败如实上抛（登记失败交调用方记日志不回滚）。
     # 包 main503-r2：两段存储访问整体收口 sqlite3.DatabaseError -> typed 503
     # 标准词条（连接级与语句级坏库/锁忙同族；坏库 connect 常成功、首条语句
-    # 才抛「file is not a database」）。两调用点均 ``except Exception`` 记日志
-    # 继续——「登记失败不阻塞创建/rebind」语义不变；ValueError（身份缺失）
-    # 不属本捕获面，原样上抛。
+    # 才抛「file is not a database」）。创建入口记录失败后可继续；
+    # ValueError（身份缺失）不属本捕获面，原样上抛。
     try:
         if not owner_db.is_file():
             from coscreen import db as _cdb

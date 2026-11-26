@@ -299,12 +299,28 @@ class ManagementRoutesTests(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_repair_pending_then_configure_then_adopt(self):
         owner_headers = self._auth("p18owner")
-        # (a) 新建任务（显式登记 hook）后损坏协作库 → repair 隔离。
+        # (a) 已保存筛选决定的任务在协作库损坏后经 repair 隔离。
         task2 = self.client.post(
             "/api/tasks", json={"name": "p18-repair-" + uuid.uuid4().hex[:8]},
             headers=owner_headers).json()["task_id"]
-        tasks = importlib.import_module("coscreen.tasks")
+        from coscreen import db, tasks, team_terminal_registry
+        from coscreen.models import Article
+
         info2 = tasks.find_task(task2, self.main_mod.DATA_DIR)
+        route = f"/api/tasks/{task2}/collaboration"
+        member = self.users["p18membera"]
+        invite = {"username": member["username"], "role": "coder"}
+        invited = self.client.post(route + "/invite", json=invite, headers=owner_headers)
+        self.assertEqual(invited.status_code, 201, invited.text)
+        owner_db = info2.dir / "p18owner.db"
+        member_db = info2.dir / "p18membera.db"
+        decisions_before = {}
+        for path in (owner_db, member_db):
+            db.init_db(path)
+            db.upsert_articles(path, [Article(ITEM, title="Before collaboration recovery")], [])
+            db.save_decision(path, ITEM, "include", notes="Before collaboration recovery")
+            decisions_before[path] = db.get_decision(path, ITEM)
+            self.assertEqual(decisions_before[path]["decision"], "include")
         collab2 = info2.dir / "collaboration.db"
         self.assertTrue(collab2.is_file())
         with open(collab2, "wb") as fh:
@@ -320,52 +336,40 @@ class ManagementRoutesTests(unittest.TestCase):
         self.assertTrue(repaired.json()["repaired"])
         self.assertTrue(repaired.json()["backup"].startswith(
             "collaboration.db.corrupt-"))
-        # (b) rebind：重建协作库 + P18 显式准备并登记（未选业务角色即可用）。
+        # (b) rebind 恢复属主，既有决定保留且历史覆盖仍待核实。
         rebound = self.client.post(
             f"/api/tasks/{task2}/collaboration/rebind",
             json={"confirm": True}, headers=owner_headers)
         self.assertEqual(rebound.status_code, 200, rebound.text)
-        collab = importlib.import_module("coscreen.task_collaboration")
         protocol2 = self._protocol(info2.dir / "collaboration.db")
         self.assertIsNotNone(protocol2)
         self.assertEqual(protocol2["task_id"], task2)
-        self.assertEqual(protocol2["coverage_state"], "new_covered")
+        self.assertEqual(protocol2["coverage_state"], "legacy_pending_verification")
         # (c) configure：owner 未选业务角色时仍可配置（不要求既有 choice）。
         configured = self.client.put(
             f"/api/tasks/{task2}/collaboration/business-role/"
             f"{self.users['p18owner']['user_id']}",
             json={"business_role": "reconciler"}, headers=owner_headers)
         self.assertEqual(configured.status_code, 200, configured.text)
-        # (d) pending：pending 协议状态只能经合法路径产生（legacy_adoption
-        # 登记；registry 触发器禁止 synthetic 降级——IntegrityError 实测）。
-        # 管理接线不自动 adoption：主任务在 test 1 的一整套管理操作后
-        # coverage 仍为创建时事实（new_covered），未被悄悄升级/降级。
-        lifecycle = importlib.import_module(
-            "custom_backend.team_source_lifecycle")
-        tr = importlib.import_module("coscreen.team_terminal_registry")
-        self.assertTrue(callable(lifecycle.adopt_team_protocol_on))
-        with tempfile.TemporaryDirectory() as tmp:
-            pending_dir = Path(tmp) / "pending"
-            pending_dir.mkdir()
-            collab.initialize_task_store(
-                pending_dir, task_id="pending-task", owner_user_id=9,
-                owner_username="pending-owner")
-            lifecycle.prepare_team_protocol_storage(
-                collab_path=pending_dir / "collaboration.db",
-                source_paths=())
-            writer = _borrowed_writer(pending_dir / "collaboration.db")
-            try:
-                tr.register_protocol_on(
-                    writer, task_id="pending-task",
-                    task_instance_id="pending-inst",
-                    owner_user_id=9, owner_library_id="cd" * 16,
-                    creation_path="legacy_adoption")
-                writer.commit()
-            finally:
-                _close_quietly(writer)
-            pending = self._protocol(pending_dir / "collaboration.db")
-            self.assertEqual(pending["coverage_state"],
-                             "legacy_pending_verification")
+        # (d) 恢复成员角色后由负责人确认，核验仅开启前向覆盖。
+        invited = self.client.post(route + "/invite", json=invite, headers=owner_headers)
+        self.assertEqual(invited.status_code, 201, invited.text)
+        configured = self.client.put(route + f"/business-role/{member['user_id']}",
+                                     json={"business_role": "coder"}, headers=owner_headers)
+        self.assertEqual(configured.status_code, 200, configured.text)
+        self.assertEqual(self._protocol(collab2)["coverage_state"], "legacy_pending_verification")
+        verified = self.client.post(route + "/repair?legacy_registration=true", headers=owner_headers)
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertEqual(verified.json()["coverage_state"], "legacy_verified")
+        with closing(sqlite3.connect(collab2)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            header = team_terminal_registry.read_task_discovery_header_on(conn, task_id=task2)
+            self.assertEqual(header.binding.task_instance_id, protocol2["task_instance_id"])
+            self.assertEqual(header.coverage_status, "legacy_forward_only")
+            self.assertTrue(header.coverage_evidence["prior_history_unknown"])
+        for path, decision in decisions_before.items():
+            self.assertEqual(db.get_decision(path, ITEM), decision)
         # 管理操作从不改写 coverage（test 1 已跑完整五入口）。
         self.assertEqual(
             self._protocol(self.collab_path)["coverage_state"],
