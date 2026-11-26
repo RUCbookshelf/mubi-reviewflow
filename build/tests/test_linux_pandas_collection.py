@@ -43,7 +43,9 @@ def test_linux_pyinstaller_args_keep_other_collections_and_exclusions():
     args = shlex.split(command.replace('\\\n', ' '))
     pairs = list(zip(args, args[1:]))
     for name in ("scipy", "sklearn", "statsmodels"):
-        assert ("--collect-all", name) in pairs
+        assert ("--collect-all", name) not in pairs
+    assert ("--hidden-import", "reviewflow_numerics_collection") in pairs
+    assert "${numerics_exclude_args[@]}" in args
     assert ("--collect-all", "pandas") not in pairs
     assert ("--exclude-module", "pandas.tests") in pairs
     assert ("--hidden-import", "pandas.plotting._matplotlib") in pairs

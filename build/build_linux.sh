@@ -94,17 +94,23 @@ node "$BUILD/validate_import_review_static.cjs"
 node "$BUILD/validate_team_prisma_static.js"
 node "$BUILD/validate_evidence_locale_static.cjs"
 
-# Keep the dynamic pandas plotting backend while excluding the upstream tests.
+# Keep dynamic numerical modules and their resources while excluding test packages.
 PACKAGED_DATA="$WORK/packaged-data"
 "$PY" "$BUILD/stage_packaged_data.py" "$ROOT" "$PACKAGED_DATA"
+"$PY" "$BUILD/pandas_collect/numerics_test_exclusions.py" > "$WORK/numerics-test-exclusions.txt"
+numerics_exclude_args=()
+while IFS= read -r module; do
+  [ -z "$module" ] || numerics_exclude_args+=(--exclude-module "$module")
+done < "$WORK/numerics-test-exclusions.txt"
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --name ReviewFlow \
   --add-data "$PACKAGED_DATA/custom_backend:custom_backend" \
   --add-data "$PACKAGED_DATA/custom_frontend:custom_frontend" \
   --add-data "$ROOT/VERSION:." \
   --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
-  --collect-all scipy --collect-all sklearn --collect-all statsmodels \
   --paths "$BUILD/pandas_collect" --additional-hooks-dir "$BUILD/pandas_collect" \
+  --hidden-import reviewflow_numerics_collection "${numerics_exclude_args[@]}" \
+  --hidden-import numpy.ma.testutils --hidden-import unittest.mock \
   --hidden-import reviewflow_pandas_collection --exclude-module pandas.tests \
   --hidden-import pandas.plotting._matplotlib --collect-data babel \
   --hidden-import custom_backend.auth_recovery \
