@@ -585,3 +585,5 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - `d6682d4` 修复复筛条目渲染完成后的旧队列续接。Node 定向测试覆盖同任务换条目、跨任务和空队列迟到，合计 9 项通过，并经现有 pytest 包装纳入常规闸门。Chromium 与隔离服务对照，同任务换条目后放行旧响应，基线额外请求当前 PDF 1 次，修复后 0 次。跨任务的浏览器对照两版均为 0 次。临时服务及数据已回收，证据 `D:/rf-audit-validation-20261126/audit-fulltext-queue-race/browser.log`。
 
 - `417e423` 修复同一筛选范围的进度响应乱序。Chromium 与隔离服务实测，基线从 1/2 回退至 0/2，候选在旧 1/2 响应到达后保持 2/2。8 项进度定向测试覆盖迟到响应、来源切换、证据界面、较新请求失败及等待策略刷新后的加载提示。两项 pytest 包装均通过。浏览器临时数据已回收，证据 `D:/rf-audit-validation-20261126/audit-fulltext-queue-race/progress-browser.log`。
+
+- `8f5a5a3` 补上队列等待策略刷新期间的来源快照校验。该特定切换顺序经新增 Node 定向测试验证，相关组合共 34 项通过。追加修复后再次运行 Chromium，晚到响应仍不会覆盖最新进度。该浏览器用例覆盖进度乱序，等待策略刷新时的来源切换由 Node 测试覆盖。隔离数据已回收，日志 `D:/rf-audit-validation-20261126/audit-fulltext-queue-race/progress-browser-after-source.log`。
