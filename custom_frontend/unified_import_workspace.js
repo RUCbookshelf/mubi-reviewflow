@@ -114,7 +114,7 @@
      条目自带 related_batch_id 时阅读卡已有「打开关联导入」按钮。
    ②仅浏览器本地暂存的元数据暂缓（localStorage）→「仅保存在本浏览器」。
    候选组的 undecided 是服务端状态（不是本地暂存），不标记。 */
- function scopeBadge(item){if(item.legacy||item.members)return '';const reason=M.reason(item);if(reason==='dependency'||reason==='waiting')return 'Needs a linked batch first';if(item.metadata&&deferred().has(id(item)))return 'Saved in this browser only';return '';}
+ function scopeBadge(item){if(item.legacy||item.members)return '';const reason=M.reason(item);if(reason==='dependency'||reason==='waiting')return 'Needs a linked batch first';if(item.metadata&&deferred().has(id(item)))return 'Saved only in this browser';return '';}
  /* r10-U2（导入12项 #10-A）：'稍后处理' 栏内分组。三种来源里两种需要用户
     采取不同动作——「我暂缓的」可以直接处理，「等待关联记录」必须先处理关联
     批次。分组只改展示顺序与分组头，不动 items()/category()/分页与选择集

@@ -147,7 +147,7 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   await page.locator('#wf-review-tab-later').click();
   const laterText = await page.locator('#wf-import-review .queue').innerText();
   assert.match(laterText, /Needs a linked batch first/, 'F30：依赖阻塞项必须标「需先处理关联批次」');
-  assert.match(laterText, /Saved in this browser only/, 'F30：本地暂存项必须标「仅保存在本浏览器」');
+  assert.match(laterText, /Saved only in this browser/, 'F30：本地暂存项必须标「仅保存在本浏览器」');
   assert.equal((laterText.match(/Needs a linked batch first/g) || []).length, 1, 'F30：只标依赖阻塞的那条');
 
   /* —— #10-A：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组 ——

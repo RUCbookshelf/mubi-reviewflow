@@ -130,7 +130,7 @@ class ImportReviewBehaviourSourceTests(unittest.TestCase):
         self.assertIn("function scopeBadge(item)", self.src, "F30：来源徽标函数缺失")
         self.assertIn("if(reason==='dependency'||reason==='waiting')return 'Needs a linked batch first';", self.src,
                       "F30：依赖阻塞项必须标出（首选的原因缺失）")
-        self.assertIn("if(item.metadata&&deferred().has(id(item)))return 'Saved in this browser only';", self.src,
+        self.assertIn("if(item.metadata&&deferred().has(id(item)))return 'Saved only in this browser';", self.src,
                       "F30：本地暂存项必须标「仅保存在本浏览器」")
         window = self.src[self.src.index("function scopeBadge"):]
         window = window[:window.index("function legacySection")]
@@ -417,7 +417,7 @@ const KEYS=['Add to task','Add reviewed records to the task','Ready to add to ta
 'Retain this record','Confirm duplicate and retain selected','Keep existing metadata','Accept incoming metadata',
 'Existing bibliographic information','Incoming bibliographic information','Current bibliographic information',
 '{0} records','records','groups',
-'No records in this category','No review needed','Needs a linked batch first','Saved in this browser only',
+'No records in this category','No review needed','Needs a linked batch first','Saved only in this browser',
 'Task-level duplicate checks (outside this batch)','Task-level, outside this batch','Added to the task',
 'Group decided; all records added to the task','Saved ✓',
 'Saved. You can undo this until records are added to the task.',
