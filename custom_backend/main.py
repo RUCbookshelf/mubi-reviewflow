@@ -11488,9 +11488,10 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                                if _server_mode() else db)
                 included_report_ids = included_mod.included_report_ids(
                     db, archived_for_view, identity_db=identity_db)
+        included_report_keys = set(included_report_ids)
         included_article_set = {article.zotero_key: article
                                 for article in all_articles
-                                if article.zotero_key in set(included_report_ids)}
+                                if article.zotero_key in included_report_keys}
         if articles_scope == "library":
             article_rows = unique_articles  # 旧行为：全库非重复题录（不做纳入过滤）
         else:
