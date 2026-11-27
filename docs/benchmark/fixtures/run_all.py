@@ -40,21 +40,30 @@ def main() -> int:
     only = None
     if len(sys.argv) > 2 and sys.argv[1] == "--only":
         only = set(sys.argv[2].split(","))
-    failures = []
+    failed_checks = []
+    crashes = []
+    if only:
+        unknown = only.difference(name for name, _ in MODULES)
+        if unknown:
+            print(f"UNKNOWN FIXTURES: {', '.join(sorted(unknown))}", file=sys.stderr)
+            return 2
     for name, module in MODULES:
         if only and name not in only:
             continue
         try:
-            module.run()
+            result = module.run()
+            if result["counts"]["FAIL"]:
+                failed_checks.append(name)
         except Exception:
             import traceback
 
             traceback.print_exc()
-            failures.append(name)
-    if failures:
-        print(f"FIXTURE CRASHES: {failures}", file=sys.stderr)
-        return 1
-    return 0
+            crashes.append(name)
+    if crashes:
+        print(f"FIXTURE CRASHES: {crashes}", file=sys.stderr)
+    if failed_checks:
+        print(f"FIXTURE CHECK FAILURES: {failed_checks}", file=sys.stderr)
+    return int(bool(crashes or failed_checks))
 
 
 if __name__ == "__main__":
