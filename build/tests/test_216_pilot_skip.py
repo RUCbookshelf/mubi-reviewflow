@@ -195,6 +195,17 @@ class SkipCorePins(unittest.TestCase):
         # 存量 maybe 作答（K06）+ 跳过（K01）→ 提交门 missing=2（裁定 #6/#9）
         _legacy_answer_maybe(self.conn, attempt_id, "K06")
         pilot.skip_item(self.conn, self.set_id, user_id=7, zotero_key="K01")
+        # A restored attempt may retain an answer whose item is absent.
+        self.conn.execute(
+            "INSERT INTO pilot_decisions(attempt_id, zotero_key, decision, answered_at)"
+            " VALUES(?, 'DETACHED', 'include', '2026-11-18')", (attempt_id,))
+        saved = pilot.save_item(self.conn, self.set_id, user_id=7,
+                                zotero_key="K02", decision="include")
+        queue = pilot.attempt_queue(self.conn, self.set_id, user_id=7)
+        expected = {"total": len(KEYS), "answered": len(KEYS) - 2}
+        self.assertEqual((queue["progress"], saved["progress"]), (expected, expected))
+        self.assertEqual(next(item["answer"] for item in queue["items"]
+                              if item["zotero_key"] == "K06"), "maybe")
         with self.assertRaises(pilot.PilotScreeningError) as ctx:
             pilot.submit_attempt(self.conn, self.set_id, user_id=7)
         self.assertEqual(ctx.exception.code, "attempt_not_answered")

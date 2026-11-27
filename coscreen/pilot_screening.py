@@ -77,9 +77,9 @@ __all__ = [
     "store_path",
 ]
 
-#: 训练集与金标准/作答的枚举（正式两阶段只允许 include/exclude，maybe 是
-#: 训练专属的三选项——设计 S9 / 二分类方案 §一）。
-DECISIONS = ("include", "exclude", "maybe")
+#: 已交卷档案和存量表仍需读取退役的 maybe。
+_ACTIVE_ANSWERS = ("include", "exclude")
+DECISIONS = (*_ACTIVE_ANSWERS, "maybe")
 SET_STATUSES = ("draft", "published", "archived")
 ATTEMPT_STATUSES = ("in_progress", "submitted")
 SAMPLINGS = ("random", "curated", "mixed")
@@ -964,6 +964,7 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
     # 稳定分区：未跳（key 全等 → 保持 position 序）在前，跳过按 skip_seq 在后。
     items.sort(key=lambda item: (item["skip_seq"] is not None,
                                  item["skip_seq"] or 0))
+    counted = DECISIONS if attempt["status"] == "submitted" else _ACTIVE_ANSWERS
     return {"attempt": _attempt_payload(attempt),
             "set": {"id": int(data["id"]), "status": data["status"],
                     "size": int(data["size"]), "sampling": data["sampling"],
@@ -973,7 +974,7 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
             "items": items,
             "progress": {"total": len(items),
                          "answered": sum(1 for item in items
-                                         if item["answer"] is not None)}}
+                                         if item["answer"] in counted)}}
 
 
 def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
@@ -1010,12 +1011,12 @@ def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
             " decision=excluded.decision, reason=excluded.reason,"
             " answered_at=excluded.answered_at",
             (int(attempt["id"]), key, decision, text, _now()))
-        total = conn.execute(
-            "SELECT COUNT(*) FROM pilot_items WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        answered = conn.execute(
-            "SELECT COUNT(*) FROM pilot_decisions WHERE attempt_id = ?",
-            (int(attempt["id"]),)).fetchone()[0]
+        total, answered = conn.execute(
+            "SELECT COUNT(*), COUNT(d.zotero_key) FROM pilot_items i"
+            " LEFT JOIN pilot_decisions d"
+            " ON d.attempt_id = ? AND d.zotero_key = i.zotero_key"
+            " AND d.decision IN (?, ?) WHERE i.set_id = ?",
+            (int(attempt["id"]), *_ACTIVE_ANSWERS, int(set_id))).fetchone()
     return {"saved": True,
             "answer": {"zotero_key": key, "decision": decision, "reason": text},
             "progress": {"total": int(total), "answered": int(answered)}}
