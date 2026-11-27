@@ -654,18 +654,19 @@ class FourthOutputTests(CommonCountsBase):
         self.assertEqual(cells["records_withdrawn.total"]["value"], 4)
         full = self.catalogue(base, include_archived=True)
         self.assertEqual(full["R3"]["lifecycle_state"], "archived")
-        # 逐篇 restore（沿各撤回操作的 operation_id 回逆）→ 回到基准
-        for operation_id, expect_reports, expect_occ in (
-                (receipt_r3b["operation_id"], 0, 1),
-                (receipt_r3a["operation_id"], 1, 1),
-                (receipt_r1b["operation_id"], 0, 1),
-                (receipt_r1a["operation_id"], 1, 1)):
+        # 恢复第一条有效来源时报告重新生效；恢复另一来源只增加来源记录。
+        for operation_id, expect_reports, included in (
+                (receipt_r3b["operation_id"], 1, {"R3"}),
+                (receipt_r3a["operation_id"], 0, {"R3"}),
+                (receipt_r1b["operation_id"], 1, {"R3", "R1"}),
+                (receipt_r1a["operation_id"], 0, {"R3", "R1"})):
             receipt = self._restore_operation(base, operation_id,
                                               "cc-restore-" + operation_id)
             self.assertEqual(receipt["counts"]["reports_restored"], expect_reports,
                              receipt)
-            self.assertEqual(receipt["counts"]["occurrences"], expect_occ, receipt)
+            self.assertEqual(receipt["counts"]["occurrences"], 1, receipt)
             self.assertEqual(receipt["counts"]["unrestorable"], 0, receipt)
+            self.assertEqual(self.cell_ids(base, "included_reports.all"), included)
         payload = self.metrics(base)
         self.assert_baseline_stable(base, payload, study_id)
         restored_values = {cell_id: cell["value"]
