@@ -824,13 +824,16 @@ class ConsensusGateInjectionPins(W7TablesBase):
     def test_sof_gate_uses_registration_time_injection_not_request_time_import(self):
         """钉 1（先红）：端点侧必须吃注册期注入的函数对象。
 
-        打桩 ``custom_backend.main._arbitration_store``：若 tables 仍在请求期
+        打桩宿主的读、写仲裁闸门：若 tables 仍在请求期
         ``import`` 取该属性，成员的 rob_tool SoF 会撞桩（AssertionError →
         500）；注入路径捕获的是注册时的原函数对象，桩不可见 → 正常结构化
         403 ``tables_rob_requires_consensus``。
         """
         self._seed()  # 权限闸在校验工具/读库之前：无成员库也能到闸
-        with mock.patch("custom_backend.main._arbitration_store", self._boom):
+        with (
+            mock.patch("custom_backend.main._arbitration_read_store", self._boom),
+            mock.patch("custom_backend.main._arbitration_store", self._boom),
+        ):
             response = self.client.post(
                 self.sof, json={"format": "csv", "rob_tool": TOOL},
                 headers=self.member_auth)
