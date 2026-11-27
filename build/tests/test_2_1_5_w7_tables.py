@@ -804,16 +804,7 @@ class ConsensusPermissionPins(W7TablesBase):
 
 
 class ConsensusGateInjectionPins(W7TablesBase):
-    """2.1.5 收尾清债 C1：``_consensus_gate`` 必须用**注册期注入**的宿主判定
-    函数（``register_tables_routes(..., arbitration_store=...)``），请求期
-    ``from custom_backend.main import _arbitration_store`` 仅作为未注入
-    （``None``）时的兜底。
-
-    背景：旧实现只能在请求期从宿主模块取函数对象（注册区当时冻结）；现在
-    注册区已解冻，注入是显式依赖、可被测试替换，兜底 import 只服务独立
-    注册（未传参）的调用方。若实现退回「永远请求期导入」，钉 1 必红；
-    若注入参数被移除（兜底 import 也删掉），钉 2/钉 3 必红。
-    """
+    """表格裁决使用注册方提供的独立读写回调。"""
 
     PREFIX = "w7inj"
 
@@ -859,17 +850,18 @@ class ConsensusGateInjectionPins(W7TablesBase):
         self.assertEqual(body["error_code"], "tables_rob_requires_consensus")
         self.assertEqual(body["message_key"], "tables.rob_requires_consensus")
 
-    def test_none_argument_falls_back_to_request_time_import(self):
-        """钉 3：``arbitration_store=None``（未注入）保留请求期导入兜底。"""
-        calls = []
-
-        def recorder(task_id, user):
-            calls.append((task_id, user))
-            return Path("sentinel-store.db")
-
-        with mock.patch("custom_backend.main._arbitration_store", recorder):
-            _consensus_gate(self.task, self.member)  # 不注入
-        self.assertEqual(calls, [(self.task, self.member)])
+    def test_missing_gate_rejects_operation_without_using_the_other_gate(self):
+        for read in (False, True):
+            with self.subTest(read=read):
+                with self.assertRaises(HTTPException) as caught:
+                    _consensus_gate(
+                        self.task, self.member,
+                        arbitration_store=self._boom if read else None,
+                        arbitration_read_store=None if read else self._boom,
+                        read=read,
+                    )
+                self.assertEqual(caught.exception.status_code, 403)
+                self.assertEqual(caught.exception.detail["error_code"], "tables_rob_requires_consensus")
 
 
 # ---------------------------------------------------------------------------
