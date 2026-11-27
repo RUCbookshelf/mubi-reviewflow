@@ -1151,6 +1151,105 @@ class TeamFixtureMixin:
 class TeamModeTests(TeamFixtureMixin, Helpers):
     """团队模式的 cells / review_status / 快照读写（两种模式都覆盖）。"""
 
+    def test_current_team_outputs_use_team_included_reports(self):
+        _, base, db, _ = self.team_task(
+            'team-current-outputs', with_member=True, with_member_votes=True)
+        team = self.metrics(base, mode='team')
+        self.assertEqual(team['report_ids'], ['T1', 'T2'])
+        self.assertEqual(self.metrics(base)['report_ids'], None)
+        preview = self.client.get(base + '/analysis/manuscript/preview', headers=self.headers,
+                                  params={'mode': 'team'})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['included_report_ids'], team['report_ids'])
+        evidence = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'mode': 'team', 'x': 'year', 'y': 'journal'})
+        self.assertEqual(evidence.status_code, 200, evidence.text)
+        self.assertEqual(evidence.json()['included_report_ids'], team['report_ids'])
+        for key in ('T1', 'T2'):
+            self.set_retrieval(base, key, 'retrieved', 'team-output-retr-' + key)
+        analysis.save_study(db, 'S1', 'Team study', ['T1', 'T2'])
+        frozen = self.freeze(base, 'team-output-freeze', mode='team')
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()['snapshot_id']
+        for path, params in (('/analysis/manuscript/preview', {'mode': 'team'}),
+                             ('/evidence-map', {'mode': 'team', 'x': 'year', 'y': 'journal'})):
+            live = self.client.get(base + path, headers=self.headers, params=params)
+            self.assertEqual(live.status_code, 200, live.text)
+            self.assertEqual(live.json()['snapshot_id'], snapshot_id)
+            self.assertEqual(live.json()['included_report_ids'], team['report_ids'])
+            response = self.client.get(base + path, headers=self.headers,
+                                       params={**params, 'snapshot_id': snapshot_id})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['included_report_ids'], team['report_ids'])
+        occurrence = self.occurrences(base)[('team.ris', 'T1')][0]
+        self.command(base, {'kind': 'withdraw', 'scope': {'occurrence_ids': [occurrence]},
+            'options': {'count_disposition': 'correction_after_screening',
+                        'report_resolutions': [{'report_id': 'T1',
+                            'action': 'archive_with_history', 'basis': 'test archive'}]}},
+            'team-output-archive')
+        changed = self.metrics(base, mode='team')
+        for path, params in (('/analysis/manuscript/preview', {'mode': 'team'}),
+                             ('/evidence-map', {'mode': 'team', 'x': 'year', 'y': 'journal'})):
+            live = self.client.get(base + path, headers=self.headers, params=params)
+            if changed['report_ids'] is None:
+                self.assertEqual(live.status_code, 409, live.text)
+            else:
+                self.assertEqual(live.status_code, 200, live.text)
+                self.assertEqual(live.json()['included_report_ids'], changed['report_ids'])
+                self.assertIsNone(live.json()['snapshot_id'])
+            old = self.client.get(base + path, headers=self.headers,
+                                  params={**params, 'snapshot_id': snapshot_id})
+            self.assertEqual(old.status_code, 200, old.text)
+            self.assertEqual(old.json()['included_report_ids'], team['report_ids'])
+
+    def test_completed_team_empty_set_is_not_unavailable(self):
+        _, base, _, member = self.team_task('team-empty-output', reports=('T1',),
+                                            with_member=True, paused=False)
+        self._cast_vote(base, member['headers'], 'T1', '/decisions', decision='exclude')
+        self.assertEqual(self.metrics(base, mode='team')['report_ids'], [])
+        for path, params in (('/analysis/manuscript/preview', {'mode': 'team'}),
+                             ('/evidence-map', {'mode': 'team', 'x': 'year', 'y': 'journal'})):
+            response = self.client.get(base + path, headers=self.headers, params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['included_report_ids'], [])
+
+    def test_team_library_scope_retains_excluded_library_reference(self):
+        _, base, db, member = self.team_task('team-library-output',
+            reports=('T1', 'T2', 'T3'), with_member=True, paused=False)
+        for key in ('T1', 'T2', 'T3'):
+            self._cast_vote(base, member['headers'], key, '/decisions')
+            self._cast_vote(base, member['headers'], key, '/stage2/decisions',
+                            decision='exclude' if key == 'T3' else 'include')
+        self.set_stages_paused(db, True)
+        team = self.metrics(base, mode='team')
+        self.assertEqual(team['report_ids'], ['T1', 'T2'])
+        preview = self.client.get(base + '/analysis/manuscript/preview', headers=self.headers,
+            params={'mode': 'team', 'articles_scope': 'library'})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['included_report_ids'], ['T1', 'T2'])
+        self.assertEqual(preview.json()['articles_scope'], 'library')
+        self.assertIn('Team T3.', preview.json()['markdown'])
+        selected = self.client.get(base + '/analysis/manuscript/preview', headers=self.headers,
+                                   params={'mode': 'team'})
+        self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertNotIn('Team T3.', selected.json()['markdown'])
+
+    def test_incomplete_team_set_does_not_use_personal_decisions(self):
+        _, base, db, _ = self.team_task('team-incomplete')
+        db_mod.save_decision(db, 'T1', 'include')
+        from coscreen import fulltext
+        fulltext.save_stage2(db, 'T1', 'include')
+        self.assertIsNone(self.metrics(base, mode='team')['report_ids'])
+        reviewer = self.client.get(base + '/analysis/manuscript/preview',
+                                   headers=self.headers, params={'mode': 'reviewer'})
+        self.assertEqual(reviewer.status_code, 200, reviewer.text)
+        self.assertEqual(reviewer.json()['included_report_ids'], ['T1'])
+        for path, params in (('/analysis/manuscript/preview', {'mode': 'team'}),
+                             ('/evidence-map', {'mode': 'team', 'x': 'year', 'y': 'journal'})):
+            response = self.client.get(base + path, headers=self.headers, params=params)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()['detail']['error_code'], 'team_included_set_unavailable')
+
     def test_team_cells_and_freeze(self):
         task_id, base, db, _member = self.team_task("team-cells")
         team = self.metrics(base, mode="team")
@@ -1193,6 +1292,10 @@ class TeamPermissionTests(TeamFixtureMixin, Helpers):
         read = self.client.get(base + "/prisma-metrics", headers=member["headers"],
                                params={"mode": "team"})
         self.assertEqual(read.status_code, 403, read.text)
+        for path, params in (("/analysis/manuscript/preview", {"mode": "team"}),
+                             ("/evidence-map", {"mode": "team", "x": "year", "y": "journal"})):
+            output = self.client.get(base + path, headers=member["headers"], params=params)
+            self.assertEqual(output.status_code, 403, output.text)
 
     def test_owner_stage_not_paused_is_stage_locked(self):
         task_id, base, db, _member = self.team_task("team-lock", paused=False)

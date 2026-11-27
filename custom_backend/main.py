@@ -2804,7 +2804,8 @@ def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
     # S3（R2）：降级缝 fail-closed——``review_status`` 取不到时给显式的
     # ``unknown``，让稿件/图形按草稿标注，而不是静默按「无标记」出数。
     empty = {"snapshot_id": None, "review_status": "unknown", "issues": [],
-             "cells": None, "included_set_caliber": None}
+             "cells": None, "included_set_caliber": None,
+             "report_ids": None, "study_ids": None}
     try:
         ctx = app.state.review_workflow.context(info.task_id, user)
     except HTTPException as exc:
@@ -2831,7 +2832,22 @@ def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
             "review_status": payload.get("review_status"),
             "issues": list(payload.get("issues") or []),
             "cells": list(payload.get("cells") or []),
-            "included_set_caliber": payload.get("included_set_caliber")}
+            "included_set_caliber": payload.get("included_set_caliber"),
+            "report_ids": payload.get("report_ids"),
+            "study_ids": payload.get("study_ids")}
+
+
+def _team_output_report_ids(state: dict) -> list[str]:
+    """A team projection with unknown membership cannot be an empty set."""
+    reports = state.get("report_ids")
+    if not isinstance(reports, list):
+        raise HTTPException(409, {
+            "error_code": "team_included_set_unavailable",
+            "message_key": "prisma_metrics.team_included_set_unavailable",
+            "params": {"review_status": state.get("review_status")},
+            "retryable": False,
+            "message": "团队纳入报告集合尚未确定，请先完成团队筛选。"})
+    return [str(key) for key in reports]
 
 
 def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
@@ -9739,14 +9755,18 @@ def get_evidence_map(
         used_snapshot_id = snapshot_id
         review_status = frozen.get("review_status") or "current"
     else:
-        archived = _archived_report_keys_for_view(info, db, user)
-        included_ids = included_mod.included_report_ids(db, archived, identity_db=view_ctx.owner_db)
         state = _current_output_state(info, user, db, mode=mode)
+        if mode == "team" and view_ctx.task_kind == "team":
+            included_ids = _team_output_report_ids(state)
+        else:
+            archived = _archived_report_keys_for_view(info, db, user)
+            included_ids = included_mod.included_report_ids(db, archived, identity_db=view_ctx.owner_db)
         used_snapshot_id = state.get("snapshot_id")
         review_status = state.get("review_status")
     wanted = set(included_ids)
+    article_db = view_ctx.owner_db if mode == "team" and view_ctx.task_kind == "team" else db
     articles = [article for article in
-                db_mod.list_articles(db, include_duplicates=True)
+                db_mod.list_articles(article_db, include_duplicates=True)
                 if article.zotero_key in wanted]
     try:
         payload = generate_evidence_map(
@@ -11381,8 +11401,11 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         relations = _guard_relations(info, db)
 
         # --- 文献与 PRISMA 流程计数（当前筛选员库口径；含重复条目=检索识别数）---
-        all_articles = db_mod.list_articles(db, include_duplicates=True)
-        unique_articles = db_mod.list_articles(db, include_duplicates=False)
+        team_view = mode == "team" and view_ctx is not None and view_ctx.task_kind == "team"
+        article_db = view_ctx.owner_db if team_view else db
+        all_articles = db_mod.list_articles(article_db, include_duplicates=True)
+        unique_articles = db_mod.list_articles(article_db, include_duplicates=False)
+        state = None
         # 指定冻结快照时，纳入集合取该快照的 report_ids（同一冻结版本）；快照
         # 未确定报告集合（null）→ 明确失效，绝不换成当前版本。快照已冻结，
         # 不需要（也不应该）再读当前归档键——归档后的旧快照仍必须可读。
@@ -11405,11 +11428,15 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             # B4b-1 / D1-11 + D1-72：纳入集合 = 纳入报告（排除已归档报告）。
             # 归档键从属主库读（团队成员视角亦然），读失败 → 503（D1-32），
             # 不当「无归档」。
-            archived_for_view = _archived_report_keys_for_view(info, db, user)
-            identity_db = (app.state.review_workflow.context(info.task_id, user).owner_db
-                           if _server_mode() else db)
-            included_report_ids = included_mod.included_report_ids(
-                db, archived_for_view, identity_db=identity_db)
+            if team_view:
+                state = _current_output_state(info, user, db, mode=mode)
+                included_report_ids = _team_output_report_ids(state)
+            else:
+                archived_for_view = _archived_report_keys_for_view(info, db, user)
+                identity_db = (app.state.review_workflow.context(info.task_id, user).owner_db
+                               if _server_mode() else db)
+                included_report_ids = included_mod.included_report_ids(
+                    db, archived_for_view, identity_db=identity_db)
         included_article_set = {article.zotero_key: article
                                 for article in all_articles
                                 if article.zotero_key in set(included_report_ids)}
@@ -11418,8 +11445,12 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         else:
             article_rows = [article for article in all_articles
                             if article.zotero_key in included_article_set]
-        included_study_ids = included_mod.included_study_ids(
-            db, included_report_ids)
+        projected_studies = ((frozen if snapshot_id is not None else state) or {}).get("study_ids")
+        if team_view and isinstance(projected_studies, list):
+            included_study_ids = list(projected_studies)
+        else:
+            included_study_ids = included_mod.included_study_ids(
+                article_db, included_report_ids)
         stage1 = db_mod.get_progress(db)
         stage2 = get_stage2_progress(db)
         # r8 #4：duplicates_removed 只计**实际打标移除**的行（is_duplicate_of 非
@@ -11453,7 +11484,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             issues = list(frozen.get("issues") or [])
         else:
             # 一次取齐版本 / 状态 / 问题 / 逐格（同一 summary 载荷，不重复调用）。
-            state = _current_output_state(info, user, db, mode=mode)
+            if state is None:
+                state = _current_output_state(info, user, db, mode=mode)
             prisma_cells = state.get("cells")
             review_status = state.get("review_status") or "unknown"
             issues = state.get("issues") or []
