@@ -149,7 +149,7 @@ def _run(scenario: str, spec: dict):
     driver_name = spec.get("driver", scenario)
     proc = subprocess.run(
         [sys.executable, "-c", _DRIVER, driver_name, *spec.get("args", [])],
-        capture_output=True, text=True, env=env,
+        capture_output=True, encoding="utf-8", env=env,
         timeout=spec.get("timeout", 300), cwd=str(TESTS_DIR.parents[1]),
     )
     payload = {}
@@ -242,7 +242,7 @@ def test_bare_cli_two_modules_no_leftovers():
         [sys.executable, "-m", "unittest",
          "build.tests.test_2_1_5_auth_remember_reset",
          "build.tests.test_upload_security_regression"],
-        capture_output=True, text=True, env=env, timeout=300,
+        capture_output=True, encoding="utf-8", env=env, timeout=300,
         cwd=str(TESTS_DIR.parents[1]),
     )
     assert proc.returncode == 0, f"rc={proc.returncode}\n{proc.stderr[-2000:]}"
