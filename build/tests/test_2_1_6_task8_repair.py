@@ -428,4 +428,6 @@ class TestPlanStability:
         node_step = payload["steps"][-1]
         assert node_step["argv"][0] == node
         assert node_step["argv"][1] == "--test"
-        assert len(node_step["argv"]) - 2 == 24
+        node_suites = node_step["argv"][2:]
+        assert len(set(node_suites)) == len(node_suites) == 25
+        assert "build/tests/frontend_team_role_state.test.cjs" in node_suites
