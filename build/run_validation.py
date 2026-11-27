@@ -90,6 +90,7 @@ NODE_TEST_FILES = (
     "build/tests/ui_polish_core.test.cjs",
     "build/tests/ui_polish_recovery.test.cjs",
     "build/tests/screen_reader_e10.test.cjs",
+    "build/tests/frontend_team_role_state.test.cjs",
 )
 
 PY_VALIDATORS = (
