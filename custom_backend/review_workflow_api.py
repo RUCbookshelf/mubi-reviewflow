@@ -1542,6 +1542,9 @@ class WorkflowRuntime:
         completed: dict[str, bool] = {}
         reasons: dict[str, str | None] = {}
         issues: dict[str, object] = {}
+        # Facts live only within this protected read. Policy and history are
+        # loaded lazily to preserve the gate's short-circuit order.
+        gate_facts = {"chain_view": chain_view, "open_view": open_view}
         for key in domain:
             issue = None
             if open_view is not None and key in open_view.issues:
@@ -1554,7 +1557,8 @@ class WorkflowRuntime:
                 completed[key] = False
                 continue
             # 保存门同构 reason（与 keyed_work_items / 真实 POST 409 同码）。
-            reason = self._team_gate_reason(ctx, scope, stage, key)
+            reason = self._team_gate_reason(ctx, scope, stage, key,
+                                            gate_facts=gate_facts)
             reasons[key] = reason
             completed[key] = reason == "stage_completed_read_only"
         # 队列键集：screen 无链（全部 canonical）；其余阶段要求上游终局 include
@@ -1735,7 +1739,7 @@ class WorkflowRuntime:
     # ------------------------------------------------------------------
 
     def _team_gate_reason(self, ctx: WorkflowContext, scope, stage: str,
-                          key: str) -> str | None:
+                          key: str, *, gate_facts: dict | None = None) -> str | None:
         """团队逐键保存门同构判定（P23；序/令牌 == require_team_write）。
 
         canonical 域（article_not_eligible）→ paused（stage_paused）→
@@ -1756,19 +1760,29 @@ class WorkflowRuntime:
         # code=task_read_only）——降级团队任务的队列/详情 reason 与真实
         # 保存拒绝同令牌；keyed 服务直调本方法，故检查必须在此处而非仅
         # writable_reason 顶层。
+        def fact(name, load):
+            if gate_facts is None:
+                return load()
+            if name not in gate_facts:
+                gate_facts[name] = load()
+            return gate_facts[name]
+
         if getattr(ctx.info, "degraded", False) is True:
             return "task_read_only"
-        if key not in scope.canonical_keys():
+        canonical = (scope.canonical_keys() if gate_facts is None else
+                     fact("canonical", lambda: set(scope.canonical_keys())))
+        if key not in canonical:
             return "article_not_eligible"
-        state = store.settings(ctx.owner_db)
+        state = fact("state", lambda: store.settings(ctx.owner_db))
         if state["stages"][stage]["mode"] == "paused":
             return "stage_paused"
-        links = store.source_links(ctx.owner_db).get(key) or {store.UNASSIGNED}
-        if not set(links) & set(self.allowed_sources(ctx, stage)):
+        links = fact("links", lambda: store.source_links(ctx.owner_db)).get(key) or {store.UNASSIGNED}
+        allowed = fact("allowed", lambda: set(self.allowed_sources(ctx, stage)))
+        if not set(links) & allowed:
             return "article_outside_scope"
         target = _STAGE_CHAIN_TARGET[stage]
         if target is not None:
-            view = team_chain_view(scope, target, item_keys=(key,))
+            view = fact("chain_view", lambda: team_chain_view(scope, target, item_keys=(key,)))
             issue = view.issues.get(key)
             if issue is not None:
                 return issue.reason
@@ -1779,14 +1793,14 @@ class WorkflowRuntime:
                 return team_item_gate_reason(item) or "team_item_unknown"
         open_stage = _STAGE_OPEN_VIEW[stage]
         if open_stage is not None:
-            view = team_stage_view(scope, open_stage, item_keys=(key,))
+            view = fact("open_view", lambda: team_stage_view(scope, open_stage, item_keys=(key,)))
             issue = view.issues.get(key)
             if issue is not None:
                 return issue.reason
             if key in view.completion:
                 return "stage_completed_read_only"
-            protected = adjudicated_history_keys_on(
-                scope.collab_connection(), task_id=scope.task_id, stage=stage)
+            protected = fact("history", lambda: adjudicated_history_keys_on(
+                scope.collab_connection(), task_id=scope.task_id, stage=stage))
             if key in protected:
                 return "stage_completed_read_only"
         return None

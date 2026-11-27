@@ -699,6 +699,17 @@ class EachKeyHasValueOrIssueTests(KeyedTeamViewsBase):
             self.assertEqual(plan.item_keys, keys, "T1: 计划键域=请求键域")
             view = tsr.team_stage_view(scope, "stage1", item_keys=keys)
             chain = tsr.team_chain_view(scope, "stage2", item_keys=keys)
+            # A sealed, B conflict, and X missing: the queue's batched views
+            # must give the same per-key facts as the single-key gate.
+            for key in keys:
+                single_view = tsr.team_stage_view(scope, "stage1", item_keys=(key,))
+                single_chain = tsr.team_chain_view(scope, "stage2", item_keys=(key,))
+                for attr in ("statuses", "issues", "completion"):
+                    self.assertEqual(getattr(view, attr).get(key),
+                                     getattr(single_view, attr).get(key))
+                for attr in ("chain", "issues", "completion"):
+                    self.assertEqual(getattr(chain, attr).get(key),
+                                     getattr(single_chain, attr).get(key))
         # —— 断言锚（工单逐字）：单阶段视图 ——
         self.assertTrue(set(view.statuses).isdisjoint(view.issues),
                         "T1: statuses 与 issues 不交")
