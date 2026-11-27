@@ -122,7 +122,8 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
 
 def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                       order='import', positive=None, negative=None, filters=None,
-                      page_size=60, cursor=None, anchor_key=None, facet_query=None, worklist=False):
+                      page_size=60, cursor=None, anchor_key=None, facet_query=None, worklist=False, text='',
+                      ranked_keys=()):
     """Read a page of the personal queue, without initializing or ranking it.
 
     Import order is deterministic. Random order reuses persisted positions;
@@ -140,7 +141,7 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
             if not ctx.owner_db.is_file():
                 empty = paginate_projection([], scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                     policy_version=0, positive=positive, negative=negative, filters=filters,
-                    page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query)
+                    page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query, text=text)
                 if worklist:
                     empty.update(scope='fulltext_worklist', fulltext_summary={
                         'total': 0, 'retrieval': {}, 'attachment': {}, 'needs_attention': 0})
@@ -239,8 +240,10 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                         rows.append(item)
                     result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                         policy_version=state['version'], positive=positive, negative=negative, filters=filters,
-                        page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query)
-                    result['order_basis'] = ('persisted_random_then_import' if order == 'random' else 'import')
+                        page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query,
+                        text=text, ranked_keys=ranked_keys)
+                    result['order_basis'] = ('client_rank_then_queue' if ranked_keys else
+                                             'persisted_random_then_import' if order == 'random' else 'import')
                     if worklist:
                         from collections import Counter
                         retrieval = Counter(item['retrieval_state'] or 'unrecorded' for item in rows)

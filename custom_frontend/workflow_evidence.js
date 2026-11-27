@@ -133,6 +133,8 @@
       current=item;const dims=mode==='canonical'?item.dimensions:S.dims;
       if(!dims.length){forms.append(node('p','方案为空 —— 请先到「编码方案」添加维度。'),btn('polish.open_scheme',()=>go('scheme')));baseline=signature();$('#cbStatus').textContent='';return;}
       if(!item.writable)forms.append(node('p','Read-only: current policy or source scope does not allow saving.',{class:'wf-readonly'}),node('p',W.reason(item.reason)));
+      const gaps = [];
+      const missingEvidence = new Set((item.missing_evidence || []).map(gap => String(gap.dimension_id)));
       for(const d of dims){
         const dim=String(d.id),saved=item.evidence?.[dim]||{},value=item.saved?.[dim]||'',writable=item.writable&&(mode!=='canonical'||d.writable);
         const card=node('div',null,{class:'card wf-coding-unit','data-field-id':d.field_id||'','data-field-definition':JSON.stringify(['name','dtype','options','multi_select','unit','description'].map(key=>d[key])),id:'wf-field-'+dim});card.append(literal('b',d.name),node('span',d.multi_select?'多选':d.dtype==='text'?'填空':'单选',{class:'chip'}));
@@ -153,7 +155,17 @@
         if(forms.querySelector(':scope>.wf-coding-unit'))forms.append(node('hr',null,{class:'wf-coding-unit-divider','aria-hidden':'true'}));
         forms.append(card);
         for(const c of card.querySelectorAll('input,select,button')){c.disabled=!writable;c.dataset.wfReadonly=String(!writable);}
+        if (mode !== 'canonical' && !String(value).trim()) {
+          const target = card.querySelector('.cb-v:not(:disabled)') || card;
+          if (target === card) card.tabIndex = -1;
+          gaps.push({label: 'Missing value', name: d.name, target});
+        }
+        if (missingEvidence.has(dim)) {
+          gaps.push({label: 'Required evidence missing', name: d.name, target: writable ? text : details.querySelector('summary')});
+        }
       }
+      const checklist = W.savedWorkChecklist(gaps);
+      if (checklist) forms.prepend(checklist);
       if(item.mapping_issues?.length)forms.append(node('p','Evidence field mapping needs owner review. Existing values are preserved.',{class:'wf-evidence-gap'}));
       S.codingFormReady=true;baseline=signature();updateGaps();updateBusy();
       document.dispatchEvent(new Event('reviewflow:coding-form-loaded'));

@@ -2458,6 +2458,7 @@ class KeyedItemsIn(BaseModel):
 class ScreeningQueryIn(BaseModel):
     positive: list[str] = Field(default_factory=list)
     negative: list[str] = Field(default_factory=list)
+    text: str = Field(default='', max_length=240)
 
 
 class ScreeningFilterIn(BaseModel):
@@ -2469,6 +2470,7 @@ class ScreeningFilterIn(BaseModel):
     page_size: int = Field(default=60, ge=1, le=100)
     cursor: str | None = None
     anchor_key: str | None = None
+    ranked_keys: list[str] = Field(default_factory=list, max_length=20000)
 
 
 def register_review_workflow_routes(app, require_user, task_lookup, screener_db, data_dir, visible,
@@ -2683,8 +2685,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         try:
             return filter_work_queue(runtime, task_id, user, stage,
                 source_id=body.source_id, order=body.order,
-                positive=body.query.positive, negative=body.query.negative,
-                filters=body.filters, page_size=body.page_size,
+                positive=body.query.positive, negative=body.query.negative, text=body.query.text,
+                filters=body.filters, page_size=body.page_size, ranked_keys=body.ranked_keys,
                 cursor=body.cursor, anchor_key=body.anchor_key, facet_query=body.facet_query)
         except ExpiredCursor as exc:
             raise HTTPException(409, {'error_code': 'screening.cursor_expired', 'message': str(exc)}) from exc
@@ -2705,7 +2707,7 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         try:
             return filter_work_queue(runtime, task_id, user, 'fulltext',
                 source_id=body.source_id, order=body.order, positive=body.query.positive,
-                negative=body.query.negative, filters=body.filters, page_size=body.page_size,
+                negative=body.query.negative, text=body.query.text, filters=body.filters, page_size=body.page_size,
                 cursor=body.cursor, anchor_key=body.anchor_key, facet_query=body.facet_query, worklist=True)
         except ExpiredCursor as exc:
             raise HTTPException(409, {'error_code': 'screening.cursor_expired', 'message': str(exc)}) from exc

@@ -1,4 +1,6 @@
 .rf-prisma-reconciliation { display: grid; gap: 12px; }
+.rf-prisma-preflight { overflow-wrap: anywhere; }
+.rf-prisma-preflight > summary { cursor: pointer; }
 .rf-prisma-reconciliation h3, .rf-prisma-reconciliation p { margin: 0; }
 .rf-prisma-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .rf-prisma-actions label, .rf-prisma-manual label { display: grid; gap: 4px; min-width: 0; }

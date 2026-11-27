@@ -19,11 +19,11 @@
 .rf-reading-record-meta{display:block;margin-top:3px;font-size:11px;color:var(--muted)}
 .rf-reading-empty{margin:12px;font-size:13px;color:var(--muted)}
 .rf-reading-pager{display:flex;align-items:center;justify-content:space-between;gap:5px;border-top:1px solid var(--border);padding:7px 9px;font-size:12px;color:var(--muted)}
-.rf-reading-toggle[aria-expanded="true"]{background:var(--primary-light);color:var(--primary-dark)}
 .rf-reading-list-body{display:flex;flex:1;min-height:0;flex-direction:column}
 .rf-reading-panel-head{display:flex;align-items:center;padding:9px 10px;border-bottom:1px solid var(--border)}
 .rf-reading-panel-title{font-size:.84rem}
-:is(.rf-reading-toggle,.rf-reading-conditions-toggle).btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+:is(.rfl-screen-commandbar,.rf-document-toolbar,.rf-mobile-screen-actions,.rf-mobile-document-actions) .btn:is(.rf-reading-toggle,.rf-reading-conditions-toggle,.rf-fulltext-worklist-toggle){display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;padding:5px 9px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--ink);font:12px/1.4 var(--font-body);white-space:nowrap}
+:is(.rfl-screen-commandbar,.rf-document-toolbar,.rf-mobile-screen-actions,.rf-mobile-document-actions) .btn:is(.rf-reading-toggle,.rf-reading-conditions-toggle,.rf-fulltext-worklist-toggle):is([aria-expanded="true"],.has-filters){background:var(--primary-light);color:var(--primary-dark)}
 :is(.rf-reading-toggle,.rf-reading-conditions-toggle,.rf-note-trigger) svg{display:block;flex:0 0 16px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 @media(max-width:999px){.rf-reading-panel-head{display:none}}
 body #appMain .rf-screening-decisions>.rf-note-trigger{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;align-self:stretch;width:auto;min-width:36px;margin:0;padding-inline:8px;font-size:12px;white-space:nowrap}
@@ -42,7 +42,27 @@ body.rf-screen-focus .rf-reading-query{display:none!important}
 
 .rf-reading-conditions[hidden],.rf-reading-query[hidden],.rf-reading-clear-filters[hidden],
 .rf-reading-conditions input[hidden]{display:none!important}
-.rf-reading-conditions-toggle[aria-expanded="true"],.rf-reading-conditions-toggle.has-filters{background:var(--primary-light);color:var(--primary-dark)}
+.rf-reading-feedback{margin:0;padding:6px 10px;color:var(--muted);font-size:12px}
+.rf-reading-feedback:empty{display:none}
+.rf-reading-retry{align-self:start;margin:6px 10px}
+.rf-reading-retry[hidden],.rf-worklist-pager[hidden]{display:none}
+.rf-workspace-progress{min-inline-size:0}
+:is(.rf-workspace-progress,.rf-fulltext-worklist)>header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+:is(.rf-workspace-progress,.rf-fulltext-worklist)>header :is(h2,h3){margin:0}
+.rf-workspace-progress ul,.rf-fulltext-worklist ul{list-style:none;margin:8px 0;padding:0}
+.rf-workspace-progress li{padding:9px 0;border-block-start:1px solid var(--border);display:flex;gap:8px;align-items:center;justify-content:space-between}
+.rf-workspace-progress li small,.rf-fulltext-worklist li>small{display:block;color:var(--muted)}
+.rf-workspace-progress li :is(strong,small),.rf-fulltext-worklist li{overflow-wrap:anywhere}
+.rf-fulltext-worklist{inline-size:min(720px,calc(100% - 24px));max-block-size:calc(100dvh - 24px);overflow:auto;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px}
+.rf-worklist-controls,.rf-worklist-actions,.rf-worklist-pager,.rf-worklist-axes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rf-worklist-controls{margin-block:12px}
+.rf-worklist-controls .input{width:auto;max-width:100%;min-width:0}
+.rf-worklist-controls input{flex:1 1 180px}
+.rf-worklist-axes{margin-block:6px}
+.rf-worklist-axes small{background:var(--primary-light);color:var(--primary-dark);padding:3px 8px;border-radius:5px}
+.rf-fulltext-worklist li{padding:10px 0;border-block-start:1px solid var(--border)}
+.rf-fulltext-worklist li>small:empty{display:none}
+.rf-worklist-pager{justify-content:space-between}
 .rf-reading-query{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:6px 9px;margin-block:0 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.77rem}
 .rf-reading-result{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
 .rf-reading-expression{display:flex;flex:1;min-width:0;align-items:center;flex-wrap:wrap;gap:5px}

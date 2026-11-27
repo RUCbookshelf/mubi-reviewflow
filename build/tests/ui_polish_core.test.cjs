@@ -32,16 +32,19 @@ test('role change updates the visible member only after the server confirms the 
   let resolveSave;
   const result = new Promise(resolve => { resolveSave = resolve; });
   const replacements = [];
+  const teamEvents = [];
   const member = {user_id:7,username:'owner',roles:['coder']};
   const actions = {isConnected:true,parentElement:{replaceWith:row => replacements.push(row)}};
   const context = {S:{task:{task_id:'task'},user:{user_id:7}}, teamMutationTaskId:null, T:value => value,
     $:() => ({dataset:{}}), api:() => result, mutateTeamMember:(_taskId, action) => action(),
+    document:{dispatchEvent:event=>teamEvents.push(event.type)},CustomEvent:class {constructor(type){this.type=type;}},
     teamMemberRow:(_taskId, updated) => updated.roles[0]};
   vm.runInNewContext(between('async function changeTeamMemberRole(', 'async function setMemberScreening('),context);
   const change = context.changeTeamMemberRole('task',member,'reconciler',actions,[],true);
   assert.deepEqual(replacements,[]);
   resolveSave({role:{user_id:7,business_role:'reconciler'}});
   await change;
+  assert.deepEqual(teamEvents,['reviewflow:team-role-changed']);
   assert.deepEqual(replacements,['reconciler']);
 });
 

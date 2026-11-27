@@ -3,6 +3,29 @@ import pytest
 from custom_backend.screening_pagination import ExpiredCursor, paginate_projection
 
 
+def test_quick_search_boolean_groups_doi_presence_and_ranked_previous_page():
+    rows = [
+        {'key': 'a', 'title': 'Classroom study', 'abstract': 'Piano intervention', 'doi': '10.example/a'},
+        {'key': 'b', 'title': 'Classroom study', 'abstract': 'Violin intervention', 'doi': '10.example/b'},
+        {'key': 'c', 'title': 'Classroom study', 'abstract': 'Piano pilot only', 'doi': '10.example/c'},
+        {'key': 'd', 'title': 'Outdoor study', 'abstract': 'Piano intervention', 'doi': '10.example/d'},
+        {'key': 'e', 'title': 'Classroom study', 'abstract': 'Piano intervention', 'doi': None},
+    ]
+    opts = dict(scope_identity=['t', 1], policy_version=2, page_size=1, text='classroom',
+                positive=['piano', 'violin'], negative=['pilot'], filters={'doi_presence': ['present']},
+                ranked_keys=['outside-scope', 'b', 'a'])
+    first = paginate_projection(rows, **opts)
+    assert first['total_matched'] == 2
+    assert first['facets']['doi_presence']['values'] == [
+        {'value': 'present', 'count': 4}, {'value': 'missing', 'count': 1}]
+    assert first['items'][0]['key'] == 'b'
+    second = paginate_projection(rows, cursor=first['next_cursor'], **opts)
+    assert (second['offset'], second['items'][0]['key']) == (1, 'a')
+    assert paginate_projection(rows, cursor=second['previous_cursor'], **opts)['items'] == first['items']
+    with pytest.raises(ExpiredCursor):
+        paginate_projection(rows, cursor=first['next_cursor'], **{**opts, 'text': 'outdoor'})
+
+
 def test_full_scope_facets_paging_anchor_and_cursor_staleness():
     rows = [{'key': str(i), 'title': 'topic', 'abstract': 'private text',
              'raw_json': 'private', 'year': 2020 if i % 2 else 2021,

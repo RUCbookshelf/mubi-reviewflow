@@ -11,6 +11,19 @@
     registeredDrafts.set(name, handlers);
     return () => { if(registeredDrafts.get(name) === handlers) registeredDrafts.delete(name); };
   };
+  W.savedWorkChecklist = entries => {
+    if (!entries.length) return null;
+    const rows = entries.map(({label, name, target}) => el('li', {},
+      el('button', {type: 'button', class: 'btn b-out sm', onclick: () => {
+        if (!target.isConnected) return;
+        const details = target.closest('details');
+        if (details) details.open = true;
+        target.scrollIntoView({block: 'center'});
+        target.focus({preventScroll: true});
+      }}, el('span', {text: T(label) + ' · '}), el('span', {text: name, translate: 'no'}))));
+    return el('details', {class: 'rf-saved-work-checklist'},
+      el('summary', {text: T('Saved work: items to complete ({0})', rows.length)}), el('ul', {}, rows));
+  };
   const extraDirty = () => [...registeredDrafts.values()].some(draft => draft.dirty?.());
   const stages = ['screen', 'fulltext', 'coding'];
   const stagePage = {screen:'screen', fulltext:'fulltext', coding:'bench'};

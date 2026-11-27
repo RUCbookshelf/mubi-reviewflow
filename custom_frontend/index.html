@@ -745,7 +745,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./workspace_layouts.css?v=20261127-shared-decision">
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
 <link rel="stylesheet" href="./workflow-layout.css?v=20261127-toolbar-icons">
-<link rel="stylesheet" href="./reading_workspace.css?v=20261127-toolbar-icons">
+<link rel="stylesheet" href="./reading_workspace.css?v=20261127-workspace-queries-r2">
 <link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
 <link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
 <link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
@@ -5254,6 +5254,10 @@ function createBackground(canvas) {
         const [zh, en] = entry;
         const previous = dictionary.get(zh) || dictionary.get(en);
         const row = languages.map((_, index) => entry[index] || previous?.[index] || en);
+        if (entry.aliasOnly) {
+          for (const alias of entry.aliases || []) dictionary.set(alias, row);
+          continue;
+        }
         /* MM5-03：同一个源键出现不同英文翻译时告警。英文一致的措辞孪生
            沿用 MM9-17 的告警口径。告警不影响后注册者覆盖的行为。 */
         const existing = dictionary.get(zh);
@@ -6198,6 +6202,9 @@ async function changeTeamMemberRole(taskId, member, role, actions, grants, isOwn
       actions.parentElement.replaceWith(teamMemberRow(taskId,{...member,roles:[role],roleUnconfirmed:false},
         isOwner ? member.user_id : null,true,grants));
       delete $('#teamPanel').dataset.renderSignature;
+    }
+    if (S.task?.task_id === taskId && S.user?.user_id === account) {
+      document.dispatchEvent(new CustomEvent('reviewflow:team-role-changed',{detail:{task_id:taskId}}));
     }
   }, T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
 }
@@ -7160,6 +7167,7 @@ async function renderScreen() {
     el('small', {id:'excReasonKeys', hidden:'', text:T('workflow.reason_shortcuts')})
   ].filter(x => x !== null && x !== undefined));
   window.RFKeywordHighlight?.show(r, {title:body.querySelector('.scr-title-text'), abstract:body.querySelector('.absbox')});
+  window.RFAbstractAnnotations?.show(r, body.querySelector('.absbox'));
   WorkflowControls.decorateStage('screen');
   window.RFReadingWorkspace?.mountScreenNote(body.querySelector('.scr-decisions'));
   const saved = WorkflowControls.activeItem('screen')?.saved;
@@ -7788,17 +7796,27 @@ async function openFtPdf() {
 }
 $('#ftReload').addEventListener('click', () => openFtPdf());
 $('#pdfUploadBtn').addEventListener('click', () => $('#pdfFile').click());
+async function uploadFulltextFile(key, file) {
+  const taskId = S.task.task_id;
+  const form = new FormData();
+  form.append('file',file,file.name);
+  const meta = await api(taskApi() + '/fulltext/' + encodeURIComponent(key) + '/upload' + scrQ(),
+    {method:'POST',form});
+  if (S.task?.task_id === taskId) {
+    toast(T('PDF 已保存（{0} 页）',meta.n_pages),'inc');
+    document.dispatchEvent(new CustomEvent('reviewflow:fulltext-attachment-changed',{detail:{task_id:taskId,key}}));
+  }
+  return meta;
+}
 $('#pdfFile').addEventListener('change', async e => {
   const f = e.target.files[0];
   e.target.value = '';
   const cur = curFt();
   if (!f || !cur) return;
-  const fd = new FormData();
-  fd.append('file', f, f.name);
+  const scope = workspacePositionKey('fulltext');
   try {
-    const meta = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + '/upload' + scrQ(), { method: 'POST', form: fd });
-    toast(T('PDF 已保存（{0} 页）', meta.n_pages), 'inc');
-    await openFtPdf();
+    await uploadFulltextFile(cur.zotero_key,f);
+    if (scope === workspacePositionKey('fulltext') && curFt()?.zotero_key === cur.zotero_key) await openFtPdf();
   } catch (err) { toast(T('上传失败：') + err.message, 'warn'); }
 });
 async function loadHighlights() {
@@ -10539,6 +10557,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261110-215-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261110-215-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261121-product-audit"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261127"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261029-lastfix"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261127-reader"></script>
@@ -10564,7 +10583,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261126-irl-identity-r2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261126-irl-corrections-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261127-workspace-queries"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261127"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261126-irl-dictionary"></script>
@@ -10579,6 +10598,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261127"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards_polish_locale.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards.js?v=20261112-ui-polish"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §4.4/§5.5/§6.4；追加式接入，各自独立容错） -->
@@ -10597,9 +10617,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy.js?v=20261126-quality6"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261126-snapshot-r2"></script>
-<link rel="stylesheet" href="./mobile_concept.css?v=20261111-auth-atlas">
+<link rel="stylesheet" href="./mobile_concept.css?v=20261127-screening-tools">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261101-r10u3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=20261127-shared-decision"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress_locale.js?v=20261127-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=20261127-screening-tools-r2"></script>
 <link rel="stylesheet" href="./mobile_motion.css?v=20261013-motion13">
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261013-svg2-polish1">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=2.1.2.2"></script>
@@ -10614,12 +10635,13 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- R11 ERIC 教育检索（2.1.4-r11）：导入页「从 ERIC 检索文献」入口+命中预览+检索并导入（api.ies.ed.gov 官方 API，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./eric_search.js?v=20261102-r11eric1-polish1"></script>
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261121-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261127-toolbar-icons"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261127-filters"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-reading-view"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261127-reading-view"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-workspace-queries"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261127-workspace-queries-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261127-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>
@@ -10631,10 +10653,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261122-pdf-recovery"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261126-irl-status"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261127-screening-tools-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
-<link rel="stylesheet" href="./mobile-app-layout.css?v=20261127-reader-dock">
+<link rel="stylesheet" href="./mobile-app-layout.css?v=20261127-screening-tools-r2">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
 <script src="./typography-settings.js?v=20261121-216"></script>

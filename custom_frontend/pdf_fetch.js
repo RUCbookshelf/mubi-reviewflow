@@ -181,11 +181,12 @@
     /* 以鉴权请求取回 PDF 字节再本地打开：全站鉴权只有 Authorization: Bearer，
        浏览器直接导航 <a href> 不会带该头（必然 401）。既有 PDF 打开路径同法
        （index.html 的 blob: true）。 */
-    async function openPdfBlob(articleKey) {
+    async function openPdfBlob(articleKey, current = () => true) {
       const base = taskApi();
       if (!base) return;
       const blob = await api(base + '/fulltext/' + encodeURIComponent(articleKey) + screenerQuery(),
                              { blob: true });
+      if (!current()) return;
       const url = URL.createObjectURL(blob);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       /* r3 复审⑦：``window.open(url,'_blank','noopener')`` 按规范恒返回 null，
@@ -249,6 +250,7 @@
           });
           status.append(openButton);
           toastMsg(T('已获取全文（{0} 页）。', String(result.n_pages)), 'inc');
+          document.dispatchEvent(new CustomEvent('reviewflow:fulltext-attachment-changed'));
         } else if (result && result.outcome === 'no_oa') {
           status.textContent = T('未找到开放获取的 PDF。');
         } else if (result && result.outcome === 'blocked') {
@@ -298,6 +300,34 @@
       }
     }
 
+    function fetchAction(key, hasDoi) {
+      const status = mk('span', '', { class: 'hint', role: 'status', style: 'min-width:0;overflow-wrap:anywhere' });
+      const path = taskApi() + '/fulltext/' + encodeURIComponent(key) + '/fetch' + screenerQuery();
+      const view = {status};
+      view.button = btn('获取全文', () => fetchOne(path,key,view));
+      const pending = pendingFetches.get(path);
+      if (!hasDoi) {
+        view.button.disabled = true;
+        view.button.title = T('该文献缺少 DOI，无法自动获取。');
+      } else if (pending) {
+        pending.view = view;
+        view.button.disabled = true;
+        status.textContent = T('获取中…');
+      }
+      return view;
+    }
+
+    window.RFPdfFetch = {
+      openPdf:openPdfBlob,
+      enabled:()=>!!settings?.enabled,
+      createAction(key) {
+        const view = fetchAction(key,true);
+        const row = mk('div',null,{class:'row'});
+        row.append(view.button,view.status);
+        return row;
+      }
+    };
+
     function decorateScreenCard() {
       if (!settings || !settings.enabled) return;
       const body = document.getElementById('scrBody');
@@ -307,22 +337,8 @@
       const base = taskApi();
       if (!article || !article.zotero_key || !base) return;
       const row = mk('div', null, { class: 'row', id: 'rfPdfFetchRow', style: 'gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap' });
-      const status = mk('span', '', { class: 'hint', role: 'status', style: 'min-width:0;overflow-wrap:anywhere' });
-      const hasDoi = !!(article.doi && String(article.doi).trim());
       /* review67 L-18：同一文献重绘时，把在途状态和结果交给新挂载的控件。 */
-      const path = base + '/fulltext/' + encodeURIComponent(article.zotero_key) + '/fetch' + screenerQuery();
-      const view = { status };
-      const fetchButton = btn('获取全文', () => fetchOne(path, article.zotero_key, view));
-      view.button = fetchButton;
-      const pending = pendingFetches.get(path);
-      if (!hasDoi) {
-        fetchButton.disabled = true;
-        fetchButton.title = T('该文献缺少 DOI，无法自动获取。');
-      } else if (pending) {
-        pending.view = view;
-        fetchButton.disabled = true;
-        status.textContent = T('获取中…');
-      }
+      const {button:fetchButton,status} = fetchAction(article.zotero_key,!!String(article.doi || '').trim());
       row.append(fetchButton, btn('元数据建议', () => {
         const host = document.getElementById('rfPdfFetchSuggestions');
         if (host) showSuggestions(host);

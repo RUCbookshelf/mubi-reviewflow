@@ -133,10 +133,23 @@
   function screening(){
     const host=page('screen'),mode=q('.al-mode',host),order=q('.rf-screen-order',host);if(!mode||!order)return;
     const options=sheet(host,'Screening options'),shell=block(host,'rf-mobile-queue');move(order,shell);move(q('.rf-screen-order-label',order),shell,order);
-    for(const b of qa('button',order))if(!['alModeImport','alModeAI','alModeRandom'].includes(b.id))move(b,options);
-    for(const n of [...mode.children])if(!n.matches('.rf-screen-tools'))move(n,options);
-    queue(host,options);move(q('.rf-mobile-source',host),shell);move(q('.rf-mobile-scope-status',host),shell);
-    move(q('.rf-stop-anchor',host),q('.rf-mobile-source',host));
+    function group(name,label){
+      const cls='rf-mobile-tools-'+name;
+      const current=q('.'+cls,options);
+      if(current)return q(':scope > div',current);
+      const group=add(node('details','rf-mobile-tools-group '+cls),options);
+      group.append(node('summary','',label));
+      return add(node('div','rf-mobile-tools-content'),group);
+    }
+    const queueTools=group('queue','workspace.sources_order');
+    const reading=group('reading','阅读辅助');
+    const records=group('records','文献工具');
+    const history=group('history','决策历史');
+    const training=group('training','训练与提醒');
+    for(const b of qa('button',order))if(!['alModeImport','alModeAI','alModeRandom'].includes(b.id))move(b,queueTools);
+    for(const n of [...mode.children])if(!n.matches('.rf-screen-tools'))move(n,queueTools);
+    queue(host,queueTools);move(q('.rf-mobile-source',host),shell);move(q('.rf-mobile-scope-status',host),shell);
+    move(q('.rf-stop-anchor',host),training);
     const stop=q('.rf-stop-summary',host);if(stop&&!q('.rf-mobile-stop-icon',stop)){
       const old=stop.getAttribute('aria-label');states.set(stop,()=>{if(old===null)stop.removeAttribute('aria-label');else stop.setAttribute('aria-label',old);});
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','rf-mobile-stop-icon');svg.setAttribute('aria-hidden','true');
@@ -150,10 +163,15 @@
     const actions=block(host,'rf-mobile-screen-actions');move(q('#scrPos'),actions);move(q('#screenQueueToggle'),actions);move(q('#screenConditionsToggle'),actions);move(q('[data-undo-stage="screen"]',q('.rf-screen-tools',host)),actions);
     if(!q('.rf-mobile-screen-options',actions)){const b=opener(options,'Screening options','btn b-out rf-mobile-screen-options');b.textContent='···';labels.delete(b);add(b,actions);}
     q('.rf-mobile-screen-options',actions).setAttribute('aria-label',tr('Screening options'));
-    move(q('.rf-criteria-panel',host),actions,q('.rf-mobile-screen-options',actions));
-    move(q('#rfPilotEntry',host),actions,q('.rf-criteria-panel',actions)||q('.rf-mobile-screen-options',actions));
-    move(q('.scr-status',host),options);move(q('#rfScreenFocus'),options);
-    if(!q('.rf-mobile-help-open',options))add(button('阅读帮助',()=>{options.close();q('#rfScreenHelp').click();},'btn b-out rf-mobile-help-open'),options);
+    move(q('.rf-criteria-panel',host),reading);
+    move(q('#rfPilotEntry',host),training);
+    move(q('.scr-status',host),history);
+    for(const control of qa('.scr-status > button',host))move(control,reading);
+    move(q('#rfScreenFocus'),reading);
+    move(q('#rfScreenDesignDetection'),reading);
+    move(q('.rf-daily-trigger',host),training);
+    move(q('.rf-screen-tools',host),records);
+    if(!q('.rf-mobile-help-open',reading))add(button('阅读帮助',()=>{options.close();q('#rfScreenHelp')?.click();},'btn b-out rf-mobile-help-open'),reading);
     const workspace=q('.rf-reading-workspace',host);if(shell.nextElementSibling!==actions||actions.nextElementSibling!==workspace){host.insertBefore(shell,workspace);host.insertBefore(actions,workspace);}
     const metadata=q('#rfScreenMetadata');if(metadata&&!metadata.parentElement.closest('.rf-mobile-article-details')){
       const d=disclosure(metadata,'Article details','rf-mobile-article-details'),wasHidden=metadata.hidden;

@@ -204,9 +204,10 @@ async function token() {
     }
     const { page } = await open(1280);
     await gotoPage(page, 'fulltext', '#ftInc');
-    const desktopHint = page.locator('#ftReasonKeys');
-    await desktopHint.waitFor({ state: 'visible' });
-    assert.match(await desktopHint.innerText(), /Shift/, 'F37：桌面复筛仍应提示快捷键');
+    const desktopReason = page.locator('#ftReason');
+    await desktopReason.waitFor({ state: 'visible' });
+    assert.match(await desktopReason.getAttribute('title'), /Shift/, 'F37：桌面复筛理由控件仍应提示快捷键');
+    assert.equal(await page.locator('#ftReasonKeys').isVisible(), false, 'F37：提示不应占用阅读区');
     await page.close();
   });
 
@@ -441,8 +442,10 @@ async function token() {
     for (const width of WIDTHS) {
       const { page } = await findNav(width);
       await page.locator('#rfmaAppTools').click();
-      await page.locator('.page[data-p="screen"]>.rf-mobile-sheet[open] .rfma-source-entry').click();
-      await page.locator('.rf-mobile-queue.rfma-source-open .rf-mobile-stop-label').waitFor({ state: 'visible' });
+      const options = page.locator('.page[data-p="screen"]>.rf-mobile-sheet[open]');
+      assert.equal(await options.locator('.rf-mobile-stop-label').isVisible(), false, 'F43：停止建议默认折叠');
+      await options.locator('.rf-mobile-tools-training > summary').press('Enter');
+      await options.locator('.rf-mobile-stop-label').waitFor({ state: 'visible' });
       const stop = await page.evaluate(() => {
         const button = document.querySelector('.rf-stop-summary');
         const label = document.querySelector('.rf-mobile-stop-label');
@@ -459,7 +462,7 @@ async function token() {
       assert.ok(stop.labelWidth > 0, 'F43：短标签必须有实际宽度');
       assert.ok(stop.height >= 48, 'F43：' + width + 'px 按钮高度 ' + stop.height + 'px < 48');
       assert.ok(stop.width >= 48, 'F43：' + width + 'px 按钮宽度 ' + stop.width + 'px < 48');
-      await page.locator('.rfma-source-open .rf-stop-summary').click();
+      await options.locator('.rf-stop-summary').click();
       await page.locator('#alStopPanel').waitFor({ state: 'visible' });
       await page.close();
     }

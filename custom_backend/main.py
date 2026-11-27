@@ -6436,6 +6436,22 @@ def coding_values_for(task_id: str, zotero_key: str, screener: str | None = None
     return {"values": values, "notes": note_map, **app.state.review_workflow.evidence_state(ctx, zotero_key)}
 
 
+@app.get("/api/tasks/{task_id}/workspace-worklist")
+def workspace_worklist(task_id: str,
+                       workspace: Literal["coding", "appraisal"],
+                       scope: Literal["personal", "shared"] = "personal",
+                       offset: int = Query(default=0, ge=0),
+                       limit: int = Query(default=50, ge=1, le=100),
+                       source_id: str | None = None,
+                       user: dict = Depends(require_user)) -> dict:
+    from custom_backend.workspace_worklist import personal_worklist
+    # No shared assessment record exists; a personal record is not a shared result.
+    if scope != "personal":
+        raise HTTPException(400, {"error_code": "workspace_scope_unsupported"})
+    return personal_worklist(app.state.review_workflow, task_id, user, workspace,
+                             offset, limit, source_id)
+
+
 @app.get("/api/tasks/{task_id}/coding/queue")
 def coding_queue_ep(task_id: str, screener: str | None = None,
                     user: dict = Depends(require_user)) -> dict:

@@ -7,13 +7,19 @@ from collections.abc import Mapping
 
 SEARCH_FIELDS = ('title', 'abstract', 'authors', 'journal', 'year',
                  'item_type', 'doi', 'source')
-FILTER_FIELDS = ('year', 'authors', 'journal', 'item_type', 'doi', 'source',
+FILTER_FIELDS = ('year', 'authors', 'journal', 'item_type', 'doi', 'doi_presence', 'source',
                  'language', 'keywords', 'status', 'exclusion_reason',
                  'attachment_state', 'retrieval_state', 'abstract_state')
 
 
 def normalized(value) -> str:
     return ' '.join(unicodedata.normalize('NFKC', '' if value is None else str(value)).casefold().split())
+
+
+def facet_value(row, field):
+    if field == 'doi_presence':
+        return 'present' if normalized(row.get('doi')) else 'missing'
+    return row.get(field)
 
 
 def validate_terms(terms) -> list[str]:
@@ -37,13 +43,15 @@ def _contains(field: str, term: str) -> bool:
 
 
 def matches(row: Mapping, *, positive: list[str], negative: list[str],
-            filters: Mapping[str, list]) -> bool:
+            filters: Mapping[str, list], text: str = '') -> bool:
     """OR within groups, AND between groups. Input terms are prevalidated."""
     fields = []
     for field in SEARCH_FIELDS:
         value = row.get(field)
         values = value if isinstance(value, (list, tuple, set)) else (value,)
         fields.extend(normalized(item) for item in values)
+    if text and not any(text in field for field in fields):
+        return False
     if positive and not any(_contains(field, term) for term in positive for field in fields):
         return False
     if any(_contains(field, term) for term in negative for field in fields):
@@ -53,7 +61,7 @@ def matches(row: Mapping, *, positive: list[str], negative: list[str],
             raise ValueError('Invalid filter group.')
         if not selected:
             continue
-        raw = row.get(field)
+        raw = facet_value(row, field)
         values = raw if isinstance(raw, (list, tuple, set)) else [raw]
         values = {normalized(value) for value in values}
         if not values.intersection(normalized(value) for value in selected):

@@ -13,8 +13,8 @@ Every method-and-path token on this page is verified against the live route tabl
 
 `openapi.json` is a **complete route snapshot, not a complete contract**. Three limits are deliberate and measured, and clients generated from it will be wrong if they are ignored:
 
-- **No response models anywhere.** No route in the repository declares a `response_model` (count: **0** — routes are plain `def` handlers returning `dict`/`Response`, verified by AST walk over `custom_backend/` and `coscreen/`). Of the 428 operations, 321 have a 2xx `application/json` schema of `{type: object, additionalProperties: true, title: "<route-derived title>"}` — a titled object with no declared fields. Generated clients therefore get an untyped map. **The field-level contract is the text in this document**, not the schema.
-- **No `securitySchemes`.** `components` contains only `schemas`; 421 of 428 operations instead expose `authorization` as an ordinary header parameter. Generated clients will **not** attach a Bearer token automatically — inject `Authorization: Bearer <token>` yourself. Note also that many real controls are semantic, not schema-level: task ownership/collaboration checks, `expected_policy_version` conflicts, the `screener` query restriction and per-stage policy gates all surface as runtime 401/403/404/409.
+- **No response models anywhere.** No route in the repository declares a `response_model` (count: **0** — routes are plain `def` handlers returning `dict`/`Response`, verified by AST walk over `custom_backend/` and `coscreen/`). Of the 429 operations, 322 have a 2xx `application/json` schema of `{type: object, additionalProperties: true, title: "<route-derived title>"}` — a titled object with no declared fields. Generated clients therefore get an untyped map. **The field-level contract is the text in this document**, not the schema.
+- **No `securitySchemes`.** `components` contains only `schemas`; 422 of 429 operations instead expose `authorization` as an ordinary header parameter. Generated clients will **not** attach a Bearer token automatically — inject `Authorization: Bearer <token>` yourself. Note also that many real controls are semantic, not schema-level: task ownership/collaboration checks, `expected_policy_version` conflicts, the `screener` query restriction and per-stage policy gates all surface as runtime 401/403/404/409.
 - **Query vs. body placement follows FastAPI's signature rules, not intent.** A handler parameter without `Form(...)`/`Body(...)` is a query parameter even next to `File(...)` fields; `screener` on the import endpoints is exactly such a case (see the import tables). Always read the tables here rather than inferring from the schema.
 
 
@@ -131,6 +131,12 @@ Failure contract: the loopback API being unreachable, slow, protocol-garbled (fo
 Queues, stage policies, source scoping and per-stage undo are governed by the workflow controls family documented in [WORKFLOW_CONTROLS.md](WORKFLOW_CONTROLS.md).
 
 ## Workspace filtering and progress
+
+### Personal coding and appraisal worklist
+
+Use `GET /api/tasks/{task_id}/workspace-worklist` with `workspace=coding` or `workspace=appraisal`. Optional parameters are `source_id`, `offset` (default 0), and `limit` (default 50, maximum 100). The response contains `items`, `offset`, `limit`, `total`, `paused` and `policy_version` for the current user.
+
+Coding rows report `status`, `missing_dimensions`, `missing_evidence` and `mapping_issues`. Appraisal rows report `status` and the current user's saved `assessments` by tool. A tool assessment has `complete` and `missing_items`. Null indicates an older record whose completeness could not be recalculated. Use the normal coding and appraisal endpoints to read or save the selected report. A request for `scope=shared` returns 400.
 
 For the read-only screening filter, fulltext worklist and task overview, see the
 [workspace query contract and example responses](workspace_read_models_handoff.md).

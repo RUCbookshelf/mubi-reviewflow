@@ -11,7 +11,7 @@ import hashlib
 import json
 from collections import Counter
 
-from custom_backend.screening_filter_logic import FILTER_FIELDS, matches, normalized, validate_terms
+from custom_backend.screening_filter_logic import FILTER_FIELDS, facet_value, matches, normalized, validate_terms
 
 _FACET_LIMIT = 100
 _OUTPUT_FIELDS = frozenset(('key', 'zotero_key', 'title', 'authors', 'journal',
@@ -47,7 +47,7 @@ def _offset(cursor, signature, total):
 
 def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
                         negative=None, filters=None, page_size=60,
-                        cursor=None, anchor_key=None, facet_query=None):
+                        cursor=None, anchor_key=None, facet_query=None, text='', ranked_keys=()):
     if not isinstance(page_size, int) or isinstance(page_size, bool) or not 1 <= page_size <= 100:
         raise ValueError('page_size must be between 1 and 100')
     if cursor and anchor_key:
@@ -69,10 +69,14 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
     keys = [row['key'] for row in rows]
     if len(set(keys)) != len(keys):
         raise ValueError('Projection contains duplicate keys.')
-    matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters)]
+    text = normalized(text)
+    matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters, text=text)]
+    if ranked_keys:
+        ranks = {key: rank for rank, key in enumerate(ranked_keys)}
+        matched.sort(key=lambda row: ranks.get(row['key'], len(ranked_keys)))
     signature = hashlib.sha256(_canonical({'scope': scope_identity, 'policy': policy_version,
-        'positive': positive, 'negative': negative, 'filters': filters, 'facet_query': facet_query, 'page_size': page_size,
-        'rows': rows}).encode()).hexdigest()
+        'positive': positive, 'negative': negative, 'filters': filters, 'page_size': page_size,
+        'text': text, 'ranked_keys': ranked_keys, 'rows': rows}).encode()).hexdigest()
     offset = _offset(cursor, signature, len(matched)) if cursor else 0
     anchor_state = None
     if anchor_key is not None:
@@ -86,7 +90,7 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
     for field in FILTER_FIELDS:
         counts = Counter()
         for row in rows:
-            value = row.get(field)
+            value = facet_value(row, field)
             values = value if isinstance(value, (list, tuple, set)) else [value]
             counts.update(set(str(v) if v is not None else '' for v in values))
         options = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))
@@ -102,5 +106,6 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
             'total_scope': len(rows), 'total_matched': len(matched),
             'facets': facets, 'facet_basis': 'scope', 'facet_limit': _FACET_LIMIT,
             'facet_search': 'unicode_normalized_casefold_substring',
+            'offset': offset, 'previous_cursor': _cursor(signature, max(0, offset - page_size)) if offset else None,
             'next_cursor': _cursor(signature, next_offset) if next_offset < len(matched) else None,
             'anchor_state': anchor_state, 'policy_version': policy_version}

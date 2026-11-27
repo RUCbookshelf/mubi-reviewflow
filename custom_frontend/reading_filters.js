@@ -1,10 +1,11 @@
-/* Filters the authorized work queue in memory. It has no decision or queue writes. */
+/* Filter controls shared by the title/abstract and full-text reading lists. */
 (() => {
   'use strict';
   const normalize = value => String(value ?? '').trim().normalize('NFKC').toLowerCase();
   const facets = ['year', 'journal', 'authors', 'item_type', 'doi'];
-  const groups = ['contains', 'omits', ...facets];
   const missing = '';
+  const backendField = field => field === 'doi' ? 'doi_presence' : field;
+  const fulltextFacets = ['retrieval_state','attachment_state'];
   const title = key => T('reading.filter_' + key);
   const action = (label, onClick, className = 'btn b-out sm') =>
     el('button', {type:'button', class:className, text:label, onclick:onClick});
@@ -66,14 +67,20 @@
 
   function optionLabel(field, value, label) {
     if (field === 'doi') return title(value);
+    if (field === 'attachment_state') return T('workspace.attachment_' + (value || 'unavailable'));
+    if (field === 'retrieval_state') return T('workspace.' + (value || 'unrecorded'));
+    if (field === 'abstract_state') return title('abstract_' + value);
     return value === missing ? title('missing') : label;
   }
 
-  function mount({stage, workspace, change, reveal, glyph}) {
+  function mount({stage, workspace, change, reveal, glyph, opened, searchFacet}) {
+    const fields = [...facets,'source','abstract_state','exclusion_reason',...(stage==='fulltext'?fulltextFacets:[])];
+    const groups = ['contains','omits',...fields];
     const fresh = () => Object.fromEntries(groups.map(field => [field, new Map()]));
     let chosen = fresh();
     let scope;
-    let options = optionsByField([]);
+    let options = Object.fromEntries(fields.map(field => [field,[]]));
+    let facetTimer;
     const panel = el('aside', {id:'rf-reading-conditions-' + stage, class:'rf-reading-conditions', hidden:'',
       'aria-labelledby':'rf-reading-conditions-title-' + stage});
     const heading = el('strong',{id:'rf-reading-conditions-title-' + stage,tabindex:'-1'});
@@ -131,13 +138,17 @@
       panel.append(el('div',{class:'rf-reading-phrase'},label,el('div',{},input,add)));
       return {field,label,input,add};
     });
-    const sections = facets.map(field => {
+    const sections = fields.map(field => {
       const label = el('summary',{});
       const list = el('div',{class:'rf-reading-values'});
       const search = el('input',{class:'input',type:'search',maxlength:120});
       const details = el('details',{},label,search,list);
       search.hidden = field === 'doi';
-      search.addEventListener('input', () => redrawSection(section));
+      search.addEventListener('input', () => {
+        clearTimeout(facetTimer);
+        facetTimer = setTimeout(() => searchFacet?.(), 240);
+        redrawSection(section);
+      });
       const section = {field,details,label,search,list};
       panel.append(details);
       return section;
@@ -146,6 +157,7 @@
     panel.append(guidance);
 
     function redrawSection({field, search, list}) {
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.filterValue : null;
       const available = new Map(options[field]);
       const selected = [...chosen[field]].filter(([value]) => !available.has(value))
         .map(([value,label]) => [value,{label,count:0}]);
@@ -154,6 +166,7 @@
         normalize(optionLabel(field,value,entry.label)).includes(query));
       const rows = visible.slice(0,80).map(([value, entry]) => {
         const input = el('input',{type:'checkbox'});
+        input.dataset.filterValue = value;
         input.checked = chosen[field].has(value);
         input.addEventListener('change', () => {
           if (input.checked) chosen[field].set(value,entry.label);
@@ -168,6 +181,8 @@
       if (visible.length > rows.length) rows.push(el('p',{class:'hint',text:title('narrow')}));
       if (!rows.length) rows.push(el('p',{class:'hint',text:T('无匹配记录')}));
       list.replaceChildren(...rows);
+      if (focused != null) [...list.querySelectorAll('input')].find(input=>input.dataset.filterValue===focused)
+        ?.focus({preventScroll:true});
     }
 
     function redrawOptions() {
@@ -181,6 +196,7 @@
       if (open) {
         redrawOptions();
         heading.focus({preventScroll:true});
+        opened?.();
       }
     }
 
@@ -205,7 +221,7 @@
       redrawOptions();
     }
 
-    function summarize(count, total, ready, search, status, statusLabel) {
+    function summarize(count, total, ready, search, status, statusLabel, sourceLabel, pendingKey) {
       quickSearch = search;
       statusSelect = status;
       const parts = [];
@@ -227,6 +243,7 @@
         if (parts.length) parts.push(operator('AND'));
         parts.push(node);
       };
+      if (sourceLabel) join(el('span',{class:'rf-reading-operator',text:sourceLabel,'data-rf-verbatim':''}));
       if (status.value !== 'all') join(chip('',T(statusLabel[status.value]),() => {status.value = 'all';}));
       if (search.value.trim()) join(chip(title('search'),search.value.trim(),() => {search.value = '';}));
       for (const field of groups) {
@@ -243,11 +260,12 @@
         if (grouped) wrap.append(operator(')'));
         join(wrap);
       }
-      result.textContent = ready ? T('reading.filter_results',count,total) : T('正在载入文献队列…');
+      result.textContent = pendingKey ? T(pendingKey) :
+        ready ? T('reading.filter_results',count,total) : T('正在载入文献队列…');
       expression.replaceChildren(...parts);
-      clear.hidden = !parts.length;
+      clear.hidden = !parts.length || (!!sourceLabel && parts.length === 1);
       bar.hidden = panel.hidden && !parts.length;
-      trigger.classList.toggle('has-filters', !!parts.length);
+      trigger.classList.toggle('has-filters', !clear.hidden);
     }
 
     function setRows(rows, nextScope, saved) {
@@ -256,19 +274,40 @@
         chosen = fresh();
         for (const field of groups) {
           if (!Array.isArray(saved?.[field])) continue;
-          for (const label of saved[field].slice(0,80)) {
+          const max = field === 'contains' || field === 'omits' ? 20 : 100;
+          for (const label of saved[field].slice(0,max)) {
             if (typeof label==='string' && label.length<=350) chosen[field].set(normalize(label),label);
           }
         }
         entries.forEach(({input}) => {input.value = '';});
         sections.forEach(({search}) => {search.value = '';});
       }
-      options = optionsByField(rows);
+      const local = optionsByField(rows);
+      for (const field of fields) options[field] = local[field] || [];
       redrawOptions();
     }
 
     const selection = () => Object.fromEntries(groups.map(field => [field,[...chosen[field].values()]]));
-    return {setRows, summarize, relabel, selection, matches:(row,term) => matches(row,chosen,term)};
+    function setFacets(facets) {
+      for (const field of fields) options[field] = (facets[backendField(field)]?.values || [])
+        .map(({value,count}) => [normalize(value),{label:value,count}]);
+      redrawOptions();
+    }
+    function query(search, status) {
+      const selected = selection();
+      const filters = Object.fromEntries(fields.filter(field=>selected[field].length)
+        .map(field=>[backendField(field),selected[field]]));
+      if (status !== 'all') filters.status = [status === 'skip' ? 'skipped' : status];
+      return {
+        query:{text:search.trim(),positive:selected.contains,negative:selected.omits},
+        filters,
+        facet_query:Object.fromEntries(sections.filter(({search})=>search.value.trim())
+          .map(({field,search})=>[backendField(field),search.value.trim()]))
+      };
+    }
+    const active = () => groups.some(field => chosen[field].size);
+    return {setRows, setFacets, summarize, relabel, selection, query, active,
+      isOpen:()=>!panel.hidden, matches:(row,term) => matches(row,chosen,term)};
   }
 
   window.RFReadingFilters = {mount, metadata, matches, statusMatches};

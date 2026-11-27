@@ -153,6 +153,26 @@
  };
  I.notice=async()=>{if(!S.task)return;const scope=W.scope(),result=await api(taskApi()+'/import-history?limit=1&offset=0');if(scope!==W.scope())return;const count=Number(result.pending_import_records||0);U.reviewCount?.(count);const notice=document.getElementById('wf-pending-imports'),signature=JSON.stringify([scope,count,RFLang.get()]);if(notice&&noticeSignature!==signature){noticeSignature=signature;notice.hidden=!count;if(count)notice.replaceChildren(n('b','Imports awaiting review and activation'),n('p','Existing saved work remains available while additional records are staged.'),l('p',count),b('Open import review',async()=>{if(await go('import'))I.list();}));}return result;};
  I.listIfEmpty=()=>{if(!host.children.length&&!host.hasAttribute('aria-busy'))I.list(false);};
+ I.focusPending=async category=>{
+   const matches={identity:item=>pendingIdentityCount(item)>0,
+     metadata:item=>item.metadata_review_count>0,ready:item=>item.pending_records>0}[category];
+   if(!matches)return I.list();
+   U.showImport('review');
+   const scope=W.scope(), request=++ticket;
+   const current=()=>request===ticket&&scope===W.scope()&&S.page==='import';
+   for(let offset=0;;){
+     const result=await api(taskApi()+'/import-batches?limit=20&offset='+offset);
+     if(!current())return;
+     const found=(result.batches||[]).find(matches);
+     if(found){
+       const id=found.batch_id||found.id;
+       if(active===id){tab=category;selected=null;page=0;}
+       return I.open(id,false,category);
+     }
+     if(result.next_offset==null||result.next_offset<=offset)return I.list();
+     offset=result.next_offset;
+   }
+ };
   /* r14（批次列表语言切换）：列表渲染单独成函数，数据来自 I.list 缓存的
     listBatches/listTotal/listHasNext——语言切换时直接重渲染，不再请求。 */
  function renderList(){host.replaceChildren(n('h3','Your imports'),n('p','Open a batch to review incoming records. Existing saved work stays available.'));for(const item of listBatches){const card=n('article',null,{class:'history-batch'}),counts=n('p');/* r10-U2（导入12项 #7-A）：批次卡片五个数字单位不同（前四项是记录，末项是候选【组】）——每项都带单位，用户不再把组数与记录数相加。r13（批次统计显示回归）：数字必须以**原始值**进 T()——index.html 的 RFLang.t 对每个 {n} 参数做 String()，此前传 U.literal 的 <span> 元素，五个数全显示成 "[object HTMLSpanElement]"（十语言同坏；2.1.3 传纯数字），单位仍随数字显示，故参数为「数字+已译单位」字符串。 */counts.textContent=T('Source records: {0} · Activated: {1} · Staged: {2} · Metadata proposals: {3} · Pending candidates: {4}',String(item.raw_source_records||0)+' '+T('records'),String(item.active_records||0)+' '+T('records'),String(item.pending_records||0)+' '+T('records'),String(item.metadata_review_count||0)+' '+T('records'),String(item.pending_candidate_groups||0)+' '+T('groups'));card.append(l('h3',batchLabel(item)),counts);

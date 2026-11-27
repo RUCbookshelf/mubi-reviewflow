@@ -33,7 +33,7 @@
  body.rf-mobile-app-preview #appMain .rfma-source-open .rf-mobile-source{display:block!important;width:100%}
  body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools{display:grid;gap:12px;width:100%}
  body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools>button,body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools>.hint{display:block}
- body.rf-mobile-app-preview #appMain .rfma-source-open .rf-stop-summary{min-height:48px}
+ body.rf-mobile-app-preview #appMain :is(.rfma-source-open,.rf-mobile-tools-training) .rf-stop-summary{min-height:48px}
  body.rf-mobile-app-preview #appMain .rfma-source-open .rf-screen-order-label{display:none}
  body.rf-mobile-app-preview #appMain .rfma-source-open>.rfma-sheet-heading{width:100%;margin:0}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-document-status,.rf-mobile-document-actions,.rf-mobile-screen-actions){margin:0 0 6px;padding:0;min-height:44px;}
@@ -88,6 +88,13 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-screen-actions .rf-mobile-screen-options{font-size:20px}
  body.rf-mobile-app-preview #appMain .rf-mobile-sheet .rf-screen-ml-tip{padding:12px;margin:12px 0;font-size:13px}
  body.rf-mobile-app-preview #appMain .rf-mobile-sheet :is(.btn,.rfma-source-entry){max-width:100%;margin-top:8px}
+ body.rf-mobile-app-preview .rf-mobile-tools-group{border-block-start:1px solid var(--border)}
+ body.rf-mobile-app-preview .rf-mobile-tools-group>summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650}
+ body.rf-mobile-app-preview .rf-mobile-tools-group>summary::after{content:'';inline-size:7px;block-size:7px;margin-inline-start:auto;margin-inline-end:4px;border-inline-end:1px solid var(--muted);border-block-end:1px solid var(--muted);transform:rotate(-45deg)}
+ body.rf-mobile-app-preview .rf-mobile-tools-group[open]>summary::after{transform:rotate(45deg)}
+ body.rf-mobile-app-preview .rf-mobile-tools-content{display:grid;gap:6px;padding-block:0 10px}
+ body.rf-mobile-app-preview .rf-mobile-tools-content>.btn{justify-self:start}
+ body.rf-mobile-app-preview #appMain .scr-decisions>.rf-note-trigger{display:none!important}
  body.rf-mobile-app-preview #appMain .rfma-coding-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:3px;margin:8px 0 12px}
  body.rf-mobile-app-preview #appMain .rfma-coding-switch button{border:0;background:transparent}
  body.rf-mobile-app-preview #appMain .page[data-p=bench].on{display:flex!important;flex-direction:column!important}
@@ -160,6 +167,6 @@
 }
 
 @media(max-width:760px){
- body.rf-mobile-app-preview #appMain :is(.ft-decide>.row,.scr-decisions):has(>.rf-note-trigger:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr)) 44px}
- body.rf-mobile-app-preview #appMain :is(.ft-decide>.row,.scr-decisions)>.rf-note-trigger{grid-column:4;grid-row:1;width:44px;min-height:44px}
+ body.rf-mobile-app-preview #appMain .ft-decide>.row:has(>.rf-note-trigger:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr)) 44px}
+ body.rf-mobile-app-preview #appMain .ft-decide>.row>.rf-note-trigger{grid-column:4;grid-row:1;width:44px;min-height:44px}
 }

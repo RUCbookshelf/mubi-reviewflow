@@ -172,12 +172,13 @@
     appraisalTab.setAttribute('aria-pressed', String(selectedTab));
   }
 
-  async function chooseTab(open) {
+  async function chooseTab(open, preferredTool) {
     if (saving || (open && !article)) return;
     if (open !== selectedTab && !await WorkflowControls.guard()) return;
     selectedTab = open;
     showTab();
-    if (open && !catalog) load();
+    if (open && !catalog) await load(preferredTool);
+    else if (open && preferredTool && catalog.tools.some(tool => tool.id === preferredTool)) await loadTool(preferredTool);
     else if (open && toolId && !record) loadTool(toolId);
     else if (open) render();
   }
@@ -209,7 +210,7 @@
     } else render(action);
   }
 
-  async function load() {
+  async function load(preferredTool) {
     if (!active()) return;
     const request = ++ticket;
     const identity = scope();
@@ -231,7 +232,8 @@
       recommendation = rec;
       canTeam = capability;
       const retained = tools.tools.some(tool => tool.id === toolId);
-      const initial = retained ? toolId : rec.primary?.tool_id || '';
+      const preferred = tools.tools.some(tool => tool.id === preferredTool);
+      const initial = preferred ? preferredTool : retained ? toolId : rec.primary?.tool_id || '';
       feedback = '';
       await loadTool(initial);
     } catch (error) {
@@ -502,13 +504,24 @@
     const domainNav=node('div',null,{class:'row rf-appraisal-domain-nav'});
     form.append(node('div',null,{class:'rf-appraisal-toolbar'},node('span','',{'data-appraisal-progress':'',role:'status'}),topSave,jumpNext,domainNav));
     const critical = new Set(record.overall?.critical_items || []);
+    const missing = new Set(record.overall?.missing_items || []);
+    const gaps = [];
     for (const group of itemGroups(tool, draft.variant)) {
       if (!group.items.length) continue;
       const groupBox = node('fieldset', null, { class: 'rf-appraisal-items' });
       if (group.title) {groupBox.append(raw('legend', group.title));domainNav.append(node('button',group.title,{type:'button',class:'btn b-out sm',translate:'no',onclick:()=>groupBox.scrollIntoView({block:'start'})}));}
-      for (const item of group.items) groupBox.append(itemRow(tool, item, draft, readOnly, critical.has(item.id)));
+      for (const item of group.items) {
+        const row = itemRow(tool, item, draft, readOnly, critical.has(item.id));
+        if (missing.has(item.id)) {
+          row.tabIndex = -1;
+          gaps.push({label: 'appraisal.item', name: item.id, target: row});
+        }
+        groupBox.append(row);
+      }
       form.append(groupBox);
     }
+    const checklist = WorkflowControls.savedWorkChecklist(gaps);
+    if (checklist) domainNav.parentElement.after(checklist);
     const ruleBlock = rules(tool);
     if (ruleBlock) form.append(ruleBlock);
     const note = node('textarea', null, { class: 'input', maxlength: 20000, rows: 3, translate: 'no' });
@@ -878,6 +891,7 @@
   });
 
   window.AppraisalWorkspace = Object.freeze({
-    setArticle, canAssess, openGrade, open: () => chooseTab(true), dirty, save, fileResponse, popup, grid, select, toolsSelect, node, raw, tr, button, field, statusLine
+    setArticle, canAssess, openGrade, open: tool => chooseTab(true, tool), showCoding: () => chooseTab(false),
+    dirty, save, fileResponse, popup, grid, select, toolsSelect, node, raw, tr, button, field, statusLine
   });
 })();

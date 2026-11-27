@@ -86,10 +86,74 @@
   const sameVersion = (actual, expected) => {
     if (expected && actual !== expected) throw new Error(T('导出版本与所选冻结版本不一致。'));
   };
+  const preflightCells = new Set([
+    'records_identified', 'records_screened', 'reports_assessed', 'included_reports',
+    'included_studies', ...manualIds, 'records_staged', 'records_withdrawn',
+  ]);
+  function mountPreflight() {
+    const heading = node('summary', T('prisma_preflight.title'));
+    const body = node('div', null, {'aria-live': 'polite'});
+    const panel = node('details', null, {class: 'rf-prisma-preflight'}, heading, body);
+    let requestId = 0;
+    async function refresh() {
+      const ticket = ++requestId;
+      heading.textContent = T('prisma_preflight.title');
+      body.replaceChildren();
+      if (!panel.open || !panel.isConnected || !S.task) return;
+      const initialScope = scope();
+      const params = selected() || {mode: 'reviewer'};
+      const active = () => ticket === requestId && panel.open && scope() === initialScope;
+      const version = params.snapshot_id
+        ? T('冻结版本') + ' · ' + params.snapshot_id : T('prisma_preflight.live');
+      body.append(note([S.task.name || S.task.task_id, version,
+        T(params.mode === 'team' ? 'Team consolidated outcomes' : 'Current reviewer')].join(' · ')),
+        note(T('Loading task metrics…')));
+      try {
+        const result = await get('', params);
+        if (!active()) return;
+        sameVersion(result.snapshot_id, params.snapshot_id);
+        const metrics = node('dl', null, {class: 'rf-prisma-cells'});
+        for (const cell of (result.cells || [])) {
+          if (!preflightCells.has(cell.cell_id.split('.')[0])) continue;
+          const value = cell.value == null ? T('Needs confirmation') : String(cell.value);
+          metrics.append(node('div', null, {class: 'rf-prisma-cell'},
+            node('dt', cellText(cell.cell_id)), node('dd', value)));
+        }
+        const issues = (result.issues || []).filter(issue => issue.severity !== 'info');
+        body.lastElementChild.remove();
+        body.append(note(T(statusLabels[result.review_status] || '待复核')), metrics);
+        if (issues.length) body.append(node('ul', null, {class: 'rf-prisma-issues'},
+          ...issues.map(issue => node('li', [issue.params?.cell_id && cellText(issue.params.cell_id),
+            issueText(issue)].filter(Boolean).join(' · ')))));
+        body.append(button('prisma_preflight.details', async () => {
+          const taskScope = scope();
+          if (!active() || !await go('prisma') || scope() !== taskScope) return;
+          if (mode.value !== params.mode) {
+            mode.value = params.mode;
+            mode.dispatchEvent(new Event('change'));
+          }
+          section.scrollIntoView({block: 'start'});
+          status.focus({preventScroll: true});
+          await load(params.snapshot_id);
+        }));
+      } catch (error) {
+        if (!active()) return;
+        body.lastElementChild.remove();
+        body.append(note(errorText(error)), button('Retry / refresh', refresh));
+      }
+    }
+    panel.addEventListener('toggle', refresh);
+    for (const event of ['prisma-export-selection-changed', 'task-context-changed',
+      'correction-committed', 'workflow-changed', 'language-changed']) {
+      document.addEventListener('reviewflow:' + event, refresh);
+    }
+    return panel;
+  }
   window.RFPrismaSnapshots = {
     selection: selected,
     sameVersion,
     cellText,
+    mountPreflight,
     describe: (id, reviewStatus) => id ? T('冻结版本') + ' · ' + id :
       reviewStatus ? T(statusLabels[reviewStatus] || '待复核') : '',
     exportContext: () => {

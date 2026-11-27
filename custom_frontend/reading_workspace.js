@@ -93,7 +93,7 @@
     view.note.classList.toggle('has-note',hasNote);
     view.noteLabel.textContent=T('reading.note');
   }
-  function openNote(view) {
+  function openNote(view, opener = view.note) {
     if (S.page !== view.stage || noteDialog.open) return;
     const key = noteKey(view);
     if (!key) return;
@@ -112,7 +112,7 @@
       noteSave.disabled = noteField.readOnly = true;
       showNoteStatus('reading.note_unavailable');
     }
-    noteEdit = {view, key, saved};
+    noteEdit = {view, key, saved, opener};
     noteField.value = saved;
     noteDialog.showModal();
     noteField.focus();
@@ -143,7 +143,7 @@
     if (!noteSave.disabled) saveNote();
   });
   noteDialog.addEventListener('close', () => {
-    const opener = noteEdit?.view.note;
+    const opener = noteEdit?.opener;
     noteField.value = '';
     noteEdit = null;
     if (opener && !opener.hidden) opener.focus({preventScroll:true});
@@ -162,11 +162,26 @@
 
   function drawList(view, followSelection = false) {
     const counts = {all:0, pending:0, skip:0, include:0, exclude:0};
-    const matches = [];
+    let matches = [];
+    let start = 0;
     const term = view.search.value.trim().toLocaleLowerCase();
     const active = currentKey(view);
     let activeIndex = -1;
-    for (const row of view.rows) {
+    const remote = wantsQuery(view);
+    const result = remote && !view.queryError ? view.result : null;
+    if (result) {
+      counts.all = result.total_scope;
+      for (const {value,count} of result.facets.status?.values || []) {
+        if (value === 'skipped') counts.skip = count;
+        else if (value in counts && value !== 'all') counts[value] = count;
+      }
+      matches = result.items.map(article => ({article:{...article,zotero_key:article.key},
+        state:itemStatus({...article,zotero_key:article.key}, article.status.find(s=>s==='include'||s==='exclude'),
+          article.status.includes('skipped') ? new Set([article.key]) : null)}));
+      start = result.offset;
+      activeIndex = matches.findIndex(row => row.article.zotero_key === active);
+    }
+    for (const row of remote ? [] : view.rows) {
       const {article, state} = row;
       if (!view.conditions.matches(row, term)) continue;
       counts.all++;
@@ -176,21 +191,37 @@
       if (article.zotero_key === active) activeIndex = matches.length;
       matches.push(row);
     }
-    for (const option of view.filter.options) option.textContent = T(statusLabel[option.value]) + ' · ' + counts[option.value];
-    view.conditions.summarize(matches.length, view.rows.length, view.ready, view.search, view.filter, statusLabel);
+    for (const option of view.filter.options) {
+      option.textContent = T(statusLabel[option.value]) + (!remote || result ? ' · ' + counts[option.value] : '');
+    }
+    const total = result?.total_scope ?? view.rows.length;
+    const matched = result?.total_matched ?? matches.length;
+    const source = WorkflowControls.selectedSource(view.stage)
+      ? document.getElementById('wf-' + view.stage + '-source')?.selectedOptions[0]?.textContent : '';
+    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,statusLabel,source,
+      remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
+    view.retry.hidden = !view.queryError || !remote || !view.open;
     if (!view.open) return;
-    const pages = Math.max(1, Math.ceil(matches.length / pageSize));
-    if (followSelection && activeIndex >= 0) view.page = Math.floor(activeIndex / pageSize);
-    view.page = Math.min(view.page, pages - 1);
-    const start = view.page * pageSize;
-    const rows = matches.slice(start, start + pageSize).map(({article, state}) => {
+    const pages = Math.max(1, Math.ceil(matched / pageSize));
+    if (remote) view.page = Math.floor(start / pageSize);
+    else {
+      if (followSelection && activeIndex >= 0) view.page = Math.floor(activeIndex / pageSize);
+      view.page = Math.min(view.page, pages - 1);
+      start = view.page * pageSize;
+      matches = matches.slice(start, start + pageSize);
+    }
+    const rows = matches.map(({article, state}) => {
       const key = article.zotero_key;
       const item = button('rf-reading-record', async () => {
         if (view.selecting) return;
         view.selecting = true;
         try {
           const opened = key === currentKey(view) || await openReadingArticle(view.stage, key);
-          if (opened && !wide.matches) {
+          if (!opened) {
+            view.notice.textContent = T('workspace.report_unavailable');
+            return;
+          }
+          if (!wide.matches) {
             setOpen(view, false);
             view.toggle.focus({preventScroll:true});
           } else if (opened) {
@@ -202,17 +233,20 @@
       item.dataset.status = state;
       if (key === active) item.setAttribute('aria-current', 'true');
       item.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}));
-      const meta = [article.year,T(statusLabel[state])].filter(Boolean).join(' · ');
+      const meta = [article.year,T(statusLabel[state]),
+        article.writable === false ? T('workspace.read_only') : ''].filter(Boolean).join(' · ');
       item.append(el('small',{class:'rf-reading-record-meta',text:meta}));
       return el('li', {}, item);
     });
     view.list.replaceChildren(...rows);
-    view.empty.hidden = !!rows.length;
-    view.empty.textContent = T(view.ready ? '无匹配记录' : '正在载入文献队列…');
+    view.empty.hidden = !!rows.length || view.retry.hidden === false;
+    view.empty.textContent = T(view.ready && (!remote || result) ? '无匹配记录' : '正在载入文献队列…');
     view.pager.hidden = pages <= 1;
     view.pageText.textContent = (view.page + 1) + ' / ' + pages;
-    view.prev.disabled = view.page <= 0;
-    view.next.disabled = view.page >= pages - 1;
+    view.prev.disabled = remote ? !result?.previous_cursor : view.page <= 0;
+    view.next.disabled = remote ? !result?.next_cursor : view.page >= pages - 1;
+    if (result?.anchor_state === 'filtered_out') view.notice.textContent = T('workspace.report_filtered');
+    if (result?.anchor_state === 'absent') view.notice.textContent = T('workspace.report_unavailable');
     if (followSelection && activeIndex >= 0) {
       const current = view.list.querySelector('[aria-current="true"]');
       if (current) {
@@ -224,6 +258,60 @@
       view.list.scrollTop = 0;
     }
     view.resetScroll = false;
+  }
+
+  function wantsQuery(view) {
+    return !!(view.conditions.isOpen() || view.conditions.active() || view.search.value.trim() || view.filter.value !== 'all');
+  }
+
+  async function queryList(view, {cursor, anchor, facetOnly = false} = {}) {
+    if (!view.ready || S.page !== view.stage || !wantsQuery(view)) return;
+    const scope = view.scope, ticket = ++view.queryTicket;
+    const current = () => ticket === view.queryTicket && scope === viewKey(view.stage) && S.page === view.stage;
+    const body = {...view.conditions.query(view.search.value,view.filter.value),page_size:pageSize,
+      source_id:WorkflowControls.selectedSource(view.stage) || null,
+      order:view.stage === 'screen' && WorkflowControls.order() === 'random' ? 'random' : 'import'};
+    if (view.stage === 'screen' && S.al.mode === 'ai') {
+      body.ranked_keys = view.rows.slice(0,20000).map(row=>row.article.zotero_key);
+    }
+    if (cursor) body.cursor = cursor;
+    if (!cursor && anchor) body.anchor_key = anchor;
+    view.queryError = null;
+    if (!facetOnly) {
+      view.result = null;
+      view.notice.textContent = '';
+      drawList(view);
+    }
+    try {
+      const path = taskApi() + '/work-queue/' + view.stage + '/filter';
+      let result;
+      try { result = await apiRequest(path,{method:'POST',body}); }
+      catch (error) {
+        if (error.code !== 'screening.cursor_expired' || !cursor || !current()) throw error;
+        delete body.cursor;
+        result = await apiRequest(path,{method:'POST',body});
+        if (current()) view.notice.textContent = T('workspace.results_updated');
+      }
+      if (!current() || !wantsQuery(view)) return;
+      view.conditions.setFacets(result.facets);
+      if (!facetOnly || !view.result) view.result = result;
+    } catch (error) {
+      if (!current()) return;
+      view.queryError = error;
+    }
+    if (current()) drawList(view,!!anchor);
+  }
+
+  function refreshList(view, {delay = 0, follow = true} = {}) {
+    clearTimeout(view.queryTimer);
+    view.queryTicket++;
+    view.queryError = null;
+    view.result = null;
+    view.notice.textContent = '';
+    drawList(view,follow);
+    if (view.ready && S.page === view.stage && wantsQuery(view)) {
+      view.queryTimer = setTimeout(() => queryList(view,{anchor:currentKey(view)}),delay);
+    }
   }
 
   function labelToggle(view) {
@@ -293,6 +381,7 @@
     view.filter.setAttribute('aria-label',T('reading.status'));
     view.prev.textContent = T('上一页');
     view.next.textContent = T('下一页');
+    view.retry.textContent = T('workspace.retry_query');
     updateNotes(view);
     view.conditions.relabel();
     drawList(view);
@@ -301,21 +390,29 @@
   function mount(stage, toggleId) {
     const page = document.querySelector('section[data-p="' + stage + '"]');
     const workspace = page.querySelector('.rf-reading-workspace');
-    const view = {stage, page:0, ready:false, rows:[], toggle:$('#'+toggleId)};
-    const reset = () => {
+    const view = {stage, page:0, ready:false, rows:[], queryTicket:0, toggle:$('#'+toggleId)};
+    const reset = (delay=0) => {
       view.page = 0; view.resetScroll = true;
-      drawList(view);
+      refreshList(view,{delay,follow:false});
       saveView(view,{search:view.search.value,status:view.filter.value,conditions:view.conditions.selection()});
     };
     view.search = el('input', {type:'search',class:'input',maxlength:240});
-    view.search.addEventListener('input', reset);
+    view.search.addEventListener('input', () => reset(250));
     view.filter = el('select', {class:'input'},
       ...['all','pending','skip','include','exclude'].map(value => el('option',{value})));
-    view.filter.addEventListener('change', reset);
+    view.filter.addEventListener('change', () => reset());
     view.list = el('ol', {class:'rf-reading-records'});
     view.empty = el('p', {class:'rf-reading-empty',role:'status'});
     view.pageText = el('span', {role:'status'});
-    const stepPage = (n) => {
+    view.notice = el('p',{class:'rf-reading-feedback',role:'status'});
+    view.retry = button('btn b-out sm rf-reading-retry', () => refreshList(view));
+    const stepPage = async (n) => {
+      if (wantsQuery(view)) {
+        const cursor = n > 0 ? view.result?.next_cursor : view.result?.previous_cursor;
+        if (cursor) await queryList(view,{cursor});
+        (view.list.querySelector('button') || view.filter).focus({preventScroll:true});
+        return;
+      }
       view.page += n;
       view.resetScroll = true;
       drawList(view);
@@ -329,7 +426,7 @@
     view.toggleLabel=el('span',{class:'rf-reading-toggle-label'});
     view.toggle.append(icon('M3 5h18v14H3zM9 5v14'),view.toggleLabel);
     const panelBody=el('div',{class:'rf-reading-list-body'},
-      el('div',{class:'rf-reading-filters'},view.search,view.filter),view.empty,view.list,view.pager);
+      el('div',{class:'rf-reading-filters'},view.search,view.filter),view.notice,view.retry,view.empty,view.list,view.pager);
     view.panel=el('aside',{id:'rf-reading-list-'+stage,class:'rf-reading-list'},
       el('header',{class:'rf-reading-panel-head'},view.panelTitle),panelBody);
     view.dock=el('div',{class:'rf-reading-dock'},view.panel);
@@ -340,8 +437,8 @@
       setOpen(view,!view.open,true);
       saveView(view,{[dockKey()]:view.open});
     });
-    view.conditions=RFReadingFilters.mount({stage, workspace, change:reset, glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
-      reveal:()=>setOpen(view,true)});
+    view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(), glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
+      reveal:()=>setOpen(view,true), opened:()=>refreshList(view), searchFacet:()=>queryList(view,{facetOnly:true})});
     view.note=button('btn b-out sm rf-note-trigger',()=>openNote(view));
     view.noteLabel=el('span',{class:'rf-note-label'});
     view.note.append(icon('M5 3h11l3 3v15H5zM16 3v4h3M8 11h8m-8 4h5'),view.noteLabel);
@@ -366,6 +463,7 @@
         ? view.preferences.status : 'all';
       view.search.value = typeof view.preferences.search==='string' ? view.preferences.search.slice(0,240) : '';
     }
+    const wasReady = view.ready;
     view.ready = !!taskId && (screen ? S.screenLoadedTask : S.fulltextLoadedTask) === taskId;
     const queue = view.ready ? (screen ? S.articles : S.ftQueue) : [];
     view.active = queue[screen ? S.scrIdx : S.ftIdx];
@@ -375,26 +473,51 @@
       ...RFReadingFilters.metadata(article),
       state: itemStatus(article, screen ? S.decisions[article.zotero_key]?.decision : S.ftDec[article.zotero_key], skipped)
     }));
-    view.conditions.setRows(view.rows, scope, view.preferences?.conditions);
+    if (scopeChanged) view.conditions.setRows([],scope,view.preferences?.conditions);
     if (scopeChanged) setOpen(view,preferredDock(view));
     if (S.page===stage && currentKey(view) && currentKey(view)!==view.preferences?.key) {
       saveView(view,{key:currentKey(view)});
     }
     if (noteDialog.open && noteEdit?.view === view && noteEdit.key !== noteKey(view)) noteDialog.close();
     updateNotes(view);
-    drawList(view,oldKey!==currentKey(view));
+    const signature = JSON.stringify([screen ? S.al.mode : '', WorkflowControls.order(),
+      view.rows.map(({article,state})=>[article.zotero_key,state,article.completed])]);
+    const changed = scopeChanged || wasReady !== view.ready || view.queueSignature !== signature;
+    view.queueSignature = signature;
+    if (changed) refreshList(view);
+    else drawList(view,oldKey!==currentKey(view));
   }
 
   mount('screen','screenQueueToggle');
   mount('fulltext','ftQueueToggle');
   window.RFReadingWorkspace={sync,
     lastPosition(stage){const key=savedView(viewKey(stage)).key;return typeof key==='string'?key:null;},
+    searchFor(stage, term) {
+      const view = views.get(stage);
+      if (!view?.ready || stage !== S.page) return false;
+      view.search.value = term;
+      setOpen(view, true);
+      view.search.dispatchEvent(new Event('input'));
+      view.search.focus();
+      return true;
+    },
+    openNote(stage,opener){const view=views.get(stage);if(view)openNote(view,opener);},
     mountScreenNote(row){if(row)row.append(views.get('screen').note);}
   };
   wide.addEventListener('change', () => { for (const view of views.values()) setOpen(view, preferredDock(view)); });
   reducedMotion.addEventListener('change', () => { for (const view of views.values()) setOpen(view, view.open); });
   document.addEventListener('reviewflow:language-changed', () => { for (const view of views.values()) relabel(view); });
   document.addEventListener('reviewflow:task-context-changed', () => { for (const view of views.values()) sync(view.stage); });
+  document.addEventListener('reviewflow:workspace-changed', () => {
+    const view = views.get(S.page);
+    if (view) refreshList(view);
+  });
+  for (const event of ['reviewflow:workflow-changed','reviewflow:correction-committed','reviewflow:import-completed']) {
+    document.addEventListener(event, () => {
+      const view = views.get(S.page);
+      if (view) refreshList(view,{delay:80});
+    });
+  }
   addEventListener('storage', event => {
     for (const view of views.values()) if (event.key === null || event.key === noteKey(view)) updateNotes(view);
   });

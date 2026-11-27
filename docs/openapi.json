@@ -6956,6 +6956,14 @@
           "query": {
             "$ref": "#/components/schemas/ScreeningQueryIn"
           },
+          "ranked_keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "Ranked Keys",
+            "type": "array"
+          },
           "source_id": {
             "anyOf": [
               {
@@ -6986,6 +6994,12 @@
             },
             "title": "Positive",
             "type": "array"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Text",
+            "type": "string"
           }
         },
         "title": "ScreeningQueryIn",
@@ -41019,6 +41033,129 @@
           }
         },
         "summary": "Workspace Overview"
+      }
+    },
+    "/api/tasks/{task_id}/workspace-worklist": {
+      "get": {
+        "operationId": "workspace_worklist_api_tasks__task_id__workspace_worklist_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "enum": [
+                "coding",
+                "appraisal"
+              ],
+              "title": "Workspace",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "personal",
+              "enum": [
+                "personal",
+                "shared"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Workspace Worklist Api Tasks  Task Id  Workspace Worklist Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Worklist"
       }
     },
     "/api/tasks/{task_id}/zotero-local/collections": {

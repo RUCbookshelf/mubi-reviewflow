@@ -155,11 +155,13 @@
     const statusLine = el('p', { class: 'rf-ms-status hint', role: 'status' });
     const previewCap = el('p', { class: 'hint', style: 'margin:0 0 6px' });
     const previewBox = el('div', { class: 'rf-ms-preview', hidden: '' });
+    const preflight = window.RFPrismaSnapshots?.mountPreflight();
     const panel = el('section', { class: 'card rf-manuscript', id: 'rfManuscriptPanel', 'aria-label': T('撰写稿件') },
       heading, hint,
       el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
         el('b', { style: 'font-size:.82rem', text: T('稿件章节') }), allBtn),
       sectionsBox, controls,
+      preflight,
       el('div', { class: 'rf-ms-actions' }, genBtn, previewBtn),
       snapshotLine, statusLine, previewCap, previewBox);
     anchor.after(panel);

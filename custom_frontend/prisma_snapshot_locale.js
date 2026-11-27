@@ -1,6 +1,12 @@
 /* Workspace locale order: Chinese, English, French, Russian, Spanish, Japanese, Portuguese, German, Serbian, Korean. */
 (() => {
   'use strict';
+  const preflight = [
+    ['prisma_preflight.title','PRISMA 导出预检','PRISMA export check','Vérification avant l’export PRISMA','Проверка перед экспортом PRISMA','Revisión previa de la exportación PRISMA','PRISMA 出力前の確認','Verificação prévia da exportação PRISMA','PRISMA-Exportprüfung','Provera pre izvoza PRISMA','PRISMA 내보내기 전 확인'],
+    ['prisma_preflight.live','实时任务数据','Live task data','Données actuelles de la tâche','Текущие данные задачи','Datos actuales de la tarea','現在のタスクデータ','Dados atuais da tarefa','Aktuelle Aufgabendaten','Trenutni podaci zadatka','현재 작업 데이터'],
+    ['prisma_preflight.details','核对计数与明细','Review counts and records','Vérifier les décomptes et les notices','Проверить подсчёты и записи','Revisar recuentos y registros','集計と明細を確認','Revisar contagens e registros','Zählwerte und Einträge prüfen','Proveri brojeve i zapise','집계와 기록 확인'],
+  ];
+  RFLang.register(preflight.map(([key, ...labels]) => Object.assign(labels, {aliases: [key], aliasOnly: true})));
   RFLang.register([
     ['PRISMA 对账与冻结版本','PRISMA reconciliation and snapshots','Rapprochement et instantanés PRISMA','Сверка и снимки PRISMA','Conciliación e instantáneas PRISMA','PRISMA の照合とスナップショット','Reconciliação e instantâneos PRISMA','PRISMA-Abgleich und Snapshots','PRISMA usaglašavanje i snimci','PRISMA 대조 및 스냅샷'],
     ['查看当前对账','Review current counts','Vérifier les décomptes actuels','Проверить текущие значения','Revisar los recuentos actuales','現在の集計を確認','Revisar as contagens atuais','Aktuelle Zählwerte prüfen','Proveri trenutne brojeve','현재 집계 검토'],
