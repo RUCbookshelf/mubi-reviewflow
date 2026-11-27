@@ -5,7 +5,7 @@
 # 2026-11-20 SQLGATE 对齐包起：白名单内登记即视为「定性依据在册」——历史条目
 # 对应源码处另有注释；本包新增的 52 条按「不触产品 .py」约束只在此处逐条写
 # 定性依据（源码注释随下次触碰该文件时补记）。
-coscreen/review_workflow.py:281#IN 占位符只生成固定问号，来源键全部使用参数绑定
+coscreen/review_workflow.py:290#IN 占位符只生成固定问号，来源键全部使用参数绑定
 custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:324#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:360#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
@@ -28,7 +28,7 @@ coscreen/analysis_storage.py:517#IN(?) 占位符个数由选中效应 result_id 
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。
-custom_backend/review_workflow_api.py:1865#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
+custom_backend/review_workflow_api.py:1867#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
 custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固定常量（data_tables 族内部映射，同 research_trace.py:743；SQLite 标识符不能参数绑定），拼入内容非外部输入，语句本身无数据值参数
 # ============================================================================
 # SQLGATE 对齐包（2026-11-20）：2.1.6 夜间各波新增的 52 处动态拼装点逐条
@@ -45,7 +45,7 @@ coscreen/coding_consensus.py:174#executescript 不支持参数绑定；脚本为
 # ---- coscreen/db.py：超长键迁移（表/列来自本库 sqlite_master 内部元数据）----
 coscreen/db.py:1430#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
 # ---- coscreen/research_trace.py：固定必备列映射 ----
-coscreen/research_trace.py:385#PRAGMA 表名取自模块级固定 _PREPARED_REQUIRED_COLUMNS 映射（SQLite 标识符不能绑定），非外部输入
+coscreen/research_trace.py:381#PRAGMA 表名取自模块级固定 _PREPARED_REQUIRED_COLUMNS 映射（SQLite 标识符不能绑定），非外部输入
 # ---- coscreen/screening_arbitration.py：固定子句片段 ----
 coscreen/screening_arbitration.py:1092#SELECT 列名全为字面量；WHERE 子句仅由固定字面量片段（stage=?/task_id=?/record_id=?）按过滤器有无拼接，值全部参数绑定
 # ---- coscreen/task_collaboration.py：固定表名/列名 + 借还前缀二选一 + IN 占位符 ----

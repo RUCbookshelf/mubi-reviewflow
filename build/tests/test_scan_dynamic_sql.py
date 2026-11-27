@@ -173,16 +173,17 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 517),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
+    ("coscreen/review_workflow.py", 290),
     ("coscreen/review_workflow.py", 160),
     # ---- P23 keyed read（1232→1251→1529 三度 re-key）----
-    ("custom_backend/review_workflow_api.py", 1840),  # 文献库初始化入口调整，仅行号改变。
+    ("custom_backend/review_workflow_api.py", 1867),  # 文献库初始化入口调整，仅行号改变。
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
     # coscreen/coding_consensus.py（固定 _SCHEMA 常量）
     ("coscreen/coding_consensus.py", 174),
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
-    ("coscreen/research_trace.py", 385),
+    ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
     ("coscreen/screening_arbitration.py", 1092),
     # coscreen/task_collaboration.py（固定表/列名 + 'main.' 字面量二选一 + IN 占位符）
