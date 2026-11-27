@@ -10772,10 +10772,10 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                 entry["egger_note"] = str(exc)
             syntheses.append(entry)
         extraction = {
-            "n_studies": len({row["study_id"] for row in selected}),
+            "n_studies": len({row["study_id"] for row in effects}),
             "n_effects": len(effects),
-            "measures": sorted({row["measure"] for row in selected}),
-            "entry_methods": sorted({row["entry_method"] for row in selected
+            "measures": sorted({row["measure"] for row in effects}),
+            "entry_methods": sorted({row["entry_method"] for row in effects
                                      if row.get("entry_method")}),
         }
 
