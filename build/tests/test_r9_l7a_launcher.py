@@ -108,16 +108,6 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def bind_all(start: int, count: int) -> list[socket.socket]:
-    socks = []
-    for port in range(start, start + count):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.bind(("127.0.0.1", port))
-        s.listen(1)
-        socks.append(s)
-    return socks
-
-
 def png_bytes(width: int, height: int) -> bytes:
     from PIL import Image
 
@@ -613,27 +603,26 @@ class TestPortSelectionAndIdentity:
     """F1-46：段内全占仍返回必败端口；F1-43：探测 host 与绑定 host 不一致、
     重启复用旧 port；F1-50：docstring 60 秒实为 120 秒。"""
 
-    def test_all_ports_occupied_returns_a_bindable_port(self):
+    @pytest.mark.parametrize(("start", "last"), [(49152, 49251), (65443, 65535)])
+    def test_all_ports_occupied_returns_a_bindable_port(self, monkeypatch, start, last):
         launcher = importlib.reload(importlib.import_module("launcher"))
-        start = free_port()
-        # 让 start..start+99 全被占（若中途撞到系统端口则换起点重试一次）
-        for attempt in range(3):
-            try:
-                held = bind_all(start, 100)
-            except OSError:
-                for s in locals().get("held", []):
-                    s.close()
-                start = free_port()
-                continue
-            break
-        try:
-            port = launcher.find_free_port(start)
-            assert port != start, "全占用时不得把必败端口当成功结果"
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.bind(("127.0.0.1", port))  # 必须真的可绑定
-        finally:
-            for s in held:
-                s.close()
+        bind_probe_socket = launcher._bind_probe_socket
+        attempted = []
+        allocated = []
+
+        def bind_with_occupied_range(host, port):
+            attempted.append(port)
+            if port:
+                raise OSError("simulated occupied port")
+            probe = bind_probe_socket(host, port)
+            allocated.append(probe.getsockname()[1])
+            return probe
+
+        monkeypatch.setattr(launcher, "_bind_probe_socket", bind_with_occupied_range)
+        port = launcher.find_free_port(start)
+        assert attempted == [*range(start, last + 1), 0]
+        assert allocated == [port]
+        assert port > 0
 
     def test_probe_host_follows_bind_host(self, monkeypatch):
         """F1-43：探测固定 127.0.0.1，而 uvicorn 绑定的是 REVIEWFLOW_HOST。"""
