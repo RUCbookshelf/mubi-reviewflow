@@ -485,3 +485,14 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 
 - 用现有离线构建缓存创建独立 Ubuntu 环境。对照 46caeb6 和 38189df 的真实接口，固定效应、DL 和 Paule–Mandel 三种模型的原有 JSON 字段逐项一致。38189df 的新提醒可从响应及 CSV 读回。108 项定向测试和 37 个子用例通过，临时环境已回收。最初复验脚本引用了一个尚未创建的测试数据目录，补齐目录后通过原有保护门。证据在 D:/rf-audit-validation-20261126/audit-linear-dose-warnings/ubuntu-offline-regression.log。
 - 共享报告下载入口记录任务与结果代次，校验起始和结束状态。GitNexus 解析到 23 个直接引用，标记高影响。源码与 Node 隔离检查核对了 GET 四种格式、POST 请求体、过期入口阻止请求、失效请求完成或报错时抑制输出、有效请求出错后的重试。六项通过，记录在 D:/rf-audit-validation-20261126/audit-linear-dose-warnings/audit-download-controller.json。此处的浏览器响应由隔离夹具控制。
+
+## b97aede 的八步全量结果
+
+- Windows 精确归档 b97aede 的统一验证八步均通过。Python 5,064 项和 1,945 个子用例通过，29 项跳过，Node 174 项通过。四条警告来自两项重复 ZIP 成员测试和两项求解警告测试对应的夹具。隔离检出与测试数据已回收。
+- 日志、JUnit 和退出凭证在 D:/rf-audit-validation-20261126/audit-full-b97aede/。PDF 键盘与剂量提醒的 38189df 另有 Windows、Ubuntu 定向检查及两平台成品证据。
+
+## 证据概要表的发表偏倚分析按需导入
+
+- 38189df 的 Windows 解包成品启动时经概要表模块导入发表偏倚算法及 scipy.stats。分段复验中，候选后端加载中位数为 3,745.89 ms，基线为 3,027.57 ms。用同一解释器装载两份精确源码时，启动总中位数为 3,900.24 ms 与 3,915.17 ms，成品中的整体差异未在源码复现。
+- 04fb94b 将唯一用到发表偏倚模块的导入放到概要表计算入口。GitNexus 识别一个直接调用、概要表流程和低影响。Windows 60 项定向测试与 3 个子用例通过。
+- 同一 38189df 解包载荷只切换 tables_api.py，四对测量验证启动是否加载发表偏倚模块，并用 12 项纳入研究运行真实概要表接口。八次详细结果的摘要一致，临时运行目录已回收。文件级实验和新版成品验证分开登记。记录在 D:/rf-audit-validation-20261126/audit-lazy-sof-publication-bias/。
