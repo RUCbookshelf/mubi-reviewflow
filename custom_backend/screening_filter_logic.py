@@ -9,11 +9,11 @@ SEARCH_FIELDS = ('title', 'abstract', 'authors', 'journal', 'year',
                  'item_type', 'doi', 'source')
 FILTER_FIELDS = ('year', 'authors', 'journal', 'item_type', 'doi', 'source',
                  'language', 'keywords', 'status', 'exclusion_reason',
-                 'attachment_state', 'retrieval_state')
+                 'attachment_state', 'retrieval_state', 'abstract_state')
 
 
 def normalized(value) -> str:
-    return ' '.join(unicodedata.normalize('NFKC', str(value or '')).casefold().split())
+    return ' '.join(unicodedata.normalize('NFKC', '' if value is None else str(value)).casefold().split())
 
 
 def validate_terms(terms) -> list[str]:

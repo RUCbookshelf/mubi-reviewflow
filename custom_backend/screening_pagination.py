@@ -16,7 +16,8 @@ from custom_backend.screening_filter_logic import FILTER_FIELDS, matches, valida
 _FACET_LIMIT = 100
 _OUTPUT_FIELDS = frozenset(('key', 'zotero_key', 'title', 'authors', 'journal',
     'year', 'doi', 'item_type', 'source', 'language', 'keywords', 'status',
-    'writable', 'reason', 'position', 'attachment_state', 'retrieval_state'))
+    'writable', 'reason', 'completed', 'position', 'attachment_state', 'retrieval_state',
+    'abstract_state'))
 
 
 class ExpiredCursor(ValueError):
