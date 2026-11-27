@@ -16,12 +16,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import csv
+import hashlib
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -348,6 +349,29 @@ class ReproductionApiTests(unittest.TestCase):
                 self.assertTrue(all(len(row) == len(ids) for row in inputs["working_covariance"]))
 
     # -- complex-run fixtures (真实保存入口，非手拼 JSON) --------------------
+    def test_complex_bundle_r_replays_saved_coefficients_and_standard_errors(self):
+        rscript = os.environ.get("REVIEWFLOW_RSCRIPT")
+        if not rscript:
+            self.skipTest("Set REVIEWFLOW_RSCRIPT with jsonlite and metafor installed")
+        task = self._new_task(self.owner, "irl2-complex-r")
+        path = self._seed(task, self.owner)["path"]
+        for run_id in (self._create_gls_run(task, path), self._create_multilevel_run(task, path)):
+            response = self._bundle(task, run_id, self.owner)
+            self.assertEqual(200, response.status_code, response.text)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive, tempfile.TemporaryDirectory() as directory:
+                for name in ("model_inputs.json", "analysis_input.csv", "run_complex_analysis.R"):
+                    (Path(directory) / name).write_bytes(archive.read(name))
+                saved = json.loads(archive.read("pilot_result.json"))["reviewflow_result"]
+                output = subprocess.run(
+                    [rscript, "--vanilla", "run_complex_analysis.R"], cwd=directory,
+                    check=True, capture_output=True, text=True, timeout=45,
+                ).stdout
+            rows = list(csv.DictReader(io.StringIO(output)))
+            for actual, expected in zip(rows, saved["coefficients"], strict=True):
+                expected_se = expected.get("model_based_se", expected.get("se"))
+                self.assertAlmostEqual(float(actual["estimate"]), expected["estimate"], delta=1e-7)
+                self.assertAlmostEqual(float(actual["model_standard_error"]), expected_se, delta=1e-7)
+
     def _effect_versions(self, path: Path, result_ids) -> dict:
         with closing(db_mod._connect(path)) as conn:
             return {result_id: conn.execute(
