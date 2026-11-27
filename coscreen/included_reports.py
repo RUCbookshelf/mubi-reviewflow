@@ -29,6 +29,7 @@ from coscreen import review_workflow as workflow
 
 #: 纳入集合的口径名（报告里与响应里都用这个字符串，便于前端与验收对照）。
 INCLUDED_SET_CALIBER = "coding_queue_stage2_include_excluding_archived"
+_IDENTITY_QUERY_BATCH_SIZE = 500
 
 
 def included_report_ids(db: str | Path,
@@ -48,8 +49,19 @@ def included_report_ids(db: str | Path,
     # an article as duplicate. Current included-only outputs must use the live
     # article identity; frozen-snapshot callers do not use this helper.
     with closing(workflow.connect(identity_db or db, read_only=True)) as conn:
-        active = {row[0] for row in conn.execute(
-            'SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL')}
+        # Keep all batches on one read snapshot, as with the former single query.
+        conn.execute('BEGIN')
+        candidates = list(dict.fromkeys(queue))
+        active = set()
+        # Even an empty queue must check the identity schema and propagate errors.
+        if not candidates:
+            conn.execute('SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL AND 0')
+        for offset in range(0, len(candidates), _IDENTITY_QUERY_BATCH_SIZE):
+            batch = candidates[offset:offset + _IDENTITY_QUERY_BATCH_SIZE]
+            placeholders = ','.join('?' for _ in batch)
+            active.update(row[0] for row in conn.execute(
+                f'SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL '
+                f'AND zotero_key IN ({placeholders})', batch))
     return [key for key in queue if key in active and key not in archived]
 
 
