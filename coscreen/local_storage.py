@@ -662,8 +662,11 @@ def cleanup_backup(confirm: bool) -> dict:
         raise ValueError("The backup manifest is invalid; the folder was left untouched.")
     excludes = set(body.get("excluded", [])) | _excluded_paths(root)
     actual = _manifest(root, excludes)
+    if backup.get("cleanup_started") is True:
+        remaining = {row["path"] for row in actual}
+        expected = [row for row in expected if row["path"] in remaining]
     if actual != expected:
-        raise ValueError("The old folder changed after migration. It was left untouched.")
+        raise ValueError("The old folder does not match the migration manifest. Cleanup stopped.")
     # Remove only file entries whose content still matches the migration manifest.
     remove_paths, remove_dirs = [], []
     for row in expected:
@@ -684,10 +687,19 @@ def cleanup_backup(confirm: bool) -> dict:
             remove_dirs.append((len(relative.parts), file_path))
         else:
             raise ValueError("The backup manifest is invalid; the folder was left untouched.")
+    if backup.get("cleanup_started") is not True:
+        backup["cleanup_started"] = True
+        _write_config(value)
     for file_path, expected_hash in remove_paths:
         if _file_hash(file_path) != expected_hash:
-            raise ValueError("The old folder changed during cleanup. It was left untouched.")
-        file_path.unlink()
+            raise ValueError("The old folder changed during cleanup. Cleanup stopped.")
+        try:
+            file_path.unlink()
+        except OSError as exc:
+            raise ValueError(
+                "Backup cleanup stopped. Some files may have been removed; "
+                "close any files in use and retry cleanup."
+            ) from exc
     for _depth, path in sorted(remove_dirs, reverse=True):
         try:
             path.rmdir()
