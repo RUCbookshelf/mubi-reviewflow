@@ -43,7 +43,7 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   await page.evaluate(() => {
     window.localeRows = []; window.localeIndex = 1;
     window.RFLang = { get: () => ['zh', 'en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'][localeIndex], register: rows => localeRows.push(...rows) };
-    window.T = (s, ...args) => { const row = localeRows.findLast(r => r[1] === s || r[0] === s); return (row ? row[localeIndex] : s).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? '{' + i + '}'); };
+    window.T = (s, ...args) => { const row = localeRows.findLast(r => r[1] === s || r[0] === s); return (row?.[localeIndex] || row?.[1] || s).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? '{' + i + '}'); };
     window.el = (tag, attrs = {}) => { const x = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') x.textContent = v; else if (k === 'onclick') x.onclick = v; else x.setAttribute(k, v); } return x; };
     window.S = { page: 'import', task: { task_id: 'fixture' }, user: { username: 'owner' } };
     window.taskApi = () => '/fixture'; window.scrQ = () => ''; window.renderImportReport = () => {};
@@ -149,6 +149,22 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   assert.match(laterText, /Needs a linked batch first/, 'F30：依赖阻塞项必须标「需先处理关联批次」');
   assert.match(laterText, /Saved only in this browser/, 'F30：本地暂存项必须标「仅保存在本浏览器」');
   assert.equal((laterText.match(/Needs a linked batch first/g) || []).length, 1, 'F30：只标依赖阻塞的那条');
+
+  const localizedBadges = [
+    [0, '仅保存在本浏览器'],
+    [2, 'Enregistré dans ce navigateur uniquement'],
+    [5, 'このブラウザにのみ保存'],
+  ];
+  for (const [index, label] of localizedBadges) {
+    await page.evaluate(value => { window.localeIndex = value; }, index);
+    await page.locator('#wf-review-tab-ready').click();
+    await page.locator('#wf-review-tab-later').click();
+    assert.ok((await page.locator('#wf-import-review .queue').innerText()).includes(label),
+      `F30：语言槽 ${index} 应显示暂存译文 ${label}`);
+  }
+  await page.evaluate(() => { window.localeIndex = 1; });
+  await page.locator('#wf-review-tab-ready').click();
+  await page.locator('#wf-review-tab-later').click();
 
   /* —— #10-A：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组 ——
      破坏即红：分组头全部消失、或分组顺序不是「先我能处理的、后等待关联的」、
