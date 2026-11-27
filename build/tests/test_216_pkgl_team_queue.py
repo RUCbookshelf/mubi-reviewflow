@@ -401,6 +401,81 @@ class PkgITeamQueueTests(unittest.TestCase):
             self.assertEqual(row["reason"], items[row["key"]]["reason"])
             self.assertEqual(row["writable"], items[row["key"]]["writable"])
 
+    def test_l5_team_queue_source_filter_and_progress(self):
+        task = self.task_id["team"]
+        owner_db = self.user_db[task]["pkglowner"]
+        source_ids = ("pkgl-source-a", "pkgl-source-b", "pkgl-source-inactive")
+        with closing(sqlite3.connect(str(owner_db))) as conn:
+            original_links = list(conn.execute(
+                "SELECT zotero_key,source_id FROM workflow_article_sources WHERE zotero_key IN (?,?)",
+                (KEY_SEALED, KEY_OPEN)))
+            original_stages = conn.execute(
+                "SELECT stages_json FROM workflow_state WHERE singleton=1").fetchone()[0]
+            conn.executemany(
+                "INSERT INTO workflow_sources(id,name,normalized_name,active,created_at) VALUES(?,?,?,?,?)",
+                [(source_ids[0], "Source A", "pkgl a", 1, "2026-01-01"),
+                 (source_ids[1], "Source B", "pkgl b", 1, "2026-01-01"),
+                 (source_ids[2], "Inactive", "pkgl inactive", 0, "2026-01-01")])
+            conn.execute("DELETE FROM workflow_article_sources WHERE zotero_key IN (?,?)",
+                         (KEY_SEALED, KEY_OPEN))
+            conn.executemany("INSERT INTO workflow_article_sources(zotero_key,source_id) VALUES(?,?)",
+                             [(KEY_SEALED, source_ids[0]), (KEY_OPEN, source_ids[0]),
+                              (KEY_OPEN, source_ids[1]), (KEY_OPEN, source_ids[2])])
+            conn.commit()
+
+        def cleanup():
+            with closing(sqlite3.connect(str(owner_db))) as conn:
+                conn.execute("DELETE FROM workflow_article_sources WHERE zotero_key IN (?,?)",
+                             (KEY_SEALED, KEY_OPEN))
+                conn.executemany("INSERT INTO workflow_article_sources(zotero_key,source_id) VALUES(?,?)",
+                                 original_links)
+                conn.executemany("DELETE FROM workflow_sources WHERE id=?", [(s,) for s in source_ids])
+                conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1", (original_stages,))
+                conn.commit()
+        self.addCleanup(cleanup)
+
+        route = f"/api/tasks/{task}/work-queue/screen"
+        def get(source_id=None):
+            return self.client.get(route, params={} if source_id is None else {"source_id": source_id},
+                                   headers=self._auth_setup("pkgld"))
+        all_rows = get().json()
+        self.assertEqual({row["key"] for row in all_rows["queue"]}, {KEY_SEALED, KEY_OPEN})
+        self.assertEqual(all_rows["total"], 2)
+        source_a = get(source_ids[0]).json()
+        self.assertEqual([row["key"] for row in source_a["queue"]], [KEY_SEALED, KEY_OPEN])
+        selected = get(source_ids[1]).json()
+        self.assertEqual([row["key"] for row in selected["queue"]], [KEY_OPEN])
+        self.assertEqual(selected["scope_progress"], {"total": 1, "completed": 0, "pending": 1})
+        self.assertEqual(selected["overall_progress"], {"total": 2, "completed": 1, "pending": 1})
+        self.assertIn(source_ids[0], selected["allowed_sources"])
+        self.assertIn(source_ids[1], selected["allowed_sources"])
+        self.assertEqual(get(source_ids[2]).json()["total"], 0)
+        self.assertEqual(get("pkgl-unknown").status_code, 400)
+        for stage in ("fulltext", "coding"):
+            path = f"/api/tasks/{task}/work-queue/{stage}"
+            response = self.client.get(path, params={"source_id": source_ids[0]},
+                                       headers=self._auth_setup("pkgld"))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([row["key"] for row in response.json()["queue"]], [KEY_SEALED])
+            response = self.client.get(path, params={"source_id": source_ids[1]},
+                                       headers=self._auth_setup("pkgld"))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["scope_progress"]["total"], 0)
+            self.assertEqual(response.json()["overall_progress"]["total"], 1)
+        with mock.patch.object(self.main_mod.app.state.review_workflow, "article_rows", return_value=[]):
+            self.assertEqual(get("pkgl-unknown").status_code, 400)
+            self.assertEqual(get(source_ids[0]).json()["total"], 0)
+        stages = json.loads(original_stages)
+        stages["screen"] = {"mode": "selected", "source_ids": [source_ids[0]]}
+        with closing(sqlite3.connect(str(owner_db))) as conn:
+            conn.execute("UPDATE workflow_state SET stages_json=? WHERE singleton=1", (json.dumps(stages),))
+            conn.commit()
+        excluded = get(source_ids[1]).json()
+        self.assertEqual(excluded["total"], 0)
+        self.assertEqual(excluded["overall_progress"]["total"], 2)
+        self.assertIn(source_ids[0], excluded["allowed_sources"])
+        self.assertNotIn(source_ids[1], excluded["allowed_sources"])
+
     # ------------------------------------------------------------------
     # I1 站点抽验：article_rows（team 队列域读）坏库 → 503
     # ------------------------------------------------------------------

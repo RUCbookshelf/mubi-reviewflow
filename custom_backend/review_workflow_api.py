@@ -1459,6 +1459,9 @@ class WorkflowRuntime:
                 ctx.owner_db, compact=True)
             if row.get("is_duplicate_of") is None)
         if not domain:
+            if source_id is not None and source_id not in {
+                    source["id"] for source in store.sources(ctx.owner_db)}:
+                raise HTTPException(400, "Unknown source ID.")
             state = store.settings(ctx.owner_db)
             empty = {"total": 0, "completed": 0, "pending": 0}
             return {"queue": [], "total": 0, "pending": 0,
@@ -1504,6 +1507,9 @@ class WorkflowRuntime:
         """
         target = _STAGE_CHAIN_TARGET[stage]
         open_stage = _STAGE_OPEN_VIEW[stage]
+        if source_id is not None and source_id not in {
+                source["id"] for source in store.sources(ctx.owner_db)}:
+            raise HTTPException(400, "Unknown source ID.")
         chain_view = (team_chain_view(scope, target, item_keys=domain)
                       if target is not None else None)
         open_view = (team_stage_view(scope, open_stage, item_keys=domain)
@@ -1567,6 +1573,8 @@ class WorkflowRuntime:
         # 来源域过滤（与 solo scoped 同语义）+ 摘要窄读（scope 保留 reader）。
         links = store.source_links(ctx.owner_db)
         allowed = set(self.allowed_sources(ctx, stage))
+        if source_id is not None:
+            allowed &= {source_id}
         articles = self._compact_articles_on_scope(scope, tuple(keys))
         scoped = [key for key in keys
                   if set(links.get(key) or {store.UNASSIGNED}) & allowed]
