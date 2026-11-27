@@ -34,6 +34,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -115,6 +116,28 @@ def _seed_policy(store) -> None:
             (json.dumps(STAGES_JSON), json.dumps(EVIDENCE_JSON)),
         )
         conn.commit()
+
+
+def test_settings_and_sources_share_snapshot(tmp_path):
+    store = tmp_path / "workflow.db"
+    _seed_policy(store)
+    read_sources = wf.sources
+    with closing(sqlite3.connect(store)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
+        def read_after_concurrent_update(db, *, conn):
+            with writer:
+                writer.execute("UPDATE workflow_sources SET active=0 WHERE id='s1'")
+                writer.execute("UPDATE workflow_state SET version=version+1 WHERE singleton=1")
+            return read_sources(db, conn=conn)
+
+        with patch.object(wf, "sources", side_effect=read_after_concurrent_update):
+            before, old_sources = wf.settings_and_sources(store)
+        after, new_sources = wf.settings_and_sources(store)
+
+    assert after["version"] == before["version"] + 1
+    assert next(source for source in old_sources if source["id"] == "s1")["active"] is True
+    assert next(source for source in new_sources if source["id"] == "s1")["active"] is False
 
 
 class _ProbeConnection(sqlite3.Connection):

@@ -703,8 +703,7 @@ class WorkflowRuntime:
     def settings(self, ctx: WorkflowContext) -> dict:
         inputs = _team_inputs(ctx)
         if inputs is None:
-            data = store.settings(ctx.owner_db)
-            sources = store.sources(ctx.owner_db)
+            data, sources = store.settings_and_sources(ctx.owner_db)
             # S2 调用点收口（勘察：调用点包一层，而非 19 站逐个包）。
             evidence_fields = self._coding_evidence_read(
                 coding_evidence.field_rows, ctx.owner_db)
@@ -2566,8 +2565,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
     @app.get("/api/tasks/{task_id}/sources")
     def sources(task_id: str, user: dict = Depends(require_user)) -> dict:
         ctx = runtime.context(task_id, user)
-        return {"sources": store.sources(ctx.owner_db), "can_manage": ctx.can_manage,
-                "version": store.settings(ctx.owner_db)["version"]}
+        data, source_rows = store.settings_and_sources(ctx.owner_db)
+        return {"sources": source_rows, "can_manage": ctx.can_manage, "version": data["version"]}
 
     def save_source(task_id: str, user: dict, body: SourceIn, source_id: str | None) -> dict:
         with runtime.write_guard(task_id, user, "screen", expected_version=body.expected_version) as ctx:
@@ -2611,10 +2610,9 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
             # 仅取回展示失败——与列表不可见口径一致）。
             # 包 I：回读展示的坏库/锁忙 → 503（写入已提交，提示稍后重试）。
             try:
-                found_source = next(
-                    (source for source in store.sources(ctx.owner_db)
-                     if source["id"] == sid), None)
-                version = store.settings(ctx.owner_db)["version"]
+                data, source_rows = store.settings_and_sources(ctx.owner_db)
+                found_source = next((source for source in source_rows if source["id"] == sid), None)
+                version = data["version"]
             except OSError as exc:
                 raise runtime._screener_library_503() from exc
             except sqlite3.DatabaseError as exc:
