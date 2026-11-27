@@ -1753,7 +1753,10 @@ class WorkflowRuntime:
         state = fact("state", lambda: store.settings(ctx.owner_db))
         if state["stages"][stage]["mode"] == "paused":
             return "stage_paused"
-        links = fact("links", lambda: store.source_links(ctx.owner_db)).get(key) or {store.UNASSIGNED}
+        links = fact("links", lambda: (
+            store.source_links_for_keys(ctx.owner_db, gate_facts["link_keys"])
+            if gate_facts is not None and "link_keys" in gate_facts
+            else store.source_links(ctx.owner_db))).get(key) or {store.UNASSIGNED}
         allowed = fact("allowed", lambda: set(self.allowed_sources(ctx, stage)))
         if not set(links) & allowed:
             return "article_outside_scope"
@@ -1966,6 +1969,8 @@ class WorkflowRuntime:
                      if open_stage is not None else None)
         own_votes = self._own_vote_rows(ctx, scope, stage, keys)
         articles = self._compact_articles_on_scope(scope, keys)
+        gate_facts = {"chain_view": chain_view, "open_view": open_view,
+                      "link_keys": keys}
         items_by_key: dict[str, dict] = {}
         item_errors: dict[str, dict] = {}
         for key in keys:
@@ -1984,7 +1989,8 @@ class WorkflowRuntime:
                                     "source_role": issue.source_role,
                                     "retryable": bool(issue.retryable)}
                 continue
-            reason = self._team_gate_reason(ctx, scope, stage, key)
+            reason = self._team_gate_reason(ctx, scope, stage, key,
+                                            gate_facts=gate_facts)
             completion = None
             if open_view is not None:
                 completion = self._completion_dto(

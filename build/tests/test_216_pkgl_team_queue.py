@@ -401,6 +401,47 @@ class PkgITeamQueueTests(unittest.TestCase):
             self.assertEqual(row["reason"], items[row["key"]]["reason"])
             self.assertEqual(row["writable"], items[row["key"]]["writable"])
 
+    def test_keyed_team_details_read_only_requested_source_links_once(self):
+        task = self.task_id["team"]
+        path = f"/api/tasks/{task}/work-items/screen/keyed"
+        args = {"json": {"zotero_keys": [KEY_SEALED, KEY_OPEN]},
+                "headers": self._auth_setup("pkgld")}
+        expected = self.client.post(path, **args)
+        self.assertEqual(expected.status_code, 200, expected.text)
+        with mock.patch.object(self.rwa.store, "source_links_for_keys",
+                               wraps=self.rwa.store.source_links_for_keys) as bounded, \
+             mock.patch.object(self.rwa.store, "source_links",
+                               side_effect=AssertionError("unbounded source scan")):
+            actual = self.client.post(path, **args)
+        self.assertEqual(actual.status_code, 200, actual.text)
+        self.assertEqual(actual.json(), expected.json())
+        self.assertEqual(bounded.call_count, 1)
+        self.assertEqual(set(bounded.call_args.args[1]), {KEY_SEALED, KEY_OPEN})
+
+    def test_single_team_detail_already_reads_one_source_key(self):
+        task = self.task_id["team"]
+        path = f"/api/tasks/{task}/work-items/screen/{KEY_OPEN}"
+        headers = self._auth_setup("pkgld")
+        expected = self.client.get(path, headers=headers)
+        self.assertEqual(expected.status_code, 200, expected.text)
+        statements = []
+        connect = self.rwa.store.connect
+
+        def traced_connect(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with mock.patch.object(self.rwa.store, "connect", side_effect=traced_connect), \
+             mock.patch.object(self.rwa.store, "source_links", side_effect=AssertionError("full source scan")), \
+             mock.patch.object(self.rwa.store, "source_links_for_keys", side_effect=AssertionError("extra source read")):
+            actual = self.client.get(path, headers=headers)
+        self.assertEqual(actual.status_code, 200, actual.text)
+        self.assertEqual(actual.json(), expected.json())
+        source_reads = [sql for sql in statements if "SELECT source_id FROM workflow_article_sources WHERE zotero_key=" in sql]
+        self.assertEqual(len(source_reads), 1)
+        self.assertIn(KEY_OPEN, source_reads[0])
+
     def test_l5_team_queue_source_filter_and_progress(self):
         task = self.task_id["team"]
         owner_db = self.user_db[task]["pkglowner"]

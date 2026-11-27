@@ -259,6 +259,32 @@ def source_links(db: str | Path, *, conn: sqlite3.Connection | None = None) -> d
     return {}
 
 
+def source_links_for_keys(db: str | Path, keys: Iterable[str], *, conn: sqlite3.Connection | None = None) -> dict[str, set[str]]:
+    """Read source memberships for requested keys, on the same connection terms as source_links."""
+    keys = tuple(dict.fromkeys(keys))
+    if conn is not None:
+        _require_borrowed_connection(conn, api="source_links_for_keys")
+        return _source_links_for_keys_on_conn(conn, keys)
+    if Path(db).is_file():
+        with closing(connect(db, read_only=True)) as path_conn:
+            return _source_links_for_keys_on_conn(path_conn, keys)
+    return {}
+
+
+def _source_links_for_keys_on_conn(conn: sqlite3.Connection, keys: tuple[str, ...]) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    if not keys or not has_table(conn, "workflow_article_sources"):
+        return result
+    for start in range(0, len(keys), 200):
+        batch = keys[start:start + 200]
+        marks = ",".join("?" for _ in batch)  # Placeholder count only; keys stay bound parameters.
+        for row in conn.execute(
+                f"SELECT zotero_key,source_id FROM workflow_article_sources WHERE zotero_key IN ({marks})",
+                batch):
+            result.setdefault(row[0], set()).add(row[1])
+    return result
+
+
 def associate_sources(db: str | Path, keys: Iterable[str], source_ids: Iterable[str], *,
                       conn: sqlite3.Connection | None = None) -> None:
     """Append overlapping source links; caller uses write_guard and activation transaction.
