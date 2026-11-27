@@ -1139,7 +1139,10 @@ class WorkflowRuntime:
         else:
             settings = store.settings(ctx.owner_db, conn=inputs.owner_conn)
             sources = store.sources(ctx.owner_db, conn=inputs.owner_conn)
-        policy = settings["stages"][stage]
+        return self._allowed_source_ids(settings["stages"][stage], sources)
+
+    @staticmethod
+    def _allowed_source_ids(policy: dict, sources: list[dict]) -> list[str]:
         active = {source["id"] for source in sources if source["active"]}
         return sorted(active & set(policy["source_ids"]) if policy["mode"] == "selected" else active)
 
@@ -1457,17 +1460,18 @@ class WorkflowRuntime:
                 ctx.owner_db, compact=True)
             if row.get("is_duplicate_of") is None)
         if not domain:
+            state, sources = store.settings_and_sources(ctx.owner_db)
             if source_id is not None and source_id not in {
-                    source["id"] for source in store.sources(ctx.owner_db)}:
+                    source["id"] for source in sources}:
                 raise HTTPException(400, "Unknown source ID.")
-            state = store.settings(ctx.owner_db)
+            policy = state["stages"][stage]
             empty = {"total": 0, "completed": 0, "pending": 0}
             return {"queue": [], "total": 0, "pending": 0,
                     "skipped_pending": 0, "scope_progress": dict(empty),
                     "overall_progress": dict(empty),
                     "policy_version": state["version"],
-                    "allowed_sources": self.allowed_sources(ctx, stage),
-                    "paused": state["stages"][stage]["mode"] == "paused"}
+                    "allowed_sources": self._allowed_source_ids(policy, sources),
+                    "paused": policy["mode"] == "paused"}
         operation = TeamOperation(name="work_items_read", stage=stage)
         try:
             with protected_keyed_read_scope(
