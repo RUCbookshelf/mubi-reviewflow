@@ -223,14 +223,21 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup_path = source_path.parent / f"{prefix}{stamp}-{uuid.uuid4().hex[:8]}.bak"
-    if os.name == "nt" and len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
+    name_max = os.pathconf(source_path.parent, "PC_NAME_MAX") if os.name == "posix" else -1
+
+    def fits_backup_name(path: Path) -> bool:
+        if os.name == "nt":
+            return len(str(path).encode("utf-16-le")) // 2 < 260
+        return name_max == -1 or len(os.fsencode(path.name)) <= name_max
+
+    if not fits_backup_name(backup_path):
         token = uuid.uuid4().hex[:16]
         backup_path = source_path.parent / f"{prefix}{token}.bak"
-        if len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
-            source_tag = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
+        if not fits_backup_name(backup_path):
+            source_tag = hashlib.sha256(os.fsencode(source_path.name)).hexdigest()[:12]
             backup_path = source_path.parent / f".rt-{source_tag}-{migration_id}-{token}.bak"
-        if len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
-            raise OSError("task directory is too deep for a readable trace migration backup")
+        if not fits_backup_name(backup_path):
+            raise OSError("task directory cannot fit a readable trace migration backup name")
     fd, temporary_name = tempfile.mkstemp(  # Leave space for SQLite's journal on Windows.
         prefix=".research-trace-", suffix=".tmp", dir=source_path.parent,
     )
