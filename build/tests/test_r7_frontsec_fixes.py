@@ -226,6 +226,7 @@ function toast(msg) { log.toasts.push(String(msg)); }
 function T(s) { return s; }
 function closeTeamMemberMenus() {}
 function closeEvents() {}
+function syncScreeningNotices() {}
 const S = { taskVersion: 0 };
 let screenRequestVersion = 0, alRankVersion = 0, progressVersion = 0, analysisLoadGeneration = 0;
 let analysisLoadTimer = null;
