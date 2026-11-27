@@ -27,7 +27,11 @@ def validate_terms(terms) -> list[str]:
 
 def _contains(field: str, term: str) -> bool:
     # A word must not match part of a longer word. Phrases stay within one field.
-    if re.fullmatch(r'\w+', term, flags=re.UNICODE):
+    # CJK scripts often do not use spaces to delimit words; allow substring
+    # search for them instead of treating an entire sentence as one word.
+    has_cjk = any('\u3400' <= c <= '\u9fff' or '\uf900' <= c <= '\ufaff'
+                  or '\u3040' <= c <= '\u30ff' for c in term)
+    if not has_cjk and re.fullmatch(r'\w+', term, flags=re.UNICODE):
         return re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', field) is not None
     return term in field
 

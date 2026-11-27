@@ -23,6 +23,8 @@ def test_unicode_words_phrases_and_group_boolean_logic():
                        negative=[], filters={})
     assert not matches({'source': ['Alpha', 'Beta']},
                        positive=validate_terms(['alpha beta']), negative=[], filters={})
+    assert matches({'title': '第二语言自我调节研究'}, positive=validate_terms(['自我调节']),
+                   negative=[], filters={})
 
 
 def test_validate_keyword_bounds_and_unknown_filter():
