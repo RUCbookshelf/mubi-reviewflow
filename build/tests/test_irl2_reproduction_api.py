@@ -355,7 +355,13 @@ class ReproductionApiTests(unittest.TestCase):
             self.skipTest("Set REVIEWFLOW_RSCRIPT with jsonlite and metafor installed")
         task = self._new_task(self.owner, "irl2-complex-r")
         path = self._seed(task, self.owner)["path"]
-        for run_id in (self._create_gls_run(task, path), self._create_multilevel_run(task, path)):
+        run_ids = [self._create_gls_run(task, path)]
+        review_analysis.save_effect(
+            path, "s1", "C", "O", "T", "MD", 1.5, 0.2, "k1",
+            {"effect_direction": "second_vs_first"}, entry_method="manual")
+        run_ids.append(self._create_gls_run(task, path, recode_directions=True))
+        run_ids.append(self._create_multilevel_run(task, path))
+        for run_id in run_ids:
             response = self._bundle(task, run_id, self.owner)
             self.assertEqual(200, response.status_code, response.text)
             with zipfile.ZipFile(io.BytesIO(response.content)) as archive, tempfile.TemporaryDirectory() as directory:
