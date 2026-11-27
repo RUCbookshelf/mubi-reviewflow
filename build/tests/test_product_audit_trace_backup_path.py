@@ -19,7 +19,7 @@ def test_trace_schema_backup_can_open_compact_path(tmp_path):
         connection.commit()
         research_trace.ensure_schema(connection)
 
-    backup, = parent.glob(".trace-*.bak")
+    backup, = parent.glob(".rt-*.bak")
     assert len(str(backup)) < 260
     with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
