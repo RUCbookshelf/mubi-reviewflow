@@ -441,7 +441,17 @@ def _rebase_db_paths(path: Path, source: Path, destination: Path, copied_root: P
             for rowid, raw in conn.execute(select_sql):
                 candidate = Path(str(raw))
                 if not candidate.is_absolute():
-                    continue
+                    if table != "fulltexts" or not raw:
+                        continue
+                    from coscreen.tasks import resolve_fulltext_raw
+
+                    source_db = source / path.relative_to(copied_root)
+                    resolved = resolve_fulltext_raw(
+                        raw, source_db, source, allowed_roots=(source,)
+                    )
+                    if resolved is None or resolved == _absolute(source_db.parent / candidate):
+                        continue
+                    candidate = resolved
                 candidate = _absolute(candidate)
                 if _inside(candidate, source):
                     relative = candidate.relative_to(source)
