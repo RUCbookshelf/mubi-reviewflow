@@ -37,49 +37,29 @@ def _import_counts(ctx):
 
 
 def _team_stage_count(runtime, ctx, user, stage):
-    """Same keyed eligibility and completion as the protected team queue."""
-    from coscreen import review_corrections
-    from coscreen.team_flow_types import TeamOperation
-    from coscreen.team_history_guard import adjudicated_history_keys_on
-    from custom_backend.team_keyed_reads import protected_keyed_read_scope
-    from custom_backend.team_screening_runtime import team_chain_view, team_stage_view, TeamFlowUnavailableError
+    """Count unfinished personal work in the same scope as the screening list."""
+    from custom_backend.screening_read_service import authorized_queue_projection, screening_write_blocks
+    from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+
     try:
-        archived = review_corrections.archived_report_keys_for(ctx.owner_db)
-        domain = tuple(r["zotero_key"] for r in runtime.article_rows(ctx.owner_db, compact=True)
-                       if r.get("is_duplicate_of") is None and r["zotero_key"] not in archived)
-        if not domain:
-            return 0
-        target = {"screen": None, "fulltext": "stage2", "coding": "coding"}[stage]
-        view_stage = {"screen": "stage1", "fulltext": "stage2", "coding": None}[stage]
-        with protected_keyed_read_scope(runtime, ctx.info, dict(user),
-                operation=TeamOperation(name="work_items_read", stage=stage), item_keys=domain) as scope:
-            ctx.team_read_scope = scope
-            try:
-                chain = team_chain_view(scope, target, item_keys=domain) if target else None
-                view = team_stage_view(scope, view_stage, item_keys=domain) if view_stage else None
-                links = store.source_links(ctx.owner_db)
-                allowed = set(runtime.allowed_sources(ctx, stage))
-                own_votes = runtime._own_vote_rows(ctx, scope, stage, domain)
-                canonical = set(scope.canonical_keys())
-                completed = set(view.completion) if view else set()
-                protected = adjudicated_history_keys_on(
-                    scope.collab_connection(), task_id=scope.task_id, stage=stage)
-                pending = 0
-                for key in domain:
-                    if key not in canonical or not (set(links.get(key) or {store.UNASSIGNED}) & allowed):
-                        continue
-                    if (view and key in view.issues) or (chain and key in chain.issues):
-                        # An unresolved issue means the exact count is unknown.
-                        return None
-                    if chain and (chain.chain.get(key) is None or not chain.chain[key].cleared):
-                        continue
-                    if key not in own_votes and key not in completed and key not in protected:
-                        pending += 1
-                return pending
-            finally:
-                ctx.team_read_scope = None
+        with authorized_queue_projection(runtime, ctx.info.task_id, user, stage) as (view_ctx, rows, scope):
+            keys = [row["zotero_key"] for row in rows]
+            if not keys:
+                return 0
+            if scope is None:
+                return None
+            own_votes = runtime._own_vote_rows(view_ctx, scope, stage, keys)
+            state = store.settings(view_ctx.owner_db)
+            blocked = screening_write_blocks(view_ctx, scope, stage, keys, state)
+            if any(reason not in (None, "stage_completed_read_only") for reason in blocked.values()):
+                return None
+            return sum(key not in own_votes and blocked[key] is None for key in keys)
     except TeamFlowUnavailableError:
         return None
+    except HTTPException as exc:
+        if exc.status_code in (409, 503):
+            return None
+        raise
 
 
 def build_workspace_overview(runtime, task_id: str, user: dict,
