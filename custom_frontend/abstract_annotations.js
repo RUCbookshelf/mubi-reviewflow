@@ -28,13 +28,24 @@
     const spans = c.box.children;
     return spans.length === 2 && spans[1].getAttribute('translate') === 'no' && spans[1].textContent === c.text ? spans[1] : null;
   }
+  function removeMarks(value) {
+    if (!value) return;
+    value.querySelectorAll('[data-rf-abstract-mark]').forEach(mark => mark.replaceWith(...mark.childNodes));
+    value.normalize();
+  }
+  function clear() {
+    close();
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    removeMarks(current?.box);
+    current = null;
+  }
   function repaint(c) {
     if (!valid(c)) return;
     const value = content(c);
     if (!value) return;
     observer.disconnect();
-    value.querySelectorAll('[data-rf-abstract-mark]').forEach(mark => mark.replaceWith(...mark.childNodes));
-    value.normalize();
+    removeMarks(value);
     for (const mark of read(c)) {
       const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
       const pieces = []; let node, offset = 0;
@@ -101,9 +112,9 @@
   document.addEventListener('reviewflow:workspace-changed', close);
   document.addEventListener('reviewflow:language-changed', close);
   addEventListener('resize', close);
-  document.addEventListener('reviewflow:task-context-changed', () => { close(); observer?.disconnect(); current=null; });
+  document.addEventListener('reviewflow:task-context-changed', clear);
   function show(article,box) {
-    close(); observer?.disconnect(); cancelAnimationFrame(frame); current=null;
+    clear();
     const scope=key(article);
     if (!scope || !box || !article.abstract) return;
     const c=current={article,box,key:scope,text:article.abstract};
