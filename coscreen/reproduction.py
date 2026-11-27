@@ -1162,7 +1162,7 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 _R_COMPLEX_STARTER = r'''#!/usr/bin/env Rscript
-# Exploratory coefficient replay using the saved design and covariance.
+# Exploratory model replay using the saved design and covariance.
 # Run from the extracted bundle directory: Rscript run_complex_analysis.R
 m <- jsonlite::fromJSON("model_inputs.json")
 d <- read.csv("analysis_input.csv", colClasses = c(result_id = "character", study_id = "character"))
@@ -1181,15 +1181,19 @@ X <- m$design_matrix
 V <- m$working_covariance
 if (m$model_family == "dependent_gls") {
   L <- t(chol(V))
-  fit <- lm(forwardsolve(L, y) ~ 0 + forwardsolve(L, X))
+  X_white <- forwardsolve(L, X)
+  fit <- lm(forwardsolve(L, y) ~ 0 + X_white)
+  model_se <- sqrt(diag(summary(fit)$cov.unscaled))
 } else if (m$model_family == "multilevel_reml") {
   groups <- data.frame(study = d$study_id[idx], effect = m$design_effect_ids)
   fit <- metafor::rma.mv(y, V, mods = X, intercept = FALSE,
                         random = ~ 1 | study/effect, data = groups, method = "REML")
+  model_se <- fit$se
 } else {
   stop("Unsupported model family.")
 }
-print(data.frame(term = m$design_columns, estimate = unname(coef(fit))))
+write.csv(data.frame(term = m$design_columns, estimate = unname(coef(fit)),
+                     model_standard_error = unname(model_se)), stdout(), row.names = FALSE)
 '''
 
 
@@ -2163,7 +2167,9 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
         lines.extend([
             "",
             "Run `Rscript run_complex_analysis.R` from the extracted directory.",
-            "The coefficient replay requires jsonlite and, for three-level REML, metafor.",
+            "The replay reports coefficients and model-based standard errors.",
+            "It requires jsonlite and, for three-level REML, metafor.",
+            "REML estimates can differ slightly between optimizers, especially at variance boundaries.",
             "",
         ])
     for entry in file_entries:
