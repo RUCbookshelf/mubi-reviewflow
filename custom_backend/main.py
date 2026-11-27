@@ -11681,3 +11681,8 @@ def manuscript_preview(task_id: str,
                       "placeholder": section["placeholder"]}
                      for section in manuscript["sections"]],
     }
+
+
+# Read-only workspace overview.
+from custom_backend.workspace_overview_api import register_workspace_overview_routes
+register_workspace_overview_routes(app, require_user, account_lookup=auth.get_user_by_id)
