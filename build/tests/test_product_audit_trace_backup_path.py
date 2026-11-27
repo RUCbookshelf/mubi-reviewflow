@@ -1,8 +1,29 @@
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from coscreen import research_trace
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path length limit")
+def test_trace_schema_backup_can_open_compact_path(tmp_path):
+    parent = tmp_path / ("p" * max(1, 175 - len(str(tmp_path)) - 1))
+    parent.mkdir()
+    database = parent / ("member-" + "x" * 37 + ".db")
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE retained (note TEXT)")
+        connection.execute("INSERT INTO retained VALUES ('synthetic data')")
+        connection.commit()
+        research_trace.ensure_schema(connection)
+
+    backup, = parent.glob(".trace-*.bak")
+    assert len(str(backup)) < 260
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("SELECT note FROM retained").fetchone() == ("synthetic data",)
 
 
 def test_trace_schema_backup_uses_short_sibling_temporary_file(tmp_path, monkeypatch):

@@ -223,6 +223,9 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup_path = source_path.parent / f"{prefix}{stamp}-{uuid.uuid4().hex[:8]}.bak"
+    if os.name == "nt" and len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
+        source_tag = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
+        backup_path = source_path.parent / f".trace-{source_tag}-{stamp}-{uuid.uuid4().hex[:8]}.bak"
     fd, temporary_name = tempfile.mkstemp(  # Leave space for SQLite's journal on Windows.
         prefix=".research-trace-", suffix=".tmp", dir=source_path.parent,
     )
