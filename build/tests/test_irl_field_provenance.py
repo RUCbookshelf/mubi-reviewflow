@@ -271,6 +271,52 @@ class Helpers:
 
 
 class FieldProvenanceTests(Helpers, unittest.TestCase):
+    def test_restore_mixed_legacy_history_preserves_superseded_fields(self):
+        # A legacy partial restore left only X active after an older batch
+        # withdrawal.  Set up that historical state explicitly; all later
+        # withdrawals and the restore under test use real HTTP endpoints.
+        task, base = self.new_task("t1g-mixed-legacy-restore")
+        self.upload(base, "x.ris", ris(doi="10.99999/mixed.x", title="Report X",
+                                      abstract="X original", source_key="MIX-X"))
+        self.upload(base, "x-alt.ris", ris(doi="10.99999/mixed.x", title="Report X",
+                                          abstract="X alternate", source_key="ALT-X"))
+        self.upload(base, "y.ris", ris(doi="10.99999/mixed.y", title="Report Y",
+                                      abstract="Y original", source_key="MIX-Y"))
+        self.upload(base, "y-alt.ris", ris(doi="10.99999/mixed.y", title="Report Y",
+                                          abstract="Y alternate", source_key="ALT-Y"))
+        x_record = self.record_id_for(task, "MIX-X")
+        y_record = self.record_id_for(task, "MIX-Y")
+        x_occ = self.occurrence_id_for(task, x_record)
+        y_occ = self.occurrence_id_for(task, y_record)
+        _p, first = self.withdraw(base, task, [x_occ, y_occ], key="mixed-first")
+        self.assertEqual(self.article(task, "MIX-X")["abstract"], "X alternate")
+        self.assertEqual(self.article(task, "MIX-Y")["abstract"], "Y alternate")
+        self.db_exec(task, "UPDATE workflow_import_occurrences SET disposition='active' "
+                           "WHERE occurrence_id=?", (x_occ,))
+        self.db_exec(task, "UPDATE articles SET abstract='X original' WHERE zotero_key=?",
+                     ("MIX-X",))
+        self.withdraw(base, task, [x_occ], key="mixed-later")
+        before_x = self.article(task, "MIX-X")["abstract"]
+        self.assertEqual(before_x, "X alternate")
+        provenance_x = self.provenance(task, x_record)
+        p = self.preview(base, {"kind": "restore",
+                                "scope": {"operation_id": first["operation_id"]},
+                                "options": {}}).json()
+        self.assertTrue(p["can_commit"], p)
+        self.assertEqual(p["counts"]["restorable"], 1, p)
+        self.assertEqual(p["counts"]["unrestorable"], 1, p)
+        self.assertEqual(p["counts"]["fields_restored"], 1, p)
+        result = self.commit(base, p, "mixed-restore")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["counts"]["fields_restored"], 1)
+        self.assertEqual(self.article(task, "MIX-X")["abstract"], before_x)
+        self.assertEqual(self.provenance(task, x_record), provenance_x)
+        self.assertEqual(self.article(task, "MIX-Y")["abstract"], "Y original")
+        states = {row["occurrence_id"]: row["disposition"] for row in self.db_rows(
+            task, "SELECT occurrence_id,disposition FROM workflow_import_occurrences")}
+        self.assertEqual(states[x_occ], "withdrawn")
+        self.assertEqual(states[y_occ], "active")
+
     # T1（R2 的永久版）：文章值与已激活来源行的 article_json 逐字相同。
     def test_t1_article_matches_active_source_payload(self):
         task, base = self.new_task("t1g-t1")
