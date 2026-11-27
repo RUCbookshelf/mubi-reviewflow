@@ -1135,13 +1135,12 @@ class WorkflowRuntime:
     def allowed_sources(self, ctx: WorkflowContext, stage: str) -> list[str]:
         inputs = _team_inputs(ctx)
         if inputs is None:
-            policy = store.settings(ctx.owner_db)["stages"][stage]
-            active = {source["id"] for source in store.sources(ctx.owner_db) if source["active"]}
+            settings, sources = store.settings_and_sources(ctx.owner_db)
         else:
-            policy = store.settings(
-                ctx.owner_db, conn=inputs.owner_conn)["stages"][stage]
-            active = {source["id"] for source in store.sources(
-                ctx.owner_db, conn=inputs.owner_conn) if source["active"]}
+            settings = store.settings(ctx.owner_db, conn=inputs.owner_conn)
+            sources = store.sources(ctx.owner_db, conn=inputs.owner_conn)
+        policy = settings["stages"][stage]
+        active = {source["id"] for source in sources if source["active"]}
         return sorted(active & set(policy["source_ids"]) if policy["mode"] == "selected" else active)
 
     def scoped(self, ctx: WorkflowContext, stage: str, rows: list[dict], source_id: str | None = None) -> list[dict]:
