@@ -576,20 +576,22 @@ def register_zotero_local_routes(app, require_user, task_lookup,
                     code="zotero_collection_not_found")
             selected: list[dict] = []
             seen: set[str] = set()
-            total = 0
+            total_rows = 0
             for collection_key in keys:
                 items = await asyncio.to_thread(
                     fetch_collection_items, collection_key)
-                fresh = [item for item in items if item["key"] not in seen]
-                seen.update(item["key"] for item in fresh)
-                total += len(fresh)
-                if total > MAX_ITEMS_PER_IMPORT:
+                seen.update(item["key"] for item in items)
+                # Keep each collection's membership for source attribution. The
+                # protected importer merges matching articles across files.
+                total_rows += len(items)
+                if total_rows > MAX_ITEMS_PER_IMPORT:
                     raise ZoteroLocalError(
-                        f"所选集合合计超过单次导入上限（{MAX_ITEMS_PER_IMPORT} 条），"
+                        f"所选集合的来源记录合计超过单次导入上限（{MAX_ITEMS_PER_IMPORT} 条，"
+                        "跨集合重复条目分别计数），"
                         "请分批导入。", code="zotero_too_many_items")
                 selected.append({"key": collection_key,
                                  "name": by_key[collection_key]["name"],
-                                 "items": fresh})
+                                 "items": items})
         except ZoteroLocalError as exc:
             raise _guide(exc) from None
         except HTTPException:
@@ -637,7 +639,7 @@ def register_zotero_local_routes(app, require_user, task_lookup,
             job_id=None, screener=screener)
         result["zotero"] = {
             "endpoint": BASE_URL,
-            "total_items": sum(len(entry["items"]) for entry in selected),
+            "total_items": len(seen),
             "collections": [{"key": entry["key"], "name": entry["name"],
                              "items": len(entry["items"])} for entry in selected],
         }

@@ -980,17 +980,65 @@ class ZoteroLocalApiNails(unittest.TestCase):
         self.assertEqual(after[manual_key].doi, "10.1000/example")
 
     def test_cross_collection_overlap_deduped(self):
-        """两集合含同一文献：单批导入只落一条（跨集合键去重先行）。"""
+        """两集合含同一文献：保留两个来源，规范题录只有一条。"""
         task = self._task()
-        with mock.patch.object(zotero, "_fetch_json", fake_fetch_json):
+        def same_item_fetch(path):
+            rows = fake_fetch_json(path)
+            if "/COLL002/items/top" in path:
+                rows = [FAKE_ITEMS["COLL001"][0] if r.get("key") == "ITEM0001" else r for r in rows]
+            return rows
+        with mock.patch.object(zotero, "_fetch_json", same_item_fetch):
             r = self.client.post(f"/api/tasks/{task}/zotero-local/import",
                                  json={"collection_keys": ["COLL001", "COLL002"]},
                                  headers=self.auth())
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
-        # COLL001 3 条 + COLL002 新增 1 条（ITEM0001 重叠、note 跳过）
+        # COLL001 3 条 + COLL002 2 条，ITEM0001 重叠、note 跳过。
         self.assertEqual(body["zotero"]["total_items"], 4)
+        self.assertEqual([c["items"] for c in body["zotero"]["collections"]], [3, 2])
         self.assertEqual(len(self._articles(task)), 4)
+
+        # The same item is a member of both collections; both source links
+        # must survive even though there is only one canonical article.
+        from contextlib import closing
+        from coscreen import review_workflow as wf
+        ctx = app.state.review_workflow.context(task, self.user)
+        with closing(wf.connect(ctx.owner_db)) as conn:
+            names = {row[0] for row in conn.execute(
+                "SELECT s.name FROM workflow_article_sources a "
+                "JOIN workflow_sources s ON s.id=a.source_id "
+                "WHERE a.zotero_key=?", ("ITEM0001",))}
+        self.assertEqual(len(names), 2, names)
+        role = self.client.put(f"/api/tasks/{task}/collaboration/business-role/{self.user['user_id']}",
+                               json={"business_role": "coder"}, headers=self.auth())
+        self.assertEqual(role.status_code, 200, role.text)
+        decision = self.client.post(f"/api/tasks/{task}/decisions", headers=self.auth(),
+                                    json={"zotero_key": "ITEM0001", "decision": "include"})
+        self.assertEqual(decision.status_code, 200, decision.text)
+        before = db_mod.get_decision(ctx.owner_db, "ITEM0001")
+        with mock.patch.object(zotero, "_fetch_json", same_item_fetch):
+            retry = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                     json={"collection_keys": ["COLL001", "COLL002"]},
+                                     headers=self.auth())
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(len(self._articles(task)), 4)
+        self.assertEqual(db_mod.get_decision(ctx.owner_db, "ITEM0001"), before)
+        with closing(wf.connect(ctx.owner_db)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM workflow_article_sources WHERE zotero_key=?",
+                ("ITEM0001",)).fetchone()[0], 2)
+
+    def test_overlapping_collections_count_toward_source_record_limit(self):
+        task = self._task()
+        with mock.patch.object(zotero, "_fetch_json", fake_fetch_json), \
+             mock.patch.object(zotero, "MAX_ITEMS_PER_IMPORT", 4), \
+             mock.patch.object(app.state.review_imports, "upload") as upload:
+            response = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                        json={"collection_keys": ["COLL001", "COLL002"]},
+                                        headers=self.auth())
+        self._assert_guide(response, "zotero_too_many_items")
+        upload.assert_not_called()
+        self.assertEqual(len(self._articles(task)), 0)
 
     def test_import_boundaries_are_graceful_4xx(self):
         """空集合/未知集合/超量集合/未登录/未知任务 → 4xx，绝不 500。"""
