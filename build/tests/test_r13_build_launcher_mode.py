@@ -173,6 +173,54 @@ def test_default_mode_still_starts_the_desktop_app(sandbox, monkeypatch):
     assert notified == []
 
 
+@pytest.mark.parametrize("explicit_config", [False, True])
+def test_child_keeps_the_parent_selected_storage_config(sandbox, monkeypatch, explicit_config):
+    """A relative selected config still names the same file after child cwd changes."""
+    import json
+    from coscreen import local_storage
+
+    monkeypatch.chdir(sandbox)
+    monkeypatch.delenv("REVIEWFLOW_MODE", raising=False)
+    monkeypatch.delenv("COBOOKSHELF_DATA_DIR", raising=False)
+    monkeypatch.delenv(local_storage.CONFIG_ENV, raising=False)
+    library = sandbox / "existing-library"
+    library.mkdir()
+    selected = Path("legacy-settings") / "local-storage.json"
+    selected.parent.mkdir()
+    selected.write_text(json.dumps({"version": 1, "current_path": str(library),
+                                    "pending": None}), encoding="utf-8")
+    if explicit_config:
+        monkeypatch.setenv(local_storage.CONFIG_ENV, str(selected))
+    else:
+        original = local_storage.config_path
+        monkeypatch.setattr(local_storage, "config_path", lambda: (
+            original() if os.environ.get(local_storage.CONFIG_ENV) else selected
+        ))
+    launcher = _launcher()
+    monkeypatch.setattr(launcher, "default_data_dir", lambda: sandbox / "unused-default")
+    monkeypatch.setattr(launcher, "find_free_port", lambda *a, **k: 19555)
+    monkeypatch.setattr(launcher, "wait_and_open", lambda *a, **k: None)
+    monkeypatch.setattr(launcher, "reuse_or_reopen_running_app", lambda: False)
+
+    def spawn(*args):
+        config = Path(os.environ[local_storage.CONFIG_ENV])
+        assert config == sandbox / selected
+        env = dict(os.environ, PYTHONPATH=str(REPO))
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from coscreen import local_storage; "
+             "print(local_storage.config_path()); "
+             "print(local_storage._read_config()['current_path'])"],
+            cwd=BUILD, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert result.stdout.splitlines() == [str(config), str(library)]
+        return _FakeChild(0)
+
+    monkeypatch.setattr(launcher, "_spawn_server", spawn)
+    assert launcher.main() == 0
+    assert json.loads(selected.read_text(encoding="utf-8"))["current_path"] == str(library)
+
+
 def test_backends_cannot_share_a_data_directory():
     def stop(process):
         if process.poll() is None:
