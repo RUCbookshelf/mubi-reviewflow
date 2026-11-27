@@ -148,9 +148,15 @@ def build_workspace_overview(runtime, task_id: str, user: dict,
         ft = _item("fulltext_retrieval", "fulltext", "report", access=full["access"],
                    action="fulltext_worklist", reason=full["reason_code"])
         if fulltext_aggregate is not None and ft["access"]:
-            aggregate = fulltext_aggregate(ctx.info.task_id, user, None)
-            ft.update(count=aggregate["needs_attention"], count_state="known", reason_code=None,
-                      scope=aggregate["scope"], policy_version=aggregate["policy_version"])
+            try:
+                aggregate = fulltext_aggregate(ctx.info.task_id, user, None)
+            except HTTPException as exc:
+                if exc.status_code not in (409, 503):
+                    raise
+                ft["reason_code"] = "overview.fulltext_unavailable"
+            else:
+                ft.update(count=aggregate["needs_attention"], count_state="known", reason_code=None,
+                          scope=aggregate["scope"], policy_version=aggregate["policy_version"])
         items.insert(-1, ft)
         team_progress = {"count_state": "not_applicable"}
         if ctx.task_kind == "team":

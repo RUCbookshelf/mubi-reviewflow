@@ -93,3 +93,15 @@ def test_aggregate_is_bound_and_never_exposes_decisions(tmp_path, monkeypatch):
     assert 'private' not in response.text
     app.dependency_overrides[dependency] = lambda: {'user_id': 9, 'username': 'other'}
     assert client.get('/api/tasks/synthetic/workspace-overview').status_code == 403
+
+
+def test_fulltext_storage_issue_leaves_other_overview_items_visible(tmp_path, monkeypatch):
+    def unavailable(*_):
+        raise HTTPException(503, 'synthetic storage unavailable')
+    client, _, _, _ = make_client(tmp_path, monkeypatch, aggregate=unavailable)
+    response = client.get('/api/tasks/synthetic/workspace-overview')
+    assert response.status_code == 200
+    items = {item['id']: item for item in response.json()['items']}
+    assert items['personal_screen']['count'] == 1
+    assert items['fulltext_retrieval']['count'] is None
+    assert items['fulltext_retrieval']['reason_code'] == 'overview.fulltext_unavailable'
