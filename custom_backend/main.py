@@ -11681,3 +11681,15 @@ def manuscript_preview(task_id: str,
                       "placeholder": section["placeholder"]}
                      for section in manuscript["sections"]],
     }
+
+
+# Read-only workspace overview.
+from custom_backend.screening_read_service import aggregate_fulltext_worklist
+from custom_backend.workspace_overview_api import register_workspace_overview_routes
+
+register_workspace_overview_routes(
+    app, require_user,
+    fulltext_aggregate=lambda task_id, user, source_id:
+        aggregate_fulltext_worklist(app.state.review_workflow, task_id, user, source_id),
+    account_lookup=auth.get_user_by_id,
+)

@@ -2455,6 +2455,22 @@ class KeyedItemsIn(BaseModel):
     zotero_keys: list[str] = Field(min_length=1)
 
 
+class ScreeningQueryIn(BaseModel):
+    positive: list[str] = Field(default_factory=list)
+    negative: list[str] = Field(default_factory=list)
+
+
+class ScreeningFilterIn(BaseModel):
+    source_id: str | None = None
+    order: Literal['import', 'random'] = 'import'
+    query: ScreeningQueryIn = Field(default_factory=ScreeningQueryIn)
+    filters: dict[str, list[str | int]] = Field(default_factory=dict)
+    facet_query: dict[str, str] = Field(default_factory=dict)
+    page_size: int = Field(default=60, ge=1, le=100)
+    cursor: str | None = None
+    anchor_key: str | None = None
+
+
 def register_review_workflow_routes(app, require_user, task_lookup, screener_db, data_dir, visible,
                                     queue_order=None) -> WorkflowRuntime:
     runtime = WorkflowRuntime(task_lookup, screener_db, data_dir, visible,
@@ -2657,6 +2673,49 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
     @app.get("/api/tasks/{task_id}/work-queue/{stage}")
     def queue(task_id: str, stage: Stage, source_id: str | None = None, order: Literal["import", "random"] = "import", user: dict = Depends(require_user)) -> dict:
         return runtime.queue(task_id, user, stage, source_id, order)
+
+    @app.post('/api/tasks/{task_id}/work-queue/{stage}/filter')
+    def filter_queue(task_id: str, stage: Literal['screen', 'fulltext'],
+                     body: ScreeningFilterIn, user: dict = Depends(require_user)) -> dict:
+        from custom_backend.screening_pagination import ExpiredCursor
+        from custom_backend.screening_read_service import filter_work_queue
+        from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+        try:
+            return filter_work_queue(runtime, task_id, user, stage,
+                source_id=body.source_id, order=body.order,
+                positive=body.query.positive, negative=body.query.negative,
+                filters=body.filters, page_size=body.page_size,
+                cursor=body.cursor, anchor_key=body.anchor_key, facet_query=body.facet_query)
+        except ExpiredCursor as exc:
+            raise HTTPException(409, {'error_code': 'screening.cursor_expired', 'message': str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except TeamFlowUnavailableError as exc:
+            raise HTTPException(getattr(exc, 'status', 503), {
+                'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
+                'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
+                'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
+
+    @app.post('/api/tasks/{task_id}/fulltext-worklist/query')
+    def fulltext_worklist(task_id: str, body: ScreeningFilterIn,
+                          user: dict = Depends(require_user)) -> dict:
+        from custom_backend.screening_pagination import ExpiredCursor
+        from custom_backend.screening_read_service import filter_work_queue
+        from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+        try:
+            return filter_work_queue(runtime, task_id, user, 'fulltext',
+                source_id=body.source_id, order=body.order, positive=body.query.positive,
+                negative=body.query.negative, filters=body.filters, page_size=body.page_size,
+                cursor=body.cursor, anchor_key=body.anchor_key, facet_query=body.facet_query, worklist=True)
+        except ExpiredCursor as exc:
+            raise HTTPException(409, {'error_code': 'screening.cursor_expired', 'message': str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except TeamFlowUnavailableError as exc:
+            raise HTTPException(getattr(exc, 'status', 503), {
+                'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
+                'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
+                'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
 
     @app.post("/api/tasks/{task_id}/work-queue/screen/shuffle")
     def shuffle(task_id: str, source_id: str | None = None, user: dict = Depends(require_user)) -> dict:
