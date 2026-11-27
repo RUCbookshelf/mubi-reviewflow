@@ -30,7 +30,8 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash")
+# These fixtures pass host paths and create executable POSIX shell stubs.
+BASH = shutil.which("bash") if os.name == "posix" else None
 # Same node discovery chain as test_r7_mm7_relchain.py: build_linux.sh runs
 # the JavaScript validators through `node` (MM9-07), so the behaviour nails
 # must be able to put a real node on the stubbed PATH even when the invoking
@@ -193,7 +194,7 @@ def test_f1_1_appimagetool_url_is_pinned_tagged_release():
     assert PINNED_SHA_RE.search(script), "the pinned sha256 constant must sit next to the URL"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_tampered_download_aborts_and_is_never_executed(tmp_path):
     """The served bytes never match the pinned digest, so the real sha256sum gate
     must abort the build before anything executes the download."""
@@ -205,7 +206,7 @@ def test_f1_1_tampered_download_aborts_and_is_never_executed(tmp_path):
     assert curl_log.exists() and curl_log.read_text(encoding="utf-8").strip()
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_matching_digest_passes_gate_and_runs_tool(tmp_path):
     """Same control flow with the pinned digest replaced by the served payload's
     real digest: the gate passes, the tool runs, the artifact is produced."""
@@ -220,7 +221,7 @@ def test_f1_1_matching_digest_passes_gate_and_runs_tool(tmp_path):
     assert "FAILED" not in proc.stdout + proc.stderr
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_curl_receives_the_pinned_url(tmp_path):
     tree, stubs, python_stub = _fake_tree(tmp_path)
     proc, curl_log, _tool_log = _run_build(tree, stubs, tmp_path, python_stub)
