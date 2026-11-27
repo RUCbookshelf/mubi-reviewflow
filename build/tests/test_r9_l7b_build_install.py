@@ -978,7 +978,8 @@ def test_f1_7_arch_resolution_maps_each_machine(tmp_path):
         '  if out="$(resolve_target_arch "$m")"; then echo "OK:$m:$out"; '
         'else echo "REJ:$m"; fi\n'
         "done\n", encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     lines = set(proc.stdout.split())
     assert lines == {"OK:arm64:arm64", "OK:aarch64:arm64", "OK:x86_64:x86_64",
@@ -1010,7 +1011,8 @@ def test_f1_13_hotfix_beyond_the_encoding_is_rejected(tmp_path):
         'echo "OK:$1:$short:$build"; else echo "REJ:$1"; fi; }\n'
         "for v in 2.1.4 2.1.4.1 2.1.4.99 2.1.4.100 2.1.5.0 2.1.4.1000 2.1.14.0 2.0.5.3 2.1; do check \"$v\"; done\n",
         encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     lines = set(proc.stdout.split())
     # legacy + normal inputs keep the exact bundle versions Apple already saw
@@ -1100,7 +1102,8 @@ def test_already_fixed_f1_9_version_guard_rejects_malformed_version(tmp_path):
         'for v in "2.1.4-beta" "" "2.1.4." "1.2.3.4.5" "v2.1.4"; do\n'
         '  if validate_app_version "$v" 2>/dev/null; then echo "ACCEPTED:$v"; else echo "REJECTED:$v"; fi\n'
         "done\n", encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert "ACCEPTED" not in proc.stdout, proc.stdout
     assert proc.stdout.count("REJECTED") == 5
