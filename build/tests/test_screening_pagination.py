@@ -29,3 +29,14 @@ def test_full_scope_facets_paging_anchor_and_cursor_staleness():
         paginate_projection(rows, cursor='bogus', **kwargs)
     with pytest.raises(ExpiredCursor):
         paginate_projection(rows, cursor=first['next_cursor'], **{**kwargs, 'policy_version': 2})
+
+
+def test_facet_search_reaches_values_beyond_display_limit():
+    rows = [{'key': str(i), 'authors': [f'Person {i:03d}']} for i in range(150)]
+    base = dict(scope_identity=['task', 1, 'screen'], policy_version=1)
+    initial = paginate_projection(rows, **base)
+    assert initial['facets']['authors']['truncated'] is True
+    filtered = paginate_projection(rows, **base, facet_query={'authors': 'PERSON 149'},
+                                   filters={'authors': ['Person 149']})
+    assert filtered['total_matched'] == 1
+    assert filtered['facets']['authors']['values'] == [{'value': 'Person 149', 'count': 1}]

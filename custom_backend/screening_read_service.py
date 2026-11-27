@@ -39,12 +39,13 @@ def screening_write_blocks(ctx, scope, stage, keys, state):
 
 
 @contextmanager
-def authorized_queue_projection(runtime, task_id, user, stage, source_id=None):
+def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *, include_not_retrieved=False):
     """Yield the existing queue domain under the task's read guard.
 
-    This is an internal work in progress, not an HTTP endpoint. Team results
-    stay inside protected_keyed_read_scope; callers must finish reads before
-    exiting. No catalog sync, queue-order hook, or random journal writer runs.
+    Team results stay inside protected_keyed_read_scope; callers must finish
+    reads before exiting. The optional worklist extension includes scoped
+    not-retrieved reports without granting them screening write access. No
+    catalog sync, queue-order hook, or random journal writer runs.
     """
     if stage not in ('screen', 'fulltext'):
         raise ValueError('Unsupported screening stage')
@@ -64,10 +65,26 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None):
                                               {store.UNASSIGNED}) & allowed]
 
         rows = load_scope()
+        def not_retrieved(scoped_keys):
+            if not include_not_retrieved or stage != 'fulltext' or not ctx.owner_db.is_file():
+                return set()
+            with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
+                if not store.has_table(conn, 'review_report_retrieval'):
+                    return set()
+                found = set()
+                for start in range(0, len(scoped_keys), 400):
+                    batch = scoped_keys[start:start + 400]
+                    marks = ','.join('?' for _ in batch)
+                    found.update(row[0] for row in conn.execute(
+                        f"SELECT report_id FROM review_report_retrieval WHERE status='not_retrieved' AND report_id IN ({marks})", batch))
+                return found
+
         if ctx.task_kind != 'team':
             if stage == 'fulltext':
                 screen = runtime.saved_rows(ctx.actor_db, 'screen')
-                rows = [row for row in rows if screen.get(row['zotero_key'], {}).get('decision') == 'include']
+                unacquired = not_retrieved([row['zotero_key'] for row in rows])
+                rows = [row for row in rows if screen.get(row['zotero_key'], {}).get('decision') == 'include'
+                        or row['zotero_key'] in unacquired]
             yield ctx, rows, None
             return
         if not rows:
@@ -94,8 +111,10 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None):
                     view = team_chain_view(scope, 'stage2', item_keys=keys)
                     if view.issues:
                         raise HTTPException(503, 'Team screening eligibility is unavailable; retry.')
-                    rows = [row for row in rows if view.chain.get(row['zotero_key']) is not None
-                            and view.chain[row['zotero_key']].cleared is True]
+                    unacquired = not_retrieved([row['zotero_key'] for row in rows])
+                    rows = [row for row in rows if row['zotero_key'] in unacquired or
+                            (view.chain.get(row['zotero_key']) is not None and
+                             view.chain[row['zotero_key']].cleared is True)]
                 yield ctx, rows, scope
             finally:
                 ctx.team_read_scope = None
@@ -103,7 +122,7 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None):
 
 def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                       order='import', positive=None, negative=None, filters=None,
-                      page_size=60, cursor=None, anchor_key=None):
+                      page_size=60, cursor=None, anchor_key=None, facet_query=None, worklist=False):
     """Read a page of the personal queue, without initializing or ranking it.
 
     Import order is deterministic. Random order reuses persisted positions;
@@ -113,12 +132,19 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
     if order not in ('import', 'random'):
         raise ValueError('Unsupported queue order')
     try:
-        with authorized_queue_projection(runtime, task_id, user, stage, source_id) as (ctx, domain, scope):
+        if worklist and stage != 'fulltext':
+            raise ValueError('Fulltext worklist requires fulltext stage')
+        with authorized_queue_projection(runtime, task_id, user, stage, source_id,
+                                         include_not_retrieved=worklist) as (ctx, domain, scope):
             keys = [row['zotero_key'] for row in domain]
             if not ctx.owner_db.is_file():
-                return paginate_projection([], scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order],
+                empty = paginate_projection([], scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                     policy_version=0, positive=positive, negative=negative, filters=filters,
-                    page_size=page_size, cursor=cursor, anchor_key=anchor_key)
+                    page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query)
+                if worklist:
+                    empty.update(scope='fulltext_worklist', fulltext_summary={
+                        'total': 0, 'retrieval': {}, 'attachment': {}, 'needs_attention': 0})
+                return empty
             with closing(store.connect(ctx.owner_db, read_only=True)) as owner:
                 metadata = {}
                 for start in range(0, len(keys), 400):
@@ -132,7 +158,7 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                 actor = store.connect(ctx.actor_db, read_only=True) if ctx.actor_db.is_file() else None
                 try:
                     facts = (project_fulltext_facts(owner, actor, keys, ctx.info.dir)
-                             if stage == 'fulltext' and actor is not None else {})
+                             if stage == 'fulltext' else {})
                     saved = runtime.saved_rows(ctx.actor_db, stage)
                     own = runtime._own_vote_rows(ctx, scope, stage, keys) if scope is not None else saved
                     skips = runtime.skip_order(ctx, ctx.info.task_id, user, stage)
@@ -146,7 +172,27 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                     if skips:
                         keys.sort(key=lambda key: (1, skips[key]) if key in skips else (0, 0))
                     state = store.settings(ctx.owner_db)
-                    team_blocks = screening_write_blocks(ctx, scope, stage, keys, state) if scope is not None else {}
+                    queue_keys = set(keys)
+                    if worklist:
+                        if scope is not None:
+                            from custom_backend.team_screening_runtime import team_chain_view
+                            chain = team_chain_view(scope, 'stage2', item_keys=tuple(keys))
+                            if chain.issues:
+                                raise HTTPException(503, 'Team screening eligibility is unavailable; retry.')
+                            queue_keys = {key for key in keys if chain.chain.get(key) is not None
+                                          and chain.chain[key].cleared is True}
+                        else:
+                            initial = runtime.saved_rows(ctx.actor_db, 'screen')
+                            queue_keys = {key for key in keys if initial.get(key, {}).get('decision') == 'include'}
+                    team_blocks = screening_write_blocks(ctx, scope, stage, list(queue_keys), state) if scope is not None else {}
+                    can_edit_retrieval = False
+                    if worklist and not ctx.info.degraded:
+                        if ctx.task_kind == 'team':
+                            can_edit_retrieval = (all(state['stages'][s]['mode'] == 'paused' for s in ('screen', 'fulltext', 'coding'))
+                                and task_collaboration.has_team_action_role(ctx.collaboration_db,
+                                    user_id=int(user['user_id']), action='consensus:write', task_id=ctx.info.task_id))
+                        else:
+                            can_edit_retrieval = ctx.can_manage
                     links = store.source_links(ctx.owner_db)
                     allowed = set(runtime.allowed_sources(ctx, stage))
                     if source_id is not None:
@@ -164,7 +210,9 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                         status = [decision, 'processed'] if decision in ('include', 'exclude') else ['pending']
                         if key in skips and decision not in ('include', 'exclude'):
                             status.append('skipped')
-                        if scope is not None:
+                        if key not in queue_keys:
+                            reason = 'article_not_eligible'
+                        elif scope is not None:
                             reason = team_blocks[key]
                         elif ctx.info.degraded:
                             reason = 'task_read_only'
@@ -184,12 +232,57 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                             item['exclusion_reason'] = saved[key].get('exclusion_reason') or ''
                         if stage == 'fulltext':
                             item.update(facts.get(key, {'retrieval_state': None, 'attachment_state': 'unavailable'}))
+                        if worklist:
+                            item.update(can_screen=item['writable'], can_edit_retrieval=bool(can_edit_retrieval),
+                                        can_open_pdf=(item['attachment_state'] == 'available' and 1 <= len(key) <= 300
+                                                      and not any(c in key for c in ('/', '\\', '\x00'))))
                         rows.append(item)
-                    result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order],
+                    result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                         policy_version=state['version'], positive=positive, negative=negative, filters=filters,
-                        page_size=page_size, cursor=cursor, anchor_key=anchor_key)
+                        page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query)
                     result['order_basis'] = ('persisted_random_then_import' if order == 'random' else 'import')
+                    if worklist:
+                        from collections import Counter
+                        retrieval = Counter(item['retrieval_state'] or 'unrecorded' for item in rows)
+                        attachment = Counter(item['attachment_state'] for item in rows)
+                        result['scope'] = 'fulltext_worklist'
+                        result['fulltext_summary'] = {
+                            'total': len(rows), 'retrieval': dict(retrieval), 'attachment': dict(attachment),
+                            'needs_attention': sum(item['retrieval_state'] != 'retrieved' or
+                                                   item['attachment_state'] != 'available' for item in rows)}
                     return result
+                finally:
+                    if actor is not None:
+                        actor.close()
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise runtime._screener_library_503() from exc
+
+
+def aggregate_fulltext_worklist(runtime, task_id, user, source_id=None):
+    """Read only facts and counts under the list's exact authorization guard."""
+    from collections import Counter
+    try:
+        with authorized_queue_projection(runtime, task_id, user, 'fulltext', source_id,
+                                         include_not_retrieved=True) as (ctx, domain, _scope):
+            keys = [row['zotero_key'] for row in domain]
+            state = store.settings(ctx.owner_db)
+            if not keys:
+                return {'scope': 'fulltext_worklist', 'policy_version': state['version'],
+                        'total': 0, 'retrieval': {}, 'attachment': {}, 'needs_attention': 0}
+            with closing(store.connect(ctx.owner_db, read_only=True)) as owner:
+                actor = store.connect(ctx.actor_db, read_only=True) if ctx.actor_db.is_file() else None
+                try:
+                    facts = project_fulltext_facts(owner, actor, keys, ctx.info.dir).values()
+                    retrieval = Counter()
+                    attachment = Counter()
+                    attention = 0
+                    for item in facts:
+                        retrieval[item['retrieval_state'] or 'unrecorded'] += 1
+                        attachment[item['attachment_state']] += 1
+                        attention += item['retrieval_state'] != 'retrieved' or item['attachment_state'] != 'available'
+                    return {'scope': 'fulltext_worklist', 'policy_version': state['version'],
+                            'total': len(keys), 'retrieval': dict(retrieval), 'attachment': dict(attachment),
+                            'needs_attention': attention}
                 finally:
                     if actor is not None:
                         actor.close()

@@ -42,7 +42,7 @@ def _attachment_state(raw_path: str | None, task_root: Path) -> str:
         resolved = Path(raw_path).resolve()
         resolved.relative_to(task_root.resolve())
         info = resolved.stat()
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 100 * 1024 * 1024:
             return 'unavailable'
         with resolved.open('rb') as stream:
             stream.read(1)
@@ -54,13 +54,15 @@ def _attachment_state(raw_path: str | None, task_root: Path) -> str:
 
 
 def project_fulltext_facts(owner_conn: sqlite3.Connection,
-                           actor_conn: sqlite3.Connection,
+                           actor_conn: sqlite3.Connection | None,
                            authorized_keys: Iterable[str],
                            task_root: Path) -> dict[str, dict]:
     """Project independent retrieval and actor-attachment axes, without writes.
 
     A missing retrieval row means null. A missing attachment row means missing;
-    invalid, inaccessible, or outside-task paths are unavailable. SQLite read
+    invalid, inaccessible, oversized, or outside-task paths are unavailable.
+    If the actor connection is unavailable, the attachment axis is unavailable.
+    SQLite read
     errors propagate to the caller, which must apply its normal 503 mapping.
     Keys must already have been authorized and source-scoped by the caller.
     """
@@ -69,7 +71,9 @@ def project_fulltext_facts(owner_conn: sqlite3.Connection,
         return {}
     retrieval = _selected_rows(owner_conn, 'review_report_retrieval',
                                'report_id', 'status', keys)
-    attachments = _selected_rows(actor_conn, 'fulltexts', 'zotero_key', 'path', keys)
+    attachments = (_selected_rows(actor_conn, 'fulltexts', 'zotero_key', 'path', keys)
+                   if actor_conn is not None else {})
     return {key: {'retrieval_state': retrieval.get(key),
-                  'attachment_state': _attachment_state(attachments.get(key), task_root)}
+                  'attachment_state': (_attachment_state(attachments.get(key), task_root)
+                                       if actor_conn is not None else 'unavailable')}
             for key in keys}

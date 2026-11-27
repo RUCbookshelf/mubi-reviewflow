@@ -11,13 +11,13 @@ import hashlib
 import json
 from collections import Counter
 
-from custom_backend.screening_filter_logic import FILTER_FIELDS, matches, validate_terms
+from custom_backend.screening_filter_logic import FILTER_FIELDS, matches, normalized, validate_terms
 
 _FACET_LIMIT = 100
 _OUTPUT_FIELDS = frozenset(('key', 'zotero_key', 'title', 'authors', 'journal',
     'year', 'doi', 'item_type', 'source', 'language', 'keywords', 'status',
     'writable', 'reason', 'completed', 'position', 'attachment_state', 'retrieval_state',
-    'abstract_state'))
+    'abstract_state', 'can_screen', 'can_edit_retrieval', 'can_open_pdf'))
 
 
 class ExpiredCursor(ValueError):
@@ -47,7 +47,7 @@ def _offset(cursor, signature, total):
 
 def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
                         negative=None, filters=None, page_size=60,
-                        cursor=None, anchor_key=None):
+                        cursor=None, anchor_key=None, facet_query=None):
     if not isinstance(page_size, int) or isinstance(page_size, bool) or not 1 <= page_size <= 100:
         raise ValueError('page_size must be between 1 and 100')
     if cursor and anchor_key:
@@ -55,6 +55,10 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
     positive = validate_terms(positive or [])
     negative = validate_terms(negative or [])
     filters = filters or {}
+    facet_query = facet_query or {}
+    if (not isinstance(facet_query, dict) or any(field not in FILTER_FIELDS or
+            not isinstance(term, str) or len(term) > 120 for field, term in facet_query.items())):
+        raise ValueError('Invalid facet search.')
     if not isinstance(filters, dict):
         raise ValueError('filters must be an object')
     for field, values in filters.items():
@@ -67,7 +71,7 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
         raise ValueError('Projection contains duplicate keys.')
     matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters)]
     signature = hashlib.sha256(_canonical({'scope': scope_identity, 'policy': policy_version,
-        'positive': positive, 'negative': negative, 'filters': filters, 'page_size': page_size,
+        'positive': positive, 'negative': negative, 'filters': filters, 'facet_query': facet_query, 'page_size': page_size,
         'rows': rows}).encode()).hexdigest()
     offset = _offset(cursor, signature, len(matched)) if cursor else 0
     anchor_state = None
@@ -86,6 +90,9 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
             values = value if isinstance(value, (list, tuple, set)) else [value]
             counts.update(set(str(v) if v is not None else '' for v in values))
         options = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))
+        if facet_query.get(field):
+            term = normalized(facet_query[field])
+            options = [entry for entry in options if term in normalized(entry[0])]
         facets[field] = {'values': [{'value': key, 'count': count}
                                     for key, count in options[:_FACET_LIMIT]],
                          'truncated': len(options) > _FACET_LIMIT}
@@ -94,5 +101,6 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
     return {'items': [{k: v for k, v in row.items() if k in _OUTPUT_FIELDS} for row in page],
             'total_scope': len(rows), 'total_matched': len(matched),
             'facets': facets, 'facet_basis': 'scope', 'facet_limit': _FACET_LIMIT,
+            'facet_search': 'unicode_normalized_casefold_substring',
             'next_cursor': _cursor(signature, next_offset) if next_offset < len(matched) else None,
             'anchor_state': anchor_state, 'policy_version': policy_version}
