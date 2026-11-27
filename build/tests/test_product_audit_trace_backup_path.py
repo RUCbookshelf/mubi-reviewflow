@@ -72,3 +72,19 @@ def test_trace_schema_backup_cleans_staging_if_permissions_fail(tmp_path, monkey
 
     assert not list(tmp_path.glob(".research-trace-*.tmp"))
     assert not list(tmp_path.glob("*.bak"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX filesystem byte limit")
+def test_trace_schema_backup_fits_filesystem_name_limit(tmp_path):
+    database = tmp_path / ("\u00e9" * 105 + ".db")
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("CREATE TABLE retained (note TEXT)")
+        connection.execute("INSERT INTO retained VALUES ('synthetic data')")
+        connection.commit()
+        research_trace.ensure_schema(connection)
+
+    backup, = tmp_path.glob(".rt-*.bak")
+    assert len(os.fsencode(backup.name)) <= os.pathconf(tmp_path, "PC_NAME_MAX")
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("SELECT note FROM retained").fetchone() == ("synthetic data",)
