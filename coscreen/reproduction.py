@@ -212,6 +212,7 @@ _FILE_ROLES = {
     "source_inputs.csv": "data",
     "data_dictionary.csv": "dictionary",
     "selection.csv": "selection",
+    "model_inputs.json": "data",
     "specification.json": "specification",
     "pilot_result.json": "result",
     "run_analysis.R": "script",
@@ -2401,6 +2402,20 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         [list(row) for row in _DATA_DICTIONARY])
     files["selection.csv"] = _csv_bytes(_SELECTION_HEADER, _selection_rows(run_id, effects))
     files["specification.json"] = _json_bytes(spec_doc)
+    family = _FAMILY_BY_SCOPE.get(run["specification"].get("model_scope"))
+    if family:
+        result = run.get("result") or {}
+        covariance = (result.get("working_covariance") if family == "dependent_gls"
+                      else snapshot.get("working_covariance")) or {}
+        files["model_inputs.json"] = _json_bytes({
+            "schema": "reviewflow.reproduction.model_inputs/1",
+            "model_family": family,
+            "design_effect_ids": [str(value) for value in snapshot.get("design_effect_ids") or []],
+            "design_columns": snapshot.get("design_columns"),
+            "design_matrix": snapshot.get("design_matrix"),
+            "covariance_effect_ids": [str(value) for value in covariance.get("effect_ids") or []],
+            "working_covariance": covariance.get("matrix"),
+        })
     if isinstance(run.get("result"), dict):
         files["pilot_result.json"] = _json_bytes({
             "schema": "reviewflow.reproduction.pilot_result/1",

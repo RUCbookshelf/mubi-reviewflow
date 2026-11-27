@@ -338,6 +338,12 @@ class ReproductionApiTests(unittest.TestCase):
                 self.assertEqual(pooling, method["pooling"])
                 self.assertEqual(estimator, method["tau2_estimator"])
                 self.assertNotIn("hksj_rule", method)
+                inputs = json.loads(archive.read("model_inputs.json"))
+                ids = inputs["design_effect_ids"]
+                self.assertEqual(ids, inputs["covariance_effect_ids"])
+                self.assertEqual(len(ids), len(inputs["design_matrix"]))
+                self.assertEqual(len(ids), len(inputs["working_covariance"]))
+                self.assertTrue(all(len(row) == len(ids) for row in inputs["working_covariance"]))
 
     # -- complex-run fixtures (真实保存入口，非手拼 JSON) --------------------
     def _effect_versions(self, path: Path, result_ids) -> dict:
