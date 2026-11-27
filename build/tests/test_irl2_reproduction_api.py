@@ -335,6 +335,7 @@ class ReproductionApiTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn("analysis_input.csv", names)
                 self.assertNotIn("run_analysis.R", names)
+                self.assertIn("run_complex_analysis.R", names)
                 method = json.loads(archive.read("specification.json"))["method"]
                 self.assertEqual(pooling, method["pooling"])
                 self.assertEqual(estimator, method["tau2_estimator"])

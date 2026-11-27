@@ -213,6 +213,7 @@ _FILE_ROLES = {
     "data_dictionary.csv": "dictionary",
     "selection.csv": "selection",
     "model_inputs.json": "data",
+    "run_complex_analysis.R": "script",
     "specification.json": "specification",
     "pilot_result.json": "result",
     "run_analysis.R": "script",
@@ -1159,6 +1160,38 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # R 模板（只替换枚举字面量）
 # ---------------------------------------------------------------------------
+
+_R_COMPLEX_STARTER = r'''#!/usr/bin/env Rscript
+# Exploratory coefficient replay using the saved design and covariance.
+# Run from the extracted bundle directory: Rscript run_complex_analysis.R
+m <- jsonlite::fromJSON("model_inputs.json")
+d <- read.csv("analysis_input.csv", colClasses = c(result_id = "character", study_id = "character"))
+idx <- match(m$design_effect_ids, d$result_id)
+if (anyNA(idx) || anyDuplicated(d$result_id) ||
+    !identical(m$design_effect_ids, m$covariance_effect_ids)) {
+  stop("Effect identifiers do not align with the saved matrices.")
+}
+y <- d$yi[idx]
+if (length(m$effect_estimates)) {
+  fitted_idx <- match(m$design_effect_ids, m$effect_estimates$effect_id)
+  if (anyNA(fitted_idx)) stop("Fitted effect estimates are incomplete.")
+  y <- m$effect_estimates$estimate[fitted_idx]
+}
+X <- m$design_matrix
+V <- m$working_covariance
+if (m$model_family == "dependent_gls") {
+  L <- t(chol(V))
+  fit <- lm(forwardsolve(L, y) ~ 0 + forwardsolve(L, X))
+} else if (m$model_family == "multilevel_reml") {
+  groups <- data.frame(study = d$study_id[idx], effect = m$design_effect_ids)
+  fit <- metafor::rma.mv(y, V, mods = X, intercept = FALSE,
+                        random = ~ 1 | study/effect, data = groups, method = "REML")
+} else {
+  stop("Unsupported model family.")
+}
+print(data.frame(term = m$design_columns, estimate = unname(coef(fit))))
+'''
+
 
 _R_TEMPLATE = r'''#!/usr/bin/env Rscript
 # ReviewFlow reproduction script, template __SCRIPT_VERSION__.
@@ -2126,6 +2159,13 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
     ]
     lines += ["", "## Files and SHA-256", "",
               "| File | Role | SHA-256 | Bytes |", "|---|---|---|---|"]
+    if any(entry["path"] == "run_complex_analysis.R" for entry in file_entries):
+        lines.extend([
+            "",
+            "Run `Rscript run_complex_analysis.R` from the extracted directory.",
+            "The coefficient replay requires jsonlite and, for three-level REML, metafor.",
+            "",
+        ])
     for entry in file_entries:
         lines.append(f"| {entry['path']} | {entry['role']} | {entry['sha256']} | "
                      f"{entry['bytes']} |")
@@ -2422,6 +2462,8 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
                 for row in snapshot.get("analysis_effects") or []
             ],
         })
+        if snapshot.get("design_matrix") and covariance.get("matrix"):
+            files["run_complex_analysis.R"] = _R_COMPLEX_STARTER.encode("utf-8")
     if isinstance(run.get("result"), dict):
         files["pilot_result.json"] = _json_bytes({
             "schema": "reviewflow.reproduction.pilot_result/1",
