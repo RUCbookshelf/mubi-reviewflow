@@ -65,7 +65,6 @@ from coscreen import appraisal as appraisal_core
 from coscreen import coding as coding_mod
 from coscreen import db as db_mod
 from coscreen import grade_assessor as grade
-from coscreen import publication_bias as publication_bias_mod
 from coscreen import review_analysis as analysis_mod
 from coscreen import sof_judgments as sof_judgments_core
 from coscreen import task_collaboration as collaboration_mod
@@ -654,6 +653,8 @@ def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict]
 
 
 def _publication_bias_signal(rows: list[dict], measure: str, n_studies: int) -> tuple:
+    from coscreen import publication_bias as publication_bias_mod
+
     try:
         diagnosis = publication_bias_mod.diagnose_publication_bias(
             [{"study_id": row["study_id"], "estimate": row["estimate"], "se": row["se"],
