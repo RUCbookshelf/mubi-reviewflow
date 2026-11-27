@@ -29,6 +29,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from unittest import mock
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -302,6 +303,122 @@ class Helpers(unittest.TestCase):
 class IncludedSetAlignmentTests(Helpers):
     """P05：图 / Table 1 / 稿件特征 / 纳入清单同一集合；归档减一、研究数不变。"""
 
+    def test_confirmed_duplicate_is_removed_from_current_outputs_and_undo_restores(self):
+        task_id, base, db = self.included_fixture('current-duplicate', extra_excluded=False)
+        frozen = self.freeze(base, 'before-duplicate')
+        self.assertEqual(frozen.status_code, 200, frozen.text)
+        snapshot_id = frozen.json()['snapshot_id']
+        latest = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'x': 'year', 'y': 'journal'}).json()
+        self.assertEqual(latest['snapshot_id'], snapshot_id)
+        self.assertEqual(sum(sum(row) for row in latest['matrix']), 2)
+        db_mod.upsert_articles(db, [], [], title_review_groups=[{
+            'normalized_title': 'synthetic pair', 'members': [
+                {'zotero_key': 'K1', 'imported_in_batch': False},
+                {'zotero_key': 'K2', 'imported_in_batch': False}]}])
+        with closing(sqlite3.connect(str(db))) as conn:
+            review_id = conn.execute('SELECT review_id FROM title_duplicate_reviews').fetchone()[0]
+        response = self.client.post(base + '/title-duplicate-reviews/' + review_id,
+            headers=self.headers, json={'decision': 'duplicate', 'keeper_key': 'K1'})
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = self.manuscript_preview(base)
+        self.assertEqual(preview['included_report_ids'], ['K1'])
+        self.assertIn('Synthetic K1', preview['markdown'])
+        self.assertNotIn('Synthetic K2', preview['markdown'])
+        evidence = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'x': 'year', 'y': 'journal'}).json()
+        self.assertEqual(evidence['included_report_ids'], ['K1'])
+        self.assertEqual(sum(sum(row) for row in evidence['matrix']), 1)
+        self.assertEqual(self.table1_rows(base), ['K1'])
+        historic = self.manuscript_preview(base, snapshot_id=snapshot_id)
+        self.assertEqual(historic['included_report_ids'], ['K1', 'K2'])
+        self.assertIn('Synthetic K2', historic['markdown'])
+        historic_map = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'x': 'year', 'y': 'journal', 'snapshot_id': snapshot_id}).json()
+        self.assertEqual(historic_map['included_report_ids'], ['K1', 'K2'])
+        self.assertEqual(sum(sum(row) for row in historic_map['matrix']), 2)
+        self.assertEqual([row['zotero_key'] for row in db_mod.list_decisions(db)], ['K1', 'K2'])
+        undo = self.client.post(base + '/title-duplicate-undo', headers=self.headers)
+        self.assertEqual(undo.status_code, 200, undo.text)
+        self.assertEqual(self.manuscript_preview(base)['included_report_ids'], ['K1', 'K2'])
+        self.assertEqual(self.table1_rows(base), ['K1', 'K2'])
+
+    def test_stage1_only_duplicate_filter_preserves_queue_fallback(self):
+        _, base, db = self.new_task('stage1-duplicate')
+        self.import_ris(base, 'stage1.ris', [('K1', 'Synthetic K1', '10.1/k1'),
+                                              ('K2', 'Synthetic K2', '10.1/k2')])
+        self.set_source_type(base, 'stage1.ris', 'database')
+        for key in ('K1', 'K2'):
+            self.decide(base, key, 'include')
+        db_mod.upsert_articles(db, [], [], title_review_groups=[{
+            'normalized_title': 'synthetic pair', 'members': [
+                {'zotero_key': 'K1', 'imported_in_batch': False},
+                {'zotero_key': 'K2', 'imported_in_batch': False}]}])
+        with closing(sqlite3.connect(str(db))) as conn:
+            review_id = conn.execute('SELECT review_id FROM title_duplicate_reviews').fetchone()[0]
+        response = self.client.post(base + '/title-duplicate-reviews/' + review_id,
+            headers=self.headers, json={'decision': 'duplicate', 'keeper_key': 'K1'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(included_mod.included_report_ids(db), ['K1'])
+        self.assertEqual(self.table1_rows(base), ['K1'])
+        self.assertEqual(self.manuscript_preview(base)['included_report_ids'], ['K1'])
+        self.assertEqual(self.client.post(base + '/title-duplicate-undo',
+                         headers=self.headers).status_code, 200)
+        self.assertEqual(included_mod.included_report_ids(db), ['K1', 'K2'])
+
+    @mock.patch.dict(os.environ, {'REVIEWFLOW_MODE': 'server'})
+    def test_member_current_outputs_follow_owner_duplicate_status(self):
+        from coscreen import fulltext
+        task_id, base, owner_db = self.new_task('member-duplicate', member=True)
+        self.import_ris(base, 'member.ris', [('K1', 'Synthetic K1', '10.1/k1'),
+                                              ('K2', 'Synthetic K2', '10.1/k2')])
+        self.set_source_type(base, 'member.ris', 'database')
+        runtime = main_mod.app.state.review_workflow
+        ctx = runtime.context(task_id, self.user_member())
+        runtime.sync_catalog(ctx)
+        for key in ('K1', 'K2'):
+            db_mod.save_decision(ctx.actor_db, key, 'include')
+            fulltext.save_stage2(ctx.actor_db, key, 'include')
+        db_mod.upsert_articles(owner_db, [], [], title_review_groups=[{
+            'normalized_title': 'synthetic pair', 'members': [
+                {'zotero_key': 'K1', 'imported_in_batch': False},
+                {'zotero_key': 'K2', 'imported_in_batch': False}]}])
+        with closing(sqlite3.connect(str(owner_db))) as conn:
+            review_id = conn.execute('SELECT review_id FROM title_duplicate_reviews').fetchone()[0]
+        response = self.client.post(base + '/title-duplicate-reviews/' + review_id,
+            headers=self.headers, json={'decision': 'duplicate', 'keeper_key': 'K1'})
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = self.client.get(base + '/analysis/manuscript/preview',
+                                  headers=self.member_headers)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['included_report_ids'], ['K1'])
+        def member_outputs():
+            preview = self.client.get(base + '/analysis/manuscript/preview', headers=self.member_headers)
+            evidence = self.client.get(base + '/evidence-map', headers=self.member_headers,
+                                       params={'x': 'year', 'y': 'journal'})
+            table = self.client.post(base + '/tables/characteristics', headers=self.member_headers,
+                                     params={'detail': 1}, json={'format': 'csv'})
+            self.assertEqual((preview.status_code, evidence.status_code, table.status_code),
+                             (200, 200, 200), (preview.text, evidence.text, table.text))
+            return (preview.json()['included_report_ids'], evidence.json()['included_report_ids'],
+                    [row['zotero_key'] for row in table.json()['rows']])
+        self.assertEqual(member_outputs(), (['K1'], ['K1'], ['K1']))
+        with closing(sqlite3.connect(str(ctx.actor_db))) as conn:
+            self.assertIsNone(conn.execute(
+                "SELECT is_duplicate_of FROM articles WHERE zotero_key='K2'").fetchone()[0])
+        runtime.sync_catalog(runtime.context(task_id, self.user_member()))
+        self.assertEqual(self.client.post(base + '/title-duplicate-undo',
+                         headers=self.headers).status_code, 200)
+        self.assertEqual(member_outputs(), (['K1', 'K2'], ['K1', 'K2'], ['K1', 'K2']))
+        with closing(sqlite3.connect(str(ctx.actor_db))) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT is_duplicate_of FROM articles WHERE zotero_key='K2'").fetchone()[0], 'K1')
+        # Legacy stage1-only fallback reads historical decisions, so stale
+        # member identity must not prevent the owner's restored key returning.
+        with closing(sqlite3.connect(str(ctx.actor_db))) as conn, conn:
+            conn.execute('DELETE FROM stage2_decisions')
+        self.assertEqual(member_outputs(), (['K1', 'K2'], ['K1', 'K2'], ['K1', 'K2']))
+
     def test_table_rows_equal_included_reports_and_manuscript(self):
         task_id, base, db = self.included_fixture("p05-align")
         metrics = self.metrics(base)
@@ -533,6 +650,13 @@ class SameSnapshotExportTests(Helpers):
         preview = self.manuscript_preview(base, snapshot_id=snapshot_id)
         self.assertEqual(set(preview["included_report_ids"]), {"K1", "K2"},
                          "旧快照仍读归档前的纳入集合")
+        historic_map = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'x': 'year', 'y': 'journal', 'snapshot_id': snapshot_id}).json()
+        self.assertEqual(sum(sum(row) for row in historic_map['matrix']), 2)
+        current_map = self.client.get(base + '/evidence-map', headers=self.headers,
+            params={'x': 'year', 'y': 'journal'}).json()
+        self.assertEqual(current_map['included_report_ids'], ['K2'])
+        self.assertEqual(sum(sum(row) for row in current_map['matrix']), 1)
         live = self.manuscript_preview(base)
         self.assertEqual(live["included_report_ids"], ["K2"])
 

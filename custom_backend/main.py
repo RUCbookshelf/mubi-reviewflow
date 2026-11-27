@@ -9740,13 +9740,13 @@ def get_evidence_map(
         review_status = frozen.get("review_status") or "current"
     else:
         archived = _archived_report_keys_for_view(info, db, user)
-        included_ids = included_mod.included_report_ids(db, archived)
+        included_ids = included_mod.included_report_ids(db, archived, identity_db=view_ctx.owner_db)
         state = _current_output_state(info, user, db, mode=mode)
         used_snapshot_id = state.get("snapshot_id")
         review_status = state.get("review_status")
     wanted = set(included_ids)
     articles = [article for article in
-                db_mod.list_articles(db, include_duplicates=False)
+                db_mod.list_articles(db, include_duplicates=True)
                 if article.zotero_key in wanted]
     try:
         payload = generate_evidence_map(
@@ -11406,8 +11406,10 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             # 归档键从属主库读（团队成员视角亦然），读失败 → 503（D1-32），
             # 不当「无归档」。
             archived_for_view = _archived_report_keys_for_view(info, db, user)
+            identity_db = (app.state.review_workflow.context(info.task_id, user).owner_db
+                           if _server_mode() else db)
             included_report_ids = included_mod.included_report_ids(
-                db, archived_for_view)
+                db, archived_for_view, identity_db=identity_db)
         included_article_set = {article.zotero_key: article
                                 for article in all_articles
                                 if article.zotero_key in set(included_report_ids)}

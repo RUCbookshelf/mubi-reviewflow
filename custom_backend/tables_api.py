@@ -384,7 +384,8 @@ def _resolve_fields(dimensions: list[dict], fields: list[str | int] | None) -> l
 
 def _table1_payload(db_path: Path, body: CharacteristicsIn, *,
                    archived_keys: set[str] | None = None,
-                   study_links: dict[str, list[str]] | None = None) -> dict:
+                   study_links: dict[str, list[str]] | None = None,
+                   identity_db: Path | None = None) -> dict:
     """Table 1 数据（列/行/分组/作者-年份），供三种出口共用。
 
     ``archived_keys``（D1-72 / B4b-1）：查看者属主库里的已归档报告键，传给
@@ -410,14 +411,17 @@ def _table1_payload(db_path: Path, body: CharacteristicsIn, *,
                 "author_year": {}, "inclusion": body.inclusion, "sort": body.sort}
     include_keys = None
     if body.inclusion == "stage1":
-        include_keys = coding_mod.coding_queue(str(db_path), "stage1")
+        include_keys = included_mod.included_report_ids(
+            db_path, archived_keys, identity_db=identity_db, mode="stage1")
     elif body.inclusion == "stage1_stage2":
-        include_keys = coding_mod.coding_queue(str(db_path))  # 缺省 = 初筛+复筛均纳入
+        include_keys = included_mod.included_report_ids(
+            db_path, archived_keys, identity_db=identity_db)
     elif body.inclusion == "matrix":
         # 矩阵全量口径同样排除已归档报告（D1-72）。归档键为 None 时保持旧行为。
         pass
     table = coding_matrix_table(db_path, include_keys=include_keys,
-                                exclude_keys=archived_keys or None)
+                                exclude_keys=archived_keys or None,
+                                confirmed_duplicate_keys=set() if include_keys is not None else None)
     selected = _resolve_fields(table["dimensions"], body.fields)
     columns = list(TABLE1_HEAD) + [dim["column"] for dim in selected]
     if study_dimension:
@@ -1112,8 +1116,13 @@ def register_tables_routes(
         # 属主库读（团队成员视角亦然）；读失败 = 未知 → 503 storage_unavailable，
         # 绝不当作「没有归档」。历史上不可确认的库（缺表）→ 空集（旧任务无归档语义）。
         try:
-            archived_keys = corrections_mod.archived_report_keys_for(Path(db_path))
-        except corrections_mod.ArchiveUnavailable as exc:
+            owner = collaboration_mod.get_owner(
+                collaboration_mod.shared_store_path(info.dir), task_id=info.task_id)
+            identity_db = (screener_db(info, str(owner['owner_username']), ensure=False)
+                           if owner else db_path)
+            archived_keys = corrections_mod.archived_report_keys_for(Path(identity_db))
+        except (corrections_mod.ArchiveUnavailable,
+                collaboration_mod.OwnerUnavailableError) as exc:
             logger.warning("Table 1 归档键读取失败（降级 503）：%r", exc)
             raise _library_unavailable() from exc
         try:
@@ -1125,7 +1134,7 @@ def register_tables_routes(
         try:
             payload = _table1_payload(Path(db_path), body,
                                       archived_keys=archived_keys,
-                                      study_links=study_links)
+                                      study_links=study_links, identity_db=Path(identity_db))
         except sqlite3.DatabaseError as exc:
             # 终审 #05：外部工具持锁（OperationalError locked/busy）或库损坏
             # 不再落全局 500——契约 §四「库被占用」承诺 503 稍后重试。

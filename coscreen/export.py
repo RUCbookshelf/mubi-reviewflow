@@ -640,7 +640,8 @@ def _coding_matrix_columns(dims: list[dict]) -> list[tuple[dict, str]]:
 
 def coding_matrix_table(db_path: StrPath, *,
                         include_keys: set[str] | list[str] | None = None,
-                        exclude_keys: set[str] | None = None) -> dict:
+                        exclude_keys: set[str] | None = None,
+                        confirmed_duplicate_keys: set[str] | None = None) -> dict:
     """编码矩阵的列与行（**单一事实源**：矩阵 CSV 与 2.1.5 W7 Table 1 共用）。
 
     返回 ``{"columns": [...], "rows": [{列名: 值}], "dimensions": [...]}``：
@@ -652,6 +653,9 @@ def coding_matrix_table(db_path: StrPath, *,
     键），仍按 import_order 排序，**已确认重复条目一律排除**（与矩阵口径一致），
     未编码但已纳入的文献保留为空行（Table 1 的「已纳入、未提取」行）；
     ``None``（缺省）= 矩阵全量口径（与 :func:`export_coding_matrix` 完全一致）。
+
+    ``confirmed_duplicate_keys`` 可为已由属主身份目录过滤的纳入键传入空集，
+    避免成员库尚未同步的旧重复标记再次排除有效报告；缺省仍读当前库。
 
     ``exclude_keys``（T1-F/D1-72）在**两种口径下都生效**：矩阵全量
     （``include_keys`` 缺省）与 Table 1 的纳入过滤（``include_keys`` 给定）
@@ -670,7 +674,8 @@ def coding_matrix_table(db_path: StrPath, *,
     else:
         wanted = {str(key) for key in include_keys}
         excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
-        confirmed = _confirmed_duplicate_keys(db_path)
+        confirmed = (_confirmed_duplicate_keys(db_path) if confirmed_duplicate_keys is None
+                     else confirmed_duplicate_keys)
         row_keys = [article.zotero_key
                     for article in db_mod.list_articles(db_path, include_duplicates=True)
                     if article.zotero_key in wanted

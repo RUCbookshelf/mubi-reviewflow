@@ -7,9 +7,8 @@
 
 * ``included_report_ids(db)``：**仓库既有的「全文都纳入」口径**——即
   ``coscreen.coding.coding_queue(db)``（复筛 ``include``；复筛尚无可纳入项时
-  按既有回退到初筛纳入并排除已被复筛处置者）。复用同一函数而不是另造一套
-  派生，是为了让 Table 1 的行集合与入库口径天然相等（P05 的可对账性来自
-  「同一个函数」，不是两份实现碰巧算出同一个数）。
+  按既有回退到初筛纳入并排除已被复筛处置者），再排除当前已确认重复的题录。
+  可用属主库作为身份目录，避免成员目录同步之前显示旧的去重状态。
 * 已归档报告（``review_correction_report_archive``，D1-72）由**调用方**用
   主线的归档键辅助读出后传入（``exclude`` 参数）：读失败要译成 503
   ``storage_unavailable``，而 HTTP 信封属于端点层，不在本模块。
@@ -33,16 +32,25 @@ INCLUDED_SET_CALIBER = "coding_queue_stage2_include_excluding_archived"
 
 
 def included_report_ids(db: str | Path,
-                        exclude: Iterable[str] | None = None) -> list[str]:
+                        exclude: Iterable[str] | None = None, *,
+                        identity_db: str | Path | None = None,
+                        mode: str | None = None) -> list[str]:
     """纳入报告键（按文献导入顺序），排除 ``exclude`` 里的已归档报告键。
 
     ``coding_queue`` 的缺省模式即「复筛纳入；复筛尚无可纳入时回退初筛纳入并
-    排除已被复筛处置者」——与 Table 1 缺省 ``inclusion='stage1_stage2'`` 及
-    编码队列同源。库缺表/不可读时按 ``coding_queue`` 既有行为抛 sqlite 异常，
+    排除已被复筛处置者」；可指定 ``mode='stage1'``。去重状态取 ``identity_db``
+    或缺省的筛选库。库缺表/不可读时抛 sqlite 异常，
     由端点层译成 503（不在这里吞成空集）。
     """
     archived = {str(key) for key in (exclude or ())}
-    return [key for key in coding_mod.coding_queue(str(db)) if key not in archived]
+    queue = coding_mod.coding_queue(str(db), mode)
+    # Decision lists preserve historical decisions even after title review marks
+    # an article as duplicate. Current included-only outputs must use the live
+    # article identity; frozen-snapshot callers do not use this helper.
+    with closing(workflow.connect(identity_db or db, read_only=True)) as conn:
+        active = {row[0] for row in conn.execute(
+            'SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL')}
+    return [key for key in queue if key in active and key not in archived]
 
 
 def included_study_ids(db: str | Path, report_ids: Iterable[str]) -> list[str]:
