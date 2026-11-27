@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing
 from typing import Any, Callable
 
@@ -154,16 +155,29 @@ def register_rob_shared_routes(
         except (KeyError, TypeError, ValueError) as exc:
             raise bad(400, "invalid_chart_request", str(exc)) from exc
 
-    @app.post("/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/sensitivity")
+    @app.post("/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/sensitivity",
+              responses={409: {"description": "Task facts changed during analysis."},
+                         503: {"description": "Analysis source state is unavailable."}})
     def shared_sensitivity(task_id: str, body: dict, user: dict = Depends(require_user)):
         _, path = context(task_id, user, "consensus:read")
+        from coscreen.analysis_review_pending import StaleSourceRevision
+        from coscreen import review_workflow
         try:
-            return analyze(path, **body)
+            with closing(review_workflow.connect(path, read_only=True)) as owner:
+                revision = owner.execute('SELECT catalog_revision FROM workflow_state WHERE singleton=1').fetchone()
+                if revision is None:
+                    raise ValueError('task catalog revision is unavailable')
+            return analyze(path, **body, owner_db=path, source_revision=int(revision[0]))
+        except StaleSourceRevision as exc:
+            raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
         except RobV2SensitivityError as exc:
             raise HTTPException(400, {"error_code": exc.code,
                                       "message_key": "analysis.rob." + exc.code,
                                       "params": exc.details, "details": str(exc),
                                       "message": str(exc)}) from exc
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise HTTPException(503, {'error_code': 'analysis_review_state_unavailable',
+                                      'message': 'Analysis source state is unavailable'}) from exc
         except TypeError as exc:
             raise bad(400, "invalid_sensitivity_request", "Invalid sensitivity request.") from exc
 
@@ -174,7 +188,8 @@ def register_rob_shared_routes(
             run = load_analysis_run(conn, run_id)
         if run is None or run["specification"].get("analysis_type") != "rob_v2_exclusion_sensitivity":
             raise bad(404, "analysis_run_not_found", "Shared RoB sensitivity run not found.")
-        return run
+        from custom_backend.analysis_review_guard import apply_review_uncertainty
+        return apply_review_uncertainty(app, task_id, user, path, run)
 
     @app.get("/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/runs/{run_id}/export")
     def shared_run_export(task_id: str, run_id: str,

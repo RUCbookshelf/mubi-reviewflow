@@ -6906,7 +6906,7 @@ def analysis_save_multi_arm_effect(task_id: str, body: MultiArmEffectIn,
     return {"effect": effect, "result_id": result_id, "effects": analysis_mod.list_effects(db)}
 
 
-def _saved_synthesis_run(task_id: str, db, run_id: str, requested: dict) -> dict:
+def _saved_synthesis_run(task_id: str, db, run_id: str, requested: dict, user=None) -> dict:
     """按 run_id 读保存运行并核对范围（只读；不重算、不按当前库补历史）。
 
     分层参数与保存运行不一致时返回 409 —— 绝不静默采用其中一份。归属校验
@@ -6921,6 +6921,9 @@ def _saved_synthesis_run(task_id: str, db, run_id: str, requested: dict) -> dict
         raise HTTPException(404, {"error_code": "analysis_run_not_found",
                                   "message_key": "analysis.run_not_found", "params": {},
                                   "details": None, "message": "analysis run not found"})
+    if user is not None:
+        from custom_backend.analysis_review_guard import apply_review_uncertainty
+        apply_review_uncertainty(app, task_id, user, db, run)
     specification = run.get("specification")
     if not isinstance(specification, dict):
         raise HTTPException(409, {"error_code": "analysis_run_input_unreadable",
@@ -7005,7 +7008,7 @@ def analysis_synthesis(task_id: str, comparison: str, outcome: str, timepoint: s
         # 回放先于读关系索引（D1-75）：冻结回放是读历史，不受当前关系状态影响。
         run = _saved_synthesis_run(task_id, db, run_id, {
             "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
-            "measure": measure, "model": model, "ci_method": ci_method})
+            "measure": measure, "model": model, "ci_method": ci_method}, user)
         result = dict(run["result"])
         from custom_backend.heterogeneity_view import heterogeneity_intervals
         result["heterogeneity_intervals"] = heterogeneity_intervals(result)
@@ -7025,37 +7028,64 @@ def analysis_synthesis(task_id: str, comparison: str, outcome: str, timepoint: s
         raise _bad(exc) from exc
 
 
-@app.post("/api/tasks/{task_id}/analysis/runs")
+from coscreen.analysis_review_pending import StaleSourceRevision
+
+
+def _analysis_source_revision(task_id, user):
+    from contextlib import closing
+    from coscreen import review_workflow, review_imports
+    ctx = app.state.review_workflow.context(task_id, user)
+    try:
+        review_imports.migrate(ctx.owner_db)
+        with closing(review_workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            row = conn.execute('SELECT catalog_revision FROM workflow_state WHERE singleton=1').fetchone()
+            if row is None:
+                raise ValueError('task catalog revision is unavailable')
+            return ctx.owner_db, int(row[0])
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise HTTPException(503, {'error_code': 'analysis_review_state_unavailable',
+                                  'message': 'Analysis source state is unavailable'}) from exc
+
+
+@app.post("/api/tasks/{task_id}/analysis/runs", responses={409: {"description": "Task facts changed during analysis; retry using current inputs."}, 503: {"description": "Analysis source state is unavailable."}})
 def analysis_create_run(task_id: str, body: SynthesisRunIn,
                         user: dict = Depends(require_user)) -> dict:
     """Explicitly persist a synthesis; legacy GET remains recalculation-only."""
     from coscreen.analysis_storage import create_synthesis_run
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    owner_db, source_revision = _analysis_source_revision(task_id, user)
     relations = _guard_relations(info, db)
     try:
         specification = body.model_dump(exclude={"coding_freeze_id"})
         freeze = _run_coding_freeze(info, user, body.coding_freeze_id)
         return create_synthesis_run(db, specification, task_id, freeze,
-                                    relation_index=relations)
+                                     relation_index=relations, owner_db=owner_db,
+                                     source_revision=source_revision)
+    except StaleSourceRevision as exc:
+        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(400, {"error_code": "analysis_invalid_spec",
                                   "message_key": "analysis.invalid_spec", "params": {},
                                   "details": str(exc), "message": str(exc)}) from exc
 
 
-@app.post("/api/tasks/{task_id}/analysis/dependent-gls/runs")
+@app.post("/api/tasks/{task_id}/analysis/dependent-gls/runs", responses={409: {"description": "Task facts or effect design changed during analysis."}, 503: {"description": "Analysis source state is unavailable."}})
 def analysis_create_dependent_gls_run(task_id: str, body: dict,
                                       user: dict = Depends(require_user)) -> dict:
     from coscreen.dependent_effects import KernelError
     from coscreen.dependent_runs import create_dependent_gls_run
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    owner_db, source_revision = _analysis_source_revision(task_id, user)
     try:
         request = dict(body)
         freeze_id = request.pop("coding_freeze_id", None)
         freeze = _run_coding_freeze(info, user, freeze_id)
-        return create_dependent_gls_run(db, task_id, request, freeze)
+        return create_dependent_gls_run(db, task_id, request, freeze,
+                                        owner_db=owner_db, source_revision=source_revision)
+    except StaleSourceRevision as exc:
+        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
     except KernelError as exc:
         status = 409 if exc.code == "effect_design_conflict" else 400
         raise HTTPException(status, {"error_code": exc.code,
@@ -7067,18 +7097,22 @@ def analysis_create_dependent_gls_run(task_id: str, body: dict,
                                   "details": str(exc), "message": str(exc)}) from exc
 
 
-@app.post("/api/tasks/{task_id}/analysis/multilevel-reml/runs")
+@app.post("/api/tasks/{task_id}/analysis/multilevel-reml/runs", responses={409: {"description": "Task facts or effect design changed during analysis."}, 503: {"description": "Analysis source state is unavailable."}})
 def analysis_create_multilevel_run(task_id: str, body: dict,
                                    user: dict = Depends(require_user)) -> dict:
     from coscreen.dependent_effects import KernelError
     from coscreen.multilevel_runs import create_multilevel_run
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    owner_db, source_revision = _analysis_source_revision(task_id, user)
     request = dict(body)
     freeze_id = request.pop("coding_freeze_id", None)
     try:
         freeze = _run_coding_freeze(info, user, freeze_id)
-        return create_multilevel_run(db, task_id, request, freeze)
+        return create_multilevel_run(db, task_id, request, freeze,
+                                     owner_db=owner_db, source_revision=source_revision)
+    except StaleSourceRevision as exc:
+        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
     except KernelError as exc:
         status = 409 if exc.code == "effect_design_conflict" else 400
         raise HTTPException(status, {"error_code": exc.code,
@@ -7090,19 +7124,31 @@ def analysis_create_multilevel_run(task_id: str, body: dict,
                                   "details": str(exc), "message": str(exc)}) from exc
 
 
-@app.get("/api/tasks/{task_id}/analysis/runs/{run_id}")
+@app.get("/api/tasks/{task_id}/analysis/runs/{run_id}",
+         responses={404: {"description": "Saved run not found."},
+                    503: {"description": "Saved run storage is unavailable."}})
 def analysis_get_run(task_id: str, run_id: str,
                      user: dict = Depends(require_user)) -> dict:
     from contextlib import closing
     from coscreen.analysis_storage import load_analysis_run
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    with closing(db_mod._connect(db)) as conn:
-        result = load_analysis_run(conn, run_id)
+    from coscreen import review_workflow
+    db = _screener_db(_task_or_404(task_id), user["username"], ensure=False)
+    result = None
+    if db.is_file():
+        try:
+            with closing(review_workflow.connect(db, read_only=True)) as conn:
+                conn.execute('PRAGMA busy_timeout=100')
+                if review_workflow.has_table(conn, 'analysis_runs'):
+                    result = load_analysis_run(conn, run_id)
+        except sqlite3.Error as exc:
+            raise HTTPException(503, {'error_code': 'analysis_run_unavailable',
+                                      'message': 'Analysis run is unavailable'}) from exc
     if result is None:
         raise HTTPException(404, {"error_code": "analysis_run_not_found",
                                   "message_key": "analysis.run_not_found", "params": {},
                                   "details": None, "message": "analysis run not found"})
-    return result
+    from custom_backend.analysis_review_guard import apply_review_uncertainty
+    return apply_review_uncertainty(app, task_id, user, db, result)
 
 
 @app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/export")
@@ -7226,7 +7272,7 @@ def analysis_synthesis_report(task_id: str, comparison: str, outcome: str, timep
         # 快照没有保存研究显示名，故以 study_id 作标签（不借用当前标题）。
         run = _saved_synthesis_run(task_id, db, run_id, {
             "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
-            "measure": measure, "model": model, "ci_method": ci_method})
+            "measure": measure, "model": model, "ci_method": ci_method}, user)
         result = dict(run["result"])
         snapshot = run.get("input_snapshot")
         if not isinstance(snapshot, dict):
@@ -8469,7 +8515,9 @@ def analysis_save_rob(task_id: str, body: RobIn, user: dict = Depends(require_us
     return {"assessments": analysis_mod.list_rob(db, body.study_id, body.outcome)}
 
 
-@app.post("/api/tasks/{task_id}/analysis/risk-of-bias/v2/sensitivity")
+@app.post("/api/tasks/{task_id}/analysis/risk-of-bias/v2/sensitivity",
+          responses={409: {"description": "Task facts changed during analysis."},
+                     503: {"description": "Analysis source state is unavailable."}})
 def analysis_rob_v2_sensitivity(task_id: str, body: dict,
                                 user: dict = Depends(require_user)) -> dict:
     from coscreen.rob_v2_sensitivity import RobV2SensitivityError, analyze
@@ -8481,8 +8529,11 @@ def analysis_rob_v2_sensitivity(task_id: str, body: dict,
                                   "details": "Select the authenticated reviewer in this task database",
                                   "message": "Select the authenticated reviewer in this task database"})
     db = _screener_db(_task_or_404(task_id), user["username"])
+    owner_db, source_revision = _analysis_source_revision(task_id, user)
     try:
-        return analyze(db, **body)
+        return analyze(db, **body, owner_db=owner_db, source_revision=source_revision)
+    except StaleSourceRevision as exc:
+        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
     except RobV2SensitivityError as exc:
         raise HTTPException(400, {"error_code": exc.code,
                                   "message_key": "analysis.rob." + exc.code,

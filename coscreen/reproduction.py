@@ -280,7 +280,7 @@ def _canonical_json(value: object) -> str:
 
 #: 提示性附加字段：保存端（D1-67②）**明确排除**在哈希体之外。复算端必须用
 #: 同一键集合，否则每个新运行都会被判 ``digest_mismatch``（INT-A 联验发现）。
-_DIGEST_EXCLUDED_KEYS = frozenset({"data_sha256", "selection_gaps", "issues"})
+_DIGEST_EXCLUDED_KEYS = frozenset({"data_sha256", "selection_gaps", "issues", "source_catalog_revision"})
 
 
 def snapshot_digest(snapshot: dict) -> str:

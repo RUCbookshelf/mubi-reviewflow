@@ -167,6 +167,86 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     def _history_path(ctx):
         return corrections_history_path(ctx.info.dir)
 
+    @contextmanager
+    def _review_write_connection(ctx, path, run_id):
+        from coscreen import analysis_review_pending as pending
+        owner_path = Path(ctx.owner_db)
+        same = owner_path.resolve() == Path(path).resolve()
+        with closing(workflow.connect(owner_path)) as owner:
+            owner.execute('BEGIN IMMEDIATE')
+            try:
+                def check(conn):
+                    row = conn.execute('SELECT input_snapshot_json FROM analysis_runs WHERE run_id=?',
+                                       (run_id,)).fetchone()
+                    try:
+                        snapshot = json.loads(row[0]) if row else None
+                    except (TypeError, ValueError):
+                        snapshot = None
+                    if pending.review_uncertain(owner, Path(path).name, {'input_snapshot': snapshot}):
+                        raise _error(409, 'analysis_review_pending', {})
+                if same:
+                    check(owner)
+                    yield owner
+                else:
+                    with closing(workflow.connect(path)) as member:
+                        member.execute('BEGIN IMMEDIATE')
+                        try:
+                            check(member)
+                            yield member
+                            member.commit()
+                        except Exception:
+                            member.rollback()
+                            raise
+                owner.commit()
+            except Exception:
+                owner.rollback()
+                raise
+
+    def _finish_run_marking(ctx, operation_id):
+        """Attempt journaled member work after the correction has committed."""
+        from coscreen import analysis_review_pending as pending
+        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+            finalized = conn.execute('SELECT marking_json FROM analysis_review_final_receipts WHERE operation_id=?',
+                                     (operation_id,)).fetchone()
+            if finalized:
+                return
+            libraries = [row[0] for row in conn.execute(
+                'SELECT library FROM analysis_review_pending WHERE operation_id=? ORDER BY library',
+                (operation_id,))]
+        failures = {}
+        for library in libraries:
+            try:
+                member_path = Path(ctx.info.dir) / library
+                if member_path.name != library or not member_path.is_file():
+                    failures[library] = 'library_unreadable'
+                    continue
+                with closing(workflow.connect(ctx.owner_db)) as owner, closing(workflow.connect(member_path)) as member:
+                    owner.execute('PRAGMA busy_timeout=100')
+                    member.execute('PRAGMA busy_timeout=100')
+                    pending.recover(owner, member, library, pending.apply_job)
+            except sqlite3.Error:
+                failures[library] = 'library_locked'
+            except (OSError, ValueError):
+                failures[library] = 'library_unreadable'
+        with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT review_marking_json,issues_json,counts_json FROM '
+                               'review_correction_operations WHERE operation_id=?', (operation_id,)).fetchone()
+            if row is None:
+                raise sqlite3.OperationalError('correction operation is unavailable')
+            previous = json.loads(row[0] or '{}')
+            jobs = conn.execute(
+                    'SELECT library,state,marked_count FROM analysis_review_pending WHERE operation_id=?',
+                    (operation_id,)).fetchall()
+            marking = pending.merge_marking_receipt(previous, jobs, failures)
+            marking = pending.finalize_marking(conn, operation_id, marking)
+            issues = [issue for issue in json.loads(row[1] or '[]') if issue.get('code') != 'library_unavailable']
+            issues.extend(corrections._marking_issues(marking))
+            counts = json.loads(row[2] or '{}')
+            counts['analysis_runs_incomplete'] = bool(marking['unavailable'])
+            conn.execute('UPDATE review_correction_operations SET review_marking_json=?,issues_json=?,counts_json=? '
+                         'WHERE operation_id=?', (json.dumps(marking), json.dumps(issues), json.dumps(counts), operation_id))
+
     def _context_version(conn, ctx):
         return corrections.context_version(conn, ctx.info.dir, ctx.owner_db)
 
@@ -670,6 +750,12 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 本次操作以便区分「同一命令重放」与「拿旧预览另起命令」。
                     conn.execute('UPDATE review_correction_previews SET operation_id=? '
                                  'WHERE preview_id=?', (operation_id, body.preview_id))
+                if command['kind'] in corrections._MARKING_KINDS:
+                    _finish_run_marking(ctx, operation_id)
+                    with closing(workflow.connect(ctx.owner_db, read_only=True)) as refreshed:
+                        receipt = corrections.receipt_payload(refreshed.execute(
+                            'SELECT * FROM review_correction_operations WHERE operation_id=?',
+                            (operation_id,)).fetchone())
                 receipt = _finish_cleanup(ctx, operation_id, receipt, response)
                 runtime.notify(fresh, 'review-correction-' + command['kind'])
                 return receipt
@@ -689,7 +775,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
     # ------------------------------------------------------------------
     # 运行复核确认（B3b-1）：requires_review → current
     # ------------------------------------------------------------------
-    @app.post('/api/tasks/{task_id}/review-corrections/runs/{run_id}/review')
+    @app.post('/api/tasks/{task_id}/review-corrections/runs/{run_id}/review',
+              responses={409: {'description': 'The run has unresolved review marking.'},
+                         503: {'description': 'Review state is unavailable.'}})
     def confirm_run_review(task_id: str, run_id: str, body: RunReviewBody,
                            idempotency_key: str | None = Header(
                                default=None, alias='Idempotency-Key', max_length=200),
@@ -751,8 +839,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 对成员同一条 403（与修改前一致，不泄露存在性）。
                     raise _error(403, 'forbidden', {})
                 cleared_at = corrections.now()
-                with closing(workflow.connect(actor_db)) as conn, conn:
-                    conn.execute('BEGIN IMMEDIATE')
+                with _review_write_connection(ctx, actor_db, run_id) as conn:
                     previous = conn.execute(
                         'SELECT status,reason,cleared_at,cleared_by,marked_at FROM '
                         'analysis_run_review_status WHERE run_id=?',
@@ -818,8 +905,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                                      (run_id,)).fetchone() is None:
                         continue
                 cleared_at = corrections.now()
-                with closing(workflow.connect(path)) as conn, conn:
-                    conn.execute('BEGIN IMMEDIATE')
+                with _review_write_connection(ctx, path, run_id) as conn:
                     previous = conn.execute(
                         'SELECT status,reason,cleared_at,marked_at FROM analysis_run_review_status '
                         'WHERE run_id=?', (run_id,)).fetchone()
@@ -1073,7 +1159,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
 
     def _receipt_response(row, response, ctx):
         try:
+            if row['kind'] in corrections._MARKING_KINDS:
+                _finish_run_marking(ctx, row['operation_id'])
             with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                row = conn.execute('SELECT * FROM review_correction_operations WHERE operation_id=?',
+                                   (row['operation_id'],)).fetchone()
                 receipt = _present_operation(conn, row)
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc

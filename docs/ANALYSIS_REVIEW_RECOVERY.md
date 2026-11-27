@@ -1,0 +1,9 @@
+# Analysis run review recovery
+
+A correction records affected member libraries in the task owner's database before it commits. The application then attempts to mark the affected saved runs for review. If a library is unavailable, the original correction receipt retains the first observed failure; opening that library's saved-run history or a saved run retries the pending work. The response reports `review_status: unknown` and `review_status_unknown: true` while pending work or its owner-side status cannot be checked. This flag takes precedence over a stored status. After a successful retry, the saved run is marked `requires_review` and can be explicitly confirmed. A correction receipt is not rewritten after it has been returned.
+
+Saved-run review reads take a short owner write lock while checking pending work and reading the member status. They may write completed recovery records; they do not change the saved run's input or results. The resulting review status is linearized within that lock. A locked member library causes a bounded recovery attempt and leaves the response unknown.
+
+A new analysis captures the task catalog revision before reading its source facts and checks that revision under an owner write lock before saving. A mismatch returns HTTP 409 with `error_code: analysis_source_changed`; the client can reload current inputs and retry. HTTP 503 with `analysis_review_state_unavailable` means the source revision could not be checked. Manual review confirmation may return HTTP 409 `analysis_review_pending` until unresolved marking has been recovered. The source revision is provenance metadata and is excluded from the data digest used for reproduction.
+
+Historical failed receipts created before durable work records cannot always be matched to affected runs. The relevant library is conservatively shown as unknown; those receipts are not silently treated as completed.

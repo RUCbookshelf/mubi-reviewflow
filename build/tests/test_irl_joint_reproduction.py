@@ -108,6 +108,40 @@ class JointReproductionTests(Base):
         self.assertEqual(200, response.status_code, response.text)
         return response.json()["run_id"]
 
+    def test_stale_source_revision_rejects_save_then_fresh_save_succeeds(self):
+        from coscreen import analysis_review_pending as pending, review_workflow
+        _, base, db = self._task_with_effects('source-fence')
+        original = pending.run_connection
+        def changed_before_persistence(db_path, owner_path=None, source_revision=None):
+            review_workflow.bump_catalog_revision(db)
+            return original(db_path, owner_path, source_revision)
+        with mock.patch.object(pending, 'run_connection', side_effect=changed_before_persistence):
+            response = self.client.post(base + '/analysis/runs', headers=self.headers, json=SPEC)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error_code'], 'analysis_source_changed')
+        with closing(sqlite3.connect(str(db))) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM analysis_runs').fetchone()[0], 0)
+        run_id = self._create_run(base)
+        self.assertTrue(run_id)
+
+    def test_saved_run_read_does_not_initialize_absent_or_legacy_library(self):
+        _, base, db = self.new_task('uninitialized-run-read')
+        missing = db.parent / 'synthetic-missing.db'
+        with mock.patch.object(main_mod, '_screener_db', return_value=missing):
+            response = self.client.get(base + '/analysis/runs/missing', headers=self.headers)
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()['detail']['error_code'], 'analysis_run_not_found')
+        self.assertFalse(missing.exists())
+        legacy = db.parent / 'synthetic-legacy.db'
+        with sqlite3.connect(str(legacy)) as conn:
+            conn.execute('CREATE TABLE legacy_marker(value TEXT)')
+        with mock.patch.object(main_mod, '_screener_db', return_value=legacy):
+            response = self.client.get(base + '/analysis/runs/missing', headers=self.headers)
+        self.assertEqual(response.status_code, 404, response.text)
+        with sqlite3.connect(str(legacy)) as conn:
+            self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),
+                             [('legacy_marker',)])
+
     def _replay(self, base: str, run_id: str | None):
         params = dict(SPEC)
         if run_id is not None:
@@ -422,7 +456,7 @@ class JointReproductionTests(Base):
         self.assertIn("selection_gaps", snapshot)
         self.assertIn("issues", snapshot)
         body = {key: value for key, value in snapshot.items()
-                if key not in ("selection_gaps", "issues", "data_sha256")}
+                if key not in ("selection_gaps", "issues", "data_sha256", "source_catalog_revision")}
         recomputed = hashlib.sha256(json.dumps(
             body, ensure_ascii=False, allow_nan=False, sort_keys=True)
             .encode("utf-8")).hexdigest()

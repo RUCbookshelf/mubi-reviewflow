@@ -148,7 +148,7 @@ class MigrationTests(UserMixin, unittest.TestCase):
         self.assertIn(12, corrections.VERSIONS)
         self.assertIn(15, corrections.VERSIONS)
         self.assertIn(17, corrections.VERSIONS)
-        self.assertEqual(sorted(corrections.VERSIONS), [12, 14, 15, 17])
+        self.assertEqual(sorted(corrections.VERSIONS), [12, 14, 15, 17, 20])
         # B4a：迁移 16（PRISMA 快照）由独立模块拥有，号段全仓唯一。
         from coscreen import review_package_exports, review_prisma_snapshots
         self.assertEqual(review_prisma_snapshots.VERSIONS, (16,))

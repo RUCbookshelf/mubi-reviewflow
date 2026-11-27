@@ -563,7 +563,8 @@ def _run_review_status(conn: sqlite3.Connection, run_id: str) -> dict:
 def create_synthesis_run(db_path, specification: dict, project_id: str,
                          coding_freeze: dict | None = None, *,
                          relation_index: dict | None = None,
-                         sample_scopes: dict | None = None) -> dict:
+                         sample_scopes: dict | None = None,
+                         owner_db=None, source_revision: int | None = None) -> dict:
     """Fit from one locked, exact selection and persist the fitted result."""
     from contextlib import closing
 
@@ -581,8 +582,8 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         ci_method not in {"normal", "hksj"} or
         (model == "fixed" and ci_method == "hksj")):
         raise ValueError("unsupported measure or model")
-    with closing(db._connect(db_path)) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         raw = conn.execute(
             "SELECT result_id,study_id,comparison,outcome,timepoint,measure,estimate,se,source_key,"
             "input_json,entry_method,selected,source_locator FROM review_effects "
@@ -686,6 +687,8 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
                      if key not in ("selection_gaps", "issues")}
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
             hash_body, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+        if source_revision is not None:
+            snapshot['source_catalog_revision'] = source_revision
         run_id = save_analysis_run(conn, run_spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": run_spec,
             "input_snapshot": snapshot, "result": result}

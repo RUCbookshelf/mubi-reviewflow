@@ -13748,6 +13748,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Task facts or effect design changed during analysis."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -13757,6 +13760,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Analysis source state is unavailable."
           }
         },
         "summary": "Analysis Create Dependent Gls Run"
@@ -16923,6 +16929,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Task facts or effect design changed during analysis."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -16932,6 +16941,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Analysis source state is unavailable."
           }
         },
         "summary": "Analysis Create Multilevel Run"
@@ -19521,6 +19533,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Task facts changed during analysis."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19530,6 +19545,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Analysis source state is unavailable."
           }
         },
         "summary": "Analysis Rob V2 Sensitivity"
@@ -20049,6 +20067,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Task facts changed during analysis."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20058,6 +20079,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Analysis source state is unavailable."
           }
         },
         "summary": "Shared Sensitivity"
@@ -20375,6 +20399,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Task facts changed during analysis; retry using current inputs."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20384,6 +20411,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Analysis source state is unavailable."
           }
         },
         "summary": "Analysis Create Run"
@@ -20441,6 +20471,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Saved run not found."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20450,6 +20483,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Saved run storage is unavailable."
           }
         },
         "summary": "Analysis Get Run"
@@ -34139,6 +34175,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The run has unresolved review marking."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -34148,6 +34187,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Review state is unavailable."
           }
         },
         "summary": "Confirm Run Review"

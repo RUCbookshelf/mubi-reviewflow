@@ -62,12 +62,15 @@ def _not_found() -> HTTPException:
                                "details": None, "message": "analysis run not found"})
 
 
-def _load_run(task_id: str, run_id: str, user: dict, task_or_404, screener_db) -> dict:
+def _load_run(task_id: str, run_id: str, user: dict, task_or_404, screener_db, app=None) -> dict:
     path = screener_db(task_or_404(task_id), user["username"])
     with closing(db._connect(path)) as conn:
         run = load_analysis_run(conn, run_id)
     if run is None:
         raise _not_found()
+    if app is not None:
+        from custom_backend.analysis_review_guard import apply_review_uncertainty
+        apply_review_uncertainty(app, task_id, user, path, run)
     return run
 
 
@@ -98,7 +101,9 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
         try:
             if path.is_file():
                 with closing(review_workflow.connect(path, read_only=True)) as conn:
-                    return list_analysis_runs(conn, limit, before)
+                    history = list_analysis_runs(conn, limit, before)
+                from custom_backend.analysis_review_guard import apply_review_uncertainty
+                return apply_review_uncertainty(app, task_id, user, path, history)
         except (sqlite3.DatabaseError, OSError) as exc:
             raise _error(503, "analysis_run_history_unavailable", "Analysis history is unavailable") from exc
         return {"runs": [], "next_before": None}
@@ -117,7 +122,7 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
     @app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction")
     def analysis_run_reproduction(task_id: str, run_id: str, language: str = "r",
                                   user: dict = Depends(require_user)) -> Any:
-        run = _load_run(task_id, run_id, user, task_or_404, screener_db)
+        run = _load_run(task_id, run_id, user, task_or_404, screener_db, app)
         plan = _plan(task_id, run, language)
         payload = {
             "language": plan["language"],
@@ -156,7 +161,7 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
     @app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction/bundle")
     def analysis_run_reproduction_bundle(task_id: str, run_id: str, language: str = "r",
                                          user: dict = Depends(require_user)) -> Response:
-        run = _load_run(task_id, run_id, user, task_or_404, screener_db)
+        run = _load_run(task_id, run_id, user, task_or_404, screener_db, app)
         plan = _plan(task_id, run, language)
         try:
             payload = build_bundle(plan["bundle_files"], limit_bytes=MAX_BUNDLE_BYTES)

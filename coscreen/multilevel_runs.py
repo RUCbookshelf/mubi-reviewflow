@@ -112,7 +112,8 @@ def _moderator_design(conn, result_ids: list[int], request: dict) -> tuple[list[
 
 
 def create_multilevel_run(db_path, task_id: str, request: dict,
-                          coding_freeze: dict | None = None) -> dict:
+                          coding_freeze: dict | None = None, *, owner_db=None,
+                          source_revision: int | None = None) -> dict:
     """Fit from selected effect/moderator revisions, then store the exact run."""
     if not isinstance(request, dict) or request.get("construct_confirmed") is not True:
         raise ValueError("confirm construct, units and effect direction before fitting")
@@ -262,7 +263,10 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
             "algorithm_version": "three_level_reml_cr2_v1",
             "model_scope": "three_level_random_intercept_meta_regression",
             "random_seed": None}
-    with closing(db._connect(db_path)) as conn, conn:
+    if source_revision is not None:
+        snapshot['source_catalog_revision'] = source_revision
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         run_id = save_analysis_run(conn, spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": spec,
             "input_snapshot": snapshot, "result": result}

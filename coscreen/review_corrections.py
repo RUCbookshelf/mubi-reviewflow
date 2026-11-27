@@ -60,8 +60,9 @@ STUDY_ALIASES_VERSION = 12
 CORRECTIONS_VERSION = 14
 REPORT_STATE_VERSION = 15
 RUN_DEPENDENCIES_VERSION = 17
+RUN_PENDING_VERSION = 20
 VERSIONS = (STUDY_ALIASES_VERSION, CORRECTIONS_VERSION, REPORT_STATE_VERSION,
-            RUN_DEPENDENCIES_VERSION)
+            RUN_DEPENDENCIES_VERSION, RUN_PENDING_VERSION)
 
 #: 本阶段实现的十一类命令（B3b-1 追加三个研究图命令；B3b-2 追加两个报告状态命令）。
 KINDS = ('withdraw', 'replace', 'restore', 'split_report',
@@ -432,6 +433,11 @@ def apply_versions(conn: sqlite3.Connection, versions: list[int]) -> list[int]:
                     conn.execute(statement)
             # 17 的回填：幂等（复合主键 + INSERT OR IGNORE），二跑零行。
             _backfill_run_dependencies(conn)
+        elif version == RUN_PENDING_VERSION:
+            from coscreen import analysis_review_pending as pending
+            pending.initialize_owner(conn)
+            pending.initialize_boundary(conn)
+            pending.initialize_member(conn)
         elif version == REPORT_STATE_VERSION:
             for statement in _REPORT_STATE_SCHEMA.split(';'):
                 if statement.strip():
@@ -4248,11 +4254,40 @@ def _mark_across(conn, plan_data, task_dir, owner_db, operation_id, reason):
     """
     study_ids = set(plan_data.get('affected_study_ids') or [])
     report_ids = set(plan_data.get('affected_report_ids') or [])
+    from coscreen import analysis_review_pending as pending
     scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
-    marking = mark_requires_review_across(
-        task_dir, owner_db, study_ids, report_ids,
-        operation_id=operation_id, reason=reason,
-        conn=conn, current_db=owner_db)
+    owner_path = Path(owner_db).resolve()
+    aliases = _alias_map(conn)
+    revision_row = conn.execute('SELECT catalog_revision FROM workflow_state WHERE singleton=1').fetchone()
+    if revision_row is None:
+        raise sqlite3.OperationalError('task catalog revision is unavailable')
+    revision = int(revision_row[0])
+    marked, unavailable = {}, []
+    candidates = set(scan['hits'])
+    candidates.update(str(Path(task_dir) / item['library']) for item in scan['unavailable'])
+    # Even a library with no committed matching run can have an analysis in
+    # flight; journal it before the correction commits.
+    for path in _sqlite_files(Path(task_dir)):
+        if path.resolve() == owner_path:
+            continue
+        try:
+            with closing(workflow.connect(path, read_only=True)) as probe:
+                if workflow.has_table(probe, 'analysis_runs'):
+                    candidates.add(str(path))
+        except (sqlite3.Error, OSError):
+            candidates.add(str(path))
+    for path_string in sorted(candidates):
+        path = Path(path_string)
+        name = path.name
+        if path.resolve() == owner_path:
+            marked[name] = _mark_runs_requires_review(
+                conn, scan['hits'].get(path_string, []), operation_id=operation_id, reason=reason)
+        else:
+            pending.enqueue(conn, operation_id=operation_id, library=name,
+                            study_ids=study_ids, report_ids=report_ids, aliases=aliases,
+                            source_revision=revision, reason=reason)
+            unavailable.append({'library': name, 'code': 'library_pending'})
+    marking = {'marked': marked, 'unavailable': unavailable}
     marking['hit'] = sum(len(v) for v in scan['hits'].values())
     return marking
 
