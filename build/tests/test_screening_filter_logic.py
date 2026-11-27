@@ -21,6 +21,8 @@ def test_unicode_words_phrases_and_group_boolean_logic():
                        positive=validate_terms(['self regulation']), negative=[], filters={})
     assert not matches({'title': 'unlearning'}, positive=validate_terms(['learning']),
                        negative=[], filters={})
+    assert not matches({'source': ['Alpha', 'Beta']},
+                       positive=validate_terms(['alpha beta']), negative=[], filters={})
 
 
 def test_validate_keyword_bounds_and_unknown_filter():

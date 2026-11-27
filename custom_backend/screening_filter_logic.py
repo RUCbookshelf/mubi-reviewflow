@@ -35,7 +35,11 @@ def _contains(field: str, term: str) -> bool:
 def matches(row: Mapping, *, positive: list[str], negative: list[str],
             filters: Mapping[str, list]) -> bool:
     """OR within groups, AND between groups. Input terms are prevalidated."""
-    fields = [normalized(row.get(field)) for field in SEARCH_FIELDS]
+    fields = []
+    for field in SEARCH_FIELDS:
+        value = row.get(field)
+        values = value if isinstance(value, (list, tuple, set)) else (value,)
+        fields.extend(normalized(item) for item in values)
     if positive and not any(_contains(field, term) for term in positive for field in fields):
         return False
     if any(_contains(field, term) for term in negative for field in fields):
