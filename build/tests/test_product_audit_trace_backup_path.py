@@ -54,3 +54,21 @@ def test_trace_schema_backup_uses_short_sibling_temporary_file(tmp_path, monkeyp
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert connection.execute("SELECT note FROM retained").fetchone() == ("synthetic data",)
         assert connection.execute("SELECT name FROM sqlite_master WHERE name = 'trace_store'").fetchone() is None
+
+
+def test_trace_schema_backup_cleans_staging_if_permissions_fail(tmp_path, monkeypatch):
+    database = tmp_path / "member.db"
+
+    def fail_permissions(path, mode):
+        raise PermissionError("synthetic staging permission failure")
+
+    monkeypatch.setattr(research_trace.os, "chmod", fail_permissions)
+    with closing(sqlite3.connect(database)) as connection:
+        with pytest.raises(PermissionError, match="synthetic staging permission failure"):
+            research_trace.ensure_schema(connection)
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'trace_store'"
+        ).fetchone() is None
+
+    assert not list(tmp_path.glob(".research-trace-*.tmp"))
+    assert not list(tmp_path.glob("*.bak"))
