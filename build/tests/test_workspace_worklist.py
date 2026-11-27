@@ -115,7 +115,9 @@ def test_http_validation_and_projection(monkeypatch):
     with tempfile.TemporaryDirectory(prefix="rf-worklist-http-") as temp:
         actor = _make_store(Path(temp) / "actor.db", prefix="D")
         owner = _make_store(Path(temp) / "owner.db", prefix="D")
-        monkeypatch.setattr(main.app.state, "review_workflow", Runtime(actor, owner))
+        # Starlette State exposes entries dynamically; patch its backing mapping so
+        # pytest records and restores the existing runtime on teardown.
+        monkeypatch.setitem(main.app.state._state, "review_workflow", Runtime(actor, owner))
         monkeypatch.setitem(main.app.dependency_overrides, main.require_user,
                             lambda: {"username": "actor", "user_id": "actor"})
         client = TestClient(main.app)

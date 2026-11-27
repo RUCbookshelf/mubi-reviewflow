@@ -17,6 +17,28 @@ from custom_backend.screening_read_service import (authorized_queue_projection, 
 from coscreen import review_workflow as workflow
 
 
+def test_team_fixture_cleans_up_when_setup_fails(monkeypatch):
+    class FailedFixture:
+        cleaned = False
+
+        @classmethod
+        def setUpClass(cls):
+            raise RuntimeError('synthetic setup failure')
+
+        @classmethod
+        def doClassCleanups(cls):
+            cls.cleaned = True
+
+    from types import SimpleNamespace
+    spec = SimpleNamespace(loader=SimpleNamespace(exec_module=lambda module: None))
+    monkeypatch.setattr(importlib.util, 'spec_from_file_location', lambda *args: spec)
+    monkeypatch.setattr(importlib.util, 'module_from_spec',
+                        lambda _spec: SimpleNamespace(PkgITeamQueueTests=FailedFixture))
+    with pytest.raises(RuntimeError, match='synthetic setup failure'):
+        test_team_scope_matches_sealed_domain_and_rejects_outsider()
+    assert FailedFixture.cleaned
+
+
 def test_team_scope_matches_sealed_domain_and_rejects_outsider():
     path = Path(__file__).with_name('test_216_pkgl_team_queue.py')
     spec = importlib.util.spec_from_file_location('synthetic_team_scope_fixture', path)
@@ -26,9 +48,9 @@ def test_team_scope_matches_sealed_domain_and_rejects_outsider():
     from custom_backend import auth
     create_user = auth.create_user
     suffix = uuid4().hex[:6]
-    with patch.object(auth, 'create_user', side_effect=lambda name, password: create_user(name + suffix, password)):
-        cls.setUpClass()
     try:
+        with patch.object(auth, 'create_user', side_effect=lambda name, password: create_user(name + suffix, password)):
+            cls.setUpClass()
         runtime = cls._runtime_for(cls.rwa)
         task = cls.task_id['team']
         user = cls.users['pkgld']
