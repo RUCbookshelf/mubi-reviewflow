@@ -8,6 +8,43 @@ const repo = process.env.RF_CORE_REPO || path.join(__dirname,'../..');
 const html = fs.readFileSync(path.join(repo,'custom_frontend/index.html'),'utf8');
 const between = (start,end,from=0) => { const at=html.indexOf(start,from); assert.ok(at>=0,start);const to=html.indexOf(end,at);assert.ok(to>at,end);return html.slice(at,to); };
 
+test('owner role is rendered from the saved assignment when the screening roster omits it', async () => {
+  const panel = {dataset:{}, querySelector:() => null};
+  const rows = [];
+  const list = {set textContent(_) { rows.length = 0; }, append:row => rows.push(row)};
+  const data = {owner_user_id:7, can_manage:true, members:[{user_id:7,username:'owner'}],
+    grants:[], active_screeners_status:'not_applicable'};
+  let role = 'coder';
+  const context = {runtimeMode:'server', S:{task:{task_id:'task'}}, teamVersion:0, teamMutationTaskId:null,
+    document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
+    $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {}),
+    api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},
+    teamMemberRow:(_taskId, member) => member.roles[0]};
+  vm.runInNewContext(between('async function refreshTeam()', 'async function removeTeamMember'),context);
+  await context.refreshTeam();
+  assert.deepEqual(rows,['coder']);
+  role = 'reconciler';
+  await context.refreshTeam();
+  assert.deepEqual(rows,['reconciler']);
+});
+
+test('role change updates the visible member only after the server confirms the saved role', async () => {
+  let resolveSave;
+  const result = new Promise(resolve => { resolveSave = resolve; });
+  const replacements = [];
+  const member = {user_id:7,username:'owner',roles:['coder']};
+  const actions = {isConnected:true,parentElement:{replaceWith:row => replacements.push(row)}};
+  const context = {S:{task:{task_id:'task'},user:{user_id:7}}, teamMutationTaskId:null, T:value => value,
+    $:() => ({dataset:{}}), api:() => result, mutateTeamMember:(_taskId, action) => action(),
+    teamMemberRow:(_taskId, updated) => updated.roles[0]};
+  vm.runInNewContext(between('async function changeTeamMemberRole(', 'async function setMemberScreening('),context);
+  const change = context.changeTeamMemberRole('task',member,'reconciler',actions,[],true);
+  assert.deepEqual(replacements,[]);
+  resolveSave({role:{user_id:7,business_role:'reconciler'}});
+  await change;
+  assert.deepEqual(replacements,['reconciler']);
+});
+
 test('screen and fulltext numeric shortcuts cannot submit beneath a native or app modal',()=>{
   const code=between('/* ---------- 全局键盘快捷键','/* ---------- 登录');
   let handler,native=false,modal=false;const writes=[];

@@ -5986,7 +5986,7 @@ function teamMemberActions(taskId, member, grants, isOwner) {
       'aria-checked':String(selected), text:T(label)});
     choice.addEventListener('click', () => {
       closeTeamMemberMenus();
-      if (!selected) changeTeamMemberRole(taskId, member, role);
+      if (!selected) changeTeamMemberRole(taskId, member, role, actions, grants, isOwner);
     });
     choices.append(choice);
   }
@@ -6074,6 +6074,12 @@ async function connectEvents() {
       if (taskEvents !== source || AUTH_TOKEN !== token) return;
       try { document.dispatchEvent(new CustomEvent('reviewflow:workflow-changed', {detail:JSON.parse(event.data)})); } catch (_) {}
     });
+    source.addEventListener('team-role-changed', event => {
+      if (taskEvents !== source || AUTH_TOKEN !== token) return;
+      try {
+        if (JSON.parse(event.data).task_id === S.task?.task_id) refreshTeam();
+      } catch (_) {}
+    });
     source.addEventListener('tasks-changed', event => {
       let change;
       try { change = JSON.parse(event.data); } catch (_) { return; }
@@ -6114,6 +6120,19 @@ async function connectEvents() {
     });
   } catch (_) { /* Unsupported/restricted EventSource falls back to polling. */ }
 }
+function teamMemberRow(taskId, member, ownerId, canManage, grants) {
+  const count = (stage, label) => el('span', {},
+    el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
+    el('small', {text: label}));
+  const arbOnly = member.roles.includes('reconciler') && !member.roles.includes('coder');
+  const row = el('div', {class:canManage ? 'team-member can-manage' : 'team-member'},
+    teamMemberIdentity(member, ownerId),
+    count(arbOnly ? member.arbitration?.stage1 : member.stage1, T(arbOnly ? '初筛裁决' : '文献初筛')),
+    count(arbOnly ? member.arbitration?.stage2 : member.stage2, T(arbOnly ? '复筛裁决' : '文献复筛')),
+    count(member.coding, T('数据提取与编码')));
+  if (canManage) row.append(teamMemberActions(taskId, member, grants, member.user_id === ownerId));
+  return row;
+}
 async function refreshTeam() {
   const panel = $('#teamPanel');
   panel.hidden = runtimeMode !== 'server' || !S.task;
@@ -6124,31 +6143,29 @@ async function refreshTeam() {
   try {
     const data = await api(taskApi() + '/team-progress');
     if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
-    const signature = JSON.stringify([taskId,data,document.documentElement.lang]);
+    const roster = new Map((data.active_screeners || []).map(entry => [entry.user_id, entry]));
+    let rolesUnavailable = ['unknown','unavailable'].includes(data.active_screeners_status);
+    // Membership grants and the active-screening roster can omit the owner's saved role.
+    if (data.can_manage && !roster.get(data.owner_user_id)?.role) {
+      try {
+        const roles = await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/business-role');
+        for (const entry of roles.roles || []) roster.set(entry.user_id, entry);
+      } catch (_) { rolesUnavailable = true; }
+      if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
+    }
+    const signature = JSON.stringify([taskId,data,[...roster.values()],rolesUnavailable,document.documentElement.lang]);
     if (panel.dataset.renderSignature === signature) return;
     panel.dataset.renderSignature = signature;
     $('#teamInvite').hidden = !data.can_manage;
     $('#teamMessage').textContent = '';
     const list = $('#teamList'); list.textContent = '';
-    const roster=new Map((data.active_screeners||[]).map(entry=>[entry.user_id,entry]));
     for (const rawMember of data.members) {
       const projected=roster.get(rawMember.user_id);
       const role=projected?.role;
       const member={...rawMember,
         roles:role==='coder'||role==='reconciler' ? [role] : [],
-        roleUnconfirmed:!projected && ['unknown','unavailable'].includes(data.active_screeners_status)};
-      const count = (stage, label) => el('span', {},
-        el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
-        el('small', {text: label}));
-      const roles = member.roles || [];
-      const arbOnly = roles.includes('reconciler') && !roles.includes('coder');
-      const row = el('div', {class:data.can_manage ? 'team-member can-manage' : 'team-member'},
-        teamMemberIdentity(member, data.owner_user_id),
-        count(arbOnly ? member.arbitration?.stage1 : member.stage1, T(arbOnly ? '初筛裁决' : '文献初筛')),
-        count(arbOnly ? member.arbitration?.stage2 : member.stage2, T(arbOnly ? '复筛裁决' : '文献复筛')),
-        count(member.coding, T('数据提取与编码')));
-      if (data.can_manage) row.append(teamMemberActions(taskId, member, data.grants || [], member.user_id === data.owner_user_id));
-      list.append(row);
+        roleUnconfirmed:!projected && rolesUnavailable};
+      list.append(teamMemberRow(taskId,member,data.owner_user_id,data.can_manage,data.grants || []));
     }
     if (!data.members.length) list.append(el('p', {class:'hint', text:T('暂无成员进度。')}));
   } catch (error) {
@@ -6169,10 +6186,20 @@ async function removeTeamMember(taskId, member, grants) {
     }
   }, T('已将 {0} 从任务中移除', member.username));
 }
-async function changeTeamMemberRole(taskId, member, role) {
+async function changeTeamMemberRole(taskId, member, role, actions, grants, isOwner) {
   if (teamMutationTaskId || S.task?.task_id !== taskId || !['coder','reconciler'].includes(role)) return;
   const path = '/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/business-role/' + encodeURIComponent(member.user_id);
-  await mutateTeamMember(taskId, () => api(path, {method:'PUT', body:{business_role:role}}), T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
+  const account = S.user?.user_id;
+  await mutateTeamMember(taskId, async () => {
+    const result = await api(path, {method:'PUT', body:{business_role:role}});
+    const saved = result.role;
+    if (S.task?.task_id === taskId && S.user?.user_id === account && actions.isConnected &&
+        saved?.user_id === member.user_id && saved.business_role === role) {
+      actions.parentElement.replaceWith(teamMemberRow(taskId,{...member,roles:[role],roleUnconfirmed:false},
+        isOwner ? member.user_id : null,true,grants));
+      delete $('#teamPanel').dataset.renderSignature;
+    }
+  }, T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
 }
 async function setMemberScreening(taskId, member, enabled) {
   /* R2：属主按成员开关裁决员的初筛/复筛参与权；与角色变更共用
