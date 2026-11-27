@@ -6889,6 +6889,108 @@
         "title": "SchemeImportIn",
         "type": "object"
       },
+      "ScreeningFilterIn": {
+        "properties": {
+          "anchor_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Key"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "facet_query": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Facet Query",
+            "type": "object"
+          },
+          "filters": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Filters",
+            "type": "object"
+          },
+          "order": {
+            "default": "import",
+            "enum": [
+              "import",
+              "random"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "page_size": {
+            "default": 60,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ScreeningQueryIn"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          }
+        },
+        "title": "ScreeningFilterIn",
+        "type": "object"
+      },
+      "ScreeningQueryIn": {
+        "properties": {
+          "negative": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Negative",
+            "type": "array"
+          },
+          "positive": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Positive",
+            "type": "array"
+          }
+        },
+        "title": "ScreeningQueryIn",
+        "type": "object"
+      },
       "SensitivityComparisonIn": {
         "properties": {
           "reference": {
@@ -26675,6 +26777,73 @@
         "summary": "Prisma Flow Figure"
       }
     },
+    "/api/tasks/{task_id}/fulltext-worklist/query": {
+      "post": {
+        "operationId": "fulltext_worklist_api_tasks__task_id__fulltext_worklist_query_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreeningFilterIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fulltext Worklist Api Tasks  Task Id  Fulltext Worklist Query Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fulltext Worklist"
+      }
+    },
     "/api/tasks/{task_id}/fulltext/archive-export": {
       "post": {
         "operationId": "archive_export_api_tasks__task_id__fulltext_archive_export_post",
@@ -40512,6 +40681,86 @@
         "summary": "Queue"
       }
     },
+    "/api/tasks/{task_id}/work-queue/{stage}/filter": {
+      "post": {
+        "operationId": "filter_queue_api_tasks__task_id__work_queue__stage__filter_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "enum": [
+                "screen",
+                "fulltext"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreeningFilterIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Filter Queue Api Tasks  Task Id  Work Queue  Stage  Filter Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Filter Queue"
+      }
+    },
     "/api/tasks/{task_id}/work-queue/{stage}/skip": {
       "post": {
         "description": "「暂时跳过」（2026-11-18 裁定 #1-#8，正式筛选侧）。\n\n权限/锁/上下文与决策保存同路径：write_guard（canonical task 锁 +\ncontext + 筛选职责门 + sync_catalog + writable_reason——与\nmain.save_decision/save_stage2_decision 的保存保护窗口同一方\n法）。不写决策表，只写跳过覆盖层（裁定 #2/#7）；返回当前阶段\n（全部允许来源，与 work-queue 默认口径一致）的\n{pending, skipped_pending} 供前端推进与完成门引导（裁定 #6）。\n已决策文献 → 结构化 409（带 pending/skipped_pending 计数）。",
@@ -40713,6 +40962,63 @@
           }
         },
         "summary": "Set Settings"
+      }
+    },
+    "/api/tasks/{task_id}/workspace-overview": {
+      "get": {
+        "operationId": "workspace_overview_api_tasks__task_id__workspace_overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Workspace Overview Api Tasks  Task Id  Workspace Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Overview"
       }
     },
     "/api/tasks/{task_id}/zotero-local/collections": {

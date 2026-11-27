@@ -100,6 +100,13 @@ def test_team_scope_matches_sealed_domain_and_rejects_outsider():
         aggregate = aggregate_fulltext_worklist(runtime, task, user)
         assert aggregate['total'] == work_body['total_scope']
         assert aggregate['needs_attention'] == work_body['fulltext_summary']['needs_attention']
+        overview = cls.client.get(f'/api/tasks/{task}/workspace-overview',
+                                  headers=cls._auth_setup('pkgld'))
+        assert overview.status_code == 200, overview.text
+        retrieval = next(item for item in overview.json()['items'] if item['id'] == 'fulltext_retrieval')
+        assert retrieval['count_state'] == 'known'
+        assert retrieval['count'] == aggregate['needs_attention']
+        assert retrieval['scope'] == 'fulltext_worklist'
         assert str(task_dir) not in repr(work_body)
         stale = cls.client.post(route, headers=cls._auth_setup('pkgld'),
                                 json={'page_size': 1, 'cursor': body['next_cursor'],

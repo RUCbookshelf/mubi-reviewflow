@@ -13,8 +13,8 @@ Every method-and-path token on this page is verified against the live route tabl
 
 `openapi.json` is a **complete route snapshot, not a complete contract**. Three limits are deliberate and measured, and clients generated from it will be wrong if they are ignored:
 
-- **No response models anywhere.** No route in the repository declares a `response_model` (count: **0** — routes are plain `def` handlers returning `dict`/`Response`, verified by AST walk over `custom_backend/` and `coscreen/`). Of the 425 operations, 318 have a 2xx `application/json` schema of `{type: object, additionalProperties: true, title: "<route-derived title>"}` — a titled object with no declared fields. Generated clients therefore get an untyped map. **The field-level contract is the text in this document**, not the schema.
-- **No `securitySchemes`.** `components` contains only `schemas`; 418 of 425 operations instead expose `authorization` as an ordinary header parameter. Generated clients will **not** attach a Bearer token automatically — inject `Authorization: Bearer <token>` yourself. Note also that many real controls are semantic, not schema-level: task ownership/collaboration checks, `expected_policy_version` conflicts, the `screener` query restriction and per-stage policy gates all surface as runtime 401/403/404/409.
+- **No response models anywhere.** No route in the repository declares a `response_model` (count: **0** — routes are plain `def` handlers returning `dict`/`Response`, verified by AST walk over `custom_backend/` and `coscreen/`). Of the 428 operations, 321 have a 2xx `application/json` schema of `{type: object, additionalProperties: true, title: "<route-derived title>"}` — a titled object with no declared fields. Generated clients therefore get an untyped map. **The field-level contract is the text in this document**, not the schema.
+- **No `securitySchemes`.** `components` contains only `schemas`; 421 of 428 operations instead expose `authorization` as an ordinary header parameter. Generated clients will **not** attach a Bearer token automatically — inject `Authorization: Bearer <token>` yourself. Note also that many real controls are semantic, not schema-level: task ownership/collaboration checks, `expected_policy_version` conflicts, the `screener` query restriction and per-stage policy gates all surface as runtime 401/403/404/409.
 - **Query vs. body placement follows FastAPI's signature rules, not intent.** A handler parameter without `Form(...)`/`Body(...)` is a query parameter even next to `File(...)` fields; `screener` on the import endpoints is exactly such a case (see the import tables). Always read the tables here rather than inferring from the schema.
 
 
@@ -129,6 +129,11 @@ Failure contract: the loopback API being unreachable, slow, protocol-garbled (fo
 | `GET /api/tasks/{task_id}/stage2/queue` | Full-text queue for double-blind mode: records the caller included at stage 1. When the caller's AL strategy is `cluster`, the queue order follows topic-cluster ordering (payload unchanged); records already decided at stage 2 stay in their import positions. |
 
 Queues, stage policies, source scoping and per-stage undo are governed by the workflow controls family documented in [WORKFLOW_CONTROLS.md](WORKFLOW_CONTROLS.md).
+
+## Workspace filtering and progress
+
+For the read-only screening filter, fulltext worklist and task overview, see the
+[workspace query contract and example responses](workspace_read_models_handoff.md).
 
 ## Full text
 
