@@ -234,12 +234,12 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
     fd, temporary_name = tempfile.mkstemp(  # Leave space for SQLite's journal on Windows.
         prefix=".research-trace-", suffix=".tmp", dir=source_path.parent,
     )
-    os.close(fd)
     temporary_path = Path(temporary_name)
-    os.chmod(temporary_path, 0o600)
     source_conn = None
     destination_conn = None
     try:
+        os.close(fd)
+        os.chmod(temporary_path, 0o600)
         source_conn = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True, timeout=5)
         destination_conn = sqlite3.connect(temporary_path, timeout=30)
         source_conn.execute("PRAGMA busy_timeout=5000")
