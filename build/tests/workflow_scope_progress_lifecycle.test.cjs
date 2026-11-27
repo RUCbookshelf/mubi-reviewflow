@@ -60,6 +60,11 @@ test('source change prevents an old source response from updating progress',asyn
   f.calls[0].resolve(result(1));await old;
   assert.equal(f.hosts.screen,undefined);
 });
+test('source change while queue waits for settings does not issue an obsolete queue',async()=>{
+  const f=fixture(),refresh=deferred();f.c.autoReload=false;f.W.refresh=()=>refresh.promise;
+  const queue=f.W.queue('screen');f.c.selected.screen='other';refresh.resolve();
+  await assert.rejects(queue,/task changed/);assert.equal(f.calls.length,0);
+});
 test('evidence queue retains its label when personal progress returns late',async()=>{
   const f=fixture(),old=f.W.updateProgress('coding');f.c.mode='evidence';
   const queue=f.W.queue('coding',{evidenceOnly:true,url:'/evidence'});

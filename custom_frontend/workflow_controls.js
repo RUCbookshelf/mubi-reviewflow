@@ -507,11 +507,11 @@
   }
   W.clearRecovery=()=>{if(!policyDraftDirty()){$('#wf-policy-recovery').hidden=true;$('#wf-settings-notice').textContent='';}};
   W.queue=async(stage,{url=null,evidenceOnly=false,attempt=0}={})=>{
-    const requested=scope(),progressTicket=++progressTickets[stage];
+    const requested=scope(),source=selected[stage],progressTicket=++progressTickets[stage];
     progressApplied[stage]=progressTicket;
     if(!autoReload)await W.refresh('entry',false);
-    if(requested!==scope()||!settings)throw Error(T('The task changed. Reload the queue.'));
-    const current=scope(),source=selected[stage],policy=settings,ticket=++tickets[stage],host=tools(stage);
+    if(requested!==scope()||source!==selected[stage]||!settings)throw Error(T('The task changed. Reload the queue.'));
+    const current=scope(),policy=settings,ticket=++tickets[stage],host=tools(stage);
     if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly))host.querySelector('.wf-scope-progress').textContent=T('Loading scope…');
     const query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(selected[stage])query.set('source_id',selected[stage]);
     try {
