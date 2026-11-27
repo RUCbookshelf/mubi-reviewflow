@@ -248,3 +248,7 @@ Windows 独立解包核对 496 个应用文件通过，运行和离线修复均�
 实际成品、下载摘要与验收日志在 `D:/rf-audit-validation-20261126/audit-windows-233cf48/` 和 `D:/rf-audit-validation-20261126/audit-linux-233cf48/`。
 
 Windows 成品补测了数据目录独占。使用同一安装包解出的自带解释器和桌面后端入口，在独立端口运行四个先后或并行的进程。第一个在合成任务保存描述。第二个使用同一目录，启动时因目录占用退出，原进程仍可读取任务。使用另一目录的进程可同时运行，并且任务列表彼此独立。结束原进程后，以相同目录重新启动可登录、读回旧描述并成功修改。测试脚本首次误用了未提供的单任务 GET，换用产品的任务列表接口后完整重跑通过。解包和两套合成数据均已回收。证据在 `D:/rf-audit-validation-20261126/audit-screening-progress-scope/windows-artifact-data-directory-lease.log`。
+
+## f3ab8a6 桌面启动器就绪判定
+
+Linux x64 AppImage 由精确提交 `f3ab8a6390623779a25e0ed70b93d847a553e1ea` 构建，大小 147,311,096 字节，SHA-256 `2b033bae7f3db4ff2c95e96e2eb6de27952a473541915f03ed63b37976cf1c2f`。离线容器的栅格化、事件流、导入、筛选、分析导出和旧任务恢复均通过。额外从 AppImage 的常规桌面入口启动，记录器只收到一次地址，该地址的健康检查和运行实例接口均响应。此项覆盖成品正常启动，超时分支由两组源码回归覆盖。构建源树及合成数据已回收。证据在 `D:/rf-audit-validation-20261126/audit-linux-f3ab8a6/`。
