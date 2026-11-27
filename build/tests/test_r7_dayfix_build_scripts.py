@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash")
+BASH = shutil.which("bash") if os.name == "posix" else None
 # Same node discovery chain as test_r7_mm7_relchain.py: build_linux.sh runs
 # the JavaScript validators through `node` (MM9-07), so the behaviour nails
 # must be able to put a real node on the stubbed PATH even when the invoking
@@ -212,7 +212,7 @@ def test_f1_1_appimagetool_url_is_pinned_tagged_release():
     assert PINNED_SHA_RE.search(script), "the pinned sha256 constant must sit next to the URL"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_tampered_download_aborts_and_is_never_executed(tmp_path):
     """The served bytes never match the pinned digest, so the real sha256sum gate
     must abort the build before anything executes the download."""
@@ -224,7 +224,7 @@ def test_f1_1_tampered_download_aborts_and_is_never_executed(tmp_path):
     assert curl_log.exists() and curl_log.read_text(encoding="utf-8").strip()
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_matching_digest_passes_gate_and_runs_tool(tmp_path):
     """Same control flow with the pinned digest replaced by the served payload's
     real digest: the gate passes, the tool runs, the artifact is produced."""
@@ -239,7 +239,7 @@ def test_f1_1_matching_digest_passes_gate_and_runs_tool(tmp_path):
     assert "FAILED" not in proc.stdout + proc.stderr
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_linux_stages_dependencies_without_their_test_fixtures(tmp_path):
     digest = hashlib.sha256(FAKE_APPIMAGETOOL.encode("utf-8")).hexdigest()
     tree, stubs, python_stub = _fake_tree(tmp_path, digest_override=digest)
@@ -255,7 +255,7 @@ def test_linux_stages_dependencies_without_their_test_fixtures(tmp_path):
     assert (packaged / "other" / "tests" / "example.txt").read_bytes() == b"fixture"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_1_curl_receives_the_pinned_url(tmp_path):
     tree, stubs, python_stub = _fake_tree(tmp_path)
     proc, curl_log, _tool_log = _run_build(tree, stubs, tmp_path, python_stub)
@@ -269,7 +269,7 @@ def test_f1_1_curl_receives_the_pinned_url(tmp_path):
     ("x86_64", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
     ("aarch64", "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"),
 ])
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_pinned_runtime_is_verified_and_passed_to_appimagetool(tmp_path, monkeypatch, arch, digest):
     script = (REPO / "build" / "build_linux.sh").read_text(encoding="utf-8")
     branch = script.split(f"  {arch})", 1)[1].split(";;", 1)[0]
@@ -289,7 +289,7 @@ def test_pinned_runtime_is_verified_and_passed_to_appimagetool(tmp_path, monkeyp
     assert args[-1].endswith(f"/ReviewFlow-{arch}.AppImage")
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_runtime_digest_mismatch_aborts_before_tool_execution(tmp_path):
     tool_digest = hashlib.sha256(FAKE_APPIMAGETOOL.encode("utf-8")).hexdigest()
     tree, stubs, python_stub = _fake_tree(tmp_path, digest_override=tool_digest)

@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash")
+BASH = shutil.which("bash") if os.name == "posix" else None
 CMD = shutil.which("cmd.exe") if sys.platform == "win32" else None
 GIT = shutil.which("git")
 NODE = (
@@ -260,7 +260,7 @@ def test_mm9_07_windows_bat_runs_payload_gate():
     )
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_mm9_07_linux_build_actually_runs_validators_and_payload(tmp_path):
     """Behaviour: the real build_linux.sh (stubbed downloads) must invoke the
@@ -321,7 +321,7 @@ def test_f1_3_windows_bat_locks_and_releases():
     assert "call :release_lock" in _bat_section(text, ":end_fail", ":acquire_lock")
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_held_lock_blocks_the_second_build(tmp_path):
     """Behaviour: a lock whose owner is alive must abort the build before any
@@ -346,7 +346,7 @@ def test_f1_3_linux_held_lock_blocks_the_second_build(tmp_path):
         holder.wait(timeout=30)
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_dead_lock_stops_with_actionable_message(tmp_path):
     """Round-2 design: a leftover lock is NOT silently reclaimed - that reclaim
@@ -364,7 +364,7 @@ def test_f1_3_linux_dead_lock_stops_with_actionable_message(tmp_path):
     assert lock.exists(), "the blocked build must not delete somebody else's lock"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_force_override_clears_a_dead_lock(tmp_path):
     """The documented escape hatch: with REVIEWFLOW_BUILD_LOCK_FORCE=1 the
@@ -381,7 +381,7 @@ def test_f1_3_linux_force_override_clears_a_dead_lock(tmp_path):
     assert not lock.exists(), "the trap must remove the lock the build itself created"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_3_lock_acquisition_is_race_free_under_contention(tmp_path):
     """Review finding (round 2): the ordering nails only proved the happy
     paths. Racing the REAL lock block from build_linux.sh with N
@@ -601,7 +601,7 @@ def test_f1_4_6_linux_uses_extract_and_run_and_pinned_arch_table():
     assert 'unsupported APPIMAGE_ARCH' in text
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.parametrize("locked,force", [(False, "0"), (True, "0"), (True, "1")])
 def test_macos_rejects_invalid_arch_before_touching_outputs_or_lock(tmp_path, locked, force):
     script = _stub(tmp_path, "build/build_macos.sh", _read(MACOS))
@@ -629,7 +629,7 @@ def test_macos_rejects_invalid_arch_before_touching_outputs_or_lock(tmp_path, lo
         assert not lock_pid.parent.exists()
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_linux_rejects_invalid_arch_before_resetting_build_outputs(tmp_path):
     script = _stub(tmp_path, "build/build_linux.sh", _read(LINUX))
     artifact = _stub(tmp_path, "build/dist/ReviewFlow-x86_64.AppImage", "last build")
@@ -652,7 +652,7 @@ def test_linux_rejects_invalid_arch_before_resetting_build_outputs(tmp_path):
     assert not (tmp_path / "build/.build-dist.lock").exists()
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_4_6_appimagetool_receives_extract_and_run_env(tmp_path):
     """Behaviour: the executed tool sees APPIMAGE_EXTRACT_AND_RUN=1 and the
@@ -681,7 +681,7 @@ def test_f1_5_f1_12_sumfiles_are_written_from_inside_dist():
     assert 'shasum -a 256 "$DIST/$APP_NAME.dmg" > "$DIST/SHA256SUMS.txt"' not in macos
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_5_linux_sumfile_is_portable(tmp_path):
     """Behaviour: the emitted dist/SHA256SUMS.txt verifies from any directory -
@@ -723,7 +723,7 @@ def test_f1_8_f1_11_iconset_slots_are_correct():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_9_version_guard_accepts_and_rejects():
     """Behaviour on the REAL guard extracted from build_macos.sh: the four
     historical formats parse to the same bundle values the old arithmetic
