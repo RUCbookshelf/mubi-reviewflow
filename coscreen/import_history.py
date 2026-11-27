@@ -130,7 +130,10 @@ def _prune_failed_files(conn: sqlite3.Connection) -> int:
     stale = [row[0] for row in conn.execute(
         "SELECT i.import_id FROM imports i "
         "WHERE i.imported_at < ? "
-        "AND json_extract(i.stats_json, '$.status') = 'failed' "
+        # A damaged legacy summary cannot prove the import failed. Preserve
+        # its original and continue pruning only well-formed failed entries.
+        "AND CASE WHEN json_valid(i.stats_json) "
+        "THEN json_extract(i.stats_json, '$.status') END = 'failed' "
         "AND EXISTS (SELECT 1 FROM import_files f WHERE f.import_id = i.import_id) "
         "ORDER BY i.imported_at",
         (cutoff,),
