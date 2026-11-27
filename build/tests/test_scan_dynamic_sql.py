@@ -163,7 +163,7 @@ SCANNER = _load_scanner()
 EXPECTED_WHITELIST_KEYS = frozenset({
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
-    ("coscreen/review_workflow.py", 281),
+    ("coscreen/review_workflow.py", 290),
     ("custom_backend/fulltext_read_facts.py", 34),
     ("custom_backend/screening_read_service.py", 78),
     ("custom_backend/screening_read_service.py", 154),
@@ -181,14 +181,14 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 160),
     # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 1896),
+    ("custom_backend/review_workflow_api.py", 1898),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
     # coscreen/coding_consensus.py（固定 _SCHEMA 常量）
     ("coscreen/coding_consensus.py", 174),
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
-    ("coscreen/research_trace.py", 366),
+    ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
     ("coscreen/screening_arbitration.py", 1092),
     # coscreen/task_collaboration.py（固定表/列名 + 'main.' 字面量二选一 + IN 占位符）
