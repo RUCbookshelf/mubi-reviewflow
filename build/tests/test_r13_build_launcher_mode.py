@@ -185,13 +185,17 @@ def test_child_keeps_the_parent_selected_storage_config(sandbox, monkeypatch, ex
     monkeypatch.delenv(local_storage.CONFIG_ENV, raising=False)
     library = sandbox / "existing-library"
     library.mkdir()
+    use_xdg = sys.platform == "linux" and not explicit_config
     selected = Path("legacy-settings") / "local-storage.json"
-    selected.parent.mkdir()
+    if use_xdg:
+        monkeypatch.setenv("XDG_CONFIG_HOME", "legacy-settings")
+        selected = Path("legacy-settings") / "ReviewFlow" / "local-storage.json"
+    selected.parent.mkdir(parents=True)
     selected.write_text(json.dumps({"version": 1, "current_path": str(library),
                                     "pending": None}), encoding="utf-8")
     if explicit_config:
         monkeypatch.setenv(local_storage.CONFIG_ENV, str(selected))
-    else:
+    elif not use_xdg:
         original = local_storage.config_path
         monkeypatch.setattr(local_storage, "config_path", lambda: (
             original() if os.environ.get(local_storage.CONFIG_ENV) else selected
