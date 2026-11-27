@@ -1158,7 +1158,10 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <span id="scrHist"></span>
     <span id="scrHistCounts"></span>
   </div>
-  <div class="card" id="scrCard"><div id="scrBody"></div></div>
+  <div class="card" id="scrCard">
+    <div class="hint" id="scrScreeningNotice" role="status" hidden></div>
+    <div id="scrBody"></div>
+  </div>
 </section>
 
 <!-- ============ 文献复筛 ============ -->
@@ -5582,6 +5585,8 @@ async function logout(msg, { token = AUTH_TOKEN, force = false } = {}) {
   closeEvents();
   AUTH_TOKEN = null;
   S.user = null; S.task = null; S.tasks = []; S.screener = null; S.taskVersion++;
+  S.screeningEnabled = true;
+  syncScreeningNotices();
   S.articles = []; S.articlesBase = []; S.decisions = {}; S.ftQueue = []; S.cbQueue = []; S.dims = [];
   S.prLast = null; S.screenLoadedTask = null;
   screenRequestVersion++; alRankVersion++; progressVersion++; analysisLoadGeneration++;
@@ -6263,27 +6268,28 @@ async function pickTask(taskId, opts = {}) {
   clearScreenAnimation();
   S.task = S.tasks.find(t => t.task_id === taskId) || null;
   $('#taskSel').value = S.task ? S.task.task_id : '';
+  const taskChanged = previousTaskId !== S.task?.task_id;
+  if (taskChanged) {
+    screenRequestVersion++; alRankVersion++; progressVersion++;
+    teamVersion++;
+    S.screeningEnabled = true;
+    syncScreeningNotices();
+  }
   renderScreenerSel();
   renderHub();
   document.dispatchEvent(new CustomEvent('reviewflow:task-context-changed', {detail:S.task?.task_id || null}));
-  if (previousTaskId !== S.task?.task_id) {
-    screenRequestVersion++; alRankVersion++; progressVersion++;
-    teamVersion++;
-  }
   if (!opts.silent) refreshProgress();
   if (runtimeMode === 'server') refreshTeam();
-  if (previousTaskId !== S.task?.task_id) {
+  if (taskChanged) {
     S.taskVersion++;
     S.savedArbitration = null;
     S.merge = null; S.mergeFiles = null; S.mergeChoices = {}; S.mergeServerSource = false;
     /* 补扫：切任务即作废在途 server-merge——推进代次并 abort，旧任务的响应
-       不得渲染/报成功到新任务页面；screeningEnabled 同时复位为「未知 → 乐观
-       允许」，真实参与权由 refreshProgress / 服务端 403 校正。 */
+       不得渲染或报告成功到新任务页面。 */
     S.mergeTaskId = null;
     mergeLoadSeq++;
     if (mergeAbort) { try { mergeAbort.abort(); } catch (_) {} mergeAbort = null; }
     if (mergeBusy) { mergeServerBusy = false; setMergeBusy(false); }
-    S.screeningEnabled = true;
     $('#mergeDownload').hidden = true;
     $('#mergeCard').style.display = 'none';
     $('#newTaskNext').hidden = true;
@@ -6353,7 +6359,6 @@ function renderHub() {
             return;
           }
           if (!await pickTask(t.task_id, { silent: true }) || S.task?.task_id !== t.task_id) return;
-          void refreshProgress();
           await go('screen');
         } }),
         el('button', { class: 'btn b-out', text: T('重命名'), onclick: async () => {
@@ -6401,21 +6406,23 @@ $('#newTaskName').addEventListener('keydown', event => {
 
 /* ---------- 侧栏进度（真实数据） ---------- */
 let progressVersion = 0;
-async function refreshProgress() {
-  const ticket = ++progressVersion, taskId = S.task?.task_id, screener = S.screener;
+async function refreshProgress({ resetIndicators = true } = {}) {
+  const ticket = ++progressVersion, taskId = S.task?.task_id, screener = S.screener, token = AUTH_TOKEN;
   const saveChip = $('#cbSaveProg');
-  ['barScreen', 'barFull', 'barCode'].forEach(id => { $('#' + id).style.width = '0%'; });
-  $('#capScreen').textContent = T('初筛进度 —'); $('#capFull').textContent = T('复筛进度 —'); $('#capCode').textContent = T('编码进度 —');
-  if (saveChip) saveChip.textContent = T('编码进度 —');
-  if (!S.task) {
-    return;
+  if (resetIndicators) {
+    for (const id of ['barScreen', 'barFull', 'barCode']) $('#' + id).style.width = '0%';
+    $('#capScreen').textContent = T('初筛进度 —');
+    $('#capFull').textContent = T('复筛进度 —');
+    $('#capCode').textContent = T('编码进度 —');
+    if (saveChip) saveChip.textContent = T('编码进度 —');
   }
+  if (!taskId) return;
   let d;
   try { d = await api(taskApi() + '/progress' + scrQ()); }
-  catch (e) { return; }
-  if (ticket !== progressVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
+  catch (_) { return; }
+  if (ticket !== progressVersion || token !== AUTH_TOKEN || S.task?.task_id !== taskId || S.screener !== screener) return;
   S.screeningEnabled = d.screening_enabled !== false;
-  syncScreeningNoticeElement('ftScreeningNotice');
+  syncScreeningNotices();
   const s1 = d.stage1, s2 = d.stage2, c = d.coding;
   $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
   $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
@@ -7009,35 +7016,18 @@ function screenTitle(article, score, tooltipId = 'scrTitleFull') {
   text.addEventListener('keydown', event => { if (event.key === 'Escape') tip.hidden = true; });
   return wrap;
 }
-function screeningParticipationNotice() {
-  /* R2：裁决员被负责人关闭筛选参与权时，筛选页常驻引导（非仅点保存才报错）。 */
-  if (S.screeningEnabled !== false) return null;
-  return el('div', {class: 'hint', role: 'status',
-    text: window.RFServerMessage?.('team.screening_not_enabled') ||
-      T('你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。')});
-}
-function syncScreeningNoticeElement(nodeId) {
-  /* R2：复筛页的常驻引导（与初筛动态节点同文案，均由 message_key 渲染）。 */
-  const node = $('#' + nodeId);
-  if (!node) return;
+function syncScreeningNotices() {
   const blocked = S.screeningEnabled === false;
-  node.hidden = !blocked;
-  node.textContent = blocked
+  const message = blocked
     ? (window.RFServerMessage?.('team.screening_not_enabled') ||
        T('你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。'))
     : '';
-}
-/* R2 修复：筛选参与权是属主可随时改动的动态开关。此前只有 enterApp/pickTask
-   会取 /progress，进入筛选/复筛页不再重取——裁决员在开关被打开后仍看到旧的
-   「无权限」引导（关闭后则相反，页面不提示却写不进去）。进入两个筛选页时
-   重取一次；读取失败保持上一次状态，绝不阻断页面。 */
-async function refreshScreeningState() {
-  if (!S.task) return;
-  try {
-    const d = await api(taskApi() + '/progress' + scrQ());
-    S.screeningEnabled = d.screening_enabled !== false;
-  } catch (_) { return; }
-  syncScreeningNoticeElement('ftScreeningNotice');
+  for (const id of ['scrScreeningNotice', 'ftScreeningNotice']) {
+    const notice = $('#' + id);
+    if (!notice) continue;
+    notice.hidden = !blocked;
+    notice.textContent = message;
+  }
 }
 let screenRenderVersion = 0;
 let screenSaving = null;
@@ -7050,10 +7040,9 @@ async function renderScreen() {
   $('#scrPos').textContent = '#' + (i < 0 ? S.articles.length : i + 1) + ' / ' + S.articles.length;
   const body = $('#scrBody');
   const screenLoadTicket = ++screenRenderVersion;
-  const screeningNotice = screeningParticipationNotice();
+  syncScreeningNotices();
   if (i < 0) {
     body.replaceChildren();
-    if (screeningNotice) body.append(screeningNotice);
     WorkflowControls.markDecisionClean('screen');
     $('#scrCard').classList.remove('ai-active');
     if (!S.articles.length) {
@@ -7085,7 +7074,6 @@ async function renderScreen() {
     r = {...r, ...item.article}; S.articles[i] = r;
     if (item.saved) S.decisions[itemKey] = {...item.saved, reason:item.saved.exclusion_reason || item.saved.reason || ''};
     body.replaceChildren();
-    if (screeningNotice) body.append(screeningNotice);
   } catch (error) { if(screenLoadTicket !== screenRenderVersion || renderTask !== S.taskVersion || renderScreener !== S.screener || !WorkflowControls.renderAllowed())return; body.replaceChildren(el('p', {role:'status',text:T(error.message)}), el('button', {class:'btn b-out',text:T('Retry / refresh'),onclick:()=>renderScreen()})); return; }
   finally { if (screenLoadTicket === screenRenderVersion) body.removeAttribute('aria-busy'); }
   const aiOn = S.al.mode === 'ai' && S.al.available;
@@ -7154,7 +7142,7 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
   if (!S.task) { body.append(el('div', { class: 'hint', text: T('请先在首页选择或创建任务。') })); return; }
   body.append(el('div', { class: 'hint', text: T('正在载入文献队列…') }));
   try {
-    await refreshScreeningState();
+    await refreshProgress({resetIndicators:false});
     if (ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
     S.al.mode = WorkflowControls.order() === 'ai' ? 'ai' : 'import';
     const d = await WorkflowControls.queue('screen');
@@ -7330,7 +7318,7 @@ async function loadFulltext({startPending = false} = {}) {
     const reopened = S.ftQueue.findIndex(article => article.zotero_key === reopenKey);
     const pending = S.ftQueue.findIndex(article => !article.completed && !S.ftDec[article.zotero_key]);
     S.ftIdx = reopened >= 0 ? reopened : Math.max(0, pending);
-    await refreshScreeningState();
+    await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     if (!S.ftQueue.length) {
       $('#ftDocTitle').textContent = T('当前范围没有初筛纳入的文献可供复筛。');
@@ -7349,7 +7337,7 @@ let ftRenderVersion = 0;
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   const ticket = ++ftRenderVersion;
-  syncScreeningNoticeElement('ftScreeningNotice');
+  syncScreeningNotices();
   const cur = curFt();
   const taskVersion = S.taskVersion, screener = S.screener;
   const current = () => ticket === ftRenderVersion && taskVersion === S.taskVersion &&

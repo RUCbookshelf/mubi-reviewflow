@@ -479,8 +479,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.assertRegex(index, r"setMemberScreening[\s\S]{0,600}mutateTeamMember")
         # 筛选页引导文案经 message_key 渲染；初筛 + 复筛页均常驻。
         self.assertIn("team.screening_not_enabled", index)
-        self.assertIn("ftScreeningNotice", index)
-        self.assertIn("syncScreeningNoticeElement('ftScreeningNotice')", index)
+        for notice in ("scrScreeningNotice", "ftScreeningNotice"):
+            self.assertIn(f'id="{notice}" role="status" hidden', index)
+        self.assertRegex(index, r"function syncScreeningNotices\(\)[\s\S]{0,400}scrScreeningNotice.*ftScreeningNotice")
         # 必须加载 R15 或之后的版本，防止浏览器继续使用未包含筛选开关的旧脚本。
         tokens = re.findall(
             r"""<script\b[^>]*\s+src=["']\./workflow_controls\.js\?v=(\d{8}-[^"']+)["']""",

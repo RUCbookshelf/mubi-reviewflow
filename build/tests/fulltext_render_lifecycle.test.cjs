@@ -36,7 +36,7 @@ function fixture() {
     S:{task:{task_id:'T'},taskVersion:1,screener:'alice',ftQueue:[a,b],ftIdx:0,ftDec:{}},
     scope:()=>c.S.task.task_id+'|'+c.S.screener, tickets:{fulltext:0}, items:{}, readOnlyKeys:{},
     api:url=>{const d=deferred(); calls.push({url,...d}); return d.promise;}, taskApi:()=>'/api/tasks/'+c.S.task.task_id,
-    $, el, T:x=>x, reasonSlideStart:new WeakMap(), syncScreeningNoticeElement(){}, DEC_LABEL:{}, DEC_KEY:{}, ftRenderVersion:0,
+    $, el, T:x=>x, reasonSlideStart:new WeakMap(), syncScreeningNotices(){}, DEC_LABEL:{}, DEC_KEY:{}, ftRenderVersion:0,
     curFt(){return c.S.ftQueue[c.S.ftIdx]||null;}};
   vm.createContext(c); vm.runInContext(itemSource+'\n'+renderSource,c);
   return {c, calls, errors, $, a, b};

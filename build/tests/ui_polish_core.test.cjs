@@ -106,7 +106,7 @@ test('fulltext and coding loaders use the target source memory, then prefer live
     const control={renderAllowed:()=>true,queue:async()=>({queue})},evidence={queue:async()=>({queue}),context:()=> 'personal'};
     const context={S,window:{WorkflowControls:control},WorkflowControls:control,WorkflowEvidence:evidence,fulltextLoadVersion:0,benchLoadVersion:0,benchRenderVersion:0,
       workspacePositionKey:()=> 'target-source',workspacePositions:new Map([['target-source',{key:'target-source-memory'}]]),$ :()=>({style:{},append(){},replaceChildren(){}}),
-      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshScreeningState:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
+      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshProgress:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
     vm.createContext(context);
     const source=kind==='fulltext'?between('async function loadFulltext(', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
     vm.runInContext(source,context);

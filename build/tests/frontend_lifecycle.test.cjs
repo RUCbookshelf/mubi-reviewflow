@@ -189,7 +189,10 @@ test('entering a task navigates before its progress request finishes', async () 
       context.S.task = task;
       return true;
     },
-    go: async page => pages.push(page),
+    go: async page => {
+      pages.push(page);
+      if (page === 'screen') await progress.promise;
+    },
     refreshProgress: () => {
       progressRequests++;
       return progress.promise;
@@ -205,11 +208,94 @@ test('entering a task navigates before its progress request finishes', async () 
     await settle();
     assert.deepEqual(pages.slice(), ['screen'], 'progress may finish after the destination opens');
     assert.deepEqual(selections, [{id:'target', silent:true}], 'task selection skips its duplicate request');
-    assert.equal(progressRequests, 1, 'the progress summary still starts');
+    assert.equal(progressRequests, 0, 'the screening loader owns the progress request');
     await context.go('import');
   } finally {
     progress.resolve();
     await clicked;
   }
   assert.deepEqual(pages, ['screen', 'import']);
+});
+
+
+function progressScene() {
+  const ids = ['barScreen', 'barFull', 'barCode', 'capScreen', 'capFull', 'capCode',
+    'cbSaveProg', 'scrScreeningNotice', 'ftScreeningNotice'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {style:{}, hidden:true, textContent:''}]));
+  const calls = [];
+  const ctx = {
+    S:{task:{task_id:'A'}, screener:'reviewer', screeningEnabled:true},
+    AUTH_TOKEN:'first',
+    $: selector => nodes[selector.slice(1)],
+    taskApi: () => '/api/tasks/' + ctx.S.task.task_id,
+    scrQ: () => '?screener=' + ctx.S.screener,
+    T: (text, ...args) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]),
+    api: path => {
+      const call = {path, ...deferred()};
+      calls.push(call);
+      return call.promise;
+    },
+  };
+  ctx.window = ctx;
+  const progressStart = html.indexOf('let progressVersion = 0;');
+  const progressEnd = html.indexOf("$('#densitySel').addEventListener", progressStart);
+  const oldNoticeStart = html.indexOf('function screeningParticipationNotice()');
+  const noticeStart = oldNoticeStart >= 0 ? oldNoticeStart : html.indexOf('function syncScreeningNotices()');
+  const noticeEnd = html.indexOf('let screenRenderVersion', noticeStart);
+  assert.ok(progressStart >= 0 && progressEnd > progressStart && noticeStart >= 0 && noticeEnd > noticeStart);
+  vm.runInNewContext(html.slice(progressStart, progressEnd) + html.slice(noticeStart, noticeEnd), ctx);
+  return {
+    ctx, nodes, calls,
+    enter: () => ctx.refreshScreeningState?.() ?? ctx.refreshProgress({resetIndicators:false}),
+  };
+}
+
+function progressData(enabled, screened = 3) {
+  return {
+    screening_enabled:enabled,
+    stage1:{total:4, screened, include:screened},
+    stage2:{total:0, screened:0, include:0},
+    coding:{total:0, coded:0},
+  };
+}
+
+test('screening progress from another task cannot repaint the current task', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  const previous = enter();
+  ctx.S.task = {task_id:'B'};
+  const current = ctx.refreshProgress();
+  assert.match(calls[1].path, /tasks\/B\/progress/);
+  calls[1].resolve(progressData(true));
+  await current;
+  calls[0].resolve(progressData(false, 1));
+  await previous;
+  assert.equal(ctx.S.screeningEnabled, true);
+  assert.equal(nodes.ftScreeningNotice.hidden, true);
+  assert.equal(nodes.barScreen.style.width, '75.0%');
+});
+
+test('screening entry and summary share the response order and both prompts', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  nodes.barScreen.style.width = '25.0%';
+  const older = enter();
+  assert.equal(nodes.barScreen.style.width, '25.0%');
+  const newer = ctx.refreshProgress();
+  calls[1].resolve(progressData(false));
+  await newer;
+  calls[0].resolve(progressData(true, 1));
+  await older;
+  assert.equal(ctx.S.screeningEnabled, false);
+  assert.equal(nodes.scrScreeningNotice.hidden, false);
+  assert.equal(nodes.ftScreeningNotice.hidden, false);
+  assert.equal(nodes.barScreen.style.width, '75.0%');
+});
+
+test('a previous login cannot repaint a screening prompt in the same task', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  const previous = enter();
+  ctx.AUTH_TOKEN = 'second';
+  calls[0].resolve(progressData(false));
+  await previous;
+  assert.equal(ctx.S.screeningEnabled, true);
+  assert.equal(nodes.ftScreeningNotice.hidden, true);
 });
