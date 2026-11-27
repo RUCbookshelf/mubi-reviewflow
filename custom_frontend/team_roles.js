@@ -3,7 +3,8 @@ window.teamMemberIdentity = function(member, ownerId) {
   const name=el('strong',{class:'team-name',text:member.username,translate:'no'});
   const identity=el('div',{class:'team-identity'},el('div',{class:'team-name-row'},name));
   const isOwner=member.user_id===ownerId;
-  const roles=new Set(member.roles||[]);
+  const businessRoles=member.business_role_config === undefined ? (member.roles||[]) : (member.business_role ? [member.business_role] : []);
+  const roles=new Set(businessRoles);
   if(isOwner)roles.add('owner');
   for(const role of roles){
     const label={owner:'Task owner',coder:'Coder',reconciler:'Adjudicator'}[role];

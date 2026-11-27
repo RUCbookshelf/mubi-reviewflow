@@ -39,6 +39,48 @@ test('replacing a PDF cancels the previous loading task',async()=>{
   const s=scene();await s.open();assert.equal(s.tasks[0].destroyed,false);await s.open();assert.equal(s.tasks[0].destroyed,true);assert.equal(s.tasks[1].destroyed,false);
 });
 
+test('saved PDF overlays provide one full-text button per highlight and retain focus on repaint', () => {
+  const document = { activeElement: null };
+  const layer = {
+    children: [],
+    set textContent(value) { this.children = []; document.activeElement = null; },
+    contains(element) { return this.children.includes(element); },
+    append(element) { this.children.push(element); },
+    querySelector(selector) {
+      return this.children.find(element => selector === `button[data-highlight-id="${element.dataset.highlightId}"]`);
+    },
+  };
+  document.createElement = tag => ({
+    tag, style: {}, dataset: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    focus() { document.activeElement = this; },
+  });
+  const page = { querySelector: () => layer };
+  const rows = [
+    { id: 7, page: 1, text: 'Two lines', rects: [[2, 3, 8, 5], [2, 5, 12, 7]] },
+    { id: 8, page: 1, text: 'No rectangle', rects: [] },
+  ];
+  const context = {
+    document, CSS: { escape: String }, T: value => value, FT_HL_HEX: {},
+    st: { viewer: { getPageView: () => ({ div: page }) }, vp1: { 1: { width: 100, height: 100 } } },
+    opt: { getRows: () => rows, keyboardHighlights: false },
+  };
+  vm.runInNewContext(source.slice(source.indexOf('  function paintOverlays'), source.indexOf('  function paintAll')), context);
+  context.paintOverlays(1);
+  assert.deepEqual(layer.children.map(element => element.tag), ['div', 'div']);
+
+  context.opt.keyboardHighlights = true;
+  context.paintOverlays(1);
+  assert.deepEqual(layer.children.map(element => element.tag), ['button', 'div']);
+  const firstButton = layer.children[0];
+  assert.equal(firstButton.dataset.highlightId, '7');
+  assert.match(firstButton.attributes['aria-label'], /Two lines/);
+  firstButton.focus();
+  context.paintOverlays(1);
+  assert.notEqual(layer.children[0], firstButton);
+  assert.equal(document.activeElement, layer.children[0]);
+});
+
 function readerScene(name) {
   const article = { zotero_key: 'K1' };
   const elements = new Map();
@@ -97,3 +139,86 @@ test('full-text annotations load when the selected paper has no PDF', async () =
   assert.deepEqual(scene.refreshes, ['highlights']);
   assert.equal(scene.elements.get('#pdfEmptyText').textContent, 'taskPackage.fulltext.recovery');
 });
+
+for (const [loader, rowsKey, pdfVersion] of [
+  ['loadHighlights', 'ftHl', 'ftPdfOpenVersion'],
+  ['loadBenchHighlights', 'cbHl', 'benchPdfOpenVersion'],
+]) {
+  test(`${loader} ignores older successes and failures for the same article`, async () => {
+    for (const rejects of [false, true]) {
+      const scene = highlightScene(loader, rowsKey);
+      const firstRead = scene.load();
+      const secondRead = scene.load();
+      scene.responses[1].resolve({ highlights: scene.latest });
+      await secondRead;
+      if (rejects) scene.responses[0].reject(Error('old read failed'));
+      else scene.responses[0].resolve({ highlights: [] });
+      await firstRead;
+      assert.equal(scene.context.S[rowsKey], scene.latest);
+      assert.deepEqual(scene.painted, [scene.latest]);
+      assert.equal(scene.list.length, loader === 'loadHighlights' ? 1 : 0);
+    }
+  });
+
+  test(`${loader} keeps the latest failure state when an earlier read succeeds`, async () => {
+    const scene = highlightScene(loader, rowsKey);
+    const firstRead = scene.load();
+    const secondRead = scene.load();
+    scene.responses[1].reject(Error('latest read failed'));
+    await secondRead;
+    scene.responses[0].resolve({ highlights: scene.latest });
+    await firstRead;
+    if (loader === 'loadHighlights') {
+      assert.match(scene.list[0].text, /latest read failed/);
+      assert.equal(scene.list.length, 1);
+      assert.deepEqual(scene.painted, []);
+    } else {
+      assert.equal(scene.painted.length, 1);
+      assert.equal(scene.painted[0].length, 0);
+    }
+  });
+
+  test(`${loader} drops a response after its reader scope changes`, async () => {
+    for (const invalidate of [
+      c => c[pdfVersion]++,
+      c => c.S.taskVersion++,
+      c => { c.S.screener = 'bob'; },
+      c => { c.AUTH_TOKEN = 'token-B'; },
+      c => { c.S.cbQueue[0] = { zotero_key: 'K2' }; },
+    ]) {
+      const scene = highlightScene(loader, rowsKey);
+      const started = scene.load();
+      invalidate(scene.context);
+      scene.responses[0].resolve({ highlights: scene.latest });
+      await started;
+      assert.deepEqual(scene.painted, []);
+      assert.deepEqual(scene.list, []);
+    }
+  });
+}
+
+function highlightScene(loader, rowsKey) {
+  const responses = [], painted = [], list = [];
+  const latest = [{ id: 1, page: 1, color: 'jade', text: 'Saved highlight' }];
+  const context = {
+    S: { taskVersion: 1, screener: 'alice', cbQueue: [{ zotero_key: 'K1' }], cbIdx: 0 },
+    AUTH_TOKEN: 'token-A', ftPdfOpenVersion: 0, benchPdfOpenVersion: 0,
+    ftHighlightLoadVersion: 0, benchHighlightLoadVersion: 0,
+    taskApi: () => '/api/tasks/A', scrQ: () => '', HL_LABEL: { jade: 'jade' },
+    T: text => text,
+    $: () => ({ set textContent(_) { list.length = 0; }, append: node => list.push(node) }),
+    el: (_tag, attributes) => attributes,
+    api: () => {
+      const response = deferred();
+      responses.push(response);
+      return response.promise;
+    },
+  };
+  context.curFt = () => context.S.cbQueue[context.S.cbIdx];
+  const stage = { paintAll: () => painted.push(context.S[rowsKey]) };
+  context.FtPdf = context.CbPdf = stage;
+  const start = html.indexOf(`async function ${loader}(`);
+  const end = html.indexOf('\n}', start) + 2;
+  vm.runInNewContext(`${html.slice(start, end)}\nthis.load = ${loader};`, context);
+  return { context, load: context.load, responses, painted, list, latest };
+}

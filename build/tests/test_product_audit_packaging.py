@@ -1,4 +1,4 @@
-"""The packaging cache reduction preserves importable source and offline repair."""
+"""Windows runtime staging retains product code and offline repair wheels."""
 import importlib.util
 from pathlib import Path
 import py_compile
@@ -39,3 +39,28 @@ def test_only_test_bytecode_with_source_is_pruned(tmp_path):
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert test_cache.is_file(), "Python must be able to regenerate the removed cache"
+
+
+def test_staging_removes_reviewed_dependency_suites_only(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "prune_runtime_bytecode.py"
+    app = tmp_path / "app"
+    packages = app / "runtime" / "Lib" / "site-packages"
+    packages.mkdir(parents=True)
+    (app / "runtime" / "python.exe").touch()
+    removed = [packages / name for name in (
+        "pandas/tests/io", "scipy/stats/tests", "sklearn/tests", "statsmodels/tests",
+    )]
+    retained = [packages / name for name in (
+        "scipy/special/tests", "statsmodels/tsa/tests", "example/tests",
+        "pandas/_testing", "scipy.libs", "pandas.dist-info",
+    )]
+    retained.append(app / "wheelhouse")
+    for path in removed + retained:
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "fixture.txt").write_bytes(b"staged content")
+
+    result = subprocess.run([sys.executable, "-B", str(script), str(app)],
+                            check=True, capture_output=True, text=True)
+
+    assert all(not path.exists() for path in removed), result.stdout
+    assert all((path / "fixture.txt").read_bytes() == b"staged content" for path in retained)

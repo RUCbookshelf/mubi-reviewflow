@@ -16,7 +16,7 @@ test('screening completion counts only decisions in the selected queue',async()=
   const nodes=Object.fromEntries(['#scrPos','#scrBody','#scrCard','#scrHist','#scrHistCounts'].map(id=>[id,new Element('div')]));
   const S={scrIdx:0,articles:[],decisions:{A:{decision:'include'},B:{decision:'exclude'}},screenEditingKey:null};
   const context={S,window:{},WorkflowControls:{markDecisionClean(){}},screenRenderVersion:0,
-    $:id=>nodes[id],el:(...args)=>new Element(...args),T:(s,...args)=>s.replace(/\{(\d+)\}/g,(_,i)=>args[i]),
+    $:id=>nodes[id] ?? (nodes[id]=new Element('div')),el:(...args)=>new Element(...args),T:(s,...args)=>s.replace(/\{(\d+)\}/g,(_,i)=>args[i]),
     DEC_KEY:{include:'inc',exclude:'exc'},DEC_LABEL:{include:'纳入',exclude:'排除'},
     nextUndecided:()=>-1,refreshProgress(){},go(){}};
   vm.runInNewContext(source,context);
@@ -112,4 +112,212 @@ test('keyword highlighting keeps missing-abstract feedback translatable and rese
     if(abstract){assert.equal(nodes.abstract.children[1].attrs.text,abstract);assert.equal(nodes.abstract.children[1].attrs.translate,'no');}
     else {assert.equal(nodes.abstract.children[0].attrs.text,'en:（无摘要）');assert.equal(nodes.abstract.children[0].attrs.translate,undefined);language='ko';context.restore(context.current);assert.equal(nodes.abstract.children[0].attrs.text,'ko:（无摘要）');}
   }
+});
+
+function typographyScene() {
+  const loads = [], choices = new Map(), styles = new Map();
+  const root = {
+    dataset: {},
+    removeAttribute: () => { delete root.dataset.rfFont; },
+    style: { setProperty: styles.set.bind(styles), removeProperty: styles.delete.bind(styles) },
+  };
+  const context = {
+    document: { documentElement: root, getElementById: () => null, addEventListener() {},
+      dispatchEvent() {}, fonts: { add() {} } },
+    localStorage: { getItem: choices.get.bind(choices), setItem: choices.set.bind(choices),
+      removeItem: choices.delete.bind(choices) },
+    MutationObserver: class { observe() {} },
+    CustomEvent: class {},
+    FontFace: class {
+      constructor(family) { this.family = family; }
+      load() {
+        const completion = deferred();
+        loads.push({ family: this.family, ...completion });
+        return completion.promise;
+      }
+    },
+  };
+  context.window = context;
+  vm.runInNewContext(fs.readFileSync(path.join(repo, 'custom_frontend/typography-settings.js'), 'utf8'), context);
+  return { typography: context.RFTypography, loads, choices, styles, root };
+}
+
+test('bundled typeface and fallback load together and commit together', async () => {
+  const s = typographyScene();
+  const selected = s.typography.select('inter');
+  assert.deepEqual(s.loads.map(load => load.family), ['RF Inter', 'RF Noto Sans SC']);
+  s.loads[0].resolve();
+  await settle();
+  assert.equal(s.typography.selected, 'default');
+  assert.equal(s.choices.size, 0);
+  s.loads[1].resolve();
+  await selected;
+  assert.equal(s.root.dataset.rfFont, 'inter');
+  assert.equal(s.choices.get('rf_typography_choice_v1'), 'inter');
+  assert.equal(s.styles.get('--rff-selected-family'), '"RF Inter", "RF Noto Sans SC", sans-serif');
+});
+
+test('failed or superseded fallback loading leaves the current choice intact', async () => {
+  for (const fails of [true, false]) {
+    const s = typographyScene();
+    const loading = s.typography.select('source-serif');
+    assert.equal(s.loads.length, 2);
+    if (fails) s.loads[1].reject(Error('missing fallback'));
+    else {
+      await s.typography.select('default');
+      s.loads[1].resolve();
+    }
+    s.loads[0].resolve();
+    await loading;
+    assert.equal(s.typography.selected, 'default');
+    assert.equal(s.root.dataset.rfFont, undefined);
+    assert.equal(s.choices.size, 0);
+  }
+});
+
+test('bundled font choices resolve to the files recorded in the font manifest', () => {
+  const { createHash } = require('node:crypto');
+  const assets = path.join(repo, 'custom_frontend/font-assets');
+  const manifest = JSON.parse(fs.readFileSync(path.join(assets, 'manifest.json'), 'utf8'));
+  const { typography } = typographyScene();
+  assert.equal(typography.fonts.length, manifest.length);
+  for (const font of typography.fonts) {
+    const entry = manifest.find(entry => entry.id === font.id);
+    assert.ok(entry, font.id);
+    assert.equal(font.file, entry.file, font.id);
+    assert.equal(font.fallback ?? null, entry.fallbackId, font.id);
+    const contents = fs.readFileSync(path.join(assets, entry.file));
+    assert.equal(contents.byteLength, entry.bytes, font.id);
+    assert.equal(createHash('sha256').update(contents).digest('hex'), entry.sha256, font.id);
+  }
+});
+
+
+test('entering a task navigates before its progress request finishes', async () => {
+  const progress = deferred();
+  const task = {task_id:'target', name:'Target task'};
+  const cards = [];
+  const pages = [];
+  const selections = [];
+  let progressRequests = 0;
+  const context = {
+    S:{tasks:[task], task:{task_id:'previous'}},
+    $: selector => selector === '#hubGrid' ? {append:card => cards.push(card)} : {checked:false},
+    el: (tag, attrs, ...children) => ({tag, attrs, children}),
+    T: text => text,
+    formatTaskDate: () => '',
+    pickTask: async (id, options) => {
+      selections.push({id, silent:options?.silent});
+      context.S.task = task;
+      return true;
+    },
+    go: async page => {
+      pages.push(page);
+      if (page === 'screen') await progress.promise;
+    },
+    refreshProgress: () => {
+      progressRequests++;
+      return progress.promise;
+    },
+  };
+  const start = html.indexOf('function renderHub()');
+  const end = html.indexOf('function taskPath', start);
+  vm.runInNewContext(html.slice(start, end), context);
+  context.renderHub();
+  const enter = cards[0].children.at(-1).children[0];
+  const clicked = enter.attrs.onclick();
+  try {
+    await settle();
+    assert.deepEqual(pages.slice(), ['screen'], 'progress may finish after the destination opens');
+    assert.deepEqual(selections, [{id:'target', silent:true}], 'task selection skips its duplicate request');
+    assert.equal(progressRequests, 0, 'the screening loader owns the progress request');
+    await context.go('import');
+  } finally {
+    progress.resolve();
+    await clicked;
+  }
+  assert.deepEqual(pages, ['screen', 'import']);
+});
+
+
+function progressScene() {
+  const ids = ['barScreen', 'barFull', 'barCode', 'capScreen', 'capFull', 'capCode',
+    'cbSaveProg', 'scrScreeningNotice', 'ftScreeningNotice'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {style:{}, hidden:true, textContent:''}]));
+  const calls = [];
+  const ctx = {
+    S:{task:{task_id:'A'}, screener:'reviewer', screeningEnabled:true},
+    AUTH_TOKEN:'first',
+    $: selector => nodes[selector.slice(1)],
+    taskApi: () => '/api/tasks/' + ctx.S.task.task_id,
+    scrQ: () => '?screener=' + ctx.S.screener,
+    T: (text, ...args) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]),
+    api: path => {
+      const call = {path, ...deferred()};
+      calls.push(call);
+      return call.promise;
+    },
+  };
+  ctx.window = ctx;
+  const progressStart = html.indexOf('let progressVersion = 0;');
+  const progressEnd = html.indexOf("$('#densitySel').addEventListener", progressStart);
+  const oldNoticeStart = html.indexOf('function screeningParticipationNotice()');
+  const noticeStart = oldNoticeStart >= 0 ? oldNoticeStart : html.indexOf('function syncScreeningNotices()');
+  const noticeEnd = html.indexOf('let screenRenderVersion', noticeStart);
+  assert.ok(progressStart >= 0 && progressEnd > progressStart && noticeStart >= 0 && noticeEnd > noticeStart);
+  vm.runInNewContext(html.slice(progressStart, progressEnd) + html.slice(noticeStart, noticeEnd), ctx);
+  return {
+    ctx, nodes, calls,
+    enter: () => ctx.refreshScreeningState?.() ?? ctx.refreshProgress({resetIndicators:false}),
+  };
+}
+
+function progressData(enabled, screened = 3) {
+  return {
+    screening_enabled:enabled,
+    stage1:{total:4, screened, include:screened},
+    stage2:{total:0, screened:0, include:0},
+    coding:{total:0, coded:0},
+  };
+}
+
+test('screening progress from another task cannot repaint the current task', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  const previous = enter();
+  ctx.S.task = {task_id:'B'};
+  const current = ctx.refreshProgress();
+  assert.match(calls[1].path, /tasks\/B\/progress/);
+  calls[1].resolve(progressData(true));
+  await current;
+  calls[0].resolve(progressData(false, 1));
+  await previous;
+  assert.equal(ctx.S.screeningEnabled, true);
+  assert.equal(nodes.ftScreeningNotice.hidden, true);
+  assert.equal(nodes.barScreen.style.width, '75.0%');
+});
+
+test('screening entry and summary share the response order and both prompts', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  nodes.barScreen.style.width = '25.0%';
+  const older = enter();
+  assert.equal(nodes.barScreen.style.width, '25.0%');
+  const newer = ctx.refreshProgress();
+  calls[1].resolve(progressData(false));
+  await newer;
+  calls[0].resolve(progressData(true, 1));
+  await older;
+  assert.equal(ctx.S.screeningEnabled, false);
+  assert.equal(nodes.scrScreeningNotice.hidden, false);
+  assert.equal(nodes.ftScreeningNotice.hidden, false);
+  assert.equal(nodes.barScreen.style.width, '75.0%');
+});
+
+test('a previous login cannot repaint a screening prompt in the same task', async () => {
+  const {ctx, nodes, calls, enter} = progressScene();
+  const previous = enter();
+  ctx.AUTH_TOKEN = 'second';
+  calls[0].resolve(progressData(false));
+  await previous;
+  assert.equal(ctx.S.screeningEnabled, true);
+  assert.equal(nodes.ftScreeningNotice.hidden, true);
 });

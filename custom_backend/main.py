@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Literal
 
 import asyncio
+import errno
 import json
 import hashlib
 import csv
@@ -45,7 +46,8 @@ import uuid
 import tempfile
 import threading
 import traceback
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -161,6 +163,7 @@ from custom_backend.security import (
     stem_of,
 )
 from custom_backend.security import SecurityHeadersMiddleware
+from coscreen.data_directory_lease import hold_data_directory
 
 logger = logging.getLogger("cobookshelf.api")
 
@@ -187,12 +190,19 @@ def _cors_origins() -> list[str]:
     return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
 
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    with hold_data_directory(DATA_DIR):
+        yield
+
+
 app = FastAPI(
     title="Co-Bookshelf API",
     version=current_version(),
     docs_url=None,
     redoc_url=None,
     openapi_url=None,  # 产品化：不对外暴露接口文档
+    lifespan=_app_lifespan,
 )
 
 app.add_middleware(
@@ -248,10 +258,8 @@ class TaskLockMiddleware:
     - **R6-S2 三轮（读排空 + 全局列表互斥）**：move 前有界排空在途**读**
       （读请求持 SQLite/文件句柄，Windows 上未排空即 move 会触发
       shutil.move 的 copytree+rmtree 回退半删）；全局 ``GET /api/tasks``
-      列表读（不在 /api/tasks/{id}/** 计数内，但会打开所有任务的
-      task.json）经 ``try_enter_list_read`` 与 deleting 标记**同临界区**
-      原子准入——删除进行中列表先等、准入后登记、DELETE 排空等待，
-      双向无「已过检查未计数」窗口。
+      列表按实际任务目录登记元数据和协作库读取。DELETE 只等待目标目录的
+      列表读取。任务创建仍通过 ``try_enter_list_read`` 保护全注册表查重与任务初始化。
     - **r6 #43（注释降级声明）**：``_list_readers``/``_precheck_readers``/
       ``_held``/``_deleting`` 均为**进程内**状态——多 worker（uvicorn
       ``--workers``>1 / 多实例）部署下，DELETE 落在 A worker 时看不到
@@ -276,9 +284,7 @@ class TaskLockMiddleware:
     # 删除进行中的规范 task_id（R6-S2）：置位期间中间件对该任务的一切
     # 请求（含 GET）回 409，move 完成或删除失败后清除。
     _deleting: set[str] = set()
-    # 在途的全局任务列表读数（R6-S2 三轮）：GET /api/tasks 不匹配
-    # /api/tasks/{id}/** 的中间件路径正则，但 list_tasks 会打开**所有**
-    # 任务的 task.json——DELETE 等目录扫描，权限和详情查询按单个任务排空。
+    # 任务创建会扫描全注册表。列表的文件读则按实际目录计数。
     _list_readers: int = 0
     _list_task_readers: dict[str, int] = {}
     _finished_deletes: int = 0
@@ -309,7 +315,7 @@ class TaskLockMiddleware:
             return entry[2] if entry else 0
 
     @classmethod
-    def read_inflight(cls, task_id: str) -> int:
+    def read_inflight(cls, task_id: str, *, directory_name: str | None = None) -> int:
         """该任务当前在本进程内的**在途读请求**数（总在途 − 写在途）。
 
         DELETE 不以读请求作为 409 依据（R6-S2），但 move 前必须等它排空
@@ -319,16 +325,15 @@ class TaskLockMiddleware:
         with cls._guard:
             entry = cls._held.get(task_id)
             request_readers = max(0, entry[0] - entry[2]) if entry else 0
-            return request_readers + cls._list_task_readers.get(task_id, 0)
+            directory_key = os.path.normcase(directory_name or task_id)
+            return request_readers + cls._list_task_readers.get(directory_key, 0)
 
     @classmethod
     def try_enter_list_read(cls) -> bool:
         """全局任务列表读的**准入**（R6-S2 三轮；与 deleting 同临界区原子判定）。
 
-        列表读（``GET /api/tasks``，出货前端每 30s 轮询）会打开所有任务的
-        task.json，且不在 ``/api/tasks/{id}/**`` 中间件计数内——评审三轮
-        实测：列表持 task.json 时 DELETE 照样触发 copytree+rmtree 半删。
-        准入规则（与 ``_begin_delete`` 同一把 ``_guard``，无竞态窗口）：
+        创建任务时的重名检查会打开各任务的 task.json。准入规则与
+        ``_begin_delete`` 使用同一把 ``_guard``：
 
         - 任一任务删除进行中 → 返回 False（调用方有界等待后重试，等待上限
           超过删除自身的排空超时 + 余量，删除失败/完成后标志即清）；
@@ -352,26 +357,38 @@ class TaskLockMiddleware:
             return cls._list_readers
 
     @classmethod
-    @contextmanager
-    def list_task_read(cls, task_id: str, finished_deletes: int):
+    def finished_deletes(cls) -> int:
         with cls._guard:
-            if task_id in cls._deleting or finished_deletes != cls._finished_deletes:
+            return cls._finished_deletes
+
+    @classmethod
+    @contextmanager
+    def list_task_read(cls, directory_name: str, finished_deletes: int):
+        directory_key = os.path.normcase(directory_name)
+        with cls._guard:
+            if cls._deleting or finished_deletes != cls._finished_deletes:
                 raise HTTPException(503, cls.LIST_DELETE_BUSY)
-            cls._list_task_readers[task_id] = cls._list_task_readers.get(task_id, 0) + 1
+            cls._list_task_readers[directory_key] = cls._list_task_readers.get(directory_key, 0) + 1
         try:
             yield
         finally:
             with cls._guard:
-                remaining = cls._list_task_readers[task_id] - 1
+                remaining = cls._list_task_readers[directory_key] - 1
                 if remaining:
-                    cls._list_task_readers[task_id] = remaining
+                    cls._list_task_readers[directory_key] = remaining
                 else:
-                    del cls._list_task_readers[task_id]
+                    del cls._list_task_readers[directory_key]
 
     @classmethod
-    def finished_deletes(cls) -> int:
-        with cls._guard:
-            return cls._finished_deletes
+    def wait_for_list_snapshot(cls) -> int:
+        deadline = time.monotonic() + cls.READ_DRAIN_TIMEOUT + 1.0
+        while True:
+            with cls._guard:
+                if not cls._deleting:
+                    return cls._finished_deletes
+            if time.monotonic() >= deadline:
+                raise HTTPException(503, cls.LIST_DELETE_BUSY)
+            time.sleep(0.02)
 
     @classmethod
     def check_list_after_projection(cls, finished_deletes: int) -> None:
@@ -1779,6 +1796,52 @@ def _task_or_404(task_id: str) -> tasks_mod.TaskInfo:
     return info
 
 
+def _guard_missing_screening_library(info: tasks_mod.TaskInfo, screener: str, slug: str) -> None:
+    """Require the original library when independent task records establish its identity."""
+    from contextlib import closing
+
+    from coscreen.team_terminal_registry import (
+        TerminalRegistryPayloadInvalid,
+        TerminalRegistryUnavailable,
+        active_source_on,
+        read_task_discovery_header_on,
+    )
+
+    store = _collaboration_store(info)
+    try:
+        owner = collaboration_mod.get_owner(store, task_id=info.task_id)
+        if owner is None:
+            return
+        owner_id = owner["owner_user_id"]
+        is_owner = tasks_mod.slugify_screener(owner["owner_username"]).casefold() == slug.casefold()
+        account = None if is_owner else auth.get_user(screener)
+        with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            recorded = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_task_protocol'"
+            ).fetchone()
+            header = read_task_discovery_header_on(conn, task_id=info.task_id) if recorded else None
+            if header is not None and header.binding.owner_user_id != owner_id:
+                raise collaboration_mod.OwnerUnavailableError("protocol and task owner disagree")
+            registered = header is not None and (is_owner or (
+                account is not None and active_source_on(
+                    conn, task_instance_id=header.binding.task_instance_id,
+                    source_user_id=account["id"]) is not None))
+        if not registered and not (is_owner and collaboration_mod.has_non_owner_grants(
+                store, task_id=info.task_id, owner_user_id=owner_id)):
+            return
+    except collaboration_mod.CollaborationStoreCorruptError:
+        raise
+    except (collaboration_mod.OwnerUnavailableError, TerminalRegistryPayloadInvalid,
+            TerminalRegistryUnavailable) as exc:
+        raise HTTPException(503, "任务属主状态暂时无法确认，请稍后重试。") from exc
+    raise HTTPException(503, {
+        "error_code": "screening_library_missing",
+        "message": "资料库缺失。请恢复原库后重试。",
+    })
+
+
 def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True) -> Path:
     """筛选员 -> ``{task_dir}/{slug}.db``（懒建库；路径白名单校验）。
 
@@ -1813,6 +1876,8 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
                       "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     if ensure:
         try:
+            if not db.exists():
+                _guard_missing_screening_library(info, screener, slug)
             db_mod.init_db(db)  # 幂等：确保表齐全（首次使用即建库）
         except sqlite3.ProgrammingError:
             raise  # 调用写法缺陷不伪装成库不可用（tables_api 复审 #05 先例）
@@ -2548,8 +2613,8 @@ def _readonly_roster_usernames(user_ids: list[int]) -> dict[int, str]:
         return {}
 
 
-def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
-    """Display-only roster/status; never feed these five states into access gates."""
+def _capture_task_roster_snapshot(info: tasks_mod.TaskInfo) -> tuple[str, list[dict]]:
+    """Read task-owned data and classify storage failures for display."""
     try:
         status, participants = _read_task_roster_snapshot(info)
     except sqlite3.ProgrammingError:
@@ -2560,13 +2625,22 @@ def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
         status = ("unknown" if "no such column" in message
                   or "no such table" in message else "unavailable")
         logger.warning("roster snapshot storage failure (%s)", status)
-        return {"active_screeners_status": status}
+        return status, []
     except OSError:
         logger.warning("roster snapshot filesystem unavailable")
-        return {"active_screeners_status": "unavailable"}
+        return "unavailable", []
+    if status in ("unknown", "unavailable"):
+        logger.warning("roster snapshot is %s", status)
+    return status, participants
+
+
+def _task_roster_projection(
+    info: tasks_mod.TaskInfo, *, snapshot: tuple[str, list[dict]] | None = None,
+) -> dict:
+    """Display-only roster/status; never feed these five states into access gates."""
+    status, participants = (_capture_task_roster_snapshot(info)
+                            if snapshot is None else snapshot)
     if status != "available":
-        if status in ("unknown", "unavailable"):
-            logger.warning("roster snapshot is %s", status)
         return {"active_screeners_status": status}
     usernames = _readonly_roster_usernames([
         entry["user_id"] for entry in participants])
@@ -2586,15 +2660,13 @@ def _task_roster_projection(info: tasks_mod.TaskInfo) -> dict:
     return {"active_screeners_status": "available", "active_screeners": projected}
 
 
-def _task_payload(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> dict:
-    """任务列表行。``degraded`` 缺省取 task.json 损坏标记；协作库永久损坏的
-    任务由列表调用方显式置 True（r6 #30：修复前 payload degraded=false，用户
-    看不到任何"待修复"提示）。
+def _task_payload_fields(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> dict:
+    """Capture the task-owned fields shared by listing and mutation responses.
 
-    展示投影新增 ``active_screeners_status``；仅 available 附当前团队全员
-    ``active_screeners``。``screeners``（三源登记兼容名单）合同不变。
+    The caller overrides the task.json degradation flag if the collaboration
+    database is corrupt. The account-backed roster is projected separately.
     """
-    payload = {
+    return {
         "task_id": info.task_id,
         "name": info.display_name,
         "description": info.description,
@@ -2604,6 +2676,10 @@ def _task_payload(info: tasks_mod.TaskInfo, *, degraded: bool | None = None) -> 
         "archived": info.archived,
         "degraded": info.degraded if degraded is None else degraded,
     }
+
+
+def _task_payload(info: tasks_mod.TaskInfo) -> dict:
+    payload = _task_payload_fields(info)
     payload.update(_task_roster_projection(info))
     return payload
 
@@ -2614,25 +2690,20 @@ def list_all_tasks(
     include_archived: bool = False,
     user: dict = Depends(require_user),
 ) -> dict:
-    # The registry scan reads every task.json. Protect the scan from directory
-    # moves, then release the global reader before opening any SQLite database.
-    deadline = time.monotonic() + TaskLockMiddleware.READ_DRAIN_TIMEOUT + 1.0
-    while not TaskLockMiddleware.try_enter_list_read():
-        if time.monotonic() >= deadline:
-            raise HTTPException(503, TaskLockMiddleware.LIST_DELETE_BUSY)
-        time.sleep(0.02)
-    try:
-        finished_deletes = TaskLockMiddleware.finished_deletes()
-        infos = tasks_mod.list_tasks(DATA_DIR, include_archived=include_archived)
-    finally:
-        TaskLockMiddleware.exit_list_read()
+    finished_deletes = TaskLockMiddleware.wait_for_list_snapshot()
+    infos = tasks_mod.list_tasks(
+        DATA_DIR,
+        include_archived=include_archived,
+        task_read_guard=lambda directory: TaskLockMiddleware.list_task_read(
+            directory.name, finished_deletes),
+    )
 
     rows = []
     for info in infos:
-        # The visibility check and roster projection can both open databases.
-        with TaskLockMiddleware.list_task_read(info.task_id, finished_deletes):
+        # Protect task-owned files while checking visibility and capturing the row.
+        with TaskLockMiddleware.list_task_read(info.dir.name, finished_deletes):
             try:
-                visible = _task_visible_to(info, user)
+                visible = _task_visible_to(info, user, for_listing=True)
                 degraded = info.degraded
             except collaboration_mod.OwnerUnavailableError as exc:
                 # In desktop mode, show a repairable entry to likely participants.
@@ -2640,8 +2711,14 @@ def list_all_tasks(
                            and not _server_mode()
                            and _probable_task_participant(info, user))
                 degraded = True
-            if visible:
-                rows.append(_task_payload(info, degraded=degraded))
+            if not visible:
+                continue
+            payload = _task_payload_fields(info, degraded=degraded)
+            roster = _capture_task_roster_snapshot(info)
+        # Resolving display names only opens the account database. At this point
+        # deletion can proceed without risking further reads of the moved task.
+        payload.update(_task_roster_projection(info, snapshot=roster))
+        rows.append(payload)
     # Preserve the existing retry response when a directory move can have
     # invalidated any row assembled before it.
     TaskLockMiddleware.check_list_after_projection(finished_deletes)
@@ -2651,7 +2728,11 @@ def list_all_tasks(
 
 
 @app.post("/api/tasks", status_code=201)
-def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
+def create_task(
+    body: TaskCreateIn,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_user),
+) -> dict:
     # R6-C1（复审收口：create_task 口）：保留名 'collaboration' 撞协作库文件名
     # （slug 同名 collaboration.db），撞名账号一旦成为属主会把整套筛选表灌进
     # 协作库（实测 2→50 张表）并使成员请求 500——与 invite/roles 同文案拒绝。
@@ -2700,9 +2781,9 @@ def create_task(body: TaskCreateIn, user: dict = Depends(require_user)) -> dict:
         raise _bad(str(exc), 409) from exc
     finally:
         TaskLockMiddleware.exit_list_read()
-    # F2 触点之一：建任务出口惰性清扫回收站（结果只进日志，响应形状不变）。
-    _sweep_trash_logged()
-    return _task_payload(info)
+    payload = _task_payload(info)
+    background_tasks.add_task(_sweep_trash_logged)
+    return payload
 
 
 def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
@@ -3033,7 +3114,7 @@ def _probable_task_participant(info: tasks_mod.TaskInfo, user: dict) -> bool:
     return is_within(slug_db, info.dir) and slug_db.is_file()
 
 
-def _task_visible_to(info: tasks_mod.TaskInfo, user: dict) -> bool:
+def _task_visible_to(info: tasks_mod.TaskInfo, user: dict, *, for_listing: bool = False) -> bool:
     """任务对当前用户是否可见：属主/协作者可见，legacy 无属主任务保持可见。
 
     desktop 模式下 legacy 任务维持历史可见性（单机安装的向后兼容，有意
@@ -3045,12 +3126,18 @@ def _task_visible_to(info: tasks_mod.TaskInfo, user: dict) -> bool:
         path = _collaboration_store(info)
     except HTTPException:
         return False
-    owner = collaboration_mod.get_owner(path, task_id=info.task_id)
-    if owner is None:
-        return not _server_mode()
-    return (owner["owner_user_id"] == user["user_id"]
-            or collaboration_mod.is_participant(path, user["user_id"],
-                                                task_id=info.task_id))
+    if for_listing:
+        participation = collaboration_mod.read_task_participation(
+            path, user["user_id"], task_id=info.task_id
+        )
+    else:
+        owner = collaboration_mod.get_owner(path, task_id=info.task_id)
+        participation = None
+        if owner is not None:
+            participation = (owner["owner_user_id"] == user["user_id"]
+                             or collaboration_mod.is_participant(path, user["user_id"],
+                                                                 task_id=info.task_id))
+    return not _server_mode() if participation is None else participation
 
 
 def _require_task_owner(task_id: str, user: dict) -> tasks_mod.TaskInfo:
@@ -3113,8 +3200,27 @@ def collaboration_roles(task_id: str, user: dict = Depends(require_user)) -> dic
         path, actor_user_id=user["user_id"], task_id=info.task_id)}
 
 
+def _repair_legacy_team_registration(info, user) -> dict | None:
+    from custom_backend.team_screening_write import prepare_legacy_team_registration
+    from custom_backend.team_source_lifecycle import verify_repaired_team_protocol
+
+    try:
+        prepared = prepare_legacy_team_registration(app.state.review_workflow, info, user)
+        if (prepared is not None and not prepared["unverified_participants"]
+                and not prepared["unconfigured_participants"]
+                and not prepared["unverified_screeners"]):
+            verified = verify_repaired_team_protocol(app.state.review_workflow, info, user)
+            prepared["coverage_state"] = verified["coverage_state"]
+        return prepared
+    except HTTPException:
+        raise
+    except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+        raise _team_management_http_error(exc) from exc
+
+
 @app.post("/api/tasks/{task_id}/collaboration/repair")
-def collaboration_repair_store(task_id: str, user: dict = Depends(require_user)) -> dict:
+def collaboration_repair_store(task_id: str, user: dict = Depends(require_user),
+                               legacy_registration: bool = False) -> dict:
     """受支持的修库动作（R6-C4/#30）：把**永久损坏**的 collaboration.db 原地
     改名隔离（collaboration.db.corrupt-{时间戳}，备份保留、不删除任何数据），
     任务随即可按 legacy 口径继续管理——desktop 模式立即可见可管理；server
@@ -3122,17 +3228,26 @@ def collaboration_repair_store(task_id: str, user: dict = Depends(require_user))
 
     授权：协作库不可读时无法核验属主/角色，以参与证据代替
     （_probable_task_participant：task.json 筛选员登记或任务目录内个人库）。
-    库未损坏/任务未启用协作时 409（无可修复对象）。"""
+    未登记的旧团队由负责人原地修复协议登记。legacy_registration=true 只允许该动作。"""
+    if legacy_registration:
+        info, _ = _collaboration_owner_store(task_id, user, desktop_team_ok=True)
+        if _task_is_team(info) and (prepared := _repair_legacy_team_registration(info, user)) is not None:
+            return prepared
+        raise HTTPException(409, "此任务无待维修的旧团队登记。")
     info = _task_or_404(task_id)
     store = _collaboration_store(info)
     corrupt = False
     try:
-        collaboration_mod.get_owner(store, task_id=info.task_id)
+        owner = collaboration_mod.get_owner(store, task_id=info.task_id)
     except collaboration_mod.CollaborationStoreCorruptError:
         corrupt = True
     except collaboration_mod.OwnerUnavailableError:
         raise  # 全局处理器：503 重试语义（锁/暂时读失败）
     if not corrupt:
+        if owner is not None and _task_is_team(info):
+            prepared = _repair_legacy_team_registration(info, user)
+            if prepared is not None:
+                return prepared
         raise HTTPException(409, "协作权限库未损坏（或任务未启用协作），无需修复。")
     if not _probable_task_participant(info, user):
         raise HTTPException(403, "仅任务参与者可执行协作库修复。")
@@ -3202,12 +3317,12 @@ def collaboration_rebind_owner(task_id: str, body: CollaborationRebindIn,
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         tasks_mod.register_screener(info.task_id, user["username"], DATA_DIR)
-        # P18：repair/rebind 链的显式准备与登记——rebind 重建的协作库是全新
-        # 库，登记 creation_path="trusted_new_task"（与 create_task 同款）；
-        # 此时 owner 尚未选业务角色也能用（登记不依赖业务角色）。失败不回滚
-        # 已完成的属主登记（rebind 语义已成立），仅如实记日志。
+        # 重建协作库后既有任务的历史仍待核实。以旧库流程登记可核实来源；
+        # 登记暂不可用时保留已恢复的管理权。
         try:
-            _register_fresh_team_protocol(info, user)
+            from custom_backend.team_screening_write import prepare_legacy_team_registration
+
+            prepare_legacy_team_registration(app.state.review_workflow, info, user)
         except Exception as exc:  # noqa: BLE001 - 登记失败不撤销已成立 rebind
             logger.warning("rebind team protocol registration deferred: "
                            "task=%s actor=%s: %s", info.task_id,
@@ -3700,13 +3815,12 @@ def _ensure_owner_team_storage(info, user) -> bool:
 
 
 def _register_fresh_team_protocol(info, user) -> dict:
-    """创建/rebind 的显式准备与登记（P18 需求 2：fresh 可信来源标记）。
+    """为新建任务显式准备存储并登记可信来源（P18 需求 2）。
 
     在 collab 上装 F2 registry+receipts+F1 facts（P14 显式 prepare），随后以
     借用写连接登记 protocol 行（``creation_path="trusted_new_task"`` →
-    coverage_state=new_covered）。owner_library_id 取 owner 个人库的真实
-    ledger 身份（库已存在时），缺省回退确定性 uid 十六进制（与成员库登记
-    约定一致）。幂等：已有同绑定 protocol 行原样保留（不换 instance）。
+    coverage_state=new_covered）。owner_library_id 取新任务负责人个人库的
+    真实 ledger 身份。幂等：已有同绑定 protocol 行原样保留（不换 instance）。
     """
     import sqlite3 as _sqlite3
     from contextlib import closing as _closing
@@ -3726,9 +3840,8 @@ def _register_fresh_team_protocol(info, user) -> dict:
     # 且账本已装库不覆写）。读取失败如实上抛（登记失败交调用方记日志不回滚）。
     # 包 main503-r2：两段存储访问整体收口 sqlite3.DatabaseError -> typed 503
     # 标准词条（连接级与语句级坏库/锁忙同族；坏库 connect 常成功、首条语句
-    # 才抛「file is not a database」）。两调用点均 ``except Exception`` 记日志
-    # 继续——「登记失败不阻塞创建/rebind」语义不变；ValueError（身份缺失）
-    # 不属本捕获面，原样上抛。
+    # 才抛「file is not a database」）。创建入口记录失败后可继续；
+    # ValueError（身份缺失）不属本捕获面，原样上抛。
     try:
         if not owner_db.is_file():
             from coscreen import db as _cdb
@@ -4054,15 +4167,31 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
             # team-progress 读变成 503（标记写入可在下次属主请求重试）。
             logger.warning("Screening backfill deferred for task %s (store busy)", info.task_id)
     screening_flags = collaboration_mod.list_screening_flags(store, task_id=info.task_id)
+    team = _task_is_team(info)
+    business_roles = {}
+    repair = None
+    if team:
+        from custom_backend.team_screening_write import team_panel_configuration
+
+        try:
+            business_roles, repair = team_panel_configuration(
+                store, info.task_id, include_repair=can_manage)
+        except (RuntimeError, OSError, sqlite3.DatabaseError) as exc:
+            raise _team_management_http_error(exc) from exc
     # P24 需求 3（team-progress 当前补充）：窄活动名单投影与历史口径并存——
     # ``members``/``grants`` 等历史身份视图字节不变（历史身份/raw 导出不全局
     # 删），新增键只给"当前在册"窄投影（与任务卡 active_screeners 同源同形；
     # 读取失败按 _task_roster_projection 的省略键口径，绝不伪装空名单）。
     roster_projection = _task_roster_projection(info)
-    return {"members": [{**member, "user_id": user_ids[member["username"]],
-                         "roles": sorted({g['role'] for g in grants if g['user_id'] == user_ids[member["username"]]}),
-                         "screening_enabled": screening_flags.get(user_ids[member["username"]], True)}
-                        for member in members],
+    for member in members:
+        uid = user_ids[member["username"]]
+        member.update(user_id=uid, roles=sorted({g['role'] for g in grants if g['user_id'] == uid}),
+                      screening_enabled=screening_flags.get(uid, True))
+        if uid in business_roles:
+            role = business_roles[uid]
+            member.update(business_role=role["role"], business_role_config=role["config"],
+                          business_screening_enabled=role["screening_enabled"])
+    return {"members": members, "team": team, "legacy_registration": repair,
             "can_manage": can_manage, "owner_user_id": owner["owner_user_id"],
             "grants": grants if can_manage else [],
             **roster_projection}
@@ -4395,10 +4524,10 @@ def update_task(
 
 
 def _sweep_trash_logged() -> None:
-    """F2 触点式惰性清扫回收站：结果只进服务端日志，**绝不扩触点响应**、
-    绝不因清扫异常让触点请求 500。触点 = 任务删除（普通+purge 两种成功）、
-    GET /api/tasks、POST /api/tasks（无定时无后台，与整包 60 分钟清扫同一
-    模式；TTL 口径见 tasks_mod.sweep_trash / REVIEWFLOW_TRASH_TTL_DAYS）。"""
+    """在任务列表、创建和删除成功响应发出后清扫过期回收站条目。
+
+    清扫结果与异常只进入服务端日志。保留时长由 tasks_mod.sweep_trash 管理。
+    """
     try:
         result = tasks_mod.sweep_trash(DATA_DIR)
     except Exception:  # noqa: BLE001  清扫绝不阻断业务触点
@@ -4445,6 +4574,7 @@ def _purge_confirm_mismatch_error(info: tasks_mod.TaskInfo,
 @app.delete("/api/tasks/{task_id}")
 def delete_task(
     task_id: str,
+    background_tasks: BackgroundTasks,
     purge: bool = False,
     confirm: str | None = None,
     user: dict = Depends(require_user),
@@ -4477,7 +4607,8 @@ def delete_task(
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
         deadline = time.monotonic() + TaskLockMiddleware.READ_DRAIN_TIMEOUT
-        while (TaskLockMiddleware.read_inflight(info.task_id) > 0
+        directory_name = TaskLockMiddleware._url_task_key(task_id)
+        while (TaskLockMiddleware.read_inflight(info.task_id, directory_name=directory_name) > 0
                or TaskLockMiddleware.list_readers() > 0
                # L-01：取锁前可见性预检（URL 键计数，按任务别名族归一）在途
                # 时不得 move——预检段的 task.json/collaboration.db 句柄未释放
@@ -4485,8 +4616,8 @@ def delete_task(
                # （r9 复审：整表等空会让无关任务的慢预检把本任务 DELETE
                # 拖满 5s 超时 409）。
                or TaskLockMiddleware.precheck_readers_for(info.task_id) > 0):
-            # 排空对象含全局任务列表读（R6-S2 三轮：列表持 task.json 时
-            # move 同样半删）；排不空 → 受控 409，任务原样保留。
+            # 本任务的列表读和创建任务的注册表扫描也必须排空。
+            # 排不空时返回受控 409，并保留原目录。
             if time.monotonic() >= deadline:
                 raise _bad("任务或任务列表仍有读取请求未完成，请稍后重试删除。", 409)
             time.sleep(0.02)
@@ -4518,11 +4649,22 @@ def delete_task(
         else:
             try:
                 trash_path = tasks_mod.delete_task(task_id, DATA_DIR)
+            except OSError as exc:
+                cross_volume = exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17
+                if cross_volume:
+                    key = "tasks.trash_cross_volume"
+                    message = "任务仍在原处。任务与回收站必须位于同一文件系统，请调整存储位置。"
+                else:
+                    key = "tasks.trash_move_failed"
+                    message = "任务仍在原处。请检查任务占用和回收站访问权限后重试。"
+                raise HTTPException(409, {"error_code": key.rsplit(".", 1)[-1],
+                                          "message_key": key, "params": {},
+                                          "detail": message, "message": message}) from exc
             except ValueError as exc:
                 raise _bad(str(exc), 409) from exc
     finally:
         TaskLockMiddleware._end_delete(info.task_id)
-    _sweep_trash_logged()
+    background_tasks.add_task(_sweep_trash_logged)
     if purge:
         return {"deleted": True, "purged": True}
     return {"deleted": True, "trash": trash_path.name}
@@ -4551,6 +4693,7 @@ def list_articles(
                     sync_shared_articles(
                         info.dir, owner_username=owner["owner_username"],
                         member_username=user["username"],
+                        initialize_member=lambda: _screener_db(info, user["username"]),
                     )
                 except ReservedScreenerCollisionError:
                     # r6 #29：升级前已存在的撞名授权成员收敛为 409 撞名改名指引
@@ -8733,15 +8876,18 @@ def fulltext_pdf(task_id: str, zotero_key: str, screener: str | None = None,
     meta = get_fulltext(db, zotero_key)
     if meta is None:
         raise _bad("该文献尚未上传 PDF。", 404)
-    resolved = Path(meta.path).resolve()
+    task_root = info.dir.resolve()
+    stored_path = Path(meta.path)
+    resolved = stored_path.resolve() if stored_path.is_absolute() else tasks_mod.resolve_fulltext_raw(
+        meta.path, db, DATA_DIR, allowed_roots=(task_root,))
     # 终审 #39 r3：全文读取合法根收窄为**仅任务目录**（与 task_package 导出侧
     # 同口径）。旧口径还接受共享平铺池 {data_dir}/pdfs——自造/恶意导入库行
     # 可把行 path 指向池内他人文件，借本端点逐字节读出（r3 实测复现）。
     # 现行写入端（upload/pdf_fetch）都落在 info.dir/pdfs，正常文献不受影响；
     # 存量未迁移平铺池行将得到 404（先迁移到任务目录即恢复，契约已披露）。
-    if not is_within(resolved, info.dir.resolve()):
+    if resolved is None or not is_within(resolved, task_root):
         raise _bad("PDF 文件不存在或已移动。", 404)
-    data = load_pdf_bytes(meta)
+    data = load_pdf_bytes(replace(meta, path=str(resolved)))
     if data is None:
         raise _bad("PDF 文件不存在或已移动。", 404)
     # U5-P6：inline PDF 的文件名同样走「ASCII 回退 + 百分号编码 UTF-8」双写
@@ -9519,7 +9665,8 @@ register_criteria_panel_routes(app, require_user, _task_or_404, _task_visible_to
 from custom_backend.task_package_api import register_task_package_routes
 register_task_package_routes(app, require_user, _task_or_404, _task_visible_to,
                              _server_mode, DATA_DIR, _UPLOAD_SIZE_RULES,
-                             _prepare_invited_member_storage=_prepare_invited_member_storage)
+                             _prepare_invited_member_storage=_prepare_invited_member_storage,
+                             task_lock=app.state.review_workflow.lock)
 
 # 2.1.5 W7：表生成（Table 1 / SoF）——只读装配 + 文件流导出；纳入过滤/字段
 # 勾选/排序与 docx 排版在本模块，编码值单一事实源 = coscreen.export.coding_matrix_table。
@@ -9883,10 +10030,11 @@ def _grade_levels(body: 'GradeAssessmentIn') -> tuple[dict, dict | None]:
 
 
 def _grade_latest_rob_counts(db: Path, comparison: str, outcome: str,
-                             timepoint: str) -> dict | None:
+                             timepoint: str, selected_study_ids: set[str]) -> dict | None:
     """按研究聚合 RoB overall（每研究取最新一条判定）→ overall_counts；无数据 None。"""
     rows = [row for row in analysis_mod.list_rob(db, outcome=outcome)
-            if row['timepoint'] == timepoint and row['comparison'] in ('', comparison)]
+            if row['timepoint'] == timepoint and row['comparison'] in ('', comparison)
+            and row['study_id'] in selected_study_ids]
     if not rows:
         return None
     latest: dict[str, dict] = {}
@@ -9964,14 +10112,29 @@ def grade_auto_suggest(task_id: str,
         publication_bias = None
     heterogeneity = {"i2_percent": synthesis["i2_percent"], "tau2": synthesis.get("tau2"),
                      "q_p": synthesis.get("q_p")}
+    selected_study_ids = set(synthesis['study_ids'])
+    rob_assessment = _grade_latest_rob_counts(db, comparison, outcome, timepoint,
+                                              selected_study_ids)
     try:
         suggestion = grade_assessor.assess_grade(
             initial_design=initial_design,
-            rob_assessment=_grade_latest_rob_counts(db, comparison, outcome, timepoint),
+            rob_assessment=rob_assessment,
             heterogeneity=heterogeneity, imprecision=imprecision,
             publication_bias=publication_bias)
     except ValueError as exc:
         raise _bad(exc) from exc
+    rated = sum(rob_assessment['overall_counts'].values()) if rob_assessment else 0
+    unrated = len(selected_study_ids) - rated
+    suggestion['signal_sources']['rob'].update({
+        'n_selected_studies': len(selected_study_ids),
+        'n_rated_studies': rated,
+        'n_unrated_studies': unrated,
+        'coverage_complete': unrated == 0,
+    })
+    if unrated:
+        suggestion['warnings'].append(
+            f"偏倚风险评价仅覆盖 {rated}/{len(selected_study_ids)} 项已选研究；"
+            "未评价研究未计入建议，请人工确认。")
     suggestion["synthesis"] = {
         "comparison": comparison, "outcome": outcome, "timepoint": timepoint,
         "measure": measure, "model": model, "ci_method": synthesis["ci_method"],
@@ -11184,7 +11347,10 @@ async def living_review_check_now(task_id: str,
     match_database = (None if payload.strategy_id is not None
                       else (requested_source or "pubmed"))
     conn = _living_review_library(info)
+    cursor_revision = None
     try:
+        # Both the strategy and its revision must come from the same snapshot.
+        conn.execute("BEGIN")
         record = search_strategy_core.resolve_check_target(
             conn, strategy_id=payload.strategy_id,
             query_text=payload.query_string or "",
@@ -11203,6 +11369,10 @@ async def living_review_check_now(task_id: str,
                     })
                 raise _bad("请先保存 PubMed 检索式（save-search）或在请求中提供 query_string。", 400)
             record = search_strategy_core.get_strategy(conn, fallback["strategy_id"])
+        if record is not None:
+            cursor_revision = search_strategy_core.read_cursor_revision(
+                conn, int(record["id"]))
+        conn.commit()
     except search_strategy_core.SearchStrategyError as exc:
         raise HTTPException(404, {
             "error_code": exc.code,
@@ -11223,7 +11393,11 @@ async def living_review_check_now(task_id: str,
                 "message_key": "living_review.source_conflict",
                 "params": {"source": requested_source, "database": database},
             })
-        query = query or str(record.get("query_text") or "").strip()
+        saved_query = str(record.get("query_text") or "").strip()
+        query = query or saved_query
+        if query != saved_query:
+            # 临时检索可借用条目的数据库，不能借用或推进条目的断点。
+            record = None
     if database == "eric":
         # 2.1.5 W4：ERIC 走 ID 差集（无日期窗口），不进入下方 PubMed 日期校验。
         return await _eric_check_now(app, info, record, payload, user, query,
@@ -11325,10 +11499,12 @@ async def living_review_check_now(task_id: str,
     # executed_at）：只在本次拉取可信且未截断时推进——截断/插件失败/导入
     # 管线异常都在上方提前返回，不会走到这里。
     conn = _living_review_library(info)
+    cursor_advanced = None
     try:
         if record is not None:
-            search_strategy_core.record_check(
-                conn, int(record["id"]), fetched=len(articles), now=when)
+            cursor_advanced = search_strategy_core.record_check(
+                conn, int(record["id"]), fetched=len(articles), now=when,
+                expected_revision=cursor_revision)
         search_records = search_strategy_core.compat_records(conn)
     finally:
         conn.close()
@@ -11346,6 +11522,7 @@ async def living_review_check_now(task_id: str,
         "history_entry": history_entry,
         "search_records": search_records,
         "strategy_id": record.get("id") if record is not None else None,
+        "cursor_advanced": cursor_advanced,
     }
 
 
@@ -11505,20 +11682,36 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
                 article_db, included_report_ids)
         stage1 = db_mod.get_progress(db)
         stage2 = get_stage2_progress(db)
-        # r8 #4：duplicates_removed 只计**实际打标移除**的行（is_duplicate_of 非
-        # 空——机器精确证据或人工确认的重复）。list_articles(include_duplicates
-        # =False) 还会过滤 pending/undecided 标题审阅组成员（其 is_duplicate_of
-        # 仍 NULL，待人工确认），len(all)-len(unique) 把这些待确认候选计成
-        # 「已去除重复」，与 living_review/prisma_task_metrics 的 is_duplicate_of
-        # 口径分叉（同库 IncrementalResult duplicates_removed=0/pending=1 而
-        # 稿件公式报 1）。
-        with closing(sqlite3.connect(db)) as _conn:
-            marked_removed = _conn.execute(
-                "SELECT COUNT(*) FROM articles WHERE is_duplicate_of IS NOT NULL"
-            ).fetchone()[0]
+        # Identification belongs to the owner's catalogue, even when the
+        # current reviewer stores their decisions in a separate personal DB.
+        from custom_backend.prisma_task_metrics import identification_provenance
+        owner = collaboration_mod.get_owner(_collaboration_store(info), task_id=info.task_id)
+        owner_db = (_screener_db(info, str(owner['owner_username']), ensure=False)
+                    if owner else db)
+        provenance = identification_provenance(owner_db, include_pending=True)
+        provenance_complete = (provenance['complete_provenance']
+                               and not provenance['unidentified'])
+        if not provenance_complete:
+            # Compatibility field only: unresolved title candidates have no
+            # is_duplicate_of mark and are not counted as confirmed removal.
+            with closing(sqlite3.connect(db)) as _conn:
+                marked_removed = _conn.execute(
+                    "SELECT COUNT(*) FROM articles WHERE is_duplicate_of IS NOT NULL"
+                ).fetchone()[0]
         prisma = {
-            "identified": len(all_articles),
-            "duplicates_removed": marked_removed,
+            "identified": (sum(row['n'] for row in provenance['db_rows'])
+                           if provenance_complete else None),
+            # Retain the historical field for callers which inspect the
+            # manuscript data object; rendering uses the verified value below.
+            "duplicates_removed": (provenance['duplicate_count'] if provenance_complete
+                                   else marked_removed),
+            "verified_duplicates_removed": provenance['duplicate_count'],
+            "identification_complete": provenance_complete,
+            "identified_other": (sum(row['n'] for row in provenance['other_rows'])
+                                 if provenance_complete else None),
+            "personal_decisions": True,
+            "screening_incomplete": bool(provenance['pending_titles'] or stage1['remaining'] or stage1['maybe']
+                                          or stage2['remaining'] or stage2['maybe']),
             "records_screened": stage1["screened"],
             "records_excluded": stage1["exclude"],
             "records_included": (stage2["include"] if stage2["screened"] else stage1["include"]),

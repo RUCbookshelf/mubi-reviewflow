@@ -562,17 +562,19 @@ def register_eric_incremental_routes(
                          {"source": str(source or "")})
         text = (query or "").strip()
         record = _resolve_eric_strategy(info, strategy_id) if strategy_id else None
-        if not text and record is not None:
-            text = str(record.get("query_text") or "").strip()
+        if record is not None:
+            saved_query = str(record.get("query_text") or "").strip()
+            text = text or saved_query
+            if text != saved_query:
+                record = None
         if not text:
             raise _error(400, "eric_source_required", KEY_SOURCE_REQUIRED)
 
         known = collect_known_eric_keys(_owner_catalogue_db(info, user))
         # #61 复审：query-only 预览也要与 check-now 同一 strategy 解析——
         # query 精确命中订阅 ERIC 条目时同用 s<id> 游标键，两处起点一致。
-        if record is not None:
-            cursor_strategy_id = int(record["id"])
-        else:
+        cursor_strategy_id = int(record["id"]) if record is not None else None
+        if strategy_id is None:
             cursor_strategy_id = match_subscribed_eric_strategy(info, text)
         scan_start = preview_scan_start(info, cursor_strategy_id, text)
         try:

@@ -283,20 +283,21 @@ def release_process_lock(handle) -> None:
 def wait_and_open(url: str, port: int) -> None:
     """等服务端端口就绪后打开浏览器（最多等 READY_TIMEOUT 秒）。
 
-    就绪判定用 `probe_running_instance`（/api/health + /api/runtime 的
-    instance_id），不只看 TCP 能否连上：同端口上别的程序也能接受连接，旧实现
-    会把陌生页面当成 ReviewFlow 打开。等待按整段 deadline 计时，不再把
-    connect 超时与 sleep 各算 1 秒（旧实现实际最坏 120 秒）。
+    就绪判定用 `probe_running_instance`（/api/health 与 /api/runtime 的
+    instance_id）。超时写入启动日志，用户可以在服务就绪后再次打开 ReviewFlow。
     """
     deadline = time.monotonic() + READY_TIMEOUT
     while time.monotonic() < deadline:
         if probe_running_instance(port, timeout=1.0):
-            break
-        time.sleep(1)
-    try:
-        open_browser(url)
-    except Exception:
-        pass  # 无图形界面/无默认浏览器时静默忽略
+            try:
+                open_browser(url)
+            except Exception:
+                pass  # 无图形界面/无默认浏览器时静默忽略
+            return
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1.0, remaining))
+    _say(f"等待 ReviewFlow 后端就绪超时（{url}）。启动完成后可再次打开 ReviewFlow。", error=True)
 
 
 def report_child_failure(returncode: int, log_path: Path) -> None:
@@ -397,7 +398,8 @@ def _run_server(port: int) -> int:
     ))
     backend_main.configure_desktop_restart(lambda: setattr(server, "should_exit", True))
     server.run()
-    return 0
+    # Older Uvicorn versions return from Server.run() after lifespan failure.
+    return 0 if server.started else 3
 
 
 def _spawn_server(port: int, restart_file: Path) -> subprocess.Popen:

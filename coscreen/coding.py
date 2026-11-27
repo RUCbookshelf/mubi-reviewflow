@@ -1653,7 +1653,7 @@ def coding_progress_on(
     owner_db: StrPath,
     queue: Iterable[str],
 ) -> dict:
-    """借用连接版编码进度：与 :func:`coding_progress` 同四键，但零路径 I/O。
+    """借用连接版编码进度：与 :func:`coding_progress` 同四键，不重开数据库。
 
     用于团队写窗口：``queue`` 是调用方（B2/C）在同一保留窗口内由 TSR coding
     链明确 ``cleared`` 的 canonical 键集合，本函数只物化一次，不再走
@@ -1666,7 +1666,7 @@ def coding_progress_on(
     契约：``conn``/``owner_conn`` 必须是原生 ``sqlite3.Connection``、调用方
     已有活动事务且 ``row_factory`` 为 ``sqlite3.Row``（owner=actor 时允许同一
     连接）。本函数不 connect/close/迁移/DDL/PRAGMA/事务控制，不改
-    row_factory，不拥有任何连接。
+    row_factory，不拥有任何连接。必填证据缺少文字时，检查相关图片文件是否可用。
     """
     _require_borrowed_read_conn(conn, api="coding_progress_on actor_conn")
     if owner_conn is not conn:

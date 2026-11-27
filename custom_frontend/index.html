@@ -250,6 +250,10 @@ html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .team-member{display:grid;grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto));gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
 .team-member small{display:block;color:var(--muted);font-size:.72rem}
 .team-heading{display:flex;align-items:center;gap:12px}
+.team-repair{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.team-repair[hidden]{display:none}
+.team-repair p{margin:0;flex:1 1 20rem}
+#teamMessage:empty{margin:0}
 .team-member.can-manage{grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto)) 36px}
 .team-member strong{overflow-wrap:anywhere}
 .team-member-actions{position:relative;justify-self:end}
@@ -449,6 +453,8 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
       直接用半透明底色 + 透明度兜底，任何浏览器下文字都透得出来 */
 .our-hl-layer .hrect{position:absolute;border-radius:2px;opacity:.38}
 [data-theme=dark] .our-hl-layer .hrect{opacity:.3;mix-blend-mode:screen}
+.our-hl-layer button.hrect{border:0;padding:0;margin:0;color:var(--ink);pointer-events:none}
+.our-hl-layer button.hrect:focus-visible{outline:3px solid currentColor;outline-offset:2px;opacity:.72}
 .our-hl-layer .hnote{position:absolute;top:-2px;left:-2px;width:0;height:0;border-left:8px solid transparent;border-bottom:8px solid transparent;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
 .pdf-container .pdfViewer{padding:8px 0 16px}
 .pdf-container .pdfViewer .page{border:1px solid var(--border);box-shadow:0 2px 10px rgba(31,42,55,.12);margin:6px auto;background:#fff}
@@ -1025,13 +1031,14 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <section class="card" id="teamPanel" hidden aria-labelledby="teamTitle">
     <div class="team-heading"><h3 id="teamTitle" style="margin:0">团队进度</h3><span class="hint" id="teamStorage" style="margin-left:auto">此服务器保存任务数据</span></div>
     <p class="hint">这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。</p>
+    <div class="team-repair" id="teamRepair" hidden></div>
+    <p class="hint" id="teamMessage" role="status"></p>
     <div class="team-list" id="teamList" aria-live="polite"></div>
     <div class="row" id="teamInvite" hidden style="margin-top:14px">
       <input class="input" id="teamInviteName" placeholder="已注册用户的用户名" aria-label="已注册用户的用户名" style="max-width:220px">
       <select class="input" id="teamInviteRole" aria-label="协作权限" style="width:230px;max-width:100%"><option value="coder">筛选与编码员（Coder）</option><option value="reconciler">裁决员（Adjudicator）</option></select>
       <button class="btn b-out" id="teamInviteBtn" type="button">添加成员</button>
     </div>
-    <p class="hint" id="teamMessage" role="status"></p>
   </section>
   <h3 style="margin:16px 0 8px">功能一览</h3>
   <div class="steps">
@@ -1158,7 +1165,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <span id="scrHistCounts"></span>
   </div>
   <div class="rf-reading-workspace">
-    <div class="card" id="scrCard"><div id="scrBody"></div></div>
+    <div class="card" id="scrCard"><div class="hint" id="scrScreeningNotice" role="status" hidden></div><div id="scrBody"></div></div>
   </div>
 </section>
 
@@ -5319,14 +5326,14 @@ function createBackground(canvas) {
 })();
 </script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261121-dictionary"></script>
+<script src="./interface_locale.js?v=20261128-merge"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261121-dictionary"></script>
 <script src="./import_progress_locale.js?v=20261005-fuzzy-progress1"></script>
 <script src="./update_check_locale.js?v=20261121-dictionary"></script>
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
-<script src="./batch6_locale.js?v=20261121-r8-rebind"></script>
+<script src="./batch6_locale.js?v=20261126-package-undo"></script>
 <script src="./help_locale.js?v=20261113-help-copy"></script>
 <script src="./navigation_locale.js?v=20261121-dictionary"></script>
 <script src="./navigation_registry.js?v=20261121-216"></script>
@@ -5609,6 +5616,8 @@ async function logout(msg, { token = AUTH_TOKEN, force = false } = {}) {
   closeEvents();
   AUTH_TOKEN = null;
   S.user = null; S.task = null; S.tasks = []; S.screener = null; S.taskVersion++;
+  S.screeningEnabled = true;
+  syncScreeningNotices();
   S.articles = []; S.articlesBase = []; S.decisions = {}; S.ftQueue = []; S.cbQueue = []; S.dims = [];
   S.prLast = null; S.screenLoadedTask = null;
   screenRequestVersion++; alRankVersion++; progressVersion++; analysisLoadGeneration++;
@@ -5971,7 +5980,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('focusin', event => {
   if (!event.target.closest('.team-member-actions')) closeTeamMemberMenus();
 });
-function teamMemberActions(taskId, member, grants, isOwner) {
+function teamMemberActions(taskId, member, grants, isOwner, isTeam) {
   const actions = el('div', {class:'team-member-actions', 'data-task-id':taskId});
   const menuId = 'team-member-menu-' + member.user_id;
   const trigger = el('button', {type:'button', class:'team-more', text:'···', translate:'no',
@@ -5980,6 +5989,10 @@ function teamMemberActions(taskId, member, grants, isOwner) {
   const menu = el('div', {id:menuId, class:'team-member-menu', role:'menu',
     'aria-label':T('管理成员 {0}', member.username)});
   menu.hidden = true;
+  if (isOwner && !isTeam) {
+    const owner = el('button', {type:'button', role:'menuitem', text:T('任务负责人')});
+    owner.disabled = true; menu.append(owner);
+  } else {
   const roles = member.roles;
   const change = el('button', {type:'button', role:'menuitem', class:'team-change-role',
     text:T('更改角色'), 'aria-expanded':'false', 'aria-controls':menuId + '-roles'});
@@ -6004,7 +6017,7 @@ function teamMemberActions(taskId, member, grants, isOwner) {
      开关状态来自 team-progress 的 screening_enabled；变更走 mutateTeamMember
      既有并发防护（同一时刻只允许一个成员变更在途）。 */
   if (roles.includes('reconciler') && !roles.includes('coder')) {
-    const enabled = member.screening_enabled !== false;
+    const enabled = member.business_screening_enabled === true;
     const toggle = el('button', {type:'button', role:'menuitemcheckbox',
       class:'team-screening-toggle', 'aria-checked':String(enabled),
       text:T(enabled ? '允许参与筛选（已开启）' : '允许参与筛选（已关闭）')});
@@ -6021,6 +6034,7 @@ function teamMemberActions(taskId, member, grants, isOwner) {
       closeTeamMemberMenus(); removeTeamMember(taskId, member, grants);
     });
     menu.append(remove);
+  }
   }
   const visibleItems = () => Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled && !button.closest('[hidden]'));
   trigger.addEventListener('click', () => {
@@ -6060,9 +6074,9 @@ async function connectEvents() {
   const token = AUTH_TOKEN, generation = eventsGeneration;
   let ticket = null;
   try {
-    /* U5-P12/R6-S4：先凭 Bearer 换 5 分钟一次性票据再连流——24h JWT 不再
-       进入 URL/反代访问日志/浏览器历史；换票失败（含会话过期 401）静默回退到轮询。 */
-    ticket = (await api('/api/events/ticket', {method: 'POST'})).ticket;
+    /* 先凭 Bearer 换短期一次性票据再连流，失败时回退到轮询。
+       后台连接握手直接走请求层，用户的保存和上传使用 api 的导航保护。 */
+    ticket = (await apiRequest('/api/events/ticket', {method: 'POST'})).ticket;
   } catch (_) { return; }
   if (generation !== eventsGeneration || AUTH_TOKEN !== token || !ticket) return;
   try {
@@ -6125,7 +6139,7 @@ async function connectEvents() {
     });
   } catch (_) { /* Unsupported/restricted EventSource falls back to polling. */ }
 }
-function teamMemberRow(taskId, member, ownerId, canManage, grants) {
+function teamMemberRow(taskId, member, ownerId, canManage, grants, isTeam) {
   const count = (stage, label) => el('span', {},
     el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
     el('small', {text: label}));
@@ -6135,9 +6149,23 @@ function teamMemberRow(taskId, member, ownerId, canManage, grants) {
     count(arbOnly ? member.arbitration?.stage1 : member.stage1, T(arbOnly ? '初筛裁决' : '文献初筛')),
     count(arbOnly ? member.arbitration?.stage2 : member.stage2, T(arbOnly ? '复筛裁决' : '文献复筛')),
     count(member.coding, T('数据提取与编码')));
-  if (canManage) row.append(teamMemberActions(taskId, member, grants, member.user_id === ownerId));
+  if (canManage) row.append(teamMemberActions(taskId, member, grants, member.user_id === ownerId, isTeam));
   return row;
 }
+function renderTeamRepair(taskId, data) {
+  const repair = $('#teamRepair');
+  repair.replaceChildren();
+  repair.hidden = !data.can_manage || !data.legacy_registration;
+  if (repair.hidden) return;
+  const needsRegistration = data.legacy_registration === 'unregistered';
+  const button = el('button', {type:'button', class:'btn b-out',
+    text:T(needsRegistration ? '登记旧团队库' : '验证旧团队库')});
+  button.addEventListener('click', () => repairTeamRegistration(taskId, data.members));
+  repair.append(el('p', {class:'hint', text:T(needsRegistration
+    ? '登记旧团队库后，可继续配置团队角色。'
+    : '配置所有成员的业务角色，并确认成员库可用后，再验证旧团队库。')}), button);
+}
+
 async function refreshTeam() {
   const panel = $('#teamPanel');
   panel.hidden = runtimeMode !== 'server' || !S.task;
@@ -6161,22 +6189,45 @@ async function refreshTeam() {
     const signature = JSON.stringify([taskId,data,[...roster.values()],rolesUnavailable,document.documentElement.lang]);
     if (panel.dataset.renderSignature === signature) return;
     panel.dataset.renderSignature = signature;
-    $('#teamInvite').hidden = !data.can_manage;
+    const canChangeTeam = data.can_manage && data.legacy_registration !== 'unregistered';
+    $('#teamInvite').hidden = !canChangeTeam;
     $('#teamMessage').textContent = '';
+    renderTeamRepair(taskId, data);
     const list = $('#teamList'); list.textContent = '';
     for (const rawMember of data.members) {
       const projected=roster.get(rawMember.user_id);
-      const role=projected?.role;
+      const role=rawMember.business_role_config === undefined ? projected?.role : rawMember.business_role;
+      const config=rawMember.business_role_config ?? projected?.config;
       const member={...rawMember,
         roles:role==='coder'||role==='reconciler' ? [role] : [],
-        roleNeedsSelection:projected?.config==='conflict' || projected?.config==='unconfigured',
+        roleNeedsSelection:config==='conflict' || config==='unconfigured',
         roleUnconfirmed:!projected && rolesUnavailable};
-      list.append(teamMemberRow(taskId,member,data.owner_user_id,data.can_manage,data.grants || []));
+      list.append(teamMemberRow(taskId,member,data.owner_user_id,canChangeTeam,data.grants || [],data.team));
     }
     if (!data.members.length) list.append(el('p', {class:'hint', text:T('暂无成员进度。')}));
   } catch (error) {
-    if (ticket === teamVersion) $('#teamMessage').textContent = error.message;
+    if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
+    delete panel.dataset.renderSignature;
+    $('#teamRepair').hidden = true;
+    $('#teamInvite').hidden = true;
+    $('#teamList').replaceChildren();
+    $('#teamMessage').textContent = error.message;
   }
+}
+async function repairTeamRegistration(taskId, members) {
+  const result = await mutateTeamMember(taskId,
+    () => api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/repair?legacy_registration=true', {method:'POST'}));
+  if (!result || S.task?.task_id !== taskId) return;
+  if (result.coverage_state === 'legacy_verified') {
+    $('#teamMessage').textContent = T('旧团队库已验证，可以继续筛选。');
+    return;
+  }
+  const names = ids => ids.map(id => members.find(member => member.user_id === id)?.username ?? id).join('、');
+  const messages = [T('旧团队库已登记，等待验证。')];
+  if (result.unconfigured_participants?.length) messages.push(T('待配置业务角色：{0}。', names(result.unconfigured_participants)));
+  if (result.unverified_participants?.length) messages.push(T('待核实成员库：{0}。', names(result.unverified_participants)));
+  if (result.unverified_screeners?.length) messages.push(T('待核实历史筛选员：{0}。', result.unverified_screeners.join('、')));
+  $('#teamMessage').textContent = messages.join(' ');
 }
 async function removeTeamMember(taskId, member, grants) {
   if (teamMutationTaskId || S.task?.task_id !== taskId) return;
@@ -6201,8 +6252,8 @@ async function changeTeamMemberRole(taskId, member, role, actions, grants, isOwn
     const saved = result.role;
     if (S.task?.task_id === taskId && S.user?.user_id === account && actions.isConnected &&
         saved?.user_id === member.user_id && saved.business_role === role) {
-      actions.parentElement.replaceWith(teamMemberRow(taskId,{...member,roles:[role],roleUnconfirmed:false},
-        isOwner ? member.user_id : null,true,grants));
+      actions.parentElement.replaceWith(teamMemberRow(taskId,{...member,roles:[role],business_role:role,business_role_config:'ok',roleUnconfirmed:false,roleNeedsSelection:false},
+        isOwner ? member.user_id : null,true,grants, true));
       delete $('#teamPanel').dataset.renderSignature;
     }
     if (S.task?.task_id === taskId && S.user?.user_id === account) {
@@ -6214,9 +6265,7 @@ async function setMemberScreening(taskId, member, enabled) {
   /* R2：属主按成员开关裁决员的初筛/复筛参与权；与角色变更共用
      mutateTeamMember（单飞锁 + 成功后 loadTasks/refreshTeam + 失败回显）。 */
   if (teamMutationTaskId || S.task?.task_id !== taskId || typeof enabled !== 'boolean') return;
-  const roles = member.roles || [];
-  // 双角色（coder+reconciler）按 coder 口径不受开关约束，不提供无效果的操作。
-  if (!roles.includes('reconciler') || roles.includes('coder')) return;
+  if (member.business_role !== 'reconciler' || member.business_role_config !== 'ok') return;
   await mutateTeamMember(taskId, async () => {
     await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/members/' +
       encodeURIComponent(member.user_id) + '/screening',
@@ -6226,18 +6275,19 @@ async function setMemberScreening(taskId, member, enabled) {
 async function mutateTeamMember(taskId, action, successMessage) {
   if (teamMutationTaskId || S.task?.task_id !== taskId) return;
   teamMutationTaskId = taskId; teamVersion++;
-  const controls = Array.from($('#teamPanel').querySelectorAll('button'));
+  const controls = Array.from($('#teamPanel').querySelectorAll('button:enabled'));
   controls.forEach(button => { button.disabled = true; });
-  let failure = null;
+  let failure = null, result;
   try {
-    await action();
+    result = await action();
   } catch (error) { failure = error; }
   finally { teamMutationTaskId = null; controls.forEach(button => { button.disabled = false; }); }
   // Reload even after a partial failure so any already-revoked role is reflected.
   try { await loadTasks(); await refreshTeam(); } catch (error) { failure = failure || error; }
   if (failure) {
     if (S.task?.task_id === taskId) $('#teamMessage').textContent = failure.message;
-  } else toast(successMessage);
+  } else if (successMessage) toast(successMessage);
+  return result;
 }
 $('#teamInviteBtn').addEventListener('click', async () => {
   if (!S.task) return;
@@ -6290,27 +6340,28 @@ async function pickTask(taskId, opts = {}) {
   clearScreenAnimation();
   S.task = S.tasks.find(t => t.task_id === taskId) || null;
   $('#taskSel').value = S.task ? S.task.task_id : '';
+  const taskChanged = previousTaskId !== S.task?.task_id;
+  if (taskChanged) {
+    screenRequestVersion++; alRankVersion++; progressVersion++;
+    teamVersion++;
+    S.screeningEnabled = true;
+    syncScreeningNotices();
+  }
   renderScreenerSel();
   renderHub();
   document.dispatchEvent(new CustomEvent('reviewflow:task-context-changed', {detail:S.task?.task_id || null}));
-  if (previousTaskId !== S.task?.task_id) {
-    screenRequestVersion++; alRankVersion++; progressVersion++;
-    teamVersion++;
-  }
   if (!opts.silent) refreshProgress();
   if (runtimeMode === 'server') refreshTeam();
-  if (previousTaskId !== S.task?.task_id) {
+  if (taskChanged) {
     S.taskVersion++;
     S.savedArbitration = null;
     S.merge = null; S.mergeFiles = null; S.mergeChoices = {}; S.mergeServerSource = false;
     /* 补扫：切任务即作废在途 server-merge——推进代次并 abort，旧任务的响应
-       不得渲染/报成功到新任务页面；screeningEnabled 同时复位为「未知 → 乐观
-       允许」，真实参与权由 refreshProgress / 服务端 403 校正。 */
+       不得渲染或报告成功到新任务页面。 */
     S.mergeTaskId = null;
     mergeLoadSeq++;
     if (mergeAbort) { try { mergeAbort.abort(); } catch (_) {} mergeAbort = null; }
     if (mergeBusy) { mergeServerBusy = false; setMergeBusy(false); }
-    S.screeningEnabled = true;
     $('#mergeDownload').hidden = true;
     $('#mergeCard').style.display = 'none';
     $('#newTaskNext').hidden = true;
@@ -6379,9 +6430,8 @@ function renderHub() {
             try { await api(taskPath(t), { method: 'PUT', body: { archived: false } }); await loadTasks(); toast('已恢复任务', 'inc'); } catch (e) { toast(e.message, 'warn'); }
             return;
           }
-          if (!await pickTask(t.task_id)) return;
-          await refreshProgress();
-          go('screen');
+          if (!await pickTask(t.task_id, { silent: true }) || S.task?.task_id !== t.task_id) return;
+          await go('screen');
         } }),
         el('button', { class: 'btn b-out', text: T('重命名'), onclick: async () => {
           const name = await RFConfirm({title:T('重命名'),message:T('新的任务名称：'), input:true,value:t.name,danger:false});
@@ -6428,21 +6478,23 @@ $('#newTaskName').addEventListener('keydown', event => {
 
 /* ---------- 侧栏进度（真实数据） ---------- */
 let progressVersion = 0;
-async function refreshProgress() {
-  const ticket = ++progressVersion, taskId = S.task?.task_id, screener = S.screener;
+async function refreshProgress({ resetIndicators = true } = {}) {
+  const ticket = ++progressVersion, taskId = S.task?.task_id, screener = S.screener, token = AUTH_TOKEN;
   const saveChip = $('#cbSaveProg');
-  ['barScreen', 'barFull', 'barCode'].forEach(id => { $('#' + id).style.width = '0%'; });
-  $('#capScreen').textContent = T('初筛进度 —'); $('#capFull').textContent = T('复筛进度 —'); $('#capCode').textContent = T('编码进度 —');
-  if (saveChip) saveChip.textContent = T('编码进度 —');
-  if (!S.task) {
-    return;
+  if (resetIndicators) {
+    for (const id of ['barScreen', 'barFull', 'barCode']) $('#' + id).style.width = '0%';
+    $('#capScreen').textContent = T('初筛进度 —');
+    $('#capFull').textContent = T('复筛进度 —');
+    $('#capCode').textContent = T('编码进度 —');
+    if (saveChip) saveChip.textContent = T('编码进度 —');
   }
+  if (!taskId) return;
   let d;
   try { d = await api(taskApi() + '/progress' + scrQ()); }
-  catch (e) { return; }
-  if (ticket !== progressVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
+  catch (_) { return; }
+  if (ticket !== progressVersion || token !== AUTH_TOKEN || S.task?.task_id !== taskId || S.screener !== screener) return;
   S.screeningEnabled = d.screening_enabled !== false;
-  syncScreeningNoticeElement('ftScreeningNotice');
+  syncScreeningNotices();
   const s1 = d.stage1, s2 = d.stage2, c = d.coding;
   $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
   $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
@@ -7051,35 +7103,18 @@ function screenTitle(article, score, tooltipId = 'scrTitleFull') {
   text.addEventListener('keydown', event => { if (event.key === 'Escape') tip.hidden = true; });
   return wrap;
 }
-function screeningParticipationNotice() {
-  /* R2：裁决员被负责人关闭筛选参与权时，筛选页常驻引导（非仅点保存才报错）。 */
-  if (S.screeningEnabled !== false) return null;
-  return el('div', {class: 'hint', role: 'status',
-    text: window.RFServerMessage?.('team.screening_not_enabled') ||
-      T('你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。')});
-}
-function syncScreeningNoticeElement(nodeId) {
-  /* R2：复筛页的常驻引导（与初筛动态节点同文案，均由 message_key 渲染）。 */
-  const node = $('#' + nodeId);
-  if (!node) return;
+function syncScreeningNotices() {
   const blocked = S.screeningEnabled === false;
-  node.hidden = !blocked;
-  node.textContent = blocked
+  const message = blocked
     ? (window.RFServerMessage?.('team.screening_not_enabled') ||
        T('你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。'))
     : '';
-}
-/* R2 修复：筛选参与权是属主可随时改动的动态开关。此前只有 enterApp/pickTask
-   会取 /progress，进入筛选/复筛页不再重取——裁决员在开关被打开后仍看到旧的
-   「无权限」引导（关闭后则相反，页面不提示却写不进去）。进入两个筛选页时
-   重取一次；读取失败保持上一次状态，绝不阻断页面。 */
-async function refreshScreeningState() {
-  if (!S.task) return;
-  try {
-    const d = await api(taskApi() + '/progress' + scrQ());
-    S.screeningEnabled = d.screening_enabled !== false;
-  } catch (_) { return; }
-  syncScreeningNoticeElement('ftScreeningNotice');
+  for (const id of ['scrScreeningNotice', 'ftScreeningNotice']) {
+    const notice = $('#' + id);
+    if (!notice) continue;
+    notice.hidden = !blocked;
+    notice.textContent = message;
+  }
 }
 let screenRenderVersion = 0;
 let screenSaving = null;
@@ -7093,10 +7128,9 @@ async function renderScreen() {
   const body = $('#scrBody');
   const screenLoadTicket = ++screenRenderVersion;
   window.RFReadingWorkspace?.sync('screen');
-  const screeningNotice = screeningParticipationNotice();
+  syncScreeningNotices();
   if (i < 0) {
     body.replaceChildren();
-    if (screeningNotice) body.append(screeningNotice);
     WorkflowControls.markDecisionClean('screen');
     $('#scrCard').classList.remove('ai-active');
     if (!S.articles.length) {
@@ -7127,7 +7161,6 @@ async function renderScreen() {
     r = {...r, ...item.article}; S.articles[i] = r;
     if (item.saved) S.decisions[itemKey] = {...item.saved, reason:item.saved.exclusion_reason || item.saved.reason || ''};
     body.replaceChildren();
-    if (screeningNotice) body.append(screeningNotice);
   } catch (error) { if(screenLoadTicket !== screenRenderVersion || renderTask !== S.taskVersion || renderScreener !== S.screener || !WorkflowControls.renderAllowed())return; body.replaceChildren(el('p', {role:'status',text:T(error.message)}), el('button', {class:'btn b-out',text:T('Retry / refresh'),onclick:()=>renderScreen()})); return; }
   finally { if (screenLoadTicket === screenRenderVersion) body.removeAttribute('aria-busy'); }
   const aiOn = S.al.mode === 'ai' && S.al.available;
@@ -7200,7 +7233,7 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
   if (!S.task) { body.append(el('div', { class: 'hint', text: T('请先在首页选择或创建任务。') })); return; }
   body.append(el('div', { class: 'hint', text: T('正在载入文献队列…') }));
   try {
-    await refreshScreeningState();
+    await refreshProgress({resetIndicators:false});
     if (ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
     S.al.mode = WorkflowControls.order() === 'ai' ? 'ai' : 'import';
     const d = await WorkflowControls.queue('screen');
@@ -7365,6 +7398,8 @@ async function loadFulltext({startPending = false} = {}) {
   const empty = $('#pdfEmptyText');
   if (!S.task) { empty.textContent = T('请先在首页选择任务'); return; }
   try {
+    await refreshProgress({resetIndicators:false});
+    if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     const d = await WorkflowControls.queue('fulltext');
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     const dd = await api(taskApi() + '/stage2/decisions' + scrQ());
@@ -7381,28 +7416,38 @@ async function loadFulltext({startPending = false} = {}) {
     const reopened = S.ftQueue.findIndex(article => article.zotero_key === reopenKey);
     const pending = S.ftQueue.findIndex(article => !article.completed && !S.ftDec[article.zotero_key]);
     S.ftIdx = reopened >= 0 ? reopened : Math.max(0, pending);
-    await refreshScreeningState();
+    await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
-    if (!S.ftQueue.length) {
+    const emptyQueue = !S.ftQueue.length;
+    if (emptyQueue) {
       $('#ftDocTitle').textContent = T('当前范围没有初筛纳入的文献可供复筛。');
       window.RFRetraction?.mountBadge($('#ftDocTitle'), null);
-      await renderFtDoc(); await openFtPdf();
-      $('#annList').replaceChildren(el('button',{class:'btn b-out',text:T('文献初筛'),onclick:()=>go('screen')}),el('button',{class:'btn b-out',text:T('导入文献'),onclick:()=>go('import')}));
-      return;
     }
-    await renderFtDoc();
+    const article = curFt(), render = renderFtDoc(), renderTicket = ftRenderVersion;
+    const current = () => version === S.taskVersion && screener === S.screener &&
+      ticket === fulltextLoadVersion && renderTicket === ftRenderVersion &&
+      curFt() === article && WorkflowControls.renderAllowed();
+    await render;
+    if (!current()) return;
     await openFtPdf();
+    if (emptyQueue && current()) {
+      $('#annList').replaceChildren(el('button',{class:'btn b-out',text:T('文献初筛'),onclick:()=>go('screen')}),el('button',{class:'btn b-out',text:T('导入文献'),onclick:()=>go('import')}));
+    }
   } catch (e) { if (version === S.taskVersion && screener === S.screener && ticket === fulltextLoadVersion) toast(T('载入复筛队列失败：') + e.message, 'warn'); }
 }
 S.ftDec = {};
 function curFt() { return S.ftQueue[S.ftIdx] || null; }
+let ftRenderVersion = 0;
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   window.RFScreenReason?.resetFilter($('#ftReason'));
-  syncScreeningNoticeElement('ftScreeningNotice');
+  const ticket = ++ftRenderVersion;
+  syncScreeningNotices();
   const cur = curFt();
   window.RFReadingWorkspace?.sync('fulltext');
   const taskVersion = S.taskVersion, screener = S.screener;
+  const current = () => ticket === ftRenderVersion && taskVersion === S.taskVersion &&
+    screener === S.screener && curFt()?.zotero_key === cur?.zotero_key && WorkflowControls.renderAllowed();
   const reason = $('#ftReason'), customReason = $('#ftCustomReason');
   reasonSlideStart.delete(reason);
   $('#ftLoadError')?.remove();
@@ -7411,12 +7456,12 @@ async function renderFtDoc() {
   if (cur) {
     try {
       const item = await WorkflowControls.item('fulltext',cur.zotero_key);
-      if (!item || taskVersion !== S.taskVersion || screener !== S.screener || curFt()?.zotero_key !== cur.zotero_key || !WorkflowControls.renderAllowed()) return;
+      if (!item || !current()) return;
       Object.assign(cur,item.article);
       if(item.saved) {S.ftDec[cur.zotero_key]=item.saved.decision;S.ftUndoSaved={key:cur.zotero_key,decision:item.saved};}
       window.WorkspaceUndo?.restoreReason(reason,customReason,item.saved?.exclusion_reason||item.saved?.reason||'');
     } catch(error) {
-      if(taskVersion !== S.taskVersion || screener !== S.screener || curFt()?.zotero_key !== cur.zotero_key) return;
+      if (!current()) return;
       $('#ftDocTitle').textContent=cur.title || cur.zotero_key;
       $('#ftDocLabel').textContent=T('Full-text report {0} / {1}',S.ftIdx+1,S.ftQueue.length);
       $('#ftDocTitle').after(el('div',{id:'ftLoadError',role:'status',style:'flex-basis:100%;padding:8px 0'},el('p',{text:T('尚未载入本篇，请重试。')+' '+T(error.message)}),el('button',{class:'btn b-out',text:T('重试'),onclick:renderFtDoc})));
@@ -7472,6 +7517,7 @@ function loadPdfLibs() {   /* ESM 动态导入；失败返回 null（回退 ifra
                                    zoomOut / zoomIn / zoomLevel / full / stage / pageNum
    - getArticle()                  当前文献（{zotero_key,...} 或 null）
    - getRows()                     已入库高亮 [{page,color,rects,note}]（回显用）
+   - keyboardHighlights          让带坐标的已保存高亮可用键盘打开批注
    - saveRow(article,row)          新高亮入库（可空）；row = {kind:'highlight',page,text,color,note,rects}
    - onSaved() / onPageChange(p)   页面级回调（可空） */
 function createPdfStage(opt) {
@@ -7662,13 +7708,24 @@ function createPdfStage(opt) {
         .catch(() => { layer.ftBusy = false; });
       return;
     }
+    const focused = document.activeElement;
+    const focusedId = layer.contains(focused) ? focused.dataset.highlightId : null;
     layer.textContent = '';
     for (const h of rows) {
       if (!Array.isArray(h.rects)) continue;
+      let addTrigger = opt.keyboardHighlights && h.id != null;
       for (const r of h.rects) {
         if (!Array.isArray(r) || r.length !== 4) continue;
-        const d = document.createElement('div');
+        const d = document.createElement(addTrigger ? 'button' : 'div');
         d.className = 'hrect';
+        if (addTrigger) {
+          d.type = 'button';
+          d.dataset.highlightId = String(h.id);
+          d.setAttribute('aria-haspopup', 'dialog');
+          const name = h.text?.trim().slice(0, 100) || T('第 {0} 页', h.page);
+          d.setAttribute('aria-label', T('高亮与批注') + ' · ' + name);
+          addTrigger = false;
+        }
         d.style.left = (r[0] / vp1.width * 100) + '%';
         d.style.top = (r[1] / vp1.height * 100) + '%';
         d.style.width = ((r[2] - r[0]) / vp1.width * 100) + '%';
@@ -7678,6 +7735,7 @@ function createPdfStage(opt) {
         layer.append(d);
       }
     }
+    if (focusedId) layer.querySelector(`button[data-highlight-id="${CSS.escape(focusedId)}"]`)?.focus({preventScroll:true});
   }
   function paintAll() {
     if (!st.viewer || !st.doc) return;
@@ -7746,6 +7804,7 @@ const FtPdf = createPdfStage({
   },
   getArticle: () => curFt(),
   getRows: () => S.ftHl || [],
+  keyboardHighlights: true,
   saveRow: async (article, row, scope) => {
     await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: { zotero_key: article.zotero_key, events: [row] } });
   },
@@ -7821,16 +7880,21 @@ $('#pdfFile').addEventListener('change', async e => {
     if (scope === workspacePositionKey('fulltext') && curFt()?.zotero_key === cur.zotero_key) await openFtPdf();
   } catch (err) { toast(T('上传失败：') + err.message, 'warn'); }
 });
+let ftHighlightLoadVersion = 0;
 async function loadHighlights() {
+  const ticket = ++ftHighlightLoadVersion, pdfVersion = ftPdfOpenVersion;
   const cur = curFt();
-  const version = S.taskVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
+  const current = () => ticket === ftHighlightLoadVersion && pdfVersion === ftPdfOpenVersion &&
+    version === S.taskVersion && token === AUTH_TOKEN && screener === S.screener &&
+    curFt()?.zotero_key === cur.zotero_key;
   const list = $('#annList');
   list.textContent = '';
   if (!cur) return;
   let rows = [];
   try { rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights; }
-  catch (e) { if (version === S.taskVersion && curFt()?.zotero_key === cur.zotero_key) list.append(el('div', { class: 'hint', text: T('载入高亮失败：') + e.message })); return; }
-  if (version !== S.taskVersion || curFt()?.zotero_key !== cur.zotero_key) return;
+  catch (e) { if (current()) list.append(el('div', { class: 'hint', text: T('载入高亮失败：') + e.message })); return; }
+  if (!current()) return;
   S.ftHl = rows; FtPdf.paintAll();
   if (!rows.length) { list.append(el('div', { class: 'hint', text: T('暂无高亮 —— 左侧添加第一条。') })); return; }
   for (const h of rows) {
@@ -9339,15 +9403,21 @@ function benchPdfToggle() {
   toast(off ? T('已收起 PDF 面板（表单占满整行）') : T('已展开 PDF 面板'), 'info');
 }
 $('#cbPdfToggle').addEventListener('click', benchPdfToggle);
+let benchHighlightLoadVersion = 0;
 async function loadBenchHighlights() {   /* 编码页高亮回显（与复筛页同库，按当前篇拉取） */
+  const ticket = ++benchHighlightLoadVersion, pdfVersion = benchPdfOpenVersion;
   const cur = S.cbQueue[S.cbIdx];
-  const version = S.taskVersion;
+  const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   if (!cur) { S.cbHl = []; return; }
+  const current = () => ticket === benchHighlightLoadVersion && pdfVersion === benchPdfOpenVersion &&
+    version === S.taskVersion && token === AUTH_TOKEN && screener === S.screener &&
+    S.cbQueue[S.cbIdx]?.zotero_key === cur.zotero_key;
+  let rows;
   try {
-    const rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights;
-    if (version !== S.taskVersion || S.cbQueue[S.cbIdx]?.zotero_key !== cur.zotero_key) return;
-    S.cbHl = rows;
-  } catch (e) { if (version !== S.taskVersion) return; S.cbHl = []; }
+    rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights;
+  } catch (e) { rows = []; }
+  if (!current()) return;
+  S.cbHl = rows;
   CbPdf.paintAll();
 }
 let benchPdfOpenVersion = 0;
@@ -10232,7 +10302,8 @@ $('#anDoseRun').addEventListener('click', () => {
     if (ticket === anDoseAuditGeneration && S.task?.task_id === taskId)
       $('#anDoseAudit').append(anAuditReportButtons(taskApi() + '/analysis/dose/synthesis', q,
         'reviewflow_linear_dose_audit', () => ticket === anDoseAuditGeneration));
-    return JSON.stringify(result, null, 2) + '\n' +
+    const warnings = result.warnings?.length ? T('提醒') + '\n' + result.warnings.join('\n') + '\n\n' : '';
+    return warnings + JSON.stringify(result, null, 2) + '\n' +
       T('撰写论文或报告时，请引用实际使用的方法原始文献及参考书籍，并按期刊格式核对；仅引用本软件不足以说明方法来源。');
   }, ['anOutcome','anTimepoint','anMeasure','anDoseModel'], '计算中… {0} 秒', [$('#anDoseSave')]);
 });
@@ -10473,7 +10544,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_runner.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_forest.js?v=20261030-r8fl4-2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dose_nonlinear.js?v=20261002-language-wrap-final1"></script><script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_survival.js?v=20260929-ui3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dose_nonlinear.js?v=20261125-216"></script><script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_survival.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_interaction.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_effect_formats.js?v=20261002-release1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_standardized_change.js?v=20260929-ui3"></script>
@@ -10546,7 +10617,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261126-shared-history-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>
 <!-- AL 模型升级前端三件套（规格书 2026-09-30 §7；追加式接入，各自独立容错） -->
@@ -10597,8 +10668,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261112-ui-polish"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261126-irl-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261128-workflow"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261128-workflow"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards_polish_locale.js?v=20261112-ui-polish"></script>
@@ -10617,8 +10688,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_m4_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_press.js?v=20261126-3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy.js?v=20261126-quality6"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261112-ui-polish"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261126-snapshot-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261128-merge"></script>
 <link rel="stylesheet" href="./mobile_concept.css?v=20261127-screening-tools">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261101-r10u3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress_locale.js?v=20261127-r2"></script>
@@ -10629,7 +10700,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="import_export_workspace.css?v=2.1.2.2">
 <link rel="stylesheet" href="import_review_refined.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261126-irl-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261126-irl-status-r3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261128-merge"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_suggest.js?v=20261121-dictionary"></script>
 <!-- W1 Zotero 直连（2.1.4-r8）：导入页「从本机 Zotero 导入」入口+集合选择对话框（回环 127.0.0.1:23119，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
@@ -10647,21 +10718,21 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./task_transfer.js?v=2.1.5-polish1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./task_transfer.js?v=20261126-package-undo"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_delete.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./retraction_watch.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=2.1.5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261127-queue-header"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261122-pdf-recovery"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261127-screening-tools-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
 <link rel="stylesheet" href="./mobile-app-layout.css?v=20261127-screening-tools-r2">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
-<script src="./typography-settings.js?v=20261121-216"></script>
+<script src="./typography-settings.js?v=20261125-216"></script>
 <script src="./offline_banner.js?v=20261122-pwa-banner"></script>
 <script>
 'use strict';

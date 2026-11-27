@@ -77,7 +77,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -89,6 +89,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from coscreen import coding_evidence, coding_image_package
 from coscreen import fulltext as fulltext_mod
 from coscreen import review_package_exports as package_exports
 from coscreen import review_report_links as report_links_mod
@@ -97,6 +98,7 @@ from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
 from coscreen.screening_arbitration import latest_decision_arbitration
+from custom_backend import search_package
 
 __all__ = [
     "MAX_ARCHIVE_EXPORT_BYTES",
@@ -123,6 +125,9 @@ PACKAGE_SCHEMA = "reviewflow.task-package/1"
 #: 结构化拒绝（409 ``package_requires_newer_reader``）。旧包（清单无该
 #: 字段）缺省按 1 照常接受。
 PACKAGE_READER_VERSION = 2
+
+PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
+PACKAGE_SCHEMA_V3 = "reviewflow.task-package/3"
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -314,7 +319,7 @@ _TASK_ID_KEY_RE = re.compile(r"^[^/\\\x00]{1,300}$")
 _ARCHIVE_NAME_RE = re.compile(r"^[^/\\\x00]{1,255}\.pdf$")
 _MEMBER_NAME_RE = re.compile(
     r"^(?:manifest\.json|task\.sanitized\.json|collaboration\.db|"
-    r"import-history\.sqlite3|db/[A-Za-z0-9._-]{1,100}\.db|"
+    r"import-history\.sqlite3|search/(?:search_strategies\.sqlite3|living_review\.json(?:\.bak)?)|db/[A-Za-z0-9._-]{1,100}\.db|"
     r"fulltext/[^/\\\x00]{1,255})$"
 )
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
@@ -357,6 +362,7 @@ class ArchiveExportIn(BaseModel):
 class PackageExportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_pdfs: bool = True
+    include_search: bool = True
 
 
 def _error(exc: TaskPackageError) -> HTTPException:
@@ -615,17 +621,8 @@ def _safe_fulltext_path(info: Any, data_dir: str | Path, raw: str, db_file: Path
     :func:`_fulltext_allowed_roots`）——被篡改/恶意导入的库行不能把任意
     本机文件读进导出包。
     """
-    resolved = tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir)
-    if resolved is None:
-        return None
-    actual = Path(resolved).resolve()
-    for root in _fulltext_allowed_roots(info):
-        try:
-            actual.relative_to(root)
-            return actual
-        except ValueError:
-            continue
-    return None
+    return tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir,
+                                          allowed_roots=tuple(_fulltext_allowed_roots(info)))
 
 
 def _fulltext_entries(info: Any, data_dir: str | Path) -> dict[str, dict[str, Any]]:
@@ -719,7 +716,8 @@ def _zip_info(arcname: str) -> zipfile.ZipInfo:
 
 
 def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
-                     *, allowed_roots: Iterable[Path]) -> tuple[str, int]:
+                     *, allowed_roots: Iterable[Path],
+                     expected_size: int | None = None) -> tuple[str, int]:
     """把**已校验且位于允许根内**的磁盘文件流式写入 zip，返回 (sha256, size)。"""
     actual = Path(path).resolve()
     allowed = False
@@ -739,6 +737,9 @@ def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
         while chunk := source.read(_CHUNK):
             digest.update(chunk)
             size += len(chunk)
+            if expected_size is not None and size > expected_size:
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": arcname, "reason": "coding_image_changed"})
             target.write(chunk)
     return digest.hexdigest(), size
 
@@ -904,10 +905,13 @@ def _relativize_snapshot_fulltexts(snapshot: Path, info: Any, data_dir: str | Pa
 
 
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
-                             workdir: Path) -> dict[str, Any]:
+                             workdir: Path, include_search: bool,
+                             snapshot_lock: AbstractContextManager[Any]) -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
+    # Monitoring is a deployment action, not portable task research data.
+    task_payload.pop("living_review_auto", None)
     task_bytes = _json_bytes(task_payload)
     task_path = _contained(workdir, "task.sanitized.json")
     task_path.write_bytes(task_bytes)
@@ -915,29 +919,93 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                     "size": len(task_bytes)})
 
     task_roots = [Path(info.dir).resolve()]
-    for db_file in info.db_files:
-        source_slug = db_file.stem
-        snapshot = _snapshot_sqlite(
-            db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
-        # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
-        # 尺寸在改写后重读）。
-        _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
-        sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+    search_members = []
+    backup_status = "not_required"
+    if include_search:
+        search_snapshot = None
+        search_backup = None
+        search_db = Path(info.dir) / "search_strategies.sqlite3"
+        if search_db.is_file():
+            search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
+            if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
+            try:
+                search_package.validate_database(search_snapshot, _strict_search_json)
+            except ValueError as exc:
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
+            sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
+            search_members.append(search_package.DB_MEMBER)
+        for filename, arcname in (("living_review.json", search_package.STATE_MEMBER),
+                                  ("living_review.json.bak", search_package.BACKUP_MEMBER)):
+            source = Path(info.dir) / filename
+            if source.is_file():
+                if source.is_symlink() or source.resolve().parent != Path(info.dir).resolve():
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": "path_outside_task"})
+                with source.open("rb") as handle:
+                    raw = handle.read(search_package.MAX_STATE_BYTES + 1)
+                try:
+                    search_package.validate_state(raw, _strict_search_json)
+                except ValueError as exc:
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": str(exc)}) from exc
+                staged = _contained(workdir, "search-state", filename)
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(raw)
+                if arcname == search_package.BACKUP_MEMBER:
+                    search_backup = raw
+                sources.append({"arcname": arcname, "path": staged, "size": len(raw)})
+                search_members.append(arcname)
+        try:
+            backup_status = search_package.backup_status(search_snapshot, search_backup)
+        except ValueError as exc:
+            raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
+    # Team workflow writes can span several databases. Keep their copies under
+    # the same task lock and release it before collecting PDFs or building the ZIP.
+    member_snapshots: list[tuple[Path, dict[str, Any]]] = []
+    with snapshot_lock:
+        for db_file in info.db_files:
+            source_slug = db_file.stem
+            snapshot = _snapshot_sqlite(
+                db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
+            # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
+            # 尺寸在改写后重读）。
+            _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
+            sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
+            member_snapshots.append((db_file, sources[-1]))
 
-    collab = _collaboration_store(info)
-    if collab.is_file():
-        snapshot = _snapshot_sqlite(
-            collab, workdir, "collaboration.db", allowed_roots=task_roots)
-        sources.append({"arcname": "collaboration.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        collab = _collaboration_store(info)
+        if collab.is_file():
+            snapshot = _snapshot_sqlite(
+                collab, workdir, "collaboration.db", allowed_roots=task_roots)
+            sources.append({"arcname": "collaboration.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
 
-    history = info.dir / "import_history.sqlite3"
-    if history.is_file():
-        snapshot = _snapshot_sqlite(
-            history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
-        sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        history = info.dir / "import_history.sqlite3"
+        if history.is_file():
+            snapshot = _snapshot_sqlite(
+                history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
+            sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
+                            "size": snapshot.stat().st_size})
+
+    coding_image_count = 0
+    coding_images_missing = 0
+    for live_db, db_source in member_snapshots:
+        try:
+            image_sources, missing = coding_image_package.collect_images(db_source["path"], live_db)
+            coding_image_package.strip_local_coding_state(db_source["path"])
+            db_source["size"] = db_source["path"].stat().st_size
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            raise TaskPackageError("package_member_invalid", params={
+                "member": f"db/{live_db.name}",
+                "reason": str(exc) if isinstance(exc, ValueError) else "coding_image_unreadable",
+            }) from exc
+        for image in image_sources:
+            sources.append({
+                "arcname": image.member, "path": image.path, "size": image.size,
+                "image_sha256": image.digest,
+            })
+        coding_image_count += len(image_sources)
+        coding_images_missing += missing
 
     pdf_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -962,10 +1030,21 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         "sources": sources,
         "task_payload": task_payload,
         "redacted_fields": redacted,
+        "search_members": search_members,
+        "search_backup": backup_status,
+        "coding_images": {"count": coding_image_count, "skipped": coding_images_missing},
         "fulltexts": pdf_entries,
         "skipped_fulltexts": skipped,
         "total_bytes": sum(item["size"] for item in sources),
     }
+
+
+def _schema_and_features(collected: Mapping[str, Any]) -> tuple[str, list[str]]:
+    features = [search_package.FEATURE] if collected["search_members"] else []
+    images = collected["coding_images"]
+    if images["count"] or images["skipped"]:
+        return PACKAGE_SCHEMA_V3, [*features, coding_image_package.FEATURE]
+    return (PACKAGE_SCHEMA_V2 if features else PACKAGE_SCHEMA), features
 
 
 def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPackageError:
@@ -1166,13 +1245,18 @@ def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
 
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
-                       workdir: Path) -> tuple[Path, dict[str, Any]]:
+                       workdir: Path, include_search: bool,
+                       snapshot_lock: AbstractContextManager[Any]) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
-    collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+    collected = _collect_package_sources(
+        info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
         raise _package_limit_error(collected["total_bytes"], pdf_bytes,
                                    len(collected["fulltexts"]))
+    if len(collected["sources"]) + 1 > MAX_MEMBERS:
+        raise TaskPackageError("package_member_invalid", params={"reason": "too_many_members"})
 
     allowed_roots = [workdir.resolve()] + _fulltext_allowed_roots(info)
     members: list[dict[str, Any]] = []
@@ -1181,8 +1265,14 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                          compresslevel=6) as archive:
         written_total = 0
         for source in collected["sources"]:
+            image_digest = source.get("image_sha256")
+            permitted_roots = [source["path"].parent] if image_digest else allowed_roots
             digest, size = _add_file_to_zip(
-                archive, source["arcname"], source["path"], allowed_roots=allowed_roots)
+                archive, source["arcname"], source["path"], allowed_roots=permitted_roots,
+                expected_size=source["size"] if image_digest else None)
+            if image_digest and (digest != image_digest or size != source["size"]):
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": source["arcname"], "reason": "coding_image_changed"})
             members.append({"path": source["arcname"], "sha256": digest, "size": size})
             written_total += size
             # review67 L-30：流中总量复核（对齐归档导出终审 #44 的闸）——
@@ -1197,14 +1287,14 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
         # B4-P（D1-12）：对收集阶段的快照只读判定（见 _package_version_fields）。
         versioning = _package_version_fields(info, collected)
         manifest = {
-            "schema": PACKAGE_SCHEMA,
+            "schema": schema,
             "created_at": _utc_now(),
             "source_task": {
                 "task_id": info.task_id,
                 "display_name": info.display_name,
                 "screeners": list(info.screeners),
             },
-            "options": {"include_pdfs": bool(include_pdfs)},
+            "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
             "data_version": versioning["data_version"],
             "min_reader": versioning["min_reader"],
             "snapshot_ids": versioning["snapshot_ids"],
@@ -1246,6 +1336,12 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "total_bytes": written_total,
             },
         }
+        if features:
+            manifest["features"] = features
+        if search_package.FEATURE in features:
+            manifest["search_backup"] = collected["search_backup"]
+        if schema == PACKAGE_SCHEMA_V3:
+            manifest["coding_images"] = collected["coding_images"]
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
     return zip_path, {"summary": manifest["summary"], "total_bytes": written_total,
@@ -1254,29 +1350,41 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                       "min_reader": manifest["min_reader"]}
 
 
-def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
+def _archive_inventory(info: Any, data_dir: str | Path) -> dict[str, Any]:
+    items, _, _ = _archive_candidates(info, data_dir, "all")
+    size = sum(item["path"].stat().st_size for item in items)
+    return {
+        "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
+        "bytes": size,
+        "over_limit": size > MAX_ARCHIVE_EXPORT_BYTES,
+    }
+
+
+def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
+                       include_search: bool, snapshot_lock: AbstractContextManager[Any],
                        ) -> dict[str, Any]:
     """导出前体检：不生成 zip，只算成员与体积（SQLite 快照落临时目录后删除）。"""
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
-        collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
-        # B4-P（D1-12）：与 _build_package_zip 同一判定函数、同在快照上只读，
-        # 保证「预览看到的」与「包里的清单」逐字段一致。
+        collected = _collect_package_sources(
+            info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
         versioning = _package_version_fields(info, collected)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     total = collected["total_bytes"]
+    over_members = len(collected["sources"]) + 1 > MAX_MEMBERS
     # 终审 #44：归档导出上限的预检提前提示（archive-export 只打 PDF，scope=all
     # 的全文量是任意 scope 的上界；导出/体检共用 _archive_candidates 的同一计数）。
-    archive_items, _archive_skipped, _archive_reasons = _archive_candidates(
-        info, data_dir, "all")
-    archive_bytes = sum(item["path"].stat().st_size for item in archive_items)
     return {
-        "schema": PACKAGE_SCHEMA,
+        "schema": schema,
+        "features": features,
+        "search_backup": collected["search_backup"],
+        "coding_images": collected["coding_images"],
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
-        "options": {"include_pdfs": bool(include_pdfs)},
+        "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
         "data_version": versioning["data_version"],
         "min_reader": versioning["min_reader"],
         "snapshot_ids": versioning["snapshot_ids"],
@@ -1295,13 +1403,12 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "slug_map": {},
         "total_bytes": total,
         "limit_bytes": MAX_PACKAGE_BYTES,
-        "over_limit": total > MAX_PACKAGE_BYTES,
-        "suggest_exclude_pdfs": total > MAX_PACKAGE_BYTES and include_pdfs,
-        "archive_export": {
-            "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
-            "bytes": archive_bytes,
-            "over_limit": archive_bytes > MAX_ARCHIVE_EXPORT_BYTES,
-        },
+        "over_limit": total > MAX_PACKAGE_BYTES or over_members,
+        "members_over_limit": over_members,
+        "member_limit": MAX_MEMBERS,
+        "suggest_exclude_pdfs": include_pdfs and (total > MAX_PACKAGE_BYTES or (
+            over_members and len(collected["sources"]) + 1 - len(collected["fulltexts"]) <= MAX_MEMBERS)),
+        "archive_export": _archive_inventory(info, data_dir),
         "redacted_fields": collected["redacted_fields"],
     }
 
@@ -1310,9 +1417,23 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
 # 导入包校验
 # ---------------------------------------------------------------------------
 
-def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable") -> Any:
+def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable",
+                 unique_keys: bool = False) -> Any:
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("non-finite JSON number")
+
     try:
-        return json.loads(raw.decode("utf-8"))
+        options = ({"object_pairs_hook": unique_object, "parse_constant": reject_constant}
+                   if unique_keys else {})
+        return json.loads(raw.decode("utf-8"), **options)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         # 终审 #40：深嵌套 JSON（约 400KB 即可，远小于 8MB 上限）此前让
         # RecursionError（非 ValueError 子类）穿透 → 500；一并折进同一个
@@ -1320,8 +1441,18 @@ def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable") -> Any:
         raise TaskPackageError("package_invalid", params={"reason": reason}) from exc
 
 
+def _strict_search_json(value: bytes | str) -> Any:
+    try:
+        raw = value.encode("utf-8") if isinstance(value, str) else value
+    except UnicodeEncodeError as exc:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_invalid"}) from exc
+    if len(raw) > search_package.MAX_STATE_BYTES:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_too_large"})
+    return _strict_json(raw, reason="search_state_invalid", unique_keys=True)
+
+
 def _validate_member_name(name: str) -> None:
-    if not name or not _MEMBER_NAME_RE.match(name):
+    if not name or not (_MEMBER_NAME_RE.fullmatch(name) or coding_image_package.MEMBER_RE.fullmatch(name)):
         raise TaskPackageError("package_invalid", params={"reason": "member_name_invalid"})
     pure = PurePosixPath(name)
     if pure.is_absolute() or ".." in pure.parts or "\\" in name or "\x00" in name:
@@ -1340,6 +1471,10 @@ def _check_member_declared(info: zipfile.ZipInfo) -> None:
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and info.file_size > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if info.file_size > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1353,6 +1488,10 @@ def _check_member_actual(info: zipfile.ZipInfo, size_so_far: int,
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and size_so_far > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if size_so_far > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1426,6 +1565,47 @@ def _manifest_version_field(manifest: dict[str, Any], field: str) -> int:
             "reason": "manifest_field_invalid", "field": field})
     return value
 
+def _validate_coding_image_members(
+    archive: zipfile.ZipFile, db_members: list[str],
+    expected: dict[str, dict[str, Any]], summary: Any,
+) -> dict[str, list[tuple[int, str]]]:
+    """Validate library references before preview and commit use the package."""
+    count = 0
+    skipped = 0
+    bindings_by_db: dict[str, list[tuple[int, str]]] = {}
+    image_members = {name for name in expected if coding_image_package.MEMBER_RE.fullmatch(name)}
+    for name in db_members:
+        with tempfile.TemporaryDirectory(prefix="rf-package-preflight-") as directory:
+            db = _extract_member(archive, name, Path(directory), "image-source.db")
+            try:
+                bindings, missing = coding_image_package.image_bindings(
+                    db, PurePosixPath(name).stem, expected)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": name, "reason": "coding_image_binding_invalid"}) from exc
+        if bindings:
+            bindings_by_db[name] = bindings
+        for _, image_member in bindings:
+            if image_member not in image_members:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_binding_invalid"})
+            image_members.remove(image_member)
+            payload = _read_member_bounded(
+                archive, archive.getinfo(image_member), coding_image_package.MAX_BYTES,
+                reason="coding_image_too_large")
+            try:
+                coding_image_package.validate_member_content(payload, image_member)
+            except ValueError as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_content_invalid"}) from exc
+        count += len(bindings)
+        skipped += missing
+    if (image_members or not isinstance(summary, dict)
+            or type(summary.get("count")) is not int or type(summary.get("skipped")) is not int
+            or summary != {"count": count, "skipped": skipped} or not (count or skipped)):
+        raise TaskPackageError("package_invalid", params={"reason": "coding_image_binding_invalid"})
+    return bindings_by_db
+
 
 def validate_import_package(path: str | Path, *, package_sha256: str | None = None
                             ) -> dict[str, Any]:
@@ -1478,8 +1658,23 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 必须有界读取（伪造 central directory 谎报小尺寸不能换整块入内存）。
         manifest = _strict_json(_read_member_bounded(
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
-        if not isinstance(manifest, dict) or manifest.get("schema") != PACKAGE_SCHEMA:
+        if not isinstance(manifest, dict) or manifest.get("schema") not in (
+                PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        features = manifest.get("features", [])
+        includes_search = bool(set(names) & search_package.MEMBERS)
+        includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3
+        if not includes_images and any(coding_image_package.MEMBER_RE.fullmatch(name) for name in names):
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        if manifest["schema"] == PACKAGE_SCHEMA:
+            if includes_search:
+                raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        elif manifest["schema"] == PACKAGE_SCHEMA_V2 and features != [search_package.FEATURE]:
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        elif includes_images:
+            expected_features = [search_package.FEATURE] if includes_search else []
+            if features != [*expected_features, coding_image_package.FEATURE]:
+                raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
 
         # B4-P（D1-12）：清单声明的数据版本与最低读取器在 schema 校验之后、
         # 任何成员摘要/落盘之前校验。旧读取器打开复合布局库会静默删掉该
@@ -1518,6 +1713,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         actual = set(names) - {"manifest.json"}
         if set(expected) != actual:
             raise TaskPackageError("package_invalid", params={"reason": "member_set_mismatch"})
+        if manifest["schema"] == PACKAGE_SCHEMA_V2 and not actual.intersection(search_package.MEMBERS):
+            raise TaskPackageError("package_invalid", params={"reason": "search_state_missing"})
 
         actual_total = 0
         for name, declared in expected.items():
@@ -1528,6 +1725,32 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if size != declared["size"] or digest != declared["sha256"]:
                 raise TaskPackageError("package_checksum_mismatch", status=409,
                                        params={"member": name})
+
+        search_backup = None
+        for name in (search_package.STATE_MEMBER, search_package.BACKUP_MEMBER):
+            if name in actual:
+                try:
+                    search_raw = _read_member_bounded(archive, archive.getinfo(name), search_package.MAX_STATE_BYTES, reason="search_state_too_large")
+                    search_package.validate_state(search_raw, _strict_search_json)
+                    if name == search_package.BACKUP_MEMBER:
+                        search_backup = search_raw
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": name}) from exc
+        search_backup_status = "available" if search_backup is not None else "not_required"
+        if search_package.DB_MEMBER in actual:
+            search_dir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
+            try:
+                search_file = _extract_member(archive, search_package.DB_MEMBER, search_dir, "search.sqlite3")
+                try:
+                    search_package.validate_database(search_file, _strict_search_json)
+                    search_backup_status = search_package.backup_status(search_file, search_backup)
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": search_package.DB_MEMBER}) from exc
+            finally:
+                shutil.rmtree(search_dir, ignore_errors=True)
+        if (manifest["schema"] == PACKAGE_SCHEMA_V2 or includes_search) \
+                and manifest.get("search_backup") != search_backup_status:
+            raise TaskPackageError("package_invalid", params={"reason": "search_backup_status_invalid"})
 
         # 终审 #41：task.sanitized.json 独立上限（曾无上限整读，preflight 阶段
         # 128MiB 声明即整块入内存）；有界流式读取。
@@ -1568,6 +1791,9 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if header != b"SQLite format 3\x00":
                 raise TaskPackageError("package_invalid", params={
                     "reason": "member_not_sqlite", "member": name})
+        image_summary = manifest.get("coding_images") if includes_images else {"count": 0, "skipped": 0}
+        image_bindings = (_validate_coding_image_members(archive, db_members, expected, image_summary)
+                          if includes_images else {})
 
         # 2.1.5-sec29（发现 3）：协作库改绑前置条件在预检层即成立——改绑会
         # 失败/可被绕过的包，导入侧将被结构化拒绝，预检不得放行（不假 200）。
@@ -1630,6 +1856,9 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             {"path": name, "size": expected[name]["size"]}
             for name in sorted(expected)
         ],
+        "search_backup": search_backup_status,
+        "coding_images": image_summary,
+        "coding_image_bindings": image_bindings,
         "fulltexts": fulltexts,
         "skipped_fulltexts": skipped,
         "total_bytes": path.stat().st_size,
@@ -1791,8 +2020,7 @@ _COLLABORATION_REWRITE_TABLES = ("collaboration_task",
 _COLLABORATION_LAZY_CREATE_TABLE = "collaboration_member_settings"
 _COLLABORATION_TASK_COLUMNS = frozenset({
     "singleton", "task_id", "owner_user_id", "owner_username"})
-#: 产品自身协作库中**唯一**合法的触发器形状（sec29b-W1 全库盘点实测；
-#: P18 D-1 修轮扩精确复刻）。两组：
+#: 产品自身协作库中合法的触发器形状（精确复刻）：
 #:
 #: 1. 仲裁快照的 append-only 守卫（screening_arbitration._ARBITRATION_SCHEMA，
 #:    存进协作库）；
@@ -1802,6 +2030,7 @@ _COLLABORATION_TASK_COLUMNS = frozenset({
 #:    （set_business_role 安装；修轮实测共 11 个非仲裁触发器）。修轮前白名单
 #:    只有第 1 组 → 自家导出的任务包导入即 400 package_invalid、带历史分支
 #:    结构性不可达——run1 复审 D-1。
+#: 3. 独立编码、共识及冻结的八个 append-only 守卫（coding_consensus._SCHEMA）。
 #:
 #: 键 = (trigger 名, 目标表)，值 = sqlite_master 中应逐字一致的 CREATE 文本
 #: （空白归一比较；registry 族的 ``main.`` 限定符按 sqlite_master 实存形态
@@ -1811,6 +2040,24 @@ _COLLABORATION_TASK_COLUMNS = frozenset({
 #: ``prepare_team_protocol_storage`` 产物逐字导出钉死（records/
 #: gen_trigger_whitelist.txt）——产品 DDL 变更时本表需随版本同步。
 _TEAM_FLOW_TRIGGER_REPLICAS = {
+    # The coding/consensus store creates these append-only guards on its first
+    # write. Older packages may have none; present triggers must match exactly.
+    ('coding_rater_records_no_update', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_update BEFORE UPDATE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_rater_records_no_delete', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_delete BEFORE DELETE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_consensus_records_no_update', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_update BEFORE UPDATE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_records_no_delete', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_delete BEFORE DELETE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_sources_no_update', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_update BEFORE UPDATE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_consensus_sources_no_delete', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_delete BEFORE DELETE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_freezes_no_update', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_update BEFORE UPDATE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
+    ('coding_freezes_no_delete', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_delete BEFORE DELETE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
     ('collaboration_business_role_events_no_delete',
      'collaboration_business_role_events'):
         "CREATE TRIGGER collaboration_business_role_events_no_delete BEFORE DELETE ON collaboration_business_role_events BEGIN SELECT RAISE(ABORT, 'business role events are append-only'); END",
@@ -1850,7 +2097,7 @@ _COLLABORATION_OWN_TRIGGERS = {
 
 
 def _collaboration_expected_trigger(name: str, tbl_name: str) -> str | None:
-    """产品自有触发器形状查表（两组白名单合一；None=不在白名单）。"""
+    """产品自有触发器形状查表（None=不在白名单）。"""
     key = (name.lower(), tbl_name.lower())
     if key in _TEAM_FLOW_TRIGGER_REPLICAS:
         return _TEAM_FLOW_TRIGGER_REPLICAS[key]
@@ -1877,9 +2124,9 @@ def _collaboration_schema_hostile(conn: sqlite3.Connection) -> bool:
     （``_migrate_member_settings`` 写 settings、grant_role 写 grants、仲裁
     追加写 screening_arbitrations……），任何表上的恶意触发器都是注入面，
     因此对**全库**触发器逐一判定：仅放行
-    :func:`_collaboration_expected_trigger` 两组白名单——仲裁 append-only
-    两守卫 + P18 D-1 扩的团队流 9 个产品触发器精确复刻（同名同表且 CREATE
-    文本逐字一致），其余任何触发器/视图（无论挂在哪张表）一律敌意——
+    :func:`_collaboration_expected_trigger` 白名单——仲裁、团队流、业务角色及
+    编码记录/共识/冻结守卫均按同名、同表、CREATE 文本精确复刻；其余任何
+    触发器/视图（无论挂在哪张表）一律拒绝——
     BEFORE ``RAISE(IGNORE)`` 让 UPDATE rowcount=0、
     AFTER 把属主改回旧值、AFTER INSERT 自授角色等任何形态都在 schema 层
     直接拒绝，不逐一猜触发器写法。
@@ -2448,6 +2695,7 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
     from types import SimpleNamespace as _ShimInfo
     from custom_backend import team_source_lifecycle as team_lifecycle
     from custom_backend.appraisal_api import prepare_appraisal_storage_for
+    from coscreen import db as screener_db_mod
     from coscreen import team_terminal_registry as _registry
     from coscreen.team_vote_ledger import library_identity_header_on
 
@@ -2464,8 +2712,18 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
                 "owner_slug": owner_slug}
 
     # -- 1) 属主+成员库 schema 准备（复用产品两步；失败=typed 导入失败） ----
-    # targets[0]=属主（包内缺库时由 _screener_db ensure 按产品原语建）；其余
-    # 为包内实际落盘的成员库（manifest db_members，缺文件者跳过不凭空建库）。
+    # 协议已改绑到本次导入者。导入者可能没有包内个人库，先在尚未发布的
+    # 临时任务目录初始化，避免日常读取入口把它误判为已登记库丢失。
+    owner_db = _contained(task_dir, f"{owner_slug}.db")
+    if not owner_db.exists():
+        try:
+            screener_db_mod.init_db(owner_db)
+        except (OSError, sqlite3.Error) as exc:
+            raise TaskPackageError("import_failed", params={
+                "reason": "team_storage_prepare_failed", "member": owner_slug,
+                "detail": f"{type(exc).__name__}: {exc}"}) from exc
+
+    # 除属主外只准备包内已落盘的库。
     targets: list[str] = [owner_slug]
     seen: set[str] = {owner_slug}
     for slug in member_slugs:
@@ -2594,6 +2852,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
     tasks_root = Path(tasks_mod.tasks_root(data_dir)).resolve()
     tasks_root.mkdir(parents=True, exist_ok=True)
     task_payload = dict(parsed["task_payload"])
+    task_payload.pop("living_review_auto", None)
     # 名称只从包内数据取值；极端缺失时退回可作目录名的中性标识（不新增
     # 面向用户的散文文案——文案只进词典/docs）。
     display_name = (str(task_payload.get("display_name") or "").strip()
@@ -2624,13 +2883,41 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         db_names: list[str] = []
         extracted_total = 0
         with zipfile.ZipFile(package_path, "r") as archive:
+            for source_name, destination_name in ((search_package.DB_MEMBER, "search_strategies.sqlite3"),
+                                                  (search_package.STATE_MEMBER, "living_review.json"),
+                                                  (search_package.BACKUP_MEMBER, "living_review.json.bak")):
+                if source_name in archive.namelist():
+                    _extract_member(archive, source_name, temp_dir, destination_name)
             for name in parsed["db_members"]:
                 source_slug = PurePosixPath(name).stem
                 target_name = f"{slug_map[source_slug]}.db"
-                _extract_member(archive, name, temp_dir, target_name,
-                                total_before=extracted_total)
+                target_db = _extract_member(archive, name, temp_dir, target_name,
+                                            total_before=extracted_total)
                 extracted_total += archive.getinfo(name).file_size
                 db_names.append(target_name)
+                try:
+                    coding_image_package.strip_local_coding_state(
+                        target_db, legacy=parsed["manifest"]["schema"] != PACKAGE_SCHEMA_V3)
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    raise TaskPackageError("package_invalid", params={
+                        "member": name, "reason": "coding_local_state_invalid"}) from exc
+                bindings = parsed["coding_image_bindings"].get(name, [])
+                if bindings:
+                    assets = coding_evidence.assets_dir(target_db)
+                    assets.mkdir(parents=True, exist_ok=True)
+                    final_assets = coding_evidence.assets_dir(final_dir / target_name)
+                    paths: list[tuple[str, int]] = []
+                    for image_id, member in bindings:
+                        filename = PurePosixPath(member).name
+                        _extract_member(archive, member, assets, filename,
+                                        total_before=extracted_total)
+                        extracted_total += archive.getinfo(member).file_size
+                        paths.append((str(final_assets / filename), image_id))
+                    try:
+                        coding_image_package.rebind_image_paths(target_db, paths)
+                    except (OSError, sqlite3.Error, ValueError) as exc:
+                        raise TaskPackageError("package_invalid", params={
+                            "member": name, "reason": "coding_image_binding_invalid"}) from exc
 
             collab_target = _contained(temp_dir, "collaboration.db")
             if "collaboration.db" in archive.namelist():
@@ -2773,7 +3060,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         })
         _atomic_write_task_json(temp_dir, task_payload)
         if old_task_id and old_task_id != new_id:
-            # review67 增补 F2：成员库内嵌 trace 五表的 task_id 旧→新重写——
+            # review67 增补 F2：成员库内嵌轨迹表的 task_id 旧→新重写——
             # 此前事件按旧任务号沉底（轨迹页/摘要/导出按新号查询全读不到）、
             # 记录设置被新任务的缺省初始化覆盖（原「仅初筛」口径丢失）。
             # actor_id 原样保留（原事件作者归属不变）；settings 先删同键缺省
@@ -2789,7 +3076,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         # 垃圾/炸弹成员（SecurityLimitsPins 构造的非库字节）——
                         # trace 改写尽力而为，处置交由既有的成员校验路径。
                         continue
-                    if not existing & {"trace_settings", "trace_events"}:
+                    if not existing & {"trace_settings", "trace_events", "trace_field_lifecycles"}:
                         continue
                     with conn:
                         conn.execute("BEGIN IMMEDIATE")
@@ -2801,8 +3088,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                             conn.execute(
                                 "UPDATE trace_settings SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
-                        # 全字面量四连（execute 位零变量零拼接——Mimosa SQL
-                        # 约束；值一律 ? 参数绑定；表缺失经守卫跳过）。
+                        # 表名使用字面量，值用参数绑定，允许旧库缺少个别表。
                         if "trace_operations" in existing:
                             conn.execute(
                                 "UPDATE trace_operations SET task_id=? WHERE task_id=?",
@@ -2818,6 +3104,10 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         if "trace_events" in existing:
                             conn.execute(
                                 "UPDATE trace_events SET task_id=? WHERE task_id=?",
+                                (new_id, old_task_id))
+                        if "trace_field_lifecycles" in existing:
+                            conn.execute(
+                                "UPDATE trace_field_lifecycles SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
                 finally:
                     conn.close()
@@ -2837,6 +3127,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         "fulltexts_restored": restored,
         "fulltexts_neutralized": neutralized,
         "fulltexts_skipped": len(parsed.get("skipped_fulltexts") or []),
+        "coding_images": parsed["coding_images"],
         "package_sha256": parsed["package_sha256"],
         "team_provenance": team_provenance,
     }
@@ -2909,7 +3200,9 @@ def register_task_package_routes(
     server_mode: Callable[[], bool] | None = None,
     data_dir: str | Path = "data",
     upload_rules: list | None = None,
-    *, _prepare_invited_member_storage: Callable[[Any, dict], dict],
+    *,
+    _prepare_invited_member_storage: Callable[[Any, dict], dict],
+    task_lock: Callable[[str], AbstractContextManager[Any]],
 ) -> None:
     """在 ``app`` 上注册 W5 端点（main.py 注册区一行调用）。"""
 
@@ -3057,6 +3350,8 @@ def register_task_package_routes(
     # ---- 整包导出体检 ----------------------------------------------------
     @app.get("/api/tasks/{task_id}/package/preflight")
     async def package_preflight(task_id: str, include_pdfs: bool = Query(default=True),
+                                include_search: bool = Query(default=True),
+                                archive_only: bool = Query(default=False),
                                 user: dict = Depends(require_user)) -> dict:
         info = _manage_info(task_id, user)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
@@ -3067,8 +3362,10 @@ def register_task_package_routes(
         # 锁，非阻塞抢锁；抢不到 409 operation_busy（与其他端点同一口径）。
         _acquire_package_op_lock_or_409()
         try:
+            if archive_only:
+                return {"archive_export": await _run_or_error(_archive_inventory, info, data_dir)}
             return await _run_or_error(_package_inventory, info, data_dir,
-                                       include_pdfs)
+                                       include_pdfs, include_search, task_lock(info.task_id))
         finally:
             _PACKAGE_OP_LOCK.release()
 
@@ -3078,13 +3375,14 @@ def register_task_package_routes(
                              user: dict = Depends(require_user)):
         info = _manage_info(task_id, user)
         include_pdfs = True if body is None else bool(body.include_pdfs)
+        include_search = True if body is None else bool(body.include_search)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
 
         def _build() -> tuple[Path, dict[str, Any], Path]:
             workdir = Path(tempfile.mkdtemp(prefix="rf-package-export-"))
             try:
                 zip_path, summary = _build_package_zip(
-                    info, data_dir, include_pdfs, workdir)
+                    info, data_dir, include_pdfs, workdir, include_search, task_lock(info.task_id))
             except Exception:
                 shutil.rmtree(workdir, ignore_errors=True)
                 raise
@@ -3153,6 +3451,9 @@ def register_task_package_routes(
         return {
             "package_sha256": parsed["package_sha256"],
             "schema": manifest.get("schema"),
+            "features": manifest.get("features", []) if manifest.get("schema") != PACKAGE_SCHEMA else [],
+            "search_backup": parsed["search_backup"],
+            "coding_images": parsed["coding_images"],
             "source_task": manifest.get("source_task") or {},
             "members": parsed["members"],
             "slug_map": _slug_map_for(parsed["db_members"]),

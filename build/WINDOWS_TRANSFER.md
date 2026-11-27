@@ -12,14 +12,14 @@
 - Windows 10/11，64 位。
 - 可访问网络：脚本会下载 Python 3.12 嵌入式运行时，并从 PyPI 下载固定版本的 pip／setuptools／wheel／packaging wheel（`files.pythonhosted.org`，发布后不可变），然后从 `build/requirements-app.txt` 安装运行依赖。每个引导文件都按脚本内固定的 sha256 用 `certutil` 校验后才执行；下载缓存（`build/downloads/`）每次构建都会重新校验，失配即重新下载。下载失败与校验不符会给出不同的提示与建议。旧版构建留下的 `build/downloads/get-pip.py` 已不再使用，可安全删除。
 - Inno Setup 6/7 或 NSIS 3；脚本会检测可用的安装器编译器。若两者都未安装，构建会失败并提示安装编译器。
-- Node.js：与 CI 一致，本地构建也会运行四个静态校验器与发布产物核对（`verify_release_payload.py`），其中两个 JavaScript 校验器需要 `node.exe`。
+- Node.js：与 CI 一致，本地构建也会运行六个静态校验器与发布产物核对（`verify_release_payload.py`），其中三个 JavaScript 校验器需要 `node.exe`。
 - 足够空间用于运行时、依赖 wheel、构建暂存目录和安装包。不要把 `.venv` 或其他平台的 Python 环境复制进安装包。
 - 同一检出目录同时只允许一个打包构建（锁目录 `build\.build-windows.lock`；脚本不会自动接管别人创建的锁——构建崩溃留下的陈锁会报出持有进程并停止构建，确认没有构建在运行时再手动删除锁目录，Linux/macOS 可用 `REVIEWFLOW_BUILD_LOCK_FORCE=1`）。
 - 若把 Windows 检出以 zip/共享目录方式带到 macOS/Linux 继续构建：仓库 `.gitattributes` 已把 `*.sh` 固定为 LF，新检出可直接运行；旧的工作区副本请先 `git checkout -- build/*.sh` 或执行 `dos2unix build/*.sh`，否则 shebang 行尾会报 `bad interpreter`。
 
 ## 构建步骤
 
-1. 使用干净的仓库检出，并确认根目录 `VERSION` 是准备发布的版本号。
+1. 使用干净的 Git 检出，并确认根目录 `VERSION` 是准备发布的版本号。Git 会为 `build/*.bat` 写入 CRLF 行尾。若从源码 ZIP 准备构建，请先将这两份批处理脚本转换为 CRLF。
 2. 在命令提示符或 PowerShell 中进入仓库根目录。
 3. 运行：
 
@@ -50,7 +50,7 @@
 
 ## 发布
 
-仓库的 `.github/workflows/release.yml` 在相应发布分支推送或手动触发后，为 Windows、Linux 和 macOS 分别构建，并在三项构建成功后上传安装包及 SHA-256 校验文件。发布前核对 `VERSION`、`RELEASE_NOTES.md`、标签和工作流目标提交；发布后下载 Windows 文件并核对名称、文件大小和校验值。
+仓库的 `.github/workflows/release.yml` 在推送 `release/**` 分支、推送 `v*` 标签或手动触发后执行构建。全部 Windows、Linux 和 macOS 构建通过后发布安装包及 SHA-256 校验文件。发布前核对 `VERSION`、`RELEASE_NOTES.md`、标签和工作流目标提交；发布后下载 Windows 文件并核对名称、文件大小和校验值。
 
 <a id="en"></a>
 ## English
@@ -60,13 +60,13 @@ This guide is for maintainers building or checking the Windows installer from so
 ### Requirements
 - 64-bit Windows 10/11 and network access. The script downloads the Python 3.12 embeddable runtime and fixed-version pip / setuptools / wheel / packaging wheels from PyPI (`files.pythonhosted.org`, immutable once published), then installs dependencies from `build/requirements-app.txt`. Every bootstrap file is verified with `certutil` against a sha256 pinned in the script before anything runs it, and the download cache (`build/downloads/`) is re-verified on every run - a mismatch triggers one re-download. Download failures and checksum mismatches give different messages. A `build/downloads/get-pip.py` left by an older build is no longer used and can be deleted safely.
 - Inno Setup 6/7 or NSIS 3. The script detects an installer compiler and fails with guidance if neither is available.
-- Node.js: like CI, a local build runs the four static validators and the release-payload comparison (`verify_release_payload.py`); the two JavaScript validators need `node.exe`.
+- Node.js: like CI, a local build runs the six static validators and the release-payload comparison (`verify_release_payload.py`); the three JavaScript validators need `node.exe`.
 - Enough disk space for the runtime, wheels, staging files, and installer. Do not copy `.venv` or another platform's Python environment into the package.
 - Only one packaging build may run per checkout at a time (lock folder `build\.build-windows.lock`; the script never takes over a lock somebody else created - a stale lock left by a crashed build reports its owner and stops the build, so delete the lock folder manually once you have confirmed no build is running; on Linux/macOS you can use `REVIEWFLOW_BUILD_LOCK_FORCE=1`).
 - Moving a Windows checkout to macOS/Linux through a non-git channel (zip, shared folder): the repository `.gitattributes` pins `*.sh` to LF, so fresh checkouts work as-is; for an old working copy run `git checkout -- build/*.sh` or `dos2unix build/*.sh` first, otherwise the shebang line ending produces `bad interpreter`.
 
 ### Build
-1. Use a clean checkout and confirm the root `VERSION` is the intended release version.
+1. Use a clean Git checkout and confirm the root `VERSION` is the intended release version. Git checks out `build/*.bat` with CRLF line endings. If you build from a source ZIP, convert those two batch files to CRLF first.
 2. Open Command Prompt or PowerShell in the repository root and run `build\build_windows.bat`.
 3. Wait for runtime setup, dependency installation, file copying, dependency checks, runtime smoke checks, and installer compilation.
 4. The expected output is `build/Output/ReviewFlow-Setup-x64.exe`.

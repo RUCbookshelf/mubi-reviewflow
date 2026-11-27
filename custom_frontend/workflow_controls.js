@@ -30,6 +30,10 @@
   const selected = {screen:'', fulltext:'', coding:''};
   const queues = {}, items = {}, readOnlyKeys = {}, reasons = {screen:[], fulltext:[]};
   const tickets = {screen:0, fulltext:0, coding:0};
+  const progressTickets = {screen:0, fulltext:0, coding:0};
+  const progressApplied = {screen:0, fulltext:0, coding:0};
+  const progressModeCurrent = (stage,evidenceOnly) => stage!=='coding' || !window.WorkflowEvidence?.context ||
+    (window.WorkflowEvidence.context()==='coding_submission_evidence')===evidenceOnly;
   const dirtyFields = new Set();
   const trackLibrary = (field,value=()=>field.value.trim()) => {field.wfDraftValue=value;field.wfBaseline=value();};
   const editLibrary = field => {if(field.wfDraftValue()===field.wfBaseline)dirtyFields.delete(field);else dirtyFields.add(field);libraryDirty=dirtyFields.size>0;};
@@ -591,16 +595,17 @@
   }
   W.clearRecovery=()=>{if(!policyDraftDirty()){$('#wf-policy-recovery').hidden=true;$('#wf-settings-notice').textContent='';}};
   W.queue=async(stage,{url=null,evidenceOnly=false,attempt=0}={})=>{
-    const requested=scope();
+    const requested=scope(),source=selected[stage],progressTicket=++progressTickets[stage];
+    progressApplied[stage]=progressTicket;
     if(!autoReload)await W.refresh('entry',false);
-    if(requested!==scope()||!settings)throw Error(T('The task changed. Reload the queue.'));
+    if(requested!==scope()||source!==selected[stage]||!settings)throw Error(T('The task changed. Reload the queue.'));
     const current=scope(),policy=settings,ticket=++tickets[stage],host=tools(stage);
-    queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');
-    if(stage!=='coding'&&selected[stage]&& !policy.sources.some(source=>source.id===selected[stage]&&source.active)) selectSource(stage,'');
+    if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly))queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');
+    if(stage!=='coding'&&selected[stage]&& !policy.sources.some(source=>source.id===selected[stage]&&source.active)){selectSource(stage,'');return W.queue(stage,{url,evidenceOnly,attempt});}
     const query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(selected[stage])query.set('source_id',selected[stage]);
     try {
       const result=await api((url||taskApi()+'/work-queue/'+stage)+'?'+query);
-      if(current!==scope()||ticket!==tickets[stage]||!W.renderAllowed())throw Error(T('The task changed. Reload the queue.'));
+      if(current!==scope()||source!==selected[stage]||ticket!==tickets[stage]||!W.renderAllowed())throw Error(T('The task changed. Reload the queue.'));
       if(policy.version!==settings.version||result.policy_version!==settings.version){
         if(attempt>=2)throw Error(T('The task changed. Reload the queue.'));
         if(autoReload){deferredRefresh=true;throw Error(T('The task changed. Reload the queue.'));}
@@ -611,13 +616,16 @@
       for(const id of result.allowed_sources||[]){const source=policy.sources.find(source=>source.id===id);if(source)select.append(el('option',{value:source.id,text:W.sourceLabel(source),translate:source.reserved?'yes':'no'}));}
       if(selected[stage]&&![...select.options].some(o=>o.value===selected[stage])){selectSource(stage,'');return W.queue(stage,{url,evidenceOnly,attempt});}
       select.value=selected[stage];
-      const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
-      showSkipPending(stage,host,result);
+      if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly)){
+        progressApplied[stage]=progressTicket;
+        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
+        showSkipPending(stage,host,result);
+      }
       host.querySelector('.wf-readonly').textContent=result.paused?T('Paused — saved work is read-only.'):'';
       pendingStages.delete(stage);pendingPolicyRefresh=pendingStages.size>0;
       W.clearRecovery();
       return result;
-    } catch(error){if(current===scope()&&ticket===tickets[stage])queueIndicator(host, '.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
+    } catch(error){if(current===scope()&&source===selected[stage]&&ticket===tickets[stage]&&progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly))queueIndicator(host, '.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
   };
   W.item=async(stage,key)=>{
     const current=scope(),ticket=++tickets[stage];
@@ -628,10 +636,11 @@
     items[stage]={...item,key};return item;
   };
   W.updateProgress=async stage=>{
-    if(!S.task)return;
-    const current=scope(),source=selected[stage],query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(source)query.set('source_id',source);
+    if(!S.task||!progressModeCurrent(stage,false))return;
+    const current=scope(),source=selected[stage],ticket=++progressTickets[stage],query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(source)query.set('source_id',source);
     const result=await api(taskApi()+'/work-queue/'+stage+'?'+query);
-    if(current!==scope()||source!==selected[stage])return;
+    if(current!==scope()||source!==selected[stage]||ticket<progressApplied[stage]||!progressModeCurrent(stage,false))return;
+    progressApplied[stage]=ticket;
     const host=tools(stage),p=result.scope_progress;
     queueIndicator(host, '.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
     showSkipPending(stage,host,result);
@@ -944,7 +953,7 @@
     binaryResetRequest = null;
     binaryResetDismissed = false;
     renderBinaryReset();
-    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;selected[stage]=restoreSource(stage);delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
+    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;progressApplied[stage]=++progressTickets[stage];selected[stage]=restoreSource(stage);delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
     for(const id of ['scrBody','scrHist','scrHistCounts','scrPos','ftDocTitle','ftDocLabel','ftDocChip','cbTitle','cbForms','cbLabel','cbStatus','cbSaveProg','capScreen','capFull','capCode','annList'])document.getElementById(id)?.replaceChildren();
     for(const id of ['wf-current-task','wf-policy','wf-reasons','wf-requirements','wf-sources'])document.getElementById(id)?.replaceChildren(n('p','Loading scope…'));
     for(const id of ['barScreen','barFull','barCode']){const bar=document.getElementById(id);if(bar)bar.style.width='0%';}

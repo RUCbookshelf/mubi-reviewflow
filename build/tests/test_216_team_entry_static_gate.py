@@ -343,6 +343,8 @@ REGISTERED_ENTRY_ROUTES = frozenset({
      "/api/tasks/{task_id}/collaboration/business-role/{target_user_id}"),
     ("custom_backend/main.py", "POST",
      "/api/tasks/{task_id}/collaboration/rebind"),
+    ("custom_backend/main.py", "POST",
+     "/api/tasks/{task_id}/collaboration/repair"),
     ("custom_backend/main.py", "PUT",
      "/api/tasks/{task_id}/collaboration/members/{target_user_id}/screening"),
     ("custom_backend/task_package_api.py", "POST", "/api/tasks/import-package"),
@@ -352,10 +354,6 @@ REGISTERED_ENTRY_ROUTES = frozenset({
 
 #: 已登记豁免路由：设计上不触发准备（理由在案），调用链不可达触发不算红。
 REGISTERED_WAIVER_ROUTES = {
-    ("custom_backend/main.py", "POST",
-     "/api/tasks/{task_id}/collaboration/repair"):
-        "collaboration_repair_store=R6-C4 修库隔离：仅把损坏 collaboration.db "
-        "改名隔离，零存储写入、不产生成员/资格状态，无准备触发属设计事实。",
     ("custom_backend/team_repair_api.py", "POST",
      "/api/tasks/{task_id}/collaboration/repair/seal-conflict"):
         "repair_seal_conflict=R6 seal 冲突修复：只作用于既有 collab store"
@@ -588,6 +586,8 @@ REGISTERED_PREPARE_CALL_SITES = {
     ("custom_backend/team_source_lifecycle.py", "prepare_team_protocol_storage",
      "_ensure_business_role_schema"): 1,
     ("custom_backend/team_source_lifecycle.py", "_prepare_retiring_source_storage",
+     "prepare_team_protocol_storage"): 1,
+    ("custom_backend/team_screening_write.py", "prepare_legacy_team_registration",
      "prepare_team_protocol_storage"): 1,
     ("coscreen/task_collaboration.py", "set_business_role",
      "_ensure_business_role_schema"): 1,

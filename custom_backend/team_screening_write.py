@@ -59,8 +59,9 @@ import os
 import sqlite3
 import stat as stat_mod
 import sys
+import uuid
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Iterator, Literal, NoReturn
@@ -81,8 +82,14 @@ from coscreen.team_terminal_facts import (
 )
 from coscreen.team_terminal_registry import (
     TerminalRegistryUnavailable,
+    active_source_on,
+    read_protocol_on,
     read_source_on,
+    read_task_discovery_header_on,
+    register_protocol_on,
+    register_source_on,
 )
+from coscreen.team_vote_ledger import install_in_db, library_identity_header_on
 from coscreen.team_write_reservation import (
     ReservedWriteConnections,
     retained_write_connections,
@@ -103,6 +110,8 @@ from custom_backend.team_screening_runtime import (
 )
 from custom_backend.team_source_lifecycle import (
     SourceIdentityIssue,
+    make_source_identity,
+    prepare_team_protocol_storage,
     resolve_source_identity,
 )
 
@@ -629,7 +638,7 @@ def _preflight_prepare_identities(
     base_dir: Path,
     owner_resolved: Path,
     owner_entry: os.stat_result,
-) -> None:
+) -> dict[int, tuple[Path, os.stat_result]]:
     """Read-only prepare-pre identity/alias check before runtime.context.
 
     ``runtime.context`` may call screener_db(owner/actor, ensure=True) and
@@ -701,7 +710,7 @@ def _preflight_prepare_identities(
     accounts_resolved, accounts_entry = _inspect_accounts_path(accounts_path)
     _claim_path(claims, accounts_resolved, accounts_entry, ("accounts",))
 
-    participant_paths: list[Path] = []
+    participant_entries = {owner_uid: (owner_resolved, owner_entry)}
     prepared_entries = {owner_uid: (owner_resolved, owner_entry)}
     if user_id == owner_uid:
         if actor_path != owner_resolved:
@@ -716,7 +725,7 @@ def _preflight_prepare_identities(
         _claim_path(
             claims, actor_resolved, actor_entry, ("account", user_id),
             member=actor_account)
-        participant_paths.append(actor_resolved)
+        participant_entries[user_id] = (actor_resolved, actor_entry)
         prepared_entries[user_id] = (actor_resolved, actor_entry)
     # Missing current-actor DB is the only path allowed to be prepared by context.
 
@@ -739,7 +748,6 @@ def _preflight_prepare_identities(
                     "owner participant path differs from the owner snapshot path",
                     member=username,
                 )
-            participant_paths.append(owner_resolved)
             continue
         if participant_id == user_id or not _prepare_path_present(path, username=username):
             continue
@@ -748,14 +756,146 @@ def _preflight_prepare_identities(
         _claim_path(
             claims, resolved, stat_entry, ("account", participant_id),
             member=username)
-        participant_paths.append(resolved)
+        participant_entries[participant_id] = (resolved, stat_entry)
 
     task_paths = tuple(dict.fromkeys(
-        [collab_resolved, owner_resolved, *participant_paths]
+        [collab_resolved, *(path for path, _ in participant_entries.values())]
     ))
     _reject_accounts_alias(accounts_resolved, task_paths)
     _reject_other_account_prepare_aliases(
         accounts_by_id, base_dir, prepared_entries, actor_user_id=user_id)
+    return participant_entries
+
+
+def _legacy_team_header(conn: sqlite3.Connection, task_id: str):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'team_task_protocol'").fetchone():
+        return read_task_discovery_header_on(conn, task_id=task_id)
+    return None
+
+
+def team_panel_configuration(path: Path, task_id: str, *, include_repair: bool) -> tuple[dict, str | None]:
+    """Read effective roles and the owner's repair status without changing the store."""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        state = _read_role_state(conn, task_id)
+        if state.get("classification") != "owner_match":
+            _fail("unconfirmed_task_state", "team panel has no confirmed owner binding")
+        repair = None
+        if include_repair:
+            header = _legacy_team_header(conn, task_id)
+            if header is None:
+                repair = "unregistered"
+            elif header.coverage_status == "pending_verification":
+                repair = "pending_verification"
+        return {row["user_id"]: row for row in state["participants"]}, repair
+
+
+def prepare_legacy_team_registration(
+    runtime: WorkflowRuntime, info: object, user: dict,
+) -> dict | None:
+    """Bind an existing team and its verifiable sources for explicit repair."""
+    task_id = _task_id_from_info(info)
+    user_id = user["user_id"]
+    accounts_path = Path(runtime.data_dir) / _ACCOUNTS_FILENAME
+    with runtime.lock(task_id):
+        info = runtime.task_lookup(task_id)
+        base_dir = Path(info.dir).resolve(strict=True)
+        collab_path, collab_entry = _inspect_task_path(
+            Path(collaboration_mod.shared_store_path(info.dir)), base_dir,
+            reason="collab_unreadable")
+        state = _read_role_state_ro(collab_path, task_id)
+        if state.get("classification") != "owner_match":
+            _fail("unconfirmed_task_state", "task has no confirmed owner binding")
+        owner_id, owner_name = _owner_identity(state)
+        if user_id != owner_id:
+            raise HTTPException(403, "仅任务负责人可修复旧团队登记。")
+        with closing(sqlite3.connect(collab_path.as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            header = _legacy_team_header(reader, task_id)
+            if header is not None and header.coverage_status != "pending_verification":
+                return None
+
+        owner_path, owner_entry = _inspect_task_path(
+            _slug_path(base_dir, owner_name), base_dir,
+            reason="owner_db_unreadable", member=owner_name)
+        participants = _preflight_prepare_identities(
+            canonical_info=info, task_id=task_id, user=user, user_id=user_id,
+            accounts_path=accounts_path, owner_snapshot=state["owner"],
+            owner_username=owner_name, base_dir=base_dir,
+            owner_resolved=owner_path, owner_entry=owner_entry)
+        accounts_by_id, _ = _read_accounts_enumeration(accounts_path)
+        _reject_other_account_prepare_aliases(
+            accounts_by_id, base_dir, participants, actor_user_id=user_id)
+        historical_screeners = set(info.screeners)
+        paths = {
+            uid: path for uid, (path, _) in participants.items()
+            if uid == owner_id or accounts_by_id[uid] in historical_screeners
+        }
+        for path in paths.values():
+            install_in_db(path)
+        prepare_team_protocol_storage(
+            collab_path=collab_path, source_paths=tuple(paths.values()))
+
+        with retained_write_connections(collab_path) as reserved:
+            conn = reserved.collab_conn
+            reserved.reserve(owner_path, (
+                accounts_path, *(path for uid, path in paths.items() if uid != owner_id)))
+            reserved.select_target(collab_path)
+            header = read_task_discovery_header_on(conn, task_id=task_id)
+            if header is not None and header.coverage_status != "pending_verification":
+                return None
+            if _read_role_state(conn, task_id) != state:
+                _fail("unconfirmed_task_state", "collaboration changed during legacy repair")
+            collaboration_mod._migrate_member_settings(conn)
+            state = _read_role_state(conn, task_id)
+            confirmed_accounts, _ = _read_accounts_enumeration(accounts_path)
+            if any(confirmed_accounts.get(uid) != accounts_by_id[uid] for uid in paths):
+                _fail("identity_unconfirmed", "participant accounts changed during legacy repair")
+            for path, previous in ((collab_path, collab_entry),
+                                   *(participants[uid] for uid in paths)):
+                current, current_entry = _inspect_task_path(path, base_dir, reason="storage_conflict")
+                if _identity_key(current_entry, current) != _identity_key(previous, path):
+                    _fail("storage_conflict", "database identity changed during legacy repair")
+
+            connections = _connection_map(reserved, tuple(paths.values()))
+            library_ids = {
+                uid: library_identity_header_on(connections[path]).library_id
+                for uid, path in paths.items()
+            }
+            if header is None:
+                protocol = register_protocol_on(
+                    conn, task_id=task_id, task_instance_id=uuid.uuid4().hex,
+                    owner_user_id=owner_id, owner_library_id=library_ids[owner_id],
+                    creation_path="legacy_adoption")
+            else:
+                protocol = read_protocol_on(conn, task_instance_id=header.binding.task_instance_id)
+                if (protocol["owner_user_id"] != owner_id
+                        or protocol["owner_library_id"] != library_ids[owner_id]):
+                    _fail("identity_unconfirmed", "legacy protocol owner binding changed")
+            instance = protocol["task_instance_id"]
+            for uid, path in paths.items():
+                existing = active_source_on(conn, task_instance_id=instance, source_user_id=uid)
+                if existing is not None:
+                    if (existing["source_library_id"] != library_ids[uid]
+                            or resolve_source_identity(task_dir=base_dir, source=existing) != path):
+                        _fail("identity_unconfirmed", "legacy roster source binding changed", participant=uid)
+                    continue
+                register_source_on(
+                    conn, task_instance_id=instance, source_user_id=uid,
+                    source_library_id=library_ids[uid], source_path_identity=make_source_identity(
+                        task_dir=base_dir, source_path=path, source_user_id=uid,
+                        source_library_id=library_ids[uid]))
+        return {
+            "repaired": True, "task_id": task_id, "coverage_state": protocol["coverage_state"],
+            "unverified_participants": sorted(
+                row["user_id"] for row in state["participants"] if row["user_id"] not in paths),
+            "unconfigured_participants": sorted(
+                row["user_id"] for row in state["participants"] if row["config"] != "ok"),
+            "unverified_screeners": sorted(historical_screeners - {
+                accounts_by_id[row["user_id"]] for row in state["participants"]}),
+        }
 
 
 def _reserve_failure_match(

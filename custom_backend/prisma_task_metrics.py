@@ -832,6 +832,55 @@ def _split_preview_decisions(conn, table: str) -> dict:
     return {row['zotero_key']: dict(row) for row in rows}
 
 
+def identification_provenance(owner_db: Path, *, include_pending: bool = False) -> dict:
+    """Read the same source-record and report identity snapshot used by task metrics."""
+    try:
+        with closing(workflow.connect(owner_db, read_only=True)) as conn:
+            conn.execute('BEGIN')
+            articles = {r['zotero_key']: dict(r) for r in conn.execute('SELECT zotero_key,is_duplicate_of FROM articles')}
+            def root(key):
+                seen = set()
+                while key in articles and articles[key]['is_duplicate_of'] and key not in seen:
+                    seen.add(key); key = articles[key]['is_duplicate_of']
+                return key
+            active_keys = {k for k,a in articles.items() if a['is_duplicate_of'] is None}
+            originals = [dict(r) for r in conn.execute('SELECT source_id,canonical_key,state FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
+            active = [r for r in originals if r['state'] == 'active' and r['canonical_key']]
+            represented = {root(r['canonical_key']) for r in active}
+            complete_provenance = active_keys <= represented and represented <= active_keys
+            counts = Counter(r['source_id'] for r in active)
+            catalog = {s['id']: s for s in workflow.sources(owner_db, conn=conn)}
+            unidentified = any(not catalog.get(sid, {}).get('source_type') for sid in counts)
+            db_rows, other_rows = [], []
+            for sid,n in counts.items():
+                source = catalog.get(sid, {})
+                kind = source.get('source_type')
+                if kind:
+                    (db_rows if kind in {'database','register'} else other_rows).append({'source_type': kind, 'name': source['name'], 'n': n, 'source_id':sid})
+            record_types = {}
+            for r in active:
+                record_types.setdefault(root(r['canonical_key']), set()).add(catalog.get(r['source_id'],{}).get('source_type'))
+            # A report found in both pathways is counted in the database pathway once.
+            other_keys = {k for k,types in record_types.items() if types and None not in types and not types & {'database','register'}}
+            db_keys = active_keys - other_keys
+            database_records = [r for r in active if catalog.get(r['source_id'],{}).get('source_type') in {'database','register'}]
+            duplicate_count = len(database_records) - len({root(r['canonical_key']) for r in database_records}) if complete_provenance and not unidentified else None
+            group_links = {r[0]: r[1] for r in conn.execute('SELECT zotero_key,study_id FROM review_reports')} if workflow.has_table(conn,'review_reports') else {}
+            pending_titles = bool(conn.execute(
+                "SELECT 1 FROM title_duplicate_reviews WHERE status IN ('pending','undecided') LIMIT 1"
+            ).fetchone()) if include_pending and workflow.has_table(conn, 'title_duplicate_reviews') else False
+    except sqlite3.DatabaseError as exc:
+        # S4：task_metrics 端点无局部兜底——connect/has_table/只读查询的
+        # sqlite 族故障收敛为 typed 503，不再逃逸全局通用 500。
+        raise _storage_unavailable(exc) from exc
+    return {'active_keys': active_keys, 'originals': originals,
+            'complete_provenance': complete_provenance, 'unidentified': unidentified,
+            'db_rows': db_rows, 'other_rows': other_rows, 'other_keys': other_keys,
+            'db_keys': db_keys, 'duplicate_count': duplicate_count,
+            'group_links': group_links, 'catalog': catalog, 'pending_titles': pending_titles}
+
+
+
 def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
             manual_cells=None, simulate=None, owner_preview=None) -> dict:
     """任务指标（旧 fields + B4a 的 cells/review_status/issues/ids）。

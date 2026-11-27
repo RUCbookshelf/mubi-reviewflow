@@ -271,6 +271,25 @@ class L05OverflowTau2Tests(unittest.TestCase):
         reml = review_analysis._synthesize_rows(self.ROWS, "MD", "random_reml", "normal")
         self.assertAlmostEqual(out["tau2"], reml["tau2"], delta=1e-6)
 
+    def test_dl_with_one_dominant_weight_matches_two_study_formula(self):
+        # For two studies, DL tau² simplifies to (difference² - v1 - v2)/2.
+        for precise_se in (1e-8, 1e-10):
+            rows = [
+                {"estimate": 0.0, "se": precise_se, "study_id": "precise"},
+                {"estimate": 2.0, "se": 1.0, "study_id": "imprecise"},
+            ]
+            expected_tau2 = (4.0 - precise_se**2 - 1.0) / 2
+            weights = [1.0 / (row["se"]**2 + expected_tau2) for row in rows]
+            expected_mean = 2.0 * weights[1] / sum(weights)
+            expected_half_width = 1.96 / math.sqrt(sum(weights))
+            for order in (rows, list(reversed(rows))):
+                with self.subTest(precise_se=precise_se, first=order[0]["study_id"]):
+                    out = review_analysis._synthesize_rows(order, "MD", "random", "normal")
+                    self.assertAlmostEqual(out["tau2"], expected_tau2, places=12)
+                    self.assertAlmostEqual(out["pooled"], expected_mean, places=12)
+                    self.assertAlmostEqual(out["ci_low"], expected_mean - expected_half_width, places=12)
+                    self.assertAlmostEqual(out["ci_high"], expected_mean + expected_half_width, places=12)
+
     def test_pm_overflow_domain_matches_dl(self):
         """PM 同域不得静默 0：brentq 解同一 PM 方程，与 DL 同量级一致。"""
         pm = review_analysis._synthesize_rows(self.ROWS, "MD", "random_pm", "normal")

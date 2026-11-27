@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 import zipfile
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -269,7 +269,10 @@ def _info_from_json(task_dir: Path, raw: dict) -> TaskInfo:
 
 
 def list_tasks(
-    data_dir: str | Path = "data", include_archived: bool = False
+    data_dir: str | Path = "data",
+    include_archived: bool = False,
+    *,
+    task_read_guard: Callable[[Path], AbstractContextManager[None]] | None = None,
 ) -> list[TaskInfo]:
     """扫描注册表：目录清单 × task.json 合并。
 
@@ -282,8 +285,12 @@ def list_tasks(
     if not root.is_dir():
         return []
     infos: list[TaskInfo] = []
-    for task_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        raw = _read_task_json(task_dir)
+    guard = task_read_guard if task_read_guard is not None else nullcontext
+    for task_dir in sorted(root.iterdir()):
+        with guard(task_dir):
+            if not task_dir.is_dir():
+                continue
+            raw = _read_task_json(task_dir)
         if raw is None:
             continue  # 目录刚创建、还没有 task.json：跳过（create_task 的瞬态）
         if raw == {}:
@@ -601,7 +608,14 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
             raise ValueError("任务有操作进行中（导入/分析等），请等待完成后再删除。")
     dst = trash_root(data_dir) / f"{_now_iso().replace(':', '')}_{info.task_id}"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(info.dir), str(dst))
+    if os.path.lexists(dst):
+        raise FileExistsError("Recycle-bin entry already exists")
+    # Never fall back to copy-and-delete: an open file can leave a partial task.
+    os.rename(info.dir, dst)
+    if local_owner == pid:
+        # The request's lock moved with the task. Release it at its new path
+        # so a manually restored directory can be opened by this process.
+        release_task_lock(dst / lock_path.name)
     return dst
 
 

@@ -1039,7 +1039,8 @@ class WorkflowRuntime:
             try:
                 sync_shared_articles(ctx.info.dir, owner_username=ctx.owner["owner_username"],
                                      member_username=ctx.user["username"],
-                                     catalog_revision=store.catalog_revision(ctx.owner_db))
+                                     catalog_revision=store.catalog_revision(ctx.owner_db),
+                                     initialize_member=lambda: self.screener_db(ctx.info, ctx.user["username"]))
             except ReservedScreenerCollisionError:
                 # r6 #29：升级前已存在的撞名授权成员的目录同步收敛为 409 撞名
                 # 改名指引（修复前裸 ValueError -> work-queue/articles 500）。

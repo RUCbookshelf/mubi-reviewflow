@@ -77,9 +77,9 @@ __all__ = [
     "store_path",
 ]
 
-#: 训练集与金标准/作答的枚举（正式两阶段只允许 include/exclude，maybe 是
-#: 训练专属的三选项——设计 S9 / 二分类方案 §一）。
-DECISIONS = ("include", "exclude", "maybe")
+#: 已交卷档案和存量表仍需读取退役的 maybe。
+_ACTIVE_ANSWERS = ("include", "exclude")
+DECISIONS = (*_ACTIVE_ANSWERS, "maybe")
 SET_STATUSES = ("draft", "published", "archived")
 ATTEMPT_STATUSES = ("in_progress", "submitted")
 SAMPLINGS = ("random", "curated", "mixed")
@@ -756,16 +756,16 @@ def list_sets(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "SELECT s.*,"
         " (SELECT COUNT(*) FROM pilot_items i WHERE i.set_id = s.id) AS item_count,"
         " (SELECT COUNT(*) FROM pilot_gold g WHERE g.set_id = s.id) AS gold_count,"
-        " (SELECT COUNT(*) FROM pilot_gold e WHERE e.set_id = s.id"
-        "  AND e.decision != 'maybe') AS gold_effective_count,"
+        " (SELECT COUNT(*) FROM pilot_items i JOIN pilot_gold g"
+        "  ON g.set_id = i.set_id AND g.zotero_key = i.zotero_key"
+        "  WHERE i.set_id = s.id AND g.decision IN ('include','exclude')) AS gold_effective_count,"
         " (SELECT COUNT(*) FROM pilot_attempts a WHERE a.set_id = s.id) AS attempt_count"
         " FROM pilot_sets s ORDER BY s.id DESC").fetchall()
     result = []
     for row in rows:
         data = dict(row)
         data["thresholds"] = json.loads(data.pop("thresholds_json") or "{}")
-        # 裁定 #9：存量 pilot_gold 的 maybe 行视为未完成标注——gold_complete
-        # 只认非 maybe 行（gold_count 口径不变，仍含存量行，供前端展示）。
+        # 只有与实际题目匹配的纳入或排除决定计入完成进度。
         data["gold_complete"] = data["item_count"] > 0 and (
             data["gold_effective_count"] == data["item_count"])
         result.append(data)
@@ -778,11 +778,7 @@ def get_set(conn: sqlite3.Connection, set_id: int) -> dict[str, Any]:
     gold = _gold_map(conn, set_id)
     data["item_count"] = len(keys)
     data["gold_count"] = len(gold)
-    # 裁定 #9：存量 maybe 金标准行视为未完成标注（与 list_sets 同口径；
-    # gold_count 口径不变）。B1：effective 数一并返回（additive，前端
-    # 「金标准未完成」引导用）。
-    effective_gold = sum(1 for entry in gold.values()
-                         if entry["decision"] != "maybe")
+    effective_gold = _effective_gold_count(keys, gold)
     data["gold_effective_count"] = effective_gold
     data["gold_complete"] = bool(keys) and effective_gold == len(keys)
     data["items"] = [{"zotero_key": key, "position": index,
@@ -832,27 +828,12 @@ def save_gold(conn: sqlite3.Connection, set_id: int, *, zotero_key: str,
 
 
 def publish_set(conn: sqlite3.Connection, set_id: int) -> dict[str, Any]:
-    """开放训练：要求金标准覆盖全部条目（设计 §六）。
-
-    OC-DS B1（2026-11-19）：覆盖口径切 effective——存量 maybe 行视为未完成
-    标注（与 list_sets/get_set 的 gold_complete 三处同口径），负责人重标
-    覆盖后方可 publish。
-    """
+    """开放训练：要求每个题目都有纳入或排除的金标准（设计 §六）。"""
     with write(conn):
         data = _set_row(conn, set_id)
         if data["status"] != "draft":
             raise PilotScreeningError("set_not_draft", params={"status": data["status"]})
-        item_count = conn.execute(
-            "SELECT COUNT(*) FROM pilot_items WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        gold_effective_count = conn.execute(
-            "SELECT COUNT(*) FROM pilot_gold WHERE set_id = ?"
-            " AND decision != 'maybe'",
-            (int(set_id),)).fetchone()[0]
-        if item_count == 0 or gold_effective_count != item_count:
-            raise PilotScreeningError(
-                "gold_incomplete",
-                params={"missing": int(item_count - gold_effective_count)})
+        _complete_gold(conn, set_id)
         conn.execute(
             "UPDATE pilot_sets SET status = 'published', published_at = ?"
             " WHERE id = ?", (_now(), int(set_id)))
@@ -898,12 +879,15 @@ def _latest_attempt(conn: sqlite3.Connection, set_id: int,
     return dict(row) if row is not None else None
 
 
+def _effective_gold_count(keys: list[str], gold: dict[str, dict[str, Any]]) -> int:
+    return sum(gold.get(key, {}).get("decision") in ("include", "exclude") for key in keys)
+
+
 def _complete_gold(conn: sqlite3.Connection, set_id: int) -> dict[str, dict[str, Any]]:
-    """Validate effective answers in the same transaction as starting or scoring."""
+    """Validate effective answers in the transaction that uses the set."""
     keys = _item_keys(conn, set_id)
     gold = _gold_map(conn, set_id)
-    missing = sum(1 for key in keys
-                  if gold.get(key, {}).get("decision") not in ("include", "exclude"))
+    missing = len(keys) - _effective_gold_count(keys, gold)
     if not keys or missing:
         raise PilotScreeningError("gold_incomplete", params={"missing": missing})
     return gold
@@ -980,6 +964,7 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
     # 稳定分区：未跳（key 全等 → 保持 position 序）在前，跳过按 skip_seq 在后。
     items.sort(key=lambda item: (item["skip_seq"] is not None,
                                  item["skip_seq"] or 0))
+    counted = DECISIONS if attempt["status"] == "submitted" else _ACTIVE_ANSWERS
     return {"attempt": _attempt_payload(attempt),
             "set": {"id": int(data["id"]), "status": data["status"],
                     "size": int(data["size"]), "sampling": data["sampling"],
@@ -989,7 +974,7 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
             "items": items,
             "progress": {"total": len(items),
                          "answered": sum(1 for item in items
-                                         if item["answer"] is not None)}}
+                                         if item["answer"] in counted)}}
 
 
 def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
@@ -1026,12 +1011,12 @@ def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
             " decision=excluded.decision, reason=excluded.reason,"
             " answered_at=excluded.answered_at",
             (int(attempt["id"]), key, decision, text, _now()))
-        total = conn.execute(
-            "SELECT COUNT(*) FROM pilot_items WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        answered = conn.execute(
-            "SELECT COUNT(*) FROM pilot_decisions WHERE attempt_id = ?",
-            (int(attempt["id"]),)).fetchone()[0]
+        total, answered = conn.execute(
+            "SELECT COUNT(*), COUNT(d.zotero_key) FROM pilot_items i"
+            " LEFT JOIN pilot_decisions d"
+            " ON d.attempt_id = ? AND d.zotero_key = i.zotero_key"
+            " AND d.decision IN (?, ?) WHERE i.set_id = ?",
+            (int(attempt["id"]), *_ACTIVE_ANSWERS, int(set_id))).fetchone()
     return {"saved": True,
             "answer": {"zotero_key": key, "decision": decision, "reason": text},
             "progress": {"total": int(total), "answered": int(answered)}}

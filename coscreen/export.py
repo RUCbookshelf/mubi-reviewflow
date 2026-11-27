@@ -113,6 +113,7 @@ def _imported_source_files(db_path: StrPath) -> dict[str, str]:
     """
     names: dict[str, set[str]] = {}
     with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.execute("BEGIN")
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "workflow_source_records" in tables:
             for key, filename in conn.execute(
@@ -122,6 +123,9 @@ def _imported_source_files(db_path: StrPath) -> dict[str, str]:
                 if filename:
                     names.setdefault(key, set()).add(filename)
         if "articles" in tables:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(articles)")}
+            links = (dict(conn.execute("SELECT zotero_key,is_duplicate_of FROM articles"))
+                     if "is_duplicate_of" in columns else {})
             for key, raw in conn.execute("SELECT zotero_key,raw_json FROM articles"):
                 if key in names:
                     continue
@@ -132,6 +136,16 @@ def _imported_source_files(db_path: StrPath) -> dict[str, str]:
                 filename = data.get("source_file") if isinstance(data, dict) else None
                 if isinstance(filename, str) and filename.strip():
                     names.setdefault(key, set()).add(filename)
+            # Title-review decisions update the article links, not source rows.
+            # Keep the original key's names for historical decisions and add
+            # them to the live keeper only when the chain has a valid root.
+            for key, filenames in list(names.items()):
+                current, seen = key, set()
+                while current in links and links[current] and current not in seen:
+                    seen.add(current)
+                    current = links[current]
+                if current in links and current not in seen and current != key:
+                    names.setdefault(current, set()).update(filenames)
     return {key: "; ".join(sorted(values, key=lambda value: (value.casefold(), value)))
             for key, values in names.items()}
 

@@ -10,6 +10,8 @@ def test_pdf_scope_lifecycle_behavior():
     node = os.environ.get('RF_NODE') or shutil.which('node')
     assert node, 'Node is required by the frontend validation gate'
     result = subprocess.run(
-        [node, '--test', str(root / 'build/tests/pdf_scope_lifecycle.test.cjs')],
+        [node, '--test',
+         str(root / 'build/tests/pdf_scope_lifecycle.test.cjs'),
+         str(root / 'build/tests/fulltext_queue_lifecycle.test.cjs')],
         cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -107,9 +107,10 @@ PAYLOAD_FILES = {
 # carries the frozen coscreen/*.py sources. It must exist in the payload and
 # its whole sha256 is recorded in the 'frozen' manifest section.
 FROZEN_ENTRY_NAMES = {'macos': 'ReviewFlow', 'linux': 'ReviewFlow'}
-# Mirror the build scripts' copy exclusions (robocopy /XD /XF) on BOTH sides so
-# the comparison stays symmetric on every platform.
-EXCLUDE_DIRS = {'__pycache__', '.pytest_cache'}
+# Exclude workspace metadata from the source manifest and check its absence
+# separately in the payload. Other copy exclusions remain symmetric.
+LOCAL_METADATA_DIR = '.mimosa'
+EXCLUDE_DIRS = {'__pycache__', '.pytest_cache', LOCAL_METADATA_DIR}
 EXCLUDE_FILES = {'SPEC.md'}
 EXCLUDE_SUFFIXES = ('Zone.Identifier',)
 # F1-83: the VERSION check used to accept a matching copy ANYWHERE under the
@@ -221,6 +222,8 @@ def _compare_mapping(source_root, payload_root, source_rel, payload_name,
             if required:
                 problems.append(f'payload tree is missing {payload_name}/{payload_prefix}/')
             continue
+        if any(path.is_dir() for path in walk_root.rglob(LOCAL_METADATA_DIR)):
+            problems.append(f'payload includes local {LOCAL_METADATA_DIR} metadata in {source_rel}/')
         # Keys are relative to walk_root, which already corresponds to source_dir,
         # so payload keys line up with source keys without any further prefixing.
         for rel, digest in owned(collect_tree(walk_root)).items():

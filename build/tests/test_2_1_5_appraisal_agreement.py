@@ -521,6 +521,8 @@ class AppraisalAgreementTests(unittest.TestCase):
         payload = response.json()
         assert payload["available"] is True
         assert payload["writes_grade_draft"] is False
+        assert payload["n_reports"] == payload["n_studies"] == 2
+        assert payload["n_ready_reports"] == payload["n_ready"] == 2
         studies = {row["article_key"]: row for row in payload["studies"]}
         assert set(studies) == {"K1", "K2"}
         # K1：owner 3/4 Yes、peer 2/4 Yes → 两人都是 moderate → serious；

@@ -431,11 +431,13 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
                 relative = path.relative_to(self.ROOT).as_posix()
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if relative == "custom_backend/main.py":
-                    # Permit only the local trash sweep attached to a task-list response.
-                    for allowed in ("from fastapi import BackgroundTasks, ",
-                                    "    background_tasks: BackgroundTasks,\n",
-                                    "    background_tasks.add_task(_sweep_trash_logged)\n"):
-                        text = text.replace(allowed, "", 1)
+                    # Only the three task routes may attach the local trash sweep.
+                    for allowed, count in (
+                        ("from fastapi import BackgroundTasks, ", 1),
+                        ("    background_tasks: BackgroundTasks,\n", 3),
+                        ("    background_tasks.add_task(_sweep_trash_logged)\n", 3),
+                    ):
+                        text = text.replace(allowed, "", count)
                 for token in self.TOKENS:
                     if token in text:
                         hits.add((relative, token))

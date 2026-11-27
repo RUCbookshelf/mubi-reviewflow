@@ -17,7 +17,7 @@ function element(tag, attrs = {}, ...children) {
 test('team roster shows selection needed for conflicting and stale roles', async () => {
   const list = element('list');
   const panel = {dataset: {}, querySelector: () => null};
-  const nodes = {'#teamPanel': panel, '#teamList': list, '#teamInvite': {}, '#teamMessage': {}};
+  const nodes = {'#teamPanel': panel, '#teamList': list, '#teamInvite': {}, '#teamMessage': {}, '#teamRepair': {}};
   const members = [2, 3, 4].map(user_id => ({user_id, username: `member${user_id}`}));
   const data = {owner_user_id: 1, can_manage: false, members,
     active_screeners: [{user_id: 2, role: null, config: 'conflict'},
@@ -27,7 +27,7 @@ test('team roster shows selection needed for conflicting and stale roles', async
     createElementNS: (ns, tag) => ({...element(tag), namespaceURI: ns})},
     el: element, T: key => key, $: selector => nodes[selector],
     runtimeMode: 'server', S: {task: {task_id: 't'}}, teamMutationTaskId: null,
-    teamVersion: 0, taskApi: () => '/api/tasks/t', api: async () => data};
+    teamVersion: 0, renderTeamRepair:()=>{}, taskApi: () => '/api/tasks/t', api: async () => data};
   vm.createContext(context);
   vm.runInContext(roleScript, context);
   context.teamMemberRow = (task, member, owner) => context.window.teamMemberIdentity(member, owner);

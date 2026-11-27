@@ -277,6 +277,47 @@ def _linux_payload(tmp_path: Path) -> tuple[Path, Path]:
     return source, payload
 
 
+@pytest.mark.parametrize('platform,payload_factory', [
+    ('windows', _fake_release_tree), ('macos', _macos_payload), ('linux', _linux_payload),
+])
+def test_local_metadata_is_excluded_from_source_but_rejected_in_payload(tmp_path, platform, payload_factory):
+    verifier = _load_verifier()
+    source, payload = payload_factory(tmp_path)
+    metadata = 'custom_frontend/.mimosa/build-note.txt'
+    _write_tree(source, {metadata: 'local workspace note'})
+    clean = verifier.verify_payload(source, payload, platform, require_payload=True)
+    assert clean['ok'], clean['problems']
+    assert metadata not in clean['files']
+    source_only = verifier.verify_payload(source, None, platform)
+    assert metadata not in source_only['files']
+
+    _write_tree(payload, {metadata: 'local workspace note'})
+    rejected = verifier.verify_payload(source, payload, platform, require_payload=True)
+    assert not rejected['ok']
+    assert rejected['problems'] == ['payload includes local .mimosa metadata in custom_frontend/']
+
+
+def test_frozen_build_data_staging_omits_workspace_metadata(tmp_path):
+    source = tmp_path / 'source'
+    staged = tmp_path / 'staged'
+    content = {
+        'custom_backend/app.py': 'backend',
+        'custom_frontend/index.html': 'application',
+        'custom_frontend/font-assets/.asset-note': 'bundled font attribution',
+        'custom_frontend/other/.mimosa': 'file with the same name as the metadata directory',
+        'coscreen/assets/logo.txt': 'logo',
+    }
+    for directory in ('custom_backend', 'custom_frontend/font-assets', 'coscreen/assets'):
+        _write_tree(source, {f'{directory}/.mimosa/build-note.txt': 'local workspace note'})
+    _write_tree(source, content)
+
+    subprocess.run([sys.executable, str(REPO / 'build/stage_packaged_data.py'), str(source), str(staged)],
+                   check=True, timeout=20)
+    staged_files = {path.relative_to(staged).as_posix(): path.read_text(encoding='utf-8')
+                    for path in staged.rglob('*') if path.is_file()}
+    assert staged_files == content
+
+
 def test_mm7_01_macos_clean_payload_passes(tmp_path):
     """Reviewer probe regression: the loose coscreen/assets subtree must line up with
     the source keys (a prefixing bug previously made every macos/linux build fail)."""
@@ -669,6 +710,44 @@ def test_mm7_05_frontend_healthy_tree_prints_success_urls(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "Backend: http://localhost:8613/api" in proc.stdout
     assert "Frontend: http://localhost:8614" in proc.stdout
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.parametrize(("failed_service", "exit_status"), [("backend", 7), ("frontend", 9)])
+def test_mm7_05_frontend_start_propagates_child_failure(tmp_path, failed_service, exit_status):
+    tree = tmp_path / "tree"
+    _write_tree(tree, {
+        "build/requirements-app.txt": "fastapi>=0.110\n",
+        "custom_frontend/index.html": "<html></html>\n",
+    })
+    _stub(tree, ".venv/bin/python", SLEEP_STUB)
+    _stub(tree, ".venv/bin/pip", PIP_STUB)
+    stalled = """#!/bin/sh
+trap 'touch peer.stopped; exit 0' TERM
+touch peer.ready
+remaining=30
+while [ "$remaining" -gt 0 ]; do
+    sleep 0.1
+    remaining=$((remaining - 1))
+done
+"""
+    fail = f"""#!/bin/sh
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -f peer.ready ]; then exit {exit_status}; fi
+    sleep 0.1
+done
+exit 99
+"""
+    path_stub = tmp_path / "pathstubs"
+    _stub(tree, ".venv/bin/uvicorn", fail if failed_service == "backend" else stalled)
+    _stub(path_stub, "python3", fail if failed_service == "frontend" else stalled)
+    script = tree / "custom_frontend/start.sh"
+    shutil.copyfile(REPO / "custom_frontend/start.sh", script)
+
+    proc = _run_script(script, tree, {"PATH": str(path_stub) + os.pathsep + os.environ["PATH"]})
+
+    assert proc.returncode == exit_status, proc.stdout + proc.stderr
+    assert (tree / "peer.stopped").is_file(), proc.stdout + proc.stderr
 
 
 # --------------------------------------------------------------------------- MM9-01

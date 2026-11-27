@@ -926,11 +926,20 @@ def is_participant(
 ) -> bool:
     """Owner or holder of any granted role (coder/reconciler); False for legacy/unowned.
 
-    异常口径与 get_owner 对齐（#36/R6-C6）：只有"确无属主/角色"（无属主行、
-    task_id 绑定不匹配、库未初始化/不存在）返回 False；锁超时/读失败抛
-    OwnerUnavailableError（HTTP 层 503 重试语义）、库永久损坏抛
-    CollaborationStoreCorruptError——读取失败不得折叠成"不是参与者"（403），
-    那会把可重试/可修复的故障误报成权限拒绝。
+    Unavailable and corrupt stores raise the corresponding owner lookup errors.
+    """
+    return read_task_participation(store, user_id, task_id=task_id) is True
+
+
+def read_task_participation(
+    store: str | Path, user_id: int, *, task_id: str | None
+) -> bool | None:
+    """Read the owner and the actor's participation on one read-only connection.
+
+    None denotes an unowned, uninitialized or unbound store. Boolean results
+    apply to a registered task. Storage failures keep their typed exceptions.
+    Pass the canonical task ID at the visibility boundary; the boolean helper
+    also preserves its historical support for an omitted ID.
     """
     user_id = _user_id(user_id)
     try:
@@ -943,10 +952,8 @@ def is_participant(
                 (user_id,),
             ).fetchone()
             return row is not None
-    except FileNotFoundError:
-        return False  # 库不存在 = legacy：确无参与者角色
-    except ValueError:
-        return False  # 无属主行 / 绑定不匹配 / 表未初始化：确无角色
+    except (FileNotFoundError, ValueError):
+        return None
     except sqlite3.OperationalError as exc:
         raise OwnerUnavailableError(f"participant lookup failed: {exc}") from exc
     except sqlite3.DatabaseError as exc:

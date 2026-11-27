@@ -589,16 +589,20 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
         value = counts.get(key)
         return "—" if value is None else str(int(value))
 
-    after_duplicates = counts.get("identified_after_duplicates")
-    if after_duplicates is None and counts.get("identified") is not None \
-            and counts.get("duplicates_removed") is not None:
-        after_duplicates = int(counts["identified"]) - int(counts["duplicates_removed"])
-    main_rows = [
-        ("Records identified", n("identified")),
-        ("Records after duplicates removed",
-         "—" if after_duplicates is None else str(int(after_duplicates))),
-        ("Records screened", n("records_screened")),
+    scoped = 'identification_complete' in counts
+    screening_only = scoped and (not counts.get('identification_complete')
+                                 or bool(counts.get('identified_other')))
+    verified_duplicates = (counts.get('verified_duplicates_removed') if scoped
+                           else counts.get('duplicates_removed'))
+    after_duplicates = (counts.get("identified_after_duplicates") if not scoped else None)
+    if after_duplicates is None and counts.get("identified") is not None and verified_duplicates is not None:
+        after_duplicates = int(counts["identified"]) - int(verified_duplicates)
+    identification_rows = [
+        ("Database/register records identified" if scoped else "Records identified", n("identified")),
+        ("Database/register records after duplicates removed" if scoped else "Records after duplicates removed",
+         str(int(after_duplicates)) if after_duplicates is not None else "—"),
     ]
+    main_rows = ([] if screening_only else identification_rows) + [("Records screened", n("records_screened"))]
     if counts.get("stage2_assessed"):
         main_rows.extend([
             ("Reports assessed at second stage", n("stage2_assessed")),
@@ -609,9 +613,12 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
                  if counts.get("stage2_assessed") == 0 else "Records recorded as included")
         main_rows.append((label, n("records_included")))
     side_rows = [
-        ("Duplicate records removed", n("duplicates_removed")),
+        ("Database/register duplicates removed" if scoped else "Duplicate records removed",
+         "—" if verified_duplicates is None else str(int(verified_duplicates))),
         ("Records excluded at screening", n("records_excluded")),
     ]
+    if screening_only:
+        side_rows = [side_rows[1]]
     box_w, box_h, gap = 340.0, 52.0, 46.0
     side_x, side_w = 470.0, 300.0
     width = 800
@@ -619,7 +626,8 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
     height = int(box_h * len(main_rows) + gap * (len(main_rows) - 1) + 40
                  + (18 if draft_status else 0))
     svg = _Svg(width, height)
-    svg.text(8, 24, "PRISMA 2020 study flow", size=14, bold=True)
+    svg.text(8, 24, "Screening summary (identification pathways omitted)" if screening_only
+             else "PRISMA 2020 study flow", size=14, bold=True)
     for index, (label, value) in enumerate(main_rows):
         y = 34 + (box_h + gap) * index
         svg.rect(80, y, box_w, box_h)
@@ -630,14 +638,14 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
             svg.polygon([(80 + box_w / 2 - 5, y - 8), (80 + box_w / 2 + 5, y - 8),
                          (80 + box_w / 2, y)])
     # 右侧排除框：分别指向第 1→2 行（去重）与第 3→4 行（初筛排除）
-    for (label, value), source_row in zip(side_rows, (0, 2)):
+    for (label, value), source_row in zip(side_rows, (0,) if screening_only else (0, 2)):
         y = 34 + (box_h + gap) * source_row + box_h / 2
         svg.rect(side_x, y - box_h / 2, side_w, box_h, fill="#f7f7f7")
         svg.text(side_x + side_w / 2, y - 4, label, size=11, anchor="middle")
         svg.text(side_x + side_w / 2, y + 15, f"n = {value}", size=12, anchor="middle", bold=True)
         svg.line(80 + box_w, y, side_x, y, stroke="#1f364c")
         svg.polygon([(side_x - 8, y - 5), (side_x - 8, y + 5), (side_x, y)])
-    note = ("Counts derived from this task's screening library; PRISMA 2020 "
+    note = ("Identification pathways are not shown. " if screening_only else "") + ("Counts derived from this task's screening library; PRISMA 2020 "
             "(Page et al. 2021, BMJ 372:n71).")
     unconfirmed = counts.get("unconfirmed_source_types")
     if isinstance(unconfirmed, int) and unconfirmed > 0:
@@ -810,12 +818,24 @@ def _section_methods_screening(data: dict) -> dict:
         value = counts.get(key)
         return "an unknown number of" if value is None else str(int(value))
 
-    sentences = [
-        f"Database searching identified {shown('identified')} records.",
-        f"{shown('duplicates_removed')} duplicate records were removed "
-        "before screening.",
+    scoped = 'identification_complete' in counts
+    if scoped and not counts['identification_complete']:
+        sentences = ["Identification and duplicate counts require source confirmation."]
+    elif scoped:
+        sentences = [f"Database and register searching identified {counts['identified']} records.",
+                     f"{counts['verified_duplicates_removed']} database/register duplicate records were removed before screening."]
+        if counts.get('identified_other'):
+            sentences.append(f"Other sources identified {counts['identified_other']} records.")
+    else:
+        sentences = [f"Database searching identified {shown('identified')} records.",
+                     f"{shown('duplicates_removed')} duplicate records were removed before screening."]
+    sentences.extend([
         f"{shown('records_screened')} records were screened on title and "
-        f"abstract, of which {shown('records_excluded')} were excluded."]
+        f"abstract, of which {shown('records_excluded')} were excluded."])
+    if counts.get('personal_decisions'):
+        sentences.append("Screening counts reflect the current reviewer's decisions.")
+    if counts.get('screening_incomplete'):
+        sentences.append("Screening is incomplete; these counts are provisional.")
     stage2_assessed = counts.get("stage2_assessed")
     if stage2_assessed:
         sentences.append(
@@ -934,11 +954,18 @@ def _section_results_flow(data: dict) -> dict:
         value = counts.get(key)
         return "" if value is None else int(value)
 
-    rows = [["Records identified", cell_value("identified")],
-            ["Duplicate records removed", cell_value("duplicates_removed")],
+    scoped = 'identification_complete' in counts
+    def display(value):
+        return "—" if value is None else int(value)
+    identified = counts.get('identified') if scoped else counts.get('identified')
+    duplicates = counts.get('verified_duplicates_removed') if scoped else counts.get('duplicates_removed')
+    rows = [["Database/register records identified" if scoped else "Records identified", display(identified)],
+            ["Database/register duplicate records removed" if scoped else "Duplicate records removed", display(duplicates)],
             ["Records screened", cell_value("records_screened")],
             ["Records excluded at screening", cell_value("records_excluded")],
             ["Records included", cell_value("records_included")]]
+    if scoped:
+        rows.insert(2, ["Other-source records identified", display(counts.get('identified_other'))])
     if counts.get("stage2_assessed") is not None:
         rows.append(["Reports assessed at second stage",
                      cell_value("stage2_assessed")])
@@ -946,13 +973,19 @@ def _section_results_flow(data: dict) -> dict:
                      cell_value("stage2_included")])
     table = {"columns": ["Stage", "Records"], "rows": rows}
     figure = None
-    if counts.get("identified") is not None:
-        svg = prisma_flow_svg(
-            counts, draft_status=data.get("review_status")
-            if data.get("review_status") not in (None, "current") else None)
-        figure = {"name": "prisma-flow", "alt": "PRISMA 2020 study flow diagram",
+    if scoped or counts.get("identified") is not None:
+        svg = prisma_flow_svg(counts, draft_status=data.get("review_status") if data.get("review_status") not in (None, "current") else None)
+        figure = {"name": "prisma-flow", "alt": ("Screening summary diagram" if scoped
+                  and (not counts.get('identification_complete') or counts.get('identified_other'))
+                  else "PRISMA 2020 study flow diagram"),
                   "svg": svg}
     paragraphs = ["The study flow is summarised below."]
+    if counts.get('personal_decisions'):
+        paragraphs.append("Screening counts reflect the current reviewer's decisions.")
+    if counts.get('screening_incomplete'):
+        paragraphs.append("Screening is incomplete; these counts are provisional.")
+    if scoped and (not counts.get('identification_complete') or counts.get('identified_other')):
+        paragraphs.append("The figure shows screening only; identification pathways are not shown.")
     draft = _draft_note(data)
     if draft:
         paragraphs.insert(0, draft)

@@ -80,6 +80,8 @@
     }else{
       for(const selector of key==='fulltext'?['#ftWorklistToggle','#mp-report-status','#rf-retraction-tools',':scope>div:has(>.rf-criteria-panel)']:[':scope>.rf-help-entry'])move(q(selector,host),sheet);
     }
+    // Retain the report action in the mobile options sheet.
+    if(key==='screen'||key==='fulltext')move(q(key==='screen'?'#mp-screen-link':'#mp-full-link',host),sheet);
     if(!q('.rfma-undo-entry',sheet)){
       const original=q('[data-undo-stage]',host);if(original){const b=button(original.textContent,()=>original.click(),'btn b-out rfma-undo-entry');b.disabled=original.disabled;group('history').append(b);}
     }else {const original=q('[data-undo-stage]',host);q('.rfma-undo-entry',sheet).disabled=!!original?.disabled;}

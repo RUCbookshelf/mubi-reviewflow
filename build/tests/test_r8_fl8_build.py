@@ -603,6 +603,34 @@ def test_f1_4_6_linux_uses_extract_and_run_and_pinned_arch_table():
 
 
 @pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
+@pytest.mark.parametrize("locked,force", [(False, "0"), (True, "0"), (True, "1")])
+def test_macos_rejects_invalid_arch_before_touching_outputs_or_lock(tmp_path, locked, force):
+    script = _stub(tmp_path, "build/build_macos.sh", _read(MACOS))
+    _stub(tmp_path, "VERSION", "2.1.5\n")
+    artifact = _stub(tmp_path, "build/dist/ReviewFlow.dmg", "last build")
+    work_file = _stub(tmp_path, "build/work-macos/previous-build.txt", "last build")
+    lock_pid = tmp_path / "build/.build-dist.lock/pid"
+    if locked:
+        _stub(tmp_path, "build/.build-dist.lock/pid", "other build")
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "python3", "#!/usr/bin/env bash\necho 'unexpected Python setup' >&2\nexit 88\n")
+    env = dict(os.environ, PATH=str(stubs) + os.pathsep + os.environ["PATH"],
+               REVIEWFLOW_MACOS_ARCH="unsupported", REVIEWFLOW_BUILD_LOCK_FORCE=force)
+
+    proc = subprocess.run([BASH, str(script)], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=30)
+
+    assert proc.returncode == 1
+    assert "unsupported machine 'unsupported'" in proc.stderr
+    assert artifact.read_text(encoding="utf-8") == "last build"
+    assert work_file.read_text(encoding="utf-8") == "last build"
+    if locked:
+        assert lock_pid.read_text(encoding="utf-8") == "other build"
+    else:
+        assert not lock_pid.parent.exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_linux_rejects_invalid_arch_before_resetting_build_outputs(tmp_path):
     script = _stub(tmp_path, "build/build_linux.sh", _read(LINUX))
     artifact = _stub(tmp_path, "build/dist/ReviewFlow-x86_64.AppImage", "last build")

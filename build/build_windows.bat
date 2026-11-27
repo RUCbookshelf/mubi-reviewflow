@@ -134,7 +134,7 @@ rem the F1-3 mutex with it for the rest of the wrapper and inner build (probe:
 rem E:/rf214tmp/dwave/build/probe_a_robocopy_purge_lock.bat -> LOCK_DELETED /
 rem PIDFILE_GONE). The exclusion also stops a stale lock left in the SOURCE
 rem tree by an earlier local build from overwriting the live lock's pid.
-robocopy "%SRCDIR%" "%BUILDROOT%\build" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache staging appdir Output downloads .build-windows.lock /XF *.AppImage *.tar.gz *.log >>"%LOG%" 2>&1
+robocopy "%SRCDIR%" "%BUILDROOT%\build" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa staging appdir Output downloads .build-windows.lock /XF *.AppImage *.tar.gz *.log >>"%LOG%" 2>&1
 if errorlevel 8 goto :fail_copy
 set "SRCPARENT=%SRCDIR%\.."
 set "COPYFAIL="
@@ -407,9 +407,9 @@ if errorlevel 1 goto :fail_validators
 set "REVIEWFLOW_VALIDATION_DEPENDENCIES="
 if exist "%SRCDIR%\validator_deps" rmdir /s /q "%SRCDIR%\validator_deps" >nul 2>nul
 
-rem Dependency test sources remain importable; keep application/runtime bytecode
-rem warm and retain every offline repair wheel. Only source-backed test caches
-rem are omitted, then the smoke gate checks the resulting staged runtime.
+rem Trim reviewed dependency test suites and reproducible caches from staging.
+rem Keep application/runtime bytecode and every offline repair wheel, then
+rem smoke-test the resulting staged runtime.
 "%STAGING%\runtime\python.exe" "%SRCDIR%\prune_runtime_bytecode.py" "%STAGING%" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_depcheck
 
@@ -579,7 +579,7 @@ goto :eof
 rem %~1 = folder name, copied into the relocated build root
 if not exist "%SRCPARENT%\%~1" goto :copydir_missing
 rem F1-17: /PURGE - see the note on the build-folder copy above.
-robocopy "%SRCPARENT%\%~1" "%BUILDROOT%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
+robocopy "%SRCPARENT%\%~1" "%BUILDROOT%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
 if errorlevel 8 set "COPYFAIL=1"
 goto :eof
 :copydir_missing
@@ -592,7 +592,7 @@ if not exist "%SRCDIR%\..\%~1" goto :copyapp_missing
 rem F1-17: staging is wiped at [2/6], so a plain /E is enough here - but the
 rem relocated copy above can leave a deleted-upstream file behind, so /PURGE
 rem keeps this pass authoritative too.
-robocopy "%SRCDIR%\..\%~1" "%STAGING%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
+robocopy "%SRCDIR%\..\%~1" "%STAGING%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
 if errorlevel 8 set "COPYFAIL=1"
 goto :eof
 :copyapp_missing

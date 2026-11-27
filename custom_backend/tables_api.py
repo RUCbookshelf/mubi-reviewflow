@@ -576,7 +576,66 @@ def _appraisal_levels(info: Any, tool_id: str) -> dict:
         usable = [value for value in values if value in ranks]
         if usable:
             levels[key] = max(usable, key=lambda value: ranks[value])
-    return {"levels": levels, "skipped": skipped}
+    return {"levels": levels, "record_keys": set(ratings),
+            "ungradable_keys": {key for key, values in ratings.items()
+                                if any(value not in ranks for value in values)},
+            "skipped": skipped}
+
+
+def _linked_sof_reports(db_path: Path) -> dict[str, set[str]] | None:
+    """Read report identities from the selected analysis library, without migration."""
+    try:
+        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            rows = conn.execute("SELECT study_id,zotero_key FROM review_reports").fetchall()
+    except sqlite3.ProgrammingError:
+        raise
+    except (sqlite3.Error, OSError):
+        return None
+    linked: dict[str, set[str]] = {}
+    for study_id, report_key in rows:
+        linked.setdefault(str(study_id), set()).add(str(report_key))
+    return linked
+
+
+def _related_sof_report_notice(label: str, studies: set[str], selected: dict,
+                               linked: dict[str, set[str]] | None,
+                               rob: dict) -> tuple[dict, list[str]]:
+    """Describe related records without changing the source-based aggregation."""
+    other_keys: set[str] = set()
+    mapping_incomplete = linked is None
+    if linked is not None:
+        for study in studies:
+            report_keys = linked.get(study)
+            if report_keys is None:
+                mapping_incomplete = True
+                continue
+            source = selected.get(study)
+            other_keys.update(report_keys - ({str(source['source_key'])}
+                                            if source and source.get('source_key') else set()))
+    records = other_keys & rob['record_keys']
+    usable = records & rob['levels'].keys()
+    ungradable = records & rob['ungradable_keys']
+    incomplete = mapping_incomplete or bool(rob['skipped'])
+    detail = {
+        'status': 'present' if records else ('unknown' if incomplete else 'none'),
+        'has_gradable_record': bool(usable),
+        'has_ungradable_record': bool(ungradable),
+        'incomplete': incomplete,
+    }
+    notes = []
+    if records:
+        if any(study not in selected for study in studies):
+            note = (f"「{label}」同一研究的关联报告有评价记录；"
+                    "存在未能确定已选效应来源的研究，请核对汇总与适用性。")
+        else:
+            note = (f"「{label}」同一研究的关联报告有评价记录，"
+                    "未自动纳入本行汇总，请核对适用性。")
+        if ungradable:
+            note += "其中有记录尚不能转换为风险档位。"
+        notes.append(note)
+    if incomplete:
+        notes.append(f"「{label}」关联报告或评价库未能完整读取，相关评价可能未显示。")
+    return detail, notes
 
 
 def _effect_strata(db_path: Path) -> dict[tuple[str, str, str, str], list[dict]]:
@@ -640,6 +699,8 @@ def _effect_cell(db_path: Path, key: tuple[str, str, str, str], rows: list[dict]
 
 
 def _publication_bias_signal(rows: list[dict], measure: str, n_studies: int) -> tuple:
+    from coscreen import publication_bias as publication_bias_mod
+
     try:
         diagnosis = publication_bias_mod.diagnose_publication_bias(
             [{"study_id": row["study_id"], "estimate": row["estimate"], "se": row["se"],
@@ -710,6 +771,7 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
 
     rob = (_appraisal_levels(info, body.rob_tool) if body.rob_tool
            else {"levels": {}, "skipped": 0})
+    linked = _linked_sof_reports(db_path) if body.rob_tool else None
     rows: list[dict] = []
     for key in sorted(strata, key=lambda item: (item[1].casefold(), item[2], item[0], item[3])):
         comparison, outcome, timepoint, measure = key
@@ -784,7 +846,7 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
             if n_rated < n_studies:
                 row_notes.append(
                     f"「{label}」研究局限性：{n_studies - n_rated}/{n_studies} 项研究"
-                    f"无评价记录（未评价），降级建议只按已评价的 {n_rated} 项研究汇总。")
+                    f"没有可用于汇总的来源评价，降级建议只按已评价的 {n_rated} 项研究汇总。")
         else:
             rob_cell = ""
             level, signal = grade.suggest_rob_downgrade(None)
@@ -793,7 +855,7 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
                           "tool": body.rob_tool, "skipped_libraries": rob["skipped"]}
             empty_cells.append("rob")
             reason = ("未评价（未选择评价工具）" if not body.rob_tool
-                      else "未评价（无该工具的评价记录）")
+                      else "未评价（当前来源无可用于汇总的评价）")
             row_notes.append(f"「{label}」研究局限性：{reason}。")
 
         suggestions: dict[str, dict] = {"rob": {"level": level, "signal": signal}}
@@ -902,6 +964,11 @@ def _sof_rows(db_path: Path, info: Any, body: SofIn,
         rows[-1]["judgment"] = judgment
         if judgment:
             _apply_judgment_to_row(rows[-1], judgment)
+        if body.rob_tool:
+            related, related_notes = _related_sof_report_notice(
+                label, seen_studies, selected_by_study, linked, rob)
+            rows[-1]['detail']['rob']['related_reports'] = related
+            rows[-1]['footnotes'].extend(related_notes)
 
     global_notes = [f"自动生成于 {_today()}。",
                     "效应估计为已保存研究效应的合并结果（模型/区间见参数）；"

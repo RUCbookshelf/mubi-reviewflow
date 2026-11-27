@@ -11,6 +11,7 @@
   }
 
   add('appraisal.', `
+risk_coverage|已评价 {0}/{1} 项已选研究；请谨慎解释。|{0} of {1} selected studies evaluated; interpret with care.|{0} études sélectionnées sur {1} évaluées ; interpréter avec prudence.|Оценено {0} из {1} выбранных исследований; интерпретируйте с осторожностью.|Se evaluaron {0} de {1} estudios seleccionados; interprete con cautela.|選択した研究 {1} 件中 {0} 件を評価済み。慎重に解釈してください。|{0} de {1} estudos selecionados avaliados; interprete com cautela.|{0} von {1} ausgewählten Studien bewertet; vorsichtig interpretieren.|Процењено {0} од {1} изабраних студија; тумачите опрезно.|선택한 연구 {1}개 중 {0}개를 평가함; 신중하게 해석하세요.
 title|文献评价|Critical appraisal|Évaluation critique|Критическая оценка|Evaluación crítica|批判的吟味|Avaliação crítica|Kritische Bewertung|Критичка процена|비판적 평가
 tool|评价工具|Appraisal tool|Outil d’évaluation|Инструмент оценки|Herramienta de evaluación|評価ツール|Ferramenta de avaliação|Bewertungsinstrument|Алат за оцену|평가 도구
 select_tool,tool_required|选择评价工具|Choose an appraisal tool|Choisir un outil d’évaluation|Выберите инструмент оценки|Elegir una herramienta de evaluación|評価ツールを選択|Selecionar instrumento de avaliação|Bewertungsinstrument auswählen|Изаберите алат за процену|평가 도구 선택

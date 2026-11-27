@@ -10,7 +10,7 @@ from threading import Event
 import pytest
 from fastapi.testclient import TestClient
 
-from coscreen import tasks
+from coscreen import task_collaboration, tasks
 from custom_backend import auth, main
 
 
@@ -45,6 +45,52 @@ def test_task_list_preserves_bad_metadata_degraded_status(task_client):
     assert cards[damaged_id]["degraded"] is True
     assert cards[healthy_id]["degraded"] is False
     assert damaged_path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_task_list_checks_each_foreign_membership_once(task_client, monkeypatch):
+    shared_id, shared_path = _create_task(task_client, "Shared task")
+    hidden_id, hidden_path = _create_task(task_client, "Unshared task")
+    shared_store = task_collaboration.shared_store_path(shared_path.parent)
+    hidden_store = task_collaboration.shared_store_path(hidden_path.parent)
+    owner = task_collaboration.get_owner(shared_store, task_id=shared_id)
+    viewer = auth.create_user("audit-task-viewer", "Audit-Task-Viewer-2026")
+    headers = {"Authorization": "Bearer " + auth.create_access_token(viewer["id"], viewer["username"])}
+    role = dict(actor_user_id=owner["owner_user_id"], user_id=viewer["id"],
+                role="coder", task_id=shared_id)
+    task_collaboration.grant_role(shared_store, **role)
+
+    opened = []
+    connect = task_collaboration._connect
+
+    def record_connect(path, *, read_only=False):
+        if read_only:
+            opened.append(path)
+        return connect(path, read_only=read_only)
+
+    monkeypatch.setattr(task_collaboration, "_connect", record_connect)
+    response = task_client.get("/api/tasks", headers=headers)
+    assert response.status_code == 200, response.text
+    visible = {card["task_id"] for card in response.json()["tasks"]}
+    assert shared_id in visible
+    assert hidden_id not in visible
+    assert opened.count(hidden_store) == 1
+
+    read_owner = task_collaboration._owner
+    revoked = False
+
+    def revoke_before_membership_query(conn, task_id, **kwargs):
+        nonlocal revoked
+        row = read_owner(conn, task_id, **kwargs)
+        if task_id == shared_id and not revoked:
+            revoked = True
+            assert task_collaboration.revoke_role(shared_store, **role)
+        return row
+
+    monkeypatch.setattr(task_collaboration, "_owner", revoke_before_membership_query)
+    refreshed = task_client.get("/api/tasks", headers=headers)
+    assert refreshed.status_code == 200, refreshed.text
+    assert revoked
+    assert shared_id not in {card["task_id"] for card in refreshed.json()["tasks"]}
 
 
 @pytest.fixture

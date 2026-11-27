@@ -1,4 +1,7 @@
 'use strict';
+require('./report_related_focus.test.cjs');
+require('./mobile_related_entry.test.cjs');
+require('./fulltext_render_lifecycle.test.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,7 +22,7 @@ test('owner role is rendered from the saved assignment when the screening roster
     document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
     $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {}),
     api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},
-    teamMemberRow:(_taskId, member) => member.roles[0]};
+    renderTeamRepair:() => {}, teamMemberRow:(_taskId, member) => member.roles[0]};
   vm.runInNewContext(between('async function refreshTeam()', 'async function removeTeamMember'),context);
   await context.refreshTeam();
   assert.deepEqual(rows,['coder']);
@@ -143,7 +146,7 @@ test('fulltext and coding loaders use the target source memory, then prefer live
     const control={renderAllowed:()=>true,queue:async()=>({queue})},evidence={queue:async()=>({queue}),context:()=> 'personal'};
     const context={S,window:{WorkflowControls:control},WorkflowControls:control,WorkflowEvidence:evidence,fulltextLoadVersion:0,benchLoadVersion:0,benchRenderVersion:0,
       workspacePositionKey:()=> 'target-source',workspacePositions:new Map([['target-source',{key:'target-source-memory'}]]),$ :()=>({style:{},append(){},replaceChildren(){}}),
-      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshScreeningState:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
+      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshProgress:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
     vm.createContext(context);
     const source=kind==='fulltext'?between('async function loadFulltext(', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
     vm.runInContext(source,context);

@@ -13,7 +13,7 @@ from coscreen.review_analysis import RATIOS, _linked, _synthesize_rows
 DOSE_MEASURES = {"RR", "OR", "RD", "MD", "SMD", "RATE_RATIO"}
 
 #: ``review_dose_curves`` 中以 JSON 文本存放的三列（读路径需逐行解码）。
-_JSON_COLUMNS = ("contrasts", "covariance", "input_data")
+_JSON_COLUMNS = {"contrasts": list, "covariance": list, "input_data": dict}
 
 #: ``json.loads`` 可抛出的异常族（``json.JSONDecodeError`` 是 ValueError 子类，
 #: 但行值不是 str/bytes 时是 TypeError）。
@@ -88,24 +88,40 @@ def save_curve(db: str | Path, study_id: str, outcome: str, timepoint: str,
                       dose_unit.strip(), contrasts_json, json.dumps(covariance), source_key, audit_json))
 
 
+def _finite_json_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("stored JSON number is outside the finite range")
+    return number
+
+
 def _decode_curve_row(row) -> dict:  # noqa: ANN001
     """把一行 ``review_dose_curves`` 解成曲线 dict，坏列降级而不抛异常（F3-76）。
 
     三列 JSON 文本任一损坏时，该列置为 ``None``（``input_data`` 置 ``{}``）
-    并在 ``unreadable`` 里记录原因：GET 列表照常 200（用户能看到是哪条研究
-    的存储坏了，重新录入即可覆盖修复），合成路径则跳过该行并给 warning。
+    并在 ``unreadable`` 里记录原因。可解析的曲线仍需满足落库时的校验。
+    GET 列表标出需要重新录入的研究，合成跳过这些研究并给出警告。
     """
     study_id, outcome, timepoint, measure, reference_dose, dose_unit = row[:6]
     record = {"study_id": study_id, "outcome": outcome, "timepoint": timepoint,
               "measure": measure, "reference_dose": reference_dose, "dose_unit": dose_unit}
     raw = {"contrasts": row[6], "covariance": row[7], "input_data": row[9]}
     problems = {}
-    for column in _JSON_COLUMNS:
+    for column, expected_type in _JSON_COLUMNS.items():
         try:
-            record[column] = json.loads(raw[column])
+            value = json.loads(raw[column], parse_float=_finite_json_float,
+                               parse_constant=_finite_json_float)
+            if not isinstance(value, expected_type):
+                raise ValueError(f"expected stored JSON of type {expected_type.__name__}")
+            record[column] = value
         except _DECODE_ERRORS as exc:
             record[column] = {} if column == "input_data" else None
             problems[column] = str(exc)
+    if not problems:
+        try:
+            _validate(record["contrasts"], record["covariance"], reference_dose, measure)
+        except (TypeError, ValueError, OverflowError) as exc:
+            problems["curve"] = str(exc)
     record["source_key"] = row[8]
     if problems:
         record["unreadable"] = problems
@@ -168,7 +184,8 @@ def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
         slopes.append({"study_id": row["study_id"], "estimate": slope,
                        "se": se, "source_key": row["source_key"],
                        "source_locator": (row["input_data"] or {}).get("source_locator", "")})
-    pooled = _synthesize_rows(slopes, "MD", model, "hksj" if model != "fixed" else "normal")
+    pooled = _synthesize_rows(slopes, "MD", model, "hksj" if model != "fixed" else "normal",
+                              direction_reference="the stated reference dose")
     warning = ("Assumes a linear response and correctly specified within-study covariance; "
                "inspect dose shape before interpretation.")
     if skipped:
@@ -180,4 +197,4 @@ def synthesize(db: str | Path, outcome: str, timepoint: str, measure: str,
             "pooled_slope": pooled["pooled"], "ci_low": pooled["ci_low"],
             "ci_high": pooled["ci_high"], "tau2": pooled["tau2"],
             "unreadable_studies": [row["study_id"] for row in skipped],
-            "warning": warning}
+            "warning": warning, "warnings": pooled["warnings"]}

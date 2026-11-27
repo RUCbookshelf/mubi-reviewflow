@@ -15,9 +15,19 @@
  const draftKey=(s,id)=>JSON.stringify([s.user,s.task,s.screener,s.key,id]);
  function remember(){if(!modal)return;const m=modal;if(m.input.value!==m.base)drafts.set(m.key,{note:m.input.value,base:m.base});else drafts.delete(m.key);}
  function closePopup(){popup?.remove();popup=null;}
- function closeModal(){if(!modal)return;remember();const d=modal.dialog;modal=null;d.close();d.remove();}
+ function closeModal(){
+  if(!modal)return;
+  remember();
+  const {dialog,focusHighlightId,scope:openedScope}=modal;
+  modal=null;
+  dialog.close();
+  dialog.remove();
+  if(focusHighlightId&&same(openedScope)){
+   q(`#pdfViewerEl button[data-highlight-id="${CSS.escape(focusHighlightId)}"]`)?.focus({preventScroll:true});
+  }
+ }
  async function freshRow(s,id){const data=await api(s.path+'/highlights/'+encodeURIComponent(s.key)+s.query);const row=data.highlights?.find(h=>h.id===id);if(!row)throw Error(label('这条高亮已被删除。','This highlight has been deleted.'));return row;}
- async function openComment(row){
+ async function openComment(row,focusHighlightId=null){
   if(!enabled||!row)return;
   closePopup();closeModal();
   const s=scope();if(!s.key||row.zotero_key&&row.zotero_key!==s.key)return;
@@ -55,7 +65,7 @@
   },'btn b-inc');save.disabled=true;
   foot.append(refresh,button('暂存并关闭','Keep draft and close',closeModal),save);
   body.append(meta,quote,caption,input,hint,status,latest);d.append(head,body,foot);document.body.append(d);
-  modal={dialog:d,input,key,base:saved?.base??row.note??'',pending:false,loading:true,scope:s};
+  modal={dialog:d,input,key,base:saved?.base??row.note??'',pending:false,loading:true,scope:s,focusHighlightId};
   input.value=saved?.note??row.note??'';input.disabled=true;input.addEventListener('input',remember);
   d.addEventListener('cancel',e=>{e.preventDefault();closeModal();});
   d.addEventListener('keydown',e=>e.stopPropagation());d.showModal();input.focus();
@@ -73,7 +83,15 @@
   document.body.append(box);popup=box;const rect=box.getBoundingClientRect();box.style.left=Math.max(8,Math.min(x,innerWidth-rect.width-8))+'px';box.style.top=Math.max(8,Math.min(y+8,innerHeight-rect.height-8))+'px';box.querySelector('button')?.focus({preventScroll:true});
  }
  async function clickedHighlight(event){
-  if(!enabled||event.target.closest('button,.editToolbar,.rfa-highlight-popup')||getSelection()?.toString().trim())return;
+  if(!enabled)return;
+  const trigger=event.target.closest('#pdfViewerEl button[data-highlight-id]');
+  if(trigger){
+   const id=trigger.dataset.highlightId;
+   const row=(S.ftHl||[]).find(h=>String(h.id)===id);
+   await openComment(row,id);
+   return;
+  }
+  if(event.target.closest('button,.editToolbar,.rfa-highlight-popup')||getSelection()?.toString().trim())return;
   const native=event.target.closest('.highlightEditor');if(native?.querySelector('.editToolbar')){closePopup();schedule();return;}
   const page=event.target.closest('#pdfViewerEl .page[data-page-number]');if(!page)return;
   const s=scope(),num=Number(page.dataset.pageNumber),box=page.getBoundingClientRect();

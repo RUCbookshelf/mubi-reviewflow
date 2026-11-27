@@ -1,4 +1,5 @@
 """Integration regressions using only disposable catalogues and authenticated APIs."""
+import csv
 from pathlib import Path
 import sys, os, tempfile, unittest, json, time, gc
 from contextlib import closing
@@ -62,6 +63,27 @@ class ReviewActionsTests(unittest.TestCase):
   self.assertEqual(r.status_code,200,r.text);d=r.json();self.assertEqual(d['policy_version'],v+1);self.assertTrue(d['undo']['available'])
   self.assertEqual(len(d['review_updates']['records']),2);self.assertEqual(len(d['review_updates']['candidates']),1)
   r=self.post('/undo',{});self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['review_updates']['candidates'][0]['status'],'pending')
+ def test_export_uses_the_current_batch_filename_for_reused_records(self):
+  task = self.client.post('/api/tasks', json={'name': 'Filename provenance'}).json()['task_id']
+  task_path = f'/api/tasks/{task}'
+  content = b'TY  - JOUR\nTI  - An example of reading research\nAU  - Example, A\nPY  - 2024\nER  - \n'
+  filenames = ['SearchResults.ris', 'SEARCHRESULTS.ris']
+  exports = []
+  for filename in filenames:
+   uploaded = self.client.post(task_path + '/import', files={'file': (filename, content)})
+   self.assertEqual(uploaded.status_code, 200, uploaded.text)
+   batch_path = task_path + '/import-batches/' + uploaded.json()['batch_id']
+   detail = self.client.get(batch_path)
+   self.assertEqual(detail.status_code, 200, detail.text)
+   self.assertEqual(detail.json()['files'][0]['filename'], filename)
+   response = self.client.get(batch_path + '/export')
+   self.assertEqual(response.status_code, 200, response.text)
+   rows = list(csv.DictReader(response.content.decode('utf-8-sig').splitlines()))
+   self.assertEqual(len(rows), 1, response.text)
+   exports.append(rows[0])
+  self.assertEqual(exports[0]['record_id'], exports[1]['record_id'])
+  self.assertEqual(exports[0]['source_id'], exports[1]['source_id'])
+  self.assertEqual([row['filename'] for row in exports], filenames)
  def test_atomic_bulk_and_one_undo(self):
   self.seed(3);r=self.post('/bulk-review',{'actions':[{'kind':'candidate','id':str(i),'keeper_record_id':str(i)+'a'} for i in range(3)]})
   self.assertEqual(r.status_code,200,r.text);self.assertEqual(len(r.json()['review_updates']['records']),6)

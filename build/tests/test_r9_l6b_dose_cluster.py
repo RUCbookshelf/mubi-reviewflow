@@ -50,6 +50,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -203,6 +204,56 @@ class F375DoseInformationUnderflowTests(unittest.TestCase):
         self.assertEqual(0.044721359549995794, fixed["study_slopes"][0]["se"])
 
 
+def test_linear_dose_synthesis_preserves_reference_direction_warning_in_audit_exports():
+    import csv
+    from io import BytesIO, StringIO
+
+    client, headers, db_path, task = _http_task("linear-dose-warning")
+    _save_simple_curve(db_path, "S1", "R1")
+    _save_simple_curve(db_path, "S2", "R2")
+    route = f"/api/tasks/{task}/analysis/dose/synthesis"
+    params = {"outcome": "CVD", "timepoint": "5y", "measure": "RR", "model": "fixed"}
+    response = client.get(route, headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert "Assumes a linear response" in result["warning"]
+    (warning,) = result["warnings"]
+    assert "S1, S2" in warning
+    assert "the stated reference dose" in warning
+    assert "Comparison" not in warning
+
+    for format in ("csv", "docx", "pptx", "tex"):
+        export = client.get(route, headers=headers, params={**params, "format": format})
+        assert export.status_code == 200, (format, export.text[:300])
+        if format == "csv":
+            fields = {row["Field"]: row["Value"] for row in
+                      csv.DictReader(StringIO(export.content.decode("utf-8-sig")))}
+            assert fields["warnings[0]"] == warning
+        elif format == "tex":
+            assert warning in export.text
+        elif format == "docx":
+            from docx import Document
+
+            document = Document(BytesIO(export.content))
+            assert any(
+                [cell.text for cell in row.cells] == ["warnings[0]", warning]
+                for table in document.tables
+                for row in table.rows
+            )
+        else:
+            from pptx import Presentation
+
+            presentation = Presentation(BytesIO(export.content))
+            paragraphs = (
+                paragraph.text
+                for slide in presentation.slides
+                for shape in slide.shapes
+                if shape.has_text_frame and shape.text_frame.word_wrap
+                for paragraph in shape.text_frame.paragraphs
+            )
+            assert f"warnings[0]: {warning}" in " ".join(" ".join(paragraphs).split())
+
+
 class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
     """b13·F3-76（高危）：一行坏 JSON brick 全部剂量端点。
 
@@ -255,39 +306,71 @@ class F376CorruptRowsDoNotBrickTests(unittest.TestCase):
                          {row["study_id"]: row for row in dose_mod.list_curves(self.db)}
                          ["S2"]["contrasts"], "坏输入的保存失败不得污染既有好行")
 
-    def test_nonlinear_skips_corrupt_row_too(self):
-        """同一条坏行也不得 brick 非线性端点（与线性合成同一降级口径）。"""
-        db = _make_db("rf_r9_l6b_f376nl_",
-                      studies=(("S1", "R1"), ("S2", "R2"), ("S3", "R3"), ("S4", "R4")))
-        for study_id, key in (("S1", "R1"), ("S2", "R2"), ("S3", "R3"), ("S4", "R4")):
-            _save_simple_curve(db, study_id, key)
-        with _connect(db) as conn:
-            conn.execute("UPDATE review_dose_curves SET contrasts_json='{bad' WHERE study_id='S1'")
-        result = nl_mod.fit_nonlinear_dose_response(dose_mod.list_curves(db), [0.0, 1.0, 2.0])
-        self.assertEqual(["S1"], result["unreadable_studies"])
-        self.assertEqual(["S2", "S3", "S4"], [row["study_id"] for row in result["studies"]])
+    def test_http_survives_invalid_audit_json_values(self):
+        client, headers, db_path, task = _http_task("r9l6b-invalid-audit-values")
+        with closing(_connect(db_path)) as conn, conn:
+            conn.execute("INSERT INTO articles(zotero_key,title) VALUES(?,?)", ("R3", "R3"))
+        save_study(db_path, "S3", "S3", ["R3"])
+        for study_id, source_key in (("S1", "R1"), ("S2", "R2"), ("S3", "R3")):
+            _save_simple_curve(db_path, study_id, source_key, input_data={"source_locator": "Table 2"})
+        base = f"/api/tasks/{task}/analysis/dose"
+        params = {"outcome": "CVD", "timepoint": "5y", "measure": "RR", "model": "fixed"}
+        for raw in ('["Table 1"]', 'null', '{"old_value": NaN}', '{"old_value": 1e999}'):
+            with self.subTest(raw=raw):
+                with closing(_connect(db_path)) as conn, conn:
+                    conn.execute("UPDATE review_dose_curves SET input_json=? WHERE study_id='S1'", (raw,))
+                curves = client.get(base + "/curves", headers=headers)
+                self.assertEqual(200, curves.status_code, curves.text[:300])
+                report = client.get(base + "/synthesis", headers=headers, params={**params, "format": "csv"})
+                self.assertEqual(200, report.status_code, report.text[:300])
+                self.assertIn("Table 2", report.text)
+                result = client.get(base + "/synthesis", headers=headers, params=params)
+                self.assertEqual(200, result.status_code, result.text[:300])
+                self.assertEqual(["S1"], result.json()["unreadable_studies"])
+                self.assertEqual(["S2", "S3"], [row["study_id"] for row in result.json()["study_slopes"]])
+                stored = next(row for row in curves.json()["curves"] if row["study_id"] == "S1")
+                self.assertEqual({}, stored["input_data"])
+                self.assertIn("input_data", stored["unreadable"])
+                with closing(_connect(db_path)) as conn:
+                    self.assertEqual(raw, conn.execute(
+                        "SELECT input_json FROM review_dose_curves WHERE study_id='S1'").fetchone()[0])
 
-    def test_nonlinear_with_insufficient_readable_curves_is_actionable(self):
-        with _connect(self.db) as conn:
-            conn.execute("UPDATE review_dose_curves SET contrasts_json='{bad'")
-        with self.assertRaises(ValueError) as caught:
-            nl_mod.fit_nonlinear_dose_response(dose_mod.list_curves(self.db), [0.0, 1.0, 2.0])
-        self.assertIn("S1, S2, S3", str(caught.exception))
-
-    def test_http_get_and_post_survive_corrupt_row(self):
-        """端点级：GET 200（可见坏行）、POST 200 且返回列表照常。"""
-        client, headers, db_path, task = _http_task("r9l6b-f376")
-        for study_id, key in (("S1", "R1"), ("S2", "R2")):
-            response = client.post(f"/api/tasks/{task}/analysis/dose/curves", headers=headers,
-                                   json={"study_id": study_id, "outcome": "CVD",
-                                         "timepoint": "5y", "measure": "RR",
-                                         "reference_dose": 0.0, "dose_unit": "g/day",
-                                         "contrasts": [{"dose": 1.0, "estimate": 1.1},
-                                                       {"dose": 2.0, "estimate": 1.2}],
-                                         "covariance": [[0.01, 0.0], [0.0, 0.01]],
-                                         "source_key": key})
-            self.assertEqual(200, response.status_code, response.text[:300])
-        conn = sqlite3.connect(db_path)
+    def test_http_survives_well_formed_json_with_invalid_curve_shapes(self):
+        client, headers, db_path, task = _http_task("r9l6b-invalid-curve-shape")
+        with closing(_connect(db_path)) as conn, conn:
+            conn.executemany("INSERT INTO articles(zotero_key,title) VALUES(?,?)",
+                             [("R3", "R3"), ("R4", "R4")])
+        for index in (3, 4):
+            save_study(db_path, f"S{index}", f"S{index}", [f"R{index}"])
+        for index in range(1, 5):
+            _save_simple_curve(db_path, f"S{index}", f"R{index}",
+                               input_data={"source_locator": "Table 2"})
+        base = f"/api/tasks/{task}/analysis/dose"
+        endpoint = {"outcome": "CVD", "timepoint": "5y", "measure": "RR"}
+        good_contrasts = '[{"dose": 1, "estimate": 1.1}, {"dose": 2, "estimate": 1.2}]'
+        good_covariance = '[[0.04, 0.0], [0.0, 0.04]]'
+        for contrasts, covariance in (("[]", good_covariance), (good_contrasts, "[[]]")):
+            with self.subTest(contrasts=contrasts, covariance=covariance):
+                with closing(_connect(db_path)) as conn, conn:
+                    conn.execute("UPDATE review_dose_curves SET contrasts_json=?, covariance_json=? "
+                                 "WHERE study_id='S1'", (contrasts, covariance))
+                listing = client.get(base + "/curves", headers=headers)
+                linear = client.get(base + "/synthesis", headers=headers,
+                                    params={**endpoint, "model": "fixed"})
+                nonlinear = client.post(base + "/nonlinear", headers=headers,
+                                        json={**endpoint, "knots": [0.0, 1.0, 2.0]})
+                export = client.get(base + "/synthesis", headers=headers,
+                                    params={**endpoint, "model": "fixed", "format": "csv"})
+                responses = (listing, linear, nonlinear, export)
+                self.assertEqual([200] * 4, [response.status_code for response in responses],
+                                 [response.text[:200] for response in responses])
+                bad = next(row for row in listing.json()["curves"] if row["study_id"] == "S1")
+                self.assertIn("unreadable", bad)
+                for result in (linear, nonlinear):
+                    self.assertEqual(["S1"], result.json()["unreadable_studies"])
+                self.assertEqual(["S2", "S3", "S4"],
+                                 [row["study_id"] for row in nonlinear.json()["studies"]])
+                self.assertIn("Table 2", export.text)
 
     def test_nonlinear_skips_corrupt_row_too(self):
         """同一条坏行也不得 brick 非线性端点（与线性合成同一降级口径）。"""

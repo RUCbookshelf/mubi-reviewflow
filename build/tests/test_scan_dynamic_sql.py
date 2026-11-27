@@ -163,7 +163,6 @@ SCANNER = _load_scanner()
 EXPECTED_WHITELIST_KEYS = frozenset({
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
-    ("coscreen/review_workflow.py", 290),
     ("custom_backend/fulltext_read_facts.py", 34),
     ("custom_backend/screening_read_service.py", 78),
     ("custom_backend/screening_read_service.py", 154),
@@ -179,9 +178,10 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 618),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
+    ("coscreen/review_workflow.py", 290),
     ("coscreen/review_workflow.py", 160),
     # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 1898),
+    ("custom_backend/review_workflow_api.py", 1899),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
@@ -199,25 +199,25 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/task_collaboration.py", 731),
     ("coscreen/task_collaboration.py", 819),
     ("coscreen/task_collaboration.py", 825),
-    ("coscreen/task_collaboration.py", 1025),
     ("coscreen/task_collaboration.py", 1032),
-    ("coscreen/task_collaboration.py", 1038),
-    ("coscreen/task_collaboration.py", 1273),
-    ("coscreen/task_collaboration.py", 1278),
-    ("coscreen/task_collaboration.py", 1310),
+    ("coscreen/task_collaboration.py", 1039),
+    ("coscreen/task_collaboration.py", 1045),
+    ("coscreen/task_collaboration.py", 1280),
+    ("coscreen/task_collaboration.py", 1285),
     ("coscreen/task_collaboration.py", 1317),
-    ("coscreen/task_collaboration.py", 1322),
-    ("coscreen/task_collaboration.py", 1371),
-    ("coscreen/task_collaboration.py", 1389),
+    ("coscreen/task_collaboration.py", 1324),
+    ("coscreen/task_collaboration.py", 1329),
+    ("coscreen/task_collaboration.py", 1378),
     ("coscreen/task_collaboration.py", 1396),
-    ("coscreen/task_collaboration.py", 1424),
-    ("coscreen/task_collaboration.py", 1655),
-    ("coscreen/task_collaboration.py", 1658),
-    ("coscreen/task_collaboration.py", 1695),
-    ("coscreen/task_collaboration.py", 1696),
-    ("coscreen/task_collaboration.py", 1739),
-    ("coscreen/task_collaboration.py", 2201),
-    ("coscreen/task_collaboration.py", 2216),
+    ("coscreen/task_collaboration.py", 1403),
+    ("coscreen/task_collaboration.py", 1431),
+    ("coscreen/task_collaboration.py", 1662),
+    ("coscreen/task_collaboration.py", 1665),
+    ("coscreen/task_collaboration.py", 1702),
+    ("coscreen/task_collaboration.py", 1703),
+    ("coscreen/task_collaboration.py", 1746),
+    ("coscreen/task_collaboration.py", 2208),
+    ("coscreen/task_collaboration.py", 2223),
     # coscreen/team_flow_receipts.py（模块常量 TABLE/META_TABLE + 索引元数据）
     ("coscreen/team_flow_receipts.py", 701),
     ("coscreen/team_flow_receipts.py", 710),
@@ -237,7 +237,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2528),  # PRISMA 快照响应头中的动态占位符查询
+    ("custom_backend/main.py", 2593),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

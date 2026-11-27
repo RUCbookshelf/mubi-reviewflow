@@ -7,8 +7,8 @@ const root=path.resolve(__dirname,'..');
 const TIMEOUT_MS=Number(process.env.REVIEWFLOW_VALIDATOR_TIMEOUT_MS||20000);
 let changed=[],extra=[];
 try{
-  changed=cp.execFileSync('git',['diff','--name-only'],{cwd:root,encoding:'utf8',timeout:TIMEOUT_MS}).trim().split(/\r?\n/);
-  extra=cp.execFileSync('git',['ls-files','--others','--exclude-standard'],{cwd:root,encoding:'utf8',timeout:TIMEOUT_MS}).trim().split(/\r?\n/);
+  changed=cp.execFileSync('git',['diff','--name-only'],{cwd:root,encoding:'utf8',timeout:TIMEOUT_MS,stdio:['ignore','pipe','pipe']}).trim().split(/\r?\n/);
+  extra=cp.execFileSync('git',['ls-files','--others','--exclude-standard'],{cwd:root,encoding:'utf8',timeout:TIMEOUT_MS,stdio:['ignore','pipe','pipe']}).trim().split(/\r?\n/);
 }catch(_){
   /* Not a git checkout (e.g. a relocated or extracted Windows build tree, MM7-02 R1):
      fall back to every frontend script so the gate still runs outside git.

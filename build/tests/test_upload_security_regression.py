@@ -417,16 +417,12 @@ class UploadSecurityTests(unittest.TestCase):
         holder = {"stop": threading.Event()}
         original = tasks_mod.list_tasks
 
-        def holding_list(data_dir, include_archived=False, **kwargs):
-            handle = open(self.info.dir / "task.json", "r", encoding="utf-8")
-            try:
-                entered.set()
-                holder["stop"].wait(timeout=hold_seconds)
-            finally:
-                handle.close()
-            # The test holds only this task's file. Keep the full-suite shared
-            # task directory out of the timing assertion.
-            info = tasks_mod.find_task(self.task, data_dir)
+        def holding_list(data_dir, include_archived=False, *, task_read_guard):
+            with task_read_guard(self.info.dir):
+                with (self.info.dir / "task.json").open(encoding="utf-8"):
+                    entered.set()
+                    holder["stop"].wait(timeout=hold_seconds)
+                info = tasks_mod.find_task(self.task, data_dir)
             return [info] if info is not None and (include_archived or not info.archived) else []
 
         def install():
@@ -456,7 +452,8 @@ class UploadSecurityTests(unittest.TestCase):
             worker = threading.Thread(target=do_list)
             worker.start()
             self.assertTrue(entered.wait(timeout=10), "列表读未进入持有段")
-            r = self.client.delete(f"/api/tasks/{self.task}", headers=self.auth())
+            delete_id = self.task.upper() if os.name == "nt" else self.task
+            r = self.client.delete(f"/api/tasks/{delete_id}", headers=self.auth())
             holder["stop"].set()
         finally:
             holder["stop"].set()
@@ -541,6 +538,51 @@ class UploadSecurityTests(unittest.TestCase):
         self.assertEqual(result["resp"].status_code, 200, result["resp"].text)
         self.assertEqual(TaskLockMiddleware._list_readers, 0)
 
+    def test_task_metadata_read_does_not_delay_unrelated_delete(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest import mock
+
+        other = self.client.post(
+            "/api/tasks", json={"name": self._testMethodName + " other"}, headers=self.auth())
+        self.assertEqual(other.status_code, 201, other.text)
+        other_id = other.json()["task_id"]
+        original_read = tasks_mod._read_task_json
+        reading = threading.Event()
+        release = threading.Event()
+
+        def hold_metadata(task_dir):
+            if task_dir == self.info.dir:
+                with (task_dir / "task.json").open(encoding="utf-8"):
+                    reading.set()
+                    release.wait(10)
+                    return original_read(task_dir)
+            return original_read(task_dir)
+
+        def read_list():
+            with TestClient(app) as client:
+                return client.get("/api/tasks", headers=self.auth())
+
+        with (mock.patch.object(tasks_mod, "_read_task_json", hold_metadata),
+              mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
+              ThreadPoolExecutor(max_workers=1) as executor):
+            listing = executor.submit(read_list)
+            try:
+                self.assertTrue(reading.wait(10), "Task list did not open the metadata")
+                deleted = self.client.delete(f"/api/tasks/{other_id}", headers=self.auth())
+            finally:
+                release.set()
+            response = listing.result(10)
+
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertTrue(self.info.dir.is_dir())
+        fresh = self.client.get("/api/tasks", headers=self.auth())
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        ids = {row["task_id"] for row in fresh.json()["tasks"]}
+        self.assertIn(self.task, ids)
+        self.assertNotIn(other_id, ids)
+
     def test_list_waiting_on_another_database_does_not_block_delete(self):
         self._assert_delete_during_list(other_first=True)
 
@@ -549,7 +591,7 @@ class UploadSecurityTests(unittest.TestCase):
 
     def _assert_delete_during_list(self, *, other_first):
         from concurrent.futures import ThreadPoolExecutor
-        from contextlib import closing, contextmanager
+        from contextlib import closing
         import sqlite3
         import threading
         from unittest import mock
@@ -560,17 +602,16 @@ class UploadSecurityTests(unittest.TestCase):
         other_id = other.json()["task_id"]
         other_info = tasks_mod.find_task(other_id, backend_main.DATA_DIR)
         self.assertIsNotNone(other_info)
-        original_read = TaskLockMiddleware.list_task_read
+        original_visible = backend_main._task_visible_to
         checked = []
         entered = threading.Event()
 
-        @contextmanager
-        def observe_read(task_id, finished_deletes):
-            with original_read(task_id, finished_deletes):
-                checked.append(task_id)
-                if task_id == self.task:
+        def observe_visibility(info, user, **kwargs):
+            if kwargs.get("for_listing"):
+                checked.append(info.task_id)
+                if info.task_id == self.task:
                     entered.set()
-                yield
+            return original_visible(info, user, **kwargs)
 
         def read_list():
             with TestClient(app) as client:
@@ -582,7 +623,7 @@ class UploadSecurityTests(unittest.TestCase):
         with closing(sqlite3.connect(collab)) as connection:
             connection.execute("BEGIN EXCLUSIVE")
             with (mock.patch.object(tasks_mod, "list_tasks", return_value=infos),
-                  mock.patch.object(TaskLockMiddleware, "list_task_read", observe_read),
+                  mock.patch.object(backend_main, "_task_visible_to", observe_visibility),
                   mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
                   ThreadPoolExecutor(max_workers=1) as executor):
                 listing = executor.submit(read_list)
@@ -612,7 +653,7 @@ class UploadSecurityTests(unittest.TestCase):
 
         projecting = threading.Event()
         finish_projection = threading.Event()
-        original_projection = backend_main._task_payload
+        original_projection = backend_main._task_payload_fields
 
         def block_projection(info, **kwargs):
             if info.task_id == self.task:
@@ -625,7 +666,7 @@ class UploadSecurityTests(unittest.TestCase):
                 return client.get("/api/tasks", headers=self.auth())
 
         task_url = f"/api/tasks/{self.task}"
-        with (mock.patch.object(backend_main, "_task_payload", block_projection),
+        with (mock.patch.object(backend_main, "_task_payload_fields", block_projection),
               mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
               ThreadPoolExecutor(max_workers=1) as executor):
             listing = executor.submit(read_list)
@@ -643,6 +684,93 @@ class UploadSecurityTests(unittest.TestCase):
         deleted = self.client.delete(task_url, headers=self.auth())
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertFalse(self.info.dir.exists())
+
+    # ------------------------------------------------------------------
+    # U5-P4：未认证请求不得取锁/回 409（占用状态预言机与锁文件操作面）
+    # ------------------------------------------------------------------
+    def test_delete_waits_for_roster_snapshot_of_the_same_task(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest import mock
+
+        reading_roster = threading.Event()
+        finish_roster = threading.Event()
+        original_snapshot = backend_main._read_task_roster_snapshot
+
+        def block_snapshot(info):
+            if info.task_id == self.task:
+                reading_roster.set()
+                self.assertTrue(finish_roster.wait(10), "Roster snapshot was not released")
+            return original_snapshot(info)
+
+        def read_list():
+            with TestClient(app) as client:
+                return client.get("/api/tasks", headers=self.auth())
+
+        task_url = f"/api/tasks/{self.task}"
+        with (mock.patch.object(backend_main, "_read_task_roster_snapshot", block_snapshot),
+              mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
+              ThreadPoolExecutor(max_workers=1) as executor):
+            listing = executor.submit(read_list)
+            try:
+                self.assertTrue(reading_roster.wait(10), "Task list did not reach the roster snapshot")
+                deleted = self.client.delete(task_url, headers=self.auth())
+                self.assertEqual(deleted.status_code, 409, deleted.text)
+                self.assertTrue(self.info.dir.is_dir())
+            finally:
+                finish_roster.set()
+            response = listing.result(10)
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(TaskLockMiddleware.read_inflight(self.task), 0)
+        deleted = self.client.delete(task_url, headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertFalse(self.info.dir.exists())
+
+    def test_delete_does_not_wait_for_roster_account_names(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        from unittest import mock
+
+        member = backend_main.auth.create_user("roster-boundary@example.test", "Fixture-Password-29")
+        invited = self.client.post(
+            f"/api/tasks/{self.task}/collaboration/invite",
+            json={"username": member["username"], "role": "coder"},
+            headers=self.auth())
+        self.assertEqual(invited.status_code, 201, invited.text)
+
+        reading_accounts = threading.Event()
+        finish_accounts = threading.Event()
+        original_lookup = backend_main._readonly_roster_usernames
+
+        def block_account_lookup(user_ids):
+            reading_accounts.set()
+            self.assertTrue(finish_accounts.wait(10), "Account lookup was not released")
+            return original_lookup(user_ids)
+
+        def read_list():
+            with TestClient(app) as client:
+                return client.get("/api/tasks", headers=self.auth())
+
+        with (mock.patch.object(tasks_mod, "list_tasks", return_value=[self.info]),
+              mock.patch.object(backend_main, "_readonly_roster_usernames", block_account_lookup),
+              mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
+              ThreadPoolExecutor(max_workers=1) as executor):
+            listing = executor.submit(read_list)
+            try:
+                self.assertTrue(reading_accounts.wait(10), "Task list did not reach the account lookup")
+                deleted = self.client.delete(f"/api/tasks/{self.task}", headers=self.auth())
+                self.assertEqual(deleted.status_code, 200, deleted.text)
+                self.assertFalse(self.info.dir.exists())
+            finally:
+                finish_accounts.set()
+            response = listing.result(10)
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(TaskLockMiddleware.read_inflight(self.task), 0)
+        fresh = self.client.get("/api/tasks", headers=self.auth())
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        self.assertNotIn(self.task, {row["task_id"] for row in fresh.json()["tasks"]})
 
     # ------------------------------------------------------------------
     # U5-P4：未认证请求不得取锁/回 409（占用状态预言机与锁文件操作面）
@@ -1679,7 +1807,7 @@ class UploadSecurityTests(unittest.TestCase):
             f"/api/tasks/{self.task}/import",
             headers={"Origin": origin,
                      "Access-Control-Request-Method": "POST",
-                     "Access-Control-Request-Headers": "authorization,content-type"})
+                     "Access-Control-Request-Headers": "authorization,content-type,x-request-id"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.headers.get("access-control-allow-origin"), origin)
         self.assertIn("POST", r.headers.get("access-control-allow-methods", ""))
@@ -1722,8 +1850,8 @@ class UploadSecurityTests(unittest.TestCase):
         # 24h JWT 不得再拼进 EventSource URL（U5-P12 的原始风险路径）
         self.assertNotIn("/api/events?token=", frontend)
         self.assertNotIn("events?token=' + encodeURIComponent", frontend)
-        # 先 POST 换票、再以一次性票据连流
-        self.assertIn("api('/api/events/ticket'", frontend)
+        # 后台 POST 换票走同一认证请求层，然后以一次性票据连流。
+        self.assertIn("apiRequest('/api/events/ticket', {method: 'POST'})", frontend)
         self.assertIn("/api/events?ticket=' + encodeURIComponent(ticket)", frontend)
         # 票据一次性：断线后不得沿用旧 URL 自动重连，必须整链换新票
         self.assertIn("source.onerror", frontend)

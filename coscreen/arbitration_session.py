@@ -55,6 +55,7 @@ from coscreen.screening_arbitration import (
     validate_arbitration_decision,
 )
 from coscreen.stats import light_kappa, pairwise_kappa, summarize_multi
+from coscreen.tasks import resolve_fulltext_raw
 
 StrPath = str | Path
 
@@ -395,14 +396,8 @@ def _load_fulltext_keys(db_path: StrPath | None) -> set[str]:
     except (sqlite3.Error, OSError):
         return set()
     for key, pdf_path in rows:
-        try:
-            if not pdf_path:
-                continue
-            resolved = Path(str(pdf_path)).resolve()
-            resolved.relative_to(task_root)  # 包含性：逃出任务目录 → 不算可用
-        except (OSError, ValueError):
-            continue
-        if resolved.is_file():
+        if pdf_path and resolve_fulltext_raw(str(pdf_path), path, task_root.parent.parent,
+                                             allowed_roots=(task_root,)) is not None:
             available.add(str(key))
     return available
 

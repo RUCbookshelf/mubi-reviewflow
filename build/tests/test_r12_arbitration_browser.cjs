@@ -343,6 +343,7 @@ async function screenDecide(page, kind, reason) {
     const wasLast = state.idx >= S.articles.length - 1;
     return advanced || wasLast;
   }, `筛选保存后换卡（${kind}）`, { timeout: 15000, arg: before });
+  return response;
 }
 
 async function fulltextDecide(page, kind, reason) {
@@ -666,19 +667,19 @@ let TASK_ID = '';
       }, '初筛引导消失');
       assert.equal(noticeGone, true);
       const posts = [];
-      const listener = async response => {
-        const request = response.request();
-        if (request.method() === 'POST' && /\/api\/tasks\/[^/]+\/decisions$/.test(new URL(response.url()).pathname)) {
-          posts.push({ status: response.status(), body: await response.text().catch(() => '') });
+      const listener = request => {
+        if (request.method() === 'POST' && /\/api\/tasks\/[^/]+\/decisions$/.test(new URL(request.url()).pathname)) {
+          posts.push(request);
         }
       };
-      adjPage.on('response', listener);
-      await adjPage.locator('#btnInc').click();
-      await adjPage.waitForTimeout(1200);
-      adjPage.off('response', listener);
-      assert.equal(posts.length, 1);
-      assert.equal(posts[0].status, 200, '开关打开后必须可写：' + posts[0].body.slice(0, 200));
-      assert.equal(JSON.parse(posts[0].body).saved, true);
+      adjPage.on('request', listener);
+      try {
+        const response = await screenDecide(adjPage, 'include');
+        assert.equal(posts.length, 1);
+        assert.equal((await response.json()).saved, true);
+      } finally {
+        adjPage.off('request', listener);
+      }
     });
 
     await check('5 关闭开关后引导恢复且已保存决定不丢', async () => {

@@ -239,6 +239,22 @@ class _ApiBase(unittest.TestCase):
 
 
 class ArchiveExportPins(_ApiBase):
+    def test_task_relative_pdf_can_be_read_and_archived(self):
+        self.new_task()
+        pdf = self.add_pdf('K01')
+        meta = fulltext_mod.get_fulltext(self.owner_db, 'K01')
+        relative = Path(meta.path).relative_to(self.info.dir.resolve()).as_posix()
+        tasks_mod.set_fulltext_path(self.owner_db, 'K01', relative)
+
+        archive = self.archive()
+        self.assertEqual(archive.status_code, 200, archive.text)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as exported:
+            self.assertEqual(exported.read('K01-Wang-2021.pdf'), pdf)
+
+        opened = self.client.get(f'/api/tasks/{self.task}/fulltext/K01', headers=self.auth())
+        self.assertEqual(opened.status_code, 200, opened.text)
+        self.assertEqual(opened.content, pdf)
+
     def test_two_outlets_share_names_and_summary_headers(self):
         self.new_task()
         self.add_pdf("K01")
@@ -385,7 +401,8 @@ class PackagePins(_ApiBase):
         # 设置（仅初筛）随包携带，不被新任务三阶段缺省覆盖（修前按旧任务号
         # 沉底+设置漂移，轨迹页/摘要/导出全读不到）。
         self.new_task()
-        from coscreen.research_trace import TraceContext, capture_event, ensure_schema
+        from coscreen.research_trace import (TraceContext, capture_event, ensure_schema,
+                                             field_lifecycle, retire_field_lifecycle)
         owner_slug = tasks_mod.slugify_screener(self.users[0]["username"])
         owner_db = self.info.dir / f"{owner_slug}.db"
         with closing(sqlite3.connect(str(owner_db))) as c:
@@ -400,6 +417,10 @@ class PackagePins(_ApiBase):
                                           request_id="req-r67-f2"),
                           stage="screen", action="screening_decision_saved",
                           subject_id="K-TRACE-R67-F2", before=None, after={})
+            context = TraceContext(task_id=self.task, actor_id=actor)
+            retired_uuid = field_lifecycle(c, context, "12", {"name": "Original field"})
+            retire_field_lifecycle(c, context, "12")
+            active_uuid = field_lifecycle(c, context, "12", {"name": "Replacement field"})
             c.commit()
         payload, _headers = self._export()
         # 同账号整包恢复（反馈复现口径）：导入者=导出任务属主本人——
@@ -419,6 +440,15 @@ class PackagePins(_ApiBase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("screen", r.text)
         self.assertNotIn("coding", r.text, "原「仅初筛」记录设置须随包携带而非三阶段缺省")
+        restored = tasks_mod.find_task(new_id, DATA_DIR).dir / f"{owner_slug}.db"
+        with closing(sqlite3.connect(restored)) as c:
+            restored_context = TraceContext(task_id=new_id, actor_id=actor)
+            self.assertEqual(field_lifecycle(c, restored_context, "12", {"name": "Replacement field"}),
+                             active_uuid)
+            self.assertEqual(c.execute(
+                "SELECT field_uuid FROM trace_field_lifecycles WHERE task_id=? AND actor_id=? "
+                "AND legacy_field_id=? AND deleted_at IS NOT NULL", (new_id, actor, "12")
+            ).fetchall(), [(retired_uuid,)])
 
     def test_task_json_redaction_and_zero_credentials_in_package(self):
         self.new_task()
@@ -2486,6 +2516,39 @@ class Sec29PreflightMutexPins(_ApiBase):
     （非阻塞抢锁；抢不到 409 ``task_package.operation_busy``）——体检快照
     （rf-package-preflight-* 工作目录可落满 2GB）与导入体检上传暂存
     （rf-package-upload-*，2GB + 全成员双遍哈希）同样是磁盘/CPU 大占用。"""
+
+    def test_package_snapshots_hold_the_workflow_write_lock(self):
+        self.new_task()
+        runtime = self.client.app.state.review_workflow
+        lock = runtime.lock(self.task)
+        original = task_package_api._snapshot_sqlite
+
+        for method, route in (("GET", "preflight"), ("POST", "export")):
+            with self.subTest(route=route):
+                probes = []
+
+                def probe_lock():
+                    acquired = lock.acquire(blocking=False)
+                    probes.append(acquired)
+                    if acquired:
+                        lock.release()
+
+                def snapshot_under_probe(*args, **kwargs):
+                    observer = threading.Thread(target=probe_lock)
+                    observer.start()
+                    observer.join(timeout=5)
+                    self.assertFalse(observer.is_alive())
+                    return original(*args, **kwargs)
+
+                with mock.patch.object(task_package_api, "_snapshot_sqlite", snapshot_under_probe):
+                    response = self.client.request(
+                        method, f"/api/tasks/{self.task}/package/{route}", headers=self.auth())
+
+                self.assertEqual(response.status_code, 200)
+                self.assertGreaterEqual(len(probes), 2)
+                self.assertFalse(any(probes), probes)
+                self.assertTrue(lock.acquire(blocking=False))
+                lock.release()
 
     def test_both_preflights_409_while_operation_in_flight(self):
         self.new_task()
