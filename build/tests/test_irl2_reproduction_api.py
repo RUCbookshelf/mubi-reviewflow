@@ -318,8 +318,11 @@ class ReproductionApiTests(unittest.TestCase):
         """P0：真实 GLS 与多层 REML 运行必须稳定给 ``data_only`` 包。"""
         task = self._new_task(self.owner, "irl2-complex")
         path = self._seed(task, self.owner)["path"]
-        for run_id in (self._create_gls_run(task, path),
-                       self._create_multilevel_run(task, path)):
+        for run_id, pooling, estimator in (
+            (self._create_gls_run(task, path), "fixed_generalized_least_squares", None),
+            (self._create_multilevel_run(task, path),
+             "three_level_random_intercept_meta_regression", "restricted_maximum_likelihood"),
+        ):
             preview = self._preview(task, run_id, self.owner)
             self.assertEqual(200, preview.status_code, preview.text)
             payload = preview.json()
@@ -331,6 +334,10 @@ class ReproductionApiTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn("analysis_input.csv", names)
                 self.assertNotIn("run_analysis.R", names)
+                method = json.loads(archive.read("specification.json"))["method"]
+                self.assertEqual(pooling, method["pooling"])
+                self.assertEqual(estimator, method["tau2_estimator"])
+                self.assertNotIn("hksj_rule", method)
 
     # -- complex-run fixtures (真实保存入口，非手拼 JSON) --------------------
     def _effect_versions(self, path: Path, result_ids) -> dict:

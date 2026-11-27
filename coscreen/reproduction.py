@@ -1070,6 +1070,19 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
     measure = assessment["measure"]
     model = assessment["model"]
     ci_method = assessment["ci_method"]
+    family = _FAMILY_BY_SCOPE.get(specification.get("model_scope"))
+    complex_methods = {
+        "dependent_gls": {
+            "pooling": "fixed_generalized_least_squares",
+            "tau2_estimator": None,
+            "covariance": "saved_total_working_covariance",
+        },
+        "multilevel_reml": {
+            "pooling": "three_level_random_intercept_meta_regression",
+            "tau2_estimator": "restricted_maximum_likelihood",
+            "variance_components": ["study", "effect_within_study"],
+        },
+    }
     return {
         "schema": "reviewflow.reproduction.specification/1",
         "language": "r",
@@ -1090,7 +1103,7 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
             "model": model,
             "ci_method": ci_method,
         },
-        "method": {
+        "method": complex_methods.get(family, {
             "pooling": "inverse_variance",
             "tau2_estimator": _tau2_estimator(model),
             "tau2_detail": {
@@ -1119,7 +1132,7 @@ def _specification(assessment: dict, run: dict, effects: list[dict]) -> dict:
             "direction_policy": ("pooled_as_stored_first_vs_second"
                                  if assessment["direction_confirmed"]
                                  else "direction_unconfirmed_no_reorientation"),
-        },
+        }),
         "inputs": {
             "n_effects": snapshot.get("n_effects"),
             "n_studies": snapshot.get("n_studies"),
