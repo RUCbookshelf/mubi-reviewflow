@@ -6,6 +6,26 @@ const schemePath=path.join(repo,'custom_frontend/coding_scheme_workspace.js');
 const source=fs.existsSync(schemePath)?fs.readFileSync(schemePath,'utf8'):html.slice(html.indexOf('/* ---------- 编码方案（真实 CRUD） ---------- */'),html.indexOf('/* ---------- 文献编码工作台（真实保存） ---------- */'));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+test('screening completion counts only decisions in the selected queue',async()=>{
+  const source=html.slice(html.indexOf('function renderScreenHist()'),html.indexOf('let screenRequestVersion = 0;'));
+  class Element {
+    constructor(tag,attrs={},...children){this.tag=tag;this.children=[];Object.assign(this,attrs);this.append(...children);this.classList={remove(){}};}
+    append(...children){this.children.push(...children.flat().filter(Boolean));}
+    replaceChildren(...children){this.children=[];this.append(...children);}
+  }
+  const nodes=Object.fromEntries(['#scrPos','#scrBody','#scrCard','#scrHist','#scrHistCounts'].map(id=>[id,new Element('div')]));
+  const S={scrIdx:0,articles:[],decisions:{A:{decision:'include'},B:{decision:'exclude'}},screenEditingKey:null};
+  const context={S,window:{},WorkflowControls:{markDecisionClean(){}},screenRenderVersion:0,
+    $:id=>nodes[id] ?? (nodes[id]=new Element('div')),el:(...args)=>new Element(...args),T:(s,...args)=>s.replace(/\{(\d+)\}/g,(_,i)=>args[i]),
+    DEC_KEY:{include:'inc',exclude:'exc'},DEC_LABEL:{include:'纳入',exclude:'排除'},
+    nextUndecided:()=>-1,refreshProgress(){},go(){}};
+  vm.runInNewContext(source,context);
+  for(const [keys,expected] of [[['A'],['纳入 1','排除 0']],[['B'],['纳入 0','排除 1']],[['A','B'],['纳入 1','排除 1']]]){
+    S.articles=keys.map(zotero_key=>({zotero_key,completed:true}));
+    await context.renderScreen();
+    assert.deepEqual(nodes['#scrBody'].children[1].children.map(node=>node.text),expected);
+  }
+});
 function scene(){
   class Element {
     constructor(tag,attrs={},...children){this.tag=tag;this.children=[];this.events={};this.value='';this.files=[];Object.assign(this,attrs);this.append(...children);}

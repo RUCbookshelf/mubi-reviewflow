@@ -7000,6 +7000,7 @@ function renderScreenHist() {
       : el('button', {type:'button',class:'chip rf-hist-more',text:'…','aria-haspopup':'dialog','aria-label':T('查看全部已决文献'),title:T('查看全部已决文献'),onclick:()=>window.RFScreenHistory?.open()}));
   });
   $('#scrHistCounts').textContent = T('(纳入：{0} · 排除：{1})', counts.include, counts.exclude);
+  return counts;
 }
 function screenTitle(article, score, tooltipId = 'scrTitleFull') {
   const fullTitle = (article.title || '').trim() || T('（无标题）');
@@ -7033,7 +7034,7 @@ let screenRenderVersion = 0;
 let screenSaving = null;
 async function renderScreen() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
-  renderScreenHist();
+  const counts = renderScreenHist();
   let i = S.scrIdx;
   const cur = S.articles[i];
   if (!cur || ((cur.completed || S.decisions[cur.zotero_key]) && S.screenEditingKey !== cur.zotero_key)) S.scrIdx = i = nextUndecided();
@@ -7050,12 +7051,11 @@ async function renderScreen() {
         el('button', { class:'btn b-out', text:T('导入文献'), onclick:() => go('import') }));
       return;
     }
-    const n = k => Object.values(S.decisions).filter(d => d.decision === k).length;
     body.append(
       el('h3', { text: T('当前范围初筛已完成。') }),
       el('div', { class: 'row', style: 'margin-top:10px' },
-      el('span', { class: 'chip c-inc', text: T('纳入 {0}', n('include')) }),
-      el('span', { class: 'chip c-exc', text: T('排除 {0}', n('exclude')) })),
+      el('span', { class: 'chip c-inc', text: T('纳入 {0}', counts.include) }),
+      el('span', { class: 'chip c-exc', text: T('排除 {0}', counts.exclude) })),
       el('div', { class: 'row' },
         el('button', { class: 'btn b-out', text: T('文献复筛'), onclick: () => go('fulltext') }),
         el('button', { class: 'btn b-out', text: '前往导出 →', onclick: () => go('export') }))
