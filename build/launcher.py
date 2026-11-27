@@ -558,7 +558,9 @@ def main(process_lock=None) -> int:
     external_data = os.environ.get("COBOOKSHELF_DATA_DIR")
     migration_enabled = explicit_config or not external_data
     if migration_enabled:
-        os.environ[local_storage.CONFIG_ENV] = str(local_storage.config_path())
+        # The child runs with APP_DIR as its cwd; pin a relative XDG-derived
+        # path to the location selected by the parent before changing cwd.
+        os.environ[local_storage.CONFIG_ENV] = os.path.abspath(local_storage.config_path())
     os.environ[local_storage.ENABLED_ENV] = "1" if migration_enabled else "0"
 
     try:
