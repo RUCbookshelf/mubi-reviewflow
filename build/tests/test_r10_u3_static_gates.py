@@ -431,7 +431,11 @@ class TestStopLabel:
 
     def test_container_height_unchanged_at_48px(self):
         css = _mobile_rules()
-        rule = re.search(r"#appMain \.rf-mobile-source \.rf-stop-summary\{([^}]*)\}", css)
+        rule = re.search(
+            r"#appMain :is\(\.rf-mobile-source,\s*\.rf-mobile-tools-training\) "
+            r"\.rf-stop-summary\{([^}]*)\}",
+            css,
+        )
         assert rule, "F43：停止按钮的移动端规则必须存在"
         body = rule.group(1)
         assert "min-height:48px" in body, "F43：加标签后按钮高度仍必须是 48px（命中区不缩）"
