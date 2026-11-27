@@ -665,6 +665,30 @@ class KeyedTeamViewsBase(unittest.TestCase):
 class EachKeyHasValueOrIssueTests(KeyedTeamViewsBase):
     """用例 1：每请求键恰有 status 或 issue（不交、并集=keys）；链视图同。"""
 
+    def test_keyed_canonical_cannot_replace_full_read_for_malformed_unrelated_row(self):
+        from contextlib import closing
+        task_id = "p09-canonical-malformed"
+        task_dir = self._init_team_task("canonical-malformed", task_id)
+        self._grant_member(task_dir, task_id, "alice")
+        self._choice_member(task_dir, task_id, "alice")
+        owner_db = self._screener_db(task_dir, "owner", articles=("A",))
+        self._screener_db(task_dir, "alice")
+        with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+            conn.execute("INSERT INTO articles(zotero_key,title,import_order) "
+                         "VALUES(CAST(X'80' AS TEXT),'invalid UTF-8',2)")
+        collab = task_dir / "collaboration.db"
+        self._prepare_f2(collab, task_id, "inst-malformed")
+        self._prepare_f1(collab)
+        runtime = self._make_runtime(task_dir, task_id)
+        with tkr.protected_keyed_read_scope(
+                runtime, self._task_info(task_dir, task_id),
+                {"user_id": USERS["owner"], "username": "owner"},
+                operation=TeamOperation(name="malformed-canonical", stage="screen"),
+                item_keys=("A",)) as scope:
+            self.assertEqual(scope.keyed_canonical_keys(("A",)), ("A",))
+            with self.assertRaises(tsr.TeamFlowUnavailableError):
+                scope.canonical_keys()
+
     def test_batch_and_single_views_agree_when_vote_ledger_row_is_missing(self):
         task_id = "p09-batch-missing-vote"
         task_dir = self._init_team_task("batch-missing-vote", task_id)
