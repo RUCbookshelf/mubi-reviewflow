@@ -20,5 +20,7 @@
     ["empty_file","此来源暂无记录","This source has no records","Cette source ne contient aucune référence","В источнике нет записей","Esta fuente no tiene registros","この出典にレコードがありません","Esta fonte não tem registros","Diese Quelle enthält keine Datensätze","Ovaj izvor nema zapisa","이 출처에 레코드 없음"],
     ["legacy","此旧来源可从批次查看。","Open the batch to review this legacy source.","Ouvrez le lot pour consulter cette ancienne source.","Откройте партию для просмотра старого источника.","Abra el lote para consultar esta fuente heredada.","この旧形式の出典はバッチから確認できます。","Abra o lote para consultar esta fonte antiga.","Öffnen Sie den Importvorgang für diese ältere Quelle.","Otvori seriju da pregledaš stari izvor.","이 이전 출처는 배치에서 확인하세요."]
   ];
-  RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['import.library.'+key]})));
+  // These labels describe this import workspace; preserve existing global terms.
+  const localOnly = new Set(['duplicates', 'pending', 'confirmed', 'review', 'batch']);
+  RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['import.library.'+key], aliasOnly:localOnly.has(key)})));
 })();

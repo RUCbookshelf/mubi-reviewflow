@@ -447,6 +447,10 @@ function register(pairs) {
     const [zh, en] = entry;
     const previous = dictionary.get(zh) || dictionary.get(en);
     const row = languages.map((_, index) => entry[index] || previous?.[index] || en);
+    if (entry.aliasOnly) {
+      for (const alias of entry.aliases || []) dictionary.set(alias, row);
+      continue;
+    }
     note(zh, row[1]);
     row.forEach((value, slot) => {
       if (!value) return;
@@ -598,6 +602,44 @@ class DictionaryConceptConflictTests(unittest.TestCase):
 
 class RegisterConflictWarnTests(unittest.TestCase):
     """MM5-03 钉子：register() 对同 zh 键不同行的重复注册 console.warn（行为不变）。"""
+
+    def test_workspace_aliases_preserve_global_labels(self):
+        html = INDEX.read_text(encoding="utf-8")
+        register = re.search(r"register\(pairs\) \{.*?\n    \},", html, re.S).group(0)
+        register = register[:register.rindex(",")]
+        langs = re.search(r"\n  const languages = \[.*?\];", html, re.S).group(0)
+        script = r"""
+const fs = require('fs');
+const languages = __LANGS__;
+const dictionary = new Map();
+let reverseLanguage = -1;
+const observer = { disconnect() {} }, document = { body: {} };
+function translateTree() {} function observe() {}
+function register(pairs) __REGISTER__
+globalThis.RFLang = { register };
+const originals = [
+  ['文献类型','Article type'], ['未提供','Not provided'],
+  ['已确认重复','Existing confirmed'], ['批次核验','Existing batch']
+];
+for (const [zh,en] of originals) dictionary.set(zh, [zh,en,...Array(8).fill(en)]);
+for (const file of __FILES__) Function(fs.readFileSync(file, 'utf8'))();
+const keys = ['reading.filter_item_type','reading.filter_missing',
+  'import.library.duplicates','import.library.pending','import.library.confirmed',
+  'import.library.review','import.library.batch'];
+process.stdout.write(JSON.stringify({
+  global: originals.map(([zh]) => dictionary.get(zh)[1]),
+  aliases: keys.map(key => dictionary.get(key)),
+}));
+""".replace("__LANGS__", langs.split("=", 1)[1].rstrip(";").strip()) \
+   .replace("__REGISTER__", register[register.index("{"):]) \
+   .replace("__FILES__", json.dumps([str(FRONTEND / name) for name in
+                                    ("reading_workspace_locale.js", "import_library_locale.js")]))
+        result = json.loads(_run_node(script).strip().splitlines()[-1])
+        self.assertEqual(result["global"], ["Article type", "Not provided", "Existing confirmed", "Existing batch"])
+        self.assertEqual([row[1] for row in result["aliases"]],
+                         ["Record type", "Missing", "Possible duplicates", "Pending review",
+                          "Confirmed duplicates", "Review possible duplicates", "Review import batches"])
+        self.assertTrue(all(len(row) == 10 and all(row) for row in result["aliases"]))
 
     def test_register_warns_on_conflicting_reregistration(self):
         html = INDEX.read_text(encoding="utf-8")

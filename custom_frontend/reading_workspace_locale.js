@@ -36,5 +36,7 @@
     ['role_required','请选择团队角色','Choose a team role','Choisir un rôle dans l’équipe','Выберите роль в команде','Elija un rol en el equipo','チームでの役割を選択','Escolha uma função na equipe','Teamrolle wählen','Izaberite ulogu u timu','팀 역할 선택'],
     ['role_unconfirmed','团队角色待确认','Team role unconfirmed','Rôle dans l’équipe à confirmer','Роль в команде не подтверждена','Rol en el equipo sin confirmar','チームでの役割は未確認','Função na equipe não confirmada','Teamrolle unbestätigt','Uloga u timu nije potvrđena','팀 역할 미확인']
   ];
-  RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['reading.' + key]})));
+  // These filter labels have a local meaning and must not replace global labels.
+  const localOnly = new Set(['filter_item_type', 'filter_missing']);
+  RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['reading.' + key], aliasOnly:localOnly.has(key)})));
 })();
