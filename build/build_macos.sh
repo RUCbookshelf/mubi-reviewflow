@@ -64,6 +64,28 @@ BUNDLE="$(compute_bundle_versions "$APP_VERSION")" || exit 1
 BUNDLE_VERSION="${BUNDLE%%$'\n'*}"
 BUNDLE_BUILD="${BUNDLE##*$'\n'}"
 
+# Validate the requested architecture before touching the shared lock or prior outputs.
+# F1-7: PyInstaller used to take whatever architecture the runner happened to
+# have. The release matrix previously labelled an arm64 runner macos-x64, so
+# the DMG's real architecture could disagree with its label without a check.
+# The target is now derived from the HOST explicitly and passed to PyInstaller
+# (PyInstaller refuses to cross-build, so a mismatch is caught, not shipped),
+# and the frozen executable's architecture is asserted after the build.
+# REVIEWFLOW_MACOS_ARCH overrides the host when the label and the runner
+# disagree - the operator must then run on a matching machine.
+resolve_target_arch() {
+  local machine="${1:-}"
+  case "$machine" in
+    arm64|aarch64) echo "arm64" ;;
+    x86_64|amd64|x64) echo "x86_64" ;;
+    *) return 1 ;;
+  esac
+}
+TARGET_ARCH="$(resolve_target_arch "${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}")" || {
+  echo "ERROR: unsupported machine '${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}' for a macOS build (expected arm64 or x86_64)" >&2
+  exit 1
+}
+
 # F1-3: two builds from the same checkout share $WORK and $DIST (build_macos.sh
 # writes into the same $DIST), and one instance's `rm -rf` used to delete the
 # other's tree mid-build. `mkdir` is atomic on Linux and macOS alike, so it is
@@ -145,27 +167,6 @@ cp "$ICONSET/icon_512x512.png" "$ICONSET/icon_256x256@2x.png"
 sips -z 1024 1024 "$BUILD/icon_256.png" --out "$ICONSET/icon_512x512@2x.png" >/dev/null
 rm -f "$ICONSET/icon_64x64.png"
 iconutil -c icns "$ICONSET" -o "$BUILD/work-macos/ReviewFlow.icns"
-
-# F1-7: PyInstaller used to take whatever architecture the runner happened to
-# have. The release matrix previously labelled an arm64 runner macos-x64, so
-# the DMG's real architecture could disagree with its label without a check.
-# The target is now derived from the HOST explicitly and passed to PyInstaller
-# (PyInstaller refuses to cross-build, so a mismatch is caught, not shipped),
-# and the frozen executable's architecture is asserted after the build.
-# REVIEWFLOW_MACOS_ARCH overrides the host when the label and the runner
-# disagree - the operator must then run on a matching machine.
-resolve_target_arch() {
-  local machine="${1:-}"
-  case "$machine" in
-    arm64|aarch64) echo "arm64" ;;
-    x86_64|amd64|x64) echo "x86_64" ;;
-    *) return 1 ;;
-  esac
-}
-TARGET_ARCH="$(resolve_target_arch "${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}")" || {
-  echo "ERROR: unsupported machine '${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}' for a macOS build (expected arm64 or x86_64)" >&2
-  exit 1
-}
 
 cairo_args=()
 if [ -n "${REVIEWFLOW_CAIRO_LIB_DIR:-}" ]; then
