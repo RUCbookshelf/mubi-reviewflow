@@ -153,7 +153,13 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   const localizedBadges = [
     [0, '仅保存在本浏览器'],
     [2, 'Enregistré dans ce navigateur uniquement'],
+    [3, 'Сохранено только в этом браузере'],
+    [4, 'Guardado solo en este navegador'],
     [5, 'このブラウザにのみ保存'],
+    [6, 'Salvo apenas neste navegador'],
+    [7, 'Nur in diesem Browser gespeichert'],
+    [8, 'Сачувано само у овом прегледачу'],
+    [9, '이 브라우저에만 저장됨'],
   ];
   for (const [index, label] of localizedBadges) {
     await page.evaluate(value => { window.localeIndex = value; }, index);
