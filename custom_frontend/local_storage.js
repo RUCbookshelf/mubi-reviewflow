@@ -508,6 +508,32 @@
   ]
 ]);
   RFLang.register([['重启应用后生效','Takes effect after restarting the app','Prend effet après le redémarrage de l’application','Вступит в силу после перезапуска приложения','Se aplica al reiniciar la aplicación','アプリの再起動後に適用されます','Entra em vigor após reiniciar o aplicativo','Wird nach dem Neustart der Anwendung wirksam','Примењује се после поновног покретања апликације','앱을 다시 시작하면 적용됩니다']]);
+  RFLang.register([
+    [
+      '准备迁移后原目录的数据已有变化。请取消本次迁移，再选择一个新的空目录。',
+      'The original data changed after migration was prepared. Cancel this migration and choose a new empty folder.',
+      'Les données d’origine ont changé après la préparation de la migration. Annulez cette migration et choisissez un nouveau dossier vide.',
+      'Исходные данные изменились после подготовки переноса. Отмените этот перенос и выберите новую пустую папку.',
+      'Los datos originales cambiaron después de preparar la migración. Cancela esta migración y elige una nueva carpeta vacía.',
+      '移行準備後に元のデータが変更されました。この移行をキャンセルし、新しい空のフォルダーを選択してください。',
+      'Os dados originais mudaram após a preparação da migração. Cancele esta migração e escolha uma nova pasta vazia.',
+      'Die ursprünglichen Daten wurden nach der Vorbereitung der Migration geändert. Brechen Sie diese Migration ab und wählen Sie einen neuen leeren Ordner.',
+      'Изворни подаци су промењени након припреме миграције. Откажите ову миграцију и изаберите нову празну фасциклу.',
+      '마이그레이션을 준비한 뒤 원본 데이터가 변경되었습니다. 이 마이그레이션을 취소하고 새 빈 폴더를 선택하세요.'
+    ],
+    [
+      '另一个 ReviewFlow 实例正在使用原目录。请关闭该实例后重试。',
+      'Another ReviewFlow instance is using the original folder. Close that instance and try again.',
+      'Une autre instance de ReviewFlow utilise le dossier d’origine. Fermez cette instance et réessayez.',
+      'Исходная папка используется другим экземпляром ReviewFlow. Закройте его и повторите попытку.',
+      'Otra instancia de ReviewFlow está usando la carpeta original. Ciérrala y vuelve a intentarlo.',
+      '別の ReviewFlow インスタンスが元のフォルダーを使用しています。そのインスタンスを閉じて再試行してください。',
+      'Outra instância do ReviewFlow está usando a pasta original. Feche essa instância e tente novamente.',
+      'Eine andere ReviewFlow-Instanz verwendet den ursprünglichen Ordner. Schließen Sie diese Instanz und versuchen Sie es erneut.',
+      'Друга инстанца ReviewFlow-а користи изворну фасциклу. Затворите је и покушајте поново.',
+      '다른 ReviewFlow 인스턴스가 원본 폴더를 사용 중입니다. 해당 인스턴스를 닫고 다시 시도하세요.'
+    ]
+  ]);
   const panel = document.getElementById('localStorageSettings');
   if (!panel) return;
   const title = document.getElementById('localStorageTitle');
@@ -519,10 +545,12 @@
       [/parent folder must already exist/, '新目录的上一级文件夹不存在，请先创建。'],
       [/empty folder|folder must be empty|no longer empty|must be separate/, '请选择空文件夹，不能选择当前目录或其内部文件夹。'],
       [/absolute folder path/, '请输入新的绝对路径，例如 D:\\ReviewFlowData。'],
-      [/current data folder is missing/, '当前数据目录不存在，无法迁移。'],
+      [/current data folder is missing|source data folder is unavailable/, '当前数据目录不存在，无法迁移。'],
       [/not writable|destination could not be checked/, '无法写入所选目录，请检查文件夹权限。'],
       [/symbolic link|symlinks|junction/, '数据目录中包含链接文件或链接文件夹，暂不能迁移。'],
       [/old folder changed/, '旧目录的数据已发生变化，未执行清理。'],
+      [/source data folder changed after migration/, '准备迁移后原目录的数据已有变化。请取消本次迁移，再选择一个新的空目录。'],
+      [/already in use by another ReviewFlow backend/, '另一个 ReviewFlow 实例正在使用原目录。请关闭该实例后重试。'],
       [/already queued/, '请先取消已安排的迁移。'],
       [/disabled for this launch/, '当前启动方式不支持更改目录，请使用已安装应用的快捷方式启动。'],
       [/picker|Folder browsing/, '文件夹选择窗口未能打开，请输入完整路径。'],
