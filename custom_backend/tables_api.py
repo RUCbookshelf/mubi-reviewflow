@@ -211,17 +211,11 @@ def _consensus_gate(task_id: str, user: dict,
       严格业务写门：team 属主须有效 reconciler（未配置/冲突给 team.role.*
       409/403）；读门例外绝不穿到写路径。
 
-    判定函数来源（2.1.5 收尾清债 C1，不变）：优先注册期注入；未注入
-    （独立注册/测试桩）时请求期从宿主模块导入同一函数对象兜底。
+    裁决操作由注册方提供相应的读或写回调。缺少回调时拒绝裁决操作。
     """
-    if read:
-        if arbitration_read_store is None:
-            from custom_backend.main import _arbitration_read_store as arbitration_read_store
-        gate = arbitration_read_store
-    else:
-        if arbitration_store is None:
-            from custom_backend.main import _arbitration_store as arbitration_store
-        gate = arbitration_store
+    gate = arbitration_read_store if read else arbitration_store
+    if gate is None:
+        raise _error(code, message_key, status=403)
 
     try:
         gate(task_id, user)
