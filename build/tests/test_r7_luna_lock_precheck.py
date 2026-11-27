@@ -94,38 +94,36 @@ class LunaLockPrecheckTests(unittest.TestCase):
         last_err = ""
         for _attempt in range(START_ATTEMPTS):
             port = _free_port()
-            errfile = tempfile.NamedTemporaryFile(
-                dir=env["COBOOKSHELF_DATA_DIR"], prefix="uvicorn-", suffix=".log", delete=False)
-            proc = subprocess.Popen(
-                [sys.executable, "-m", "uvicorn", "custom_backend.main:app",
-                 "--host", "127.0.0.1", "--port", str(port),
-                 "--log-level", "warning"],
-                cwd=str(REPO), env=env,
-                stdout=subprocess.DEVNULL, stderr=errfile)
+            with tempfile.NamedTemporaryFile(
+                dir=env["COBOOKSHELF_DATA_DIR"], prefix="uvicorn-", suffix=".log", delete=False
+            ) as errfile:
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "uvicorn", "custom_backend.main:app",
+                     "--host", "127.0.0.1", "--port", str(port),
+                     "--log-level", "warning"],
+                    cwd=str(REPO), env=env,
+                    stdout=subprocess.DEVNULL, stderr=errfile)
             client = httpx.Client(base_url=f"http://127.0.0.1:{port}",
                                   timeout=10, trust_env=False)
             deadline = time.monotonic() + READY_TIMEOUT
             while True:
                 if proc.poll() is not None:
-                    errfile.close()
+                    client.close()
                     last_err = Path(errfile.name).read_text(
                         encoding="utf-8", errors="replace")[-1500:]
                     break  # 进程早死：换下一个端口重试
                 if time.monotonic() > deadline:
-                    proc.terminate()
-                    proc.wait(timeout=10)
-                    errfile.close()
+                    client.close()
+                    cls._stop_uvicorn(proc)
                     detail = Path(errfile.name).read_text(
                         encoding="utf-8", errors="replace")[-1500:]
                     last_err = f"uvicorn 端口 {port} {READY_TIMEOUT}s 未就绪: {detail}"
                     break
                 try:
                     if client.get("/api/health").status_code == 200:
-                        errfile.close()
                         return proc, port, client
                 except httpx.TransportError:
                     time.sleep(0.2)
-            client.close()
         raise AssertionError(f"uvicorn 测试服务启动失败，末次诊断：{last_err}")
 
     @classmethod
@@ -157,7 +155,16 @@ class LunaLockPrecheckTests(unittest.TestCase):
     @staticmethod
     def _stop_uvicorn(proc):
         if proc.poll() is None:
-            proc.terminate()
+            if os.name == "nt":
+                # The venv launcher can exit before Uvicorn releases its data lock.
+                result = subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True, check=False, timeout=10,
+                )
+                if result.returncode and proc.poll() is None:
+                    result.check_returncode()
+            else:
+                proc.terminate()
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
