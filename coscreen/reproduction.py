@@ -2415,6 +2415,12 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
             "design_matrix": snapshot.get("design_matrix"),
             "covariance_effect_ids": [str(value) for value in covariance.get("effect_ids") or []],
             "working_covariance": covariance.get("matrix"),
+            # The generic CSV preserves source directions. Export only the
+            # numeric inputs needed to match the fitted covariance here.
+            "effect_estimates": [
+                {"effect_id": str(row["effect_id"]), "estimate": row["estimate"]}
+                for row in snapshot.get("analysis_effects") or []
+            ],
         })
     if isinstance(run.get("result"), dict):
         files["pilot_result.json"] = _json_bytes({

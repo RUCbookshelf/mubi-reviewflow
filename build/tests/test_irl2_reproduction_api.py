@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import hashlib
+import csv
 import io
 import json
 import os
@@ -353,7 +354,24 @@ class ReproductionApiTests(unittest.TestCase):
                 "ORDER BY revision DESC LIMIT 1", (result_id,)).fetchone()[0]
                 for result_id in result_ids}
 
-    def _create_gls_run(self, task: str, path: Path) -> str:
+    def test_complex_bundle_keeps_recoded_estimate_separate_from_source(self):
+        task = self._new_task(self.owner, "irl2-recoded")
+        path = self._seed(task, self.owner)["path"]
+        review_analysis.save_effect(
+            path, "s1", "C", "O", "T", "MD", 1.5, 0.2, "k1",
+            {"effect_direction": "second_vs_first"}, entry_method="manual")
+        run_id = self._create_gls_run(task, path, recode_directions=True)
+        response = self._bundle(task, run_id, self.owner)
+        self.assertEqual(200, response.status_code, response.text)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            inputs = json.loads(archive.read("model_inputs.json"))
+            rows = csv.DictReader(io.StringIO(archive.read("analysis_input.csv").decode("utf-8-sig")))
+            source = next(row for row in rows if row["study_id"] == "s1")
+        fitted = {row["effect_id"]: row["estimate"] for row in inputs["effect_estimates"]}
+        self.assertEqual(1.5, float(source["yi"]))
+        self.assertEqual(-1.5, fitted[source["result_id"]])
+
+    def _create_gls_run(self, task: str, path: Path, *, recode_directions=False) -> str:
         from coscreen.analysis_storage import set_effect_design
         from coscreen.dependent_runs import create_dependent_gls_run
         with closing(db_mod._connect(path)) as conn:
@@ -364,6 +382,7 @@ class ReproductionApiTests(unittest.TestCase):
                 set_effect_design(conn, result_id, f"c{index}", f"p{index}", "independent")
         versions = self._effect_versions(path, result_ids)
         body = {"construct_confirmed": True, "measure": "MD",
+                "recode_directions": recode_directions,
                 "effect_refs": [{"result_id": result_id,
                                  "effect_version_id": versions[result_id]}
                                 for result_id in result_ids],
