@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable, Any
 
 from fastapi import Depends, HTTPException
-from coscreen import review_workflow as store, task_collaboration
+from coscreen import coding_evidence, review_workflow as store, task_collaboration
 
 # Bound by integration to the RF-RY-03 read service; never call an HTTP route.
 FulltextAggregate = Callable[[str, dict, str | None], dict[str, Any]]
@@ -40,6 +40,7 @@ def _team_stage_count(runtime, ctx, user, stage):
     """Same keyed eligibility and completion as the protected team queue."""
     from coscreen import review_corrections
     from coscreen.team_flow_types import TeamOperation
+    from coscreen.team_history_guard import adjudicated_history_keys_on
     from custom_backend.team_keyed_reads import protected_keyed_read_scope
     from custom_backend.team_screening_runtime import team_chain_view, team_stage_view, TeamFlowUnavailableError
     try:
@@ -59,16 +60,20 @@ def _team_stage_count(runtime, ctx, user, stage):
                 links = store.source_links(ctx.owner_db)
                 allowed = set(runtime.allowed_sources(ctx, stage))
                 own_votes = runtime._own_vote_rows(ctx, scope, stage, domain)
+                canonical = set(scope.canonical_keys())
+                completed = set(view.completion) if view else set()
+                protected = adjudicated_history_keys_on(
+                    scope.collab_connection(), task_id=scope.task_id, stage=stage)
                 pending = 0
                 for key in domain:
-                    if not (set(links.get(key) or {store.UNASSIGNED}) & allowed):
+                    if key not in canonical or not (set(links.get(key) or {store.UNASSIGNED}) & allowed):
                         continue
                     if (view and key in view.issues) or (chain and key in chain.issues):
                         # An unresolved issue means the exact count is unknown.
                         return None
                     if chain and (chain.chain.get(key) is None or not chain.chain[key].cleared):
                         continue
-                    if key not in own_votes and runtime._team_gate_reason(ctx, scope, stage, key) != "stage_completed_read_only":
+                    if key not in own_votes and key not in completed and key not in protected:
                         pending += 1
                 return pending
             finally:
@@ -123,10 +128,13 @@ def build_workspace_overview(runtime, task_id: str, user: dict,
             if ctx.task_kind == "team" and access and stage != "coding":
                 count = _team_stage_count(runtime, ctx, user, stage)
                 state = "known" if count is not None else "unavailable"
-            elif ctx.task_kind != "team" and stage != "coding" and ctx.actor_db.is_file():
+            elif ctx.task_kind != "team" and ctx.actor_db.is_file():
                 rows, saved = runtime.eligible(ctx, stage)
-                rows = runtime.scoped(ctx, stage, rows)
-                count = sum(not bool(saved.get(row["zotero_key"])) for row in rows)
+                keys = [row["zotero_key"] for row in runtime.scoped(ctx, stage, rows)]
+                if stage == "coding":
+                    count = len(keys) - len(coding_evidence.complete_keys(ctx.actor_db, ctx.owner_db, keys))
+                else:
+                    count = sum(not bool(saved.get(key)) for key in keys)
                 state = "known"
             items.append(_item(name, stage, "report", count=count, state=state,
                                access=access, action=stage, reason=reason or ("overview.count_unavailable" if state != "known" else None)))

@@ -41,7 +41,7 @@ def make_client(tmp_path, monkeypatch, *, team=False, role=None, aggregate=None)
         owner_db=db, actor_db=db, collaboration_db=tmp_path/'collaboration.db', task_kind='team' if team else 'personal',
         can_manage=True, team_read_scope=None)
     rt = Runtime(ctx)
-    monkeypatch.setattr(overview.store, 'settings', lambda _: {'stages': {s: {'mode': 'all'} for s in ('screen','fulltext','coding')}})
+    monkeypatch.setattr(overview.store, 'settings', lambda _: {'evidence_required_field_ids': [], 'stages': {s: {'mode': 'all'} for s in ('screen','fulltext','coding')}})
     if team:
         monkeypatch.setattr(overview.task_collaboration, 'resolve_business_role', lambda *a, **kw: role)
         monkeypatch.setattr(overview, '_team_stage_count', lambda *a: 3)
@@ -62,6 +62,7 @@ def test_counts_units_and_repeated_reads_are_read_only(tmp_path, monkeypatch):
     assert (items['identity_review']['count'], items['identity_review']['count_unit']) == (1, 'identity_group')
     assert (items['metadata_review']['count'], items['activation']['count']) == (1, 1)
     assert items['personal_screen']['count'] == 1
+    assert items['coding_continue']['count'] == 2
     assert items['fulltext_retrieval']['count'] is None
     assert items['owner_role']['count_state'] == 'not_applicable' and items['owner_role']['count'] is None
     assert hashlib.sha256(db.read_bytes()).digest() == before
