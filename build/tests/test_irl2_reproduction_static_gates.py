@@ -119,7 +119,7 @@ class TestTemplateIsolation:
         allowed = {"README.md", "manifest.json", "analysis_input.csv",
                    "source_inputs.csv", "data_dictionary.csv", "selection.csv",
                    "specification.json", "pilot_result.json", "run_analysis.R",
-                   "rebuild_effects.R"}
+                   "rebuild_effects.R", "model_inputs.json", "run_complex_analysis.R"}
         source = REPRO.read_text(encoding="utf-8")
         written = set(re.findall(r'files\["([^"]+)"\]\s*=', source))
         assert written <= allowed, written - allowed
