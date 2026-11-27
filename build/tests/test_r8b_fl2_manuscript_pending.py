@@ -21,6 +21,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -49,8 +50,10 @@ def _collect(db_path: Path):
 
     info = TaskInfo(task_id="t", dir=db_path.parent, display_name="t",
                     screeners=["alice"])
-    return backend_main._collect_manuscript_data(
-        info, {"username": "alice"}, "fixed", "normal")
+    # This standalone legacy fixture has no registered server task or owner.
+    with patch.object(backend_main, "_server_mode", return_value=False):
+        return backend_main._collect_manuscript_data(
+            info, {"username": "alice"}, "fixed", "normal")
 
 
 class ManuscriptPendingNotRemovedTests(unittest.TestCase):

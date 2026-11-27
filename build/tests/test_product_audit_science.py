@@ -111,7 +111,10 @@ class ScreeningReportStages(unittest.TestCase):
             previous = main.app.dependency_overrides.get(main.require_user)
             main.app.dependency_overrides[main.require_user] = lambda: {"username": "alice"}
             try:
-                with patch.object(main, "_task_or_404", return_value=info):
+                # Synthetic legacy task: exercise desktop output independently
+                # of the suite's server mode and registered task lookup.
+                with patch.object(main, "_server_mode", return_value=False), \
+                     patch.object(main, "_task_or_404", return_value=info):
                     client = TestClient(main.app)
                     path = "/api/tasks/science-report/analysis/manuscript/preview?model=fixed"
                     unstarted = client.get(path)

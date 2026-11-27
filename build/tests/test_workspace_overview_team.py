@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 
 def test_team_overview_uses_protected_reads_and_does_not_open_arbitration():
@@ -12,8 +13,12 @@ def test_team_overview_uses_protected_reads_and_does_not_open_arbitration():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     fixture = module.TeamArbitrationSessionTests
-    fixture.setUpClass()
     try:
+        from custom_backend import auth
+        create_user = auth.create_user
+        suffix = uuid4().hex[:6]
+        with patch.object(auth, 'create_user', side_effect=lambda name, password: create_user(name + suffix, password)):
+            fixture.setUpClass()
         paths = [fixture.collab_path, *fixture.user_db.values()]
         before = {p: hashlib.sha256(p.read_bytes()).digest() for p in paths}
         # Overview must not open a session or invoke the vote-revealing preview.
@@ -36,4 +41,5 @@ def test_team_overview_uses_protected_reads_and_does_not_open_arbitration():
             assert not table or conn.execute('SELECT COUNT(*) FROM team_arbitration_session').fetchone()[0] == 0
         assert before == {p: hashlib.sha256(p.read_bytes()).digest() for p in paths}
     finally:
-        fixture.tearDownClass()
+        if hasattr(fixture, 'client'):
+            fixture.tearDownClass()

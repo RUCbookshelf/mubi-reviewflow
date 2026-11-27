@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from coscreen import db as db_mod
 from coscreen import manuscript_builder
@@ -28,7 +29,9 @@ def test_extraction_includes_variants_but_synthesis_uses_selection():
         second = analysis.save_effect(db, "S2", "A vs B", "Pain", "12 weeks",
                                       "MD", 0.1, 0.2, "K2", entry_method="manual")
         info = TaskInfo(task_id="t", dir=folder, display_name="t", screeners=["alice"])
-        data = main._collect_manuscript_data(info, {"username": "alice"}, "fixed", "normal")
+        # This standalone legacy fixture has no registered server task or owner.
+        with patch.object(main, "_server_mode", return_value=False):
+            data = main._collect_manuscript_data(info, {"username": "alice"}, "fixed", "normal")
 
         assert data["extraction"] == {
             "n_studies": 2, "n_effects": 3,
@@ -45,3 +48,34 @@ def test_extraction_includes_variants_but_synthesis_uses_selection():
         assert synthesis["error"] is None
         assert {row["result_id"] for row in synthesis["result"]["effects"]} == {first, second}
         assert variant not in {row["result_id"] for row in synthesis["result"]["effects"]}
+
+
+def test_server_manuscript_api_enforces_real_task_membership(monkeypatch):
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from custom_backend import auth
+    from coscreen import task_collaboration, tasks
+
+    monkeypatch.setenv("REVIEWFLOW_MODE", "server")
+    suffix = uuid4().hex[:8]
+    owner = auth.create_user("msowner" + suffix, "Synthetic-Password-2026")
+    member = auth.create_user("msmember" + suffix, "Synthetic-Password-2026")
+    outsider = auth.create_user("msother" + suffix, "Synthetic-Password-2026")
+
+    def headers(user):
+        return {"Authorization": "Bearer " + auth.create_access_token(user["id"], user["username"])}
+
+    with TestClient(main.app) as client:
+        created = client.post("/api/tasks", json={"name": "manuscript-" + suffix}, headers=headers(owner))
+        assert created.status_code == 201, created.text
+        task = created.json()["task_id"]
+        info = tasks.find_task(task, main.DATA_DIR)
+        task_collaboration.grant_role(task_collaboration.shared_store_path(info.dir),
+                                      actor_user_id=owner["id"], user_id=member["id"],
+                                      role="coder", task_id=task)
+        for task_id, user, expected in ((task, owner, 200), (task, member, 200),
+                                         (task, outsider, 403),
+                                         ("missing-" + suffix, owner, 404)):
+            response = client.get(f"/api/tasks/{task_id}/analysis/manuscript/preview",
+                                  params={"model": "fixed"}, headers=headers(user))
+            assert response.status_code == expected, response.text
