@@ -20,6 +20,8 @@ test('screening completion counts only decisions in the selected queue',async()=
     DEC_KEY:{include:'inc',exclude:'exc'},DEC_LABEL:{include:'纳入',exclude:'排除'},
     nextUndecided:()=>-1,refreshProgress(){},go(){}};
   vm.runInNewContext(source,context);
+  await context.renderScreen();
+  assert.equal(nodes['#scrBody'].children[0].text,'当前范围没有可初筛的文献。');
   for(const [keys,expected] of [[['A'],['纳入 1','排除 0']],[['B'],['纳入 0','排除 1']],[['A','B'],['纳入 1','排除 1']]]){
     S.articles=keys.map(zotero_key=>({zotero_key,completed:true}));
     await context.renderScreen();

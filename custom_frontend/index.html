@@ -4217,6 +4217,7 @@ function createBackground(canvas) {
   ["非实证研究","Not an empirical study","Pas une étude empirique","Не эмпирическое исследование","No es un estudio empírico","実証研究ではない","Não é estudo empírico","Keine empirische Studie","Није емпиријска студија", "비실증 연구"],
   ["全文无法获取","Full text unavailable","Texte intégral indisponible","Полный текст недоступен","Texto completo no disponible","全文を入手できません","Texto completo indisponível","Volltext nicht verfügbar","Пун текст није доступан", "전문 입수 불가"],
   ["🎉 本轮初筛完成（全部已保存到服务器）","All records in this queue have a saved decision","🎉 Tour de sélection terminé (tout enregistré sur le serveur)","🎉 Раунд отбора завершён (всё сохранено на сервере)","🎉 Ronda de cribado completada (todo guardado en el servidor)","🎉 今回のスクリーニング完了（すべてサーバーに保存済み）","🎉 Rodada de triagem concluída (tudo salvo no servidor)","🎉 Screening-Durchgang abgeschlossen (alles am Server gespeichert)","🎉 Круг одабира је завршен (све је сачувано на серверу)", "🎉 이번 초록 선별 완료 (모두 서버에 저장됨)"],
+  ["当前范围没有可初筛的文献。", "No records are available for screening in the current scope.", "Aucune référence à sélectionner dans le périmètre actuel.", "В текущей области нет записей для отбора.", "No hay registros para cribar en el ámbito actual.", "現在の範囲に一次選別できる文献はありません。", "Não há registros para triagem no escopo atual.", "Im aktuellen Bereich sind keine Einträge für das Screening verfügbar.", "У тренутном опсегу нема записа за одабир.", "현재 범위에 초기 선별할 문헌이 없습니다."],
   ["当前任务还没有文献。导入后即可开始初筛。","This task has no records yet. Import records to start screening.","Cette tâche ne contient pas encore de références. Importez-les pour commencer la sélection.","В этой задаче пока нет записей. Импортируйте их, чтобы начать отбор.","Esta tarea aún no tiene registros. Impórtelos para empezar el cribado.","このタスクにはまだ文献がありません。インポートすると一次選別を始められます。","Esta tarefa ainda não tem registros. Importe-os para iniciar a triagem.","Diese Aufgabe enthält noch keine Einträge. Importieren Sie sie, um das Screening zu starten.","Овај задатак још нема записе. Увезите их да започнете одабир.","이 작업에는 아직 문헌이 없습니다. 가져오면 초기 선별을 시작할 수 있습니다."],
   ["纳入 {0}","Included {0}","Incluses {0}","Включено {0}","Incluidos {0}","採用 {0}","Incluídos {0}","Eingeschlossen {0}","Укључено {0}", "포함 {0}"],
   ["待定 {0}", "Maybe {0}", "À décider {0}", "Возможно {0}", "Pendientes {0}", "保留 {0}", "Talvez {0}", "Vielleicht {0}", "Можда {0}", "보류 {0}"],
@@ -7047,7 +7048,7 @@ async function renderScreen() {
     WorkflowControls.markDecisionClean('screen');
     $('#scrCard').classList.remove('ai-active');
     if (!S.articles.length) {
-      body.append(el('h3', { text:T('当前任务还没有文献。导入后即可开始初筛。') }),
+      body.append(el('h3', { text:T('当前范围没有可初筛的文献。') }),
         el('button', { class:'btn b-out', text:T('导入文献'), onclick:() => go('import') }));
       return;
     }
