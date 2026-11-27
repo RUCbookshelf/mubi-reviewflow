@@ -589,3 +589,6 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - `8f5a5a3` 补上队列等待策略刷新期间的来源快照校验。该特定切换顺序经新增 Node 定向测试验证，相关组合共 34 项通过。追加修复后再次运行 Chromium，晚到响应仍不会覆盖最新进度。该浏览器用例覆盖进度乱序，等待策略刷新时的来源切换由 Node 测试覆盖。隔离数据已回收，日志 `D:/rf-audit-validation-20261126/audit-fulltext-queue-race/progress-browser-after-source.log`。
 
 - Windows 源码八步全量验证对象为 `1f37c18`，退出码 0。pytest 5,076 项通过、1,945 个子用例通过、29 项跳过、4 条警告。第八步 174 项 Node 测试全部通过。证据 `D:/rf-audit-validation-20261126/audit-full-1f37c18-resume/validation.log` 与同目录 `validation.process.json`。该轮先于后续导出、浏览器队列和基准运行器修复。
+
+- 接入线 `27b4b2f` 修复同一秒冻结时最新 PRISMA 快照的随机排序。FastAPI 定向对照保存人工值 40/41 后返回 41，首份快照按 ID 仍返回 40。内存 SQLite 核对时钟回拨、旧库无表、备份恢复及模式隔离。证据为该提交的快照顺序和 PRISMA 路由测试。
+- 接入线 `e002ca7` 修复损坏的旧导入历史导致新 RIS 返回 HTTP 500。历史和原件保留，正常过期失败记录仍可清理。两项新增用例修前失败，修后连同相邻用例共 6 项通过。证据 `D:/rf-audit-validation-20261126/irl-e85-import-audit/history-retry-green.log`。
