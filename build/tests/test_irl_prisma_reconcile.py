@@ -470,6 +470,26 @@ class P03MixedSourcesAndUnknownTests(Helpers):
         self.assertEqual(current["snapshot_id"], body["snapshot_id"])
 
 
+    def test_same_second_freezes_select_last_inserted(self):
+        from unittest.mock import patch
+
+        _, base, _ = self.ready_fixture("same-second")
+        with patch.object(snapshots, "now", return_value="2026-11-28T00:00:00+00:00"), \
+             patch.object(snapshots, "new_snapshot_id", side_effect=[
+                 "ps-ffffffffffffffffffff", "ps-00000000000000000000"]):
+            for value in (40, 41):
+                frozen = self.freeze(base, f"same-second-{value}", manual_cells=[
+                    {"cell_id": "search_hits_reported", "value": value,
+                     "basis": f"confirmed {value}"}])
+                self.assertEqual(frozen.status_code, 200, frozen.text)
+            latest = self.metrics(base)
+        self.assertEqual(latest["snapshot_id"], "ps-00000000000000000000")
+        self.assertEqual(latest["review_status"], "current")
+        self.assertEqual(self.cells(latest)["search_hits_reported"]["value"], 41)
+        self.assertEqual(self.cells(self.metrics(
+            base, snapshot_id="ps-ffffffffffffffffffff"))["search_hits_reported"]["value"], 40)
+
+
 class P04UpdateReviewTests(Helpers):
     """P04：旧研究加报告 + 新增研究；旧研究不重复计为新研究；旧快照不变。"""
 

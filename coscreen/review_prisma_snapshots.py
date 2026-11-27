@@ -305,12 +305,15 @@ def load_snapshot(conn: sqlite3.Connection, snapshot_id: str) -> dict | None:
 
 
 def latest_snapshot(conn: sqlite3.Connection, mode: str) -> dict | None:
-    """同一模式最近一次冻结（``current`` 判定与 ``snapshot_id`` 回填用）。"""
+    """同一模式最后写入的冻结（``current`` 判定与 ``snapshot_id`` 回填用）。"""
     if not has_tables(conn):
         return None
     row = conn.execute(
+        # The table is append-only and inserts do not supply a rowid.  Timestamps
+        # have one-second resolution and snapshot IDs are random, so neither
+        # breaks same-second ties in insertion order (nor handles clock rollback).
         '''SELECT * FROM prisma_metric_snapshots WHERE mode=?
-           ORDER BY created_at DESC, snapshot_id DESC LIMIT 1''', (mode,)).fetchone()
+           ORDER BY rowid DESC LIMIT 1''', (mode,)).fetchone()
     if row is None:
         return None
     return load_snapshot(conn, row['snapshot_id'])
