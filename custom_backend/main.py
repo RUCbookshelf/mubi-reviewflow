@@ -6443,13 +6443,14 @@ def workspace_worklist(task_id: str,
                        offset: int = Query(default=0, ge=0),
                        limit: int = Query(default=50, ge=1, le=100),
                        source_id: str | None = None,
+                       status: Literal["no_scheme", "complete", "not_started", "missing_values", "missing_evidence", "saved"] | None = None,
                        user: dict = Depends(require_user)) -> dict:
     from custom_backend.workspace_worklist import personal_worklist
     # No shared assessment record exists; a personal record is not a shared result.
     if scope != "personal":
         raise HTTPException(400, {"error_code": "workspace_scope_unsupported"})
     return personal_worklist(app.state.review_workflow, task_id, user, workspace,
-                             offset, limit, source_id)
+                             offset, limit, source_id, status)
 
 
 @app.get("/api/tasks/{task_id}/coding/queue")
@@ -9544,6 +9545,8 @@ class ProtocolIn(BaseModel):
     key_terms: list[ProtocolKeyTermIn] | None = Field(default=None, max_length=200)
     date_from: str = Field(default="", max_length=20)
     date_to: str = Field(default="", max_length=20)
+    criteria_ids: dict[str, list[str | None]] | None = None
+    expected_protocol_version: str | None = Field(default=None, max_length=100)
 
 
 def _task_protocol(task_id: str) -> dict | None:
@@ -9555,21 +9558,9 @@ def _task_protocol(task_id: str) -> dict | None:
     return raw.get("protocol")
 
 
-@app.post("/api/tasks/{task_id}/protocol")
-def create_protocol(task_id: str, body: ProtocolIn,
-                    user: dict = Depends(require_user)) -> dict:
-    """保存方案到 task.json 并生成检索式（纯本地计算，不联网）。
-
-    2.1.5 W8：写闸 = 属主/can_manage（``_require_task_owner``，与任务改名/
-    归档同一口径）。设计 §二.2「编辑只归属主/can_manage」；本写路径扩到
-    ``key_terms`` 后必须补闸——否则 coder/reconciler 可覆盖或清空全员共用
-    的纳入/排除标准与关键术语。legacy 任务按模式区分：desktop 维持单机
-    可管理，server 模式 409 属主迁移指引。
-    """
+def _protocol_payload(body: ProtocolIn, previous: object) -> dict:
     from coscreen import protocol_designer
     from coscreen.protocol_designer import KeyTerm, PICOElement, ProtocolDocument
-
-    info = _require_task_owner(task_id, user)
     pico = [PICOElement(
         key=p.key,
         label=(p.label or p.key).strip(),
@@ -9592,24 +9583,73 @@ def create_protocol(task_id: str, body: ProtocolIn,
         created_at=datetime.now().isoformat(timespec="seconds"),
     )
     payload = protocol_designer.protocol_to_dict(protocol)
+    if body.key_terms is None:
+        inherited = previous.get("key_terms") if isinstance(previous, dict) else None
+        payload["key_terms"] = [{"term": term.term, "definition": term.definition}
+                                for term in protocol_designer.key_terms_from_dict(inherited)]
+    return payload
+
+
+@app.post("/api/tasks/{task_id}/protocol/impact-preview")
+def preview_protocol_impact(task_id: str, body: ProtocolIn,
+                            user: dict = Depends(require_user)) -> dict:
+    """Compare proposed criteria without writing the task or member databases."""
+    from coscreen import protocol_versions
+    info = _require_task_owner(task_id, user)
+    with tasks_mod._task_json_lock(info.dir):
+        raw = tasks_mod._read_task_json(info.dir)
+        if not raw:
+            raise _bad("任务描述文件已损坏，无法预览方案。", 409)
+        try:
+            _, _, impact = protocol_versions.prepare_save(
+                task_id, raw, _protocol_payload(body, raw.get("protocol")),
+                body.criteria_ids, body.expected_protocol_version)
+        except ValueError as exc:
+            raise _bad(str(exc), 409) from exc
+    # New IDs in this dry run are provisional; the save receipt is authoritative.
+    return {**impact, "provisional_ids": True}
+
+
+@app.get("/api/tasks/{task_id}/protocol/versions")
+def protocol_versions_list(task_id: str, user: dict = Depends(require_user)) -> dict:
+    from coscreen import protocol_versions
+    info = _task_or_404(task_id)
+    raw = tasks_mod._read_task_json(info.dir)
+    history = raw.get("protocol_history", []) if isinstance(raw, dict) else []
+    if not isinstance(history, list):
+        raise _bad("Protocol history is invalid.", 409)
+    try:
+        current = protocol_versions.baseline(task_id, raw.get("protocol")) if raw else None
+    except ValueError as exc:
+        raise _bad(str(exc), 409) from exc
+    versions = list(history)
+    if current and not any(isinstance(v, dict) and v.get("version_id") == current["version_id"] for v in versions):
+        versions.append(current)
+    return {"versions": versions}
+
+
+@app.post("/api/tasks/{task_id}/protocol")
+def create_protocol(task_id: str, body: ProtocolIn,
+                    user: dict = Depends(require_user)) -> dict:
+    """Save the protocol and preserve a versioned snapshot under the task lock."""
+    from coscreen import protocol_versions
+    info = _require_task_owner(task_id, user)
     # 读-改-写保留 task.json 的既有字段（display_name/screeners/...），仅设置 "protocol"；
     # 与 update_task 同一把路径级互斥锁，避免与并发的注册表写互相覆盖。
     with tasks_mod._task_json_lock(info.dir):  # noqa: SLF001  与 _mutate_task 同一把锁
         raw = tasks_mod._read_task_json(info.dir)  # noqa: SLF001
         if not raw:
             raise _bad("任务描述文件已损坏，无法保存方案。", 409)
-        if body.key_terms is None:
-            # 未传该字段 = 老前端保存（2.1.5 W8 之前的设计器表单）：继承已保存的
-            # 关键术语，绝不静默清空。显式传 [] 才清空（声明式整组覆盖）。
-            previous = raw.get("protocol")
-            inherited = previous.get("key_terms") if isinstance(previous, dict) else None
-            payload["key_terms"] = [{"term": key_term.term,
-                                     "definition": key_term.definition}
-                                    for key_term in
-                                    protocol_designer.key_terms_from_dict(inherited)]
+        try:
+            payload, history, impact = protocol_versions.prepare_save(
+                task_id, raw, _protocol_payload(body, raw.get("protocol")),
+                body.criteria_ids, body.expected_protocol_version)
+        except ValueError as exc:
+            raise _bad(str(exc), 409) from exc
         raw["protocol"] = payload
+        raw["protocol_history"] = history
         tasks_mod._write_task_json(info.dir, raw)  # noqa: SLF001  原子写
-    return {"protocol": payload, "sources": {}}
+    return {"protocol": payload, "sources": {}, "criteria_impact": impact}
 
 
 @app.get("/api/tasks/{task_id}/protocol")

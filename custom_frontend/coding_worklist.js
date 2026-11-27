@@ -10,6 +10,8 @@
   const title = el('h3', {id: 'rf-coding-worklist-title'});
   const kind = el('select', {class: 'input'});
   const kindLabel = el('label', {}, el('span'), kind);
+  const filter = el('select', {class: 'input'});
+  const filterLabel = el('label', {}, el('span'), filter);
   const status = el('p', {class: 'hint', role: 'status'});
   const rows = el('ul', {});
   const list = el('div', {}, status, rows);
@@ -17,7 +19,7 @@
   const previous = button('', () => load(Math.max(0, offset - pageSize)));
   const next = button('', () => load(offset + pageSize));
   const close = button('', () => dialog.close());
-  dialog.append(title, kindLabel, list, el('div', {class: 'row'}, previous, next, close));
+  dialog.append(title, kindLabel, filterLabel, list, el('div', {class: 'row'}, previous, next, close));
   document.body.append(dialog);
   const scope = () => JSON.stringify([S.page, W.scope(), W.selectedSource('coding'), WorkflowEvidence.context()]);
   let request = 0;
@@ -31,6 +33,12 @@
     kind.replaceChildren(el('option', {value: 'coding', text: T('数据提取与编码')}),
       el('option', {value: 'appraisal', text: T('appraisal.title')}));
     kind.value = mode;
+    filterLabel.firstElementChild.textContent = label('filter');
+    const selected = filter.value;
+    const choices = mode === 'coding' ? ['not_started', 'missing_values', 'missing_evidence', 'complete', 'no_scheme'] : ['not_started', 'saved'];
+    filter.replaceChildren(el('option', {value: '', text: label('all_statuses')}),
+      ...choices.map(value => el('option', {value, text: label(value)})));
+    filter.value = choices.includes(selected) ? selected : '';
     previous.textContent = label('previous');
     next.textContent = label('next');
     close.textContent = T('关闭');
@@ -57,6 +65,7 @@
     status.textContent = T('Loading current saved work…');
     previous.disabled = next.disabled = true;
     const params = new URLSearchParams({workspace: kind.value, offset: start, limit: pageSize});
+    if (filter.value) params.set('status', filter.value);
     const source = W.selectedSource('coding');
     if (source) params.set('source_id', source);
     try {
@@ -98,6 +107,7 @@
   const trigger = button('', () => {
     if (!S.task || WorkflowEvidence.context() !== 'personal' || dialog.open) return;
     kind.value = $('#rfAppraisal') && !$('#rfAppraisal').hidden ? 'appraisal' : 'coding';
+    relabel();
     openedScope = scope();
     dialog.showModal();
     load();
@@ -105,7 +115,8 @@
   trigger.id = 'rfCodingWorklist';
   anchor.after(trigger);
   relabel();
-  kind.addEventListener('change', () => load());
+  kind.addEventListener('change', () => { relabel(); load(); });
+  filter.addEventListener('change', () => load());
   for (const name of ['workspace-changed', 'task-context-changed', 'coding-form-loaded']) {
     document.addEventListener('reviewflow:' + name, () => {
       trigger.hidden = !S.task || WorkflowEvidence.context() !== 'personal';

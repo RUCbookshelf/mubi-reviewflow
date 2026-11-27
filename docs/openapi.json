@@ -5758,6 +5758,30 @@
       },
       "ProtocolIn": {
         "properties": {
+          "criteria_ids": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criteria Ids"
+          },
           "date_from": {
             "default": "",
             "maxLength": 20,
@@ -5777,6 +5801,18 @@
             "maxItems": 100,
             "title": "Exclusion Criteria",
             "type": "array"
+          },
+          "expected_protocol_version": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Protocol Version"
           },
           "inclusion_criteria": {
             "items": {
@@ -32109,7 +32145,7 @@
         "summary": "Get Protocol"
       },
       "post": {
-        "description": "保存方案到 task.json 并生成检索式（纯本地计算，不联网）。\n\n2.1.5 W8：写闸 = 属主/can_manage（``_require_task_owner``，与任务改名/\n归档同一口径）。设计 §二.2「编辑只归属主/can_manage」；本写路径扩到\n``key_terms`` 后必须补闸——否则 coder/reconciler 可覆盖或清空全员共用\n的纳入/排除标准与关键术语。legacy 任务按模式区分：desktop 维持单机\n可管理，server 模式 409 属主迁移指引。",
+        "description": "Save the protocol and preserve a versioned snapshot under the task lock.",
         "operationId": "create_protocol_api_tasks__task_id__protocol_post",
         "parameters": [
           {
@@ -32238,6 +32274,131 @@
           }
         },
         "summary": "Export Protocol"
+      }
+    },
+    "/api/tasks/{task_id}/protocol/impact-preview": {
+      "post": {
+        "description": "Compare proposed criteria without writing the task or member databases.",
+        "operationId": "preview_protocol_impact_api_tasks__task_id__protocol_impact_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtocolIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Protocol Impact Api Tasks  Task Id  Protocol Impact Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Protocol Impact"
+      }
+    },
+    "/api/tasks/{task_id}/protocol/versions": {
+      "get": {
+        "operationId": "protocol_versions_list_api_tasks__task_id__protocol_versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Protocol Versions List Api Tasks  Task Id  Protocol Versions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Protocol Versions List"
       }
     },
     "/api/tasks/{task_id}/reason-library": {
@@ -41112,6 +41273,30 @@
                 }
               ],
               "title": "Source Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "no_scheme",
+                    "complete",
+                    "not_started",
+                    "missing_values",
+                    "missing_evidence",
+                    "saved"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           },
           {

@@ -3,6 +3,8 @@
 (function(){
   'use strict';
   const rows = [
+    Object.assign(['状态','Status','Statut','Статус','Estado','状態','Estado','Status','Status','상태'], {aliases:['coding_worklist.filter'],aliasOnly:true}),
+    Object.assign(['全部状态','All statuses','Tous les statuts','Все статусы','Todos los estados','すべての状態','Todos os estados','Alle Status','Svi statusi','모든 상태'], {aliases:['coding_worklist.all_statuses'],aliasOnly:true}),
     Object.assign(['编码阶段已暂停','Coding is paused','Le codage est suspendu','Кодирование приостановлено','La codificación está en pausa','コーディングは一時停止中','A codificação está pausada','Kodierung pausiert','Kodiranje je pauzirano','코딩 일시 중지'], {aliases:['coding_worklist.paused'],aliasOnly:true}),
     Object.assign(['个人工作清单','My worklist','Ma liste de travail','Мой список задач','Mi lista de trabajo','自分の作業一覧','Minha lista de trabalho','Meine Aufgabenliste','Moja radna lista','내 작업 목록'], {aliases:['coding_worklist.title'],aliasOnly:true}),
     Object.assign(['工作类型','Work type','Type de travail','Тип работы','Tipo de trabajo','作業の種類','Tipo de trabalho','Arbeitsart','Vrsta rada','작업 유형'], {aliases:['coding_worklist.mode'],aliasOnly:true}),

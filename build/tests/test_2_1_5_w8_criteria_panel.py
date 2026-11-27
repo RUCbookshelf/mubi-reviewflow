@@ -53,6 +53,18 @@ from custom_backend.main import DATA_DIR, app  # noqa: E402
 # ---------------------------------------------------------------------------
 
 class KeyTermsSerializationPins(unittest.TestCase):
+    def test_version_history_rejects_corruption_without_mutating_input(self):
+        from copy import deepcopy
+        from coscreen import protocol_versions
+        old, history, _ = protocol_versions.prepare_save(
+            "example", {}, {"inclusion_criteria": ["A"], "exclusion_criteria": []})
+        raw = {"protocol": old, "protocol_history": history}
+        raw["protocol"]["inclusion_criteria"] = ["tampered"]
+        before = deepcopy(raw)
+        with self.assertRaises(ValueError):
+            protocol_versions.prepare_save("example", raw, {"inclusion_criteria": [], "exclusion_criteria": []})
+        self.assertEqual(raw, before)
+
     def _doc(self, **overrides):
         payload = {
             "title": "方案甲",
@@ -217,6 +229,61 @@ class CriteriaPanelEndpointPins(unittest.TestCase):
         return response.json()["protocol"]
 
     # ---- 形状 / 无方案 ------------------------------------------------
+    def test_protocol_versions_preview_and_legacy_save(self):
+        legacy = {"title": "old", "pico": [], "inclusion_criteria": ["A", "B"],
+                  "exclusion_criteria": ["X"], "key_terms": [{"term": "t", "definition": "d"}]}
+        raw = tasks_mod._read_task_json(self.info.dir)
+        raw["protocol"] = legacy
+        tasks_mod._write_task_json(self.info.dir, raw)
+        path = f"/api/tasks/{self.task}/protocol"
+        original = (self.info.dir / "task.json").read_bytes()
+        versions = self.client.get(path + "/versions", headers=self.auth).json()["versions"]
+        base = versions[0]
+        first_id = base["criteria_clauses"]["inclusion"][0]["id"]
+        data = {"title": "new", "pico": [{"key": "population", "value": "x"}],
+                "inclusion_criteria": ["A edited", "same", "same"], "exclusion_criteria": [],
+                "criteria_ids": {"inclusion": [first_id, None, None]},
+                "expected_protocol_version": base["version_id"]}
+        preview = self.client.post(path + "/impact-preview", json=data, headers=self.auth)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        impact = preview.json()
+        self.assertEqual(impact["changed"][0]["before"], "A")
+        self.assertEqual({x["text"] for x in impact["deleted"]}, {"B", "X"})
+        self.assertEqual(impact["duplicate_text"][0]["after_count"], 2)
+        self.assertIsNone(impact["affected_decisions"])
+        self.assertEqual((self.info.dir / "task.json").read_bytes(), original)
+        denied = self.client.post(path + "/impact-preview", json=data, headers=self.member_auth)
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(path + "/versions", headers=self.outsider_auth).status_code, 403)
+        bad = dict(data, criteria_ids={"inclusion": [first_id, first_id, None]})
+        self.assertEqual(self.client.post(path, json=bad, headers=self.auth).status_code, 409)
+        self.assertEqual((self.info.dir / "task.json").read_bytes(), original)
+        saved = self.client.post(path, json=data, headers=self.auth)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        current = saved.json()["protocol"]
+        self.assertEqual(current["criteria_clauses"]["inclusion"][0]["id"], first_id)
+        self.assertEqual(current["key_terms"], legacy["key_terms"])
+        history = self.client.get(path + "/versions", headers=self.auth).json()["versions"]
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0], base)
+        self.assertEqual(history[1], current)
+        duplicate_ids = [x["id"] for x in current["criteria_clauses"]["inclusion"][1:]]
+        repeat = {"title": "repeat", "pico": [{"key": "population", "value": "x"}],
+                  "inclusion_criteria": ["A edited", "same", "same"], "exclusion_criteria": []}
+        repeated = self.client.post(path, json=repeat, headers=self.auth)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual([x["id"] for x in repeated.json()["protocol"]["criteria_clauses"]["inclusion"][1:]], duplicate_ids)
+        stale = self.client.post(path, json=data, headers=self.auth)
+        self.assertEqual(stale.status_code, 409)
+        # Legacy clients can still save without IDs and retain unique exact matches.
+        old_client = {"title": "third", "pico": [{"key": "population", "value": "x"}],
+                      "inclusion_criteria": ["A edited"], "exclusion_criteria": []}
+        again = self.client.post(path, json=old_client, headers=self.auth)
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json()["protocol"]["criteria_clauses"]["inclusion"][0]["id"], first_id)
+        after = self.client.get(path + "/versions", headers=self.auth).json()["versions"]
+        self.assertEqual(after[:2], history)
+
     def test_shape_frozen_and_no_protocol_is_empty(self):
         response = self.client.get(self.base, headers=self.auth)
         self.assertEqual(response.status_code, 200, response.text)

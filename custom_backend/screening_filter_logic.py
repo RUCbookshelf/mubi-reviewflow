@@ -19,7 +19,9 @@ def normalized(value) -> str:
 def facet_value(row, field):
     if field == 'doi_presence':
         return 'present' if normalized(row.get('doi')) else 'missing'
-    return row.get(field)
+    value = row.get(field)
+    # An empty multi-value field is missing, just like a scalar None.
+    return None if isinstance(value, (list, tuple, set)) and not value else value
 
 
 def validate_terms(terms) -> list[str]:

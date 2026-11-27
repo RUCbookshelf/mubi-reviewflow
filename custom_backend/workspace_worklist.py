@@ -7,7 +7,7 @@ from coscreen import appraisal, coding, coding_evidence
 from coscreen import review_workflow as store
 
 
-def personal_worklist(runtime, task_id, user, workspace, offset, limit, source_id=None):
+def personal_worklist(runtime, task_id, user, workspace, offset, limit, source_id=None, status=None):
     queue = runtime.queue(task_id, user, "coding", source_id=source_id)
     ctx = runtime.context(task_id, user)
     rows = queue["queue"]
@@ -16,34 +16,55 @@ def personal_worklist(runtime, task_id, user, workspace, offset, limit, source_i
         # the coding module's queue excludes those dispositions.
         included = set(coding.coding_queue(ctx.actor_db))
         rows = [row for row in rows if row["zotero_key"] in included]
-    page = rows[offset:offset + limit]
+    unfiltered_total = len(rows)
+    # With no filter only the requested page needs its detailed projection.
+    if not status:
+        rows = rows[offset:offset + limit]
     items = []
     if workspace == "coding":
         dimensions = coding.list_dimensions(ctx.actor_db)
-        keys = [row["zotero_key"] for row in page]
+        keys = [row["zotero_key"] for row in rows]
         complete = runtime._coding_evidence_read(
             coding_evidence.complete_keys, ctx.actor_db, ctx.owner_db, keys)
-        for row in page:
+        if status:
+            # Batch only the state needed to classify the full queue; detailed
+            # evidence remains on the existing authoritative per-item path.
+            all_values = coding.get_coding_values_all(ctx.actor_db)
+            active_notes = set()
+            with closing(store.connect(ctx.actor_db, read_only=True)) as conn:
+                if store.has_table(conn, "coding_notes"):
+                    images = store.has_table(conn, "coding_note_images")
+                    image_check = ("EXISTS(SELECT 1 FROM coding_note_images i WHERE i.note_id=n.id)"
+                                   if images else "0")
+                    for key, text, has_image in conn.execute(
+                            "SELECT n.zotero_key,n.text," + image_check +
+                            " FROM coding_notes n JOIN coding_dimensions d ON d.id=n.dimension_id"):
+                        if (text or "").strip() or has_image:
+                            active_notes.add(key)
+        for row in rows:
             key = row["zotero_key"]
-            values = coding.get_coding_values(ctx.actor_db, key)
-            state = runtime.evidence_state(ctx, key)
+            values = all_values.get(key, {}) if status else coding.get_coding_values(ctx.actor_db, key)
+            state = None if status else runtime.evidence_state(ctx, key)
             missing = [int(d["id"]) for d in dimensions
                        if not str(values.get(int(d["id"])) or "").strip()]
-            active = any(str(v or "").strip() for v in values.values()) or any(
-                e.get("text", "").strip() or e.get("images")
-                for e in state["evidence"].values())
-            status = ("no_scheme" if not dimensions else
+            active = any(str(v or "").strip() for v in values.values()) or (
+                key in active_notes if status else any(
+                    e.get("text", "").strip() or e.get("images")
+                    for e in state["evidence"].values()))
+            item_status = ("no_scheme" if not dimensions else
                       "complete" if key in complete else
                       "not_started" if not active else
                       "missing_values" if missing else "missing_evidence")
-            items.append({**row, "status": status, "missing_dimensions": missing,
-                          "missing_evidence": state["missing_evidence"],
-                          "mapping_issues": state["mapping_issues"]})
+            if status and item_status != status:
+                continue
+            items.append({**row, "status": item_status, "missing_dimensions": missing,
+                          **({"missing_evidence": state["missing_evidence"],
+                              "mapping_issues": state["mapping_issues"]} if state else {})})
     else:
         try:
             with closing(store.connect(ctx.actor_db, read_only=True)) as conn:
                 has_records = store.has_table(conn, "appraisal_records")
-                for row in page:
+                for row in rows:
                     records = []
                     if has_records:
                         ids = conn.execute(
@@ -65,6 +86,17 @@ def personal_worklist(runtime, task_id, user, workspace, offset, limit, source_i
                                   "assessments": records})
         except (OSError, sqlite3.DatabaseError) as exc:
             raise HTTPException(503, "Assessment storage unavailable.") from exc
+    if status:
+        items = [item for item in items if item["status"] == status]
+        total = len(items)
+        items = items[offset:offset + limit]
+        if workspace == "coding":
+            for item in items:
+                state = runtime.evidence_state(ctx, item["zotero_key"])
+                item.update(missing_evidence=state["missing_evidence"],
+                            mapping_issues=state["mapping_issues"])
+    else:
+        total = unfiltered_total
     return {"scope": "personal", "workspace": workspace, "offset": offset,
-            "limit": limit, "total": len(rows), "paused": queue["paused"],
+            "limit": limit, "total": total, "paused": queue["paused"],
             "policy_version": queue["policy_version"], "items": items}

@@ -362,7 +362,7 @@ class P02CorrectionDispositionTests(Helpers):
         old_cells = self.cells(first.json())
         # 再撤回一条已筛选来源（更正口径）→ 当前数字变化，旧快照不变
         occ_d1 = self._occurrence(base, by_file["lib-a.ris"])
-        self.command(base, {
+        _, last_withdraw = self.command(base, {
             "kind": "withdraw",
             "scope": {"occurrence_ids": [occ_d1]},
             "options": {"count_disposition": "correction_after_screening",
@@ -381,6 +381,16 @@ class P02CorrectionDispositionTests(Helpers):
         self.assertEqual(cells["records_withdrawn.total"]["value"], 3)
         frozen = self.metrics(base, snapshot_id=snapshot_id)
         self.assertEqual(self.cells(frozen), old_cells, "旧快照数字必须不变")
+        second = self.freeze(base, "p02-freeze-2")
+        self.assertEqual(second.status_code, 200, second.text)
+        second_id, second_cells = second.json()["snapshot_id"], self.cells(second.json())
+        self.command(base, {"kind": "restore",
+                            "scope": {"operation_id": last_withdraw["operation_id"]},
+                            "options": {}}, "p02-restore-c")
+        restored = self.cells(self.metrics(base))
+        self.assertEqual(restored["records_withdrawn.total"]["value"], 2)
+        self.assertEqual(self.cells(self.metrics(base, snapshot_id=snapshot_id)), old_cells)
+        self.assertEqual(self.cells(self.metrics(base, snapshot_id=second_id)), second_cells)
 
     def _occurrence(self, base: str, file_id: str) -> str:
         batches = self.client.get(base + "/import-batches",
@@ -731,6 +741,26 @@ class RecordsEndpointTests(Helpers):
                     "limit": 1, "cursor": cursor})
         self.assertEqual(changed.status_code, 409, changed.text)
         self.assertEqual(changed.json()["detail"]["code"], "stale_cursor")
+
+
+class EmptyTaskSnapshotTests(Helpers):
+    def test_empty_task_freeze_and_replay(self):
+        created = self.client.post("/api/tasks", headers=self.headers,
+                                   json={"name": "empty-snapshot-" + uuid.uuid4().hex[:6]})
+        self.assertEqual(created.status_code, 201, created.text)
+        base = "/api/tasks/" + created.json()["task_id"]
+        live = self.metrics(base)
+        self.assertEqual(live["context_version"], self.metrics(base)["context_version"])
+        payload = {"context_version": live["context_version"],
+                   "mode": "reviewer", "manual_cells": []}
+        headers = {**self.headers, "Idempotency-Key": "empty-freeze"}
+        response = self.client.post(base + "/prisma-metrics/snapshots", headers=headers, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        snapshot_id = response.json()["snapshot_id"]
+        replay = self.client.post(base + "/prisma-metrics/snapshots", headers=headers, json=payload)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["snapshot_id"], snapshot_id)
+        self.assertEqual(self.metrics(base, snapshot_id=snapshot_id)["snapshot_id"], snapshot_id)
 
 
 class SnapshotIdempotencyTests(Helpers):

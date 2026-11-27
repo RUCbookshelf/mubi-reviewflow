@@ -1367,10 +1367,16 @@ def _query_value(value, kind, default):
 def register_prisma_task_metrics(app, require_user):
     runtime = app.state.review_workflow
 
-    def _context(task_id, user):
-        ctx = runtime.context(task_id, user)
+    def _context(task_id, user, *, ctx=None):
+        if ctx is None:
+            ctx = runtime.context(task_id, user)
         with runtime.lock(ctx.info.task_id):
             try:
+                # Initialise the shared import and receipt schemas before
+                # issuing a context token used later by freeze.
+                from coscreen import review_imports, review_corrections
+                review_imports.migrate(ctx.owner_db)
+                review_corrections.migrate(ctx.owner_db)
                 snapshots.migrate(ctx.owner_db)
             except sqlite3.DatabaseError as exc:
                 raise _storage_unavailable(exc) from exc
@@ -1582,6 +1588,10 @@ def register_prisma_task_metrics(app, require_user):
         snapshot_id = _query_value(snapshot_id, str, None)
         with runtime.lock(task_id):
             ctx=runtime.context(task_id,user)
+            # Legacy and degraded tasks retain their existing read-only path;
+            # they cannot freeze a new snapshot.
+            if ctx.owner is not None and not ctx.info.degraded:
+                ctx=_context(task_id,user,ctx=ctx)
             if snapshot_id is not None:
                 return _frozen_metrics(ctx, user, mode, snapshot_id)
             return summary(ctx,mode,runtime=runtime)

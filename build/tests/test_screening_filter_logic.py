@@ -1,6 +1,17 @@
 import pytest
 
 from custom_backend.screening_filter_logic import matches, validate_terms
+from custom_backend.screening_pagination import paginate_projection
+
+
+def test_empty_author_list_is_counted_and_filterable_as_missing():
+    rows = [{'key': 'missing', 'authors': []}, {'key': 'named', 'authors': ['Chen']}]
+    result = paginate_projection(rows, scope_identity=['test'], policy_version=1,
+                                 filters={'authors': ['']})
+    assert result['facets']['authors']['values'] == [
+        {'value': '', 'count': 1}, {'value': 'Chen', 'count': 1}]
+    assert result['total_matched'] == 1
+    assert [row['key'] for row in result['items']] == ['missing']
 
 
 def test_unicode_words_phrases_and_group_boolean_logic():
