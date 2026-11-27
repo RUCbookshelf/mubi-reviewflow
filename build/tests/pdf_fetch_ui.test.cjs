@@ -51,6 +51,7 @@ function makeEnv(apiImpl) {
     createTextNode: text => ({ text: String(text), nodeType: 3 }),
     getElementById: id => registry.get(id) || null,
     addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
+    dispatchEvent: event => { for (const fn of docListeners[event.type] || []) fn(event); return true; },
   };
   const panel = makeEl('section', registry);
   registry.set('wf-panel-coding', panel);
@@ -85,6 +86,7 @@ function makeEnv(apiImpl) {
   };
   const sandbox = {
     document, MutationObserver, T, api, clearTimeout, console, Promise,
+    CustomEvent: class CustomEvent { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
     setTimeout: (...args) => setTimeout(...args).unref(),
     RFLang: { rows: [], register(rows) { this.rows.push(...rows); } },
     S: { task: { task_id: 'T1' }, screener: null, scrIdx: 0,
@@ -177,10 +179,13 @@ test('enabled: card button appears and success path reports pages + toast', asyn
   assert.equal(buttons.length, 2, '获取全文 + 元数据建议两个按钮');
   assert.equal(buttons[0].textContent, '获取全文');
   const status = row.children.find(child => child.attrs && child.attrs.role === 'status');
+  const events = [];
+  env.sandbox.document.addEventListener('reviewflow:fulltext-attachment-changed', event => events.push(event.type));
   buttons[0].listeners.click[0]();              // 显式手动触发
   await flush();
   assert.ok(status.textContent.includes('7'), '成功路径回显页数: ' + status.textContent);
   assert.equal(env.toasts.length, 1);
+  assert.deepEqual(events, ['reviewflow:fulltext-attachment-changed']);
   const fetchCalls = env.calls.filter(([p, opts]) => p.endsWith('/fetch') && opts && opts.method === 'POST');
   assert.equal(fetchCalls.length, 1, '只有用户点击才发 POST');
 });
