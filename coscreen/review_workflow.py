@@ -249,6 +249,15 @@ def sources(db: str | Path, *, conn: sqlite3.Connection | None = None) -> list[d
     return _default_sources()
 
 
+def settings_and_sources(db: str | Path) -> tuple[dict, list[dict]]:
+    """Read the workflow version and source list from the same snapshot."""
+    if not Path(db).is_file():
+        return _default_settings(), _default_sources()
+    with closing(connect(db, read_only=True)) as conn, conn:
+        conn.execute("BEGIN")
+        return settings(db, conn=conn), sources(db, conn=conn)
+
+
 def source_links(db: str | Path, *, conn: sqlite3.Connection | None = None) -> dict[str, set[str]]:
     if conn is not None:
         _require_borrowed_connection(conn, api="source_links")
