@@ -518,3 +518,9 @@ R15 二元筛选团队回归的旧夹具在邀请成员后漏设属主业务角�
 - 用与全量相同的 Python 3.12 虚拟环境和真实 Uvicorn 服务交替实测五对。旧夹具等待虚拟环境启动器退出后，五次均看到 Uvicorn 工作进程仍持有后端锁。工作进程退出后锁可删除。对测试进程树执行终止时，五次均能在启动器退出后立即删除锁。后端使用合成数据和独立本地端口，全部临时目录已回收。
 - `2146d13` 在 Windows 上结束整个测试进程树，正常清理与就绪超时走同一入口。GitNexus 未索引到这两个方法，源码查到入口只用于此测试类。一次组合运行通过 9 项，其中包括产品的独立实例互斥检查。同一夹具另运行两次，各通过 3 项。额外强制已启动的隔离服务错过就绪期限，目录仍能回收。证据为 `audit-screening-progress-scope/windows-lock-owner-repeat-final.log` 和 `windows-lock-fixture-regression.log`。
 - 已在精确提交 `2146d13` 启动新一轮八步隔离验证，运行状态见 `D:/rf-audit-validation-20261126/audit-full-2146d13/validation.process.json`。
+
+## 桌面启动器须确认后端就绪
+
+- 旧版启动器在等待后端就绪超过 60 秒后仍调用浏览器。回归探针通过本地 HTTP 提供健康响应但不提供运行实例响应，并拦截实际浏览器调用。基线超时分支提交了一个浏览器地址，完整就绪分支正常通行。原测试曾把超时打开写成预期。
+- `f3ab8a6` 将浏览器调用限制在成功的就绪检查内，到期在启动日志提示可稍后重新打开。首次启动与重启更换端口均复用该入口。GitNexus 未解析此符号。源码直接引用仅为启动器中的两个调用点，改动局限于浏览器打开时机。
+- Windows 启动器及其运行模式共 51 项定向测试通过，包括超时和完整就绪两组本地 HTTP 测试，合成目录已回收。证据在 `D:/rf-audit-validation-20261126/audit-screening-progress-scope/desktop-readiness-baseline.log` 和 `desktop-readiness-regression.log`。
