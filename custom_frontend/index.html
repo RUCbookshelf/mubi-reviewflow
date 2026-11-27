@@ -7320,15 +7320,21 @@ async function loadFulltext({startPending = false} = {}) {
     S.ftIdx = reopened >= 0 ? reopened : Math.max(0, pending);
     await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
-    if (!S.ftQueue.length) {
+    const emptyQueue = !S.ftQueue.length;
+    if (emptyQueue) {
       $('#ftDocTitle').textContent = T('当前范围没有初筛纳入的文献可供复筛。');
       window.RFRetraction?.mountBadge($('#ftDocTitle'), null);
-      await renderFtDoc(); await openFtPdf();
-      $('#annList').replaceChildren(el('button',{class:'btn b-out',text:T('文献初筛'),onclick:()=>go('screen')}),el('button',{class:'btn b-out',text:T('导入文献'),onclick:()=>go('import')}));
-      return;
     }
-    await renderFtDoc();
+    const article = curFt(), render = renderFtDoc(), renderTicket = ftRenderVersion;
+    const current = () => version === S.taskVersion && screener === S.screener &&
+      ticket === fulltextLoadVersion && renderTicket === ftRenderVersion &&
+      curFt() === article && WorkflowControls.renderAllowed();
+    await render;
+    if (!current()) return;
     await openFtPdf();
+    if (emptyQueue && current()) {
+      $('#annList').replaceChildren(el('button',{class:'btn b-out',text:T('文献初筛'),onclick:()=>go('screen')}),el('button',{class:'btn b-out',text:T('导入文献'),onclick:()=>go('import')}));
+    }
   } catch (e) { if (version === S.taskVersion && screener === S.screener && ticket === fulltextLoadVersion) toast(T('载入复筛队列失败：') + e.message, 'warn'); }
 }
 S.ftDec = {};
