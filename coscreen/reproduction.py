@@ -1187,7 +1187,8 @@ if (m$model_family == "dependent_gls") {
 } else if (m$model_family == "multilevel_reml") {
   groups <- data.frame(study = d$study_id[idx], effect = m$design_effect_ids)
   fit <- metafor::rma.mv(y, V, mods = X, intercept = FALSE,
-                        random = ~ 1 | study/effect, data = groups, method = "REML")
+                        random = ~ 1 | study/effect, data = groups, method = "REML",
+                        control = list(optimizer = "optim", optmethod = "L-BFGS-B", factr = 10))
   model_se <- fit$se
 } else {
   stop("Unsupported model family.")
