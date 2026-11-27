@@ -530,6 +530,7 @@ def read_coding_notes(db_path: StrPath, key: str) -> dict[int, dict]:
 def _coding_row_keys(
     db_path: StrPath, coding, notes: dict[tuple[int, str], dict],
     exclude_keys: set[str] | None = None,
+    *, articles: list[Article] | None = None,
 ) -> list[str]:
     """编码导出的行键（文献）：编码队列 ∪ 已有编码数据的文献，按 import_order。
 
@@ -551,7 +552,8 @@ def _coding_row_keys(
     queue = set(coding.coding_queue(db_path))
     note_keys = {key for (_dim, key) in notes}
     valued_keys = set(coding.get_coding_values_all(db_path))  # 单连接全量，替代逐篇探测
-    all_articles = db_mod.list_articles(db_path, include_duplicates=True)
+    all_articles = (db_mod.list_articles(db_path, include_duplicates=True)
+                    if articles is None else articles)
     confirmed_duplicates = _confirmed_duplicate_keys(db_path)
     keys: list[str] = []
     for art in all_articles:  # 已按 import_order 排序
@@ -608,11 +610,12 @@ def _coding_notes_and_images(
     return row.get("text", "") or "", images_by_note.get(int(row["id"]), [])
 
 
-def _coding_titles(db_path: StrPath) -> dict[str, str]:
+def _coding_titles(db_path: StrPath, *, articles: list[Article] | None = None) -> dict[str, str]:
     """zotero_key -> 标题（含重复文献列的兜底映射，缺标题回退键本身）。"""
     return {
         a.zotero_key: (a.title or a.zotero_key)
-        for a in db_mod.list_articles(db_path, include_duplicates=True)
+        for a in (db_mod.list_articles(db_path, include_duplicates=True)
+                  if articles is None else articles)
     }
 
 
@@ -641,7 +644,8 @@ def _coding_matrix_columns(dims: list[dict]) -> list[tuple[dict, str]]:
 def coding_matrix_table(db_path: StrPath, *,
                         include_keys: set[str] | list[str] | None = None,
                         exclude_keys: set[str] | None = None,
-                        confirmed_duplicate_keys: set[str] | None = None) -> dict:
+                        confirmed_duplicate_keys: set[str] | None = None,
+                        articles: list[Article] | None = None) -> dict:
     """编码矩阵的列与行（**单一事实源**：矩阵 CSV 与 2.1.5 W7 Table 1 共用）。
 
     返回 ``{"columns": [...], "rows": [{列名: 值}], "dimensions": [...]}``：
@@ -657,6 +661,8 @@ def coding_matrix_table(db_path: StrPath, *,
     ``confirmed_duplicate_keys`` 可为已由属主身份目录过滤的纳入键传入空集，
     避免成员库尚未同步的旧重复标记再次排除有效报告；缺省仍读当前库。
 
+    ``articles`` 可复用调用方从当前筛选员库按导入顺序读取的完整题录（含重复）。
+
     ``exclude_keys``（T1-F/D1-72）在**两种口径下都生效**：矩阵全量
     （``include_keys`` 缺省）与 Table 1 的纳入过滤（``include_keys`` 给定）
     都排除已归档报告——B4b-1 把纳入过滤分支的排除接上了（此前只有全量分支
@@ -665,19 +671,21 @@ def coding_matrix_table(db_path: StrPath, *,
     coding = _coding_layer()
     dims = coding.list_dimensions(db_path)  # 已按 (section, position, id) 排序
     notes = _notes_index(db_path)
-    titles = _coding_titles(db_path)
+    if articles is None:
+        articles = db_mod.list_articles(db_path, include_duplicates=True)
+    titles = _coding_titles(db_path, articles=articles)
     values_all = coding.get_coding_values_all(db_path)  # 单连接批量（P2-10）
     dim_columns = _coding_matrix_columns(dims)
     columns = CODING_MATRIX_HEAD_COLUMNS + [column for _dim, column in dim_columns]
     if include_keys is None:
-        row_keys = _coding_row_keys(db_path, coding, notes, exclude_keys)
+        row_keys = _coding_row_keys(db_path, coding, notes, exclude_keys, articles=articles)
     else:
         wanted = {str(key) for key in include_keys}
         excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
         confirmed = (_confirmed_duplicate_keys(db_path) if confirmed_duplicate_keys is None
                      else confirmed_duplicate_keys)
         row_keys = [article.zotero_key
-                    for article in db_mod.list_articles(db_path, include_duplicates=True)
+                    for article in articles
                     if article.zotero_key in wanted
                     and article.zotero_key not in confirmed
                     and article.zotero_key not in excluded]

@@ -419,9 +419,11 @@ def _table1_payload(db_path: Path, body: CharacteristicsIn, *,
     elif body.inclusion == "matrix":
         # 矩阵全量口径同样排除已归档报告（D1-72）。归档键为 None 时保持旧行为。
         pass
+    article_rows = db_mod.list_articles(db_path, include_duplicates=True)
     table = coding_matrix_table(db_path, include_keys=include_keys,
                                 exclude_keys=archived_keys or None,
-                                confirmed_duplicate_keys=set() if include_keys is not None else None)
+                                confirmed_duplicate_keys=set() if include_keys is not None else None,
+                                articles=article_rows)
     selected = _resolve_fields(table["dimensions"], body.fields)
     columns = list(TABLE1_HEAD) + [dim["column"] for dim in selected]
     if study_dimension:
@@ -434,8 +436,7 @@ def _table1_payload(db_path: Path, body: CharacteristicsIn, *,
                 sorted(str(study) for study in (study_links or {}).get(
                     source["zotero_key"], ())))
         rows.append(row)
-    articles = {article.zotero_key: article for article in
-                db_mod.list_articles(db_path, include_duplicates=True)}
+    articles = {article.zotero_key: article for article in article_rows}
     author_year = {row["zotero_key"]: _author_label(articles.get(row["zotero_key"]))
                    for row in rows}
     if body.sort == "author_year":
