@@ -22,7 +22,7 @@ window.teamMemberIdentity = function(member, ownerId) {
     if(role==='owner')name.append(badge);
     else identity.append(badge);
   }
-  if(!member.roles?.length && (isOwner||member.roleUnconfirmed)){
+  if(!member.roles?.length && (isOwner||member.roleNeedsSelection||member.roleUnconfirmed)){
     identity.append(el('span',{class:'team-role-badge role-unset',
       text:T(member.roleUnconfirmed?'reading.role_unconfirmed':'reading.role_required')}));
   }

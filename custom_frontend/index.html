@@ -6168,6 +6168,7 @@ async function refreshTeam() {
       const role=projected?.role;
       const member={...rawMember,
         roles:role==='coder'||role==='reconciler' ? [role] : [],
+        roleNeedsSelection:projected?.config==='conflict' || projected?.config==='unconfigured',
         roleUnconfirmed:!projected && rolesUnavailable};
       list.append(teamMemberRow(taskId,member,data.owner_user_id,data.can_manage,data.grants || []));
     }
