@@ -224,8 +224,13 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup_path = source_path.parent / f"{prefix}{stamp}-{uuid.uuid4().hex[:8]}.bak"
     if os.name == "nt" and len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
-        source_tag = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
-        backup_path = source_path.parent / f".trace-{source_tag}-{stamp}-{uuid.uuid4().hex[:8]}.bak"
+        token = uuid.uuid4().hex[:16]
+        backup_path = source_path.parent / f"{prefix}{token}.bak"
+        if len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
+            source_tag = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
+            backup_path = source_path.parent / f".rt-{source_tag}-{migration_id}-{token}.bak"
+        if len(str(backup_path).encode("utf-16-le")) // 2 >= 260:
+            raise OSError("task directory is too deep for a readable trace migration backup")
     fd, temporary_name = tempfile.mkstemp(  # Leave space for SQLite's journal on Windows.
         prefix=".research-trace-", suffix=".tmp", dir=source_path.parent,
     )
@@ -261,26 +266,7 @@ def _backup_before_schema_migration(conn: sqlite3.Connection, migration_id: str)
         destination_conn = None
         source_conn.close()
         source_conn = None
-        try:
-            os.replace(temporary_path, backup_path)
-        except OSError as exc:
-            # Some Windows installations reject a >259 UTF-16-unit destination
-            # even when the source database and the short staging file open.
-            # First preserve the existing source/migration discovery pattern.
-            if (os.name != "nt" or getattr(exc, "winerror", None) not in (3, 206)
-                    or len(str(backup_path).encode("utf-16-le")) // 2 < 260):
-                raise
-            token = uuid.uuid4().hex[:16]
-            shorter_path = source_path.parent / f"{prefix}{token}.bak"
-            if len(str(shorter_path).encode("utf-16-le")) // 2 >= 260:
-                # Retain a stable source discriminator if the usual prefix is
-                # itself too long; old backup files are never renamed.
-                source_id = hashlib.sha256(source_path.name.encode("utf-8")).hexdigest()[:12]
-                shorter_path = source_path.parent / f".rt-{source_id}-{migration_id}-{token}.bak"
-            if len(str(shorter_path).encode("utf-16-le")) // 2 >= 260:
-                raise
-            os.replace(temporary_path, shorter_path)
-            backup_path = shorter_path
+        os.replace(temporary_path, backup_path)
         return str(backup_path)
     except Exception:
         if destination_conn is not None:

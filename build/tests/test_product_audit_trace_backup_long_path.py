@@ -57,24 +57,21 @@ def test_windows_long_backup_is_readable_and_preserves_migration(tmp_path, monke
     assert not list(database.parent.glob(".research-trace-*.tmp"))
 
 
-def test_failed_fallback_cleans_temporary_and_does_not_migrate(tmp_path, monkeypatch):
+def test_failed_backup_publication_cleans_temporary_and_does_not_migrate(tmp_path, monkeypatch):
     database = _source_at_depth(tmp_path, 168)
-    original = research_trace.os.replace
     calls = []
 
-    def fail_second(source, destination):
+    def fail_publication(source, destination):
         calls.append((source, destination))
-        if len(calls) == 1:
-            return original(source, destination)
         raise PermissionError("synthetic publication failure")
 
-    monkeypatch.setattr(research_trace.os, "replace", fail_second)
+    monkeypatch.setattr(research_trace.os, "replace", fail_publication)
     with closing(sqlite3.connect(database)) as conn:
         with pytest.raises(PermissionError, match="synthetic publication failure"):
             research_trace.ensure_schema(conn)
         assert conn.execute("SELECT note FROM retained").fetchone() == ("synthetic",)
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='trace_store'").fetchone() is None
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert not list(database.parent.glob(".research-trace-*.tmp"))
     assert not list(database.parent.glob("*.bak"))
 
