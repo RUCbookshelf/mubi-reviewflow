@@ -14,7 +14,7 @@
 
   // Full-text screening: the annotations dock beside the PDF when expanded.
   fulltext.classList.add('rf-fulltext-reader');
-  const ftToolbar = byId('ftPrevDoc').parentElement;
+  const ftToolbar = byId('ftDocLabel').parentElement;
   ftToolbar.classList.add('rf-document-toolbar');
   const focus = button('rfFulltextFocus', '专注阅读');
   ftToolbar.append(focus);

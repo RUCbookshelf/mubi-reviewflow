@@ -126,7 +126,8 @@
   const pilots = new Map();
   const q = (root, selector) => root?.querySelector(selector);
   const qa = (root, selector) => [...(root?.querySelectorAll(selector) || [])];
-  let enabled = false, frame = 0, screenJournal = null, reasonEntry = null, disposed = false;
+  let enabled = false, frame = 0, screenJournal = null, disposed = false;
+  const reasonEntries=new Map();
   const translate = value => typeof window.T === 'function' ? window.T(value) : value;
 
   function journal() {
@@ -181,10 +182,28 @@
     };
   }
 
+  const toolbarPaths = {
+    'rfl-order':'M7 4v16M4 7l3-3 3 3m3-2h8m-8 5h6m-6 5h4m-4 5h2',
+    'rfl-reading':'M12 5v15M3 4c4-1 6 0 9 1 3-1 5-2 9-1v15c-4-1-6 0-9 1-3-1-5-2-9-1z',
+    'rfl-documents':'M8 3h8l4 4v14H8zM16 3v5h4M4 6v15M11 12h6m-6 4h6',
+    'rfl-progress':'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0'
+  };
+  function lineIcon(d, className) {
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('class',className);
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    svg.setAttribute('focusable','false');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',d);
+    svg.append(path);
+    return svg;
+  }
   function group(j, parent, label, className = '', before) {
     const details = j.add('details', 'rfl-group ' + className, parent, before);
     const summary = j.add('summary', '', details);
     summary.textContent = translate(label);
+    if(toolbarPaths[className]) summary.prepend(lineIcon(toolbarPaths[className],'rfl-toolbar-icon'));
     const body = j.add('div', 'rfl-group-body', details);
     details.addEventListener('toggle', () => {
       if (!details.open) return;
@@ -240,29 +259,39 @@
         : control.matches('.rf-daily-trigger') ? 'reminder' : control.id === 'rfPilotEntry' ? 'training'
         : /关键词|highlight/i.test(control.textContent) ? 'marker' : null;
       if (!kind) continue;
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('class', 'rfl-menu-icon'); svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-      const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', paths[kind]); svg.append(path);
-      j.insert(svg, control, control.firstChild);
+      j.insert(lineIcon(paths[kind],'rfl-menu-icon'),control,control.firstChild);
     }
   }
 
-  function reasonCompose() {
-    const page = screen(), input = q(page, '.scr-reason-tools .scr-reason-filter') || q(page, '.scr-reason-filter');
-    const select = q(page, '#excReason'), row = q(page, '.scr-decisions');
-    if (reasonEntry && (reasonEntry.input !== input || reasonEntry.select !== select || !reasonEntry.details.isConnected)) {
-      reasonEntry.j.restore(); reasonEntry = null;
+  function reasonCompose(stage) {
+    const page = stage==='screen' ? screen() : q(document, 'section[data-p="fulltext"]');
+    let input = q(page, '.scr-reason-filter');
+    const select = q(page, stage==='screen' ? '#excReason' : '#ftReason');
+    const row = select?.closest('.rf-screening-decisions');
+    const entry = reasonEntries.get(stage);
+    if (entry && (entry.input !== input || entry.select !== select || !entry.details.isConnected)) {
+      entry.j.restore();
+      reasonEntries.delete(stage);
     }
-    if (!input || !select || !row || reasonEntry) return;
-    const j = journal(), originalTools = input.closest('.scr-reason-tools');
+    if (!select || !row || reasonEntries.has(stage)) return;
+    if (!input && stage==='screen') return;
+    const j = journal();
     const menu = group(j, row, '查找理由', 'rfl-reason-find', select.nextSibling);
-    j.move(input, menu.body); j.mark(originalTools, 'rfl-empty-reason-tools');
+    if (input) {
+      const originalTools = input.closest('.scr-reason-tools');
+      j.move(input, menu.body);
+      j.mark(originalTools, 'rfl-empty-reason-tools');
+    } else {
+      input = RFScreenReason.createFilter(select);
+      j.insert(input, menu.body);
+    }
     j.attribute(input, 'placeholder', translate('搜索排除理由'));
     j.attribute(input, 'aria-label', translate('搜索排除理由'));
     const hint = j.add('p', 'rfl-reason-hint', menu.body);
     hint.textContent = translate('仅筛选排除理由选项，不记录筛选决定。');
-    reasonEntry = {j, input, select, details:menu.details};
+    const keys = j.add('p', 'rfl-reason-hint', menu.body);
+    keys.textContent = T('workflow.reason_shortcuts');
+    reasonEntries.set(stage, {j, input, select, details:menu.details});
   }
 
   function screenCompose() {
@@ -279,7 +308,8 @@
       const bar = j.add('div', 'rfl-screen-commandbar', page, mode);
       j.move(mode, bar); j.move(status, bar);
       const nav = j.add('div', 'rfl-doc-navigation', bar, mode);
-      for (const id of ['scrPos', 'scrBrowsePrev', 'scrBrowseNext']) j.move(q(page, '#' + id), nav);
+      j.move(q(page, '#screenQueueToggle'), nav);
+      j.move(q(page, '#screenConditionsToggle'), nav);
       const orderGroup = group(j, mode, 'Screening order', 'rfl-order');
       const orderNow = q(order, '.rf-screen-order-now');
       j.move(order, orderGroup.body);
@@ -288,14 +318,18 @@
       const reading = group(j, bar, '阅读辅助', 'rfl-reading');
       const documents = group(j, bar, '文献工具', 'rfl-documents');
       const progress = group(j, bar, '训练与提醒', 'rfl-progress');
-      const history = group(j, bar, '决策历史', 'rfl-history');
+      const history = group(j, nav, '决策历史', 'rfl-history', q(nav, '#screenConditionsToggle'));
+      j.move(q(page, '#scrPos'), history.summary);
       j.move(q(page, '#scrHistCounts'), history.summary);
+      const queueProgress = j.add('div', 'rfl-history-progress', history.body);
       j.move(q(page, '#scrHistCap'), history.body);
       j.move(q(page, '#scrHist'), history.body);
-      j.refs = {bar, nav, mode, status, orderGroup, reading, documents, progress, history};
+      j.refs = {bar, nav, mode, status, orderGroup, reading, documents, progress, history, queueProgress};
     }
     const j = screenJournal, r = j.refs;
     if (!r.bar.isConnected) { j.restore(); screenJournal = null; return; }
+    j.move(q(page, '.wf-queue-tools .wf-scope-progress'), r.queueProgress);
+    j.move(q(page, '.wf-queue-tools .wf-skip-pending'), r.queueProgress);
     j.move(q(page, '.al-profile-picker'), r.orderGroup.body);
     const toolHost = q(page, '.rf-screen-tools');
     j.mark(toolHost, 'rfl-original-tools');
@@ -314,7 +348,7 @@
     j.move(q(page, '#rfPilotEntry'), r.progress.body);
     // The remaining direct status button is the real keyword-highlighting launcher.
     for (const button of qa(r.status, ':scope > button')) {
-      if (!['scrBrowsePrev','scrBrowseNext','rfPilotEntry'].includes(button.id) && !button.hasAttribute('data-undo-stage'))
+      if (!['screenQueueToggle','screenConditionsToggle','rfPilotEntry'].includes(button.id) && !button.hasAttribute('data-undo-stage'))
         j.move(button, r.reading.body);
     }
     // Keep stop guidance visible, including its existing attention indicator and count.
@@ -383,7 +417,8 @@
     const scroll = [...qa(document, '#scrBody .absbox, dialog.rf-pilot-dialog, .rfl-pilot-reading')].map(node => [node,node.scrollTop]);
     try {
       screenCompose();
-      reasonCompose();
+      reasonCompose('screen');
+      reasonCompose('fulltext');
       for (const [dialog, entry] of pilots) if (!dialog.isConnected) { entry.j.restore(); pilots.delete(dialog); }
       for (const dialog of qa(document, 'dialog.rf-pilot-dialog')) pilotCompose(dialog);
       for (const details of qa(document, '.rfl-group[open]')) placeGroup(details);
@@ -414,7 +449,8 @@
     else {
       observer.disconnect(); cancelAnimationFrame(frame); frame = 0;
       screenJournal?.restore(); screenJournal = null;
-      reasonEntry?.j.restore(); reasonEntry = null;
+      for (const entry of reasonEntries.values()) entry.j.restore();
+      reasonEntries.clear();
       for (const entry of pilots.values()) entry.j.restore();
       pilots.clear();
     }

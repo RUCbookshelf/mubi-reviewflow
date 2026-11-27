@@ -113,9 +113,7 @@
 :root[data-rf-theme] :is(.b-inc,.b-exc,.b-may):hover {filter:brightness(.98)}
 :root[data-rf-theme] #appMain #wf-current-task>.btn:first-of-type.b-inc {color:var(--rft-on-primary)}
 :root[data-rf-theme="blue-topaz"] .sb {background:linear-gradient(180deg,var(--bg),var(--canvas))}
-:root[data-rf-theme="blue-topaz"] .rfh-panel-heading h2 {border-left:3px solid var(--primary);padding-left:12px}
 :root[data-rf-theme="minimal"] .nav button.on {background:color-mix(in srgb,var(--ink) 7%,var(--bg));color:var(--ink)}
-:root[data-rf-theme="obsidianite"] .nav button.on {box-shadow:inset 3px 0 var(--primary)}
 :root[data-rf-theme="obsidianite"] :is(.rfh-panel-heading h2,.card>h3,.rfh-card-title) {color:var(--primary-dark)}
 :root[data-rf-theme="anuppuccin"] .wf-tabs [aria-selected="true"] {background:var(--primary-light);border-radius:var(--rft-control-radius)}
 :root[data-rf-theme="things"] .nav button.on {box-shadow:0 2px 5px color-mix(in srgb,var(--primary) 8%,transparent)}

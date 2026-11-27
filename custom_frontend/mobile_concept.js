@@ -147,14 +147,14 @@
     }
     if(stop)stop.setAttribute('aria-label',T('停止建议'));
     reasonBar(host);
-    const actions=block(host,'rf-mobile-screen-actions');move(q('#scrPos'),actions);move(q('[data-undo-stage="screen"]',q('.rf-screen-tools',host)),actions);
+    const actions=block(host,'rf-mobile-screen-actions');move(q('#scrPos'),actions);move(q('#screenQueueToggle'),actions);move(q('#screenConditionsToggle'),actions);move(q('[data-undo-stage="screen"]',q('.rf-screen-tools',host)),actions);
     if(!q('.rf-mobile-screen-options',actions)){const b=opener(options,'Screening options','btn b-out rf-mobile-screen-options');b.textContent='···';labels.delete(b);add(b,actions);}
     q('.rf-mobile-screen-options',actions).setAttribute('aria-label',tr('Screening options'));
     move(q('.rf-criteria-panel',host),actions,q('.rf-mobile-screen-options',actions));
     move(q('#rfPilotEntry',host),actions,q('.rf-criteria-panel',actions)||q('.rf-mobile-screen-options',actions));
     move(q('.scr-status',host),options);move(q('#rfScreenFocus'),options);
     if(!q('.rf-mobile-help-open',options))add(button('阅读帮助',()=>{options.close();q('#rfScreenHelp').click();},'btn b-out rf-mobile-help-open'),options);
-    const card=q('#scrCard');if(shell.nextElementSibling!==actions||actions.nextElementSibling!==card){host.insertBefore(shell,card);host.insertBefore(actions,card);}
+    const workspace=q('.rf-reading-workspace',host);if(shell.nextElementSibling!==actions||actions.nextElementSibling!==workspace){host.insertBefore(shell,workspace);host.insertBefore(actions,workspace);}
     const metadata=q('#rfScreenMetadata');if(metadata&&!metadata.parentElement.closest('.rf-mobile-article-details')){
       const d=disclosure(metadata,'Article details','rf-mobile-article-details'),wasHidden=metadata.hidden;
       states.set(metadata,()=>{metadata.hidden=wasHidden;});d.addEventListener('toggle',()=>{metadata.hidden=!d.open;});
@@ -168,10 +168,11 @@
     const failure=coding?q('#cbForms>.card.hint',host):null;
     if(failure?.textContent.startsWith(T('载入失败：'))&&!q('.rf-mobile-queue-retry',failure))add(button('Retry / refresh',()=>q('.wf-queue-tools>button',host)?.click(),'btn b-out rf-mobile-queue-retry'),failure);
     const line=block(host,'rf-mobile-document-status'),actions=block(host,'rf-mobile-document-actions');move(q(coding?'#cbLabel':'#ftDocLabel'),line);
-    move(q(coding?'#cbPrev':'#ftPrevDoc'),actions);move(q('[data-undo-stage="'+(coding?'coding':'fulltext')+'"]',host),actions);
+    move(q(coding?'#cbPrev':'#ftQueueToggle'),actions);if(!coding)move(q('#fulltextConditionsToggle'),actions);
+    move(q('[data-undo-stage="'+(coding?'coding':'fulltext')+'"]',host),actions);
     if(!q('.rf-mobile-options-open',actions))add(opener(options,coding?'Coding options':'Reader options','btn b-out rf-mobile-options-open'),actions);
-    if(!coding){move(q('#ftNextDoc'),actions);move(q('#ftSideToggle'),line);}
-    const layout=q(coding?'#benchLayout':'.ft-layout',host),title=q(coding?'#cbTitle':'#ftDocTitle');move(title,host,layout);
+    if(!coding)move(q('#ftSideToggle'),line);
+    const layout=q(coding?'#benchLayout':'.rf-reading-workspace',host),title=q(coding?'#cbTitle':'#ftDocTitle');move(title,host,layout);
     for(const s of coding?['#cbPdfToggle','#cbExport','#wf-coding-entry']:['#ftReload','#rfFulltextFocus','#ftDocChip'])move(q(s),options);
     let before=title||layout;
     for(const n of [q('.rf-mobile-source',host),q('.rf-mobile-scope-status',host),line,actions].reverse())if(n){if(n.parentNode!==host||n.nextElementSibling!==before)host.insertBefore(n,before);before=n;}

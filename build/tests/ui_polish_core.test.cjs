@@ -9,9 +9,9 @@ const html = fs.readFileSync(path.join(repo,'custom_frontend/index.html'),'utf8'
 const between = (start,end,from=0) => { const at=html.indexOf(start,from); assert.ok(at>=0,start);const to=html.indexOf(end,at);assert.ok(to>at,end);return html.slice(at,to); };
 
 test('screen and fulltext numeric shortcuts cannot submit beneath a native or app modal',()=>{
-  const code=between('const reasonSlideStart =','/* ---------- 登录',html.indexOf('/* ---------- 全局键盘快捷键'));
+  const code=between('/* ---------- 全局键盘快捷键','/* ---------- 登录');
   let handler,native=false,modal=false;const writes=[];
-  const context={window:{RFModalActive:()=>modal},document:{addEventListener:(_,fn)=>handler=fn,querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value]),skipFormalScreening:stage=>writes.push([stage,'skip'])};
+  const context={window:{RFModalActive:()=>modal,addEventListener(){}},document:{addEventListener(name,fn){if(name==='keydown')handler=fn;},querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value]),skipFormalScreening:stage=>writes.push([stage,'skip'])};
   vm.runInNewContext(code,context);
   for(const page of ['screen','fulltext']) for(const [key,action] of [['1','include'],['2','skip'],['3','exclude']]) {
     context.S.page=page;const event={key,code:`Digit${key}`,target:{tagName:'BODY'},preventDefault(){}};

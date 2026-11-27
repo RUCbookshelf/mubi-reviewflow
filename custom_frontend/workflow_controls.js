@@ -41,6 +41,22 @@
   let context = '', refreshTicket = 0, activeTab = 'overview', animation = null, dialogPromise = null;
   let order = localStorage.getItem('rf_workflow_order') || 'import';
   const scope = () => [S.task?.task_id, S.user?.user_id, S.screener].join('|');
+  const sourcePreferenceKey = stage => stage!=='coding' && S.task?.task_id && S.user?.user_id
+    ? 'rf.reading-source.v1:' + JSON.stringify([S.user.user_id,S.task.task_id,S.screener,stage]) : '';
+  function restoreSource(stage) {
+    const key=sourcePreferenceKey(stage);
+    if (!key) return '';
+    try { return (localStorage.getItem(key) || '').slice(0,240); } catch (_) { return ''; }
+  }
+  function selectSource(stage, value) {
+    selected[stage]=value;
+    const key=sourcePreferenceKey(stage);
+    if (!key) return;
+    try {
+      if (value) localStorage.setItem(key,value);
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  }
   const n = (tag, text, attrs={}) => el(tag, {...attrs, ...(text == null ? {} : {text:T(text)})});
   const button = (text, fn) => n('button', text, {type:'button', class:'btn b-out sm', onclick:fn});
   const literal = (tag, text) => el(tag, {text:String(text ?? ''), translate:'no'});
@@ -464,7 +480,9 @@
     if(settings?.can_manage){
       if(!saveAction){
         saveAction=button('＋ 将此理由存为常用',()=>saveReasonToLibrary(stage,select.value==='__custom__'?(custom?.value||'').trim():select.value));
-        saveAction.dataset.wfSaveReasonAction='1';select.after(saveAction);
+        saveAction.dataset.wfSaveReasonAction='1';
+        const reasonSearch=select.nextElementSibling;
+        (reasonSearch?.classList.contains('rfl-reason-find') ? reasonSearch : select).after(saveAction);
       }
     }else saveAction?.remove();
     if(custom&&!custom.parentElement.classList.contains('wf-custom-reason-row')){
@@ -473,20 +491,77 @@
       const row=n('div',null,{class:'wf-custom-reason-row'});select.parentElement.append(row);row.append(custom);
     }
   };
+  const queueHeaderWidth=matchMedia('(min-width:1050px)');
+  const headerScopes=new Map();
+
+  function placeQueueScopes() {
+    const taskContext=document.getElementById('rfTaskContext');
+    for (const [stage,{host,controls}] of headerScopes) {
+      const inHeader=queueHeaderWidth.matches && S.page===stage && !!taskContext?.parentElement;
+      if (inHeader && controls.parentElement!==taskContext.parentElement) taskContext.before(controls);
+      if (!inHeader && controls.parentElement!==host) host.prepend(controls);
+      host.classList.toggle('wf-scope-in-header',inHeader);
+    }
+  }
+  queueHeaderWidth.addEventListener('change',placeQueueScopes);
+  document.addEventListener('reviewflow:workspace-changed',placeQueueScopes);
+  document.addEventListener('reviewflow:language-changed',()=>{
+    const label=T('Retry / refresh');
+    for (const {refresh} of headerScopes.values()) {
+      refresh.title=label;
+      refresh.setAttribute('aria-label',label);
+    }
+    $('#ftReason').title=T('workflow.reason_shortcuts');
+  });
+
+  function queueSelect(stage, host){return headerScopes.get(stage)?.select || host.querySelector('select');}
+
   function tools(stage) {
     const page=document.querySelector('section[data-p="'+stagePage[stage]+'"]');
     let host=page.querySelector('.wf-queue-tools');if(host)return host;
-    host=n('div',null,{class:'wf-queue-tools'});
+    host=n('div',null,{class:'wf-queue-tools','data-stage':stage});
     const select=n('select',null,{class:'input','aria-label':T('Source scope')});select.dataset.stage=stage;
-    select.addEventListener('change',()=>run(async()=>{const value=select.value;select.value=selected[stage];if(!await W.guard())return;selected[stage]=value;await W.reload(stage);}));
-    host.append(n('label','Source scope'),select,n('span',null,{class:'wf-scope-progress',role:'status'}),button('Retry / refresh',()=>run(async()=>{if(await W.guard())await W.reload(stage);})),n('span',null,{class:'wf-readonly',role:'status'}));
+    select.addEventListener('change',()=>run(async()=>{
+      const value=select.value,requested=scope();
+      select.value=selected[stage];
+      if(!await W.guard()||requested!==scope())return;
+      selectSource(stage,value);
+      await W.reload(stage);
+    }));
+    const label=n('label','Source scope'),progress=n('span',null,{class:'wf-scope-progress',role:'status'});
+    const refreshAction=()=>run(async()=>{if(await W.guard())await W.reload(stage);});
+    if(stage!=='coding'){
+      select.id='wf-'+stage+'-source';
+      label.htmlFor=select.id;
+      const refresh=el('button',{type:'button',class:'btn b-out wf-queue-refresh',
+        title:T('Retry / refresh'),'aria-label':T('Retry / refresh'),onclick:refreshAction});
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(svg.namespaceURI,'path');
+      path.setAttribute('d','M20 7v5h-5M4 17v-5h5M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2');
+      svg.append(path);
+      refresh.append(svg);
+      const controls=el('div',{class:'wf-screen-scope','data-stage':stage},label,select,refresh);
+      headerScopes.set(stage,{host,controls,select,refresh});
+      host.append(controls);
+      (stage==='fulltext'?controls:host).append(progress);
+    }else{
+      host.append(label,select,progress,button('Retry / refresh',refreshAction));
+    }
+    host.append(n('span',null,{class:'wf-readonly',role:'status'}));
     if(stage!=='coding')host.append(n('span',null,{class:'wf-skip-pending',hidden:''}));
-    if(stage==='fulltext')host.append(n('span','初筛纳入的文献进入复筛。',{class:'hint'}));
     page.insertBefore(host,page.querySelector('.al-mode')||page.children[1]||null);
+    if(stage!=='coding')placeQueueScopes();
     return host;
   }
+  function queueIndicator(host, selector) {
+    // The desktop screening layout can move these indicators into Decision History.
+    return headerScopes.get(host.dataset.stage)?.controls.querySelector(selector) ||
+      host.closest('section[data-p]').querySelector(selector);
+  }
   function showSkipPending(stage, host, result) {
-    const hint = host.querySelector('.wf-skip-pending');
+    const hint = queueIndicator(host, '.wf-skip-pending');
     if (!hint) return;
     const pending = result?.pending ?? 0;
     const skipped = result?.skipped_pending ?? 0;
@@ -507,7 +582,8 @@
     if(!autoReload)await W.refresh('entry',false);
     if(requested!==scope()||!settings)throw Error(T('The task changed. Reload the queue.'));
     const current=scope(),policy=settings,ticket=++tickets[stage],host=tools(stage);
-    host.querySelector('.wf-scope-progress').textContent=T('Loading scope…');
+    queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');
+    if(stage!=='coding'&&selected[stage]&& !policy.sources.some(source=>source.id===selected[stage]&&source.active)) selectSource(stage,'');
     const query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(selected[stage])query.set('source_id',selected[stage]);
     try {
       const result=await api((url||taskApi()+'/work-queue/'+stage)+'?'+query);
@@ -518,17 +594,17 @@
         return W.queue(stage,{url,evidenceOnly,attempt:attempt+1});
       }
       queues[stage]=result;delete items[stage];delete readOnlyKeys[stage];
-      const select=host.querySelector('select');select.disabled=false;select.replaceChildren(n('option','All permitted sources',{value:''}));
+      const select=queueSelect(stage,host);select.disabled=false;select.replaceChildren(n('option','All permitted sources',{value:''}));
       for(const id of result.allowed_sources||[]){const source=policy.sources.find(source=>source.id===id);if(source)select.append(el('option',{value:source.id,text:W.sourceLabel(source),translate:source.reserved?'yes':'no'}));}
-      if(selected[stage]&&![...select.options].some(o=>o.value===selected[stage])){selected[stage]='';return W.queue(stage,{url,evidenceOnly,attempt});}
+      if(selected[stage]&&![...select.options].some(o=>o.value===selected[stage])){selectSource(stage,'');return W.queue(stage,{url,evidenceOnly,attempt});}
       select.value=selected[stage];
-      const p=result.scope_progress;host.querySelector('.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
+      const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
       showSkipPending(stage,host,result);
       host.querySelector('.wf-readonly').textContent=result.paused?T('Paused — saved work is read-only.'):'';
       pendingStages.delete(stage);pendingPolicyRefresh=pendingStages.size>0;
       W.clearRecovery();
       return result;
-    } catch(error){if(current===scope()&&ticket===tickets[stage])host.querySelector('.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
+    } catch(error){if(current===scope()&&ticket===tickets[stage])queueIndicator(host, '.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
   };
   W.item=async(stage,key)=>{
     const current=scope(),ticket=++tickets[stage];
@@ -544,7 +620,7 @@
     const result=await api(taskApi()+'/work-queue/'+stage+'?'+query);
     if(current!==scope()||source!==selected[stage])return;
     const host=tools(stage),p=result.scope_progress;
-    host.querySelector('.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
+    queueIndicator(host, '.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
     showSkipPending(stage,host,result);
   };
   W.decorateStage=stage=>{
@@ -855,12 +931,12 @@
     binaryResetRequest = null;
     binaryResetDismissed = false;
     renderBinaryReset();
-    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;selected[stage]='';delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
+    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;selected[stage]=restoreSource(stage);delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
     for(const id of ['scrBody','scrHist','scrHistCounts','scrPos','ftDocTitle','ftDocLabel','ftDocChip','cbTitle','cbForms','cbLabel','cbStatus','cbSaveProg','capScreen','capFull','capCode','annList'])document.getElementById(id)?.replaceChildren();
     for(const id of ['wf-current-task','wf-policy','wf-reasons','wf-requirements','wf-sources'])document.getElementById(id)?.replaceChildren(n('p','Loading scope…'));
     for(const id of ['barScreen','barFull','barCode']){const bar=document.getElementById(id);if(bar)bar.style.width='0%';}
     for(const id of ['btnInc','btnExc','btnSkip','ftInc','ftExc','ftSkip','cbSave']){const control=document.getElementById(id);if(control)control.disabled=true;}
-    for(const stage of stages){const host=tools(stage);host.querySelector('select').replaceChildren();host.querySelector('select').disabled=true;host.querySelector('.wf-scope-progress').textContent=T('Loading scope…');host.querySelector('.wf-readonly').textContent='';showSkipPending(stage,host,null);}
+    for(const stage of stages){const host=tools(stage),select=queueSelect(stage,host);select.replaceChildren();select.disabled=true;queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');host.querySelector('.wf-readonly').textContent='';showSkipPending(stage,host,null);}
     /* F13：切到零任务上下文时不留在「Loading scope…」——占位只对有任务但尚未
        载入完成的情形有意义。 */
     W.renderCurrentTask?.();

@@ -7,7 +7,7 @@
 .wf-import-identity{grid-column:2;grid-row:1/4;max-width:220px;font-size:.75rem;color:var(--muted)}
 .wf-import-identity code{overflow-wrap:anywhere}
 .wf-import-review summary{cursor:pointer;padding:8px 0;font-weight:600}
-.wf-import-review .wf-import-summary{margin:16px 0 10px;padding:10px 14px;border-left:3px solid var(--primary);background:var(--primary-light);border-radius:0 8px 8px 0;font-size:.9rem}
+.wf-import-review .wf-import-summary{margin:16px 0 10px;padding:10px 14px;background:var(--primary-light);border-radius:8px;font-size:.9rem}
 .wf-import-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .wf-import-actions .input{flex:1;min-width:160px;max-width:100%}
 .wf-import-review .wf-import-activate{background:var(--primary);color:var(--surface);border:1px solid var(--primary);margin-left:auto}

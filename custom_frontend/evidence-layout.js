@@ -141,7 +141,6 @@
       ['#ftReload','document',textLabel('重新载入当前 PDF','Reload current PDF')],
       ['#mp-report-status','reportStatus'],['#mp-full-link','link'],['#rf-retraction-start','check'],['#rf-retraction-history','history'],
       ['#cbExport','download'],['[data-rf-help-entry="bench"]','help'],['#cbPdfToggle','view'],['#mp-coding-entry','link'],
-      ['section[data-p="fulltext"] .wf-queue-tools>button','refresh',textLabel('刷新复筛队列','Refresh screening queue')],
       ['section[data-p="bench"] .wf-queue-tools>button','refresh',textLabel('刷新编码队列','Refresh coding queue')]
     ]) decorate(document.querySelector(selector),kind,label);
     for (const menu of menus.values()) {

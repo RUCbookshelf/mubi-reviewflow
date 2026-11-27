@@ -67,7 +67,7 @@ button{font:inherit}.input{border:1px solid var(--border);border-radius:6px;padd
   </div></div>
 </section>
 <section class="page" data-p="fulltext"><div class="row">
-  <button id="ftPrevDoc">‹</button>
+  <span id="ftDocLabel"></span>
   <select id="ftReason"><option value="">—</option></select><input id="ftCustomReason" hidden></div></section>
 <section class="page" data-p="bench"><button id="cbSave"></button></section>
 </div><div id="toasts"></div></body></html>`;

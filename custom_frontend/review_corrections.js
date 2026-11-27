@@ -26,7 +26,7 @@
   };
 
   let active;
-  function open(batchId, trigger, reportId, taskFact) {
+  function open(batchId, trigger, reportId, taskFact, selectedFile) {
     if (!S.task || active) return;
     const taskId = S.task.task_id;
     const screener = S.screener;
@@ -62,6 +62,7 @@
     dialog.showModal();
 
     let capabilities;
+    let initialFile=selectedFile;
     let section = 0;
     let writeInProgress = false;
     const namesByReport = new Map();
@@ -304,16 +305,28 @@
         const batch = await get(batchPath + '?limit=1');
         if (!same()) return;
         feedback.textContent = '';
-        sourceList(batchPath, batch, same);
+        const target=initialFile;
+        initialFile=null;
+        const file=(batch.files||[]).find(entry=>entry.file_id===target?.id);
+        if (target && !file) {
+          feedback.textContent=t('list_changed');
+          return;
+        }
+        if (target?.withdraw && allowed('preview_withdraw') && allowed('commit') && capabilities.context_version!=null) {
+          command('withdraw',{file_ids:[file.file_id]},file.filename);
+          return;
+        }
+        sourceList(batchPath, batch, same, file?.file_id);
       } catch (error) {
         if (same()) showError(error);
       }
     }
 
-    function sourceList(path, batch, same) {
+    function sourceList(path, batch, same, initialFileId) {
       const files = (batch.files || []).filter(file => file.file_id);
       const file = el('select', {'aria-label': t('file')}, option('', t('all_files')));
       for (const entry of files) file.append(option(entry.file_id, entry.filename));
+      file.value=initialFileId||'';
       const search = el('input', {type: 'search', class: 'input', 'aria-label': t('search'), placeholder: t('search')});
       const filter = el('select', {'aria-label': t('status')}, option('', t('all_statuses')));
       for (const status of ['active', 'confirmed_duplicate', 'staged', 'awaiting_identity_review', 'withdrawn', 'purged']) {
@@ -823,6 +836,7 @@
   document.addEventListener('reviewflow:task-context-changed', () => active?.close());
   window.RFImportCorrections = {
     open,
+    openFile: (batchId,fileId,trigger,withdraw=false) => open(batchId,trigger,null,null,{id:fileId,withdraw}),
     openReport: (reportId, trigger) => open(null, trigger, reportId),
     openTaskFact: (taskFact, trigger) => open(null, trigger, null, taskFact),
   };

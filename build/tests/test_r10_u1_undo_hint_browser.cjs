@@ -58,7 +58,7 @@ kbd{background:var(--primary-light);color:var(--primary-dark);border-radius:4px;
     <input class="input" id="excCustomReason" hidden>
   </div></div></div>
 </section>
-<section class="page" data-p="fulltext"><div class="row"><button class="btn b-out" id="ftPrevDoc">‹</button></div></section>
+<section class="page" data-p="fulltext"><div class="row"><span id="ftDocLabel"></span></div></section>
 <section class="page" data-p="bench"><div class="row"><button class="btn" id="cbSave">保存</button></div></section>
 </div><div id="toasts"></div></body></html>`;
 

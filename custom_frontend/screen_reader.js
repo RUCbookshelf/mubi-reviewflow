@@ -37,7 +37,8 @@
      状态行（卡片正上方），仅在确有内容时占位；排序逻辑与队列不动。 */
   const mlStatus=el('div',{class:'rf-screen-ml-status',role:'status'});
   for(const id of ['alBadge','alHint']){const node=document.getElementById(id);if(node)mlStatus.append(node);}
-  card.before(mlStatus);
+  const readerLayout=card.closest('.rf-reading-workspace')||card;
+  readerLayout.before(mlStatus);
   /* 幂等：只在值真的变化时才写 hidden——写入 hidden 会再次触发下方的
      MutationObserver，无条件赋值会让观察者自我激发成死循环（浏览器卡死）。 */
   function syncMlStatus(){
@@ -214,10 +215,10 @@
   }
   /* 多于 8 条理由时给一行过滤输入（原生 select 的逐字匹配只做前缀，长理由库
      无法定位）；过滤只隐藏选项，不改变取值语义。 */
-  function buildFilter(select){
-    const eligible=[...select.options].filter(option=>option.value&&option.value!=='__custom__'&&!option.hasAttribute('data-wf-save-reason'));
-    if(eligible.length<=8)return;
-    const row=body.querySelector('.scr-decisions');if(!row)return;
+  const reasonFilters=new WeakMap();
+  function createFilter(select){
+    const existing=reasonFilters.get(select);
+    if(existing)return existing.input;
     const input=el('input',{type:'search',class:'input scr-reason-filter',placeholder:T('筛选理由…'),'aria-label':T('筛选理由…')});
     let lastValue=select.value;
     const apply=()=>{
@@ -238,6 +239,19 @@
       apply();select.focus();
     });
     select.addEventListener('change',()=>{if(select.value!=='__custom__')lastValue=select.value;});
+    const reset=()=>{
+      input.value='';
+      lastValue=select.value;
+      apply();
+    };
+    reasonFilters.set(select,{input,reset});
+    return input;
+  }
+  function buildFilter(select){
+    const eligible=[...select.options].filter(option=>option.value&&option.value!=='__custom__'&&!option.hasAttribute('data-wf-save-reason'));
+    if(eligible.length<=8)return;
+    const row=body.querySelector('.scr-decisions');if(!row)return;
+    const input=createFilter(select);
     reasonTools=el('div',{class:'scr-reason-tools'},input);
     row.before(reasonTools);
   }
@@ -383,6 +397,8 @@
   }
 
   window.RFScreenReason=Object.freeze({
+    createFilter,
+    resetFilter:select=>reasonFilters.get(select)?.reset(),
     decorate:(select,custom,options)=>decorate(select,custom,options),
     remember:rememberReason,
     missing:kind=>reasonError(kind),

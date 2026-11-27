@@ -13,13 +13,23 @@
     if (!host) return;
     const b = el('button', {type:'button', class:'btn b-out sm', disabled:'', onclick:()=>undo(stage)});
     b.dataset.undoStage = stage;
+    if(stage!=='coding'){
+      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      icon.setAttribute('class','rf-undo-icon');
+      icon.setAttribute('viewBox','0 0 24 24');
+      icon.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(icon.namespaceURI,'path');
+      path.setAttribute('d','M9 5 4 10l5 5m-5-5h10a5 5 0 0 1 0 10h-3');
+      icon.append(path);
+      b.append(icon);
+    }
     host.insertBefore(b, before || null); buttons.push(b);
   }
   const screenTools = document.querySelector('.rf-screen-tools');
   addButton('screen', screenTools || $('#scrPos').parentElement, screenTools?.firstElementChild);
   const focusStrip = document.querySelector('.rf-focus-strip');
   addButton('screen', focusStrip, focusStrip?.lastElementChild);
-  addButton('fulltext', $('#ftPrevDoc')?.parentElement, $('#ftPrevDoc')?.nextSibling);
+  addButton('fulltext', $('#ftDocLabel')?.parentElement, $('#ftDocLabel'));
   addButton('coding', $('#cbSave')?.parentElement, $('#cbSave'));
   /* F25（r10-u1）：批准单「Ctrl+Z 在撤销按钮旁给可见快捷键提示（现仅 title
      悬停可见）」。快捷键此前只出现在 title 里——触屏与从不悬停的用户完全看不到。
@@ -29,7 +39,9 @@
      注意 sync() 必须只重写文本节点，不能用 textContent 覆盖——那会把 <kbd> 冲掉。 */
   const shortcut = mac ? '⌘Z' : 'Ctrl+Z';
   function paint(b, label) {
+    const icon=b.querySelector('.rf-undo-icon');
     b.replaceChildren(label, el('kbd', {class:'rf-undo-kbd', 'aria-hidden':'true', text:shortcut}));
+    if(icon)b.prepend(icon);
   }
   function sync() {
     for (const b of buttons) {

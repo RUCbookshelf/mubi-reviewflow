@@ -42,8 +42,10 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-document-actions>.rf-mobile-options-open{grid-column:4;grid-row:1;font-size:12px;padding:6px}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-options-open,.rf-mobile-screen-options){display:none!important}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-actions{grid-template-columns:44px minmax(0,1fr) 44px}
- body.rf-mobile-app-preview #ftPrevDoc,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1;font-size:22px!important}
- body.rf-mobile-app-preview #ftNextDoc{grid-column:3;grid-row:1;font-size:22px!important}
+ body.rf-mobile-app-preview #ftQueueToggle,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1}
+ body.rf-mobile-app-preview #cbPrev{font-size:22px!important}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-actions{grid-template-columns:minmax(100px,auto) minmax(0,1fr)}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-status{left:112px;right:0}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{position:absolute;top:0;left:50px;right:125px;min-height:44px;margin:0;justify-content:center;pointer-events:none}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{padding:0;font-size:12px;background:transparent;white-space:nowrap}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{right:50px}
@@ -139,7 +141,7 @@
  body.rf-mobile-app-preview .rfma-bottom-nav{padding-top:2px;padding-bottom:calc(2px + env(safe-area-inset-bottom,0px))}
  body.rf-mobile-app-preview .rfma-nav-item{flex-direction:row;gap:6px;font-size:12px}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-document-actions,.rf-mobile-screen-actions){margin-bottom:4px}
- body.rf-mobile-app-preview #appMain :is(#ftPrevDoc,#ftNextDoc,#cbPrev){height:44px;box-sizing:border-box;padding:0!important}
+ body.rf-mobile-app-preview #appMain :is(#cbPrev){height:44px;box-sizing:border-box;padding:0!important}
  body.rf-mobile-app-preview #appMain .page[data-p=bench]{position:relative}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{min-height:20px;height:20px}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{font-size:11px}
@@ -155,4 +157,9 @@
  body.rf-mobile-app-preview #appMain .rf-assessment-tabs{grid-column:2;margin:0;padding:0;border:0;align-items:center}
  body.rf-mobile-app-preview #appMain #cbForms{grid-column:1/-1;padding:0}
  body.rf-mobile-app-preview #appMain .rf-coding-reader #cbForms>.wf-coding-unit:first-child{margin-top:0!important}
+}
+
+@media(max-width:760px){
+ body.rf-mobile-app-preview #appMain :is(.ft-decide>.row,.scr-decisions):has(>.rf-note-trigger:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr)) 44px}
+ body.rf-mobile-app-preview #appMain :is(.ft-decide>.row,.scr-decisions)>.rf-note-trigger{grid-column:4;grid-row:1;width:44px;min-height:44px}
 }

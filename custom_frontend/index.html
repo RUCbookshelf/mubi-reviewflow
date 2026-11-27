@@ -731,22 +731,23 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importBusyCancel { width:100%; }
 #importBusyCancelHint { margin:8px 0 0; text-align:center; }
 </style>
-<link rel="stylesheet" href="./analysis_workbench.css?v=20261005-button-borders1">
-<link rel="stylesheet" href="./workspace_shell.css?v=20261011-sheet2">
+<link rel="stylesheet" href="./analysis_workbench.css?v=20261127-selection">
+<link rel="stylesheet" href="./workspace_shell.css?v=20261127-selection">
 <link rel="stylesheet" href="./reader_page.css?v=20261121-reader-pages">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
-<link rel="stylesheet" href="./navigation_hierarchy.css?v=20260929-ui3">
+<link rel="stylesheet" href="./navigation_hierarchy.css?v=20261127-selection">
 <link rel="stylesheet" href="./workspace_surfaces.css?v=20260929-ui3">
 <link rel="stylesheet" href="./research_trace.css?v=20261011-trace-topbar2">
 <link rel="stylesheet" href="./update_check.css?v=20261005-update1">
-<link rel="stylesheet" href="./import_guide.css?v=20261011-pearl1">
-<link rel="stylesheet" href="./screen_reader.css?v=20261121-216">
-<link rel="stylesheet" href="./sidebar_sheet.css?v=20261011-sheet2">
-<link rel="stylesheet" href="./workspace_layouts.css?v=20261012-rounds1">
+<link rel="stylesheet" href="./import_guide.css?v=20261127-selection">
+<link rel="stylesheet" href="./screen_reader.css?v=20261127-equal-decisions">
+<link rel="stylesheet" href="./sidebar_sheet.css?v=20261127-nav">
+<link rel="stylesheet" href="./workspace_layouts.css?v=20261127-shared-decision">
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
-<link rel="stylesheet" href="./workflow-layout.css?v=20261113-ui-approved2">
-<link rel="stylesheet" href="./evidence-layout.css?v=20261113-ui-approved2">
-<link rel="stylesheet" href="./keyword-layout.css?v=20261113-ui-approved2">
+<link rel="stylesheet" href="./workflow-layout.css?v=20261127-toolbar-icons">
+<link rel="stylesheet" href="./reading_workspace.css?v=20261127-toolbar-icons">
+<link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
+<link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
 <link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
 <link rel="stylesheet" href="./annotation-layout.css?v=20261113-ui-approved2">
 <link rel="stylesheet" href="./workspace-presentation.css?v=20261113-ui-approved2">
@@ -1150,28 +1151,32 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   </div>
   <div class="row scr-status" style="margin-top:0">
     <span class="chip" id="scrPos">—</span>
-    <button class="btn b-out sm" id="scrBrowsePrev" type="button">上一条</button>
-    <button class="btn b-out sm" id="scrBrowseNext" type="button">下一条</button>
+    <button class="btn b-out sm rf-reading-toggle" id="screenQueueToggle" type="button" hidden></button>
+    <button class="btn b-out sm rf-reading-conditions-toggle" id="screenConditionsToggle" type="button" hidden></button>
     <span class="hint" style="margin:0" id="scrHistCap">决策历史：</span>
     <span id="scrHist"></span>
     <span id="scrHistCounts"></span>
   </div>
-  <div class="card" id="scrCard"><div id="scrBody"></div></div>
+  <div class="rf-reading-workspace">
+    <div class="card" id="scrCard"><div id="scrBody"></div></div>
+  </div>
 </section>
 
 <!-- ============ 文献复筛 ============ -->
 <section class="page" data-p="fulltext">
   <div class="page-cap"><b>文献复筛</b><span>双盲 · PDF 标注 · 实时入库</span></div>
   <div class="row" style="margin-top:0">
-    <button class="btn b-out" id="ftPrevDoc">‹</button>
+    <button class="btn b-out rf-reading-toggle" id="ftQueueToggle" type="button" hidden></button>
+    <button class="btn b-out sm rf-reading-conditions-toggle" id="fulltextConditionsToggle" type="button" hidden></button>
     <span class="chip" id="ftDocLabel">—</span>
     <b id="ftDocTitle" style="font-size:.9rem"></b>
     <span class="chip" id="ftDocChip">未决</span>
     <button class="btn b-out" id="ftReload" title="重新载入 PDF">↻</button>
     <button class="btn b-out" id="ftSideToggle" title="显示 / 隐藏高亮批注面板">✎ 批注</button>
-    <button class="btn b-out" id="ftNextDoc" style="margin-left:auto">›</button>
   </div>
   <div class="hint" id="ftScreeningNotice" role="status" hidden></div>
+  <div class="rf-reading-workspace">
+  <div class="rf-fulltext-reading">
   <div class="ft-layout">
     <div class="pdfstage" id="pdfStage">
       <div class="pdfwrap" id="pdfWrap" hidden>
@@ -1218,12 +1223,12 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     </aside>
   </div>
   <div class="ft-decide">
-    <div class="row" style="margin:0">
+    <div class="row rf-screening-decisions">
       <button class="btn b-inc" id="ftInc">1 纳入</button>
       <button class="btn b-out" id="ftSkip" type="button" aria-keyshortcuts="2">2 暂时跳过</button>
       <button class="btn b-exc" id="ftExc">3 排除</button>
-      <select class="input" id="ftReason" style="max-width:190px" aria-describedby="ftReasonKeys">
-        <option value="">— 排除理由（排除必选）—</option>
+      <select class="input" id="ftReason" style="max-width:190px" title="Shift+方向键选理由，Shift+Enter 确认排除" aria-describedby="ftReasonKeys">
+        <option value="">— 排除理由（必选）—</option>
         <option value="全文无法获取">全文无法获取</option><option value="人群不符">人群不符</option><option value="干预不符">干预不符</option>
         <option value="主题不符合">主题不符合</option><option value="领域不符合">领域不符合</option>
         <option value="研究设计不符">研究设计不符</option><option value="非目标语言">非目标语言</option><option value="发表类型不符">发表类型不符</option>
@@ -1232,7 +1237,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       </select>
       <input class="input" id="ftCustomReason" style="max-width:210px" maxlength="2000" placeholder="请输入自定义排除理由" aria-label="请输入自定义排除理由" hidden>
     </div>
-    <small id="ftReasonKeys">Shift+方向键选理由，Shift+Enter 确认排除</small>
+    <small id="ftReasonKeys" hidden>Shift+方向键选理由，Shift+Enter 确认排除</small>
+  </div>
+  </div>
   </div>
 </section>
 
@@ -2313,7 +2320,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <div id="toasts" aria-live="polite" aria-relevant="additions"></div>
 
 <script src="./prisma_citations.js?v=20260929-ui3"></script>
-<script src="./team_roles.js?v=20261012-team1"></script>
+<script src="./team_roles.js?v=20261127-team-owner"></script>
 <script>
 'use strict';
 /* ReviewFlow login citation atlas */
@@ -5968,49 +5975,47 @@ function teamMemberActions(taskId, member, grants, isOwner) {
   const menu = el('div', {id:menuId, class:'team-member-menu', role:'menu',
     'aria-label':T('管理成员 {0}', member.username)});
   menu.hidden = true;
-  if (isOwner) {
-    const owner = el('button', {type:'button', role:'menuitem', text:T('任务属主')});
-    owner.disabled = true; menu.append(owner);
-  } else {
-    const roles = grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role);
-    const change = el('button', {type:'button', role:'menuitem', class:'team-change-role',
-      text:T('更改角色'), 'aria-expanded':'false', 'aria-controls':menuId + '-roles'});
-    const choices = el('div', {id:menuId + '-roles', class:'team-role-options', role:'group', 'aria-label':T('更改角色')});
-    choices.hidden = true;
-    for (const [role, label] of [['coder','筛选与编码员（Coder）'], ['reconciler','裁决员（Adjudicator）']]) {
-      const selected = roles.length === 1 && roles[0] === role;
-      const choice = el('button', {type:'button', role:'menuitemradio', 'data-role':role,
-        'aria-checked':String(selected), text:T(label)});
-      choice.addEventListener('click', () => {
-        closeTeamMemberMenus();
-        if (!selected) changeTeamMemberRole(taskId, member, role);
-      });
-      choices.append(choice);
-    }
-    change.addEventListener('click', () => {
-      choices.hidden = !choices.hidden;
-      change.setAttribute('aria-expanded', String(!choices.hidden));
-      if (!choices.hidden) choices.querySelector('button').focus();
+  const roles = member.roles;
+  const change = el('button', {type:'button', role:'menuitem', class:'team-change-role',
+    text:T('更改角色'), 'aria-expanded':'false', 'aria-controls':menuId + '-roles'});
+  const choices = el('div', {id:menuId + '-roles', class:'team-role-options', role:'group', 'aria-label':T('更改角色')});
+  choices.hidden = true;
+  for (const [role, label] of [['coder','筛选与编码员（Coder）'], ['reconciler','裁决员（Adjudicator）']]) {
+    const selected = roles.length === 1 && roles[0] === role;
+    const choice = el('button', {type:'button', role:'menuitemradio', 'data-role':role,
+      'aria-checked':String(selected), text:T(label)});
+    choice.addEventListener('click', () => {
+      closeTeamMemberMenus();
+      if (!selected) changeTeamMemberRole(taskId, member, role);
     });
-    /* R2：裁决员成员卡加「允许参与筛选」开关（仅属主/can_manage 可见可用）。
-       开关状态来自 team-progress 的 screening_enabled；变更走 mutateTeamMember
-       既有并发防护（同一时刻只允许一个成员变更在途）。 */
-    if (roles.includes('reconciler') && !roles.includes('coder')) {
-      const enabled = member.screening_enabled !== false;
-      const toggle = el('button', {type:'button', role:'menuitemcheckbox',
-        class:'team-screening-toggle', 'aria-checked':String(enabled),
-        text:T(enabled ? '允许参与筛选（已开启）' : '允许参与筛选（已关闭）')});
-      toggle.addEventListener('click', () => {
-        closeTeamMemberMenus();
-        setMemberScreening(taskId, member, !enabled);
-      });
-      menu.append(toggle);
-    }
+    choices.append(choice);
+  }
+  change.addEventListener('click', () => {
+    choices.hidden = !choices.hidden;
+    change.setAttribute('aria-expanded', String(!choices.hidden));
+    if (!choices.hidden) choices.querySelector('button').focus();
+  });
+  /* R2：裁决员成员卡加「允许参与筛选」开关（仅属主/can_manage 可见可用）。
+     开关状态来自 team-progress 的 screening_enabled；变更走 mutateTeamMember
+     既有并发防护（同一时刻只允许一个成员变更在途）。 */
+  if (roles.includes('reconciler') && !roles.includes('coder')) {
+    const enabled = member.screening_enabled !== false;
+    const toggle = el('button', {type:'button', role:'menuitemcheckbox',
+      class:'team-screening-toggle', 'aria-checked':String(enabled),
+      text:T(enabled ? '允许参与筛选（已开启）' : '允许参与筛选（已关闭）')});
+    toggle.addEventListener('click', () => {
+      closeTeamMemberMenus();
+      setMemberScreening(taskId, member, !enabled);
+    });
+    menu.append(toggle);
+  }
+  menu.append(change, choices);
+  if (!isOwner) {
     const remove = el('button', {type:'button', role:'menuitem', class:'team-remove', text:T('移除')});
     remove.addEventListener('click', () => {
       closeTeamMemberMenus(); removeTeamMember(taskId, member, grants);
     });
-    menu.append(change, choices, remove);
+    menu.append(remove);
   }
   const visibleItems = () => Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled && !button.closest('[hidden]'));
   trigger.addEventListener('click', () => {
@@ -6125,7 +6130,13 @@ async function refreshTeam() {
     $('#teamInvite').hidden = !data.can_manage;
     $('#teamMessage').textContent = '';
     const list = $('#teamList'); list.textContent = '';
-    for (const member of data.members) {
+    const roster=new Map((data.active_screeners||[]).map(entry=>[entry.user_id,entry]));
+    for (const rawMember of data.members) {
+      const projected=roster.get(rawMember.user_id);
+      const role=projected?.role;
+      const member={...rawMember,
+        roles:role==='coder'||role==='reconciler' ? [role] : [],
+        roleUnconfirmed:!projected && ['unknown','unavailable'].includes(data.active_screeners_status)};
       const count = (stage, label) => el('span', {},
         el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
         el('small', {text: label}));
@@ -6159,18 +6170,9 @@ async function removeTeamMember(taskId, member, grants) {
   }, T('已将 {0} 从任务中移除', member.username));
 }
 async function changeTeamMemberRole(taskId, member, role) {
-  if (teamMutationTaskId || S.task?.task_id !== taskId || member.user_id === S.user?.user_id || !['coder','reconciler'].includes(role)) return;
-  const path = '/api/tasks/' + encodeURIComponent(taskId);
-  await mutateTeamMember(taskId, async () => {
-    const data = await api(path + '/team-progress');
-    const roles = data.grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role);
-    // Grant the chosen role first so switching roles never removes task access.
-    if (!roles.includes(role)) await api(path + '/collaboration/roles', {
-      method:'POST', body:{user_id:member.user_id, role}});
-    for (const oldRole of roles.filter(value => value !== role)) {
-      await api(path + '/collaboration/roles/' + encodeURIComponent(member.user_id) + '/' + oldRole, {method:'DELETE'});
-    }
-  }, T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
+  if (teamMutationTaskId || S.task?.task_id !== taskId || !['coder','reconciler'].includes(role)) return;
+  const path = '/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/business-role/' + encodeURIComponent(member.user_id);
+  await mutateTeamMember(taskId, () => api(path, {method:'PUT', body:{business_role:role}}), T('已将 {0} 的角色更改为 {1}', member.username, T(role === 'coder' ? '筛选与编码员（Coder）' : '裁决员（Adjudicator）')));
 }
 async function setMemberScreening(taskId, member, enabled) {
   /* R2：属主按成员开关裁决员的初筛/复筛参与权；与角色变更共用
@@ -6955,21 +6957,29 @@ function nzArticle(a) {
   a.year = (a.year === null || a.year === undefined) ? null : a.year;
   return a;
 }
-async function browseScreen(delta) {
-  if (screenSaving || !await WorkflowControls.guard()) return;
-  const index = Math.min(S.articles.length-1, Math.max(0,S.scrIdx+delta));
-  const article=S.articles[index]; if(!article) return;
-  clearScreenAnimation(); S.scrIdx=index; S.screenEditingKey=article.zotero_key; await renderScreen();
+async function openReadingArticle(stage, key) {
+  const scope=workspacePositionKey(stage), screen=stage==='screen';
+  if (S.page!==stage || (screen && screenSaving) || !await WorkflowControls.guard()) return false;
+  if (S.page!==stage || scope!==workspacePositionKey(stage) ||
+      (screen ? S.screenLoadedTask : S.fulltextLoadedTask)!==S.task?.task_id) return false;
+  const queue=screen ? S.articles : S.ftQueue;
+  const index=queue.findIndex(article=>article.zotero_key===key);
+  if (index<0) return false;
+  if (screen) {
+    clearScreenAnimation(); S.scrIdx=index; S.screenEditingKey=key;
+    await renderScreen();
+  } else {
+    S.ftIdx=index;
+    await renderFtDoc();
+    if (S.page===stage && scope===workspacePositionKey(stage) && curFt()?.zotero_key===key) await openFtPdf();
+  }
+  return S.page===stage && scope===workspacePositionKey(stage);
 }
-$('#scrBrowsePrev').addEventListener('click',()=>browseScreen(-1));
-$('#scrBrowseNext').addEventListener('click',()=>browseScreen(1));
 function nextUndecided() {
   return S.articles.findIndex(article => !article.completed && !S.decisions[article.zotero_key]);
 }
 function renderScreenHist() {
   const box = $('#scrHist');
-  $('#scrBrowsePrev').disabled = S.scrIdx <= 0;
-  $('#scrBrowseNext').disabled = S.scrIdx < 0 || S.scrIdx >= S.articles.length-1;
   box.textContent = '';
   const history = [], counts = {include:0, exclude:0};
   S.articles.forEach((a, i) => {
@@ -7045,6 +7055,7 @@ async function renderScreen() {
   $('#scrPos').textContent = '#' + (i < 0 ? S.articles.length : i + 1) + ' / ' + S.articles.length;
   const body = $('#scrBody');
   const screenLoadTicket = ++screenRenderVersion;
+  window.RFReadingWorkspace?.sync('screen');
   const screeningNotice = screeningParticipationNotice();
   if (i < 0) {
     body.replaceChildren();
@@ -7086,7 +7097,7 @@ async function renderScreen() {
   const aiOn = S.al.mode === 'ai' && S.al.available;
   const score = aiOn ? S.al.scores[r.zotero_key] : null;
   $('#scrCard').classList.toggle('ai-active', aiOn);
-  const reason = el('select', { class: 'input', id: 'excReason', style: 'max-width:210px', 'aria-describedby':'excReasonKeys' },
+  const reason = el('select', { class: 'input', id: 'excReason', style: 'max-width:210px', title:T('workflow.reason_shortcuts'), 'aria-describedby':'excReasonKeys' },
     el('option', { value: '', text: T('— 排除理由（必选）—') }),
     ['人群不符', '干预不符', '主题不符合', '领域不符合', '研究设计不符', '非目标语言', '发表类型不符', '重复文献', '结局指标不符', '非实证研究']
       .map(o => el('option', { value: o, text: T(o) })),
@@ -7114,15 +7125,16 @@ async function renderScreen() {
        filter 剔除），模块加载但分类不可用时自行移除节点。 */
     window.StudyDesignBadge ? StudyDesignBadge.badge(r) : null,
     el('div', { class: 'absbox', text: nz(r.abstract) ? T('摘要：') + nz(r.abstract) : T('（无摘要）') }),
-    el('div', { class: 'row scr-decisions', style: 'margin-bottom:0' },
+    el('div', { class: 'row scr-decisions rf-screening-decisions', style: 'margin-bottom:0' },
       el('button', { class: 'btn b-inc', id: 'btnInc', text: '1 纳入', onclick: () => screenDecide('include') }),
       el('button', { class:'btn b-out', id:'btnSkip', type:'button', 'aria-keyshortcuts':'2', text:T('workflow.skip_shortcut'), onclick:() => skipFormalScreening('screen') }),
       el('button', { class: 'btn b-exc', id: 'btnExc', text: '3 排除', onclick: () => screenDecide('exclude') }),
       reason, customReason),
-    el('small', {id:'excReasonKeys', text:T('workflow.reason_shortcuts')})
+    el('small', {id:'excReasonKeys', hidden:'', text:T('workflow.reason_shortcuts')})
   ].filter(x => x !== null && x !== undefined));
   window.RFKeywordHighlight?.show(r, {title:body.querySelector('.scr-title-text'), abstract:body.querySelector('.absbox')});
   WorkflowControls.decorateStage('screen');
+  window.RFReadingWorkspace?.mountScreenNote(body.querySelector('.scr-decisions'));
   const saved = WorkflowControls.activeItem('screen')?.saved;
   if (saved && S.screenEditingKey === r.zotero_key) window.WorkspaceUndo?.restoreReason(reason, customReason, saved.exclusion_reason || saved.reason || '');
   /* F22（r10-u1）：理由下拉的「沿用上次」默认值、最近使用分组与 >8 条时的
@@ -7141,9 +7153,11 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   const ticket = ++screenRequestVersion, taskId = S.task?.task_id, screener = S.screener;
   clearScreenAnimation();
-  const reopenKey = startPending ? null : S.screenEditingKey || workspacePositions.get(workspacePositionKey('screen'))?.key;
+  const reopenKey = startPending ? null : S.screenEditingKey || workspacePositions.get(workspacePositionKey('screen'))?.key ||
+    window.RFReadingWorkspace?.lastPosition('screen');
   S.screenEditingKey = null;
   S.screenLoadedTask = null;
+  window.RFReadingWorkspace?.sync('screen');
   const body = $('#scrBody');
   body.textContent = '';
   if (!S.task) { body.append(el('div', { class: 'hint', text: T('请先在首页选择或创建任务。') })); return; }
@@ -7306,8 +7320,10 @@ async function loadFulltext({startPending = false} = {}) {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   const version = S.taskVersion, screener = S.screener, ticket = ++fulltextLoadVersion;
   const positionScope = workspacePositionKey('fulltext');
-  const reopenKey = startPending ? null : (S.fulltextPositionScope === positionScope && S.fulltextLoadedTask === S.task?.task_id ? S.ftQueue[S.ftIdx]?.zotero_key : null) || workspacePositions.get(positionScope)?.key;
+  const reopenKey = startPending ? null : (S.fulltextPositionScope === positionScope && S.fulltextLoadedTask === S.task?.task_id ? S.ftQueue[S.ftIdx]?.zotero_key : null) || workspacePositions.get(positionScope)?.key ||
+    window.RFReadingWorkspace?.lastPosition('fulltext');
   S.fulltextLoadedTask = null;
+  window.RFReadingWorkspace?.sync('fulltext');
   S.ftUndoSaved = null;
   const empty = $('#pdfEmptyText');
   if (!S.task) { empty.textContent = T('请先在首页选择任务'); return; }
@@ -7320,6 +7336,9 @@ async function loadFulltext({startPending = false} = {}) {
     S.fulltextPositionScope = positionScope;
     S.ftDec = {};
     for (const r of dd.decisions) S.ftDec[r.zotero_key] = r.decision;
+    const pendingKeys=S.ftQueue.filter(article=>!article.completed&&!S.ftDec[article.zotero_key]).map(article=>article.zotero_key);
+    const skipped=Number(d.skipped_pending)||0;
+    S.ftSkippedKeys=new Set(skipped ? pendingKeys.slice(-skipped) : []);
     S.fulltextLoadedTask = S.task.task_id;
     window.WorkspaceUndo?.sync();
     const reopened = S.ftQueue.findIndex(article => article.zotero_key === reopenKey);
@@ -7342,8 +7361,10 @@ S.ftDec = {};
 function curFt() { return S.ftQueue[S.ftIdx] || null; }
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
+  window.RFScreenReason?.resetFilter($('#ftReason'));
   syncScreeningNoticeElement('ftScreeningNotice');
   const cur = curFt();
+  window.RFReadingWorkspace?.sync('fulltext');
   const taskVersion = S.taskVersion, screener = S.screener;
   const reason = $('#ftReason'), customReason = $('#ftCustomReason');
   reasonSlideStart.delete(reason);
@@ -7372,6 +7393,7 @@ async function renderFtDoc() {
   const st = cur ? S.ftDec[cur.zotero_key] : null;
   chip.textContent = st ? T(DEC_LABEL[st]) : T('未决');
   chip.className = 'chip' + (st ? ' c-' + DEC_KEY[st] : '');
+  window.RFReadingWorkspace?.sync('fulltext');
   const list = $('#annList');
   list.textContent = '';
   if (cur) list.append(el('div', { class: 'hint', text: T('正在载入高亮…') }));
@@ -7737,8 +7759,6 @@ async function openFtPdf() {
     if (current()) await loadHighlights();
   }
 }
-$('#ftPrevDoc').addEventListener('click', async () => { if (!await WorkflowControls.guard()) return; if (S.ftQueue.length) { S.ftIdx = (S.ftIdx - 1 + S.ftQueue.length) % S.ftQueue.length; renderFtDoc(); openFtPdf(); } });
-$('#ftNextDoc').addEventListener('click', async () => { if (!await WorkflowControls.guard()) return; if (S.ftQueue.length) { S.ftIdx = (S.ftIdx + 1) % S.ftQueue.length; renderFtDoc(); openFtPdf(); } });
 $('#ftReload').addEventListener('click', () => openFtPdf());
 $('#pdfUploadBtn').addEventListener('click', () => $('#pdfFile').click());
 $('#pdfFile').addEventListener('change', async e => {
@@ -9355,6 +9375,66 @@ $('#cbNext').addEventListener('click', async () => { if (!await WorkflowControls
 $('#cbSave').addEventListener('click', () => WorkflowEvidence.save());
 
 /* ---------- 全局键盘快捷键 ---------- */
+let screenReasonList;
+
+function availableReasonOptions(select) {
+  return [...select.options].filter(option => !option.disabled && !option.hidden && !option.parentElement.hidden);
+}
+
+function showScreenReasonList(select) {
+  const options = availableReasonOptions(select).filter(option => option.value && option.value !== '__save_reason__');
+  if (!options.length) return;
+  const anchor = select.getBoundingClientRect();
+  if (!anchor.width || !anchor.height || anchor.bottom <= 0 || anchor.top >= innerHeight) return;
+  const gap = 8;
+  const above = anchor.top - 2 * gap, below = innerHeight - anchor.bottom - 2 * gap;
+  const openAbove = above >= 240 || above >= below;
+  if (!screenReasonList) {
+    // The native select remains the reason control for focus, pointer and assistive technology.
+    screenReasonList = el('ul', {class:'rf-reason-key-list', 'aria-hidden':'true'});
+    document.body.append(screenReasonList);
+  }
+  const width = Math.min(Math.max(anchor.width, 192), innerWidth - 2 * gap);
+  Object.assign(screenReasonList.style, {
+    left: Math.max(gap, Math.min(anchor.left, innerWidth - width - gap)) + 'px',
+    width: width + 'px',
+    maxHeight: Math.min(240, openAbove ? above : below) + 'px',
+    top: openAbove ? 'auto' : (anchor.bottom + gap) + 'px',
+    bottom: openAbove ? (innerHeight - anchor.top + gap) + 'px' : 'auto'
+  });
+  let selected;
+  screenReasonList.replaceChildren(...options.map(option => {
+    const row = el('li', {text:option.label});
+    if (option.selected) {
+      row.classList.add('is-current');
+      selected = row;
+    }
+    return row;
+  }));
+  if (selected) {
+    const row = selected.getBoundingClientRect(), list = screenReasonList.getBoundingClientRect();
+    if (row.top < list.top) screenReasonList.scrollTop += row.top - list.top - 4;
+    if (row.bottom > list.bottom) screenReasonList.scrollTop += row.bottom - list.bottom + 4;
+  }
+}
+
+function closeScreenReasonList() {
+  screenReasonList?.remove();
+  screenReasonList = null;
+}
+
+document.addEventListener('keyup', event => {
+  if (event.key === 'Shift' && !event.shiftKey) closeScreenReasonList();
+});
+document.addEventListener('focusin', event => {
+  if (event.target.id !== 'excReason') closeScreenReasonList();
+});
+for (const event of ['pointerdown', 'reviewflow:workspace-changed', 'reviewflow:task-context-changed']) {
+  document.addEventListener(event, closeScreenReasonList, true);
+}
+window.addEventListener('blur', closeScreenReasonList);
+window.addEventListener('resize', closeScreenReasonList);
+
 const reasonSlideStart = new WeakMap();
 
 function handleReasonShortcut(event, select, custom, exclude) {
@@ -9367,7 +9447,7 @@ function handleReasonShortcut(event, select, custom, exclude) {
     custom.hidden = select.value !== '__custom__';
     select.focus({preventScroll:true});
   } else if (shiftKey && (code === 'ArrowUp' || code === 'ArrowDown')) {
-    const options = [...select.options].filter(option => !option.disabled && !option.hidden && !option.parentElement.hidden);
+    const options = availableReasonOptions(select);
     const reasons = options.filter(option => option.value && option.value !== '__save_reason__');
     if (!reasons.length) return false;
     if (!reasonSlideStart.has(select)) reasonSlideStart.set(select, select.value);
@@ -9406,8 +9486,15 @@ document.addEventListener('keydown', e => {
   const reasonSelect = tag === 'select' && id === reasonId;
   const customReason = tag === 'input' && id === customId;
   const editable = ['input','textarea','select'].includes(tag) || e.target.isContentEditable;
+  const select = $('#'+reasonId);
+  if (screen && e.key === 'Shift' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      (!editable || reasonSelect) && select && !select.disabled) showScreenReasonList(select);
+  if (screen && (e.code === 'Escape' || e.code === 'Enter' || e.code === 'NumpadEnter')) closeScreenReasonList();
   if ((!editable || reasonSelect || (customReason && e.code === 'Escape')) &&
-      handleReasonShortcut(e, $('#'+reasonId), $('#'+customId), () => decide('exclude'))) return;
+      handleReasonShortcut(e, select, $('#'+customId), () => decide('exclude'))) {
+    if (screen && screenReasonList) showScreenReasonList(select);
+    return;
+  }
   if (customReason) {
     if (e.key === 'Enter' && !e.altKey && !e.repeat) {
       e.preventDefault();
@@ -9418,6 +9505,7 @@ document.addEventListener('keydown', e => {
   if ((editable && !reasonSelect) || e.repeat || !['1','2','3'].includes(e.key)) return;
   if (reasonSelect && e.key === '1' && !(e.ctrlKey || e.metaKey || e.altKey)) return;
   e.preventDefault();
+  if (screen) closeScreenReasonList();
   if (e.key === '2') skipFormalScreening(stage);
   else decide(e.key === '1' ? 'include' : 'exclude');
 });
@@ -10376,6 +10464,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_nnt.js?v=20260929-ui3"></script>
 <link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl-r6">
 <link rel="stylesheet" href="./review_corrections.css?v=20261126-irl-status-r2">
+<link rel="stylesheet" href="./import_library.css?v=20261127-selection">
 <link rel="stylesheet" href="./analysis_study_graph.css?v=20261126-irl-graph">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261126-irl-r6"></script>
@@ -10402,11 +10491,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_locale.js?v=20261126-irl-identity"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_model.js?v=20261028-r7-frontsec1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261126-irl-identity"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261127-import-library"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections_locale.js?v=20261127-irl-cleanup-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_split_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_split.js?v=20261126-split-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261126-irl-report-split-r4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261127-import-library"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261126-shared-history-r3"></script>
@@ -10417,7 +10506,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_profile_selector.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_stop_panel.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_blind_mode.js?v=20261012-home-wording1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=20261127-equal-decisions"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §1.5/§2.5/§3.5；追加式接入，各自独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261110-215-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261110-215-polish1"></script>
@@ -10425,18 +10514,18 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261029-lastfix"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261013-disclosure5"></script>
-<link rel="stylesheet" href="./workflow_controls.css?v=2.1.3">
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261127-reader"></script>
+<link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261126">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261121-216"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261127-source-preference"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_evidence.js?v=20261112-ui-polish"></script>
-<link rel="stylesheet" href="./import_review.css?v=2.1.2.2">
+<link rel="stylesheet" href="./import_review.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261126-shared-history-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261126-irl-corrections-r2"></script>
@@ -10449,11 +10538,13 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261126-irl-identity-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261126-irl-corrections-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261127"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261126-snapshot"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261126-irl-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261121-216"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261127-toolbar-icons"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
@@ -10481,12 +10572,12 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261126-snapshot-r2"></script>
 <link rel="stylesheet" href="./mobile_concept.css?v=20261111-auth-atlas">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261101-r10u3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=20261111-auth-atlas"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=20261127-shared-decision"></script>
 <link rel="stylesheet" href="./mobile_motion.css?v=20261013-motion13">
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261013-svg2-polish1">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=2.1.2.2"></script>
 <link rel="stylesheet" href="import_export_workspace.css?v=2.1.2.2">
-<link rel="stylesheet" href="import_review_refined.css?v=20261126-irl-identity">
+<link rel="stylesheet" href="import_review_refined.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261126-irl-status-r3"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
@@ -10498,7 +10589,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261121-dictionary"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261113-ui-approved2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261127-toolbar-icons"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261127-filters"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-reading-view"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261127-reading-view"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>
@@ -10506,14 +10600,14 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_delete.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./retraction_watch.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=2.1.5"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261126-irl-status"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261127-queue-header"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261122-pdf-recovery"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261126-irl-status"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
-<link rel="stylesheet" href="./theme-suites.css?v=20261113-ui-approved2">
-<link rel="stylesheet" href="./mobile-app-layout.css?v=20261121-216">
+<link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
+<link rel="stylesheet" href="./mobile-app-layout.css?v=20261127-reader-dock">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
 <script src="./typography-settings.js?v=20261121-216"></script>

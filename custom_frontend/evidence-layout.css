@@ -78,11 +78,6 @@ body.rf-layout-preview-compact :is(#pdfPageNum,#cpPageNum) {font-variant-numeric
 body.rf-layout-preview-compact :is(#pdfZoomLevel,#cpZoomLevel) {font-variant-numeric:tabular-nums}
 
 /* The actual decision controls remain one persistent, wrapping action bar. */
-body.rf-layout-preview-compact .rf-fulltext-reader .ft-decide {padding:8px 0 0}
-body.rf-layout-preview-compact .rf-fulltext-reader .ft-decide>.row {flex-wrap:wrap;gap:7px;align-items:center}
-body.rf-layout-preview-compact .rf-fulltext-reader .ft-decide .btn {width:auto;min-height:36px;padding:7px 14px}
-body.rf-layout-preview-compact .rf-fulltext-reader .ft-decide :is(#ftInc,#ftExc) {flex:0 0 auto;min-width:112px}
-body.rf-layout-preview-compact .rf-fulltext-reader #ftReason {flex:1;min-width:200px;width:auto;min-height:36px}
 body.rf-layout-preview-compact .rf-fulltext-reader .wf-custom-reason-row {flex-basis:100%;min-width:0}
 body.rf-layout-preview-compact .rf-fulltext-reader #ftCustomReason {width:100%;min-width:0}
 body.rf-layout-preview-compact .rf-fulltext-reader [data-wf-save-reason-action] {flex:0 0 auto;font-size:12px;padding:6px 9px}
@@ -107,7 +102,6 @@ body.rf-layout-preview-compact .rf-coding-reader #cbSave {min-height:36px}
   body.rf-layout-preview-compact :is(.rf-fulltext-reader,.rf-coding-reader) .rf-document-toolbar .btn,
   body.rf-layout-preview-compact .rf-preview-evidence-menu .btn,
   body.rf-layout-preview-compact :is(.rf-fulltext-reader,.rf-coding-reader)>.wf-queue-tools>.btn,
-  body.rf-layout-preview-compact .rf-fulltext-reader .ft-decide .btn,
   body.rf-layout-preview-compact .rf-coding-reader .rf-coding-savebar .btn {min-height:44px}
 }
 }
