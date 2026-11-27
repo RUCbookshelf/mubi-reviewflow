@@ -515,6 +515,7 @@ const item={article:{zotero_key:'K1'},writable:true,policy_version:4,dimensions:
   evidence:{1:{text:'n',required:false,images}},saved:{1:''}};
 globalThis.WorkflowControls={scope:()=>'u|personal|K1',version:()=>4,refreshing:()=>false,
   renderAllowed:()=>true,settings:()=>({stages:{coding:{mode:'active'}},task_kind:'personal'}),
+  savedWorkChecklist:()=>null,
   item:async()=>JSON.parse(JSON.stringify(item)),queue:async()=>{},guard:async()=>true,
   refresh:async()=>{},updateProgress:async()=>{},errorText:e=>String(e),
   error:e=>out.errors.push(String(e)),reason:r=>String(r)};
@@ -527,6 +528,7 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT,'custom_frontend','workflow_e
 (async()=>{
   const E=globalThis.WorkflowEvidence;
   await E.render();
+  out.firstRenderReady=S.codingFormReady;
   await E.save();
   const clean=out.bodies[0]&&out.bodies[0].evidence['1'];
   out.cleanHasKeep=clean?Object.prototype.hasOwnProperty.call(clean,'keep_image_ids'):'NO-BODY';
@@ -543,6 +545,7 @@ vm.runInThisContext(fs.readFileSync(path.join(ROOT,'custom_frontend','workflow_e
   /* 再走一遍"删光"：不中途保存（保存后 render 会按服务端结果重填），
      连点 Remove image 直到没有按钮，再保存 —— 必须显式下发空列表。 */
   await E.render();
+  out.secondRenderReady=S.codingFormReady;
   let guard=0;
   for(;;){
     const box=byId.cbForms.querySelector('.wf-evidence-images');
@@ -583,26 +586,32 @@ class KeepImageFrontendNails(unittest.TestCase):
         self.assertEqual(0, proc.returncode, proc.stderr[-1500:])
         lines = [line for line in proc.stdout.strip().splitlines() if line.strip()]
         self.assertTrue(lines, proc.stderr[-800:])
-        return json.loads(lines[-1])
+        out = json.loads(lines[-1])
+        self.assertTrue(out['firstRenderReady'], '首次表单加载必须完成')
+        self.assertTrue(out['secondRenderReady'], '重新加载表单必须完成')
+        self.assertEqual(len(out['bodies']), 3, '三次保存必须分别发送请求')
+        return out
 
     def test_unchanged_field_sends_no_keep_list(self):
         out = self._run()
         self.assertEqual([], out['errors'])
-        self.assertFalse(out['cleanHasKeep'],
+        self.assertIs(out['cleanHasKeep'], False,
                          '未删图时不得下发 keep_image_ids（101 张会被 100 上限拒绝）')
 
     def test_after_one_removal_the_exact_list_is_sent(self):
         out = self._run()
         self.assertTrue(out['foundRemove'], '未渲染出 Remove image 按钮')
-        self.assertTrue(out['prunedHasKeep'], '删过图必须下发精确保留集')
+        self.assertIs(out['prunedHasKeep'], True, '删过图必须下发精确保留集')
         self.assertEqual(100, out['prunedKeepLen'])
         self.assertEqual(2, out['prunedFirstId'], '下发的是精确集合（被删的 1 不在其中）')
+        self.assertEqual(list(range(2, 102)), out['bodies'][1]['evidence']['1']['keep_image_ids'])
 
     def test_removing_every_image_sends_an_explicit_empty_list(self):
         """删光必须下发空列表（= 精确集合），不得退回"省略该键=全部保留"。"""
         out = self._run()
-        self.assertTrue(out['emptiedHasKeep'], '删光时必须显式下发 keep_image_ids')
+        self.assertIs(out['emptiedHasKeep'], True, '删光时必须显式下发 keep_image_ids')
         self.assertEqual(0, out['emptiedKeepLen'], '空集必须真的下发，而不是被当成缺省')
+        self.assertEqual([], out['bodies'][2]['evidence']['1']['keep_image_ids'])
 
 
 # ---------------------------------------------------------------------------
