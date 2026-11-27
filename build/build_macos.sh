@@ -230,10 +230,12 @@ fi
 /usr/libexec/PlistBuddy -c "Add :ReviewFlowVersion string $APP_VERSION" "$APP/Contents/Info.plist"
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
-hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DIST/$APP_NAME.dmg"
+DMG="$DIST/$APP_NAME.dmg"
+hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DMG"
+# Verify the image's internal checksum before writing the distribution checksum.
+hdiutil verify "$DMG"
 # F1-12: record the bare artifact name so SHA256SUMS.txt stays portable - the
 # previous absolute-path entry could only be re-verified on the build machine.
 ( cd "$DIST" && shasum -a 256 "$APP_NAME.dmg" > SHA256SUMS.txt )
-# MM9-07 (cont.): verify the finished payload tree against the checked-out
-# sources with the same gate CI runs on the built artifact.
+# MM9-07 (cont.): compare the staged application tree with the checked-out sources.
 "$PY" "$BUILD/verify_release_payload.py" macos
