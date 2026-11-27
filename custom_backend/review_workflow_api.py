@@ -1369,10 +1369,10 @@ class WorkflowRuntime:
         task_id = self.task_lookup(task_id).task_id  # R6-C3：锁键用规范 id
         # 包 L：team 任务走按键 keyed 口径（与 P23 keyed_work_items/coding_result
         # 同一通道）；solo/legacy 分支保持既有 path 口径字节不变。
-        if self.is_team(task_id):
-            return self._team_queue(task_id, user, stage, source_id, order,
-                                    shuffle=shuffle)
         with self.lock(task_id):
+            if self.is_team(task_id):
+                return self._team_queue(task_id, user, stage, source_id, order,
+                                        shuffle=shuffle)
             ctx = self.context(task_id, user)
             self.sync_catalog(ctx)
             rows, saved = self.eligible(ctx, stage)
