@@ -343,6 +343,27 @@ def _key_items(keys, reason='', *, counted=True, kind='report') -> list[dict]:
              'counted': bool(counted)} for key in keys]
 
 
+def _duplicate_records(db_rows, other_rows, root):
+    """Allocate each root once, preferring database/register over other sources.
+
+    Stable ordering makes the selected source-record identities reproducible;
+    the rest are the exact records counted as removed in each branch.
+    """
+    seen = set()
+    result = []
+    for rows in (db_rows, other_rows):
+        duplicates = []
+        for row in sorted(rows, key=lambda r: (str(r.get('created_at') or ''), str(r['id']))):
+            key = root(row['canonical_key'])
+            if key in seen:
+                duplicates.append({'object_kind': 'record', 'object_id': row['id'],
+                                   'reason': 'duplicate_of:' + str(key), 'counted': True})
+            else:
+                seen.add(key)
+        result.append(duplicates)
+    return result
+
+
 def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
                   active_keys, db_keys, other_keys, first, second, sought,
                   included, group_links, archived, not_retrieved,
@@ -350,7 +371,8 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
                   unidentified, staged_records, withdrawn_rows,
                   parsed_rows, parse_failed, parse_failed_complete,
                   retrieval_rows, flow_destination=None,
-                  other_duplicate_count=None, other_dedup_items=None) -> list[dict]:
+                  other_duplicate_count=None, duplicate_items=None,
+                  other_duplicate_items=None) -> list[dict]:
     """由 ``fields`` 的同一批事实逐格派生（值必须与旧字段逐项相同）。
 
     ``fields`` 里的逐来源列表（``identified_rows_db`` 等）的每个 ``n`` 都已按
@@ -396,23 +418,13 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
         items=_record_items(untyped_rows, 'source_type_unknown')))
     # ---- 去重 ----
     duplicates_db = fields['duplicates_removed']
-    duplicate_items = []
-    for row in active:
-        source = catalog.get(row['source_id'], {})
-        if source.get('source_type') not in {'database', 'register'}:
-            continue
-        article = articles.get(row['canonical_key'])
-        if article and article['is_duplicate_of']:
-            duplicate_items.append({'object_kind': 'record', 'object_id': row['id'],
-                                    'reason': 'duplicate_of:' + str(article['is_duplicate_of']),
-                                    'counted': True})
     cells.append(_cell(
         'duplicates_removed.db_registry', duplicates_db,
         'derived' if duplicates_db is not None else 'unavailable',
         certain=duplicates_db is not None,
         issue_codes=[] if duplicates_db is not None else ['provenance_incomplete'],
-        basis='数据库/注册库来源行中命中既有报告的重复行',
-        items=duplicate_items))
+        basis='按报告根键分组，数据库/注册库优先保留一条；其余来源行计为重复',
+        items=duplicate_items or []))
     # D1-83：其他来源分支的去重基数也按「未撤回的识别行」算（与 db 分支同规则）。
     # 旧 ``duplicates_removed.other_sources`` 值恒 ``null``（旧 fields 没有该数），
     # 但为了算术自检可判，格内给出可算值；旧字段保持 ``None`` 不变。
@@ -424,12 +436,8 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
     else:
         cells.append(_cell(
             'duplicates_removed.other_sources', int(other_duplicate_count), 'derived',
-            basis='其他来源分支中命中既有报告的重复行（未撤回的识别行）',
-            items=[{'object_kind': 'record', 'object_id': row['id'],
-                    'reason': 'duplicate_of:' + str(articles.get(row['canonical_key'], {}).get('is_duplicate_of')),
-                    'counted': True}
-                   for row in (other_dedup_items or ())
-                   if articles.get(row['canonical_key'], {}).get('is_duplicate_of')]))
+            basis='按报告根键分组，已被数据库/注册库保留的报告在其他来源计为重复',
+            items=other_duplicate_items or []))
     # ---- 暂存 / 撤回去向（§3.3b）----
     cells.append(_cell(
         'records_staged.pending_activation', int(len(staged_records)), 'derived',
@@ -934,10 +942,12 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                                 and catalog.get(r['source_id'], {}).get('source_type')
                                 not in {'database', 'register'}
                                 and r['id'] in flow['dedup_records']]
-            duplicate_count = len(dedup_base) - len({root(r['canonical_key']) for r in dedup_base}) if complete_provenance and not unidentified else None
-            other_duplicate_count = (len(other_dedup_base)
-                                    - len({root(r['canonical_key']) for r in other_dedup_base})
-                                    if complete_provenance and not unidentified else None)
+            duplicate_items, other_duplicate_items = _duplicate_records(
+                dedup_base, other_dedup_base, root)
+            duplicate_count = len(duplicate_items) if complete_provenance and not unidentified else None
+            other_duplicate_count = len(other_duplicate_items) if complete_provenance and not unidentified else None
+            if duplicate_count is None:
+                duplicate_items, other_duplicate_items = [], []
             # 一份报告可以挂多项研究（B3a 复合键）：必须按 multimap 聚合，
             # 原先的单值 dict 会静默只保留最后一个研究（DESIGN-B3 §A.1 #10）。
             group_links: dict[str, set[str]] = {}
@@ -1096,7 +1106,7 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
         retrieval_rows=retrieval_rows,
         flow_destination=flow['destination'],
         other_duplicate_count=other_duplicate_count,
-        other_dedup_items=other_dedup_base)
+        duplicate_items=duplicate_items, other_duplicate_items=other_duplicate_items)
     # 人工核准：本次请求显式给出的 manual_cells 优先；否则沿用最近一次冻结
     # 里的人工值（可追溯：basis 记录了理由、确认人与所依据的 context_version）。
     if manual_cells is None:
@@ -1150,8 +1160,8 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     # 行被重复计入（既留在去重基数、又进去向格）就破，正是 D1-83 要防的错误。
     flow_check = _flow_arithmetic(
         cells, active_reports=(
-            len({r['canonical_key'] for r in active
-                 if r['canonical_key'] not in archived_owner})
+            len({root(r['canonical_key']) for r in active
+                 if root(r['canonical_key']) not in archived_owner})
             if complete_provenance else None),
         complete_provenance=complete_provenance, unidentified=unidentified)
     payload['flow_arithmetic'] = {'status': flow_check['status'],
