@@ -6352,9 +6352,9 @@ function renderHub() {
             try { await api(taskPath(t), { method: 'PUT', body: { archived: false } }); await loadTasks(); toast('已恢复任务', 'inc'); } catch (e) { toast(e.message, 'warn'); }
             return;
           }
-          if (!await pickTask(t.task_id)) return;
-          await refreshProgress();
-          go('screen');
+          if (!await pickTask(t.task_id, { silent: true }) || S.task?.task_id !== t.task_id) return;
+          void refreshProgress();
+          await go('screen');
         } }),
         el('button', { class: 'btn b-out', text: T('重命名'), onclick: async () => {
           const name = await RFConfirm({title:T('重命名'),message:T('新的任务名称：'), input:true,value:t.name,danger:false});

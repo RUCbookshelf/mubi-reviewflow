@@ -169,3 +169,47 @@ test('bundled font choices resolve to the files recorded in the font manifest', 
     assert.equal(createHash('sha256').update(contents).digest('hex'), entry.sha256, font.id);
   }
 });
+
+
+test('entering a task navigates before its progress request finishes', async () => {
+  const progress = deferred();
+  const task = {task_id:'target', name:'Target task'};
+  const cards = [];
+  const pages = [];
+  const selections = [];
+  let progressRequests = 0;
+  const context = {
+    S:{tasks:[task], task:{task_id:'previous'}},
+    $: selector => selector === '#hubGrid' ? {append:card => cards.push(card)} : {checked:false},
+    el: (tag, attrs, ...children) => ({tag, attrs, children}),
+    T: text => text,
+    formatTaskDate: () => '',
+    pickTask: async (id, options) => {
+      selections.push({id, silent:options?.silent});
+      context.S.task = task;
+      return true;
+    },
+    go: async page => pages.push(page),
+    refreshProgress: () => {
+      progressRequests++;
+      return progress.promise;
+    },
+  };
+  const start = html.indexOf('function renderHub()');
+  const end = html.indexOf('function taskPath', start);
+  vm.runInNewContext(html.slice(start, end), context);
+  context.renderHub();
+  const enter = cards[0].children.at(-1).children[0];
+  const clicked = enter.attrs.onclick();
+  try {
+    await settle();
+    assert.deepEqual(pages.slice(), ['screen'], 'progress may finish after the destination opens');
+    assert.deepEqual(selections, [{id:'target', silent:true}], 'task selection skips its duplicate request');
+    assert.equal(progressRequests, 1, 'the progress summary still starts');
+    await context.go('import');
+  } finally {
+    progress.resolve();
+    await clicked;
+  }
+  assert.deepEqual(pages, ['screen', 'import']);
+});
