@@ -665,6 +665,47 @@ class KeyedTeamViewsBase(unittest.TestCase):
 class EachKeyHasValueOrIssueTests(KeyedTeamViewsBase):
     """用例 1：每请求键恰有 status 或 issue（不交、并集=keys）；链视图同。"""
 
+    def test_batch_and_single_views_agree_when_vote_ledger_row_is_missing(self):
+        task_id = "p09-batch-missing-vote"
+        task_dir = self._init_team_task("batch-missing-vote", task_id)
+        self._grant_member(task_dir, task_id, "alice")
+        self._choice_member(task_dir, task_id, "alice")
+        self._screener_db(task_dir, "owner", articles=("A", "B"))
+        alice_db = self._screener_db(task_dir, "alice", votes1=(
+            ("A", "include", P09_VOTE_UPDATED, P09_VOTE_SCREENED),
+            ("B", "include", P09_VOTE_UPDATED, P09_VOTE_SCREENED)))
+        from contextlib import closing
+        with closing(sqlite3.connect(str(alice_db))) as conn, conn:
+            revision = conn.execute(
+                "SELECT revision FROM team_vote_revisions WHERE stage=? AND item_key=?",
+                ("stage1", "B")).fetchone()[0]
+            conn.execute("DELETE FROM team_vote_revisions WHERE stage=? AND item_key=?",
+                         ("stage1", "B"))
+            conn.execute("UPDATE team_vote_revision_meta SET advances=advances-?", (revision,))
+        collab_path = task_dir / "collaboration.db"
+        self._prepare_f2(collab_path, task_id, "inst-batch-missing")
+        self._prepare_f1(collab_path)
+        runtime = self._make_runtime(task_dir, task_id)
+        with tkr.protected_keyed_read_scope(
+                runtime, self._task_info(task_dir, task_id),
+                {"user_id": USERS["owner"], "username": "owner"},
+                operation=TeamOperation(name="batch-missing", stage="screen"),
+                item_keys=("A", "B")) as scope:
+            batch = tsr.team_stage_view(scope, "stage1", item_keys=("A", "B"))
+            batch_chain = tsr.team_chain_view(scope, "stage2", item_keys=("A", "B"))
+            self.assertEqual(batch.issues["B"].reason, "vote_row_missing")
+            self.assertEqual(batch_chain.issues["B"].reason, "vote_row_missing")
+            self.assertIn("A", batch.statuses)
+            for key in ("A", "B"):
+                single = tsr.team_stage_view(scope, "stage1", item_keys=(key,))
+                single_chain = tsr.team_chain_view(scope, "stage2", item_keys=(key,))
+                for attr in ("statuses", "issues", "completion"):
+                    self.assertEqual(getattr(batch, attr).get(key),
+                                     getattr(single, attr).get(key))
+                for attr in ("chain", "issues", "completion"):
+                    self.assertEqual(getattr(batch_chain, attr).get(key),
+                                     getattr(single_chain, attr).get(key))
+
     def test_each_key_has_value_or_issue(self):
         task_id = "p09-t1-each-key"
         instance = "inst-p09-t1"
