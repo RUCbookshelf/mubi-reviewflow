@@ -698,33 +698,33 @@ class TestPortSelectionAndIdentity:
         assert reopened == [(f"http://127.0.0.1:{first}", first),
                            (f"http://127.0.0.1:{second}", second)], reopened
 
-    def test_wait_and_open_uses_one_deadline_and_needs_identity(self, sandbox):
-        """修前：60 轮 × (1s connect + 1s sleep) = 120s，且 connect 成功就开窗。"""
+    @pytest.mark.parametrize("ready", [False, True])
+    def test_wait_and_open_uses_one_deadline_and_needs_identity(self, sandbox, ready):
+        """只有健康检查和运行实例均通过才打开页面。"""
         launcher = importlib.reload(importlib.import_module("launcher"))
         assert launcher.READY_TIMEOUT == 60.0
 
         clock = {"now": 0.0}
-        sleeps = []
 
         def fake_sleep(seconds):
-            sleeps.append(seconds)
             clock["now"] += seconds
 
+        routes = {"/api/health": (200, {"status": "ok"})}
+        if ready:
+            routes["/api/runtime"] = (200, {"instance_id": "a" * 32})
+        opened = []
         monkeypatch = pytest.MonkeyPatch()
         try:
             monkeypatch.setattr(launcher.time, "monotonic", lambda: clock["now"])
             monkeypatch.setattr(launcher.time, "sleep", fake_sleep)
-            with _StubServer({"/api/health": (200, {"status": "ok"})}) as stranger:
-                opened = []
+            with _StubServer(routes) as server:
                 monkeypatch.setattr(launcher, "open_browser", opened.append)
-                launcher.wait_and_open(f"http://127.0.0.1:{stranger.port}", stranger.port)
+                url = f"http://127.0.0.1:{server.port}"
+                launcher.wait_and_open(url, server.port)
         finally:
             monkeypatch.undo()
-        # 陌生应用不算就绪：必须等满 deadline 才开窗
-        assert clock["now"] >= launcher.READY_TIMEOUT - 1e-9
-        assert clock["now"] <= 2 * launcher.READY_TIMEOUT
-        assert opened == [f"http://127.0.0.1:{stranger.port}"]
-        assert sleeps == [1] * len(sleeps)
+        assert opened == ([url] if ready else [])
+        assert clock["now"] == (0 if ready else launcher.READY_TIMEOUT)
 
 
 # --------------------------------------------------------------------------- #
