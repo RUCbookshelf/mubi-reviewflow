@@ -368,6 +368,30 @@ class PkgITeamQueueTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # L3 solo 零回归：两版 queue() 载荷逐字相等
     # ------------------------------------------------------------------
+    def test_team_queue_holds_task_lock_when_reading_article_keys(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        task = self.task_id["team"]
+        runtime = self._runtime_for(self.rwa)
+        lock = runtime.lock(task)
+        read_rows = runtime.article_rows
+
+        def writer_can_enter():
+            if not lock.acquire(blocking=False):
+                return False
+            lock.release()
+            return True
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            def read_while_writer_waits(*args, **kwargs):
+                self.assertFalse(executor.submit(writer_can_enter).result(timeout=5))
+                return read_rows(*args, **kwargs)
+
+            with mock.patch.object(runtime, "article_rows", side_effect=read_while_writer_waits):
+                body = runtime.queue(task, self._user("pkgld"), "screen")
+            self.assertTrue(executor.submit(writer_can_enter).result(timeout=5))
+        self.assertEqual({row["zotero_key"] for row in body["queue"]}, {KEY_SEALED, KEY_OPEN})
+
     def test_l3_solo_queue_payload_bytes_identical(self):
         task = self.task_id["solo"]
         user = self._user("pkgscolo")
