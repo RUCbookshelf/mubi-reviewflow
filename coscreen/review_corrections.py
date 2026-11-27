@@ -1685,11 +1685,41 @@ def _preview_restore(conn, command, options, task_dir, history_path,
                            {'operation_id': command['scope']['operation_id']})
     restore = json.loads(operation['restore_json'] or '{}')
     occurrences = restore.get('occurrences', [])
+    # A later withdrawal of the same occurrence supersedes this snapshot.  This
+    # also protects operations written before restore consumption was tracked.
+    occurrence_ids = {item['occurrence_id'] for item in occurrences}
+    later = conn.execute(
+        "SELECT restore_json FROM review_correction_operations WHERE rowid > "
+        "(SELECT rowid FROM review_correction_operations WHERE operation_id=?) "
+        "AND kind IN ('withdraw','replace')", (operation['operation_id'],))
+    superseded = set()
+    for row in later:
+        superseded.update(occurrence_ids.intersection(
+            item['occurrence_id'] for item in
+            json.loads(row[0] or '{}').get('occurrences', [])))
+    restorable_items = []
+    blocked_reports = set()
+    records = {}
     for item in occurrences:
         row = conn.execute(
-            'SELECT disposition FROM workflow_import_occurrences WHERE occurrence_id=?',
+            'SELECT disposition,record_id FROM workflow_import_occurrences WHERE occurrence_id=?',
             (item['occurrence_id'],)).fetchone()
-        if row is None:
+        if row:
+            records[item['occurrence_id']] = row[1]
+        if item['occurrence_id'] in superseded:
+            counts['unrestorable'] += 1
+            details.append({'object_kind': 'occurrence', 'object_id': item['occurrence_id'],
+                            'effect': 'requires_review', 'label': 'superseded'})
+            if row:
+                try:
+                    key = _report_of(conn, row[1])
+                except (ValueError, KeyError):
+                    key = None
+                    issues.append(_issue('restore_conflict', 'block',
+                                         operation_id=operation['operation_id']))
+                if key:
+                    blocked_reports.add(key)
+        elif row is None:
             counts['unrestorable'] += 1
             details.append({'object_kind': 'occurrence',
                             'object_id': item['occurrence_id'],
@@ -1700,12 +1730,31 @@ def _preview_restore(conn, command, options, task_dir, history_path,
                             'object_id': item['occurrence_id'],
                             'effect': 'requires_review', 'label': row[0]})
         else:
+            restorable_items.append(item)
             counts['restorable'] += 1
             counts['occurrences'] += 1
             effects.append({'object_kind': 'occurrence',
                             'object_id': item['occurrence_id'],
                             'effect': 'restore', 'label': ''})
-    for report_id in restore.get('archived_reports', []):
+    archived_reports = set()
+    for item in restorable_items:
+        if item.get('prior_disposition') not in ('active', 'confirmed_duplicate'):
+            continue
+        record_id = records.get(item['occurrence_id'])
+        try:
+            key = _report_of(conn, record_id) if record_id else None
+        except (ValueError, KeyError):
+            key = None
+            issues.append(_issue('restore_conflict', 'block',
+                                 operation_id=operation['operation_id']))
+        if key and conn.execute(
+                'SELECT 1 FROM review_correction_report_archive a '
+                'JOIN review_correction_operations op ON op.operation_id=a.operation_id '
+                'JOIN articles art ON art.zotero_key=a.report_id '
+                "WHERE a.report_id=? AND op.kind IN ('withdraw','replace')", (key,)).fetchone():
+            archived_reports.add(key)
+    archived_reports = sorted(archived_reports)
+    for report_id in archived_reports:
         counts['reports_restored'] += 1
         effects.append({'object_kind': 'report', 'object_id': report_id,
                         'effect': 'restore', 'label': ''})
@@ -1714,7 +1763,11 @@ def _preview_restore(conn, command, options, task_dir, history_path,
     # T1-G / D1-82 §4.5 恢复的字段层：对撤回时记下的每一行逐字段判定。当前值
     # 仍等于那次的 ``after`` → 可恢复（恢复成 ``before``）；否则撤回之后又被改
     # 过 → 不恢复，列一行 ``field_changed_since_withdraw``。
-    field_plan = _plan_restore_fields(conn, restore)
+    filtered_restore = dict(restore)
+    filtered_restore['occurrences'] = restorable_items
+    filtered_restore['field_changes'] = [item for item in restore.get('field_changes', [])
+                                         if item.get('report_id') not in blocked_reports]
+    field_plan = _plan_restore_fields(conn, filtered_restore)
     for item in field_plan['effects']:
         # 只进 ``details``（与撤回同口径）：``effects`` 的示例行也从 details
         # 取，重复追加会让预览把同一字段列两遍。
@@ -1731,18 +1784,21 @@ def _preview_restore(conn, command, options, task_dir, history_path,
             'issues': issues,
             'metric_changes': _metric_changes_or_mark(
                 conn, task_dir=task_dir,
-                archive_remove=restore.get('archived_reports') or [],
+                archive_remove=archived_reports,
                 withdrawn_remove=[item['occurrence_id']
                                   for item in restored_occurrences],
                 cell_values=cell_values, issues=issues),
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'scope_batches': sorted({item['batch_id'] for item in occurrences}),
-            'restore': restore,
+            'restore': filtered_restore,
             'restore_of_operation_id': operation['operation_id'],
             'field_changes': field_plan['rows'],
             'field_effects': field_plan['effects'],
             # B3b-2 §3.5：恢复影响到的报告（恢复后它们重新进入活动集合）。
-            'affected_report_ids': sorted(restore.get('archived_reports') or []),
+            'affected_report_ids': sorted(archived_reports),
+            'restorable_archived_reports': archived_reports,
+            'blocked_field_reports': sorted(blocked_reports),
+            'unrestorable_occurrences': counts['unrestorable'],
             'affected_study_ids': []}
 
 
@@ -1838,11 +1894,21 @@ def _apply_restore_fields(conn, plan_data, *, operation_id: str) -> dict:
                 'SELECT record_id FROM workflow_import_occurrences WHERE occurrence_id=?',
                 (item.get('occurrence_id'),)).fetchone()
             if row is not None:
-                record_ids.add(row[0])
+                try:
+                    report_id = _report_of(conn, row[0])
+                except (ValueError, KeyError):
+                    continue
+                if report_id not in (plan_data.get('blocked_field_reports') or []):
+                    record_ids.add(row[0])
         for row in conn.execute(
                 'SELECT DISTINCT record_id FROM workflow_field_provenance '
                 'WHERE flagged_by=?', (source_operation,)):
-            record_ids.add(row[0])
+            try:
+                report_id = _report_of(conn, row[0])
+            except (ValueError, KeyError):
+                continue
+            if report_id not in (plan_data.get('blocked_field_reports') or []):
+                record_ids.add(row[0])
         field_prov.clear_flags(conn, record_ids, source_operation)
     return {'fields_restored': restored, 'field_changes': restored_rows}
 
@@ -3961,7 +4027,8 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
     plan_data = dict(plan_data)
     plan_data['restore'] = restore
     plan_data['restore_of_operation_id'] = plan_data.get('restore_of_operation_id') or ''
-    counts = {'occurrences': 0, 'reports_restored': 0, 'unrestorable': 0}
+    counts = {'occurrences': 0, 'reports_restored': 0,
+              'unrestorable': plan_data.get('unrestorable_occurrences', 0)}
     restored_ids = []
     for item in restore.get('occurrences', []):
         row = conn.execute(
@@ -3986,7 +4053,7 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
                              reason_codes=['restore'], actor_id=actor_id)
         counts['occurrences'] += 1
         restored_ids.append(item['occurrence_id'])
-    for report_id in restore.get('archived_reports', []):
+    for report_id in plan_data.get('restorable_archived_reports', []):
         _unarchive(conn, report_id)
         counts['reports_restored'] += 1
     # T1-G / D1-82 §4.5：恢复字段层（只恢复当前值仍等于撤回后值的字段），并

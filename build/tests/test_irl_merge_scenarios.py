@@ -203,6 +203,96 @@ class WithdrawReimportTests(_Base):
             "SELECT id, state FROM workflow_source_records "
             "WHERE incoming_key=? AND state='withdrawn'", (key,))
 
+    def test_old_restore_cannot_reverse_a_later_withdrawal(self):
+        task, base = self.new_task("irl-old-restore")
+        self.upload(base, "once.ris", ris("JOUR", "Restore history", "Journal R",
+                                        source_key="OLD-RESTORE"))
+        first = self.withdraw_file(base, "once.ris")
+        self.restore(base, first)
+        second = self.withdraw_file(base, "once.ris")
+        preview = self.client.post(
+            base + "/review-corrections/preview", headers=self.headers,
+            json={"kind": "restore", "scope": {"operation_id": first},
+                  "options": {}}).json()
+        self.assertFalse(preview["can_commit"], preview)
+        self.assertEqual(self.client.get(base + "/articles", headers=self.headers)
+                         .json()["articles"], [])
+        self.restore(base, second)
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+
+    def test_restore_earlier_source_unarchives_shared_report(self):
+        task, base = self.new_task("irl-shared-restore")
+        self.upload(base, "a.ris", ris("JOUR", "Shared report", "Journal R",
+                                      doi="10.99999/shared.restore", source_key="SRC-A"))
+        self.upload(base, "b.ris", ris("JOUR", "Shared report", "Journal R",
+                                      doi="10.99999/shared.restore", source_key="SRC-B"))
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+        first = self.withdraw_file(base, "a.ris")
+        second = self.withdraw_file(base, "b.ris")
+        self.assertEqual(self.client.get(base + "/articles", headers=self.headers)
+                         .json()["articles"], [])
+        p = self.client.post(base + "/review-corrections/preview", headers=self.headers,
+                             json={"kind": "restore", "scope": {"operation_id": first},
+                                   "options": {}}).json()
+        receipt = self.client.post(base + "/review-corrections/commit",
+                                   headers={**self.headers, "Idempotency-Key": uuid.uuid4().hex},
+                                   json={"preview_id": p["preview_id"],
+                                         "context_version": p["context_version"]})
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        metrics = self.client.get(base + "/prisma-metrics", headers=self.headers).json()
+        cells = {cell["cell_id"]: cell["value"] for cell in metrics["cells"]}
+        for change in p["metric_changes"]:
+            self.assertEqual(cells[change["cell_id"]], change["after"], change)
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+        self.restore(base, second)
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+
+    def test_restore_keeps_newer_withdrawal_in_partially_overlapping_batch(self):
+        task, base = self.new_task("irl-partial-restore")
+        self.upload(base, "both.ris", ris("JOUR", "Report One", "Journal R", source_key="ONE")
+                    + ris("JOUR", "Report Two", "Journal R", source_key="TWO"))
+        first = self.withdraw_file(base, "both.ris")
+        self.restore(base, first)
+        rows = self.rows(task, "SELECT o.occurrence_id, r.incoming_key FROM "
+                         "workflow_import_occurrences o JOIN workflow_source_records r "
+                         "ON r.id=o.record_id ORDER BY r.incoming_key")
+        command = {"kind": "withdraw", "scope": {"occurrence_ids": [rows[0]["occurrence_id"]]},
+                   "options": {"count_disposition": "import_error_outside_scope"}}
+        p = self.client.post(base + "/review-corrections/preview", headers=self.headers,
+                             json=command).json()
+        result = self.client.post(base + "/review-corrections/commit",
+                                  headers={**self.headers, "Idempotency-Key": uuid.uuid4().hex},
+                                  json={"preview_id": p["preview_id"],
+                                        "context_version": p["context_version"]})
+        self.assertEqual(result.status_code, 200, result.text)
+        # The other source has already been restored, so an old restore has
+        # nothing left to do and must not reactivate the newer withdrawal.
+        p = self.client.post(base + "/review-corrections/preview", headers=self.headers,
+                             json={"kind": "restore", "scope": {"operation_id": first},
+                                   "options": {}}).json()
+        self.assertFalse(p["can_commit"], p)
+        articles = self.client.get(base + "/articles", headers=self.headers).json()["articles"]
+        self.assertEqual([item["zotero_key"] for item in articles], ["TWO"])
+
+    def test_restore_last_withdrawn_shared_source_first(self):
+        task, base = self.new_task("irl-shared-restore-last")
+        self.upload(base, "a.ris", ris("JOUR", "Shared reverse", "Journal R",
+                                      doi="10.99999/shared.reverse", source_key="REV-A"))
+        self.upload(base, "b.ris", ris("JOUR", "Shared reverse", "Journal R",
+                                      doi="10.99999/shared.reverse", source_key="REV-B"))
+        first = self.withdraw_file(base, "a.ris")
+        second = self.withdraw_file(base, "b.ris")
+        self.restore(base, second)
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+        self.restore(base, first)
+        self.assertEqual(len(self.client.get(base + "/articles", headers=self.headers)
+                             .json()["articles"]), 1)
+
     def test_withdrawn_staged_row_survives_both_entries(self):
         task, base = self.new_task("merge-s1-" + uuid.uuid4().hex[:6])
         self.make_protected(base)
