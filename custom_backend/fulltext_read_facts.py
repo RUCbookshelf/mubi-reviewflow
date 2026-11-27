@@ -16,19 +16,22 @@ from coscreen import review_workflow
 _BATCH = 400
 
 
-def _selected_rows(conn: sqlite3.Connection, table: str, key_column: str,
-                   value_column: str, keys: list[str]) -> dict[str, str]:
-    # All identifiers below are constants supplied by this module, never input.
+def _selected_rows(conn: sqlite3.Connection, kind: str, keys: list[str]) -> dict[str, str]:
+    if kind == 'retrieval':
+        table = 'review_report_retrieval'
+        query_prefix = 'SELECT report_id,status FROM review_report_retrieval WHERE report_id IN ('
+    elif kind == 'attachment':
+        table = 'fulltexts'
+        query_prefix = 'SELECT zotero_key,path FROM fulltexts WHERE zotero_key IN ('
+    else:
+        raise ValueError('Unknown full-text fact kind')
     if not review_workflow.has_table(conn, table):
         return {}
     result = {}
     for start in range(0, len(keys), _BATCH):
         batch = keys[start:start + _BATCH]
-        placeholders = ','.join('?' for _ in batch)
-        for key, value in conn.execute(
-            f'SELECT {key_column},{value_column} FROM {table} '
-            f'WHERE {key_column} IN ({placeholders})', batch
-        ):
+        placeholders = ','.join('?' for _ in batch)  # Only question marks; keys are bound.
+        for key, value in conn.execute(query_prefix + placeholders + ')', batch):
             result[str(key)] = value
     return result
 
@@ -69,9 +72,8 @@ def project_fulltext_facts(owner_conn: sqlite3.Connection,
     keys = list(dict.fromkeys(authorized_keys))
     if not keys:
         return {}
-    retrieval = _selected_rows(owner_conn, 'review_report_retrieval',
-                               'report_id', 'status', keys)
-    attachments = (_selected_rows(actor_conn, 'fulltexts', 'zotero_key', 'path', keys)
+    retrieval = _selected_rows(owner_conn, 'retrieval', keys)
+    attachments = (_selected_rows(actor_conn, 'attachment', keys)
                    if actor_conn is not None else {})
     return {key: {'retrieval_state': retrieval.get(key),
                   'attachment_state': (_attachment_state(attachments.get(key), task_root)

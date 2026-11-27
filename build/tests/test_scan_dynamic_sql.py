@@ -161,6 +161,12 @@ SCANNER = _load_scanner()
 #:   的行号可能随后续落地漂移；本钉集按**当前工作树**登记，漂移后照既有
 #:   re-key 流程随正（这两文件当前无白名单条目，若落地后新增命中需另行 triage）。
 EXPECTED_WHITELIST_KEYS = frozenset({
+    # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
+    ("coscreen/included_reports.py", 62),
+    ("coscreen/review_workflow.py", 281),
+    ("custom_backend/fulltext_read_facts.py", 34),
+    ("custom_backend/screening_read_service.py", 78),
+    ("custom_backend/screening_read_service.py", 154),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 352),
@@ -171,11 +177,11 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/db.py", 836),
     ("coscreen/db.py", 1430),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
-    ("coscreen/analysis_storage.py", 617),  # 617 after adding saved-run history.
+    ("coscreen/analysis_storage.py", 618),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 160),
     # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 1871),  # B2 队列归档过滤 + T1-D 归档读失败 503 插入行。
+    ("custom_backend/review_workflow_api.py", 1896),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----

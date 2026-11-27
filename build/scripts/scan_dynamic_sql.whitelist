@@ -6,6 +6,10 @@
 # 对应源码处另有注释；本包新增的 52 条按「不触产品 .py」约束只在此处逐条写
 # 定性依据（源码注释随下次触碰该文件时补记）。
 coscreen/review_workflow.py:281#IN 占位符只生成固定问号，来源键全部使用参数绑定
+coscreen/included_reports.py:62#IN 占位符只生成固定问号，题录键全部使用参数绑定
+custom_backend/fulltext_read_facts.py:34#查询前缀只能从两种固定 SQL 字面量选择，IN 仅生成问号，报告键全部参数绑定
+custom_backend/screening_read_service.py:78#IN 占位符只生成固定问号，报告键全部使用参数绑定
+custom_backend/screening_read_service.py:154#IN 占位符只生成固定问号，题录键全部使用参数绑定
 custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:352#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:388#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>

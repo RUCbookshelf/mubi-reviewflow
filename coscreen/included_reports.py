@@ -58,7 +58,7 @@ def included_report_ids(db: str | Path,
             conn.execute('SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL AND 0')
         for offset in range(0, len(candidates), _IDENTITY_QUERY_BATCH_SIZE):
             batch = candidates[offset:offset + _IDENTITY_QUERY_BATCH_SIZE]
-            placeholders = ','.join('?' for _ in batch)
+            placeholders = ','.join('?' for _ in batch)  # Only question marks; keys are bound.
             active.update(row[0] for row in conn.execute(
                 f'SELECT zotero_key FROM articles WHERE is_duplicate_of IS NULL '
                 f'AND zotero_key IN ({placeholders})', batch))

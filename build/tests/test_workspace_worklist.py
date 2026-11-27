@@ -96,6 +96,19 @@ def test_personal_projection_uses_actor_and_pagination():
         assert filtered["total"] == 1 and filtered["items"][0]["zotero_key"] == "K2"
 
 
+def test_filtered_worklist_without_legacy_image_table():
+    with tempfile.TemporaryDirectory(prefix="rf-worklist-no-images-") as temp:
+        actor = _make_store(Path(temp) / "actor.db", prefix="D")
+        owner = _make_store(Path(temp) / "owner.db", prefix="D")
+        with closing(sqlite3.connect(actor)) as conn, conn:
+            conn.execute("DROP TABLE coding_note_images")
+            conn.execute("INSERT INTO coding_notes VALUES(3,1,'K2','note','now','now')")
+        result = personal_worklist(Runtime(actor, owner), "t", {}, "coding", 0, 10,
+                                   "source-1", "missing_values")
+        assert result["total"] == 1
+        assert result["items"][0]["zotero_key"] == "K2"
+
+
 def test_http_validation_and_projection(monkeypatch):
     from fastapi.testclient import TestClient
     from custom_backend import main

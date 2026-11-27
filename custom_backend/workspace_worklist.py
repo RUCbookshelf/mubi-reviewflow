@@ -34,11 +34,13 @@ def personal_worklist(runtime, task_id, user, workspace, offset, limit, source_i
             with closing(store.connect(ctx.actor_db, read_only=True)) as conn:
                 if store.has_table(conn, "coding_notes"):
                     images = store.has_table(conn, "coding_note_images")
-                    image_check = ("EXISTS(SELECT 1 FROM coding_note_images i WHERE i.note_id=n.id)"
-                                   if images else "0")
-                    for key, text, has_image in conn.execute(
-                            "SELECT n.zotero_key,n.text," + image_check +
-                            " FROM coding_notes n JOIN coding_dimensions d ON d.id=n.dimension_id"):
+                    query = ("SELECT n.zotero_key,n.text,"
+                             "EXISTS(SELECT 1 FROM coding_note_images i WHERE i.note_id=n.id) "
+                             "FROM coding_notes n JOIN coding_dimensions d ON d.id=n.dimension_id"
+                             if images else
+                             "SELECT n.zotero_key,n.text,0 FROM coding_notes n "
+                             "JOIN coding_dimensions d ON d.id=n.dimension_id")
+                    for key, text, has_image in conn.execute(query):
                         if (text or "").strip() or has_image:
                             active_notes.add(key)
         for row in rows:

@@ -74,7 +74,7 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
                 found = set()
                 for start in range(0, len(scoped_keys), 400):
                     batch = scoped_keys[start:start + 400]
-                    marks = ','.join('?' for _ in batch)
+                    marks = ','.join('?' for _ in batch)  # Only question marks; keys are bound.
                     found.update(row[0] for row in conn.execute(
                         f"SELECT report_id FROM review_report_retrieval WHERE status='not_retrieved' AND report_id IN ({marks})", batch))
                 return found
@@ -150,7 +150,7 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                 metadata = {}
                 for start in range(0, len(keys), 400):
                     batch = keys[start:start + 400]
-                    marks = ','.join('?' for _ in batch)
+                    marks = ','.join('?' for _ in batch)  # Only question marks; keys are bound.
                     for row in owner.execute('SELECT zotero_key,title,abstract,authors,journal,year,doi,item_type '
                                              f'FROM articles WHERE zotero_key IN ({marks})', batch):
                         metadata[row['zotero_key']] = dict(row)

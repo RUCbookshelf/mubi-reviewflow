@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_backend.fulltext_read_facts import project_fulltext_facts
+from custom_backend.fulltext_read_facts import _selected_rows, project_fulltext_facts
 
 
 def test_scoped_independent_axes_and_no_path_disclosure(tmp_path):
@@ -47,6 +47,16 @@ def test_batched_keys_and_storage_failure(tmp_path):
     owner.close()
     with pytest.raises(sqlite3.ProgrammingError):
         project_fulltext_facts(owner, actor, ['0'], tmp_path)
+
+
+def test_fixed_query_kinds_and_legacy_missing_tables(tmp_path):
+    with sqlite3.connect(':memory:') as conn:
+        assert _selected_rows(conn, 'retrieval', ['a']) == {}
+        assert _selected_rows(conn, 'attachment', ['a']) == {}
+        with pytest.raises(ValueError, match='Unknown full-text fact kind'):
+            _selected_rows(conn, 'unknown', ['a'])
+        assert project_fulltext_facts(conn, conn, ['a'], tmp_path) == {
+            'a': {'retrieval_state': None, 'attachment_state': 'missing'}}
 
 
 def test_oversized_attachment_is_not_openable(tmp_path, monkeypatch):
