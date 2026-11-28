@@ -55,8 +55,8 @@ WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 #: REL-01b：九处 uses 钉的精确多重集（checkout 在 build/publish 各一；
 #: upload 在 build 与 assemble 各一；download 在 assemble 与 publish 各一）。
 NODE24_PIN_MULTISET = Counter({
-    "actions/checkout@v5": 2,
-    "actions/setup-python@v6": 1,
+    "actions/checkout@v5": 3,
+    "actions/setup-python@v6": 2,
     "r-lib/actions/setup-r@v2": 1,
     "actions/upload-artifact@v6": 2,
     "actions/download-artifact@v7": 2,
@@ -212,12 +212,12 @@ class TestReleaseWorkflowConfigNails:
         doc = _load_workflow()
         uses = Counter(
             step["uses"]
-            for job in ("build", "assemble", "publish")
+            for job in doc["jobs"]
             for step in _job_steps(doc, job)
             if "uses" in step
         )
         assert uses == NODE24_PIN_MULTISET, (
-            "全部九处 uses 钉必须是 node24 原生主版本集合"
+            "全部 uses 钉必须是 node24 原生主版本集合"
             f"（{dict(NODE24_PIN_MULTISET)}）；upload@v5、download@v5/v6 实测"
             "仍 node20，不允许出现"
         )
@@ -229,8 +229,15 @@ class TestReleaseWorkflowConfigNails:
         assert needs in ("assemble", ["assemble"]), (
             "publish 必须依赖 assemble——按名取走已验证的完整资产包"
         )
-        assert jobs["assemble"]["needs"] in ("build", ["build"])
+        assert set(jobs["assemble"]["needs"]) == {"build", "r-reproduction"}
         assert "needs" not in jobs["build"]
+        reproduction = jobs["r-reproduction"]
+        assert reproduction["permissions"] == {"contents": "read"}
+        assert "matrix" not in reproduction.get("strategy", {})
+        assert any(step.get("uses", "").startswith("r-lib/actions/setup-r@")
+                   for step in reproduction["steps"])
+        assert all(not step.get("uses", "").startswith("r-lib/actions/setup-r@")
+                   for step in jobs["build"]["steps"])
         # 分支推送/手动演练必须走到 assemble（无事件门）——产物汇集与校验
         # 前移后，演练链路 build→assemble 全程可复现（REL-02b 验收目标）。
         assert "if" not in jobs["assemble"], (

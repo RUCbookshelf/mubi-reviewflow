@@ -759,7 +759,10 @@ class MM1107BayesianDfCapTests(unittest.TestCase):
                              (1e9, 0.35928725061162303),
                              (3e9, 0.3592872506192819)):
             with self.subTest(df=df):
+                # At the largest df, Linux differs by about 7e-12 in mu.mean.
+                # Keep this bound well below the reference integration precision.
                 assert_numeric_baseline(self._fit(df)["mu"]["mean"], expected,
+                                        rel_tol=1e-10 if df == 3e9 else 1e-11,
                                         path=f"df={df:g} mu.mean（基线合法输入，不得改判拒绝）")
 
     def test_small_df_unchanged(self):

@@ -124,23 +124,12 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Verify versioned application payload
         run: python build/verify_release_payload.py ${{ matrix.command }}
-      # Exercise independent R reproduction on every platform, instead of
-      # depending on whichever R and packages happen to be on the runner.
-      # Provision after packaging so Rtools cannot alter the build toolchain.
-      - uses: r-lib/actions/setup-r@v2
-        with:
-          r-version: release
-          use-public-rspm: true
-      - name: Install R reproduction dependencies
-        shell: Rscript {0}
-        run: |
-          install.packages(c("metafor", "jsonlite"))
-          stopifnot(requireNamespace("metafor", quietly = TRUE),
-                    requireNamespace("jsonlite", quietly = TRUE))
       - name: Run static validators
         shell: bash
         env:
           PYTHONUTF8: "1"
+          # R execution is covered by the separate reproduction job.
+          REVIEWFLOW_RSCRIPT: ${{ runner.temp }}/reviewflow-r-disabled/Rscript
           # r9 系测试的可写根：本地缺省 E:/rf214tmp（本波期 C: 盘满的历史
           # 原因），CI 无 E: 盘——模块级 mkdir 在收集期直接 FileNotFoundError
           # （2026-11-13 windows-x64 实红）。五个 r9 文件统一走此逃生门。
@@ -186,6 +175,38 @@ jobs:
           # of the same run must explicitly overwrite the previous upload.
           overwrite: true
 
+  r-reproduction:
+    name: Verify R reproduction
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.6.1"
+          use-public-rspm: true
+      - name: Install R reproduction dependencies
+        shell: Rscript {0}
+        run: |
+          install.packages("remotes")
+          remotes::install_version("metafor", "5.0-1", upgrade = "never")
+          remotes::install_version("jsonlite", "2.0.0", upgrade = "never")
+          stopifnot(packageVersion("metafor") == "5.0.1",
+                    packageVersion("jsonlite") == "2.0.0")
+      - name: Run exported R scripts against reference results
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check -r build/requirements-test.txt
+          export REVIEWFLOW_RSCRIPT="$(command -v Rscript)"
+          test -x "$REVIEWFLOW_RSCRIPT"
+          python -m pytest -q build/tests/test_irl2_r_reproduction.py build/tests/test_irl2_r_evidence.py build/tests/test_irl2_reproduction_api.py build/tests/test_irl2_acceptance_matrix.py build/tests/test_irl2_reproduction_static_gates.py
+
   assemble:
     name: Assemble and verify release assets
     # REL-02b（2.1.6 Task8 主控裁定）：publish 收口为仅 push 标签事件后，
@@ -193,7 +214,7 @@ jobs:
     # （原 REL-01 验收缺一段）。本作业把产物汇集与校验从 publish 前移为
     # 只读作业：任何触发面（含演练）都全链路复现产物传输、六载荷完整性
     # 与 checksum 校验；publish 只按名取走这份已验证的完整资产包。
-    needs: build
+    needs: [build, r-reproduction]
     runs-on: ubuntu-22.04
     # 只读产物准备：无检出、无写凭据、无仓库写权限。
     permissions:

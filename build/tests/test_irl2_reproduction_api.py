@@ -351,7 +351,7 @@ class ReproductionApiTests(unittest.TestCase):
     # -- complex-run fixtures (真实保存入口，非手拼 JSON) --------------------
     def test_complex_bundle_r_replays_saved_coefficients_and_standard_errors(self):
         rscript = os.environ.get("REVIEWFLOW_RSCRIPT")
-        if not rscript:
+        if not rscript or not Path(rscript).is_file():
             self.skipTest("Set REVIEWFLOW_RSCRIPT with jsonlite and metafor installed")
         task = self._new_task(self.owner, "irl2-complex-r")
         path = self._seed(task, self.owner)["path"]

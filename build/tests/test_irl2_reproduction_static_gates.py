@@ -352,8 +352,8 @@ def _find_rscript() -> str | None:
     import shutil
 
     configured = os.environ.get("REVIEWFLOW_RSCRIPT")
-    if configured and Path(configured).is_file():
-        return configured
+    if configured is not None:
+        return configured if configured and Path(configured).is_file() else None
     found = shutil.which("Rscript")
     if found:
         return found

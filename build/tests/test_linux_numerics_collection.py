@@ -52,7 +52,7 @@ def test_linux_build_uses_exact_exclusions_and_existing_pandas_hook():
     script = (ROOT / "build" / "build_linux.sh").read_text(encoding="utf-8")
     assert '"$PY" "$BUILD/pandas_collect/numerics_test_exclusions.py"' in script
     assert 'numerics_exclude_args+=(--exclude-module "$module")' in script
-    assert '--hidden-import reviewflow_numerics_collection "${numerics_exclude_args[@]}"' in script
+    assert '--hidden-import reviewflow_numerics_collection ${numerics_exclude_args[@]+"${numerics_exclude_args[@]}"}' in script
     assert '--hidden-import reviewflow_pandas_collection --exclude-module pandas.tests' in script
     assert '--hidden-import pandas.plotting._matplotlib --collect-data babel' in script
     assert (COLLECT / "reviewflow_numerics_collection.py").is_file()
