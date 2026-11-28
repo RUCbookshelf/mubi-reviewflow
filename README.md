@@ -6,14 +6,18 @@
   <p><a href="https://github.com/RUCbookshelf/mubi-reviewflow">GitHub</a> · <a href="https://github.com/RUCbookshelf/mubi-reviewflow/releases">Releases</a> · <a href="CHANGELOG.md">更新日志 / Changelog</a> · <a href="https://github.com/RUCbookshelf/mubi-reviewflow/issues">Issues</a></p>
 </div>
 
-**2.1.5:** [下载 / Downloads](https://github.com/RUCbookshelf/mubi-reviewflow/releases/tag/v2.1.5) · [更新日志 / Changelog](CHANGELOG.md)
+**v2.1.6** · [下载 / Downloads](https://github.com/RUCbookshelf/mubi-reviewflow/releases/tag/v2.1.6) · [更新日志 / Changelog](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/CHANGELOG.md)
 
-2.1.5 使用引导：[导入文献](docs/IMPORT_LITERATURE_USER_GUIDE.zh-CN.md) · [报告关联与证据](docs/REPORT_LINKS_AND_EVIDENCE.zh-CN.md)。机器学习设置及排序更新间隔按成员保存。
+v2.1.6 安装包覆盖 Windows x64、macOS Apple Silicon（arm64）和 Linux x86_64。发布页附各平台的构建清单与 `SHA256SUMS.txt`。从源码使用同一版本时，请检出 `v2.1.6` 标签。
+
+[导入文献](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/IMPORT_LITERATURE_USER_GUIDE.zh-CN.md) · [报告关联与证据](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/REPORT_LINKS_AND_EVIDENCE.zh-CN.md) · [主动学习、中文特征与停止规则](#主动学习排序与中文特征) · [Screening methods and exports](#active-learning-and-chinese-text-features)
 
 ## 中文
 
 木笔 ReviewFlow 将文献导入、筛选、编码、数据分析与研究过程记录放在同一个工作台中，避免来回调动软件。
 个人可以在本机离线使用；团队可以部署到服务器，共享任务文献和进度，同时独立保存各自的筛选决定。
+
+v2.1.6 支持导入身份核验、按来源撤回与恢复、同一研究多份报告关联，以及初筛与复筛的组合筛选和个人笔记。分析页可导出 R 复算脚本与数据，检索质检可用基准集评估检索词。
 
 应用采用 FastAPI 后端、浏览器前端和 Python 计算模块。桌面安装包包含 Python 与运行依赖，通过浏览器打开界面；使用者无需自行配置 Python 或 WSL。您可以直接前往Releases下载Linux、Windows、macOS对应安装包进行体验。
 
@@ -24,9 +28,9 @@
 | 功能 | 内容 |
 | --- | --- |
 | 文献导入 | RIS 导入、重复记录处理、导入历史与原始数据追溯 |
-| 文献筛选 | 标题/摘要初筛、PDF 全文复筛、常用与自定义排除理由 |
-| 机器学习排序 | 辅助安排阅读顺序；纳入、需复核和排除由用户决定 |
-| 停止规则与召回证书 | 检查点随机抽验＋超几何上界，给出可核查的停止建议；界面明示置信度并非固定 95% |
+| 文献筛选 | 标题/摘要初筛、PDF 全文复筛、常用与自定义排除理由，正式决定由筛选员保存 |
+| 主动学习排序 | 基于已保存决定训练朴素贝叶斯或线性 SVM，用稀疏 TF-IDF 对待筛题录排序，支持中英混排 |
+| 停止规则与召回证书 | 在预设检查点随机抽验，以超几何分布评估指定召回目标，置信度随抽验条件而变 |
 | 数据提取与编码 | 提取研究信息、记录编码内容与全文依据 |
 | AI 抽取建议（BYOK） | 可选的编码辅助，默认关闭：成员自带钥匙或任务共享钥匙双模式（兼容 OpenAI 协议端点，支持本地 Ollama 零出网）；建议附服务端核验的原文引文可溯源（正文来源附页码、摘要来源标注摘要），采纳逐条人工确认；决策可导出审计 CSV 并生成 Methods 报告段落 |
 | 数据分析 | 效应量计算、固定与随机效应合并、异质性、亚组、Meta 回归、敏感性与小研究效应分析 |
@@ -41,7 +45,7 @@
 
 ### 流程控制与研究依据
 
-- **首页与设置：** 六个标签页集中管理概览、任务与团队、筛选设置、机器学习、数据提取与编码、外观与存储。初筛顺序可选导入、机器学习或随机；随机顺序按用户、任务与来源范围保存。
+- **首页与设置：** 可管理任务与团队、筛选、机器学习、编码证据及外观与存储。初筛支持导入顺序、机器学习顺序和随机顺序。随机顺序按用户、任务与来源范围保存。
 - **导入来源与去重：** 来源名称直接使用导入文件的完整文件名（例如 `01-Wiley.ris`），不再从 RIS 数据库元数据推断。精确匹配与待人工核验的标题/模糊候选分开处理。按来源筛选或编码时，多来源文献在总体队列中只出现一次。
 - **保护既有工作：** 已有保存决定或编码后，追加导入的新记录先暂存，负责人核验重复及元数据差异后激活；保留既有标识、决定与证据。
 - **筛选决定与原因：** 初筛、全文筛选分别保存常用排除原因。正式两阶段（初筛与复筛）全程二选一（纳入/排除）；「暂不确定」只保留在筛选训练中，正式筛选保存时会收到结构化拒绝（`maybe_disabled`）。初筛纳入的文献进入复筛。
@@ -50,9 +54,42 @@
 - **团队管理：** 在同一区域管理成员与进度、阶段来源权限、筛选选项及导入来源。任务负责人、筛选与编码员、裁决员有角色标识与成员操作菜单；负责人可为各阶段设置全部来源、指定来源或暂停，成员列表及任务变更自动刷新。
 - **PRISMA：** 保留独立手动填数与选择性导入任务指标，支持更新综述和其他来源分支及指标依据 CSV。未知数值需要确认；研究数与报告数独立，“每份报告对应一项研究”须主动选择。
 
+### 主动学习排序与中文特征
+
+在「首页与设置 → 机器学习」选择模型预设、查询策略与更新间隔，再在初筛的「筛选顺序」开启机器学习排序。算法在运行 ReviewFlow 的本机或团队服务器上训练，不需要模型服务、API 密钥或外部推理。模型拼接**标题、摘要、作者、期刊**作为文本输入，以当前筛选员已保存的纳入（`1`）和排除（`0`）决定作为训练标签，对剩余候选打分。跳过以及旧库中的 `maybe` 不算训练标签。至少需要 **5 条**有效标签。SVM 有待排候选时还需要两类各至少一条。单类下朴素贝叶斯可返回常数分，直到出现另一类标签才有能力区分候选。
+
+| 预设 | 分类器 | 特征与样本权重 |
+| --- | --- | --- |
+| 经典 `legacy` | 多项式朴素贝叶斯（`alpha=1.0`） | 基础词元、原始词频、`max_df=1.0`。不加权，兼容空预设和旧任务 |
+| 优化 `tuned` | 多项式朴素贝叶斯（`alpha=3.822`） | 基础词元与相邻词元二元组、对数词频、`max_df=0.95`、类别权重 |
+| SVM `svm` | scikit-learn `LinearSVC`（`C=0.11`、squared hinge） | 与 `tuned` 同一特征参数与样本权重，使用 CSR 稀疏矩阵 |
+| 中文优化 `cjk` | 同 `svm` | 与 `svm` 的运行行为相同，保留名称以读取既有任务配置 |
+
+两类标签都存在时，每条纳入的初始权重为 `1`，每条排除为 `n_include / (9.8 × n_exclude)`。两类总样本权重之比为 9.8∶1，再把权重总和归一到训练样本数。SVM 将间隔分数经 sigmoid 映射到 0–1，供排序使用。分数未经概率校准，不能据此自动排除或估算召回率。预设的历史验证条件和结果见[模拟验证报告](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/methodology/results/al_upgrade_verification/REPORT.md)。
+
+**中文处理。** 所有预设默认使用同一支持中英混排的分词器。先做 Unicode NFC 规范化和小写转换，删除标点与符号，按空白和 CJK/非 CJK 交界切分。连续汉字段以滑窗提取重叠的字符二元组，例如「系统综述」形成「系统」「统综」「综述」，单字独立成词元。汉字会阻断跨段的英文词二元组。非 CJK 路径保留字母和数字，剔除内置的小型英文停用词表，保留非停用词及相邻的非停用词组合（如 `systematic_review`）。这一处理无需中文词典、分词模型或语种设置。它使用字形，而非词义，简繁写法没有专门归并，翻译等价也不会自动共享特征。[分词与向量器源码](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/al/features.py)
+
+**稀疏 TF-IDF。** 每轮仅用已标注题录拟合按字典序排列的词表和文档频数。经典模式用原始词频 `count`，其余预设用 `1 + ln(count)`，并过滤出现在超过 95% 训练题录中的特征。设 `n` 为训练题录数、`df` 为含该特征的训练题录数，则 `IDF = ln((1+n)/(1+df)) + 1`。每份题录的 TF×IDF 向量按 L2 归一化，预测时忽略词表外词元。只有在所用预设开启额外 n-gram 时，才在已有词元序列上再拼相邻词元。
+
+**查询策略。** `max`（默认）按分数降序，`uncertainty` 按 `abs(score−0.5)` 升序，二者同分保持基准顺序。`mixed` 从降序开始，以种子驱动的 5% 逐位置抽取概率交换随机候选，保持候选集合不变。默认种子为 `42`。另有不依赖人工标签的 `cluster`，按标题和摘要的词法相似度相邻排列，API 分数为 `null`。预设与更新间隔按成员、任务保存。系统默认每 **20 篇**发生变更的决定重排（可设 **1–1000**），每个决定仍即时保存。[策略代码](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/al/strategies.py) · [主题聚类说明](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/TOPIC_CLUSTER_ORDER.md)
+
 ### 召回证书与停止规则
 
-筛选何时可以安全停止？木笔 ReviewFlow 用显式统计证书回答：到达检查点（已筛 50%/70%/85%/95%）时，从未筛池随机抽取 30%（面板可一键随机置顶待判读）并由人工判读；抽验量足且未发现新的相关文献时，声明“总召回 ≥95%（容许剩余相关不超过 k 条）”。该声明的置信度在数学上按**超几何上界**随已发现相关数与抽验量逐次计算（筛选早期可能远低于 95%，绝不虚标）；界面明示“并非固定 95%”，当前暂不显示具体数值（精确数值表见方法学报告）；“连续排除 N 条”类规则经仿真证明不能承载安全职责，已降级为默认关闭的进度提示。停止始终是研究者的决定，证书只是可核查的建议。方法学推导、90 场验证批原始数据与边界披露（序贯 α 校正目前仅在理论层，产品判定为单次抽样的零相关检查）见[召回证书方法学报告](docs/methodology/recall_certificate.md)。
+初筛「停止建议」使用该筛选员的任务进度。达到 **50%、70%、85%、95%** 已筛比例时，界面可以随机选取未判读题录置顶，再由筛选员逐条判读。统计模型设抽样前未筛池大小为 `N`，已发现相关数为 `F`，目标召回为 `R = 0.95`。名义抽验量为 `m = ceil(0.30 × N)`，容许剩余相关数为 `k = floor(F × (1−R) / R)`。开始前应确认抽验覆盖的候选池与进度口径一致，尤其是限定来源的任务。
+
+实际完成足量随机抽验且新纳入为 0 时，对最小违例（池内有 `k+1` 条相关）计算零命中的概率，即 `choose(N−k−1, m) / choose(N, m)`。单次检查的置信度是 1 减去该概率。比如 `N=100、m=30` 且 `k=0` 时，置信度仅为 **30%**。95% 指召回目标，界面说明置信度并非固定 95%，暂不显示具体数值。发现新的相关题录时应继续筛选。重复检查暂无序贯 α 校正，多个检查点的结果不能当作同一个整体置信水平解释。
+
+抽验及其结果由浏览器保存。界面提供停止参考，由研究者决定是否停止。「连续排除 N 条」默认关闭，启用时仅提示进度，不提供召回或置信度依据。[召回证书方法学与验证数据](docs/methodology/recall_certificate.md)
+
+### 排序日志与导出
+
+| 需要留存的材料 | v2.1.6 的获取方式与范围 |
+| --- | --- |
+| 当前排序快照 | 用登录账号请求 `GET /api/tasks/{task_id}/al/rank`，将返回的 JSON 保存到研究材料。数组 `order` 的顺序就是该次响应的名次，每项含 `zotero_key` 与 `score`。同时返回 `strategy`、`seed`、`n_labeled`、`min_labeled`、`reorder_interval` 等。另存 `GET /al/profiles` 与 `GET /al/settings`（均使用同一任务 API 前缀）可以保留当时的模型预设及设置 |
+| 人工筛选决定和变更 | 「导出结果」提供初筛决定 CSV，「轨迹」可导出筛选、编码等已记录的操作。两类文件用于核对人工判断历程，不含每轮机器学习的候选名次和分数 |
+| 历史重排批次 | SQLite 库层提供 `rankings` 表以及按候选写入批次的函数，可记录时间、策略、种子、标签数、模型元数据、文献键、从 0 开始的位置和分数。v2.1.6 桌面界面的重排请求只返回当前排序，不调用该写入路径，也没有历史排序 CSV/ZIP 的内置下载入口。需逐轮留档时，应在当轮保存 API 响应 |
+
+为便于复核，可把排序快照、导出时间、ReviewFlow 版本、筛选员及来源范围与同一时点的筛选决定和题录保存到同一研究档案。重新请求接口会用当前标签计算，因此留档时应保存当轮响应。还原浏览器里实际呈现的阅读顺序，还需保留当时的来源筛选和排序覆盖（如抽验置顶）。[筛选排序 API](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/API_REFERENCE.md#active-learning-al-ranking) · [SQLite 批次实现](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/db.py#L2316)
 
 ### 统计方法验证
 
@@ -71,7 +108,7 @@
 准备 Python 3.12 和 Git。Linux 的 SVG 渲染需要系统 Cairo 库；Ubuntu 可先安装 `python3-venv`、`libcairo2`。随后运行：
 
 ```bash
-git clone https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -147,6 +184,8 @@ python -m pytest build/tests -q
 
 ReviewFlow is a workspace for systematic reviews and meta-analysis, covering reference import, screening, coding, analysis and records of the research process. Individuals can work locally offline. Teams can deploy it on a server to share references and progress while keeping each reviewer's decisions separate.
 
+v2.1.6 adds import identity review, source withdrawal and restoration, links between reports of the same study, and combined filters and personal notes in both screening stages. It can also export R reproduction scripts and data, and evaluate search terms against a reference set.
+
 The application uses FastAPI, a browser interface and Python calculation modules. Desktop packages bundle Python and runtime dependencies; users do not need to install Python or WSL. The [Releases](https://github.com/RUCbookshelf/mubi-reviewflow/releases) page lists the current version and available desktop installers.
 
 This page describes the product; per-version changes live in the [Changelog](CHANGELOG.md) (Chinese and English).
@@ -155,8 +194,8 @@ This page describes the product; per-version changes live in the [Changelog](CHA
 
 - **Reference import:** RIS files, duplicate handling, import history and original import data.
 - **Screening:** title/abstract and PDF full-text screening, with standard or custom exclusion reasons.
-- **Machine Learning:** assistance with reading order; inclusion, uncertainty and exclusion remain user decisions.
-- **Stopping rules and recall certificate:** checkpoint random sampling with a hypergeometric upper bound gives an auditable stop suggestion; the interface states the confidence is not a fixed 95%. Methodology and raw data: [recall certificate report](docs/methodology/recall_certificate.md).
+- **Active learning:** a naïve Bayes or linear SVM model uses sparse TF-IDF features to prioritize pending records. The reviewer saves each screening decision.
+- **Stopping rules and recall certificate:** random sampling at screening checkpoints supports a specified recall target, with a confidence level that varies with the sample and the number of relevant records found.
 - **Data extraction & coding:** study information extraction and supporting full-text evidence.
 - **AI extraction suggestions (BYOK):** optional coding assistance, off by default; bring your own key or use a task-shared key (OpenAI-compatible endpoints, local Ollama supported for zero outbound traffic); every suggestion carries a server-verified source quote for tracing (full-text quotes carry page numbers; abstract-sourced quotes are labelled as such), adoption is confirmed item by item, and decisions support audit CSV export and Methods report generation.
 - **Analysis:** effect sizes, fixed and random effects, heterogeneity, subgroups, meta-regression, sensitivity and small-study effects.
@@ -171,7 +210,7 @@ Implementation does not establish validation for every study design. Consult the
 
 ### Workflow controls and research evidence
 
-- **Home & Settings:** six tabs organize Overview, Tasks & team, Screening settings, Machine Learning, Data extraction & coding, and Appearance & storage. Initial-screening order offers Import / Machine Learning / Random; random order persists per user, task and source scope.
+- **Home & Settings:** manage tasks, teams, screening, machine learning, coding evidence, appearance and storage. Initial-screening order offers Import, Machine Learning and Random. Random order persists per user, task and source scope.
 - **Sources and deduplication:** Source names use the complete imported filename (for example, `01-Wiley.ris`), without inferring names from RIS database metadata. Exact matches are separate from title/fuzzy candidates requiring human review. Multi-source articles appear once in the overall queue when screening or coding by source.
 - **Protect existing work:** once decisions or coding have been saved, additional new records are staged for owner review of duplicates and metadata differences before activation. Existing identities, decisions and evidence are retained.
 - **Decisions and reasons:** save reusable exclusion reasons separately for initial and full-text screening. Both formal stages are strictly binary (include/exclude); Not Sure Now lives only in pilot screening, and formal saves are rejected with a structured `maybe_disabled` error. Initial Include advances to full-text screening.
@@ -180,9 +219,42 @@ Implementation does not establish validation for every study design. Consult the
 - **Team management:** one panel contains members/progress, stage source permissions, screening options and imported sources. Task owner / Coder / Adjudicator badges and member action menus identify responsibilities. Owners choose All / Selected / Paused per stage; membership and task lists refresh automatically.
 - **PRISMA:** preserve standalone manual entry and selective task-metric import, with updated-review and other-source branches and metric-provenance CSV. Unknown values need confirmation. Study and report counts are independent; one report per study is an explicit shortcut.
 
+### Active learning and Chinese text features
+
+Choose a model profile, query strategy and refresh interval under **Home & Settings → Machine Learning**, then select **Machine Learning** in the initial-screening order menu. Training runs on the machine or server hosting ReviewFlow, with no model service or API key required. The input to the model is the concatenated **title, abstract, authors and journal**. It learns from the current reviewer's saved include (`1`) and exclude (`0`) decisions and scores pending candidates. Skips and legacy `maybe` decisions do not supply training labels. The minimum is **five** labels. With candidates to rank, SVM also needs both classes. The naïve Bayes profiles can return constant scores when only one class is present.
+
+| Profile | Classifier | Features and sample weighting |
+| --- | --- | --- |
+| Classic `legacy` | Multinomial naïve Bayes (`alpha=1.0`) | Base tokens, raw term frequency, `max_df=1.0`, no reweighting. Matches the fallback when no profile is set |
+| Tuned `tuned` | Multinomial naïve Bayes (`alpha=3.822`) | Base tokens and adjacent token pairs, log term frequency, `max_df=0.95`, class reweighting |
+| SVM `svm` | scikit-learn `LinearSVC` (`C=0.11`, squared hinge) | Same feature parameters and weighting as `tuned`, with a sparse CSR matrix |
+| Chinese-optimized `cjk` | Same as `svm` | Identical runtime behavior. The name is retained for existing configurations |
+
+With both classes present, each inclusion starts with weight `1` and each exclusion with `n_include / (9.8 × n_exclude)`. This sets the ratio of total include to exclude weight to 9.8:1. The weights are then scaled to sum to the number of training records. The SVM applies a sigmoid to its decision margin for a 0–1 ranking score. The resulting score is uncalibrated and supplies no recall guarantee. The historical validation report gives the tested datasets and conditions. [Simulation and validation report](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/methodology/results/al_upgrade_verification/REPORT.md)
+
+**Chinese and mixed-language records.** Every profile uses the same default tokenizer. It applies Unicode NFC normalization and lowercasing, removes punctuation and symbols, and separates spans at whitespace and CJK/non-CJK transitions. A contiguous Han-character span yields overlapping character bigrams, such as 系统, 统综 and 综述 from 系统综述. An isolated character is retained. A CJK span interrupts English word pairs. The non-CJK path keeps letters and numbers, drops a small English stopword list and emits the remaining words and adjacent non-stopword pairs such as `systematic_review`. This uses written forms without a dictionary or language setting. Simplified and traditional spellings and translation equivalents have no dedicated normalization. [Tokenizer and vectorizer](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/al/features.py)
+
+**Sparse TF-IDF.** At each training round, the vectorizer fits a lexicographically ordered vocabulary on the labelled records. Classic uses raw frequency `count`. The other profiles use `1 + ln(count)` and drop features occurring in more than 95% of training records. For `n` training records and document frequency `df`, `IDF = ln((1+n)/(1+df)) + 1`. TF×IDF is L2-normalized per record. Prediction ignores out-of-vocabulary tokens. Additional n-grams, when enabled by the profile, are formed over the existing token sequence.
+
+**Query strategies.** `max` (the default) sorts by descending score. `uncertainty` sorts by ascending `abs(score−0.5)`. Both retain base order for ties. `mixed` starts from descending scores and uses seeded swaps with a 5% trigger probability per position, preserving the candidate set. The default seed is `42`. `cluster` needs no labels or trained classifier and puts lexically similar titles and abstracts near each other. Its API scores are `null`. The model profile and refresh interval are saved per member and task. The default is to re-rank after **20** changed article decisions (configurable from **1 to 1000**). Decisions are saved immediately. [Query strategy implementation](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/al/strategies.py) · [Topic-cluster ordering](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/TOPIC_CLUSTER_ORDER.md)
+
 ### Recall certificate and stopping rules
 
-When is it safe to stop screening? ReviewFlow answers with an explicit statistical certificate: at check points (50%/70%/85%/95% screened), draw a random 30% sample from the unscreened pool (the panel can move a random sample to the top of the queue) for manual judgement; with a sufficient sample and zero newly found relevant articles, the tool reports "total recall ≥ 95% (at most k relevant records remaining)". The confidence of that claim follows the **hypergeometric upper bound** and changes with the number of relevant articles already found and with the sample size (early in screening it may be far below 95% — never a fixed value); the interface states it is "not a fixed 95%" and does not yet show the numeric value (the exact table is in the methodology report). Simulations showed that "N consecutive exclusions" rules cannot carry safety responsibility, so they are demoted to a progress hint, off by default. Stopping remains the researcher's decision; the certificate is an auditable suggestion. The methodology, the raw data of the 90-run verification batch and the boundary disclosures (sequential α correction exists at theory level only; the product decision is a single-sample zero-findings test) are in the [recall certificate report](docs/methodology/recall_certificate.md).
+The initial-screening **Stopping guidance** panel uses the reviewer's task progress. At **50%, 70%, 85% or 95%** screened, it can move a random sample of pending records to the top for human review. With `N` pending records before sampling, `F` relevant records already found and recall target `R = 0.95`, the nominal sample size is `m = ceil(0.30 × N)` and the largest tolerable number of relevant records left is `k = floor(F × (1−R) / R)`. Check that the sampled pool matches the progress denominator, especially when screening selected sources.
+
+After a sufficient random sample has been reviewed with zero new inclusions, the hypergeometric calculation considers the smallest violation, in which the pool has `k+1` relevant records. The probability of zero hits under that condition is `choose(N−k−1, m) / choose(N, m)`. The single-check confidence is one minus this probability. With `N=100`, `m=30` and `k=0`, for example, confidence is only **30%**. The 95% figure is the recall target. The UI says that confidence is not a fixed 95% and does not yet show the numeric value. A new relevant record in the sample calls for continued screening. The product does not yet apply sequential alpha adjustment, so several checkpoint results do not jointly carry one stated confidence level.
+
+The browser stores the sample and its outcome. The reviewer decides when to stop. The consecutive-exclusion threshold is off by default and serves as a progress reminder when enabled. [Recall certificate methodology and validation data](docs/methodology/recall_certificate.md)
+
+### Ranking logs and exports
+
+| Material | How to capture it in v2.1.6 |
+| --- | --- |
+| Current ranking snapshot | Save the authenticated JSON response from `GET /api/tasks/{task_id}/al/rank`. The array `order` records the rank of each pending `zotero_key` and its `score`. The response includes `strategy`, `seed`, `n_labeled`, `min_labeled` and `reorder_interval`. Save `GET /al/profiles` and `GET /al/settings` under the same task API prefix to capture the active profile and settings |
+| Screening decisions and changes | **Export results** provides the initial-screening decisions CSV. **Trace** exports recorded screening and coding actions. These exports document human actions and omit the per-round model ranks and scores |
+| Historical ranking batches | The SQLite layer has a `rankings` table and a writer for timestamp, strategy, seed, label count, model metadata, candidate key, zero-based position and score. The v2.1.6 desktop ranking request returns the current order without calling that writer. There is no built-in CSV/ZIP download for ranking history. Capture the response during each round if a chronological record is needed |
+
+For a reproducible record, save the ranking response, timestamp, software version, reviewer and source scope alongside the decisions and references from the same point in time. A fresh API request recalculates with the current labels, so capture the response for the round of interest. The browser's actual reading order also depends on source filtering and overrides such as sampled records promoted to the top. [Ranking API](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/API_REFERENCE.md#active-learning-al-ranking) · [SQLite batch implementation](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/coscreen/db.py#L2316)
 
 ### Statistical method validation
 
@@ -197,7 +269,7 @@ Check [Releases](https://github.com/RUCbookshelf/mubi-reviewflow/releases) for a
 For source use on Ubuntu or macOS, install Python 3.12 and Git. Linux SVG rendering requires Cairo; on Ubuntu install `python3-venv` and `libcairo2` as needed.
 
 ```bash
-git clone https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -542,7 +614,7 @@ ReviewFlow — рабочая среда для систематических �
 Для запуска из исходников в Ubuntu или macOS нужны Python 3.12 и Git. Для SVG в Linux нужна библиотека Cairo; в Ubuntu при необходимости установите `python3-venv` и `libcairo2`.
 
 ```bash
-git clone https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -644,7 +716,7 @@ Consultez les paquets disponibles dans [Releases](https://github.com/RUCbookshel
 Pour utiliser les sources sous Ubuntu ou macOS, installez Python 3.12 et Git. Le rendu SVG sous Linux nécessite Cairo ; sous Ubuntu, installez `python3-venv` et `libcairo2` si nécessaire.
 
 ```bash
-git clone https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
