@@ -102,6 +102,8 @@ numerics_exclude_args=()
 while IFS= read -r module; do
   [ -z "$module" ] || numerics_exclude_args+=(--exclude-module "$module")
 done < "$WORK/numerics-test-exclusions.txt"
+# Bash 3.2 (the macOS test host default) treats an empty array as unset under
+# nounset; preserve zero arguments while retaining each populated argument.
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --name ReviewFlow \
   --add-data "$PACKAGED_DATA/custom_backend:custom_backend" \
@@ -109,7 +111,7 @@ done < "$WORK/numerics-test-exclusions.txt"
   --add-data "$ROOT/VERSION:." \
   --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
   --paths "$BUILD/pandas_collect" --additional-hooks-dir "$BUILD/pandas_collect" \
-  --hidden-import reviewflow_numerics_collection "${numerics_exclude_args[@]}" \
+  --hidden-import reviewflow_numerics_collection ${numerics_exclude_args[@]+"${numerics_exclude_args[@]}"} \
   --hidden-import numpy.ma.testutils --hidden-import unittest.mock \
   --hidden-import reviewflow_pandas_collection --exclude-module pandas.tests \
   --hidden-import pandas.plotting._matplotlib --collect-data babel \

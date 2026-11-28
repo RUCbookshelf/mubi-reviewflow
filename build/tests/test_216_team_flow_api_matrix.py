@@ -518,11 +518,15 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
             f"/api/tasks/{self.task_id['main']}."
             "/work-items/screen/keyed",
             json={"zotero_keys": [KEY_DONE1]}, headers=self._auth("p25a"))
-        self.assertEqual(alias_resp.status_code, 200, alias_resp.text)
-        alias = alias_resp.json()
-        self.assertEqual(
-            alias["items_by_key"][KEY_DONE1]["completion"],
-            base["items_by_key"][KEY_DONE1]["completion"])
+        if os.name == "nt":
+            self.assertEqual(alias_resp.status_code, 200, alias_resp.text)
+            alias = alias_resp.json()
+            self.assertEqual(
+                alias["items_by_key"][KEY_DONE1]["completion"],
+                base["items_by_key"][KEY_DONE1]["completion"])
+        else:
+            # POSIX treats a trailing dot as part of the name, not an alias.
+            self.assertEqual(alias_resp.status_code, 404, alias_resp.text)
         # (d) solo / manual analysis: personal task, manual paths preserved.
         solo_view = self._keyed_view("solo", "screen", [KEY_SOLO], "p25solo")
         self.assertEqual(solo_view["task_kind"], "personal")

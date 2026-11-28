@@ -26,6 +26,7 @@ delegated to the build script's conditional `appstreamcli validate`
 consistency.
 """
 import re
+import os
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -168,7 +169,28 @@ def test_build_linux_sh_syntax_is_valid_bash():
     # Bash 的环境会让完整门禁看似通过（review_safety_r2.md F7）。只对本机实
     # 际取得的那一个/几个 Bash flavour 报通过——未覆盖的 flavour 属证据限制，
     # 不以单一 flavour 成功冒充全量验证。
-    bash = shutil.which("bash")
+    # Windows can put the non-functional WSL launcher ahead of Git Bash.
+    # Probe the interpreter itself, then run the syntax check exactly once;
+    # a syntax failure must never trigger a fallback to another candidate.
+    candidates = []
+    git = shutil.which("git")
+    if os.name == "nt" and git:
+        git_root = Path(git).resolve().parent.parent
+        candidates.extend(str(git_root / subpath) for subpath in ("bin/bash.exe", "usr/bin/bash.exe"))
+    for directory in os.get_exec_path():
+        candidate = Path(directory) / ("bash.exe" if os.name == "nt" else "bash")
+        if candidate.is_file():
+            candidates.append(str(candidate))
+    bash = None
+    for candidate in dict.fromkeys(candidates):
+        try:
+            probe = subprocess.run([candidate, "-c", "printf reviewflow-bash"],
+                                   capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0 and probe.stdout == b"reviewflow-bash":
+            bash = candidate
+            break
     assert bash is not None, (
         "bash not found on PATH: this syntax check is part of the "
         "full-validation / release development contract (SafetyR3 F7) and "
@@ -182,7 +204,7 @@ def test_build_linux_sh_syntax_is_valid_bash():
     # 盘符正斜杠（rc=127）。cwd=REPO 下传**相对** POSIX 路径三 flavour 通吃
     # （Task8 手工验证 `bash -n build/build_linux.sh` rc=0 的正是该形态）。
     proc = subprocess.run(
-        ["bash", "-n", LINUX_SCRIPT.relative_to(REPO).as_posix()],
+        [bash, "-n", LINUX_SCRIPT.relative_to(REPO).as_posix()],
         cwd=REPO, capture_output=True, text=True, timeout=60,
     )
-    assert proc.returncode == 0, f"bash -n failed: {proc.stderr}"
+    assert proc.returncode == 0, f"bash -n failed ({bash}): {proc.stdout}\n{proc.stderr}"

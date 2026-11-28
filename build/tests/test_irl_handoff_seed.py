@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 import re
 import subprocess
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "build" / "scripts" / "irl_handoff_seed.py"
@@ -435,11 +437,28 @@ class HandoffSeedTests(unittest.TestCase):
             import shutil
             shutil.rmtree(root, ignore_errors=True)
 
+    @unittest.skipUnless(os.name == "nt" and Path("E:/mubi-reviewflow").exists(),
+                         "Windows main checkout is unavailable")
     def test_refuses_main_checkout(self):
         result = run_seed("--data-dir", "E:/mubi-reviewflow/build/data/intb-probe",
                           "--yes", expect_ok=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("拒绝运行", result.stdout + result.stderr)
+
+class HandoffSeedGuardTests(unittest.TestCase):
+    def test_refuses_configured_forbidden_root_on_any_platform(self):
+        spec = importlib.util.spec_from_file_location("irl_handoff_seed_guard", SCRIPT)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        with tempfile.TemporaryDirectory(prefix="rf_guard_") as tmp:
+            root = Path(tmp) / "main-checkout"
+            root.mkdir()
+            with patch.object(seed, "forbidden_roots", return_value=[root]):
+                for target in (root, root / "build" / "data" / "probe"):
+                    with self.assertRaisesRegex(SystemExit, "拒绝运行"):
+                        seed.validate_data_dir(str(target))
+                self.assertEqual(seed.validate_data_dir(str(Path(tmp) / "safe")),
+                                 (Path(tmp) / "safe").resolve())
 
 
 if __name__ == "__main__":

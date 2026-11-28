@@ -47,7 +47,38 @@ _REQUIRED_KEYS = ("schema", "case", "run_id", "snapshot_hash", "support_level",
 
 #: 重生成比对时忽略的字段（每次运行天然不同，或由当前晋升表快照决定）。
 _VOLATILE = frozenset({"run_id", "snapshot_hash", "generated_at", "support_level",
-                       "promoted"})
+                       "promoted", "environment"})
+
+
+def _assert_regenerated_matches(actual, expected, path="record"):
+    """Compare structure and decisions exactly, allowing floating point noise."""
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict) and actual.keys() == expected.keys(), path
+        for key in expected:
+            if key in {"r_version", "metafor_version", "locale"}:
+                assert actual[key], f"{path}.{key}"
+                continue
+            _assert_regenerated_matches(actual[key], expected[key], f"{path}.{key}")
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), path
+        for index, (a, e) in enumerate(zip(actual, expected)):
+            _assert_regenerated_matches(a, e, f"{path}[{index}]")
+    elif (isinstance(expected, (int, float)) and not isinstance(expected, bool)
+          and not path.endswith(("tolerance_abs", "tolerance_rel"))):
+        assert isinstance(actual, (int, float)) and not isinstance(actual, bool), path
+        assert actual == pytest.approx(expected, rel=1e-10, abs=1e-12), path
+    else:
+        assert type(actual) is type(expected) and actual == expected, path
+
+
+def test_regeneration_comparison_rejects_decision_and_material_numeric_changes():
+    reference = {"pass": True, "abs_diff": 0, "tolerance_abs": 1e-12}
+    _assert_regenerated_matches({**reference, "abs_diff": 2e-16}, reference)
+    for changed in ({**reference, "pass": False},
+                    {**reference, "abs_diff": 1e-6},
+                    {**reference, "tolerance_abs": 1e-6}):
+        with pytest.raises(AssertionError):
+            _assert_regenerated_matches(changed, reference)
 
 
 def _evidence_files() -> list[Path]:
@@ -307,8 +338,8 @@ def test_evidence_can_be_regenerated_and_matches_numerically():
     """有 R 时在临时目录重生成证据，数值内容与入库证据一致。
 
     忽略每次运行天然不同的字段（``run_id``/``snapshot_hash``/``generated_at``/
-    ``support_level``/``promoted``）；其余结构（逐项差、摘要、形状、驱动比较、
-    重建公式）必须逐项相同。
+    ``support_level``/``promoted``及环境）；其余结构和判定必须一致，浮点值
+    允许跨平台舍入误差，容差配置本身仍须精确一致。
     """
     rscript = harness.find_rscript()
     assert rscript
@@ -330,10 +361,13 @@ def test_evidence_can_be_regenerated_and_matches_numerically():
             sorted(set(regenerated) ^ set(committed)))
         for name, committed_record in committed.items():
             fresh = regenerated[name]
+            assert fresh.get("environment", {}).get("r"), name
+            assert fresh.get("environment", {}).get("metafor"), name
             for key in committed_record:
                 if key in _VOLATILE:
                     continue
-                assert fresh.get(key) == committed_record[key], (name, key)
+                assert key in fresh, (name, key)
+                _assert_regenerated_matches(fresh[key], committed_record[key], f"{name}.{key}")
 
 
 def test_regeneration_tool_is_not_a_test_dependency():

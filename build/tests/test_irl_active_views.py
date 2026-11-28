@@ -485,28 +485,29 @@ class EquivalenceTests(_ServerModeClassEnv, unittest.TestCase):
 
     def test_exports_empty_exclusion_byte_identical_to_golden(self):
         root = Path(self._tmp.name)
+        # The original golden was captured on Windows. Text exports use the
+        # platform newline, so compare to that baseline after newline conversion;
+        # independently compare the two actual outputs byte for byte.
+        def golden_digest(data):
+            if os.linesep == "\n":
+                data = data.replace(b"\n", b"\r\n")
+            return hashlib.sha256(data).hexdigest()
+
         matrix = export_mod.export_coding_matrix(str(self.db), str(root / "m.csv"))
-        self.assertEqual(hashlib.sha256(matrix.read_bytes()).hexdigest(),
-                         GOLDEN_MATRIX_SHA256)
-        self.assertEqual(hashlib.sha256(
-            export_mod.export_coding_matrix(str(self.db), str(root / "m2.csv"),
-                                            exclude_keys=set()).read_bytes()).hexdigest(),
-            GOLDEN_MATRIX_SHA256)
+        self.assertEqual(golden_digest(matrix.read_bytes()), GOLDEN_MATRIX_SHA256)
+        self.assertEqual(matrix.read_bytes(),
+                         export_mod.export_coding_matrix(str(self.db), str(root / "m2.csv"),
+                                                         exclude_keys=set()).read_bytes())
         long_out = export_mod.export_coding_long(str(self.db), str(root / "l.csv"))
-        self.assertEqual(hashlib.sha256(long_out.read_bytes()).hexdigest(),
-                         GOLDEN_LONG_SHA256)
-        self.assertEqual(hashlib.sha256(
-            export_mod.export_coding_long(str(self.db), str(root / "l2.csv"),
-                                          exclude_keys=set()).read_bytes()).hexdigest(),
-            GOLDEN_LONG_SHA256)
+        self.assertEqual(golden_digest(long_out.read_bytes()), GOLDEN_LONG_SHA256)
+        self.assertEqual(long_out.read_bytes(),
+                         export_mod.export_coding_long(str(self.db), str(root / "l2.csv"),
+                                                       exclude_keys=set()).read_bytes())
         notes_out = export_mod.export_coding_notes_markdown(str(self.db),
                                                             str(root / "n.md"))
-        self.assertEqual(hashlib.sha256(notes_out.read_bytes()).hexdigest(),
-                         GOLDEN_NOTES_SHA256)
-        self.assertEqual(hashlib.sha256(
-            export_mod.export_coding_notes_markdown(
-                str(self.db), str(root / "n2.md"), exclude_keys=set()).read_bytes()
-        ).hexdigest(), GOLDEN_NOTES_SHA256)
+        self.assertEqual(golden_digest(notes_out.read_bytes()), GOLDEN_NOTES_SHA256)
+        self.assertEqual(notes_out.read_bytes(), export_mod.export_coding_notes_markdown(
+            str(self.db), str(root / "n2.md"), exclude_keys=set()).read_bytes())
         self.assertEqual(export_mod.coding_export_counts(str(self.db)),
                          {"dimensions": 1, "studies": 2})
         self.assertEqual(export_mod.coding_export_counts(str(self.db),

@@ -11,11 +11,12 @@ tag to this build (P1-1 tag guards)"）从**解析后的** .github/workflows/rel
 REL-01a（触发面，主控裁定 2026-11-14）：publish 仅 push 标签事件运行——
     release/** 分支推送与 workflow_dispatch（即使手动选择标签 ref）只构建。
     2.1.5 实证 branch push 可发正式版（run 43541772593），job 级 ``if:`` 收口。
-REL-01b（node24 钉）：GitHub runner 已移除 node20（2026-09），八处 ``uses:``
+REL-01b（node24 钉）：GitHub runner 已移除 node20（2026-09），九处 ``uses:``
     钉到官方 action.yml ``runs.using: node24`` 的最小主版本。一手证据
     （raw action.yml @ tag + commits API 主标签对照，2026-11-14 实测）：
       actions/checkout@v5          = v5.1.0 (fbc6f399) using: node24
       actions/setup-python@v6      = v6.3.0 (ece7cb06) using: node24
+      r-lib/actions/setup-r@v2     = node24 (action.yml at v2, checked 2026-11-28)
       actions/upload-artifact@v6   = v6.0.0 (b7c566a7) using: node24
       actions/download-artifact@v7 = v7.0.0 (37930b1c) using: node24
       softprops/action-gh-release@v3 = v3.0.4 (8a0cd651) using: node24
@@ -51,11 +52,12 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 
-#: REL-01b：八处 uses 钉的精确多重集（checkout 在 build/publish 各一；
+#: REL-01b：九处 uses 钉的精确多重集（checkout 在 build/publish 各一；
 #: upload 在 build 与 assemble 各一；download 在 assemble 与 publish 各一）。
 NODE24_PIN_MULTISET = Counter({
     "actions/checkout@v5": 2,
     "actions/setup-python@v6": 1,
+    "r-lib/actions/setup-r@v2": 1,
     "actions/upload-artifact@v6": 2,
     "actions/download-artifact@v7": 2,
     "softprops/action-gh-release@v3": 1,
@@ -215,7 +217,7 @@ class TestReleaseWorkflowConfigNails:
             if "uses" in step
         )
         assert uses == NODE24_PIN_MULTISET, (
-            "全部八处 uses 钉必须是 node24 原生最小主版本集合"
+            "全部九处 uses 钉必须是 node24 原生主版本集合"
             f"（{dict(NODE24_PIN_MULTISET)}）；upload@v5、download@v5/v6 实测"
             "仍 node20，不允许出现"
         )

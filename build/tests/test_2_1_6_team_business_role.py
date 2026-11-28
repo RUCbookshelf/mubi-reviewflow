@@ -61,7 +61,7 @@ class TeamBusinessRoleStage2ATests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory(prefix="rf_216_flow2a_")
-        cls._root = Path(cls._tmp.name)
+        cls._root = Path(cls._tmp.name).resolve()
 
         def _cleanup_tmp_dir():
             gc.collect()
@@ -69,7 +69,7 @@ class TeamBusinessRoleStage2ATests(unittest.TestCase):
 
         cls.addClassCleanup(_cleanup_tmp_dir)
         cls._saved_data_env = os.environ.get("COBOOKSHELF_DATA_DIR")
-        os.environ["COBOOKSHELF_DATA_DIR"] = cls._tmp.name
+        os.environ["COBOOKSHELF_DATA_DIR"] = str(cls._root)
 
         def _restore_data_env():
             if cls._saved_data_env is None:
@@ -453,7 +453,7 @@ class TeamRoleFixR1Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory(prefix="rf_216_rolefix1_")
-        cls._root = Path(cls._tmp.name)
+        cls._root = Path(cls._tmp.name).resolve()
 
         def _cleanup_tmp_dir():
             gc.collect()
@@ -461,7 +461,7 @@ class TeamRoleFixR1Tests(unittest.TestCase):
 
         cls.addClassCleanup(_cleanup_tmp_dir)
         cls._saved_data_env = os.environ.get("COBOOKSHELF_DATA_DIR")
-        os.environ["COBOOKSHELF_DATA_DIR"] = cls._tmp.name
+        os.environ["COBOOKSHELF_DATA_DIR"] = str(cls._root)
 
         def _restore_data_env():
             if cls._saved_data_env is None:

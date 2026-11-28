@@ -10,7 +10,7 @@ from coscreen import search_strategy as core
 
 def test_v1_readonly_then_writable_migration(tmp_path):
     path = core.store_path(tmp_path)
-    old_schema = core._SCHEMA.replace(
+    old_schema = core._SCHEMA.split("-- IRL-3 检索质检", 1)[0].replace(
         "  cursor_revision INTEGER NOT NULL DEFAULT 0,\n", "")
     assert old_schema != core._SCHEMA
     with closing(sqlite3.connect(path, isolation_level=None)) as old:
@@ -23,9 +23,11 @@ def test_v1_readonly_then_writable_migration(tmp_path):
     with closing(core.ensure_library(tmp_path, readonly=True, migrate_legacy=False)) as read:
         assert core.get_strategy(read, 1)["last_run_date"] == "2024-05-05"
         assert "cursor_revision" not in {r[1] for r in read.execute("PRAGMA table_info(search_strategies)")}
+        assert not read.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_quality_run_records'").fetchone()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
     with closing(core.ensure_library(tmp_path, migrate_legacy=False)) as write:
-        assert write.execute("SELECT value FROM search_strategy_meta WHERE key='schema_version'").fetchone()[0] == '2'
+        assert write.execute("SELECT value FROM search_strategy_meta WHERE key='schema_version'").fetchone()[0] == '3'
+        assert write.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_quality_run_records'").fetchone()
         assert write.execute("SELECT cursor_revision FROM search_strategies WHERE id=1").fetchone()[0] == 0
         assert core.get_strategy(write, 1)["last_run_date"] == "2024-05-05"
         version = write.execute("PRAGMA schema_version").fetchone()[0]
@@ -58,7 +60,7 @@ def test_conditional_cursor_rejects_stale_and_preserves_unconditional_helper(tmp
 
 def test_concurrent_v1_writable_opens_serialize_migration(tmp_path):
     path = core.store_path(tmp_path)
-    old_schema = core._SCHEMA.replace(
+    old_schema = core._SCHEMA.split("-- IRL-3 检索质检", 1)[0].replace(
         "  cursor_revision INTEGER NOT NULL DEFAULT 0,\n", "")
     with closing(sqlite3.connect(path, isolation_level=None)) as old:
         old.executescript(old_schema)
@@ -75,4 +77,4 @@ def test_concurrent_v1_writable_opens_serialize_migration(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(open_writable) for _ in range(2)]
         results = [future.result(timeout=10) for future in futures]
-    assert all(version == '2' and 'cursor_revision' in columns for version, columns in results)
+    assert all(version == '3' and 'cursor_revision' in columns for version, columns in results)

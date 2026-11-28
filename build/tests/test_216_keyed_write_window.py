@@ -270,6 +270,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 _P10_BOX_ROOT = Path(__file__).resolve().parents[2]
@@ -833,19 +834,31 @@ def _p10_body_probe_handles(inputs, outcome):
     """yield 体（T3/T5）：句柄/锁三重探针＋目标业务写。
 
     - gc 活连接计数（对照 outcome['baseline_gc']＋预期保留数）；
-    - os.replace：outcome['paths_locked'] 全部 PermissionError、
-      outcome['paths_free'] 全部成功（零句柄证据）；
+    - Windows: retained files reject rename; POSIX: a second SQLite writer
+      cannot acquire the reserved transaction lock. Free files can be renamed;
     - target 身份与全连接活动事务。"""
     outcome["body_runs"] = outcome.get("body_runs", 0) + 1
     outcome["gc_now"] = _p10_count_live_connections()
     locked = {}
     for path in outcome["paths_locked"]:
-        try:
-            os.replace(path, str(path) + ".p10body")
-            os.replace(str(path) + ".p10body", path)
-            locked[str(path)] = False
-        except PermissionError:
-            locked[str(path)] = True
+        if os.name == "nt":
+            try:
+                os.replace(path, str(path) + ".p10body")
+                os.replace(str(path) + ".p10body", path)
+                locked[str(path)] = False
+            except PermissionError:
+                locked[str(path)] = True
+        else:
+            with closing(sqlite3.connect(str(path), timeout=0)) as probe:
+                try:
+                    probe.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                        raise
+                    locked[str(path)] = True
+                else:
+                    probe.rollback()
+                    locked[str(path)] = False
     outcome["locked_map"] = locked
     freed = {}
     for path in outcome["paths_free"]:
@@ -1539,7 +1552,7 @@ class OwnerTargetNoSelfSharedTests(P10WriteWindowBase):
                          "owner/accounts/holder）——零游离 reader（含 owner "
                          "上的 SHARED）")
         self.assertTrue(all(outcome["locked_map"].values()),
-                        "T3: os.replace 恰在保留集文件上 PermissionError: %r"
+                        "T3: retained files must reject the platform lock probe: %r"
                         % outcome["locked_map"])
         self.assertTrue(all(outcome["free_map"].values()),
                         "T3: 非保留 decoy 零句柄可换名: %r"
@@ -1838,8 +1851,8 @@ class ConditionalDependencyDriftTests(P10WriteWindowBase):
                          "T5: 尝试 2 见证集只含 K1（K2 无见证入 live）")
         self.assertEqual(outcome["inputs"].item_keys, ("K1", "K2"))
         self.assertTrue(all(outcome["locked_map"].values()),
-                        "T5: yield 体内保留集含成员库 bob/carol（os.replace "
-                        "PermissionError＝入保留集实证）: %r"
+                        "T5: retained files including bob/carol must reject "
+                        "the platform lock probe: %r"
                         % outcome["locked_map"])
         self.assertEqual(outcome["gc_now"], baseline + 5,
                          "T5: 体内活连接恰＝基线＋5（collab/owner/accounts/"

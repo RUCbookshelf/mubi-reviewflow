@@ -186,6 +186,10 @@ def _fake_tree(tmp_path: Path, *, serve_stub_digest: bool = False) -> tuple[Path
     python_stub.chmod(0o755)
     _stub(stubs, "python3", PYTHON_STUB_BODY)
     _stub(stubs, "curl", CURL_STUB)
+    if sys.platform == "darwin" and not shutil.which("sha256sum"):
+        # Preserve the real hash and strict checking on macOS, which ships
+        # shasum rather than GNU sha256sum.
+        _stub(stubs, "sha256sum", '#!/bin/sh\nexec shasum -a 256 "$@"\n')
     return tree, stubs, python_stub
 
 
@@ -697,7 +701,8 @@ def test_f1_5_linux_sumfile_is_portable(tmp_path):
     ), f"SHA256SUMS.txt is not a portable basename entry: {sums!r}"
     check = subprocess.run(
         [BASH, "-c", f'cd "{_p(tree / "build" / "dist")}" && sha256sum -c SHA256SUMS.txt'],
-        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+        cwd=tmp_path, env=_build_env(tree, stubs, tmp_path, python_stub),
+        capture_output=True, text=True, timeout=60,
     )
     assert check.returncode == 0, check.stdout + check.stderr
 

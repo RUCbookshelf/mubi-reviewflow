@@ -20,8 +20,9 @@ def evidence(tmp_path, monkeypatch):
     analysis.save_effect(path, 'S1', 'C', 'O', 'T', 'MD', 0.8, 0.2, 'E', append=True)
     analysis.save_effect(path, 'S2', 'C', 'O', 'T', 'MD', 0.3, 0.25, 'B')
     analysis.save_effect(path, 'S3', 'different', 'O', 'T', 'MD', 0.3, 0.25, 'C')
-    monkeypatch.setattr(main, '_task_or_404', lambda _: SimpleNamespace())
-    monkeypatch.setattr(main, '_screener_db', lambda *_: path)
+    monkeypatch.setattr(main, '_task_or_404',
+                        lambda task_id: SimpleNamespace(task_id=task_id, dir=tmp_path))
+    monkeypatch.setattr(main, '_screener_db', lambda *_args, **_kwargs: path)
     main.app.dependency_overrides[main.require_user] = lambda: {'username': 'reviewer'}
     try:
         with TestClient(main.app) as client:

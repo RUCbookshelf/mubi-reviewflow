@@ -879,9 +879,9 @@ class TestVersionTokenBump(unittest.TestCase):
     # protocol_designer.js 并按 MM5-01 纪律 bump 到 20261112-ui-polish——
     # 钉随正名（受保护可观察面=改动资产的令牌必须已 bump，非具体字符串）。
     ASSETS = {
-        "analysis_grade.js": "20261112-ui-polish",
+        "analysis_grade.js": "20261128-merge",
         "protocol_designer.js": "20261112-ui-polish",
-        "evidence_mapper.js": "20261126-snapshot-r2",
+        "evidence_mapper.js": "20261128-merge",
         "import_export_workspace.js": "20261126-irl-corrections-r2",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",

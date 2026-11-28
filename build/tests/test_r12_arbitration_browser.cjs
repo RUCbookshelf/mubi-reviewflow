@@ -462,10 +462,10 @@ let TASK_ID = '';
     /* ===== 2. 裁决员初筛/复筛页引导 + 结构化 403 ===== */
     await check('2 裁决员初筛页显示引导说明（非裸 403/空白）', async () => {
       adjPage = await openAs(browser, SERVER, adj.token, 'workspace/screen');
-      await waitFor(adjPage, expected => document.querySelector('#scrBody')?.textContent.includes(expected.guidance)
+      await waitFor(adjPage, expected => document.querySelector('#scrScreeningNotice:not([hidden])')?.textContent.includes(expected.guidance)
         && S.articles?.length >= expected.count, '裁决员初筛队列与权限引导就绪',
         { timeout: 25000, arg: { count: ARTICLE_COUNT, guidance: GUIDANCE_ZH } });
-      const body = (await adjPage.locator('#scrBody').innerText()).trim();
+      const body = (await adjPage.locator('#scrScreeningNotice:visible').innerText()).trim();
       assert.ok(body.length > 20, '初筛页不能是空白：' + JSON.stringify(body));
       assert.equal(await adjPage.evaluate(() => S.screeningEnabled), false);
       assert.ok(body.includes(GUIDANCE_ZH), '初筛页必须显示「允许参与筛选」引导说明：' + body.slice(0, 200));
@@ -662,7 +662,7 @@ let TASK_ID = '';
       await nav(adjPage, 'screen');
       await waitFor(adjPage, () => S.screeningEnabled === true, '裁决员筛选权恢复', { timeout: 20000 });
       const noticeGone = await waitFor(adjPage, () => {
-        const text = (document.querySelector('#scrBody') || {}).textContent || '';
+        const text = (document.querySelector('#scrScreeningNotice:not([hidden])') || {}).textContent || '';
         return !text.includes('允许参与筛选');
       }, '初筛引导消失');
       assert.equal(noticeGone, true);
@@ -693,13 +693,15 @@ let TASK_ID = '';
       await adjPage.waitForFunction(id => typeof S !== 'undefined' && S.task && S.task.task_id === id, TASK_ID, { timeout: 20000 });
       await adjPage.waitForTimeout(1600);
       await waitFor(adjPage, expected => {
-        const text = (document.querySelector('#scrBody') || {}).textContent || '';
+        const text = (document.querySelector('#scrScreeningNotice:not([hidden])') || {}).textContent || '';
         return text.includes(expected);
       }, '关闭后初筛页恢复引导', { timeout: 20000, arg: GUIDANCE_ZH });
-      const body = (await adjPage.locator('#scrBody').innerText()).trim();
+      const body = (await adjPage.locator('#scrScreeningNotice:visible').innerText()).trim();
       assert.ok(body.includes(GUIDANCE_ZH), '关闭后初筛页必须恢复引导：' + body.slice(0, 200));
       const decisions = await requireOk(SERVER, `/api/tasks/${TASK_ID}/decisions`, { token: adj.token });
       assert.equal(decisions.total, 1, '已保存的裁决员决定不得因关闭开关而丢失');
+      await waitFor(adjPage, taskId => S.screenLoadedTask === taskId && Object.keys(S.decisions || {}).length === 1,
+        'initial screening decisions reloaded', { timeout: 20000, arg: TASK_ID });
       const kept = await adjPage.evaluate(() => Object.keys(S.decisions || {}).length);
       assert.equal(kept, 1, '页面重新载入后应仍能看到已保存决定');
     });
@@ -785,10 +787,10 @@ let TASK_ID = '';
 
       const enAdj = await openAs(browser, SERVER, adj.token, 'workspace/screen', { language: 'en' });
       await waitFor(enAdj, () => {
-        const text = (document.querySelector('#scrBody') || {}).textContent || '';
+        const text = (document.querySelector('#scrScreeningNotice:not([hidden])') || {}).textContent || '';
         return text.includes('You do not have permission to screen this task yet');
       }, 'en 初筛引导说明', { timeout: 25000 });
-      const notice = (await enAdj.locator('#scrBody').innerText()).trim();
+      const notice = (await enAdj.locator('#scrScreeningNotice:visible').innerText()).trim();
       assert.ok(notice.includes('You do not have permission to screen this task yet'),
         '初筛引导说明必须英文：' + notice.slice(0, 200));
       assert.ok(!cjk(notice.split('\n')[0]), '引导文案不得残留中文：' + notice.split('\n')[0]);

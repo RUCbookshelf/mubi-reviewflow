@@ -68,7 +68,11 @@ class CorruptSecretRecoveryTests(unittest.TestCase):
                 self.secret_path.write_text(healthy, encoding="utf-8")
             return original_read(path, *args, **kwargs)
 
-        with patch.object(Path, "read_text", racing_read):
+        with (
+            patch.object(Path, "read_text", racing_read),
+            patch.object(auth.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
+            patch.object(auth.time, "sleep"),
+        ):
             self.assertEqual(auth._await_concurrent_creator(self.secret_path), healthy)
         self.assertEqual(len(reads), 2)
 

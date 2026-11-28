@@ -737,10 +737,10 @@ class SameUuidDifferentFilesTests(SourceIdentityTestBase):
                             TAG_SAMEUUID + ": 同 UID+同 library 组合出现在两个不同文件，不全局禁止")
         # inode 不参与判定：删除重建 f1（新 file index）→ 老 token 仍定位成功。
         inode_before = os.stat(f1).st_ino
-        f1.unlink()
-        distractor = f1.with_name("distractor.tmp")
-        distractor.write_bytes(b"x")
-        distractor.unlink()  # 夹具自证：扰动 MFT 记录位，确保重建确为新索引
+        # Keep the original inode allocated while constructing its replacement;
+        # filesystems may otherwise immediately recycle the freed inode.
+        original = f1.with_name("original-library.db")
+        f1.rename(original)
         self._member_library(f1.parent, "library.db", P06_LIB_SAME)
         inode_after = os.stat(f1).st_ino
         self.assertNotEqual(inode_after, inode_before,

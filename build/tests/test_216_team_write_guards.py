@@ -61,7 +61,7 @@ class TeamWriteGuardsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="p216-team-write-guards-")
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name).resolve()
 
         # Product code is deliberately imported only when a test executes.
         self.checks = importlib.import_module("custom_backend.team_write_checks")

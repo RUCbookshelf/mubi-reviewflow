@@ -396,7 +396,7 @@ class CompletionBadgeBehaviorTests(unittest.TestCase):
             "const legacy=" + json.dumps(legacy_groups, ensure_ascii=False) + ";\n" +
             r"""
 const fs=require('fs'),path=require('path');
-const src=fs.readFileSync(path.join(process.cwd(),'custom_frontend','unified_import_workspace.js'),'utf8');
+const src=fs.readFileSync(path.join(process.cwd(),'custom_frontend','unified_import_workspace.js'),'utf8').replace(/\r\n/g,'\n');
 const pick=(re,name)=>{const m=src.match(re);if(!m){console.log('FAIL 提取失败: '+name);process.exit(1);}return m[0];};
 const idDecl=pick(/const id=item=>[^\n]*/,'id');
 const badgeSrc=pick(/function completionBadge\(item\)\{[^\n]*\}/,'completionBadge');

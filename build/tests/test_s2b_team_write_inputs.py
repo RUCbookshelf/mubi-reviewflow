@@ -377,7 +377,7 @@ class TeamWriteInputsWindowTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="s2b-twi-")
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.data_dir = self.root / "data"
         self.tasks_root = self.data_dir / "tasks"
         self.data_dir.mkdir(parents=True)

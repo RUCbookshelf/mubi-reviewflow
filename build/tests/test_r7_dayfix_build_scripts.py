@@ -175,6 +175,10 @@ def _fake_tree(tmp_path: Path, *, digest_override: str | None = None) -> tuple[P
     python_stub.chmod(0o755)
     _stub(stubs, "python3", PYTHON_STUB_BODY)
     _stub(stubs, "curl", CURL_STUB)
+    if sys.platform == "darwin" and not shutil.which("sha256sum"):
+        # Linux's GNU sha256sum is not bundled with macOS. Exercise the same
+        # real digest and strict check semantics through the system shasum.
+        _stub(stubs, "sha256sum", '#!/bin/sh\nexec shasum -a 256 "$@"\n')
     return tree, stubs, python_stub
 
 

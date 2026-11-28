@@ -19,15 +19,15 @@ Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PN
   最近冻结逐格一致时也有 id；否则不下发该头，如实表示「当前派生」）；
   指定旧版无权/缺失/不可重现 → 404 / 409 ``snapshot_expired``，绝不回退。
 
-不写库、不联网；PNG/PDF 转换沿用 ``coscreen.manuscript_builder`` 的同一
-``svg_to_png``（Windows 用 svglib+reportlab 轮子），PDF 直接由同一 drawing
-渲染，保证与稿件里的图逐字同源。
+不写库、不联网；PNG/PDF 和稿件共用同一份 SVG。图形转换在 Windows 使用
+svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG。
 """
 from __future__ import annotations
 
 import io
 import logging
 import sqlite3
+import sys
 from contextlib import closing
 from typing import Literal
 
@@ -49,11 +49,16 @@ _MEDIA = {"svg": "image/svg+xml; charset=utf-8",
 
 
 def _svg_to_pdf(svg: str) -> bytes:
-    """SVG → PDF（同一 svglib drawing，与 PNG 走同一条解析路径）。"""
+    """SVG → PDF，使用与 PNG 转换相同的平台依赖。"""
     try:
+        svg_bytes = svg.encode("utf-8")
+        if sys.platform != "win32":
+            import cairosvg
+            return cairosvg.svg2pdf(bytestring=svg_bytes)
+
         from reportlab.graphics import renderPDF
         from svglib.svglib import svg2rlg
-        drawing = svg2rlg(io.BytesIO(svg.encode("utf-8")))
+        drawing = svg2rlg(io.BytesIO(svg_bytes))
         if drawing is None or drawing.width <= 0:
             raise ValueError("SVG 没有可绘制内容")
         return renderPDF.drawToString(drawing)

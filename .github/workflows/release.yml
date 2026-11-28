@@ -124,6 +124,19 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Verify versioned application payload
         run: python build/verify_release_payload.py ${{ matrix.command }}
+      # Exercise independent R reproduction on every platform, instead of
+      # depending on whichever R and packages happen to be on the runner.
+      # Provision after packaging so Rtools cannot alter the build toolchain.
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install R reproduction dependencies
+        shell: Rscript {0}
+        run: |
+          install.packages(c("metafor", "jsonlite"))
+          stopifnot(requireNamespace("metafor", quietly = TRUE),
+                    requireNamespace("jsonlite", quietly = TRUE))
       - name: Run static validators
         shell: bash
         env:
