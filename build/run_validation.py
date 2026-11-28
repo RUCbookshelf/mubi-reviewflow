@@ -35,6 +35,8 @@ Contract (docs/superpowers/plans/2026-11-14-2.1.6-maintenance.md Task 8):
   client-controlled script path.
 - Environment is otherwise passed through unchanged: callers (release.yml,
   packaging scripts) own RF_R9_TMP / RF_R9_TMP_ROOT / DYLD_LIBRARY_PATH.
+  On Windows, if no data root was supplied, the runner gives the pytest
+  child a private root and removes it after the child has exited.
   This entry never installs anything - dependency provisioning stays with the
   caller (build/requirements-test.txt is the single dependency source).
 
@@ -58,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -260,12 +263,25 @@ def run_plan(steps: list[dict], log_dir: Path) -> int:
                 f"cannot open log file for step {seq}/{len(steps)} "
                 f"({step['id']}): {error}"
             ) from error
-        with log:
+        with log, ExitStack() as resources:
+            env = os.environ.copy()
+            if (sys.platform == "win32" and step["kind"] == "pytest"
+                    and "COBOOKSHELF_DATA_DIR" not in env):
+                # A Windows process can still own file handles during
+                # pytest_sessionfinish. Clean the runner-owned directory
+                # after the OS has closed the child's handles.
+                try:
+                    root = resources.enter_context(
+                        tempfile.TemporaryDirectory(prefix="rf-pytest-")
+                    )
+                except OSError as error:
+                    raise PlanError(f"cannot create pytest data directory: {error}") from error
+                env["COBOOKSHELF_DATA_DIR"] = root
             try:
                 proc = subprocess.Popen(
                     step["argv"],
                     cwd=step["cwd"],
-                    env=os.environ,  # pure passthrough - RF_R9_TMP*/PYTHONUTF8/DYLD_* stay
+                    env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                 )
@@ -290,6 +306,12 @@ def run_plan(steps: list[dict], log_dir: Path) -> int:
                     sys.stdout.buffer.write(raw)
                     sys.stdout.flush()
             code = proc.wait()
+            try:
+                resources.close()
+            except OSError as error:
+                message = f"cannot remove pytest data directory after child exit {code}: {error}"
+                log.write((message + "\n").encode("utf-8", errors="replace"))
+                raise PlanError(message) from error
         elapsed = time.monotonic() - started
         print(f"[{seq}/{len(steps)}] {step['id']}: exit {code} "
               f"({elapsed:.1f}s, log: {log_path})", flush=True)

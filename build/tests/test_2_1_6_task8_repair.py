@@ -35,10 +35,37 @@ import sys
 from pathlib import Path
 
 import yaml
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 ENTRY = REPO / "build" / "run_validation.py"
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file handle lifetime")
+@pytest.mark.parametrize("child_code", [0, 3])
+def test_windows_pytest_root_is_removed_after_child_exit(tmp_path, monkeypatch, child_code):
+    from build.run_validation import run_plan
+
+    monkeypatch.delenv("COBOOKSHELF_DATA_DIR", raising=False)
+    step = {
+        "id": "pytest-suite",
+        "kind": "pytest",
+        "cwd": str(tmp_path),
+        "argv": [
+            sys.executable, "-I", "-B", "-c",
+            "import json, os, sys; from pathlib import Path; "
+            "root = Path(os.environ['COBOOKSHELF_DATA_DIR']); "
+            "handle = os.open(root / 'held', os.O_CREAT | os.O_RDWR); "
+            "print(json.dumps(str(root))); sys.exit(int(sys.argv[1]))",
+            str(child_code),
+        ],
+    }
+
+    assert run_plan([step], tmp_path) == int(child_code != 0)
+    root = Path(json.loads((tmp_path / "01_pytest-suite.log").read_text()))
+    assert not root.exists()
+    assert "COBOOKSHELF_DATA_DIR" not in os.environ
 
 # The subprocess interpreter is the interpreter running the tests; in the
 # isolated validation box that is the pinned Python 3.12 venv, matching the
