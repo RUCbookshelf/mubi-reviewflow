@@ -55,18 +55,17 @@ class Base(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if 'client' not in Base._SHARED:
-            client = TestClient(main_mod.app)
-            client.__enter__()
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.addClassCleanup(cls.client.__exit__, None, None, None)
+        if 'user' not in Base._SHARED:
             name = "b4b2-" + uuid.uuid4().hex[:6]
             user = auth_mod.create_user(name, "B4b2-Cross-Stage-2026")
-            Base._SHARED['client'] = client
             Base._SHARED['user'] = {"user_id": user["id"],
                                     "username": user["username"]}
             Base._SHARED['headers'] = {
                 "Authorization": "Bearer " + auth_mod.create_access_token(
                     user["id"], user["username"])}
-        cls.client = Base._SHARED['client']
         cls.user = Base._SHARED['user']
         cls.headers = Base._SHARED['headers']
 

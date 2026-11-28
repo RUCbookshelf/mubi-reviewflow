@@ -950,6 +950,12 @@ class F288NonFiniteFewClusterCiTests(unittest.TestCase):
 _HTTP_STATE = {}
 
 
+def tearDownModule():
+    client = _HTTP_STATE.pop("client", None)
+    if client is not None:
+        client.__exit__(None, None, None)
+
+
 def _http_task(label: str):
     """真实 app + TestClient（不重抛服务端异常，才能观察到 500），并备好研究库。
 
@@ -964,8 +970,8 @@ def _http_task(label: str):
 
         client = TestClient(app, raise_server_exceptions=False)
         client.__enter__()
-        user = auth_mod.create_user(f"r9l6b-{label}@example.test", "R9L6b-Pin-2026")
         _HTTP_STATE["client"] = client
+        user = auth_mod.create_user(f"r9l6b-{label}@example.test", "R9L6b-Pin-2026")
         _HTTP_STATE["headers"] = {
             "Authorization": "Bearer " + auth_mod.create_access_token(user["id"], user["username"])}
         _HTTP_STATE["username"] = user["username"]

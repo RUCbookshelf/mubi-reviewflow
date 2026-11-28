@@ -27,12 +27,13 @@ import sys
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+_CLIENTS = ExitStack()
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_merge_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 
@@ -69,6 +70,13 @@ def csv_row(key: str, title: str, journal: str, *, kind: str = "JOUR",
             ).encode("utf-8")
 
 
+def tearDownModule():
+    try:
+        _CLIENTS.close()
+    finally:
+        _FIXTURE.cleanup()
+
+
 class _Base(unittest.TestCase):
     """共享账号 + 每个用例一个全新任务目录（真实 HTTP）。"""
 
@@ -78,7 +86,7 @@ class _Base(unittest.TestCase):
     def setUpClass(cls):
         if "client" not in cls._SHARED:
             client = TestClient(main_mod.app, raise_server_exceptions=False)
-            client.__enter__()
+            _CLIENTS.enter_context(client)
             user = auth_mod.create_user(
                 "irl1merge@example.test", "Irl1-Merge-2026")
             cls._SHARED.update({

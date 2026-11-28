@@ -31,11 +31,12 @@ import unittest
 import uuid
 from unittest import mock
 import zipfile
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+_CLIENTS = ExitStack()
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_b4b1_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 
@@ -53,7 +54,10 @@ from coscreen.models import Article  # noqa: E402
 
 
 def tearDownModule():
-    _FIXTURE.cleanup()
+    try:
+        _CLIENTS.close()
+    finally:
+        _FIXTURE.cleanup()
 
 
 def ris(kind: str, title: str, key: str, *, doi: str = "",
@@ -72,7 +76,7 @@ class Helpers(unittest.TestCase):
     def setUpClass(cls):
         if "client" not in Helpers._SHARED:
             client = TestClient(main_mod.app)
-            client.__enter__()
+            _CLIENTS.enter_context(client)
             owner = auth_mod.create_user("b4b1-" + uuid.uuid4().hex[:6],
                                          "B4b1-Cross-Stage-2026")
             member = auth_mod.create_user("b4b1m-" + uuid.uuid4().hex[:6],

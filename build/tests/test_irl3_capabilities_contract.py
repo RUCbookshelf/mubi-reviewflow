@@ -948,10 +948,25 @@ class CapabilitiesContractPins(unittest.TestCase):
         fixed = "20261124T090000111111Z"
         script = textwrap.dedent(
             """
+            import os
             import sys
+            import time
+            from pathlib import Path
             sys.path.insert(0, sys.argv[1])
             from coscreen import search_strategy as core
-            core._utc_stamp = lambda: sys.argv[3]
+
+            def stamp():
+                if len(sys.argv) > 4:
+                    barrier = Path(sys.argv[4])
+                    (barrier / str(os.getpid())).touch()
+                    deadline = time.monotonic() + 30
+                    while len(list(barrier.iterdir())) < 2:
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("Both processes must see the old schema")
+                        time.sleep(0.01)
+                return sys.argv[3]
+
+            core._utc_stamp = stamp
             conn = core.ensure_library(sys.argv[2])
             try:
                 name = core._meta_get(conn, core._SCHEMA_BACKUP_PATH_KEY)
@@ -985,7 +1000,10 @@ class CapabilitiesContractPins(unittest.TestCase):
         # 并发阶段：两进程同时起、同一固定时间戳，都要写额外备份
         before = set(self._extra_backup_names())
         self._flip_marker_back(legacy)
-        procs = [subprocess.Popen(args, stdout=subprocess.PIPE,
+        barrier = self.task_dir / "backup-test-barrier"
+        barrier.mkdir()
+        concurrent_args = [*args[:-1], "20261124T090000222222Z", str(barrier)]
+        procs = [subprocess.Popen(concurrent_args, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True)
                  for _ in range(2)]
         outs = [proc.communicate(timeout=120)[0].strip() for proc in procs]

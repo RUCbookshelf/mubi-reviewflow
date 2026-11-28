@@ -31,11 +31,12 @@ import sys
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+_CLIENTS = ExitStack()
 _FIXTURE = tempfile.TemporaryDirectory(prefix="rf_irl1_b4a_")
 os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 
@@ -55,7 +56,10 @@ STAMP = "2026-11-25T00:00:00"
 
 
 def tearDownModule():
-    _FIXTURE.cleanup()
+    try:
+        _CLIENTS.close()
+    finally:
+        _FIXTURE.cleanup()
 
 
 def ris(kind: str, title: str, key: str, *, doi: str = "",
@@ -74,7 +78,7 @@ class Helpers(unittest.TestCase):
     def setUpClass(cls):
         if 'client' not in Helpers._SHARED:
             client = TestClient(main_mod.app)
-            client.__enter__()
+            _CLIENTS.enter_context(client)
             name = "b4a-" + uuid.uuid4().hex[:6]
             user = auth_mod.create_user(name, "B4a-Prisma-Reconcile-2026")
             Helpers._SHARED['client'] = client
