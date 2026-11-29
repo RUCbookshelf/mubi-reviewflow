@@ -1,0 +1,825 @@
+/* A view of the existing screening queues. Selection only opens a report. */
+(() => {
+  'use strict';
+  const wide = matchMedia('(min-width: 1000px)');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const pageSize = 60;
+  const statusLabel = {
+    all: 'reading.all', pending: 'reading.pending', skip: 'reading.skipped',
+    include: '纳入', exclude: '排除', completed: '已完成'
+  };
+  const views = new Map();
+  const viewSettings = new Map();
+  const notePrefix = 'rf.personal-reading-note.v1:';
+  const button = (className, action) => el('button', {type:'button',class:className,onclick:action});
+  const currentKey = view => view.active?.zotero_key;
+  const titleOf = article => article.title || article.zotero_key;
+  let offlineSnapshotGeneration = 0;
+  async function rememberOfflineContext(view) {
+    if (!view.ready || S.page !== view.stage || !view.active || !S.user?.user_id || !S.task?.task_id || !AUTH_TOKEN || !crypto?.subtle) return;
+    const generation = ++offlineSnapshotGeneration, token = AUTH_TOKEN, scope = view.scope;
+    const snapshot = {taskId:S.task.task_id, stage:view.stage,
+      source:WorkflowControls.selectedSource(view.stage), key:currentKey(view),
+      status:view.filter.value, time:Date.now()};
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      if (generation !== offlineSnapshotGeneration || AUTH_TOKEN !== token || view.scope !== scope || S.page !== view.stage) return;
+      snapshot.tokenHash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2,'0')).join('');
+      sessionStorage.setItem('rf.offline-reading-context.v1',JSON.stringify(snapshot));
+    } catch (_) { /* Storage or secure-context support unavailable: no offline context. */ }
+  }
+
+  function viewKey(stage) {
+    return S.user?.user_id && S.task?.task_id ? 'rf.reading-view.v1:' +
+      JSON.stringify([S.user.user_id,S.task.task_id,S.screener,stage,WorkflowControls.selectedSource(stage)]) : '';
+  }
+
+  function savedView(key) {
+    if (!key) return {};
+    if (viewSettings.has(key)) return viewSettings.get(key);
+    let settings = {};
+    try {
+      const parsed=JSON.parse(localStorage.getItem(key));
+      if (parsed && typeof parsed==='object' && !Array.isArray(parsed)) settings=parsed;
+    } catch (_) {}
+    viewSettings.set(key,settings);
+    return settings;
+  }
+
+  function saveView(view, updates) {
+    if (!view.scope) return;
+    view.preferences = {...view.preferences,...updates};
+    viewSettings.set(view.scope,view.preferences);
+    try { localStorage.setItem(view.scope,JSON.stringify(view.preferences)); } catch (_) {}
+  }
+
+  const dockKey = () => wide.matches ? 'desktopOpen' : 'narrowOpen';
+  const preferredDock = view => typeof view.preferences?.[dockKey()]==='boolean'
+    ? view.preferences[dockKey()] : wide.matches;
+
+  function icon(pathData) {
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',pathData);
+    svg.append(path);
+    return svg;
+  }
+
+  function noteKey(view) {
+    const account = S.user, task = S.task?.task_id, article = currentKey(view);
+    return account?.user_id && task && article
+      ? notePrefix + JSON.stringify([account.user_id, account.username, task, article]) : '';
+  }
+
+  function readNote(key) {
+    return localStorage.getItem(key) ?? '';
+  }
+
+  const noteTitle = el('h2', {id:'rf-personal-note-title'});
+  const noteArticle = el('p', {class:'rf-note-article', 'data-rf-verbatim':''});
+  const noteHint = el('p', {class:'hint', id:'rf-personal-note-hint'});
+  const noteField = el('textarea', {class:'ta', rows:8, maxlength:12000, 'aria-describedby':'rf-personal-note-hint'});
+  const noteStatus = el('p', {class:'hint rf-note-status', role:'alert', hidden:''});
+  const noteCancel = button('btn b-out', () => noteDialog.close());
+  const noteSave = el('button', {type:'submit',class:'btn b-inc'});
+  const noteForm = el('form', {}, noteTitle, noteArticle, noteHint, noteField, noteStatus,
+    el('div', {class:'rf-note-actions'}, noteCancel, noteSave));
+  const noteDialog = el('dialog', {class:'rf-personal-note-dialog', 'aria-labelledby':'rf-personal-note-title'},noteForm);
+  document.body.append(noteDialog);
+
+  let noteEdit = null;
+  function showNoteStatus(key) {
+    noteStatus.textContent = T(key);
+    noteStatus.hidden = false;
+  }
+  function updateNotes(view) {
+    const key = noteKey(view);
+    let hasNote = false;
+    if (key) {
+      try { hasNote = !!readNote(key); } catch (_) { /* The editor reports storage errors on open. */ }
+    }
+    view.note.hidden = !key;
+    const label=T(hasNote?'reading.note_saved':'reading.note');
+    view.note.title=label;
+    view.note.setAttribute('aria-label',label);
+    view.note.classList.toggle('has-note',hasNote);
+    view.noteLabel.textContent=T('reading.note');
+  }
+  function openNote(view, opener = view.note) {
+    if (S.page !== view.stage || noteDialog.open) return;
+    const key = noteKey(view);
+    if (!key) return;
+    noteStatus.hidden = true;
+    noteSave.disabled = false;
+    noteField.readOnly = false;
+    noteTitle.textContent = T('reading.note');
+    noteField.setAttribute('aria-label', noteTitle.textContent);
+    noteArticle.textContent = titleOf(view.active);
+    noteHint.textContent = T('reading.note_local');
+    noteCancel.textContent = T('取消');
+    noteSave.textContent = T('保存');
+    let saved = '';
+    try { saved = readNote(key); }
+    catch (_) {
+      noteSave.disabled = noteField.readOnly = true;
+      showNoteStatus('reading.note_unavailable');
+    }
+    noteEdit = {view, key, saved, opener};
+    noteField.value = saved;
+    noteDialog.showModal();
+    noteField.focus();
+  }
+  function saveNote() {
+    if (!noteEdit || noteKey(noteEdit.view) !== noteEdit.key || S.page !== noteEdit.view.stage) return false;
+    try {
+      const {key, saved} = noteEdit;
+      const value = noteField.value.trim();
+      const latest = readNote(key);
+      if (latest !== saved && value !== latest) {
+        showNoteStatus('reading.note_conflict');
+        return false;
+      }
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch (_) {
+      showNoteStatus('reading.note_unavailable');
+      return false;
+    }
+    const {view} = noteEdit;
+    noteDialog.close();
+    updateNotes(view);
+    return true;
+  }
+  noteForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!noteSave.disabled) saveNote();
+  });
+  noteDialog.addEventListener('close', () => {
+    const opener = noteEdit?.opener;
+    noteField.value = '';
+    noteEdit = null;
+    if (opener && !opener.hidden) opener.focus({preventScroll:true});
+  });
+  window.WorkflowControls?.registerDraft('personal-reading-note', {
+    dirty: () => noteDialog.open && !!noteEdit && noteField.value !== noteEdit.saved,
+    save: saveNote,
+    discard: () => noteDialog.close()
+  });
+
+  function itemStatus(article, decision, skipped) {
+    if (decision === 'include' || decision === 'exclude') return decision;
+    if (article.completed || decision) return 'completed';
+    return skipped?.has(article.zotero_key) ? 'skip' : 'pending';
+  }
+
+  function drawList(view, followSelection = false) {
+    const counts = {all:0, pending:0, skip:0, include:0, exclude:0};
+    let matches = [];
+    let start = 0;
+    const term = view.search.value.trim().toLocaleLowerCase();
+    const active = currentKey(view);
+    let activeIndex = -1;
+    const remote = wantsQuery(view);
+    const result = remote && !view.queryError ? view.result : null;
+    if (result) {
+      counts.all = result.total_scope;
+      for (const {value,count} of result.facets.status?.values || []) {
+        if (value === 'skipped') counts.skip = count;
+        else if (value in counts && value !== 'all') counts[value] = count;
+      }
+      matches = result.items.map(article => ({article:{...article,zotero_key:article.key},
+        state:itemStatus({...article,zotero_key:article.key}, article.status.find(s=>s==='include'||s==='exclude'),
+          article.status.includes('skipped') ? new Set([article.key]) : null)}));
+      start = result.offset;
+      activeIndex = matches.findIndex(row => row.article.zotero_key === active);
+    }
+    for (const row of remote ? [] : view.rows) {
+      const {article, state} = row;
+      if (!view.conditions.matches(row, term)) continue;
+      counts.all++;
+      if (state !== 'completed') counts[state]++;
+      if (state === 'skip') counts.pending++;
+      if (!RFReadingFilters.statusMatches(view.filter.value, state)) continue;
+      if (article.zotero_key === active) activeIndex = matches.length;
+      matches.push(row);
+    }
+    for (const option of view.filter.options) {
+      option.textContent = T(statusLabel[option.value]) + (!remote || result ? ' · ' + counts[option.value] : '');
+    }
+    const total = result?.total_scope ?? view.rows.length;
+    const matched = result?.total_matched ?? matches.length;
+    const source = WorkflowControls.selectedSource(view.stage)
+      ? document.getElementById('wf-' + view.stage + '-source')?.selectedOptions[0]?.textContent : '';
+    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,statusLabel,source,
+      remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
+    view.retry.hidden = !view.queryError || !remote || !view.open;
+    if (!view.open) return;
+    const pages = Math.max(1, Math.ceil(matched / pageSize));
+    if (remote) view.page = Math.floor(start / pageSize);
+    else {
+      if (followSelection && activeIndex >= 0) view.page = Math.floor(activeIndex / pageSize);
+      view.page = Math.min(view.page, pages - 1);
+      start = view.page * pageSize;
+      matches = matches.slice(start, start + pageSize);
+    }
+    view.catalogVisible = remote && !result ? [] : matches.map(({article}) => ({key:article.zotero_key,title:titleOf(article)}));
+    const rows = matches.map(({article, state}) => {
+      const key = article.zotero_key;
+      const item = button('rf-reading-record', async () => {
+        if (view.selecting) return;
+        view.selecting = true;
+        try {
+          const opened = key === currentKey(view) || await openReadingArticle(view.stage, key);
+          if (!opened) {
+            view.notice.textContent = T('workspace.report_unavailable');
+            return;
+          }
+          if (!wide.matches) {
+            setOpen(view, false);
+            view.toggle.focus({preventScroll:true});
+          } else if (opened) {
+            view.list.querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+          }
+        } catch (error) { WorkflowControls.error(error); }
+        finally { view.selecting = false; }
+      });
+      item.dataset.status = state;
+      if (key === active) item.setAttribute('aria-current', 'true');
+      item.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}));
+      const meta = [article.year,T(statusLabel[state]),
+        article.writable === false ? T('workspace.read_only') : ''].filter(Boolean).join(' · ');
+      item.append(el('small',{class:'rf-reading-record-meta',text:meta}));
+      return el('li', {}, item);
+    });
+    view.list.replaceChildren(...rows);
+    view.empty.hidden = !!rows.length || view.retry.hidden === false;
+    view.empty.textContent = T(view.ready && (!remote || result) ? '无匹配记录' : '正在载入文献队列…');
+    view.pager.hidden = pages <= 1;
+    view.pageText.textContent = (view.page + 1) + ' / ' + pages;
+    view.prev.disabled = remote ? !result?.previous_cursor : view.page <= 0;
+    view.next.disabled = remote ? !result?.next_cursor : view.page >= pages - 1;
+    if (result?.anchor_state === 'filtered_out') view.notice.textContent = T('workspace.report_filtered');
+    if (result?.anchor_state === 'absent') view.notice.textContent = T('workspace.report_unavailable');
+    if (followSelection && activeIndex >= 0) {
+      const current = view.list.querySelector('[aria-current="true"]');
+      if (current) {
+        const row = current.getBoundingClientRect(), list = view.list.getBoundingClientRect();
+        if (row.bottom > list.bottom) view.list.scrollTop += row.bottom - list.bottom;
+        if (row.top < list.top) view.list.scrollTop += row.top - list.top;
+      }
+    } else if (followSelection || view.resetScroll) {
+      view.list.scrollTop = 0;
+    }
+    view.resetScroll = false;
+  }
+
+  function wantsQuery(view) {
+    return !!(view.conditions.isOpen() || view.conditions.active() || view.search.value.trim() || view.filter.value !== 'all');
+  }
+
+  function readingListFilter(view) {
+    const body = {...view.conditions.query(view.search.value,view.filter.value),page_size:pageSize,
+      source_id:WorkflowControls.selectedSource(view.stage) || null,
+      order:view.stage === 'screen' && WorkflowControls.order() === 'random' ? 'random' : 'import'};
+    if (view.stage === 'screen' && S.al.mode === 'ai') {
+      body.ranked_keys = view.rows.slice(0,20000).map(row=>row.article.zotero_key);
+    }
+    return body;
+  }
+
+  async function queryList(view, {cursor, anchor, facetOnly = false} = {}) {
+    if (!view.ready || S.page !== view.stage || !wantsQuery(view)) return;
+    const scope = view.scope, ticket = ++view.queryTicket;
+    const current = () => ticket === view.queryTicket && scope === viewKey(view.stage) && S.page === view.stage;
+    const body = readingListFilter(view);
+    if (cursor) body.cursor = cursor;
+    if (!cursor && anchor) body.anchor_key = anchor;
+    view.queryError = null;
+    if (!facetOnly) {
+      view.result = null;
+      view.notice.textContent = '';
+      drawList(view);
+    }
+    try {
+      const path = taskApi() + '/work-queue/' + view.stage + '/filter';
+      let result;
+      try { result = await apiRequest(path,{method:'POST',body}); }
+      catch (error) {
+        if (error.code !== 'screening.cursor_expired' || !cursor || !current()) throw error;
+        delete body.cursor;
+        result = await apiRequest(path,{method:'POST',body});
+        if (current()) view.notice.textContent = T('workspace.results_updated');
+      }
+      if (!current() || !wantsQuery(view)) return;
+      view.conditions.setFacets(result.facets);
+      if (!facetOnly || !view.result) view.result = result;
+    } catch (error) {
+      if (!current()) return;
+      view.queryError = error;
+    }
+    if (current()) drawList(view,!!anchor);
+  }
+
+  function refreshList(view, {delay = 0, follow = true} = {}) {
+    clearTimeout(view.queryTimer);
+    view.queryTicket++;
+    view.queryError = null;
+    view.result = null;
+    view.notice.textContent = '';
+    drawList(view,follow);
+    if (view.ready && S.page === view.stage && wantsQuery(view)) {
+      view.queryTimer = setTimeout(() => queryList(view,{anchor:currentKey(view)}),delay);
+    }
+  }
+
+  function labelToggle(view) {
+    view.toggleLabel.textContent = T('reading.list');
+    const label = T(view.open ? 'reading.hide_list' : 'reading.show_list');
+    view.toggle.setAttribute('aria-label', label);
+    view.toggle.title = label;
+  }
+
+  function setOpen(view, open, animate = false) {
+    if (view.open === open && (animate || !view.motion)) return;
+    view.open = open;
+    view.toggle.setAttribute('aria-expanded', String(open));
+    labelToggle(view);
+    if (!open && view.panel.contains(document.activeElement)) view.toggle.focus({preventScroll:true});
+    view.panel.inert = !open;
+    if (open) {
+      view.dock.hidden = false;
+      drawList(view, true);
+    }
+    const settle = () => {
+      view.dock.hidden = !view.open;
+      view.motion?.forEach(animation => animation.cancel());
+      view.motion = null;
+      view.panel.style.removeProperty('inline-size');
+      view.panel.style.removeProperty('block-size');
+      view.dock.classList.remove('is-moving');
+    };
+    if (!animate || reducedMotion.matches || typeof view.panel.animate !== 'function') {
+      settle();
+      return;
+    }
+    if (view.motion) {
+      view.motion.forEach(animation => animation.reverse());
+      return;
+    }
+    const panel = view.panel.getBoundingClientRect();
+    if (!panel.width || !panel.height) { settle(); return; }
+    const glyph = view.toggle.querySelector('svg');
+    const target = glyph.getBoundingClientRect();
+    const dockStyle = getComputedStyle(view.dock);
+    const dx = target.left + 1 - panel.left;
+    const dy = target.top + 1 - panel.top;
+    const timing = {duration:380, easing:'ease-in-out', fill:'both', direction:open ? 'normal' : 'reverse'};
+    const axis = wide.matches ? 'marginInlineEnd' : 'marginBlockEnd';
+    const size = wide.matches ? panel.width : panel.height;
+    view.panel.style.inlineSize = panel.width + 'px';
+    view.panel.style.blockSize = panel.height + 'px';
+    view.dock.classList.add('is-moving');
+    const slide = view.dock.animate([{flexBasis:'0px',[axis]:'0px'}, {flexBasis:size+'px',[axis]:dockStyle[axis]}], timing);
+    const travel = view.panel.animate([
+      {transform:`translate(${dx}px, ${dy}px) scale(${14 / panel.width}, ${14 / panel.height})`,opacity:.67},
+      {offset:.48,transform:`translate(${dx * .45 - 10}px, ${dy * .42 + 10}px) rotate(-7deg) scale(.53)`,opacity:.96},
+      {transform:'none',opacity:1}
+    ], timing);
+    const spin = glyph.animate([{transform:'rotate(-360deg)'},{transform:'rotate(0deg)'}], timing);
+    view.motion = [slide,travel,spin];
+    travel.onfinish = settle;
+  }
+
+  function relabel(view) {
+    labelToggle(view);
+    view.panelTitle.textContent=T('reading.list');
+    view.panel.setAttribute('aria-label',view.panelTitle.textContent);
+    view.search.placeholder = T('reading.search');
+    view.search.setAttribute('aria-label',view.search.placeholder);
+    view.filter.setAttribute('aria-label',T('reading.status'));
+    view.prev.textContent = T('上一页');
+    view.next.textContent = T('下一页');
+    view.retry.textContent = T('workspace.retry_query');
+    updateNotes(view);
+    view.conditions.relabel();
+    drawList(view);
+  }
+
+  async function openBatchScreening(view, allMatches = false) {
+    const base = taskApi();
+    const position = workspacePositionKey(view.stage);
+    const account = AUTH_TOKEN;
+    const current = () => S.page === view.stage && AUTH_TOKEN === account &&
+      workspacePositionKey(view.stage) === position;
+    const route = base + (view.stage === 'screen' ? '/decisions' : '/stage2/decisions');
+    const storageKey = 'rf.pending-screening.v1';
+    const scope = [S.user?.user_id, S.task.task_id, view.stage];
+    const queue = window.RFPendingScreening;
+    const pending = await queue.read();
+    if (!current()) return;
+    if (pending && JSON.stringify(scope) !== JSON.stringify(pending.scope)) {
+      toast(T('请回到原工作区处理待同步判定。'),'warn');
+      return;
+    }
+    let reports = (view.catalogVisible || []).slice();
+    if (!pending && allMatches) {
+      const criteria = readingListFilter(view);
+      const matchPath = base + '/work-queue/' + view.stage + '/filter';
+      const gathered = new Map();
+      let cursor;
+      do {
+        const result = await api(matchPath,{method:'POST',body:{...criteria,cursor}});
+        if (!current()) return;
+        for (const row of result.items) gathered.set(row.key,{key:row.key,title:row.title});
+        cursor = result.next_cursor || undefined;
+      } while (cursor);
+      reports = [...gathered.values()];
+    }
+    const [policy, personal] = pending ? [{}, {decisions:[]}] :
+      await Promise.all([api(base + '/workflow-settings'), api(route)]);
+    if (!current()) return;
+    const reviewed = new Map(personal.decisions.map(row => [row.zotero_key,row]));
+    const title = el('h3', {id:'batchScreeningTitle',text:T('批量筛选判定')});
+    const dialog = el('dialog', {class:'wf-source-dialog','aria-labelledby':title.id}, title);
+    const decision = el('select', {class:'input','aria-label':T('筛选判定')},
+      el('option',{value:'include',text:T('纳入')}),
+      el('option',{value:'exclude',text:T('排除')}));
+    const reason = el('input',{class:'input',maxlength:2000,placeholder:T('排除理由'),
+      'aria-label':T('排除理由'),hidden:true});
+    decision.addEventListener('change',()=>{reason.hidden = decision.value !== 'exclude';});
+    const visible = pending ? pending.items.map(item=>({key:item.body.zotero_key})) : reports;
+    const rows = visible.map(report => {
+      const input = el('input',{type:'checkbox'});
+      const receipt = el('span',{class:'hint'});
+      const label = el('label',{},input,document.createTextNode(report.title || report.key));
+      label.style.overflowWrap = 'anywhere';
+      const previous = reviewed.get(report.key);
+      const line = el('div',{},label,receipt);
+      if (previous) {
+        line.hidden = true;
+        input.disabled = true;
+        const prior = [T('已有判定'),T({include:'纳入',exclude:'排除',maybe:'待定'}[previous.decision] ||
+          previous.decision),previous.exclusion_reason].filter(Boolean).join(' · ');
+        receipt.textContent = prior;
+      }
+      receipt.setAttribute('data-rf-verbatim','');
+      dialog.append(line);
+      return {report,input,receipt,previous,line};
+    });
+    const unreviewed = rows.filter(row=>!row.previous);
+    if (allMatches && unreviewed.length) {
+      const checkAll = el('input',{type:'checkbox'});
+      const label = el('label',{},checkAll,document.createTextNode(T('选择全部 {0} 条未判定文献',unreviewed.length)));
+      checkAll.addEventListener('change',()=>{unreviewed.forEach(row=>{row.input.checked = checkAll.checked;});});
+      unreviewed.forEach(row=>row.input.addEventListener('change',()=>{
+        const count = unreviewed.filter(item=>item.input.checked).length;
+        checkAll.checked = count === unreviewed.length;
+        checkAll.indeterminate = count > 0 && count < unreviewed.length;
+      }));
+      title.after(label);
+    }
+    if (rows.some(row=>row.previous)) {
+      const showReviewed = el('input',{type:'checkbox'});
+      title.after(el('label',{},showReviewed,document.createTextNode(T('显示已有判定，可逐条选择覆盖'))));
+      showReviewed.addEventListener('change',()=>{
+        for (const row of rows.filter(item=>item.previous)) {
+          row.line.hidden = row.input.disabled = !showReviewed.checked;
+          if (row.input.disabled) row.input.checked = false;
+        }
+      });
+    }
+    const status = el('p',{role:'status'});
+    const close = el('button',{type:'button',class:'btn b-out',text:T('关闭')});
+    const save = el('button',{type:'button',class:'btn b-out',text:T('预览待提交判定')});
+    const undo = el('button',{type:'button',class:'btn b-out',text:T('撤销本批已保存判定'),hidden:true});
+    const undoEntries = [];
+    undo.addEventListener('click',async()=>{
+      undo.disabled = close.disabled = true;
+      let count = 0;
+      try {
+        while (undoEntries.length && current()) {
+          const entry = undoEntries.at(-1);
+          await api(base + '/undo/' + view.stage,{method:'POST',requestId:entry.requestId,
+            body:{entry_id:entry.id,expected_policy_version:entry.version}});
+          entry.receipt.textContent = T('已撤销');
+          undoEntries.pop();
+          count++;
+        }
+        status.textContent = T('已撤销 {0} 条判定。',count);
+      } catch (error) {
+        status.textContent = T('已撤销 {0} 条判定。',count) + ' ' + error.message;
+      } finally {
+        undo.hidden = !undoEntries.length;
+        undo.disabled = close.disabled = false;
+      }
+    });
+    save.disabled = !rows.length;
+    if (!rows.length) status.textContent = T('当前列表没有可批量判定的文献。');
+    dialog.append(decision,reason,status,save,undo,close);
+    if (!pending && !allMatches) {
+      const previewAll = el('button',{type:'button',class:'btn b-out',text:T('预览全部匹配文献')});
+      previewAll.addEventListener('click',async()=>{
+        dialog.close();
+        try { await openBatchScreening(view,true); }
+        catch (error) { if (current()) toast(error.message,'warn'); }
+      });
+      close.before(previewAll);
+      dialog.addEventListener('screening-preview-ready',()=>{previewAll.disabled = true;});
+    }
+    if (pending) {
+      decision.hidden = true;
+      save.textContent = T('重试待同步判定');
+      rows.forEach(row=>{row.input.checked = row.input.disabled = true;});
+      const discard = el('button',{type:'button',class:'btn b-out',text:T('丢弃待同步判定')});
+      discard.addEventListener('click',async()=>{
+        try {
+          if (await queue.compareAndSwap(pending,null)) dialog.close();
+          else status.textContent = T('待同步判定已变化，请关闭后重新打开。');
+        } catch (error) { status.textContent = error.message; }
+      });
+      close.before(discard);
+      save.addEventListener('click',()=>{discard.disabled = true;});
+    }
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    dialog.addEventListener('cancel',event=>{if(close.disabled) event.preventDefault();});
+    close.addEventListener('click',()=>dialog.close());
+    let prepared = null;
+    const submit = async () => {
+      if (!current()) return;
+      const selected = prepared?.selected || rows.filter(row=>row.input.checked);
+      if (!selected.length || (decision.value === 'exclude' && !reason.value.trim())) {
+        status.textContent = T('请选择文献，排除时填写理由。');
+        return;
+      }
+      if (!pending && !prepared) {
+        const nextDecision = decision.value;
+        const explanation = nextDecision === 'exclude' ? reason.value.trim() : '';
+        const source = WorkflowControls.selectedSource(view.stage) || null;
+        const items = [];
+        const oldStates = [];
+        save.disabled = true;
+        try {
+          for (let start = 0; start < selected.length; start += 50) {
+            const group = selected.slice(start,start + 50);
+            const preview = await api(base + '/batch-decision-preview',{method:'POST',
+              body:{stage:view.stage,source_id:source,keys:group.map(row=>row.report.key)}});
+            if (!current() || !dialog.open) return;
+            const byKey = new Map(preview.items.map(item=>[item.zotero_key,item]));
+            for (const row of group) {
+              const item = byKey.get(row.report.key);
+              if (!item?.preview_token || preview.policy_version !== policy.version ||
+                  Boolean(row.previous) !== Boolean(item.decision)) {
+                throw new Error(T('判定或筛选策略已变化，请刷新后重新预览。'));
+              }
+              oldStates.push(item);
+              items.push({requestId:crypto.randomUUID(),body:{
+                zotero_key:row.report.key,decision:nextDecision,reason:explanation,notes:item.notes || '',
+                preview_token:item.preview_token,expected_policy_version:preview.policy_version
+              }});
+            }
+          }
+          for (const [index,row] of selected.entries()) {
+            const old = oldStates[index];
+            const label = value => T({include:'纳入',exclude:'排除',maybe:'待定'}[value] || '未判定');
+            row.receipt.textContent = [label(old.decision),old.reason,'→',label(nextDecision),explanation]
+              .filter(Boolean).join(' ');
+          }
+          prepared = {selected,items};
+          rows.filter(row=>!row.input.checked).forEach(row=>{row.line.hidden = true;});
+          dialog.querySelectorAll('input,select').forEach(input=>{input.disabled = true;});
+          dialog.dispatchEvent(new Event('screening-preview-ready'));
+          save.textContent = T('确认提交判定');
+          status.textContent = T('请核对这 {0} 条判定变更后确认。',items.length);
+        } catch (error) { status.textContent = error.message; }
+        finally { save.disabled = false; }
+        return;
+      }
+      const items = pending?.items || prepared.items;
+      const remaining = [...items];
+      let stored = pending;
+      const remember = async () => {
+        const next = remaining.length ? {scope,items:[...remaining]} : null;
+        if (!current() || !await queue.compareAndSwap(stored,next)) return false;
+        stored = next;
+        return true;
+      };
+      try {
+        if (!await remember()) {
+          status.textContent = T('待同步判定已变化，请关闭后重新打开。');
+          return;
+        }
+      }
+      catch (_) {
+        status.textContent = T('无法在此浏览器保存待同步判定。');
+        return;
+      }
+      save.disabled = close.disabled = reason.disabled = decision.disabled = true;
+      dialog.querySelectorAll('input[type="checkbox"]').forEach(input=>{input.disabled = true;});
+      let saved = 0;
+      for (const [index, row] of selected.entries()) {
+        if (!current()) {
+          row.receipt.textContent = T('任务已切换，未提交。');
+          continue;
+        }
+        try {
+          const item = items[index];
+          const result = await api(route,{method:'POST',...item});
+          if (result.undo_entry_id != null) undoEntries.push({id:result.undo_entry_id,
+            version:item.body.expected_policy_version,requestId:crypto.randomUUID(),receipt:row.receipt});
+          row.receipt.textContent = T('已保存');
+          saved++;
+          remaining.splice(remaining.indexOf(item),1);
+          if (!await remember()) break;
+        } catch (error) {
+          row.receipt.textContent = error.status === 0 ? T('结果未知，判定仍在本机等待同步。') : error.message;
+        }
+      }
+      close.disabled = false;
+      undo.hidden = !undoEntries.length;
+      status.textContent = T('已保存 {0} / {1} 条判定。',saved,selected.length);
+      if (current()) dialog.addEventListener('close',()=>location.reload(),{once:true});
+    };
+    save.addEventListener('click',async()=>{
+      if (navigator.locks) {
+        await navigator.locks.request(storageKey,{ifAvailable:true},async lock=>{
+          if (lock) await submit();
+          else status.textContent = T('另一个标签页正在同步判定。');
+        });
+      } else await submit();
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function mount(stage, toggleId) {
+    const page = document.querySelector('section[data-p="' + stage + '"]');
+    const workspace = page.querySelector('.rf-reading-workspace');
+    const view = {stage, page:0, ready:false, rows:[], queryTicket:0, toggle:$('#'+toggleId)};
+    const reset = (delay=0) => {
+      view.page = 0; view.resetScroll = true;
+      refreshList(view,{delay,follow:false});
+      saveView(view,{search:view.search.value,status:view.filter.value,conditions:view.conditions.selection()});
+      rememberOfflineContext(view);
+    };
+    view.search = el('input', {type:'search',class:'input',maxlength:240});
+    view.search.addEventListener('input', () => reset(250));
+    const searchField = stage==='screen'
+      ? el('label',{class:'rf-reading-search-field'},view.search,icon('M15.5 15.5 21 21M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z'))
+      : view.search;
+    view.filter = el('select', {class:'input'},
+      ...['all','pending','skip','include','exclude'].map(value => el('option',{value})));
+    view.filter.addEventListener('change', () => reset());
+    view.list = el('ol', {class:'rf-reading-records'});
+    view.empty = el('p', {class:'rf-reading-empty',role:'status'});
+    view.pageText = el('span', {role:'status'});
+    view.notice = el('p',{class:'rf-reading-feedback',role:'status'});
+    view.retry = button('btn b-out sm rf-reading-retry', () => refreshList(view));
+    const stepPage = async (n) => {
+      if (wantsQuery(view)) {
+        const cursor = n > 0 ? view.result?.next_cursor : view.result?.previous_cursor;
+        if (cursor) await queryList(view,{cursor});
+        (view.list.querySelector('button') || view.filter).focus({preventScroll:true});
+        return;
+      }
+      view.page += n;
+      view.resetScroll = true;
+      drawList(view);
+      (n > 0 ? view.next : view.prev).blur();
+      (view.list.querySelector('button')||view.filter).focus({preventScroll:true});
+    };
+    view.prev = button('btn b-out sm', () => stepPage(-1));
+    view.next = button('btn b-out sm', () => stepPage(1));
+    view.pager = el('div', {class:'rf-reading-pager'}, view.prev, view.pageText, view.next);
+    view.panelTitle=el('strong',{class:'rf-reading-panel-title'});
+    const batch = button('btn b-out sm', async () => {
+      batch.disabled = true;
+      try { await openBatchScreening(view); }
+      catch (error) { toast(error.message,'warn'); }
+      finally { batch.disabled = false; }
+    });
+    batch.textContent = T('批量筛选判定');
+    const offline = button('btn b-out sm',async()=>{
+      offline.disabled = true;
+      try { await window.RFOfflineReading.save(view.stage); }
+      catch (error) { toast(error.message,'warn'); }
+      finally { offline.disabled = false; }
+    });
+    offline.textContent = T('保存离线阅读包');
+    view.toggleLabel=el('span',{class:'rf-reading-toggle-label'});
+    view.toggle.append(icon('M3 5h18v14H3zM9 5v14'),view.toggleLabel);
+    const panelBody=el('div',{class:'rf-reading-list-body'},
+      el('div',{class:'rf-reading-filters'},searchField,view.filter),view.notice,view.retry,view.empty,view.list,view.pager);
+    view.panel=el('aside',{id:'rf-reading-list-'+stage,class:'rf-reading-list'},
+      el('header',{class:'rf-reading-panel-head rf-reading-panel-actions'},view.panelTitle,batch,offline),panelBody);
+    view.dock=el('div',{class:'rf-reading-dock'},view.panel);
+    workspace.prepend(view.dock);
+    view.toggle.setAttribute('aria-controls',view.panel.id);
+    view.toggle.hidden=false;
+    view.toggle.addEventListener('click',()=>{
+      setOpen(view,!view.open,true);
+      saveView(view,{[dockKey()]:view.open});
+    });
+    view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(), glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
+      reveal:()=>setOpen(view,true), opened:()=>refreshList(view), searchFacet:()=>queryList(view,{facetOnly:true})});
+    view.note=button('btn b-out sm rf-note-trigger',()=>openNote(view));
+    view.noteLabel=el('span',{class:'rf-note-label'});
+    view.note.append(icon('M5 3h11l3 3v15H5zM16 3v4h3M8 11h8m-8 4h5'),view.noteLabel);
+    if (stage==='fulltext') page.querySelector('.ft-decide>.row').append(view.note);
+    views.set(stage, view);
+    relabel(view);
+    setOpen(view, wide.matches);
+  }
+
+  function sync(stage) {
+    const view = views.get(stage);
+    if (!view) return;
+    const screen = stage === 'screen', taskId = S.task?.task_id;
+    const scope = viewKey(stage);
+    const oldKey = currentKey(view);
+    const scopeChanged = view.scope !== scope;
+    if (scopeChanged) {
+      view.scope = scope;
+      view.preferences = savedView(scope);
+      view.page = 0;
+      view.filter.value = Object.hasOwn(statusLabel,view.preferences.status) && view.preferences.status!=='completed'
+        ? view.preferences.status : 'all';
+      view.search.value = typeof view.preferences.search==='string' ? view.preferences.search.slice(0,240) : '';
+    }
+    const wasReady = view.ready;
+    view.ready = !!taskId && (screen ? S.screenLoadedTask : S.fulltextLoadedTask) === taskId;
+    const queue = view.ready ? (screen ? S.articles : S.ftQueue) : [];
+    view.active = queue[screen ? S.scrIdx : S.ftIdx];
+    const skipped = screen ? S.screenSkippedKeys : S.ftSkippedKeys;
+    view.rows = queue.map(article => ({
+      article,
+      ...RFReadingFilters.metadata(article),
+      state: itemStatus(article, screen ? S.decisions[article.zotero_key]?.decision : S.ftDec[article.zotero_key], skipped)
+    }));
+    if (scopeChanged) view.conditions.setRows([],scope,view.preferences?.conditions);
+    if (scopeChanged) setOpen(view,preferredDock(view));
+    if (S.page===stage && currentKey(view) && currentKey(view)!==view.preferences?.key) {
+      saveView(view,{key:currentKey(view)});
+    }
+    rememberOfflineContext(view);
+    if (noteDialog.open && noteEdit?.view === view && noteEdit.key !== noteKey(view)) noteDialog.close();
+    updateNotes(view);
+    const signature = JSON.stringify([screen ? S.al.mode : '', WorkflowControls.order(),
+      view.rows.map(({article,state})=>[article.zotero_key,state,article.completed])]);
+    const changed = scopeChanged || wasReady !== view.ready || view.queueSignature !== signature;
+    view.queueSignature = signature;
+    if (changed) refreshList(view);
+    else drawList(view,oldKey!==currentKey(view));
+  }
+
+  mount('screen','screenQueueToggle');
+  mount('fulltext','ftQueueToggle');
+  window.RFReadingWorkspace={sync,
+    catalogSnapshot() {
+      const view=views.get('screen');
+      if (!view?.ready || S.page!=='screen' || !view.open || (wantsQuery(view) && !view.result)) return null;
+      const filter=readingListFilter(view);
+      return {task:S.task.task_id, filter, visible:view.catalogVisible || []};
+    },
+    async offlineContext() {
+      try {
+        if (window.opener) return null;
+        const token=AUTH_TOKEN, saved=JSON.parse(sessionStorage.getItem('rf.offline-reading-context.v1') || 'null');
+        if (!token || !saved || !crypto?.subtle) return null;
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+        const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+        return token===AUTH_TOKEN && hash===saved.tokenHash ? saved : null;
+      } catch (_) { return null; }
+    },
+    lastPosition(stage){const key=savedView(viewKey(stage)).key;return typeof key==='string'?key:null;},
+    searchFor(stage, term) {
+      const view = views.get(stage);
+      if (!view?.ready || stage !== S.page) return false;
+      view.search.value = term;
+      setOpen(view, true);
+      view.search.dispatchEvent(new Event('input'));
+      view.search.focus();
+      return true;
+    },
+    openNote(stage,opener){const view=views.get(stage);if(view)openNote(view,opener);},
+    mountScreenNote(row){if(row)row.append(views.get('screen').note);}
+  };
+  wide.addEventListener('change', () => { for (const view of views.values()) setOpen(view, preferredDock(view)); });
+  reducedMotion.addEventListener('change', () => { for (const view of views.values()) setOpen(view, view.open); });
+  document.addEventListener('reviewflow:language-changed', () => { for (const view of views.values()) relabel(view); });
+  document.addEventListener('reviewflow:task-context-changed', () => { for (const view of views.values()) sync(view.stage); });
+  document.addEventListener('reviewflow:workspace-changed', () => {
+    const view = views.get(S.page);
+    if (view) refreshList(view);
+  });
+  for (const event of ['reviewflow:workflow-changed','reviewflow:correction-committed','reviewflow:import-completed']) {
+    document.addEventListener(event, () => {
+      const view = views.get(S.page);
+      if (view) refreshList(view,{delay:80});
+    });
+  }
+  addEventListener('storage', event => {
+    for (const view of views.values()) if (event.key === null || event.key === noteKey(view)) updateNotes(view);
+  });
+})();

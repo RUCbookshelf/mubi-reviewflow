@@ -24,12 +24,11 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# 与 test_collaboration_hardening 同法：先设环境再导入 main（多测试模块共享
-# 同一 main 实例时以首个导入为准；任务级隔离由每用例新建任务保证）。
-fixture = tempfile.TemporaryDirectory(prefix="rf_r12_arb_server_")
-os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
-os.environ["REVIEWFLOW_MODE"] = "server"
+import _bare_env
+
+_BARE = _bare_env.acquire(mode="server")
 
 from fastapi.testclient import TestClient
 
@@ -58,11 +57,19 @@ def _template_db_bytes() -> bytes:
 _TEMPLATE_DB_BYTES = _template_db_bytes()
 
 
+def setUpModule():
+    _bare_env.ensure_safe_for_execution()
+
+
+def tearDownModule():
+    _bare_env.release(_BARE)
+
+
 class ArbitrationServerLoadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
-        cls.client.__enter__()
+        cls.enterClassContext(mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        cls.client = cls.enterClassContext(TestClient(app))
         # 不走 HTTP 注册：多测试模块共享限流桶会撞 429（同既有服务端夹具）。
         cls.users = []
         for i in range(5):
@@ -72,11 +79,6 @@ class ArbitrationServerLoadTests(unittest.TestCase):
                 "username": user["username"],
                 "token": auth_mod.create_access_token(user["id"], user["username"]),
             })
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
-        fixture.cleanup()
 
     def auth(self, i=0):
         return {"Authorization": "Bearer " + self.users[i]["token"]}
@@ -108,21 +110,22 @@ class ArbitrationServerLoadTests(unittest.TestCase):
         # context 建好属主库/工作流表（guard 读取 stages 需要）。
         self.ctx = app.state.review_workflow.context(self.task, self.users[0])
         self.owner_db = Path(self.ctx.owner_db)
+        # 团队仲裁写入需要属主配置有效的裁决员业务角色。
+        role = self.client.put(
+            f"/api/tasks/{self.task}/collaboration/business-role/{self.users[0]['user_id']}",
+            json={"business_role": "reconciler"}, headers=self.auth())
+        self.assertEqual(role.status_code, 200, role.text)
 
     # ---- 夹具 ---------------------------------------------------------
 
     def _screener_db(self, index: int) -> Path:
-        slug = tasks_mod.slugify_screener(self.users[index]["username"])
-        return self.info.dir / f"{slug}.db"
+        return app.state.review_workflow.screener_db(self.info, self.users[index]["username"])
 
     def _seed(self, index: int, decisions: dict[str, str], *, stage: str = "stage1",
               exclusion_reason: str = "", notes: str = "") -> Path:
         path = self._screener_db(index)
-        if not path.exists():
-            path.write_bytes(_TEMPLATE_DB_BYTES)
-        if index == 0:  # context 建出的属主库尚无文献，补齐同源目录。
-            db_mod.upsert_articles(
-                path, [Article(zotero_key=key, title=f"Study {key}") for key in SOCIAL_KEYS], [])
+        db_mod.upsert_articles(
+            path, [Article(zotero_key=key, title=f"Study {key}") for key in SOCIAL_KEYS], [])
         for key, decision in decisions.items():
             if stage == "stage1":
                 db_mod.save_decision(

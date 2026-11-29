@@ -94,7 +94,7 @@ httpx installation. No dependency or database migration is added.
 
 Preview and images:
 
-- `C:/Users/16073/.codex/visualizations/2026/10/12/import-review-concept/import-review-concept.html`
+- `C:/Users/example/.codex/visualizations/2026/10/12/import-review-concept/import-review-concept.html`
 - Same directory: `desktop.png`, `tablet-dark.png`, `live-panel.png`,
   `live-desktop.png`, `live-tablet-dark.png`.
 

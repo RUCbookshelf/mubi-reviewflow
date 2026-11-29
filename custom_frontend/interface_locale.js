@@ -71,9 +71,20 @@
 ["(纳入：{0} | 待定：{1} | 排除：{2})", "(Included: {0} | Maybe: {1} | Excluded: {2})", "(Inclus : {0} | Peut-être : {1} | Exclus : {2})", "(Включено: {0} | Возможно: {1} | Исключено: {2})", "(Incluidos: {0} | Quizá: {1} | Excluidos: {2})", "(採用: {0} | 保留: {1} | 除外: {2})", "(Incluídos: {0} | Talvez: {1} | Excluídos: {2})", "(Eingeschlossen: {0} | Vielleicht: {1} | Ausgeschlossen: {2})", "(Укључено: {0} | Можда: {1} | Искључено: {2})", "(포함: {0} | 보류: {1} | 제외: {2})"],
 ["管理成员 {0}", "Manage member {0}", "Gérer le membre {0}", "Управление участником {0}", "Gestionar al miembro {0}", "メンバー {0} を管理", "Gerenciar membro {0}", "Mitglied {0} verwalten", "Управљај чланом {0}", "구성원 {0} 관리"],
 ["更改角色", "Change role", "Changer de rôle", "Изменить роль", "Cambiar rol", "ロールを変更", "Alterar função", "Rolle ändern", "Промени улогу", "역할 변경"],
+["待配置业务角色", "Role needs configuration", "Rôle à configurer", "Нужно настроить роль", "Rol pendiente de configuración", "役割の設定が必要", "Função a configurar", "Rolle muss eingerichtet werden", "Улога чека подешавање", "역할 설정 필요"],
+["资料库缺失。请恢复原库后重试。", "The screening library is missing. Restore the original library and try again.", "La bibliothèque de sélection est introuvable. Restaurez la bibliothèque d’origine et réessayez.", "Библиотека для отбора отсутствует. Восстановите исходную библиотеку и повторите попытку.", "Falta la biblioteca de selección. Restaure la biblioteca original e inténtelo de nuevo.", "スクリーニング用のライブラリが見つかりません。元のライブラリを復元してから再試行してください。", "A biblioteca de triagem está ausente. Restaure a biblioteca original e tente novamente.", "Die Bibliothek für das Screening fehlt. Stellen Sie die ursprüngliche Bibliothek wieder her und versuchen Sie es erneut.", "Недостаје библиотека за скрининг. Вратите оригиналну библиотеку и покушајте поново.", "문헌 선별 라이브러리가 없습니다. 원래 라이브러리를 복원한 후 다시 시도하세요."],
+["登记旧团队库", "Register legacy team library", "Enregistrer la bibliothèque d’équipe héritée", "Зарегистрировать прежнюю библиотеку команды", "Registrar la biblioteca de equipo anterior", "旧チームライブラリを登録", "Registrar biblioteca de equipe antiga", "Ältere Teambibliothek registrieren", "Региструј стару тимску библиотеку", "이전 팀 라이브러리 등록"],
+["验证旧团队库", "Verify legacy team library", "Vérifier la bibliothèque d’équipe héritée", "Проверить прежнюю библиотеку команды", "Verificar la biblioteca de equipo anterior", "旧チームライブラリを確認", "Verificar biblioteca de equipe antiga", "Ältere Teambibliothek prüfen", "Провери стару тимску библиотеку", "이전 팀 라이브러리 확인"],
+["登记旧团队库后，可继续配置团队角色。", "Register the legacy team library to configure team roles.", "Enregistrez la bibliothèque héritée pour configurer les rôles de l’équipe.", "Зарегистрируйте прежнюю библиотеку, чтобы настроить роли команды.", "Registre la biblioteca anterior para configurar los roles del equipo.", "旧チームライブラリを登録すると、チームの役割を設定できます。", "Registre a biblioteca antiga para configurar as funções da equipe.", "Registrieren Sie die ältere Bibliothek, um Teamrollen einzurichten.", "Региструјте стару библиотеку да бисте подесили улоге у тиму.", "이전 팀 라이브러리를 등록하면 팀 역할을 설정할 수 있습니다."],
+["配置所有成员的业务角色，并确认成员库可用后，再验证旧团队库。", "Set a role for every member and confirm their libraries are available before verifying.", "Configurez le rôle de chaque membre et assurez-vous que sa bibliothèque est disponible avant de lancer la vérification.", "Перед проверкой настройте роли всех участников и убедитесь, что их библиотеки доступны.", "Configure el rol de cada miembro y compruebe que sus bibliotecas están disponibles antes de verificar.", "全員の役割を設定し、各メンバーのライブラリが利用できることを確認してから検証してください。", "Configure a função de cada membro e confirme que suas bibliotecas estão disponíveis antes de verificar.", "Legen Sie die Rollen aller Mitglieder fest und stellen Sie sicher, dass ihre Bibliotheken verfügbar sind.", "Пре провере подесите улоге свих чланова и уверите се да су њихове библиотеке доступне.", "확인하기 전에 모든 구성원의 역할을 설정하고 각 라이브러리를 사용할 수 있는지 확인하세요."],
+["旧团队库已验证，可以继续筛选。", "The legacy team library is verified. Screening can resume.", "La bibliothèque d’équipe héritée est vérifiée. Le tri peut reprendre.", "Прежняя библиотека проверена. Отбор можно возобновить.", "Se verificó la biblioteca anterior. Puede reanudar el cribado.", "旧チームライブラリを確認しました。スクリーニングを再開できます。", "A biblioteca antiga foi verificada. A triagem pode continuar.", "Die ältere Teambibliothek wurde geprüft. Die Sichtung kann weitergehen.", "Стара тимска библиотека је проверена. Скрининг може да се настави.", "이전 팀 라이브러리가 확인되었습니다. 선별을 계속할 수 있습니다."],
+["旧团队库已登记，等待验证。", "The legacy team library is registered and awaiting verification.", "La bibliothèque héritée est enregistrée et en attente de vérification.", "Прежняя библиотека зарегистрирована и ожидает проверки.", "La biblioteca anterior está registrada y pendiente de verificación.", "旧チームライブラリを登録しました。確認待ちです。", "A biblioteca antiga foi registrada e aguarda verificação.", "Die ältere Teambibliothek ist registriert und wartet auf die Prüfung.", "Стара библиотека је регистрована и чека проверу.", "이전 팀 라이브러리가 등록되었으며 확인을 기다리는 중입니다."],
+["待配置业务角色：{0}。", "Roles to configure: {0}.", "Rôles à configurer : {0}.", "Нужно настроить роли: {0}.", "Roles por configurar: {0}.", "役割の設定が必要: {0}。", "Funções a configurar: {0}.", "Rollen einzurichten: {0}.", "Улоге за подешавање: {0}.", "설정할 역할: {0}."],
+["待核实成员库：{0}。", "Member libraries to check: {0}.", "Bibliothèques des membres à vérifier : {0}.", "Нужно проверить библиотеки: {0}.", "Bibliotecas de miembros por comprobar: {0}.", "確認が必要なメンバーライブラリ: {0}。", "Bibliotecas de membros a conferir: {0}.", "Zu prüfende Mitgliedsbibliotheken: {0}.", "Библиотеке чланова за проверу: {0}.", "확인할 구성원 라이브러리: {0}."],
+["待核实历史筛选员：{0}。", "Former screeners to check: {0}.", "Anciens évaluateurs à vérifier : {0}.", "Нужно проверить прежних участников отбора: {0}.", "Revisores anteriores por comprobar: {0}.", "確認が必要な過去の選別担当者: {0}。", "Revisores anteriores a conferir: {0}.", "Zu prüfende frühere Sichtende: {0}.", "Бивши чланови тима за проверу: {0}.", "확인할 이전 선별 담당자: {0}."],
 ["已将 {0} 的角色更改为 {1}", "Changed {0}'s role to {1}", "Le rôle de {0} a été changé en {1}", "Роль участника {0} изменена на {1}", "Se ha cambiado el rol de {0} a {1}", "{0} のロールを {1} に変更しました", "A função de {0} foi alterada para {1}", "Die Rolle von {0} wurde zu {1} geändert", "Улога члана {0} је промењена у {1}", "{0}의 역할을 {1}(으)로 변경했습니다"],
 ["任务属主", "Task owner", "Propriétaire de la tâche", "Владелец задачи", "Propietario de la tarea", "タスク所有者", "Proprietário da tarefa", "Aufgabeninhaber", "Власник задатка", "작업 소유자"],
-["移除", "Remove", "Retirer", "Удалить", "Eliminar", "削除", "Remover", "Entfernen", "Уклони", "제거"],
+["移除", "Remove", "Retirer", "Убрать", "Quitar", "取り除く", "Remover", "Entfernen", "Уклони", "제거"],
 /* ---- R2 裁决员「参与筛选」开关（2026-11-07）---- */
 ["允许参与筛选", "Allow screening participation", "Autoriser la participation au tri", "Разрешить участие в отборе", "Permitir la participación en la selección", "スクリーニングへの参加を許可", "Permitir a participação na triagem", "Teilnahme an der Screening-Auswahl erlauben", "Дозволи учешће у одабиру", "선별 참여 허용"],
 ["允许参与筛选（已开启）", "Allow screening participation (on)", "Autoriser la participation au tri (activé)", "Разрешить участие в отборе (включено)", "Permitir la participación en la selección (activado)", "スクリーニングへの参加を許可（オン）", "Permitir a participação na triagem (ativado)", "Teilnahme an der Screening-Auswahl erlauben (an)", "Дозволи учешће у одабиру (укључено)", "선별 참여 허용(켜짐)"],
@@ -123,10 +134,7 @@
     "切换工作区；当前任务：{0}",
     "Switch workspace; current task: {0}"
   ],
-  [
-    "首页 & 设置",
-    "Home & settings"
-  ],
+  ["首页 & 设置", "Home & settings", "Accueil et paramètres", "Главная и настройки", "Inicio y configuración", "ホームと設定", "Início e configurações", "Start und Einstellungen", "Почетна и подешавања", "홈 및 설정"],
   [
     "转换方式",
     "Conversion"
@@ -261,11 +269,27 @@
   ],
   [
     "可信",
-    "credible"
+    "Credible",
+    "Crédible",
+    "Достоверный",
+    "Creíble",
+    "信頼できる",
+    "Credível",
+    "Glaubwürdig",
+    "Веродостојно",
+    "신뢰 가능"
   ],
   [
     "缺乏支持",
-    "unsupported"
+    "Unsupported",
+    "Non étayé",
+    "Без подтверждения",
+    "Sin respaldo",
+    "裏付けなし",
+    "Sem suporte",
+    "Unbelegt",
+    "Без поткрепе",
+    "뒷받침 없음"
   ],
   [
     "保存研究发现",
@@ -282,10 +306,7 @@
   [
     "单组事件数", "One-group events", "Événements dans un seul groupe", "События в одной группе", "Eventos en un solo grupo", "単群イベント数", "Eventos em um único grupo", "Ereignisse in einer Gruppe", "Догађаји у једној групи", "단일군 사건 수"
   ],
-  [
-    "单组总人数",
-    "One-group total"
-  ],
+  ["单组总人数", "Group total", "Total du groupe", "Численность одной группы", "Total del grupo", "単一群の総人数", "Total do grupo", "Gesamtzahl der Gruppe", "Укупан број у једној групи", "단일군 전체 인원"],
   [
     "人时", "Person-time", "Personne-temps", "Человеко-время", "Persona-tiempo", "人時間", "Pessoa-tempo", "Personenzeit", "Особа-време", "인시"
   ],
@@ -345,20 +366,14 @@
   [
     "诊断研究", "Diagnostic study", "Étude diagnostique", "Диагностическое исследование", "Estudio diagnóstico", "診断研究", "Estudo diagnóstico", "Diagnosestudie", "Дијагностичка студија", "진단 연구"
   ],
-  [
-    "待评价试验",
-    "Index test"
-  ],
+  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test"],
   [
     "目标疾病或状况", "Target condition", "Affection cible", "Целевое заболевание или состояние", "Afección de interés", "対象とする疾患または状態", "Condição-alvo", "Zielerkrankung oder Zielzustand", "Циљна болест или стање", "대상 질환 또는 상태"
   ],
   [
     "阈值及单位", "Threshold and unit", "Seuil et unité", "Порог и единица измерения", "Umbral y unidad", "閾値と単位", "Limiar e unidade", "Schwellenwert und Einheit", "Праг и јединица мере", "임계값 및 단위"
   ],
-  [
-    "参考标准",
-    "Reference standard"
-  ],
+  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard"],
   [
     "来源页码、表格或图号",
     "Source page, table or figure",
@@ -437,10 +452,7 @@
   [
     "结局数据缺失", "missing outcome data", "Données de résultat manquantes", "Отсутствующие данные об исходах", "Datos de desenlace faltantes", "アウトカムデータの欠測", "Dados de desfecho ausentes", "Fehlende Ergebnisdaten", "Недостајући подаци о исходима", "결과 자료 결측"
   ],
-  [
-    "结局测量",
-    "measurement of outcome"
-  ],
+  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome"],
   [
     "已报告结果的选择", "selection of reported result", "Sélection du résultat rapporté", "Выбор представленного результата", "Selección del resultado comunicado", "報告結果の選択", "Seleção do resultado relatado", "Auswahl des berichteten Ergebnisses", "Избор пријављеног резултата", "보고된 결과의 선택"
   ],
@@ -456,21 +468,12 @@
   [
     "数据缺失", "missing data", "Données manquantes", "Отсутствующие данные", "Datos faltantes", "欠測データ", "Dados ausentes", "Fehlende Daten", "Недостајући подаци", "결측 자료"
   ],
-  [
-    "结局测量",
-    "measurement of outcomes"
-  ],
+  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome"],
   [
     "受试者选择", "patient selection", "Sélection des patients", "Отбор пациентов", "Selección de pacientes", "患者選択", "Seleção de pacientes", "Patientenauswahl", "Избор пацијената", "환자 선택"
   ],
-  [
-    "待评价试验",
-    "index test"
-  ],
-  [
-    "参考标准",
-    "reference standard"
-  ],
+  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test"],
+  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard"],
   [
     "研究流程与时序", "flow and timing", "Déroulement et calendrier", "Ход исследования и сроки", "Flujo y calendario", "研究の流れとタイミング", "Fluxo e cronologia", "Ablauf und zeitlicher Verlauf", "Ток и временски распоред", "연구 흐름 및 시점"
   ],
@@ -490,16 +493,16 @@
     "判断依据与证据", "Rationale / evidence", "Justification / éléments probants", "Обоснование и доказательства", "Justificación / evidencia", "判定の根拠とエビデンス", "Justificativa / evidências", "Begründung und Belege", "Образложење и докази", "판정 근거 및 증거"
   ],
   [
-    "低", "low", "faible", "Низкий", "bajo", "低い", "baixo", "Niedrig", "Низак", "낮음"
+    "低", "Low", "Faible", "Низкая", "Baja", "低", "Baixa", "Niedrig", "Ниска", "낮음"
   ],
   [
     "存在一定疑虑", "some concerns", "quelques préoccupations", "Некоторые опасения", "algunas preocupaciones", "懸念あり", "algumas preocupações", "Einige Bedenken", "Извесне забринутости", "일부 우려"
   ],
   [
-    "高", "high", "élevé", "Высокий", "alto", "高い", "alto", "Hoch", "Висок", "높음"
+    "高", "High", "Élevée", "Высокая", "Alta", "高", "Alta", "Hoch", "Висока", "높음"
   ],
   [
-    "中等", "moderate", "modéré", "Умеренный", "moderado", "中等度", "moderado", "Moderat", "Умерен", "중등도"
+    "中等", "moderate", "modéré", "Умеренный", "moderado", "中等度", "moderado", "Mittleres Niveau", "Умерен", "중등도"
   ],
   [
     "严重", "serious", "sérieux", "Серьёзный", "grave", "深刻", "grave", "Schwerwiegend", "Озбиљан", "심각"
@@ -511,7 +514,7 @@
     "无信息", "no information", "aucune information", "Нет информации", "sin información", "情報なし", "sem informação", "Keine Informationen", "Нема информација", "정보 없음"
   ],
   [
-    "不明确", "unclear", "incertain", "Неясно", "incierto", "不明", "incerto", "Unklar", "Нејасно", "불명확"
+    "不明确", "Unclear", "Peu clair", "Неясно", "Poco claro", "不明", "Incerto", "Unklar", "Нејасно", "불명확"
   ],
   [
     "{0}：判断", "{0} judgement", "Jugement : {0}", "{0}: оценка", "Valoración: {0}", "{0}：判定", "Julgamento: {0}", "{0}: Beurteilung", "{0}: процена", "{0}: 판정"
@@ -541,10 +544,7 @@
   [
     "请填写估计值与标准误。", "Estimate and SE are required", "L’estimation et l’erreur-type sont obligatoires.", "Введите оценку и стандартную ошибку.", "La estimación y el error estándar son obligatorios.", "推定値と標準誤差を入力してください。", "A estimativa e o erro padrão são obrigatórios.", "Geben Sie Schätzwert und Standardfehler ein.", "Унесите процену и стандардну грешку.", "추정치와 표준오차를 입력하세요."
   ],
-  [
-    "请选择效应方向与比较组的对应关系。",
-    "Choose how the effect direction matches Comparison."
-  ],
+  ["请选择效应方向与比较组的对应关系。", "Choose how the effect direction matches Comparison.", "Choisissez le sens de l'effet par rapport à la comparaison.", "Укажите направление эффекта относительно сравнения.", "Elija la dirección del efecto respecto a la comparación.", "比較に対応する効果の方向を選んでください。", "Escolha a direção do efeito em relação à comparação.", "Wählen Sie die Effektrichtung passend zum Vergleich.", "Изаберите смер ефекта у односу на поређење.", "비교에 맞는 효과 방향을 선택하세요."],
   [
     "请选择来源报告中的标准化均值差方法。", "Choose the SMD method shown in the source report.", "Sélectionnez la méthode de différence moyenne standardisée indiquée dans le rapport source.", "Выберите метод стандартизованной разности средних, указанный в исходном отчёте.", "Seleccione el método de diferencia de medias estandarizada que aparece en el informe fuente.", "原資料の報告に示された標準化平均差の方法を選択してください。", "Selecione o método de diferença de médias padronizada indicado no relatório de origem.", "Wählen Sie die im Quellenbericht angegebene standardisierte Mittelwertdifferenz-Methode aus.", "Изаберите методу стандардизоване разлике средина наведену у изворном извештају.", "원자료 보고서에 제시된 표준화 평균 차이 방법을 선택하세요."
   ],
@@ -566,17 +566,11 @@
   [
     "事件数来源", "event-count source", "Source du nombre d’événements", "Источник числа событий", "Fuente del recuento de eventos", "イベント数の出典", "Fonte da contagem de eventos", "Quelle der Ereigniszahl", "Извор броја догађаја", "사건 수 출처"
   ],
-  [
-    "报告的事件数",
-    "Reported event count"
-  ],
+  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count"],
   [
     "以 n/2 近似事件数（敏感性分析）", "Approximate events as n/2 (sensitivity)", "Approximer le nombre d’événements par n/2 (analyse de sensibilité)", "Приблизить число событий как n/2 (анализ чувствительности)", "Aproximar los eventos por n/2 (análisis de sensibilidad)", "イベント数を n/2 と近似（感度分析）", "Aproximar o número de eventos por n/2 (análise de sensibilidade)", "Ereigniszahl näherungsweise als n/2 ansetzen (Sensitivitätsanalyse)", "Приближно узети број догађаја као n/2 (анализа осетљивости)", "사건 수를 n/2로 근사(민감도 분석)"
   ],
-  [
-    "报告的事件数",
-    "reported events"
-  ],
+  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count"],
   [
     "请填写所有可见字段，并明确选择假设和事件数来源。", "Complete all visible fields and explicitly choose assumptions and event sources.", "Renseignez tous les champs visibles et indiquez explicitement les hypothèses et la source des nombres d’événements.", "Заполните все видимые поля и явно укажите допущения и источники числа событий.", "Complete todos los campos visibles e indique explícitamente los supuestos y la fuente de los eventos.", "表示されているすべての項目を入力し、仮定とイベント数の出典を明示的に選択してください。", "Preencha todos os campos visíveis e indique explicitamente as suposições e a fonte dos eventos.", "Füllen Sie alle sichtbaren Felder aus und wählen Sie Annahmen und Ereignisquellen ausdrücklich aus.", "Попуните сва видљива поља и изричито изаберите претпоставке и изворе броја догађаја.", "표시된 모든 항목을 입력하고 가정과 사건 수 출처를 명시적으로 선택하세요."
   ],
@@ -639,10 +633,7 @@
   [
     "治疗组总人时", "Treatment total person-time", "Temps-personne total du groupe traité", "Общее человеко-время группы лечения", "Persona-tiempo total del grupo de tratamiento", "治療群の総人時間", "Pessoa-tempo total do grupo de tratamento", "Gesamte Personenzeit der Behandlungsgruppe", "Укупно особа-време терапијске групе", "치료군 총 인시"
   ],
-  [
-    "治疗组总人数",
-    "Treatment total people"
-  ],
+  ["治疗组总人数", "Treatment total people", "Effectif total du groupe traité", "Всего участников в группе лечения", "Total del grupo tratado", "治療群の総人数", "Total do grupo de tratamento", "Gesamtzahl der Behandlungsgruppe", "Укупно у групи лечења", "치료군 전체 인원"],
   [
     "总人时",
     "Total person-time"
@@ -654,10 +645,7 @@
   [
     "对照组总人时", "Control total person-time", "Temps-personne total du groupe témoin", "Общее человеко-время контрольной группы", "Persona-tiempo total del grupo de control", "対照群の総人時間", "Pessoa-tempo total do grupo de controlee", "Gesamte Personenzeit der Kontrollgruppe", "Укупно особа-време контролне групе", "대조군 총 인시"
   ],
-  [
-    "对照组总人数",
-    "Control total people"
-  ],
+  ["对照组总人数", "Control total people", "Effectif total du groupe témoin", "Всего участников в контрольной группе", "Total del grupo control", "対照群の総人数", "Total do grupo controle", "Gesamtzahl der Kontrollgruppe", "Укупно у контролној групи", "대조군 전체 인원"],
   [
     "请选择估计量和区间方法。", "Choose a quantity and an interval method.", "Choisissez une mesure et une méthode d’intervalle.", "Выберите показатель эффекта и метод построения интервала.", "Seleccione una medida y un método de intervalo.", "対象量と区間法を選択してください。", "Escolha uma medida e um método de intervalo.", "Wählen Sie ein Effektmaß und ein Intervallverfahren aus.", "Изаберите меру ефекта и метод за интервал.", "추정할 지표와 구간 방법을 선택하세요."
   ],
@@ -682,10 +670,7 @@
   [
     "可信区间", "credible interval", "Intervalle de crédibilité", "Апостериорный интервал", "Intervalo de credibilidad", "信用区間", "Intervalo de credibilidade", "Kredibilitätsintervall", "Интервал веродостојности", "신용구간"
   ],
-  [
-    "置信区间",
-    "confidence interval"
-  ],
+  ["置信区间", "confidence interval", "Intervalle de confiance", "Доверительный интервал", "Intervalo de confianza", "信頼区間", "Intervalo de confiança", "Konfidenzintervall", "Интервал поузданости", "신뢰구간"],
   [
     "（发生率比，治疗组／对照组）", "(rate ratio, treatment / control)", "(rapport de taux, groupe traité / groupe témoin)", "(отношение частот событий, лечение / контроль)", "(razón de tasas, tratamiento / control)", "（発生率比、治療群／対照群）", "(razão de taxas, tratamento / controle)", "(Inzidenzratenverhältnis, Behandlung / Kontrolle)", "(однос стопа догађаја, терапијска / контролна група)", "(발생률비, 치료군 / 대조군)"
   ],
@@ -720,10 +705,7 @@
   [
     "请核对并引用方法原文与来源报告。", "Verify and cite the original method and source report.", "Vérifiez et citez la méthode originale et le rapport source.", "Сверьтесь с исходным описанием метода и укажите ссылку на него и на исходный отчёт.", "Verifique y cite el método original y el informe fuente.", "方法の原典と出典報告を確認し、引用してください。", "Confira e cite o método original e o relatório de origem.", "Prüfen Sie die ursprüngliche Methode und zitieren Sie sie sowie den Quellenbericht.", "Проверите изворну методу и цитирајте је заједно са изворним извештајем.", "방법 원문과 출처 보고서를 확인하고 인용하세요."
   ],
-  [
-    "来源：",
-    "Sources:"
-  ],
+  ["来源：", "Sources:", "Source : ", "Источник: ", "Fuente: ", "出典：", "Fonte: ", "Quelle: ", "Извор: ", "출처: "],
   [
     "研究来源",
     "Study sources"
@@ -1055,75 +1037,36 @@
   [
     "排除：{0}", "Exclude {0}", "Exclure : {0}", "Исключить: {0}", "Excluir: {0}", "除外：{0}", "Excluir: {0}", "{0} ausschließen", "Искључи: {0}", "제외: {0}"
   ],
-  [
-    "固定效应逆方差模型",
-    "fixed-effect inverse variance"
-  ],
-  [
-    "DerSimonian–Laird 随机效应",
-    "DerSimonian-Laird random effects"
-  ],
-  [
-    "REML 随机效应",
-    "restricted maximum likelihood random effects"
-  ],
+  ["固定效应逆方差模型", "fixed-effect inverse variance", "Modèle à effet fixe par variance inverse", "Модель с фиксированным эффектом и весами, обратными выборочным дисперсиям", "Modelo de efecto fijo por varianza inversa", "固定効果逆分散モデル", "Modelo de efeito fixo por variância inversa", "Fixed-Effect-Modell mit inverser Varianzgewichtung", "Модел са фиксним ефектом и тежинама обрнуто пропорционалним варијансама узорковања", "역분산 고정 효과 모형"],
+  ["DerSimonian–Laird 随机效应", "DerSimonian-Laird random effects", "Effets aléatoires de DerSimonian–Laird", "Случайные эффекты DerSimonian–Laird", "Efectos aleatorios de DerSimonian–Laird", "DerSimonian–Laird ランダム効果", "Efeitos aleatórios de DerSimonian–Laird", "DerSimonian–Laird-Random-Effects", "Случајни ефекти DerSimonian–Laird", "DerSimonian–Laird 무작위 효과"],
+  ["REML 随机效应", "restricted maximum likelihood random effects", "Effets aléatoires REML", "Случайные эффекты REML", "Efectos aleatorios REML", "REML ランダム効果", "Efeitos aleatórios REML", "REML-Random-Effects", "REML случајни ефекти", "REML 무작위 효과"],
   [
     "Wald 正态区间",
     "Wald normal interval"
   ],
-  [
-    "修正 Hartung–Knapp–Sidik–Jonkman t 区间",
-    "modified Hartung-Knapp-Sidik-Jonkman t interval"
-  ],
+  ["修正 Hartung–Knapp–Sidik–Jonkman t 区间", "modified Hartung-Knapp-Sidik-Jonkman t interval", "Intervalle t de Hartung–Knapp–Sidik–Jonkman modifié", "Модифицированный t-интервал Hartung–Knapp–Sidik–Jonkman", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "修正 Hartung–Knapp–Sidik–Jonkman t 区間", "Intervalo t de Hartung–Knapp–Sidik–Jonkman modificado", "Modifiziertes Hartung–Knapp–Sidik–Jonkman-t-Intervall", "Модификовани Hartung–Knapp–Sidik–Jonkman t интервал", "수정 Hartung–Knapp–Sidik–Jonkman t 구간"],
   [
     "Higgins 型预测区间",
     "Higgins-type prediction interval"
   ],
-  [
-    "最大似然随机效应",
-    "Maximum-likelihood random-effects model"
-  ],
-  [
-    "合并效应 ML 轮廓似然区间",
-    "pooled-effect ML profile likelihood interval"
-  ],
+  ["最大似然随机效应", "Maximum-likelihood random-effects model", "Effets aléatoires par maximum de vraisemblance", "Модель случайных эффектов, оценённая методом максимального правдоподобия", "Efectos aleatorios de máxima verosimilitud", "最尤ランダム効果", "Efeitos aleatórios de máxima verossimilhança", "Random-Effects-Modell mit Maximum-Likelihood-Schätzung", "Модел случајних ефеката процењен методом максималне веродостојности", "최대우도 무작위 효과"],
+  ["合并效应 ML 轮廓似然区间", "pooled-effect ML profile likelihood interval", "Intervalle de vraisemblance profilée ML de l’effet combiné", "ML профильный интервал правдоподобия объединённого эффекта", "Intervalo de verosimilitud perfilada ML del efecto combinado", "統合効果 ML プロファイル尤度区間", "Intervalo de verossimilhança perfilada ML do efeito combinado", "ML-Profil-Likelihood-Intervall des gepoolten Effekts", "ML профилски интервал веродостојности обједињеног ефекта", "통합 효과 ML 프로파일 우도 구간"],
   [
     "研究数较少或 τ² 处于边界时，渐近似然比界限可能不准确。", "Asymptotic likelihood-ratio limits can be inaccurate with few studies or a boundary tau-squared estimate.", "Les limites du rapport de vraisemblance asymptotique peuvent être imprécises lorsque le nombre d’études est faible ou que l’estimation de τ² est à la frontière.", "Асимптотические границы отношения правдоподобия могут быть неточными при малом числе исследований или оценке τ² на границе области параметров.", "Los límites asintóticos de la razón de verosimilitud pueden ser inexactos cuando hay pocos estudios o la estimación de τ² está en el límite.", "研究数が少ない場合や τ² 推定値が境界にある場合、漸近尤度比限界の精度が低いことがあります。", "Os limites assintóticos da razão de verossimilhança podem ser imprecisos quando há poucos estudos ou a estimativa de τ² está no limite.", "Asymptotische Likelihood-Ratio-Grenzen können bei wenigen Studien oder einer τ²-Schätzung am Rand des Parameterraums ungenau sein.", "Асимптотске границе количника веродостојности могу бити непрецизне када има мало студија или је процена τ² на граници простора параметара.", "연구 수가 적거나 τ² 추정치가 경계값에 있을 때 점근적 우도비 한계가 부정확할 수 있습니다."
   ],
-  [
-    "修正 HKSJ 区间用于随机效应模型；主合并分析不接受固定效应 + HKSJ。此处仅供并列敏感性比较。",
-    "The modified HKSJ interval is designed for random-effects models; primary synthesis does not accept a fixed-effect model paired with HKSJ. Shown here only for side-by-side sensitivity comparison."
-  ],
-  [
-    "固定效应模型将 τ² 设为 0，因此该预测区间只反映同质性假设下新研究的抽样误差；报告时应使用随机效应预测区间。",
-    "The fixed-effect model sets tau-squared to 0, so this prediction interval covers only the sampling variation of a new study under homogeneity; random-effect prediction intervals are the reportable ones."
-  ],
-  [
-    "预测区间至少需要三项研究（t 分位数自由度为 k−2）。",
-    "prediction intervals need at least three studies (t quantile with k - 2 df)"
-  ],
-  [
-    "至少需要三项研究。",
-    "needs at least three studies"
-  ],
-  [
-    "REML τ² 轮廓区间目前仅支持 95% 水平。",
-    "profile REML tau-squared interval is implemented at level 0.95 only"
-  ],
+  ["修正 HKSJ 区间用于随机效应模型；主合并分析不接受固定效应 + HKSJ。此处仅供并列敏感性比较。", "The modified HKSJ interval is designed for random-effects models; primary synthesis does not accept a fixed-effect model paired with HKSJ. Shown here only for side-by-side sensitivity comparison.", "L’intervalle HKSJ modifié est conçu pour les modèles à effets aléatoires ; l’analyse principale n’accepte pas effet fixe + HKSJ. Affiché ici uniquement pour une comparaison de sensibilité.", "Модифицированный интервал HKSJ предназначен для моделей со случайными эффектами; в основном анализе не допускается сочетание модели с фиксированным эффектом и метода HKSJ. Здесь он показан только для сравнения чувствительности.", "El intervalo HKSJ modificado se diseñó para modelos de efectos aleatorios; el análisis principal no admite efecto fijo + HKSJ. Aquí se muestra solo para comparar sensibilidad.", "修正 HKSJ 区間はランダム効果モデル向けです。主解析では固定効果 + HKSJ を受け付けません。ここでは感度比較用に表示します。", "O intervalo HKSJ modificado foi concebido para modelos de efeitos aleatórios; a síntese principal não aceita efeito fixo + HKSJ. Aqui é mostrado apenas para comparação de sensibilidade.", "Das modifizierte HKSJ-Intervall ist für Random-Effects-Modelle vorgesehen; die Hauptsynthese akzeptiert kein Fixed-Effect-Modell in Verbindung mit HKSJ. Hier nur zum Sensitivitätsvergleich.", "Модификовани HKSJ интервал је намењен моделима са случајним ефектима; главна синтеза не прихвата комбинацију модела са фиксним ефектом и методе HKSJ. Овде је приказан само ради поређења осетљивости.", "수정 HKSJ 구간은 무작위 효과 모형용입니다. 주 합성은 고정 효과 + HKSJ를 허용하지 않으며, 여기서는 민감도 비교용으로만 표시합니다."],
+  ["固定效应模型将 τ² 设为 0，因此该预测区间只反映同质性假设下新研究的抽样误差；报告时应使用随机效应预测区间。", "The fixed-effect model sets tau-squared to 0, so this prediction interval covers only the sampling variation of a new study under homogeneity; random-effect prediction intervals are the reportable ones.", "Le modèle à effet fixe fixe τ² à 0 ; cet intervalle ne couvre donc que l’erreur d’échantillonnage d’une nouvelle étude sous homogénéité. Rapportez les intervalles de prédiction à effets aléatoires.", "Модель с фиксированным эффектом задаёт τ²=0, поэтому интервал отражает только выборочную вариацию новой работы при однородности. Для отчёта используйте предиктивные интервалы случайных эффектов.", "El modelo de efecto fijo fija τ² en 0; este intervalo solo refleja la variación muestral de un nuevo estudio bajo homogeneidad. Informe los intervalos predictivos de efectos aleatorios.", "固定効果モデルでは τ²=0 となるため、この予測区間は同質性の下での新規研究の標本誤差のみを扱います。報告にはランダム効果の予測区間を用いてください。", "O modelo de efeito fixo define τ²=0; este intervalo cobre apenas a variação amostral de um novo estudo sob homogeneidade. Relate intervalos de predição de efeitos aleatórios.", "Das Fixed-Effect-Modell setzt τ² auf 0; dieses Vorhersageintervall umfasst daher nur die Stichprobenvariation einer neuen Studie unter Homogenität. Berichten Sie Random-Effects-Vorhersageintervalle.", "Модел са фиксним ефектом поставља τ²=0, па овај интервал обухвата само узорачку варијацију нове студије уз хомогеност. Прикажите предиктивне интервале случајних ефеката.", "고정 효과 모형은 τ²를 0으로 두므로 이 예측 구간은 동질성 가정하의 새 연구 표본 변동만 포함합니다. 무작위 효과 예측 구간을 보고하세요."],
+  ["预测区间至少需要三项研究（t 分位数自由度为 k−2）。", "prediction intervals need at least three studies (t quantile with k - 2 df)", "Les intervalles de prédiction exigent au moins trois études (quantile t à k−2 degrés de liberté).", "Для предиктивных интервалов нужно не менее трёх исследований (квантиль t с df=k−2).", "Los intervalos de predicción requieren al menos tres estudios (cuantil t con k−2 grados de libertad).", "予測区間には少なくとも 3 件の研究が必要です（t 分位数の自由度は k−2）。", "Intervalos de predição requerem pelo menos três estudos (quantil t com k−2 graus de liberdade).", "Vorhersageintervalle benötigen mindestens drei Studien (t-Quantil mit k−2 Freiheitsgraden).", "За предиктивне интервале потребне су најмање три студије (t квантил са k−2 степена слободе).", "예측 구간에는 최소 3개 연구가 필요합니다 (t 분위수 자유도 k−2)."],
+  ["至少需要三项研究。", "needs at least three studies", "Au moins trois études sont nécessaires.", "Требуется не менее трёх исследований.", "Se requieren al menos tres estudios.", "少なくとも 3 件の研究が必要です。", "São necessários pelo menos três estudos.", "Mindestens drei Studien sind erforderlich.", "Потребне су најмање три студије.", "최소 3개 연구가 필요합니다."],
+  ["REML τ² 轮廓区间目前仅支持 95% 水平。", "profile REML tau-squared interval is implemented at level 0.95 only", "L’intervalle profilé REML de τ² n’est disponible qu’au niveau de 95 %.", "Профильный интервал REML для τ² доступен только на уровне 95 %.", "El intervalo de perfil REML de τ² solo está disponible al 95 %.", "REML τ² プロファイル区間は現在 95% のみ対応しています。", "O intervalo de perfil REML de τ² está disponível apenas a 95%.", "Das REML-Profilintervall für τ² ist derzeit nur für 95 % verfügbar.", "REML профилски интервал за τ² тренутно је доступан само на нивоу од 95%.", "REML τ² 프로파일 구간은 현재 95% 수준만 지원합니다."],
   [
     "上限不可用；该区间不是有限区间。", "Upper bound unavailable; not a finite interval.", "Borne supérieure indisponible ; l’intervalle n’est pas fini.", "Верхняя граница недоступна; интервал не является конечным.", "Límite superior no disponible; el intervalo no es finito.", "上限を取得できません。この区間は有限区間ではありません。", "Limite superior indisponível; o intervalo não é finito.", "Obergrenze nicht verfügbar; das Intervall ist nicht endlich.", "Горња граница није доступна; интервал није коначан.", "상한을 구할 수 없습니다. 이 구간은 유한 구간이 아닙니다."
   ],
   [
     "未收敛。", "Did not converge.", "N’a pas convergé.", "Сходимость не достигнута.", "No convergió.", "収束しませんでした。", "Não convergiu.", "Nicht konvergiert.", "Није конвергирало.", "수렴하지 않았습니다."
   ],
-  [
-    "可用",
-    "Available"
-  ],
-  [
-    "H 与 I² 转换区间至少需要三项研究。",
-    "H and I-squared transformed intervals need at least three studies"
-  ],
+  ["可用", "Available", " disponibles", " доступны", " disponibles", " が使用可能", " disponíveis", " verfügbar", " су доступни", "사용 가능"],
+  ["H 与 I² 转换区间至少需要三项研究。", "H and I-squared transformed intervals need at least three studies", "Les intervalles transformés H et I² exigent au moins trois études.", "Для преобразованных интервалов H и I² нужно не менее трёх исследований.", "Los intervalos transformados H e I² requieren al menos tres estudios.", "H と I² の変換区間には少なくとも 3 件の研究が必要です。", "Intervalos transformados H e I² requerem pelo menos três estudos.", "Transformierte H- und I²-Intervalle benötigen mindestens drei Studien.", "За трансформисане интервале H и I² потребне су најмање три студије.", "H 및 I² 변환 구간에는 최소 3개 연구가 필요합니다."],
   [
     "不同区间对是否跨越无效值的结论不一致。",
     "Intervals disagree on whether they cross the null. "
@@ -1141,18 +1084,9 @@
     "固定逆方差 Q 的非中心卡方反演（近似；DL 点估计）",
     "Noncentral chi-square inversion of fixed-effect Q using inverse sampling-variance weights (approximate; DL point estimate)"
   ],
-  [
-    "Viechtbauer（2007）τ² Q-profile 区间",
-    "Viechtbauer (2007) Q-profile interval for tau-squared"
-  ],
-  [
-    "Higgins 与 Thompson（2002）τ² 转换区间（H 界限经典型方差 (k−1)/C 映射）",
-    "Higgins & Thompson (2002) transformed interval for tau-squared (H limits mapped through the typical variance (k-1)/C)"
-  ],
-  [
-    "Higgins 与 Thompson（2002）τ² 转换区间",
-    "Higgins & Thompson (2002) transformed interval for tau-squared"
-  ],
+  ["Viechtbauer（2007）τ² Q-profile 区间", "Viechtbauer (2007) Q-profile interval for tau-squared", "Intervalle Q-profile de τ² de Viechtbauer (2007)", "Q-profile интервал для τ² по Viechtbauer (2007)", "Intervalo Q-profile de τ² de Viechtbauer (2007)", "Viechtbauer（2007）τ² Q-profile 区間", "Intervalo Q-profile de τ² de Viechtbauer (2007)", "Viechtbauer-(2007)-Q-Profilintervall für τ²", "Viechtbauer (2007) Q-profile интервал за τ²", "Viechtbauer(2007) τ² Q-profile 구간"],
+  ["Higgins 与 Thompson（2002）τ² 转换区间（H 界限经典型方差 (k−1)/C 映射）", "Higgins & Thompson (2002) transformed interval for tau-squared (H limits mapped through the typical variance (k-1)/C)", "Intervalle transformé de τ² de Higgins et Thompson (2002) (limites H converties via la variance typique (k−1)/C)", "Преобразованный интервал τ² Higgins и Thompson (2002) (границы H отображены через типичную дисперсию (k−1)/C)", "Intervalo transformado de τ² de Higgins y Thompson (2002) (límites H mapeados mediante varianza típica (k−1)/C)", "Higgins と Thompson（2002）τ² 変換区間（H 限界を典型分散 (k−1)/C で写像）", "Intervalo transformado de τ² de Higgins e Thompson (2002) (limites H mapeados pela variância típica (k−1)/C)", "Transformiertes τ²-Intervall nach Higgins und Thompson (2002) (H-Grenzen über typische Varianz (k−1)/C abgebildet)", "Трансформисани τ² интервал Higgins и Thompson (2002) (H границе мапиране преко типичне варијансе (k−1)/C)", "Higgins와 Thompson(2002) τ² 변환 구간 (H 한계를 전형적 분산 (k−1)/C로 변환)"],
+  ["Higgins 与 Thompson（2002）τ² 转换区间", "Higgins & Thompson (2002) transformed interval for tau-squared", "Intervalle transformé de τ² de Higgins et Thompson (2002)", "Преобразованный интервал τ² Higgins и Thompson (2002)", "Intervalo transformado de τ² de Higgins y Thompson (2002)", "Higgins と Thompson（2002）τ² 変換区間", "Intervalo transformado de τ² de Higgins e Thompson (2002)", "Transformiertes τ²-Intervall nach Higgins und Thompson (2002)", "Трансформисани τ² интервал Higgins и Thompson (2002)", "Higgins와 Thompson(2002) τ² 변환 구간"],
   [
     "Higgins 与 Thompson（2002）转换区间",
     "Higgins & Thompson (2002) transformed interval"
@@ -1164,242 +1098,74 @@
     "SUCRA 和 P(rank 1) 是相对的模型排名摘要；排名最高的治疗方案不一定是最佳选择，排名也不能证明临床优越性或重要性。",
     "SUCRA and p-best are relative model-based ranking summaries; the top-ranked treatment is not necessarily the best choice and the ranking does not establish clinical superiority or importance."
   ],
-  [
-    "netmeta::rankogram / netrank(method=\"SUCRA\") 从拟合协方差矩阵的对角线抽取独立正态效应，并使用 netmeta 自身的 τ² 口径；本模块从 network_random 完整的参考组编码协方差中抽样。只有拟合相关性可忽略时，两者才会在蒙特卡洛误差范围内一致。",
-    "netmeta::rankogram / netrank(method=\"SUCRA\") resample independent normal effects from the diagonal of the fitted covariance and pair them with netmeta's own tau-squared convention; this module resamples the full reference-coded covariance of network_random, so the two implementations coincide only up to Monte Carlo error when the fitted correlations are negligible."
-  ],
-  [
-    "排名以拟合得到的共同 τ² 和正态近似为条件，不传播异质性估计的不确定性，并沿用一致性模型的传递性假设。",
-    "Ranking conditions on the fitted common tau-squared and the normal approximation, does not propagate heterogeneity estimation uncertainty, and inherits the consistency model's transitivity assumptions."
-  ],
-  [
-    "双侧渐近 Kendall τ-b 检验，已调整并列秩。",
-    "two-sided asymptotic Kendall tau-b with tie adjustment"
-  ],
-  [
-    "所有效应值对应同一比较、结局、时间点和指标；每行是一项独立研究。",
-    "Effects share one comparison, outcome, time point, and measure; each row is an independent study."
-  ],
-  [
-    "标准误与所分析的效应值使用同一尺度，并用于计算抽样方差。",
-    "Standard errors are on the analyzed effect scale and give the sampling variances."
-  ],
-  [
-    "效应值以逆方差加权均值为中心，按校正后的方差标准化；检验使用渐近零假设近似。",
-    "Effects are standardized around their inverse-variance weighted mean using adjusted variances; the test uses an asymptotic null approximation."
-  ],
-  [
-    "在研究相互独立的假设下，按 Stouffer 非加权方法合并已观察研究的 Z 值。",
-    "The observed study Z scores are combined with Stouffer's unweighted sum under independence."
-  ],
-  [
-    "假定每项缺失研究的 Z 值恰为 0；显著性水平为双侧 α=0.05。",
-    "Each missing study is assumed to have exactly Z=0; significance uses a two-sided alpha of 0.05."
-  ],
-  [
-    "零效应值与标准误均在分析尺度上：比值类为对数尺度，相关系数为 Fisher z，其余为自然尺度。",
-    "null_effect is on the analyzed scale (log for ratios, Fisher z for FISHER_Z, natural otherwise); standard errors are on that same scale."
-  ],
-  [
-    "研究数少于 10：检验效能和校准可能不足，请谨慎解读；10 只是经验提醒，不是有效性门槛。",
-    "Fewer than 10 studies: interpret cautiously because power and calibration may be limited; 10 is a rule-of-thumb warning, not a validity cutoff."
-  ],
-  [
-    "Begg 检验的常规渐近 p 值可能校准不佳。漏斗图不对称或失效安全数不能证明发表偏倚，也不能解释研究缺失原因。",
-    "Begg's conventional asymptotic p-value can be miscalibrated; asymmetry or a fail-safe N does not prove publication bias or identify why studies are missing."
-  ],
-  [
-    "每行是一项独立研究，计算已观察效应值的算术平均值时各研究权重相同。",
-    "Each row is one independent study and contributes equally to the arithmetic observed mean."
-  ],
-  [
-    "假定每项缺失研究的效应值都等于所填的缺失研究平均效应值；目标值和假定值都使用分析尺度。",
-    "Every missing study has the explicitly supplied missing_effect; target_effect and missing_effect are on the analyzed scale."
-  ],
-  [
-    "原始比值效应在计算前取对数；FISHER_Z 输入已是 Fisher z；其他效应保持自然尺度。",
-    "Ratio estimates are log transformed, FISHER_Z estimates are already Fisher z, and other measures stay on their natural scale."
-  ],
-  [
-    "标准误会检查为有限正数，但不参与 Orwin 公式计算。",
-    "Standard errors are checked for finite positive values but are not used in this formula."
-  ],
-  [
-    "此敏感性指标不能估计实际未发表研究数，也不能证明发表偏倚。",
-    "This sensitivity count does not estimate how many unpublished studies exist and does not prove publication bias."
-  ],
-  [
-    "算术平均值未考虑研究精度、异质性或研究间依赖；每项独立研究只取一个效应值。",
-    "The arithmetic-mean calculation does not model study precision, heterogeneity, or dependencies beyond one selected effect per independent study."
-  ],
-  [
-    "Card 书中算例使用原始 r；FISHER_Z 分析的目标值和假定缺失值必须用 Fisher z，不能直接套用书中的 r 阈值。",
-    "Card's worked example uses raw r; FISHER_Z analyses must use Fisher z targets and missing-effect values, so its raw-r thresholds do not transfer directly."
-  ],
-  [
-    "已知抽样方差的 WLS 正态 95% Wald 区间。",
-    "normal 95% Wald; known-sampling-variance WLS"
-  ],
-  [
-    "研究少于 10 项时请谨慎解读：回归效能和校准可能有限。10 项只是经验参考，不是有效性门槛。",
-    "Fewer than 10 studies: interpret cautiously because regression power and calibration may be limited; 10 is a rule of thumb, not a validity cutoff."
-  ],
+  ["netmeta::rankogram / netrank(method=\"SUCRA\") 从拟合协方差矩阵的对角线抽取独立正态效应，并使用 netmeta 自身的 τ² 口径；本模块从 network_random 完整的参考组编码协方差中抽样。只有拟合相关性可忽略时，两者才会在蒙特卡洛误差范围内一致。", "netmeta::rankogram / netrank(method=\"SUCRA\") resample independent normal effects from the diagonal of the fitted covariance and pair them with netmeta's own tau-squared convention; this module resamples the full reference-coded covariance of network_random, so the two implementations coincide only up to Monte Carlo error when the fitted correlations are negligible.", "netmeta::rankogram / netrank(method=\"SUCRA\") rééchantillonnent des effets normaux indépendants depuis la diagonale et utilisent leur convention de τ² ; ce module tire de la covariance complète de network_random. Ils ne concordent que si les corrélations sont négligeables.", "netmeta::rankogram / netrank(method=\"SUCRA\") выбирают независимые нормальные эффекты из диагонали оценённой ковариационной матрицы и используют собственную конвенцию τ²; этот модуль моделирует выборки из полной ковариационной матрицы network_random, закодированной относительно референтного лечения. Методы совпадают в пределах ошибки Монте-Карло только при пренебрежимо малых оценённых корреляциях.", "netmeta::rankogram / netrank(method=\"SUCRA\") remuestrean efectos normales independientes de la diagonal y usan su convención τ²; este módulo usa la covarianza completa de network_random. Coinciden solo si las correlaciones son despreciables.", "netmeta::rankogram / netrank(method=\"SUCRA\") は対角共分散から独立正規効果を抽出し、独自の τ² 規約を使います。本モジュールは network_random の完全共分散から抽出します。推定相関が無視できる場合にのみ一致します。", "netmeta::rankogram / netrank(method=\"SUCRA\") reamostram efeitos normais independentes da diagonal e usam sua convenção de τ²; este módulo usa a covariância completa de network_random. Coincidem apenas se as correlações forem desprezíveis.", "netmeta::rankogram / netrank(method=\"SUCRA\") ziehen unabhängige Normal-Effekte aus der Diagonale der angepassten Kovarianzmatrix und nutzen die eigene τ²-Konvention; dieses Modul zieht aus der vollständigen, auf die Referenzbehandlung codierten Kovarianzmatrix von network_random. Übereinstimmung innerhalb des Monte-Carlo-Fehlers besteht nur bei vernachlässigbaren angepassten Korrelationen.", "netmeta::rankogram / netrank(method=\"SUCRA\") узоркују независне нормалне ефекте из дијагонале процењене коваријантне матрице и користе сопствену τ² конвенцију; овај модул узоркује из целе коваријантне матрице network_random кодиране према референтном третману. Методе се поклапају у границама Монте Карло грешке само када су процењене корелације занемарљиве.", "netmeta::rankogram / netrank(method=\"SUCRA\")는 대각 공분산의 독립 정규 효과를 재표집하고 자체 τ² 규약을 사용합니다. 이 모듈은 network_random의 전체 공분산을 표집합니다. 추정 상관이 무시 가능한 경우에만 일치합니다."],
+  ["排名以拟合得到的共同 τ² 和正态近似为条件，不传播异质性估计的不确定性，并沿用一致性模型的传递性假设。", "Ranking conditions on the fitted common tau-squared and the normal approximation, does not propagate heterogeneity estimation uncertainty, and inherits the consistency model's transitivity assumptions.", "Le classement conditionne sur le τ² commun estimé et l’approximation normale, ne propage pas l’incertitude d’hétérogénéité et reprend l’hypothèse de transitivité du modèle de cohérence.", "Ранжирование условно относительно общей оценённой τ² и нормального приближения, не учитывает неопределённость гетерогенности и наследует допущение транзитивности модели согласованности.", "La clasificación condiciona en τ² común estimada y aproximación normal, no propaga la incertidumbre de heterogeneidad y hereda el supuesto de transitividad del modelo de consistencia.", "順位付けは推定された共通 τ² と正規近似を条件とし、異質性推定の不確実性を伝播せず、一貫性モデルの推移性仮定を引き継ぎます。", "A classificação condiciona no τ² comum estimado e na aproximação normal, não propaga a incerteza da heterogeneidade e herda a hipótese de transitividade do modelo de consistência.", "Das Ranking basiert auf gemeinsamem geschätztem τ² und Normalapproximation, überträgt die Heterogenitätsunsicherheit nicht und übernimmt die Transitivitätsannahme des Konsistenzmodells.", "Рангирање условљава на процењеном заједничком τ² и нормалној апроксимацији, не преноси неизвесност хетерогености и наслеђује претпоставку транзитивности.", "순위는 추정된 공통 τ²와 정규 근사를 조건으로 하며 이질성 추정 불확실성을 전파하지 않고 일관성 모형의 추이성 가정을 따릅니다."],
+  ["双侧渐近 Kendall τ-b 检验，已调整并列秩。", "two-sided asymptotic Kendall tau-b with tie adjustment", "Test bilatéral asymptotique de Kendall τ-b, ajusté pour les ex aequo.", "Двусторонний асимптотический тест Кендалла τ-b с поправкой на совпадения рангов.", "Prueba bilateral asintótica de Kendall τ-b ajustada por empates.", "同順位を調整した両側漸近 Kendall τ-b 検定です。", "Teste bilateral assintótico de Kendall τ-b ajustado para empates.", "Zweiseitiger asymptotischer Kendall-τ-b-Test mit Bindungskorrektur.", "Двострани асимптотски Кендалов τ-b тест уз корекцију везаних рангова.", "동순위를 조정한 양측 점근 Kendall τ-b 검정입니다."],
+  ["所有效应值对应同一比较、结局、时间点和指标；每行是一项独立研究。", "Effects share one comparison, outcome, time point, and measure; each row is an independent study.", "Tous les effets ont la même comparaison, le même résultat, temps et indicateur ; chaque ligne est une étude indépendante.", "Все эффекты относятся к одному сравнению, исходу, моменту и мере; каждая строка — независимое исследование.", "Todos los efectos comparten comparación, resultado, momento y medida; cada fila es un estudio independiente.", "全ての効果量は同じ比較、アウトカム、時点、指標に対応し、各行は独立した研究です。", "Todos os efeitos têm a mesma comparação, desfecho, momento e medida; cada linha é um estudo independente.", "Alle Effekte beziehen sich auf denselben Vergleich, Endpunkt, Zeitpunkt und dasselbe Maß; jede Zeile ist eine unabhängige Studie.", "Сви ефекти се односе на исто поређење, исход, време и меру; сваки ред је независна студија.", "모든 효과값은 같은 비교, 결과, 시점, 지표에 해당하며 각 행은 독립된 연구입니다."],
+  ["标准误与所分析的效应值使用同一尺度，并用于计算抽样方差。", "Standard errors are on the analyzed effect scale and give the sampling variances.", "Les erreurs-types utilisent la même échelle que les effets analysés et déterminent les variances d'échantillonnage.", "Стандартные ошибки на той же шкале, что и эффекты, определяют выборочные дисперсии.", "Los errores estándar usan la misma escala que los efectos analizados y determinan las varianzas de muestreo.", "標準誤差は分析する効果量と同じ尺度で、標本分散の計算に使います。", "Os erros-padrão usam a mesma escala que os efeitos analisados e determinam as variâncias amostrais.", "Standardfehler liegen auf derselben Skala wie die analysierten Effekte und bestimmen die Stichprobenvarianzen.", "Стандардне грешке су на истој скали као ефекти и одређују варијансе узорковања.", "표준오차는 분석 효과값과 같은 척도를 사용하며 표본분산 계산에 쓰입니다."],
+  ["效应值以逆方差加权均值为中心，按校正后的方差标准化；检验使用渐近零假设近似。", "Effects are standardized around their inverse-variance weighted mean using adjusted variances; the test uses an asymptotic null approximation.", "Les effets sont centrés sur leur moyenne pondérée par variance inverse et standardisés avec des variances ajustées ; le test utilise une approximation asymptotique sous l'hypothèse nulle.", "Эффекты центрируются по среднему с обратными дисперсионными весами и стандартизируются по скорректированным дисперсиям; тест использует асимптотическое приближение при нулевой гипотезе.", "Los efectos se centran en su media ponderada por varianza inversa y se estandarizan con varianzas ajustadas; la prueba usa una aproximación asintótica bajo la hipótesis nula.", "効果量を逆分散加重平均を中心として補正分散で標準化し、帰無仮説の漸近近似で検定します。", "Os efeitos são centrados na média ponderada por variância inversa e padronizados pelas variâncias ajustadas; o teste usa aproximação assintótica sob a hipótese nula.", "Effekte werden um ihr invers-varianzgewichtetes Mittel zentriert und mit angepassten Varianzen standardisiert; der Test nutzt eine asymptotische Nullapproximation.", "Ефекти се центрирају око средине пондерисане инверзном варијансом и стандардизују коригованим варијансама; тест користи асимптотску апроксимацију нулте хипотезе.", "효과값을 역분산 가중평균을 중심으로 보정 분산으로 표준화하며 귀무가설의 점근 근사를 사용합니다."],
+  ["在研究相互独立的假设下，按 Stouffer 非加权方法合并已观察研究的 Z 值。", "The observed study Z scores are combined with Stouffer's unweighted sum under independence.", "En supposant les études indépendantes, les scores Z observés sont combinés par la méthode non pondérée de Stouffer.", "При независимых исследованиях наблюдаемые Z-значения объединяются невзвешенным методом Стауффера.", "Suponiendo estudios independientes, los valores Z observados se combinan por el método no ponderado de Stouffer.", "研究が独立していると仮定し、観測された Z 値を Stouffer の非加重法で統合します。", "Assumindo estudos independentes, os valores Z observados são combinados pelo método não ponderado de Stouffer.", "Unter der Annahme unabhängiger Studien werden beobachtete Z-Werte mit Stouffers ungewichteter Methode kombiniert.", "Уз претпоставку независних студија, посматране Z вредности се спајају Стоуферовом непондерисаном методом.", "연구들이 독립적이라고 가정하고 관측 Z 값을 Stouffer 비가중법으로 결합합니다."],
+  ["假定每项缺失研究的 Z 值恰为 0；显著性水平为双侧 α=0.05。", "Each missing study is assumed to have exactly Z=0; significance uses a two-sided alpha of 0.05.", "Chaque étude manquante est supposée avoir exactement Z=0 ; le seuil est α bilatéral=0,05.", "Для каждого отсутствующего исследования принимается Z=0; уровень значимости двусторонний α=0,05.", "Se supone que cada estudio faltante tiene exactamente Z=0; se usa α bilateral=0,05.", "欠落した各研究の Z 値をちょうど 0 と仮定し、両側 α=0.05 を用います。", "Cada estudo ausente é suposto ter exatamente Z=0; usa-se α bilateral=0,05.", "Für jede fehlende Studie wird genau Z=0 angenommen; Signifikanz mit zweiseitigem α=0,05.", "За сваку недостајућу студију претпоставља се тачно Z=0; користи се двострано α=0,05.", "누락된 각 연구의 Z 값을 정확히 0으로 가정하며 양측 α=0.05를 사용합니다."],
+  ["零效应值与标准误均在分析尺度上：比值类为对数尺度，相关系数为 Fisher z，其余为自然尺度。", "null_effect is on the analyzed scale (log for ratios, Fisher z for FISHER_Z, natural otherwise); standard errors are on that same scale.", "L'effet nul et les erreurs-types utilisent l'échelle d'analyse : logarithmique pour les rapports, z de Fisher pour les corrélations, naturelle sinon.", "Нулевой эффект и стандартные ошибки на шкале анализа: логарифм для отношений, z Фишера для корреляций, естественная шкала иначе.", "El efecto nulo y los errores estándar usan la escala analizada: log para razones, z de Fisher para correlaciones y natural en otros casos.", "帰無効果と標準誤差は分析尺度を使います。比は対数、相関は Fisher z、それ以外は自然尺度です。", "O efeito nulo e os erros-padrão usam a escala de análise: log para razões, z de Fisher para correlações, natural nos demais casos.", "Nulleffekt und Standardfehler liegen auf der Analyseskala: Log für Verhältnisse, Fisher z für Korrelationen, sonst natürliche Skala.", "Нулти ефекат и стандардне грешке су на скали анализе: лог за односе, Фишеров z за корелације, иначе природна скала.", "영효과와 표준오차는 분석 척도를 사용합니다. 비율은 로그, 상관은 Fisher z, 그 외는 자연 척도입니다."],
+  ["研究数少于 10：检验效能和校准可能不足，请谨慎解读；10 只是经验提醒，不是有效性门槛。", "Fewer than 10 studies: interpret cautiously because power and calibration may be limited; 10 is a rule-of-thumb warning, not a validity cutoff.", "Moins de 10 études : puissance et calibration peuvent être limitées ; interprétez prudemment. Dix est un repère, pas un seuil de validité.", "Менее 10 исследований: мощность и калибровка могут быть ограничены; интерпретируйте осторожно. Десять — ориентир, а не критерий валидности.", "Menos de 10 estudios: potencia y calibración pueden ser limitadas; interprete con cautela. Diez es una regla práctica, no un umbral de validez.", "研究数が10未満では検出力と校正が不足し得ます。慎重に解釈してください。10は目安であり、有効性の境界ではありません。", "Menos de 10 estudos: poder e calibração podem ser limitados; interprete com cautela. Dez é referência prática, não limite de validade.", "Weniger als 10 Studien: Teststärke und Kalibrierung können begrenzt sein; vorsichtig interpretieren. Zehn ist eine Faustregel, keine Gültigkeitsgrenze.", "Мање од 10 студија: снага и калибрација могу бити ограничене; тумачите опрезно. Десет је оријентир, не граница ваљаности.", "연구가 10개 미만이면 검정력과 보정이 부족할 수 있습니다. 신중히 해석하세요. 10은 경험적 기준이며 유효성 경계가 아닙니다."],
+  ["Begg 检验的常规渐近 p 值可能校准不佳。漏斗图不对称或失效安全数不能证明发表偏倚，也不能解释研究缺失原因。", "Begg's conventional asymptotic p-value can be miscalibrated; asymmetry or a fail-safe N does not prove publication bias or identify why studies are missing.", "La valeur p asymptotique de Begg peut être mal calibrée. L'asymétrie ou le nombre de sécurité ne prouvent pas un biais de publication ni la cause des études manquantes.", "Обычное асимптотическое p-значение теста Begg может быть плохо откалибровано. Асимметрия воронки или fail-safe N не доказывает публикационное смещение и не объясняет отсутствие исследований.", "El valor p asintótico de Begg puede estar mal calibrado. La asimetría o el N de seguridad no prueban sesgo de publicación ni explican los estudios faltantes.", "Begg 検定の通常の漸近 p 値は校正が不十分な場合があります。非対称性やフェイルセーフ N は出版バイアスや研究欠落の理由を証明しません。", "O valor p assintótico de Begg pode estar mal calibrado. Assimetria ou N à prova de falhas não comprovam viés de publicação nem explicam estudos ausentes.", "Beggs übliches asymptotisches p kann fehlkalibriert sein. Asymmetrie oder Fail-safe N belegen keinen Publikationsbias und erklären fehlende Studien nicht.", "Уобичајена асимптотска p-вредност теста Begg може бити лоше калибрисана. Асиметрија левка или fail-safe N не доказују публикациону пристрасност нити објашњавају зашто студије недостају.", "Begg 검정의 일반적인 점근 p 값은 보정이 부정확할 수 있습니다. 비대칭이나 안전성 계수 N은 출판 편향 또는 연구 누락 이유를 입증하지 않습니다."],
+  ["每行是一项独立研究，计算已观察效应值的算术平均值时各研究权重相同。", "Each row is one independent study and contributes equally to the arithmetic observed mean.", "Chaque ligne est une étude indépendante et a le même poids dans la moyenne arithmétique des effets observés.", "Каждая строка — независимое исследование с равным весом в арифметическом среднем наблюдаемых эффектов.", "Cada fila es un estudio independiente y tiene el mismo peso en la media aritmética de efectos observados.", "各行は独立した研究で、観測効果の算術平均では全研究が同じ重みです。", "Cada linha é um estudo independente com o mesmo peso na média aritmética dos efeitos observados.", "Jede Zeile ist eine unabhängige Studie und geht mit gleichem Gewicht ins arithmetische Mittel der beobachteten Effekte ein.", "Сваки ред је независна студија са једнаком тежином у аритметичкој средини посматраних ефеката.", "각 행은 독립된 연구이며 관측 효과의 산술평균에서 같은 가중치를 갖습니다."],
+  ["假定每项缺失研究的效应值都等于所填的缺失研究平均效应值；目标值和假定值都使用分析尺度。", "Every missing study has the explicitly supplied missing_effect; target_effect and missing_effect are on the analyzed scale.", "Chaque étude manquante est supposée avoir l'effet moyen saisi ; la cible et la valeur supposée utilisent l'échelle d'analyse.", "Предполагается, что каждое отсутствующее исследование имеет введённый средний эффект; цель и предположение на шкале анализа.", "Se supone que cada estudio faltante tiene el efecto medio introducido; la meta y el valor supuesto usan la escala de análisis.", "欠落した各研究の効果量が入力した平均効果に等しいと仮定します。目標値と仮定値はともに分析尺度です。", "Presume-se que cada estudo ausente tenha o efeito médio informado; meta e valor presumido usam a escala de análise.", "Für jede fehlende Studie wird der eingegebene mittlere Effekt angenommen; Ziel und Annahme liegen auf der Analyseskala.", "Претпоставља се да свака недостајућа студија има унети средњи ефекат; циљ и претпоставка су на скали анализе.", "누락된 각 연구의 효과값이 입력한 평균 효과와 같다고 가정합니다. 목표값과 가정값은 모두 분석 척도입니다."],
+  ["原始比值效应在计算前取对数；FISHER_Z 输入已是 Fisher z；其他效应保持自然尺度。", "Ratio estimates are log transformed, FISHER_Z estimates are already Fisher z, and other measures stay on their natural scale.", "Les effets en rapport sont transformés en log avant calcul ; les entrées FISHER_Z sont déjà en z de Fisher ; les autres restent sur l'échelle naturelle.", "Исходные эффекты-отношения логарифмируются до расчёта; FISHER_Z уже задан как z Фишера; прочие эффекты остаются на естественной шкале.", "Los efectos de razón se transforman a log antes del cálculo; FISHER_Z ya es z de Fisher; los demás quedan en escala natural.", "元の比の効果量は計算前に対数変換します。FISHER_Z は既に Fisher z で、他の効果量は自然尺度のままです。", "Efeitos de razão são transformados em log antes do cálculo; FISHER_Z já é z de Fisher; os demais ficam na escala natural.", "Berichtete Verhältniseffekte werden vor der Berechnung logarithmiert; FISHER_Z liegt schon als Fisher z vor; andere Effekte bleiben auf der natürlichen Skala.", "Пријављени ефекти односа се логаритмују пре рачунања; FISHER_Z је већ Фишеров z; остали остају на природној скали.", "원래 비율 효과는 계산 전에 로그 변환합니다. FISHER_Z는 이미 Fisher z이며 다른 효과는 자연 척도를 유지합니다."],
+  ["标准误会检查为有限正数，但不参与 Orwin 公式计算。", "Standard errors are checked for finite positive values but are not used in this formula.", "Les erreurs-types sont vérifiées comme valeurs positives finies, mais n'entrent pas dans la formule d'Orwin.", "Стандартные ошибки проверяются как конечные положительные числа, но не входят в формулу Орвина.", "Los errores estándar se comprueban como positivos y finitos, pero no entran en la fórmula de Orwin.", "標準誤差は有限の正数か確認しますが、Orwin の式には使いません。", "Erros-padrão são verificados como positivos e finitos, mas não entram na fórmula de Orwin.", "Standardfehler werden auf endliche positive Werte geprüft, gehen aber nicht in Orwins Formel ein.", "Стандардне грешке се проверавају као позитивни коначни бројеви, али не улазе у Орвинову формулу.", "표준오차가 양의 유한값인지 확인하지만 Orwin 공식에는 사용하지 않습니다."],
+  ["此敏感性指标不能估计实际未发表研究数，也不能证明发表偏倚。", "This sensitivity count does not estimate how many unpublished studies exist and does not prove publication bias.", "Cet indicateur de sensibilité n'estime pas les études non publiées réelles et ne prouve pas le biais de publication.", "Этот показатель чувствительности не оценивает фактическое число неопубликованных исследований и не доказывает публикационное смещение.", "Este indicador de sensibilidad no estima los estudios realmente no publicados ni prueba sesgo de publicación.", "この感度指標は実際の未公表研究数を推定せず、出版バイアスも証明しません。", "Este indicador de sensibilidade não estima estudos realmente não publicados nem comprova viés de publicação.", "Dieser Sensitivitätsindikator schätzt keine tatsächlich unveröffentlichten Studien und belegt keinen Publikationsbias.", "Овај показатељ осетљивости не процењује стварне необјављене студије нити доказује пристрасност објављивања.", "이 민감도 지표는 실제 미발표 연구 수를 추정하거나 출판 편향을 입증하지 못합니다."],
+  ["算术平均值未考虑研究精度、异质性或研究间依赖；每项独立研究只取一个效应值。", "The arithmetic-mean calculation does not model study precision, heterogeneity, or dependencies beyond one selected effect per independent study.", "La moyenne arithmétique ne modélise ni précision, ni hétérogénéité, ni dépendance ; un seul effet est utilisé par étude indépendante.", "Арифметическое среднее не моделирует точность, неоднородность или зависимости; используется один эффект на независимое исследование.", "La media aritmética no modela precisión, heterogeneidad ni dependencia; se usa un efecto por estudio independiente.", "算術平均は研究の精度、異質性、依存性を扱いません。独立した各研究から効果量を一つ使います。", "A média aritmética não modela precisão, heterogeneidade nem dependência; usa um efeito por estudo independente.", "Das arithmetische Mittel modelliert weder Präzision, Heterogenität noch Abhängigkeit; je unabhängiger Studie wird ein Effekt verwendet.", "Аритметичка средина не моделира прецизност, хетерогеност ни зависност; користи се један ефекат по независној студији.", "산술평균은 연구 정밀도, 이질성, 의존성을 모형화하지 않으며 독립 연구당 효과값 하나를 사용합니다."],
+  ["Card 书中算例使用原始 r；FISHER_Z 分析的目标值和假定缺失值必须用 Fisher z，不能直接套用书中的 r 阈值。", "Card's worked example uses raw r; FISHER_Z analyses must use Fisher z targets and missing-effect values, so its raw-r thresholds do not transfer directly.", "L'exemple de Card utilise r brut ; la cible et l'effet manquant en FISHER_Z doivent utiliser z de Fisher, donc les seuils en r ne se transfèrent pas directement.", "Пример Карда использует исходное r; цель и предполагаемый эффект FISHER_Z должны быть в z Фишера, поэтому пороги r нельзя переносить напрямую.", "El ejemplo de Card usa r bruto; la meta y el efecto faltante en FISHER_Z deben usar z de Fisher, por lo que sus umbrales en r no se trasladan directamente.", "Card の例は生の r を使います。FISHER_Z の目標値と欠落効果は Fisher z で入力し、書中の r の閾値をそのまま流用しないでください。", "O exemplo de Card usa r bruto; alvo e efeito ausente em FISHER_Z devem usar z de Fisher, logo os limiares de r não se transferem diretamente.", "Cards Beispiel nutzt rohes r; bei FISHER_Z müssen Ziel und fehlender Effekt Fisher z verwenden, daher gelten die r-Schwellen nicht direkt.", "Кардов пример користи сирово r; циљ и недостајући ефекат за FISHER_Z морају бити Фишеров z, па се прагови за r не преносе директно.", "Card의 예시는 원래 r을 사용합니다. FISHER_Z의 목표값과 누락 효과는 Fisher z를 써야 하므로 책의 r 임계값을 그대로 적용할 수 없습니다."],
+  ["已知抽样方差的 WLS 正态 95% Wald 区间。", "normal 95% Wald; known-sampling-variance WLS", "Intervalles de Wald normaux à 95 % par WLS avec variances d’échantillonnage connues.", "Нормальные 95%-е интервалы Вальда по WLS с известными дисперсиями выборочных ошибок.", "Intervalos de Wald normales del 95 % mediante WLS con varianzas muestrales conocidas.", "既知の標本分散を用いた WLS の正規 95% Wald 区間です。", "Intervalos de Wald normais de 95% por WLS com variâncias amostrais conhecidas.", "Normale 95%-Wald-Intervalle aus WLS mit bekannten Varianzen der Stichprobenfehler.", "Нормални 95% Wald интервали из WLS са познатим варијансама грешке узорковања.", "알려진 표본 분산을 사용한 WLS 정규 95% Wald 구간입니다."],
+  ["研究少于 10 项时请谨慎解读：回归效能和校准可能有限。10 项只是经验参考，不是有效性门槛。", "Fewer than 10 studies: interpret cautiously because regression power and calibration may be limited; 10 is a rule of thumb, not a validity cutoff.", "Avec moins de 10 études, interprétez avec prudence : la puissance et le calibrage peuvent être limités. Dix est une règle pratique, pas un seuil de validité.", "При менее чем 10 исследованиях интерпретируйте осторожно: мощность регрессии и калибровка могут быть ограничены. Десять — ориентир, а не порог валидности.", "Con menos de 10 estudios, interprete con cautela: la potencia y calibración pueden ser limitadas. Diez es una regla práctica, no un umbral de validez.", "研究が 10 件未満の場合、回帰の検出力や較正が限られる可能性があるため慎重に解釈してください。10 件は目安であり、有効性の基準ではありません。", "Com menos de 10 estudos, interprete com cautela: o poder e a calibração podem ser limitados. Dez é uma regra prática, não um limite de validade.", "Bei weniger als 10 Studien vorsichtig interpretieren: Teststärke und Kalibrierung können begrenzt sein. Zehn ist eine Faustregel, keine Gültigkeitsschwelle.", "Са мање од 10 студија тумачите опрезно: снага регресије и калибрација могу бити ограничене. Десет је оријентир, не праг валидности.", "연구가 10개 미만이면 회귀 검정력과 보정이 제한될 수 있으므로 주의해 해석하세요. 10개는 경험적 기준이지 유효성 기준이 아닙니다."],
   [
     "每行代表同一比较、结局、时间点和效应指标中的一项独立研究效应。",
     "Each row is one independent study effect for the same comparison, outcome, time point, and measure."
   ],
-  [
-    "PET 将效应对 SE 回归；PEESE 将效应对 SE² 回归；两者均使用 1/SE² 权重。",
-    "PET regresses effect on SE; PEESE regresses effect on SE squared; both use weights 1/SE squared."
-  ],
-  [
-    "截距是外推至 SE=0 时的拟合效应；区间使用已知抽样方差计算。",
-    "The intercept is the fitted effect extrapolated to SE=0, and intervals use the known sampling variances."
-  ],
-  [
-    "比值估计在对数尺度分析，标准误也须已在该尺度；FISHER_Z 保持 Fisher z 尺度。",
-    "Ratio estimates are analyzed on the log scale, with standard errors already on that scale; FISHER_Z remains on the Fisher z scale."
-  ],
+  ["PET 将效应对 SE 回归；PEESE 将效应对 SE² 回归；两者均使用 1/SE² 权重。", "PET regresses effect on SE; PEESE regresses effect on SE squared; both use weights 1/SE squared.", "PET régresse l’effet sur SE ; PEESE le régresse sur SE² ; les deux utilisent des poids 1/SE².", "PET регрессирует эффект на SE; PEESE — на SE²; обе модели используют веса 1/SE².", "PET regresa el efecto sobre SE; PEESE sobre SE²; ambos usan ponderaciones 1/SE².", "PET は効果を SE に回帰し、PEESE は SE² に回帰します。どちらも 1/SE² の重みを使います。", "PET regressa o efeito em SE; PEESE em SE²; ambos usam pesos 1/SE².", "PET regressiert den Effekt auf SE, PEESE auf SE²; beide verwenden Gewichte von 1/SE².", "PET регресира ефекат на SE, а PEESE на SE²; оба користе пондере 1/SE².", "PET는 효과를 SE에, PEESE는 SE²에 회귀하며 둘 다 1/SE² 가중치를 사용합니다."],
+  ["截距是外推至 SE=0 时的拟合效应；区间使用已知抽样方差计算。", "The intercept is the fitted effect extrapolated to SE=0, and intervals use the known sampling variances.", "L’interception est l’effet ajusté extrapolé à SE=0 ; les intervalles utilisent les variances d’échantillonnage connues.", "Свободный член — оценка эффекта, экстраполированная к SE=0; интервалы рассчитываются с использованием известных дисперсий выборочных ошибок.", "El intercepto es el efecto ajustado extrapolado a SE=0; los intervalos usan las varianzas muestrales conocidas.", "切片は SE=0 に外挿した適合効果です。区間は既知の標本分散を使います。", "O intercepto é o efeito ajustado extrapolado para SE=0; os intervalos usam as variâncias amostrais conhecidas.", "Der Achsenabschnitt ist der auf SE=0 extrapolierte Effekt; die Intervalle beruhen auf bekannten Varianzen der Stichprobenfehler.", "Пресек је процењени ефекат екстраполиран на SE=0; интервали се рачунају помоћу познатих варијанси грешке узорковања.", "절편은 SE=0으로 외삽한 적합 효과이며 구간은 알려진 표본 분산을 사용합니다."],
+  ["比值估计在对数尺度分析，标准误也须已在该尺度；FISHER_Z 保持 Fisher z 尺度。", "Ratio estimates are analyzed on the log scale, with standard errors already on that scale; FISHER_Z remains on the Fisher z scale.", "Les rapports sont analysés sur l’échelle logarithmique et les erreurs types doivent déjà utiliser cette échelle ; FISHER_Z reste sur l’échelle z de Fisher.", "Отношения анализируются в логарифмической шкале, и SE должны быть заданы в ней; FISHER_Z остаётся на шкале z Фишера.", "Las razones se analizan en escala logarítmica y los EE deben estar ya en esa escala; FISHER_Z permanece en escala z de Fisher.", "比は対数尺度で分析し、SE もその尺度で入力します。FISHER_Z は Fisher z 尺度のままです。", "Razões são analisadas na escala logarítmica e os EP já devem estar nessa escala; FISHER_Z permanece na escala z de Fisher.", "Verhältnisse werden auf der Log-Skala analysiert; SE müssen bereits auf dieser Skala liegen. FISHER_Z bleibt auf der Fisher-z-Skala.", "Односи се анализирају на логаритамској скали, а SE већ морају бити на њој; FISHER_Z остаје на Фишеровој z скали.", "비율은 로그 척도에서 분석하며 SE도 이미 해당 척도여야 합니다. FISHER_Z는 Fisher z 척도를 유지합니다."],
   [
     "PET 和 PEESE 分别报告，不按条件规则自动择取估计值。",
     "PET and PEESE are reported separately; no conditional estimate-selection rule is applied."
   ],
-  [
-    "小样本研究效应模式也可能来自异质性、偶然因素或研究设计差异。本拟合不能证明发表偏倚或结局报告偏倚，也不能给出因果解释。",
-    "Small-study patterns can reflect heterogeneity, chance, or study-design differences; these fits do not establish publication or outcome-reporting bias and do not provide a causal explanation."
-  ],
-  [
-    "此区间仅描述单项研究的配对表；不提供标准误，也不能从区间端点反推标准误用于合并。Meta 分析仍应使用已有的 RD 与标准误。",
-    "This is a research-level presentation interval for one paired table: the module exports no standard error and none may be back-derived from the interval limits for pooling. Meta-analytic combination must keep using the existing RD+SE pipeline."
-  ],
-  [
-    "所选区间是渐近近似，实际覆盖率可能偏离标称水平，区间通常也不以原始观察值为中心。",
-    "The selected interval is an asymptotic approximation, not an exact-coverage method: its realized coverage can depart from the nominal level, and the limits are generally not centred on the raw point estimate."
-  ],
-  [
-    "置信区间端点超出风险差的可取范围 [−1, 1]，已截断到边界。",
-    "A confidence limit left the achievable risk-difference range [-1, 1] and was truncated to the boundary."
-  ],
-  [
-    "至少一个边际计数为零；按 Newcombe 方法本身的定义，相关系数 ψ 设为 0。",
-    "At least one marginal count is zero, so the Newcombe correlation coefficient estimate psi is set to 0 by the method's own definition."
-  ],
-  [
-    "至少一个边际比例为 0/n 或 n/n，相应 Wilson 区间退化，故该方法得出零宽区间。",
-    "The interval is zero-width at the point estimate because at least one marginal count is 0/n or n/n and the corresponding Wilson score interval collapses; this is the method's own behaviour at fully determined margins."
-  ],
-  [
-    "一个不一致配对格为零，Wald 方差依据的信息很少；Bonett–Price 和 Newcombe 区间更适合此类表格。",
-    "One discordant count is zero, so the paired Wald variance rests on very little discordant information; the recommended Bonett-Price and Newcombe intervals handle such tables more reliably."
-  ],
-  [
-    "风险差区间跨越零，NNT 区间因此无界，包含获益和伤害两侧；按 Altman（1998）的双分支形式报告。",
-    "The risk-difference interval spans zero, so the NNT interval is unbounded and contains both infinitely large NNTB and NNTH values; it is reported in the Altman (1998) form 'NNTH a to infinity to NNTB b'."
-  ],
-  [
-    "风险差区间的一端恰为零，相应 NNT 边界为无穷大，按单侧无界区间报告。",
-    "A risk-difference confidence limit is exactly zero; the corresponding NNT bound is infinite and is reported as an unbounded one-sided interval."
-  ],
-  [
-    "点估计值不在输入的置信区间内，请核对原始数据。",
-    "The point estimate lies outside the supplied confidence interval; check the inputs."
-  ],
-  [
-    "NNT 取决于输入的对照组事件风险（CER）；使用前请按目标人群实际 CER 重新计算。",
-    "The NNT depends on the supplied control event rate (CER); recompute it with the actual control event rate of the target population before use."
-  ],
-  [
-    "结局为二分类，且两组采用相同的事件定义。",
-    "The outcome is binary and the same event definition applies to both arms."
-  ],
-  [
-    "RD 为治疗组风险减对照组风险；正值表示事件风险增加（伤害，NNTH），负值表示风险降低（获益，NNTB）。",
-    "RD is the risk in the treatment arm minus the risk in the control arm, so a positive RD means the treatment increases the event probability (harm, NNTH) and a negative RD means it lowers it (benefit, NNTB)."
-  ],
-  [
-    "区间两端分别按同一公式换算（Daly 代入法）；输入的置信水平只作记录，不重新推算；所得 NNT 区间未计入假定 CER 的不确定性。",
-    "Confidence limits are transformed by applying the same formula to each limit (Daly substitution); the level of the supplied interval is taken as given and is not re-derived, and the resulting NNT interval does not reflect uncertainty in the assumed control event rate."
-  ],
-  [
-    "CER 是从输入效应值以外取得的假设；更换 CER 会改变换算后的 NNT。",
-    "The control event rate (CER) is an assumption imported from outside the data supplied here; the converted NNT changes whenever a different CER is used."
-  ],
-  [
-    "优势比不可折叠；即使 OR 不变，NNT 仍随 CER 改变。只应对目标人群适用的 CER 报告 NNT。",
-    "The odds ratio is not collapsible: with the same OR the converted NNT still depends on the chosen CER, so report the NNT only for a CER that is relevant to the population of interest."
-  ],
-  [
-    "所有效应值和标准误须使用同一分析尺度（比值取对数，相关系数用 Fisher z）；上游零单元格或连续性校正也会改变失效安全数。",
-    "The count depends on all effects and standard errors sharing one consistent analysis scale (log for ratios, Fisher z for correlations) and on the zero-cell or continuity corrections applied upstream; changing the scale or corrections changes the fail-safe number."
-  ],
-  [
-    "失效安全数不能证明发表偏倚，也不能估计实际缺失研究数或解释缺失原因。",
-    "A fail-safe number is a sensitivity indicator: it does not prove publication bias, does not estimate how many studies are actually unpublished, and does not explain why studies are missing (Rosenberg 2005, p. 467)."
-  ],
-  [
-    "每行是一项独立研究，按抽样方差的倒数加权：w=1/SE²（Rosenberg 2005，式 3–4）。",
-    "Each row is one independent study weighted by the inverse of its sampling variance, w = 1/se^2 (Rosenberg 2005, equations 3-4)."
-  ],
-  [
-    "假定缺失研究的平均效应恰为零、平均权重为 Σw/k；该数值以双侧 α 为目标（Rosenberg 2005，式 10 后）。",
-    "Missing studies are assumed to have mean effect exactly zero and the mean observed weight sum(w)/k (Rosenberg 2005, after equation 10); the count targets a two-sided alpha."
-  ],
-  [
-    "使用固定效应临界值：z 选项采用双侧标准正态分位数（metafor 惯例）；t 选项采用 Rosenberg 的 Student t 分位数，并迭代求解自由度 k+N−1。",
-    "The fixed-effects critical value is used: test='z' takes the two-sided standard normal quantile (metafor convention; identical to this package's Rosenthal fail-safe N), test='t' takes Rosenberg's Student-t quantile with df = k + N - 1 solved iteratively."
-  ],
-  [
-    "此敏感性指标不能证明发表偏倚、估计实际未发表研究数，也不能校正已存在的发表偏倚（Rosenberg 2005，第 467 页）。",
-    "This sensitivity count does not prove publication bias, does not estimate how many unpublished studies exist, and is not a method for accounting for publication bias (Rosenberg 2005, p. 467)."
-  ],
-  [
-    "此处仅实现固定效应版本；原文随机效应版本需迭代按 1/(SE²+合并 τ²) 重新加权，且经常退化为固定效应结果（式 11–13）。",
-    "Only the fixed-effects version is implemented; the paper's random-effects variant (equations 11-13) re-weights by 1/(se^2 + tau^2_pooled) iteratively and often collapses to the fixed-effects count."
-  ],
-  [
-    "N>5k+10 是任意的经验阈值，不是有效性标准（Rosenthal 1991；见 Rosenberg 2005，第 466 页）。",
-    "The classic robustness threshold N > 5k + 10 (Rosenthal 1991, cited in Rosenberg 2005, p. 466) is an arbitrary rule of thumb, not a validity criterion."
-  ],
-  [
-    "亚组差异检验在各亚组内共用一个 DL τ²。亚组应在综述方案中预先定义，且每项研究只能归入一个亚组（Cochrane Handbook §10.11）。",
-    "The between-subgroups test uses one DerSimonian-Laird tau-squared shared by all subgroups; subgroups should be prespecified in the review protocol (Cochrane Handbook section 10.11) and each study must contribute to one subgroup only."
-  ],
-  [
-    "每个亚组分别估计 DL τ²；每组研究较少时估计不精确。每组少于约 10–20 项研究时通常宜共用 τ²（Borenstein 2021，第 21 章）。",
-    "Each subgroup uses its own DerSimonian-Laird tau-squared; with few studies per subgroup these estimates are imprecise and a pooled tau-squared is usually preferable below roughly 10-20 studies per subgroup (Borenstein 2021, chapter 21)."
-  ],
-  [
-    "共用 τ² 截断为零；此时共用 τ² 的随机效应结果与固定效应结果一致。",
-    "Pooled tau-squared was truncated at zero; the shared-tau-squared random-effects analysis coincides with the fixed-effect analysis."
-  ],
-  [
-    "研究数少于 10：亚组分析效能低，τ² 估计不精确（Cochrane Handbook §10.11.5.1）。",
-    "Fewer than ten studies: subgroup analyses have low power and tau-squared estimates are imprecise (Cochrane Handbook section 10.11.5.1)."
-  ],
+  ["小样本研究效应模式也可能来自异质性、偶然因素或研究设计差异。本拟合不能证明发表偏倚或结局报告偏倚，也不能给出因果解释。", "Small-study patterns can reflect heterogeneity, chance, or study-design differences; these fits do not establish publication or outcome-reporting bias and do not provide a causal explanation.", "Les effets observés dans les petites études peuvent refléter l’hétérogénéité, le hasard ou des différences de conception. Ces modèles ne démontrent ni biais de publication ni biais de rapport des résultats et n’expliquent pas de causalité.", "Эффекты малых исследований могут отражать неоднородность, случайность или различия в дизайне. Эти модели не доказывают публикационное смещение или смещение из-за избирательной отчётности по исходам и не дают причинного объяснения.", "Los patrones de estudios pequeños pueden reflejar heterogeneidad, azar o diferencias de diseño. Estos ajustes no demuestran sesgo de publicación o notificación ni ofrecen una explicación causal.", "小規模研究のパターンは異質性、偶然、研究デザインの差による場合があります。この適合は出版・結果報告バイアスを立証せず、因果的な説明も行いません。", "Padrões de estudos pequenos podem refletir heterogeneidade, acaso ou diferenças de desenho. Esses ajustes não demonstram viés de publicação ou relato nem fornecem explicação causal.", "Muster kleiner Studien können Heterogenität, Zufall oder Studiendesign widerspiegeln. Diese Anpassungen belegen weder Publikations- noch Berichtsverzerrung und liefern keine kausale Erklärung.", "Обрасци малих студија могу одражавати хетерогеност, случајност или разлике у дизајну. Ови модели не доказују пристрасност објављивања или извештавања нити дају узрочно објашњење.", "소규모 연구의 패턴은 이질성, 우연 또는 연구 설계 차이를 반영할 수 있습니다. 이 적합은 출판·결과 보고 편향을 입증하지 않으며 인과 설명도 제공하지 않습니다."],
+  ["此区间仅描述单项研究的配对表；不提供标准误，也不能从区间端点反推标准误用于合并。Meta 分析仍应使用已有的 RD 与标准误。", "This is a research-level presentation interval for one paired table: the module exports no standard error and none may be back-derived from the interval limits for pooling. Meta-analytic combination must keep using the existing RD+SE pipeline.", "Cet intervalle décrit un seul tableau apparié d'une étude. Il ne fournit pas d'erreur-type, qui ne doit pas être déduite de ses limites pour la synthèse. La méta-analyse doit utiliser un RD et son erreur-type existants.", "Этот интервал описывает одну парную таблицу одного исследования. SE не предоставляется и не должен выводиться из границ для объединения. Для метаанализа нужен уже рассчитанный RD с SE.", "Este intervalo describe una tabla pareada de un estudio. No proporciona EE ni debe inferirse de los límites para combinar. El metaanálisis debe usar un RD con EE ya disponible.", "この区間は1研究の1つの対応表を記述します。SE は提供されず、区間端点から統合用に逆算してはいけません。メタ分析には既存の RD と SE を使ってください。", "Este intervalo descreve uma tabela pareada de um estudo. Não fornece EP, que não deve ser inferido dos limites para combinação. A meta-análise deve usar um RD com EP já disponível.", "Dieses Intervall beschreibt eine gepaarte Tabelle einer Studie. Es liefert keinen SE; ein SE darf nicht aus den Grenzen für das Pooling zurückgerechnet werden. Für die Metaanalyse ist ein vorhandener RD mit SE nötig.", "Овај интервал описује једну упарену табелу једне студије. Не даје SE и он се не сме изводити из граница за обједињавање. Метаанализа мора користити постојећи RD са SE.", "이 구간은 한 연구의 대응표 하나를 설명합니다. SE를 제공하지 않으며 구간 경계에서 통합용 SE를 역산해서는 안 됩니다. 메타분석에는 기존 RD와 SE를 사용하세요."],
+  ["所选区间是渐近近似，实际覆盖率可能偏离标称水平，区间通常也不以原始观察值为中心。", "The selected interval is an asymptotic approximation, not an exact-coverage method: its realized coverage can depart from the nominal level, and the limits are generally not centred on the raw point estimate.", "L'intervalle choisi est une approximation asymptotique. La couverture réelle peut différer du niveau nominal et l'intervalle n'est généralement pas centré sur l'estimation observée.", "Выбранный интервал — асимптотическое приближение. Фактическое покрытие может отличаться от номинального, а интервал обычно не центрирован на наблюдаемой оценке.", "El intervalo elegido es una aproximación asintótica. La cobertura real puede diferir del nivel nominal y el intervalo suele no centrarse en la estimación observada.", "選択した区間は漸近近似です。実際の被覆率は名目水準と異なる場合があり、区間は通常、観測推定値を中心としません。", "O intervalo escolhido é uma aproximação assintótica. A cobertura real pode diferir do nível nominal e o intervalo geralmente não se centra na estimativa observada.", "Das gewählte Intervall ist eine asymptotische Näherung. Die tatsächliche Überdeckung kann vom nominalen Niveau abweichen; das Intervall ist meist nicht um den beobachteten Schätzwert zentriert.", "Изабрани интервал је асимптотска апроксимација. Стварна покривеност може одступати од номиналне, а интервал обично није центриран на посматраној процени.", "선택한 구간은 점근 근사입니다. 실제 포함률은 명목 수준과 다를 수 있고 구간이 관측 추정값을 중심으로 하지 않을 수 있습니다."],
+  ["置信区间端点超出风险差的可取范围 [−1, 1]，已截断到边界。", "A confidence limit left the achievable risk-difference range [-1, 1] and was truncated to the boundary.", "Une limite de confiance dépassait la plage possible de différence de risque [−1, 1] et a été tronquée à la borne.", "Граница доверительного интервала вышла за допустимый диапазон разности рисков [−1, 1] и была усечена до границы.", "Un límite de confianza excedió el rango posible de diferencia de riesgos [−1, 1] y se truncó al límite.", "信頼区間の端点がリスク差の範囲 [−1, 1] を超えたため、境界で切り詰めました。", "Um limite de confiança excedeu o intervalo possível da diferença de riscos [−1, 1] e foi truncado ao limite.", "Eine Konfidenzgrenze überschritt den möglichen Bereich der Risikodifferenz [−1, 1] und wurde auf die Grenze gekürzt.", "Граница интервала поузданости прешла је могући опсег разлике ризика [−1, 1] и скраћена је на границу.", "신뢰구간 경계가 가능한 위험차 범위 [−1, 1]를 벗어나 경계값으로 잘랐습니다."],
+  ["至少一个边际计数为零；按 Newcombe 方法本身的定义，相关系数 ψ 设为 0。", "At least one marginal count is zero, so the Newcombe correlation coefficient estimate psi is set to 0 by the method's own definition.", "Au moins un effectif marginal est nul ; selon la définition de la méthode de Newcombe, la corrélation ψ est fixée à 0.", "По крайней мере одно маргинальное число равно нулю; по определению метода Ньюкомба корреляция ψ устанавливается равной 0.", "Al menos un recuento marginal es cero; según la definición del método de Newcombe, la correlación ψ se fija en 0.", "少なくとも1つの周辺度数がゼロです。Newcombe 法の定義に従い、相関 ψ を0に設定します。", "Pelo menos uma contagem marginal é zero; pela definição do método de Newcombe, a correlação ψ é definida como 0.", "Mindestens eine Randhäufigkeit ist null; gemäß der Newcombe-Methode wird die Korrelation ψ auf 0 gesetzt.", "Најмање један маргинални број је нула; по дефиницији Њукомбовог метода корелација ψ се поставља на 0.", "주변 계수 중 하나 이상이 0입니다. Newcombe 방법 정의에 따라 상관계수 ψ를 0으로 둡니다."],
+  ["至少一个边际比例为 0/n 或 n/n，相应 Wilson 区间退化，故该方法得出零宽区间。", "The interval is zero-width at the point estimate because at least one marginal count is 0/n or n/n and the corresponding Wilson score interval collapses; this is the method's own behaviour at fully determined margins.", "Au moins une proportion marginale vaut 0/n ou n/n ; son intervalle de Wilson dégénère et cette méthode donne un intervalle de largeur nulle.", "По крайней мере одна маргинальная доля равна 0/n или n/n; соответствующий интервал Уилсона вырождается, поэтому метод даёт интервал нулевой ширины.", "Al menos una proporción marginal es 0/n o n/n; su intervalo de Wilson colapsa y el método produce un intervalo de anchura cero.", "少なくとも1つの周辺比率が 0/n または n/n で、対応する Wilson 区間が退化するため、この方法では幅ゼロの区間になります。", "Pelo menos uma proporção marginal é 0/n ou n/n; seu intervalo de Wilson colapsa e o método produz um intervalo de largura zero.", "Mindestens ein Randanteil beträgt 0/n oder n/n; sein Wilson-Intervall kollabiert, und die Methode ergibt ein Intervall mit Breite null.", "Најмање један маргинални удео је 0/n или n/n, па се одговарајући Вилсонов интервал урушава и метод даје интервал нулте ширине.", "주변 비율 중 하나 이상이 0/n 또는 n/n이어서 Wilson 구간이 붕괴하며, 이 방법에서는 폭이 0인 구간이 나옵니다."],
+  ["一个不一致配对格为零，Wald 方差依据的信息很少；Bonett–Price 和 Newcombe 区间更适合此类表格。", "One discordant count is zero, so the paired Wald variance rests on very little discordant information; the recommended Bonett-Price and Newcombe intervals handle such tables more reliably.", "Une cellule discordante est nulle ; la variance de Wald dispose donc de peu d'information discordante. Les intervalles de Bonett–Price et Newcombe conviennent mieux à ce tableau.", "Одна несогласованная ячейка нулевая, поэтому дисперсия Вальда основана на очень малой информации; интервалы Бонетта–Прайса и Ньюкомба лучше подходят для такой таблицы.", "Una celda discordante es cero, por lo que la varianza de Wald tiene poca información discordante; los intervalos de Bonett–Price y Newcombe son más adecuados.", "不一致ペアの一方のセルがゼロで、Wald 分散に使える情報は少量です。この表には Bonett–Price や Newcombe の区間がより適しています。", "Uma célula discordante é zero, então a variância de Wald dispõe de pouca informação; os intervalos de Bonett–Price e Newcombe são mais adequados.", "Eine diskordante Zelle ist null; für die Wald-Varianz gibt es daher wenig Information. Bonett–Price- und Newcombe-Intervalle sind für diese Tabelle geeigneter.", "Једна несагласна ћелија је нула, па Валдова варијанса има мало информација; Бонет–Прајсов и Њукомбов интервал су погоднији.", "불일치 셀 하나가 0이라 Wald 분산에 사용할 정보가 적습니다. 이 표에는 Bonett–Price 및 Newcombe 구간이 더 적합합니다."],
+  ["风险差区间跨越零，NNT 区间因此无界，包含获益和伤害两侧；按 Altman（1998）的双分支形式报告。", "The risk-difference interval spans zero, so the NNT interval is unbounded and contains both infinitely large NNTB and NNTH values; it is reported in the Altman (1998) form 'NNTH a to infinity to NNTB b'.", "L'intervalle RD traverse zéro : l'intervalle NNT est non borné des côtés bénéfice et dommage ; rapportez les deux branches selon Altman (1998).", "Интервал RD пересекает ноль, поэтому интервал NNT неограничен со стороны пользы и вреда; покажите обе ветви по Altman (1998).", "El intervalo de RD cruza cero, por lo que el intervalo de NNT no tiene límite en los lados de beneficio y daño; informe ambas ramas según Altman (1998).", "RD 区間がゼロをまたぐため、NNT 区間は利益側と害側で無界です。Altman（1998）に従い両分岐を報告してください。", "O intervalo de RD cruza zero; assim, o intervalo de NNT é ilimitado nos lados de benefício e dano. Relate os dois ramos conforme Altman (1998).", "Das RD-Intervall schließt null ein; das NNT-Intervall ist daher auf Nutzen- und Schadenseite unbegrenzt. Geben Sie beide Zweige nach Altman (1998) an.", "Интервал RD прелази нулу, па је NNT интервал неограничен на страни користи и штете; прикажите обе гране по Altman (1998).", "RD 구간이 0을 지나므로 NNT 구간은 이익과 위해 양쪽에서 무한대로 뻗습니다. Altman(1998)에 따라 두 갈래를 보고하세요."],
+  ["风险差区间的一端恰为零，相应 NNT 边界为无穷大，按单侧无界区间报告。", "A risk-difference confidence limit is exactly zero; the corresponding NNT bound is infinite and is reported as an unbounded one-sided interval.", "Une borne de l'intervalle RD vaut zéro ; la borne NNT correspondante est infinie. Rapportez un intervalle non borné d'un côté.", "Одна граница интервала RD равна нулю, поэтому соответствующая граница NNT бесконечна; представьте односторонний неограниченный интервал.", "Un límite del intervalo RD es cero; el límite NNT correspondiente es infinito. Informe un intervalo sin límite por un lado.", "RD 区間の一端がゼロのため、対応する NNT 境界は無限大です。片側無界区間として報告してください。", "Um limite do intervalo RD é zero; o limite NNT correspondente é infinito. Relate um intervalo ilimitado em um lado.", "Eine RD-Intervallgrenze ist null; die entsprechende NNT-Grenze ist unendlich. Geben Sie ein einseitig unbegrenztes Intervall an.", "Једна граница RD интервала је нула, па је одговарајућа NNT граница бесконачна; прикажите једнострано неограничен интервал.", "RD 구간의 한쪽 경계가 0이므로 해당 NNT 경계는 무한대입니다. 한쪽이 무한한 구간으로 보고하세요."],
+  ["点估计值不在输入的置信区间内，请核对原始数据。", "The point estimate lies outside the supplied confidence interval; check the inputs.", "L'estimation ponctuelle se situe hors de l'intervalle de confiance saisi ; vérifiez les données sources.", "Точечная оценка находится вне введённого доверительного интервала; проверьте исходные данные.", "La estimación puntual queda fuera del intervalo de confianza introducido; revise los datos originales.", "点推定値が入力した信頼区間の外にあります。元データを確認してください。", "A estimativa pontual está fora do intervalo de confiança informado; confira os dados originais.", "Der Punktschätzwert liegt außerhalb des eingegebenen Konfidenzintervalls; prüfen Sie die Quelldaten.", "Тачкаста процена је ван унетог интервала поузданости; проверите изворне податке.", "점추정값이 입력한 신뢰구간 밖에 있습니다. 원자료를 확인하세요."],
+  ["NNT 取决于输入的对照组事件风险（CER）；使用前请按目标人群实际 CER 重新计算。", "The NNT depends on the supplied control event rate (CER); recompute it with the actual control event rate of the target population before use.", "Le NNT dépend du risque d'événement témoin (CER) saisi ; recalculez-le avec le CER réel de la population cible avant utilisation.", "NNT зависит от введённого риска события в контроле (CER); перед использованием пересчитайте его для фактического CER целевой популяции.", "El NNT depende del riesgo de evento del control (CER) introducido; recalcúlelo con el CER real de la población objetivo antes de usarlo.", "NNT は入力した対照群イベントリスク（CER）に依存します。使用前に対象集団の実際の CER で再計算してください。", "O NNT depende do risco de evento no controle (CER) informado; recalcule-o com o CER real da população-alvo antes de usar.", "Die NNT hängt vom eingegebenen Kontrollereignisrisiko (CER) ab; berechnen Sie sie vor Gebrauch mit dem tatsächlichen CER der Zielgruppe neu.", "NNT зависи од унетог ризика догађаја у контроли (CER); пре употребе га прерачунајте са стварним CER циљне популације.", "NNT는 입력한 대조군 사건 위험(CER)에 따라 달라집니다. 사용 전 대상 집단의 실제 CER로 다시 계산하세요."],
+  ["结局为二分类，且两组采用相同的事件定义。", "The outcome is binary and the same event definition applies to both arms.", "Le résultat est binaire et les deux groupes utilisent la même définition d'événement.", "Исход бинарный; в обеих группах используется одинаковое определение события.", "El desenlace es binario y ambos grupos usan la misma definición del evento.", "アウトカムは二値で、両群で同じイベント定義を用います。", "O desfecho é binário e ambos os grupos usam a mesma definição do evento.", "Der Endpunkt ist binär und beide Gruppen verwenden dieselbe Ereignisdefinition.", "Исход је бинарни и обе групе користе исту дефиницију догађаја.", "결과는 이분형이며 두 집단에 같은 사건 정의를 적용합니다."],
+  ["RD 为治疗组风险减对照组风险；正值表示事件风险增加（伤害，NNTH），负值表示风险降低（获益，NNTB）。", "RD is the risk in the treatment arm minus the risk in the control arm, so a positive RD means the treatment increases the event probability (harm, NNTH) and a negative RD means it lowers it (benefit, NNTB).", "RD est le risque traité moins le risque témoin ; une valeur positive indique un risque accru (dommage, NNTH), une valeur négative un risque réduit (bénéfice, NNTB).", "RD — риск в группе лечения минус риск в контроле; положительное значение означает рост риска (вред, NNTH), отрицательное — снижение (польза, NNTB).", "RD es el riesgo del tratamiento menos el del control; un valor positivo indica mayor riesgo (daño, NNTH) y uno negativo, menor riesgo (beneficio, NNTB).", "RD は治療群リスクから対照群リスクを引いた値です。正はリスク増加（害、NNTH）、負はリスク低下（利益、NNTB）を示します。", "RD é o risco no tratamento menos o do controle; positivo indica maior risco (dano, NNTH) e negativo indica menor risco (benefício, NNTB).", "RD ist Behandlungsrisiko minus Kontrollrisiko; positiv bedeutet höheres Ereignisrisiko (Schaden, NNTH), negativ geringeres Risiko (Nutzen, NNTB).", "RD је ризик у терапијској минус контролној групи; позитивно значи већи ризик (штета, NNTH), негативно мањи (корист, NNTB).", "RD는 치료군 위험에서 대조군 위험을 뺀 값입니다. 양수는 위험 증가(위해, NNTH), 음수는 위험 감소(이익, NNTB)를 뜻합니다."],
+  ["区间两端分别按同一公式换算（Daly 代入法）；输入的置信水平只作记录，不重新推算；所得 NNT 区间未计入假定 CER 的不确定性。", "Confidence limits are transformed by applying the same formula to each limit (Daly substitution); the level of the supplied interval is taken as given and is not re-derived, and the resulting NNT interval does not reflect uncertainty in the assumed control event rate.", "Chaque borne est transformée par la même formule (substitution de Daly) ; le niveau de confiance saisi est enregistré, non recalculé. L'intervalle NNT exclut l'incertitude du CER supposé.", "Обе границы преобразуются одной формулой (подстановка Дейли); введённый доверительный уровень записывается, но не пересчитывается. Неопределённость принятого CER не учтена.", "Cada límite se transforma con la misma fórmula (sustitución de Daly); el nivel de confianza se registra sin recalcularlo. El intervalo NNT no incluye la incertidumbre del CER supuesto.", "区間の両端を同じ式で変換します（Daly の代入法）。入力した信頼水準は記録のみで再計算しません。仮定した CER の不確実性は NNT 区間に含めません。", "Cada limite é transformado pela mesma fórmula (substituição de Daly); o nível de confiança é registrado, não recalculado. O intervalo NNT não inclui a incerteza da CER assumida.", "Beide Intervallgrenzen werden mit derselben Formel umgerechnet (Daly-Substitution); das eingegebene Konfidenzniveau wird nur dokumentiert. Die Unsicherheit des angenommenen CER fehlt im NNT-Intervall.", "Обе границе се претварају истом формулом (Дејлијева замена); унети ниво поузданости се бележи, не прерачунава. Неизвесност претпостављеног CER није укључена.", "구간의 양 끝을 같은 식으로 변환합니다(Daly 대입법). 입력한 신뢰수준은 기록만 하며 재계산하지 않습니다. 가정한 CER의 불확실성은 NNT 구간에 포함되지 않습니다."],
+  ["CER 是从输入效应值以外取得的假设；更换 CER 会改变换算后的 NNT。", "The control event rate (CER) is an assumption imported from outside the data supplied here; the converted NNT changes whenever a different CER is used.", "Le CER est une hypothèse externe aux données d'effet saisies ; changer le CER modifie le NNT converti.", "CER — допущение, взятое вне введённых данных об эффекте; изменение CER меняет рассчитанный NNT.", "El CER es un supuesto externo a los datos de efecto introducidos; cambiarlo modifica el NNT convertido.", "CER は入力した効果データの外から得た仮定です。CER を変えると換算後の NNT も変わります。", "A CER é uma premissa externa aos dados do efeito informado; alterá-la muda o NNT convertido.", "CER ist eine Annahme außerhalb der eingegebenen Effektdaten; ein anderer CER ändert die umgerechnete NNT.", "CER је претпоставка ван унетих података о ефекту; његова промена мења прерачунати NNT.", "CER은 입력한 효과 데이터 밖에서 가져온 가정입니다. CER을 바꾸면 환산된 NNT도 바뀝니다."],
+  ["优势比不可折叠；即使 OR 不变，NNT 仍随 CER 改变。只应对目标人群适用的 CER 报告 NNT。", "The odds ratio is not collapsible: with the same OR the converted NNT still depends on the chosen CER, so report the NNT only for a CER that is relevant to the population of interest.", "L'odds ratio n'est pas collapsible ; le NNT varie avec le CER même si l'OR ne change pas. Ne rapportez le NNT qu'avec un CER pertinent pour la population cible.", "Отношение шансов неколлапсируемо; NNT меняется с CER даже при неизменном OR. Сообщайте NNT только при CER, подходящем целевой популяции.", "La razón de momios no es colapsable; el NNT cambia con el CER aunque el OR no cambie. Informe el NNT solo con un CER pertinente para la población objetivo.", "オッズ比は非可縮です。OR が同じでも NNT は CER により変わります。対象集団に適した CER でのみ NNT を報告してください。", "A razão de chances não é colapsável; o NNT muda com a CER mesmo com OR constante. Relate NNT apenas para uma CER pertinente à população-alvo.", "Das Odds Ratio ist nicht kollabierbar; die NNT ändert sich mit dem CER selbst bei gleichem OR. Berichten Sie NNT nur für einen CER, der zur Zielgruppe passt.", "Однос шанси није колапсибилан; NNT се мења са CER и када OR остаје исти. Прикажите NNT само за CER примерен циљној популацији.", "오즈비는 비축약적입니다. OR이 같아도 NNT는 CER에 따라 달라집니다. 대상 집단에 적합한 CER에 대해서만 NNT를 보고하세요."],
+  ["所有效应值和标准误须使用同一分析尺度（比值取对数，相关系数用 Fisher z）；上游零单元格或连续性校正也会改变失效安全数。", "The count depends on all effects and standard errors sharing one consistent analysis scale (log for ratios, Fisher z for correlations) and on the zero-cell or continuity corrections applied upstream; changing the scale or corrections changes the fail-safe number.", "Les effets et erreurs types doivent partager une même échelle (log pour les rapports, z de Fisher pour les corrélations) ; les corrections des cellules nulles ou de continuité modifient aussi N.", "Все эффекты и стандартные ошибки должны быть в одном масштабе (логарифм для отношений, z Фишера для корреляций); поправки на нулевые ячейки и непрерывность также меняют N.", "Todos los efectos y errores estándar deben usar la misma escala (log para cocientes, z de Fisher para correlaciones); las correcciones de celdas cero o de continuidad también cambian N.", "効果量と標準誤差は同じ解析尺度にそろえてください（比は対数、相関は Fisher z）。ゼロセル補正や連続性補正も N を変えます。", "Todos os efeitos e erros padrão devem usar a mesma escala (log para razões, z de Fisher para correlações); correções de células zero ou de continuidade também alteram N.", "Alle Effekte und Standardfehler müssen dieselbe Skala nutzen (Log für Verhältnisse, Fisher-z für Korrelationen); Nullzellen- und Stetigkeitskorrekturen ändern N ebenfalls.", "Сви ефекти и стандардне грешке морају бити на истој скали (логаритам за односе, Фишеров z за корелације); корекције нултих ћелија или континуитета такође мењају N.", "모든 효과와 표준오차는 같은 분석 척도를 써야 합니다(비율은 로그, 상관은 Fisher z). 0 셀 및 연속성 보정도 N을 바꿉니다."],
+  ["失效安全数不能证明发表偏倚，也不能估计实际缺失研究数或解释缺失原因。", "A fail-safe number is a sensitivity indicator: it does not prove publication bias, does not estimate how many studies are actually unpublished, and does not explain why studies are missing (Rosenberg 2005, p. 467).", "Le nombre de sécurité ne prouve pas un biais de publication, n'estime pas le nombre réel d'études manquantes et n'explique pas leur absence.", "Число надёжности не доказывает публикационную предвзятость, не оценивает фактическое число отсутствующих исследований и не объясняет их отсутствие.", "El N de seguridad no prueba sesgo de publicación, no estima el número real de estudios faltantes ni explica su ausencia.", "フェイルセーフ N は出版バイアスを証明せず、実際の欠落研究数や欠落の理由も推定できません。", "O N à prova de falhas não comprova viés de publicação, não estima o número real de estudos ausentes nem explica a ausência.", "Fail-safe N belegt keinen Publikationsbias, schätzt nicht die tatsächliche Zahl fehlender Studien und erklärt ihr Fehlen nicht.", "Fail-safe N не доказује пристрасност објављивања, не процењује стварни број недостајућих студија и не објашњава њихово одсуство.", "안전성 계수 N은 출판 편향을 입증하거나 실제 누락 연구 수와 누락 이유를 추정하지 못합니다."],
+  ["每行是一项独立研究，按抽样方差的倒数加权：w=1/SE²（Rosenberg 2005，式 3–4）。", "Each row is one independent study weighted by the inverse of its sampling variance, w = 1/se^2 (Rosenberg 2005, equations 3-4).", "Chaque ligne est une étude indépendante pondérée par l'inverse de sa variance d'échantillonnage : w=1/SE² (Rosenberg 2005, équations 3–4).", "Каждая строка — независимое исследование с весом, обратным выборочной дисперсии: w=1/SE² (Rosenberg 2005, формулы 3–4).", "Cada fila es un estudio independiente ponderado por el inverso de la varianza muestral: w=1/SE² (Rosenberg 2005, ecs. 3–4).", "各行は独立した研究で、標本分散の逆数で重み付けします：w=1/SE²（Rosenberg 2005、式 3–4）。", "Cada linha é um estudo independente ponderado pelo inverso da variância amostral: w=1/SE² (Rosenberg 2005, eqs. 3–4).", "Jede Zeile ist eine unabhängige Studie mit Gewichtung nach inverser Stichprobenvarianz: w=1/SE² (Rosenberg 2005, Gl. 3–4).", "Сваки ред је независна студија пондерисана инверзном варијансом узорковања: w=1/SE² (Rosenberg 2005, једначине 3–4).", "각 행은 독립 연구이며 표본분산의 역수로 가중합니다: w=1/SE²(Rosenberg 2005, 식 3–4)."],
+  ["假定缺失研究的平均效应恰为零、平均权重为 Σw/k；该数值以双侧 α 为目标（Rosenberg 2005，式 10 后）。", "Missing studies are assumed to have mean effect exactly zero and the mean observed weight sum(w)/k (Rosenberg 2005, after equation 10); the count targets a two-sided alpha.", "Les études manquantes sont supposées avoir un effet moyen exactement nul et un poids moyen Σw/k ; le calcul cible un α bilatéral (Rosenberg 2005, après l'équation 10).", "Для отсутствующих исследований предполагаются точно нулевой средний эффект и средний вес Σw/k; расчёт нацелен на двустороннее α (Rosenberg 2005, после формулы 10).", "Se supone que los estudios faltantes tienen efecto medio exactamente cero y peso medio Σw/k; el cálculo usa α bilateral (Rosenberg 2005, después de la ec. 10).", "欠落研究の平均効果を厳密にゼロ、平均重みを Σw/k と仮定し、両側 α を目標とします（Rosenberg 2005、式 10 の後）。", "Presume-se efeito médio exatamente zero e peso médio Σw/k para estudos ausentes; o cálculo usa α bilateral (Rosenberg 2005, após a eq. 10).", "Für fehlende Studien werden ein mittlerer Effekt von genau null und ein mittleres Gewicht Σw/k angenommen; Ziel ist ein zweiseitiges α (Rosenberg 2005, nach Gl. 10).", "За недостајуће студије претпостављају се тачно нулти средњи ефекат и просечна тежина Σw/k; циљ је двострано α (Rosenberg 2005, после једначине 10).", "누락 연구의 평균 효과가 정확히 0이고 평균 가중치가 Σw/k라고 가정하며, 양측 α를 목표로 합니다(Rosenberg 2005, 식 10 뒤)."],
+  ["使用固定效应临界值：z 选项采用双侧标准正态分位数（metafor 惯例）；t 选项采用 Rosenberg 的 Student t 分位数，并迭代求解自由度 k+N−1。", "The fixed-effects critical value is used: test='z' takes the two-sided standard normal quantile (metafor convention; identical to this package's Rosenthal fail-safe N), test='t' takes Rosenberg's Student-t quantile with df = k + N - 1 solved iteratively.", "La valeur critique est à effet fixe : z utilise le quantile normal standard bilatéral (convention metafor) ; t utilise le quantile Student de Rosenberg avec itération des degrés de liberté k+N−1.", "Используется критическое значение фиксированного эффекта: z — двусторонний квантиль стандартной нормали (метод metafor); t — квантиль Стьюдента Розенберга с итерацией степеней свободы k+N−1.", "Se usa un valor crítico de efecto fijo: z toma el cuantil normal estándar bilateral (convención metafor); t toma el cuantil Student de Rosenberg e itera los grados de libertad k+N−1.", "固定効果の臨界値を使います。z は両側標準正規分位点（metafor の慣例）、t は Rosenberg の Student t 分位点を使い、自由度 k+N−1 を反復計算します。", "Usa valor crítico de efeito fixo: z usa o quantil normal padrão bilateral (convenção metafor); t usa o quantil Student de Rosenberg e itera os graus de liberdade k+N−1.", "Es gilt ein kritischer Fest-Effekt-Wert: z verwendet das zweiseitige Standardnormalquantil (metafor-Konvention); t verwendet Rosenbergs Student-t-Quantil mit iterierten Freiheitsgraden k+N−1.", "Користи се критична вредност фиксног ефекта: z узима двострани стандардни нормални квантил (metafor конвенција); t узима Розенбергов Студентов квантил уз итерацију степени слободе k+N−1.", "고정 효과 임계값을 사용합니다. z는 양측 표준정규 분위수(metafor 관례), t는 Rosenberg의 Student t 분위수를 사용하며 자유도 k+N−1을 반복 계산합니다."],
+  ["此敏感性指标不能证明发表偏倚、估计实际未发表研究数，也不能校正已存在的发表偏倚（Rosenberg 2005，第 467 页）。", "This sensitivity count does not prove publication bias, does not estimate how many unpublished studies exist, and is not a method for accounting for publication bias (Rosenberg 2005, p. 467).", "Cet indicateur ne prouve pas un biais de publication, n'estime pas le nombre réel d'études non publiées et ne corrige pas un biais existant (Rosenberg 2005, p. 467).", "Этот показатель не доказывает публикационное смещение, не оценивает фактическое число неопубликованных исследований и не исправляет существующее смещение (Rosenberg 2005, с. 467).", "Este indicador no demuestra sesgo de publicación, no estima el número real de estudios no publicados ni corrige el sesgo existente (Rosenberg 2005, p. 467).", "この感度指標は出版バイアスの証明、実際の未公表研究数の推定、既存の出版バイアスの補正には使えません（Rosenberg 2005、467 頁）。", "Este indicador não comprova viés de publicação, não estima o número real de estudos não publicados nem corrige viés existente (Rosenberg 2005, p. 467).", "Diese Sensitivitätszahl belegt keinen Publikationsbias, schätzt keine tatsächliche Zahl unveröffentlichter Studien und korrigiert bestehenden Bias nicht (Rosenberg 2005, S. 467).", "Овај показатељ не доказује публикациону пристрасност, не процењује стварни број необјављених студија и не исправља постојећу пристрасност (Rosenberg 2005, стр. 467).", "이 민감도 지표는 출판 편향을 입증하거나 실제 미발표 연구 수를 추정하거나 기존 출판 편향을 보정하지 못합니다(Rosenberg 2005, 467쪽)."],
+  ["此处仅实现固定效应版本；原文随机效应版本需迭代按 1/(SE²+合并 τ²) 重新加权，且经常退化为固定效应结果（式 11–13）。", "Only the fixed-effects version is implemented; the paper's random-effects variant (equations 11-13) re-weights by 1/(se^2 + tau^2_pooled) iteratively and often collapses to the fixed-effects count.", "Seule la version à effet fixe est implémentée ; la version à effets aléatoires de l'article repondère itérativement par 1/(SE²+τ² groupé) et rejoint souvent le résultat fixe (équations 11–13).", "Здесь реализован только вариант с фиксированным эффектом; вариант со случайными эффектами итеративно перевзвешивает по 1/(SE²+объединённое τ²) и часто сводится к фиксированному (формулы 11–13).", "Aquí solo se implementa la versión de efecto fijo; la versión aleatoria del artículo repondera iterativamente con 1/(SE²+τ² combinado) y a menudo coincide con el resultado fijo (ecs. 11–13).", "ここでは固定効果版のみ実装しています。原著のランダム効果版は 1/(SE²+統合 τ²) で反復して重みを更新し、固定効果の結果に近づくことが多いとされています（式 11–13）。", "Só a versão de efeito fixo está implementada; a versão aleatória do artigo repondera iterativamente por 1/(SE²+τ² combinado) e muitas vezes converge ao resultado fixo (eqs. 11–13).", "Hier ist nur die Fest-Effekt-Version umgesetzt; die Random-Effects-Version des Artikels gewichtet iterativ mit 1/(SE²+gepooltem τ²) neu und ergibt häufig das Fest-Effekt-Ergebnis (Gl. 11–13).", "Овде је примењена само верзија фиксног ефекта; верзија случајних ефеката из рада итеративно пондерише са 1/(SE²+обједињено τ²) и често се своди на фиксни резултат (једначине 11–13).", "여기에는 고정 효과 버전만 구현했습니다. 원문의 무작위 효과 버전은 1/(SE²+통합 τ²)로 가중치를 반복 갱신하며 고정 효과 결과로 수렴하는 경우가 많습니다(식 11–13)."],
+  ["N>5k+10 是任意的经验阈值，不是有效性标准（Rosenthal 1991；见 Rosenberg 2005，第 466 页）。", "The classic robustness threshold N > 5k + 10 (Rosenthal 1991, cited in Rosenberg 2005, p. 466) is an arbitrary rule of thumb, not a validity criterion.", "N>5k+10 est un seuil empirique arbitraire, pas un critère de validité (Rosenthal 1991 ; voir Rosenberg 2005, p. 466).", "N>5k+10 — произвольный эмпирический порог, а не критерий валидности (Rosenthal 1991; см. Rosenberg 2005, с. 466).", "N>5k+10 es un umbral empírico arbitrario, no un criterio de validez (Rosenthal 1991; véase Rosenberg 2005, p. 466).", "N>5k+10 は任意の経験則で、妥当性の基準ではありません（Rosenthal 1991；Rosenberg 2005、466 頁参照）。", "N>5k+10 é um limiar empírico arbitrário, não um critério de validade (Rosenthal 1991; ver Rosenberg 2005, p. 466).", "N>5k+10 ist eine willkürliche Faustregel, kein Gültigkeitskriterium (Rosenthal 1991; siehe Rosenberg 2005, S. 466).", "N>5k+10 је произвољан емпиријски праг, не критеријум ваљаности (Rosenthal 1991; види Rosenberg 2005, стр. 466).", "N>5k+10은 임의의 경험적 기준이며 유효성 기준이 아닙니다(Rosenthal 1991; Rosenberg 2005, 466쪽 참조)."],
+  ["亚组差异检验在各亚组内共用一个 DL τ²。亚组应在综述方案中预先定义，且每项研究只能归入一个亚组（Cochrane Handbook §10.11）。", "The between-subgroups test uses one DerSimonian-Laird tau-squared shared by all subgroups; subgroups should be prespecified in the review protocol (Cochrane Handbook section 10.11) and each study must contribute to one subgroup only.", "Le test entre sous-groupes partage un τ² DL. Prédéfinissez les sous-groupes dans le protocole et attribuez chaque étude à un seul groupe (Cochrane Handbook §10.11).", "В тесте различий подгрупп используется общая τ² по DL. Заранее задайте группы в протоколе и отнесите каждое исследование только к одной группе (Cochrane Handbook §10.11).", "La prueba entre subgrupos comparte una τ² DL. Defina los grupos en el protocolo y asigne cada estudio a un solo grupo (Cochrane Handbook §10.11).", "サブグループ間差の検定では DL 法の τ² を共用します。群は計画書で事前に定義し、各研究を一群のみに割り当ててください（Cochrane Handbook §10.11）。", "O teste de diferença entre subgrupos compartilha um τ² DL. Defina os grupos no protocolo e atribua cada estudo a apenas um grupo (Cochrane Handbook §10.11).", "Der Untergruppentest verwendet ein gemeinsames DL-τ². Gruppen im Protokoll vorab festlegen und jede Studie nur einer Gruppe zuordnen (Cochrane Handbook §10.11).", "Тест разлика подгрупа користи заједничко DL τ². Групе унапред одредите у протоколу и сваку студију доделите само једној (Cochrane Handbook §10.11).", "하위군 차이 검정은 DL τ² 하나를 공유합니다. 계획서에 하위군을 미리 정의하고 각 연구는 한 군에만 배정하세요(Cochrane Handbook §10.11)."],
+  ["每个亚组分别估计 DL τ²；每组研究较少时估计不精确。每组少于约 10–20 项研究时通常宜共用 τ²（Borenstein 2021，第 21 章）。", "Each subgroup uses its own DerSimonian-Laird tau-squared; with few studies per subgroup these estimates are imprecise and a pooled tau-squared is usually preferable below roughly 10-20 studies per subgroup (Borenstein 2021, chapter 21).", "Chaque sous-groupe a son τ² DL ; peu d'études rendent l'estimation imprécise. Un τ² commun est souvent préférable en dessous d'environ 10–20 études par groupe (Borenstein 2021, ch. 21).", "Для каждой группы оценивается своя τ² по DL; при малом числе исследований оценки неточны. При менее чем примерно 10–20 исследованиях на группу обычно лучше общая τ² (Borenstein 2021, гл. 21).", "Cada subgrupo tiene su propia τ² DL; con pocos estudios la estimación es imprecisa. Suele preferirse una τ² común con menos de unos 10–20 estudios por grupo (Borenstein 2021, cap. 21).", "各群で DL 法の τ² を別々に推定します。研究数が少ないと不精確です。各群がおよそ 10–20 研究未満なら共通 τ² が通常適切です（Borenstein 2021、第21章）。", "Cada grupo tem seu próprio τ² DL; poucas pesquisas tornam a estimativa imprecisa. Um τ² comum costuma ser preferível abaixo de cerca de 10–20 estudos por grupo (Borenstein 2021, cap. 21).", "Jede Gruppe hat ein eigenes DL-τ²; bei wenigen Studien sind Schätzungen ungenau. Unter etwa 10–20 Studien je Gruppe ist ein gemeinsames τ² meist vorzuziehen (Borenstein 2021, Kap. 21).", "Свака група има своје DL τ²; са мало студија процене су непрецизне. Испод око 10–20 студија по групи обично је боље заједничко τ² (Borenstein 2021, погл. 21).", "각 군의 DL τ²를 따로 추정합니다. 연구 수가 적으면 추정이 부정확합니다. 군당 약 10–20개 미만이면 공통 τ²가 대체로 낫습니다(Borenstein 2021, 21장)."],
+  ["共用 τ² 截断为零；此时共用 τ² 的随机效应结果与固定效应结果一致。", "Pooled tau-squared was truncated at zero; the shared-tau-squared random-effects analysis coincides with the fixed-effect analysis.", "Le τ² commun a été ramené à zéro ; le résultat à effets aléatoires coïncide alors avec celui à effet fixe.", "Общая τ² усечена до нуля; результат модели случайных эффектов совпадает с результатом фиксированных эффектов.", "La τ² común se truncó a cero; el resultado de efectos aleatorios coincide entonces con el de efecto fijo.", "共通 τ² をゼロに切り詰めました。このときランダム効果と固定効果の結果は一致します。", "O τ² comum foi truncado em zero; o resultado de efeitos aleatórios coincide com o de efeito fixo.", "Gemeinsames τ² wurde auf null begrenzt; das Ergebnis mit Zufallseffekten entspricht dann dem mit festen Effekten.", "Заједничко τ² је сведено на нулу; резултат случајних ефеката тада је исти као код фиксних ефеката.", "공통 τ²를 0으로 절단했습니다. 이때 무작위 효과 결과는 고정 효과 결과와 같습니다."],
+  ["研究数少于 10：亚组分析效能低，τ² 估计不精确（Cochrane Handbook §10.11.5.1）。", "Fewer than ten studies: subgroup analyses have low power and tau-squared estimates are imprecise (Cochrane Handbook section 10.11.5.1).", "Moins de 10 études : faible puissance de l'analyse et estimation imprécise de τ² (Cochrane Handbook §10.11.5.1).", "Менее 10 исследований: низкая мощность анализа и неточная оценка τ² (Cochrane Handbook §10.11.5.1).", "Menos de 10 estudios: poca potencia del análisis y estimación imprecisa de τ² (Cochrane Handbook §10.11.5.1).", "研究数が 10 未満：分析の検出力が低く、τ² 推定も不精確です（Cochrane Handbook §10.11.5.1）。", "Menos de 10 estudos: baixo poder da análise e estimativa imprecisa de τ² (Cochrane Handbook §10.11.5.1).", "Weniger als 10 Studien: geringe Teststärke und ungenaues τ² (Cochrane Handbook §10.11.5.1).", "Мање од 10 студија: слаба снага анализе и непрецизно τ² (Cochrane Handbook §10.11.5.1).", "연구가 10개 미만이면 하위군 분석의 검정력이 낮고 τ² 추정이 부정확합니다(Cochrane Handbook §10.11.5.1)."],
   [
     "P-score 是基于正态模型的两两比较确定性平均值，不是成为最佳的概率；它不能验证传递性，也不能证明临床优越性或临床重要性。",
     "P-scores summarize pairwise normal-model certainty; they are not probabilities of being best and do not establish transitivity, clinical superiority, or clinical importance."
   ],
-  [
-    "原始表中有零格，已对四格均加 0.5；请与不校正结果比较。",
-    "The selected 0.5 correction was added to all four cells because the raw table contains a zero; compare this sensitivity with the uncorrected result."
-  ],
-  [
-    "原始表中有零格，未应用连续性校正。",
-    "The raw table contains zero cells; no continuity correction was applied."
-  ],
-  [
-    "两组均无事件或均为全事件；根据 Cochrane 方法，这类表格不能为相对效应提供信息。任何校正后数值仅供敏感性分析。",
-    "Both arms have the same outcome status (no events or all events); Cochrane treats this table as uninformative for a relative effect. Any corrected value is a sensitivity calculation."
-  ],
-  [
-    "当前计算无法得到有限的对数比值；估计值和标准误不可用。",
-    "The selected calculation cannot produce a finite log ratio; estimate and SE are unavailable."
-  ],
-  [
-    "估计值有限，但抽样方差为零，无法用于逆方差加权。",
-    "The estimate is finite but its sampling variance is zero; inverse-variance weighting is unavailable."
-  ],
+  ["原始表中有零格，已对四格均加 0.5；请与不校正结果比较。", "The selected 0.5 correction was added to all four cells because the raw table contains a zero; compare this sensitivity with the uncorrected result.", "Le tableau brut contient une cellule nulle ; 0,5 a été ajouté aux quatre cellules. Comparez avec le résultat sans correction.", "В исходной таблице есть нулевая ячейка; ко всем четырём ячейкам добавлено 0,5. Сравните с результатом без поправки.", "La tabla original tiene una celda cero; se sumó 0,5 a las cuatro celdas. Compare con el resultado sin corrección.", "元の表にゼロセルがあるため、全4セルに0.5を加えました。無補正の結果と比較してください。", "A tabela original tem uma célula zero; 0,5 foi somado às quatro células. Compare com o resultado sem correção.", "Die Rohdatentabelle enthält eine Nullzelle; zu allen vier Zellen wurden 0,5 addiert. Vergleichen Sie mit dem unkorrierten Ergebnis.", "Изворна табела има нулту ћелију; у све четири ћелије додато је 0,5. Упоредите са резултатом без корекције.", "원래 표에 영 셀이 있어 네 셀 모두에 0.5를 더했습니다. 보정하지 않은 결과와 비교하세요."],
+  ["原始表中有零格，未应用连续性校正。", "The raw table contains zero cells; no continuity correction was applied.", "Le tableau brut contient des cellules nulles ; aucune correction de continuité n'a été appliquée.", "В исходной таблице есть нулевые ячейки; поправка на непрерывность не применялась.", "La tabla original tiene celdas cero; no se aplicó corrección de continuidad.", "元の表にゼロセルがありますが、連続性補正は適用していません。", "A tabela original tem células zero; nenhuma correção de continuidade foi aplicada.", "Die Rohdatentabelle enthält Nullzellen; es wurde keine Stetigkeitskorrektur angewendet.", "Изворна табела има нулте ћелије; корекција континуитета није примењена.", "원래 표에 영 셀이 있으며 연속성 보정은 적용하지 않았습니다."],
+  ["两组均无事件或均为全事件；根据 Cochrane 方法，这类表格不能为相对效应提供信息。任何校正后数值仅供敏感性分析。", "Both arms have the same outcome status (no events or all events); Cochrane treats this table as uninformative for a relative effect. Any corrected value is a sensitivity calculation.", "Les deux groupes n'ont aucun événement ou en ont tous. Selon les recommandations Cochrane, ce tableau n'informe pas un effet relatif. Toute valeur corrigée sert uniquement à l'analyse de sensibilité.", "В обеих группах нет событий либо события есть у всех. Согласно руководству Cochrane, такая таблица не даёт информации об относительном эффекте. Любое значение после поправки служит лишь для анализа чувствительности.", "Ambos grupos carecen de eventos o todos los participantes tienen el evento. Según Cochrane, esta tabla no informa un efecto relativo. Cualquier valor corregido sirve solo para el análisis de sensibilidad.", "両群ともイベントがゼロ、または全員にイベントがあります。Cochrane の指針では、この表は相対効果の情報を与えません。補正後の数値は感度分析のみに使用してください。", "Ambos os grupos não têm eventos ou todos tiveram o evento. Segundo a orientação Cochrane, esta tabela não informa um efeito relativo. Qualquer valor corrigido serve apenas para análise de sensibilidade.", "In beiden Gruppen gab es keine Ereignisse oder bei allen Personen ein Ereignis. Nach Cochrane liefert diese Tabelle keine Information zum relativen Effekt. Korrigierte Werte dienen nur der Sensitivitätsanalyse.", "У обе групе нема догађаја или су их имали сви учесници. Према смерницама Cochrane, ова табела не даје информације о релативном ефекту. Коригована вредност служи само за анализу осетљивости.", "두 군 모두 사건이 없거나 전원에게 사건이 발생했습니다. Cochrane 지침에 따르면 이 표는 상대효과에 대한 정보를 제공하지 않습니다. 보정값은 민감도 분석에만 사용하세요."],
+  ["当前计算无法得到有限的对数比值；估计值和标准误不可用。", "The selected calculation cannot produce a finite log ratio; estimate and SE are unavailable.", "Ce calcul ne peut pas produire un logarithme de rapport fini ; l'estimation et l'erreur-type sont indisponibles.", "Этот расчёт не даёт конечного логарифма отношения; оценка и SE недоступны.", "Este cálculo no produce una razón logarítmica finita; no hay estimación ni EE.", "この計算では有限の対数比が得られず、推定値と SE は利用できません。", "Este cálculo não produz uma razão logarítmica finita; a estimativa e o EP não estão disponíveis.", "Diese Berechnung liefert kein endliches logarithmiertes Verhältnis; Schätzwert und SE sind nicht verfügbar.", "Овај прорачун не даје коначан логаритам односа; процена и SE нису доступни.", "이 계산에서는 유한한 로그 비를 구할 수 없어 추정값과 SE를 사용할 수 없습니다."],
+  ["估计值有限，但抽样方差为零，无法用于逆方差加权。", "The estimate is finite but its sampling variance is zero; inverse-variance weighting is unavailable.", "L'estimation est finie, mais la variance d'échantillonnage est nulle ; la pondération par variance inverse est impossible.", "Оценка конечна, но выборочная дисперсия равна нулю; взвешивание по обратной дисперсии невозможно.", "La estimación es finita, pero la varianza muestral es cero; no puede ponderarse por varianza inversa.", "推定値は有限ですが、標本分散がゼロのため逆分散重み付けはできません。", "A estimativa é finita, mas a variância amostral é zero; não é possível ponderar pela variância inversa.", "Der Schätzwert ist endlich, aber die Stichprobenvarianz ist null; eine inverse Varianzgewichtung ist nicht möglich.", "Процена је коначна, али је узорачка варијанса нула; пондерисање инверзном варијансом није могуће.", "추정값은 유한하지만 표본분산이 0이므로 역분산 가중을 할 수 없습니다."],
   [
     "每行是同一结局和比较中的一项独立研究估计。",
     "Each row is one independent study estimate for a common outcome and comparison."
@@ -1440,74 +1206,26 @@
     "填补后的估计值属于敏感性分析，不能保证无偏。",
     "The adjusted estimate is a sensitivity analysis and is not guaranteed to be unbiased."
   ],
-  [
-    "同一结局与时间点下，每项独立研究只取一个效应值；模型未处理研究内协方差。",
-    "One effect per independent study for one outcome and time point; within-study covariance is not modeled."
-  ],
+  ["同一结局与时间点下，每项独立研究只取一个效应值；模型未处理研究内协方差。", "One effect per independent study for one outcome and time point; within-study covariance is not modeled.", "Pour un résultat et un temps donnés, utilisez un effet par étude indépendante ; la covariance intra-étude n'est pas modélisée.", "Для одного исхода и момента времени используйте один эффект на независимое исследование; ковариация внутри исследования не моделируется.", "Para un resultado y momento dados, use un efecto por estudio independiente; no se modela la covarianza intraestudio.", "同じアウトカムと時点について独立した各研究から効果量を一つ使います。研究内共分散はモデル化しません。", "Para um desfecho e momento, use um efeito por estudo independente; a covariância intraestudo não é modelada.", "Für einen Endpunkt und Zeitpunkt einen Effekt je unabhängiger Studie verwenden; Kovarianz innerhalb der Studie wird nicht modelliert.", "За један исход и време користите један ефекат по независној студији; коваријанса унутар студије се не моделира.", "같은 결과와 시점에서 독립된 연구당 효과값 하나를 사용합니다. 연구 내 공분산은 모형화하지 않습니다."],
   [
     "研究层面的关联属于生态关联，不能证明参与者层面的效应修饰或因果关系。",
     "Study-level associations are ecological and do not establish participant-level effect modification or causality."
   ],
-  [
-    "至少需要 10 项研究、满秩设计矩阵和正的残差自由度。",
-    "Requires at least 10 studies, a full-rank design, and positive residual degrees of freedom."
-  ],
-  [
-    "协变量类别样本稀少或变量接近共线时，系数估计可能不稳定。",
-    "Coefficient estimates can be unstable with sparse covariate levels or near-collinearity."
-  ],
-  [
-    "空模型 τ² 大于零时，解释的异质性 R²*=max(0, 1−τ²模型/τ²空模型)；空模型 τ² 为零时该指标不可计算。",
-    "Explained heterogeneity R²* = max(0, 1 - tau2_model/tau2_null) when tau2_null > 0; it is None when tau2_null is zero."
-  ],
-  [
-    "比值类效应的标准误必须在对数比值尺度输入；程序不会从原始比值尺度自动换算。",
-    "For ratio measures, se must be the standard error on the log-ratio scale; it is not transformed from the raw ratio scale."
-  ],
-  [
-    "修正 Knapp–Hartung 使用 max(1，残差 Q/自由度) 调整尺度，并采用 t 分布。",
-    "Modified KNHA (ad hoc) uses max(1, residual Q/df) and a t reference distribution."
-  ],
-  [
-    "研究数较少时，正态 Wald 区间可能低估不确定性。",
-    "Normal Wald intervals may understate uncertainty in small meta-regressions."
-  ],
-  [
-    "DL τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。",
-    "DL tau2 was floored at zero; robust intervals then protect against variance misspecification but not against real between-study heterogeneity."
-  ],
-  [
-    "Profile REML τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。",
-    "Profile REML tau2 was floored at zero; robust intervals then protect against variance misspecification but not against real between-study heterogeneity."
-  ],
-  [
-    "至少一项研究的杠杆值与 1 相差不超过 1e−12；其 CR2 调整按 clubSandwich 约定设为零。",
-    "At least one study had leverage within 1e-12 of one; its CR2 adjustment was set to zero, matching the clubSandwich convention."
-  ],
-  [
-    "稳健推断只改变标准误、检验和区间；点估计值与 τ² 与模型拟合结果相同。",
-    "Robust inference changes standard errors, tests, and intervals only; the point estimates and tau2 are identical to the model-based fit."
-  ],
-  [
-    "这里的稳健推断不同于 Knapp–Hartung：KH 按残差异质性调整模型协方差；本工具的三明治估计将每项研究作为独立簇，在方差设定错误时仍可保持一致性。簇稳健文献更推荐小样本使用 CR2 与 Satterthwaite 自由度（Pustejovsky 与 Tipton 2018；Imbens 与 Kolesar 2016）。",
-    "This robust approach is not Knapp-Hartung: KH (and its modified variant in coscreen.meta_regression_model) rescales the model-based covariance by a residual heterogeneity factor, while the sandwich estimators here are consistent under variance misspecification with each study as its own cluster. CR2 with Satterthwaite df, rather than modified KH, is the recommended small-sample default in the cluster-robust literature (Pustejovsky & Tipton 2018; Imbens & Kolesar 2016)."
-  ],
-  [
-    "按公式估算的均值和 SD 不是观测数据；普通效应量标准误未计入重建不确定性。",
-    "Formula-estimated means and SDs are not observed data; reconstruction uncertainty is omitted from ordinary effect SEs."
-  ],
-  [
-    "请明确选择 Hozo、Wan 或 Luo；Luo 均值搭配 Wan SD。请比较纳入与排除估算研究的结果，并引用所用方法。",
-    "Choose Hozo, Wan or Luo explicitly; Luo mean uses Wan SD. Compare analyses with and without estimated studies and cite each method used."
-  ],
-  [
-    "一个不一致配对格为零，已对两个不一致格各加 0.5。校正结果仅供敏感性分析，不应作为主要结果。",
-    "The selected add-half correction was applied to both discordant counts because one of them is zero; the corrected result is a sensitivity analysis and not a main result."
-  ],
-  [
-    "一个不一致配对格为零，配对优势比可用的信息很少；该区间可能不可靠。合并时优先考虑精确条件区间。",
-    "One discordant count is zero, so the matched-pair odds ratio rests on very few informative pairs; treat the interval as unreliable and prefer an exact conditional interval when pooling."
-  ],
+  ["至少需要 10 项研究、满秩设计矩阵和正的残差自由度。", "Requires at least 10 studies, a full-rank design, and positive residual degrees of freedom.", "Exige au moins 10 études, une matrice de plan de rang complet et des degrés de liberté résiduels positifs.", "Требуется не менее 10 исследований, матрица полного ранга и положительные остаточные степени свободы.", "Requiere al menos 10 estudios, matriz de diseño de rango completo y grados de libertad residuales positivos.", "少なくとも10研究、フルランクの設計行列、正の残差自由度が必要です。", "Exige pelo menos 10 estudos, matriz de desenho de posto completo e graus de liberdade residuais positivos.", "Erfordert mindestens 10 Studien, eine Designmatrix vollen Rangs und positive Residuenfreiheitsgrade.", "Потребно је најмање 10 студија, матрица пуног ранга и позитивни резидуални степени слободе.", "연구 10개 이상, 완전 계수 설계행렬, 양의 잔차 자유도가 필요합니다."],
+  ["协变量类别样本稀少或变量接近共线时，系数估计可能不稳定。", "Coefficient estimates can be unstable with sparse covariate levels or near-collinearity.", "Les coefficients peuvent être instables si les catégories de covariables sont rares ou presque colinéaires.", "Оценки коэффициентов могут быть нестабильны при редких категориях ковариат или почти коллинеарных переменных.", "Los coeficientes pueden ser inestables con categorías poco frecuentes o covariables casi colineales.", "共変量のカテゴリが少数の場合や変数がほぼ共線的な場合、係数推定は不安定になることがあります。", "Os coeficientes podem ser instáveis com categorias raras ou covariáveis quase colineares.", "Koeffizienten können bei seltenen Kovariatenkategorien oder fast kollinearen Variablen instabil sein.", "Коефицијенти могу бити нестабилни код ретких категорија коваријати или скоро колинеарних променљивих.", "공변량 범주가 드물거나 변수가 거의 공선적이면 계수 추정이 불안정할 수 있습니다."],
+  ["空模型 τ² 大于零时，解释的异质性 R²*=max(0, 1−τ²模型/τ²空模型)；空模型 τ² 为零时该指标不可计算。", "Explained heterogeneity R²* = max(0, 1 - tau2_model/tau2_null) when tau2_null > 0; it is None when tau2_null is zero.", "Si le τ² du modèle nul est positif, l'hétérogénéité expliquée R²*=max(0, 1−τ²modèle/τ²nul) ; elle est indisponible si le τ² nul vaut zéro.", "При положительной τ² нулевой модели объяснённая неоднородность R²*=max(0, 1−τ²модели/τ²нулевой); при нулевой τ² показатель недоступен.", "Si τ² del modelo nulo es positivo, R²*=max(0, 1−τ²modelo/τ²nulo); no está disponible si τ² nulo es cero.", "帰無モデルの τ² が正なら、説明された異質性 R²*=max(0, 1−τ²モデル/τ²帰無) です。帰無モデルの τ² がゼロなら計算できません。", "Se o τ² do modelo nulo for positivo, R²*=max(0, 1−τ²modelo/τ²nulo); não está disponível se o τ² nulo for zero.", "Bei positivem Nullmodell-τ² gilt R²*=max(0, 1−τ²Modell/τ²Null); bei Nullmodell-τ² gleich null ist es nicht verfügbar.", "Када је τ² нултог модела позитивно, R²*=max(0, 1−τ²модел/τ²нулти); када је нула, показатељ није доступан.", "영모형 τ²가 양수이면 설명된 이질성 R²*=max(0, 1−τ²모형/τ²영모형)입니다. 영모형 τ²가 0이면 계산할 수 없습니다."],
+  ["比值类效应的标准误必须在对数比值尺度输入；程序不会从原始比值尺度自动换算。", "For ratio measures, se must be the standard error on the log-ratio scale; it is not transformed from the raw ratio scale.", "Pour les effets en rapport, saisissez l'erreur-type sur l'échelle log-ratio ; elle n'est pas convertie automatiquement depuis l'échelle brute.", "Для эффектов-отношений вводите СО на логарифмической шкале; из исходной шкалы она автоматически не преобразуется.", "Para efectos de razón, introduzca el EE en escala logarítmica; no se convierte automáticamente desde la escala original.", "比の効果量では対数比尺度の標準誤差を入力してください。元の比尺度から自動変換しません。", "Para efeitos de razão, informe o EP na escala logarítmica; ele não é convertido automaticamente da escala original.", "Bei Verhältnismaßen SE auf der Log-Verhältnis-Skala eingeben; eine automatische Umrechnung aus der Rohskala erfolgt nicht.", "За ефекте односа унесите стандардну грешку на лог-скали; не претвара се аутоматски из изворне скале.", "비율 효과는 로그 비율 척도의 표준오차를 입력하세요. 원래 비율 척도에서 자동 변환하지 않습니다."],
+  ["修正 Knapp–Hartung 使用 max(1，残差 Q/自由度) 调整尺度，并采用 t 分布。", "Modified KNHA (ad hoc) uses max(1, residual Q/df) and a t reference distribution.", "Knapp–Hartung modifié ajuste l'échelle par max(1, Q résiduel/ddl) et utilise une loi t.", "Модифицированный Кнапп–Хартунг корректирует масштаб через max(1, остаточная Q/ст. св.) и использует t-распределение.", "Knapp–Hartung modificado ajusta la escala con max(1, Q residual/gl) y usa una distribución t.", "修正 Knapp–Hartung は max(1，残差 Q/自由度) で尺度を調整し、t 分布を使います。", "Knapp–Hartung modificado ajusta a escala com max(1, Q residual/gl) e usa distribuição t.", "Modifiziertes Knapp–Hartung skaliert mit max(1, Residuen-Q/df) und verwendet eine t-Verteilung.", "Модификовани Кнап–Хартунг подешава скалу са max(1, резидуални Q/степени слободе) и користи t-расподелу.", "수정 Knapp–Hartung은 max(1, 잔차 Q/자유도)로 척도를 조정하고 t 분포를 사용합니다."],
+  ["研究数较少时，正态 Wald 区间可能低估不确定性。", "Normal Wald intervals may understate uncertainty in small meta-regressions.", "Avec peu d'études, les intervalles de Wald normaux peuvent sous-estimer l'incertitude.", "При малом числе исследований нормальные интервалы Вальда могут недооценивать неопределённость.", "Con pocos estudios, los intervalos normales de Wald pueden subestimar la incertidumbre.", "研究数が少ないと、正規 Wald 区間は不確実性を過小評価することがあります。", "Com poucos estudos, os intervalos normais de Wald podem subestimar a incerteza.", "Bei wenigen Studien können normale Wald-Intervalle die Unsicherheit unterschätzen.", "Са мало студија нормални Валдови интервали могу потценити неизвесност.", "연구 수가 적으면 정규 Wald 구간이 불확실성을 과소평가할 수 있습니다."],
+  ["DL τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。", "DL tau2 was floored at zero; robust intervals then protect against variance misspecification but not against real between-study heterogeneity.", "Le τ² DL a été ramené à zéro ; les intervalles robustes traitent une variance mal spécifiée mais n'éliminent pas la véritable hétérogénéité entre études.", "τ² по DL усечена до нуля; робастные интервалы учитывают неверную спецификацию дисперсии, но не устраняют реальную неоднородность между исследованиями.", "La τ² DL se truncó a cero; los intervalos robustos ayudan ante una varianza mal especificada, pero no eliminan la heterogeneidad real entre estudios.", "DL の τ² をゼロに切り詰めました。頑健区間は分散の設定誤りに対応できますが、実際の研究間異質性は除去できません。", "O τ² DL foi truncado em zero; intervalos robustos lidam com variância mal especificada, mas não removem heterogeneidade real entre estudos.", "DL-τ² wurde auf null begrenzt; robuste Intervalle berücksichtigen eine falsch spezifizierte Varianz, beseitigen aber keine echte Heterogenität zwischen Studien.", "DL τ² је сведено на нулу; робусни интервали помажу код погрешне спецификације варијансе, али не уклањају стварну хетерогеност међу студијама.", "DL τ²를 0으로 절단했습니다. 강건 구간은 분산 지정 오류에는 대응하지만 실제 연구 간 이질성을 제거하지는 못합니다."],
+  ["Profile REML τ² 截断为零；稳健区间可应对方差设定错误，但不能消除真实的研究间异质性。", "Profile REML tau2 was floored at zero; robust intervals then protect against variance misspecification but not against real between-study heterogeneity.", "Le τ² REML profilé a été ramené à zéro ; les intervalles robustes traitent une variance mal spécifiée mais n'éliminent pas la véritable hétérogénéité entre études.", "Профильная τ² REML усечена до нуля; робастные интервалы учитывают неверную спецификацию дисперсии, но не устраняют реальную неоднородность между исследованиями.", "La τ² REML de perfil se truncó a cero; los intervalos robustos ayudan ante una varianza mal especificada, pero no eliminan la heterogeneidad real entre estudios.", "Profile REML の τ² をゼロに切り詰めました。頑健区間は分散の設定誤りに対応できますが、実際の研究間異質性は除去できません。", "O τ² REML de perfil foi truncado em zero; intervalos robustos lidam com variância mal especificada, mas não removem heterogeneidade real entre estudos.", "Profil-REML-τ² wurde auf null begrenzt; robuste Intervalle berücksichtigen eine falsch spezifizierte Varianz, beseitigen aber keine echte Heterogenität zwischen Studien.", "Профилни REML τ² је сведено на нулу; робусни интервали помажу код погрешне спецификације варијансе, али не уклањају стварну хетерогеност међу студијама.", "프로파일 REML τ²를 0으로 절단했습니다. 강건 구간은 분산 지정 오류에는 대응하지만 실제 연구 간 이질성을 제거하지는 못합니다."],
+  ["至少一项研究的杠杆值与 1 相差不超过 1e−12；其 CR2 调整按 clubSandwich 约定设为零。", "At least one study had leverage within 1e-12 of one; its CR2 adjustment was set to zero, matching the clubSandwich convention.", "Le levier d'au moins une étude est à moins de 1e−12 de un ; son ajustement CR2 est mis à zéro selon la convention clubSandwich.", "Рычаг хотя бы одного исследования отличается от единицы не более чем на 1e−12; его поправка CR2 установлена в ноль по соглашению clubSandwich.", "El apalancamiento de al menos un estudio difiere de uno en no más de 1e−12; su ajuste CR2 se fijó en cero según clubSandwich.", "少なくとも一つの研究のレバレッジは 1 との差が 1e−12 以下です。clubSandwich の規約に従い CR2 補正をゼロにしました。", "A alavancagem de ao menos um estudo difere de um em até 1e−12; seu ajuste CR2 foi definido como zero pela convenção clubSandwich.", "Der Hebelwert mindestens einer Studie liegt höchstens 1e−12 von eins entfernt; ihre CR2-Anpassung wurde nach clubSandwich auf null gesetzt.", "Левериџ најмање једне студије разликује се од један за највише 1e−12; њена CR2 корекција је постављена на нулу по clubSandwich конвенцији.", "적어도 한 연구의 레버리지 값이 1과 1e−12 이내로 가깝습니다. clubSandwich 관례에 따라 해당 CR2 조정을 0으로 설정했습니다."],
+  ["稳健推断只改变标准误、检验和区间；点估计值与 τ² 与模型拟合结果相同。", "Robust inference changes standard errors, tests, and intervals only; the point estimates and tau2 are identical to the model-based fit.", "L'inférence robuste ne change que les erreurs-types, tests et intervalles ; estimations ponctuelles et τ² restent celles du modèle.", "Робастный вывод меняет только СО, тесты и интервалы; точечные оценки и τ² остаются как в модельной подгонке.", "La inferencia robusta solo cambia errores estándar, pruebas e intervalos; estimaciones puntuales y τ² coinciden con el modelo.", "頑健推論が変えるのは標準誤差、検定、区間のみです。点推定値と τ² はモデル推定と同じです。", "A inferência robusta altera apenas erros-padrão, testes e intervalos; estimativas pontuais e τ² permanecem iguais aos do modelo.", "Robuste Inferenz ändert nur Standardfehler, Tests und Intervalle; Punktschätzungen und τ² bleiben wie im Modell.", "Робусна инференција мења само стандардне грешке, тестове и интервале; тачкасте процене и τ² остају као у моделу.", "강건 추론은 표준오차, 검정, 구간만 바꿉니다. 점추정값과 τ²는 모형 적합과 같습니다."],
+  ["这里的稳健推断不同于 Knapp–Hartung：KH 按残差异质性调整模型协方差；本工具的三明治估计将每项研究作为独立簇，在方差设定错误时仍可保持一致性。簇稳健文献更推荐小样本使用 CR2 与 Satterthwaite 自由度（Pustejovsky 与 Tipton 2018；Imbens 与 Kolesar 2016）。", "This robust approach is not Knapp-Hartung: KH (and its modified variant in coscreen.meta_regression_model) rescales the model-based covariance by a residual heterogeneity factor, while the sandwich estimators here are consistent under variance misspecification with each study as its own cluster. CR2 with Satterthwaite df, rather than modified KH, is the recommended small-sample default in the cluster-robust literature (Pustejovsky & Tipton 2018; Imbens & Kolesar 2016).", "Cette approche robuste diffère de Knapp–Hartung : KH rééchelonne la covariance selon l'hétérogénéité résiduelle ; l'estimateur sandwich traite chaque étude comme un groupe et reste cohérent si la variance est mal spécifiée. La littérature recommande CR2 avec ddl de Satterthwaite pour petits échantillons (Pustejovsky et Tipton 2018 ; Imbens et Kolesar 2016).", "Этот робастный метод отличается от Кнаппа–Хартунга: KH меняет масштаб ковариации по остаточной неоднородности; сэндвич-оценка рассматривает каждое исследование как кластер и остаётся состоятельной при неверной спецификации дисперсии. Для малых выборок литература рекомендует CR2 со степенями свободы Саттертуэйта (Pustejovsky и Tipton 2018; Imbens и Kolesar 2016).", "Este enfoque robusto difiere de Knapp–Hartung: KH reescala la covarianza según la heterogeneidad residual; el estimador sándwich trata cada estudio como conglomerado y es consistente si la varianza está mal especificada. La literatura recomienda CR2 con grados de libertad de Satterthwaite para muestras pequeñas (Pustejovsky y Tipton 2018; Imbens y Kolesar 2016).", "この頑健法は Knapp–Hartung と異なります。KH は残差異質性でモデル共分散を調整しますが、三明治推定は各研究を一つのクラスタとし、分散の設定が誤っていても一致性を保ちます。小標本では CR2 と Satterthwaite 自由度が推奨されます（Pustejovsky・Tipton 2018；Imbens・Kolesar 2016）。", "Esta abordagem robusta difere de Knapp–Hartung: KH reescala a covariância pela heterogeneidade residual; o estimador sanduíche trata cada estudo como cluster e é consistente sob variância mal especificada. A literatura recomenda CR2 com graus de liberdade de Satterthwaite em amostras pequenas (Pustejovsky e Tipton 2018; Imbens e Kolesar 2016).", "Diese robuste Methode unterscheidet sich von Knapp–Hartung: KH skaliert die Modellkovarianz nach Restheterogenität; der Sandwich-Schätzer behandelt jede Studie als Cluster und bleibt bei falsch spezifizierter Varianz konsistent. Für kleine Stichproben wird CR2 mit Satterthwaite-Freiheitsgraden empfohlen (Pustejovsky & Tipton 2018; Imbens & Kolesar 2016).", "Ова робусна метода се разликује од Кнап–Хартунга: KH скалира коваријансу према резидуалној хетерогености; сендвич процена третира сваку студију као кластер и остаје конзистентна при погрешној варијанси. За мале узорке препоручује се CR2 са Сатертејтовим степенима слободе (Pustejovsky и Tipton 2018; Imbens и Kolesar 2016).", "이 강건 방법은 Knapp–Hartung과 다릅니다. KH는 잔차 이질성으로 모형 공분산을 조정하고, 샌드위치 추정은 각 연구를 독립 군집으로 보아 분산 지정이 틀려도 일관성을 유지합니다. 소표본에는 CR2와 Satterthwaite 자유도가 권장됩니다(Pustejovsky·Tipton 2018; Imbens·Kolesar 2016)."],
+  ["按公式估算的均值和 SD 不是观测数据；普通效应量标准误未计入重建不确定性。", "Formula-estimated means and SDs are not observed data; reconstruction uncertainty is omitted from ordinary effect SEs.", "Les moyennes et écarts-types estimés par formule ne sont pas des données observées ; les erreurs-types ordinaires de l'effet omettent l'incertitude de reconstruction.", "Оценённые по формуле средние и SD не являются наблюдаемыми данными; обычные SE эффекта не учитывают неопределённость восстановления.", "Las medias y DE estimadas mediante fórmulas no son datos observados; los EE habituales del efecto omiten la incertidumbre de reconstrucción.", "式から推定した平均値と SD は観測データではありません。通常の効果量の SE には再構成の不確実性が含まれません。", "Médias e DP estimados por fórmula não são dados observados; os EP usuais do efeito omitem a incerteza da reconstrução.", "Formelbasierte Mittelwerte und SD sind keine beobachteten Daten; übliche Effekt-SE berücksichtigen die Unsicherheit der Rekonstruktion nicht.", "Средине и SD процењени формулом нису посматрани подаци; уобичајени SE ефекта не укључују неизвесност реконструкције.", "공식으로 추정한 평균과 SD는 관측 자료가 아니며, 일반 효과크기 SE에는 재구성 불확실성이 포함되지 않습니다."],
+  ["请明确选择 Hozo、Wan 或 Luo；Luo 均值搭配 Wan SD。请比较纳入与排除估算研究的结果，并引用所用方法。", "Choose Hozo, Wan or Luo explicitly; Luo mean uses Wan SD. Compare analyses with and without estimated studies and cite each method used.", "Choisissez explicitement Hozo, Wan ou Luo ; la moyenne Luo utilise l'écart-type Wan. Comparez les résultats avec et sans études estimées et citez les méthodes employées.", "Явно выберите Hozo, Wan или Luo; среднее Luo использует SD Wan. Сравните результаты с оценёнными исследованиями и без них и укажите использованные методы.", "Elija explícitamente Hozo, Wan o Luo; la media de Luo usa la DE de Wan. Compare los resultados con y sin estudios estimados y cite los métodos usados.", "Hozo、Wan、Luo の方法を明示して選択してください。Luo の平均値には Wan の SD を組み合わせます。推定研究の有無で結果を比較し、使用した方法を引用してください。", "Escolha Hozo, Wan ou Luo explicitamente; a média de Luo usa o DP de Wan. Compare os resultados com e sem estudos estimados e cite os métodos usados.", "Wählen Sie Hozo, Wan oder Luo ausdrücklich; der Luo-Mittelwert nutzt die Wan-SD. Vergleichen Sie Ergebnisse mit und ohne geschätzte Studien und zitieren Sie die verwendeten Methoden.", "Изричито изаберите Hozo, Wan или Luo; Luo средина користи Wan SD. Упоредите резултате са процењеним студијама и без њих и цитирајте коришћене методе.", "Hozo, Wan 또는 Luo를 명시적으로 선택하세요. Luo 평균에는 Wan SD를 사용합니다. 추정 연구 포함 여부에 따른 결과를 비교하고 사용한 방법을 인용하세요."],
+  ["一个不一致配对格为零，已对两个不一致格各加 0.5。校正结果仅供敏感性分析，不应作为主要结果。", "The selected add-half correction was applied to both discordant counts because one of them is zero; the corrected result is a sensitivity analysis and not a main result.", "Une cellule discordante est nulle ; 0,5 a été ajouté aux deux cellules discordantes. Le résultat corrigé sert uniquement à l'analyse de sensibilité, pas au résultat principal.", "Одна несогласованная ячейка нулевая; к обеим несогласованным ячейкам добавлено 0,5. Исправленный результат служит только для анализа чувствительности, не как основной результат.", "Una celda discordante es cero; se sumó 0,5 a ambas celdas discordantes. El resultado corregido es solo para sensibilidad, no el resultado principal.", "不一致ペアの一方のセルがゼロのため、両方の不一致セルに0.5を加えました。補正結果は感度分析専用で、主結果にはしないでください。", "Uma célula discordante é zero; 0,5 foi somado às duas células discordantes. O resultado corrigido serve apenas para análise de sensibilidade, não como resultado principal.", "Eine diskordante Zelle ist null; zu beiden diskordanten Zellen wurden 0,5 addiert. Das korrigierte Ergebnis dient nur der Sensitivitätsanalyse, nicht als Hauptergebnis.", "Једна несагласна ћелија је нула; у обе несагласне ћелије додато је 0,5. Кориговани резултат служи само за анализу осетљивости, не као главни резултат.", "불일치 셀 하나가 0이라 두 불일치 셀 모두에 0.5를 더했습니다. 보정 결과는 민감도 분석 전용이며 주 결과로 사용하지 마세요."],
+  ["一个不一致配对格为零，配对优势比可用的信息很少；该区间可能不可靠。合并时优先考虑精确条件区间。", "One discordant count is zero, so the matched-pair odds ratio rests on very few informative pairs; treat the interval as unreliable and prefer an exact conditional interval when pooling.", "Une cellule discordante est nulle, ce qui laisse peu d'information pour le rapport des cotes apparié ; cet intervalle peut être peu fiable. Préférez un intervalle conditionnel exact pour la synthèse.", "Одна несогласованная ячейка нулевая, поэтому для парного отношения шансов мало информации; интервал может быть ненадёжным. Для синтеза предпочтите точный условный интервал.", "Una celda discordante es cero, por lo que la razón de momios pareada tiene poca información; este intervalo puede ser poco fiable. Prefiera un intervalo condicional exact para la síntesis.", "不一致ペアの一方のセルがゼロで、対応オッズ比の情報は少なくなります。この区間は不安定な可能性があります。統合には正確条件付き区間を優先してください。", "Uma célula discordante é zero, deixando pouca informação para a razão de chances pareada; este intervalo pode ser pouco confiável. Prefira um intervalo condicional exato na síntese.", "Eine diskordante Zelle ist null; für die gepaarte Odds Ratio bleibt wenig Information. Dieses Intervall kann unzuverlässig sein. Für die Synthese ist ein exaktes bedingtes Intervall vorzuziehen.", "Једна несагласна ћелија је нула, па за упарени однос шанси остаје мало информација; овај интервал може бити непоуздан. За синтезу дајте предност тачном условном интервалу.", "불일치 셀 하나가 0이라 대응 오즈비에 대한 정보가 적습니다. 이 구간은 신뢰하기 어려울 수 있으므로 통합에는 정확 조건부 구간을 우선 고려하세요."],
   [
     "正在准备报告…已等待 {0} 秒。", "Preparing report… {0} s elapsed.", "Préparation du rapport… {0} s écoulées.", "Подготовка отчёта… прошло {0} с.", "Preparando el informe… {0} s transcurridos.", "レポートを準備中… {0} 秒経過。", "Preparando o relatório… {0} s decorridos.", "Bericht wird vorbereitet… {0} s vergangen.", "Припрема извештаја… прошло је {0} с.", "보고서 준비 중… {0}초 경과."
   ],
@@ -1568,20 +1286,14 @@
   [
     "研究平均阈值处的敏感度为 {0}，特异度为 {1}。", "Sensitivity {0}; specificity {1} at the mean study threshold.", "Sensibilité {0} ; spécificité {1} au seuil moyen des études.", "Чувствительность {0}; специфичность {1} при среднем пороге исследований.", "Sensibilidad {0}; especificidad {1} en el umbral medio de los estudios.", "研究の平均閾値における感度 {0}、特異度 {1}。", "Sensibilidade {0}; especificidade {1} no limiar médio dos estudos.", "Sensitivität {0}; Spezifität {1} am mittleren Schwellenwert der Studien.", "Осетљивост {0}; специфичност {1} на просечном прагу студија.", "연구 평균 임계값에서 민감도 {0}, 특이도 {1}."
   ],
-  [
-    "研究来源：{0}",
-    "Study sources: {0}"
-  ],
+  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}"],
   [
     "{0}（{1}；阈值 {2}）", "{0} ({1}; threshold {2})", "{0} ({1} ; seuil {2})", "{0} ({1}; порог {2})", "{0} ({1}; umbral {2})", "{0}（{1}；閾値 {2}）", "{0} ({1}; limiar {2})", "{0} ({1}; Schwellenwert {2})", "{0} ({1}; праг {2})", "{0}({1}; 임계값 {2})"
   ],
   [
     "评价框架：{0}；已排除的总体判断：{1}。来源：{2}。排除后的变化不能证明存在偏倚；请引用评价与合并分析方法。", "Framework {0}; excluded overall labels: {1}. Sources: {2}. Do not interpret exclusion as proof of bias; cite the assessment and synthesis methods.", "Cadre d’évaluation : {0} ; catégories globales exclues : {1}. Sources : {2}. N’interprétez pas les changements après exclusion comme une preuve de biais ; citez les méthodes d’évaluation et de synthèse.", "Система оценки: {0}; исключённые общие оценки: {1}. Источники: {2}. Изменение после исключения не доказывает наличие смещения; укажите в ссылках методы оценки и синтеза.", "Marco de evaluación: {0}; categorías generales excluidas: {1}. Fuentes: {2}. No interprete los cambios tras la exclusión como prueba de sesgo; cite los métodos de evaluación y síntesis.", "評価枠組み：{0}；除外された全体判定：{1}。出典：{2}。除外後に変化しても、バイアスの存在を証明するものではありません。評価と統合解析の方法を引用してください。", "Estrutura de avaliação: {0}; categorias de julgamento geral excluídas: {1}. Fontes: {2}. Não interprete as mudanças após a exclusão como prova de viés; cite os métodos de avaliação e síntese.", "Bewertungsrahmen: {0}; ausgeschlossene Gesamtbewertungen: {1}. Quellen: {2}. Eine Veränderung nach dem Ausschluss beweist keine Verzerrung; zitieren Sie die Bewertungs- und Synthesemethoden.", "Оквир процене: {0}; искључене укупне оцене: {1}. Извори: {2}. Промена након искључења не доказује пристрасност; цитирајте методе процене и синтезе.", "평가 체계: {0}; 제외된 전반적 판정: {1}. 출처: {2}. 제외 후 변화가 있다고 해서 편향이 입증되는 것은 아닙니다. 평가 및 통합 분석 방법을 인용하세요."
   ],
-  [
-    "分析",
-    "Analysis"
-  ],
+  ["分析", "Analysis", "Analyse", "Анализ", "Análisis", "分析", "Análise", "Analyse", "Анализа", "분석"],
   [
     "研究数",
     "Studies"
@@ -1631,10 +1343,7 @@
   [
     "按每 {0} 计算的发生率：治疗组 {1}，对照组 {2}。无穷界限显示为 ∞，并在 JSON 记录中保留为明确字符串。", "Rates per {0}: treatment {1}, control {2}. Infinite bounds are shown as ∞ and preserved as explicit strings in the JSON record.", "Taux pour chaque {0} : groupe traité {1}, groupe témoin {2}. Les bornes infinies sont affichées comme ∞ et conservées sous forme de chaînes explicites dans l’enregistrement JSON.", "Частоты на {0}: лечение {1}, контроль {2}. Бесконечные границы отображаются как ∞ и сохраняются в JSON как явные строки.", "Tasas por {0}: tratamiento {1}, control {2}. Los límites infinitos se muestran como ∞ y se conservan como cadenas explícitas en el registro JSON.", "{0} あたりの発生率：治療群 {1}、対照群 {2}。無限の限界は ∞ と表示し、JSON レコードには明示的な文字列として保持します。", "Taxas por {0}: tratamento {1}, controle {2}. Limites infinitos são exibidos como ∞ e mantidos como cadeias explícitas no registro JSON.", "Raten je {0}: Behandlung {1}, Kontrolle {2}. Unendliche Grenzen werden als ∞ angezeigt und im JSON-Datensatz als explizite Zeichenfolgen gespeichert.", "Стопе на {0}: терапијска група {1}, контролна група {2}. Бесконачне границе приказују се као ∞ и чувају као изричите текстуалне вредности у JSON запису.", "{0}당 발생률: 치료군 {1}, 대조군 {2}. 무한 한계는 ∞로 표시하고 JSON 레코드에는 명시적인 문자열로 보존합니다."
   ],
-  [
-    "研究来源：{0}",
-    "Study source: {0}"
-  ],
+  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}"],
   [
     "已在先前任务 {0} 中保存生存效应。", "Saved a survival effect in the earlier task {0}.", "Un effet de survie a été enregistré dans la tâche précédente {0}.", "В предыдущей задаче {0} сохранён эффект выживаемости.", "Se guardó un efecto de supervivencia en la tarea anterior {0}.", "前のタスク {0} で生存効果を保存しました。", "Um efeito de sobrevida foi salvo na tarefa anterior {0}.", "In der vorherigen Aufgabe {0} wurde ein Überlebenseffekt gespeichert.", "Ефекат преживљавања је сачуван у претходном задатку {0}.", "이전 작업 {0}에서 생존 효과를 저장했습니다."
   ],
@@ -2459,13 +2168,13 @@
     "定性研究",
     "Qualitative study",
     "Étude qualitative",
-    "Качественное исследование",
+    "Исследование качественного типа",
     "Estudio cualitativo",
-    "質的研究",
+    "定性的研究",
     "Estudo qualitativo",
     "Qualitative Studie",
     "Квалитативна студија",
-    "질적 연구"
+    "정성적 연구"
   ],
   [
     "研究发现的可信度",
@@ -2505,27 +2214,27 @@
   ],
   [
     "可信",
-    "credible",
-    "crédible",
-    "достоверный",
-    "creíble",
+    "Credible",
+    "Crédible",
+    "Достоверный",
+    "Creíble",
     "信頼できる",
-    "credível",
-    "glaubwürdig",
-    "веродостојан",
-    "신뢰할 수 있음"
+    "Credível",
+    "Glaubwürdig",
+    "Веродостојно",
+    "신뢰 가능"
   ],
   [
     "缺乏支持",
-    "unsupported",
-    "non étayé",
-    "неподтверждённый",
-    "sin respaldo",
+    "Unsupported",
+    "Non étayé",
+    "Без подтверждения",
+    "Sin respaldo",
     "裏付けなし",
-    "sem suporte",
-    "nicht belegt",
-    "непоткрепљен",
-    "근거 없음"
+    "Sem suporte",
+    "Unbelegt",
+    "Без поткрепе",
+    "뒷받침 없음"
   ],
   [
     "研究发现",
@@ -5942,7 +5651,7 @@
     "Limite superior do IC",
     "Obere KI-Grenze",
     "Горња граница интервала поверења",
-    "신뢰구간 상한"
+    "CI 상한"
   ],
   [
     "CI 下限",
@@ -5954,7 +5663,7 @@
     "Limite inferior do IC",
     "Untere KI-Grenze",
     "Доња граница интервала поверења",
-    "신뢰구간 하한"
+    "CI 하한"
   ],
   [
     "对照组SD",
@@ -5973,10 +5682,10 @@
     "Control-group total",
     "Effectif total du groupe contrôle",
     "Всего в контрольной группе",
-    "Total del grupo control",
+    "Total del grupo de control",
     "対照群の総数",
-    "Total do grupo controle",
-    "Gesamtzahl der Kontrollgruppe",
+    "Total da amostra de controle",
+    "Kontrollgruppe (gesamt)",
     "Укупно у контрольној групи",
     "대조군 총 수"
   ],
@@ -6000,7 +5709,7 @@
     "Total del grupo tratamiento",
     "治療群の総数",
     "Total do grupo tratamento",
-    "Gesamtzahl der Behandlungsgruppe",
+    "Behandlungsgruppe (gesamt)",
     "Укупно у групи третмана",
     "치료군 총 수"
   ],
@@ -6070,7 +5779,7 @@
      文案，以及该路径新暴露的后端错误消息（双键注册，errOf 统一经 T()）。 */
   /* 未选任务提示：index.html 内联词典已有同内容行；此处同步注册到共享词典，
      确保独立前端/词条审计也能命中（本波新增两个调用点）。 */
-  ["请先选择任务","Pick a task first","Choisissez d'abord une tâche","Сначала выберите задачу","Elija primero una tarea","先にタスクを選択してください","Escolha uma tarefa primeiro","Bitte zuerst eine Aufgabe wählen","Прво изаберите задатак", "작업을 선택하세요"],
+  ["请先选择任务","Select a task first","Veuillez d’abord sélectionner une tâche","Сначала выберите задачу","Seleccione primero una tarea","先にタスクを選択してください","Selecione uma tarefa primeiro","Wählen Sie zuerst eine Aufgabe aus","Најпре изаберите задатак", "먼저 작업을 선택하세요"],
   ["⇣ 从服务器加载全员决策", "⇣ Load all screener decisions from server", "⇣ Charger toutes les décisions des évaluateurs depuis le serveur", "⇣ Загрузить все решения членов команды с сервера", "⇣ Cargar todas las decisiones de los revisores desde el servidor", "⇣ サーバーから全スクリーナーの判定を読み込む", "⇣ Carregar todas as decisões dos triadores do servidor", "⇣ Alle Screener-Entscheidungen vom Server laden", "⇣ Учитај све одлуке чланова тима са сервера", "⇣ 서버에서 모든 검토자 결정 불러오기"],
   ["服务器全员决策仅在联网团队模式下可用；单机/离线请继续使用 CSV 上传合并。", "Loading all screener decisions is available only in networked team mode; in standalone/offline mode, continue using CSV upload and merge.", "Le chargement de toutes les décisions n’est disponible qu’en mode d’équipe en réseau ; en mode autonome/hors ligne, continuez avec l’import CSV.", "Загрузка всех решений доступна только в сетевом командном режиме; в автономном/офлайн-режиме продолжайте использовать загрузку CSV.", "La carga de todas las decisiones solo está disponible en modo de equipo en red; en modo autónomo/sin conexión, siga usando la carga de CSV.", "全スクリーナーの判定の読み込みはネットワーク上のチームモードでのみ利用できます。単体/オフラインでは CSV のアップロードと統合を続けてください。", "O carregamento de todas as decisões está disponível apenas no modo de equipe em rede; no modo autônomo/offline, continue usando o upload de CSV.", "Das Laden aller Screener-Entscheidungen ist nur im vernetzten Teammodus verfügbar; im Einzel-/Offline-Modus weiterhin CSV-Upload und -Zusammenführung verwenden.", "Учитавање свих одлука доступно је само у умреженом тимском режиму; у самосталном/офлајн режиму наставите са увозом CSV датотека.", "모든 검토자 결정 불러오기는 네트워크 팀 모드에서만 사용할 수 있습니다. 단독/오프라인 모드에서는 계속 CSV 업로드 및 병합을 사용하세요."],
   ["正在从服务器加载全员决策…已等待 {0} 秒", "Loading all screener decisions from the server… {0} s elapsed", "Chargement de toutes les décisions depuis le serveur… {0} s écoulées", "Загрузка всех решений с сервера… прошло {0} с", "Cargando todas las decisiones desde el servidor… {0} s transcurridos", "サーバーから全スクリーナーの判定を読み込み中…{0} 秒経過", "Carregando todas as decisões do servidor… {0} s decorridos", "Alle Screener-Entscheidungen werden vom Server geladen… {0} s vergangen", "Учитавање свих одлука са сервера… прошло {0} с", "서버에서 모든 검토자 결정 불러오는 중… {0}초 경과"],
@@ -6101,6 +5810,9 @@
     Object.assign(["当前裁决会话中没有这篇文献。", "This reference is outside the current arbitration session.", "Cette référence ne figure pas dans la session d’arbitrage en cours.", "Этой работы нет в текущем сеансе разрешения разногласий.", "Esta referencia no pertenece a la sesión de arbitraje actual.", "この文献は現在の仲裁セッションに含まれていません。", "Esta referência não consta na sessão de arbitragem atual.", "Diese Referenz gehört nicht zur aktuellen Entscheidungssitzung.", "Ова референца није у текућој сесији решавања неслагања.", "이 문헌은 현재 조정 세션에 없습니다."], {aliases: ['team.arbitration_session_item_not_found']}),
     Object.assign(["暂时无法访问裁决会话。请稍后重试。", "The arbitration session is temporarily unavailable. Try again shortly.", "La session d’arbitrage est temporairement indisponible. Réessayez dans un instant.", "Сеанс разрешения разногласий временно недоступен. Повторите попытку позже.", "La sesión de arbitraje no está disponible temporalmente. Inténtelo de nuevo en breve.", "仲裁セッションに一時的にアクセスできません。少し待ってから再試行してください。", "A sessão de arbitragem está temporariamente indisponível. Tente de novo em instantes.", "Die Entscheidungssitzung ist vorübergehend nicht verfügbar. Versuchen Sie es gleich erneut.", "Сесија решавања неслагања привремено није доступна. Покушајте поново ускоро.", "조정 세션에 일시적으로 접근할 수 없습니다. 잠시 후 다시 시도하세요."], {aliases: ['team.arbitration_session_store_unavailable']}),
     ["盲裁决阅读卡", "Blind adjudication reader", "Fiche de lecture pour l’arbitrage en aveugle", "Карточка слепого разрешения разногласий", "Tarjeta de lectura para arbitraje ciego", "盲検仲裁の閲覧カード", "Cartão de leitura para arbitragem cega", "Lesekarte für verblindete Entscheidungen", "Картица за слепо решавање неслагања", "눈가림 조정 열람 카드"],
+    ["盲裁决", "Blind adjudication", "Arbitrage en aveugle", "Слепое разрешение разногласий", "Arbitraje ciego", "盲検仲裁", "Arbitragem cega", "Verblindete Entscheidung", "Слепо решавање неслагања", "눈가림 조정"],
+    ["当前阶段没有待裁决的分歧。", "There are no conflicts to adjudicate at this stage.", "Aucun désaccord à arbitrer à cette étape.", "На этом этапе нет разногласий для разрешения.", "No hay discrepancias que arbitrar en esta etapa.", "この段階で仲裁が必要な不一致はありません。", "Não há divergências para arbitrar nesta etapa.", "In dieser Phase gibt es keine Unstimmigkeiten zu entscheiden.", "У овој фази нема неслагања за решавање.", "이 단계에서 조정할 충돌이 없습니다."],
+    Object.assign(["已裁决，历史记录仅供查看", "Adjudicated. History is read-only.", "Tranché. L'historique est en lecture seule.", "Вынесено решение. История доступна только для просмотра.", "Decidido. El historial es de solo lectura.", "裁定済み。履歴は閲覧のみです。", "Decidido. O histórico é somente leitura.", "Entschieden. Der Verlauf ist schreibgeschützt.", "Одлучено. Историја је само за преглед.", "판정 완료. 기록은 읽기 전용입니다."], {aliases: ['team.history.read_only_after_arbitration']}),
     ["原筛选决定", "Original screening decisions", "Décisions initiales de sélection", "Исходные решения по отбору", "Decisiones originales de cribado", "元の選別結果", "Decisões originais de triagem", "Ursprüngliche Screeningentscheidungen", "Првобитне одлуке о прегледу", "원래 선별 판정"],
     ["改判", "Revise decision", "Réviser la décision", "Изменить решение", "Revisar decisión", "判定を変更", "Revisar decisão", "Entscheidung ändern", "Измени одлуку", "판정 수정"],
     ["裁决进度 {0} / {1} · 剩余 {2}", "Adjudicated {0} / {1} · {2} remaining", "Arbitré : {0} / {1} · Restant : {2}", "Решено {0} / {1} · Осталось {2}", "Arbitrados {0} / {1} · Quedan {2}", "判定済み {0} / {1}・残り {2}", "Arbitrados {0} / {1} · Restam {2}", "Entschieden {0} / {1} · Noch offen {2}", "Решено {0} / {1} · Преостало {2}", "조정 {0} / {1} · 남은 항목 {2}"],
@@ -6112,5 +5824,6 @@
     ["收起裁决摘要", "Collapse adjudication abstract", "Réduire le résumé pour l’arbitrage", "Свернуть аннотацию для решения", "Contraer resumen para el arbitraje", "仲裁用の抄録を折りたたむ", "Recolher resumo para arbitragem", "Abstract zur Entscheidung einklappen", "Скупи сажетак за одлуку", "조정 초록 접기"],
     ["打开裁决全文", "Open full text for adjudication", "Ouvrir le texte intégral pour l’arbitrage", "Открыть полный текст для решения", "Abrir texto completo para el arbitraje", "仲裁用の全文を開く", "Abrir texto completo para arbitragem", "Volltext zur Entscheidung öffnen", "Отвори пуни текст за одлуку", "조정용 전문 열기"],
     ["重新载入裁决会话", "Reload adjudication session", "Recharger la session d’arbitrage", "Перезагрузить сеанс разрешения разногласий", "Recargar sesión de arbitraje", "仲裁セッションを再読み込み", "Recarregar a sessão de arbitragem", "Entscheidungssitzung neu laden", "Поново учитај сесију решавања неслагања", "조정 세션 다시 불러오기"],
+    ["← / → 切换文献，1 纳入，3 排除", "← / → move between references, 1 include, 3 exclude", "← / → parcourir les références, 1 inclure, 3 exclure", "← / → листать ссылки, 1 включить, 3 исключить", "← / → desplazarse entre referencias, 1 incluir, 3 excluir", "← / → 参考文献を切り替え、1 採択、3 除外", "← / → alternar entre referências, 1 incluir, 3 excluir", "← / → zwischen Referenzen wechseln, 1 einschließen, 3 ausschließen", "← / → кретање кроз референце, 1 укључи, 3 искључи", "← / → 문헌 전환, 1 포함, 3 제외"],
   ]);
 })();

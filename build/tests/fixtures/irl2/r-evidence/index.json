@@ -1,0 +1,380 @@
+{
+  "cases": [
+    {
+      "case": "fixed-normal",
+      "path": "fixed-normal.json",
+      "promoted": true,
+      "sha256": "fb26f1d652d9aa71b37237f0d5cb32b462697c79032df2bd92a824b865ced790",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 2.7755575615628914e-17,
+        "max_rel_diff": 2.070455658813546e-16,
+        "n_compared": 8,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 9,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "dl-normal",
+      "path": "dl-normal.json",
+      "promoted": true,
+      "sha256": "c7ab6d3eae6d3645f27e29c5f1e59449bad2d9ec80e3ec26910a993d63916524",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 9.582550444261162e-88,
+        "max_rel_diff": 1.3553038121063604e-14,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "pm-normal",
+      "path": "pm-normal.json",
+      "promoted": true,
+      "sha256": "576e60aa77314f4e115a2c452484b5811cf7668f62d7db36cfbf600e01a46a20",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 8.807641995733917e-07,
+        "max_rel_diff": 1.5388910934191034e-06,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "reml-normal",
+      "path": "reml-normal.json",
+      "promoted": true,
+      "sha256": "1f3bf64943256c49c5b85992fb4182a8c708dae373733c7e961f0415520a750c",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.0229226798941227e-08,
+        "max_rel_diff": 1.775300704595013e-08,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "dl-hksj",
+      "path": "dl-hksj.json",
+      "promoted": true,
+      "sha256": "6a5bb8719291721156d7052e98c07df0d2be8a72216886871eca66c17154e86f",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 1.3553038121063604e-14,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "pm-hksj",
+      "path": "pm-hksj.json",
+      "promoted": true,
+      "sha256": "309df52eed46f661a1a76f588decadef28246dc6c4a0ec5a48316e1863885e23",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 7.558775572125143e-07,
+        "max_rel_diff": 1.2116744598887023e-06,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "reml-hksj",
+      "path": "reml-hksj.json",
+      "promoted": true,
+      "sha256": "6ca0574e34ef5a2fa917fa0e519dffeadc889cbe2b1fdab1107d3f2773bbb20a",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 8.775669968486e-09,
+        "max_rel_diff": 1.4108691001668623e-08,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "dl-hksj-hetero",
+      "path": "dl-hksj-hetero.json",
+      "promoted": false,
+      "sha256": "faa066453cf554475e3916ef741b2f1289a79b184ef1a69e9519129874620b99",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.7763568394002505e-15,
+        "max_rel_diff": 1.9591216238633973e-15,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "smd-exact-reml",
+      "path": "smd-exact-reml.json",
+      "promoted": true,
+      "sha256": "aaa2c4beec24e8b74fdd0f4f3c0117cca713005299b01d2fe8be413477d21e90",
+      "shape": {
+        "smd_j": "exact_gamma_ratio",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 3.8231825170708616e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "smd-approx-reml",
+      "path": "smd-approx-reml.json",
+      "promoted": true,
+      "sha256": "e532080d97a291be649e77d356367f5b4d90cfacaee39cbbdd8430859dc40ccd",
+      "shape": {
+        "smd_j": "approximate_1_minus_3_over_4df_minus_1",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 1.911559527203456e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "or-zero-cell-dl-hksj",
+      "path": "or-zero-cell-dl-hksj.json",
+      "promoted": true,
+      "sha256": "18e355ef6fa9127c227256bc9bc243fb1c24b3822a29588be849db5ce9d4fe22",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "0.5"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.7037617196781995e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "or-zero-cell-pm-normal",
+      "path": "or-zero-cell-pm-normal.json",
+      "promoted": true,
+      "sha256": "0913a791c159a9f4cf5c1f7f9e25ef10bec4dea6840cc55086ef814b541ab0a8",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "0.5"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.7037617196781995e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "or-no-zero-cell-dl-hksj",
+      "path": "or-no-zero-cell-dl-hksj.json",
+      "promoted": true,
+      "sha256": "6ceee506a4b27233d48293d2dea2666b6cf5a4ffd0a86db0bb8f2f96e2d2c75e",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "none"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 1.196405620673129e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "rr-zero-cell-reml-normal",
+      "path": "rr-zero-cell-reml-normal.json",
+      "promoted": true,
+      "sha256": "586568de1e6ec100a3f650f6cd1697b1c9833bb7292231a2cfab447adb2d73ed",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "0.5"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 7.928768752663018e-12,
+        "max_rel_diff": 1.67984611310037e-12,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "rr-no-zero-cell-reml-normal",
+      "path": "rr-no-zero-cell-reml-normal.json",
+      "promoted": true,
+      "sha256": "ac04bbb0dd2f4891c39f98545e4180f8f787bb35a819d5e8b3a81ba3511cad65",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "none"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 8.02470100994861e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "md-summary-arms-reml",
+      "path": "md-summary-arms-reml.json",
+      "promoted": false,
+      "sha256": "251a1ad25f8c828c71da126318b305d7a588dc5eed89375b96c2d2a30b222720",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 2.220446049250313e-16,
+        "max_rel_diff": 2.5010384293566363e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
+      "case": "cjk-md-reml",
+      "path": "cjk-md-reml.json",
+      "promoted": false,
+      "sha256": "91b285e506cc5548f245ce6a1ed652ae2861119a8fd48f4c29cae2f841e9a438",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 1.1102230246251565e-16,
+        "max_rel_diff": 2.876119536254981e-16,
+        "n_compared": 11,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 11,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    }
+  ],
+  "generated_at": "2026-11-23T18:43:10.809534+00:00",
+  "schema": "reviewflow.reproduction.evidence-index/1"
+}

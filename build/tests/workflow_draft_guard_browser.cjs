@@ -4,8 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {execFileSync}=require('node:child_process');
 const {chromium}=require(process.env.REVIEWFLOW_PLAYWRIGHT||'playwright');
 const root=path.resolve(__dirname,'../..'),url=process.env.REVIEWFLOW_GUARD_URL||'http://127.0.0.1:18747';
-const session=JSON.parse(fs.readFileSync(process.env.REVIEWFLOW_GUARD_SESSION||'C:/Users/16073/.codex/preview-data/refined-session.json','utf8'));
-const baseline=process.argv.includes('--baseline'),artifacts=process.env.REVIEWFLOW_GUARD_ARTIFACTS||'C:/Users/16073/.codex/preview-data/guard-fix-validation';
+const session=JSON.parse(fs.readFileSync(process.env.REVIEWFLOW_GUARD_SESSION||'C:/Users/example/.codex/preview-data/refined-session.json','utf8'));
+const baseline=process.argv.includes('--baseline'),artifacts=process.env.REVIEWFLOW_GUARD_ARTIFACTS||'C:/Users/example/.codex/preview-data/guard-fix-validation';
 fs.mkdirSync(artifacts,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({headless:true});let checks=0;const errors=[];

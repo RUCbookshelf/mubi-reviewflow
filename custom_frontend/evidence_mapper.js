@@ -161,7 +161,7 @@
 
     /* ---- 面板骨架 ---- */
     const heading = el('h3', { text: T('证据地图') });
-    const hint = el('p', { class: 'hint', style: 'margin:2px 0 8px', text: T('按已导入文献生成分布地图，点击单元格查看文献。空白格只表示当前文献库没有记录，不代表该领域没有研究。主题聚类在本地计算。') });
+    const hint = el('p', { class: 'hint', style: 'margin:2px 0 8px', text: T('地图依据纳入报告生成。点击单元格查看明细，主题聚类在本地计算。') });
 
     const xSel = el('select', { class: 'input', 'aria-label': T('X 轴维度') },
       DIMENSIONS.map(([v, label]) => el('option', { value: v, text: T(label) })));
@@ -169,7 +169,8 @@
       DIMENSIONS.map(([v, label]) => el('option', { value: v, text: T(label) })));
     xSel.value = 'cluster'; ySel.value = 'study_design';
     const clusterInput = el('input', { class: 'input', type: 'number', min: '1', max: '64', value: '8', style: 'max-width:110px', 'aria-label': T('主题聚类数') });
-    const runBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('生成地图') });
+    const runBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('生成地图'), 'aria-label': T('生成地图') });
+    const snapshotLine = el('p', {class: 'rf-em-snapshot hint'});
     const statusLine = el('p', { class: 'rf-em-status hint', role: 'status' });
     const heatBox = el('div', { class: 'rf-em-heat', hidden: '' });
     const clustersCap = el('b', { style: 'font-size:.82rem;margin-top:10px;display:none', text: T('主题簇') });
@@ -182,8 +183,12 @@
         el('label', {}, el('span', { text: T('Y 轴维度') }), ySel),
         el('label', {}, el('span', { text: T('主题聚类数') }), clusterInput),
         el('label', {}, el('span', { text: ' ' }), runBtn)),
-      statusLine, heatBox, clustersCap, clustersBox, gapsBox);
+      snapshotLine, statusLine, heatBox, clustersCap, clustersBox, gapsBox);
     anchor.after(panel);
+
+    function showScope() {
+      snapshotLine.textContent = window.RFPrismaSnapshots?.exportContext() || '';
+    }
 
     function guardTask() {
       if (typeof S !== 'undefined' && S && S.task && S.task.task_id) return true;
@@ -208,14 +213,17 @@
         runBtn.dataset.requestTicket = String(ticket);
         statusLine.textContent = T('正在生成证据地图…（TF-IDF 聚类 + 交叉计数）');
         try {
-          const d = await api(taskApi() + '/evidence-map?x=' + encodeURIComponent(x) +
-            '&y=' + encodeURIComponent(y) + '&clusters=' + clusters);
+          const selection = window.RFPrismaSnapshots?.selection();
+          const d = await api(taskApi() + '/evidence-map?' + new URLSearchParams({x, y, clusters, ...selection}));
           if (ticket !== version) return;
+          window.RFPrismaSnapshots?.sameVersion(d.snapshot_id, selection?.snapshot_id);
           mapData = d; mapDims = { x, y };
           render();
           const total = ((d && d.clusters) || []).reduce((sum, c) => sum + (c.count || 0), 0);
           statusLine.textContent = T('✓ 已生成：{0} 篇文献 · {1} × {2}。点击单元格查看该组合下的文献。',
             String(total), dimLabel(x), dimLabel(y));
+          const source = window.RFPrismaSnapshots?.describe(d.snapshot_id, d.review_status);
+          if (source) statusLine.textContent += ' · ' + source;
         } finally {
           if (runBtn.dataset.requestTicket === String(ticket)) runBtn.disabled = false;
         }
@@ -452,20 +460,22 @@
     function refreshLang() {
       try {
         heading.textContent = T('证据地图');
-        hint.textContent = T('按已导入文献生成分布地图，点击单元格查看文献。空白格只表示当前文献库没有记录，不代表该领域没有研究。主题聚类在本地计算。');
+        hint.textContent = T('地图依据纳入报告生成。点击单元格查看明细，主题聚类在本地计算。');
         runBtn.textContent = T('生成地图');
         const keepX = xSel.value, keepY = ySel.value;
         xSel.replaceChildren(...DIMENSIONS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         ySel.replaceChildren(...DIMENSIONS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         xSel.value = keepX || 'cluster'; ySel.value = keepY || 'study_design';
         clusterInput.setAttribute('aria-label', T('主题聚类数'));
+        runBtn.setAttribute('aria-label', T('生成地图'));
         panel.setAttribute('aria-label', T('证据地图'));
+        showScope();
         if (mapData) render();
       } catch (e) { /* 单点故障 */ }
     }
 
     /* ---- 事件接入 ---- */
-    document.addEventListener('reviewflow:analysis-task-changed', safe(() => {
+    const resetOutput = safe(() => {
       version++;
       mapData = null; mapDims = { x: '', y: '' };
       heatBox.hidden = true;
@@ -476,7 +486,11 @@
       statusLine.textContent = '';
       runBtn.disabled = false;
       closePopover();
-    }));
+      showScope();
+    });
+    document.addEventListener('reviewflow:analysis-task-changed', resetOutput);
+    document.addEventListener('reviewflow:prisma-export-selection-changed', resetOutput);
     document.addEventListener('reviewflow:language-changed', safe(refreshLang));
+    showScope();
   } catch (e) { /* 单点故障：模块初始化失败不影响主应用与 /api/health */ }
 })();

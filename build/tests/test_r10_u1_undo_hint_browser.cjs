@@ -5,7 +5,7 @@
  *
  * 运行：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
  *   node build/tests/test_r10_u1_undo_hint_browser.cjs
  *
  * 覆盖（破坏该条实现即红；每条都是本条修完才可能绿的破坏点）：
@@ -58,7 +58,7 @@ kbd{background:var(--primary-light);color:var(--primary-dark);border-radius:4px;
     <input class="input" id="excCustomReason" hidden>
   </div></div></div>
 </section>
-<section class="page" data-p="fulltext"><div class="row"><button class="btn b-out" id="ftPrevDoc">‹</button></div></section>
+<section class="page" data-p="fulltext"><div class="row"><span id="ftDocLabel"></span></div></section>
 <section class="page" data-p="bench"><div class="row"><button class="btn" id="cbSave">保存</button></div></section>
 </div><div id="toasts"></div></body></html>`;
 

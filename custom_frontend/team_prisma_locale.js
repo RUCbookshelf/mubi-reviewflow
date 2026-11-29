@@ -18,7 +18,7 @@
     ['导入后自动显示来源。','Sources appear automatically after an import.','Les sources apparaissent automatiquement après l’import.','Источники появляются автоматически после импорта.','Las fuentes aparecen automáticamente tras importar.','インポート後にソースが自動表示されます。','As fontes aparecem automaticamente após a importação.','Quellen erscheinen nach dem Import automatisch.','Извори се аутоматски појављују после увоза.','가져오기 후 출처가 자동으로 표시됩니다.'],
     ['未记录来源','Source not recorded','Source non enregistrée','Источник не записан','Fuente no registrada','ソース未記録','Fonte não registrada','Quelle nicht erfasst','Извор није забележен','출처 미기록'],
     ['来源类型','Source type','Type de source','Тип источника','Tipo de fuente','ソースの種類','Tipo de fonte','Quellentyp','Врста извора','출처 유형'],
-    ['需确认','Needs confirmation','À confirmer','Требует подтверждения','Requiere confirmación','要確認','Requer confirmação','Bestätigung erforderlich','Потребна потврда','확인 필요'],
+    ['需确认','Needs confirmation','À confirmer','Требует подтверждения','Requiere confirmación','確認未了','Requer confirmação','Bestätigung erforderlich','Потребна потврда','확인 필요'],
     ['RIS 中已识别数据库','Database identified from RIS','Base identifiée dans le RIS','База определена из RIS','Base identificada en RIS','RISからデータベースを特定','Base identificada no RIS','Datenbank aus RIS erkannt','База препозната из RIS-а','RIS에서 데이터베이스 식별'],
     ['已确认来源','Confirmed source','Source confirmée','Подтверждённый источник','Fuente confirmada','確認済みソース','Fonte confirmada','Bestätigte Quelle','Потврђен извор','확인된 출처'],
     ['数据库名称建议，需核对','Suggested database — review identification','Base suggérée — vérifier','Предполагаемая база — проверьте','Base sugerida — revisar','データベース候補・要確認','Base sugerida — verificar','Datenbankvorschlag — prüfen','Предложена база — проверити','데이터베이스 제안 — 확인 필요'],
@@ -99,7 +99,7 @@
   rows.push(['导出指标记录 CSV','Export metric records CSV','Exporter les notices des indicateurs en CSV','Экспорт записей показателей в CSV','Exportar registros de métricas CSV','指標レコードCSVを出力','Exportar registros das métricas CSV','Kennzahldatensätze als CSV exportieren','Извези записе показатеља у CSV','지표 기록 CSV 내보내기']);
   // Preserve old wording as aliases so cached controls and historical labels translate.
   const uncertaintyBefore=['需复核','Needs review','À revoir','Требует повторного рассмотрения','Por revisar','要再検討','Revisão necessária','Zu prüfen','Потребна провера','검토 필요'];
-  const uncertaintyNow=['暂不确定','Not Sure Now','Incertain pour l’instant','Пока не уверен','No estoy seguro aún','今は判断できない','Ainda não tenho certeza','Im Moment unsicher','Тренутно нисам сигуран','아직 확신 없음'];
+  const uncertaintyNow=['暂不确定',"Uncertain","Incertain","Пока не определено","Incierto","未確定","Ainda por determinar","Noch offen","Неизвесно","불확실"];
   for(const row of rows){
     const aliases=[...row,...(row.aliases||[])];
     for(let i=0;i<10;i++)row[i]=row[i].replaceAll(uncertaintyBefore[i],uncertaintyNow[i]);

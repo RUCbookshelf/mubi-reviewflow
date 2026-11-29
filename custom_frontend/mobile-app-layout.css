@@ -33,7 +33,7 @@
  body.rf-mobile-app-preview #appMain .rfma-source-open .rf-mobile-source{display:block!important;width:100%}
  body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools{display:grid;gap:12px;width:100%}
  body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools>button,body.rf-mobile-app-preview #appMain .rfma-source-open .wf-queue-tools>.hint{display:block}
- body.rf-mobile-app-preview #appMain .rfma-source-open .rf-stop-summary{min-height:48px}
+ body.rf-mobile-app-preview #appMain :is(.rfma-source-open,.rf-mobile-tools-training) .rf-stop-summary{min-height:48px}
  body.rf-mobile-app-preview #appMain .rfma-source-open .rf-screen-order-label{display:none}
  body.rf-mobile-app-preview #appMain .rfma-source-open>.rfma-sheet-heading{width:100%;margin:0}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-document-status,.rf-mobile-document-actions,.rf-mobile-screen-actions){margin:0 0 6px;padding:0;min-height:44px;}
@@ -42,8 +42,10 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-document-actions>.rf-mobile-options-open{grid-column:4;grid-row:1;font-size:12px;padding:6px}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-options-open,.rf-mobile-screen-options){display:none!important}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-actions{grid-template-columns:44px minmax(0,1fr) 44px}
- body.rf-mobile-app-preview #ftPrevDoc,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1;font-size:22px!important}
- body.rf-mobile-app-preview #ftNextDoc{grid-column:3;grid-row:1;font-size:22px!important}
+ body.rf-mobile-app-preview #ftQueueToggle,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1}
+ body.rf-mobile-app-preview #cbPrev{font-size:22px!important}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-actions{grid-template-columns:minmax(100px,auto) minmax(0,1fr)}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-status{left:112px;right:0}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{position:absolute;top:0;left:50px;right:125px;min-height:44px;margin:0;justify-content:center;pointer-events:none}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{padding:0;font-size:12px;background:transparent;white-space:nowrap}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{right:50px}
@@ -65,15 +67,22 @@
  body.rf-mobile-app-preview #appMain :is(#pdfHiMode,#cpHiMode){order:6}
  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-container{top:44px!important}
  body.rf-mobile-app-preview #appMain :is(.ft-decide,.scr-decisions,.rf-mobile-coding-footer){position:fixed!important;inset:auto 0 var(--rfma-nav)!important;margin:0!important;padding:8px 12px!important;border:0;border-top:1px solid var(--border);border-radius:0!important;background:var(--surface);z-index:60;box-shadow:none!important;}
- body.rf-mobile-app-preview #appMain .ft-decide>.row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
- body.rf-mobile-app-preview #appMain .ft-decide .btn,body.rf-mobile-app-preview #appMain .scr-decisions>.btn{min-height:44px!important;padding:7px 10px;font-size:14px}
+ body.rf-mobile-app-preview #appMain .ft-decide>.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ body.rf-mobile-app-preview #appMain .ft-decide .btn,body.rf-mobile-app-preview #appMain .scr-decisions>.btn{min-height:44px!important;padding:7px 6px;font-size:14px;white-space:normal;overflow-wrap:anywhere}
  body.rf-mobile-app-preview #appMain .ft-decide>.row>.hint{display:none}
  body.rf-mobile-app-preview #appMain .ft-decide:not(.rfma-reason-open) :is(#ftReason,#ftCustomReason,.wf-custom-reason-row){display:none!important}
  body.rf-mobile-app-preview #appMain .ft-decide:not(.rfma-reason-open) [data-wf-save-reason-action],body.rf-mobile-app-preview #appMain .scr-decisions.rf-reason-collapsed [data-wf-save-reason-action]{display:none!important}
- body.rf-mobile-app-preview #appMain :is(.ft-decide,.scr-decisions) [data-wf-save-reason-action]{grid-column:1/-1}
+ body.rf-mobile-app-preview #appMain .ft-decide [data-wf-save-reason-action]{grid-column:1/-1}
  body.rf-mobile-app-preview #appMain .ft-decide #ftReason,body.rf-mobile-app-preview #appMain .ft-decide #ftCustomReason{grid-column:1/-1;max-width:none!important;width:100%!important}
- body.rf-mobile-app-preview #appMain .scr-decisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
- body.rf-mobile-app-preview #appMain .scr-decisions>:not(.btn):not([hidden]){grid-column:1/-1}
+ body.rf-mobile-app-preview #appMain .scr-decisions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;max-height:min(50dvh,100%);overflow-y:auto}
+ body.rf-mobile-app-preview #appMain .scr-decisions>.btn{grid-column:span 2}
+ @media (pointer:coarse){body.rf-mobile-app-preview #appMain :is(#excReasonKeys,#ftReasonKeys){display:none}}
+ body.rf-mobile-app-preview #appMain .scr-decisions>:not(.btn,.rfl-inline-reason-search):not([hidden]){grid-column:1/-1}
+ body.rf-mobile-app-preview #appMain #scrBody{padding-bottom:max(0px,calc(var(--rf-screen-dock-height,0px) - var(--rfma-dock)))}
+ body.rf-mobile-app-preview #appMain .scr-decisions:not(.rf-reason-collapsed)>#excReason{grid-column:span 3;margin:0;min-height:44px}
+ body.rf-mobile-app-preview #appMain .scr-decisions.rf-reason-collapsed>.rfl-inline-reason-search{display:none}
+ body.rf-mobile-app-preview #appMain .rfl-inline-reason-search{grid-column:span 3}
+ body.rf-mobile-app-preview #appMain .rfl-inline-reason-search>.scr-reason-filter{min-height:44px;font-size:16px}
  body.rf-mobile-app-preview #appMain #scrCard{padding:0 2px 14px!important;border:0;background:transparent;margin:0!important}
  body.rf-mobile-app-preview #appMain .scr-title{font:600 19px/1.45 var(--font-body);margin:10px 0 8px}
  body.rf-mobile-app-preview #appMain .scr-meta{margin:6px 0 8px}
@@ -85,6 +94,13 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-screen-actions .rf-mobile-screen-options{font-size:20px}
  body.rf-mobile-app-preview #appMain .rf-mobile-sheet .rf-screen-ml-tip{padding:12px;margin:12px 0;font-size:13px}
  body.rf-mobile-app-preview #appMain .rf-mobile-sheet :is(.btn,.rfma-source-entry){max-width:100%;margin-top:8px}
+ body.rf-mobile-app-preview .rf-mobile-tools-group{border-block-start:1px solid var(--border)}
+ body.rf-mobile-app-preview .rf-mobile-tools-group>summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:650}
+ body.rf-mobile-app-preview .rf-mobile-tools-group>summary::after{content:'';inline-size:7px;block-size:7px;margin-inline-start:auto;margin-inline-end:4px;border-inline-end:1px solid var(--muted);border-block-end:1px solid var(--muted);transform:rotate(-45deg)}
+ body.rf-mobile-app-preview .rf-mobile-tools-group[open]>summary::after{transform:rotate(45deg)}
+ body.rf-mobile-app-preview .rf-mobile-tools-content{display:grid;gap:6px;padding-block:0 10px}
+ body.rf-mobile-app-preview .rf-mobile-tools-content>.btn{justify-self:start}
+ body.rf-mobile-app-preview #appMain .scr-decisions>.rf-note-trigger{display:none!important}
  body.rf-mobile-app-preview #appMain .rfma-coding-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:3px;margin:8px 0 12px}
  body.rf-mobile-app-preview #appMain .rfma-coding-switch button{border:0;background:transparent}
  body.rf-mobile-app-preview #appMain .page[data-p=bench].on{display:flex!important;flex-direction:column!important}
@@ -138,7 +154,7 @@
  body.rf-mobile-app-preview .rfma-bottom-nav{padding-top:2px;padding-bottom:calc(2px + env(safe-area-inset-bottom,0px))}
  body.rf-mobile-app-preview .rfma-nav-item{flex-direction:row;gap:6px;font-size:12px}
  body.rf-mobile-app-preview #appMain :is(.rf-mobile-document-actions,.rf-mobile-screen-actions){margin-bottom:4px}
- body.rf-mobile-app-preview #appMain :is(#ftPrevDoc,#ftNextDoc,#cbPrev){height:44px;box-sizing:border-box;padding:0!important}
+ body.rf-mobile-app-preview #appMain :is(#cbPrev){height:44px;box-sizing:border-box;padding:0!important}
  body.rf-mobile-app-preview #appMain .page[data-p=bench]{position:relative}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{min-height:20px;height:20px}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{font-size:11px}
@@ -154,4 +170,9 @@
  body.rf-mobile-app-preview #appMain .rf-assessment-tabs{grid-column:2;margin:0;padding:0;border:0;align-items:center}
  body.rf-mobile-app-preview #appMain #cbForms{grid-column:1/-1;padding:0}
  body.rf-mobile-app-preview #appMain .rf-coding-reader #cbForms>.wf-coding-unit:first-child{margin-top:0!important}
+}
+
+@media(max-width:760px){
+ body.rf-mobile-app-preview #appMain .ft-decide>.row:has(>.rf-note-trigger:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr)) 44px}
+ body.rf-mobile-app-preview #appMain .ft-decide>.row>.rf-note-trigger{grid-column:4;grid-row:1;width:44px;min-height:44px}
 }

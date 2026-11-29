@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import json
-import re
 
 from coscreen import review_imports as store
 from coscreen.dedup import _identity_doi
+from coscreen.normalize import first_author_surname
 from custom_backend.import_review_presentation import review_projection, present_record, present_candidates
 
 
@@ -34,31 +34,11 @@ def bulk_subject(actions: list[dict]) -> str:
 # 跨语言钉 build/tests/test_r10_u2_bulk_identity.py 只允许两类已披露差异。
 # ---------------------------------------------------------------------------
 
-_PARTICLES = ("van", "von", "der", "den", "de", "di", "da", "del", "della", "la", "le", "du")
-_SUFFIXES = ("jr", "sr", "ii", "iii", "iv")
-
-
 def identity_key(member: dict) -> tuple[str, str, str]:
     """成员的（规范化标题, 第一作者姓氏, 年份）；任一项为空返回空串占位。"""
     article = member.get("article") or (member.get("record") or {}).get("article") or {}
     title = store.normalize_title(article.get("title"))
-    head = str(article.get("authors") or "").split(";")[0].strip()
-    if "," in head:
-        surname = head.split(",", 1)[0].strip()
-    else:
-        tokens = head.split()
-        while len(tokens) > 1 and tokens[-1].lower().rstrip(".") in _SUFFIXES:
-            tokens.pop()
-        # "Smith J" / "Smith J. A." 是「姓 缩写」序：末位是缩写时姓氏取前一位
-        # （与 normalize.first_author_surname 的同义判据；仅用于本判据的强身份
-        # 一致，不改变解析层结果）。
-        if len(tokens) > 1 and re.fullmatch(r"[A-Z]{1,3}\.?", tokens[-1]):
-            tokens.pop()
-        surname = tokens[-1] if tokens else ""
-    words = surname.split()
-    while len(words) > 1 and words[0].lower() in _PARTICLES:
-        words.pop(0)
-    surname = " ".join(words).casefold()
+    surname = first_author_surname(article.get("authors")).casefold()
     year = str(article.get("year") or "").strip()
     return title, surname, year
 

@@ -11,35 +11,64 @@
 6. 存储往返 + 幂等迁移（个人库 {slug}.db 的新表可加、旧版忽略）。
 7. PUT 未在册 tool / item / option → 400；link_only 工具不可写。
 
-档案路径：E:/mubi-reviewflow/out/appraisal_tools/dossiers/（逐字抄录的
-唯一权威来源）。
+原始档案置于仓库的 out/appraisal_tools/dossiers/，也可通过
+RF_APPRAISAL_DOSSIERS 指定。公开 CI 使用经过档案逐字核验的摘录指纹。
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
 import sys
-import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-fixture = tempfile.TemporaryDirectory(prefix="rf_215b_appraisal_")
-os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
-os.environ["REVIEWFLOW_MODE"] = "server"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+# 数据根 + 模式生命周期（SafetyR4 A–D，test-only 所有者 helper _bare_env）：
+# pytest 下 conftest 每会话登记会话代并握手——模块导入只落模式、release 惰
+# 性，绝不删除 pytest 共享根；裸 unittest 无显式 scope 时由进程 owner 持根
+# 到进程退出/显式结束（此前 appraisal 裸跑遗留 server 不还、tearDownClass
+# 清自有根使同批后导入模块立即失根分叉——均由所有者模型根治）。模块
+# import 只是借用：acquire 独立 token、release 幂等、绝不删根（导入计数不
+# 驱动删除——SafetyR3 C 病根）。setUpModule 守卫：上一届所有者已结束/环
+# 境键被挪走/与缓存后端冻结根分叉时，在任何测试业务/API 写之前硬拒。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _bare_env  # noqa: E402
+
+_BARE = _bare_env.acquire(mode="server")
+
+
+def setUpModule():
+    _bare_env.ensure_safe_for_execution()
+
+
+def tearDownModule():
+    """归还借用（幂等；删根/两键恢复只属于所有者收尾）。"""
+    _bare_env.release(_BARE)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from coscreen import appraisal as core  # noqa: E402
 from coscreen import db as db_mod  # noqa: E402
+from coscreen import review_workflow as store  # noqa: E402
+from coscreen import task_collaboration as collaboration_mod  # noqa: E402
+from coscreen import tasks as tasks_mod  # noqa: E402
+from coscreen import team_terminal_registry as terminal_registry  # noqa: E402
+from coscreen import team_vote_ledger as vote_ledger  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
-from custom_backend.main import app  # noqa: E402
+from custom_backend import team_source_lifecycle as team_source_lifecycle  # noqa: E402
+from custom_backend.appraisal_api import prepare_appraisal_storage_for  # noqa: E402
+from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-DOSSIERS = Path("E:/mubi-reviewflow/out/appraisal_tools/dossiers")
+DOSSIER_OVERRIDE = os.environ.get("RF_APPRAISAL_DOSSIERS")
+DOSSIERS = (Path(DOSSIER_OVERRIDE) if DOSSIER_OVERRIDE
+            else REPO_ROOT / "out" / "appraisal_tools" / "dossiers")
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +116,66 @@ DOSSIER_COUNTS = [
 ]
 
 
-@unittest.skipUnless(Path("E:/mubi-reviewflow/out/appraisal_tools/dossiers").is_dir(), "官方评价工具逐字档案在本机 out/（版权原因不入库），CI 无此目录")
+# 摘录逐字与原始档案比对后锁定指纹。新增或修改摘录须先核对原档案。
+VERIFIED_EXCERPT_SHA256 = {
+    "casp-qualitative":
+        "8b6c8c694f1fa65b962e559c400000fa3cc85c7c1e58f0aae486914963172a1e",
+    "casp-rct":
+        "8b34015c3da0f23ecc5bfe5dead1a84982a73f7a8f069baba436203c3d22a758",
+    "casp-systematic-review":
+        "9fb8b194c72454a7ea03f87ce67888b0aa37017e92fe97ff5148870a9a246867",
+    "casp-case-control":
+        "b7d849c9549ecba75ccc64ba95a255077db70709528ffb35d20f232ec2d89370",
+    "casp-clinical-prediction-rule":
+        "0de16ca08ed691be407af7ddda60d804798778fc102c288577bc12c1c5126946",
+    "casp-cohort":
+        "75eb9b8c43003c2c874f442616b7e76c3c39569f77013ded83dddb634cf6dfad",
+    "casp-cross-sectional":
+        "3678a6c6d96bd8b72361850b7afd8d5aedca2502a864cd02a77c8422cabb35ae",
+    "casp-diagnostic":
+        "5ff71a42bd1a896ea73b364d94c140b8e87d98ba0751a98990479ac76b1e4ac8",
+    "casp-economic-evaluation":
+        "c61e33ec12ac9ccedbdcc3d1198b8a63538aead312d3576e87289850d02dcead",
+    "casp-systematic-review-meta-rct":
+        "4d9e4e7f6ccbd8bb66b60f4bbc594d451daa11927ed6bc64df3a929ce7251fec",
+    "casp-systematic-review-meta-observational":
+        "4c34d8b618449d30d4795a5fd31c91f7e54648bc69442f2b9bf0ffb837dc1306",
+    "rob2":
+        "e3036136bcfbaf7fb16e49e68de3bfd2fc5496ee3ffd2f08cc2d243b98edfbb5",
+    "mmat":
+        "fb9f6f3b3a534ab96fbfb77d6b45d9aeda59e5f74472bffb2f49c2ba9d26c870",
+    "axis":
+        "f7c72c7cfe5efbad1d5f36e3e7035d6696010ab8b813ace872239a36d337d88b",
+    "amstar2":
+        "4516550689e0145b8a752604c4e8ec32348e5350247cbe2d2fa640c4a91309ed",
+    "cerqual":
+        "aa3423a6ad341afdc901cf2e8ffdca292dbd49d47c22df3c8835064b21c3156e",
+    "amstar2-boxes":
+        "d7842f7fbf06f62d4d183116a85629c0aa86d3a38bffcc4baaafd0dd5f67d456",
+    "casp-notes":
+        "af39a00e793fa7e6a027bb45f960454c456fa9da89958926cd1966ee95fe12c7",
+    "cerqual-guidance":
+        "637d4b06a226a6b65ae176727d4d6ab3867d9fc183173a6eabd0f79d6a3d8784",
+    "rob2-algorithm":
+        "bf372c3a6c20d8675ccd07923e81dd8b093efd867ed94f83c49422a9b517527a",
+}
+
+
+def _assert_verified_excerpts(key, filename, excerpts):
+    if DOSSIER_OVERRIDE or DOSSIERS.is_dir():
+        dossier = DOSSIERS / filename
+        assert dossier.is_file(), f"权威档案缺失：{dossier}"
+        text = dossier.read_text(encoding="utf-8")
+        for phrase in _strings(excerpts):
+            assert phrase in text, f"{filename} 未逐字收录：{phrase!r}"
+
+    serialized = json.dumps(excerpts, ensure_ascii=False, sort_keys=True,
+                            separators=(",", ":"))
+    assert hashlib.sha256(serialized.encode("utf-8")).hexdigest() == (
+        VERIFIED_EXCERPT_SHA256[key]
+    ), f"{key} 的摘录有变动，请先与 {filename} 逐字核验"
+
+
 class TestRegistry:
     """混入类：注册表完整性（不依赖 TestClient）。"""
 
@@ -113,57 +201,57 @@ class TestRegistry:
 
     @pytest.mark.parametrize("tool_id,filename,items,questions", DOSSIER_COUNTS)
     def test_item_text_is_verbatim_from_dossier(self, tool_id, filename, items, questions):
-        """逐字抄录钉：每条条目原文必须是档案原文的子串。"""
-        dossier = DOSSIERS / filename
-        assert dossier.is_file(), f"权威档案缺失：{dossier}"
-        text = dossier.read_text(encoding="utf-8")
+        excerpts = {}
         for item in core.iter_items(core.REGISTRY[tool_id]):
-            source = item.get("source_text") or item["text"]
-            assert source in text, (
-                f"{tool_id} 条目 {item['id']} 未逐字出现在 {filename}：{source!r}")
+            phrases = [item.get("source_text") or item["text"]]
             parent = item.get("parent_text")
             if parent:
-                assert parent in text, (
-                    f"{tool_id} 条目 {item['id']} 的父问题未逐字出现在 {filename}")
+                phrases.append(parent)
+            excerpts[item["id"]] = phrases
+        _assert_verified_excerpts(tool_id, filename, excerpts)
 
     def test_rob2_algorithm_text_is_verbatim(self):
         """RoB 2 为 CC BY-NC-ND：算法表必须逐字，禁改写。"""
-        text = (DOSSIERS / "RoB2.md").read_text(encoding="utf-8")
         tool = core.REGISTRY["rob2"]
-        for domain in tool["domains"]:
-            for value in domain.get("algorithm_text", {}).values():
-                for phrase in _strings(value):
-                    assert phrase in text, (domain["id"], phrase[:80])
-            for variant in domain.get("variants", {}).values():
-                for value in variant["algorithm_text"].values():
-                    for phrase in _strings(value):
-                        assert phrase in text, (domain["id"], phrase[:80])
-        for key in ("low", "some_concerns", "high", "source"):
-            assert tool["overall_algorithm_text"][key] in text, key
+        excerpts = {
+            "domains": {
+                domain["id"]: {
+                    "algorithm": domain.get("algorithm_text", {}),
+                    "variants": {
+                        key: variant["algorithm_text"]
+                        for key, variant in domain.get("variants", {}).items()
+                    },
+                }
+                for domain in tool["domains"]
+            },
+            "overall": {
+                key: tool["overall_algorithm_text"][key]
+                for key in ("low", "some_concerns", "high", "source")
+            },
+        }
+        _assert_verified_excerpts("rob2-algorithm", "RoB2.md", excerpts)
 
     def test_amstar2_box_text_is_verbatim(self):
-        text = (DOSSIERS / "AMSTAR2.md").read_text(encoding="utf-8")
         tool = core.REGISTRY["amstar2"]
-        for phrase in tool["box1_text"]:
-            assert phrase in text, phrase
-        for value in tool["box2_text"].values():
-            for phrase in _strings(value):
-                assert phrase in text, phrase[:80]
+        excerpts = {"box1": tool["box1_text"], "box2": tool["box2_text"]}
+        _assert_verified_excerpts("amstar2-boxes", "AMSTAR2.md", excerpts)
 
     def test_casp_notes_are_verbatim(self):
         """CASP 的「不打总分」FAQ 说明按原文展示，不改写。"""
-        text = (DOSSIERS / "casp-qualitative.md").read_text(encoding="utf-8")
-        for note in core.REGISTRY["casp-qualitative"]["aggregation_notes"]:
-            assert note in text, note
+        notes = core.REGISTRY["casp-qualitative"]["aggregation_notes"]
+        _assert_verified_excerpts("casp-notes", "casp-qualitative.md", notes)
 
     def test_cerqual_official_text_is_verbatim(self):
-        text = (DOSSIERS / "CERQual.md").read_text(encoding="utf-8")
         tool = core.REGISTRY["cerqual"]
-        assert tool["official_overall_text"] in text
-        assert tool["rating_down_guidance"] in text
-        for template in tool["response_option_templates"].values():
-            prefix = template.split("{component}")[0].strip()
-            assert prefix in text, prefix
+        excerpts = {
+            "overall": tool["official_overall_text"],
+            "guidance": tool["rating_down_guidance"],
+            "options": {
+                key: template.split("{component}")[0].strip()
+                for key, template in tool["response_option_templates"].items()
+            },
+        }
+        _assert_verified_excerpts("cerqual-guidance", "CERQual.md", excerpts)
 
     def test_licenses_are_embeddable(self):
         expected = {
@@ -721,7 +809,8 @@ class TestAppraisalEndpoints(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.client.__exit__(None, None, None)
-        fixture.cleanup()
+        # 数据根/模式生命周期已移交模块级 _bare_env 租约（SafetyR3 F3/F4）：
+        # 类收尾只关自己的 Client，不碰共享根（tearDownModule 统一归还）。
 
     def setUp(self):
         response = self.client.post(
@@ -735,6 +824,121 @@ class TestAppraisalEndpoints(unittest.TestCase):
             Article(zotero_key="K-RCT", title="A randomised controlled trial"),
             Article(zotero_key="K-QUAL", title="A qualitative interview study"),
         ], [])
+
+    # ---- 2.1.6 团队写夹具（F 线移交族；w2/P16 同法真实建队，零 mock） ----
+    def _configure_team_write_fixture(self, keys, peer_articles=None):
+        """把已受邀任务补齐到「团队评价写可用」的真实态（F 线同法配方）。
+
+        受邀后任务即 team（协作库非属主 grant / team_latched）：评价 PUT 走
+        P15 ``runtime.mutate`` 真实写窗（``member_appraisal``，actor 目标），
+        写窗要求（缺任一步的既有失败签名）：
+
+        1. **业务角色单选**：2.1.6 邀请只授访问角色，业务角色须属主显式单选
+           （未配置 409 team.role.unconfigured；双方 coder——评价是编码者
+           业务，属主同规则）；
+        2. **成员存储显式准备**：P17 ``prepare_appraisal_storage_for``（
+           appraisal_records 表）+ P14 ``prepare_team_protocol_storage``
+           （F1 facts/receipts）——写窗只做纯读检查、绝不建表；未准备即
+           409 TeamFlowReceiptUnavailable（本文件移交原始证据的签名）；
+        3. **P06 真实 source 登记**：写窗按登记借成员连接（make_source_identity
+           真 token + register_source_on 真登记，非 mock 短路）；
+        4. **上游链完成**：``member_appraisal`` 链目标=appraisal，须 stage1 +
+           stage2 全员终局 include（coder 恒为必需筛选员）；链未清即 409
+           team_item_upstream_*。
+
+        只在需要的用例内调用（其余 112 例保持 solo/legacy 语义）。
+        """
+        slug = tasks_mod.slugify_screener
+        info = tasks_mod.find_task(self.task, DATA_DIR)
+        assert info is not None
+        task_dir = info.dir
+        owner_db = task_dir / f"{slug(self.user['username'])}.db"
+        peer_db = task_dir / f"{slug(self.peer['username'])}.db"
+        collab_path = collaboration_mod.shared_store_path(task_dir)
+        # 1. 业务角色单选（属主=coder、成员=coder；评价=编码者业务）
+        for user, business in ((self.user, "coder"), (self.peer, "coder")):
+            collaboration_mod.set_business_role(
+                collab_path, actor_user_id=self.user["user_id"],
+                user_id=user["user_id"], business_role=business,
+                task_id=self.task)
+        # 2. 成员存储显式准备（写窗只纯读检查，绝不由业务请求顺手建表）。
+        #    宿主注入的产品解析器 ``_screener_db(ensure=True)``：缺库时按标准
+        #    原语建库，appraisal ensure 幂等。
+        for username in (self.user["username"], self.peer["username"]):
+            prepare_appraisal_storage_for(
+                info, username, app.state.review_workflow.screener_db)
+        store.migrate(peer_db)
+        store.migrate(owner_db)
+        team_source_lifecycle.prepare_team_protocol_storage(
+            collab_path=Path(collab_path),
+            source_paths=[owner_db, peer_db])
+        with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+            conn.execute(
+                "UPDATE workflow_state SET team_latched=1 WHERE singleton=1")
+        # 3. P06 真实 source 登记（成员库真实 P04 账本身份，非猜值）
+        with closing(sqlite3.connect(str(collab_path))) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT task_instance_id FROM main.team_task_protocol"
+                " LIMIT 1").fetchone()
+        assert row is not None, (
+            "create_task must have registered the team protocol row (P18)")
+        instance = row["task_instance_id"]
+        with closing(sqlite3.connect(str(peer_db))) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            library = vote_ledger.library_identity_header_on(conn).library_id
+            conn.rollback()
+        token = team_source_lifecycle.make_source_identity(
+            task_dir=task_dir, source_path=peer_db,
+            source_user_id=self.peer["user_id"],
+            source_library_id=library)
+        writer = sqlite3.connect(str(collab_path), timeout=15)
+        writer.row_factory = sqlite3.Row
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            terminal_registry.register_source_on(
+                writer, task_instance_id=instance,
+                source_user_id=self.peer["user_id"],
+                source_library_id=library, source_path_identity=token,
+                registration_id=f"reg-appraisal-{self.task}-peer")
+            writer.commit()
+        finally:
+            writer.close()
+        # 成员库题录（筛选写外键；评价 GET 各读各库的隔离语义不变）
+        db_mod.upsert_articles(peer_db, peer_articles or [
+            Article(zotero_key="K-RCT", title="A randomised controlled trial"),
+            Article(zotero_key="K-QUAL", title="A qualitative interview study"),
+        ], [])
+        # 4. 上游链完成：双方（皆 coder=必需筛选员）在 stage1+stage2 全员
+        #    include，appraisal 链才 cleared（owner 无旁路，产品既有语义）。
+        #    阶段序固定：全员 stage1 终局后才可写 stage2（链闸按阶段判定）。
+        for path in ("/decisions", "/stage2/decisions"):
+            for headers in (self.auth, self.peer_auth):
+                for key in keys:
+                    voted = self.client.post(
+                        f"/api/tasks/{self.task}{path}",
+                        json={"zotero_key": key, "decision": "include",
+                              "reason": "", "notes": "", "tags": None},
+                        headers=headers)
+                    assert voted.status_code == 200, (path, key, voted.text)
+
+    # ---- 夹具自检（F 线同法：证明走的是真实团队写窗，非 legacy 短路） ----
+    def _assert_team_write_window_used(self, response) -> None:
+        """P15 team 信封头存在 = 该写确实经 ``runtime.mutate`` 写窗。
+
+        ``X-Receipt-Id``/``X-Request-Id`` 只由 team 分支写窗在 committed 后
+        透传（appraisal_api ``_save_via_team_window`` → ``headers_out``），
+        solo/legacy 分支恒空。夹具自检用：把「任务已是 team 且走团队写窗」
+        钉成可观察事实，夹具退化成 legacy 时立即红，而不是靠 409 签名间接
+        推断。
+        """
+        names = {name.lower() for name in response.headers}
+        assert "x-receipt-id" in names, (
+            "appraisal PUT 未走 P15 团队写窗（缺 X-Receipt-Id 信封头）",
+            response.status_code, response.text[:400])
+        assert "x-request-id" in names, (
+            "appraisal PUT 未带 P15 请求编号头", response.status_code)
 
     def test_tools_summary_includes_citation_and_license(self):
         response = self.client.get(f"{self.base}/tools", headers=self.auth)
@@ -912,17 +1116,24 @@ class TestAppraisalEndpoints(unittest.TestCase):
             json={"username": self.peer["username"], "role": "coder"},
             headers=self.auth)
         assert invite.status_code == 201, invite.text
+        # F 线移交族（2.1.6 语义，用户裁定照升级补夹具）：受邀后即 team 任务，
+        # 评价 PUT 经 P15 团队写窗（member_appraisal）——业务角色单选 + 成员
+        # 存储显式准备 + P06 source 登记 + 上游链完成缺一即 409。补齐后本钉
+        # 仍只钉「逐人隔离」：两库物理分离、跨人 GET saved=false（断言未改）。
+        self._configure_team_write_fixture(["K-RCT", "K-QUAL"])
         owner_put = self.client.put(
             f"{self.base}/K-RCT", headers=self.auth,
             json={"tool": "rob2", "responses": ROB2_LOW,
                   "note": "owner private note"})
         assert owner_put.status_code == 200, owner_put.text
+        self._assert_team_write_window_used(owner_put)
         peer_put = self.client.put(
             f"{self.base}/K-QUAL", headers=self.peer_auth,
             json={"tool": "casp-qualitative",
                   "responses": _all_answered("casp-qualitative"),
                   "note": "peer private note"})
         assert peer_put.status_code == 200, peer_put.text
+        self._assert_team_write_window_used(peer_put)
 
         # 属主读成员的 K-QUAL：无记录、无 note、无应答。
         owner_reads_peer = self.client.get(

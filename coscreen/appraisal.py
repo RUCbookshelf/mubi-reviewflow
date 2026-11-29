@@ -2994,6 +2994,8 @@ def _record_from_row(row: tuple) -> dict:
         "overall": stored_overall,
         "note": row[4],
         "updated_at": row[5],
+        "tool_snapshot": payload.get("tool_snapshot") if isinstance(payload.get("tool_snapshot"), dict) else None,
+        "history": payload.get("history") if isinstance(payload.get("history"), list) else [],
     }
 
 
@@ -3029,8 +3031,15 @@ def save_record(conn: sqlite3.Connection, article_key: str, tool_id: str, *,
                 variant: str | None, overall: Mapping[str, Any],
                 note: str = "") -> dict:
     """插入或覆盖一条评价记录（同一 article_key+tool_id 幂等）。"""
+    previous = load_record(conn, article_key, tool_id)
+    tool_snapshot = get_tool(tool_id)
+    history = list(previous.get("history", [])) if previous else []
+    if previous and previous.get("tool_snapshot") != tool_snapshot:
+        history.append({key: previous.get(key) for key in
+                        ("responses", "comments", "variant", "overall", "note", "updated_at", "tool_snapshot")})
     payload = json.dumps({"responses": dict(responses), "comments": dict(comments),
-                          "variant": variant}, ensure_ascii=False, sort_keys=True)
+                          "variant": variant, "tool_snapshot": tool_snapshot,
+                          "history": history}, ensure_ascii=False, sort_keys=True)
     overall_json = json.dumps(dict(overall), ensure_ascii=False, sort_keys=True,
                               allow_nan=False)
     updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")

@@ -14,6 +14,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from .data_directory_lease import LOCK_FILENAME, hold_data_directory
+
 CONFIG_ENV = "REVIEWFLOW_STORAGE_CONFIG"
 ENABLED_ENV = "REVIEWFLOW_STORAGE_ENABLED"
 DATA_ENV = "COBOOKSHELF_DATA_DIR"
@@ -110,7 +112,7 @@ def _excluded_paths(root: Path) -> set[str]:
     """Control files can sit in a user-selected data root; keep them out of moves."""
     control = _absolute(control_dir())
     root = _absolute(root)
-    excludes: set[str] = set()
+    excludes: set[str] = {LOCK_FILENAME} if (root / LOCK_FILENAME).is_file() else set()
     if _inside(control, root) and control != root:
         excludes.add(control.relative_to(root).as_posix() + "/")
     # Windows bootstrap files share LOCALAPPDATA/ReviewFlow with user data.
@@ -347,6 +349,23 @@ def _write_manifest_file(path: Path, source: Path, rows: list[dict], excludes: s
     os.replace(temp, path)
 
 
+def _read_manifest_file(path: Path, source: Path) -> tuple[list[dict], set[str]]:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("The backup manifest is invalid; the folder was left untouched.") from exc
+    if (not isinstance(body, dict) or body.get("version") != _MANIFEST_VERSION
+            or not isinstance(body.get("source"), str) or not body["source"]
+            or _absolute(body["source"]) != source):
+        raise ValueError("The backup manifest does not match this folder; it was left untouched.")
+    entries = body.get("entries")
+    excluded = body.get("excluded", [])
+    if (not isinstance(entries, list) or not isinstance(excluded, list)
+            or any(not isinstance(item, str) for item in excluded)):
+        raise ValueError("The backup manifest is invalid; the folder was left untouched.")
+    return entries, set(excluded)
+
+
 def _copytree(source: Path, target: Path, excludes: set[str]) -> None:
     target.mkdir(parents=True)
     for base, dirs, files in os.walk(source, topdown=True, followlinks=False, onerror=_raise_walk_error):
@@ -441,7 +460,17 @@ def _rebase_db_paths(path: Path, source: Path, destination: Path, copied_root: P
             for rowid, raw in conn.execute(select_sql):
                 candidate = Path(str(raw))
                 if not candidate.is_absolute():
-                    continue
+                    if table != "fulltexts" or not raw:
+                        continue
+                    from coscreen.tasks import resolve_fulltext_raw
+
+                    source_db = source / path.relative_to(copied_root)
+                    resolved = resolve_fulltext_raw(
+                        raw, source_db, source, allowed_roots=(source,)
+                    )
+                    if resolved is None or resolved == _absolute(source_db.parent / candidate):
+                        continue
+                    candidate = resolved
                 candidate = _absolute(candidate)
                 if _inside(candidate, source):
                     relative = candidate.relative_to(source)
@@ -525,7 +554,16 @@ def _apply_pending(value: dict) -> Path:
     configured = _absolute(value.get("current_path") or source)
     if source != configured:
         raise ValueError("Queued migration no longer matches the active data folder.")
+    if not source.is_dir() or _has_symlink(source):
+        raise ValueError("The source data folder is unavailable. Reconnect it and try again.")
+    with hold_data_directory(source):
+        return _migrate_from_locked_source(value, pending, source, destination)
+
+
+def _migrate_from_locked_source(value: dict, pending: dict, source: Path, destination: Path) -> Path:
     marker_path = control_dir() / f"migration-ready-{pending['id']}.json"
+    marker_excludes = ({marker_path.name, marker_path.with_suffix(".tmp").name}
+                       if _absolute(marker_path.parent) == source else set())
     stage = destination.parent / f".{destination.name}.reviewflow-{pending['id']}.tmp"
     stage_marker = _stage_marker_file(pending["id"])
     if destination.exists() and marker_path.exists():
@@ -541,6 +579,11 @@ def _apply_pending(value: dict) -> Path:
         manifest_path = _manifest_file(pending["id"])
         if Path(marker.get("source_manifest", "")).resolve() != manifest_path.resolve():
             raise ValueError("A prepared migration manifest path is invalid.")
+        saved_rows, saved_excludes = _read_manifest_file(manifest_path, source)
+        excludes = _excluded_paths(source) | saved_excludes | marker_excludes
+        if _manifest(source, excludes) != saved_rows:
+            raise ValueError("The source data folder changed after migration was prepared. "
+                             "Cancel this migration and choose a new empty destination.")
         return _commit_migration(value, pending, manifest_path)
 
     _validate_tree_paths(source, destination)
@@ -549,7 +592,7 @@ def _apply_pending(value: dict) -> Path:
             raise ValueError("An unrelated folder occupies the migration staging path; it was left untouched.")
         shutil.rmtree(stage)
         stage_marker.unlink(missing_ok=True)
-    excludes = _excluded_paths(source)
+    excludes = _excluded_paths(source) | marker_excludes
     source_manifest = _manifest(source, excludes)
     manifest_path = _manifest_file(pending["id"])
     _write_manifest_file(manifest_path, source, source_manifest, excludes)
@@ -561,11 +604,12 @@ def _apply_pending(value: dict) -> Path:
         copied = _manifest(stage)
         if copied != source_manifest:
             raise ValueError("Copied data failed file-hash verification.")
-        for relative, _ in _walk_files(stage):
-            path = stage / relative
-            if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
-                # Paths must reference the final folder; stage is only the copy location.
-                _rebase_db_paths(path, source, destination, stage)
+        # Opening and closing a staged database can remove its copied WAL and SHM files.
+        databases = [path for _, path in _walk_files(stage)
+                     if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}]
+        for path in databases:
+            # Paths must reference the final folder; stage is only the copy location.
+            _rebase_db_paths(path, source, destination, stage)
         final_manifest = _manifest(stage)
         _save_commit_marker(marker_path, pending, source_manifest, final_manifest, manifest_path, excludes)
         if destination.exists():
@@ -640,20 +684,14 @@ def cleanup_backup(confirm: bool) -> dict:
         raise ValueError("The backup contains a symbolic link and was left untouched.")
     if manifest_path.parent != _absolute(control_dir() / _MANIFEST_DIR):
         raise ValueError("The backup manifest location is invalid; the folder was left untouched.")
-    try:
-        body = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError("The backup manifest is invalid; the folder was left untouched.") from exc
-    if (not isinstance(body, dict) or body.get("version") != _MANIFEST_VERSION
-            or _absolute(body.get("source", "")) != root):
-        raise ValueError("The backup manifest does not match this folder; it was left untouched.")
-    expected = body.get("entries")
-    if not isinstance(expected, list):
-        raise ValueError("The backup manifest is invalid; the folder was left untouched.")
-    excludes = set(body.get("excluded", [])) | _excluded_paths(root)
+    expected, saved_excludes = _read_manifest_file(manifest_path, root)
+    excludes = saved_excludes | _excluded_paths(root)
     actual = _manifest(root, excludes)
+    if backup.get("cleanup_started") is True:
+        remaining = {row["path"] for row in actual}
+        expected = [row for row in expected if row["path"] in remaining]
     if actual != expected:
-        raise ValueError("The old folder changed after migration. It was left untouched.")
+        raise ValueError("The old folder does not match the migration manifest. Cleanup stopped.")
     # Remove only file entries whose content still matches the migration manifest.
     remove_paths, remove_dirs = [], []
     for row in expected:
@@ -674,10 +712,19 @@ def cleanup_backup(confirm: bool) -> dict:
             remove_dirs.append((len(relative.parts), file_path))
         else:
             raise ValueError("The backup manifest is invalid; the folder was left untouched.")
+    if backup.get("cleanup_started") is not True:
+        backup["cleanup_started"] = True
+        _write_config(value)
     for file_path, expected_hash in remove_paths:
         if _file_hash(file_path) != expected_hash:
-            raise ValueError("The old folder changed during cleanup. It was left untouched.")
-        file_path.unlink()
+            raise ValueError("The old folder changed during cleanup. Cleanup stopped.")
+        try:
+            file_path.unlink()
+        except OSError as exc:
+            raise ValueError(
+                "Backup cleanup stopped. Some files may have been removed; "
+                "close any files in use and retry cleanup."
+            ) from exc
     for _depth, path in sorted(remove_dirs, reverse=True):
         try:
             path.rmdir()

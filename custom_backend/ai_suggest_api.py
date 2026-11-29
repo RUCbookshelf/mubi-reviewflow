@@ -356,6 +356,10 @@ class _ProviderDnsUnavailableError(ProviderError):
                          status=503)
 
 
+class _ProviderReadError(ProviderError):
+    """Headers arrived but the POST result is unknown; do not replay generation."""
+
+
 class _ProviderBaseUrlBlockedError(ProviderError):
     """出站前 base_url 复核被拦（内网/元数据/回环/未括号 IPv6 等，sec29b W4①
     连接层闸）：422 配置错误口径（非瞬时、不重试；与路由层 ``base_url_of``
@@ -498,8 +502,11 @@ def _provider_generate_locked(system: str, user: str, *, api_key: str, base_url:
         if address is not None:
             request.pinned_address = address
             request.pinned_allow_private = True
+        response_started = False
         try:
-            with _OPENER.open(request, timeout=timeout) as response:  # noqa: S310
+            response = _OPENER.open(request, timeout=timeout)  # noqa: S310
+            response_started = True
+            with response:
                 raw = response.read(MAX_PROVIDER_BYTES + 1)
                 if len(raw) > MAX_PROVIDER_BYTES:
                     raise ProviderError(
@@ -514,12 +521,18 @@ def _provider_generate_locked(system: str, user: str, *, api_key: str, base_url:
             # 读预言机（docs §4 披露口径：仅"据响应差异探测"，不含响应体内容）。
             raise ProviderError(f"provider HTTP {exc.code}（详情不回显）", status=exc.code) from None
         except urllib.error.URLError as exc:
+            if response_started:
+                raise _ProviderReadError("provider 响应读取中断；执行结果未知，请检查后手动重试。") from None
             reason = getattr(exc, "reason", None)
             text = f"provider 连接失败: {reason}" if reason else "provider 连接失败"
             error, connection_level = ProviderError(text), True
         except http.client.HTTPException as exc:  # MM-09：InvalidURL 等 URL 级错误绝不冒泡 500
+            if response_started:
+                raise _ProviderReadError("provider 响应读取中断；执行结果未知，请检查后手动重试。") from None
             error, connection_level = ProviderError(f"provider URL 非法: {type(exc).__name__}"), False
         except (TimeoutError, OSError) as exc:
+            if response_started:
+                raise _ProviderReadError("provider 响应读取中断；执行结果未知，请检查后手动重试。") from None
             error, connection_level = ProviderError(
                 f"provider 超时（{int(timeout)}s）: {type(exc).__name__}"), True
         except ValueError as exc:
@@ -543,13 +556,17 @@ def _call_provider(system: str, user: str, *, api_key: str, base_url: str,
         try:
             return _provider_generate(system, user, api_key=api_key, base_url=base_url,
                                       model=model, timeout=timeout, format=format)
-        except _ProviderBusyError:
-            raise          # sec29 F-6：并发满不重试——重试只会把闸位占得更久
+        except (_ProviderBusyError, _ProviderReadError):
+            raise          # Never replay a POST whose response has already started.
         except ProviderError as exc:
             last = exc
             transient = exc.status is None or exc.status >= 500 or exc.status == 429
             if not transient or attempt == PROVIDER_RETRIES - 1:
                 break
+    # Keep the outbound guard's error type through the retry wrapper: the HTTP
+    # mapper distinguishes retryable DNS failures (503) from blocked URLs (422).
+    if isinstance(last, (_ProviderDnsUnavailableError, _ProviderBaseUrlBlockedError)):
+        raise last from None
     message = str(last or "provider 调用失败")
     if api_key and api_key in message:  # 双保险：错误消息绝不携带明文
         message = message.replace(api_key, "***")

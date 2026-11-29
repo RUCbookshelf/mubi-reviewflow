@@ -238,6 +238,46 @@ class BulkSnapshotCostTests(unittest.TestCase):
         self.assertLessEqual(len(statements), 20,
                              f'bulk(40) available() 不得线性放大查询（实测 {len(statements)} 条）')
 
+    def test_candidate_snapshot_cost_ignores_unrelated_active_members(self):
+        db, _ = self._bulk_fixture(2)
+        _article(db, 'unrelated')
+        with closing(sqlite3.connect(db)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("INSERT INTO workflow_import_candidate_members VALUES('c0','active','K')")
+
+            def snapshot_and_vm_steps():
+                steps = 0
+
+                def count_step():
+                    nonlocal steps
+                    steps += 1
+                    return 0
+
+                conn.set_progress_handler(count_step, 1)
+                try:
+                    data = iru.snapshot(conn, 'candidate', 'c0')
+                finally:
+                    conn.set_progress_handler(None, 0)
+                return data, steps
+
+            before, steps_before = snapshot_and_vm_steps()
+            candidate_ids = [f'unrelated-{i}' for i in range(1000)]
+            conn.executemany(
+                "INSERT INTO workflow_import_candidates(id,signature,kind,created_at,updated_at) "
+                "VALUES(?,?,'title','2020-01-01','2020-01-01')",
+                [(candidate_id, candidate_id) for candidate_id in candidate_ids],
+            )
+            conn.executemany(
+                "INSERT INTO workflow_import_candidate_members VALUES(?,'active','unrelated')",
+                [(candidate_id,) for candidate_id in candidate_ids],
+            )
+            after, steps_after = snapshot_and_vm_steps()
+
+        self.assertEqual([article['zotero_key'] for article in before['articles']], ['K'])
+        self.assertEqual(after, before)
+        self.assertLessEqual(steps_after, steps_before + 20,
+                             f'unrelated active members raised VM work from {steps_before} to {steps_after}')
+
     def test_f4_79_control_mutations_still_detected(self):
         db, subject = self._bulk_fixture(5)
         self._remember(db, subject)

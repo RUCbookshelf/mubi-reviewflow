@@ -2,11 +2,11 @@
 
 - 生成方式：`fixtures/make_report.py` 由 `fixtures/results/*.json` 逐位转录，无手工抄写。
 - 被测代码：`E:/rf214-ai`（fix/2.1.4 @ eb11741 静态副本；coscreen 统计内核，直调纯函数/DB 内核，未走 HTTP 层，依据 A2 §0）。
-- 解释器：`C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`（Python 3.11.15；numpy 2.4.6 / scipy 1.17.1 / statsmodels 0.14.5 / pandas 2.3.3）。
+- 解释器：`C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`（Python 3.11.15；numpy 2.4.6 / scipy 1.17.1 / statsmodels 0.14.5 / pandas 2.3.3）。
 - 输入数据：全部硬编码自 A1 §1–§8 字面量表；未访问网络。
 - 容差：rel 列 = 生效容差 = max(A1 §9 建议值, 发表值末位半单位换算的相对精度)——发表精度的舍入半单位是可核验精度的下限，比 A1 建议更松时以舍入地板为准（如 2 位小数的发表量无法支撑 1e-4 相对比对）；整型输出要求全等；发表值为 0 的量（如边界 τ²=0.000）用绝对容差 0.5×10^-d。
 - 判定口径：统计量严格、p 宽松、整型全等（A1 §9）。“derived” = 由被测代码输出经代数恒等式推导后比对（如 SE=CI 宽/2z、H²=Q/df、log(OR)），推导式在各夹具文件头注明。
-- 复跑（幂等，覆盖 results/）：`"C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" E:/mubi-reviewflow/out/benchmark/fixtures/run_all.py`
+- 复跑（幂等，覆盖 results/）：`"C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" E:/mubi-reviewflow/out/benchmark/fixtures/run_all.py`
 
 ## 汇总
 

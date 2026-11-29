@@ -39,7 +39,7 @@ TOKEN = "20261030-r8-W5PWA1"
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 
 SW_FILES = (
@@ -214,7 +214,7 @@ def test_index_v_token_accounting_keeps_mm5_01_green():
     missing = [a for a in per_asset if not (FRONTEND / a).is_file()]
     assert not missing, f"index.html 引用了不存在的文件：{missing!r}"
     assert ("manifest.webmanifest", TOKEN) in pairs, "manifest 链接令牌形态漂移"
-    assert ("offline_banner.js", TOKEN) in pairs, "offline_banner.js 引用令牌形态漂移"
+    assert ("offline_banner.js", "20261129-reading-package") in pairs, "offline_banner.js 引用令牌形态漂移"
 
 
 # ---------------------------------------------------------------- manifest 形态
@@ -251,9 +251,9 @@ def test_offline_banner_module_shape_and_ten_languages():
     rows_start = src.index("var ROWS = [")
     rows_end = src.index("];", rows_start)
     rows_region = src[rows_start:rows_end]
-    row1 = _find_row(rows_region, "当前离线：显示的是上次在线时的页面外壳，任务与文献数据需恢复连接后加载。")
-    row2 = _find_row(rows_region, "页面外壳来自最近一次在线时的缓存；离线期间不提供编辑与同步。")
-    row3 = _find_row(rows_region, "当前离线，无法校验登录状态；页面外壳来自上次在线时的缓存，数据与登录需恢复连接。")
+    row1 = _find_row(rows_region, "当前离线：显示缓存的页面外壳；已保存的离线阅读包可供本机使用。")
+    row2 = _find_row(rows_region, "离线判定仅保存为本机草稿；恢复连接后须手动同步。")
+    row3 = _find_row(rows_region, "当前离线，无法校验登录状态；可查看本标签页预先保存的阅读包。")
     row4 = _find_row(rows_region, "隐藏此提示")
     for row, where in ((row1, "快照主提示"), (row2, "快照副提示"), (row3, "启动登录态说明"), (row4, "关闭按钮")):
         assert row is not None, f"{where}词条未注册"
@@ -261,10 +261,12 @@ def test_offline_banner_module_shape_and_ten_languages():
         assert all(row), f"{where}存在空列"
     assert row4[1] == "Hide this notice", "关闭按钮英文形态漂移"
     assert "BANNER_ID + 'Close'" in src, "提示条必须渲染自助关闭按钮（r3：不能只能靠刷新）"
-    assert row1[1].startswith("You are offline"), "英文列形态漂移"
+    assert row1[1].startswith("Offline:"), "英文列形态漂移"
     # 第 2 轮评审 finding #3：不得再过度承诺「缓存页面可浏览」
     assert "可查看最近缓存的页面" not in src, "文案不得声称缓存页面可完整浏览（离线时数据仍来自 /api/）"
-    assert "页面外壳" in row1[0] and "数据" in row1[0], "主提示须如实说明：壳可看、数据需联网"
+    assert "页面外壳" in row1[0] and "已保存的离线阅读包" in row1[0], "主提示须限定为本机已保存的阅读包"
+    assert "本机草稿" in row2[0] and "手动同步" in row2[0], "离线判定须说明本机保存和手动同步"
+    assert "无法校验登录状态" in row3[0] and "本标签页" in row3[0], "登录状态未验证时须限定阅读包范围"
     # 协议对端：查询/直推/清旗三形态都要接
     for msg_type in ("rf-offline-snapshot-state", "rf-offline-snapshot", "rf-leave-offline-snapshot"):
         assert msg_type in src, f"offline_banner 必须处理 {msg_type}"

@@ -5,7 +5,7 @@
    zh-CN/en/fr/ru/es/ja/pt/de/sr/ko）；一律经 textContent 渲染文本节点，
    不做任何 HTML 字符串拼接；独立容错（本模块任何失败不影响应用其余部分）。
    行为：页面就绪后向 Service Worker 查询「本次文档是否由离线快照兜底」，
-   是则在页面顶部显示只读快照提示条；恢复联网（online 事件）自动收起并清旗。
+   是则在页面顶部显示只读快照提示条；服务恢复可达后自动收起并清旗。
    不做离线编辑（与 docs/MOBILE_INTERFACE.md 口径一致）：仅如实提示，不拦截
    任何操作——离线写请求由应用既有 apiRequest 错误处理优雅降级。
    结构约定：RFLang.register 必须是 IIFE 体内无花括号包裹的顶层语句——
@@ -16,36 +16,36 @@
   'use strict';
 
   var ROWS = [
-    ['当前离线：显示的是上次在线时的页面外壳，任务与文献数据需恢复连接后加载。',
-     'You are offline: this is the page shell from your last online session; task and reference data load once the connection is restored.',
-     'Vous êtes hors ligne : ceci est l’enveloppe de page de votre dernière session en ligne ; les données de tâches et de références se chargent au retour de la connexion.',
-     'Вы не в сети: показана оболочка страницы из последнего онлайн-сеанса; данные задач и источников загрузятся после восстановления соединения.',
-     'Sin conexión: esta es la estructura de página de su última sesión en línea; los datos de tareas y referencias se cargan al restablecerse la conexión.',
-     'オフラインです。表示しているのは前回オンライン時のページ枠で、タスクと文献のデータは接続の復帰後に読み込まれます。',
-     'Sem conexão: esta é a estrutura da página da sua última sessão online; os dados de tarefas e referências carregam quando a conexão for restabelecida.',
-     'Sie sind offline: Dies ist das Seitengerüst Ihrer letzten Online-Sitzung; Aufgaben- und Literaturdaten werden nach Wiederherstellung der Verbindung geladen.',
-     'Нисте на вези: приказан је оквир странице из последње онлајн сесије; подаци задатака и извора се учитавају поновном успоставом везе.',
-     '오프라인 상태입니다. 마지막 온라인 세션의 페이지 틀이 표시되며, 작업과 문헌 데이터는 연결이 복구되면 불러옵니다.'],
-    ['页面外壳来自最近一次在线时的缓存；离线期间不提供编辑与同步。',
-     'The page shell comes from the cache of your last online session; editing and syncing are unavailable while offline.',
-     'L’enveloppe de page provient du cache de votre dernière session en ligne ; la modification et la synchronisation sont indisponibles hors ligne.',
-     'Оболочка страницы взята из кэша последнего онлайн-сеанса; правка и синхронизация офлайн недоступны.',
-     'La estructura de página proviene de la caché de su última sesión en línea; la edición y la sincronización no están disponibles sin conexión.',
-     'ページ枠は前回オンライン時のキャッシュです。オフライン中は編集と同期は利用できません。',
-     'A estrutura da página vem do cache da sua última sessão online; edição e sincronização não estão disponíveis offline.',
-     'Das Seitengerüst stammt aus dem Cache Ihrer letzten Online-Sitzung; Bearbeiten und Synchronisieren sind offline nicht verfügbar.',
-     'Оквир странице потиче из кеша последње онлајн сесије; уређивање и синхронизација нису доступни без везе.',
-     '페이지 틀은 마지막 온라인 세션의 캐시에서 제공되며, 오프라인 중에는 편집과 동기화를 사용할 수 없습니다.'],
-    ['当前离线，无法校验登录状态；页面外壳来自上次在线时的缓存，数据与登录需恢复连接。',
-     'You are offline, so your sign-in state cannot be verified. The page shell comes from your last online session; data and sign-in need the connection back.',
-     'Vous êtes hors ligne, votre état de connexion ne peut pas être vérifié. L’enveloppe de page provient de votre dernière session en ligne ; les données et la connexion nécessitent le rétablissement du réseau.',
-     'Вы не в сети, поэтому состояние входа проверить нельзя. Оболочка страницы взята из последнего онлайн-сеанса; данные и вход требуют восстановления соединения.',
-     'Sin conexión, no se puede verificar el estado de la sesión. La estructura de página proviene de su última sesión en línea; los datos y el inicio de sesión necesitan la conexión.',
-     'オフラインのためログイン状態を確認できません。ページ枠は前回オンライン時のキャッシュで、データとログインには接続の復帰が必要です。',
-     'Sem conexão, não é possível verificar o estado de login. A estrutura da página vem da última sessão online; os dados e o login precisam da conexão de volta.',
-     'Sie sind offline, daher kann der Anmeldestatus nicht geprüft werden. Das Seitengerüst stammt aus Ihrer letzten Online-Sitzung; Daten und Anmeldung benötigen die Verbindung.',
-     'Нисте на вези, па стање пријаве није могуће проверити. Оквир странице потиче из последње онлајн сесије; подаци и пријава захтевају поновну везу.',
-     '오프라인이므로 로그인 상태를 확인할 수 없습니다. 페이지 틀은 마지막 온라인 세션의 캐시이며, 데이터와 로그인에는 연결이 필요합니다.'],
+    ['当前离线：显示缓存的页面外壳；已保存的离线阅读包可供本机使用。',
+     'Offline: the cached page shell is shown. A previously saved reading package is available on this device.',
+     'Hors ligne : la page en cache est affichée. Un paquet de lecture enregistré est disponible sur cet appareil.',
+     'Нет сети: показана сохранённая оболочка страницы. Сохранённый пакет для чтения доступен на этом устройстве.',
+     'Sin conexión: se muestra la página en caché. Un paquete de lectura guardado está disponible en este dispositivo.',
+     'オフラインです。キャッシュされたページ枠が表示されます。保存済みの閲覧パッケージをこの端末で利用できます。',
+     'Sem conexão: a estrutura da página em cache é exibida. Um pacote de leitura salvo está disponível neste dispositivo.',
+     'Offline: Die zwischengespeicherte Seitenhülle wird angezeigt. Ein gespeichertes Lesepaket ist auf diesem Gerät verfügbar.',
+     'Ван мреже: приказан је кеширани оквир странице. Сачувани пакет за читање доступан је на овом уређају.',
+     '오프라인: 캐시된 페이지가 표시됩니다. 저장한 읽기 패키지는 이 기기에서 사용할 수 있습니다.'],
+    ['离线判定仅保存为本机草稿；恢复连接后须手动同步。',
+     'Offline decisions are local drafts only; sync them manually after reconnecting.',
+     'Les décisions hors ligne restent des brouillons locaux ; synchronisez-les manuellement après reconnexion.',
+     'Офлайн-решения сохраняются только как локальные черновики; синхронизируйте их вручную после восстановления связи.',
+     'Las decisiones sin conexión son borradores locales; sincronícelas manualmente al recuperar la conexión.',
+     'オフライン判定は端末内の下書きです。接続復帰後に手動で同期してください。',
+     'As decisões offline são rascunhos locais; sincronize-as manualmente após reconectar.',
+     'Offline-Entscheidungen sind lokale Entwürfe; synchronisieren Sie sie nach der Verbindung manuell.',
+     'Одлуке ван мреже су локални нацрти; ручно их синхронизујте након повезивања.',
+     '오프라인 판정은 기기의 초안입니다. 연결이 복구되면 수동으로 동기화하세요.'],
+    ['当前离线，无法校验登录状态；可查看本标签页预先保存的阅读包。',
+     'Offline: sign-in cannot be verified. You can view a reading package previously saved in this tab.',
+     'Hors ligne : la connexion ne peut pas être vérifiée. Vous pouvez consulter un paquet enregistré dans cet onglet.',
+     'Нет сети: вход нельзя проверить. Можно просмотреть пакет, сохранённый в этой вкладке.',
+     'Sin conexión: no se puede verificar la sesión. Puede consultar un paquete guardado en esta pestaña.',
+     'オフラインのためログイン状態を確認できません。このタブに保存した閲覧パッケージを表示できます。',
+     'Sem conexão: não é possível verificar o login. Você pode consultar um pacote salvo nesta aba.',
+     'Offline: Die Anmeldung kann nicht überprüft werden. Ein in diesem Tab gespeichertes Lesepaket kann angezeigt werden.',
+     'Ван мреже: пријава се не може проверити. Можете прегледати пакет сачуван у овој картици.',
+     '오프라인에서는 로그인 상태를 확인할 수 없습니다. 이 탭에 저장한 읽기 패키지를 볼 수 있습니다.'],
     ['隐藏此提示',
      'Hide this notice',
      'Masquer cet avis',
@@ -102,6 +102,8 @@
      层级低于条，展开侧栏的入口会被整块盖住——与登录三控件是同一类缺陷。 */
   var TOP_ANCHORED = ['rfNavigationSheet'];
   var topAnchoredBase = {}; /* id -> 原内联 top（通常是空串，位置来自 CSS） */
+  var anchoredObserver = null;
+  var observedAnchors = new WeakSet();
 
   function show() {
     if (typeof document === 'undefined' || !document.body) return;
@@ -236,6 +238,11 @@
       var el = document.getElementById(id);
       if (!el || !el.style) continue;
       if (on) {
+        /* 应用模块延迟创建浮层，浮层可能还隐藏。出现时由同一个观察器补让位。 */
+        if (anchoredObserver && !observedAnchors.has(el)) {
+          anchoredObserver.observe(el, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+          observedAnchors.add(el);
+        }
         if (typeof el.getBoundingClientRect !== 'function') continue;
         var rect = el.getBoundingClientRect();
         if (!rect || !rect.height) continue;      /* 隐藏时不预留 */
@@ -299,6 +306,7 @@
   var PROBE_DELAYS_MS = [3000, 6000, 12000, 24000, 45000];
   var probeTimer = null;
   var probeRound = 0;
+  var probeGeneration = 0;
 
   function scheduleProbe() {
     clearTimeout(probeTimer);
@@ -311,24 +319,32 @@
 
   function probeBackend() {
     if (typeof fetch !== 'function') return;
+    var generation = ++probeGeneration;
     var ctl = { cache: 'no-store' };
+    var timeout = null;
     if (typeof AbortController === 'function') {
-      ctl.signal = new AbortController().signal;
-      setTimeout(function () { try { ctl.signal.abort(); } catch (e) {} }, 2500);
+      var controller = new AbortController();
+      ctl.signal = controller.signal;
+      timeout = setTimeout(function () { controller.abort(); }, 2500);
     }
     fetch('/api/health', ctl).then(function (resp) {
+      clearTimeout(timeout);
+      if (generation !== probeGeneration) return;
       /* 「后端在」的判定：/api/health 在本应用是免鉴权端点（main.py 顶部注释
          明列），所以只接受 2xx/3xx。4xx（尤其静态托管对任意路径回的 404）
          只说明「有东西应答」，不代表应用后端回来了——继续探测。 */
       if (resp && resp.status >= 200 && resp.status < 400) clearOfflineUi();
       else scheduleProbe();
     }).catch(function () {
+      clearTimeout(timeout);
+      if (generation !== probeGeneration) return;
       scheduleProbe();
     });
   }
 
   function hide() {
     if (typeof document === 'undefined') return;
+    probeGeneration++;
     clearTimeout(probeTimer);
     probeRound = 0;
     reserve(false);
@@ -344,7 +360,7 @@
      true，最常见的断连场景根本进不去；另外它永不清理，恢复联网后仍宣称
      离线。这里改为：进入登录态时按「最近一次连接结局」决定，样式带
      position:relative;z-index:6 保证绘制在背景之上，并在 hide()/登录成功/
-     online 三处统一清理。 */
+     服务探测成功等路径统一清理。 */
   function showLoginNote() {
     if (typeof document === 'undefined' || !document.body) return;
     var host = document.getElementById('authScreen');
@@ -357,12 +373,48 @@
     note.style.cssText = 'position:relative;z-index:6;margin:10px auto 0;max-width:520px;' +
       'color:#B0563F;font-size:13px;line-height:1.5;text-align:center;';
     host.appendChild(note);
+    showReadingContext(host);
+    if (window.RFOfflineReading) window.RFOfflineReading.mount(host);
+  }
+
+  async function showReadingContext(host) {
+    try {
+      /* A tab opened with an opener may inherit a copy of sessionStorage. */
+      if (window.opener) return;
+      var saved = JSON.parse(sessionStorage.getItem('rf.offline-reading-context.v1') || 'null');
+      var token = typeof restoreToken === 'function' ? restoreToken() : null;
+      if (!saved || !token || !window.crypto || !window.crypto.subtle) return;
+      var bytes = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      var hash = Array.from(new Uint8Array(bytes), function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      if (!snapshotDelivered || token !== restoreToken() || hash !== saved.tokenHash || !document.getElementById(NOTE_ID)) return;
+      var panel = document.createElement('details');
+      panel.id = 'rfOfflineReadingContext';
+      panel.style.cssText = 'position:fixed;z-index:2147482999;left:12px;right:12px;bottom:12px;max-width:520px;max-height:35vh;overflow:auto;margin:0 auto;padding:10px;box-sizing:border-box;background:var(--surface,#fff);color:var(--ink,#222);overflow-wrap:anywhere;';
+      var summary = document.createElement('summary');
+      summary.textContent = text('恢复');
+      panel.appendChild(summary);
+      var warning = document.createElement('p');
+      warning.textContent = text(HINT_KEY);
+      panel.appendChild(warning);
+      [text('当前任务') + ': ' + saved.taskId,
+        saved.stage === 'screen' ? text('文献初筛') : text('文献复筛'),
+        text('来源') + ': ' + (saved.source || text('全部')),
+        text('状态') + ': ' + saved.status, 'ID: ' + saved.key].forEach(function (value) {
+        if (!value) return;
+        var line = document.createElement('p'); line.textContent = String(value); panel.appendChild(line);
+      });
+      host.appendChild(panel);
+    } catch (_) { /* An unavailable or invalid session cache cannot restore content. */ }
   }
 
   function clearLoginNote() {
     if (typeof document === 'undefined') return;
     var note = document.getElementById(NOTE_ID);
     if (note && note.parentNode) note.parentNode.removeChild(note);
+    var context = document.getElementById('rfOfflineReadingContext');
+    if (context && context.parentNode) context.parentNode.removeChild(context);
+    var readingPackage = document.getElementById('rfOfflineReadingPackage');
+    if (readingPackage && readingPackage.parentNode) readingPackage.parentNode.removeChild(readingPackage);
   }
 
   function controller() {
@@ -403,7 +455,7 @@
     postToController('rf-query-offline-snapshot');
   }
 
-  /* 登录成功 / 进入应用 / 主动登出：都意味着当前不是「离线只读」状态。 */
+  /* 服务已可达：清除快照标记与提示。 */
   function clearOfflineUi() {
     /* 顺序要紧（第 3 轮实测自查）：hide() 里的让位还原会改 #authScreen 的
        style 属性 → 触发下面那段 MutationObserver；若此时 snapshotDelivered
@@ -426,7 +478,9 @@
 
   function init() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    window.addEventListener('online', clearOfflineUi);
+    window.addEventListener('online', function () {
+      if (snapshotDelivered) { probeRound = 0; clearTimeout(probeTimer); probeBackend(); }
+    });
     window.addEventListener('resize', relayout);
     /* 登录屏出现（含 logout 后）时补说明；进入应用时清掉；两者都要重算让位。 */
     var host = document.getElementById('authScreen');
@@ -436,20 +490,8 @@
         else { if (snapshotDelivered) showLoginNote(); relayout(); }
       }).observe(host, { attributes: true, attributeFilter: ['style'] });
     }
-    /* 顶部贴合浮层（侧栏开关）常常在条之后才出现/变大（sidebar_sheet.js 的
-       refresh()/rebuild() 会改它的 hidden 与尺寸）：出现时补一次让位，否则
-       它会在条下面露头。自身写 top 也会触发本观察器，但 reserve() 幂等
-       （hasOwnProperty 守卫），不会来回抖。 */
     if (typeof MutationObserver === 'function') {
-      for (var i = 0; i < TOP_ANCHORED.length; i++) {
-        var anchoredEl = document.getElementById(TOP_ANCHORED[i]);
-        if (!anchoredEl) continue;
-        try {
-          new MutationObserver(relayout).observe(anchoredEl, {
-            attributes: true, attributeFilter: ['hidden', 'style', 'class'],
-          });
-        } catch (e) { /* 观察失败不影响其它让位路径 */ }
-      }
+      anchoredObserver = new MutationObserver(relayout);
     }
     if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
     navigator.serviceWorker.addEventListener('message', onMessage);

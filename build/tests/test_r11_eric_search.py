@@ -556,6 +556,26 @@ class EricEndpointTests(unittest.TestCase):
                 self.assertIn("endpoint", resp.json()["detail"])
         self.assertEqual(self._batches()["total"], 0)
 
+    def test_deep_and_nonfinite_responses_keep_structured_error(self):
+        # Trigger the parser's error at the ERIC boundary. Fixed payload depths
+        # depend on the interpreter and call stack.
+        recursive_decoder = mock.Mock()
+        recursive_decoder.loads.side_effect = RecursionError
+        cases = (
+            ("recursion", b"{}", recursive_decoder),
+            ("nonfinite", b'{"response":{"numFound":1e1000,"docs":[]}}', json),
+        )
+        for endpoint in ("search", "import"):
+            for case, payload, decoder in cases:
+                with self.subTest(endpoint=endpoint, case=case), \
+                        mock.patch.object(eric, "_open", return_value=payload), \
+                        mock.patch.object(eric, "json", decoder):
+                    response = self.client.post(f"{self.base}/{endpoint}", headers=self.auth,
+                                                json={"query": "reading", "rows": 5})
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"]["code"], "eric_bad_response")
+        self.assertEqual(self._batches()["total"], 0)
+
     def test_preview_query_error_is_422(self):
         payload = json.dumps({"error": {"msg": "undefined field doi",
                                         "code": 400}}).encode("utf-8")

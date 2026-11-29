@@ -57,10 +57,10 @@ class R7FinalReadmeVersionAnchorTests(unittest.TestCase):
         )
 
     def test_readme_banner_labels_match_version(self):
-        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        banner = _banner_block((REPO_ROOT / "README.md").read_text(encoding="utf-8"))
         version = _read_version()
-        self.assertIn(f"**{version}:**", readme, "README 下载行版本标注与 VERSION 不一致")
-        self.assertIn(f"{version} 使用引导", readme, "README 使用引导版本标注与 VERSION 不一致")
+        self.assertIn(f"**v{version}** · [下载 / Downloads]", banner)
+        self.assertIn(f"/blob/v{version}/docs/IMPORT_LITERATURE_USER_GUIDE.zh-CN.md)", banner)
 
     def test_readme_banner_has_no_stale_current_version_string(self):
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")

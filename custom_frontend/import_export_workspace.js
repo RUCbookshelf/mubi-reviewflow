@@ -38,7 +38,18 @@
  UI.maxUploadBytes=IMPORT_MAX_BYTES;UI.oversize=oversize;
  const prompt=q('#dzInner');UI.resetPrompt=()=>prompt.replaceChildren(n('h3','Drop RIS or Zotero CSV files here'),n('p','Use original filenames as imported sources.'),n('span','Select files',{class:'soft'}),n('span','One file can be up to 100 MB.',{class:'hint'}));UI.resetPrompt();
  zone.after(files);upload.className='upload-box';upload.id='io-upload';
- const submit=n('div',null,{class:'upload-submit'}),start=UI.button('Parse files and import',()=>realImport(queued),'primary');start.id='ioImportStart';start.disabled=true;submit.append(n('p','Selected files are not imported until you confirm.'),start);upload.append(submit);
+ const hold=n('input',null,{type:'checkbox'}),holdLabel=n('label',null,{class:'correction-stage-toggle',hidden:true});
+ holdLabel.append(hold,n('span','import_correction.stage_replacement'));
+ const submit=n('div',null,{class:'upload-submit'}),start=UI.button('Parse files and import',()=>realImport(queued,{holdForReplacement:!holdLabel.hidden&&hold.checked}),'primary');start.id='ioImportStart';start.disabled=true;submit.append(n('p','Selected files are not imported until you confirm.'),holdLabel,start);upload.append(submit);
+ let replacementCheck=0;
+ async function updateReplacementOption(){
+  const check=++replacementCheck;holdLabel.hidden=true;hold.checked=false;
+  if(!S.task||S.page!=='import')return;
+  try{
+   const result=await api(taskApi()+'/review-corrections/capabilities');
+   if(check===replacementCheck)holdLabel.hidden=!(result.actions?.preview_replace&&result.actions?.commit&&result.context_version);
+  }catch(_){/* Older servers do not expose the replacement workflow. */}
+ }
  const info=n('aside',null,{class:'info-box'});info.append(n('h3','Before importing'),n('p','Use original filenames as imported sources.'),n('p','Additional imports remain staged after research has been saved. Existing screening work stays available.'));
  const uploadLayout=n('div',null,{class:'upload-layout'});info.append(UI.details('Initial and additional imports',n('p','Initial imports follow the existing duplicate review process.'),n('p','Additional imports remain staged after research has been saved. Existing screening work stays available.')));uploadLayout.append(upload,info);
  report.className='batch-report';report.id='io-report';report.firstElementChild.remove();report.prepend(n('div','导入报告',{class:'section-heading'}));
@@ -55,7 +66,7 @@
  importTabs.nav.querySelectorAll('[role=tab]').forEach((b,i)=>{b.id='io-import-tab-'+['report','review','history'][i];b.setAttribute('aria-controls',[reportPanel,reviewPanel,historyPanel][i].id);[reportPanel,reviewPanel,historyPanel][i].setAttribute('aria-labelledby',b.id);});
  importPage.append(reportPanel,reviewPanel,historyPanel);const status=n('div',null,{class:'foot-status'});status.append(n('span','Existing screening and coding are retained; review actions appear in Trace.'),UI.button('View Trace status',()=>go('trace')));importPage.append(status);if(guide)importPage.append(guide);
  UI.showImport=key=>importTabs.select(key);UI.reviewHost=reviewPanel;const reviewTab=importTabs.nav.querySelector('[data-io-tab=review]');reviewTab.removeAttribute('data-io-text');reviewTab.replaceChildren(n('span','Import review'));const reviewCount=literal('span','0',{class:'count',hidden:true});reviewTab.append(reviewCount);UI.reviewCount=count=>{reviewCount.textContent=String(count);reviewCount.hidden=!count;};
- let queued=[];UI.queue=incoming=>{const existing=new Set(queued.map(f=>JSON.stringify([f.name,f.size,f.lastModified])));for(const f of incoming){const key=JSON.stringify([f.name,f.size,f.lastModified]);if(!existing.has(key)){queued.push(f);existing.add(key);}}renderQueue();};UI.clearQueue=()=>{queued=[];renderQueue();};
+ let queued=[];UI.queue=incoming=>{const existing=new Set(queued.map(f=>JSON.stringify([f.name,f.size,f.lastModified])));for(const f of incoming){const key=JSON.stringify([f.name,f.size,f.lastModified]);if(!existing.has(key)){queued.push(f);existing.add(key);}}renderQueue();};UI.clearQueue=()=>{queued=[];hold.checked=false;renderQueue();};
  function renderQueue(){files.replaceChildren();files.style.display=queued.length?'':'none';let blocked=false;for(const file of queued){const over=oversize(file);blocked=blocked||over;const row=n('div',null,{class:'selected-file'+(over?' over':''),'data-oversize':String(over)}),remove=UI.button('Remove',()=>{queued=queued.filter(f=>f!==file);renderQueue();});remove.setAttribute('aria-label',T('Remove')+' '+file.name);row.append(UI.icon('file'),literal('span',file.name,{class:'name'}),literal('small',over?T('Over the 100 MB single-file limit'):fmtSize(file.size)),remove);if(over){row.style.outline='1px solid var(--danger,#ac573e)';row.append(n('small','Files above 100 MB cannot be uploaded.',{class:'hint'}));}files.append(row);}start.disabled=blocked||!queued.length||WorkflowControls.settings()?.can_manage===false;start.title=blocked?T('Remove files above 100 MB to continue.'):'';}
  // MM11-11：下方猴补丁依赖模块入口处的 renderImportReport 守卫（见文件首行区）。
  const oldReport=renderImportReport;renderImportReport=function(data){oldReport(data);UI.report=data;UI.importPolicy(data);const reportHeading=report.querySelector('.section-heading');reportHeading.replaceChildren(n('span','导入报告'));if(data.created_at){const date=new Date(data.created_at);if(!Number.isNaN(date.getTime()))reportHeading.append(literal('small',date.toLocaleString(RFLang.get(),{dateStyle:'medium',timeStyle:'short'})));}const values=[data.input_rows??data.total_parsed??data.n_parsed,data.existing_source_links??data.existing??data.n_existing,data.activated_new_total??data.activated_new??data.new??data.n_new];metrics.querySelectorAll('b').forEach((b,i)=>b.textContent=values[i]??'—');attention.hidden=!(data.pending_records||data.metadata_review_count||data.pending_candidate_groups||data.title_review_pending);};
@@ -78,5 +89,5 @@
  let version='';function footer(){const f=q('.footer');if(f){f.setAttribute('translate','no');f.textContent='© 木笔ReviewFlow | Version '+(version||'—');}}
  api('/api/runtime').then(result=>{version=result.version||'';footer();}).catch(()=>footer());
  document.addEventListener('reviewflow:language-changed',()=>{document.querySelectorAll('.rf-import-page [data-io-text],.rf-export-page [data-io-text]').forEach(e=>e.textContent=T(e.dataset.ioText));footer();UI.tabRefresh.forEach(fn=>fn());});
- document.addEventListener('reviewflow:workspace-changed',()=>{updateContext();UI.tabRefresh.forEach(fn=>fn());});document.addEventListener('reviewflow:task-context-changed',()=>{updateContext();UI.clearQueue();UI.resetPrompt();importTabs.select('report');});updateContext();footer();
+ document.addEventListener('reviewflow:workspace-changed',()=>{updateContext();UI.tabRefresh.forEach(fn=>fn());updateReplacementOption();});document.addEventListener('reviewflow:task-context-changed',()=>{updateContext();UI.clearQueue();UI.resetPrompt();importTabs.select('report');updateReplacementOption();});updateContext();updateReplacementOption();footer();
 })();

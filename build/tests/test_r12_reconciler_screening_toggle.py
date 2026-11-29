@@ -24,13 +24,14 @@ import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# 与 R1 同法：先设环境再导入 main（多测试模块共享首个导入的环境）。
-fixture = tempfile.TemporaryDirectory(prefix="rf_r12_screening_toggle_")
-os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
-os.environ["REVIEWFLOW_MODE"] = "server"
+import _bare_env
+
+_BARE = _bare_env.acquire(mode="server")
 
 from fastapi.testclient import TestClient
 
@@ -56,11 +57,19 @@ def _template_db_bytes() -> bytes:
 _TEMPLATE_DB_BYTES = _template_db_bytes()
 
 
+def setUpModule():
+    _bare_env.ensure_safe_for_execution()
+
+
+def tearDownModule():
+    _bare_env.release(_BARE)
+
+
 class ReconcilerScreeningToggleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
-        cls.client.__enter__()
+        cls.enterClassContext(mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}))
+        cls.client = cls.enterClassContext(TestClient(app))
         cls.users = []
         for i in range(4):
             user = auth_mod.create_user(f"r12scr{i}@example.test", "R12-Toggle-Test-2026")
@@ -69,11 +78,6 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
                 "username": user["username"],
                 "token": auth_mod.create_access_token(user["id"], user["username"]),
             })
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
-        fixture.cleanup()
 
     def auth(self, i=0):
         return {"Authorization": "Bearer " + self.users[i]["token"]}
@@ -105,21 +109,29 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.ctx = app.state.review_workflow.context(self.task, self.users[0])
         self.store = task_collaboration.shared_store_path(self.info.dir)
         for index in (0, 1, 2):
-            db = self._member_db(index)
-            if index == 0:
-                db_mod.upsert_articles(
-                    db, [Article(zotero_key=key, title=f"Study {key}") for key in KEYS], [])
-            else:
-                db.write_bytes(_TEMPLATE_DB_BYTES)
+            db_mod.upsert_articles(
+                self._member_db(index),
+                [Article(zotero_key=key, title=f"Study {key}") for key in KEYS], [])
         self.owner_id = self.users[0]["user_id"]
         self.reconciler_id = self.users[1]["user_id"]
         self.coder_id = self.users[2]["user_id"]
+        self._choose_business_role(0, "coder")
 
     # ---- 夹具 ---------------------------------------------------------
 
     def _member_db(self, index: int) -> Path:
-        slug = tasks_mod.slugify_screener(self.users[index]["username"])
-        return self.info.dir / f"{slug}.db"
+        return app.state.review_workflow.screener_db(self.info, self.users[index]["username"])
+
+    def _choose_business_role(self, index: int, role: str):
+        response = self.client.put(
+            f"/api/tasks/{self.task}/collaboration/business-role/{self.users[index]['user_id']}",
+            json={"business_role": role}, headers=self.auth())
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def _include_at_initial_screening(self, *indices: int):
+        for index in indices:
+            response = self._decide(index)
+            self.assertEqual(response.status_code, 200, response.text)
 
     def _decide(self, index: int, *, stage: str = "stage1", key: str = "K1",
                 decision: str = "include"):
@@ -248,9 +260,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
     # ---- 6. 复筛同口径 -------------------------------------------------
 
     def test_disabled_reconciler_stage2_same_contract(self):
-        # stage2 队列只收初筛 include/maybe：先开启并写入一条初筛纳入。
+        # 复筛资格来自每个有权参与者的初筛纳入投票。
         self.assertEqual(self._set_screening(1, True).status_code, 200)
-        self.assertEqual(self._decide(1).status_code, 200)
+        self._include_at_initial_screening(1, 0, 2)
         self.assertEqual(self._set_screening(1, False).status_code, 200)
         blocked = self._decide(1, stage="stage2")
         self.assertEqual(blocked.status_code, 403, blocked.text)
@@ -267,7 +279,7 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
     def test_coder_unaffected_by_screening_switch(self):
         # 属主改裁决员开关，coder 的初筛/复筛均可写。
         self.assertEqual(self._set_screening(1, False).status_code, 200)
-        self.assertEqual(self._decide(2).status_code, 200)
+        self._include_at_initial_screening(2, 0)
         self.assertEqual(self._decide(2, stage="stage2").status_code, 200)
         # 存储层对 coder 恒为可写。
         self.assertTrue(task_collaboration.screening_allowed(
@@ -276,7 +288,7 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
     # ---- 8. 属主不受影响 -----------------------------------------------
 
     def test_owner_unaffected_even_with_disabled_reconciler_grant(self):
-        # 属主也可持 reconciler grant；即便开关被置关，写初筛仍放行。
+        # 属主以选定的 coder 身份筛选，同时保留旧库的 reconciler 授权和关闭的开关。
         with closing(sqlite3.connect(self.store)) as conn, conn:
             conn.execute(
                 "INSERT OR IGNORE INTO collaboration_role_grants(user_id,role,granted_by,granted_at) "
@@ -337,6 +349,7 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.assertEqual(decisions["total"], 1)
         # 复筛撤销同口径。
         self.assertEqual(self._set_screening(1, True).status_code, 200)
+        self._include_at_initial_screening(0, 2)
         self.assertEqual(self._decide(1, stage="stage2", key="K1").status_code, 200)
         ft_latest = self.client.get(
             f"/api/tasks/{self.task}/undo/fulltext", headers=self.auth(1)).json()["latest"]
@@ -364,6 +377,7 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.assertEqual(granted.status_code, 201, granted.text)
         self.assertTrue(task_collaboration.screening_allowed(
             self.store, self.reconciler_id, task_id=self.task))
+        self._choose_business_role(1, "coder")
         self.assertEqual(self._decide(1, key="K1").status_code, 200)
         # team-progress 对双角色成员报 True（前端据此不渲染无效开关）。
         member = next(m for m in self._team_progress().json()["members"]
@@ -398,6 +412,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.assertEqual(loose.status_code, 422, loose.text)
         wrong_role = self._set_screening(2, False)
         self.assertEqual(wrong_role.status_code, 400, wrong_role.text)
+        detail = wrong_role.json()["detail"]
+        self.assertEqual(detail["error_code"], "invalid_target")
+        self.assertIs(detail["retryable"], False)
 
     # ---- 14. 读路径不因回填写锁/失败变成 503 ---------------------------
 
@@ -431,17 +448,13 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
     # ---- 15. 写端点异常口径：锁忙 503 / 损坏 desktop 409 server 503 -----
 
     def test_screening_write_exception_mapping(self):
-        original_write = task_collaboration._write
-
-        def locked_write(*args, **kwargs):
-            raise sqlite3.OperationalError("database is locked")
-
-        task_collaboration._write = locked_write
-        try:
+        # 团队写入走协调器借出的事务，在实际写入入口注入 SQLite 锁忙。
+        with mock.patch.object(task_collaboration, "set_member_screening",
+                               side_effect=sqlite3.OperationalError("database is locked")) as writer:
             response = self._set_screening(1, True)
             self.assertEqual(response.status_code, 503, response.text)
-        finally:
-            task_collaboration._write = original_write
+        writer.assert_called_once()
+        self.assertIsInstance(writer.call_args.kwargs["conn"], sqlite3.Connection)
         # 永久损坏：存储层抛 CollaborationStoreCorruptError；server 模式 HTTP 503，
         # 绝不折叠成 403（desktop 端点本身 404，属既有 server-only 口径）。
         self.store.write_bytes(b"not a sqlite database")
@@ -466,8 +479,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
         self.assertRegex(index, r"setMemberScreening[\s\S]{0,600}mutateTeamMember")
         # 筛选页引导文案经 message_key 渲染；初筛 + 复筛页均常驻。
         self.assertIn("team.screening_not_enabled", index)
-        self.assertIn("ftScreeningNotice", index)
-        self.assertIn("syncScreeningNoticeElement('ftScreeningNotice')", index)
+        for notice in ("scrScreeningNotice", "ftScreeningNotice"):
+            self.assertIn(f'id="{notice}" role="status" hidden', index)
+        self.assertRegex(index, r"function syncScreeningNotices\(\)[\s\S]{0,400}scrScreeningNotice.*ftScreeningNotice")
         # 必须加载 R15 或之后的版本，防止浏览器继续使用未包含筛选开关的旧脚本。
         tokens = re.findall(
             r"""<script\b[^>]*\s+src=["']\./workflow_controls\.js\?v=(\d{8}-[^"']+)["']""",

@@ -4,7 +4,7 @@
  *
  * 运行：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
  *   node build/tests/test_r10_u1_home_undo_browser.cjs
  *
  * 覆盖（破坏该条实现即红）：

@@ -13,6 +13,10 @@
   const entry = (key, action, id) => button(prefix + key, action, {id});
   const hint = {class:'hint'};
   const taskPath = id => '/api/tasks/' + encodeURIComponent(id);
+  function codingImageSummary(counts) {
+    if (!counts?.count && !counts?.skipped) return null;
+    return copy('p', 'package.codingImages', {n:fmt(counts.count), skipped:fmt(counts.skipped)}, hint);
+  }
 
   document.head.append(el('style', {text: `
     #rf-task-transfer-exports>.row{margin:0}
@@ -125,6 +129,8 @@
       scopes.map(value => copy('option', 'archive.scope.' + value, null, {value})));
     const include = el('input', {type:'checkbox'});
     include.checked = true;
+    const includeSearch = el('input', {type:'checkbox'});
+    includeSearch.checked = true;
     const preflight = el('div', {class:'rf-task-section'});
     const summary = el('div', {class:'rf-task-section', role:'status'});
     const retryNoPdfs = entry('package.retryWithoutPdfs', () => {
@@ -141,7 +147,9 @@
       archive
         ? el('div', {class:'rf-task-transfer-field'}, el('label', {for:scope.id}, t('archive.scope.label')), scope,
           copy('p', 'archive.nameExample', {name:'AB12CD34-王-2022.pdf'}, hint))
-        : el('label', {class:'rf-task-transfer-check'}, include, el('span', {text:t('package.includePdfs')})),
+        : el('div', {},
+          el('label', {class:'rf-task-transfer-check'}, include, el('span', {text:t('package.includePdfs')})),
+          el('label', {class:'rf-task-transfer-check'}, includeSearch, el('span', {text:t('package.includeSearch')}))),
       preflight, summary);
 
     let limits = null;
@@ -149,6 +157,7 @@
     function setBusy(value) {
       ui.setBusy(value);
       include.disabled = value;
+      includeSearch.disabled = value;
       scope.disabled = value;
       retryNoPdfs.disabled = value;
       retryPreflight.disabled = value;
@@ -157,6 +166,7 @@
     }
     scope.addEventListener('change', () => setBusy(false));
     include.addEventListener('change', () => loadPreflight());
+    includeSearch.addEventListener('change', () => loadPreflight());
 
     async function loadPreflight(exportAfter = false) {
       if (!active() || ui.busy) return;
@@ -168,7 +178,9 @@
       preflight.replaceChildren();
       ui.status.textContent = t('working');
       try {
-        limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked));
+        limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked)
+          + '&include_search=' + String(!archive && includeSearch.checked)
+          + (archive ? '&archive_only=true' : ''));
         if (!active()) return;
         ui.status.textContent = '';
         if (archive) {
@@ -184,7 +196,16 @@
             copy('p', 'package.totalBytes', {bytes:bytes(limits.total_bytes)}, hint),
             el('p', {...hint, text:T('筛选员：{0}', (limits.source_task?.screeners || []).join('、') || '—')}),
             memberList(limits.members));
-          if (limits.over_limit) preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
+          const images = codingImageSummary(limits.coding_images);
+          if (images) preflight.append(images);
+          preflight.append(copy('p', !includeSearch.checked ? 'package.searchOmitted' : limits.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
+            copy('p', 'package.portability', null, hint));
+          if (limits.search_backup === 'missing') preflight.append(copy('p', 'package.backupMissing', null, hint));
+          if (limits.members_over_limit) {
+            preflight.append(copy('p', 'package.memberLimit', {n:fmt(limits.member_limit)}, hint));
+          } else if (limits.over_limit) {
+            preflight.append(copy('p', include.checked ? 'package.tooLarge' : 'package.overLimit', null, hint));
+          }
           retryNoPdfs.hidden = limits.suggest_exclude_pdfs !== true;
         }
       } catch (error) {
@@ -200,13 +221,14 @@
     async function runExport() {
       if (!active() || action.disabled) return;
       const includePdfs = include.checked;
+      const includeSearchData = includeSearch.checked;
       const path = archive ? '/fulltext/archive-export' : '/package/export';
       summary.replaceChildren();
       ui.status.textContent = t('working');
       setBusy(true);
       try {
         const response = await api(taskPath(taskId) + path, {
-          method:'POST', body:archive ? {scope:scope.value} : {include_pdfs:includePdfs}, response:true
+          method:'POST', body:archive ? {scope:scope.value} : {include_pdfs:includePdfs, include_search:includeSearchData}, response:true
         });
         await download(response, archive ? 'fulltext_archive.zip' : 'task_package.zip', active);
         if (!active()) return;
@@ -285,11 +307,19 @@
           copy('p', 'package.members', {n:fmt(data.members?.length)}, hint),
           copy('p', 'package.totalBytes', {bytes:bytes(data.total_bytes)}, hint),
           copy('p', 'package.fulltexts', {n:fmt(data.fulltexts?.count), skipped:fmt(data.fulltexts?.skipped)}, hint),
+          codingImageSummary(data.coding_images),
           el('p', {...hint, text:T('筛选员：{0}', (data.source_task?.screeners || []).join('、') || '—')}),
           memberList(data.members),
           slugList(data.slug_map)
         ];
         if (data.warnings?.includes('fulltext_files_missing')) parts.push(copy('p', 'import.skippedWarning', null, hint));
+        if (data.schema && !data.features?.includes('coding_images')) {
+          parts.push(copy('p', 'import.legacyCodingImages', null, hint));
+        }
+        parts.push(copy('p', data.features?.includes('search_state') ? 'package.searchIncluded' : 'package.searchMissing', null, hint),
+          copy('p', 'package.portability', null, hint),
+          copy('p', 'import.workspaceUndo', null, hint));
+        if (data.search_backup === 'missing') parts.push(copy('p', 'package.backupMissing', null, hint));
         previewBox.replaceChildren(...parts.filter(Boolean));
         ui.status.textContent = '';
       } catch (error) {
@@ -314,6 +344,7 @@
         previewBox.replaceChildren(...[
           copy('p', 'import.done', {name:result.display_name}),
           copy('p', 'import.restored', {n:fmt(result.fulltexts_restored), m:fmt(result.fulltexts_skipped)}),
+          codingImageSummary(result.coding_images),
           result.fulltexts_neutralized ? copy('p', 'import.neutralized', {n:fmt(result.fulltexts_neutralized)}, hint) : null,
           slugList(result.member_slug_map)
         ].filter(Boolean));

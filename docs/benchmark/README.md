@@ -57,7 +57,7 @@ fixtures-manifest-v1
     "fixtures/normand1999.py": "4c2d2b9814e27e3b09a7787051f7d9d16dfe4e75a520ff4fff0ee4217d7f6bbd",
     "fixtures/raudenbush1985.py": "18050c9ea845f8f93ba9e5b6ef0b5284493ab967fab6e70ff4847e24361c15d7",
     "fixtures/rothman2008.py": "53eb9c18194b507aad21f86f0ef8307f900e1dd1e4ad7ad9b4241ccbdb80a863",
-    "fixtures/run_all.py": "7be4b375bf48769ba9379675d8b2b366f5dbf5ddf37f2697f75c26b194ef0068",
+    "fixtures/run_all.py": "224a1460db921899f2aaed2b7f11c957b4c1cf2ada480c69370aef438357d1c9",
     "fixtures/senn2013.py": "80428719e064249d33794bec3a2dae5b340cfeeee0a58188e6ced67b37f44f68",
     "fixtures/yusuf1985.py": "ee4a4db58d5785a584350af7b20acf03d5d23759b1bc21d4cd726be444434e01",
     "fixtures/results/bcg.json": "acf2d6617f18d2cf937ee64016e90dd0321f82f0fb6e483a43a0e5285f212121",
@@ -80,7 +80,7 @@ fixtures-manifest-v1
 
 ```bash
 # 仓库根目录；Linux/macOS 把 Scripts/python.exe 换成 bin/python
-"C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" docs/benchmark/fixtures/run_all.py
+"C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" docs/benchmark/fixtures/run_all.py
 ```
 
 夹具幂等：重跑覆盖 `fixtures/results/*.json`，内容与库内文件逐字节一致（无时间戳等浮动字段）。只跑其中几项时用 `--only normand1999,bcg`。

@@ -15,7 +15,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 HARNESS = pathlib.Path(__file__).resolve().parent / "import_workspace_activation.test.cjs"
 
 NODE_CANDIDATES = (
-    r"C:\Users\16073\AppData\Local\hermes\node\node.exe",
+    r"C:\Users\example\AppData\Local\hermes\node\node.exe",
 )
 
 

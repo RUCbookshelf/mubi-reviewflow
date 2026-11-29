@@ -34,7 +34,13 @@
     more=node('dialog','rfma-more');more.setAttribute('aria-label',text(4));const head=node('header','rfma-sheet-heading');head.append(node('h2','',text(4)),button(text(6),()=>more.close()));more.append(head);
     const links=node('div','rfma-more-links');
     const training=button(tr('筛选训练'),()=>{more.close();q('#rfPilotEntry')?.click();},'btn b-out rfma-training-proxy');links.append(training);
-    for(const info of window.RFNavigation?.pages||[]){if(['home','screen','fulltext','bench'].includes(info.id))continue;links.append(button(tr(info.label),()=>{more.close();go(info.id);}));}
+    for(const info of window.RFNavigation?.pages||[]){
+      if(info.menu===false||['home','screen','fulltext','bench'].includes(info.id))continue;
+      const entry=button(tr(info.label),()=>{more.close();go(info.id);});
+      entry.dataset.rfmaRoute=info.id;
+      if(info.id==='arbitration')entry.hidden=!window.RFArbitrationReader?.available();
+      links.append(entry);
+    }
     links.append(button(tr('工作区与账号'),()=>{more.close();window.RFNavigationSheet?.setOpen(true,{immediate:true});}));
     more.append(links);const prefs=node('div','rfma-preferences');more.append(prefs);
     for(const n of [q('#themeBtn'),q('#rf-app-language'),q('#rf-restart-button')])move(n,prefs);
@@ -46,7 +52,11 @@
   }
   function configureReader(key) {
     const host=page(key),sheet=q(':scope>dialog.rf-mobile-sheet',host);if(!host||!sheet)return;
-    if(!q('.rfma-source-entry',sheet)){const b=button(text(5),()=>openSource(host),'btn b-out rfma-source-entry');sheet.insertBefore(b,q('header',sheet)?.nextSibling||null);}
+    const group = name => q('.rf-mobile-tools-'+name+' > .rf-mobile-tools-content',sheet) || sheet;
+    if(!q('.rfma-source-entry',sheet)){
+      const b=button(text(5),()=>openSource(host),'btn b-out rfma-source-entry');
+      if(key==='screen')group('queue').prepend(b);else sheet.insertBefore(b,q('header',sheet)?.nextSibling||null);
+    }
     const sourceHost=key==='screen'?q('.rf-mobile-queue',host):q('.rf-mobile-source',host);
     if(sourceHost&&!q('.rfma-sheet-heading',sourceHost)){
       attr(sourceHost,'data-rfma-source','');attr(sourceHost,'role','dialog');attr(sourceHost,'aria-label',text(5));attr(sourceHost,'aria-modal','true');
@@ -54,12 +64,29 @@
     }
     // These modules are not reparented by mobile_concept; their own complete
     // controls remain together inside the original page's native options sheet.
-    for(const selector of key==='fulltext'?['#rf-retraction-tools',':scope>div:has(>.rf-criteria-panel)']:key==='screen'?['.rf-screen-ml-tip',':scope>.rf-help-entry']:[':scope>.rf-help-entry'])move(q(selector,host),sheet);
+    if(key==='screen'){
+      move(q('.rf-screen-ml-tip',host),group('training'));
+      move(q(':scope>.rf-help-entry',host),group('reading'));
+      const notes=q('.scr-decisions>.rf-note-trigger',host);
+      let proxy=q('.rfma-note-entry',sheet);
+      if(!proxy){
+        proxy=button(tr('reading.note'),()=>{
+          sheet.close();
+          window.RFReadingWorkspace?.openNote('screen',q('#rfmaAppTools'));
+        },'btn b-out rfma-note-entry');
+        group('records').append(proxy);
+      }
+      proxy.hidden=!notes||notes.hidden;
+    }else{
+      for(const selector of key==='fulltext'?['#ftWorklistToggle','#mp-report-status','#rf-retraction-tools',':scope>div:has(>.rf-criteria-panel)']:[':scope>.rf-help-entry'])move(q(selector,host),sheet);
+    }
+    // Retain the report action in the mobile options sheet.
+    if(key==='screen'||key==='fulltext')move(q(key==='screen'?'#mp-screen-link':'#mp-full-link',host),sheet);
     if(!q('.rfma-undo-entry',sheet)){
-      const original=q('[data-undo-stage]',host);if(original){const b=button(original.textContent,()=>original.click(),'btn b-out rfma-undo-entry');b.disabled=original.disabled;sheet.append(b);}
+      const original=q('[data-undo-stage]',host);if(original){const b=button(original.textContent,()=>original.click(),'btn b-out rfma-undo-entry');b.disabled=original.disabled;group('history').append(b);}
     }else {const original=q('[data-undo-stage]',host);q('.rfma-undo-entry',sheet).disabled=!!original?.disabled;}
     if(key==='fulltext'&&!q('.rfma-comments-entry',sheet))sheet.append(button(tr('批注'),()=>{sheet.close();q('#ftSideToggle')?.click();},'btn b-out rfma-comments-entry'));
-    if(key==='screen'&&!q('.rfma-training-entry',sheet))sheet.append(button(tr('筛选训练'),()=>{sheet.close();q('#rfPilotEntry')?.click();},'btn b-out rfma-training-entry'));
+    if(key==='screen'&&!q('.rfma-training-entry',sheet))group('training').append(button(tr('筛选训练'),()=>{sheet.close();q('#rfPilotEntry')?.click();},'btn b-out rfma-training-entry'));
     if(key==='bench'&&!q('.rfma-coding-switch',host)){
       const sw=node('div','rfma-coding-switch');
       for(const [mode,index]of [['form',10],['pdf',9]])sw.append(button(text(index),()=>{attr(host,'data-rfma-coding',mode);if(mode==='pdf'){const d=q('.rf-mobile-document',host);if(d){attr(d,'open','');}}syncCoding();},'btn b-out'));

@@ -1,7 +1,7 @@
 """Render A4_comparison.md from fixtures/results/*.json (deterministic, no rounding tricks).
 
 Usage:
-  "C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" \
+  "C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe" \
       E:/mubi-reviewflow/out/benchmark/fixtures/make_report.py
 """
 
@@ -85,7 +85,7 @@ def main() -> None:
     lines.append("- 生成方式：`fixtures/make_report.py` 由 `fixtures/results/*.json` 逐位转录，无手工抄写。")
     lines.append("- 被测代码：`E:/rf214-ai`（fix/2.1.4 @ eb11741 静态副本；coscreen 统计内核，直调纯函数/DB 内核，"
                  "未走 HTTP 层，依据 A2 §0）。")
-    lines.append("- 解释器：`C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`"
+    lines.append("- 解释器：`C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`"
                  "（Python 3.11.15；numpy 2.4.6 / scipy 1.17.1 / statsmodels 0.14.5 / pandas 2.3.3）。")
     lines.append("- 输入数据：全部硬编码自 A1 §1–§8 字面量表；未访问网络。")
     lines.append("- 容差：rel 列 = 生效容差 = max(A1 §9 建议值, 发表值末位半单位换算的相对精度)——"
@@ -94,7 +94,7 @@ def main() -> None:
                  "0.5×10^-d。")
     lines.append("- 判定口径：统计量严格、p 宽松、整型全等（A1 §9）。“derived” = 由被测代码输出经代数恒等式"
                  "推导后比对（如 SE=CI 宽/2z、H²=Q/df、log(OR)），推导式在各夹具文件头注明。")
-    lines.append("- 复跑（幂等，覆盖 results/）：`\"C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe\" E:/mubi-reviewflow/out/benchmark/fixtures/run_all.py`")
+    lines.append("- 复跑（幂等，覆盖 results/）：`\"C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe\" E:/mubi-reviewflow/out/benchmark/fixtures/run_all.py`")
     lines.append("")
     lines.append("## 汇总")
     lines.append("")

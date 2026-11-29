@@ -24,6 +24,7 @@ import unittest
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 fixture = tempfile.TemporaryDirectory(prefix="rf_collab_hardening_")
@@ -52,15 +53,7 @@ class CollaborationHardeningTests(unittest.TestCase):
             user = auth_mod.create_user(f"collab{i}@example.test", "Collab-Test-2026")
             cls.users.append({"user_id": user["id"], "username": user["username"],
                               "token": auth_mod.create_access_token(user["id"], user["username"])})
-        # 门禁墙钟（类级模板库，同 test_report_evidence 手法）：原每用例首个
-        # 请求都付一遍全量首建迁移链（~130ms）；类级快照库字节，每用例
-        # POST 后复制（~3ms），首个请求即走热路径。隔离与内容同源自建。
         cls._slug = tasks_mod.slugify_screener(cls.users[0]["username"])
-        template_task = cls.client.post(
-            "/api/tasks", json={"name": "collab-template"},
-            headers={"Authorization": "Bearer " + cls.users[0]["token"]}).json()["task_id"]
-        ctx0 = app.state.review_workflow.context(template_task, cls.users[0])
-        cls._template_db_bytes = Path(ctx0.owner_db).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -71,10 +64,11 @@ class CollaborationHardeningTests(unittest.TestCase):
         return {"Authorization": "Bearer " + self.users[i]["token"]}
 
     def setUp(self):
-        self.task = self.client.post(
-            "/api/tasks", json={"name": self._testMethodName}, headers=self.auth()).json()["task_id"]
+        created = self.client.post(
+            "/api/tasks", json={"name": self._testMethodName}, headers=self.auth())
+        self.assertEqual(created.status_code, 201, created.text)
+        self.task = created.json()["task_id"]
         self.info = tasks_mod.find_task(self.task, DATA_DIR)
-        (self.info.dir / (self._slug + ".db")).write_bytes(self._template_db_bytes)
         self.store = task_collaboration.shared_store_path(self.info.dir)
         self.owner_id = self.users[0]["user_id"]
 
@@ -265,73 +259,128 @@ class CollaborationHardeningTests(unittest.TestCase):
     # U4-P5：consensus/freeze 撤销竞态
     # ------------------------------------------------------------------
 
-    def _seed_consensus_fixture(self):
+    def _seed_consensus_fixture(self, *, prepare=True):
         ctx = app.state.review_workflow.context(self.task, self.users[0])
         db_mod.upsert_articles(ctx.owner_db, [Article(
             zotero_key="R1", title="Race Probe", doi="10.test/race",
             raw={"source_file": "01-Wiley.ris"})], [])
         coding_mod.add_dimension(ctx.owner_db, "Sex", "choice", ["M", "F"])
-        task_collaboration.grant_role(
-            self.store, actor_user_id=self.owner_id, user_id=self.users[1]["user_id"],
-            role="reconciler", task_id=self.task)
+        with self._mode("server"):
+            owner_role = self.client.put(
+                f"/api/tasks/{self.task}/collaboration/business-role/{self.owner_id}",
+                json={"business_role": "coder"}, headers=self.auth())
+            self.assertEqual(owner_role.status_code, 200, owner_role.text)
+            invited = self.client.post(
+                f"/api/tasks/{self.task}/collaboration/invite",
+                json={"username": self.users[1]["username"], "role": "reconciler"},
+                headers=self.auth())
+            self.assertEqual(invited.status_code, 201, invited.text)
+        for route in ("decisions", "stage2/decisions"):
+            vote = self.client.post(f"/api/tasks/{self.task}/{route}",
+                                    json={"zotero_key": "R1", "decision": "include"},
+                                    headers=self.auth())
+            self.assertEqual(vote.status_code, 200, vote.text)
+        if prepare:
+            coding_consensus.prepare_coding_consensus_storage(self.store)
+
+    def _post_consensus(self):
+        body = {"item_key": "R1", "field_key": "1", "value": "M",
+                "source": {"note": "probe"}, "rationale": "测试仲裁"}
+        return self.client.post(f"/api/tasks/{self.task}/coding/consensus",
+                                json=body, headers=self.auth(1))
 
     @contextmanager
-    def _racing_revocation(self, action):
-        """在首次授权读与写前复查之间完成撤销（TOCTOU 前置条件）。
-
-        首次 authorize 调用返回 True（模拟读发生在撤销提交前），并通过产品
-        撤销端点的同款存储路径立即落地撤销；后续调用走真实判定。
-        """
-        real = task_collaboration.authorize_action
+    def _racing_revocation(self):
+        """Commit a real revocation after ingress and before entering the write lock."""
+        runtime = app.state.review_workflow
+        real_lock = runtime.lock
         fired = []
 
-        def racing(store, user_id, act, *, task_id=None):
-            if act == action and user_id == self.users[1]["user_id"] and not fired:
-                fired.append(act)
-                task_collaboration.revoke_role(
-                    store, actor_user_id=self.owner_id, user_id=user_id,
-                    role="reconciler", task_id=task_id)
-                return True
-            return real(store, user_id, act, task_id=task_id)
+        def racing(task_id):
+            if task_id == self.task and not fired:
+                with real_lock(task_id):
+                    actor = self.users[1]["user_id"]
+                    self.assertTrue(task_collaboration.is_participant(
+                        self.store, actor, task_id=task_id))
+                    self.assertTrue(task_collaboration.revoke_role(
+                        self.store, actor_user_id=self.owner_id, user_id=actor,
+                        role="reconciler", task_id=task_id))
+                    fired.append(task_id)
+            return real_lock(task_id)
 
-        task_collaboration.authorize_action = racing
-        try:
+        with mock.patch.object(runtime, "lock", racing):
             yield
-        finally:
-            task_collaboration.authorize_action = real
+        self.assertEqual(fired, [self.task])
 
     def test_u4p5_consensus_write_recheck_rejects_revoked_actor(self):
         self._seed_consensus_fixture()
-        body = {"item_key": "R1", "field_key": "1", "value": "M",
-                "source": {"note": "probe"}, "rationale": "测试仲裁"}
-        with self._racing_revocation("consensus:write"):
-            r = self.client.post(f"/api/tasks/{self.task}/coding/consensus",
-                                 json=body, headers=self.auth(1))
+        with self._racing_revocation():
+            r = self._post_consensus()
         self.assertEqual(r.status_code, 403, r.text)
         self.assertEqual(coding_consensus.list_consensus_records(
             self.store, item_key="R1", field_key="1"), [])
 
     def test_u4p5_freeze_recheck_rejects_revoked_actor(self):
         self._seed_consensus_fixture()
-        with self._racing_revocation("consensus:freeze"):
+        seeded = self._post_consensus()
+        self.assertEqual(seeded.status_code, 201, seeded.text)
+        with self._racing_revocation():
             r = self.client.post(f"/api/tasks/{self.task}/coding/freezes",
-                                 json={"name": "v1", "consensus_ids": [999]},
+                                 json={"name": "v1", "consensus_ids": [seeded.json()["id"]]},
                                  headers=self.auth(1))
         self.assertEqual(r.status_code, 403, r.text)
         self.assertEqual(coding_consensus.list_freezes(self.store), [])
 
     def test_u4p5_authorized_reconciler_can_still_write(self):
-        self._seed_consensus_fixture()
-        body = {"item_key": "R1", "field_key": "1", "value": "M",
-                "source": {"note": "probe"}, "rationale": "测试仲裁"}
-        r = self.client.post(f"/api/tasks/{self.task}/coding/consensus",
-                             json=body, headers=self.auth(1))
+        self._seed_consensus_fixture(prepare=False)
+        r = self._post_consensus()
         self.assertEqual(r.status_code, 201, r.text)
         record_id = r.json()["id"]
         r = self.client.post(f"/api/tasks/{self.task}/coding/freezes",
                              json={"name": "v1", "consensus_ids": [record_id]},
                              headers=self.auth(1))
         self.assertEqual(r.status_code, 201, r.text)
+
+    def test_team_rater_first_submission_prepares_shared_storage(self):
+        self._seed_consensus_fixture(prepare=False)
+        prefix = f"/api/tasks/{self.task}/coding"
+        cell = {"item_key": "R1", "field_key": "1"}
+        body = {**cell, "value": "M", "source": {"note": "probe"}, "rationale": "Audit"}
+        for endpoint in ("records", "consensus"):
+            read = self.client.get(f"{prefix}/{endpoint}", params=cell, headers=self.auth(1))
+            self.assertEqual(read.status_code, 200, read.text)
+            self.assertEqual(read.json(), {"records": []})
+        denied = self.client.post(f"{prefix}/records", json=body, headers=self.auth(1))
+        self.assertEqual(denied.status_code, 403, denied.text)
+        with mock.patch.object(coding_consensus, "prepare_coding_consensus_storage",
+                               side_effect=sqlite3.OperationalError("database is locked")):
+            unavailable = self.client.post(f"{prefix}/records", json=body, headers=self.auth())
+        self.assertEqual(unavailable.status_code, 503, unavailable.text)
+        self.assertEqual(unavailable.json()["detail"]["params"]["reason"], "collab_unreadable")
+        with closing(sqlite3.connect(self.store.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT name FROM sqlite_master WHERE name IN ('coding_rater_records','trace_settings')"
+            ).fetchall(), [])
+
+        files = {p.name for p in self.info.dir.iterdir()
+                 if not p.name.endswith(("-wal", "-shm", ".lock"))}
+        first = self.client.post(f"{prefix}/records", json=body, headers=self.auth())
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertTrue(first.headers.get("X-Receipt-Id"))
+        record_id = first.json()["id"]
+        replay = self.client.post(f"{prefix}/records", json=body, headers=self.auth())
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertEqual(replay.json()["id"], record_id)
+        self.assertEqual({p.name for p in self.info.dir.iterdir()
+                          if not p.name.endswith(("-wal", "-shm", ".lock"))}, files)
+        with closing(sqlite3.connect(self.store.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            self.assertIsNone(conn.execute(
+                "SELECT name FROM sqlite_master WHERE name='trace_settings'"
+            ).fetchone())
+        accepted = self.client.post(f"{prefix}/consensus", json={**body, "rater_record_ids": [record_id]},
+                                    headers=self.auth(1))
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(accepted.json()["rater_record_ids"], [record_id])
 
     # ------------------------------------------------------------------
     # U4-P7：list_participant_ids 异常兜底

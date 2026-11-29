@@ -25,6 +25,7 @@ from __future__ import annotations
 import builtins
 import importlib.util
 import random
+import os
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,8 @@ def _load_baseline_module():
     try:
         src = subprocess.run(
             ["git", "show", f"{BASELINE}:coscreen/evidence_mapper.py"],
-            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+            cwd=str(REPO), env=os.environ.copy(), capture_output=True,
+            text=True, encoding="utf-8", timeout=60,
             check=True,
         ).stdout
     except (OSError, subprocess.SubprocessError):

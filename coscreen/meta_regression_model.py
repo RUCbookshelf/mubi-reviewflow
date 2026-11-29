@@ -12,6 +12,20 @@ from scipy.stats import chi2, f, norm, t
 
 RATIOS = {"RR", "OR", "HR", "RATE_RATIO"}
 MEASURES = RATIOS | {"RD", "MD", "SMD", "FISHER_Z"}
+_REML_XATOL = 1e-12
+
+
+def _reml_needs_log_search(scale, min_variance):
+    # Keep the ordinary linear search when its resolution is comfortably below
+    # the smallest sampling variance. A large variance or effect can otherwise
+    # leave tau² near the precise studies below the optimizer's absolute step.
+    return min_variance < math.sqrt(_REML_XATOL) * scale
+
+
+def _reml_tau2_from_log(position, log_min_variance):
+    # Invert log1p(tau² / min_variance) without forming that potentially huge ratio.
+    with np.errstate(over="ignore"):
+        return np.exp(log_min_variance + position) * -np.expm1(-position)
 
 
 def _number(value: object, label: str) -> float:
@@ -53,30 +67,56 @@ def _reml_tau2(y: np.ndarray, x: np.ndarray, sampling_variance: np.ndarray) -> t
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError("REML variance scale is not finite and positive")
 
-    def objective(scaled_tau2: float) -> float:
-        return _profile_objective(y, x, sampling_variance, scaled_tau2 * scale)
+    min_variance = float(np.min(sampling_variance))
+    try_log_search = _reml_needs_log_search(scale, min_variance)
+    at_zero = _profile_objective(y, x, sampling_variance, 0.0)
 
-    upper = 1.0
-    for _ in range(40):
-        try:
-            fit = minimize_scalar(objective, bounds=(0.0, upper), method="bounded",
-                                  options={"xatol": 1e-12, "maxiter": 1000})
-        except (FloatingPointError, OverflowError, np.linalg.LinAlgError, ValueError) as exc:
-            raise ValueError("REML profile optimization failed") from exc
-        if not fit.success or not math.isfinite(float(fit.fun)):
-            raise ValueError("REML profile optimization failed")
-        if fit.x >= upper * (1.0 - 1e-6):
-            upper *= 10.0
-            if not math.isfinite(upper * scale):
-                raise ValueError("REML profile did not find a finite interior estimate")
-            continue
-        at_zero = _profile_objective(y, x, sampling_variance, 0.0)
-        tau2 = 0.0 if at_zero <= fit.fun else float(fit.x * scale)
-        value = _profile_objective(y, x, sampling_variance, tau2)
-        if not math.isfinite(value):
-            raise ValueError("REML profile produced a non-finite estimate")
-        return tau2, value
-    raise ValueError("REML profile optimization failed to bracket its minimum")
+    def fit_candidate(log_search: bool) -> tuple[float, float]:
+        log_min_variance = math.log(min_variance) if log_search else 0.0
+
+        def to_tau2(position: float) -> float:
+            if log_search:
+                return float(_reml_tau2_from_log(position, log_min_variance))
+            return position * scale
+
+        def objective(position: float) -> float:
+            return _profile_objective(y, x, sampling_variance, to_tau2(position))
+
+        upper = 1.0
+        for _ in range(40):
+            upper_position = (float(np.logaddexp(0.0, math.log(upper * scale) - log_min_variance))
+                              if log_search else upper)
+            try:
+                fit = minimize_scalar(objective, bounds=(0.0, upper_position), method="bounded",
+                                      options={"xatol": _REML_XATOL, "maxiter": 1000})
+            except (FloatingPointError, OverflowError, np.linalg.LinAlgError, ValueError) as exc:
+                raise ValueError("REML profile optimization failed") from exc
+            if not fit.success or not math.isfinite(float(fit.fun)):
+                raise ValueError("REML profile optimization failed")
+            if fit.x >= upper_position * (1.0 - 1e-6):
+                upper *= 10.0
+                if not math.isfinite(upper * scale):
+                    raise ValueError("REML profile did not find a finite interior estimate")
+                continue
+            tau2 = 0.0 if at_zero <= fit.fun else to_tau2(fit.x)
+            value = _profile_objective(y, x, sampling_variance, tau2)
+            if not math.isfinite(value):
+                raise ValueError("REML profile produced a non-finite estimate")
+            return tau2, value
+        raise ValueError("REML profile optimization failed to bracket its minimum")
+
+    if not try_log_search:
+        return fit_candidate(False)
+    # The two searches can find different modes. Keep the better likelihood.
+    try:
+        linear = fit_candidate(False)
+    except ValueError:
+        return fit_candidate(True)
+    try:
+        logarithmic = fit_candidate(True)
+    except ValueError:
+        return linear
+    return min(linear, logarithmic, key=lambda candidate: candidate[1])
 
 
 def profile_reml_tau2(effects: Sequence[float], sampling_variances: Sequence[float]) -> tuple[float, float]:

@@ -36,7 +36,7 @@ LANE_FILE = FRONTEND / "unified_import_workspace.js"
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 COUNTS_TEMPLATE = (
     "Source records: {0} · Activated: {1} · Staged: {2} · "

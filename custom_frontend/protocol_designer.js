@@ -500,6 +500,30 @@
         genBtn.disabled = true; saveBtn.disabled = true;
         statusLine.textContent = T('正在生成检索式…');
         try {
+          // Preview and save the same form snapshot. The server's base version
+          // also prevents a concurrent protocol edit from invalidating the preview.
+          const impact = await api(taskBase(taskId) + '/protocol/impact-preview', {method: 'POST', body});
+          if (ticket !== version || revision !== formRevision) {
+            statusLine.textContent = T('表单已更改，请重新保存以预览最新内容。');
+            return;
+          }
+          const lines = [];
+          for (const row of (impact.added || [])) lines.push(T('新增') + ' [' + row.kind + '] ' + row.text);
+          for (const row of (impact.deleted || [])) lines.push(T('删除') + ' [' + row.kind + '] ' + row.text);
+          for (const row of (impact.changed || [])) lines.push(T('修改') + ' [' + row.kind + '] ' + row.before + ' → ' + row.after);
+          for (const row of (impact.duplicate_text || [])) lines.push(T('重复文本') + ' [' + row.kind + '] ' + row.text + ' (' + row.before_count + ' → ' + row.after_count + ')');
+          if (lines.length) {
+            const unavailable = impact.affected_decisions == null
+              ? T('受影响的历史判定数量当前无法计算。')
+              : T('本人受影响的当前判定：{0}', String(impact.affected_decisions));
+            const ok = await RFConfirm(T('方案标准变更预览') + '\n\n' + lines.join('\n') + '\n\n' + unavailable + '\n\n' + T('继续保存？'));
+            if (!ok || ticket !== version || revision !== formRevision) return;
+          }
+          if (impact.base_version_id !== null && typeof impact.base_version_id !== 'string') {
+            throw new Error(T('预览缺少方案版本，请重新保存。'));
+          }
+          // The empty string asserts that no protocol existed at preview time.
+          body.expected_protocol_version = impact.base_version_id === null ? '' : impact.base_version_id;
           const d = await api(taskBase(taskId) + '/protocol', { method: 'POST', body: body });
           if (ticket !== version) return;
           const p = d && d.protocol;

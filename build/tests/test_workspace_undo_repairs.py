@@ -87,6 +87,30 @@ class UndoRepairTests(unittest.TestCase):
                 'ORDER BY id DESC LIMIT 1', (TASK, str(ACTOR), stage)).fetchone()
         return row[0] if row else None
 
+    def test_criterion_reference_restored_for_both_stages(self):
+        for stage, save, table in [('screen', articles_db.save_decision, 'decision_criteria'),
+                                   ('fulltext', fulltext.save_stage2, 'stage2_decision_criteria')]:
+            with self.subTest(stage=stage):
+                save(self.db, 'K1', 'exclude', 'old', criteria_reference='old-ref', trace_context=self.ctx())
+                save(self.db, 'K1', 'exclude', 'new', criteria_reference='new-ref', trace_context=self.ctx())
+                workspace_undo.undo(self.db, self.ctx(source='undo'), stage, self.latest_entry(stage))
+                with closing(_connect(self.db)) as conn:
+                    self.assertEqual(conn.execute(f'SELECT reference_json FROM {table} WHERE zotero_key=?', ('K1',)).fetchone()[0], 'old-ref')
+
+    def test_legacy_journal_refuses_to_erase_new_reference(self):
+        articles_db.save_decision(self.db, 'K1', 'exclude', trace_context=self.ctx())
+        entry = self.latest_entry('screen')
+        with closing(_connect(self.db)) as conn, conn:
+            before, after = conn.execute('SELECT before_json,after_json FROM workspace_undo WHERE id=?', (entry,)).fetchone()
+            before, after = json.loads(before), json.loads(after)
+            for snap in (before, after):
+                snap.pop('criteria_reference', None)
+                snap.pop('fulltext_criteria_reference', None)
+            conn.execute('UPDATE workspace_undo SET before_json=?, after_json=? WHERE id=?', (json.dumps(before), json.dumps(after), entry))
+            conn.execute('INSERT INTO decision_criteria VALUES(?,?)', ('K1', 'new-ref'))
+        with self.assertRaises(ValueError):
+            workspace_undo.undo(self.db, self.ctx(source='undo'), 'screen', entry)
+
     # ------------------------------------------------------------------
     # U3-P2 / U3-P7：编码方案增删空维度不阻断 screen/fulltext 撤销
     # ------------------------------------------------------------------
@@ -203,9 +227,11 @@ class UndoRepairTests(unittest.TestCase):
         """把 task 目录整体迁移到新位置并执行路径重写，返回新库路径。"""
         source = self.root / 'task'
         stage = self.root / 'stage'
-        destination = self.root / 'newtask'
+        # The database stores resolved paths. Compare with that same destination
+        # when tempfile returned a macOS symlink or a Windows 8.3 alias.
+        destination = (self.root / 'newtask').resolve()
         shutil.copytree(source, stage)
-        local_storage._rebase_db_paths(stage / 'user.db', source.resolve(), destination.resolve(), stage)
+        local_storage._rebase_db_paths(stage / 'user.db', source.resolve(), destination, stage)
         os.replace(stage, destination)
         return destination / 'user.db'
 

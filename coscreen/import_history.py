@@ -61,6 +61,15 @@ def _connect(path: str | Path) -> sqlite3.Connection:
             PRIMARY KEY(import_id, file_index)
         );
     """)
+    # IRL-1 D1-31：原件清理（purge_original）只把 content 置空、行保留——与
+    # 「本来就上传了空文件」在字节长度上无法区分。上传层对空文件已在 HTTP 处
+    # 拒（413），但存储层可写入 0 字节（composition/save_import 直呼），所以用
+    # 显式标记区分。本库无迁移账本，用 PRAGMA table_info 判缺才加列（幂等，
+    # 不破坏旧库打开）：archive_state='removed' 表示原件已被更正命令清理。
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(import_files)')}
+    if 'archive_state' not in columns:
+        conn.execute("ALTER TABLE import_files ADD COLUMN archive_state TEXT "
+                     "NOT NULL DEFAULT 'available'")
     return conn
 
 
@@ -121,7 +130,10 @@ def _prune_failed_files(conn: sqlite3.Connection) -> int:
     stale = [row[0] for row in conn.execute(
         "SELECT i.import_id FROM imports i "
         "WHERE i.imported_at < ? "
-        "AND json_extract(i.stats_json, '$.status') = 'failed' "
+        # A damaged legacy summary cannot prove the import failed. Preserve
+        # its original and continue pruning only well-formed failed entries.
+        "AND CASE WHEN json_valid(i.stats_json) "
+        "THEN json_extract(i.stats_json, '$.status') END = 'failed' "
         "AND EXISTS (SELECT 1 FROM import_files f WHERE f.import_id = i.import_id) "
         "ORDER BY i.imported_at",
         (cutoff,),
@@ -154,8 +166,10 @@ def save_import(
             )
             for index, (filename, content) in enumerate(files):
                 raw = content if isinstance(content, bytes) else Path(content).read_bytes()
+                # D1-31：显式列名（表新增 archive_state 后位置式 VALUES 会错位）。
                 conn.execute(
-                    "INSERT INTO import_files VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO import_files(import_id,file_index,filename,content,sha256,"
+                    "archive_state) VALUES (?, ?, ?, ?, ?, 'available')",
                     (import_id, index, filename, sqlite3.Binary(raw), hashlib.sha256(raw).hexdigest()),
                 )
             _prune_imports(conn, task_id, screener)
@@ -256,16 +270,28 @@ def get_import_file(
     import_id: str,
     file_index: int,
 ) -> tuple[str, bytes] | None:
-    """Fetch one original file only through its task and screener scope."""
+    """Fetch one original file only through its task and screener scope.
+
+    IRL-1 D1-31：原件被 purge_original 清理后行仍在但字节为空。返回 ``None``
+    让下载端点走 410 ``original_removed``（前端历史 id 路径与工作流 batch_id
+    路径共用此判据），而不是把空文件当成功下载。空内容只在**已标记**
+    ``archive_state='removed'`` 时才视为已清理：未标记的 0 字节行按原样返回
+    （上传层本就拒空文件，此分支仅为不误伤历史库里的合法零字节样例行）。
+    """
     with closing(_connect(path)) as conn:
         row = conn.execute(
-            "SELECT f.filename, f.content FROM import_files f "
+            "SELECT f.filename, f.content, f.archive_state FROM import_files f "
             "JOIN imports i ON i.import_id = f.import_id "
             "WHERE i.task_id = ? AND i.screener = ? AND i.import_id = ? "
             "AND f.file_index = ?",
             (task_id, screener, import_id, file_index),
         ).fetchone()
-    return (row[0], bytes(row[1])) if row else None
+    if row is None:
+        return None
+    state = row[2] if len(row) > 2 else 'available'
+    if (state or 'available') == 'removed':
+        return None
+    return (row[0], bytes(row[1]))
 
 
 def update_import_stats(

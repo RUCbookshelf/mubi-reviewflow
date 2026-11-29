@@ -16,8 +16,8 @@
  *
  * 运行（Git Bash 内联前缀）：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
- *   C:/Users/16073/AppData/Local/hermes/node/node.exe build/tests/test_r13_import_counts_browser.cjs
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
+ *   C:/Users/example/AppData/Local/hermes/node/node.exe build/tests/test_r13_import_counts_browser.cjs
  */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { chromium } = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');

@@ -414,10 +414,11 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
     """全库 grep 钉（r2 复审 LOW a）：不只扫 W9 模块，扫整个后端与领域包。"""
 
     ROOT = Path(__file__).resolve().parents[2]
-    TOKENS = ("BackgroundTasks", "apscheduler", "sched.scheduler",
+    TOKENS = ("BackgroundTasks", "background_tasks", ".add_task(",
+              "apscheduler", "sched.scheduler",
               "threading.Timer", "asyncio.create_task", "loop.create_task",
               "ensure_future", "schedule.every")
-    #: 唯一的既有例外：桌面模式「重启后回跳」的 1 秒延时回调，与 W9 无关。
+    #: 桌面模式「重启后回跳」的 1 秒延时回调。
     ALLOWED = {("custom_backend/main.py", "threading.Timer")}
 
     def test_no_scheduler_or_background_task_residue_repo_wide(self):
@@ -427,11 +428,19 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
             for path in sorted((self.ROOT / folder).rglob("*.py")):
                 if "__pycache__" in path.parts:
                     continue
+                relative = path.relative_to(self.ROOT).as_posix()
                 text = path.read_text(encoding="utf-8", errors="replace")
+                if relative == "custom_backend/main.py":
+                    # Only the three task routes may attach the local trash sweep.
+                    for allowed, count in (
+                        ("from fastapi import BackgroundTasks, ", 1),
+                        ("    background_tasks: BackgroundTasks,\n", 3),
+                        ("    background_tasks.add_task(_sweep_trash_logged)\n", 3),
+                    ):
+                        text = text.replace(allowed, "", count)
                 for token in self.TOKENS:
                     if token in text:
-                        hits.add((str(path.relative_to(self.ROOT)).replace("\\", "/"),
-                                  token))
+                        hits.add((relative, token))
         self.assertEqual(hits - self.ALLOWED, set(),
                          f"新增了后台/定时形态：{sorted(hits - self.ALLOWED)}")
 
@@ -441,8 +450,13 @@ class RepoWideNoBackgroundPins(unittest.TestCase):
         用 AST 判导入，而不是子串匹配：文档/注释里提到模块名不算调用方。
         """
         callers: list[str] = []
-        for path in sorted(self.ROOT.rglob("*.py")):
-            if "build" in path.parts or path.name == "retraction_watch_api.py":
+        # Inspect runtime source trees and launch entries, excluding archived
+        # copies under out/ without overlooking nested product packages.
+        paths = list(self.ROOT.glob("*.py")) + [self.ROOT / "build" / "launcher.py"]
+        for folder in ("custom_backend", "coscreen"):
+            paths.extend((self.ROOT / folder).rglob("*.py"))
+        for path in sorted(paths):
+            if path.name == "retraction_watch_api.py":
                 continue
             try:
                 with warnings.catch_warnings():
@@ -581,6 +595,27 @@ class DegradeAndCursorPins(W9Base):
         self.assertEqual(body["unknown_count"], 2)   # 超时 + 坏 JSON
         self.assertEqual(body["found_count"], 1)     # 另一条照常出结果
         self.assertEqual(body["processed"], 3)
+
+    def test_batch_does_not_hold_write_lock_during_next_lookup(self):
+        self.seed(2, stage2=("include",))
+        first_doi = "10.1000/w9k001"
+        original = w9._check_one
+
+        def check_while_writable(base_url, doi, checked_dois):
+            if doi != first_doi:
+                with closing(sqlite3.connect(w9._store_path(self.info), timeout=0)) as probe:
+                    probe.execute("BEGIN IMMEDIATE")
+                    probe.rollback()
+            return original(base_url, doi, checked_dois)
+
+        stub = CrossrefStub().route("w9k001", updated_by(
+            first_doi, "10.1000/notice", "retraction"))
+        with mock.patch.object(pdf_fetch_api, "_OPENER", stub), \
+                mock.patch.object(w9, "_check_one", side_effect=check_while_writable):
+            response = self.check({"scope": "stage2_include"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["done"])
+        self.assertEqual(response.json()["found_count"], 1)
 
     def test_storage_fault_is_503_not_500(self):
         """筛选员库被锁/IO 失败 → 503 结构化错误（r2 复审 HIGH：曾有 NameError→500）。"""

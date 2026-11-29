@@ -14,7 +14,7 @@ r12 的两项功能（裁决员「允许参与筛选」开关、合并仲裁页�
 未配置 playwright 环境时如实 skip，不冒充通过：
 
     REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright
-    PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright
 
 也可单独跑（不经过 pytest 起停给自己用）：
 
@@ -40,7 +40,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_r12_arbitration_browser.cjs"
-NODE_CANDIDATES = (r"C:\Users\16073\AppData\Local\hermes\node\node.exe",)
+NODE_CANDIDATES = (r"C:\Users\example\AppData\Local\hermes\node\node.exe",)
 SERVER_PORT = 19711
 DESKTOP_PORT = 19712
 READY_TIMEOUT = 90.0

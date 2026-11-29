@@ -7,9 +7,29 @@
 # 反代场景按真实客户端 IP 的限流由 nginx limit_req 承担（见部署文档）。
 set -e
 cd "$(dirname "$0")/.."
+
+validate_worker_count() {
+  local count
+  while (($#)); do
+    case "$1" in
+      --workers) count=${2-}; shift ;;
+      --workers=*) count=${1#*=} ;;
+      --) return 0 ;;
+      *) shift; continue ;;
+    esac
+    if [[ ! "$count" =~ ^[[:space:]]*\+?0*1[[:space:]]*$ ]]; then
+      printf '%s\n' '[cobookshelf] 每个数据目录只支持一个后端进程，请使用 --workers 1。' >&2
+      return 2
+    fi
+    shift
+  done
+  return 0
+}
+
+validate_worker_count "$@"
 if [ ! -x .venv/bin/python ]; then
   echo "[cobookshelf] 缺少 .venv，请先创建 Python 3.12 虚拟环境" >&2
   exit 1
 fi
 .venv/bin/pip install -q -r build/requirements-app.txt  # MM7-05: no requirements.txt exists at the repo root
-exec .venv/bin/uvicorn custom_backend.main:app --host 0.0.0.0 --port 8613 --no-proxy-headers "$@"
+exec .venv/bin/uvicorn custom_backend.main:app --host 0.0.0.0 --port 8613 --no-proxy-headers --workers 1 "$@"

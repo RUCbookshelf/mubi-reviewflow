@@ -557,8 +557,10 @@ class SmtpPrivateHostPins(unittest.TestCase):
             def quit(self):
                 return (221, b"bye")
 
-        with mock.patch.object(notify_core, "validate_public_hostname",
-                               lambda *a, **k: None):
+        # Sending now consumes the checked address table directly. Mutate that
+        # policy boundary, rather than the compatibility validator's None return.
+        with mock.patch.object(notify_core, "_public_addresses",
+                               lambda *a, **k: ["127.0.0.1"]):
             result = self._send("127.0.0.1", _FakeSmtp)
         self.assertTrue(result["ok"], result)
         self.assertEqual(reached, ["127.0.0.1"],

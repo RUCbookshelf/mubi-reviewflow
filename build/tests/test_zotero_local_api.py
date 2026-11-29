@@ -659,17 +659,15 @@ class ZoteroLocalApiNails(unittest.TestCase):
     # -- R8#W1-1/2：深嵌套与代理字符（RecursionError / UnicodeEncodeError → 500）--
 
     def test_real_server_with_deep_json_degrades_to_409_not_500(self):
-        """R8#W1-1 端到端（真实 socket + 真实 urllib）：一个**真的**在回环端口上
-        的服务器返回 1 500 层嵌套 JSON。旧代码在 ``json.loads`` 里抛
-        ``RecursionError`` → 三端点 500；修复后 409 ``zotero_bad_response``。
+        """真实回环响应：截断的深嵌套 JSON 必须在三个端点返回 409。
 
-        与 :meth:`test_json_recursion_error_degrades_to_409_never_500` 的分工：
-        那条只替换 opener（快、定位到解析层），这条走完整 socket 栈，证明缺陷
-        不是 mock 造出来的。"""
+        解码器可能先触及递归上限，也可能读到末尾才发现 JSON 截断。
+        两种解析错误都应映射为 zotero_bad_response。
+        """
 
         class _DeepJson(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
-                body = b"[" * 1500 + b"]" * 1500
+                body = b"[" * 1500 + b"]" * 1499
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -704,29 +702,20 @@ class ZoteroLocalApiNails(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    @unittest.skipIf(os.environ.get("CI") == "true", "递归极限行为平台相关")
     def test_json_recursion_error_degrades_to_409_never_500(self):
-        """R8#W1-1（红线「降级不 500」）：``json.loads`` 对 ≥1000 层嵌套抛
-        ``RecursionError``，**不是 ValueError 子类**——旧 ``except ValueError``
-        漏捕 → 三端点全 500（实测本树复现，见 docs/API_REFERENCE.md 的
-        never-500 契约）。这里把真实深度负载喂给**真实 ``_fetch_json`` 生产链**
-        （只换网络层），三端点必须是 409 + ``zotero_bad_response``。
+        """解析层必须把解码器抛出的 RecursionError 转成 ZoteroLocalError。
 
-        钉子的破坏即红形态（已实测）：删掉 ``_fetch_json`` 的
-        ``except RecursionError``，``_fetch_json`` 直接把 ``RecursionError``
-        抛给调用方——下面的「解析层直调」断言立刻红（端点仍是 409，只是改由
-        路由兜底接住，见 :meth:`test_route_level_backstop_catches_any_exception`）。"""
-        depth = 1500
-        deep = b"[" * depth + b"]" * depth
-        # ① 解析层直调：RecursionError 必须在这里就变成 ZoteroLocalError
-        #    （而不是冒泡到路由兜底——那只是最后一道闸，不是本条的修复点）
-        with mock.patch.object(zotero, "_OPENER", _PayloadOpener(deep)):
+        仅模拟 Zotero 模块的解码器与网络，避免依赖解释器的递归上限。直调
+        _fetch_json 能确认异常在解析层被处理，三条路由再验证 409 响应。
+        """
+        task = self._task()
+        decoder = mock.Mock(wraps=json)
+        decoder.loads.side_effect = RecursionError("JSON nesting limit exceeded")
+        with mock.patch.object(zotero, "_OPENER", _PayloadOpener(b"[]")), \
+                mock.patch.object(zotero, "json", decoder):
             with self.assertRaises(zotero.ZoteroLocalError) as ctx:
                 zotero._fetch_json("/api/users/0/collections")
-        self.assertEqual(ctx.exception.code, "zotero_bad_response")
-        # ② 端点层：三端点一律 409 + 同一 code
-        task = self._task()
-        with mock.patch.object(zotero, "_OPENER", _PayloadOpener(deep)):
+            self.assertEqual(ctx.exception.code, "zotero_bad_response")
             self._assert_guide(
                 self.client.post(f"/api/tasks/{task}/zotero-local/test",
                                  headers=self.auth()), "zotero_bad_response")
@@ -756,15 +745,6 @@ class ZoteroLocalApiNails(unittest.TestCase):
                 self.client.post(f"/api/tasks/{task}/zotero-local/import",
                                  json={"collection_keys": ["COLL001"]},
                                  headers=self.auth()), "zotero_bad_response")
-
-    @unittest.skipIf(os.environ.get("CI") == "true", "递归极限行为平台相关")
-    def test_recursion_error_is_not_value_error_premise(self):
-        """钉子前提自检：``RecursionError`` 确非 ValueError 子类（否则旧 except 已
-        兜住，上面的钉子就没有意义）。同时证明负载真的会触发 ``RecursionError``
-        而不是 ``ValueError``。"""
-        self.assertFalse(issubclass(RecursionError, ValueError))
-        with self.assertRaises(RecursionError):
-            json.loads("[" * 1500 + "]" * 1500)
 
     def test_deep_but_parseable_payload_is_depth_guarded(self):
         """R8#W1-1 的纵深防线：**能解析**的近阈值嵌套（实测 993 层可解析）不该被
@@ -914,6 +894,27 @@ class ZoteroLocalApiNails(unittest.TestCase):
                       json.loads(articles["ITEM0001"].to_dict()["raw_json"]),
                       "受保护管线的来源文件溯源必须生效")
 
+    def test_import_keeps_editors_and_translators_out_of_chapter_authors(self):
+        chapter = _item(
+            "ROLES001", "bookSection", title="Synthetic chapter on reading",
+            creators=(
+                {"creatorType": "editor", "name": "Book Editor"},
+                {"creatorType": "author", "name": "Chapter Writer"},
+                {"creatorType": "translator", "name": "Chapter Translator"},
+            ), date="2024")
+        task = self._task()
+        with mock.patch.object(zotero, "fetch_collections",
+                               return_value=[{"key": "ROLES", "name": "Creators"}]), \
+                mock.patch.object(zotero, "fetch_collection_items", return_value=[chapter]):
+            response = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                        json={"collection_keys": ["ROLES"]}, headers=self.auth())
+        self.assertEqual(response.status_code, 200, response.text)
+        article = self._articles(task)["ROLES001"]
+        self.assertEqual(article.authors, "Chapter Writer")
+        raw = json.loads(article.to_dict()["raw_json"])
+        self.assertEqual(raw["secondary_authors"], ["Book Editor"])
+        self.assertEqual(raw["subsidiary_authors"], ["Chapter Translator"])
+
     def test_reimport_is_idempotent_exact_dedup(self):
         """重导同一集合走精确去重：零新增行（去重管线白得）。"""
         task = self._task()
@@ -979,17 +980,65 @@ class ZoteroLocalApiNails(unittest.TestCase):
         self.assertEqual(after[manual_key].doi, "10.1000/example")
 
     def test_cross_collection_overlap_deduped(self):
-        """两集合含同一文献：单批导入只落一条（跨集合键去重先行）。"""
+        """两集合含同一文献：保留两个来源，规范题录只有一条。"""
         task = self._task()
-        with mock.patch.object(zotero, "_fetch_json", fake_fetch_json):
+        def same_item_fetch(path):
+            rows = fake_fetch_json(path)
+            if "/COLL002/items/top" in path:
+                rows = [FAKE_ITEMS["COLL001"][0] if r.get("key") == "ITEM0001" else r for r in rows]
+            return rows
+        with mock.patch.object(zotero, "_fetch_json", same_item_fetch):
             r = self.client.post(f"/api/tasks/{task}/zotero-local/import",
                                  json={"collection_keys": ["COLL001", "COLL002"]},
                                  headers=self.auth())
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
-        # COLL001 3 条 + COLL002 新增 1 条（ITEM0001 重叠、note 跳过）
+        # COLL001 3 条 + COLL002 2 条，ITEM0001 重叠、note 跳过。
         self.assertEqual(body["zotero"]["total_items"], 4)
+        self.assertEqual([c["items"] for c in body["zotero"]["collections"]], [3, 2])
         self.assertEqual(len(self._articles(task)), 4)
+
+        # The same item is a member of both collections; both source links
+        # must survive even though there is only one canonical article.
+        from contextlib import closing
+        from coscreen import review_workflow as wf
+        ctx = app.state.review_workflow.context(task, self.user)
+        with closing(wf.connect(ctx.owner_db)) as conn:
+            names = {row[0] for row in conn.execute(
+                "SELECT s.name FROM workflow_article_sources a "
+                "JOIN workflow_sources s ON s.id=a.source_id "
+                "WHERE a.zotero_key=?", ("ITEM0001",))}
+        self.assertEqual(len(names), 2, names)
+        role = self.client.put(f"/api/tasks/{task}/collaboration/business-role/{self.user['user_id']}",
+                               json={"business_role": "coder"}, headers=self.auth())
+        self.assertEqual(role.status_code, 200, role.text)
+        decision = self.client.post(f"/api/tasks/{task}/decisions", headers=self.auth(),
+                                    json={"zotero_key": "ITEM0001", "decision": "include"})
+        self.assertEqual(decision.status_code, 200, decision.text)
+        before = db_mod.get_decision(ctx.owner_db, "ITEM0001")
+        with mock.patch.object(zotero, "_fetch_json", same_item_fetch):
+            retry = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                     json={"collection_keys": ["COLL001", "COLL002"]},
+                                     headers=self.auth())
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(len(self._articles(task)), 4)
+        self.assertEqual(db_mod.get_decision(ctx.owner_db, "ITEM0001"), before)
+        with closing(wf.connect(ctx.owner_db)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM workflow_article_sources WHERE zotero_key=?",
+                ("ITEM0001",)).fetchone()[0], 2)
+
+    def test_overlapping_collections_count_toward_source_record_limit(self):
+        task = self._task()
+        with mock.patch.object(zotero, "_fetch_json", fake_fetch_json), \
+             mock.patch.object(zotero, "MAX_ITEMS_PER_IMPORT", 4), \
+             mock.patch.object(app.state.review_imports, "upload") as upload:
+            response = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                        json={"collection_keys": ["COLL001", "COLL002"]},
+                                        headers=self.auth())
+        self._assert_guide(response, "zotero_too_many_items")
+        upload.assert_not_called()
+        self.assertEqual(len(self._articles(task)), 0)
 
     def test_import_boundaries_are_graceful_4xx(self):
         """空集合/未知集合/超量集合/未登录/未知任务 → 4xx，绝不 500。"""
@@ -1043,6 +1092,23 @@ class ZoteroLocalApiNails(unittest.TestCase):
                     kwargs["json"] = body
                 r = getattr(client, method)(path, **kwargs)
                 self.assertEqual(r.status_code, 403, r.text)
+
+    def test_import_checks_write_permission_before_reading_zotero(self):
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}):
+            task = self._task()
+            member = auth_mod.create_user(
+                "synthetic-zotero-member@example.test", "Synthetic-Zotero-member")
+            invited = self.client.post(
+                f"/api/tasks/{task}/collaboration/invite",
+                json={"username": member["username"], "role": "coder"}, headers=self.auth())
+            self.assertEqual(invited.status_code, 201, invited.text)
+            token = auth_mod.create_access_token(member["id"], member["username"])
+            headers = {"Authorization": "Bearer " + token}
+            with mock.patch.object(zotero, "_fetch_json", side_effect=fake_fetch_json) as upstream:
+                denied = self.client.post(f"/api/tasks/{task}/zotero-local/import",
+                                          json={"collection_keys": ["COLL001"]}, headers=headers)
+            self.assertEqual(denied.status_code, 403, denied.text)
+            upstream.assert_not_called()
 
     def test_production_registration_passes_visibility_gate(self):
         """生产注册行必须注入 _task_visible_to（不传 = 门禁静默失效）。"""

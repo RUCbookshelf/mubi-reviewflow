@@ -77,7 +77,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -89,18 +89,23 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from coscreen import coding_evidence, coding_image_package
 from coscreen import fulltext as fulltext_mod
+from coscreen import review_package_exports as package_exports
+from coscreen import review_report_links as report_links_mod
 from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
 from coscreen.screening_arbitration import latest_decision_arbitration
+from custom_backend import search_package
 
 __all__ = [
     "MAX_ARCHIVE_EXPORT_BYTES",
     "MAX_PACKAGE_BYTES",
     "MAX_MEMBER_BYTES",
     "MAX_UNCOMPRESSED_BYTES",
+    "PACKAGE_READER_VERSION",
     "PACKAGE_SCHEMA",
     "PACKAGE_TEMP_TTL_SECONDS",
     "TaskPackageError",
@@ -111,6 +116,18 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PACKAGE_SCHEMA = "reviewflow.task-package/1"
+#: 本程序的任务包读取器版本（B4-P，裁定 D1-12）。1 = 只能安全读取单键
+#: ``review_reports`` 布局的筛选员库；2 = 额外能读取复合主键
+#: ``(study_id, zotero_key)`` 布局。旧版程序在复合布局库上
+#: ``INSERT … ON CONFLICT(zotero_key)`` 直接报错、``DELETE … WHERE
+#: zotero_key=?`` 会**静默删掉该报告在所有研究里的关联**（DESIGN-B3 §B.5
+#: 实测），故清单 ``min_reader`` 大于本常量的包必须在写入任何内容之前
+#: 结构化拒绝（409 ``package_requires_newer_reader``）。旧包（清单无该
+#: 字段）缺省按 1 照常接受。
+PACKAGE_READER_VERSION = 2
+
+PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
+PACKAGE_SCHEMA_V3 = "reviewflow.task-package/3"
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -302,7 +319,7 @@ _TASK_ID_KEY_RE = re.compile(r"^[^/\\\x00]{1,300}$")
 _ARCHIVE_NAME_RE = re.compile(r"^[^/\\\x00]{1,255}\.pdf$")
 _MEMBER_NAME_RE = re.compile(
     r"^(?:manifest\.json|task\.sanitized\.json|collaboration\.db|"
-    r"import-history\.sqlite3|db/[A-Za-z0-9._-]{1,100}\.db|"
+    r"import-history\.sqlite3|search/(?:search_strategies\.sqlite3|living_review\.json(?:\.bak)?)|db/[A-Za-z0-9._-]{1,100}\.db|"
     r"fulltext/[^/\\\x00]{1,255})$"
 )
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
@@ -345,6 +362,7 @@ class ArchiveExportIn(BaseModel):
 class PackageExportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_pdfs: bool = True
+    include_search: bool = True
 
 
 def _error(exc: TaskPackageError) -> HTTPException:
@@ -603,17 +621,8 @@ def _safe_fulltext_path(info: Any, data_dir: str | Path, raw: str, db_file: Path
     :func:`_fulltext_allowed_roots`）——被篡改/恶意导入的库行不能把任意
     本机文件读进导出包。
     """
-    resolved = tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir)
-    if resolved is None:
-        return None
-    actual = Path(resolved).resolve()
-    for root in _fulltext_allowed_roots(info):
-        try:
-            actual.relative_to(root)
-            return actual
-        except ValueError:
-            continue
-    return None
+    return tasks_mod.resolve_fulltext_raw(raw, db_file, data_dir=data_dir,
+                                          allowed_roots=tuple(_fulltext_allowed_roots(info)))
 
 
 def _fulltext_entries(info: Any, data_dir: str | Path) -> dict[str, dict[str, Any]]:
@@ -707,7 +716,8 @@ def _zip_info(arcname: str) -> zipfile.ZipInfo:
 
 
 def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
-                     *, allowed_roots: Iterable[Path]) -> tuple[str, int]:
+                     *, allowed_roots: Iterable[Path],
+                     expected_size: int | None = None) -> tuple[str, int]:
     """把**已校验且位于允许根内**的磁盘文件流式写入 zip，返回 (sha256, size)。"""
     actual = Path(path).resolve()
     allowed = False
@@ -727,6 +737,9 @@ def _add_file_to_zip(archive: zipfile.ZipFile, arcname: str, path: Path,
         while chunk := source.read(_CHUNK):
             digest.update(chunk)
             size += len(chunk)
+            if expected_size is not None and size > expected_size:
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": arcname, "reason": "coding_image_changed"})
             target.write(chunk)
     return digest.hexdigest(), size
 
@@ -892,10 +905,13 @@ def _relativize_snapshot_fulltexts(snapshot: Path, info: Any, data_dir: str | Pa
 
 
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
-                             workdir: Path) -> dict[str, Any]:
+                             workdir: Path, include_search: bool,
+                             snapshot_lock: AbstractContextManager[Any]) -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
+    # Monitoring is a deployment action, not portable task research data.
+    task_payload.pop("living_review_auto", None)
     task_bytes = _json_bytes(task_payload)
     task_path = _contained(workdir, "task.sanitized.json")
     task_path.write_bytes(task_bytes)
@@ -903,29 +919,95 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                     "size": len(task_bytes)})
 
     task_roots = [Path(info.dir).resolve()]
-    for db_file in info.db_files:
-        source_slug = db_file.stem
-        snapshot = _snapshot_sqlite(
-            db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
-        # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
-        # 尺寸在改写后重读）。
-        _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
-        sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+    search_members = []
+    backup_status = "not_required"
+    if include_search:
+        search_snapshot = None
+        search_backup = None
+        search_db = Path(info.dir) / "search_strategies.sqlite3"
+        if search_db.is_file():
+            search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
+            if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
+            try:
+                search_package.validate_database(search_snapshot, _strict_search_json)
+            except ValueError as exc:
+                raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
+            sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
+            search_members.append(search_package.DB_MEMBER)
+        for filename, arcname in (("living_review.json", search_package.STATE_MEMBER),
+                                  ("living_review.json.bak", search_package.BACKUP_MEMBER)):
+            source = Path(info.dir) / filename
+            if source.is_file():
+                if source.is_symlink() or source.resolve().parent != Path(info.dir).resolve():
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": "path_outside_task"})
+                with source.open("rb") as handle:
+                    raw = handle.read(search_package.MAX_STATE_BYTES + 1)
+                try:
+                    search_package.validate_state(raw, _strict_search_json)
+                except ValueError as exc:
+                    raise TaskPackageError("package_member_invalid", params={"member": arcname, "reason": str(exc)}) from exc
+                staged = _contained(workdir, "search-state", filename)
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(raw)
+                if arcname == search_package.BACKUP_MEMBER:
+                    search_backup = raw
+                sources.append({"arcname": arcname, "path": staged, "size": len(raw)})
+                search_members.append(arcname)
+        try:
+            backup_status = search_package.backup_status(search_snapshot, search_backup)
+        except ValueError as exc:
+            raise TaskPackageError("package_member_invalid", params={"member": search_package.BACKUP_MEMBER, "reason": str(exc)}) from exc
+    # Team workflow writes can span several databases. Keep their copies under
+    # the same task lock and release it before collecting PDFs or building the ZIP.
+    member_snapshots: list[tuple[Path, dict[str, Any]]] = []
+    with snapshot_lock:
+        for db_file in info.db_files:
+            source_slug = db_file.stem
+            snapshot = _snapshot_sqlite(
+                db_file, workdir, f"{source_slug}.db", allowed_roots=task_roots)
+            # 终审 #43：db 成员的 fulltexts.path 相对化（快照内零源机器绝对路径；
+            # 尺寸在改写后重读）。
+            _relativize_snapshot_fulltexts(snapshot, info, data_dir, db_file)
+            sources.append({"arcname": f"db/{source_slug}.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
+            member_snapshots.append((db_file, sources[-1]))
 
-    collab = _collaboration_store(info)
-    if collab.is_file():
-        snapshot = _snapshot_sqlite(
-            collab, workdir, "collaboration.db", allowed_roots=task_roots)
-        sources.append({"arcname": "collaboration.db", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        collab = _collaboration_store(info)
+        if collab.is_file():
+            snapshot = _snapshot_sqlite(
+                collab, workdir, "collaboration.db", allowed_roots=task_roots)
+            sources.append({"arcname": "collaboration.db", "path": snapshot,
+                            "size": snapshot.stat().st_size})
 
-    history = info.dir / "import_history.sqlite3"
-    if history.is_file():
-        snapshot = _snapshot_sqlite(
-            history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
-        sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
-                        "size": snapshot.stat().st_size})
+        history = info.dir / "import_history.sqlite3"
+        if history.is_file():
+            snapshot = _snapshot_sqlite(
+                history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
+            sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
+                            "size": snapshot.stat().st_size})
+
+    coding_image_count = 0
+    coding_images_missing = 0
+    for live_db, db_source in member_snapshots:
+        try:
+            image_sources, missing = coding_image_package.collect_images(db_source["path"], live_db)
+            coding_image_package.strip_local_coding_state(db_source["path"])
+            from coscreen.personal_catalog import strip_from_package_snapshot
+            strip_from_package_snapshot(db_source["path"])
+            db_source["size"] = db_source["path"].stat().st_size
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            raise TaskPackageError("package_member_invalid", params={
+                "member": f"db/{live_db.name}",
+                "reason": str(exc) if isinstance(exc, ValueError) else "coding_image_unreadable",
+            }) from exc
+        for image in image_sources:
+            sources.append({
+                "arcname": image.member, "path": image.path, "size": image.size,
+                "image_sha256": image.digest,
+            })
+        coding_image_count += len(image_sources)
+        coding_images_missing += missing
 
     pdf_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -950,10 +1032,21 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         "sources": sources,
         "task_payload": task_payload,
         "redacted_fields": redacted,
+        "search_members": search_members,
+        "search_backup": backup_status,
+        "coding_images": {"count": coding_image_count, "skipped": coding_images_missing},
         "fulltexts": pdf_entries,
         "skipped_fulltexts": skipped,
         "total_bytes": sum(item["size"] for item in sources),
     }
+
+
+def _schema_and_features(collected: Mapping[str, Any]) -> tuple[str, list[str]]:
+    features = [search_package.FEATURE] if collected["search_members"] else []
+    images = collected["coding_images"]
+    if images["count"] or images["skipped"]:
+        return PACKAGE_SCHEMA_V3, [*features, coding_image_package.FEATURE]
+    return (PACKAGE_SCHEMA_V2 if features else PACKAGE_SCHEMA), features
 
 
 def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPackageError:
@@ -965,14 +1058,207 @@ def _package_limit_error(total: int, pdf_bytes: int, pdf_count: int) -> TaskPack
     })
 
 
+def _sqlite_master_has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,)).fetchone() is not None
+
+
+def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
+    """对筛选员库快照**只读**判定布局与迁移版本（B4-P）。
+
+    返回 ``(review_reports_layout, workflow_migrations)``。表不存在按
+    ``absent``（:func:`coscreen.review_report_links.layout` 对缺表回
+    ``single``，这里按清单口径区分）；无版本表的库迁移版本如实给
+    ``None``（未知，不编 0）。全程 ``mode=ro`` 连接，不触发任何写入
+    或惰性升级。
+    """
+    with closing(_open_read_only(snapshot)) as conn:
+        has_reports = _sqlite_master_has_table(conn, "review_reports")
+        layout = report_links_mod.layout(conn) if has_reports else "absent"
+        if _sqlite_master_has_table(conn, "workflow_migrations"):
+            try:
+                versions = sorted(int(row[0]) for row in conn.execute(
+                    "SELECT version FROM workflow_migrations").fetchall())
+            except (TypeError, ValueError):
+                # D1-63：损坏/伪造库可能存非整数版本号（TEXT/NULL/BLOB），
+                # 无法确信整个列表 → 该成员如实按「未知」报 null（与缺表
+                # 同口径），绝不 500。
+                versions = None
+        else:
+            versions = None
+    return layout, versions
+
+
+def _package_owner_slug(info: Any) -> str | None:
+    """属主筛选员库的成员 slug（``db/<slug>.db`` 的 ``<slug>``）。
+
+    团队任务取协作库 owner；legacy 单人任务取唯一筛选员/唯一库。
+    无法唯一判定时 ``None``（originals_state 如实报 ``null``）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except task_collaboration.CollaborationStoreCorruptError as exc:
+        raise TaskPackageError("storage_corrupt", status=409) from exc
+    except task_collaboration.OwnerUnavailableError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    if owner is not None:
+        return tasks_mod.slugify_screener(str(owner["owner_username"]))
+    screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+    if len(screeners) == 1:
+        return tasks_mod.slugify_screener(screeners[0])
+    slugs = sorted(Path(path).stem for path in (info.db_files or []))
+    if len(slugs) == 1:
+        return slugs[0]
+    return None
+
+
+#: ``workflow_import_file_meta.archive_state`` 的已知取值（B2 命令链）；
+#: 未列出的取值只进 ``total``（如实计数，不擅自归类）。
+_ORIGINALS_STATES = ("available", "missing", "cleanup_pending", "removed")
+
+
+def _package_originals_state(info: Any, snapshots: Mapping[str, Path]
+                             ) -> dict[str, int] | None:
+    """属主库 ``workflow_import_file_meta.archive_state`` 计数。
+
+    表不存在 = 未知 = ``None``（不伪 0）；属主库不在包内或无法唯一判定
+    属主时同样 ``None``。
+    """
+    slug = _package_owner_slug(info)
+    if slug is None or f"db/{slug}.db" not in snapshots:
+        return None
+    try:
+        with closing(_open_read_only(Path(snapshots[f"db/{slug}.db"]))) as conn:
+            if not _sqlite_master_has_table(conn, "workflow_import_file_meta"):
+                return None
+            rows = conn.execute(
+                "SELECT archive_state, COUNT(*) FROM workflow_import_file_meta"
+                " GROUP BY archive_state").fetchall()
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    counts = {name: 0 for name in _ORIGINALS_STATES}
+    total = 0
+    for state, count in rows:
+        total += int(count)
+        name = str(state)
+        if name in counts:
+            counts[name] = int(count)
+    counts["total"] = total
+    return counts
+
+
+def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str, Any]:
+    """清单附加字段（B4-P，裁定 D1-12）：数据版本、逐库布局与冻结快照集合。
+
+    ``data_version``/``min_reader``：包内任一筛选员库成员（``db/*.db``）
+    的 ``review_reports`` 为复合布局 → 2，否则 1。判据全部对收集阶段
+    的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出走同一
+    函数，保证两边逐字段一致。
+
+    ``snapshot_ids``（B4b-1）：导出时任务里**已冻结**的 PRISMA 快照，按模式
+    分组（``{mode: [snapshot_id, …]}``，无快照 → 空字典）。只读收集阶段的
+    属主库快照：包内携带的就是那一刻的库，清单里的快照集合因此与包内数据
+    同源。读障碍 → 503 ``storage_unavailable``（不把「读不到」写成「无快照」）。
+    """
+    snapshots = {source["arcname"]: Path(source["path"])
+                 for source in collected["sources"]
+                 if str(source["arcname"]).startswith("db/")}
+    schema_versions: list[dict[str, Any]] = []
+    data_version = 1
+    owner_slug = _package_owner_slug(info)
+    snapshot_ids: dict[str, list[str]] = {}
+    for arcname in sorted(snapshots):
+        try:
+            layout, versions = _db_member_version(snapshots[arcname])
+        except sqlite3.DatabaseError as exc:
+            raise TaskPackageError("storage_unavailable", status=503) from exc
+        schema_versions.append({
+            "member": arcname,
+            "review_reports_layout": layout,
+            "workflow_migrations": versions,
+        })
+        if layout == "composite":
+            data_version = 2
+        if owner_slug is not None and arcname == f"db/{owner_slug}.db":
+            try:
+                snapshot_ids = package_exports.frozen_snapshot_ids(
+                    snapshots[arcname])
+            except sqlite3.DatabaseError as exc:
+                raise TaskPackageError("storage_unavailable", status=503) from exc
+    try:
+        originals_state = _package_originals_state(info, snapshots)
+    except sqlite3.DatabaseError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    return {
+        "data_version": data_version,
+        "min_reader": data_version,
+        "schema_versions": schema_versions,
+        "originals_state": originals_state,
+        "snapshot_ids": snapshot_ids,
+    }
+
+
+def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
+    """迁移 18：把最近一次导出的清单口径与快照集合记一行（失败仅日志）。
+
+    包已生成且即将发出，记录是审计线索不是导出前置条件：**环境读不到**
+    （``sqlite3.Error`` / ``OSError`` / 属主解析失败的那两类具名异常）只写
+    warning，绝不改变响应（导出行为与 B4-P 逐字一致）；编程错误不在此列——
+    以 500 暴露，不吞成「已跳过记录」（B4b-1 整改 R1 第 4 条）。
+    """
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except (task_collaboration.OwnerUnavailableError, OSError) as exc:
+        # 属主暂时读不到（锁忙/协作库损坏）：记录跳过，导出不受影响。
+        logger.warning("任务包导出记录：属主解析失败（%s: %s，跳过记录）：%r",
+                       type(exc).__name__, exc, exc)
+        return
+    slug = None
+    if owner is not None:
+        slug = tasks_mod.slugify_screener(str(owner["owner_username"]))
+    else:
+        screeners = [str(name) for name in (getattr(info, "screeners", None) or [])]
+        if len(screeners) == 1:
+            slug = tasks_mod.slugify_screener(screeners[0])
+        else:
+            slugs = sorted(Path(path).stem for path in (info.db_files or []))
+            if len(slugs) == 1:
+                slug = slugs[0]
+    if slug is None:
+        logger.warning("任务包导出记录：无法唯一判定属主库，跳过记录")
+        return
+    owner_db = Path(info.dir) / f"{slug}.db"
+    try:
+        package_exports.migrate(owner_db)
+        package_exports.record_export(
+            owner_db, package_schema=PACKAGE_SCHEMA,
+            data_version=int(summary.get("data_version") or 1),
+            min_reader=int(summary.get("min_reader") or 1),
+            snapshot_ids=summary.get("snapshot_ids") or {})
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        # 环境读不到：记录跳过，导出照常。``ValueError`` 覆盖「版本表存了非
+        # 整数版本号」这一类**数据损坏**（D1-63 已裁定按未知处理、不 500）；
+        # 编程错误（TypeError/AttributeError 等）不在此列，照常 500。
+        logger.warning("任务包导出记录写入失败（%s: %s，仅记日志）：%r",
+                       type(exc).__name__, exc, exc)
+
+
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
-                       workdir: Path) -> tuple[Path, dict[str, Any]]:
+                       workdir: Path, include_search: bool,
+                       snapshot_lock: AbstractContextManager[Any]) -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
-    collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+    collected = _collect_package_sources(
+        info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
         raise _package_limit_error(collected["total_bytes"], pdf_bytes,
                                    len(collected["fulltexts"]))
+    if len(collected["sources"]) + 1 > MAX_MEMBERS:
+        raise TaskPackageError("package_member_invalid", params={"reason": "too_many_members"})
 
     allowed_roots = [workdir.resolve()] + _fulltext_allowed_roots(info)
     members: list[dict[str, Any]] = []
@@ -981,8 +1267,14 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                          compresslevel=6) as archive:
         written_total = 0
         for source in collected["sources"]:
+            image_digest = source.get("image_sha256")
+            permitted_roots = [source["path"].parent] if image_digest else allowed_roots
             digest, size = _add_file_to_zip(
-                archive, source["arcname"], source["path"], allowed_roots=allowed_roots)
+                archive, source["arcname"], source["path"], allowed_roots=permitted_roots,
+                expected_size=source["size"] if image_digest else None)
+            if image_digest and (digest != image_digest or size != source["size"]):
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": source["arcname"], "reason": "coding_image_changed"})
             members.append({"path": source["arcname"], "sha256": digest, "size": size})
             written_total += size
             # review67 L-30：流中总量复核（对齐归档导出终审 #44 的闸）——
@@ -994,15 +1286,22 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 raise _package_limit_error(written_total, pdf_bytes,
                                            len(collected["fulltexts"]))
         member_hash = {member["path"]: member["sha256"] for member in members}
+        # B4-P（D1-12）：对收集阶段的快照只读判定（见 _package_version_fields）。
+        versioning = _package_version_fields(info, collected)
         manifest = {
-            "schema": PACKAGE_SCHEMA,
+            "schema": schema,
             "created_at": _utc_now(),
             "source_task": {
                 "task_id": info.task_id,
                 "display_name": info.display_name,
                 "screeners": list(info.screeners),
             },
-            "options": {"include_pdfs": bool(include_pdfs)},
+            "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
+            "data_version": versioning["data_version"],
+            "min_reader": versioning["min_reader"],
+            "snapshot_ids": versioning["snapshot_ids"],
+            "schema_versions": versioning["schema_versions"],
+            "originals_state": versioning["originals_state"],
             "members": members,
             "slug_map": {},
             "fulltexts": [
@@ -1039,31 +1338,60 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                 "total_bytes": written_total,
             },
         }
+        if features:
+            manifest["features"] = features
+        if search_package.FEATURE in features:
+            manifest["search_backup"] = collected["search_backup"]
+        if schema == PACKAGE_SCHEMA_V3:
+            manifest["coding_images"] = collected["coding_images"]
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
-    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total}
+    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total,
+                      "snapshot_ids": manifest.get("snapshot_ids") or {},
+                      "data_version": manifest["data_version"],
+                      "min_reader": manifest["min_reader"]}
 
 
-def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
+def _archive_inventory(info: Any, data_dir: str | Path) -> dict[str, Any]:
+    items, _, _ = _archive_candidates(info, data_dir, "all")
+    size = sum(item["path"].stat().st_size for item in items)
+    return {
+        "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
+        "bytes": size,
+        "over_limit": size > MAX_ARCHIVE_EXPORT_BYTES,
+    }
+
+
+def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
+                       include_search: bool, snapshot_lock: AbstractContextManager[Any],
                        ) -> dict[str, Any]:
     """导出前体检：不生成 zip，只算成员与体积（SQLite 快照落临时目录后删除）。"""
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
-        collected = _collect_package_sources(info, data_dir, include_pdfs, workdir)
+        collected = _collect_package_sources(
+            info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+        versioning = _package_version_fields(info, collected)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+    schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     total = collected["total_bytes"]
+    over_members = len(collected["sources"]) + 1 > MAX_MEMBERS
     # 终审 #44：归档导出上限的预检提前提示（archive-export 只打 PDF，scope=all
     # 的全文量是任意 scope 的上界；导出/体检共用 _archive_candidates 的同一计数）。
-    archive_items, _archive_skipped, _archive_reasons = _archive_candidates(
-        info, data_dir, "all")
-    archive_bytes = sum(item["path"].stat().st_size for item in archive_items)
     return {
-        "schema": PACKAGE_SCHEMA,
+        "schema": schema,
+        "features": features,
+        "search_backup": collected["search_backup"],
+        "coding_images": collected["coding_images"],
         "source_task": {"task_id": info.task_id, "display_name": info.display_name,
                         "screeners": list(info.screeners)},
-        "options": {"include_pdfs": bool(include_pdfs)},
+        "options": {"include_pdfs": bool(include_pdfs), "include_search": bool(include_search)},
+        "data_version": versioning["data_version"],
+        "min_reader": versioning["min_reader"],
+        "snapshot_ids": versioning["snapshot_ids"],
+        "schema_versions": versioning["schema_versions"],
+        "originals_state": versioning["originals_state"],
         "members": [
             {"path": source["arcname"], "size": source["size"]}
             for source in collected["sources"]
@@ -1077,13 +1405,12 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
         "slug_map": {},
         "total_bytes": total,
         "limit_bytes": MAX_PACKAGE_BYTES,
-        "over_limit": total > MAX_PACKAGE_BYTES,
-        "suggest_exclude_pdfs": total > MAX_PACKAGE_BYTES and include_pdfs,
-        "archive_export": {
-            "limit_bytes": MAX_ARCHIVE_EXPORT_BYTES,
-            "bytes": archive_bytes,
-            "over_limit": archive_bytes > MAX_ARCHIVE_EXPORT_BYTES,
-        },
+        "over_limit": total > MAX_PACKAGE_BYTES or over_members,
+        "members_over_limit": over_members,
+        "member_limit": MAX_MEMBERS,
+        "suggest_exclude_pdfs": include_pdfs and (total > MAX_PACKAGE_BYTES or (
+            over_members and len(collected["sources"]) + 1 - len(collected["fulltexts"]) <= MAX_MEMBERS)),
+        "archive_export": _archive_inventory(info, data_dir),
         "redacted_fields": collected["redacted_fields"],
     }
 
@@ -1092,9 +1419,23 @@ def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool
 # 导入包校验
 # ---------------------------------------------------------------------------
 
-def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable") -> Any:
+def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable",
+                 unique_keys: bool = False) -> Any:
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(_value):
+        raise ValueError("non-finite JSON number")
+
     try:
-        return json.loads(raw.decode("utf-8"))
+        options = ({"object_pairs_hook": unique_object, "parse_constant": reject_constant}
+                   if unique_keys else {})
+        return json.loads(raw.decode("utf-8"), **options)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         # 终审 #40：深嵌套 JSON（约 400KB 即可，远小于 8MB 上限）此前让
         # RecursionError（非 ValueError 子类）穿透 → 500；一并折进同一个
@@ -1102,8 +1443,18 @@ def _strict_json(raw: bytes, *, reason: str = "manifest_unreadable") -> Any:
         raise TaskPackageError("package_invalid", params={"reason": reason}) from exc
 
 
+def _strict_search_json(value: bytes | str) -> Any:
+    try:
+        raw = value.encode("utf-8") if isinstance(value, str) else value
+    except UnicodeEncodeError as exc:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_invalid"}) from exc
+    if len(raw) > search_package.MAX_STATE_BYTES:
+        raise TaskPackageError("package_invalid", params={"reason": "search_state_too_large"})
+    return _strict_json(raw, reason="search_state_invalid", unique_keys=True)
+
+
 def _validate_member_name(name: str) -> None:
-    if not name or not _MEMBER_NAME_RE.match(name):
+    if not name or not (_MEMBER_NAME_RE.fullmatch(name) or coding_image_package.MEMBER_RE.fullmatch(name)):
         raise TaskPackageError("package_invalid", params={"reason": "member_name_invalid"})
     pure = PurePosixPath(name)
     if pure.is_absolute() or ".." in pure.parts or "\\" in name or "\x00" in name:
@@ -1122,6 +1473,10 @@ def _check_member_declared(info: zipfile.ZipInfo) -> None:
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and info.file_size > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if info.file_size > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1135,6 +1490,10 @@ def _check_member_actual(info: zipfile.ZipInfo, size_so_far: int,
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
+    if (info.filename.startswith("coding-images/")
+            and size_so_far > coding_image_package.MAX_BYTES):
+        raise TaskPackageError("package_invalid", params={
+            "reason": "coding_image_too_large", "member": info.filename})
     if size_so_far > max(1, info.compress_size) * MAX_COMPRESSION_RATIO:
         raise TaskPackageError("package_invalid",
                                params={"reason": "compression_ratio",
@@ -1195,6 +1554,61 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _manifest_version_field(manifest: dict[str, Any], field: str) -> int:
+    """清单版本整数字段（``min_reader``/``data_version``，B4-P）。
+
+    旧包（无该字段）缺省按 1；布尔值是 ``int`` 子类、浮点非整数、小于 1
+    均按既有结构化 400 口径（``package_invalid{manifest_field_invalid}``）
+    拒绝，绝不 500。
+    """
+    value = manifest.get(field, 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise TaskPackageError("package_invalid", params={
+            "reason": "manifest_field_invalid", "field": field})
+    return value
+
+def _validate_coding_image_members(
+    archive: zipfile.ZipFile, db_members: list[str],
+    expected: dict[str, dict[str, Any]], summary: Any,
+) -> dict[str, list[tuple[int, str]]]:
+    """Validate library references before preview and commit use the package."""
+    count = 0
+    skipped = 0
+    bindings_by_db: dict[str, list[tuple[int, str]]] = {}
+    image_members = {name for name in expected if coding_image_package.MEMBER_RE.fullmatch(name)}
+    for name in db_members:
+        with tempfile.TemporaryDirectory(prefix="rf-package-preflight-") as directory:
+            db = _extract_member(archive, name, Path(directory), "image-source.db")
+            try:
+                bindings, missing = coding_image_package.image_bindings(
+                    db, PurePosixPath(name).stem, expected)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": name, "reason": "coding_image_binding_invalid"}) from exc
+        if bindings:
+            bindings_by_db[name] = bindings
+        for _, image_member in bindings:
+            if image_member not in image_members:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_binding_invalid"})
+            image_members.remove(image_member)
+            payload = _read_member_bounded(
+                archive, archive.getinfo(image_member), coding_image_package.MAX_BYTES,
+                reason="coding_image_too_large")
+            try:
+                coding_image_package.validate_member_content(payload, image_member)
+            except ValueError as exc:
+                raise TaskPackageError("package_invalid", params={
+                    "member": image_member, "reason": "coding_image_content_invalid"}) from exc
+        count += len(bindings)
+        skipped += missing
+    if (image_members or not isinstance(summary, dict)
+            or type(summary.get("count")) is not int or type(summary.get("skipped")) is not int
+            or summary != {"count": count, "skipped": skipped} or not (count or skipped)):
+        raise TaskPackageError("package_invalid", params={"reason": "coding_image_binding_invalid"})
+    return bindings_by_db
+
+
 def validate_import_package(path: str | Path, *, package_sha256: str | None = None
                             ) -> dict[str, Any]:
     """校验整包并返回解析结果；任何不一致抛 :class:`TaskPackageError`。"""
@@ -1246,8 +1660,40 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         # 必须有界读取（伪造 central directory 谎报小尺寸不能换整块入内存）。
         manifest = _strict_json(_read_member_bounded(
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
-        if not isinstance(manifest, dict) or manifest.get("schema") != PACKAGE_SCHEMA:
+        if not isinstance(manifest, dict) or manifest.get("schema") not in (
+                PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        features = manifest.get("features", [])
+        includes_search = bool(set(names) & search_package.MEMBERS)
+        includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3
+        if not includes_images and any(coding_image_package.MEMBER_RE.fullmatch(name) for name in names):
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        if manifest["schema"] == PACKAGE_SCHEMA:
+            if includes_search:
+                raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        elif manifest["schema"] == PACKAGE_SCHEMA_V2 and features != [search_package.FEATURE]:
+            raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+        elif includes_images:
+            expected_features = [search_package.FEATURE] if includes_search else []
+            if features != [*expected_features, coding_image_package.FEATURE]:
+                raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
+
+        # B4-P（D1-12）：清单声明的数据版本与最低读取器在 schema 校验之后、
+        # 任何成员摘要/落盘之前校验。旧读取器打开复合布局库会静默删掉该
+        # 报告在所有研究里的关联（DESIGN-B3 §B.5），过新的包必须在这里
+        # 结构化 409 拒绝（预检与导入两个入口共用本函数，口径唯一）。
+        min_reader = _manifest_version_field(manifest, "min_reader")
+        data_version = _manifest_version_field(manifest, "data_version")
+        # D1-64（裁定定稿，纯 max 语义）：有效最低读取器 =
+        # max(min_reader 缺省 1, data_version 缺省 1)，不超过当前读取器
+        # 版本即接受（读取器够新却报「需要更新的读取器」是错误提示）。
+        # 两字段皆缺的旧包 → 均按 1，照常接受；省略声明的形态不可能由
+        # 本程序导出产生，不另设拒绝规则。
+        min_reader = max(min_reader, data_version)
+        if min_reader > PACKAGE_READER_VERSION:
+            raise TaskPackageError("package_requires_newer_reader", status=409,
+                                   params={"min_reader": min_reader,
+                                           "reader_version": PACKAGE_READER_VERSION})
 
         listed = manifest.get("members")
         if not isinstance(listed, list):
@@ -1269,6 +1715,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         actual = set(names) - {"manifest.json"}
         if set(expected) != actual:
             raise TaskPackageError("package_invalid", params={"reason": "member_set_mismatch"})
+        if manifest["schema"] == PACKAGE_SCHEMA_V2 and not actual.intersection(search_package.MEMBERS):
+            raise TaskPackageError("package_invalid", params={"reason": "search_state_missing"})
 
         actual_total = 0
         for name, declared in expected.items():
@@ -1279,6 +1727,32 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if size != declared["size"] or digest != declared["sha256"]:
                 raise TaskPackageError("package_checksum_mismatch", status=409,
                                        params={"member": name})
+
+        search_backup = None
+        for name in (search_package.STATE_MEMBER, search_package.BACKUP_MEMBER):
+            if name in actual:
+                try:
+                    search_raw = _read_member_bounded(archive, archive.getinfo(name), search_package.MAX_STATE_BYTES, reason="search_state_too_large")
+                    search_package.validate_state(search_raw, _strict_search_json)
+                    if name == search_package.BACKUP_MEMBER:
+                        search_backup = search_raw
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": name}) from exc
+        search_backup_status = "available" if search_backup is not None else "not_required"
+        if search_package.DB_MEMBER in actual:
+            search_dir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
+            try:
+                search_file = _extract_member(archive, search_package.DB_MEMBER, search_dir, "search.sqlite3")
+                try:
+                    search_package.validate_database(search_file, _strict_search_json)
+                    search_backup_status = search_package.backup_status(search_file, search_backup)
+                except ValueError as exc:
+                    raise TaskPackageError("package_invalid", params={"reason": str(exc), "member": search_package.DB_MEMBER}) from exc
+            finally:
+                shutil.rmtree(search_dir, ignore_errors=True)
+        if (manifest["schema"] == PACKAGE_SCHEMA_V2 or includes_search) \
+                and manifest.get("search_backup") != search_backup_status:
+            raise TaskPackageError("package_invalid", params={"reason": "search_backup_status_invalid"})
 
         # 终审 #41：task.sanitized.json 独立上限（曾无上限整读，preflight 阶段
         # 128MiB 声明即整块入内存）；有界流式读取。
@@ -1319,6 +1793,9 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             if header != b"SQLite format 3\x00":
                 raise TaskPackageError("package_invalid", params={
                     "reason": "member_not_sqlite", "member": name})
+        image_summary = manifest.get("coding_images") if includes_images else {"count": 0, "skipped": 0}
+        image_bindings = (_validate_coding_image_members(archive, db_members, expected, image_summary)
+                          if includes_images else {})
 
         # 2.1.5-sec29（发现 3）：协作库改绑前置条件在预检层即成立——改绑会
         # 失败/可被绕过的包，导入侧将被结构化拒绝，预检不得放行（不假 200）。
@@ -1381,6 +1858,9 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             {"path": name, "size": expected[name]["size"]}
             for name in sorted(expected)
         ],
+        "search_backup": search_backup_status,
+        "coding_images": image_summary,
+        "coding_image_bindings": image_bindings,
         "fulltexts": fulltexts,
         "skipped_fulltexts": skipped,
         "total_bytes": path.stat().st_size,
@@ -1542,22 +2022,90 @@ _COLLABORATION_REWRITE_TABLES = ("collaboration_task",
 _COLLABORATION_LAZY_CREATE_TABLE = "collaboration_member_settings"
 _COLLABORATION_TASK_COLUMNS = frozenset({
     "singleton", "task_id", "owner_user_id", "owner_username"})
-#: 产品自身协作库中**唯一**合法的触发器形状（sec29b-W1 全库盘点实测）：
-#: 仲裁快照的 append-only 守卫（screening_arbitration._ARBITRATION_SCHEMA，
-#: 存进协作库）。键 = (trigger 名, 目标表)，值 = sqlite_master 中应逐字
-#: 一致的 CREATE 文本（空白归一比较）——同名异表/同名异体（改写触发器体
-#: 注入 grants 等）一律按敌意拒绝；能逐字复刻的触发器语义与产品自有的
-#: 等价（RAISE(ABORT) 守卫），无注入面。产品协作库从不创建任何视图。
+#: 产品自身协作库中合法的触发器形状（精确复刻）：
+#:
+#: 1. 仲裁快照的 append-only 守卫（screening_arbitration._ARBITRATION_SCHEMA，
+#:    存进协作库）；
+#: 2. P14 团队流三件（F2 registry/F1 facts/P07 receipts）在 collab 上的 9 个
+#:    产品触发器（P18 create/rebind/管理 hook 经 ``prepare_team_protocol_storage``
+#:    安装）+ task_collaboration 自身的 business_role_events append-only 两守卫
+#:    （set_business_role 安装；修轮实测共 11 个非仲裁触发器）。修轮前白名单
+#:    只有第 1 组 → 自家导出的任务包导入即 400 package_invalid、带历史分支
+#:    结构性不可达——run1 复审 D-1。
+#: 3. 独立编码、共识及冻结的八个 append-only 守卫（coding_consensus._SCHEMA）。
+#:
+#: 键 = (trigger 名, 目标表)，值 = sqlite_master 中应逐字一致的 CREATE 文本
+#: （空白归一比较；registry 族的 ``main.`` 限定符按 sqlite_master 实存形态
+#: 剥离后比对）——同名异表/同名异体（改写触发器体注入 grants 等）一律按
+#: 敌意拒绝；能逐字复刻的触发器语义与产品自有的等价（RAISE(ABORT) 守卫），
+#: 无注入面。产品协作库从不创建任何视图。9 条团队流文本由真实
+#: ``prepare_team_protocol_storage`` 产物逐字导出钉死（records/
+#: gen_trigger_whitelist.txt）——产品 DDL 变更时本表需随版本同步。
+_TEAM_FLOW_TRIGGER_REPLICAS = {
+    # The coding/consensus store creates these append-only guards on its first
+    # write. Older packages may have none; present triggers must match exactly.
+    ('coding_rater_records_no_update', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_update BEFORE UPDATE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_rater_records_no_delete', 'coding_rater_records'):
+        "CREATE TRIGGER coding_rater_records_no_delete BEFORE DELETE ON coding_rater_records BEGIN SELECT RAISE(ABORT, 'rater records are append-only'); END",
+    ('coding_consensus_records_no_update', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_update BEFORE UPDATE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_records_no_delete', 'coding_consensus_records'):
+        "CREATE TRIGGER coding_consensus_records_no_delete BEFORE DELETE ON coding_consensus_records BEGIN SELECT RAISE(ABORT, 'consensus records are append-only'); END",
+    ('coding_consensus_sources_no_update', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_update BEFORE UPDATE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_consensus_sources_no_delete', 'coding_consensus_sources'):
+        "CREATE TRIGGER coding_consensus_sources_no_delete BEFORE DELETE ON coding_consensus_sources BEGIN SELECT RAISE(ABORT, 'consensus sources are append-only'); END",
+    ('coding_freezes_no_update', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_update BEFORE UPDATE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
+    ('coding_freezes_no_delete', 'coding_freezes'):
+        "CREATE TRIGGER coding_freezes_no_delete BEFORE DELETE ON coding_freezes BEGIN SELECT RAISE(ABORT, 'coding freezes are immutable'); END",
+    ('collaboration_business_role_events_no_delete',
+     'collaboration_business_role_events'):
+        "CREATE TRIGGER collaboration_business_role_events_no_delete BEFORE DELETE ON collaboration_business_role_events BEGIN SELECT RAISE(ABORT, 'business role events are append-only'); END",
+    ('collaboration_business_role_events_no_update',
+     'collaboration_business_role_events'):
+        "CREATE TRIGGER collaboration_business_role_events_no_update BEFORE UPDATE ON collaboration_business_role_events BEGIN SELECT RAISE(ABORT, 'business role events are append-only'); END",
+    ('team_flow_receipts_guard_insert', 'team_flow_receipts'):
+        "CREATE TRIGGER team_flow_receipts_guard_insert BEFORE INSERT ON team_flow_receipts WHEN EXISTS(SELECT 1 FROM team_flow_receipts WHERE receipt_id = NEW.receipt_id OR (task_instance_id = NEW.task_instance_id AND actor_user_id = NEW.actor_user_id AND operation = NEW.operation AND request_id = NEW.request_id)) BEGIN SELECT RAISE(ABORT, 'team_flow_receipts is append-only: reject re-insert/replace'); END",
+    ('team_flow_receipts_no_delete', 'team_flow_receipts'):
+        "CREATE TRIGGER team_flow_receipts_no_delete BEFORE DELETE ON team_flow_receipts BEGIN SELECT RAISE(ABORT, 'team flow receipts are append-only'); END",
+    ('team_flow_receipts_no_update', 'team_flow_receipts'):
+        "CREATE TRIGGER team_flow_receipts_no_update BEFORE UPDATE ON team_flow_receipts BEGIN SELECT RAISE(ABORT, 'team flow receipts are append-only'); END",
+    ('team_source_registry_guard_update', 'team_source_registry'):
+        "CREATE TRIGGER team_source_registry_guard_update BEFORE UPDATE ON team_source_registry WHEN OLD.registration_id IS NOT NEW.registration_id OR OLD.task_instance_id IS NOT NEW.task_instance_id OR OLD.source_user_id IS NOT NEW.source_user_id OR OLD.source_library_id IS NOT NEW.source_library_id OR OLD.source_path_identity IS NOT NEW.source_path_identity OR OLD.generation IS NOT NEW.generation OR OLD.registered_at IS NOT NEW.registered_at OR (OLD.status = 'retired' AND NEW.status IS NOT 'retired') OR ( OLD.status = 'retired' AND ( NEW.retired_at IS NOT OLD.retired_at OR NEW.retired_reason IS NOT OLD.retired_reason OR NEW.archive_watermark IS NOT OLD.archive_watermark ) ) OR ( OLD.status = 'active' AND NEW.status = 'active' AND ( NEW.retired_at IS NOT NULL OR NEW.retired_reason IS NOT NULL OR NEW.archive_watermark IS NOT NULL ) ) BEGIN SELECT RAISE(ABORT, 'team_source_registry identity/retirement guard'); END",
+    ('team_source_registry_no_delete', 'team_source_registry'):
+        "CREATE TRIGGER team_source_registry_no_delete BEFORE DELETE ON team_source_registry BEGIN SELECT RAISE(ABORT, 'team_source_registry delete forbidden'); END",
+    ('team_task_protocol_guard_update', 'team_task_protocol'):
+        "CREATE TRIGGER team_task_protocol_guard_update BEFORE UPDATE ON team_task_protocol WHEN OLD.task_instance_id IS NOT NEW.task_instance_id OR OLD.task_id IS NOT NEW.task_id OR OLD.owner_user_id IS NOT NEW.owner_user_id OR OLD.owner_library_id IS NOT NEW.owner_library_id OR OLD.protocol_version IS NOT NEW.protocol_version OR OLD.created_at IS NOT NEW.created_at OR NEW.updated_at < OLD.updated_at OR NEW.roster_revision < OLD.roster_revision OR NEW.roster_revision > OLD.roster_revision + 1 OR (OLD.coverage_state = 'new_covered' AND NEW.coverage_state IS NOT 'new_covered') OR (OLD.coverage_state = 'legacy_verified' AND NEW.coverage_state IS NOT 'legacy_verified') OR ( OLD.coverage_state = 'legacy_pending_verification' AND NEW.coverage_state NOT IN ('legacy_pending_verification','legacy_verified') ) OR (OLD.adopted_at IS NOT NULL AND NEW.adopted_at IS NOT OLD.adopted_at) OR ( OLD.adoption_evidence_ref IS NOT NULL AND NEW.adoption_evidence_ref IS NOT OLD.adoption_evidence_ref ) OR ( OLD.adoption_evidence_json IS NOT NULL AND NEW.adoption_evidence_json IS NOT OLD.adoption_evidence_json ) OR ( OLD.adoption_evidence_sha256 IS NOT NULL AND NEW.adoption_evidence_sha256 IS NOT OLD.adoption_evidence_sha256 ) BEGIN SELECT RAISE(ABORT, 'team_task_protocol identity/state regression'); END",
+    ('team_task_protocol_no_delete', 'team_task_protocol'):
+        "CREATE TRIGGER team_task_protocol_no_delete BEFORE DELETE ON team_task_protocol BEGIN SELECT RAISE(ABORT, 'team_task_protocol delete forbidden'); END",
+    ('team_terminal_seals_no_delete', 'team_terminal_seals'):
+        "CREATE TRIGGER team_terminal_seals_no_delete BEFORE DELETE ON team_terminal_seals BEGIN SELECT RAISE(ABORT, 'team terminal seals are append-only'); END",
+    ('team_terminal_seals_no_update', 'team_terminal_seals'):
+        "CREATE TRIGGER team_terminal_seals_no_update BEFORE UPDATE ON team_terminal_seals BEGIN SELECT RAISE(ABORT, 'team terminal seals are append-only'); END",
+}
+
 _COLLABORATION_OWN_TRIGGERS = {
-    ("screening_arbitrations_no_update", "screening_arbitrations"):
+    "screening_arbitrations_no_update": (
         "CREATE TRIGGER screening_arbitrations_no_update "
         "BEFORE UPDATE ON screening_arbitrations "
-        "BEGIN SELECT RAISE(ABORT, 'screening arbitrations are append-only'); END",
-    ("screening_arbitrations_no_delete", "screening_arbitrations"):
+        "BEGIN SELECT RAISE(ABORT, 'screening arbitrations are append-only'); END"),
+    "screening_arbitrations_no_delete": (
         "CREATE TRIGGER screening_arbitrations_no_delete "
         "BEFORE DELETE ON screening_arbitrations "
-        "BEGIN SELECT RAISE(ABORT, 'screening arbitrations are append-only'); END",
+        "BEGIN SELECT RAISE(ABORT, 'screening arbitrations are append-only'); END"),
 }
+
+
+def _collaboration_expected_trigger(name: str, tbl_name: str) -> str | None:
+    """产品自有触发器形状查表（None=不在白名单）。"""
+    key = (name.lower(), tbl_name.lower())
+    if key in _TEAM_FLOW_TRIGGER_REPLICAS:
+        return _TEAM_FLOW_TRIGGER_REPLICAS[key]
+    if name.lower() in _COLLABORATION_OWN_TRIGGERS:
+        return _COLLABORATION_OWN_TRIGGERS[name.lower()]
+    return None
 
 
 def _collaboration_rewrite_error(member: str = "collaboration.db"
@@ -1578,9 +2126,10 @@ def _collaboration_schema_hostile(conn: sqlite3.Connection) -> bool:
     （``_migrate_member_settings`` 写 settings、grant_role 写 grants、仲裁
     追加写 screening_arbitrations……），任何表上的恶意触发器都是注入面，
     因此对**全库**触发器逐一判定：仅放行
-    :data:`_COLLABORATION_OWN_TRIGGERS` 白名单里产品自有的两个 append-only
-    守卫（同名同表且 CREATE 文本一致），其余任何触发器/视图（无论挂在哪
-    张表）一律敌意——BEFORE ``RAISE(IGNORE)`` 让 UPDATE rowcount=0、
+    :func:`_collaboration_expected_trigger` 白名单——仲裁、团队流、业务角色及
+    编码记录/共识/冻结守卫均按同名、同表、CREATE 文本精确复刻；其余任何
+    触发器/视图（无论挂在哪张表）一律拒绝——
+    BEFORE ``RAISE(IGNORE)`` 让 UPDATE rowcount=0、
     AFTER 把属主改回旧值、AFTER INSERT 自授角色等任何形态都在 schema 层
     直接拒绝，不逐一猜触发器写法。
     """
@@ -1590,8 +2139,8 @@ def _collaboration_schema_hostile(conn: sqlite3.Connection) -> bool:
         return True
     for name, tbl_name, sql in conn.execute(
             "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger'"):
-        expected = _COLLABORATION_OWN_TRIGGERS.get(
-            (str(name).lower(), str(tbl_name).lower()))
+        expected = _collaboration_expected_trigger(
+            str(name), str(tbl_name))
         if expected is None or " ".join((sql or "").split()) != expected:
             return True
     return False
@@ -1772,12 +2321,540 @@ def _extract_member(archive: zipfile.ZipFile, member_name: str, base: Path,
     return target
 
 
+#: R8（用户裁定 a，2026-11-21）：带历史团队包导入时的协议重绑审计操作名。
+#: 落 ``team_flow_receipts``（既有 append-only 审计先例，collab 原产：
+#: source_registration_id/source_generation 二者 None），随包随任务迁移。
+IMPORT_PROTOCOL_REBIND_OPERATION = "team_protocol:import_rebind"
+
+#: 迁移完成提示词条（服务端契约键；十语言词条由前端 batch6_locale.js 注册，
+#: 本包只交付键与中文兜底串——见 REPORT 词条清单）。
+IMPORT_PROTOCOL_REBIND_MESSAGE_KEY = "task_package.team_protocol_rebound"
+IMPORT_PROTOCOL_REBIND_MESSAGE = (
+    "已为您完成迁移：团队协议已绑定到新任务，历史协作记录保持不变。")
+
+#: 受控重建的中转表名（固定字面量——SQL 零拼接、零外部标识符）。
+#: 包内若已占用该名字：重建前置检查拒绝整个导入（fail-closed，不猜）。
+_PROTOCOL_REBIND_STALE_TABLE = "team_task_protocol_pre_import"
+
+
+def _utc_now_ms() -> str:
+    """RFC3339 UTC 毫秒 Z（receipt/F1 同口径）。"""
+    return datetime.now(timezone.utc).isoformat(
+        timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _rebind_import_failed(reason: str, detail: str = "") -> TaskPackageError:
+    params: dict[str, Any] = {"reason": reason}
+    if detail:
+        params["detail"] = detail
+    return TaskPackageError("import_failed", params=params)
+
+
+def _rebind_imported_team_protocol(task_dir: Path, task_id: str, owner_id: int,
+                                   owner_name: str,
+                                   preserved_instance: str) -> dict[str, Any]:
+    """R8：把包内协议行重绑到本次导入的新 ``task_id``（导入组装窗口内）。
+
+    问题（P3 复审探针实证）：带历史团队包导入后 protocol 行仍绑定源部署
+    的 ``task_id``；产品守卫触发器 ``team_task_protocol_guard_update``
+    禁止 UPDATE 改绑（ABORT identity/state regression），keyed 计划按新
+    task_id 解析落空 → team 写 503 ``task_not_registered``（"能看不能写"）。
+
+    受控路径（不削弱守卫）：在临时目录整体改名（``os.replace``）之前，
+    即协作库尚未进入服务期的组装窗口内，以**单事务**完成协议表重建：
+
+    1. ``ALTER TABLE ... RENAME TO team_task_protocol_pre_import``（固定
+       中转名，前置检查占用即拒绝）；表上的两条守卫触发器随表迁移；
+    2. 用产品 canonical DDL ``_TABLE_PROTOCOL_SQL`` 建回同名表；
+    3. 以**原 instance/library/coverage/roster_revision/adopted_at** 插入
+       重绑行：仅 ``task_id`` 改为本次新 id、``owner_user_id`` 改为导入者
+       （collaboration_task 已由 ``_rewrite_collaboration_store`` 改绑到
+       导入者；两处 owner 不一致会让写窗 ``identity_unconfirmed``），
+       ``owner_library_id`` 原样保留（P18 恢复契约「不悄换 instance/
+       library」）；``legacy_verified`` 行随绑定字段重算 adoption evidence
+       JSON/哈希（文档内嵌 task_id/owner_user_id），其余字段原样；
+    4. 删除中转旧表（其守卫触发器随之消失），用产品 canonical DDL
+       ``_TRIGGER_PROTOCOL_NO_DELETE_SQL`` / ``_TRIGGER_PROTOCOL_GUARD_SQL``
+       **逐字重建两条守卫**；
+    5. 同事务内经产品强读 ``read_protocol_on`` 复核新行与完整布局；
+    6. 追加迁移审计 receipt（旧/新 task_id、时间、触发者=importer、
+       evidence 是否重算、原 owner uid/library）；
+    7. 提交后经产品 ``prepare_team_terminal_registry``（精确布局断言）与
+       ``read_protocol_for_task_on``（按新 task_id 正查）终验。
+
+    语义边界：守卫触发器文本/布局零变化（重建后仍禁 UPDATE/DELETE，测试
+    钉死）；重建在导入原子边界内，失败=typed 导入失败并清场（不留半迁移
+    状态）；幂等（同包导入两次产生两个新 task_id 与各自 receipt）。
+    """
+    from coscreen import team_terminal_registry as _registry
+    from coscreen.team_flow_receipts import append_receipt_on
+
+    instance = str(preserved_instance or "")
+    if not instance:
+        raise _rebind_import_failed("protocol_instance_missing")
+    collab = task_dir / "collaboration.db"
+    conn = sqlite3.connect(str(collab), timeout=15)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            occupied = conn.execute(
+                "SELECT 1 FROM main.sqlite_master WHERE name=?",
+                (_PROTOCOL_REBIND_STALE_TABLE,)).fetchone()
+            if occupied is not None:
+                raise _rebind_import_failed("protocol_rebind_staging_name_taken")
+            rows = conn.execute(
+                "SELECT task_instance_id FROM main.team_task_protocol"
+            ).fetchall()
+            if len(rows) != 1:
+                raise _rebind_import_failed(
+                    "protocol_row_count", detail=f"rows={len(rows)}")
+            record = _registry.read_protocol_on(
+                conn, task_instance_id=instance)
+            if record is None:
+                raise _rebind_import_failed("protocol_instance_mismatch")
+            old_task_id = str(record["task_id"])
+            if old_task_id == task_id:
+                conn.commit()
+                return {"rebound": False, "reason": "already_bound",
+                        "old_task_id": old_task_id, "new_task_id": task_id}
+            coverage = str(record["coverage_state"])
+            evidence_ref = record["adoption_evidence_ref"]
+            evidence_json = record["adoption_evidence_json"]
+            evidence_sha = record["adoption_evidence_sha256"]
+            evidence_recomposed = False
+            if coverage == "legacy_verified":
+                # 证据文档内嵌 task_id/owner_user_id——重绑后必须按产品
+                # canonical JSON 规则重算（否则强读判 corrupt/绑定不符）。
+                # 复用 registry 自身的 canonical JSON/哈希实现（单一事实源：
+                # 存储校验侧也用同一对函数，绝不在本文件复制一份可能漂移的
+                # 序列化口径）。文档其余字段（sources/scope/method/
+                # adopted_at/prior_history_unknown）一字不动。
+                document = json.loads(str(evidence_json))
+                document["task_id"] = task_id
+                document["owner_user_id"] = owner_id
+                evidence_json = _registry._canonical_json(document)
+                evidence_sha = _registry._sha256_text(evidence_json)
+                evidence_recomposed = True
+            rebound_at = _utc_now_ms()
+            updated_at = max(rebound_at, str(record["updated_at"]))
+            # SQL 全字面量（Mimosa 约束）：中转表名是模块常量，此处按
+            # 「校验后的字面量」展开为单串（与 PRAGMA/ATTACH 白名单同口径），
+            # 绝不由外部输入拼接。
+            conn.execute(
+                "ALTER TABLE main.team_task_protocol"
+                " RENAME TO team_task_protocol_pre_import")
+            conn.execute(_registry._TABLE_PROTOCOL_SQL)
+            conn.execute(
+                "INSERT INTO main.team_task_protocol"
+                "(task_instance_id, task_id, owner_user_id, owner_library_id,"
+                " protocol_version, coverage_state, roster_revision, adopted_at,"
+                " adoption_evidence_ref, adoption_evidence_json,"
+                " adoption_evidence_sha256, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (instance, task_id, owner_id, record["owner_library_id"],
+                 record["protocol_version"], coverage,
+                 record["roster_revision"], record["adopted_at"],
+                 evidence_ref, evidence_json, evidence_sha,
+                 record["created_at"], updated_at))
+            conn.execute("DROP TABLE main.team_task_protocol_pre_import")
+            conn.execute(_registry._TRIGGER_PROTOCOL_NO_DELETE_SQL)
+            conn.execute(_registry._TRIGGER_PROTOCOL_GUARD_SQL)
+            # 同事务产品强读复核：精确布局 + 新行全字段校验（含重算证据）。
+            rebound = _registry.read_protocol_on(
+                conn, task_instance_id=instance)
+            if rebound is None or rebound["task_id"] != task_id:
+                raise _rebind_import_failed("protocol_rebind_readback")
+            audit = {
+                "old_task_id": old_task_id,
+                "new_task_id": task_id,
+                "rebound_at": rebound_at,
+                "importer_user_id": owner_id,
+                "importer_username": owner_name,
+                "evidence_recomposed": evidence_recomposed,
+            }
+            request_sha256 = hashlib.sha256(
+                json.dumps(audit, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            receipt = append_receipt_on(conn, {
+                "schema": "team_flow_receipt.v1",
+                "task_instance_id": instance,
+                "actor_user_id": owner_id,
+                "operation": IMPORT_PROTOCOL_REBIND_OPERATION,
+                "request_id": f"import-rebind-{os.urandom(16).hex()}",
+                "request_sha256": request_sha256,
+                "result": audit,
+                "internal_evidence": {
+                    "trigger": "task_package_import",
+                    # supersede 痕迹：被替代绑定（旧 task_id/owner uid/library）
+                    # 与本次重绑的中转表名——审计可复原"哪一行被哪一次导入
+                    # 取代"，无需读取已删除的中转表。
+                    "supersede": {
+                        "task_id": old_task_id,
+                        "owner_user_id": int(record["owner_user_id"]),
+                        "owner_library_id": record["owner_library_id"],
+                        "coverage_state": coverage,
+                    },
+                    "staging_table": _PROTOCOL_REBIND_STALE_TABLE,
+                    "guard_recreated_verbatim": True,
+                    "guard_names": [
+                        "team_task_protocol_guard_update",
+                        "team_task_protocol_no_delete",
+                    ],
+                },
+                "recorded_at": rebound_at,
+                "source_registration_id": None,
+                "source_generation": None,
+            })
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    except TaskPackageError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 重绑任何失败=typed 导入失败
+        # registry 强读/布局断言（TerminalRegistryUnavailable 等 RuntimeError）
+        # 与坏库/锁忙同口径：绝不逃逸成 500，一律 typed import_failed 并清场。
+        raise _rebind_import_failed(
+            "team_protocol_rebind_failed",
+            detail=f"{type(exc).__name__}: {exc}") from exc
+    finally:
+        conn.close()
+
+    # 提交后产品终验：精确布局（含逐字守卫）＋按新 task_id 正查。
+    try:
+        _registry.prepare_team_terminal_registry(collab)
+        verify = sqlite3.connect(str(collab), timeout=15)
+        try:
+            verify.row_factory = sqlite3.Row
+            verify.execute("BEGIN")
+            final = _registry.read_protocol_for_task_on(
+                verify, task_id=task_id)
+        finally:
+            verify.close()
+    except Exception as exc:  # noqa: BLE001 - 终验失败=typed 导入失败（清场）
+        raise _rebind_import_failed(
+            "team_protocol_rebind_verify_failed",
+            detail=f"{type(exc).__name__}: {exc}") from exc
+    if final is None or final["task_instance_id"] != instance:
+        raise _rebind_import_failed("team_protocol_rebind_verify_failed")
+    return {
+        "rebound": True,
+        "old_task_id": old_task_id,
+        "new_task_id": task_id,
+        "rebound_at": rebound_at,
+        "actor_user_id": owner_id,
+        "importer_username": owner_name,
+        "receipt_id": receipt["receipt_id"],
+        "evidence_recomposed": evidence_recomposed,
+        "message_key": IMPORT_PROTOCOL_REBIND_MESSAGE_KEY,
+        "params": {"old_task_id": old_task_id, "new_task_id": task_id},
+        "message": IMPORT_PROTOCOL_REBIND_MESSAGE,
+    }
+
+
+def _import_team_provenance(task_dir: Path, task_id: str, owner_id: int,
+                            owner_name: str) -> dict[str, Any]:
+    """P18 需求 2：整包导入/恢复的协议绑定 hook（恢复不悄换 instance/library）。
+
+    - 协作库内已有 ``team_task_protocol`` 行（带历史 task-package）：原样保留
+      其 ``task_instance_id`` / ``owner_library_id``（恢复绝不静默改换
+      instance/library）；本 hook 只补装缺失的 F2/F1/receipts schema（P14
+      ``prepare_team_protocol_storage``，幂等）。缺失/冲突的成员源**不自动
+      隔离**——留给 owner 显式 repair/adoption 处置。
+    - 无 protocol 行（fresh 语义，含包内无协作库时新建的空库）：登记
+      ``creation_path="trusted_new_task"`` protocol 行，与带历史包区分。
+      owner_library_id 取导入者个人库的**真实** P04 账本身份（S-3：init_db
+      安装账本生成新 UUID，不登记猜想占位值；registry 身份守卫不可后改）。
+
+    任何登记失败如实上抛（import 失败清场，不留半登记状态）；fresh 登记
+    属于导入原子边界的一部分（temp_dir 整体改名）。
+    """
+    import uuid as _uuid
+    from contextlib import closing as _closing
+
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    from coscreen import team_terminal_registry as _registry
+    from coscreen.team_vote_ledger import library_identity_header_on
+
+    collab = task_dir / "collaboration.db"
+    if not collab.is_file():
+        return {"has_history": False, "registered": False,
+                "reason": "no_collaboration_store"}
+    team_lifecycle.prepare_team_protocol_storage(
+        collab_path=collab, source_paths=())
+    history_row: sqlite3.Row | None = None
+    conn = sqlite3.connect(str(collab), timeout=15)
+    try:
+        conn.row_factory = sqlite3.Row
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "team_task_protocol" in tables:
+            history_row = conn.execute(
+                "SELECT task_instance_id, task_id, owner_library_id,"
+                " coverage_state FROM main.team_task_protocol"
+                " ORDER BY created_at LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    if history_row is not None:
+        # R8（用户裁定 a，2026-11-21）：带历史包在导入组装窗口内受控重绑
+        # 协议到新 task_id（守卫触发器禁 UPDATE；经产品 canonical DDL 单事务
+        # 重建，守卫逐字重建不削弱）＋迁移审计 receipt＋响应提示。
+        # instance/library 原样保留（P18 契约）。重绑开启自持连接，故上面
+        # 的读连接必须先关（SQLite 单写者；同进程双连接会自锁）。
+        rebound = _rebind_imported_team_protocol(
+            task_dir, task_id, owner_id, owner_name,
+            str(history_row["task_instance_id"]))
+        return {"has_history": True, "registered": False,
+                "preserved_task_instance_id": history_row["task_instance_id"],
+                "preserved_task_id": history_row["task_id"],
+                "preserved_owner_library_id": history_row["owner_library_id"],
+                "coverage_state": history_row["coverage_state"],
+                "rebound": bool(rebound.get("rebound")),
+                "old_task_id": rebound.get("old_task_id"),
+                "new_task_id": task_id,
+                "rebound_at": rebound.get("rebound_at"),
+                "rebind_receipt_id": rebound.get("receipt_id"),
+                "rebind_message_key": rebound.get("message_key"),
+                "rebind_params": rebound.get("params"),
+                "rebind_message": rebound.get("message")}
+    conn = sqlite3.connect(str(collab), timeout=15)
+    try:
+        conn.row_factory = sqlite3.Row
+        # S-3：fresh 登记的 owner_library=导入者个人库真实账本身份。
+        from coscreen import db as _cdb
+        slug = tasks_mod.slugify_screener(owner_name)
+        owner_db = task_dir / f"{slug}.db"
+        # Existing packages may contain a pre-ledger owner database.  Apply
+        # the same idempotent migration used for a newly created database
+        # before reading its identity.
+        _cdb.init_db(owner_db)
+        own = sqlite3.connect(str(owner_db), timeout=15)
+        try:
+            own.row_factory = sqlite3.Row  # C02 借用合同
+            own.execute("BEGIN")
+            header = library_identity_header_on(own)
+        finally:
+            own.close()
+        owner_library = (header.library_id if header is not None else None)
+        if not owner_library:
+            raise TaskPackageError("import_failed", params={
+                "reason": "owner_ledger_identity_unavailable"})
+        conn.execute("BEGIN IMMEDIATE")
+        record = _registry.register_protocol_on(
+            conn, task_id=task_id,
+            task_instance_id=f"{task_id}-inst-import-{_uuid.uuid4().hex[:12]}",
+            owner_user_id=owner_id,
+            owner_library_id=owner_library,
+            creation_path="trusted_new_task")
+        conn.commit()
+        return {"has_history": False, "registered": True,
+                "task_instance_id": record["task_instance_id"],
+                "creation_path": "trusted_new_task"}
+    finally:
+        conn.close()
+
+
+def _prepare_imported_team_storage(task_dir: Path, task_id: str,
+                                   owner_name: str,
+                                   member_slugs: Iterable[str],
+                                   provenance: Mapping[str, Any], *,
+                                   _prepare_invited_member_storage: Callable[[Any, dict], dict]) -> dict[str, Any]:
+    """E7/P3（GAP_DESIGN_SURVEY 2026-11-20 §2 E7+§7 P3）：导入后团队存储
+    准备对齐（owner+成员库 schema 准备、F2 旧 source 行身份对齐）。
+
+    缺口（survey E7）：整包导入只对 collab 调 ``prepare_team_protocol_storage``
+    （``source_paths=()``），owner/成员库按包内**原样**落盘——旧包成员库可
+    无 F1/receipts；且 ``_rewrite_collaboration_store`` 只清 grants/settings，
+    旧部署 business-role **choice** 随 collab 残留（属主 choice 恒有效）。
+    导入后属主 coder choice 命中同 uid（典型=单人部署自导自恢复）时首次
+    appraisal 直调 ``runtime.mutate``（无 A hook）→ actor receipts 读 →
+    未处理 500；成员库同因缺 receipts 首写 500。
+
+    修法（「导入时即准备」根治，不依赖 P1 写路径 auto-prepare）：导入原子
+    边界内（temp dir 整体改名前）对属主+全部成员库执行与邀请流程同款的
+    **两步准备**——复用产品函数 ``main._prepare_invited_member_storage``
+    （appraisal ensure + P14 ``prepare_team_protocol_storage``），零手写
+    DDL。任何准备失败如实 typed 拒绝**整个导入**（失败清场、不留半准备
+    状态；与协作库改绑失败=包无效同一口径；准备幂等、重试安全）。
+
+    F2 身份对齐（survey E7/§5.4：旧 source 行可能指向旧库身份 → 发现层
+    issue）：带历史包（protocol 行随包保留）下以成员库**真实 ledger 身份**
+    为连接键，经产品原语 ``retire_source_on``/``register_source_on`` 在短
+    collab 事务内幂等对齐 active 行：
+    - 行身份在本地成员库存在 → 已对齐，原样保留；
+    - 行身份本地缺失且有未被任何 active 行认领的本地库 → **失配**：旧行
+      retire（``imported_source_identity_mismatch``）+ 原行 uid/真实身份
+      重登记（新 generation；token 与运行时 ``make_source_identity`` 同
+      口径，不手写）；
+    - 行身份本地缺失且无可认领库 → 旧行 retire（
+      ``imported_source_library_absent``）——失效，不再指向不存在的库。
+    fresh 导入（无 protocol 行）无存量行：只做准备，不做对齐。对齐失败
+    如实 typed 上抛（import 失败清场）。
+    """
+    from types import SimpleNamespace as _ShimInfo
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    from custom_backend.appraisal_api import prepare_appraisal_storage_for
+    from coscreen import db as screener_db_mod
+    from coscreen import team_terminal_registry as _registry
+    from coscreen.team_vote_ledger import library_identity_header_on
+
+    owner_slug = tasks_mod.slugify_screener(owner_name)
+    collab = task_dir / "collaboration.db"
+
+    # 作用域闸：E7 缺口只在**带历史团队包**（collab+protocol 行随包、choice
+    # 可残留）可达——choice 存于 collab，fresh 导入（trusted_new_task）无
+    # 团队语境（登记前属主写为 solo 路径），且 legacy/个人包成员库可为任意
+    # 非 sqlite 形状、按包内原样落盘是既有契约（2.1.5 导入回归钉）。故准备
+    # 与对齐仅在 has_history 下执行，fresh 如实上报 skip。
+    if not provenance.get("has_history"):
+        return {"skipped": "fresh_import_no_team_history",
+                "owner_slug": owner_slug}
+
+    # -- 1) 属主+成员库 schema 准备（复用产品两步；失败=typed 导入失败） ----
+    # 协议已改绑到本次导入者。导入者可能没有包内个人库，先在尚未发布的
+    # 临时任务目录初始化，避免日常读取入口把它误判为已登记库丢失。
+    owner_db = _contained(task_dir, f"{owner_slug}.db")
+    if not owner_db.exists():
+        try:
+            screener_db_mod.init_db(owner_db)
+        except (OSError, sqlite3.Error) as exc:
+            raise TaskPackageError("import_failed", params={
+                "reason": "team_storage_prepare_failed", "member": owner_slug,
+                "detail": f"{type(exc).__name__}: {exc}"}) from exc
+
+    # 除属主外只准备包内已落盘的库。
+    targets: list[str] = [owner_slug]
+    seen: set[str] = {owner_slug}
+    for slug in member_slugs:
+        if slug and slug not in seen:
+            seen.add(slug)
+            targets.append(slug)
+    shim = _ShimInfo(dir=task_dir, task_id=task_id)
+    for slug in targets:
+        db_path = task_dir / f"{slug}.db"
+        if slug != owner_slug and not db_path.is_file():
+            continue  # 包内本就无该成员库：不凭空建（登记语义归入场入口）
+        if tasks_mod.slugify_screener(slug) == slug:
+            # 常规路径：邀请流程产品函数整函数复用（username→slug 恒等，
+            # 路径解析/collab 撞名守卫与邀请逐字一致）。
+            result = _prepare_invited_member_storage(
+                shim, {"username": slug})
+            if not result.get("library_prepared"):
+                raise TaskPackageError("import_failed", params={
+                    "reason": "team_storage_prepare_failed", "member": slug,
+                    "detail": result.get("prepare_error")})
+            continue
+        # 非常规库 stem（slug 不可逆的历史包名）：同款两步产品原语、显式
+        # 路径（appraisal prepare 的宿主解析器直接绑定该库路径）。
+        try:
+            prepare_appraisal_storage_for(
+                shim, slug, lambda _info, _name, _p=db_path: _p)
+            team_lifecycle.prepare_team_protocol_storage(
+                collab_path=collab, source_paths=(db_path,))
+        except Exception as exc:  # noqa: BLE001 - 准备失败=导入失败（清场）
+            raise TaskPackageError("import_failed", params={
+                "reason": "team_storage_prepare_failed", "member": slug,
+                "detail": f"{type(exc).__name__}: {exc}"}) from exc
+    prepared: dict[str, Any] = {"owner_slug": owner_slug,
+                                "member_slugs": targets[1:]}
+
+    # -- 2) F2 旧 source 行身份对齐（带历史包才有存量行） -------------------
+    alignment: dict[str, int] = {"active_rows": 0, "aligned": 0,
+                                 "re-registered": 0, "retired_mismatch": 0,
+                                 "retired_absent": 0}
+    instance = provenance.get("preserved_task_instance_id")
+    if provenance.get("has_history") and instance:
+        # 本地 ledger 身份表（属主+成员库；身份不可读的库不参与对齐）。
+        local_libs: dict[str, Path] = {}
+        for slug in targets:
+            db_path = task_dir / f"{slug}.db"
+            if not db_path.is_file():
+                continue
+            try:
+                with closing(_open_read_only(db_path)) as ro:
+                    # 与 _register_member_source 同口径（C02 借用合同）：Row
+                    # 工厂 + 活动事务下读账本身份头。
+                    ro.row_factory = sqlite3.Row
+                    ro.execute("BEGIN")
+                    header = library_identity_header_on(ro)
+            except Exception:  # noqa: BLE001 - 身份不可读的库不参与对齐
+                continue
+            library_id = getattr(header, "library_id", None)
+            if library_id:
+                local_libs[library_id] = db_path
+        conn = sqlite3.connect(str(collab), timeout=15)
+        try:
+            conn.row_factory = sqlite3.Row  # C02 借用合同
+            conn.execute("BEGIN IMMEDIATE")
+            rows = _registry.list_sources_on(
+                conn, task_instance_id=str(instance), status="active")
+            alignment["active_rows"] = len(rows)
+            active_libs = {row["source_library_id"] for row in rows}
+            claimed: set[str] = set()
+            for row in rows:
+                library_id = row["source_library_id"]
+                if library_id in local_libs:
+                    alignment["aligned"] += 1
+                    continue
+                # 失配行 → 本地库认领：**只按旧行 token 内的相对路径基名**
+                # 认领同一成员的库文件（token=make_source_identity 产物，
+                # 基名跨部署稳定；绝不跨成员错配——认领不到即失效，不猜）。
+                preferred: list[str] = []
+                try:
+                    token = json.loads(str(row["source_path_identity"]))
+                    base = PurePosixPath(str(token.get("relative", ""))).name
+                    preferred = [
+                        candidate for candidate, path in local_libs.items()
+                        if candidate not in claimed
+                        and candidate not in active_libs
+                        and path.name == base]
+                except ValueError:
+                    preferred = []
+                if preferred:
+                    # 失配 → 重登记：retire 旧行后以原行 uid + 真实身份补登
+                    # （同事务内 retire 先行，active 唯一性约束不冲突）。
+                    chosen = sorted(preferred)[0]
+                    uid = int(row["source_user_id"])
+                    _registry.retire_source_on(
+                        conn, registration_id=row["registration_id"],
+                        retired_reason="imported_source_identity_mismatch")
+                    _registry.register_source_on(
+                        conn, task_instance_id=str(instance),
+                        source_user_id=uid, source_library_id=chosen,
+                        source_path_identity=team_lifecycle.make_source_identity(
+                            task_dir=task_dir, source_path=local_libs[chosen],
+                            source_user_id=uid, source_library_id=chosen))
+                    claimed.add(chosen)
+                    alignment["re-registered"] += 1
+                    alignment["retired_mismatch"] += 1
+                else:
+                    _registry.retire_source_on(
+                        conn, registration_id=row["registration_id"],
+                        retired_reason="imported_source_library_absent")
+                    alignment["retired_absent"] += 1
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 - 对齐失败=typed 导入失败
+            conn.rollback()
+            raise TaskPackageError("import_failed", params={
+                "reason": "team_source_alignment_failed",
+                "detail": f"{type(exc).__name__}: {exc}"}) from exc
+        finally:
+            conn.close()
+        prepared["source_alignment"] = alignment
+    return prepared
+
+
 def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
-                  user: Mapping[str, Any], data_dir: str | Path) -> dict[str, Any]:
+                  user: Mapping[str, Any], data_dir: str | Path,
+                  _prepare_invited_member_storage: Callable[[Any, dict], dict]) -> dict[str, Any]:
     """在临时目录完整落盘后整体改名（失败清理，不留半成品任务）。"""
     tasks_root = Path(tasks_mod.tasks_root(data_dir)).resolve()
     tasks_root.mkdir(parents=True, exist_ok=True)
     task_payload = dict(parsed["task_payload"])
+    task_payload.pop("living_review_auto", None)
     # 名称只从包内数据取值；极端缺失时退回可作目录名的中性标识（不新增
     # 面向用户的散文文案——文案只进词典/docs）。
     display_name = (str(task_payload.get("display_name") or "").strip()
@@ -1808,13 +2885,41 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         db_names: list[str] = []
         extracted_total = 0
         with zipfile.ZipFile(package_path, "r") as archive:
+            for source_name, destination_name in ((search_package.DB_MEMBER, "search_strategies.sqlite3"),
+                                                  (search_package.STATE_MEMBER, "living_review.json"),
+                                                  (search_package.BACKUP_MEMBER, "living_review.json.bak")):
+                if source_name in archive.namelist():
+                    _extract_member(archive, source_name, temp_dir, destination_name)
             for name in parsed["db_members"]:
                 source_slug = PurePosixPath(name).stem
                 target_name = f"{slug_map[source_slug]}.db"
-                _extract_member(archive, name, temp_dir, target_name,
-                                total_before=extracted_total)
+                target_db = _extract_member(archive, name, temp_dir, target_name,
+                                            total_before=extracted_total)
                 extracted_total += archive.getinfo(name).file_size
                 db_names.append(target_name)
+                try:
+                    coding_image_package.strip_local_coding_state(
+                        target_db, legacy=parsed["manifest"]["schema"] != PACKAGE_SCHEMA_V3)
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    raise TaskPackageError("package_invalid", params={
+                        "member": name, "reason": "coding_local_state_invalid"}) from exc
+                bindings = parsed["coding_image_bindings"].get(name, [])
+                if bindings:
+                    assets = coding_evidence.assets_dir(target_db)
+                    assets.mkdir(parents=True, exist_ok=True)
+                    final_assets = coding_evidence.assets_dir(final_dir / target_name)
+                    paths: list[tuple[str, int]] = []
+                    for image_id, member in bindings:
+                        filename = PurePosixPath(member).name
+                        _extract_member(archive, member, assets, filename,
+                                        total_before=extracted_total)
+                        extracted_total += archive.getinfo(member).file_size
+                        paths.append((str(final_assets / filename), image_id))
+                    try:
+                        coding_image_package.rebind_image_paths(target_db, paths)
+                    except (OSError, sqlite3.Error, ValueError) as exc:
+                        raise TaskPackageError("package_invalid", params={
+                            "member": name, "reason": "coding_image_binding_invalid"}) from exc
 
             collab_target = _contained(temp_dir, "collaboration.db")
             if "collaboration.db" in archive.namelist():
@@ -1846,6 +2951,19 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                     temp_dir, task_id=new_id, owner_user_id=owner_id,
                     owner_username=owner_name,
                 )
+            # P18 需求 2 导入/恢复绑定 hook：带历史包（协议行随包保留原
+            # instance/library，绝不悄换；缺失/冲突源不自动隔离）与 fresh
+            # 导入（登记 trusted_new_task）在此区分并上报 provenance。
+            team_provenance = _import_team_provenance(
+                temp_dir, new_id, owner_id, owner_name)
+            # E7/P3：导入原子边界内完成属主+成员库 schema 准备与 F2 旧
+            # source 行身份对齐（失败=typed 导入失败，temp_dir 整体清场，
+            # 不留半准备/半对齐状态）；详见 _prepare_imported_team_storage。
+            team_provenance["storage_prepared"] = \
+                _prepare_imported_team_storage(
+                    temp_dir, new_id, owner_name,
+                    tuple(slug_map.values()), team_provenance,
+                    _prepare_invited_member_storage=_prepare_invited_member_storage)
 
             restored = 0
             covered_paths: dict[str, str] = {}
@@ -1944,7 +3062,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         })
         _atomic_write_task_json(temp_dir, task_payload)
         if old_task_id and old_task_id != new_id:
-            # review67 增补 F2：成员库内嵌 trace 五表的 task_id 旧→新重写——
+            # review67 增补 F2：成员库内嵌轨迹表的 task_id 旧→新重写——
             # 此前事件按旧任务号沉底（轨迹页/摘要/导出按新号查询全读不到）、
             # 记录设置被新任务的缺省初始化覆盖（原「仅初筛」口径丢失）。
             # actor_id 原样保留（原事件作者归属不变）；settings 先删同键缺省
@@ -1960,7 +3078,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         # 垃圾/炸弹成员（SecurityLimitsPins 构造的非库字节）——
                         # trace 改写尽力而为，处置交由既有的成员校验路径。
                         continue
-                    if not existing & {"trace_settings", "trace_events"}:
+                    if not existing & {"trace_settings", "trace_events", "trace_field_lifecycles"}:
                         continue
                     with conn:
                         conn.execute("BEGIN IMMEDIATE")
@@ -1972,8 +3090,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                             conn.execute(
                                 "UPDATE trace_settings SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
-                        # 全字面量四连（execute 位零变量零拼接——Mimosa SQL
-                        # 约束；值一律 ? 参数绑定；表缺失经守卫跳过）。
+                        # 表名使用字面量，值用参数绑定，允许旧库缺少个别表。
                         if "trace_operations" in existing:
                             conn.execute(
                                 "UPDATE trace_operations SET task_id=? WHERE task_id=?",
@@ -1989,6 +3106,10 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         if "trace_events" in existing:
                             conn.execute(
                                 "UPDATE trace_events SET task_id=? WHERE task_id=?",
+                                (new_id, old_task_id))
+                        if "trace_field_lifecycles" in existing:
+                            conn.execute(
+                                "UPDATE trace_field_lifecycles SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
                 finally:
                     conn.close()
@@ -2008,7 +3129,9 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         "fulltexts_restored": restored,
         "fulltexts_neutralized": neutralized,
         "fulltexts_skipped": len(parsed.get("skipped_fulltexts") or []),
+        "coding_images": parsed["coding_images"],
         "package_sha256": parsed["package_sha256"],
+        "team_provenance": team_provenance,
     }
 
 
@@ -2079,6 +3202,9 @@ def register_task_package_routes(
     server_mode: Callable[[], bool] | None = None,
     data_dir: str | Path = "data",
     upload_rules: list | None = None,
+    *,
+    _prepare_invited_member_storage: Callable[[Any, dict], dict],
+    task_lock: Callable[[str], AbstractContextManager[Any]],
 ) -> None:
     """在 ``app`` 上注册 W5 端点（main.py 注册区一行调用）。"""
 
@@ -2226,6 +3352,8 @@ def register_task_package_routes(
     # ---- 整包导出体检 ----------------------------------------------------
     @app.get("/api/tasks/{task_id}/package/preflight")
     async def package_preflight(task_id: str, include_pdfs: bool = Query(default=True),
+                                include_search: bool = Query(default=True),
+                                archive_only: bool = Query(default=False),
                                 user: dict = Depends(require_user)) -> dict:
         info = _manage_info(task_id, user)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
@@ -2236,8 +3364,10 @@ def register_task_package_routes(
         # 锁，非阻塞抢锁；抢不到 409 operation_busy（与其他端点同一口径）。
         _acquire_package_op_lock_or_409()
         try:
+            if archive_only:
+                return {"archive_export": await _run_or_error(_archive_inventory, info, data_dir)}
             return await _run_or_error(_package_inventory, info, data_dir,
-                                       include_pdfs)
+                                       include_pdfs, include_search, task_lock(info.task_id))
         finally:
             _PACKAGE_OP_LOCK.release()
 
@@ -2247,13 +3377,14 @@ def register_task_package_routes(
                              user: dict = Depends(require_user)):
         info = _manage_info(task_id, user)
         include_pdfs = True if body is None else bool(body.include_pdfs)
+        include_search = True if body is None else bool(body.include_search)
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
 
         def _build() -> tuple[Path, dict[str, Any], Path]:
             workdir = Path(tempfile.mkdtemp(prefix="rf-package-export-"))
             try:
                 zip_path, summary = _build_package_zip(
-                    info, data_dir, include_pdfs, workdir)
+                    info, data_dir, include_pdfs, workdir, include_search, task_lock(info.task_id))
             except Exception:
                 shutil.rmtree(workdir, ignore_errors=True)
                 raise
@@ -2265,6 +3396,10 @@ def register_task_package_routes(
         try:
             zip_path, summary, workdir = await _run_or_error(_build)
             digest = await _run_or_error(_sha256_file, zip_path)
+            # B4b-1 / 迁移 18：记一行最近导出（审计/回读）。包已生成并即将发出，
+            # 记录失败**不**改变导出结果（日志如实记录），也不阻塞下载。放在
+            # 持锁 try 内：任何异常都必须走下面的 release，绝不漏锁。
+            _record_package_export(info, summary)
         except BaseException:
             _PACKAGE_OP_LOCK.release()
             raise
@@ -2278,6 +3413,15 @@ def register_task_package_routes(
             "X-Package-Pdfs-Skipped": str(summary["summary"]["pdf_skipped"]),
             "X-Package-Bytes": str(summary["total_bytes"]),
         }
+        # 快照集合作为下载头一并给出（与清单里的 snapshot_ids 同源）：0 个
+        # 快照时不下发该头（不伪一个空串），便于前端区分「有/无」。
+        snapshot_flat = sorted({sid for values in
+                                (summary.get("snapshot_ids") or {}).values()
+                                for sid in (values or ())})
+        if snapshot_flat:
+            headers["X-ReviewFlow-Snapshot-Ids"] = ",".join(snapshot_flat)
+            if len(snapshot_flat) == 1:
+                headers["X-ReviewFlow-Snapshot-Id"] = snapshot_flat[0]
         return _stream_file(zip_path, "application/zip", headers, cleanup_dir=workdir,
                             finally_hook=_PACKAGE_OP_LOCK.release)
 
@@ -2309,6 +3453,9 @@ def register_task_package_routes(
         return {
             "package_sha256": parsed["package_sha256"],
             "schema": manifest.get("schema"),
+            "features": manifest.get("features", []) if manifest.get("schema") != PACKAGE_SCHEMA else [],
+            "search_backup": parsed["search_backup"],
+            "coding_images": parsed["coding_images"],
             "source_task": manifest.get("source_task") or {},
             "members": parsed["members"],
             "slug_map": _slug_map_for(parsed["db_members"]),
@@ -2347,7 +3494,8 @@ def register_task_package_routes(
                 if preview_sha256.lower() != parsed["package_sha256"]:
                     raise TaskPackageError("package_preview_mismatch", status=409)
             result = await run_in_threadpool(
-                _apply_import, parsed, upload_path, user=user, data_dir=data_dir)
+                _apply_import, parsed, upload_path, user=user, data_dir=data_dir,
+                _prepare_invited_member_storage=_prepare_invited_member_storage)
         except TaskPackageError as exc:
             raise _error(exc) from exc
         finally:

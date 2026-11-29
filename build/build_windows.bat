@@ -134,7 +134,7 @@ rem the F1-3 mutex with it for the rest of the wrapper and inner build (probe:
 rem E:/rf214tmp/dwave/build/probe_a_robocopy_purge_lock.bat -> LOCK_DELETED /
 rem PIDFILE_GONE). The exclusion also stops a stale lock left in the SOURCE
 rem tree by an earlier local build from overwriting the live lock's pid.
-robocopy "%SRCDIR%" "%BUILDROOT%\build" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache staging appdir Output downloads .build-windows.lock /XF *.AppImage *.tar.gz *.log >>"%LOG%" 2>&1
+robocopy "%SRCDIR%" "%BUILDROOT%\build" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa staging appdir Output downloads .build-windows.lock /XF *.AppImage *.tar.gz *.log >>"%LOG%" 2>&1
 if errorlevel 8 goto :fail_copy
 set "SRCPARENT=%SRCDIR%\.."
 set "COPYFAIL="
@@ -347,9 +347,16 @@ rem setuptools and wheel are installed above; build pure-Python svglib in place.
 rem Keep the exact release dependencies and offline repair wheels.
 "%STAGING%\runtime\python.exe" -m pip check >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_depcheck
-"%STAGING%\runtime\python.exe" -m pip freeze >"%STAGING%\runtime-lock.txt" 2>>"%LOG%"
+rem pip freeze preserves direct file:// origins for bootstrap wheels, which
+rem point at the build machine after installation. List installed versions
+rem instead; pip itself is part of the runtime, not the repair overlay.
+"%STAGING%\runtime\python.exe" -m pip list --format=freeze --exclude pip --disable-pip-version-check >"%STAGING%\runtime-lock.txt" 2>>"%LOG%"
 if errorlevel 1 goto :fail_depcheck
 "%STAGING%\runtime\python.exe" -m pip wheel --no-build-isolation --prefer-binary -r "%STAGING%\runtime-lock.txt" -w "%STAGING%\wheelhouse" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_pip
+rem Verify the actual bundled wheels can resolve every pinned dependency without
+rem consulting installed packages or a package index, as offline repair does.
+"%STAGING%\runtime\python.exe" -m pip install --dry-run --ignore-installed --no-index --find-links "%STAGING%\wheelhouse" -r "%STAGING%\runtime-lock.txt" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_pip
 rem Keep corresponding source for LGPL SVG components alongside their wheels.
 mkdir "%STAGING%\third_party_sources" 2>nul
@@ -360,8 +367,9 @@ if errorlevel 1 goto :fail_pip
 if errorlevel 1 goto :fail_depcheck
 
 rem ============================================================
-rem  MM7-02: run the four static validators against the sources.
-rem  httpx (used by the two Python validators) is installed into a
+rem  MM7-02: run the six static validators against the sources
+rem  (the same gate build/run_validation.py runs in CI - TST-03).
+rem  httpx (used by the Python validators) is installed into a
 rem  throwaway --target dir so the shipped runtime lock stays clean;
 rem  the embedded runtime ignores PYTHONPATH, hence the env var that
 rem  the validators append to sys.path themselves.
@@ -375,7 +383,9 @@ set "REVIEWFLOW_VALIDATION_DEPENDENCIES=%SRCDIR%\validator_deps"
 if errorlevel 1 goto :fail_validators
 "%STAGING%\runtime\python.exe" "%SRCDIR%\validate_screening_rounds.py" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_validators
-rem MM7-02 (R1): the same four validators CI runs are a hard requirement of a
+"%STAGING%\runtime\python.exe" "%SRCDIR%\validate_team_prisma.py" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_validators
+rem MM7-02 (R1): the same six validators CI runs are a hard requirement of a
 rem local build too - node.exe must be present. validate_team_prisma_static.js
 rem degrades its git-diff augmentation by itself when the build tree is not a
 rem git checkout, so it runs unconditionally here.
@@ -387,6 +397,8 @@ if not defined NODE_EXE goto :fail_no_node
 if errorlevel 1 goto :fail_validators
 "%NODE_EXE%" "%SRCDIR%\validate_team_prisma_static.js" >>"%LOG%" 2>&1
 if errorlevel 1 goto :fail_validators
+"%NODE_EXE%" "%SRCDIR%\validate_evidence_locale_static.cjs" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_validators
 rem MM9-07: verify the staged payload tree against the checked-out sources
 rem with the same gate CI runs on the built artifact - previously every local
 rem Windows build shipped without this check.
@@ -394,6 +406,12 @@ rem Windows build shipped without this check.
 if errorlevel 1 goto :fail_validators
 set "REVIEWFLOW_VALIDATION_DEPENDENCIES="
 if exist "%SRCDIR%\validator_deps" rmdir /s /q "%SRCDIR%\validator_deps" >nul 2>nul
+
+rem Trim reviewed dependency test suites and reproducible caches from staging.
+rem Keep application/runtime bytecode and every offline repair wheel, then
+rem smoke-test the resulting staged runtime.
+"%STAGING%\runtime\python.exe" "%SRCDIR%\prune_runtime_bytecode.py" "%STAGING%" >>"%LOG%" 2>&1
+if errorlevel 1 goto :fail_depcheck
 
 call :log "[5/6] smoke test"
 echo [5/6] smoke test ...
@@ -561,7 +579,7 @@ goto :eof
 rem %~1 = folder name, copied into the relocated build root
 if not exist "%SRCPARENT%\%~1" goto :copydir_missing
 rem F1-17: /PURGE - see the note on the build-folder copy above.
-robocopy "%SRCPARENT%\%~1" "%BUILDROOT%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
+robocopy "%SRCPARENT%\%~1" "%BUILDROOT%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
 if errorlevel 8 set "COPYFAIL=1"
 goto :eof
 :copydir_missing
@@ -574,7 +592,7 @@ if not exist "%SRCDIR%\..\%~1" goto :copyapp_missing
 rem F1-17: staging is wiped at [2/6], so a plain /E is enough here - but the
 rem relocated copy above can leave a deleted-upstream file behind, so /PURGE
 rem keeps this pass authoritative too.
-robocopy "%SRCDIR%\..\%~1" "%STAGING%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
+robocopy "%SRCDIR%\..\%~1" "%STAGING%\%~1" /E /PURGE /NFL /NDL /NJH /NJS /XD __pycache__ .pytest_cache .mimosa /XF SPEC.md *Zone.Identifier >>"%LOG%" 2>&1
 if errorlevel 8 set "COPYFAIL=1"
 goto :eof
 :copyapp_missing

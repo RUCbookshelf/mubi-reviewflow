@@ -221,22 +221,50 @@ def _current_progress(paths: dict[str, Any], actor_id: int | str) -> dict[str, A
         fulltext_progress = dict(unavailable)
         coding_progress = dict(unavailable)
     else:
+        # T1-F/D1-72：current 进度走活动视图口径——已归档报告不计入当前数字
+        # （总数与已完成同时排除）。归档标记只写属主库：solo/属主视角
+        # ``personal`` 即属主库；团队成员的库没有归档表 → 空集，行为不变
+        # （本模块拿不到「属主库≠personal」的路径，该场景按任务书留给主控
+        # 裁定）。归档读失败（ArchiveUnavailable ⊂ OperationalError）按本
+        # 模块既有口径把三段一起降级为 unavailable——绝不伪装成「无归档」。
+        from coscreen import review_corrections as _corrections
+        # T1-F 小整改：归档标记只写属主库——宿主经 register_research_trace_
+        # routes 传入的 ``shared`` 解析器即属主库（main._coding_owner_db），
+        # 成员视角据此过滤；solo/legacy shared=None → 退回 personal（旧口径）。
+        owner_or_personal = paths.get("shared") or personal
         try:
-            screen = {**db.get_progress(personal), "available": True,
-                      "scope": "personal current screening decisions"}
-        except (OSError, sqlite3.Error, ValueError):
+            archived = _corrections.archived_report_keys_for(owner_or_personal)
+        except (_corrections.ArchiveUnavailable, OSError, ValueError):
+            archived = None  # 归档未知 = 三段全部不可用（读失败不放行）
+        if archived is None:
             screen = dict(unavailable)
-        try:
-            fulltext_progress = {**fulltext.get_stage2_progress(personal), "available": True,
-                                 "scope": "personal current full-text decisions"}
-        except (OSError, sqlite3.Error, ValueError):
             fulltext_progress = dict(unavailable)
-        try:
-            coding_progress = {**coding.coding_progress(personal), "available": True,
-                               "scope": "personal current coding values",
-                               "completion_rule": "Every current queue paper needs non-empty values and evidence for the current owner-required fields; mapping gaps remain incomplete; an empty scheme reports coded=0."}
-        except (OSError, sqlite3.Error, ValueError):
             coding_progress = dict(unavailable)
+        else:
+            try:
+                screen = {**(_corrections.get_progress_excluding(personal, archived)
+                             if archived else db.get_progress(personal)),
+                          "available": True,
+                          "scope": "personal current screening decisions"}
+            except (OSError, sqlite3.Error, ValueError):
+                screen = dict(unavailable)
+            try:
+                fulltext_progress = {**(fulltext.get_stage2_progress(personal, exclude_keys=archived)
+                                        if archived else fulltext.get_stage2_progress(personal)),
+                                     "available": True,
+                                     "scope": "personal current full-text decisions"}
+            except (OSError, sqlite3.Error, ValueError):
+                fulltext_progress = dict(unavailable)
+            try:
+                coding_progress = {**(coding.coding_progress(
+                    personal,
+                    queue=[k for k in coding.coding_queue(personal) if k not in archived])
+                    if archived else coding.coding_progress(personal)),
+                    "available": True,
+                    "scope": "personal current coding values",
+                    "completion_rule": "Every current queue paper needs non-empty values and evidence for the current owner-required fields; mapping gaps remain incomplete; an empty scheme reports coded=0."}
+            except (OSError, sqlite3.Error, ValueError):
+                coding_progress = dict(unavailable)
     shared = paths.get("shared")
     rater_progress: dict[str, Any] = {
         "available": False, "scope": "latest records for authenticated actor only",
@@ -1070,6 +1098,8 @@ def register_research_trace_routes(
     shared_store: Callable[[Any], Any],
     authorize_task: Callable[[Any, dict, str], bool],
     validate_subject: Callable[[Any, str, str], bool] | None = None,
+    team_clear_runner: Callable[[Any, dict, dict], Mapping[str, Any] | None] | None = None,
+    team_write_guard: Callable[[Any, dict, Mapping[str, Any]], None] | None = None,
 ) -> None:
     """Register actor-private trace routes. Actor identity always comes from auth.
 
@@ -1078,6 +1108,15 @@ def register_research_trace_routes(
     actions are ``trace:read`` and ``trace:write``. Personal snapshots are stored
     in the actor's personal database; newer coding snapshots are read from the
     shared task database but are filtered by authenticated actor ID.
+
+    P21（C11/C12）：宿主可选注入 ``team_clear_runner``（团队多分区历史清空
+    协调器入口）与 ``team_write_guard``（团队 trace 写入口 edit/restore 的
+    同一 footprint 只读保护）。runner 必须在既有**有副作用** context（经
+    personal_store/shared_store 的 ensure 解析）之前接管 team 分支；guard
+    的 settings 编辑（edit）在 context 之前断言，imports/commit（restore）
+    在包解析与 subject 映射校验之后、任何写入语句之前断言（其键域依赖
+    解析结果，无法整体前移——见 P21 REPORT 遗留）。runner 对非 team 任务
+    返回 ``None``，调用方交回 personal/legacy 原路（字节不变）。
     """
 
     def context(task_id: str, user: dict[str, Any], action: str):
@@ -1089,6 +1128,10 @@ def register_research_trace_routes(
             raise HTTPException(401, "Authenticated user ID is missing.")
         return info, actor_id, _partition_paths(info, user, personal_store, shared_store)
 
+    def _team_info(task_id: str, user: dict[str, Any]):
+        """team 分支专用零副作用任务解析（无 resolver ensure/get_settings）。"""
+        return task_or_404(task_id), user
+
     @app.get("/api/tasks/{task_id}/trace/settings")
     def get_settings(task_id: str, user: dict = Depends(require_user)):
         info, actor_id, paths = context(task_id, user, "trace:read")
@@ -1098,6 +1141,15 @@ def register_research_trace_routes(
 
     @app.put("/api/tasks/{task_id}/trace/settings", dependencies=[Depends(_body_within_limit)])
     def put_settings(task_id: str, body: TraceSettingsIn, user: dict = Depends(require_user)):
+        # P21/D1：team 任务的 settings 编辑（edit）先过同一 footprint 只读
+        # 保护（历史门+完成封条，零写入）再走既有 _set_status 算法。域按
+        # 真实转写足迹派生：进入 recording 无条件含全部 articles/protocol
+        # 基线域（不按 body.stages 派生）；off/paused 仅 control 事件、不
+        # 阻断。保护拒绝在任何 resolver ensure/默认 get_settings 之前发生。
+        if team_write_guard is not None:
+            info, user_map = _team_info(task_id, dict(user))
+            team_write_guard(info, user_map, {
+                "settings_transition": (body.status, list(body.stages))})
         info, actor_id, paths = context(task_id, user, "trace:write")
         try:
             return _set_status(info, actor_id, paths, body)
@@ -1106,6 +1158,13 @@ def register_research_trace_routes(
 
     @app.delete("/api/tasks/{task_id}/trace/history", dependencies=[Depends(_body_within_limit)])
     def clear_history(task_id: str, body: HistoryClearIn, user: dict = Depends(require_user)):
+        # P21：team 任务的多分区 clear 由宿主协调器在既有 context（有副作用
+        # 的 personal/shared resolver）之前接管；非 team 返回 None 走原路。
+        if team_clear_runner is not None:
+            info, user_map = _team_info(task_id, dict(user))
+            team_result = team_clear_runner(info, user_map, dict(body.model_dump()))
+            if team_result is not None:
+                return team_result
         info, actor_id, paths = context(task_id, user, "trace:write")
         if body.confirm is not True:
             raise HTTPException(400, "Explicit confirmation is required to clear personal trace history.")
@@ -1385,6 +1444,23 @@ def register_research_trace_routes(
             for stage in subjects[source_subject]:
                 if validate_subject(info, stage, target_subject) is not True:
                     raise HTTPException(400, f"Mapped subject is not in this task for stage {stage}.")
+        # P21：team 任务的 trace 导入（restore）先过同一 footprint 只读保护
+        # ——按映射后的最终 subject 键域断言历史门+完成封条（零写入），
+        # 命中即 409；已完成的投票/决策不能经导入恢复。非 team 由 guard
+        # 自行返回，走既有导入算法。
+        if team_write_guard is not None:
+            stage_keys: dict[str, set[str]] = {"screen": set(), "fulltext": set()}
+            for event in parsed["events"]:
+                stage = event.get("stage")
+                if stage not in stage_keys or event.get("stage") == "control":
+                    continue
+                mapped_subject = (mappings.get(str(event.get("subject_id")))
+                                  if event.get("subject_id") is not None else None)
+                final_subject = mapped_subject or event.get("subject_id")
+                if isinstance(final_subject, str) and final_subject:
+                    stage_keys[stage].add(final_subject)
+            team_write_guard(task_or_404(task_id), dict(user),
+                             {"stage_keys": stage_keys})
         conflicts = []
         imported = 0
         duplicates = 0

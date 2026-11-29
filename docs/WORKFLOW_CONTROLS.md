@@ -6,12 +6,12 @@ See [WORKFLOW_VALIDATION.md](WORKFLOW_VALIDATION.md) for the final repair scope,
 
 ## Isolated launch
 
-Worktree: `C:/Users/16073/.codex/worktrees/workflow-controls/mubi-reviewflow`. Do not launch against the installed application's data or the main checkout. The controller owns the existing fictional-data preview on port `18738`; do not start a second process there or change its files while it is being reviewed.
+Worktree: `C:/Users/example/.codex/worktrees/workflow-controls/mubi-reviewflow`. Do not launch against the installed application's data or the main checkout. The controller owns the existing fictional-data preview on port `18738`; do not start a second process there or change its files while it is being reviewed.
 
 For a separate, explicitly authorized manual preview, choose a fresh directory and free port. The following is a launch recipe, not a command run by the delivery implementer:
 
 ```powershell
-Set-Location 'C:/Users/16073/.codex/worktrees/workflow-controls/mubi-reviewflow'
+Set-Location 'C:/Users/example/.codex/worktrees/workflow-controls/mubi-reviewflow'
 $workflowPreview = Join-Path $env:TEMP ('ReviewFlow-workflow-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $workflowPreview | Out-Null
 $env:COBOOKSHELF_DATA_DIR = Join-Path $workflowPreview 'data'

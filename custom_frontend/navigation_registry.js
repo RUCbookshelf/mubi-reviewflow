@@ -7,6 +7,7 @@
     {id:'import',label:'导入文献',stage:'screening'},
     {id:'screen',label:'文献初筛',stage:'screening'},
     {id:'fulltext',label:'文献复筛',stage:'screening'},
+    {id:'arbitration',label:'盲裁决',stage:'screening'},
     {id:'merge',label:'合并仲裁',stage:'screening'},
     {id:'export',label:'导出结果',stage:'screening'},
     {id:'prisma',label:'PRISMA 流程图',stage:'screening'},
@@ -14,7 +15,8 @@
     {id:'bench',label:'数据提取与编码',stage:'coding'},
     {id:'analysis',label:'数据分析',stage:'analysis'},
     {id:'trace',label:'轨迹',stage:null},
-    {id:'help',label:'帮助',stage:null}
+    {id:'help',label:'帮助',stage:null},
+    {id:'pilot-review',label:'训练复盘',stage:null,menu:false}
   ];
   const stages = [
     {id:'screening',label:'筛选',defaultPage:'import'},

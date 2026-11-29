@@ -22,6 +22,9 @@
   但 enforce 准入（``cleared``）、负责人看板结论计数、结果视图
   ``my_result`` 与其方法学段、「讨论后进入」只认每套题的**首次** submitted
   尝试；后续尝试带 ``counts_for_clearance=False`` / ``practice=True`` 标记。
+- 训练复盘（规格九，2026-11-21）：``my_review_items``/``organize_review``
+  只读聚合首次交卷快照（偏差模式聚类/误排除·误纳入分组/标记规范性），
+  零写、零评分改动；快照缺失时才以 ``evaluate`` 同源重算兜底。
 
 SQL 纪律：全部语句为固定字面量 + ``?`` 参数绑定，无 f-string/format/拼接。
 """
@@ -46,6 +49,7 @@ __all__ = [
     "DEFAULT_THRESHOLDS",
     "DECISIONS",
     "PilotScreeningError",
+    "REVIEW_PATTERN_MIN",
     "SAMPLE_LIMITS",
     "SAMPLINGS",
     "SET_STATUSES",
@@ -64,16 +68,18 @@ __all__ = [
     "member_history",
     "member_state",
     "methodology_text",
+    "my_review_items",
     "normalize_thresholds",
+    "organize_review",
     "results_board",
     "sample_keys",
     "set_settings",
     "store_path",
 ]
 
-#: 训练集与金标准/作答的枚举（正式两阶段只允许 include/exclude，maybe 是
-#: 训练专属的三选项——设计 S9 / 二分类方案 §一）。
-DECISIONS = ("include", "exclude", "maybe")
+#: 已交卷档案和存量表仍需读取退役的 maybe。
+_ACTIVE_ANSWERS = ("include", "exclude")
+DECISIONS = (*_ACTIVE_ANSWERS, "maybe")
 SET_STATUSES = ("draft", "published", "archived")
 ATTEMPT_STATUSES = ("in_progress", "submitted")
 SAMPLINGS = ("random", "curated", "mixed")
@@ -142,6 +148,12 @@ CREATE TABLE IF NOT EXISTS pilot_decisions (
   decision    TEXT NOT NULL CHECK(decision IN ('include', 'exclude', 'maybe')),
   reason      TEXT NOT NULL DEFAULT '',
   answered_at TEXT NOT NULL,
+  PRIMARY KEY(attempt_id, zotero_key)
+);
+CREATE TABLE IF NOT EXISTS pilot_skips (
+  attempt_id  INTEGER NOT NULL REFERENCES pilot_attempts(id) ON DELETE CASCADE,
+  zotero_key  TEXT NOT NULL,
+  skip_seq    INTEGER NOT NULL,
   PRIMARY KEY(attempt_id, zotero_key)
 );
 CREATE TABLE IF NOT EXISTS pilot_results (
@@ -744,14 +756,18 @@ def list_sets(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "SELECT s.*,"
         " (SELECT COUNT(*) FROM pilot_items i WHERE i.set_id = s.id) AS item_count,"
         " (SELECT COUNT(*) FROM pilot_gold g WHERE g.set_id = s.id) AS gold_count,"
+        " (SELECT COUNT(*) FROM pilot_items i JOIN pilot_gold g"
+        "  ON g.set_id = i.set_id AND g.zotero_key = i.zotero_key"
+        "  WHERE i.set_id = s.id AND g.decision IN ('include','exclude')) AS gold_effective_count,"
         " (SELECT COUNT(*) FROM pilot_attempts a WHERE a.set_id = s.id) AS attempt_count"
         " FROM pilot_sets s ORDER BY s.id DESC").fetchall()
     result = []
     for row in rows:
         data = dict(row)
         data["thresholds"] = json.loads(data.pop("thresholds_json") or "{}")
+        # 只有与实际题目匹配的纳入或排除决定计入完成进度。
         data["gold_complete"] = data["item_count"] > 0 and (
-            data["gold_count"] == data["item_count"])
+            data["gold_effective_count"] == data["item_count"])
         result.append(data)
     return result
 
@@ -762,7 +778,9 @@ def get_set(conn: sqlite3.Connection, set_id: int) -> dict[str, Any]:
     gold = _gold_map(conn, set_id)
     data["item_count"] = len(keys)
     data["gold_count"] = len(gold)
-    data["gold_complete"] = bool(keys) and len(gold) == len(keys)
+    effective_gold = _effective_gold_count(keys, gold)
+    data["gold_effective_count"] = effective_gold
+    data["gold_complete"] = bool(keys) and effective_gold == len(keys)
     data["items"] = [{"zotero_key": key, "position": index,
                       "gold": gold.get(key)}
                      for index, key in enumerate(keys)]
@@ -771,7 +789,15 @@ def get_set(conn: sqlite3.Connection, set_id: int) -> dict[str, Any]:
 
 def save_gold(conn: sqlite3.Connection, set_id: int, *, zotero_key: str,
               decision: str, reason: str = "", actor_id: int) -> dict[str, Any]:
-    """逐条金标准；仅 draft 期可写（publish 后 409 ``gold_locked``）。"""
+    """逐条金标准；仅 draft 期可写（publish 后 409 ``gold_locked``）。
+
+    裁定 #9（2026-11-18）：金标准 decision 收窄为 include/exclude——maybe
+    同步退役，旧请求得 ``maybe_retired``；``DECISIONS`` 三值常量保留仅为
+    CHECK 约束与存量数据兼容。存量 maybe 行不删除：在 gold_complete 判定中
+    视为未完成标注，负责人重标覆盖（ON CONFLICT DO UPDATE）后恢复。
+    """
+    if decision == "maybe":
+        raise PilotScreeningError("maybe_retired", params={"decision": decision})
     if decision not in DECISIONS:
         raise PilotScreeningError("invalid_decision", params={"decision": decision})
     text = str(reason or "")[:_MAX_REASON]
@@ -802,20 +828,12 @@ def save_gold(conn: sqlite3.Connection, set_id: int, *, zotero_key: str,
 
 
 def publish_set(conn: sqlite3.Connection, set_id: int) -> dict[str, Any]:
-    """开放训练：要求金标准覆盖全部条目（设计 §六）。"""
+    """开放训练：要求每个题目都有纳入或排除的金标准（设计 §六）。"""
     with write(conn):
         data = _set_row(conn, set_id)
         if data["status"] != "draft":
             raise PilotScreeningError("set_not_draft", params={"status": data["status"]})
-        item_count = conn.execute(
-            "SELECT COUNT(*) FROM pilot_items WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        gold_count = conn.execute(
-            "SELECT COUNT(*) FROM pilot_gold WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        if item_count == 0 or gold_count != item_count:
-            raise PilotScreeningError(
-                "gold_incomplete", params={"missing": int(item_count - gold_count)})
+        _complete_gold(conn, set_id)
         conn.execute(
             "UPDATE pilot_sets SET status = 'published', published_at = ?"
             " WHERE id = ?", (_now(), int(set_id)))
@@ -861,6 +879,20 @@ def _latest_attempt(conn: sqlite3.Connection, set_id: int,
     return dict(row) if row is not None else None
 
 
+def _effective_gold_count(keys: list[str], gold: dict[str, dict[str, Any]]) -> int:
+    return sum(gold.get(key, {}).get("decision") in ("include", "exclude") for key in keys)
+
+
+def _complete_gold(conn: sqlite3.Connection, set_id: int) -> dict[str, dict[str, Any]]:
+    """Validate effective answers in the transaction that uses the set."""
+    keys = _item_keys(conn, set_id)
+    gold = _gold_map(conn, set_id)
+    missing = len(keys) - _effective_gold_count(keys, gold)
+    if not keys or missing:
+        raise PilotScreeningError("gold_incomplete", params={"missing": missing})
+    return gold
+
+
 def start_attempt(conn: sqlite3.Connection, set_id: int, *,
                   user_id: int) -> dict[str, Any]:
     """开始/恢复训练：有在途尝试就恢复，否则新开一份独立档案（S6）。"""
@@ -869,6 +901,7 @@ def start_attempt(conn: sqlite3.Connection, set_id: int, *,
         data = _set_row(conn, set_id)
         existing = _open_attempt(conn, set_id, user_id)
         if existing is not None:
+            _complete_gold(conn, set_id)
             return {"attempt": _attempt_payload(existing), "resumed": True,
                     "set": {key: data[key] for key in
                             ("id", "status", "size", "sampling", "note", "thresholds")}}
@@ -876,6 +909,7 @@ def start_attempt(conn: sqlite3.Connection, set_id: int, *,
             raise PilotScreeningError("set_archived")
         if data["status"] != "published":
             raise PilotScreeningError("not_published", params={"status": data["status"]})
+        _complete_gold(conn, set_id)
         cursor = conn.execute(
             "INSERT INTO pilot_attempts(set_id, trainee_user_id, status, started_at)"
             " VALUES(?, ?, 'in_progress', ?)",
@@ -891,7 +925,14 @@ def start_attempt(conn: sqlite3.Connection, set_id: int, *,
 
 def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
                   user_id: int) -> dict[str, Any]:
-    """训练队列（§六 my-attempt）：只含题录字段 + 本人作答，绝不含金标准。"""
+    """训练队列（§六 my-attempt）：只含题录字段 + 本人作答，绝不含金标准。
+
+    裁定 #3 训练沉底：条目分区呈现——未跳过在前按 position、跳过者在后按
+    skip_seq（跳过记录独立于作答，已答但曾被跳过的条目仍留在沉底分区——
+    跳过记录是 attempt 作用域属性，随尝试档案留存，不随队列重置清除）；
+    ``position`` 保持集合规范序不变，仅列表顺序分区。跳过不算作答
+    （裁定 #2），progress.answered 不变。
+    """
     data = _set_row(conn, set_id)
     attempt = _open_attempt(conn, set_id, user_id) or _latest_attempt(
         conn, set_id, user_id)
@@ -901,12 +942,29 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
                for row in conn.execute(
                    "SELECT zotero_key, decision, reason FROM pilot_decisions"
                    " WHERE attempt_id = ?", (int(attempt["id"]),))}
+    try:
+        skips = {str(row["zotero_key"]): int(row["skip_seq"])
+                 for row in conn.execute(
+                     "SELECT zotero_key, skip_seq FROM pilot_skips"
+                     " WHERE attempt_id = ?", (int(attempt["id"]),))}
+    except sqlite3.OperationalError as exc:
+        # N1（OC-DS r1）：升级前旧库已有 pilot 表但无 pilot_skips——只读
+        # GET 按「无跳过」降级，不再 503（与 has_schema 的 "no such table"
+        # 容忍同模式）；其余 OperationalError 原样上抛。
+        if "no such table" not in str(exc).lower():
+            raise
+        skips = {}
     items = []
     for index, key in enumerate(_item_keys(conn, set_id)):
         answer = answers.get(key)
         items.append({"zotero_key": key, "position": index,
                       "answer": answer["decision"] if answer else None,
-                      "reason": (answer["reason"] or "") if answer else ""})
+                      "reason": (answer["reason"] or "") if answer else "",
+                      "skip_seq": skips.get(key)})
+    # 稳定分区：未跳（key 全等 → 保持 position 序）在前，跳过按 skip_seq 在后。
+    items.sort(key=lambda item: (item["skip_seq"] is not None,
+                                 item["skip_seq"] or 0))
+    counted = DECISIONS if attempt["status"] == "submitted" else _ACTIVE_ANSWERS
     return {"attempt": _attempt_payload(attempt),
             "set": {"id": int(data["id"]), "status": data["status"],
                     "size": int(data["size"]), "sampling": data["sampling"],
@@ -916,13 +974,17 @@ def attempt_queue(conn: sqlite3.Connection, set_id: int, *,
             "items": items,
             "progress": {"total": len(items),
                          "answered": sum(1 for item in items
-                                         if item["answer"] is not None)}}
+                                         if item["answer"] in counted)}}
 
 
 def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
               zotero_key: str, decision: str, reason: str = "",
               attempt_id: int | None = None) -> dict[str, Any]:
-    """逐条作答：maybe 在训练里是合法三选项之一（S9 唯一居所）。"""
+    """逐条作答：maybe 已退役（2026-11-18 跳过裁定 #9）——合法值收窄为
+    include/exclude，旧请求得结构化 ``maybe_retired``；``DECISIONS`` 三值
+    常量保留仅为金标准/作答表 CHECK 约束与存量数据兼容。"""
+    if decision == "maybe":
+        raise PilotScreeningError("maybe_retired", params={"decision": decision})
     if decision not in DECISIONS:
         raise PilotScreeningError("invalid_decision", params={"decision": decision})
     key = str(zotero_key)
@@ -949,15 +1011,60 @@ def save_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
             " decision=excluded.decision, reason=excluded.reason,"
             " answered_at=excluded.answered_at",
             (int(attempt["id"]), key, decision, text, _now()))
-        total = conn.execute(
-            "SELECT COUNT(*) FROM pilot_items WHERE set_id = ?",
-            (int(set_id),)).fetchone()[0]
-        answered = conn.execute(
-            "SELECT COUNT(*) FROM pilot_decisions WHERE attempt_id = ?",
-            (int(attempt["id"]),)).fetchone()[0]
+        total, answered = conn.execute(
+            "SELECT COUNT(*), COUNT(d.zotero_key) FROM pilot_items i"
+            " LEFT JOIN pilot_decisions d"
+            " ON d.attempt_id = ? AND d.zotero_key = i.zotero_key"
+            " AND d.decision IN (?, ?) WHERE i.set_id = ?",
+            (int(attempt["id"]), *_ACTIVE_ANSWERS, int(set_id))).fetchone()
     return {"saved": True,
             "answer": {"zotero_key": key, "decision": decision, "reason": text},
             "progress": {"total": int(total), "answered": int(answered)}}
+
+
+def skip_item(conn: sqlite3.Connection, set_id: int, *, user_id: int,
+              zotero_key: str, attempt_id: int | None = None) -> dict[str, Any]:
+    """暂时跳过（2026-11-18 跳过裁定 #2/#3）：不写作答，条目按跳过先后沉底。
+
+    - 校验序与 ``save_item`` 一致：attempt 必须 in_progress、文献必须在集合；
+    - 该条目已有作答 → ``item_already_answered``（跳过只在待答时允许）；
+    - ``skip_seq = max+1``；重复跳过 = 序号更新（越跳越后，裁定 #3）；
+    - 不写 ``pilot_decisions``（跳过不算作答，裁定 #2）；
+    - N3（OC-DS r1）：``attempt_id`` 前值校验同 ``save_item``
+      （``attempt_mismatch``）——旧页面迟到跳过不得落进新尝试。
+    """
+    key = str(zotero_key)
+    with write(conn):
+        _set_row(conn, set_id)
+        attempt = _open_attempt(conn, set_id, user_id)
+        if attempt is None:
+            latest = _latest_attempt(conn, set_id, user_id)
+            if latest is not None and latest["status"] == "submitted":
+                raise PilotScreeningError("attempt_submitted")
+            raise PilotScreeningError("attempt_not_started")
+        if attempt_id is not None and int(attempt_id) != int(attempt["id"]):
+            raise PilotScreeningError("attempt_mismatch")
+        row = conn.execute(
+            "SELECT 1 FROM pilot_items WHERE set_id = ? AND zotero_key = ?",
+            (int(set_id), key)).fetchone()
+        if row is None:
+            raise PilotScreeningError("item_not_in_set", params={"zotero_key": key})
+        row = conn.execute(
+            "SELECT 1 FROM pilot_decisions WHERE attempt_id = ? AND zotero_key = ?",
+            (int(attempt["id"]), key)).fetchone()
+        if row is not None:
+            raise PilotScreeningError("item_already_answered",
+                                      params={"zotero_key": key})
+        skip_seq = int(conn.execute(
+            "SELECT COALESCE(MAX(skip_seq), 0) FROM pilot_skips"
+            " WHERE attempt_id = ?", (int(attempt["id"]),)).fetchone()[0]) + 1
+        conn.execute(
+            "INSERT INTO pilot_skips(attempt_id, zotero_key, skip_seq)"
+            " VALUES(?, ?, ?)"
+            " ON CONFLICT(attempt_id, zotero_key) DO UPDATE SET"
+            " skip_seq=excluded.skip_seq",
+            (int(attempt["id"]), key, skip_seq))
+    return {"skipped": True, "zotero_key": key, "skip_seq": skip_seq}
 
 
 def _result_payload(conn: sqlite3.Connection, attempt: Mapping[str, Any]) -> dict:
@@ -1006,16 +1113,20 @@ def submit_attempt(conn: sqlite3.Connection, set_id: int, *,
                 raise PilotScreeningError("attempt_submitted")
             raise PilotScreeningError("attempt_not_started")
         keys = _item_keys(conn, set_id)
+        # 裁定 #6/#9：存量 in_progress 尝试里的 maybe 作答视为未答——构建
+        # answers 时排除（missing 判定自然包含，交卷被 attempt_not_answered
+        # 挡下要求重答）；已提交历史结果快照原样保留，绝不回写。
         answers = {str(row["zotero_key"]): {"decision": row["decision"],
                                             "reason": row["reason"] or ""}
                    for row in conn.execute(
                        "SELECT zotero_key, decision, reason FROM pilot_decisions"
-                       " WHERE attempt_id = ?", (int(attempt["id"]),))}
+                       " WHERE attempt_id = ? AND decision != 'maybe'",
+                       (int(attempt["id"]),))}
         missing = [key for key in keys if key not in answers]
         if missing:
             raise PilotScreeningError("attempt_not_answered",
                                       params={"missing": len(missing)})
-        gold = _gold_map(conn, set_id)
+        gold = _complete_gold(conn, set_id)
         snapshot = evaluate(gold, answers, data["thresholds"],
                             order=keys, sampling=data["sampling"])
         snapshot["set_id"] = int(set_id)
@@ -1083,6 +1194,153 @@ def enter_by_discussion(conn: sqlite3.Connection, set_id: int, *,
             " discussion_note = ?, discussed_at = ? WHERE attempt_id = ?",
             (str(note or "")[:_MAX_NOTE], now, int(attempt["id"])))
     return _result_payload(conn, attempt)
+
+
+# ---------------------------------------------------------------------------
+# 训练复盘（规格九 B1，2026-11-21）：只读聚合，快照优先
+# ---------------------------------------------------------------------------
+
+#: 聚类成「模式」的最小条数（tier=pattern 阈值，规格九 B1）。
+REVIEW_PATTERN_MIN = 3
+
+#: 标记规范性：exclude 且理由含不确定措辞（大小写不敏感包含）即命中；空
+#: 理由同样命中——save_item 不强制理由非空（存储允许空串，如实定界）。
+_REVIEW_UNCERTAIN_MARKERS = ("不确定", "不知道", "unclear")
+
+
+def _review_reason_key(reason: Any) -> str:
+    """理由规范化聚类键：trim + casefold + 空白折叠的**精确串**（不做同义归并）。"""
+    return " ".join(str(reason or "").casefold().split())
+
+
+def my_review_items(conn: sqlite3.Connection, set_id: int, *,
+                    user_id: int) -> dict[str, Any]:
+    """复盘逐条对照底座（规格九 B1）：只认本人**首次**已交卷尝试（#19）。
+
+    门槛与 ``my_result`` 完全同口径（未交卷 → 409 ``attempt_not_submitted``），
+    只读零写。逐条对照**优先取交卷时存档的结果快照**（S8：报告口径可追溯，
+    绝不事后重算）；快照行缺失（外部直写库等异常）时才用与 ``submit_attempt``
+    完全同源的 ``evaluate`` 纯函数重算——金标准 publish 后只读、作答随尝试
+    档案冻结，两条路径对同一数据恒同值（回归测试抽验断言）。注：重算路径
+    与 ``submit_attempt`` 同样排除存量 maybe 作答（裁定 #9 视为未答）。
+    """
+    data = _set_row(conn, set_id)
+    rows = [dict(row) for row in conn.execute(
+        "SELECT * FROM pilot_attempts WHERE set_id = ? AND trainee_user_id = ?"
+        " AND status = 'submitted' ORDER BY id ASC LIMIT 1",
+        (int(set_id), int(user_id)))]
+    if not rows:
+        raise PilotScreeningError("attempt_not_submitted")
+    attempt = rows[0]
+    result = conn.execute(
+        "SELECT snapshot_json, verdict FROM pilot_results WHERE attempt_id = ?",
+        (int(attempt["id"]),)).fetchone()
+    if result is not None and result["snapshot_json"]:
+        snapshot = json.loads(result["snapshot_json"])
+        items = snapshot.get("items") or []
+        source, verdict = "snapshot", str(result["verdict"])
+    else:
+        keys = _item_keys(conn, set_id)
+        answers = {str(row["zotero_key"]): {"decision": row["decision"],
+                                            "reason": row["reason"] or ""}
+                   for row in conn.execute(
+                       "SELECT zotero_key, decision, reason FROM pilot_decisions"
+                       " WHERE attempt_id = ? AND decision != 'maybe'",
+                       (int(attempt["id"]),))}
+        snapshot = evaluate(_gold_map(conn, set_id), answers,
+                            data["thresholds"], order=keys,
+                            sampling=data["sampling"])
+        items = snapshot["items"]
+        source, verdict = "recomputed", snapshot["verdict"]
+    return {
+        "set": {"id": int(data["id"]), "status": data["status"],
+                "sampling": data["sampling"], "item_count": len(items)},
+        "attempt": {"id": int(attempt["id"]),
+                    "submitted_at": attempt["submitted_at"] or ""},
+        "source": source,
+        "verdict": verdict,
+        "items": items,
+    }
+
+
+def organize_review(items: Sequence[Mapping[str, Any]] | None,
+                    *, pattern_min: int = REVIEW_PATTERN_MIN) -> dict[str, Any]:
+    """复盘三段组织（规格九 B1，纯函数零 IO）。
+
+    - 方向（规格裁定，不得翻转）：``false_exclude`` = 本人 exclude × 金标准
+      include（误排除/过严）；``false_include`` = 本人 include × 金标准
+      exclude（误纳入/过松）。maybe 相关的不一致（仅存量数据可出现）按此
+      定义不属于任何方向，也不进复盘范围。
+    - ``patterns``：对每条方向分组内的 mismatch 按本人理由规范化聚类
+      （trim+casefold+空白折叠的精确串），全量列出、按 count 降序（同数按
+      direction/reason 字典序稳定排序）。
+    - ``tier`` 优先序 = 规格九页面组织序：``pattern``（所在聚类 ≥
+      ``pattern_min``）> ``isolated``（方向分组内未成模式的分歧）>
+      ``flag``（仅规范性命中、非差异条目）。
+    - 自洽不变量（验收口径 3）：``counts.total`` == 误排除 ∪ 误纳入 ∪
+      规范性提示 的去重 zotero_key 数；各聚类 count 之和 == 两个方向分组
+      条数之和。
+    """
+    entries: list[dict[str, Any]] = []
+    clusters: dict[tuple[str, str], list[str]] = {}
+    for item in items or []:
+        trainee_decision = item.get("trainee_decision")
+        gold_decision = item.get("gold_decision")
+        direction = None
+        if trainee_decision == "exclude" and gold_decision == "include":
+            direction = "false_exclude"
+        elif trainee_decision == "include" and gold_decision == "exclude":
+            direction = "false_include"
+        reason_key = _review_reason_key(item.get("trainee_reason"))
+        flagged = (trainee_decision == "exclude" and (
+            reason_key == "" or any(marker in reason_key
+                                    for marker in _REVIEW_UNCERTAIN_MARKERS)))
+        if direction is None and not flagged:
+            continue
+        entry = {
+            "zotero_key": str(item.get("zotero_key") or ""),
+            "direction": direction,
+            "flag": (("empty_reason" if reason_key == ""
+                      else "uncertain_reason") if flagged else None),
+            "trainee_decision": trainee_decision,
+            "trainee_reason": str(item.get("trainee_reason") or ""),
+            "gold_decision": gold_decision,
+            "gold_reason": str(item.get("gold_reason") or ""),
+        }
+        if direction is not None:
+            clusters.setdefault((direction, reason_key), []).append(
+                entry["zotero_key"])
+        entries.append(entry)
+    patterns = [{"reason": reason, "direction": direction,
+                 "count": len(keys), "keys": list(keys)}
+                for (direction, reason), keys in clusters.items()]
+    patterns.sort(key=lambda pattern: (-pattern["count"], pattern["direction"],
+                                       pattern["reason"]))
+    cluster_size = {key: len(keys)
+                    for keys in clusters.values() for key in keys}
+    for entry in entries:
+        if entry["direction"] is not None:
+            size = cluster_size.get(entry["zotero_key"], 0)
+            entry["pattern_count"] = size
+            entry["tier"] = "pattern" if size >= pattern_min else "isolated"
+        else:
+            entry["pattern_count"] = None
+            entry["tier"] = "flag"
+    groups = {
+        "false_exclude": [entry["zotero_key"] for entry in entries
+                          if entry["direction"] == "false_exclude"],
+        "false_include": [entry["zotero_key"] for entry in entries
+                          if entry["direction"] == "false_include"],
+    }
+    flags = [{"zotero_key": entry["zotero_key"], "kind": entry["flag"],
+              "direction": entry["direction"]}
+             for entry in entries if entry["flag"] is not None]
+    counts = {"total": len(entries),
+              "false_exclude": len(groups["false_exclude"]),
+              "false_include": len(groups["false_include"]),
+              "flags": len(flags), "patterns": len(patterns)}
+    return {"counts": counts, "patterns": patterns, "groups": groups,
+            "flags": flags, "items": entries}
 
 
 def member_state(conn: sqlite3.Connection, *, set_id: int,
@@ -1297,8 +1555,13 @@ def enforce_blocked(conn: sqlite3.Connection, *, user_id: int,
     if owner_user_id is not None and int(user_id) == int(owner_user_id):
         return False, None
     row = conn.execute(
-        "SELECT id FROM pilot_sets WHERE status = 'published'"
-        " ORDER BY id DESC LIMIT 1").fetchone()
+        "SELECT s.id FROM pilot_sets s WHERE s.status = 'published'"
+        " AND EXISTS (SELECT 1 FROM pilot_items i WHERE i.set_id=s.id)"
+        " AND NOT EXISTS (SELECT 1 FROM pilot_items i"
+        " LEFT JOIN pilot_gold g ON g.set_id=i.set_id AND g.zotero_key=i.zotero_key"
+        " WHERE i.set_id=s.id AND (g.decision IS NULL"
+        " OR g.decision NOT IN ('include','exclude')))"
+        " ORDER BY s.id DESC LIMIT 1").fetchone()
     if row is None:
         return False, None
     if cleared(conn, user_id=user_id):

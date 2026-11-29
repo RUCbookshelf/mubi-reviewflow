@@ -105,15 +105,26 @@
      决策条原始终带一条全宽「排除理由」下拉行（实测 138–140px，占 751px 视口
      18.4%），而它只在按「3 排除」时才需要。触屏两段式：先点 3 → 展开理由行并
      聚焦；选好理由后再点 3 才提交（提交逻辑仍走原有 screenDecide，未改一行）。 */
-  const reasonBars=new WeakSet();
+  let reasonDockObserver;
   function reasonBar(host){
     const bar=q('.scr-decisions',host),select=q('#excReason',host);
     if(!bar||!select)return;
-    if(!reasonBars.has(bar)){
-      reasonBars.add(bar);
+    if(!states.has(bar)){
       const previous=bar.classList.contains('rf-reason-collapsed');
-      states.set(bar,()=>bar.classList.toggle('rf-reason-collapsed',previous));
-      if(!select.value)bar.classList.add('rf-reason-collapsed');
+      const body=bar.closest('#scrBody');
+      states.set(bar,()=>{
+        reasonDockObserver?.disconnect();
+        body?.style.removeProperty('--rf-screen-dock-height');
+        bar.classList.toggle('rf-reason-collapsed',previous);
+      });
+      bar.classList.add('rf-reason-collapsed');
+      reasonDockObserver?.disconnect();
+      if(body&&typeof ResizeObserver==='function'){
+        reasonDockObserver=new ResizeObserver(()=>{
+          body.style.setProperty('--rf-screen-dock-height',Math.ceil(bar.getBoundingClientRect().height)+'px');
+        });
+        reasonDockObserver.observe(bar);
+      }
     }
   }
   function revealReason(){
@@ -133,10 +144,23 @@
   function screening(){
     const host=page('screen'),mode=q('.al-mode',host),order=q('.rf-screen-order',host);if(!mode||!order)return;
     const options=sheet(host,'Screening options'),shell=block(host,'rf-mobile-queue');move(order,shell);move(q('.rf-screen-order-label',order),shell,order);
-    for(const b of qa('button',order))if(!['alModeImport','alModeAI','alModeRandom'].includes(b.id))move(b,options);
-    for(const n of [...mode.children])if(!n.matches('.rf-screen-tools'))move(n,options);
-    queue(host,options);move(q('.rf-mobile-source',host),shell);move(q('.rf-mobile-scope-status',host),shell);
-    move(q('.rf-stop-anchor',host),q('.rf-mobile-source',host));
+    function group(name,label){
+      const cls='rf-mobile-tools-'+name;
+      const current=q('.'+cls,options);
+      if(current)return q(':scope > div',current);
+      const group=add(node('details','rf-mobile-tools-group '+cls),options);
+      group.append(node('summary','',label));
+      return add(node('div','rf-mobile-tools-content'),group);
+    }
+    const queueTools=group('queue','workspace.sources_order');
+    const reading=group('reading','阅读辅助');
+    const records=group('records','文献工具');
+    const history=group('history','决策历史');
+    const training=group('training','训练与提醒');
+    for(const b of qa('button',order))if(!['alModeImport','alModeAI','alModeRandom'].includes(b.id))move(b,queueTools);
+    for(const n of [...mode.children])if(!n.matches('.rf-screen-tools'))move(n,queueTools);
+    queue(host,queueTools);move(q('.rf-mobile-source',host),shell);move(q('.rf-mobile-scope-status',host),shell);
+    move(q('.rf-stop-anchor',host),training);
     const stop=q('.rf-stop-summary',host);if(stop&&!q('.rf-mobile-stop-icon',stop)){
       const old=stop.getAttribute('aria-label');states.set(stop,()=>{if(old===null)stop.removeAttribute('aria-label');else stop.setAttribute('aria-label',old);});
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','rf-mobile-stop-icon');svg.setAttribute('aria-hidden','true');
@@ -147,14 +171,19 @@
     }
     if(stop)stop.setAttribute('aria-label',T('停止建议'));
     reasonBar(host);
-    const actions=block(host,'rf-mobile-screen-actions');move(q('#scrPos'),actions);move(q('[data-undo-stage="screen"]',q('.rf-screen-tools',host)),actions);
+    const actions=block(host,'rf-mobile-screen-actions');move(q('#scrPos'),actions);move(q('#screenQueueToggle'),actions);move(q('#screenConditionsToggle'),actions);move(q('[data-undo-stage="screen"]',q('.rf-screen-tools',host)),actions);
     if(!q('.rf-mobile-screen-options',actions)){const b=opener(options,'Screening options','btn b-out rf-mobile-screen-options');b.textContent='···';labels.delete(b);add(b,actions);}
     q('.rf-mobile-screen-options',actions).setAttribute('aria-label',tr('Screening options'));
-    move(q('.rf-criteria-panel',host),actions,q('.rf-mobile-screen-options',actions));
-    move(q('#rfPilotEntry',host),actions,q('.rf-criteria-panel',actions)||q('.rf-mobile-screen-options',actions));
-    move(q('.scr-status',host),options);move(q('#rfScreenFocus'),options);
-    if(!q('.rf-mobile-help-open',options))add(button('阅读帮助',()=>{options.close();q('#rfScreenHelp').click();},'btn b-out rf-mobile-help-open'),options);
-    const card=q('#scrCard');if(shell.nextElementSibling!==actions||actions.nextElementSibling!==card){host.insertBefore(shell,card);host.insertBefore(actions,card);}
+    move(q('.rf-criteria-panel',host),reading);
+    move(q('#rfPilotEntry',host),training);
+    move(q('.scr-status',host),history);
+    for(const control of qa('.scr-status > button',host))move(control,reading);
+    move(q('#rfScreenFocus'),reading);
+    move(q('#rfScreenDesignDetection'),reading);
+    move(q('.rf-daily-trigger',host),training);
+    move(q('.rf-screen-tools',host),records);
+    if(!q('.rf-mobile-help-open',reading))add(button('阅读帮助',()=>{options.close();q('#rfScreenHelp')?.click();},'btn b-out rf-mobile-help-open'),reading);
+    const workspace=q('.rf-reading-workspace',host);if(shell.nextElementSibling!==actions||actions.nextElementSibling!==workspace){host.insertBefore(shell,workspace);host.insertBefore(actions,workspace);}
     const metadata=q('#rfScreenMetadata');if(metadata&&!metadata.parentElement.closest('.rf-mobile-article-details')){
       const d=disclosure(metadata,'Article details','rf-mobile-article-details'),wasHidden=metadata.hidden;
       states.set(metadata,()=>{metadata.hidden=wasHidden;});d.addEventListener('toggle',()=>{metadata.hidden=!d.open;});
@@ -168,10 +197,11 @@
     const failure=coding?q('#cbForms>.card.hint',host):null;
     if(failure?.textContent.startsWith(T('载入失败：'))&&!q('.rf-mobile-queue-retry',failure))add(button('Retry / refresh',()=>q('.wf-queue-tools>button',host)?.click(),'btn b-out rf-mobile-queue-retry'),failure);
     const line=block(host,'rf-mobile-document-status'),actions=block(host,'rf-mobile-document-actions');move(q(coding?'#cbLabel':'#ftDocLabel'),line);
-    move(q(coding?'#cbPrev':'#ftPrevDoc'),actions);move(q('[data-undo-stage="'+(coding?'coding':'fulltext')+'"]',host),actions);
+    move(q(coding?'#cbPrev':'#ftQueueToggle'),actions);if(!coding)move(q('#fulltextConditionsToggle'),actions);
+    move(q('[data-undo-stage="'+(coding?'coding':'fulltext')+'"]',host),actions);
     if(!q('.rf-mobile-options-open',actions))add(opener(options,coding?'Coding options':'Reader options','btn b-out rf-mobile-options-open'),actions);
-    if(!coding){move(q('#ftNextDoc'),actions);move(q('#ftSideToggle'),line);}
-    const layout=q(coding?'#benchLayout':'.ft-layout',host),title=q(coding?'#cbTitle':'#ftDocTitle');move(title,host,layout);
+    if(!coding)move(q('#ftSideToggle'),line);
+    const layout=q(coding?'#benchLayout':'.rf-reading-workspace',host),title=q(coding?'#cbTitle':'#ftDocTitle');move(title,host,layout);
     for(const s of coding?['#cbPdfToggle','#cbExport','#wf-coding-entry']:['#ftReload','#rfFulltextFocus','#ftDocChip'])move(q(s),options);
     let before=title||layout;
     for(const n of [q('.rf-mobile-source',host),q('.rf-mobile-scope-status',host),line,actions].reverse())if(n){if(n.parentNode!==host||n.nextElementSibling!==before)host.insertBefore(n,before);before=n;}
@@ -266,7 +296,7 @@
      模型预填（StudyDesignBadge）或撤销回填已给理由时不再拦截。 */
   document.addEventListener('click',e=>{
     if(!media.matches||!e.target.closest?.('#btnExc'))return;
-    const select=q('#excReason');if(!select||select.value)return;
+    const select=q('#excReason');if(!select)return;
     if(!revealReason())return;
     e.preventDefault();e.stopPropagation();select.focus({preventScroll:true});
   },true);
@@ -279,8 +309,8 @@
     if(!media.matches||e.isComposing||e.key!=='3'||e.ctrlKey||e.metaKey||e.altKey)return;
     const tag=(e.target.tagName||'').toLowerCase();
     if(tag==='input'||tag==='textarea'||e.target.isContentEditable)return;
-    const select=q('#excReason');if(!select||select.value)return;
-    revealReason();
+    const select=q('#excReason');if(!select)return;
+    if(revealReason()&&select.value){e.preventDefault();e.stopImmediatePropagation();select.focus({preventScroll:true});}
   },true);
   function refreshHeader(){menu.hidden=title.hidden=!media.matches;const info=RFNavigation.pages.find(p=>p.id===S.page);title.textContent=T(info?.label||'');menu.setAttribute('aria-label',T('展开侧边栏'));menu.setAttribute('aria-expanded',q('#rfSidebarToggle')?.getAttribute('aria-expanded')||'false');}
   const observer=new MutationObserver(schedule);

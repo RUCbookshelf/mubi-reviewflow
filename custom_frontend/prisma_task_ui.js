@@ -95,8 +95,11 @@
     const ticket=++request,scope=context(),btn=$('#prImport');btn.disabled=true;
     status('Loading task metrics…');
     try{
-      const result=await api(taskApi()+'/prisma-metrics?mode='+encodeURIComponent(mode.value));
+      const pinned=window.RFPrismaSnapshots?.selection()?.snapshot_id;
+      const params=new URLSearchParams({mode:mode.value,...(pinned?{snapshot_id:pinned}:{})});
+      const result=await api(taskApi()+'/prisma-metrics?'+params);
       if(ticket!==request||context()!==scope)return;
+      window.RFPrismaSnapshots?.sameVersion(result.snapshot_id,pinned);
       const dialog=n('dialog',null,{class:'wf-source-dialog','aria-label':T('Review task metrics')});
       dialog.append(n('h3','Review task metrics'),n('p','Choose values to apply. Existing manual entries are preserved unless selected explicitly.'));
       for(const warning of result.warnings||[])dialog.append(n('p',warning,{class:'hint'}));
@@ -114,11 +117,12 @@
         choices.push({key,value,check,id,list});
       }
       const finish=()=>{dialog.close();dialog.remove();};dialog.addEventListener('cancel',e=>{e.preventDefault();finish();});
-      dialog.append(button('Export metric records CSV',()=>runExport(scope,result.mode)),button('Apply selected metrics',()=>{
+      if(!pinned)dialog.append(button('Export metric records CSV',()=>runExport(scope,result.mode)));
+      dialog.append(button('Apply selected metrics',()=>{
         if(context()!==scope){finish();status('The task changed. Reload the queue.');return;}
         applying=true;
         try{
-          U.provenance={task_id:S.task.task_id,policy_version:result.version,metric_mode:result.mode,applied_at:new Date().toISOString(),fields:choices.filter(c=>c.check.checked).map(c=>c.key),snapshot:Object.fromEntries(choices.filter(c=>c.check.checked).map(c=>[c.key,c.value])),warnings:result.warnings,pending:result.pending};
+          U.provenance={task_id:S.task.task_id,policy_version:result.version,metric_mode:result.mode,...(pinned?{snapshot_id:pinned}:{}),applied_at:new Date().toISOString(),fields:choices.filter(c=>c.check.checked).map(c=>c.key),snapshot:Object.fromEntries(choices.filter(c=>c.check.checked).map(c=>[c.key,c.value])),warnings:result.warnings,pending:result.pending};
           for(const choice of choices.filter(c=>c.check.checked)){
             if(choice.id){$('#'+choice.id).value=String(choice.value);PR_AUTO.manual.add(choice.id);}
             else{

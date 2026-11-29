@@ -3,7 +3,7 @@
  *
  * 运行：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
  *   node build/tests/test_r10_u5_confirm_browser.cjs
  *
  * 被测对象是**真实的 custom_frontend/index.html**（整页外链脚本全量装载，只桩网络

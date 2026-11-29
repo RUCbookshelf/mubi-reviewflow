@@ -1,0 +1,106 @@
+/* Coding-scheme CRUD owns its asynchronous task boundary. The public loadDims
+   adapter keeps page navigation and the coding workbench independent of it. */
+(function () {
+  'use strict';
+  let loadVersion = 0, mutation = null;
+  function context() {
+    if (!S.task) return null;
+    const token = AUTH_TOKEN, version = S.taskVersion, taskId = S.task.task_id, screener = S.screener;
+    return {
+      base: '/api/tasks/' + encodeURIComponent(taskId),
+      query: screener ? '?screener=' + encodeURIComponent(screener) : '',
+      current: () => token === AUTH_TOKEN && version === S.taskVersion && taskId === S.task?.task_id && screener === S.screener
+    };
+  }
+  function begin(scope) {
+    if (!scope?.current() || mutation?.current()) return false;
+    mutation = scope;
+    return true;
+  }
+  function end(scope) { if (mutation === scope) mutation = null; }
+
+  async function loadDims() {
+    const scope = context(), ticket = ++loadVersion, body = $('#dimBody');
+    body.replaceChildren();
+    if (!scope) { body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('请先选择任务。')}))); return; }
+    const current = () => scope.current() && ticket === loadVersion;
+    let dims;
+    try { dims = (await api(scope.base + '/coding/dimensions' + scope.query)).dimensions; }
+    catch (error) {
+      if (current()) body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('载入失败：') + error.message})));
+      return;
+    }
+    if (!current()) return;
+    S.dims = dims;
+    if (!dims.length) { body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('方案为空 —— 下方添加第一个维度。')}))); return; }
+    const typeLabel = {choice:'单选', text:'填空'};
+    for (const dimension of dims) {
+      const remove = el('button', {class:'btn b-out sm', text:T('删除'), onclick:async () => {
+        if (!begin(scope)) return;
+        try {
+          if (!await RFConfirm({message:T('删除维度「{0}」？其编码值与备注将一并删除。', dimension.name)}) || !scope.current()) return;
+          await api(scope.base + '/coding/dimensions/' + dimension.id + scope.query, {method:'DELETE'});
+          if (!scope.current()) return;
+          toast(T('已删除维度「{0}」', dimension.name), 'exc');
+          end(scope);
+          await loadDims();
+        } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
+        finally { end(scope); }
+      }});
+      body.append(el('tr', {},
+        el('td', {}, el('b', {text:dimension.name}), dimension.description ? el('div', {class:'hint', style:'margin:2px 0 0', text:dimension.description}) : null),
+        el('td', {text:T(dimension.multi_select ? '多选' : typeLabel[dimension.dtype] || dimension.dtype) + (dimension.unit ? '（' + dimension.unit + '）' : '')}),
+        el('td', {}, dimension.options?.length ? dimension.options.map(option => el('span', {class:'chip', text:option})) : el('span', {class:'hint', text:'—'})),
+        el('td', {}, remove)));
+    }
+  }
+  $('#addDimBtn').addEventListener('click', async () => {
+    const scope = context();
+    if (!scope) { toast(T('请先选择任务'), 'warn'); return; }
+    const name = $('#dimName').value.trim();
+    if (!name) { toast(T('维度名不能为空'), 'warn'); return; }
+    const dtype = $('#dimType').value, rawName = $('#dimName').value, rawOptions = $('#dimOpts').value;
+    const options = rawOptions.split(/[,，]/).map(value => value.trim()).filter(Boolean);
+    const body = {name, dtype:dtype === 'text' ? 'text' : 'choice', options:dtype === 'text' ? [] : options, multi_select:dtype === 'multi'};
+    if (!begin(scope)) return;
+    try {
+      await api(scope.base + '/coding/dimensions' + scope.query, {method:'POST', body});
+      if (!scope.current()) return;
+      if ($('#dimName').value === rawName) $('#dimName').value = '';
+      if ($('#dimOpts').value === rawOptions) $('#dimOpts').value = '';
+      toast(T('已添加维度「{0}」', name), 'inc');
+      end(scope);
+      await loadDims();
+    } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
+    finally { end(scope); }
+  });
+  $('#schemeExport2').addEventListener('click', async () => {
+    const scope = context();
+    if (!scope) { toast(T('请先选择任务'), 'warn'); return; }
+    try {
+      const scheme = await api(scope.base + '/coding/scheme' + scope.query);
+      if (!scope.current()) return;
+      saveJson('coding_scheme.json', scheme);
+      toast(T('已导出方案（{0} 个维度）', scheme.dimensions.length), 'inc');
+    } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
+  });
+  $('#schemeImportBtn').addEventListener('click', () => $('#schemeFile').click());
+  $('#schemeFile').addEventListener('change', async event => {
+    const file = event.target.files[0], scope = context();
+    event.target.value = '';
+    if (!file) return;
+    if (!scope) { toast(T('请先选择任务'), 'warn'); return; }
+    if (!begin(scope)) return;
+    try {
+      const scheme = JSON.parse(await file.text());
+      if (!scope.current()) return;
+      const result = await api(scope.base + '/coding/scheme' + scope.query, {method:'POST', body:{scheme, replace:true}});
+      if (!scope.current()) return;
+      toast(T('已导入 {0} 个维度（整体替换）', result.imported), 'inc');
+      end(scope);
+      await loadDims();
+    } catch (error) { if (scope.current()) toast(T('导入失败：') + error.message, 'warn'); }
+    finally { end(scope); }
+  });
+  window.loadDims = loadDims;
+})();

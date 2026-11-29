@@ -26,12 +26,13 @@ import os
 import json
 import re
 import shutil
+import sqlite3
 import tempfile
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -43,6 +44,7 @@ from coscreen.db import (
     StrPath,
     _add_column_if_missing,  # noqa: PLC2701  同包内复用连接工厂模块的补列原语
     _connect,  # noqa: PLC2701  同包内复用唯一连接工厂（WAL/外键/旧库自愈）
+    _require_borrowed_write_conn,  # noqa: PLC2701  S2-A1 借用写入口校验（连接工厂模块）
     list_articles,
     list_decisions,
     upsert_decision_sql,
@@ -78,6 +80,7 @@ __all__ = [
     "parse_merged_includes",
     "pdf_page_count",
     "pdf_text",
+    "preview_pdf_matches",
     "restore_stage2",
     "save_pdf",
     "save_stage2",
@@ -262,6 +265,7 @@ def save_pdf(
     *,
     trace_context: TraceContext | None = None,
     data_path: StrPath | None = None,
+    create_only: bool = False,
 ) -> FulltextMeta:
     """保存一篇文献的 PDF：校验文件头 -> 落盘 -> upsert 元数据。
 
@@ -385,6 +389,8 @@ def save_pdf(
             old = conn.execute(
                 "SELECT sha256,n_pages FROM fulltexts WHERE zotero_key=?", (meta.zotero_key,),
             ).fetchone()
+            if create_only and old is not None:
+                raise FileExistsError("A PDF is already attached to this report.")
             conn.execute(
                 _INSERT_FULLTEXT,
                 (
@@ -414,15 +420,22 @@ def save_pdf(
             # 元数据已记新 sha256/页数而磁盘仍旧文件，永久不一致。两条分支同
             # 口径：任一步失败 → 事务回滚（DB 与磁盘一致）；替换成功而提交
             # 失败时按 backup/首存语义恢复原文件。
-            if path.exists():
-                fd, backup_name = tempfile.mkstemp(
-                    prefix=path.name + ".", suffix=".backup", dir=directory,
-                )
-                os.close(fd)
-                backup = Path(backup_name)
-                shutil.copy2(path, backup)
-            os.replace(staging, path)
-            replaced = True
+            if create_only:
+                # Publish the complete staged file without overwriting an attachment
+                # linked concurrently from another reviewer database.
+                os.link(staging, path)
+                replaced = True
+                staging.unlink()
+            else:
+                if path.exists():
+                    fd, backup_name = tempfile.mkstemp(
+                        prefix=path.name + ".", suffix=".backup", dir=directory,
+                    )
+                    os.close(fd)
+                    backup = Path(backup_name)
+                    shutil.copy2(path, backup)
+                os.replace(staging, path)
+                replaced = True
         # v06·F4-49：备份清理放在**提交成功之后、恢复守卫之外**，且失败不致命。
         # 修前这一步在 try 内裸 unlink：Windows 上备份被占用/只读时抛
         # PermissionError，落进下方 except → 把刚提交的新文件用备份恢复成旧
@@ -439,7 +452,7 @@ def save_pdf(
                 if backup is not None and backup.exists():
                     os.replace(backup, path)
                     restored = True
-                elif not had_file:
+                elif create_only or not had_file:
                     path.unlink(missing_ok=True)
                     restored = True
             except OSError:
@@ -492,6 +505,60 @@ def load_pdf_bytes(meta: FulltextMeta, max_bytes: int = 100 * 1024 * 1024) -> by
 # PDF 匹配
 # ---------------------------------------------------------------------------
 
+def _pdf_candidates(
+    stem: str, keys: set[str], folded_dois: dict[str, str],
+    titles: dict[str, str], excluded: set[str] | frozenset[str] = frozenset(),
+) -> tuple[str | None, list[str]]:
+    if not stem:
+        return None, []
+    if stem in keys:
+        return "filename", [stem]
+    folded = _fold_doi(stem)
+    if folded:
+        doi_matches = [key for key, doi in folded_dois.items()
+                       if folded == doi and key not in excluded]
+        if doi_matches:
+            return "doi", doi_matches
+
+    needle = _norm_text(stem)
+    best_score = config.FUZZY_TITLE_THRESHOLD
+    best_keys = []
+    for key, title in titles.items():
+        if key in excluded or not title:
+            continue
+        score = fuzz.token_set_ratio(needle, title)
+        if score > best_score:
+            best_score, best_keys = score, [key]
+        elif score == best_score:
+            best_keys.append(key)
+    return ("title", best_keys) if best_keys else (None, [])
+
+
+def preview_pdf_matches(filenames: list[str], rows: list[dict]) -> list[dict]:
+    """Suggest matches from authorized report metadata without reading files."""
+    by_key = {row["zotero_key"]: row for row in rows}
+    keys = set(by_key)
+    dois = {key: _fold_doi(row.get("doi") or "") for key, row in by_key.items()}
+    titles = {key: _norm_text(row.get("title") or "") for key, row in by_key.items()}
+    results = []
+    for filename in filenames:
+        path = PurePath(filename)
+        method, candidates = (None, [])
+        if path.suffix.casefold() == ".pdf":
+            method, candidates = _pdf_candidates(path.stem.strip(), keys, dois, titles)
+        results.append({
+            "filename": filename,
+            "method": method,
+            "candidate_count": len(candidates),
+            "candidates": [
+                {field: by_key[key].get(field)
+                 for field in ("zotero_key", "title", "year", "doi")}
+                for key in candidates[:20]
+            ],
+        })
+    return results
+
+
 def match_pdfs(
     db_path: StrPath,
     paths: list[StrPath],
@@ -513,12 +580,9 @@ def match_pdfs(
     """
     del pdfs_dir  # 报告口径不依赖落盘位置；保留参数以匹配调用方签名
     articles = list_articles(db_path)  # 非重复、按 import_order
-    by_key = {a.zotero_key: a for a in articles}
-    ordered_keys = [a.zotero_key for a in articles]
-    norm_dois = {
-        k: (by_key[k].doi or "").strip().lower() for k in ordered_keys
-    }
-    norm_titles = {k: _norm_text(by_key[k].title or "") for k in ordered_keys}
+    keys = {article.zotero_key for article in articles}
+    dois = {article.zotero_key: _fold_doi(article.doi or "") for article in articles}
+    titles = {article.zotero_key: _norm_text(article.title or "") for article in articles}
 
     matched: list[PdfMatch] = []
     unmatched: list[str] = []
@@ -531,42 +595,11 @@ def match_pdfs(
             continue
         stem = p.stem.strip()
 
-        key: str | None = None
-        how: str | None = None
-
-        # 1) 文件名主干 == zotero_key（精确）
-        if stem and stem in by_key:
-            key, how = stem, "filename"
-
-        # 2) 主干 == 规范化 DOI（文件名不能含 "/"，按字母数字折叠后比较：
-        #    "10.1234_abc.pdf" 与 DOI "10.1234/abc" 视为相等）
-        if key is None:
-            stem_doi = _fold_doi(stem)
-            if stem_doi:
-                for k in ordered_keys:
-                    if k in claimed or not norm_dois[k]:
-                        continue
-                    if _fold_doi(norm_dois[k]) == stem_doi:
-                        key, how = k, "doi"
-                        break
-
-        # 3) 标题模糊匹配（token_set_ratio >= 90；最高分、同分先到）
-        if key is None and stem:
-            needle = _norm_text(stem)
-            best_key: str | None = None
-            best_score = 0
-            for k in ordered_keys:
-                if k in claimed or not norm_titles[k]:
-                    continue
-                score = fuzz.token_set_ratio(needle, norm_titles[k])
-                if score >= config.FUZZY_TITLE_THRESHOLD and score > best_score:
-                    best_key, best_score = k, score
-            if best_key is not None:
-                key, how = best_key, "title"
-
-        if key is None or key in claimed:
+        how, candidates = _pdf_candidates(stem, keys, dois, titles, claimed)
+        if how is None or candidates[0] in claimed:
             unmatched.append(str(p))
         else:
+            key = candidates[0]
             claimed.add(key)
             matched.append(PdfMatch(path=p, zotero_key=key, how=how))
 
@@ -677,9 +710,14 @@ def list_highlights(db_path: StrPath, zotero_key: str | None = None) -> list[Hig
     return [Highlight(*row) for row in rows]
 
 
-def delete_highlight(db_path: StrPath, highlight_id: int) -> bool:
-    """删除一条高亮；返回是否确实删除了行。"""
-    with closing(_connect(db_path)) as conn, conn:
+def delete_highlight(db_path: StrPath, highlight_id: int, *, conn: sqlite3.Connection | None = None) -> bool:
+    """删除一条高亮；借用活动事务时不接管连接或提交，返回是否确实删除了行。"""
+    with contextlib.ExitStack() as stack:
+        if conn is not None:
+            _require_borrowed_write_conn(conn)
+        else:
+            conn = stack.enter_context(closing(_connect(db_path)))
+            stack.enter_context(conn)
         cur = conn.execute("DELETE FROM highlights WHERE id = ?", (int(highlight_id),))
         return cur.rowcount > 0
 
@@ -743,7 +781,8 @@ def _ensure_rects_column(conn) -> None:
     )
 
 
-def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list) -> int:
+def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list,
+                        *, conn: sqlite3.Connection | None = None) -> int:
     """批量入库 PDF 页面级标注事件（SPEC §16），返回实际新增/更新条数。
 
     events 元素为组件回传的 dict：
@@ -797,10 +836,14 @@ def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list) -> int:
         normalized.append((kind, page, text, color, note, list(rects)))
 
     count = 0
-    with closing(_connect(db_path)) as conn, conn:
-        # 幂等判定与写入同处写事务：跨进程由 BEGIN IMMEDIATE 串行化，进程内
-        # 亦不会出现两个连接同时「查无此行 → 各插一行」。
-        conn.execute("BEGIN IMMEDIATE")
+    with contextlib.ExitStack() as stack:
+        if conn is not None:
+            _require_borrowed_write_conn(conn)
+        else:
+            conn = stack.enter_context(closing(_connect(db_path)))
+            stack.enter_context(conn)
+            # 幂等判定与写入同处写事务；借用时由外层持有该事务。
+            conn.execute("BEGIN IMMEDIATE")
         for kind, page, text, color, note, rects in normalized:
             if kind == "highlight":
                 if conn.execute(
@@ -921,6 +964,9 @@ def save_stage2(
     tags: str | None = None,
     *,
     trace_context: TraceContext | None = None,
+    conn: sqlite3.Connection | None = None,
+    criteria_reference: str | None = None,
+    criterion_provided: bool = False,
 ) -> None:
     """保存/更新一条复筛决策（upsert）。
 
@@ -928,55 +974,103 @@ def save_stage2(
     复筛时间（更新时保留）；tags 传 None（缺省）保留原值、传字符串（含
     空串）整体覆盖；排除理由必填由调用方（UI 的 prepare_decision）校验。
     zotero_key 不存在时因外键约束抛 sqlite3.IntegrityError。
+
+    S2-A1 借用写（``conn`` 给定）：任何 SQL 前先核类型与活动事务
+    （``_require_borrowed_write_conn``：非法 TypeError／无事务 RuntimeError／
+    关闭连接 ProgrammingError 原样）；此后校验/replay/undo 快照/journal/
+    trace/请求摘要与业务 upsert **全部落在该连接**——不 _connect/close/
+    连接上下文/BEGIN/commit/rollback/executescript/ensure/DDL；replay 命中
+    与正常返回均**不代表提交**（提交权归窗口，单业务目标 commit）；异常
+    原样上抛交窗口整体回滚。缺省（conn=None）保留旧 standalone 语义。
     """
     _validate_stage2_decision(decision)
+    # FIX-R1：now/SQL 恢复在原位置取样——decision 校验后、任何连接/取锁/
+    # 自愈迁移**之前**（standalone 与 borrowed 同点位；迁移耗时不得漂移
+    # screened_at/updated_at 时钟），由 wrapper 计算后传入共用体。
     now = _now()
     sql = upsert_decision_sql(
         _STAGE2_TABLE, keep_tags=tags is None, keep_screened_at=True
     )
-    with closing(_connect(db_path)) as conn, conn:
-        if trace_context is not None:
-            from coscreen.workspace_undo import begin_save, snapshot, record_save
-            begin_save(conn)
-            from coscreen.research_trace import begin_capture_transaction, begin_write_request
+    if conn is not None:
+        _require_borrowed_write_conn(conn)
+        return _save_stage2_in_conn(
+            conn, zotero_key, decision, exclusion_reason, notes, tags,
+            trace_context, now, sql, criteria_reference, criterion_provided, prepared=True)
+    with closing(_connect(db_path)) as own, own:
+        return _save_stage2_in_conn(
+            own, zotero_key, decision, exclusion_reason, notes, tags,
+            trace_context, now, sql, criteria_reference, criterion_provided, prepared=False)
 
-            begin_capture_transaction(conn, trace_context, "fulltext")
-            replay, _ = begin_write_request(
-                conn, trace_context, stage="fulltext", operation="stage2_save",
-                subject_id=zotero_key,
-                payload={"decision": decision, "exclusion_reason": exclusion_reason,
-                         "notes": notes, "tags": {"keep": True} if tags is None else tags},
-            )
-            if replay:
-                return None
-            undo_before = snapshot(conn, "fulltext", zotero_key)
-        old = conn.execute(
-            "SELECT decision,exclusion_reason,notes,tags FROM stage2_decisions WHERE zotero_key=?",
-            (zotero_key,),
-        ).fetchone()
-        before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-                   "tags": old[3] or ""} if old else None)
-        after = {
-            "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
-            "tags": (tags if tags is not None else (old[3] if old else "")) or "",
-        }
-        conn.execute(
-            sql,
-            (zotero_key, decision, exclusion_reason, notes, tags or "", now, now),
+
+def _save_stage2_in_conn(
+    conn: sqlite3.Connection,
+    zotero_key: str,
+    decision: str,
+    exclusion_reason: str,
+    notes: str,
+    tags: str | None,
+    trace_context: TraceContext | None,
+    now: str,
+    sql: str,
+    criteria_reference: str | None,
+    criterion_provided: bool,
+    *,
+    prepared: bool,
+) -> None:
+    """save_stage2 的共用算法体（standalone/借用同一份，禁止复制两份，§2.1）。
+
+    standalone 由 ``save_stage2`` 以自建连接＋连接上下文事务调用
+    （``prepared=False``，helper 走旧准备路径）；借用由窗口事务内调用
+    （``prepared=True``，helper 仅事务断言/现读）。``now``/``sql`` 由
+    wrapper 在原位置（校验后、连接/迁移前）计算传入，共用体不自取样
+    （FIX-R1）。本函数不管理连接与事务。
+    """
+    if trace_context is not None:
+        from coscreen.workspace_undo import begin_save, snapshot, record_save
+        begin_save(conn, prepared=prepared)
+        from coscreen.research_trace import begin_capture_transaction, begin_write_request
+
+        begin_capture_transaction(conn, trace_context, "fulltext", prepared=prepared)
+        replay, _ = begin_write_request(
+            conn, trace_context, stage="fulltext", operation="stage2_save",
+            subject_id=zotero_key,
+            payload={"decision": decision, "exclusion_reason": exclusion_reason,
+                     "notes": notes, "tags": {"keep": True} if tags is None else tags,
+                     **({"criteria_reference": criteria_reference} if criterion_provided or criteria_reference is not None else {})},
         )
-        if trace_context is not None:
-            record_save(conn, trace_context, "fulltext", zotero_key, undo_before,
-                        snapshot(conn, "fulltext", zotero_key))
-            from coscreen.research_trace import capture_event
+        if replay:
+            return None
+        undo_before = snapshot(conn, "fulltext", zotero_key)
+    old = conn.execute(
+        "SELECT decision,exclusion_reason,notes,tags FROM stage2_decisions WHERE zotero_key=?",
+        (zotero_key,),
+    ).fetchone()
+    before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
+               "tags": old[3] or ""} if old else None)
+    after = {
+        "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
+        "tags": (tags if tags is not None else (old[3] if old else "")) or "",
+    }
+    conn.execute(
+        sql,
+        (zotero_key, decision, exclusion_reason, notes, tags or "", now, now),
+    )
+    from coscreen.db import _set_decision_criterion
+    if criterion_provided or criteria_reference is not None or not old or old[0] != decision or (old[1] or '') != (exclusion_reason or ''):
+        _set_decision_criterion(conn, 'stage2_decision_criteria', zotero_key, criteria_reference)
+    if trace_context is not None:
+        record_save(conn, trace_context, "fulltext", zotero_key, undo_before,
+                    snapshot(conn, "fulltext", zotero_key))
+        from coscreen.research_trace import capture_event
 
-            capture_event(
-                conn, trace_context, stage="fulltext",
-                action="decision_created" if old is None else "decision_changed",
-                subject_id=zotero_key, before=before, after=after,
-            )
-            from coscreen.research_trace import finish_write_request
+        capture_event(
+            conn, trace_context, stage="fulltext",
+            action="decision_created" if old is None else "decision_changed",
+            subject_id=zotero_key, before=before, after=after,
+        )
+        from coscreen.research_trace import finish_write_request
 
-            finish_write_request(conn, trace_context)
+        finish_write_request(conn, trace_context)
 
 
 def restore_stage2(
@@ -1082,38 +1176,71 @@ _ELIGIBLE_ARTICLE_SQL = (
 )
 
 
-def get_stage2_progress(db_path: StrPath) -> dict:
+def get_stage2_progress(db_path: StrPath,
+                        *, exclude_keys: set[str] | None = None) -> dict:
     """复筛进度：只统计已纳入初筛且非重复的文献。
 
     复筛队列是初筛纳入条目的子集（2.1.5 W1 起仅 ``include``；``maybe`` 不再
     入队），因此尚未开始初筛时 total 为 0；
     返回 {"total", "screened", "remaining", "include", "exclude", "maybe"}。
     进度与队列共用 :data:`_ELIGIBLE_ARTICLE_SQL`，两者统计到的文献集合一致。
+
+    ``exclude_keys``（T1-F/D1-72 活动视图口径）：已归档报告键——总数与已完成
+    **同时**排除（不得出现 screened>total）。缺省 None/空集 = 旧行为，执行
+    的 SQL 与实现逐字不变（等价性用例 test_irl_active_views）。``coscreen/db.py``
+    禁改，初筛一侧的排除实现见 ``review_corrections.get_progress_excluding``。
     """
     counts = {"include": 0, "exclude": 0, "maybe": 0}
+    excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     with closing(_connect(db_path)) as conn:
-        total = conn.execute(
-            "SELECT COUNT(*) FROM articles a "
-            "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided'))"
-        ).fetchone()[0]
-        for decision, cnt in conn.execute(
-            "SELECT s.decision, COUNT(*) FROM stage2_decisions s "
-            "JOIN articles a ON a.zotero_key = s.zotero_key "
-            "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided')) "
-            "GROUP BY s.decision"
-        ):
-            if decision in counts:
-                counts[decision] = cnt
+        if not excluded:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM articles a "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided'))"
+            ).fetchone()[0]
+            for decision, cnt in conn.execute(
+                "SELECT s.decision, COUNT(*) FROM stage2_decisions s "
+                "JOIN articles a ON a.zotero_key = s.zotero_key "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided')) "
+                "GROUP BY s.decision"
+            ):
+                if decision in counts:
+                    counts[decision] = cnt
+        else:
+            # 排除集非空：同一 WHERE 的键化变体，Python 侧过滤（不做字符串
+            # 拼接 SQL；COUNT 与键化变体逐行同义）。
+            total = sum(
+                1 for (key,) in conn.execute(
+                    "SELECT a.zotero_key FROM articles a "
+                    "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                    "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                    "SELECT 1 FROM title_duplicate_members m "
+                    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                    "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                    "AND r.status IN ('pending','undecided'))"
+                ) if str(key) not in excluded)
+            for decision, key in conn.execute(
+                "SELECT s.decision, s.zotero_key FROM stage2_decisions s "
+                "JOIN articles a ON a.zotero_key = s.zotero_key "
+                "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
+                "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                "AND r.status IN ('pending','undecided')) "
+            ):
+                if decision in counts and str(key) not in excluded:
+                    counts[decision] += 1
     screened = sum(counts.values())
     return {
         "total": total,

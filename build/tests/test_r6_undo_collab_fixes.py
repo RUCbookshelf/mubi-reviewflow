@@ -38,11 +38,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-# 与 test_collaboration_hardening 同法：先设环境再导入 main（多测试模块共享
-# 同一 main 实例时以首个导入为准，任务级隔离由每用例新建任务保证）。
-fixture = tempfile.TemporaryDirectory(prefix="rf_r6_undocollab_")
-os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
-os.environ["REVIEWFLOW_MODE"] = "server"
+# 数据根 + 模式生命周期（SafetyR4 A–D，test-only 所有者 helper _bare_env）：
+# pytest 下 conftest 每会话登记会话代并握手——模块导入只落模式、release 惰
+# 性，绝不删除 pytest 共享根；裸 unittest 无显式 scope 时由进程 owner 持根
+# 到进程退出/显式结束（嵌入式宿主请用 _bare_env.bare_scope() 包住导入与执
+# 行——无 scope 的 TextTestRunner 返回不承诺两键已恢复，SafetyR4 公开合
+# 同）。模块 import 只是借用：acquire 独立 token、release 幂等、绝不删根
+# （导入计数不驱动删除——SafetyR3 C 病根）。setUpModule 守卫：上一届所有
+# 者已结束/环境键被挪走/与缓存后端冻结根分叉时，在任何测试业务/API 写之
+# 前硬拒。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _bare_env  # noqa: E402
+
+_BARE = _bare_env.acquire(mode="server")
+
+
+def setUpModule():
+    _bare_env.ensure_safe_for_execution()
+
+
+def tearDownModule():
+    """归还借用（幂等；删根/两键恢复只属于所有者收尾）。"""
+    _bare_env.release(_BARE)
 
 from coscreen import coding, coding_evidence, db as articles_db, task_collaboration, tasks as tasks_mod
 from coscreen import workspace_undo
@@ -333,8 +350,13 @@ class StaticGuardTests(unittest.TestCase):
         # 合并仲裁盲读卡新增 13 条 UI 文案与 6 条 team.arbitration_session_*
         # 结构化错误词条（均十语言），词典内容变更；按既有惯例令牌上调
         # 20261107-r14 -> 20261110-arbitration 并重新钉对（令牌, 内容）元组。
-        pinned_token = '20261110-arbitration'
-        pinned_sha256 = '0028132c9a28f532b7543818eb609945395b1eb7baf7ff06083f687c0aca18a7'
+        # 盲裁决卡理由库+键盘（2026-11-20 主控直修，随 18ab3c7 入库）：
+        # 新增键盘提示词条一条，令牌上调 20261110-arbitration ->
+        # 20261120-arb-reasons-kbd；当时漏更新本钉对（守卫 18ab3c7 起红，
+        # S4 波次复核定位），现按既定约定补钉。
+        # 2.1.6 词典统一、全页盲裁决与历史只读提示。
+        pinned_token = '20261128-merge'
+        pinned_sha256 = '0833042f30958d014b0f2437bd4887bccd7cd71f3ece0e9a9a70edcd97c9cd03'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')
@@ -419,8 +441,8 @@ class EndpointFixTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        # 共享数据目录不再中途删除（2.1.6 TST-01）：交 conftest 进程收尾清理。
         cls.client.__exit__(None, None, None)
-        fixture.cleanup()
 
     def auth(self, i=0):
         return {"Authorization": "Bearer " + self.users[i]["token"]}

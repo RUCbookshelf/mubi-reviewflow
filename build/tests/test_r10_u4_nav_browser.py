@@ -13,7 +13,7 @@
 未配置 playwright 环境时如实 skip，不冒充通过：
 
     REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright
-    PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright
 
 也可单独跑（不经过 pytest 起停给自己用）：
 
@@ -36,7 +36,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_r10_u4_nav_browser.cjs"
-NODE_CANDIDATES = (r"C:\Users\16073\AppData\Local\hermes\node\node.exe",)
+NODE_CANDIDATES = (r"C:\Users\example\AppData\Local\hermes\node\node.exe",)
 PORT = 18991
 READY_TIMEOUT = 90.0
 
@@ -70,15 +70,23 @@ def _healthy(port: int) -> bool:
 class NavBrowserLaneTests(unittest.TestCase):
     """隔离实例上的真浏览器钉子（F06/F10/F11/F17/F18/F19/F20）。"""
 
-    @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
-                         "playwright runtime not configured")
     def test_nav_browser_nails(self):
+        self._run_browser(checks=7)
+
+    def test_help_navigation_with_pending_event_ticket(self):
+        self._run_browser(checks=1, server_mode=True, args=("--help-event-ticket",))
+
+    def _run_browser(self, *, checks: int, server_mode: bool = False, args: tuple[str, ...] = ()):
+        if not (os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH")):
+            self.skipTest("playwright runtime not configured")
         node = _node_exe()
         if node is None:
             self.skipTest("node 不可用")
         data_dir = Path(tempfile.mkdtemp(prefix="rf_r10u4_"))
         port = _free_port()
         env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir), "PYTHONDONTWRITEBYTECODE": "1"}
+        if server_mode:
+            env["REVIEWFLOW_MODE"] = "server"
         launch = (
             "import sys; sys.path.insert(0, %r)\n"
             "import uvicorn\n"
@@ -96,12 +104,12 @@ class NavBrowserLaneTests(unittest.TestCase):
                 if time.monotonic() > deadline:
                     self.fail(f"隔离实例 {READY_TIMEOUT}s 内未就绪（端口 {port}）")
                 time.sleep(0.3)
-            result = subprocess.run([node, str(CJS)], cwd=str(REPO), env={**env, "REVIEWFLOW_R10U4_URL": f"http://127.0.0.1:{port}"},
+            result = subprocess.run([node, str(CJS), *args], cwd=str(REPO), env={**env, "REVIEWFLOW_R10U4_URL": f"http://127.0.0.1:{port}"},
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=900)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0, "导航泳道浏览器钉子失败：\n" + output[-6000:])
-            self.assertIn('"checks":7', output, "七条浏览器断言必须全部跑到：\n" + output[-3000:])
+            self.assertIn(f'"checks":{checks},', output, "浏览器场景必须全部跑到：\n" + output[-3000:])
             self.assertIn('"errors":0', output, "页面不得有脚本错误：\n" + output[-3000:])
         finally:
             proc.terminate()

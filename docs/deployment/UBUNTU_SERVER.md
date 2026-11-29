@@ -1,5 +1,8 @@
 # ReviewFlow Server Deployment Guide (Ubuntu)
 
+> **2.1.5 + Python 3.12：**若测试外部 AI 时出现通用服务错误，请参阅 [HTTPS 兼容补丁与应用步骤](2.1.5-HTTPS-HOTFIX.md)。
+> **2.1.5 + Python 3.12:** For generic errors when testing external AI, see the [HTTPS compatibility hotfix and application guide](2.1.5-HTTPS-HOTFIX.md).
+
 [中文](#zh-cn) · [English](#en) · [Français](#fr) · [Русский](#ru) · [Español](#es) · [日本語](#ja) · [Português](#pt) · [Deutsch](#de) · [Српски](#sr) · [한국어](#ko)
 
 <a id="zh-cn"></a>
@@ -55,9 +58,11 @@ sudo chmod 700 /home/ubuntu/reviewflow-data
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 ```
+
+**每个数据目录只运行一个 ReviewFlow 后端进程。** 使用一个 Uvicorn worker 和一个服务副本。升级或手动重启前，先停止使用该目录的旧进程。
 
 `REVIEWFLOW_MODE=server` 开启服务器团队协作；`build_app()` 同时提供 API 和前端。进程只监听 `127.0.0.1:8613`，由 Nginx 对外提供 HTTPS。生产环境建议使用 systemd 管理服务，以便开机自启和崩溃后恢复；上面的 `nohup` 命令适合验证部署，不会自动开机启动。
 
@@ -328,9 +333,11 @@ The same applies to backups, migrations, and archives of this directory: never w
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 ```
+
+**Run one ReviewFlow backend process per data directory.** Use one Uvicorn worker and one service replica. Stop the existing process before an upgrade or manual restart.
 
 `REVIEWFLOW_MODE=server` enables team collaboration. `build_app()` serves both API and frontend. The process listens only on `127.0.0.1:8613`; Nginx provides external HTTPS access. For production, manage the service with systemd for startup and crash recovery. The `nohup` command is for deployment verification and does not start automatically after reboot.
 
@@ -528,10 +535,12 @@ N’utilisez pas `build/launcher.py` pour un serveur d’équipe : il force le m
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Exécutez un seul processus serveur ReviewFlow par répertoire de données.** Utilisez un seul worker Uvicorn et une seule réplique. Arrêtez le processus existant avant une mise à niveau ou un redémarrage manuel.
 
 Le service écoute uniquement sur `127.0.0.1:8613`; Nginx assure l’accès HTTPS. `nohup` ne redémarre pas au démarrage de la machine : utilisez systemd en production.
 
@@ -571,10 +580,12 @@ mkdir -p /home/ubuntu/reviewflow-data
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Запускайте один серверный процесс ReviewFlow на каталог данных.** Используйте один worker Uvicorn и одну реплику. Перед обновлением или ручным перезапуском остановите текущий процесс.
 
 Сервис слушает только `127.0.0.1:8613`; внешний HTTPS обеспечивает Nginx. `nohup` не запускает службу после перезагрузки — для production используйте systemd.
 
@@ -614,10 +625,12 @@ No use `build/launcher.py` para el servidor de equipo: fuerza el modo escritorio
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Ejecute un solo proceso de servidor de ReviewFlow por directorio de datos.** Use un único worker de Uvicorn y una sola réplica. Detenga el proceso existente antes de actualizar o reiniciar manualmente.
 
 Escucha solo en `127.0.0.1:8613`; Nginx ofrece HTTPS. `nohup` no inicia el servicio al reiniciar: use systemd en producción.
 
@@ -657,10 +670,12 @@ mkdir -p /home/ubuntu/reviewflow-data
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**データディレクトリごとに ReviewFlow のバックエンドを 1 プロセスで実行してください。** Uvicorn ワーカーとサービスのレプリカはそれぞれ 1 つにします。更新や手動再起動の前に既存のプロセスを停止してください。
 
 サービスは `127.0.0.1:8613` のみで待ち受け、外部 HTTPS は Nginx が担当します。`nohup` は再起動後に自動起動しません。本番では systemd を設定してください。
 
@@ -700,10 +715,12 @@ Não use `build/launcher.py` para o servidor de equipe: ele força o modo deskto
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Execute um único processo do servidor ReviewFlow por diretório de dados.** Use um worker do Uvicorn e uma réplica. Pare o processo em execução antes de atualizar ou reiniciar manualmente.
 
 O serviço escuta somente em `127.0.0.1:8613`; o Nginx fornece HTTPS externo. `nohup` não inicia após reinicialização; use systemd em produção.
 
@@ -743,10 +760,12 @@ mkdir -p /home/ubuntu/reviewflow-data
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Starten Sie je Datenverzeichnis einen ReviewFlow-Backend-Prozess.** Verwenden Sie einen Uvicorn-Worker und eine Instanz des Dienstes. Beenden Sie den laufenden Prozess vor einem Update oder einem manuellen Neustart.
 
 Der Dienst lauscht nur auf `127.0.0.1:8613`; Nginx stellt HTTPS bereit. `nohup` startet nach einem Neustart nicht automatisch. Für Produktion systemd einrichten.
 
@@ -786,10 +805,12 @@ Nemojte koristiti `build/launcher.py` za timski server: on forsira desktop reži
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**Pokrenite jedan ReviewFlow serverski proces po direktorijumu podataka.** Koristite jedan Uvicorn worker i jednu repliku servisa. Zaustavite postojeći proces pre nadogradnje ili ručnog ponovnog pokretanja.
 
 Servis sluša samo na `127.0.0.1:8613`; Nginx pruža HTTPS. `nohup` ne pokreće servis posle ponovnog pokretanja računara; za produkciju podesite systemd.
 
@@ -829,10 +850,12 @@ mkdir -p /home/ubuntu/reviewflow-data
 cd /home/ubuntu/mubi-reviewflow
 REVIEWFLOW_MODE=server \
 COBOOKSHELF_DATA_DIR=/home/ubuntu/reviewflow-data \
-nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False)" \
+nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launcher import build_app; import uvicorn; uvicorn.run(build_app(), host='127.0.0.1', port=8613, log_level='warning', proxy_headers=False, workers=1)" \
 > /home/ubuntu/reviewflow-data/server.out 2>&1 &
 curl http://127.0.0.1:8613/api/health
 ```
+
+**데이터 디렉터리마다 ReviewFlow 백엔드 프로세스 하나를 실행하세요.** Uvicorn 워커와 서비스 복제본을 각각 하나만 사용하세요. 업그레이드하거나 수동으로 다시 시작하기 전에 기존 프로세스를 중지하세요.
 
 서비스는 `127.0.0.1:8613`에서만 대기하고 외부 HTTPS는 Nginx가 처리합니다. `nohup`은 재부팅 후 자동 실행되지 않으므로 운영 환경에서는 systemd를 사용하세요.
 

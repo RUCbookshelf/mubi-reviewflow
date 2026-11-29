@@ -1,4 +1,4 @@
-"""证据地图（Evidence Mapper，衍生产品规格 2026-09-30 §6）。
+r"""证据地图（Evidence Mapper，衍生产品规格 2026-09-30 §6）。
 
 对已导入的文献集合做 TF-IDF 主题聚类与 x×y 交叉计数热图，识别研究缺口。
 **纯计算模块**：不连库、不起服务、不联网、不落盘；scikit-learn/numpy 在
@@ -177,7 +177,13 @@ def _escaped(label: str) -> str:
     ``other``/``unknown`` 与哨兵同串时返回 ``"other (literal)"`` 形态；
     其余取值原样返回（无同名真实值时输出逐位不变）。
     """
-    if label in (OTHER_LABEL, UNKNOWN_LABEL):
+    # Escape the entire suffix chain, so the mapping is injective: a real
+    # "unknown (literal)" must not merge with the escaped real "unknown".
+    # Nonreserved names retain their original display text.
+    root = label
+    while root.endswith(LITERAL_SUFFIX):
+        root = root[:-len(LITERAL_SUFFIX)]
+    if root in (OTHER_LABEL, UNKNOWN_LABEL):
         return label + LITERAL_SUFFIX
     return label
 

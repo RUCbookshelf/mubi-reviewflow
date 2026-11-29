@@ -1,6 +1,7 @@
 """Actor-private coding evidence, stable task fields and atomic form saves."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -10,7 +11,7 @@ import sqlite3
 import time
 import uuid
 import warnings
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from coscreen import coding, review_workflow as workflow
@@ -47,6 +48,51 @@ CREATE TABLE IF NOT EXISTS workflow_evidence_uploads(id TEXT PRIMARY KEY,task_id
 CREATE TABLE IF NOT EXISTS workflow_form_requests(task_id TEXT NOT NULL,actor_id TEXT NOT NULL,
  request_id TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(task_id,actor_id,request_id));
 """
+
+
+class StorageUnavailable(sqlite3.DatabaseError):
+    """S2 公共入口收口标记：coding evidence 存储坏库/不可读（sqlite 族）。
+
+    与 S1 ``coscreen.review_imports.StorageUnavailable`` 同构：本类是
+    ``sqlite3.DatabaseError`` 的**子类**——既有调用方（包 I 的
+    ``except sqlite3.DatabaseError → 503``、测试里按 DatabaseError 断言的
+    路径）处理行为零漂移；API 层把本标记与裸 ``DatabaseError`` 一并译成
+    标准 503 词条（``main.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE``，G/I/L 口径）。
+
+    站内不逐站包装（19 站）：公共入口（``migrate``/``field_rows``/
+    ``ensure_fields``/``mapping``/``evidence_state``/``complete_keys``）
+    统一经 :func:`_storage_guarded` 出标记，调用点只需收口一次。
+    """
+
+
+def _storage_guarded(api: str):
+    """公共入口统一收口装饰器（S2 勘察建议：调用点包一层，而非 19 站逐个包）。
+
+    ``sqlite3.DatabaseError``（含 ``OperationalError``/``IntegrityError``
+    子类）→ :class:`StorageUnavailable`（DatabaseError 子类，形状零漂移）；
+    其他异常族（``ValueError`` 业务拒绝、借用连接合同违约的 ``RuntimeError``
+    等）**原样上抛**，不改变既有语义。
+    """
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except StorageUnavailable:
+                raise
+            except sqlite3.ProgrammingError:
+                # 调用写法缺陷（关闭的连接/列数错等）是编程错误，不伪装成
+                # 业务存储不可用——先例 tables_api 复审 #05、screening_arbitration。
+                raise
+            except sqlite3.IntegrityError:
+                # 约束冲突（unique/foreign key）是确定性业务冲突，不是"库暂时
+                # 不可用"；保持原类型上抛（调用方既有 400/409 映射零漂移）。
+                raise
+            except sqlite3.DatabaseError as exc:
+                raise StorageUnavailable(
+                    f"coding evidence storage unavailable ({api}): {exc}") from exc
+        return wrapper
+    return decorate
 
 
 def _backup_is_usable(path: Path) -> bool:
@@ -92,6 +138,7 @@ def _write_backup_atomic(source: sqlite3.Connection, backup: Path) -> bool:
         return False
 
 
+@_storage_guarded("migrate")
 def migrate(db: str | Path) -> None:
     # 快路径（门禁墙钟）：基础迁移(v1)与自身版本(v7)齐全时 migrate 是无操作
     # ——一次只读连接判齐即返回（原先每个 API 请求经 ensure_fields 进来要开
@@ -230,18 +277,55 @@ def definition(dim: dict) -> str:
                       ensure_ascii=False, sort_keys=True)
 
 
-def field_rows(db: str | Path) -> list[dict]:
+def _require_evidence_conn(conn: sqlite3.Connection, *, api: str) -> None:
+    if not isinstance(conn, sqlite3.Connection):
+        raise RuntimeError(
+            f"{api} requires an existing sqlite3.Connection (borrowed read; never opened here).")
+    if not conn.in_transaction:
+        raise RuntimeError(
+            f"{api} requires an active caller transaction; this function never starts one.")
+    if conn.row_factory is not sqlite3.Row:
+        raise RuntimeError(
+            f"{api} requires the caller connection to use sqlite3.Row; "
+            "this function never changes row_factory.")
+
+
+def _require_evidence_conn_pair(
+    actor_conn: sqlite3.Connection | None,
+    owner_conn: sqlite3.Connection | None,
+    *,
+    api: str,
+) -> None:
+    if (actor_conn is None) != (owner_conn is None):
+        raise ValueError(
+            f"{api} requires both actor_conn and owner_conn or neither.")
+    if actor_conn is None:
+        return
+    _require_evidence_conn(actor_conn, api=f"{api} actor_conn")
+    if owner_conn is not actor_conn:
+        _require_evidence_conn(owner_conn, api=f"{api} owner_conn")
+
+
+def _field_rows_on_conn(conn: sqlite3.Connection) -> list[dict]:
+    if not workflow.has_table(conn, 'coding_dimensions'):
+        return []
+    fields = {r['dimension_id']: dict(r) for r in conn.execute('SELECT * FROM workflow_coding_fields')} \
+        if workflow.has_table(conn, 'workflow_coding_fields') else {}
+    return [{**coding._row_to_dimension(row), **({'field_id': fields[row[0]]['field_id']} if row[0] in fields else {})}
+            for row in conn.execute(
+                    "SELECT id,name,dtype,options_json,multi_select,unit,description,section,"
+                    "position,created_at FROM coding_dimensions ORDER BY section,position,id")]
+
+
+@_storage_guarded("field_rows")
+def field_rows(db: str | Path, *, conn: sqlite3.Connection | None = None) -> list[dict]:
+    if conn is not None:
+        _require_evidence_conn(conn, api="field_rows")
+        return _field_rows_on_conn(conn)
     if not Path(db).is_file():
         return []
-    with closing(workflow.connect(db, read_only=True)) as conn:
-        if not workflow.has_table(conn, 'coding_dimensions'):
-            return []
-        fields = {r['dimension_id']: dict(r) for r in conn.execute('SELECT * FROM workflow_coding_fields')} \
-            if workflow.has_table(conn, 'workflow_coding_fields') else {}
-        return [{**coding._row_to_dimension(row), **({'field_id': fields[row[0]]['field_id']} if row[0] in fields else {})}
-                for row in conn.execute(
-                        "SELECT id,name,dtype,options_json,multi_select,unit,description,section,"
-                        "position,created_at FROM coding_dimensions ORDER BY section,position,id")]
+    with closing(workflow.connect(db, read_only=True)) as path_conn:
+        return _field_rows_on_conn(path_conn)
 
 
 def current_owner_db(db: str | Path) -> Path:
@@ -256,6 +340,7 @@ def current_owner_db(db: str | Path) -> Path:
     return candidate if candidate.is_file() else path
 
 
+@_storage_guarded("ensure_fields")
 def ensure_fields(db: str | Path) -> None:
     migrate(db)
     # 只读优先（门禁墙钟）：先以只读连接比对，全部就绪（无缺字段/无定义
@@ -311,15 +396,12 @@ def ensure_fields(db: str | Path) -> None:
             conn.execute('UPDATE workflow_state SET evidence_json=? WHERE singleton=1', (json.dumps(converted),))
 
 
-def mapping(actor_db: str | Path, owner_db: str | Path) -> tuple[dict[int, str], list[dict], list[str]]:
-    """Read current owner policy, even for members who have never reopened their store."""
-    owners, actors = field_rows(owner_db), field_rows(actor_db)
-    required = [str(fid) for fid in workflow.settings(owner_db)['evidence_required_field_ids']]
-    frozen = {}
-    if Path(owner_db).is_file():
-        with closing(workflow.connect(owner_db, read_only=True)) as conn:
-            if workflow.has_table(conn, 'workflow_evidence_requirements'):
-                frozen = dict(conn.execute('SELECT field_id,definition_json FROM workflow_evidence_requirements'))
+def _mapping_from_rows(
+    owners: list[dict],
+    actors: list[dict],
+    required: list[str],
+    frozen: dict,
+) -> tuple[dict[int, str], list[dict], list[str]]:
     result, issues = {}, []
     for owner in owners:
         fid = owner.get('field_id', str(owner['id']))
@@ -337,59 +419,197 @@ def mapping(actor_db: str | Path, owner_db: str | Path) -> tuple[dict[int, str],
     return result, issues, required
 
 
+def _mapping_on_conns(
+    actor_conn: sqlite3.Connection,
+    owner_conn: sqlite3.Connection,
+    owner_db: str | Path,
+) -> tuple[dict[int, str], list[dict], list[str]]:
+    owners, actors = _field_rows_on_conn(owner_conn), _field_rows_on_conn(actor_conn)
+    required = [str(fid) for fid in workflow.settings(
+        owner_db, conn=owner_conn)['evidence_required_field_ids']]
+    frozen = {}
+    if workflow.has_table(owner_conn, 'workflow_evidence_requirements'):
+        frozen = dict(owner_conn.execute(
+            'SELECT field_id,definition_json FROM workflow_evidence_requirements'))
+    return _mapping_from_rows(owners, actors, required, frozen)
+
+
+@_storage_guarded("mapping")
+def mapping(
+    actor_db: str | Path,
+    owner_db: str | Path,
+    *,
+    actor_conn: sqlite3.Connection | None = None,
+    owner_conn: sqlite3.Connection | None = None,
+) -> tuple[dict[int, str], list[dict], list[str]]:
+    """Read current owner policy, even for members who have never reopened their store."""
+    if actor_conn is not None or owner_conn is not None:
+        _require_evidence_conn_pair(actor_conn, owner_conn, api="mapping")
+        return _mapping_on_conns(actor_conn, owner_conn, owner_db)
+    owners, actors = field_rows(owner_db), field_rows(actor_db)
+    required = [str(fid) for fid in workflow.settings(owner_db)['evidence_required_field_ids']]
+    frozen = {}
+    if Path(owner_db).is_file():
+        with closing(workflow.connect(owner_db, read_only=True)) as conn:
+            if workflow.has_table(conn, 'workflow_evidence_requirements'):
+                frozen = dict(conn.execute('SELECT field_id,definition_json FROM workflow_evidence_requirements'))
+    return _mapping_from_rows(owners, actors, required, frozen)
+
+
 def has_note_text(text: str | None) -> bool:
     """Use Python's Unicode whitespace semantics without changing stored text."""
     return bool((text or '').strip())
 
 
-def evidence_state(db: str | Path, key: str, owner_db: str | Path, task_id: str = '') -> dict:
-    mapped, issues, required = mapping(db, owner_db)
+_EVIDENCE_IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg',
+                         '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+
+
+def _attached_image_roots(db: str | Path) -> set[Path]:
+    return {assets_dir(db), Path(db).parent.resolve() / coding.CODING_ASSETS_DIRNAME}
+
+
+def _attached_image_type(path: str, roots: set[Path]) -> str | None:
+    """Match the attached-image route's file, directory and suffix rules."""
+    try:
+        image = Path(path)
+        if image.is_symlink() or image.resolve().parent not in roots or not image.is_file():
+            return None
+        return _EVIDENCE_IMAGE_TYPES.get(image.suffix.lower())
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+
+
+def attached_image_type(db: str | Path, path: str) -> str | None:
+    return _attached_image_type(path, _attached_image_roots(db))
+
+
+def _evidence_state_from(
+    mapped: dict[int, str],
+    issues: list[dict],
+    required: list[str],
+    dims: list[dict],
+    conn: sqlite3.Connection,
+    key: str,
+    task_id: str,
+    db: str | Path,
+) -> dict:
     evidence = {}
-    with closing(workflow.connect(db, read_only=True)) as conn:
-        for dim in field_rows(db):
-            did = dim['id']
-            note = conn.execute('SELECT id,text FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (did, key)).fetchone()
-            images = [] if not note else [{'id': r[0], 'sha256': r[1],
-                'url': f'/api/tasks/{task_id}/coding/evidence/images/{r[0]}'}
-                for r in conn.execute('SELECT id,sha256 FROM coding_note_images WHERE note_id=? ORDER BY id', (note[0],))]
-            fid = mapped.get(did)
-            evidence[str(did)] = {'text': note[1] or '' if note else '', 'images': images,
-                                  'field_id': fid, 'required': fid in required}
+    supported = set()
+    roots = None
+    for dim in dims:
+        did = dim['id']
+        note = conn.execute('SELECT id,text FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (did, key)).fetchone()
+        rows = [] if not note else list(conn.execute(
+            'SELECT id,sha256,path FROM coding_note_images WHERE note_id=? ORDER BY id', (note[0],)))
+        images = [{'id': r[0], 'sha256': r[1],
+            'url': f'/api/tasks/{task_id}/coding/evidence/images/{r[0]}'}
+            for r in rows]
+        fid = mapped.get(did)
+        evidence[str(did)] = {'text': note[1] or '' if note else '', 'images': images,
+                              'field_id': fid, 'required': fid in required}
+        if fid in required and not has_note_text(evidence[str(did)]['text']) and rows:
+            if roots is None:
+                roots = _attached_image_roots(db)
+            if any(_attached_image_type(row[2], roots) for row in rows):
+                supported.add(did)
     missing = [{'field_id': fid, 'dimension_id': did} for did, fid in mapped.items()
-               if fid in required and not has_note_text(evidence[str(did)]['text']) and not evidence[str(did)]['images']]
+               if fid in required and not has_note_text(evidence[str(did)]['text']) and did not in supported]
     missing += [{'field_id': i['field_id'], 'dimension_id': None} for i in issues]
     return {'evidence': evidence, 'evidence_complete': not missing, 'missing_evidence': missing,
             'mapping_issues': issues}
 
 
-def complete_keys(db: str | Path, owner_db: str | Path, keys: list[str]) -> set[str]:
+@_storage_guarded("evidence_state")
+def evidence_state(
+    db: str | Path,
+    key: str,
+    owner_db: str | Path,
+    task_id: str = '',
+    *,
+    actor_conn: sqlite3.Connection | None = None,
+    owner_conn: sqlite3.Connection | None = None,
+) -> dict:
+    if actor_conn is not None or owner_conn is not None:
+        _require_evidence_conn_pair(actor_conn, owner_conn, api="evidence_state")
+        mapped, issues, required = _mapping_on_conns(actor_conn, owner_conn, owner_db)
+        return _evidence_state_from(
+            mapped, issues, required, _field_rows_on_conn(actor_conn), actor_conn, key, task_id, db)
+    mapped, issues, required = mapping(db, owner_db)
+    with closing(workflow.connect(db, read_only=True)) as conn:
+        return _evidence_state_from(
+            mapped, issues, required, field_rows(db), conn, key, task_id, db)
+
+
+def _complete_keys_on_conn(
+    conn: sqlite3.Connection,
+    keys: list[str],
+    required_dims: set[int],
+    db: str | Path,
+) -> set[str]:
+    if not all(workflow.has_table(conn, name) for name in ('coding_dimensions', 'coding_values')):
+        return set()
+    dims = {r[0] for r in conn.execute('SELECT id FROM coding_dimensions')}
+    if not dims:
+        return set()
+    filled, supported = {}, {}
+    for dim, key in conn.execute("SELECT dimension_id,zotero_key FROM coding_values WHERE TRIM(COALESCE(value,''))<>''"):
+        filled.setdefault(key, set()).add(dim)
+    candidates = {key for key in keys if dims <= filled.get(key, set())}
+    if candidates and required_dims and workflow.has_table(conn, 'coding_notes'):
+        if workflow.has_table(conn, 'coding_note_images'):
+            rows = conn.execute(
+                'SELECT n.dimension_id,n.zotero_key,n.text,i.path '
+                'FROM json_each(?) k CROSS JOIN json_each(?) d '
+                'CROSS JOIN coding_notes n ON n.zotero_key=k.value AND n.dimension_id=d.value '
+                'LEFT JOIN coding_note_images i ON i.note_id=n.id',
+                (json.dumps(list(candidates)), json.dumps(list(required_dims))))
+        else:
+            rows = conn.execute(
+                'SELECT n.dimension_id,n.zotero_key,n.text,NULL FROM json_each(?) k '
+                'CROSS JOIN json_each(?) d '
+                'CROSS JOIN coding_notes n ON n.zotero_key=k.value AND n.dimension_id=d.value',
+                (json.dumps(list(candidates)), json.dumps(list(required_dims))))
+        roots = None
+        image_types = {}
+        for dim, key, text, path in rows:
+            if dim in supported.get(key, set()):
+                continue
+            if has_note_text(text):
+                supported.setdefault(key, set()).add(dim)
+            elif path:
+                if roots is None:
+                    roots = _attached_image_roots(db)
+                if path not in image_types:
+                    image_types[path] = _attached_image_type(path, roots)
+                if image_types[path]:
+                    supported.setdefault(key, set()).add(dim)
+    return {key for key in candidates if required_dims <= supported.get(key, set())}
+
+
+@_storage_guarded("complete_keys")
+def complete_keys(
+    db: str | Path,
+    owner_db: str | Path,
+    keys: list[str],
+    *,
+    actor_conn: sqlite3.Connection | None = None,
+    owner_conn: sqlite3.Connection | None = None,
+) -> set[str]:
     """Aggregate counts only; no note text or private image metadata leaves this helper."""
+    if actor_conn is not None or owner_conn is not None:
+        _require_evidence_conn_pair(actor_conn, owner_conn, api="complete_keys")
+        mapped, issues, required = _mapping_on_conns(actor_conn, owner_conn, owner_db)
+        if issues:
+            return set()
+        required_dims = {dim for dim, fid in mapped.items() if fid in required}
+        return _complete_keys_on_conn(actor_conn, keys, required_dims, db)
     mapped, issues, required = mapping(db, owner_db)
     if issues:
         return set()
     required_dims = {dim for dim, fid in mapped.items() if fid in required}
     with closing(workflow.connect(db, read_only=True)) as conn:
-        if not all(workflow.has_table(conn, name) for name in ('coding_dimensions', 'coding_values')):
-            return set()
-        dims = {r[0] for r in conn.execute('SELECT id FROM coding_dimensions')}
-        if not dims:
-            return set()
-        filled, supported = {}, {}
-        for dim, key in conn.execute("SELECT dimension_id,zotero_key FROM coding_values WHERE TRIM(COALESCE(value,''))<>''"):
-            filled.setdefault(key, set()).add(dim)
-        if required_dims and workflow.has_table(conn, 'coding_notes'):
-            if workflow.has_table(conn, 'coding_note_images'):
-                rows = conn.execute(
-                    'SELECT n.dimension_id,n.zotero_key,n.text,'
-                    'EXISTS(SELECT 1 FROM coding_note_images i WHERE i.note_id=n.id) '
-                    'FROM coding_notes n')
-            else:
-                rows = conn.execute(
-                    'SELECT n.dimension_id,n.zotero_key,n.text,0 FROM coding_notes n')
-            for dim, key, text, has_image in rows:
-                if has_note_text(text) or has_image:
-                    supported.setdefault(key, set()).add(dim)
-    return {key for key in keys if dims <= filled.get(key, set()) and required_dims <= supported.get(key, set())}
+        return _complete_keys_on_conn(conn, keys, required_dims, db)
 
 
 def assets_dir(db: str | Path) -> Path:
@@ -466,12 +686,34 @@ def _staged_budget(conn: sqlite3.Connection, task_id: str, actor_id) -> tuple[in
     return len(rows), total
 
 
-def stage_upload(db: str | Path, task_id: str, actor_id: int, key: str, dim: int, data: bytes) -> dict:
+@contextmanager
+def _evidence_write_connection(db: str | Path, conn: sqlite3.Connection | None, *, upload: bool = False):
+    """Schema preparation and transaction ownership belong only to standalone writes."""
+    if conn is not None:
+        from coscreen.db import _require_borrowed_write_conn
+        _require_borrowed_write_conn(conn)
+        yield conn
+    else:
+        connect = workflow.connect if upload else coding._connect
+        with closing(connect(db)) as own, own:
+            if upload:
+                own.execute('BEGIN IMMEDIATE')
+            yield own
+
+
+def stage_upload(db: str | Path, task_id: str, actor_id: int, key: str, dim: int, data: bytes,
+                 *, conn: sqlite3.Connection | None = None) -> dict:
+    """Stage on the caller transaction when borrowed; callers GC only after commit/release.
+
+    File writes and SQLite are not atomic. Rollback may leave a collectible orphan;
+    it must never delete a file still owned by committed upload/image references.
+    """
     ext = validate_image(data)
-    migrate(db)
+    borrowed = conn is not None
+    if not borrowed:
+        migrate(db)
     digest = hashlib.sha256(data).hexdigest()
-    with closing(workflow.connect(db)) as conn, conn:
-        conn.execute('BEGIN IMMEDIATE')
+    with _evidence_write_connection(db, conn, upload=True) as conn:
         coding._require_dimension(conn, dim)
         # 证据只属于本任务里真实存在的文献：修复前任意 zotero_key 都能落盘
         # 占位（7 天 GC 窗口内无上界占盘，b11·F3-20）。与附着契约同口径——
@@ -510,33 +752,81 @@ def stage_upload(db: str | Path, task_id: str, actor_id: int, key: str, dim: int
                 _write_atomic(path, data)
             conn.execute('UPDATE workflow_evidence_uploads SET created_at=?,path=? WHERE id=?',
                          (time.time(), str(path), uid))
-        cleanup_staging(conn, db)
+    if not borrowed:
+        # Business has committed and released its connection. Destructive GC runs
+        # in a separate locked transaction and cannot turn that success into a
+        # reported business rollback. Borrowed callers clean up after their window.
+        try:
+            with closing(workflow.connect(db)) as cleanup_conn, cleanup_conn:
+                cleanup_conn.execute('BEGIN IMMEDIATE')
+                cleanup_staging(cleanup_conn, db)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                'Evidence upload committed, but staging cleanup failed for %s', db,
+                exc_info=True)
     return {'upload_id': uid, 'sha256': digest,
             'preview_url': f'/api/tasks/{task_id}/coding/evidence/uploads/{uid}'}
 
 
 def cleanup_staging(conn: sqlite3.Connection, db: str | Path) -> None:
-    # Attached files, including detached images retained by Undo, are never collected.
     root = assets_dir(db)
     if root.resolve() != root:
         return
     cutoff = time.time() - STAGING_MAX_AGE
-    for uid, raw in conn.execute('SELECT id,path FROM workflow_evidence_uploads WHERE attached=0 AND created_at<?', (cutoff,)).fetchall():
+    expired = conn.execute('SELECT id,path FROM workflow_evidence_uploads WHERE attached=0 AND created_at<?',
+                           (cutoff,)).fetchall()
+    undo_paths = None
+    for uid, raw in expired:
         path = Path(raw)
         if path.is_symlink() or path.resolve().parent != root:
             continue
         if conn.execute('SELECT 1 FROM coding_note_images WHERE path=?', (raw,)).fetchone():
+            continue
+        if undo_paths is None:
+            undo_paths = _undo_image_paths(conn)
+        if raw in undo_paths:
             continue
         try:
             path.unlink(missing_ok=True)
         except OSError:
             continue
         conn.execute('DELETE FROM workflow_evidence_uploads WHERE id=?', (uid,))
-    _sweep_orphan_files(conn, root, cutoff)
+    _sweep_orphan_files(conn, root, cutoff, undo_paths=undo_paths)
 
 
-def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float) -> None:
-    """反向清扫：磁盘上过期、且没有任何行（上传行/已附着图片行）引用的文件。
+def _undo_image_paths(conn: sqlite3.Connection) -> set[str]:
+    if not workflow.has_table(conn, 'workspace_undo'):
+        return set()
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(workspace_undo)')}
+    if 'superseded' in columns:
+        snapshots = conn.execute(
+            "SELECT before_json FROM workspace_undo WHERE stage='coding' AND undone=0 AND superseded=0")
+    else:
+        snapshots = conn.execute(
+            "SELECT before_json FROM workspace_undo WHERE stage='coding' AND undone=0")
+
+    paths: set[str] = set()
+    for (raw,) in snapshots:
+        snapshot = json.loads(raw)
+        if not isinstance(snapshot, dict):
+            raise ValueError('Invalid coding undo snapshot.')
+        evidence = snapshot.get('evidence', {})
+        if not isinstance(evidence, dict):
+            raise ValueError('Invalid evidence in coding undo snapshot.')
+        for state in evidence.values():
+            if not isinstance(state, dict) or not isinstance(images := state.get('images', []), list):
+                raise ValueError('Invalid image list in coding undo snapshot.')
+            for image in images:
+                if not isinstance(image, list) or len(image) < 3 or not isinstance(image[2], str):
+                    raise ValueError('Invalid image in coding undo snapshot.')
+                if image[2]:
+                    paths.add(image[2])
+    return paths
+
+
+def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float, *,
+                        undo_paths: set[str] | None = None) -> None:
+    """反向清扫：回收未被上传、当前图片或有效撤销快照引用的过期文件。
 
     修复前清扫只遍历 ``workflow_evidence_uploads`` 行，写盘成功但入账失败
     （断电/崩溃/进程被杀）留下的文件没有任何行可见，因此永不回收（b11·F3-15）。
@@ -566,6 +856,11 @@ def _sweep_orphan_files(conn: sqlite3.Connection, root: Path, cutoff: float) -> 
             continue
         if str(entry) in referenced:
             continue
+        if undo_paths is None:
+            # Any snapshot error aborts cleanup before the first file is removed.
+            undo_paths = _undo_image_paths(conn)
+        if str(entry) in undo_paths:
+            continue
         try:
             entry.unlink()
         except OSError:
@@ -587,19 +882,22 @@ def _prune_form_requests(conn: sqlite3.Connection, task_id: str, actor_id: str) 
 
 
 def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[int, str] | None,
-              evidence: dict[int, dict] | None, trace_context, submission_evidence: bool = False) -> None:
+              evidence: dict[int, dict] | None, trace_context, submission_evidence: bool = False,
+              conn: sqlite3.Connection | None = None) -> None:
     from coscreen import workspace_undo as undo, research_trace as trace
     if submission_evidence and values:
         raise ValueError('Submission evidence cannot change personal coding values.')
-    migrate(db)
+    borrowed = conn is not None
+    if not borrowed:
+        migrate(db)
     notes, evidence = notes or {}, evidence or {}
     dims = sorted(set(values) | set(notes) | set(evidence))
     if not dims:
         raise ValueError('Supply at least one coding value, note or evidence field.')
     context = trace_context.normalized()
-    with closing(coding._connect(db)) as conn, conn:
-        undo.begin_save(conn)
-        trace.begin_capture_transaction(conn, context, 'coding')
+    with _evidence_write_connection(db, conn) as conn:
+        undo.begin_save(conn, prepared=borrowed)
+        trace.begin_capture_transaction(conn, context, 'coding', prepared=borrowed)
         payload = {'key': key, 'values': values, 'notes': notes, 'evidence': evidence}
         if submission_evidence:
             payload['access_context'] = undo.SUBMISSION_EVIDENCE

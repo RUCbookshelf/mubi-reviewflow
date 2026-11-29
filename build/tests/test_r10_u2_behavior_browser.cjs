@@ -17,7 +17,7 @@
    - legacy 组回流批次页签 → 「页签队列不含 legacy」红。
    运行：
      REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
-     PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+     PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
      node build/tests/test_r10_u2_behavior_browser.cjs
 */
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
@@ -43,7 +43,7 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   await page.evaluate(() => {
     window.localeRows = []; window.localeIndex = 1;
     window.RFLang = { get: () => ['zh', 'en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'][localeIndex], register: rows => localeRows.push(...rows) };
-    window.T = (s, ...args) => { const row = localeRows.findLast(r => r[1] === s || r[0] === s); return (row ? row[localeIndex] : s).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? '{' + i + '}'); };
+    window.T = (s, ...args) => { const row = localeRows.findLast(r => r[1] === s || r[0] === s); return (row?.[localeIndex] || row?.[1] || s).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? '{' + i + '}'); };
     window.el = (tag, attrs = {}) => { const x = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') x.textContent = v; else if (k === 'onclick') x.onclick = v; else x.setAttribute(k, v); } return x; };
     window.S = { page: 'import', task: { task_id: 'fixture' }, user: { username: 'owner' } };
     window.taskApi = () => '/fixture'; window.scrQ = () => ''; window.renderImportReport = () => {};
@@ -61,9 +61,9 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
     ];
     // 101 个 DOI 一致的候选组：批量弹窗必然触发「前 100 项」如实提示。
     window.groupData = Array.from({ length: 101 }, (_, i) => ({
-      review_id: 'g' + i, status: 'pending', kind: 'title',
+      review_id: 'g' + i, status: 'pending', kind: 'title', bulk_eligible: true, bulk_ineligible_reason: null,
       members: [0, 1].map(j => ({ ref_type: 'record', ref_id: 'g' + i + '-' + j,
-        record: { record_id: 'g' + i + '-' + j, state: 'staged', article: { title: 'Group ' + i, doi: '10.test/group' + i } } })),
+        record: { record_id: 'g' + i + '-' + j, state: 'staged', article: { title: 'Group ' + i, doi: '10.1234/group-' + i } } })),
     }));
     // 任务级 legacy 组（真实形状：成员只有 RIS 字段，无 ref_type/record）
     window.legacyGroups = [{ review_id: 'L1', status: 'pending', normalized_title: 'legacy pair',
@@ -82,7 +82,11 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
         undoAvailable = true;
         const id = decodeURIComponent(url.split('/').pop());
         const group = groupData.find(g => g.review_id === id);
-        if (group) { group.status = options.body.status || 'duplicate'; }
+        if (group) {
+          group.status = options.body.status || 'duplicate';
+          group.bulk_eligible = ['pending', 'undecided'].includes(group.status);
+          group.bulk_ineligible_reason = group.bulk_eligible ? null : 'status';
+        }
         // 裁决后成员记录转入 ready（与后端 review_projection 同义），并把它们
         // 并入 recordData 供后续页签/计数渲染。
         const changed = [];
@@ -143,8 +147,30 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   await page.locator('#wf-review-tab-later').click();
   const laterText = await page.locator('#wf-import-review .queue').innerText();
   assert.match(laterText, /Needs a linked batch first/, 'F30：依赖阻塞项必须标「需先处理关联批次」');
-  assert.match(laterText, /Saved in this browser only/, 'F30：本地暂存项必须标「仅保存在本浏览器」');
+  assert.match(laterText, /Saved only in this browser/, 'F30：本地暂存项必须标「仅保存在本浏览器」');
   assert.equal((laterText.match(/Needs a linked batch first/g) || []).length, 1, 'F30：只标依赖阻塞的那条');
+
+  const localizedBadges = [
+    [0, '仅保存在本浏览器'],
+    [2, 'Enregistré dans ce navigateur uniquement'],
+    [3, 'Сохранено только в этом браузере'],
+    [4, 'Guardado solo en este navegador'],
+    [5, 'このブラウザにのみ保存'],
+    [6, 'Salvo apenas neste navegador'],
+    [7, 'Nur in diesem Browser gespeichert'],
+    [8, 'Сачувано само у овом прегледачу'],
+    [9, '이 브라우저에만 저장됨'],
+  ];
+  for (const [index, label] of localizedBadges) {
+    await page.evaluate(value => { window.localeIndex = value; }, index);
+    await page.locator('#wf-review-tab-ready').click();
+    await page.locator('#wf-review-tab-later').click();
+    assert.ok((await page.locator('#wf-import-review .queue').innerText()).includes(label),
+      `F30：语言槽 ${index} 应显示暂存译文 ${label}`);
+  }
+  await page.evaluate(() => { window.localeIndex = 1; });
+  await page.locator('#wf-review-tab-ready').click();
+  await page.locator('#wf-review-tab-later').click();
 
   /* —— #10-A：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组 ——
      破坏即红：分组头全部消失、或分组顺序不是「先我能处理的、后等待关联的」、

@@ -3,7 +3,7 @@
  *
  * 运行：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
  *   node build/tests/test_r10_u5_copy_browser.cjs
  *
  * 为什么不只是静态钉：静态钉只能证明「源串 + 词典条目都对」，证明不了
@@ -93,7 +93,7 @@ const ORIGIN = 'http://r10u5copy.test';
     const en = await snapshot('en');
     assert.equal(en.counts, '(Included: 1 · Excluded: 1)');
     assert.deepEqual(en.labels, [
-      'Fixture included · Included', 'Fixture excluded · Excluded', 'Fixture legacy · Not Sure Now',
+      'Fixture included · Included', 'Fixture excluded · Excluded', 'Fixture legacy · Uncertain',
     ]);
     assert.deepEqual(en.roleOptions, ['Coder', 'Adjudicator']);
     assert.ok(!en.pageText.includes('Reconciler'), 'F47：内部授权标识不得上屏');

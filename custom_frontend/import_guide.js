@@ -8,7 +8,15 @@
  summary.append(title,count,chevron);
  const retry=el('button',{type:'button',text:T('Retry / refresh'),onclick:load});
  const body=el('div',{class:'rf-guide-body'}),list=el('ol',{}),message=el('p',{class:'rf-guide-message',role:'status'});
- body.append(list,message,retry);card.append(summary,body);(main.querySelector('[data-p="import"]')||main).prepend(card);card.hidden=true;
+ const meter=el('div',{class:'rf-guide-meter','aria-hidden':'true'},el('span',{}));
+ const rows=Array.from({length:4},()=>{
+  const mark=el('span',{class:'rf-guide-mark','aria-hidden':'true'});
+  const label=el('span',{}),detail=el('small',{class:'rf-guide-detail'});
+  const button=el('button',{type:'button'},label,detail),item=el('li',{},mark,button);
+  list.append(item);
+  return {item,mark,button,label,detail};
+ });
+ body.append(meter,list,message,retry);card.append(summary,body);(main.querySelector('[data-p="import"]')||main).prepend(card);card.hidden=true;
  let context='',ticket=0,progress=null,imported=false,error=false,staged=false,reviewSummary=null;
  const session=new Map();
  let renderSignature='';
@@ -16,12 +24,23 @@
  function saved(){if(!context)return {};try{return JSON.parse(localStorage.getItem('rf_import_guide:'+context)||'{}');}catch(_){return session.get(context)||{};}}
  function save(value){session.set(context,value);try{localStorage.setItem('rf_import_guide:'+context,JSON.stringify(value));}catch(_){}}
  function position(){const top=main.querySelector('.top');if(top)card.style.top=(top.getBoundingClientRect().bottom+12)+'px';}
- function row(label,done,action,detail){const item=el('li',{'data-complete':String(done)}),mark=el('span',{class:'rf-guide-mark','aria-hidden':'true',text:done?'✓':''}),button=el('button',{type:'button',text:label,onclick:action});if(detail)button.append(el('small',{class:'rf-guide-detail',text:detail}));button.setAttribute('aria-label',label+(detail?' · '+detail:'')+' · '+T(done?'已完成':'待完成'));item.append(mark,button);list.append(item);}
+ function row(index,label,done,action,detail){
+  const ui=rows[index];
+  ui.item.dataset.complete=String(done);
+  ui.mark.textContent=done?'✓':'';
+  ui.label.textContent=label;
+  ui.detail.textContent=detail||'';
+  ui.button.setAttribute('aria-label',label+(detail?' · '+detail:'')+' · '+T(done?'已完成':'待完成'));
+  ui.button.onclick=action;
+ }
  async function focusArea(id){
   const expected=key();
   if(S.page!=='import'&&!(await go('import')))return;
   if(key()!==expected)return;
-  if(id==='dropZone')window.ImportExportWorkspace?.showImport('report');
+  if(id==='dropZone'){
+   window.ImportExportWorkspace?.showImport('report');
+   window.ImportExportWorkspace?.showSourceUpload?.();
+  }
   if(['wf-import-attention','wf-import-activation','titleDupWrap'].includes(id))window.ImportExportWorkspace?.showImport('review');
   const target=document.getElementById(id)||(['wf-import-attention','wf-import-activation'].includes(id)?document.getElementById('wf-import-review'):null);if(!target)return;
   const area=target.getClientRects().length?target:document.querySelector('[data-p="import"]');
@@ -58,15 +77,18 @@
   card.hidden=!S.user||!S.task||S.page!=='import'||workflow.complete;
   document.body.classList.toggle('rf-import-guide-open',!card.hidden&&card.open);
   if(card.hidden)return;
-  const taskLabels=[T('导入文献'),T('Review: {0} duplicate groups · {1} metadata changes',workflow.groups,workflow.metadata),T('Activate reviewed imports: {0} waiting',workflow.waiting),T('检查轨迹是否开启')];
+  const reviewLabel=T('import.identity.review_counts',workflow.groups,workflow.metadata);
+  const taskLabels=[T('导入文献'),reviewLabel,T('Activate reviewed imports: {0} waiting',workflow.waiting),T('检查轨迹是否开启')];
   title.textContent=card.open?T('Import checklist'):taskLabels[workflow.done.findIndex(done=>!done)];card.setAttribute('aria-label',T('Import checklist'));
   count.textContent=T('{0}/4 completed',workflow.completed);
   summary.title=T(card.open?'收起为胶囊':'展开引导');chevron.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  list.replaceChildren();
-  row(T('导入文献'),imported,()=>focusArea('dropZone'));
-  row(workflow.known?T('Review: {0} duplicate groups · {1} metadata changes',workflow.groups,workflow.metadata):T('Checking review progress…'),reviewed,()=>focusReview().catch(()=>{error=true;render();}),Number(progress?.candidate_groups||0)>0?T('Title checks: {0}/{1} groups resolved',Math.max(0,Number(progress.candidate_groups)-Number(progress.pending_groups||0)),progress.candidate_groups):null);
-  row(workflow.known?T('Activate reviewed imports: {0} waiting',workflow.waiting):T('Checking activation progress…'),workflow.done[2],()=>focusReview(true).catch(()=>{error=true;render();}));
-  row(T('检查轨迹是否开启'),!!state.traceVisited,async()=>{if(await go('trace'))visitTrace();});
+  meter.style.setProperty('--rf-guide-progress',workflow.completed/rows.length);
+  const next=workflow.done.indexOf(false);
+  rows.forEach(({item},index)=>item.classList.toggle('rf-guide-current',index===next));
+  row(0,T('导入文献'),imported,()=>focusArea('dropZone'));
+  row(1,workflow.known?reviewLabel:T('Checking review progress…'),reviewed,()=>focusReview().catch(()=>{error=true;render();}),Number(progress?.candidate_groups||0)>0?T('Title checks: {0}/{1} groups resolved',Math.max(0,Number(progress.candidate_groups)-Number(progress.pending_groups||0)),progress.candidate_groups):null);
+  row(2,workflow.known?T('Activate reviewed imports: {0} waiting',workflow.waiting):T('Checking activation progress…'),workflow.done[2],()=>focusReview(true).catch(()=>{error=true;render();}));
+  row(3,T('检查轨迹是否开启'),!!state.traceVisited,async()=>{if(await go('trace'))visitTrace();});
   message.textContent=error?T('引导进度加载失败，请点击重试。'):T('Click to collapse into a capsule. Completed checklist items disappear automatically.');
   message.classList.toggle('rf-guide-error',error);position();
  }

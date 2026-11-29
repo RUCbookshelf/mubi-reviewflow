@@ -30,7 +30,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 MODULE = REPO / "custom_frontend" / "extraction_workbench.js"
 
 NODE_CANDIDATES = (
-    r"C:\Users\16073\AppData\Local\hermes\node\node.exe",
+    r"C:\Users\example\AppData\Local\hermes\node\node.exe",
 )
 
 ORIGINAL_CATCH = "} catch (e) { templates = []; /* 拉取失败：占位提示，不影响编码页 */ }"

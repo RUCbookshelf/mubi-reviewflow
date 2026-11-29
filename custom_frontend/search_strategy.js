@@ -32,9 +32,20 @@
     '#rfSearchStrategy .rf-strategy-field[hidden]{display:none}',
     '#rfSearchStrategy .rf-strategy-field>span{font-size:.8rem;color:var(--muted)}',
     '#rfSearchStrategy .rf-strategy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px 12px;margin:8px 0}',
+    '#rfSearchStrategy .rf-strategy-fields[hidden]{display:none}',
     '#rfSearchStrategy .rf-strategy-card{margin:8px 0;padding:12px;background:var(--bg);min-width:0;overflow-wrap:anywhere}',
     '#rfSearchStrategy .rf-strategy-card:hover{box-shadow:none}',
     '#rfSearchStrategy .rf-strategy-card pre{margin:8px 0;font-size:.82rem;white-space:pre-wrap;overflow-wrap:anywhere}',
+    '#rfSearchStrategy .rf-quality-issues{padding-inline-start:1.25rem}',
+    '#rfSearchStrategy .rf-quality-issues summary{cursor:pointer}',
+    '#rfSearchStrategy .rf-quality-workspace{padding-block-start:8px;min-width:0}',
+    '#rfSearchStrategy .rf-quality-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere}',
+    '#rfSearchStrategy .rf-quality-workspace form>.row{margin-block:8px}',
+    '#rfSearchStrategy .rf-quality-workspace .input{width:100%;min-width:0}',
+    '#rfSearchStrategy .rf-press-query{padding-inline-start:2.75em}',
+    '#rfSearchStrategy .rf-press-query li{white-space:pre-wrap;overflow-wrap:anywhere;padding-inline-start:.35em}',
+    '#rfSearchStrategy .rf-press-query li[data-selected]{background:var(--primary-light);color:var(--primary-dark)}',
+    '#rfSearchStrategy .rf-press-inline{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
     '#rfSearchStrategy .input[type=checkbox]{width:auto;accent-color:var(--primary)}',
     '#rfSearchStrategy .rf-strategy-tabs{gap:4px;padding-bottom:8px;border-bottom:1px solid var(--border)}',
     '#rfSearchStrategy .rf-strategy-tabs>.btn{border-color:transparent;color:var(--muted);min-height:34px;white-space:normal;transition:background-color 140ms ease,color 140ms ease}',
@@ -54,7 +65,8 @@
   const controls = el('div', { class: 'row rf-strategy-tabs' });
   const builderTab = button('search_strategy.builder', () => show('builder'), { 'aria-pressed': 'true' });
   const libraryTab = button('search_strategy.library', () => show('library'), { 'aria-pressed': 'false' });
-  controls.append(builderTab, libraryTab);
+  const qualityTab = button('search_quality.entry', () => show('quality'), { 'aria-pressed': 'false' });
+  controls.append(builderTab, libraryTab, qualityTab);
   content.append(controls, notice, panel);
   box.append(toggle, content);
 
@@ -66,7 +78,7 @@
 
   function taskChanged() {
     state = S.task ? {
-      taskId: S.task.task_id, base: taskApi() + '/search-strategy', tab: 'builder', busy: false,
+      taskId: S.task.task_id, taskBase: taskApi(), base: taskApi() + '/search-strategy', tab: 'builder', busy: false,
       listing: null, timeline: null, generated: null, preview: new Map(),
       controls: null, selected: new Set(),
     } : null;
@@ -92,7 +104,15 @@
       const result = await action(s);
       if (state === s && done) await done(s, result);
     } catch (error) {
-      if (state === s) notice.textContent = window.RFServerMessage?.(error.messageKey, error.params) || error.message;
+      if (state === s) {
+        const messages = [window.RFServerMessage?.(error.messageKey, error.params) || error.message];
+        const guidance = error.params?.guidance;
+        if (error.messageKey?.startsWith('search_quality.') && typeof guidance === 'string') {
+          const localized = window.RFServerMessage('search_quality.guidance.' + guidance);
+          if (localized) messages.push(localized);
+        }
+        notice.textContent = messages.join(' ');
+      }
     } finally {
       if (state === s) {
         s.busy = false;
@@ -118,15 +138,127 @@
     if (!state.listing) await run(load, s => show(s.tab));
   }
 
-  function show(tab) {
+  function show(tab, querySource) {
     const s = state;
     if (!s?.listing || !s.timeline) return;
     s.tab = tab;
     builderTab.setAttribute('aria-pressed', String(tab === 'builder'));
     libraryTab.setAttribute('aria-pressed', String(tab === 'library'));
+    qualityTab.setAttribute('aria-pressed', String(tab === 'quality'));
     notice.textContent = '';
     if (tab === 'builder') renderBuilder(s);
+    else if (tab === 'quality') renderQuality(s, querySource);
     else renderLibrary(s);
+  }
+
+  function renderQuality(s, querySource) {
+    panel.replaceChildren();
+    if (querySource?.pressStrategyId) {
+      s.qualityView = 'press';
+      s.qualityPress = {strategyId: String(querySource.pressStrategyId)};
+    } else if (querySource) {
+      s.qualityView = 'lint';
+      s.qualityLint = { query: querySource.query_text, dialect: querySource.database, focus: true };
+    }
+    if (!s.qualityCapabilities) {
+      panel.append(hint('search_quality.loading'));
+      let loaded = false;
+      run(async active => {
+        try { return await ask(active, '/quality/capabilities'); }
+        catch (error) {
+          if (error.status === 404) return { actions: { read: false } };
+          throw error;
+        } finally {
+          if (state === active) panel.replaceChildren();
+        }
+      }, (active, capabilities) => {
+        active.qualityCapabilities = capabilities;
+        loaded = true;
+      }).then(() => {
+        if (loaded && state === s) renderQuality(s);
+      });
+      return;
+    }
+    const capabilities = s.qualityCapabilities;
+    if (!capabilities.actions?.read) {
+      panel.append(hint('search_quality.unavailable'));
+      return;
+    }
+    const views = [];
+    if (capabilities.modules?.m3_query_lint) views.push(['lint', 'lint']);
+    if (capabilities.modules?.m1_benchmark_runs) views.push(['sets', 'benchmark_sets'], ['runs', 'backtests']);
+    if (capabilities.modules?.m2_term_candidates) views.push(['terms', 'candidate_terms']);
+    if (capabilities.modules?.m4_press_review) views.push(['press', 'press_entry']);
+    if (!views.length) {
+      panel.append(hint('search_quality.unavailable'));
+      return;
+    }
+    if (!views.some(([key]) => key === s.qualityView)) s.qualityView = views[0][0];
+    const nav = el('div', {class: 'row rf-strategy-tabs', role: 'group', 'aria-label': T('search_quality.entry')});
+    const host = el('div', {class: 'rf-quality-workspace'});
+    const showView = key => {
+      s.qualityView = key;
+      [...nav.children].forEach(control => control.setAttribute('aria-pressed', String(control.dataset.view === key)));
+      renderQualityView(s, host);
+    };
+    nav.append(...views.map(([key, label]) => button('search_quality.' + label, () => showView(key), {
+      'data-view': key, 'aria-pressed': String(s.qualityView === key),
+    })));
+    panel.append(nav, host);
+    renderQualityView(s, host);
+  }
+
+  function renderQualityView(s, host) {
+    host.replaceChildren();
+    const view = s.qualityView;
+    const current = () => state === s && s.qualityView === view && host.isConnected;
+    const ctx = {
+      capabilities: s.qualityCapabilities,
+      strategies: s.listing.strategies,
+      databaseLabel: dbKey,
+      base: s.base + '/quality',
+      fetch: (path, options) => api(s.base + '/quality' + path, options),
+      run: async (action, done) => {
+        if (!current()) return;
+        let success = false, value;
+        await run(action, (_, data) => { success = true; value = data; });
+        if (success && current()) done?.(value);
+      },
+      current,
+    };
+    if (s.qualityView === 'sets') return window.RFSearchQualityBenchmarks.render(host, ctx);
+    if (s.qualityView === 'runs') return window.RFSearchQualityRuns.render(host, ctx);
+    if (s.qualityView === 'terms') return window.RFSearchQualityTerms.render(host, {
+      ...ctx,
+      articles: () => api(s.taskBase + '/articles'),
+      useTerm: term => {
+        show('builder');
+        getBuilder(s).addCandidate(term);
+      },
+    }, s.qualityTerms ||= {});
+    if (s.qualityView === 'press') return window.RFSearchQualityPress.render(host, {
+      ...ctx,
+      actor: S.user || {},
+      refreshStrategies: () => ask(s, '/strategies'),
+      revise: id => run(async active => {
+        const {strategy} = await ask(active, '/strategies/' + id + '/revise', 'POST', {});
+        await load(active);
+        return strategy;
+      }, (active, strategy) => {
+        show('library');
+        editDraft(active, strategy);
+        document.dispatchEvent(new Event('reviewflow:search-strategies-changed'));
+      }),
+    }, s.qualityPress ||= {});
+    s.qualityLint ||= {};
+    window.RFSearchQualityLint.render(host, {
+      dialects: s.qualityCapabilities.dialects,
+      draft: s.qualityLint,
+      strategies: s.listing.strategies,
+      databaseLabel: dbKey,
+      check: (body, done) => run(active => ask(active, '/quality/lint', 'POST', body), done),
+      copyDraft: (query, done) => run(() => navigator.clipboard.writeText(query), done),
+    });
   }
 
   function externalLink(url, label = 'search_strategy.open_db') {
@@ -228,7 +360,15 @@
     mode.onchange = updateMode;
     add();
     updateMode();
-    s.controls = { builder, results };
+    function addCandidate(term) {
+      add();
+      const concept = concepts.at(-1);
+      concept.value.value = term;
+      mode.value = 'pico';
+      updateMode();
+      concept.value.focus();
+    }
+    s.controls = { builder, results, addCandidate };
     return s.controls;
   }
 
@@ -263,7 +403,8 @@
         s.listing.can_manage ? check : null, tr('h4', dbKey(entry.database)),
         entry.degraded ? tr('span', 'search_strategy.degraded', undefined, { class: 'chip' }) : null),
         text('pre', entry.query_text), entry.syntax_note ? text('p', entry.syntax_note, { class: 'hint' }) : null,
-        warnings(entry.warnings), row(copy(entry.query_text), externalLink(entry.url), canPreview ? previewButton : null),
+        warnings(entry.warnings), row(copy(entry.query_text), externalLink(entry.url), canPreview ? previewButton : null,
+          button('search_quality.lint', () => show('quality', entry))),
         preview?.status === 'counted' ? hint('search_strategy.preview_count', { n: preview.count })
           : preview ? hint('search_strategy.preview_' + preview.hint)
             : canPreview ? null : hint('search_strategy.preview_run_in_database')));
@@ -377,7 +518,9 @@
       const path = '/strategies/' + strategy.id;
       const evidence = strategy.hit_count == null ? null : hint('search_strategy.evidence_count',
         { n: strategy.hit_count, source: T('search_strategy.hit_' + strategy.hit_source) });
-      const ops = row(copy(strategy.query_text), externalLink(strategy.url));
+      const ops = row(copy(strategy.query_text), externalLink(strategy.url),
+        button('search_quality.lint', () => show('quality', strategy)),
+        button('search_quality.press_entry', () => show('quality', {pressStrategyId: strategy.id})));
       if (s.listing.can_manage) {
         ops.append(button(strategy.subscribe ? 'search_strategy.unsubscribe' : 'search_strategy.subscribe',
           () => mutate(path + '/subscribe', 'PUT', { subscribe: !strategy.subscribe })),

@@ -90,25 +90,31 @@ def _connect() -> sqlite3.Connection:
     # H组#4：是否本次建库（之后立即收紧权限）；存量库走补收紧（sec29b）。
     created = not path.exists()
     conn = sqlite3.connect(str(path))
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_USERS_SCHEMA)
-    # authb（复审 M2）：补列按**库路径**进程内只做一次——每连接都带写意图
-    # 会让未迁移旧库在并发写锁下把纯读路径拖成 5s 阻塞→500（实测）；按路径
-    # 而非按进程记账，库文件被删除重建（测试夹具/运维换库）时新库仍会补列。
-    global _PWD_COLUMN_READY
-    key = str(path.resolve())
-    if created:
-        # 库文件不存在=全新库：executescript 建出的是无列旧形状表——从
-        # 「已补列」集除名，强制本连接补列（同路径删库重建曾因集合残留
-        # 被跳过 → get_user 查列 500）。
-        _PWD_COLUMN_READY.discard(key)
-    if key not in _PWD_COLUMN_READY:
-        _ensure_pwd_version_column(conn)
-        _PWD_COLUMN_READY.add(key)
-    if created:
-        _restrict_db_permissions(path)
-    else:
-        _tighten_existing_db_permissions(path)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(_USERS_SCHEMA)
+        # authb（复审 M2）：补列按**库路径**进程内只做一次——每连接都带写意图
+        # 会让未迁移旧库在并发写锁下把纯读路径拖成 5s 阻塞→500（实测）；按路径
+        # 而非按进程记账，库文件被删除重建（测试夹具/运维换库）时新库仍会补列。
+        global _PWD_COLUMN_READY
+        key = str(path.resolve())
+        if created:
+            # 库文件不存在=全新库：executescript 建出的是无列旧形状表——从
+            # 「已补列」集除名，强制本连接补列（同路径删库重建曾因集合残留
+            # 被跳过 → get_user 查列 500）。
+            _PWD_COLUMN_READY.discard(key)
+        if key not in _PWD_COLUMN_READY:
+            _ensure_pwd_version_column(conn)
+            _PWD_COLUMN_READY.add(key)
+        if created:
+            _restrict_db_permissions(path)
+        else:
+            _tighten_existing_db_permissions(path)
+    except BaseException:
+        # A failed open never reaches the caller's closing() guard. Release the
+        # handle here so damaged stores can be repaired or replaced on Windows.
+        conn.close()
+        raise
     return conn
 
 
@@ -499,7 +505,7 @@ def _await_concurrent_creator(path: Path) -> str | None:
         time.sleep(_SECRET_CONVERGE_STEP_SECONDS)
         try:
             winner = path.read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, UnicodeError):
             winner = ""
         if _secret_shape_ok(winner):
             return winner
@@ -527,7 +533,8 @@ def _secret() -> str:
     MM-03：空密钥文件（O_EXCL 创建与首写之间崩溃/掉电、备份截断）曾原样
     返回 ``""``——PyJWT 对空 HMAC 钥抛 ``InvalidKeyError``（**非**
     ``InvalidTokenError`` 子类），登录与全部鉴权请求永久 500 且不自愈。
-    现空/空白文件一律视为未初始化：重新生成并原子写回（可自愈），并留
+    现空/空白或无法按 UTF-8 解码的文件一律视为未初始化：重新生成并原子
+    写回（可自愈），并留
     warning 日志便于运维定位此前的空文件事件。写回失败（只读/权限）时退
     回**进程内稳定**的应急密钥（见 ``_EMERGENCY_SECRET``）并留 ERROR
     日志——绝不退回空串或每次换钥。
@@ -570,7 +577,7 @@ def _secret() -> str:
     path = data_dir() / ".jwt_secret"
     try:
         existing = path.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         existing = ""
     if existing:
         # 文件已恢复/对方已写完：负缓存所编码的「永久挡住」判断失效。
@@ -581,7 +588,7 @@ def _secret() -> str:
         # 双检：锁内可能已有并发线程写回成功（跨进程竞态仍由 O_EXCL 兜底）
         try:
             winner = path.read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, UnicodeError):
             winner = ""
         if winner:
             _clear_blocked_cooldown(path)
@@ -597,7 +604,7 @@ def _secret() -> str:
         if path.exists() and not _EMERGENCY_WRITE_LOGGED:
             # MM-03 主路径：文件存在但为空（首写前崩溃/掉电、备份截断）。
             logger.warning(
-                "auth: empty .jwt_secret detected; regenerating and rewriting "
+                "auth: empty .jwt_secret or invalid UTF-8 detected; regenerating and rewriting "
                 "atomically (previously this broke login/auth with 500s)")
         try:
             fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -606,6 +613,10 @@ def _secret() -> str:
             # 全体请求签发/校验同钥；仍为空则原子重写，失败走应急口径。
             try:
                 winner = path.read_text(encoding="utf-8").strip()
+            except UnicodeError:
+                # The file exists but cannot contain a usable text secret.
+                # Repair it through the same atomic path as an empty file.
+                winner = ""
             except OSError:
                 return _emit_secret_via_emergency(secret)
             if winner:
@@ -636,7 +647,7 @@ def _secret() -> str:
                     # （对方可能只写了一半），不以截断钥签发令牌。
                     try:
                         late = path.read_text(encoding="utf-8").strip()
-                    except OSError:
+                    except (OSError, UnicodeError):
                         late = ""
                     if _secret_shape_ok(late):
                         _clear_blocked_cooldown(path)
@@ -677,7 +688,7 @@ def _secret() -> str:
         # 形态合法的值（对方可能尚未写完），否则以本进程已落盘的 secret 为准。
         try:
             persisted = path.read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, UnicodeError):
             persisted = ""
         return persisted if _secret_shape_ok(persisted) else secret
 

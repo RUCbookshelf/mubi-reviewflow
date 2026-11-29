@@ -23,7 +23,7 @@
 .rf-level-menu ul {list-style:none;margin:0;padding:0}
 .rf-level-menu a {display:block;min-height:34px;padding:8px 10px;text-decoration:none;color:var(--ink);font:12px/1.6 var(--font-body);border-radius:4px;overflow-wrap:anywhere}
 .rf-level-menu a:hover,.rf-level-menu a:focus-visible {background:var(--primary-light);color:var(--primary-dark)}
-.rf-level-menu a[aria-current="page"] {background:var(--surface-subtle);box-shadow:inset 2px 0 var(--primary);font-weight:650}
+.rf-level-menu a[aria-current="page"] {background:var(--surface-subtle);font-weight:650}
 #appMain .top .rf-task-context {display:flex;align-items:center;gap:6px;font:11px/1.5 var(--font-body);color:var(--muted);padding:4px 8px;background:transparent;border:0;border-radius:4px;max-width:230px;min-width:0;transform:none}
 .rf-task-label {flex:none}
 #rfCurrentTask {max-width:18ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
@@ -41,7 +41,7 @@
 .page[data-p="analysis"] .an-jump-group a {margin:1px 0;padding:7px 9px;font-size:12px;line-height:1.6}
 .page[data-p="analysis"] .an-all-methods {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:38px;padding:8px 9px;margin:0 0 12px;border:1px solid var(--border);border-radius:4px;color:var(--ink);background:var(--surface);font:500 12px/1.6 var(--font-body);cursor:pointer;transition:border-color 150ms ease,background 150ms ease}
 .page[data-p="analysis"] .an-all-methods:hover {background:var(--surface-subtle);border-color:var(--primary)}
-.page[data-p="analysis"] .an-all-methods.is-current {border-color:var(--primary);color:var(--primary-dark);box-shadow:inset 2px 0 var(--primary)}
+.page[data-p="analysis"] .an-all-methods.is-current {border-color:var(--primary);color:var(--primary-dark)}
 .page[data-p="analysis"] .an-nav-search {margin-bottom:10px}
 .page[data-p="analysis"] .an-method-catalog {min-width:0;padding:24px;background:var(--surface);border:1px solid var(--border);border-radius:6px}
 .an-catalog-heading {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:20px}

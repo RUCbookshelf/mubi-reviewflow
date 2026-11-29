@@ -10,7 +10,9 @@ from contextlib import closing
 import numpy as np
 
 from coscreen import __version__, db
-from coscreen.analysis_storage import attach_method_sources, effect_designs, save_analysis_run
+from coscreen.analysis_storage import (
+    attach_method_sources, effect_designs, require_run_design_revisions, save_analysis_run,
+)
 from coscreen.dependent_effects import (
     KernelError,
     build_working_covariance,
@@ -110,7 +112,8 @@ def _moderator_design(conn, result_ids: list[int], request: dict) -> tuple[list[
 
 
 def create_multilevel_run(db_path, task_id: str, request: dict,
-                          coding_freeze: dict | None = None) -> dict:
+                          coding_freeze: dict | None = None, *, owner_db=None,
+                          source_revision: int | None = None) -> dict:
     """Fit from selected effect/moderator revisions, then store the exact run."""
     if not isinstance(request, dict) or request.get("construct_confirmed") is not True:
         raise ValueError("confirm construct, units and effect direction before fitting")
@@ -162,6 +165,7 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
         if any(item["measure"] != measure for item in effects):
             raise ValueError("all selected effects must use the declared measure")
         designs = effect_designs(conn, ids)
+        require_run_design_revisions(designs, request.get("expected_design_revisions"))
         design_matrix, design_columns, moderator_versions = _moderator_design(conn, ids, request)
         source_articles = {}
         for key in sorted({item["source_key"] for item in effects}):
@@ -223,7 +227,7 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
     result = fit_multilevel_meta_regression(
         rows, design_matrix, design_columns,
         design_effect_ids=[str(value) for value in ids],
-        within_study_covariances=blocks,
+        within_study_covariances=None if kind == "independent" else blocks,
         constraints=inference.get("constraints"),
         constraint_names=inference.get("constraint_names"),
         null_values=inference.get("null_values"), level=inference.get("level", .95))
@@ -259,7 +263,10 @@ def create_multilevel_run(db_path, task_id: str, request: dict,
             "algorithm_version": "three_level_reml_cr2_v1",
             "model_scope": "three_level_random_intercept_meta_regression",
             "random_seed": None}
-    with closing(db._connect(db_path)) as conn, conn:
+    if source_revision is not None:
+        snapshot['source_catalog_revision'] = source_revision
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         run_id = save_analysis_run(conn, spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": spec,
             "input_snapshot": snapshot, "result": result}

@@ -290,7 +290,7 @@ def _request_page(query: str, start: int, rows: int, *,
     raw = fetch(f"{ERIC_API_URL}?{params}")
     try:
         payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise EricSearchError("ERIC 响应不是合法 JSON。",
                               code="eric_bad_response") from exc
     if not isinstance(payload, dict):
@@ -310,7 +310,7 @@ def _request_page(query: str, start: int, rows: int, *,
         raise EricSearchError("ERIC 响应的 numFound 非法。", code="eric_bad_response")
     try:
         total = int(total)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise EricSearchError("ERIC 响应的 numFound 非法。",
                               code="eric_bad_response") from None
     if total < 0 or not isinstance(docs, list):

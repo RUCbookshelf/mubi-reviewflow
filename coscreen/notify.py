@@ -30,9 +30,9 @@
 
 已知边界（契约如实披露）：本波不做定时调度；``send`` 只由负责人显式触发
 的测试端点调用，或由运维 cron 在下波接入。我们自有的 webhook/serverchan/
-smtp 在连接前做 host 公网校验，但 DNS 校验与真正连接之间存在理论上的
-rebinding 窗口（与既有 ERIC 出站实现同口径，靠短超时 + 禁止重定向收窄；
-PDF 获取另做了地址钉扎）。Apprise 由第三方引擎按 owner 提供的 URL 自行
+smtp 在连接前做 host 公网校验；webhook/smtp 将同一 DNS 答案钉入连接，
+HTTP Host、TLS SNI/证书校验及 SMTP STARTTLS 仍使用原主机名。Server 酱
+只访问固定官方端点。Apprise 由第三方引擎按 owner 提供的 URL 自行
 投递（其 service 标识不一定是主机名），我们只拦截**字面量**本机/私网
 地址；超时经 Apprise 全局 URL 参数 ``cto``/``rto`` 下发（终审 #36，秒级、
 与 webhook/smtp 同一 ``timeout`` 入参；用户 URL 已显式带 ``cto=/rto=`` 时
@@ -55,6 +55,8 @@ import urllib.request
 from datetime import date
 from email.message import EmailMessage
 from typing import Any, Callable, Mapping
+
+from coscreen.outbound_transport import PinnedHTTPHandler, PinnedHTTPSHandler, pinned_smtp
 
 __all__ = [
     "CHANNEL_TYPES",
@@ -130,7 +132,8 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 #: handler 组成（模块级 _OPENER 在用例里会被替换成受控桩）。
 def _build_opener():
     return urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                       _NoRedirectHandler)
+                                       _NoRedirectHandler,
+                                       PinnedHTTPHandler(), PinnedHTTPSHandler())
 
 
 _OPENER = _build_opener()
@@ -248,6 +251,12 @@ def validate_public_hostname(
     抛 :class:`NotifyError`（``private_host`` / ``invalid_host`` /
     ``unresolvable_host``）；成功返回 ``None``。
     """
+    _public_addresses(hostname, port=port, resolver=resolver)
+
+
+def _public_addresses(hostname: str, *, port: int = 443,
+                      resolver: Callable[[str, int], list[str]] | None = None) -> list[str]:
+    """Apply the public-host policy once and retain its DNS answer for transport."""
     reason = _check_host_literal(hostname)
     if reason == "invalid_host":
         raise NotifyError("invalid_host")
@@ -261,6 +270,7 @@ def validate_public_hostname(
         raise NotifyError("unresolvable_host")
     if any(_is_private_address(str(address)) for address in addresses):
         raise NotifyError("private_host")
+    return [str(address) for address in addresses]
 
 
 def validate_public_url(
@@ -269,6 +279,11 @@ def validate_public_url(
     resolver: Callable[[str, int], list[str]] | None = None,
 ) -> str:
     """校验出站 URL：只允许 http/https 且 host 为公网；返回规范化 URL。"""
+    return _public_url_and_addresses(url, resolver=resolver)[0]
+
+
+def _public_url_and_addresses(url: object, *, resolver=None) -> tuple[str, list[str]]:
+    """Return the normalized URL with the same addresses that passed validation."""
     if not isinstance(url, str) or not url.strip():
         raise NotifyError("invalid_url")
     parts = urllib.parse.urlsplit(url.strip())
@@ -280,8 +295,8 @@ def validate_public_url(
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         raise NotifyError("invalid_url") from None
-    validate_public_hostname(parts.hostname, port=port, resolver=resolver)
-    return url.strip()
+    addresses = _public_addresses(parts.hostname, port=port, resolver=resolver)
+    return url.strip(), addresses
 
 
 # ---------------------------------------------------------------------------
@@ -345,10 +360,12 @@ def _open(request: urllib.request.Request, *, timeout: float,
 
 
 def _json_post(url: str, payload: bytes, headers: dict[str, str], *,
-               timeout: float, opener: Any = None) -> bytes:
+               timeout: float, opener: Any = None, pinned_addresses=None) -> bytes:
     request = urllib.request.Request(  # noqa: S310 - host 已通过公网校验
         url, data=payload, headers={"User-Agent": USER_AGENT, **headers},
         method="POST")
+    if pinned_addresses is not None:
+        request.pinned_addresses = pinned_addresses
     return _open(request, timeout=timeout, opener=opener)
 
 
@@ -358,13 +375,14 @@ def _json_post(url: str, payload: bytes, headers: dict[str, str], *,
 
 def _send_webhook(config: Mapping[str, Any], summary: Mapping[str, int], *,
                   timeout: float, opener: Any = None) -> None:
-    url = validate_public_url(config.get("url"))
+    url, addresses = _public_url_and_addresses(config.get("url"))
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     token_env = config.get("auth_token_env")
     if token_env:
         headers["Authorization"] = "Bearer " + _env_credential(token_env)
     body = json.dumps(dict(summary), ensure_ascii=False, sort_keys=True).encode("utf-8")
-    _json_post(url, body, headers, timeout=timeout, opener=opener)
+    _json_post(url, body, headers, timeout=timeout, opener=opener,
+               pinned_addresses=addresses)
 
 
 def _send_serverchan(config: Mapping[str, Any], text: str, *,
@@ -503,7 +521,7 @@ def _send_smtp(config: Mapping[str, Any], text: str, *, timeout: float) -> None:
         raise NotifyError("channel_invalid", reason="smtp_port_invalid") from None
     if not 1 <= port <= 65535:
         raise NotifyError("channel_invalid", reason="smtp_port_invalid")
-    validate_public_hostname(host.strip(), port=port)
+    addresses = _public_addresses(host.strip(), port=port)
     from_addr = config.get("from_addr")
     to_addr = config.get("to_addr")
     if not isinstance(from_addr, str) or not from_addr.strip():
@@ -519,7 +537,8 @@ def _send_smtp(config: Mapping[str, Any], text: str, *, timeout: float) -> None:
     message.set_content(text)
     use_tls = config.get("use_tls", True) is not False
     try:
-        with smtplib.SMTP(host.strip(), port, timeout=timeout) as client:
+        with pinned_smtp(host.strip(), port, addresses=addresses, timeout=timeout,
+                         smtp_class=smtplib.SMTP) as client:
             client.ehlo()
             if use_tls:
                 # sec29（DS·出站 HTTP·发现18）：STARTTLS 必须带默认校验上下文

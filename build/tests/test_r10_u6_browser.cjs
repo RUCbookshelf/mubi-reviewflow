@@ -8,7 +8,7 @@
 //          --data-dir E:/rf214tmp/r10/u6/data --session-out E:/rf214tmp/r10/u6/session.json
 // 运行：
 //   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
-//   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+//   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
 //   REVIEWFLOW_U6_URL=http://127.0.0.1:18778 \
 //   REVIEWFLOW_U6_SESSION=E:/rf214tmp/r10/u6/session.json \
 //   node build/tests/test_r10_u6_browser.cjs      （exit 0 = 全部通过）

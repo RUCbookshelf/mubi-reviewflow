@@ -6,10 +6,14 @@ from coscreen import review_imports as store
 
 
 def review_projection(conn, batch_id: str) -> dict:
+    # D1-29：撤回未激活行会把源记录置 ``state='withdrawn'``。它已离开待激活，
+    # 不再属于「待审/已完成」任一活动面——批次详情、attention 与 view_total
+    # 均如实减少；历史读取仍经 occurrence 明细（disposition='withdrawn'）。
     rows = [dict(r) for r in conn.execute(
         """SELECT DISTINCT r.* FROM workflow_source_records r
         JOIN workflow_import_members m ON m.record_id=r.id
-        WHERE m.batch_id=? ORDER BY r.created_at,r.row_index,r.id""", (batch_id,))]
+        WHERE m.batch_id=? AND r.state!='withdrawn'
+        ORDER BY r.created_at,r.row_index,r.id""", (batch_id,))]
     related = {r['id']: dict(r) for r in conn.execute(
         """WITH RECURSIVE related(id) AS (
           SELECT record_id FROM workflow_import_members WHERE batch_id=?

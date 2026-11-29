@@ -363,6 +363,40 @@ class TaskDeletePolicyTests(unittest.TestCase):
         self.assertFalse(old2.exists(), "31 天前条目应在 POST /api/tasks 触点被清")
         self.assertTrue(fresh.is_dir())
 
+    def test_task_routes_send_success_before_sweeping(self):
+        delivery = []
+
+        async def observe_response(scope, receive, send):
+            async def tracked_send(message):
+                await send(message)
+                if message["type"] == "http.response.body" and not message.get("more_body"):
+                    delivery.append("response")
+
+            await app(scope, receive, tracked_send)
+
+        create_options = {"json": {"name": "Response before trash cleanup"}}
+        created = self.client.post("/api/tasks", json={"name": "Purge after response fixture"},
+                                   headers=self.auth())
+        self.assertEqual(created.status_code, 201, created.text)
+        purge_id = created.json()["task_id"]
+        cases = [
+            ("GET", "/api/tasks", {}, 200),
+            ("POST", "/api/tasks", create_options, 201),
+            ("DELETE", f"/api/tasks/{self.task}", {}, 200),
+            ("DELETE", f"/api/tasks/{purge_id}",
+             {"params": {"purge": "true", "confirm": purge_id}}, 200),
+        ]
+        client = TestClient(observe_response)
+        self.addCleanup(client.close)
+        with mock.patch.object(backend_main, "_sweep_trash_logged",
+                               side_effect=lambda: delivery.append("sweep")):
+            for method, path, options, status in cases:
+                with self.subTest(method=method, options=options):
+                    delivery.clear()
+                    response = client.request(method, path, headers=self.auth(), **options)
+                    self.assertEqual(response.status_code, status, response.text)
+                    self.assertEqual(delivery, ["response", "sweep"])
+
     def test_nail6b_sweep_ttl0_disables_auto_cleanup(self):
         expired = _fabricate_trash_entry(datetime.now() - timedelta(days=400),
                                          "ttl0-" + self._testMethodName)

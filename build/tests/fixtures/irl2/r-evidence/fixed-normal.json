@@ -1,0 +1,346 @@
+{
+  "algorithm_version": "legacy_inverse_variance_v1",
+  "branch": {
+    "declared": "hksj: se*sqrt(max(1,s2)), t(df=k-1); normal: 1.96 except REML qnorm(0.975)",
+    "distinguishable": true,
+    "gap_effect": 4.638981092699928e-06,
+    "uses_196": true
+  },
+  "case": "fixed-normal",
+  "ci_method": "normal",
+  "driver": {
+    "branch_check": {
+      "declared": "hksj: se*sqrt(max(1,s2)), t(df=k-1); normal: 1.96 except REML qnorm(0.975)",
+      "distinguishable": true,
+      "gap": 3.601545994635913e-05,
+      "normal_196": 1.96,
+      "normal_exact": 1.9599639845400536,
+      "uses_196": true
+    },
+    "ci_method": "normal",
+    "independent_values": {
+      "ci_high": 1.4485532869714743,
+      "ci_low": 0.943636623114678,
+      "i2_percent": 46.21589721107476,
+      "pi_high": "NA",
+      "pi_low": "NA",
+      "pooled": 1.1960949550430762,
+      "q": 5.577856363567962,
+      "q_df": 3,
+      "se": 0.12880527139203984,
+      "tau2": "NA"
+    },
+    "k": 4,
+    "locale": "en_US.UTF-8",
+    "measure": "MD",
+    "metafor": {
+      "ci_high": 1.4485486479903815,
+      "ci_low": 0.9436412620957708,
+      "hksj_ci_high": "NA",
+      "hksj_ci_low": "NA",
+      "hksj_se": "NA",
+      "i2": 46.21589721107476,
+      "pooled": 1.1960949550430762,
+      "q": 5.577856363567962,
+      "se": 0.12880527139203984,
+      "tau2": 0
+    },
+    "metafor_version": "5.0.1",
+    "model": "fixed",
+    "own_r_results": {
+      "ci_high": {
+        "abs_diff": 0,
+        "independent": 1.4485532869714743,
+        "item": "ci_high",
+        "own": 1.4485532869714743,
+        "rel_diff": 0
+      },
+      "ci_low": {
+        "abs_diff": 0,
+        "independent": 0.943636623114678,
+        "item": "ci_low",
+        "own": 0.943636623114678,
+        "rel_diff": 0
+      },
+      "i2_percent": {
+        "abs_diff": 0,
+        "independent": 46.21589721107476,
+        "item": "i2_percent",
+        "own": 46.21589721107476,
+        "rel_diff": 0
+      },
+      "pi_high": {
+        "abs_diff": null,
+        "independent": null,
+        "item": "pi_high",
+        "own": null,
+        "rel_diff": null
+      },
+      "pi_low": {
+        "abs_diff": null,
+        "independent": null,
+        "item": "pi_low",
+        "own": null,
+        "rel_diff": null
+      },
+      "pooled": {
+        "abs_diff": 0,
+        "independent": 1.1960949550430762,
+        "item": "pooled",
+        "own": 1.1960949550430762,
+        "rel_diff": 0
+      },
+      "q": {
+        "abs_diff": 0,
+        "independent": 5.577856363567962,
+        "item": "q",
+        "own": 5.577856363567962,
+        "rel_diff": 0
+      },
+      "q_df": {
+        "abs_diff": 0,
+        "independent": 3,
+        "item": "q_df",
+        "own": 3,
+        "rel_diff": 0
+      },
+      "se": {
+        "abs_diff": 0,
+        "independent": 0.12880527139203984,
+        "item": "se",
+        "own": 0.12880527139203984,
+        "rel_diff": 0
+      },
+      "tau2": {
+        "abs_diff": null,
+        "independent": null,
+        "item": "tau2",
+        "own": 0,
+        "rel_diff": null
+      }
+    },
+    "r_version": "R version 4.6.1 (2026-06-24 ucrt)",
+    "rebuild_mismatches": [],
+    "schema": "reviewflow.reproduction.independent_check/1"
+  },
+  "driver_items": [
+    {
+      "abs_diff": 0.0,
+      "item": "driver_pooled",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_ci_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_se",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form"
+    },
+    {
+      "abs_diff": null,
+      "item": "driver_tau2",
+      "pass": true,
+      "rel_diff": null,
+      "status": "not_applicable",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_q_df",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "driver_i2_percent",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_profile": "closed_form_heterogeneity"
+    },
+    {
+      "abs_diff": null,
+      "item": "driver_pi_low",
+      "pass": true,
+      "rel_diff": null,
+      "status": "not_applicable",
+      "tolerance_profile": "prediction_interval"
+    },
+    {
+      "abs_diff": null,
+      "item": "driver_pi_high",
+      "pass": true,
+      "rel_diff": null,
+      "status": "not_applicable",
+      "tolerance_profile": "prediction_interval"
+    }
+  ],
+  "driver_summary": {
+    "failed_items": [],
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0,
+    "n_compared": 7,
+    "n_failed": 0,
+    "n_not_comparable": 0,
+    "n_rows": 10,
+    "not_comparable_items": [],
+    "passed": true
+  },
+  "environment": {
+    "locale": "en_US.UTF-8",
+    "metafor": "5.0.1",
+    "os": "Windows (AMD64)",
+    "r": "R version 4.6.1 (2026-06-24 ucrt)"
+  },
+  "generated_at": "2026-11-23T18:42:13.330763+00:00",
+  "hksj_crosscheck": null,
+  "items": [
+    {
+      "abs_diff": 0.0,
+      "item": "pooled",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "ci_low",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "ci_high",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": null,
+      "item": "tau2",
+      "pass": true,
+      "rel_diff": null,
+      "status": "not_applicable",
+      "tolerance_abs": null,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": null
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "q",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "q_df",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 2.7755575615628914e-17,
+      "item": "q_p",
+      "pass": true,
+      "rel_diff": 2.070455658813546e-16,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "i2_percent",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": 1e-09
+    },
+    {
+      "abs_diff": 0.0,
+      "item": "n_studies",
+      "pass": true,
+      "rel_diff": 0.0,
+      "status": "compared",
+      "tolerance_abs": 1e-12,
+      "tolerance_profile": "closed_form_heterogeneity",
+      "tolerance_rel": 1e-09
+    }
+  ],
+  "measure": "MD",
+  "model": "fixed",
+  "promoted": true,
+  "rebuild_formulas": [],
+  "rebuild_script_version": null,
+  "rebuild_summary": null,
+  "run_id": "d31d1272-ca27-4159-92e1-dc2bec3f7557",
+  "schema": "reviewflow.reproduction.evidence/1",
+  "script_version": "reviewflow.reproduction.r.v1",
+  "shape": {
+    "smd_j": "n/a",
+    "zero_cell_correction": "n/a"
+  },
+  "snapshot_hash": "7a22d6fa6f8ce08bb46f23e10644e9b183b5a36f9cb0c91e8e0319b5e874214c",
+  "status": "passed",
+  "summary": {
+    "failed_items": [],
+    "max_abs_diff": 2.7755575615628914e-17,
+    "max_rel_diff": 2.070455658813546e-16,
+    "n_compared": 8,
+    "n_failed": 0,
+    "n_not_comparable": 0,
+    "n_rows": 9,
+    "not_comparable_items": [],
+    "passed": true
+  },
+  "support_level": "reproducible_pilot"
+}

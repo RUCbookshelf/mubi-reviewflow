@@ -1,7 +1,7 @@
 # 依赖合规报告（2.1.5）
 
 - 生成日期：2026-11-10
-- 审计环境：`C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv`（开发/测试
+- 审计环境：`C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv`（开发/测试
   venv，Windows；**Python 3.11.15**——`python --version` 实测；共 87 个已装包，
   其中 34 个为开发与审计工具，不属应用依赖）。注意：发行包捆绑的运行时为
   CPython 3.12.7（THIRD_PARTY_NOTICES.md 运行时行），§3 的 53 包闭包与

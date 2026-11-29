@@ -1,4 +1,7 @@
 'use strict';
+require('./report_related_focus.test.cjs');
+require('./mobile_related_entry.test.cjs');
+require('./fulltext_render_lifecycle.test.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,18 +11,59 @@ const repo = process.env.RF_CORE_REPO || path.join(__dirname,'../..');
 const html = fs.readFileSync(path.join(repo,'custom_frontend/index.html'),'utf8');
 const between = (start,end,from=0) => { const at=html.indexOf(start,from); assert.ok(at>=0,start);const to=html.indexOf(end,at);assert.ok(to>at,end);return html.slice(at,to); };
 
+test('owner role is rendered from the saved assignment when the screening roster omits it', async () => {
+  const panel = {dataset:{}, querySelector:() => null};
+  const rows = [];
+  const list = {set textContent(_) { rows.length = 0; }, append:row => rows.push(row)};
+  const data = {owner_user_id:7, can_manage:true, members:[{user_id:7,username:'owner'}],
+    grants:[], active_screeners_status:'not_applicable'};
+  let role = 'coder';
+  const context = {runtimeMode:'server', S:{task:{task_id:'task'}}, teamVersion:0, teamMutationTaskId:null,
+    document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
+    $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {}),
+    api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},
+    renderTeamRepair:() => {}, teamMemberRow:(_taskId, member) => member.roles[0]};
+  vm.runInNewContext(between('async function refreshTeam()', 'async function removeTeamMember'),context);
+  await context.refreshTeam();
+  assert.deepEqual(rows,['coder']);
+  role = 'reconciler';
+  await context.refreshTeam();
+  assert.deepEqual(rows,['reconciler']);
+});
+
+test('role change updates the visible member only after the server confirms the saved role', async () => {
+  let resolveSave;
+  const result = new Promise(resolve => { resolveSave = resolve; });
+  const replacements = [];
+  const teamEvents = [];
+  const member = {user_id:7,username:'owner',roles:['coder']};
+  const actions = {isConnected:true,parentElement:{replaceWith:row => replacements.push(row)}};
+  const context = {S:{task:{task_id:'task'},user:{user_id:7}}, teamMutationTaskId:null, T:value => value,
+    $:() => ({dataset:{}}), api:() => result, mutateTeamMember:(_taskId, action) => action(),
+    document:{dispatchEvent:event=>teamEvents.push(event.type)},CustomEvent:class {constructor(type){this.type=type;}},
+    teamMemberRow:(_taskId, updated) => updated.roles[0]};
+  vm.runInNewContext(between('async function changeTeamMemberRole(', 'async function setMemberScreening('),context);
+  const change = context.changeTeamMemberRole('task',member,'reconciler',actions,[],true);
+  assert.deepEqual(replacements,[]);
+  resolveSave({role:{user_id:7,business_role:'reconciler'}});
+  await change;
+  assert.deepEqual(teamEvents,['reviewflow:team-role-changed']);
+  assert.deepEqual(replacements,['reconciler']);
+});
+
 test('screen and fulltext numeric shortcuts cannot submit beneath a native or app modal',()=>{
-  const code=between("document.addEventListener('keydown', e => {",'/* ---------- 登录',html.indexOf('/* ---------- 全局键盘快捷键'));
+  const code=between('/* ---------- 全局键盘快捷键','/* ---------- 登录');
   let handler,native=false,modal=false;const writes=[];
-  const context={window:{RFModalActive:()=>modal},document:{addEventListener:(_,fn)=>handler=fn,querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value])};
+  const context={window:{RFModalActive:()=>modal,addEventListener(){}},document:{addEventListener(name,fn){if(name==='keydown')handler=fn;},querySelector:()=>native?{}:null},S:{page:'screen'},$ :()=>({style:{}}),screenDecide:value=>writes.push(['screen',value]),fullDecide:value=>writes.push(['fulltext',value]),skipFormalScreening:stage=>writes.push([stage,'skip'])};
   vm.runInNewContext(code,context);
-  for(const page of ['screen','fulltext']) for(const key of ['1','3']) {
-    context.S.page=page;const event={key,target:{tagName:'BODY'},preventDefault(){}};
-    modal=true;native=false;handler(event);modal=false;native=true;handler(event);
-    assert.equal(writes.length,0);
+  for(const page of ['screen','fulltext']) for(const [key,action] of [['1','include'],['2','skip'],['3','exclude']]) {
+    context.S.page=page;const event={key,code:`Digit${key}`,target:{tagName:'BODY'},preventDefault(){}};
+    modal=true;native=false;handler(event);
+    modal=false;native=true;handler(event);
+    assert.deepEqual(writes,[]);
+    native=false;handler(event);
+    assert.deepEqual(writes.splice(0),[[page,action]]);
   }
-  native=modal=false;context.S.page='screen';handler({key:'1',target:{tagName:'BODY'}});
-  assert.deepEqual(writes,[['screen','include']]);
 });
 
 function confirmHarness() {
@@ -102,9 +146,9 @@ test('fulltext and coding loaders use the target source memory, then prefer live
     const control={renderAllowed:()=>true,queue:async()=>({queue})},evidence={queue:async()=>({queue}),context:()=> 'personal'};
     const context={S,window:{WorkflowControls:control},WorkflowControls:control,WorkflowEvidence:evidence,fulltextLoadVersion:0,benchLoadVersion:0,benchRenderVersion:0,
       workspacePositionKey:()=> 'target-source',workspacePositions:new Map([['target-source',{key:'target-source-memory'}]]),$ :()=>({style:{},append(){},replaceChildren(){}}),
-      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshScreeningState:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
+      api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshProgress:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
     vm.createContext(context);
-    const source=kind==='fulltext'?between('async function loadFulltext()', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
+    const source=kind==='fulltext'?between('async function loadFulltext(', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
     vm.runInContext(source,context);
     const load=kind==='fulltext'?context.loadFulltext:context.loadBench;
     const index=kind==='fulltext'?'ftIdx':'cbIdx';

@@ -387,8 +387,14 @@ class IpdExtremeFiniteValueTests(unittest.TestCase, _AppFixture):
             response = self.client.post(f"/api/tasks/{task}/analysis/ipd/study",
                                         json=self._body(measure, extreme),
                                         headers=self.headers)
-            self.assertEqual(response.status_code, 400,
-                             f"{measure} 极端有限值必须以 400 拒绝，实际 {response.status_code}：{response.text}")
+            if measure == "MD":
+                self.assertEqual(response.status_code, 400, response.text)
+            else:
+                # SMD is dimensionless: scaling by the largest arm SD now
+                # recovers this finite result without squaring 1.73e308.
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["estimate"], 0.0)
+                self.assertAlmostEqual(response.json()["se"], (1 - 3 / 23) * (0.5 ** 0.5))
 
     def test_普通参与者值对照逐位不变(self):
         task = self._task_with_link("r9lx-f100b")
@@ -433,7 +439,18 @@ class EvidenceMapperDependencyTests(unittest.TestCase):
     """b05·F4-28：请求期懒导入的依赖必须被后端清单声明，且缺失时可诊断。"""
 
     def test_后端清单声明与打包清单同版本口径(self):
-        backend = (REPO / "custom_backend" / "requirements.txt").read_text(encoding="utf-8")
+        def expand(path, parents=()):
+            path = path.resolve()
+            if path in parents:
+                raise AssertionError(f"cyclic requirements include: {path}")
+            lines = []
+            for line in path.read_text(encoding="utf-8").splitlines():
+                include = re.match(r"^\s*(?:-r|--requirement)\s+([^#]+?)\s*$", line)
+                lines.append(expand(path.parent / include[1].strip(), parents + (path,))
+                             if include else line)
+            return "\n".join(lines)
+
+        backend = expand(REPO / "custom_backend" / "requirements.txt")
         packed = (REPO / "build" / "requirements-app.txt").read_text(encoding="utf-8")
 
         def pins(text):

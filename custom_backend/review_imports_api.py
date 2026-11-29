@@ -21,10 +21,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from coscreen import db as db_mod, import_history, import_sources, review_imports as store, review_workflow as workflow
 from coscreen import import_review_undo as review_undo
+from coscreen import review_field_provenance as review_field_prov
 from coscreen.dedup import find_duplicates, find_title_candidate_groups
 from coscreen.models import Article
 
 logger = logging.getLogger(__name__)
+
+
+def _storage_unavailable(exc):
+    """S1 站点收口（review_imports_api 12 站）：裸 sqlite3.DatabaseError（含
+    coscreen.review_imports.StorageUnavailable 标记子类）→ typed 503。
+
+    信封形状沿用本域既有先例（eric_incremental_api._resolve_eric_strategy 的
+    storage_unavailable 503 dict：error_code/message_key/params），按任务口径
+    补齐 retryable；不引 team_http_errors 的十语/recovery 全装（零超范围）。
+    字符串诊断仍经 `from exc` 保留在服务端日志/异常链。
+    """
+    return HTTPException(503, {
+        'error_code': 'storage_unavailable',
+        'message_key': 'import_review.storage_unavailable',
+        'params': {},
+        'retryable': True,
+    })
 
 
 class VersionBody(BaseModel):
@@ -39,6 +57,8 @@ class CandidateBody(VersionBody):
     conflict_picks: dict[str, str] | None = None
     #: 仅存储用于审计关联 AI 预填与人的最终选择。
     ai_suggestion_id: str | None = None
+    #: 人工确认的依据自由文本（任务书 §3.1 第 5 条；可选）。
+    basis: str | None = Field(default=None, max_length=2000)
 
 
 class MetadataBody(VersionBody):
@@ -69,6 +89,22 @@ class BulkBody(VersionBody):
     actions: list[BulkItem] = Field(min_length=1, max_length=100)
 
 
+def _receipt_progress(owner_db) -> tuple[dict, bool]:
+    """导入回执的进度（T1-F 小整改/D1-72）：归档键读得到 → 与 /progress 同
+    口径排除已归档报告；读失败不 503（导入提交已成功）→ 旧口径快照，由调用
+    方在进度块旁标注 ``archive_state_unknown: true``。归档标记只写属主库，
+    导入目标即属主库（fresh.owner_db），成员发起的导入同样读属主库口径。
+    """
+    from coscreen import review_corrections as _corrections
+    try:
+        archived = _corrections.archived_report_keys_for(owner_db)
+    except _corrections.ArchiveUnavailable:
+        return db_mod.get_progress(owner_db), True
+    if not archived:
+        return db_mod.get_progress(owner_db), False
+    return _corrections.get_progress_excluding(owner_db, archived), False
+
+
 class ImportRuntime:
     def __init__(self, app, parse_upload, progress, fuzzy_progress, stabilize, title_groups, history_path, touch):
         self.app = app
@@ -89,9 +125,16 @@ class ImportRuntime:
             return ctx
 
     async def upload(self, task_id: str, user: dict, files: list, *, batch: bool,
-                     source_ids: list[str] | None, job_id: str | None, screener: str | None) -> dict:
+                     source_ids: list[str] | None, job_id: str | None, screener: str | None,
+                     search_run_id: str | None = None,
+                     hold_for_replacement: bool = False) -> dict:
         if not files or len(files) > 20:
             raise HTTPException(400, 'Choose between 1 and 20 import files.')
+        # D1-16：显式检索运行号（可空）只由 /import、/import-batch 透传；
+        # 其他入口的自动接线不在本阶段。参数逐调用传递（运行时实例是
+        # app.state 共享单例，不能把请求态挂在 self 上）。
+        search_run_id = search_run_id or None
+        hold_for_replacement = bool(hold_for_replacement)
         source_ids = source_ids if source_ids is not None else ['auto'] * len(files)
         if len(source_ids) != len(files) or any(not isinstance(s, str) or not s for s in source_ids):
             raise HTTPException(400, 'source_ids must be a JSON array aligned with uploaded files.')
@@ -110,7 +153,8 @@ class ImportRuntime:
                                'raw_path': path, 'source_id': None if source_ids[i] == 'auto' else source_ids[i],
                                'digest': hashlib.sha256(path.read_bytes()).hexdigest()})
                 self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(files)))
-            result = await asyncio.to_thread(self.process, task_id, user, parsed, batch, job_id, screener)
+            result = await asyncio.to_thread(self.process, task_id, user, parsed, batch, job_id, screener,
+                                             search_run_id, hold_for_replacement)
             # 复审 B3：文件级解析告警（截断/嵌合拆分/编码回退）随 API 响应
             # 返回，Web 端不再只看到「少一条」；逐条去重保持出现顺序。
             parse_warnings: list[str] = []
@@ -129,7 +173,8 @@ class ImportRuntime:
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    def process(self, task_id, user, files, batch, job_id, screener):
+    def process(self, task_id, user, files, batch, job_id, screener,
+                search_run_id=None, hold_for_replacement=False):
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
         try:
@@ -138,14 +183,23 @@ class ImportRuntime:
                     raise HTTPException(403, 'Only owner catalogue imports are permitted.')
                 if ctx.info.degraded:
                     raise HTTPException(409, 'Task is read-only.')
-                store.migrate(ctx.owner_db)
+                try:  # S1 站①（原 141 行）：store.migrate（coscreen.review_imports.migrate 函数体站点已同抛标记）
+                    store.migrate(ctx.owner_db)
+                except sqlite3.DatabaseError as exc:
+                    raise _storage_unavailable(exc) from exc
                 valid_sources = {s['id'] for s in workflow.sources(ctx.owner_db)} | {workflow.UNASSIGNED}
                 if any(f['source_id'] and f['source_id'] not in valid_sources for f in files):
                     raise HTTPException(400, 'Unknown source ID. Create or select a task source before importing.')
-                with closing(workflow.connect(ctx.owner_db)) as conn, conn:
-                    protected = store.has_research(ctx.info.dir, conn)
-                with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
-                    conn.backup(snapshot)
+                try:  # S1 站②（原 145 行）：写连接打开 + has_research（函数体站点 L222 经此入口）
+                    with closing(workflow.connect(ctx.owner_db)) as conn, conn:
+                        protected = store.has_research(ctx.info.dir, conn)
+                except sqlite3.DatabaseError as exc:
+                    raise _storage_unavailable(exc) from exc
+                try:  # S1 站③（原 147 行）：只读快照连接 + backup
+                    with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                        conn.backup(snapshot)
+                except sqlite3.DatabaseError as exc:
+                    raise _storage_unavailable(exc) from exc
                 version, revision = snapshot.execute('SELECT version,catalog_revision FROM workflow_state WHERE singleton=1').fetchone()
                 info, owner_name = ctx.info, ctx.owner['owner_username']
             # All matching and initial legacy duplicate preparation uses this
@@ -165,7 +219,8 @@ class ImportRuntime:
                 self.progress(job_id, task_id, user['user_id'], 'fuzzy', 10)
                 plan = store.prepare(snapshot, files, batch_id=bid, history_id=hid, owner_id=user['user_id'],
                     import_type='batch' if batch else 'single', protected=protected, title_groups=self.title_groups,
-                    progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total))
+                    progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total),
+                    search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
                 # r10-U2（批准单 §六 F56 缓解半步）：95% 之后原本三次全库
                 # find_duplicates 与写库事务之间没有任何进度打点，前端长期停在
                 # 95% 且文案仍讲上一步。这里把三次匹配按 95→97 细分打点：
@@ -183,13 +238,22 @@ class ImportRuntime:
                             'workflow_settings': self.workflow.settings(fresh), 'message': 'Catalogue changed during matching; retry the import.'})
                     with closing(workflow.connect(fresh.owner_db)) as conn, conn:
                         conn.execute('BEGIN IMMEDIATE')
-                        protected = store.has_research(fresh.info.dir, conn) or protected
+                        try:  # S1 站⑫（原 186 行）：has_research 提交事务入口（§2.2 L222 定性点名 process:146/186）
+                            protected = store.has_research(fresh.info.dir, conn) or protected
+                        except sqlite3.DatabaseError as exc:
+                            raise _storage_unavailable(exc) from exc
                         self.copy_prepared(snapshot, conn, bid, plan['new_record_ids'])
                         conn.execute('UPDATE workflow_import_batches SET protected=? WHERE id=?', (int(protected), bid))
                         activation = {'activated_new': 0, 'activated_source_records': 0}
-                        if not protected:
+                        if not protected and not hold_for_replacement:
+                            # hold_for_replacement（契约 §2 replace 前置）：暂存批
+                            # 只解析/比对，不激活；普通激活接口也拒绝（见
+                            # review_imports.activate）。
                             activation = self.initial_save(conn, fresh.owner_db, bid, legacy)
                         store.refresh_statuses(conn)
+                        # T1-G / D1-82 §4.3 收口点①：导入结束（含激活）后，在同一
+                        # 事务里按最终文章值为本批来源行刷新字段来源。
+                        review_field_prov.refresh_for_batch(conn, bid)
                         # sec29b（W2 写闸热路径一·导入提交）：条件推进。复用
                         # review_workflow_api.WorkflowRuntime.bump_version——
                         # self.workflow 即 app.state.review_workflow 同一实例，
@@ -204,7 +268,11 @@ class ImportRuntime:
                         result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
                     committed = True
                     self.workflow.notify(fresh, 'import-staged' if result['staged'] else 'import-activated')
-                result['progress'] = db_mod.get_progress(fresh.owner_db)
+                # T1-F 小整改/D1-72：回执进度与 /progress 同口径（读失败
+                # 不回滚已提交的导入——按旧口径快照 + archive_state_unknown）。
+                result['progress'], _arch_unknown = _receipt_progress(fresh.owner_db)
+                if _arch_unknown:
+                    result['archive_state_unknown'] = True
                 # A history refresh is a derived summary. Readers also hydrate
                 # authoritative status by batch_id, covering a crash here.
                 try:
@@ -262,9 +330,12 @@ class ImportRuntime:
                 for row in rows:
                     conn.execute('INSERT OR IGNORE INTO workflow_import_members VALUES(?,?,?)', tuple(row))
             elif table == 'workflow_import_candidates':
+                # IRL-1 v11 追加 match_reason_codes/conflict_fields/match_policy_version
+                # 三列（ALTER TABLE 追加在末尾），位置顺序与 SELECT * 一致。
                 rows = snapshot.execute('SELECT * FROM workflow_import_candidates WHERE id=?', params).fetchall()
                 for row in rows:
-                    conn.execute('INSERT OR IGNORE INTO workflow_import_candidates VALUES(?,?,?,?,?,?,?,?,?)', tuple(row))
+                    conn.execute('INSERT OR IGNORE INTO workflow_import_candidates '
+                                 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', tuple(row))
             elif table == 'workflow_import_candidate_members':
                 rows = snapshot.execute('SELECT * FROM workflow_import_candidate_members WHERE candidate_id=?', params).fetchall()
                 for row in rows:
@@ -285,6 +356,42 @@ class ImportRuntime:
                 JOIN workflow_import_members m ON m.record_id=cm.ref_id AND cm.ref_type='record' WHERE m.batch_id=?''', (bid,)):
             copy('workflow_import_candidates', (row[0],))
             copy('workflow_import_candidate_members', (row[0],))
+        # IRL-1（迁移 10/11）：occurrence 与身份事件也在快照里算好，随本批
+        # 一起落库；事件 id 是 AUTOINCREMENT，按列名复制（不复制 id）。
+        # 逐 new_id 取行：无 IN(?) 动态占位符，SQL 文本恒为常量。
+        for row in snapshot.execute('SELECT * FROM workflow_import_batch_meta WHERE batch_id=?', (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_batch_meta
+                (batch_id,search_run_id,hold_for_replacement,parse_failed_count,created_at)
+                VALUES(?,?,?,?,?)''', (row['batch_id'], row['search_run_id'],
+                                       row['hold_for_replacement'], row['parse_failed_count'],
+                                       row['created_at']))
+        for row in snapshot.execute('SELECT * FROM workflow_import_file_meta WHERE batch_id=?', (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_file_meta
+                (batch_id,file_index,file_id,search_run_id,archive_state,created_at)
+                VALUES(?,?,?,?,?,?)''', (row['batch_id'], row['file_index'], row['file_id'],
+                                         row['search_run_id'], row['archive_state'], row['created_at']))
+        # 本批 occurrence 一律落库（含重导复用既有 record 的行），事件按
+        # batch_id 收域——同一 record 在后续批次有独立 occurrence。
+        for row in snapshot.execute('SELECT * FROM workflow_import_occurrences WHERE batch_id=?',
+                                    (bid,)).fetchall():
+            conn.execute('''INSERT OR IGNORE INTO workflow_import_occurrences
+                (occurrence_id,batch_id,file_index,record_id,row_index,source_id,search_run_id,
+                 disposition,disposition_reason,legacy_outcome,provenance_status,disposition_at,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (row['occurrence_id'], row['batch_id'], row['file_index'], row['record_id'],
+                 row['row_index'], row['source_id'], row['search_run_id'], row['disposition'],
+                 row['disposition_reason'], row['legacy_outcome'], row['provenance_status'],
+                 row['disposition_at'], row['created_at']))
+        for row in snapshot.execute('SELECT * FROM workflow_import_identity_events WHERE batch_id=?',
+                                    (bid,)).fetchall():
+            conn.execute('''INSERT INTO workflow_import_identity_events
+                (occurrence_id,batch_id,record_id,action,identity_token,peer_record_id,
+                 reason_codes,conflict_fields,policy_version,actor_id,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+                (row['occurrence_id'], row['batch_id'], row['record_id'], row['action'],
+                 row['identity_token'], row['peer_record_id'], row['reason_codes'],
+                 row['conflict_fields'], row['policy_version'], row['actor_id'],
+                 row['created_at']))
 
     def _legacy_progress(self, job_id, task_id, user_id):
         """F56：三次 legacy 匹配的 95→97 细分打点。
@@ -446,6 +553,26 @@ class ImportRuntime:
             'title_review_excess': sum(len(g['members']) - 1 for g in groups),
             'note': plan['note'], 'screening_ready': not summary['staged'] and title_pending == 0
             and summary['pending_candidate_groups'] == 0}
+        # 契约 §1：上传摘要必须区分「确认合并／待确认／已激活／仍在暂存／
+        # 无法解析」。计数全部按本批 occurrence 口径给出；解析失败数未知时
+        # 为 null（绝不伪零）。
+        counts = summary.get('disposition_counts') or {}
+        result['identity_summary'] = {
+            'confirmed_duplicate_count': counts.get('confirmed_duplicate', 0),
+            'awaiting_identity_review_count': counts.get('awaiting_identity_review', 0),
+            'activated_count': counts.get('active', 0),
+            'staged_count': counts.get('staged', 0),
+            'parse_failed_count': summary.get('parse_failed_count'),
+        }
+        # 旧字段 `n_duplicates` 保持兼容（02 契约 §1、旧版导入历史页读它）。
+        # 受保护（researched）路径不跑 `initial_save`，`activation` 里根本没有
+        # `n_duplicates`，旧字段只能落缺省 0——但本批 occurrence 的处置投影仍是
+        # 权威事实。这里仅在受保护路径（`legacy is None`）按
+        # `disposition_counts.confirmed_duplicate` 派生同一个旧字段，使两条路径
+        # 的语义一致；旧（非保护）路径的计数保持原样，不做任何改写。
+        # 待核（awaiting_identity_review）不计入重复。
+        protected_path = legacy is None
+        confirmed_duplicates = int(counts.get('confirmed_duplicate', 0) or 0)
         if legacy:
             metric_report = legacy['within'] if batch else legacy['report']
             incoming_keys = {a.zotero_key for a in legacy['incoming']}
@@ -475,13 +602,23 @@ class ImportRuntime:
             result.update(files=[{'name': f['name'], 'parsed': len(f['articles']), 'duplicates_within': within_counts[i],
                                   'source_id': f['source_id'], 'sha256': f['digest']} for i,f in enumerate(files)],
                           total_parsed=parsed, cross_file_duplicates=cross,
-                          exact_duplicates=within.total-within.unique if within else max(0,parsed-summary['canonical_unique']),
+                          exact_duplicates=(within.total-within.unique if within
+                                            else max(0,parsed-summary['canonical_unique'])),
                           unique_after_dedup=within.unique if within else summary['canonical_unique'],
                           imported=activation.get('n_imported',0), new=n_new, existing=existing_count)
+            if protected_path:
+                # 受保护路径：旧字段从 occurrence 处置派生（同族字段一并如实）。
+                result['n_duplicates'] = confirmed_duplicates
+                result['exact_duplicates'] = max(int(result.get('exact_duplicates') or 0),
+                                                 confirmed_duplicates)
         else:
             result.update(n_parsed=parsed, n_imported=activation.get('n_imported',0),
-                          n_duplicates=activation.get('n_duplicates',0), n_new=n_new, n_existing=existing_count,
+                          n_duplicates=(confirmed_duplicates if protected_path
+                                        else activation.get('n_duplicates', 0)),
+                          n_new=n_new, n_existing=existing_count,
                           unique_after_exact_dedup=max(0, parsed-result['exact_duplicate_excess']) if legacy else summary['canonical_unique'])
+            if protected_path:
+                result['exact_duplicates'] = confirmed_duplicates
         return result
 
 
@@ -494,8 +631,14 @@ def register_review_import_routes(app, require_user, **dependencies):
         if ctx.owner is None:
             raise HTTPException(403, 'Import provenance requires verified task ownership.')
         with runtime.workflow.lock(ctx.info.task_id):
-            store.migrate(ctx.owner_db)
-            review_undo.migrate(ctx.owner_db)
+            # S1 站④（§2.1 表 row4，原 497/498 两裸调用同包一捕；5 个读/写
+            # 端点直接调 read_context，store.migrate 与 review_undo.migrate 的
+            # 函数体站点亦已同抛标记子类）。
+            try:
+                store.migrate(ctx.owner_db)
+                review_undo.migrate(ctx.owner_db)
+            except sqlite3.DatabaseError as exc:
+                raise _storage_unavailable(exc) from exc
         return ctx
 
     def translate(exc):
@@ -513,81 +656,113 @@ def register_review_import_routes(app, require_user, **dependencies):
     def review_summary(task_id: str, user: dict = Depends(require_user)):
         """Distinct task-wide checklist counts; reimports do not double count."""
         ctx = read_context(task_id,user)
-        with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
-            source = conn.execute('SELECT COUNT(*) FROM workflow_source_records').fetchone()[0]
-            staged = conn.execute("SELECT COUNT(*) FROM workflow_source_records WHERE state='staged'").fetchone()[0]
-            metadata = conn.execute('SELECT COUNT(*) FROM workflow_import_metadata WHERE action IS NULL').fetchone()[0]
-            candidates = conn.execute("SELECT COUNT(*) FROM workflow_import_candidates WHERE status IN ('pending','undecided')").fetchone()[0]
-            return {'source_records':source, 'pending_records':staged,
-                    'metadata_review_count':metadata, 'pending_candidate_groups':candidates,
-                    'can_manage':ctx.can_manage}
+        try:  # S1 站⑤（原 516 行）：ro 连接 + 计数查询（坏库首查才爆，整块包）
+            with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
+                source = conn.execute('SELECT COUNT(*) FROM workflow_source_records').fetchone()[0]
+                staged = conn.execute("SELECT COUNT(*) FROM workflow_source_records WHERE state='staged'").fetchone()[0]
+                metadata = conn.execute('SELECT COUNT(*) FROM workflow_import_metadata WHERE action IS NULL').fetchone()[0]
+                candidates = conn.execute("SELECT COUNT(*) FROM workflow_import_candidates WHERE status IN ('pending','undecided')").fetchone()[0]
+                return {'source_records':source, 'pending_records':staged,
+                        'metadata_review_count':metadata, 'pending_candidate_groups':candidates,
+                        'can_manage':ctx.can_manage}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
 
     @app.get('/api/tasks/{task_id}/import-batches')
     def batches(task_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), user: dict = Depends(require_user)):
         ctx = read_context(task_id, user)
-        with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
-            ids = conn.execute('SELECT id FROM workflow_import_batches ORDER BY created_at DESC,id LIMIT ? OFFSET ?', (limit,offset)).fetchall()
-            total = conn.execute('SELECT COUNT(*) FROM workflow_import_batches').fetchone()[0]
-            return {'batches': [store.batch_summary(conn,r[0]) for r in ids], 'total': total,
-                    'next_offset': offset+limit if offset+limit<total else None, 'can_manage':ctx.can_manage}
+        try:  # S1 站⑥（原 528 行）
+            with closing(workflow.connect(ctx.owner_db, read_only=True)) as conn:
+                ids = conn.execute('SELECT id FROM workflow_import_batches ORDER BY created_at DESC,id LIMIT ? OFFSET ?', (limit,offset)).fetchall()
+                total = conn.execute('SELECT COUNT(*) FROM workflow_import_batches').fetchone()[0]
+                return {'batches': [store.batch_summary(conn,r[0]) for r in ids], 'total': total,
+                        'next_offset': offset+limit if offset+limit<total else None, 'can_manage':ctx.can_manage}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
 
     @app.get('/api/tasks/{task_id}/import-batches/{batch_id}')
     def detail(task_id: str, batch_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0,ge=0),
                view: Literal['all','attention','completed'] = Query('all'), user: dict = Depends(require_user)):
         from custom_backend.import_review_presentation import review_projection, present_record
         ctx = read_context(task_id,user)
-        with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
-            try:
-                result = store.batch_summary(conn,batch_id)
-            except (KeyError, ValueError) as exc:
-                # b15·F4-77：batch_summary 沿 record_target→canonical 解析文章身份，
-                # 文章行缺失或 is_duplicate_of 成环时抛的是 **ValueError**，此前的
-                # `except KeyError` 漏捕，GET 详情整页 500（同一状态的 POST undo
-                # 经 mutate 的 except (ValueError,KeyError) 译成 409）。读路径按写
-                # 路径同一口径收口：KeyError → 404（批次不存在），ValueError →
-                # 409（数据需刷新/库外改写需重做），README 提示由前端展示原文由
-                # translate 统一给出。canonical 解析失败的可用性降级见
-                # import_review_undo.available（F4-82）。
-                translate(exc)
-            projection = review_projection(conn, batch_id)
-            rows = projection[view]
-            result['records'] = [present_record(conn,r,projection['classification'][r['id']]) for r in rows[offset:offset+limit]]
-            result['review_counts'] = projection['review_counts']
-            result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
-            result['view'] = view
-            result['view_total'] = len(rows)
-            result['next_offset'] = offset+limit if offset+limit<len(rows) else None
-            result['can_manage'] = ctx.can_manage
-            result['undo'] = review_undo.available(conn, batch_id, str(user['user_id'])) if ctx.can_manage else {'available': False}
-            last_review = conn.execute('SELECT after_json FROM workflow_import_undo ORDER BY id DESC LIMIT 1').fetchone()
-            legacy_seq = conn.execute('SELECT COALESCE(MAX(seq),0) FROM title_duplicate_undo').fetchone()[0]
-            result['legacy_undo_allowed'] = not last_review or legacy_seq > json.loads(last_review[0]).get('legacy_seq',0)
-            return result
+        try:  # S1 站⑦（原 539 行）：内层 (KeyError,ValueError)→translate 译 404/409 不变
+            with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
+                try:
+                    result = store.batch_summary(conn,batch_id)
+                    # T1-F 二轮/D1-72：current_screening_total 是当前数字（前端
+                    # 渲染「进入筛选（非重复总数）」）——与 /articles、/progress
+                    # 同口径排除已归档报告。沿用导入回执同一条属主库归档键读取
+                    # 路径；读失败经本端点既有的 sqlite3.DatabaseError 兜底 →
+                    # _storage_unavailable 结构化 503（不伪装成未过滤数字）。
+                    from coscreen import review_corrections as _corrections
+                    _archived = _corrections.archived_report_keys_for(ctx.owner_db)
+                    if _archived:
+                        result["current_screening_total"] = (
+                            _corrections.get_progress_excluding(
+                                ctx.owner_db, _archived)["total"])
+                except (KeyError, ValueError) as exc:
+                    # b15·F4-77：batch_summary 沿 record_target→canonical 解析文章身份，
+                    # 文章行缺失或 is_duplicate_of 成环时抛的是 **ValueError**，此前的
+                    # `except KeyError` 漏捕，GET 详情整页 500（同一状态的 POST undo
+                    # 经 mutate 的 except (ValueError,KeyError) 译成 409）。读路径按写
+                    # 路径同一口径收口：KeyError → 404（批次不存在），ValueError →
+                    # 409（数据需刷新/库外改写需重做），README 提示由前端展示原文由
+                    # translate 统一给出。canonical 解析失败的可用性降级见
+                    # import_review_undo.available（F4-82）。
+                    translate(exc)
+                projection = review_projection(conn, batch_id)
+                rows = projection[view]
+                result['records'] = [present_record(conn,r,projection['classification'][r['id']]) for r in rows[offset:offset+limit]]
+                result['review_counts'] = projection['review_counts']
+                result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
+                result['view'] = view
+                result['view_total'] = len(rows)
+                result['next_offset'] = offset+limit if offset+limit<len(rows) else None
+                result['can_manage'] = ctx.can_manage
+                # 契约 §1：详情携带读版本，与 occurrence 游标同源。
+                from coscreen import review_identity as identity
+                result['context_version'] = identity.context_version(conn)
+                result['undo'] = review_undo.available(conn, batch_id, str(user['user_id'])) if ctx.can_manage else {'available': False}
+                last_review = conn.execute('SELECT after_json FROM workflow_import_undo ORDER BY id DESC LIMIT 1').fetchone()
+                legacy_seq = conn.execute('SELECT COALESCE(MAX(seq),0) FROM title_duplicate_undo').fetchone()[0]
+                result['legacy_undo_allowed'] = not last_review or legacy_seq > json.loads(last_review[0]).get('legacy_seq',0)
+                return result
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
 
     @app.get('/api/tasks/{task_id}/import-batches/{batch_id}/candidates')
     def candidates(task_id: str, batch_id: str, limit: int = Query(50,ge=1,le=200), offset: int = Query(0,ge=0),
                    view: Literal['all','attention','completed'] = Query('all'), user: dict = Depends(require_user)):
         ctx=read_context(task_id,user)
-        with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
-            try:
-                store.batch_summary(conn,batch_id)
-            except KeyError as exc:
-                translate(exc)
-            selected=store.candidate_rows(conn,batch_id,include_members=False)
-            if view!='all':
-                selected=[c for c in selected if (c['status'] in ('pending','undecided'))==(view=='attention')]
-            total=len(selected)
-            from custom_backend.import_review_presentation import present_candidates
-            rows=present_candidates(conn,selected[offset:offset+limit])
-            return {'candidates':rows, 'total':total, 'next_offset':offset+limit if offset+limit<total else None}
+        try:  # S1 站⑧（原 571 行）
+            with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
+                try:
+                    store.batch_summary(conn,batch_id)
+                except KeyError as exc:
+                    translate(exc)
+                selected=store.candidate_rows(conn,batch_id,include_members=False)
+                if view!='all':
+                    selected=[c for c in selected if (c['status'] in ('pending','undecided'))==(view=='attention')]
+                total=len(selected)
+                from custom_backend.import_review_presentation import present_candidates
+                rows=present_candidates(conn,selected[offset:offset+limit])
+                return {'candidates':rows, 'total':total, 'next_offset':offset+limit if offset+limit<total else None}
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
 
     def mutate(task_id, batch_id, user, body, operation, reason, undo_kind=None, subject=None):
         with runtime.workflow.write_guard(task_id,user,'screen',expected_version=body.expected_policy_version) as ctx:
             if ctx.info.degraded:
                 raise HTTPException(409,'Task is read-only.')
-            store.migrate(ctx.owner_db)
-            review_undo.migrate(ctx.owner_db)
+            # S1 站⑨（§2.1 表 row9，原 588/589 两裸 migrate 同包一捕；两函数体
+            # 站点亦已同抛标记子类）。
             try:
+                store.migrate(ctx.owner_db)
+                review_undo.migrate(ctx.owner_db)
+            except sqlite3.DatabaseError as exc:
+                raise _storage_unavailable(exc) from exc
+            try:  # S1 站⑩（原 591 行连接 + 事务体）：DatabaseError → 503 typed，
+                  # (ValueError,KeyError)→translate 译 404/409 面保持原样
                 with closing(workflow.connect(ctx.owner_db)) as conn, conn:
                     conn.execute('BEGIN IMMEDIATE')
                     store.batch_summary(conn,batch_id)
@@ -624,6 +799,11 @@ def register_review_import_routes(app, require_user, **dependencies):
                     last_review = conn.execute('SELECT after_json FROM workflow_import_undo ORDER BY id DESC LIMIT 1').fetchone()
                     legacy_seq = conn.execute('SELECT COALESCE(MAX(seq),0) FROM title_duplicate_undo').fetchone()[0]
                     result['legacy_undo_allowed'] = not last_review or legacy_seq > json.loads(last_review[0]).get('legacy_seq',0)
+            except sqlite3.DatabaseError as exc:
+                # S1 站⑩续：事务体内裸 DatabaseError（含 coscreen 标记子类）→
+                # typed 503（with conn 回滚语义不变）；不得并入下方
+                # (ValueError,KeyError)→translate（那会降成 409）。
+                raise _storage_unavailable(exc) from exc
             except (ValueError,KeyError) as exc:
                 translate(exc)
             if changed:
@@ -634,7 +814,8 @@ def register_review_import_routes(app, require_user, **dependencies):
     def decide(task_id: str, batch_id: str, review_id: str, body: CandidateBody, user: dict=Depends(require_user)):
         return mutate(task_id,batch_id,user,body,lambda conn,ctx:store.decide_candidate(conn,batch_id,review_id,body.status,
             str(user['user_id']),body.keeper_key,body.keeper_record_id,
-            conflict_picks=body.conflict_picks, ai_suggestion_id=body.ai_suggestion_id),'import-candidate-reviewed','candidate',review_id)
+            conflict_picks=body.conflict_picks, ai_suggestion_id=body.ai_suggestion_id,
+            basis=body.basis),'import-candidate-reviewed','candidate',review_id)
 
     @app.post('/api/tasks/{task_id}/import-batches/{batch_id}/metadata/{record_id}')
     def metadata(task_id: str,batch_id: str,record_id: str,body: MetadataBody,user: dict=Depends(require_user)):
@@ -659,24 +840,30 @@ def register_review_import_routes(app, require_user, **dependencies):
     @app.get('/api/tasks/{task_id}/import-batches/{batch_id}/export')
     def export(task_id: str,batch_id: str,user: dict=Depends(require_user)):
         ctx=read_context(task_id,user)
-        with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
-            try:
-                store.batch_summary(conn,batch_id)
-            except KeyError as exc:
-                translate(exc)
-            rows=conn.execute('''SELECT m.file_index,r.* FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
-                WHERE m.batch_id=? ORDER BY m.file_index,r.row_index''',(batch_id,)).fetchall()
-            output=io.StringIO(newline='')
-            fields=['batch_id','file_index','record_id','source_id','filename','digest','row_index','incoming_key','staged_key',
-                    'canonical_key','target_record_id','outcome','state','candidate_statuses','metadata_action','original_json']
-            writer=csv.DictWriter(output,fieldnames=fields)
-            writer.writeheader()
-            for row in rows:
-                public=store.public_record(conn,dict(row))
-                data={field:row[field] for field in fields if field in row.keys()}
-                data.update(batch_id=batch_id,record_id=row['id'],candidate_statuses=store.dumps(public['candidate_statuses']),
-                            metadata_action=public['metadata']['action'] if public['metadata'] else '')
-                # Prevent spreadsheet formula execution while preserving exact
-                # originals in the JSON column and archived source bytes.
-                writer.writerow({k:("'"+str(v) if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in data.items()})
+        try:  # S1 站⑪（原 662 行）：ro 连接 + 导出行查询整块包
+            with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
+                try:
+                    store.batch_summary(conn,batch_id)
+                except KeyError as exc:
+                    translate(exc)
+                rows=conn.execute('''SELECT m.file_index,r.*,COALESCE(f.filename,r.filename) AS batch_filename
+                    FROM workflow_import_members m JOIN workflow_source_records r ON r.id=m.record_id
+                    LEFT JOIN workflow_import_files f ON f.batch_id=m.batch_id AND f.file_index=m.file_index
+                    WHERE m.batch_id=? ORDER BY m.file_index,r.row_index''',(batch_id,)).fetchall()
+                output=io.StringIO(newline='')
+                fields=['batch_id','file_index','record_id','source_id','filename','digest','row_index','incoming_key','staged_key',
+                        'canonical_key','target_record_id','outcome','state','candidate_statuses','metadata_action','original_json']
+                writer=csv.DictWriter(output,fieldnames=fields)
+                writer.writeheader()
+                for row in rows:
+                    public=store.public_record(conn,dict(row))
+                    data={field:row[field] for field in fields if field in row.keys()}
+                    data.update(batch_id=batch_id,record_id=row['id'],filename=row['batch_filename'],
+                                candidate_statuses=store.dumps(public['candidate_statuses']),
+                                metadata_action=public['metadata']['action'] if public['metadata'] else '')
+                    # Prevent spreadsheet formula execution while preserving exact
+                    # originals in the JSON column and archived source bytes.
+                    writer.writerow({k:("'"+str(v) if isinstance(v,str) and v.startswith(('=','+','-','@','\t','\r')) else v) for k,v in data.items()})
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
         return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="import-{batch_id}.csv"'})

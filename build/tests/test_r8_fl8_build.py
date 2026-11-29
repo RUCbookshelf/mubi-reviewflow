@@ -31,24 +31,30 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash")
+# Windows' WSL launcher cannot run these fixtures with Windows paths and environment.
+BASH = shutil.which("bash") if os.name == "posix" else None
 CMD = shutil.which("cmd.exe") if sys.platform == "win32" else None
 GIT = shutil.which("git")
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 
 LINUX = REPO / "build" / "build_linux.sh"
 MACOS = REPO / "build" / "build_macos.sh"
 WINBAT = REPO / "build" / "build_windows.bat"
 
-FOUR_VALIDATORS = (
+# TST-03 (2.1.6 Task 8): six validators - the pre-2.1.6 four plus
+# validate_team_prisma.py and validate_evidence_locale_static.cjs (both green
+# since Task 5/recon but wired nowhere before this task).
+SIX_VALIDATORS = (
     "validate_import_review.py",
     "validate_screening_rounds.py",
+    "validate_team_prisma.py",
     "validate_import_review_static.cjs",
     "validate_team_prisma_static.js",
+    "validate_evidence_locale_static.cjs",
 )
 
 # --------------------------------------------------------------------------- #
@@ -109,19 +115,24 @@ for arg in "$@"; do
   prev="$arg"
 done
 printf '%s\\n' "$url" >> "$RF_CURL_LOG"
-cat "$RF_FAKE_PAYLOAD" > "$out"
+case "$url" in
+  */type2-runtime/*) cat "${RF_FAKE_PAYLOAD}.runtime" > "$out" ;;
+  *) cat "$RF_FAKE_PAYLOAD" > "$out" ;;
+esac
 """
 
 FAKE_APPIMAGETOOL = """#!/bin/sh
 # records the environment the build hands to appimagetool (F1-4/F1-6), then
 # produces the expected artifact so the later stages can run.
 printf 'AER=%s ARCH=%s\\n' "${APPIMAGE_EXTRACT_AND_RUN:-}" "${ARCH:-}" > "$RF_TOOL_LOG"
-out="$2"
+for out in "$@"; do :; done
 mkdir -p "$(dirname "$out")"
 printf 'fake-appimage' > "$out"
 """
 
 PINNED_SHA_RE = re.compile(r'APPIMAGETOOL_SHA256="([0-9a-f]{64})"')
+RUNTIME_SHA_RE = re.compile(r'APPIMAGE_RUNTIME_SHA256="([0-9a-f]{64})"')
+FAKE_RUNTIME = b"synthetic type2 runtime\n"
 
 
 def _stub(base: Path, rel: str, body: str) -> Path:
@@ -142,11 +153,14 @@ def _fake_tree(tmp_path: Path, *, serve_stub_digest: bool = False) -> tuple[Path
     script = _read(LINUX)
     payload = tmp_path / "fake-appimagetool"
     payload.write_text(FAKE_APPIMAGETOOL, encoding="utf-8", newline="\n")
+    (tmp_path / "fake-appimagetool.runtime").write_bytes(FAKE_RUNTIME)
     payload.chmod(0o755)
     if serve_stub_digest:
         assert PINNED_SHA_RE.search(script), "pinned digest constant missing from script"
         digest = hashlib.sha256(payload.read_bytes()).hexdigest()
         script = PINNED_SHA_RE.sub(f'APPIMAGETOOL_SHA256="{digest}"', script)
+        runtime_digest = hashlib.sha256(FAKE_RUNTIME).hexdigest()
+        script = RUNTIME_SHA_RE.sub(f'APPIMAGE_RUNTIME_SHA256="{runtime_digest}"', script)
     (tree / "build" / "build_linux.sh").write_text(script, encoding="utf-8", newline="\n")
     (tree / "build" / "requirements-app.txt").write_text("fastapi>=0.110\n", encoding="utf-8")
     (tree / "build" / "launcher.py").write_text("print('launcher')\n", encoding="utf-8")
@@ -156,8 +170,14 @@ def _fake_tree(tmp_path: Path, *, serve_stub_digest: bool = False) -> tuple[Path
     # 跳过未跟踪的 Mimosa 钩子状态目录（非产品文件；其深层长路径会让 copytree 失败）
     shutil.copytree(REPO / "custom_frontend", tree / "custom_frontend",
                     ignore=shutil.ignore_patterns(".mimosa"))
+    # TST-03 (2.1.6 Task 8): validate_evidence_locale_static.cjs runs for real
+    # in the fake tree; PKG-01 (Task 6): reviewflow.metainfo.xml is a required
+    # build input - without it the metainfo guard fails the build.
     for validator in ("script_manifest.cjs", "validate_import_review_static.cjs",
-                      "validate_team_prisma_static.js", "verify_release_payload.py"):
+                      "validate_team_prisma_static.js",
+                      "validate_evidence_locale_static.cjs",
+                      "verify_release_payload.py",
+                      "reviewflow.metainfo.xml"):
         shutil.copy2(REPO / "build" / validator, tree / "build" / validator)
 
     stubs = tmp_path / "pathstubs"
@@ -166,14 +186,19 @@ def _fake_tree(tmp_path: Path, *, serve_stub_digest: bool = False) -> tuple[Path
     python_stub.chmod(0o755)
     _stub(stubs, "python3", PYTHON_STUB_BODY)
     _stub(stubs, "curl", CURL_STUB)
+    if sys.platform == "darwin" and not shutil.which("sha256sum"):
+        # Preserve the real hash and strict checking on macOS, which ships
+        # shasum rather than GNU sha256sum.
+        _stub(stubs, "sha256sum", '#!/bin/sh\nexec shasum -a 256 "$@"\n')
     return tree, stubs, python_stub
 
 
 def _build_env(tree: Path, stubs: Path, tmp_path: Path, python_stub: Path) -> dict:
     env = dict(os.environ)
-    env["PATH"] = str(stubs) + os.pathsep + env["PATH"]
+    # Node can share a bin directory with a real python3 and curl on macOS.
     if NODE and Path(NODE).exists():
         env["PATH"] = str(Path(NODE).parent) + os.pathsep + env["PATH"]
+    env["PATH"] = str(stubs) + os.pathsep + env["PATH"]
     env["RF_PYTHON_STUB"] = _p(python_stub)
     env["RF_FAKE_PAYLOAD"] = _p(tmp_path / "fake-appimagetool")
     env["RF_CURL_LOG"] = _p(tmp_path / "curl.log")
@@ -216,11 +241,12 @@ def _bat_tail_subroutines() -> str:
 
 
 @pytest.mark.parametrize("script", [LINUX, MACOS])
-def test_mm9_07_sh_scripts_wire_all_four_validators_and_payload(script):
+def test_mm9_07_sh_scripts_wire_all_six_validators_and_payload(script):
     """RED at baseline: neither sh packaging script invoked any validator or
-    verify_release_payload (mm9_verify_g1 §4.2 grep exit 1)."""
+    verify_release_payload (mm9_verify_g1 §4.2 grep exit 1). TST-03 (2.1.6
+    Task 8) extended the wired set from four to six validators."""
     text = _read(script)
-    for validator in FOUR_VALIDATORS:
+    for validator in SIX_VALIDATORS:
         assert validator in text, f"{script.name} must run the {validator} gate"
     assert "verify_release_payload.py" in text, (
         f"{script.name} must verify the finished payload against the sources"
@@ -229,22 +255,23 @@ def test_mm9_07_sh_scripts_wire_all_four_validators_and_payload(script):
 
 def test_mm9_07_windows_bat_runs_payload_gate():
     """RED at baseline: build_windows.bat ran the four validators but never
-    verify_release_payload.py (git grep: release.yml only)."""
+    verify_release_payload.py (git grep: release.yml only). TST-03 (2.1.6
+    Task 8) extended the wired set from four to six validators."""
     text = _read(WINBAT)
-    for validator in FOUR_VALIDATORS:
+    for validator in SIX_VALIDATORS:
         assert validator in text
     assert re.search(r'python\.exe"\s+"%SRCDIR%\\verify_release_payload\.py"\s+windows', text), (
         "build_windows.bat must run verify_release_payload.py windows on the staging tree"
     )
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_mm9_07_linux_build_actually_runs_validators_and_payload(tmp_path):
     """Behaviour: the real build_linux.sh (stubbed downloads) must invoke the
-    two Python validators, the two node validators and the payload verifier.
-    RED at baseline - RF_PY_LOG stays empty of all five invocations and the
-    node validator success JSON never reaches stdout."""
+    three Python validators, the three node validators and the payload
+    verifier. RED at baseline - RF_PY_LOG stays empty of all seven invocations
+    and the node validator success JSON never reaches stdout."""
     tree, stubs, python_stub = _fake_tree(tmp_path, serve_stub_digest=True)
     (tmp_path / "py.log").write_text("", encoding="utf-8", newline="\n")
     proc, curl_log, tool_log, py_log = _run_build(tree, stubs, tmp_path, python_stub)
@@ -252,6 +279,7 @@ def test_mm9_07_linux_build_actually_runs_validators_and_payload(tmp_path):
     invoked = py_log.read_text(encoding="utf-8")
     assert "validate_import_review.py" in invoked
     assert "validate_screening_rounds.py" in invoked
+    assert "validate_team_prisma.py" in invoked
     assert "verify_release_payload.py" in invoked
     # the node gates are real here: their success output flows through stdout
     assert '"status": "passed"' in proc.stdout, "node validators did not run green"
@@ -298,7 +326,7 @@ def test_f1_3_windows_bat_locks_and_releases():
     assert "call :release_lock" in _bat_section(text, ":end_fail", ":acquire_lock")
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_held_lock_blocks_the_second_build(tmp_path):
     """Behaviour: a lock whose owner is alive must abort the build before any
@@ -323,7 +351,7 @@ def test_f1_3_linux_held_lock_blocks_the_second_build(tmp_path):
         holder.wait(timeout=30)
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_dead_lock_stops_with_actionable_message(tmp_path):
     """Round-2 design: a leftover lock is NOT silently reclaimed - that reclaim
@@ -341,7 +369,7 @@ def test_f1_3_linux_dead_lock_stops_with_actionable_message(tmp_path):
     assert lock.exists(), "the blocked build must not delete somebody else's lock"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_3_linux_force_override_clears_a_dead_lock(tmp_path):
     """The documented escape hatch: with REVIEWFLOW_BUILD_LOCK_FORCE=1 the
@@ -358,7 +386,7 @@ def test_f1_3_linux_force_override_clears_a_dead_lock(tmp_path):
     assert not lock.exists(), "the trap must remove the lock the build itself created"
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_3_lock_acquisition_is_race_free_under_contention(tmp_path):
     """Review finding (round 2): the ordering nails only proved the happy
     paths. Racing the REAL lock block from build_linux.sh with N
@@ -578,7 +606,58 @@ def test_f1_4_6_linux_uses_extract_and_run_and_pinned_arch_table():
     assert 'unsupported APPIMAGE_ARCH' in text
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
+@pytest.mark.parametrize("locked,force", [(False, "0"), (True, "0"), (True, "1")])
+def test_macos_rejects_invalid_arch_before_touching_outputs_or_lock(tmp_path, locked, force):
+    script = _stub(tmp_path, "build/build_macos.sh", _read(MACOS))
+    _stub(tmp_path, "VERSION", "2.1.5\n")
+    artifact = _stub(tmp_path, "build/dist/ReviewFlow.dmg", "last build")
+    work_file = _stub(tmp_path, "build/work-macos/previous-build.txt", "last build")
+    lock_pid = tmp_path / "build/.build-dist.lock/pid"
+    if locked:
+        _stub(tmp_path, "build/.build-dist.lock/pid", "other build")
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "python3", "#!/usr/bin/env bash\necho 'unexpected Python setup' >&2\nexit 88\n")
+    env = dict(os.environ, PATH=str(stubs) + os.pathsep + os.environ["PATH"],
+               REVIEWFLOW_MACOS_ARCH="unsupported", REVIEWFLOW_BUILD_LOCK_FORCE=force)
+
+    proc = subprocess.run([BASH, str(script)], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=30)
+
+    assert proc.returncode == 1
+    assert "unsupported machine 'unsupported'" in proc.stderr
+    assert artifact.read_text(encoding="utf-8") == "last build"
+    assert work_file.read_text(encoding="utf-8") == "last build"
+    if locked:
+        assert lock_pid.read_text(encoding="utf-8") == "other build"
+    else:
+        assert not lock_pid.parent.exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
+def test_linux_rejects_invalid_arch_before_resetting_build_outputs(tmp_path):
+    script = _stub(tmp_path, "build/build_linux.sh", _read(LINUX))
+    artifact = _stub(tmp_path, "build/dist/ReviewFlow-x86_64.AppImage", "last build")
+    work_file = _stub(tmp_path, "build/work-linux/previous-build.txt", "last build")
+    stubs = tmp_path / "stubs"
+    _stub(stubs, "python3", "#!/usr/bin/env bash\necho 'unexpected Python setup' >&2\nexit 88\n")
+    env = dict(os.environ)
+    env["PATH"] = str(stubs) + os.pathsep + env["PATH"]
+    env["APPIMAGE_ARCH"] = "unsupported"
+
+    proc = subprocess.run(
+        [BASH, str(script)], cwd=tmp_path, env=env,
+        capture_output=True, text=True, timeout=30,
+    )
+
+    assert proc.returncode == 1
+    assert "unsupported APPIMAGE_ARCH 'unsupported'" in proc.stderr
+    assert artifact.read_text(encoding="utf-8") == "last build"
+    assert work_file.read_text(encoding="utf-8") == "last build"
+    assert not (tmp_path / "build/.build-dist.lock").exists()
+
+
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_4_6_appimagetool_receives_extract_and_run_env(tmp_path):
     """Behaviour: the executed tool sees APPIMAGE_EXTRACT_AND_RUN=1 and the
@@ -607,7 +686,7 @@ def test_f1_5_f1_12_sumfiles_are_written_from_inside_dist():
     assert 'shasum -a 256 "$DIST/$APP_NAME.dmg" > "$DIST/SHA256SUMS.txt"' not in macos
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 @pytest.mark.skipif(not (NODE and Path(NODE).exists()), reason="node runtime not found")
 def test_f1_5_linux_sumfile_is_portable(tmp_path):
     """Behaviour: the emitted dist/SHA256SUMS.txt verifies from any directory -
@@ -622,7 +701,8 @@ def test_f1_5_linux_sumfile_is_portable(tmp_path):
     ), f"SHA256SUMS.txt is not a portable basename entry: {sums!r}"
     check = subprocess.run(
         [BASH, "-c", f'cd "{_p(tree / "build" / "dist")}" && sha256sum -c SHA256SUMS.txt'],
-        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+        cwd=tmp_path, env=_build_env(tree, stubs, tmp_path, python_stub),
+        capture_output=True, text=True, timeout=60,
     )
     assert check.returncode == 0, check.stdout + check.stderr
 
@@ -649,7 +729,7 @@ def test_f1_8_f1_11_iconset_slots_are_correct():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_9_version_guard_accepts_and_rejects():
     """Behaviour on the REAL guard extracted from build_macos.sh: the four
     historical formats parse to the same bundle values the old arithmetic
@@ -717,7 +797,7 @@ def test_f1_10_gitattributes_pins_sh_lf_without_repo_wide_rules():
     if GIT:
         proc = subprocess.run(
             [GIT, "-C", str(REPO), "check-attr", "eol", "--", "build/build_linux.sh"],
-            capture_output=True, text=True, timeout=60,
+            env=os.environ.copy(), capture_output=True, text=True, timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.strip().endswith("lf"), proc.stdout

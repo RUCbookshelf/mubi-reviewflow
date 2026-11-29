@@ -7,8 +7,8 @@ build/tests/test_r15_round_maybe_browser.cjs。旧 r15 钉（第 1 轮暂不确�
 第 2 轮隐藏）已换为 W1 新钉：
 
 1. 初筛卡不再显示「2 暂不确定」，work item maybe_allowed=false；
-2. 初筛按键盘 2 不保存（无 POST /decisions）；
-3. 复筛卡同样不再显示暂不确定；
+2. 初筛按键盘 2 沉底且不保存决策，Shift 选理由，Esc 恢复；
+3. 复筛卡同样不再显示暂不确定，跳过自动前进，Shift+Enter 以所选理由排除；
 4. 轮次条 #wf-round-controls 整块移除/隐藏；
 5. work-queue 载荷不再含 screening_round / remaining_uncertain。
 
@@ -17,7 +17,7 @@ REVIEWFLOW_W1_BROWSER=1 启用，绝不冒充通过：
 
     REVIEWFLOW_W1_BROWSER=1 \
     REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
-    PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PREP = REPO / "build" / "tests" / "test_r15_round_maybe_prep.py"
 CJS = REPO / "build" / "tests" / "test_r15_round_maybe_browser.cjs"
-NODE_CANDIDATES = (r"C:\Users\16073\AppData\Local\hermes\node\node.exe",)
+NODE_CANDIDATES = (r"C:\Users\example\AppData\Local\hermes\node\node.exe",)
 PORT = 19701
 READY_TIMEOUT = 90.0
 
@@ -113,7 +113,7 @@ class RoundMaybeBrowserTests(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0, "轮次 maybe 浏览器钉子失败：\n" + output[-6000:])
-            self.assertIn('"checks":5', output, "五条浏览器断言必须全部跑到：\n" + output[-3000:])
+            self.assertIn('"checks":7', output, "七条浏览器断言必须全部跑到：\n" + output[-3000:])
             self.assertIn('"errors":[]', output, "页面不得有脚本错误：\n" + output[-3000:])
         finally:
             proc.terminate()

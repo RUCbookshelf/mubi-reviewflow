@@ -26,10 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -153,6 +156,7 @@ CREATE TABLE IF NOT EXISTS search_strategies (
   last_check_at TEXT NOT NULL DEFAULT '',
   last_count    INTEGER,
   last_run_date TEXT NOT NULL DEFAULT '',
+  cursor_revision INTEGER NOT NULL DEFAULT 0,
   legacy_fingerprint TEXT NOT NULL DEFAULT '',
   hit_count     INTEGER,
   hit_source    TEXT NOT NULL DEFAULT '',
@@ -192,6 +196,147 @@ CREATE TABLE IF NOT EXISTS search_strategy_migrations (
   migrated_at    TEXT NOT NULL,
   detail_json    TEXT NOT NULL DEFAULT '{}'
 );
+-- IRL-3 检索质检（M1–M4）：与策略同库，随 SCHEMA_VERSION=2 追加；旧版程序
+-- 打开时只是多跑一次幂等 DDL（见模块 docstring）。读端点须容忍表不存在。
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_sets (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT NOT NULL,
+  purpose          TEXT NOT NULL,
+  current_revision INTEGER NOT NULL DEFAULT 1,
+  created_by       TEXT NOT NULL DEFAULT '',
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_benchmark_set_revisions (
+  set_id         INTEGER NOT NULL,
+  revision       INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  purpose        TEXT NOT NULL,
+  items_json     TEXT NOT NULL,
+  item_count     INTEGER NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  created_by     TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  PRIMARY KEY (set_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_runs (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  query_sha256         TEXT NOT NULL,
+  query_copy           TEXT NOT NULL,
+  set_id               INTEGER NOT NULL,
+  set_revision         INTEGER NOT NULL,
+  database             TEXT NOT NULL,
+  executed_at          TEXT NOT NULL,
+  limits_json          TEXT NOT NULL DEFAULT '{}',
+  export_name          TEXT NOT NULL DEFAULT '',
+  export_sha256        TEXT NOT NULL DEFAULT '',
+  export_bytes         INTEGER NOT NULL DEFAULT 0,
+  completeness         TEXT NOT NULL,
+  counted_total        INTEGER,
+  search_run_id        TEXT,
+  summary_json         TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_by           TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_summaries (
+  run_id       INTEGER NOT NULL,
+  revision     INTEGER NOT NULL,
+  summary_json TEXT NOT NULL,
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (run_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_run_items (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id              INTEGER NOT NULL,
+  benchmark_item_id   TEXT NOT NULL,
+  revision            INTEGER NOT NULL DEFAULT 1,
+  match_state         TEXT NOT NULL,
+  index_status        TEXT NOT NULL,
+  report_id           TEXT NOT NULL DEFAULT '',
+  candidate_refs_json TEXT NOT NULL DEFAULT '[]',
+  evidence_json       TEXT NOT NULL DEFAULT '{}',
+  reason_code         TEXT NOT NULL DEFAULT '',
+  resolved_by         TEXT NOT NULL DEFAULT '',
+  resolved_at         TEXT NOT NULL DEFAULT '',
+  created_at          TEXT NOT NULL,
+  UNIQUE (run_id, benchmark_item_id, revision)
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_runs (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  sources_json  TEXT NOT NULL,
+  params_json   TEXT NOT NULL,
+  excluded_json TEXT NOT NULL DEFAULT '{}',
+  created_by    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_term_candidates (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id            INTEGER NOT NULL,
+  ordinal           INTEGER NOT NULL,
+  term              TEXT NOT NULL,
+  normalized        TEXT NOT NULL,
+  document_count    INTEGER NOT NULL,
+  occurrence_count  INTEGER NOT NULL,
+  variants_json     TEXT NOT NULL DEFAULT '[]',
+  source_hits_json  TEXT NOT NULL DEFAULT '[]',
+  missing_hits_json TEXT NOT NULL DEFAULT '[]',
+  controlled_source TEXT NOT NULL DEFAULT '',
+  verification      TEXT NOT NULL DEFAULT 'unverified'
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_reviews (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id          INTEGER NOT NULL,
+  strategy_version     INTEGER NOT NULL,
+  strategy_snapshot_id INTEGER,
+  author_user_id       INTEGER NOT NULL,
+  author_username      TEXT NOT NULL DEFAULT '',
+  mode                 TEXT NOT NULL,
+  reviewer_user_id     INTEGER NOT NULL,
+  reviewer_username    TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT 'draft',
+  checks_json          TEXT NOT NULL DEFAULT '{}',
+  revision             INTEGER NOT NULL DEFAULT 1,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_quality_press_events (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  review_id      INTEGER NOT NULL,
+  action         TEXT NOT NULL,
+  actor_user_id  INTEGER NOT NULL,
+  actor_username TEXT NOT NULL DEFAULT '',
+  actor_role     TEXT NOT NULL,
+  before_json    TEXT NOT NULL DEFAULT '{}',
+  after_json     TEXT NOT NULL DEFAULT '{}',
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS search_quality_bsetrev_idx
+  ON search_quality_benchmark_set_revisions (set_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_idx
+  ON search_quality_run_items (run_id, benchmark_item_id, revision);
+CREATE INDEX IF NOT EXISTS search_quality_items_state_idx
+  ON search_quality_run_items (run_id, match_state);
+CREATE INDEX IF NOT EXISTS search_quality_runs_strategy_idx
+  ON search_quality_runs (strategy_id, strategy_version);
+CREATE INDEX IF NOT EXISTS search_quality_press_events_idx
+  ON search_quality_press_events (review_id, created_at);
+-- IRL-3 整改（D3-16）：每次回测运行时解析结果集的记录身份。人工把条目改成
+-- matched 时，证据必须命中这里的某条记录；基准条目自身的标识永远不入选。
+CREATE TABLE IF NOT EXISTS search_quality_run_records (
+  run_id     INTEGER NOT NULL,
+  record_ref TEXT NOT NULL,
+  doi        TEXT NOT NULL DEFAULT '',
+  pmid       TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (run_id, record_ref)
+);
+CREATE INDEX IF NOT EXISTS search_quality_run_records_idx
+  ON search_quality_run_records (run_id, doi);
 """
 
 #: 不可变防线（触发器）：内容列禁改禁删；定稿/历史禁删、禁回草稿。
@@ -270,9 +415,17 @@ def connect(path: str | Path, *, readonly: bool = False,
     return conn
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _SCHEMA_MARKER_KEY = "schema_version"
+#: 升级前可验证备份的留痕键（D3-18：仓库既有「.bak + SHA-256 双向校验」模式）。
+_SCHEMA_BACKUP_PATH_KEY = "schema_backup_path"
+_SCHEMA_BACKUP_SHA_KEY = "schema_backup_sha256"
+_SCHEMA_BACKUP_FROM_KEY = "schema_backup_from_version"
+#: D3-32「只增不改」：既有规范名备份的留痕（extra 时指向既有文件，来源不作
+#: 判断）与本次备份的形态（canonical=首次写入规范名 / extra=另写时间戳名）。
+_SCHEMA_BACKUP_PRIOR_KEY = "schema_backup_prior_path"
+_SCHEMA_BACKUP_KIND_KEY = "schema_backup_kind"
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -283,6 +436,28 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         current = None
     if current == str(SCHEMA_VERSION):
         return
+    if current == "1":
+        # Existing v1 libraries are upgraded only on a writable open. Serialize
+        # across processes, then recheck because another opener may have won.
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if _meta_get(conn, _SCHEMA_MARKER_KEY) == "1":
+                _ensure_columns(conn)
+                # executescript implicitly commits; execute each complete DDL
+                # statement individually so the marker and quality tables
+                # become visible together under BEGIN IMMEDIATE.
+                statement = ""
+                for line in _SCHEMA.splitlines(keepends=True):
+                    statement += line
+                    if sqlite3.complete_statement(statement):
+                        conn.execute(statement)
+                        statement = ""
+                _meta_set(conn, _SCHEMA_MARKER_KEY, str(SCHEMA_VERSION))
+            conn.execute("COMMIT")
+        except sqlite3.DatabaseError as exc:
+            _rollback(conn)
+            raise SearchStrategyError("storage_unavailable", str(exc)) from exc
+        return
     try:
         conn.executescript(_SCHEMA)
         _ensure_columns(conn)
@@ -292,10 +467,324 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         raise SearchStrategyError("storage_unavailable", str(exc)) from exc
 
 
+def _backup_store_usable(path: Path) -> bool:
+    """备份是否可用：能只读打开、含表、``PRAGMA quick_check`` 通过。
+
+    与 ``coscreen/import_sources.py`` 的 ``_backup_usable`` 同口径（本模块内
+    自持一份，不跨模块引用私有函数）：0 字节、截断、垃圾字节一律 False。
+    """
+    try:
+        if path.stat().st_size <= 0:
+            return False
+        uri = path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        try:
+            tables = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+            ).fetchone()[0]
+            integrity = conn.execute("PRAGMA quick_check").fetchone()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError, RuntimeError):
+        # RuntimeError：``Path.resolve()`` 在符号链接环上抛出（复审 §五）。
+        return False
+    return tables > 0 and bool(integrity) and integrity[0] == "ok"
+
+
+def _copy_verify_to_temp(source: Path, conn: sqlite3.Connection,
+                         backup: Path) -> tuple[Path, str]:
+    """造一份**可验证**备份到独立临时名，返回 ``(temp_path, sha256)``。
+
+    统一走 SQLite 在线备份接口 ``Connection.backup()``（D3-34）：WAL 未
+    checkpoint 时也得到一致快照（字节拷贝会丢 WAL 里已提交的行）。连接
+    一律显式 ``close()``；失败路径在 ``except`` 里把 ``.tmp``/``.tmp-shm``/
+    ``.tmp-wal`` 一并清理——由调用方转成 ``storage_unavailable``，并且
+    **不留下**任何正式备份名上的坏文件或残片。
+    """
+    tmp = backup.with_name(f"{backup.name}.{uuid.uuid4().hex}.tmp")
+    sidecars = (Path(str(tmp) + "-shm"), Path(str(tmp) + "-wal"))
+    try:
+        target = sqlite3.connect(tmp, timeout=10.0)
+        try:
+            conn.backup(target)
+            target.commit()
+        finally:
+            target.close()
+        if not _backup_store_usable(tmp):
+            raise OSError("backup_verification_failed")
+        return tmp, _sha256_bytes(tmp.read_bytes())
+    except BaseException:
+        _unlink_quiet(tmp, *sidecars)
+        raise
+
+
+def _unlink_quiet(*paths: Path) -> None:
+    """尽力删除（含 ``-shm``/``-wal`` 侧车），不抛错。"""
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _version_label(current: object) -> str:
+    """版本标记 → 备份文件名标签（D3-33）。
+
+    只有「可选负号 + ≤6 位 ASCII 数字」才原样进文件名；其余形态（空串、
+    非数字、超长——含 Python 3.12 的 4300 位整数上限带——及其他怪值）一律
+    归 ``unknown``，文件名长度不再随标记长度变化。
+    """
+    text = str(current or "").strip()
+    if re.fullmatch(r"-?[0-9]{1,6}", text):
+        return text
+    return "unknown"
+
+
+#: 本程序命名的额外备份后缀（``.bak-v<标签>-<UTC 时间戳>``，同微秒/时钟
+#: 回拨撞名时按 T3-G 加 ``-1``/``-2`` 序号）；清理时只认这个形态，不碰
+#: 其他文件（D3-32）。
+_EXTRA_BACKUP_SUFFIX_RE = re.compile(
+    r".*\.bak-v(?:-?[0-9]{1,6}|unknown)-[0-9]{8}T[0-9]{6}[0-9]{6}Z"
+    r"(?:-[0-9]{1,6})?")
+
+#: 每个版本标签保留的额外备份份数（D3-32）。
+_EXTRA_BACKUP_KEEP = 2
+
+
+def _extra_backup_order_key(name: str) -> tuple[str, int]:
+    """剪枝排序键 ``(内嵌 UTC 时间戳, 序号)``（T3-H，复审应修 2）。
+
+    时间戳字符串字典序即时间序；同微秒撞名的序号尾巴按**数值**比较
+    （``-2`` < ``-10``），没有尾巴算 0。只对本程序命名形态调用（调用方
+    已过 :data:`_EXTRA_BACKUP_SUFFIX_RE` 过滤，名字里最后一个 ``Z`` 是
+    时间戳终止符，序号尾巴不含 ``Z``）。
+    """
+    stamp, _, tail = name.rpartition("Z")
+    return (stamp, int(tail[1:]) if tail else 0)
+
+
+def _prune_extra_backups(path: Path, version_label: str, *,
+                         landed: Path) -> None:
+    """同标签的额外备份保留「刚落地 1 份 + 其余里最新 ``KEEP-1`` 份」（T3-G）。
+
+    保留名额里的 ``landed``（本次刚落地的）**永不参与删除**——时钟回拨/
+    跨机拷贝时它的名字可能比既有备份都旧，旧实现按名字排序会把刚落地的
+    删掉，让 ``meta.schema_backup_path`` 悬空（复审 §六-1）。其余按
+    ``(时间戳, 序号数值)`` 排序（T3-H）后删最旧。只删本程序命名形态
+    ``<库名>.bak-v<标签>-<UTC 时间戳>[-<序号>]`` 的文件；既有规范名与其
+    他文件一律不动。遍历目录 + 文件名前缀判断（T3-G 起：``glob`` 对含
+    ``[``/``*`` 的库名语义漂移）。
+    """
+    prefix = f"{path.name}.bak-v{version_label}-"
+    extras: list[Path] = []
+    for item in path.parent.iterdir():
+        if not item.name.startswith(prefix) or item.name == landed.name:
+            continue
+        if not item.is_file():
+            continue
+        if not _EXTRA_BACKUP_SUFFIX_RE.fullmatch(item.name):
+            continue
+        extras.append(item)
+    extras.sort(key=lambda item: _extra_backup_order_key(item.name))
+    keep_others = max(_EXTRA_BACKUP_KEEP - 1, 0)
+    stale_list = extras[:-keep_others] if keep_others else extras
+    for stale in stale_list:
+        _unlink_quiet(stale)
+
+
+def _land_extra_backup(tmp: Path, path: Path, version_label: str,
+                       target: Path) -> Path:
+    """把已验证的临时备份落成额外备份：目标已存在就换名，绝不覆盖（T3-G）。
+
+    候选名依次为 ``target``（首轮时间戳）、重取一次 ``_utc_stamp()`` 的
+    名字，仍撞则依次加 ``-1``/``-2``… 序号——同微秒再写、时钟回拨撞上旧
+    文件、另一进程刚落地，都走这条路，既有文件一律不动。落地动作本身是
+    原子的「已存在就不写」：优先 ``os.link`` 硬链接（目标已存在则链接
+    失败，两进程同微秒恰好一方成功、互不覆盖）；文件系统不支持硬链接时
+    退回 ``os.open(O_CREAT|O_EXCL)`` 独占创建 + 流式复制（Windows/POSIX
+    对 ``O_EXCL`` 都是原子语义；复制失败删掉自己刚创建的文件再抛）。
+    找不到空位或写失败都转结构化 ``storage_unavailable``（可重试，不前进
+    标记、不留残片）。
+    """
+    stem = f"{path.name}.bak-v{version_label}-"
+    stamp = target.name[len(stem):]
+    fresh_stamp = _utc_stamp()
+    candidates = [target]
+    if fresh_stamp != stamp:
+        candidates.append(path.with_name(stem + fresh_stamp))
+        stamp = fresh_stamp
+    for seq in range(1, 65):
+        candidates.append(path.with_name(f"{stem}{stamp}-{seq}"))
+    for candidate in candidates:
+        try:
+            os.link(tmp, candidate)
+            return candidate
+        except FileExistsError:
+            continue  # 名字已被占（含目录占位）：换名，绝不覆盖
+        except OSError:
+            break  # 文件系统不支持硬链接 → 独占创建退回路径
+    for candidate in candidates:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        try:
+            handle = os.open(candidate, flags)
+        except FileExistsError:
+            continue  # 名字已被占：换名，绝不覆盖
+        except OSError as exc:
+            raise SearchStrategyError(
+                "storage_unavailable",
+                f"schema_backup_failed: {exc}") from exc
+        try:
+            with os.fdopen(handle, "wb") as sink:
+                sink.write(tmp.read_bytes())
+        except OSError as exc:
+            _unlink_quiet(candidate)  # 只删自己刚创建的占位文件
+            raise SearchStrategyError(
+                "storage_unavailable",
+                f"schema_backup_failed: {exc}") from exc
+        return candidate
+    raise SearchStrategyError(
+        "storage_unavailable",
+        "schema_backup_failed: extra_backup_name_exhausted")
+
+
+def _backup_store_before_upgrade(conn: sqlite3.Connection, path: Path) -> None:
+    """升级前留一份可验证备份（D3-18 / D3-24 / D3-32 / D3-33 / D3-34）。
+
+    规则（D3-32「只增不改」，取代 D3-30 的来源校验——不再判断既有备份
+    「是不是本库的」）：
+
+    - 规范名 ``<库名>.bak-v<标签>``（``.bak-vunknown``）**只在不存在时写入**
+      （canonical）；已存在时**原样保留**（不改名、不覆盖、不删除），另写
+      一份带 UTC 时间戳的额外备份 ``<库名>.bak-v<标签>-<时间戳>``（extra）。
+      meta 的 ``schema_backup_path`` 指向本次新备份；extra 时
+      ``schema_backup_prior_path`` 指向既有文件，``schema_backup_kind`` ∈
+      ``canonical|extra``。效果：每次升级都拿到一份**恰好是本库升级前状态**
+      的备份，任何既有文件都不丢。
+    - 版本标签按 :func:`_version_label` 归一（D3-33）。
+    - 备份统一走 SQLite 在线备份接口（D3-34）：独立临时名 → 校验 → 落名；
+      只有「因 I/O 原因造不出可验证备份」才失败（结构化 503，可重试），
+      失败不留下正式名上的坏文件与 ``.tmp``/``-shm``/``-wal`` 残片。
+    - 每个版本标签保留「刚落地 1 份 + 其余里最新 ``KEEP-1`` 份」额外备份
+      （见 :func:`_prune_extra_backups`）；额外备份的落地用独占创建，目标
+      名已存在就换名（重取时间戳，仍撞加 ``-1``/``-2`` 序号），绝不覆盖
+      任何既有文件（T3-G）；函数返回前校验 meta 指向的备份文件真实存在。
+
+    已在目标版本或库内没有版本标记（新建/空库）时不做任何事。
+    """
+    try:
+        current = _meta_get(conn, _SCHEMA_MARKER_KEY)
+    except sqlite3.DatabaseError:
+        return  # 空库/未初始化：没有需要保护的内容
+    if current is None or current == str(SCHEMA_VERSION):
+        return
+    # D3-31/D3-33：标记不可解析或超长 → 按「未知旧版本」取备份，绝不静默跳过。
+    version_label = _version_label(current)
+    canonical = path.with_name(f"{path.name}.bak-v{version_label}")
+    kind = "canonical"
+    target = canonical
+    if canonical.exists():
+        # D3-32：既有文件原样保留（无论它是同源回写、外来库还是坏文件），
+        # 另写一份带时间戳的额外备份。
+        kind = "extra"
+        target = path.with_name(
+            f"{path.name}.bak-v{version_label}-{_utc_stamp()}")
+    # 新备份：独立临时名 → 校验 → rename 到位；锁忙短暂重试。
+    tmp: Path | None = None
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            tmp, _digest = _copy_verify_to_temp(path, conn, target)
+            break
+        except (OSError, sqlite3.Error) as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(0.05 * (attempt + 1))
+    if tmp is None:
+        raise SearchStrategyError(
+            "storage_unavailable",
+            f"schema_backup_failed: {last_error}") from last_error
+    try:
+        if kind == "extra":
+            # T3-G：额外备份的落地是「目标已存在就不写」的独占创建（同微秒
+            # /时钟回拨撞旧文件/另一进程刚落地 → 换名重落，绝不覆盖既有
+            # 文件，也不因撞名 503）。
+            target = _land_extra_backup(tmp, path, version_label, target)
+        else:
+            try:
+                tmp.replace(target)
+            except OSError as exc:
+                # 竞态：另一进程已先落规范名（同一库的一致快照，可接受，本次
+                # 不再另写）。其余文件系统错误（权限/句柄占用等）一律转结构化
+                # 503（N1-A/D3-24c：备份路径上的一切 FS 错误都可重试地失败）。
+                if not (target == canonical and canonical.is_file()
+                        and _backup_store_usable(canonical)):
+                    raise SearchStrategyError(
+                        "storage_unavailable",
+                        f"schema_backup_failed: {exc}") from exc
+    finally:
+        _unlink_quiet(tmp, Path(str(tmp) + "-shm"), Path(str(tmp) + "-wal"))
+    if not _backup_store_usable(target):
+        raise SearchStrategyError("storage_unavailable",
+                                  "schema_backup_failed: not_verifiable")
+    # 源库为 WAL 时备份文件也是 WAL 形态：校验用的只读打开会留下
+    # ``-shm``/``-wal`` 侧车；此刻所有连接都已干净关闭（备份连接关闭时已
+    # checkpoint 进主文件），删除是安全的，SQLite 下次打开会按需重建。
+    _unlink_quiet(Path(str(target) + "-shm"), Path(str(target) + "-wal"))
+    try:
+        digest = _sha256_bytes(target.read_bytes())
+    except OSError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
+    _record_store_backup(conn, target.name, digest, version_label,
+                         prior_name=canonical.name if kind == "extra" else "",
+                         kind=kind)
+    if kind == "extra":
+        _prune_extra_backups(path, version_label, landed=target)
+    # T3-G：返回前校验 meta 指向的文件真实存在——剪枝、并发或外部删除造成
+    # 的悬空一律按文件系统错误处理（结构化 503、marker 不前进、零残片），
+    # 绝不带悬空的 ``schema_backup_path`` 返回成功。
+    try:
+        recorded = _meta_get(conn, _SCHEMA_BACKUP_PATH_KEY)
+    except sqlite3.DatabaseError as exc:
+        raise SearchStrategyError(
+            "storage_unavailable",
+            f"schema_backup_failed: {exc}") from exc
+    if not recorded or not path.with_name(recorded).is_file():
+        raise SearchStrategyError("storage_unavailable",
+                                  "schema_backup_failed: backup_gone")
+
+
+def _record_store_backup(conn: sqlite3.Connection, name: str, sha: str,
+                         version_label: str, *, prior_name: str = "",
+                         kind: str = "canonical") -> None:
+    """把升级前备份的实际文件名与校验值写进 meta（D3-18/D3-24/D3-32 留痕）。
+
+    ``version_label`` 是备份名里的版本标签（D3-33 归一后）；``prior_name``/
+    ``kind`` 只在「既有规范名已存在、另写额外备份」时有值（D3-32）。
+    """
+    try:
+        _meta_set(conn, _SCHEMA_BACKUP_PATH_KEY, name)
+        _meta_set(conn, _SCHEMA_BACKUP_SHA_KEY, sha)
+        _meta_set(conn, _SCHEMA_BACKUP_FROM_KEY, version_label)
+        _meta_set(conn, _SCHEMA_BACKUP_PRIOR_KEY, prior_name)
+        _meta_set(conn, _SCHEMA_BACKUP_KIND_KEY, kind)
+    except sqlite3.DatabaseError as exc:
+        raise SearchStrategyError("storage_unavailable",
+                                  f"schema_backup_failed: {exc}") from exc
+
+
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     """可加幂等：为 2.1.5 早期开发库补两列（旧版忽略；新库已含）。"""
     columns = {str(row["name"]) for row in
                conn.execute("PRAGMA table_info(search_strategies)")}
+    if "cursor_revision" not in columns:
+        conn.execute(
+            "ALTER TABLE search_strategies ADD COLUMN"
+            " cursor_revision INTEGER NOT NULL DEFAULT 0")
     if "last_run_date" not in columns:
         conn.execute(
             "ALTER TABLE search_strategies ADD COLUMN"
@@ -322,6 +811,9 @@ def ensure_library(task_dir: str | Path, *, migrate_legacy: bool = True,
         return conn
     conn = connect(path, readonly=readonly)
     if not readonly:
+        # D3-18：既有库升级前先留可验证备份（本进程新建的库没有版本标记，
+        # 备份函数会直接返回，不会产生多余文件）。
+        _backup_store_before_upgrade(conn, path)
         _ensure_schema(conn)
     if migrate_legacy and not readonly:
         try:
@@ -961,6 +1453,18 @@ def create_strategy(conn: sqlite3.Connection, data: Mapping[str, Any], *,
     return get_strategy(conn, sid)
 
 
+def _preserve_press_target(conn: sqlite3.Connection, strategy_id: int) -> None:
+    # Older unmigrated stores have no PRESS table.
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+        " AND name = 'search_quality_press_reviews'"
+    ).fetchone() and conn.execute(
+        "SELECT 1 FROM search_quality_press_reviews WHERE strategy_id = ? LIMIT 1",
+        (int(strategy_id),)
+    ).fetchone():
+        raise SearchStrategyError("strategy_has_press_review", id=int(strategy_id))
+
+
 def update_draft(conn: sqlite3.Connection, strategy_id: int,
                  data: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
     """编辑草稿（仅 draft；每个可选字段一条常量 SQL，无动态拼装）。"""
@@ -972,19 +1476,21 @@ def update_draft(conn: sqlite3.Connection, strategy_id: int,
             if current["status"] != "draft":
                 raise SearchStrategyError("strategy_not_draft",
                                           status=current["status"])
+            database = (_clean_database(data["database"])
+                        if "database" in data else current["database"])
+            query = (_clean_query(data["query_text"])
+                     if "query_text" in data else current["query_text"])
+            if database != current["database"] or query != current["query_text"]:
+                _preserve_press_target(conn, strategy_id)
             if "title" in data:
                 conn.execute(
                     "UPDATE search_strategies SET title = ?, updated_at = ? WHERE id = ?",
                     (_clean_title(data.get("title")), now, int(strategy_id)))
-            database = current["database"]
             if "database" in data:
-                database = _clean_database(data.get("database"))
                 conn.execute(
                     "UPDATE search_strategies SET database = ?, updated_at = ? WHERE id = ?",
                     (database, now, int(strategy_id)))
-            query = current["query_text"]
             if "query_text" in data:
-                query = _clean_query(data.get("query_text"))
                 conn.execute(
                     "UPDATE search_strategies SET query_text = ?, updated_at = ? WHERE id = ?",
                     (query, now, int(strategy_id)))
@@ -1000,6 +1506,14 @@ def update_draft(conn: sqlite3.Connection, strategy_id: int,
                 conn.execute(
                     "UPDATE search_strategies SET subscribe = ?, updated_at = ? WHERE id = ?",
                     (1 if data.get("subscribe") else 0, now, int(strategy_id)))
+            if (str(database).strip().lower() != str(current["database"]).strip().lower()
+                    or str(query).strip() != str(current["query_text"]).strip()):
+                # A different search cannot inherit another search's cursor or hit evidence.
+                conn.execute(
+                    "UPDATE search_strategies SET last_run_date = '', last_check_at = '',"
+                    " last_count = NULL, hit_count = NULL, hit_source = '', hit_at = '',"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
+                    (int(strategy_id),))
             if "database" in data or "query_text" in data:
                 conn.execute(
                     "UPDATE search_strategies SET url = ?, updated_at = ? WHERE id = ?",
@@ -1062,7 +1576,8 @@ def finalize_strategy(conn: sqlite3.Connection, strategy_id: int,
             conn.execute(
                 "UPDATE search_strategies SET status = 'final', version = ?,"
                 " prev_id = ?, executed_at = ?, hit_count = ?, hit_source = ?,"
-                " hit_at = ?, note = ?, updated_at = ? WHERE id = ?",
+                " hit_at = ?, note = ?, updated_at = ?,"
+                " cursor_revision = cursor_revision + 1 WHERE id = ?",
                 (version, prev_id, executed_at, hit_count, hit_source,
                  now if hit_count is not None else "", note, now,
                  int(strategy_id)))
@@ -1114,6 +1629,7 @@ def delete_draft(conn: sqlite3.Connection, strategy_id: int) -> None:
             if current["status"] != "draft":
                 raise SearchStrategyError("final_not_deletable",
                                           status=current["status"])
+            _preserve_press_target(conn, strategy_id)
             conn.execute("DELETE FROM search_strategies WHERE id = ? AND status = 'draft'",
                          (int(strategy_id),))
             _commit(conn)
@@ -1347,7 +1863,19 @@ def appendix_text(conn: sqlite3.Connection) -> str:
         if row["note"]:
             lines.append(f"备注：{row['note']}")
         lines.append("")
+        # IRL-3 M4（D3-4）：仅当该策略版本存在 PRESS 回执时才追加复核段；
+        # 无回执时输出与基线逐字节一致。旧库（v1，无质检表）在 helper 内
+        # 按零回执处理，绝不把附录导出从 200 变 503（设计 §8.4）。
+        lines += _appendix_receipt_lines(conn, row["id"], row["version"])
     return "\n".join(lines).strip() + "\n"
+
+
+def _appendix_receipt_lines(conn: sqlite3.Connection, strategy_id: int,
+                            version: int) -> list[str]:
+    """延后导入质检模块（避免 ``search_quality`` ↔ ``search_strategy`` 循环）。"""
+    from coscreen import search_quality as _quality
+
+    return _quality.appendix_receipt_lines(conn, int(strategy_id), int(version))
 
 
 def _csv_safe(value: object) -> object:
@@ -1479,7 +2007,8 @@ def compat_upsert(conn: sqlite3.Connection, *, database: str, query_string: str,
                 conn.execute(
                     "UPDATE search_strategies SET url = ?, subscribe = 1,"
                     " last_run_date = ?, hit_count = ?, hit_source = ?,"
-                    " hit_at = ?, updated_at = ? WHERE id = ?",
+                    " hit_at = ?, updated_at = ?,"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
                     (database_url(mapped, query), cursor_date, hit_count,
                      "manual" if hit_count else "",
                      now if hit_count else "", now, int(existing["id"])))
@@ -1488,7 +2017,8 @@ def compat_upsert(conn: sqlite3.Connection, *, database: str, query_string: str,
                 # 定稿/历史证据不可改：只更新订阅游标与开关。
                 conn.execute(
                     "UPDATE search_strategies SET subscribe = 1,"
-                    " last_run_date = ?, updated_at = ? WHERE id = ?",
+                    " last_run_date = ?, updated_at = ?,"
+                    " cursor_revision = cursor_revision + 1 WHERE id = ?",
                     (cursor_date, now, int(existing["id"])))
                 sid = int(existing["id"])
             else:
@@ -1562,27 +2092,47 @@ def resolve_check_target(conn: sqlite3.Connection, *,
     return _strategy(row) if row is not None else None
 
 
-def record_check(conn: sqlite3.Connection, strategy_id: int | None, *,
-                 fetched: int, now: str | None = None) -> None:
-    """增量检查后续写订阅游标（失败路径不调用）。
+def read_cursor_revision(conn: sqlite3.Connection, strategy_id: int) -> int:
+    """Read a revision in the caller's existing strategy-selection snapshot.
 
-    只写 ``last_check_at/last_count/last_run_date``；``executed_at`` 是
-    **定稿证据的"执行日期"**，由 finalize 写入后不可再被增量检查改写。
+    This helper is for a writable, schema-prepared library; ordinary read-only
+    strategy views continue to use their existing columns and work on v1.
+    """
+    row = conn.execute(
+        "SELECT cursor_revision FROM search_strategies WHERE id = ?",
+        (int(strategy_id),)).fetchone()
+    if row is None:
+        raise SearchStrategyError("strategy_not_found", id=int(strategy_id))
+    return int(row[0])
+
+
+def record_check(conn: sqlite3.Connection, strategy_id: int | None, *,
+                 fetched: int, now: str | None = None,
+                 expected_revision: int | None = None) -> bool | None:
+    """Record a check if its saved cursor has not changed while it ran.
+
+    Omitted expected_revision preserves the old helper's unconditional update;
+    every successful update increments the durable revision so a concurrent
+    guarded check cannot overwrite it. The PubMed HTTP route supplies a revision.
     """
     if strategy_id is None:
-        return
+        return None
     now = now or _now()
     with _WRITE_LOCK:
         _begin(conn)
         try:
-            conn.execute(
+            result = conn.execute(
                 "UPDATE search_strategies SET last_check_at = ?, last_count = ?,"
-                " last_run_date = ?, updated_at = ? WHERE id = ?",
-                (now, int(fetched), now[:10], now, int(strategy_id)))
+                " last_run_date = ?, updated_at = ?, cursor_revision = cursor_revision + 1"
+                " WHERE id = ? AND (? IS NULL OR cursor_revision = ?)",
+                (now, int(fetched), now[:10], now, int(strategy_id),
+                 expected_revision, expected_revision))
+            changed = result.rowcount == 1
             _commit(conn)
         except Exception:
             _rollback(conn)
             raise
+    return changed if expected_revision is not None else None
 
 
 # ---------------------------------------------------------------------------

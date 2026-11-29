@@ -84,12 +84,17 @@ owner=call('POST','/api/auth/register',json={'username':'preview.owner','passwor
 client.headers['Authorization']='Bearer '+owner['token']
 task=call('POST','/api/tasks',json={'name':'Source validation'})
 tid=task['task_id'];base='/api/tasks/'+tid
+# Match the current team setup flow before exercising screening writes.
+call('PUT',base+'/collaboration/business-role/'+str(owner['user']['id']),
+     json={'business_role':'coder'})
 
 def ris(key,title,database='',doi=''):
     return f'TY  - JOUR\nID  - {key}\nTI  - {title}\nAU  - Reviewer, Example\nPY  - 2024\n'+(f'DB  - {database}\n' if database else '')+(f'DO  - {doi}\n' if doi else '')+'ER  - \n'
 
 duplicate_task=call('POST','/api/tasks',json={'name':'Duplicate count validation'})
 dupbase='/api/tasks/'+duplicate_task['task_id']
+call('PUT',dupbase+'/collaboration/business-role/'+str(owner['user']['id']),
+     json={'business_role':'coder'})
 dupris=ris('d1','Same record from two searches','WOS','10.1234/same')+ris('d2','Same record from two searches','Scopus','10.1234/same')+ris('d3','Completely different research topic','Scopus','10.1234/unique')
 call('POST',dupbase+'/import',files={'file':('duplicates.ris',dupris.encode(),'application/x-research-info-systems')})
 ds=call('GET',dupbase+'/workflow-settings');
@@ -140,7 +145,7 @@ client.headers['Authorization']='Bearer '+owner['token']
 assert call('GET',base+'/prisma-metrics?mode=team')['pending']['team_unresolved']>=1
 export=client.get(base+'/prisma-metrics/records');assert export.status_code==200 and 'mixed.ris' in export.text
 
-# Adjudication is imported only when reviewer identities and live values match.
+# A generic historical snapshot never grants current team authority.
 client.headers['Authorization']='Bearer '+member['token']
 call('POST',base+'/decisions',json={'zotero_key':'one','decision':'exclude','reason':'Outside scope'})
 client.headers['Authorization']='Bearer '+owner['token']
@@ -152,13 +157,39 @@ frames={
     'preview.member':pd.DataFrame([{'zotero_key':'one','decision':'exclude','exclusion_reason':'Outside scope','notes':''}])}
 append_decision_arbitration(ctx.collaboration_db,stage='stage1',merged=merge_decision_packages(frames),resolutions=[{'zotero_key':'one','decision':'include'}],arbitrator_id=team['owner_user_id'])
 team_metrics=call('GET',base+'/prisma-metrics?mode=team')
-assert team_metrics['fields']['reports_sought_db']==1,team_metrics
-call('POST',base+'/decisions',json={'zotero_key':'one','decision':'exclude','reason':'Outside scope'})
-client.headers['Authorization']='Bearer '+member['token']
-# 2.1.5 W1：maybe 不能新存；用 exclude 达到「不计入 sought」的同口径终点。
-call('POST',base+'/decisions',json={'zotero_key':'one','decision':'exclude','reason':'Outside scope'})
+assert team_metrics['fields']['reports_sought_db']==0,team_metrics
+assert team_metrics['current_team']['counts']['eligible']==0,team_metrics
+
+# The positive control uses the public blind-session protocol. Finishing commits
+# the generic record, attestation, terminal fact, session and receipt together.
+reconciler=call('POST','/api/auth/register',json={'username':'preview.reconciler','password':'DisposableValidation2026!'})
+call('POST',base+'/collaboration/invite',json={'username':'preview.reconciler','role':'reconciler'})
+call('PUT',base+'/collaboration/business-role/'+str(reconciler['user']['id']),
+     json={'business_role':'reconciler'})
+client.headers['Authorization']='Bearer '+reconciler['token']
+session_base=base+'/team-arbitration/session'
+preview=call('GET',session_base+'?stage=stage1')
+assert 'one' in preview['ready_keys'],preview
+call('POST',session_base+'/item',json={'stage':'stage1','zotero_key':'one',
+     'decision':'include','expected_key_version':preview['keys']['one']['key_version']})
+decided=call('GET',session_base+'?stage=stage1')
+finished=call('POST',session_base+'/finish',json={'stage':'stage1','item_keys':['one'],
+     'expected_key_versions':{'one':decided['keys']['one']['key_version']}})
+assert finished['attestation_id']>0,finished
 client.headers['Authorization']='Bearer '+owner['token']
-assert call('GET',base+'/prisma-metrics?mode=team')['fields']['reports_sought_db']==0
+assert call('GET',base+'/prisma-metrics?mode=team')['fields']['reports_sought_db']==1
+for actor in (owner,member):
+    client.headers['Authorization']='Bearer '+actor['token']
+    refused=client.post(base+'/decisions',json={'zotero_key':'one','decision':'exclude','reason':'Outside scope'})
+    assert refused.status_code==409,(refused.status_code,refused.text)
+client.headers['Authorization']='Bearer '+owner['token']
+assert call('GET',base+'/prisma-metrics?mode=team')['fields']['reports_sought_db']==1
+# An unfinished item remains editable; one person's vote is still pending.
+call('POST',base+'/decisions',json={'zotero_key':'two','decision':'include'})
+call('POST',base+'/decisions',json={'zotero_key':'two','decision':'exclude','reason':'Outside scope'})
+pending_metrics=call('GET',base+'/prisma-metrics?mode=team')
+assert pending_metrics['fields']['reports_sought_db']==1,pending_metrics
+assert pending_metrics['pending']['team_unresolved']>=1,pending_metrics
 
 # Legacy recovery is additive and idempotent, retaining decisions and article bytes.
 from coscreen import db

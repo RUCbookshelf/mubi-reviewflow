@@ -46,7 +46,7 @@ _JS_FUNC_NAMES = ("prDiffPhrase", "prZhOnly", "prFriendlyMsg", "prMsg", "prLocAr
 
 
 def _node_exe() -> str | None:
-    for exe in (r"C:\Users\16073\AppData\Local\hermes\node\node.exe", shutil.which("node")):
+    for exe in (r"C:\Users\example\AppData\Local\hermes\node\node.exe", shutil.which("node")):
         if exe and Path(exe).is_file():
             return str(exe)
     return None

@@ -19,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -27,15 +28,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-NODE = (
-    os.environ.get("RF_NODE")
-    or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
-)
-PLAYWRIGHT = os.environ.get("REVIEWFLOW_PLAYWRIGHT", r"E:/rf214-playwright/node_modules/playwright")
-BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH",
-                          r"C:/Users/16073/AppData/Local/ms-playwright")
-TMP_ROOT = Path(os.environ.get("RF_R10U3_TMP", os.environ.get("RF_R9_TMP_ROOT","E:/rf214tmp")+"/r10/u3"))
+NODE = os.environ.get("RF_NODE") or shutil.which("node")
 
 
 def _free_port() -> int:
@@ -72,35 +65,46 @@ def _stop(proc: subprocess.Popen) -> None:
 
 @pytest.fixture(scope="module")
 def isolated_instance():
-    """起一个隔离实例；端口随机、数据目录独立、结束后整树杀掉。"""
-    if not os.path.exists(NODE):
+    """Use a disposable local instance and stop the full process tree on exit."""
+    if not NODE or not shutil.which(NODE):
         pytest.skip("node runtime not found")
-    if not Path(PLAYWRIGHT).exists() and not shutil.which("playwright"):
-        pytest.skip("playwright module not found")
 
-    port = _free_port()
-    data_dir = TMP_ROOT / ("gate-%d" % port)
-    data_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env["COBOOKSHELF_DATA_DIR"] = str(data_dir)
+    explicit_module = env.get("REVIEWFLOW_PLAYWRIGHT")
+    module = explicit_module or "playwright"
+    script = REPO / "build" / "tests" / "test_r10_u3_mobile_browser.cjs"
+    probe = subprocess.run(
+        [NODE, "-e", "require('node:module').createRequire(process.argv[1]).resolve(process.argv[2]);",
+         str(script), module],
+        cwd=REPO, env=env, capture_output=True, timeout=20,
+    )
+    if probe.returncode:
+        if explicit_module:
+            pytest.fail("The Node browser test cannot resolve REVIEWFLOW_PLAYWRIGHT")
+        pytest.skip("Playwright Node module not found")
+    env["REVIEWFLOW_PLAYWRIGHT"] = module
     env["PYTHONPATH"] = str(REPO)
-    env["REVIEWFLOW_PLAYWRIGHT"] = PLAYWRIGHT
-    env["PLAYWRIGHT_BROWSERS_PATH"] = BROWSERS
+    override = env.get("RF_R10U3_TMP") or env.get("RF_R9_TMP_ROOT")
+    if override:
+        Path(override).mkdir(parents=True, exist_ok=True)
 
     launcher = REPO / "build" / "tests" / "r10_u3_instance.py"
     assert launcher.is_file(), "隔离实例启动器缺失：build/tests/r10_u3_instance.py"
-    proc = subprocess.Popen(
-        [sys.executable, str(launcher), "--port", str(port), "--data-dir", str(data_dir)],
-        cwd=str(REPO), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    url = "http://127.0.0.1:%d" % port
-    try:
-        if not _wait_health(url, time.time() + 90):
-            pytest.fail("隔离实例 90 秒内未就绪（端口 %d）" % port)
-        yield {"url": url, "env": env, "data_dir": data_dir, "port": port}
-    finally:
-        _stop(proc)
+    with tempfile.TemporaryDirectory(prefix="reviewflow-r10-u3-", dir=override) as temporary:
+        data_dir = Path(temporary)
+        env["COBOOKSHELF_DATA_DIR"] = str(data_dir)
+        port = _free_port()
+        proc = subprocess.Popen(
+            [sys.executable, str(launcher), "--port", str(port), "--data-dir", str(data_dir)],
+            cwd=REPO, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        url = "http://127.0.0.1:%d" % port
+        try:
+            if not _wait_health(url, time.time() + 90):
+                pytest.fail("隔离实例 90 秒内未就绪（端口 %d）" % port)
+            yield {"url": url, "env": env, "data_dir": data_dir, "port": port}
+        finally:
+            _stop(proc)
 
 
 def test_mobile_lane_browser(isolated_instance):

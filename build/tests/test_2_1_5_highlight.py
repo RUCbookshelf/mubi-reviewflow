@@ -37,6 +37,7 @@ import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -340,10 +341,33 @@ class HighlightApiTests(unittest.TestCase):
 
     def test_put_is_idempotent(self):
         body = self._body()
-        first = self._put_sets(0, body["sets"], body["active_set_id"]).json()
-        second = self._put_sets(0, body["sets"], body["active_set_id"]).json()
-        assert first["sets"] == second["sets"], (first, second)
-        assert first["active_set_id"] == second["active_set_id"]
+        with patch.object(db_mod, "_now", return_value="2026-01-01T00:00:01") as now:
+            first_response = self._put_sets(0, body["sets"])
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            first = first_response.json()
+            assert first["updated_at"] == now.return_value
+
+            now.return_value = "2026-01-01T00:00:02"
+            retry = self._put_sets(0, body["sets"])
+            self.assertEqual(retry.status_code, 200, retry.text)
+            assert retry.json() == first
+            assert self.client.get(self._sets_url(), headers=self.auth()).json() == first
+
+            active = first["sets"][1]["set_id"]
+            changed_response = self._put_sets(0, body["sets"], active)
+            self.assertEqual(changed_response.status_code, 200, changed_response.text)
+            changed = changed_response.json()
+            assert changed["active_set_id"] == active
+            assert changed["updated_at"] == now.return_value
+            assert self.client.get(self._sets_url(), headers=self.auth()).json() == changed
+
+            now.return_value = "2026-01-01T00:00:03"
+            cleared = self._put_sets(0, [])
+            self.assertEqual(cleared.status_code, 200, cleared.text)
+            assert cleared.json()["sets"] == []
+            assert cleared.json()["updated_at"] == now.return_value
+            now.return_value = "2026-01-01T00:00:04"
+            assert self._put_sets(0, []).json() == cleared.json()
 
     def test_sets_are_per_member(self):
         self._put_sets(0, self._body()["sets"], None)

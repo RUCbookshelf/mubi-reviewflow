@@ -105,6 +105,17 @@ class ArbitrationSessionTests(unittest.TestCase):
                 json={"username": self.users[index]["username"], "role": role},
                 headers=self.auth())
             self.assertEqual(response.status_code, 201, response.text)
+        # 2.1.6 语义：邀请只授访问角色（reconciler/coder），业务角色（编码者/
+        # 仲裁者）须显式配置——未配置时团队流守卫 409 team.role.unconfigured
+        # （用户裁定规则升级正确，夹具按新语义补 set_business_role，
+        # 与 E 线 test_216_pkg_e_blind_payload generic 夹具同法）。
+        store = collaboration_mod.shared_store_path(self.info.dir)
+        owner_uid = self.users[0]["user_id"]
+        for index, business in ((0, "reconciler"), (1, "reconciler"), (2, "coder")):
+            collaboration_mod.set_business_role(
+                store, actor_user_id=owner_uid,
+                user_id=self.users[index]["user_id"],
+                business_role=business, task_id=self.task)
         self.ctx = app.state.review_workflow.context(self.task, self.users[0])
         self.owner_db = Path(self.ctx.owner_db)
 
@@ -530,12 +541,12 @@ class ArbitrationSessionTests(unittest.TestCase):
         outside = Path(tempfile.mkdtemp(prefix="b1arb_outside_")) / "K1.pdf"
         outside.write_bytes(b"%PDF-1.4\n% outside task dir\n")
         self._put_fulltext_row(self.owner_db, "K1", outside)
-        # 对照腿：任务目录内（真实写入路径）→ 可用
+        # A historical task-relative path still refers to the in-task PDF.
         pdfs_dir = self.info.dir / "pdfs"
         pdfs_dir.mkdir(parents=True, exist_ok=True)
         inside = pdfs_dir / "K2.pdf"
         inside.write_bytes(b"%PDF-1.4\n% inside task dir\n")
-        self._put_fulltext_row(self.owner_db, "K2", inside)
+        self._put_fulltext_row(self.owner_db, "K2", inside.relative_to(self.info.dir))
 
         items = {item["zotero_key"]: item
                  for item in self._open(stage="stage2").json()["items"]}

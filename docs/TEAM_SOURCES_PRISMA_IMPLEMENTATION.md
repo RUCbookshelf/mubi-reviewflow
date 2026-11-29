@@ -103,7 +103,7 @@ Browser artifacts are saved outside the repository under the visualization works
 - `prisma-implementation.jpg`
 - `team-prisma-language-checks.json`
 
-Final fixture data directory: `C:/Users/16073/AppData/Local/Temp/reviewflow-team-prisma-validation-j_5gdvn7`. The running preview uses the separate disposable directory ending `s1ktjdcf`; neither directory contains real research data.
+Final fixture data directory: `C:/Users/example/AppData/Local/Temp/reviewflow-team-prisma-validation-j_5gdvn7`. The running preview uses the separate disposable directory ending `s1ktjdcf`; neither directory contains real research data.
 
 ### Findings corrected during validation
 

@@ -44,8 +44,7 @@
         } catch (error) {
           if (ticket === generation) host.textContent = error.message;
         } finally {
-          stop();
-          if (ticket === generation) run.disabled = false;
+          if (ticket === generation) { stop(); run.disabled = false; }
         }
       };
       return Object.freeze({ clear, submit, generation: () => generation });

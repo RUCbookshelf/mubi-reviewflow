@@ -5,7 +5,7 @@
  *
  * 运行：
  *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/example/AppData/Local/ms-playwright \
  *   node build/tests/test_r10_u1_reason_save_browser.cjs
  *
  * 批准单 F24：「开启理由库后该按钮与自定义输入框挤进决策行（10px 间距 flex），
@@ -67,7 +67,7 @@ button{font:inherit}.input{border:1px solid var(--border);border-radius:6px;padd
   </div></div>
 </section>
 <section class="page" data-p="fulltext"><div class="row">
-  <button id="ftPrevDoc">‹</button>
+  <span id="ftDocLabel"></span>
   <select id="ftReason"><option value="">—</option></select><input id="ftCustomReason" hidden></div></section>
 <section class="page" data-p="bench"><button id="cbSave"></button></section>
 </div><div id="toasts"></div></body></html>`;

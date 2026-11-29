@@ -4,6 +4,8 @@
   const stages = {screen:'screen', fulltext:'fulltext', bench:'coding'};
   const latest = {screen:null, fulltext:null, coding:null}, tickets = {screen:0, fulltext:0, coding:0};
   const buttons = [];
+  const historyLockReason = 'history_read_only_after_arbitration';
+  const historyLockMessage = 'team.history.read_only_after_arbitration';
   let context = '', busy = false, saving = 0;
   const scope = () => [S.task?.task_id, S.screener, S.user?.user_id].join('|');
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -11,13 +13,23 @@
     if (!host) return;
     const b = el('button', {type:'button', class:'btn b-out sm', disabled:'', onclick:()=>undo(stage)});
     b.dataset.undoStage = stage;
+    if(stage!=='coding'){
+      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      icon.setAttribute('class','rf-undo-icon');
+      icon.setAttribute('viewBox','0 0 24 24');
+      icon.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(icon.namespaceURI,'path');
+      path.setAttribute('d','M9 5 4 10l5 5m-5-5h10a5 5 0 0 1 0 10h-3');
+      icon.append(path);
+      b.append(icon);
+    }
     host.insertBefore(b, before || null); buttons.push(b);
   }
   const screenTools = document.querySelector('.rf-screen-tools');
   addButton('screen', screenTools || $('#scrPos').parentElement, screenTools?.firstElementChild);
   const focusStrip = document.querySelector('.rf-focus-strip');
   addButton('screen', focusStrip, focusStrip?.lastElementChild);
-  addButton('fulltext', $('#ftPrevDoc')?.parentElement, $('#ftPrevDoc')?.nextSibling);
+  addButton('fulltext', $('#ftDocLabel')?.parentElement, $('#ftDocLabel'));
   addButton('coding', $('#cbSave')?.parentElement, $('#cbSave'));
   /* F25（r10-u1）：批准单「Ctrl+Z 在撤销按钮旁给可见快捷键提示（现仅 title
      悬停可见）」。快捷键此前只出现在 title 里——触屏与从不悬停的用户完全看不到。
@@ -27,14 +39,20 @@
      注意 sync() 必须只重写文本节点，不能用 textContent 覆盖——那会把 <kbd> 冲掉。 */
   const shortcut = mac ? '⌘Z' : 'Ctrl+Z';
   function paint(b, label) {
+    const icon=b.querySelector('.rf-undo-icon');
     b.replaceChildren(label, el('kbd', {class:'rf-undo-kbd', 'aria-hidden':'true', text:shortcut}));
+    if(icon)b.prepend(icon);
   }
   function sync() {
     for (const b of buttons) {
+      const stage = b.dataset.undoStage;
+      const historyLocked = latest[stage]?.reason === historyLockReason;
       paint(b, T(busy ? '正在撤销…' : '撤销上次保存'));
-      b.title = T('恢复上次保存前的状态并返回该文献') + ' · ' + shortcut;
+      b.title = historyLocked ? T(historyLockMessage) : T('恢复上次保存前的状态并返回该文献') + ' · ' + shortcut;
+      if (historyLocked) b.setAttribute('aria-label', T('撤销上次保存') + ' · ' + T(historyLockMessage));
+      else b.removeAttribute('aria-label');
       b.setAttribute('aria-keyshortcuts', mac ? 'Meta+Z' : 'Control+Z');
-      b.disabled = !S.task || !S.user || !latest[b.dataset.undoStage] || busy || saving > 0 ||
+      b.disabled = !S.task || !S.user || !latest[stage] || historyLocked || latest[stage]?.undo_available === false || busy || saving > 0 ||
         window.WorkflowControls?.settings()?.stages?.[b.dataset.undoStage]?.mode === 'paused' ||
         (b.dataset.undoStage === 'screen' && S.screenLoadedTask !== S.task?.task_id) ||
         (b.dataset.undoStage === 'fulltext' && S.fulltextLoadedTask !== S.task?.task_id);
@@ -78,6 +96,11 @@
     if (busy || saving || requestedScope !== scope()) return;
     if (!latest[stage] || (linkedEntryId != null && String(latest[stage].entry_id) !== String(linkedEntryId))) { toast(T('撤销历史已变化，请重新载入后再试。'),'warn'); return; }
     const entry = latest[stage], current = scope(), page = S.page;
+    if (entry.reason === historyLockReason) {
+      toast(T(historyLockMessage), 'warn');
+      return historyLockReason;
+    }
+    if (entry.undo_available === false) return;
     let committed = false;
     busy = true; sync();
     // Supersede a status request already in flight so it cannot restore an old entry ID.
@@ -104,8 +127,17 @@
           await refreshProgress();
           toast(T('已恢复上次保存前的状态') + ' · ' + T(error.message), 'warn');
         } else {
+          if (error.status === 409) {
+            await refresh(stage);
+            if (current !== scope()) return;
+            if ((error.errorCode || error.code) === historyLockReason ||
+                (latest[stage]?.entry_id === entry.entry_id && latest[stage].reason === historyLockReason)) {
+              toast(T(historyLockMessage), 'warn');
+              return historyLockReason;
+            }
+          }
           toast(T('撤销失败：') + T(error.message), 'warn');
-          if (error.status === 409) { WorkflowControls.error(error); await refresh(stage); }
+          if (error.status === 409) WorkflowControls.error(error);
         }
       }
     } finally { busy = false; reset(); sync(); }

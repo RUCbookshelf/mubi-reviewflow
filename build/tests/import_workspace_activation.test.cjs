@@ -50,7 +50,9 @@ function cutBraced(source, anchor) {
   }
   fail('锚点函数体花括号不配平：' + anchor);
 }
-const cutOpen = cutBraced(srcWorkspace, 'I.open=async(batchId,preserve=false)=>{');
+const openDeclaration = /\bI\.open\s*=\s*async\s*\([^)]*\)\s*=>\s*\{/.exec(srcWorkspace);
+if (!openDeclaration) fail('源文件缺少 I.open 的异步函数声明');
+const cutOpen = cutBraced(srcWorkspace, openDeclaration[0]);
 const cutActivate = cutBraced(srcWorkspace, 'async function activate(){');
 const idLine = /^ const id=item=>.*$/m.exec(srcWorkspace);
 if (!idLine) fail('源文件缺少 id 函数行（const id=item=>…）');
@@ -110,7 +112,7 @@ ${srcLoading}
 /* unified_import_workspace.js 的模块级状态（:5/:59 同名同初值） */
 let active=null,batch=null,records=[],groups=[],legacy=[],legacyUndo=false,
     tab='duplicate',selected=null,page=0,listPage=0,ticket=0,context='',busy=false,
-    assigning=false,dirty=false,lastView=null,errorMessage='';
+    assigning=false,dirty=false,lastView=null,errorMessage='',mergeFeedback=null;
 let loader=null,loadState=null,overlays=ImportReviewUpdates.create(),
     savedBatch=null,savedLegacyUndo=null,reviewVersion=0,refreshing=false;
 let activationEpoch=0,activationInFlight=false;

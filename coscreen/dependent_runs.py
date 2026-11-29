@@ -8,7 +8,9 @@ import math
 from contextlib import closing
 
 from coscreen import __version__, db
-from coscreen.analysis_storage import attach_method_sources, effect_designs, save_analysis_run
+from coscreen.analysis_storage import (
+    attach_method_sources, effect_designs, require_run_design_revisions, save_analysis_run,
+)
 from coscreen.dependent_effects import fit_dependent_gls, leave_one_cluster_out, rho_sensitivity
 from coscreen.pool_compatibility import require_compatible_effects
 from coscreen.review_analysis import RATIOS
@@ -169,7 +171,8 @@ def _clean_non_finite(value, path: str, findings: list) -> object:
 
 
 def create_dependent_gls_run(db_path, task_id: str, request: dict,
-                             coding_freeze: dict | None = None) -> dict:
+                             coding_freeze: dict | None = None, *, owner_db=None,
+                             source_revision: int | None = None) -> dict:
     """Read exact versions, fit a declared GLS model, and save an immutable run."""
     if request.get("construct_confirmed") is not True:
         raise ValueError("confirm the selected results share a construct, units and direction")
@@ -226,6 +229,7 @@ def create_dependent_gls_run(db_path, task_id: str, request: dict,
         if any(row["measure"] != measure for row in selected):
             raise ValueError("all selected results must use the declared measure")
         designs = effect_designs(conn, ids)
+        require_run_design_revisions(designs, request.get("expected_design_revisions"))
         source_articles = {}
         for key in sorted({row["source_key"] for row in selected}):
             source = conn.execute(
@@ -339,7 +343,10 @@ def create_dependent_gls_run(db_path, task_id: str, request: dict,
     attach_method_sources(result, snapshot, method_sources)
     snapshot["data_sha256"] = hashlib.sha256(json.dumps(
         snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
-    with closing(db._connect(db_path)) as conn, conn:
+    if source_revision is not None:
+        snapshot['source_catalog_revision'] = source_revision
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         run_id = save_analysis_run(conn, specification, snapshot, result, __version__)
     return {"run_id": run_id, "specification": specification,
             "input_snapshot": snapshot, "result": result}

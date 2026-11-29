@@ -4,19 +4,12 @@
 .rf-document-toolbar>.btn{font-size:12px;min-height:34px;padding:5px 10px}
 .rf-document-toolbar>.chip{font-size:12px;margin:0}
 #ftDocTitle,#cbTitle{flex:1;min-width:80px;font-size:13px!important;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#ftNextDoc{margin-left:0!important}
 .rf-fulltext-reader .ft-layout{gap:0}
 .rf-fulltext-reader .ft-side{position:relative;inset:auto;width:290px;max-width:40%;flex-shrink:0;box-shadow:none;border-radius:0 12px 12px 0;overflow:auto}
 .rf-fulltext-reader .ft-side h3{padding-right:50px;flex-shrink:0}
 #rfCloseAnnotations{position:absolute;top:8px;right:8px;padding:3px 7px;min-height:28px;font-size:11px}
 .rf-fulltext-reader .pdfstage{min-width:0}
 .rf-fulltext-reader .rf-notes-open .pdfstage{border-radius:12px 0 0 12px}
-.rf-fulltext-reader .ft-decide{padding:10px 0 0;margin-top:0;border:0;box-shadow:none;background:transparent}
-.rf-fulltext-reader .ft-decide>.row{display:flex;flex-wrap:nowrap;gap:clamp(3px,.6vw,8px)}
-.rf-fulltext-reader .ft-decide .btn{width:100%;min-height:42px;justify-content:center}
-.rf-fulltext-reader #ftReason{max-width:none!important;width:100%;min-width:0}
-.rf-fulltext-reader #ftCustomReason{grid-column:1/-1;max-width:none!important}
-.rf-fulltext-reader .ft-decide .hint{display:none}
 body.rf-document-focus #appMain>.top,body.rf-document-focus #rfNavigationSheet{display:none!important}
 body.rf-document-focus.fp-fulltext .view{padding:10px}
 .rf-coding-reader .bench-layout{--rf-coding-share:40%;gap:0}
@@ -98,8 +91,6 @@ body.rf-document-focus.fp-fulltext .view{padding:10px}
  body.fp-fulltext .rf-fulltext-reader .ft-layout{flex-direction:column}
  .rf-fulltext-reader .ft-side{width:100%;max-width:none;max-height:35vh;flex:0 0 auto;border-radius:0 0 12px 12px}
  .rf-fulltext-reader .rf-notes-open .pdfstage{border-radius:12px 12px 0 0;min-height:150px}
- .rf-fulltext-reader .ft-decide>.row{grid-template-columns:repeat(3,minmax(0,1fr))}
- .rf-fulltext-reader #ftReason{grid-column:1/-1}
  .rf-document-toolbar>#ftDocTitle,.rf-document-toolbar>#cbTitle{flex-basis:calc(100% - 120px);max-width:100%}
 }
 @media(pointer:coarse){.rf-document-toolbar>.btn,.rf-prisma-workspace .btn{min-height:44px}.rf-prisma-extra-exports>summary{min-height:44px}.rf-prisma-section .input,.rf-coding-reader #cbForms .input{font-size:16px}}

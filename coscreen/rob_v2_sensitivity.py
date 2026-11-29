@@ -174,7 +174,8 @@ def _normalise_selector(selector) -> dict:
 def analyze(db_path: DbPath, *, result_refs: list[dict], framework: str, tool_version: str,
             variant: str, selector: dict, judgement_target: str,
             exclude_judgements: list[str] | set[str] | tuple[str, ...],
-            model: str, ci_method: str) -> dict:
+            model: str, ci_method: str, owner_db=None,
+            source_revision: int | None = None) -> dict:
     """Analyze exact effect versions with one matching v2 assessment per study.
 
     Missing, ambiguous, unmapped, stale, and legacy assessments fail closed with
@@ -193,10 +194,10 @@ def analyze(db_path: DbPath, *, result_refs: list[dict], framework: str, tool_ve
         raise RobV2SensitivityError("unsupported_synthesis_options", "Unsupported model or interval method",
                                     model=model, ci_method=ci_method)
 
-    with closing(db._connect(db_path)) as conn, conn:
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         # Old databases may predate the source locator added to review_rob.
         review_analysis._ensure_rob_locator(conn)
-        conn.execute("BEGIN IMMEDIATE")
         effects = [_load_effect(conn, ref) for ref in refs]
         missing_effects = [ref for ref, effect in zip(refs, effects) if effect is None]
         if missing_effects:
@@ -373,6 +374,8 @@ def analyze(db_path: DbPath, *, result_refs: list[dict], framework: str, tool_ve
         ])
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
             snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+        if source_revision is not None:
+            snapshot['source_catalog_revision'] = source_revision
         run_id = save_analysis_run(conn, specification, snapshot, result, __version__)
         return {"run_id": run_id, "specification": specification,
                 "input_snapshot": snapshot, "result": result}

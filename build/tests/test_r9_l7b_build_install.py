@@ -42,7 +42,7 @@ ROBOCOPY = shutil.which("robocopy") if sys.platform == "win32" else None
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 
 WINBAT = REPO / "build" / "build_windows.bat"
@@ -231,9 +231,8 @@ def test_f1_38_nsi_has_bom_and_the_build_passes_inputcharset():
 
 @pytest.mark.skipif(not (MAKENSIS and CMD), reason="makensis not available")
 def test_f1_38_makensis_rejects_the_bomless_nsi_on_an_ansi_acp(tmp_path):
-    """Behaviour on REAL makensis 3.10 under the machine's ACP: the BOM-less
-    content aborts with a text-encoding error while the shipped file compiles.
-    RED at baseline (the shipped file was the failing bytes)."""
+    """Replay the reported CP936 failure with a real compiler, independent of
+    the runner's codepage. A BOM identifies the shipped file as UTF-8."""
     (tmp_path / "Output").mkdir()
     shutil.copy2(REPO / "build" / "icon.ico", tmp_path / "icon.ico")
     (tmp_path / "VERSION").write_text("2.1.4\n", encoding="utf-8")
@@ -243,11 +242,12 @@ def test_f1_38_makensis_rejects_the_bomless_nsi_on_an_ansi_acp(tmp_path):
     body = NSI.read_bytes()[3:]
     (tmp_path / "bad.nsi").write_bytes(body)
     (tmp_path / "good.nsi").write_bytes(b"\xef\xbb\xbf" + body)
-    bad = subprocess.run([MAKENSIS, "/DAPP_VERSION=2.1.4", "bad.nsi"], cwd=str(tmp_path),
+    compiler = [MAKENSIS, "/INPUTCHARSET", "CP936", "/DAPP_VERSION=2.1.4"]
+    bad = subprocess.run([*compiler, "bad.nsi"], cwd=str(tmp_path),
                          capture_output=True, text=True, errors="replace", timeout=300)
     assert bad.returncode != 0, "the BOM-less script compiled - the probe is not biting"
     assert "encoding" in (bad.stdout + bad.stderr).lower()
-    good = subprocess.run([MAKENSIS, "/DAPP_VERSION=2.1.4", "good.nsi"], cwd=str(tmp_path),
+    good = subprocess.run([*compiler, "good.nsi"], cwd=str(tmp_path),
                           capture_output=True, text=True, errors="replace", timeout=300)
     assert good.returncode == 0, good.stdout[-2000:] + good.stderr[-2000:]
 
@@ -978,7 +978,8 @@ def test_f1_7_arch_resolution_maps_each_machine(tmp_path):
         '  if out="$(resolve_target_arch "$m")"; then echo "OK:$m:$out"; '
         'else echo "REJ:$m"; fi\n'
         "done\n", encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     lines = set(proc.stdout.split())
     assert lines == {"OK:arm64:arm64", "OK:aarch64:arm64", "OK:x86_64:x86_64",
@@ -1010,7 +1011,8 @@ def test_f1_13_hotfix_beyond_the_encoding_is_rejected(tmp_path):
         'echo "OK:$1:$short:$build"; else echo "REJ:$1"; fi; }\n'
         "for v in 2.1.4 2.1.4.1 2.1.4.99 2.1.4.100 2.1.5.0 2.1.4.1000 2.1.14.0 2.0.5.3 2.1; do check \"$v\"; done\n",
         encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     lines = set(proc.stdout.split())
     # legacy + normal inputs keep the exact bundle versions Apple already saw
@@ -1100,7 +1102,8 @@ def test_already_fixed_f1_9_version_guard_rejects_malformed_version(tmp_path):
         'for v in "2.1.4-beta" "" "2.1.4." "1.2.3.4.5" "v2.1.4"; do\n'
         '  if validate_app_version "$v" 2>/dev/null; then echo "ACCEPTED:$v"; else echo "REJECTED:$v"; fi\n'
         "done\n", encoding="utf-8", newline="\n")
-    proc = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    with script.open("rb") as script_input:
+        proc = subprocess.run([BASH, "-s"], stdin=script_input, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert "ACCEPTED" not in proc.stdout, proc.stdout
     assert proc.stdout.count("REJECTED") == 5

@@ -62,7 +62,7 @@
       ["已复制。", "Copied.", "Copié.", "Скопировано.", "Copiado.", "コピーしました。", "Copiado.", "Kopiert.", "Копирано.", "복사되었습니다."],
       ["打开 PDF", "Open PDF", "Ouvrir le PDF", "Открыть PDF", "Abrir PDF", "PDFを開く", "Abrir PDF", "PDF öffnen", "Отвори PDF", "PDF 열기"],
       ["PDF 获取未启用", "PDF auto-fetch disabled", "Récupération des PDF désactivée", "Автозагрузка PDF отключена", "Obtención de PDF desactivada", "PDF自動取得は無効", "Busca de PDF desativada", "PDF-Abruf deaktiviert", "Преузимање PDF-а искључено", "PDF 자동 가져오기 비활성화"],
-      ["PDF 获取已启用", "PDF auto-fetch enabled", "Récupération des PDF activée", "Автозагрузка PDF включена", "Obtención de PDF activada", "PDF自動取得は有効", "Busca de PDF ativada", "PDF-Abruf aktiviert", "Преузимање PDF-а укључено", "PDF 자동 가져오기 활성화"],
+      ["PDF 获取已启用", "PDF auto-fetch enabled", "Récupération des PDF activée", "Автозагрузка PDF включена", "Obtención de PDF activada", "PDF自動取得は有効", "Busca de PDF ativada", "PDF-Abruf aktiviert", "Преузимање PDF-а укључено", "PDF 자동 가져오기 켜짐"],
       ["已有全文 {0}", "{0} already had full text", "{0} avaient déjà un texte intégral", "У {0} уже был полный текст", "{0} ya tenían texto completo", "既に全文あり {0} 件", "{0} já tinham texto completo", "{0} hatten bereits Volltext", "Код {0} већ има пун текст", "이미 전문 있음 {0}건"],
       ["键非法 {0}", "{0} invalid keys", "{0} clés invalides", "{0} недопустимых ключей", "{0} claves no válidas", "不正なキー {0} 件", "{0} chaves inválidas", "{0} ungültige Schlüssel", "{0} неисправних кључева", "잘못된 키 {0}건"],
       ["工作流拦截 {0}", "{0} blocked by workflow", "{0} bloqués par le flux de travail", "{0} заблокировано рабочим процессом", "{0} bloqueados por el flujo de trabajo", "ワークフローにより {0} 件ブロック", "{0} bloqueados pelo fluxo de trabalho", "{0} durch Workflow blockiert", "{0} блокирано током рада", "워크플로에 의해 차단 {0}건"],
@@ -73,7 +73,7 @@
       ["后端服务暂不可用，请稍后重试。", "The server is temporarily unavailable. Please try again later.", "Le serveur est temporairement indisponible. Réessayez plus tard.", "Сервер временно недоступен. Повторите попытку позже.", "El servidor no está disponible temporalmente. Inténtalo más tarde.", "サーバーは一時的に利用できません。しばらくしてから再試行してください。", "O servidor está temporariamente indisponível. Tente novamente mais tarde.", "Der Server ist vorübergehend nicht verfügbar. Bitte später erneut versuchen.", "Сервер је привремено недоступан. Покушајте поново касније.", "서버를 일시적으로 사용할 수 없습니다. 나중에 다시 시도하세요."],
       ["自托管端点被安全策略拒绝，请检查配置。", "The self-hosted endpoint was blocked by the security policy. Check its configuration.", "Le point d’accès autohébergé a été bloqué par la politique de sécurité. Vérifiez sa configuration.", "Политика безопасности заблокировала собственную конечную точку. Проверьте её настройки.", "La política de seguridad bloqueó el punto de acceso autohospedado. Revisa la configuración.", "セルフホストのエンドポイントはセキュリティポリシーにより拒否されました。設定を確認してください。", "A política de segurança bloqueou o endpoint auto-hospedado. Verifique a configuração.", "Der selbst gehostete Endpunkt wurde durch die Sicherheitsrichtlinie blockiert. Prüfen Sie die Konfiguration.", "Безбедносна политика је блокирала самостално хостовану крајњу тачку. Проверите подешавања.", "보안 정책에 따라 자체 호스팅 엔드포인트가 차단되었습니다. 설정을 확인하세요."],
       ["无法连接服务器，请检查网络。", "Cannot connect to the server. Check your network connection.", "Impossible de se connecter au serveur. Vérifiez votre connexion réseau.", "Не удалось подключиться к серверу. Проверьте подключение к сети.", "No se puede conectar con el servidor. Comprueba la conexión de red.", "サーバーに接続できません。ネットワーク接続を確認してください。", "Não foi possível conectar ao servidor. Verifique a conexão de rede.", "Keine Verbindung zum Server. Prüfen Sie Ihre Netzwerkverbindung.", "Веза са сервером није успела. Проверите мрежну везу.", "서버에 연결할 수 없습니다. 네트워크 연결을 확인하세요."],
-      ["你没有执行该操作的权限。", "You do not have permission to perform this action.", "Vous n’avez pas l’autorisation d’effectuer cette action.", "У вас нет разрешения на это действие.", "No tienes permiso para realizar esta acción.", "この操作を実行する権限がありません。", "Você não tem permissão para realizar esta ação.", "Sie haben keine Berechtigung für diese Aktion.", "Немате дозволу да извршите ову радњу.", "이 작업을 수행할 권한이 없습니다."],
+      ["你没有执行该操作的权限。", "You do not have permission to perform this action.", "Autorisation requise pour cette opération.", "Для выполнения этой операции требуется разрешение.", "No tienes permiso para realizar esta acción.", "この操作を実行する権限がありません。", "Você não tem permissão para realizar esta ação.", "Für diesen Vorgang fehlt die Berechtigung.", "Немате дозволу да извршите ову радњу.", "이 작업에 필요한 권한이 없습니다."],
       ["浏览器拦截了弹出窗口，请允许本站弹出窗口后重试。", "Your browser blocked the pop-up. Allow pop-ups for this site and try again.", "Votre navigateur a bloqué la fenêtre. Autorisez les fenêtres contextuelles pour ce site, puis réessayez.", "Браузер заблокировал всплывающее окно. Разрешите всплывающие окна для этого сайта и повторите попытку.", "El navegador bloqueó la ventana emergente. Permite las ventanas emergentes para este sitio y vuelve a intentarlo.", "ブラウザーがポップアップをブロックしました。このサイトのポップアップを許可してから再試行してください。", "O navegador bloqueou a janela pop-up. Permita pop-ups para este site e tente novamente.", "Ihr Browser hat das Pop-up blockiert. Erlauben Sie Pop-ups für diese Website und versuchen Sie es erneut.", "Прегледач је блокирао искачући прозор. Дозволите искачуће прозоре за овај сајт и покушајте поново.", "브라우저가 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 후 다시 시도하세요."],
       ["缺少有效 DOI {0}", "{0} without a valid DOI", "{0} sans DOI valide", "Без действительного DOI: {0}", "{0} sin un DOI válido", "有効な DOI なし {0} 件", "{0} sem DOI válido", "{0} ohne gültigen DOI", "Без важећег DOI: {0}", "유효한 DOI 없음 {0}건"],
       ["缺少联系 email，请负责人在任务设置中补填。", "The contact email is missing; the owner must add it in task settings.", "L’e-mail de contact est manquant ; le responsable doit l’ajouter dans les paramètres.", "Контактный e-mail отсутствует; владелец должен добавить его в настройках.", "Falta el correo de contacto; el responsable debe añadirlo en los ajustes.", "連絡用メールが未設定です。責任者がタスク設定で入力してください。", "Falta o e-mail de contato; o responsável deve adicioná-lo nas configurações.", "Die Kontakt-E-Mail fehlt; der Verantwortliche muss sie in den Aufgaben­einstellungen ergänzen.", "Контакт имејл недостаје; власник га мора додати у подешавањима задатка.", "연락용 이메일이 없습니다. 소유자가 작업 설정에서 입력해야 합니다."],
@@ -181,11 +181,12 @@
     /* 以鉴权请求取回 PDF 字节再本地打开：全站鉴权只有 Authorization: Bearer，
        浏览器直接导航 <a href> 不会带该头（必然 401）。既有 PDF 打开路径同法
        （index.html 的 blob: true）。 */
-    async function openPdfBlob(articleKey) {
+    async function openPdfBlob(articleKey, current = () => true) {
       const base = taskApi();
       if (!base) return;
       const blob = await api(base + '/fulltext/' + encodeURIComponent(articleKey) + screenerQuery(),
                              { blob: true });
+      if (!current()) return;
       const url = URL.createObjectURL(blob);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       /* r3 复审⑦：``window.open(url,'_blank','noopener')`` 按规范恒返回 null，
@@ -249,6 +250,7 @@
           });
           status.append(openButton);
           toastMsg(T('已获取全文（{0} 页）。', String(result.n_pages)), 'inc');
+          document.dispatchEvent(new CustomEvent('reviewflow:fulltext-attachment-changed'));
         } else if (result && result.outcome === 'no_oa') {
           status.textContent = T('未找到开放获取的 PDF。');
         } else if (result && result.outcome === 'blocked') {
@@ -298,6 +300,34 @@
       }
     }
 
+    function fetchAction(key, hasDoi) {
+      const status = mk('span', '', { class: 'hint', role: 'status', style: 'min-width:0;overflow-wrap:anywhere' });
+      const path = taskApi() + '/fulltext/' + encodeURIComponent(key) + '/fetch' + screenerQuery();
+      const view = {status};
+      view.button = btn('获取全文', () => fetchOne(path,key,view));
+      const pending = pendingFetches.get(path);
+      if (!hasDoi) {
+        view.button.disabled = true;
+        view.button.title = T('该文献缺少 DOI，无法自动获取。');
+      } else if (pending) {
+        pending.view = view;
+        view.button.disabled = true;
+        status.textContent = T('获取中…');
+      }
+      return view;
+    }
+
+    window.RFPdfFetch = {
+      openPdf:openPdfBlob,
+      enabled:()=>!!settings?.enabled,
+      createAction(key) {
+        const view = fetchAction(key,true);
+        const row = mk('div',null,{class:'row'});
+        row.append(view.button,view.status);
+        return row;
+      }
+    };
+
     function decorateScreenCard() {
       if (!settings || !settings.enabled) return;
       const body = document.getElementById('scrBody');
@@ -307,22 +337,8 @@
       const base = taskApi();
       if (!article || !article.zotero_key || !base) return;
       const row = mk('div', null, { class: 'row', id: 'rfPdfFetchRow', style: 'gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap' });
-      const status = mk('span', '', { class: 'hint', role: 'status', style: 'min-width:0;overflow-wrap:anywhere' });
-      const hasDoi = !!(article.doi && String(article.doi).trim());
       /* review67 L-18：同一文献重绘时，把在途状态和结果交给新挂载的控件。 */
-      const path = base + '/fulltext/' + encodeURIComponent(article.zotero_key) + '/fetch' + screenerQuery();
-      const view = { status };
-      const fetchButton = btn('获取全文', () => fetchOne(path, article.zotero_key, view));
-      view.button = fetchButton;
-      const pending = pendingFetches.get(path);
-      if (!hasDoi) {
-        fetchButton.disabled = true;
-        fetchButton.title = T('该文献缺少 DOI，无法自动获取。');
-      } else if (pending) {
-        pending.view = view;
-        fetchButton.disabled = true;
-        status.textContent = T('获取中…');
-      }
+      const {button:fetchButton,status} = fetchAction(article.zotero_key,!!String(article.doi || '').trim());
       row.append(fetchButton, btn('元数据建议', () => {
         const host = document.getElementById('rfPdfFetchSuggestions');
         if (host) showSuggestions(host);

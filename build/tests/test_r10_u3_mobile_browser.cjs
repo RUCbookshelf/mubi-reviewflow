@@ -2,8 +2,8 @@
 /* r10-u3 移动端泳道 —— 真实浏览器行为测试（Playwright · 隔离实例 · 窄视口）。
  *
  * 运行（由 build/tests/test_r10_u3_mobile_gate.py 起停实例后驱动；也可手工）：
- *   REVIEWFLOW_PLAYWRIGHT=E:/rf214-playwright/node_modules/playwright \
- *   PLAYWRIGHT_BROWSERS_PATH=C:/Users/16073/AppData/Local/ms-playwright \
+ *   REVIEWFLOW_PLAYWRIGHT=playwright \
+ *   PLAYWRIGHT_BROWSERS_PATH=/path/to/installed/browsers \
  *   REVIEWFLOW_R10U3_URL=http://127.0.0.1:<port> \
  *   node build/tests/test_r10_u3_mobile_browser.cjs        （exit 0 = 全部通过）
  *
@@ -103,15 +103,16 @@ async function token() {
 
 (async () => {
   const authToken = await token();
-  const browser = await chromium.launch({ headless: true });
+  const executablePath = process.env.REVIEWFLOW_CHROMIUM_EXECUTABLE || undefined;
+  const browser = await chromium.launch({ headless: true, executablePath });
   let checks = 0;
   const check = async (name, fn) => {
     try { await fn(); checks++; console.log('PASS', name); }
     catch (error) { console.log('FAIL', name); throw error; }
   };
 
-  const open = async (width) => {
-    const page = await browser.newPage({ viewport: { width, height: HEIGHT } });
+  const open = async (width, options = {}) => {
+    const page = await browser.newPage({ viewport: { width, height: HEIGHT }, ...options });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(sessionToken => sessionStorage.setItem('rf_token', sessionToken),
@@ -192,19 +193,22 @@ async function token() {
 
   await check('F37 复筛页移动端不再常驻桌面键盘提示', async () => {
     for (const width of WIDTHS) {
-      const { page } = await open(width);
-      await gotoPage(page, 'fulltext');
-      const hint = await page.evaluate(() => {
-        const node = [...document.querySelectorAll('.ft-decide .hint')]
-          .find(candidate => candidate.textContent.includes('键盘'));
-        if (!node) return { present: false };
-        return { present: true, display: getComputedStyle(node).display,
-                 visible: node.offsetParent !== null };
-      });
-      assert.equal(hint.visible, false,
-        'F37：' + width + 'px 复筛页仍显示桌面键盘提示（display=' + hint.display + '）');
+      const { page } = await open(width, { hasTouch: true, isMobile: true });
+      await gotoPage(page, 'fulltext', '#ftInc');
+      const hint = page.locator('#ftReasonKeys');
+      await hint.waitFor({ state: 'attached' });
+      assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true,
+        `F37：${width}px 应使用触屏输入条件`);
+      assert.equal(await hint.isVisible(), false, `F37：${width}px 复筛页不得显示桌面键盘提示`);
       await page.close();
     }
+    const { page } = await open(1280);
+    await gotoPage(page, 'fulltext', '#ftInc');
+    const desktopReason = page.locator('#ftReason');
+    await desktopReason.waitFor({ state: 'visible' });
+    assert.match(await desktopReason.getAttribute('title'), /Shift/, 'F37：桌面复筛理由控件仍应提示快捷键');
+    assert.equal(await page.locator('#ftReasonKeys').isVisible(), false, 'F37：提示不应占用阅读区');
+    await page.close();
   });
 
   /* ---------------- F38 ---------------- */
@@ -438,8 +442,10 @@ async function token() {
     for (const width of WIDTHS) {
       const { page } = await findNav(width);
       await page.locator('#rfmaAppTools').click();
-      await page.locator('.page[data-p="screen"]>.rf-mobile-sheet[open] .rfma-source-entry').click();
-      await page.locator('.rf-mobile-queue.rfma-source-open .rf-mobile-stop-label').waitFor({ state: 'visible' });
+      const options = page.locator('.page[data-p="screen"]>.rf-mobile-sheet[open]');
+      assert.equal(await options.locator('.rf-mobile-stop-label').isVisible(), false, 'F43：停止建议默认折叠');
+      await options.locator('.rf-mobile-tools-training > summary').press('Enter');
+      await options.locator('.rf-mobile-stop-label').waitFor({ state: 'visible' });
       const stop = await page.evaluate(() => {
         const button = document.querySelector('.rf-stop-summary');
         const label = document.querySelector('.rf-mobile-stop-label');
@@ -456,7 +462,7 @@ async function token() {
       assert.ok(stop.labelWidth > 0, 'F43：短标签必须有实际宽度');
       assert.ok(stop.height >= 48, 'F43：' + width + 'px 按钮高度 ' + stop.height + 'px < 48');
       assert.ok(stop.width >= 48, 'F43：' + width + 'px 按钮宽度 ' + stop.width + 'px < 48');
-      await page.locator('.rfma-source-open .rf-stop-summary').click();
+      await options.locator('.rf-stop-summary').click();
       await page.locator('#alStopPanel').waitFor({ state: 'visible' });
       await page.close();
     }

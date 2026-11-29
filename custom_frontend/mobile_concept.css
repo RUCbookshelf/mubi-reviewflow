@@ -136,14 +136,14 @@
   #appMain .rf-mobile-source .wf-queue-tools>button,.rf-mobile-source .wf-queue-tools>.hint{display:none}
   #appMain .wf-scope-progress{font-size:12px;color:var(--muted)}
   #appMain .wf-readonly{font-size:13px;color:var(--danger)}
-  .rf-mobile-source .rf-stop-anchor{margin:0;flex:none;align-self:start}
-  #appMain .rf-mobile-source .rf-stop-summary{width:auto;min-width:48px;min-height:48px;padding:10px;font-size:0;justify-content:center;gap:6px}
-  .rf-mobile-source .rf-stop-summary:after{display:none}
-  .rf-mobile-source .rf-stop-summary>*{display:none}
-  .rf-mobile-source .rf-stop-summary>.rf-mobile-stop-icon{display:block;width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-anchor{margin:0;flex:none;align-self:start}
+  #appMain :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-summary{width:auto;min-width:48px;min-height:48px;padding:10px;font-size:0;justify-content:center;gap:6px}
+  :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-summary:after{display:none}
+  :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-summary>*{display:none}
+  :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-summary>.rf-mobile-stop-icon{display:block;width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   /* F43：图标旁补两字短标签「停止」。按钮高度仍是 48px（命中区不变），宽度按
      图标＋文字自然展开；文案经 RFMobileLabels 十语言注册。 */
-  .rf-mobile-source .rf-stop-summary>.rf-mobile-stop-label{display:inline;font-size:12px;line-height:1;white-space:nowrap}
+  :is(.rf-mobile-source,.rf-mobile-tools-training) .rf-stop-summary>.rf-mobile-stop-label{display:inline;font-size:12px;line-height:1;white-space:nowrap}
   .rf-mobile-screen-actions,.rf-mobile-document-actions,.rf-mobile-document-status{display:flex;align-items:center;gap:6px;justify-content:space-between;margin:12px 0;min-width:0}
   #appMain .rf-mobile-screen-actions .btn,#appMain .rf-mobile-document-actions .btn{min-height:44px;font-size:12px;padding:8px 10px;white-space:normal}
   .rf-mobile-document-status .chip,.rf-mobile-screen-actions .chip{font-size:12px;white-space:normal;border-radius:30px;padding:6px 12px}

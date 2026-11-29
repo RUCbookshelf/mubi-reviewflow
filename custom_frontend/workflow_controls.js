@@ -11,12 +11,29 @@
     registeredDrafts.set(name, handlers);
     return () => { if(registeredDrafts.get(name) === handlers) registeredDrafts.delete(name); };
   };
+  W.savedWorkChecklist = entries => {
+    if (!entries.length) return null;
+    const rows = entries.map(({label, name, target}) => el('li', {},
+      el('button', {type: 'button', class: 'btn b-out sm', onclick: () => {
+        if (!target.isConnected) return;
+        const details = target.closest('details');
+        if (details) details.open = true;
+        target.scrollIntoView({block: 'center'});
+        target.focus({preventScroll: true});
+      }}, el('span', {text: T(label) + ' · '}), el('span', {text: name, translate: 'no'}))));
+    return el('details', {class: 'rf-saved-work-checklist'},
+      el('summary', {text: T('Saved work: items to complete ({0})', rows.length)}), el('ul', {}, rows));
+  };
   const extraDirty = () => [...registeredDrafts.values()].some(draft => draft.dirty?.());
   const stages = ['screen', 'fulltext', 'coding'];
   const stagePage = {screen:'screen', fulltext:'fulltext', coding:'bench'};
   const selected = {screen:'', fulltext:'', coding:''};
   const queues = {}, items = {}, readOnlyKeys = {}, reasons = {screen:[], fulltext:[]};
   const tickets = {screen:0, fulltext:0, coding:0};
+  const progressTickets = {screen:0, fulltext:0, coding:0};
+  const progressApplied = {screen:0, fulltext:0, coding:0};
+  const progressModeCurrent = (stage,evidenceOnly) => stage!=='coding' || !window.WorkflowEvidence?.context ||
+    (window.WorkflowEvidence.context()==='coding_submission_evidence')===evidenceOnly;
   const dirtyFields = new Set();
   const trackLibrary = (field,value=()=>field.value.trim()) => {field.wfDraftValue=value;field.wfBaseline=value();};
   const editLibrary = field => {if(field.wfDraftValue()===field.wfBaseline)dirtyFields.delete(field);else dirtyFields.add(field);libraryDirty=dirtyFields.size>0;};
@@ -41,6 +58,22 @@
   let context = '', refreshTicket = 0, activeTab = 'overview', animation = null, dialogPromise = null;
   let order = localStorage.getItem('rf_workflow_order') || 'import';
   const scope = () => [S.task?.task_id, S.user?.user_id, S.screener].join('|');
+  const sourcePreferenceKey = stage => stage!=='coding' && S.task?.task_id && S.user?.user_id
+    ? 'rf.reading-source.v1:' + JSON.stringify([S.user.user_id,S.task.task_id,S.screener,stage]) : '';
+  function restoreSource(stage) {
+    const key=sourcePreferenceKey(stage);
+    if (!key) return '';
+    try { return (localStorage.getItem(key) || '').slice(0,240); } catch (_) { return ''; }
+  }
+  function selectSource(stage, value) {
+    selected[stage]=value;
+    const key=sourcePreferenceKey(stage);
+    if (!key) return;
+    try {
+      if (value) localStorage.setItem(key,value);
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  }
   const n = (tag, text, attrs={}) => el(tag, {...attrs, ...(text == null ? {} : {text:T(text)})});
   const button = (text, fn) => n('button', text, {type:'button', class:'btn b-out sm', onclick:fn});
   const literal = (tag, text) => el(tag, {text:String(text ?? ''), translate:'no'});
@@ -402,6 +435,16 @@
           const row=n('div',null,{class:'row'}),text=el('input',{class:'input',value:entry.text,'aria-label':T('Reusable exclusion reasons'),'data-wf-aria':'Reusable exclusion reasons',maxlength:'2000',translate:'no'});text.disabled=!results[i].can_manage;text.addEventListener('input',()=>editLibrary(text));row.append(text);
           trackLibrary(text);text.wfRestore=()=>{text.value=entry.text;};
           text.wfSave=()=>mutateReason(stage,'PUT',entry.id,text.value,text);
+          if(entry.criterion){
+            row.append(literal('small',T('criteria_panel.saved_reference',entry.criterion.version_id,entry.criterion.text)));
+            if(results[i].can_manage) row.append(button('criteria_panel.unlink_reason',()=>run(async()=>{
+              const sent=text.value.trim();
+              if(!sent)throw Error(T('A reason must contain 1–2000 characters.'));
+              await api(taskApi()+'/reason-library/'+encodeURIComponent(entry.id)+'?stage='+stage,{method:'PUT',body:{text:sent,stage,criterion:null}});
+              if(text.value.trim()===sent)cleanLibrary(text);
+              await loadReasons();
+            })));
+          }
           if(results[i].can_manage)row.append(button('Save reason',()=>mutateReason(stage,'PUT',entry.id,text.value,text)),button('Delete reason',()=>mutateReason(stage,'DELETE',entry.id,undefined,text)));
           host.append(row);
         }
@@ -422,7 +465,10 @@
     if(!reason){toast(T('请先选择或输入要保存的理由'),'warn');return;}
     return run(async()=>{
       const scoped={task:scope(),stage,reason};
-      const created=await api(taskApi()+'/reason-library?stage='+stage,{method:'POST',body:{text:reason,stage}});
+      const key=stage==='screen'?S.articles?.[S.scrIdx]?.zotero_key:S.ftQueue?.[S.ftIdx]?.zotero_key;
+      const saved=stage==='screen'?S.decisions?.[key]:S.ftDecisionRows?.[key];
+      const criterion=key&&window.RFCriteriaPanel?.reference(stage,key,'exclude',reason,saved);
+      const created=await api(taskApi()+'/reason-library?stage='+stage,{method:'POST',body:{text:reason,stage,...(criterion?{criterion}:{})}});
       await loadReasons();
       const undoId=created?.id;
       if(!undoId){toast(T('已存为常用理由，可在「筛选设置 · 可复用排除理由」中管理'),'inc');return;}
@@ -434,6 +480,13 @@
       }));
     });
   }
+  W.reasonCriterion=(stage,text)=>{
+    const select=$(stage==='screen'?'#excReason':'#ftReason');
+    const option=select?.selectedOptions?.[0];
+    if(!option || (option.dataset.library!=='true' && option.dataset.mappedLibrary!=='true') || select.value!==text) return null;
+    const item=reasons[stage].find(entry=>entry.text===text && entry.criterion);
+    return item ? {version_id:item.criterion.version_id,clause_id:item.criterion.clause_id,text:item.criterion.text} : null;
+  };
   /* toast 的可撤销版本：与主应用的 #toasts 容器同款样式，附加一个「撤销」按钮。 */
   function undoToast(message,undo){
     const host=document.getElementById('toasts');
@@ -454,63 +507,168 @@
     if(select.dataset.wfLibraryRendered===signature&&select.querySelector('[value="__custom__"]'))return;
     select.dataset.wfLibraryRendered=signature;
     select.querySelectorAll('[data-library]').forEach(o=>o.remove());
-    for(const entry of reasons[stage])if(![...select.options].some(o=>o.value===entry.text)){const option=el('option',{value:entry.text,text:entry.text,translate:'no','data-library':'true'});select.insertBefore(option,select.querySelector('[value="__custom__"]'));}
+    select.querySelectorAll('[data-mapped-library]').forEach(o=>{o.textContent=T(o.value);o.removeAttribute('data-mapped-library');o.removeAttribute('title');});
+    for(const entry of reasons[stage]){
+      const existing=[...select.options].find(o=>o.value===entry.text);
+      if(existing && entry.criterion){existing.dataset.mappedLibrary='true';existing.textContent=T(entry.text)+' · '+T('criteria_panel.linked');existing.title=T('criteria_panel.saved_reference',entry.criterion.version_id,entry.criterion.text);}
+      else if(!existing){const option=el('option',{value:entry.text,text:entry.text+(entry.criterion?' · '+T('criteria_panel.linked'):''),title:entry.criterion?T('criteria_panel.saved_reference',entry.criterion.version_id,entry.criterion.text):'',translate:'no','data-library':'true'});select.insertBefore(option,select.querySelector('[value="__custom__"]'));}
+    }
     if([...select.options].some(o=>o.value===value))select.value=value;
     else if(value&&value!==SAVE_REASON_VALUE){select.value='__custom__';custom.value=value;custom.hidden=false;}
     // Saving a reusable reason is an explicit action, not a selectable reason.
     select.setAttribute('aria-label',T('排除理由（必选）'));
     select.querySelector('[data-wf-save-reason]')?.remove();
-    let saveAction=select.parentElement.querySelector('[data-wf-save-reason-action]');
+    const decisions=select.parentElement;
+    let customRow=custom?.closest('.wf-custom-reason-row');
+    if(custom&&!customRow){
+      customRow=n('div',null,{class:'wf-custom-reason-row'});
+      decisions.append(customRow);
+      customRow.append(custom);
+    }
+    let saveAction=decisions.querySelector('[data-wf-save-reason-action]');
     if(settings?.can_manage){
       if(!saveAction){
         saveAction=button('＋ 将此理由存为常用',()=>saveReasonToLibrary(stage,select.value==='__custom__'?(custom?.value||'').trim():select.value));
-        saveAction.dataset.wfSaveReasonAction='1';select.after(saveAction);
+        saveAction.dataset.wfSaveReasonAction='1';
+        const syncSaveAction=()=>{saveAction.hidden=select.value!=='__custom__'||!custom?.value.trim();};
+        select.addEventListener('change',syncSaveAction);
+        custom?.addEventListener('input',syncSaveAction);
+        syncSaveAction();
+        if(stage==='screen'&&customRow){
+          const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+          svg.setAttribute('viewBox','0 0 24 24');
+          svg.setAttribute('class','wf-reason-save-icon');
+          svg.setAttribute('aria-hidden','true');
+          const path=document.createElementNS(svg.namespaceURI,'path');
+          path.setAttribute('d','M6 4h12v16l-6-4-6 4zM12 7v6M9 10h6');
+          svg.append(path);
+          saveAction.append(svg);
+          customRow.append(saveAction);
+        }else{
+          const reasonSearch=select.nextElementSibling;
+          (reasonSearch?.classList.contains('rfl-reason-find') ? reasonSearch : select).after(saveAction);
+        }
       }
     }else saveAction?.remove();
-    if(custom&&!custom.parentElement.classList.contains('wf-custom-reason-row')){
-      /* 自定义理由仍包在 .wf-custom-reason-row 内：移动端 CSS 以该行整行排布，
-         审批单 F24 只移除行内的「存为常用」按钮，不改输入框的布局契约。 */
-      const row=n('div',null,{class:'wf-custom-reason-row'});select.parentElement.append(row);row.append(custom);
-    }
   };
+  const queueHeaderWidth=matchMedia('(min-width:1050px)');
+  const headerScopes=new Map();
+
+  function placeQueueScopes() {
+    const taskContext=document.getElementById('rfTaskContext');
+    for (const [stage,{host,controls}] of headerScopes) {
+      const inHeader=queueHeaderWidth.matches && S.page===stage && !!taskContext?.parentElement;
+      if (inHeader && controls.parentElement!==taskContext.parentElement) taskContext.before(controls);
+      if (!inHeader && controls.parentElement!==host) host.prepend(controls);
+      host.classList.toggle('wf-scope-in-header',inHeader);
+    }
+  }
+  queueHeaderWidth.addEventListener('change',placeQueueScopes);
+  document.addEventListener('reviewflow:workspace-changed',placeQueueScopes);
+  document.addEventListener('reviewflow:language-changed',()=>{
+    const label=T('Retry / refresh');
+    for (const {refresh} of headerScopes.values()) {
+      refresh.title=label;
+      refresh.setAttribute('aria-label',label);
+    }
+    $('#ftReason').title=T('workflow.reason_shortcuts');
+  });
+
+  function queueSelect(stage, host){return headerScopes.get(stage)?.select || host.querySelector('select');}
+
   function tools(stage) {
     const page=document.querySelector('section[data-p="'+stagePage[stage]+'"]');
     let host=page.querySelector('.wf-queue-tools');if(host)return host;
-    host=n('div',null,{class:'wf-queue-tools'});
+    host=n('div',null,{class:'wf-queue-tools','data-stage':stage});
     const select=n('select',null,{class:'input','aria-label':T('Source scope')});select.dataset.stage=stage;
-    select.addEventListener('change',()=>run(async()=>{const value=select.value;select.value=selected[stage];if(!await W.guard())return;selected[stage]=value;await W.reload(stage);}));
-    host.append(n('label','Source scope'),select,n('span',null,{class:'wf-scope-progress',role:'status'}),button('Retry / refresh',()=>run(async()=>{if(await W.guard())await W.reload(stage);})),n('span',null,{class:'wf-readonly',role:'status'}));
-    if(stage==='fulltext')host.append(n('span','初筛纳入的文献进入复筛。',{class:'hint'}));
+    select.addEventListener('change',()=>run(async()=>{
+      const value=select.value,requested=scope();
+      select.value=selected[stage];
+      if(!await W.guard()||requested!==scope())return;
+      selectSource(stage,value);
+      await W.reload(stage);
+    }));
+    const label=n('label','Source scope'),progress=n('span',null,{class:'wf-scope-progress',role:'status'});
+    const refreshAction=()=>run(async()=>{if(await W.guard())await W.reload(stage);});
+    if(stage!=='coding'){
+      select.id='wf-'+stage+'-source';
+      label.htmlFor=select.id;
+      const refresh=el('button',{type:'button',class:'btn b-out wf-queue-refresh',
+        title:T('Retry / refresh'),'aria-label':T('Retry / refresh'),onclick:refreshAction});
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      const path=document.createElementNS(svg.namespaceURI,'path');
+      path.setAttribute('d','M20 7v5h-5M4 17v-5h5M5.6 9a7 7 0 0 1 11.7-2L20 12M4 12l2.7 5a7 7 0 0 0 11.7-2');
+      svg.append(path);
+      refresh.append(svg);
+      const controls=el('div',{class:'wf-screen-scope','data-stage':stage},label,select,refresh);
+      headerScopes.set(stage,{host,controls,select,refresh});
+      host.append(controls);
+      (stage==='fulltext'?controls:host).append(progress);
+    }else{
+      host.append(label,select,progress,button('Retry / refresh',refreshAction));
+    }
+    host.append(n('span',null,{class:'wf-readonly',role:'status'}));
+    if(stage!=='coding')host.append(n('span',null,{class:'wf-skip-pending',hidden:''}));
     page.insertBefore(host,page.querySelector('.al-mode')||page.children[1]||null);
+    if(stage!=='coding')placeQueueScopes();
     return host;
+  }
+  function queueIndicator(host, selector) {
+    // The desktop screening layout can move these indicators into Decision History.
+    return headerScopes.get(host.dataset.stage)?.controls.querySelector(selector) ||
+      host.closest('section[data-p]').querySelector(selector);
+  }
+  function showSkipPending(stage, host, result) {
+    const hint = queueIndicator(host, '.wf-skip-pending');
+    if (!hint) return;
+    const pending = result?.pending ?? 0;
+    const skipped = result?.skipped_pending ?? 0;
+    hint.hidden = !pending;
+    hint.replaceChildren();
+    if (hint.hidden) return;
+    hint.append(el('span', { role:'status', text:T('workflow.skip_pending', {pending, skipped}) }),
+      button('workflow.skip_next', () => run(async () => {
+        if (!await W.guard()) return;
+        if (stage === 'screen') await loadScreen({startPending:true, keepRank:true});
+        else await loadFulltext({startPending:true});
+        $(stage === 'screen' ? '#btnInc' : '#ftInc')?.focus({preventScroll:true});
+      })));
   }
   W.clearRecovery=()=>{if(!policyDraftDirty()){$('#wf-policy-recovery').hidden=true;$('#wf-settings-notice').textContent='';}};
   W.queue=async(stage,{url=null,evidenceOnly=false,attempt=0}={})=>{
-    const requested=scope();
+    const requested=scope(),source=selected[stage],progressTicket=++progressTickets[stage];
+    progressApplied[stage]=progressTicket;
     if(!autoReload)await W.refresh('entry',false);
-    if(requested!==scope()||!settings)throw Error(T('The task changed. Reload the queue.'));
+    if(requested!==scope()||source!==selected[stage]||!settings)throw Error(T('The task changed. Reload the queue.'));
     const current=scope(),policy=settings,ticket=++tickets[stage],host=tools(stage);
-    host.querySelector('.wf-scope-progress').textContent=T('Loading scope…');
+    if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly))queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');
+    if(stage!=='coding'&&selected[stage]&& !policy.sources.some(source=>source.id===selected[stage]&&source.active)){selectSource(stage,'');return W.queue(stage,{url,evidenceOnly,attempt});}
     const query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(selected[stage])query.set('source_id',selected[stage]);
     try {
       const result=await api((url||taskApi()+'/work-queue/'+stage)+'?'+query);
-      if(current!==scope()||ticket!==tickets[stage]||!W.renderAllowed())throw Error(T('The task changed. Reload the queue.'));
+      if(current!==scope()||source!==selected[stage]||ticket!==tickets[stage]||!W.renderAllowed())throw Error(T('The task changed. Reload the queue.'));
       if(policy.version!==settings.version||result.policy_version!==settings.version){
         if(attempt>=2)throw Error(T('The task changed. Reload the queue.'));
         if(autoReload){deferredRefresh=true;throw Error(T('The task changed. Reload the queue.'));}
         return W.queue(stage,{url,evidenceOnly,attempt:attempt+1});
       }
       queues[stage]=result;delete items[stage];delete readOnlyKeys[stage];
-      const select=host.querySelector('select');select.disabled=false;select.replaceChildren(n('option','All permitted sources',{value:''}));
+      const select=queueSelect(stage,host);select.disabled=false;select.replaceChildren(n('option','All permitted sources',{value:''}));
       for(const id of result.allowed_sources||[]){const source=policy.sources.find(source=>source.id===id);if(source)select.append(el('option',{value:source.id,text:W.sourceLabel(source),translate:source.reserved?'yes':'no'}));}
-      if(selected[stage]&&![...select.options].some(o=>o.value===selected[stage])){selected[stage]='';return W.queue(stage,{url,evidenceOnly,attempt});}
+      if(selected[stage]&&![...select.options].some(o=>o.value===selected[stage])){selectSource(stage,'');return W.queue(stage,{url,evidenceOnly,attempt});}
       select.value=selected[stage];
-      const p=result.scope_progress;host.querySelector('.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
+      if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly)){
+        progressApplied[stage]=progressTicket;
+        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
+        showSkipPending(stage,host,result);
+      }
       host.querySelector('.wf-readonly').textContent=result.paused?T('Paused — saved work is read-only.'):'';
       pendingStages.delete(stage);pendingPolicyRefresh=pendingStages.size>0;
       W.clearRecovery();
       return result;
-    } catch(error){if(current===scope()&&ticket===tickets[stage])host.querySelector('.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
+    } catch(error){if(current===scope()&&source===selected[stage]&&ticket===tickets[stage]&&progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly))queueIndicator(host, '.wf-scope-progress').textContent=T('Queue unavailable. Use Retry / refresh.')+' '+W.errorText(error);throw error;}
   };
   W.item=async(stage,key)=>{
     const current=scope(),ticket=++tickets[stage];
@@ -521,17 +679,22 @@
     items[stage]={...item,key};return item;
   };
   W.updateProgress=async stage=>{
-    if(!S.task)return;
-    const current=scope(),source=selected[stage],query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(source)query.set('source_id',source);
+    if(!S.task||!progressModeCurrent(stage,false))return;
+    const current=scope(),source=selected[stage],ticket=++progressTickets[stage],query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(source)query.set('source_id',source);
     const result=await api(taskApi()+'/work-queue/'+stage+'?'+query);
-    if(current!==scope()||source!==selected[stage])return;
-    const p=result.scope_progress;tools(stage).querySelector('.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
+    if(current!==scope()||source!==selected[stage]||ticket<progressApplied[stage]||!progressModeCurrent(stage,false))return;
+    progressApplied[stage]=ticket;
+    const host=tools(stage),p=result.scope_progress;
+    queueIndicator(host, '.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
+    showSkipPending(stage,host,result);
   };
   W.decorateStage=stage=>{
     const item=items[stage],key=stage==='screen'?S.articles[S.scrIdx]?.zotero_key:stage==='fulltext'?curFt()?.zotero_key:S.cbQueue[S.cbIdx]?.zotero_key;
     const writable=item && item.key===key&&item.writable&&settings?.stages?.[stage]?.mode!=='paused'&&item.policy_version===settings?.version;
-    const ids=stage==='screen'?['btnInc','btnExc']:stage==='fulltext'?['ftInc','ftExc']:['cbSave'];
+    const ids=stage==='screen'?['btnInc','btnExc','btnSkip']:stage==='fulltext'?['ftInc','ftExc','ftSkip']:['cbSave'];
     for(const id of ids){const b=$('#'+id);if(b)b.disabled=!writable;}
+    const skip = stage === 'screen' ? $('#btnSkip') : stage === 'fulltext' ? $('#ftSkip') : null;
+    if (skip && (item?.saved || S.screeningEnabled === false)) skip.disabled = true;
     const notice=tools(stage).querySelector('.wf-readonly');notice.replaceChildren();if(item && item.key===key&&!item.writable)notice.append(n('span','Read-only: current policy or source scope does not allow saving.'),document.createTextNode(' '),n('span',W.reason(item.reason)));
     if(stage!=='coding')W.decorateReasons(stage);
   };
@@ -578,9 +741,15 @@
   };
   let binaryResetSummary = null;
   let binaryResetRequest = null;
+  let binaryResetDismissed = false;
   function renderBinaryReset() {
     const host = $('#wf-binary-reset');
     if (!host) return;
+    if (binaryResetDismissed) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
     const totals = binaryResetSummary?.totals;
     const stage2 = totals ? totals.stage2_reset + totals.stage2_cascade_reset : 0;
     host.hidden = !totals || (totals.stage1_reset === 0 && stage2 === 0);
@@ -592,13 +761,29 @@
     const backups = available.map(member => el('li', {
       'data-rf-verbatim':'', text:member.backup.name, title:member.backup.sha256
     }));
+    const trainingEnabled = binaryResetSummary.training_enabled === true;
     host.append(el('p', {role:'status', text:RFServerMessage('workflow.binary_reset_summary', {
       stage1:totals.stage1_reset, stage2
-    })}), n('p', T('可用的升级前备份：{0} / {1}。建议先完成筛选训练，再重新筛选。', available.length, affected.length)));
+    })}));
+    if (trainingEnabled) {
+      host.append(el('p', {
+        text: T('可用的升级前备份：{0} / {1}。建议先完成筛选训练，再重新筛选。', available.length, affected.length)
+      }));
+    }
     if (backups.length) host.append(el('ul', {}, backups));
-    const training = button('打开筛选训练', () => window.PilotScreening?.open());
-    training.id = 'wf-binary-reset-training';
-    host.append(training);
+    const actions = el('div', {class:'row'});
+    if (trainingEnabled) {
+      const training = button('打开筛选训练', () => window.PilotScreening?.open());
+      training.id = 'wf-binary-reset-training';
+      actions.append(training);
+    }
+    const dismiss = button('关闭本次提示', () => {
+      binaryResetDismissed = true;
+      renderBinaryReset();
+    });
+    dismiss.id = 'wf-binary-reset-dismiss';
+    actions.append(dismiss);
+    host.append(actions);
   }
   async function loadBinaryReset() {
     if (binaryResetSummary || binaryResetRequest) return;
@@ -640,7 +825,7 @@
     settings=result;
     window.RFArbitrationReader?.sync();
     void loadBinaryReset();
-    for(const [stage,ids] of [['screen',['btnInc','btnExc']],['fulltext',['ftInc','ftExc']]])if(result.stages[stage].mode==='paused')for(const id of ids){const control=$('#'+id);if(control)control.disabled=true;}
+    for(const [stage,ids] of [['screen',['btnInc','btnExc','btnSkip']],['fulltext',['ftInc','ftExc','ftSkip']]])if(result.stages[stage].mode==='paused')for(const id of ids){const control=$('#'+id);if(control)control.disabled=true;}
     W.anyDirty(); // Refresh value-based dirty flags before rendering the policy.
     $('#wf-settings-notice').textContent=pendingPolicyReview&&policyDraftDirty()?T('Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.'):'';
     if(pendingPolicyReview&&policyDraftDirty())$('#wf-policy-recovery').hidden=false;else W.clearRecovery();
@@ -809,13 +994,14 @@
     pendingStages.clear();editorRendered=null;reasonsRendered=null;pollFailures=0;nextPollAt=0;pollNotice(false);
     binaryResetSummary = null;
     binaryResetRequest = null;
+    binaryResetDismissed = false;
     renderBinaryReset();
-    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;selected[stage]='';delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
+    context=scope();refreshTicket++;for(const stage of stages){tickets[stage]++;progressApplied[stage]=++progressTickets[stage];selected[stage]=restoreSource(stage);delete items[stage];delete queues[stage];delete decisionBaselines[stage];}settings=null;draft=null;draftBaseline=null;alBaseline=alValues();policyFlight=null;pendingPolicyRefresh=false;pendingPolicyReview=false;settingsDirty=false;libraryDirty=false;dirtyFields.clear();alDirty=false;$('#wf-policy-recovery').hidden=true;
     for(const id of ['scrBody','scrHist','scrHistCounts','scrPos','ftDocTitle','ftDocLabel','ftDocChip','cbTitle','cbForms','cbLabel','cbStatus','cbSaveProg','capScreen','capFull','capCode','annList'])document.getElementById(id)?.replaceChildren();
     for(const id of ['wf-current-task','wf-policy','wf-reasons','wf-requirements','wf-sources'])document.getElementById(id)?.replaceChildren(n('p','Loading scope…'));
     for(const id of ['barScreen','barFull','barCode']){const bar=document.getElementById(id);if(bar)bar.style.width='0%';}
-    for(const id of ['btnInc','btnExc','ftInc','ftExc','cbSave']){const control=document.getElementById(id);if(control)control.disabled=true;}
-    for(const stage of stages){const host=tools(stage);host.querySelector('select').replaceChildren();host.querySelector('select').disabled=true;host.querySelector('.wf-scope-progress').textContent=T('Loading scope…');host.querySelector('.wf-readonly').textContent='';}
+    for(const id of ['btnInc','btnExc','btnSkip','ftInc','ftExc','ftSkip','cbSave']){const control=document.getElementById(id);if(control)control.disabled=true;}
+    for(const stage of stages){const host=tools(stage),select=queueSelect(stage,host);select.replaceChildren();select.disabled=true;queueIndicator(host, '.wf-scope-progress').textContent=T('Loading scope…');host.querySelector('.wf-readonly').textContent='';showSkipPending(stage,host,null);}
     /* F13：切到零任务上下文时不留在「Loading scope…」——占位只对有任务但尚未
        载入完成的情形有意义。 */
     W.renderCurrentTask?.();

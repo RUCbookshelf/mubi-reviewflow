@@ -7,6 +7,8 @@ import math
 import textwrap
 from io import BytesIO
 
+from coscreen.review_analysis import effect_scale_label
+
 _LOG_SCALE_MEASURES = {"RR", "OR", "HR", "RATE_RATIO"}
 _POINT_ESTIMATES = {"MEAN", "LOGIT_PROP", "LOG_RATE"}
 
@@ -44,9 +46,18 @@ def _display_value(value: float, measure: str) -> float | None:
     return out if math.isfinite(out) else None
 
 
+def _pooled_forest_coordinates(result: dict) -> tuple[float, float, float] | None:
+    low = result.get("ci_analysis_low")
+    estimate = result.get("pooled_analysis")
+    high = result.get("ci_analysis_high")
+    if any(value is None or not math.isfinite(value) for value in (low, estimate, high)):
+        return None
+    return low, estimate, high
+
+
 def _bounds(report: dict) -> tuple[float, float]:
     result = report["result"]
-    values = [result["ci_analysis_low"], result["ci_analysis_high"]]
+    values = list(_pooled_forest_coordinates(result) or ())
     if result["measure"] not in _POINT_ESTIMATES:
         values.append(0.0)
     for effect in result["effects"]:
@@ -171,8 +182,10 @@ def _citations(report: dict) -> list[str]:
 def _heterogeneity_scope(result: dict) -> str:
     estimator = {"fixed": "not estimated for fixed effect", "random": "DerSimonian–Laird",
                  "random_pm": "Paule–Mandel", "random_reml": "REML"}[result["model"]]
-    tau = ("τ² " + estimator + " = " + _number(result["tau2"]) +
-           " on the " + result["effect_scale"] + " analysis scale") if result.get("tau2") is not None else "τ² " + estimator
+    tau = f"τ² {estimator}"
+    if result.get("tau2") is not None:
+        scale = effect_scale_label(result["measure"])
+        tau += f" = {_number(result['tau2'])} on the {scale} analysis scale"
     return ("I² uses fixed inverse-variance Q: max(0, (Q−df)/Q), with 0 when Q=0, "
             "regardless of pooling model. " + tau + ".")
 
@@ -201,6 +214,7 @@ def build_docx(report: dict) -> bytes:
     from docx.shared import Inches, Pt
 
     result = report["result"]
+    pooled = _pooled_forest_coordinates(result)
     document = Document()
     document.sections[0].top_margin = Inches(0.65)
     document.sections[0].bottom_margin = Inches(0.65)
@@ -212,8 +226,9 @@ def build_docx(report: dict) -> bytes:
     paragraph = document.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
     paragraph.add_run(
-        f"{report['measure']} {_number(result['pooled'])} "
-        f"(95% CI {_number(result['ci_low'])} to {_number(result['ci_high'])})"
+        (f"{report['measure']} {_number(result['pooled'])} "
+         f"(95% CI {_number(result['ci_low'])} to {_number(result['ci_high'])})")
+        if pooled is not None else "Pooled estimate unavailable."
     ).bold = True
     document.add_paragraph(f"Model: {result['model']} — {result['method']}; confidence interval: {result['ci_method']}.")
     heterogeneity = (f"Q({result['q_df']}) = {_number(result['q'])}, p = {_number(result['q_p'])}; "
@@ -231,13 +246,15 @@ def build_docx(report: dict) -> bytes:
         document.add_paragraph(f"Warning: {warning}")
 
     document.add_heading("Study estimates", level=1)
-    document.add_paragraph("Study confidence intervals and the pooled interval are plotted on the analysis scale.")
+    document.add_paragraph("Study confidence intervals and the pooled interval are plotted on the analysis scale."
+                           if pooled is not None else "Study confidence intervals are plotted on the analysis scale.")
     plot = document.add_table(rows=1, cols=3)
     plot.style = "Table Grid"
     plot.rows[0].cells[0].text = "Study"
     plot.rows[0].cells[1].text = "Estimate (95% CI)"
     plot.rows[0].cells[2].text = "Analysis-scale forest"
     bounds = _bounds(report)
+    show_reference = result["measure"] not in _POINT_ESTIMATES
     for effect in result["effects"]:
         center = _analysis_estimate(effect)
         low, high = center - 1.96 * effect["se"], center + 1.96 * effect["se"]
@@ -246,15 +263,21 @@ def build_docx(report: dict) -> bytes:
         cells = plot.add_row().cells
         cells[0].text = effect.get("study_label") or effect["study_id"]
         cells[1].text = f"{_number(_display_value(center, effect['measure']))} ({_number(shown_low)} to {_number(shown_high)})"
-        cells[2].text = _plot_bar(low, center, high, bounds,
-                                  reference=result["measure"] not in _POINT_ESTIMATES)
-        for run in cells[2].paragraphs[0].runs:
+        cells[2].text = _plot_bar(low, center, high, bounds, reference=show_reference)
+    if pooled is not None:
+        cells = plot.add_row().cells
+        cells[0].text = "Pooled"
+        cells[1].text = f"{_number(result['pooled'])} ({_number(result['ci_low'])} to {_number(result['ci_high'])})"
+        cells[2].text = _plot_bar(*pooled, bounds, reference=show_reference)
+    for row in plot.rows[1:]:
+        for run in row.cells[2].paragraphs[0].runs:
             run.font.name = "Consolas"
             run.font.size = Pt(8)
     axis = document.add_paragraph(
         f"Analysis scale: {_number(bounds[0])} to {_number(bounds[1])}; "
-        f"{'vertical bar = no effect (0); ' if result['measure'] not in _POINT_ESTIMATES else ''}"
-        f"* = study estimate; line = normal 95% CI."
+        f"{'vertical bar = no effect (0); ' if show_reference else ''}"
+        "* = estimate; study lines = normal 95% CIs."
+        + (" Pooled line follows the reported confidence interval method." if pooled is not None else "")
     )
     for run in axis.runs:
         run.font.size = Pt(8)
@@ -301,6 +324,7 @@ def build_pptx(report: dict) -> bytes:
     from pptx.util import Inches, Pt
 
     result = report["result"]
+    pooled = _pooled_forest_coordinates(result)
     presentation = Presentation()
     presentation.slide_width = Inches(13.333)
     presentation.slide_height = Inches(7.5)
@@ -336,7 +360,9 @@ def build_pptx(report: dict) -> bytes:
     title(slide, _report_title(report),
           f"{report['comparison']} · {report['timepoint']} · {report['measure']} · {result['n_studies']} studies")
     textbox(slide, .7, 1.65, 5.8, .75,
-            f"{report['measure']} {_number(result['pooled'])}  (95% CI {_number(result['ci_low'])} to {_number(result['ci_high'])})",
+            (f"{report['measure']} {_number(result['pooled'])}  "
+             f"(95% CI {_number(result['ci_low'])} to {_number(result['ci_high'])})")
+            if pooled is not None else "Pooled estimate unavailable.",
             22, True, blue)
     textbox(slide, .7, 2.55, 5.8, .7,
             f"{result['model']} · {result['method']}\n{result['ci_method']}", 16)
@@ -387,12 +413,12 @@ def build_pptx(report: dict) -> bytes:
             textbox(page, 10.85, y - .16, 2.0, .32,
                     f"{_number(_display_value(center, effect['measure']))} ({_number(shown_low)} to {_number(shown_high)})", 10, False, navy)
 
-        if page_start == 0:
-            pooled_low, pooled_high = result["ci_analysis_low"], result["ci_analysis_high"]
+        if page_start == 0 and pooled is not None:
+            pooled_low, pooled_estimate, pooled_high = pooled
             y = 6.05
             textbox(page, .58, y - .16, 3.4, .32, "Pooled", 12, True)
             page.shapes.add_connector(1, Inches(x_pos(pooled_low)), Inches(y), Inches(x_pos(pooled_high)), Inches(y)).line.color.rgb = navy
-            diamond = page.shapes.add_shape(MSO_SHAPE.DIAMOND, Inches(x_pos(result['pooled_analysis']) - .09), Inches(y - .09), Inches(.18), Inches(.18))
+            diamond = page.shapes.add_shape(MSO_SHAPE.DIAMOND, Inches(x_pos(pooled_estimate) - .09), Inches(y - .09), Inches(.18), Inches(.18))
             diamond.fill.solid()
             diamond.fill.fore_color.rgb = navy
             diamond.line.color.rgb = navy
@@ -401,7 +427,8 @@ def build_pptx(report: dict) -> bytes:
                 f"{_number(bounds[0])}                                      {_number(bounds[1])}", 10, False, gray)
         textbox(page, .58, 6.82, 12.2, .24,
                 f"{result['measure']} · {result['model']} · {result['ci_method']} · "
-                f"τ²={_number(result.get('tau2'))} ({result['effect_scale']} scale)", 9, False, gray)
+                f"τ²={_number(result.get('tau2'))} ({effect_scale_label(result['measure'])} analysis scale)",
+                9, False, gray)
         textbox(page, .58, 7.05, 12.2, .37,
                 "Selected result IDs: " + ", ".join(str(effect['result_id']) for effect in page_rows) +
                 ". Study sources and saved inputs follow; verify and cite original methods and reports.", 9, False, gray)

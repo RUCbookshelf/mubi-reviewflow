@@ -1,7 +1,7 @@
 # A2 统计模块调用契约盘点（统计模块基准测试用）
 
 - 仓库：`E:/mubi-reviewflow`，分支 main，HEAD `501e1f3`（feat: release 2.1.3 evidence workspaces and workflow fixes），只读盘点。
-- 验证解释器：`C:/Users/16073/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`（Python 3.11.15；scipy 1.17.1 / statsmodels 0.14.5 / pandas 2.3.3 / numpy 2.4.6）。
+- 验证解释器：`C:/Users/example/.codex/preview-data/reviewflow-2-1-1-venv/Scripts/python.exe`（Python 3.11.15；scipy 1.17.1 / statsmodels 0.14.5 / pandas 2.3.3 / numpy 2.4.6）。
 - 本文所有"最小可调用样例"均已用上述 venv 在 `E:/mubi-reviewflow` 目录下实际跑通，样例输出值附在各节。
 - 结论行号均为 `path:line`（相对仓库根）。
 

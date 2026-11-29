@@ -44,15 +44,17 @@ test('remembered tokens take precedence and switching storage clears stale token
   };
   const localStorage = storage();
   const sessionStorage = storage();
+  let offlineClears = 0;
+  const window = { RFOfflineReading: { clear: () => { offlineClears++; } } };
   const code = ['clearStoredToken', 'restoreToken', 'saveToken'].map(name => {
     const match = html.match(new RegExp(`function ${name}\\([^\\n]*?\\) \\{[\\s\\S]*?\\n\\}`));
     assert.ok(match, `Missing token storage function: ${name}`);
     return match[0];
   }).join('\n');
   const { restoreToken, saveToken, clearStoredToken } = runInNewContext(
-    "const TOKEN_KEY = 'rf_token'; let AUTH_TOKEN;\n" + code +
+    "const TOKEN_KEY = 'rf_token'; let AUTH_TOKEN, authExpiryNoticeToken;\n" + code +
       '\n({ restoreToken, saveToken, clearStoredToken })',
-    { localStorage, sessionStorage },
+    { localStorage, sessionStorage, window },
   );
 
   sessionStorage.setItem('rf_token', 'old-session');
@@ -62,10 +64,15 @@ test('remembered tokens take precedence and switching storage clears stale token
   saveToken('session-only');
   assert.equal(localStorage.getItem('rf_token'), null);
   assert.equal(restoreToken(), 'session-only');
+  assert.equal(offlineClears, 0);
 
   saveToken('persisted', true);
   assert.equal(sessionStorage.getItem('rf_token'), null);
   assert.equal(restoreToken(), 'persisted');
+  assert.equal(offlineClears, 1);
+
+  saveToken('persisted', true);
+  assert.equal(offlineClears, 1);
 
   sessionStorage.setItem('rf_token', 'other-session');
   clearStoredToken();

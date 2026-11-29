@@ -36,7 +36,7 @@ INDEX = FRONTEND / "index.html"
 NODE_CANDIDATES = [
     os.environ.get("RF214_NODE", ""),
     shutil.which("node") or "",
-    r"C:\Users\16073\AppData\Local\hermes\node\node.exe",
+    r"C:\Users\example\AppData\Local\hermes\node\node.exe",
 ]
 
 
@@ -404,8 +404,12 @@ await drain();
 const taskReq = pending('/api/tasks')[0];
 finish(taskReq, { task_id: 't1', name: '标题A' });
 await drain();
+const previewReq = pending('/protocol/impact-preview')[0];
+finish(previewReq, {added: [], deleted: [], changed: [], duplicate_text: [], base_version_id: 'v1'});
+await drain();
 const protoReq = pending('/protocol')[0];
 out.postedTitle = protoReq.opts.body.title;
+out.expectedVersion = protoReq.opts.body.expected_protocol_version;
 title.value = '标题B';
 title.dispatch('input', { bubbles: true });        // 保存期间继续编辑（formRevision++）
 await drain();
@@ -424,9 +428,38 @@ process.stdout.write('\n' + JSON.stringify(out));
 class TestLuna403ProtocolSaveSnapshot(unittest.TestCase):
     """LUNA4-03 钉子：在途编辑后，成功反馈必须附带“最新内容尚未保存”标记；发送体仍是提交快照。"""
 
+    def test_first_protocol_save_asserts_absence_seen_by_preview(self):
+        prefix = PROTOCOL_DRIVER.split("const previewReq = pending('/protocol/impact-preview')[0];")[0]
+        driver = prefix + """
+const previewReq = pending('/protocol/impact-preview')[0];
+finish(previewReq, {added: [], deleted: [], changed: [], duplicate_text: [], base_version_id: null});
+await drain();
+const protoReq = pending('/protocol')[0];
+process.stdout.write('\\n' + JSON.stringify({version: protoReq.opts.body.expected_protocol_version}));
+"""
+        out = _run_node_js(driver, FRONTEND)
+        self.assertEqual(out["version"], "")
+
+    def test_protocol_impact_cancel_does_not_save(self):
+        prefix = PROTOCOL_DRIVER.split("const previewReq = pending('/protocol/impact-preview')[0];")[0]
+        driver = prefix + """
+let shown = '';
+globalThis.RFConfirm = async message => { shown = message; return false; };
+const previewReq = pending('/protocol/impact-preview')[0];
+finish(previewReq, {added: [], deleted: [{kind: 'exclusion', text: 'Old clause'}],
+  changed: [], duplicate_text: [], base_version_id: 'v1', affected_decisions: null});
+await drain();
+process.stdout.write('\\n' + JSON.stringify({shown, saves: pending('/protocol').length}));
+"""
+        out = _run_node_js(driver, FRONTEND)
+        self.assertIn("Old clause", out["shown"])
+        self.assertIn("受影响的历史判定数量当前无法计算", out["shown"])
+        self.assertEqual(out["saves"], 0)
+
     def test_unsaved_marker_after_inflight_edit(self):
         out = _run_node_js(PROTOCOL_DRIVER, FRONTEND)
         self.assertEqual(out["postedTitle"], "标题A", "POST 体必须是提交时快照")
+        self.assertEqual(out["expectedVersion"], "v1", "保存必须绑定预览的协议版本")
         self.assertIn("方案已保存到任务 t1", out["statusAfter"])
         self.assertIn("保存期间表单又有修改，界面最新内容尚未保存。", out["statusAfter"],
                       "LUNA4-03：在途编辑未被披露，成功反馈与可见内容不一致：%r" % out["statusAfter"])
@@ -599,6 +632,7 @@ class TestB08N5DateWindowDisclosureBackend(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 EMAPPER_DRIVER = r"""
+globalThis.window = globalThis;
 __byId['rfLivingReviewPanel'] = new El('section');
 __docQ['.page[data-p="analysis"] .an-workspace'] = new El('div');
 loadModule('evidence_mapper.js');
@@ -878,10 +912,10 @@ class TestVersionTokenBump(unittest.TestCase):
     # protocol_designer.js 并按 MM5-01 纪律 bump 到 20261112-ui-polish——
     # 钉随正名（受保护可观察面=改动资产的令牌必须已 bump，非具体字符串）。
     ASSETS = {
-        "analysis_grade.js": "20261112-ui-polish",
-        "protocol_designer.js": "20261112-ui-polish",
-        "evidence_mapper.js": "20261030-r8fl5",
-        "import_export_workspace.js": "20261101-r10u2",
+        "analysis_grade.js": "20261128-merge",
+        "protocol_designer.js": "20261129-first-version",
+        "evidence_mapper.js": "20261128-merge",
+        "import_export_workspace.js": "20261126-irl-corrections-r2",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",
         "analysis_subgroup_random.js": "20261030-r8fl5",

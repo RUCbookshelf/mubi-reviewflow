@@ -400,15 +400,16 @@ function bootBanner(opts = {}) {
     setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 5)),
     clearTimeout: (h) => clearTimeout(h),
     MutationObserver: undefined,
-    AbortController: undefined,
+    AbortController: opts.AbortController,
     /* computed 桩：内联优先，其次元素上登记的 CSS 基线（模拟样式表值）。 */
     getComputedStyle: (el) => ({
       paddingTop: el.style.paddingTop || el._cssPaddingTop || '0px',
       position: el._cssPosition || 'static',
       top: el.style.top || el._cssTop || 'auto',
     }),
-    fetch: (url) => {
+    fetch: (url, init) => {
       health.push(url);
+      if (opts.fetch) return opts.fetch(url, init);
       if (opts.healthOk === false) return Promise.reject(new Error('down'));
       const status = opts.healthStatus === undefined ? 200 : opts.healthStatus;
       return Promise.resolve({ ok: status === 200, status });
@@ -574,6 +575,33 @@ test('DOM: a 404 from /api/health does not count as recovered (static-host false
   assert.ok(b.health.includes('/api/health'), '必须真的探测过');
   assert.ok(findByPred(n => n.id === 'rfOfflineSnapshotBanner'),
     '404 ≠ 后端可用（静态托管对任意路径都回 404），不得据此收起');
+});
+
+test('DOM: online event verifies the service before clearing the offline notice', async () => {
+  let status = 503;
+  const b = bootBanner({ fetch: () => Promise.resolve({ status }) });
+  b.fireMessageToBanner({ type: 'rf-offline-snapshot' });
+  await new Promise((r) => setTimeout(r, 10));
+  b.fireWindow('online');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(b.dom.findByPred(n => n.id === 'rfOfflineSnapshotBanner'));
+  status = 200;
+  b.fireWindow('online');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(b.dom.findByPred(n => n.id === 'rfOfflineSnapshotBanner'), null);
+});
+
+test('DOM: stalled health probe aborts the request', async () => {
+  let aborted = false;
+  class Controller {
+    constructor() { this.signal = {}; }
+    abort() { aborted = true; }
+  }
+  const b = bootBanner({ AbortController: Controller, fetch: () => new Promise(() => {}) });
+  b.fireMessageToBanner({ type: 'rf-offline-snapshot' });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(aborted, true);
+  assert.ok(b.dom.findByPred(n => n.id === 'rfOfflineSnapshotBanner'));
 });
 
 test('DOM: recovery clears the login note on both paths (no stale offline lie)', async () => {

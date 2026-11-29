@@ -45,7 +45,7 @@ FRONTEND = REPO / "custom_frontend"
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 pytestmark = pytest.mark.skipif(not os.path.exists(NODE), reason="node runtime not found")
 
@@ -217,9 +217,10 @@ class TestCustomReasonFullWidth:
 class TestReasonRowCollapse:
     def test_js_collapses_by_default_and_css_hides_the_three_controls(self):
         js = _mobile_js()
-        assert "rf-reason-collapsed" in js, "F38：折叠类必须由 mobile_concept.js 施加"
-        assert "if(!select.value)bar.classList.add('rf-reason-collapsed')" in js, (
-            "F38：无理由时默认折叠（已有理由/预填时不折叠）"
+        start = js.index("function reasonBar(")
+        setup = js[start:js.index("function revealReason(", start)]
+        assert "\n      bar.classList.add('rf-reason-collapsed');" in setup, (
+            "F38：新条目的理由行默认折叠，包括已预填理由的情况"
         )
         css = _mobile_rules()
         for selector in ("#excReason", "#excCustomReason", ".wf-custom-reason-row"):
@@ -241,10 +242,7 @@ class TestReasonRowCollapse:
         assert "revealReason()" in body, "F38：第一次点击必须先展开理由行"
 
     def test_keyboard_three_never_points_at_a_hidden_control(self):
-        """本轮实测发现的死路：折叠态下按实体键盘 3，F08 会提示「请先选择排除
-        理由」并 focus 理由控件——而该控件当时是 display:none。修复口径是在捕获
-        阶段先展开、**不拦截**事件，让 screenDecide 与 F08 照常执行。
-        破坏即红：删掉这段 keydown，浏览器钉子会抓到「提示 + 控件不可见」。"""
+        """按 3 先展开；已预填理由时须等第二次确认才提交。"""
         js = _mobile_js()
         block = re.search(
             r"/\* 同一两段式也覆盖实体键盘.*?\n  document\.addEventListener\('keydown',e=>\{(.*?)\n  \},true\);",
@@ -252,9 +250,12 @@ class TestReasonRowCollapse:
         )
         assert block, "F38：实体键盘的折叠态展开必须存在"
         body = block.group(1)
-        assert "revealReason()" in body, "F38：实体键盘按 3 必须先展开理由行"
-        assert "preventDefault" not in body and "stopPropagation" not in body, (
-            "F38：实体键盘路径不得吞掉事件（否则 F08 的文字说明与原有键盘流一起丢失）"
+        assert re.search(
+            r"if\s*\(revealReason\(\)&&select\.value\)\s*\{"
+            r"e\.preventDefault\(\);e\.stopImmediatePropagation\(\);select\.focus\(",
+            body,
+        ), (
+            "F38：第一次按 3 遇到预填理由时只展开并聚焦，空理由仍交给现有提示"
         )
         assert "'3'" in body, "F38：只处理 3 键"
 
@@ -431,7 +432,11 @@ class TestStopLabel:
 
     def test_container_height_unchanged_at_48px(self):
         css = _mobile_rules()
-        rule = re.search(r"#appMain \.rf-mobile-source \.rf-stop-summary\{([^}]*)\}", css)
+        rule = re.search(
+            r"#appMain :is\(\.rf-mobile-source,\s*\.rf-mobile-tools-training\) "
+            r"\.rf-stop-summary\{([^}]*)\}",
+            css,
+        )
         assert rule, "F43：停止按钮的移动端规则必须存在"
         body = rule.group(1)
         assert "min-height:48px" in body, "F43：加标签后按钮高度仍必须是 48px（命中区不缩）"

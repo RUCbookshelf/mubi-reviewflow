@@ -36,7 +36,7 @@ FRONTEND = REPO / "custom_frontend"
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 pytestmark = pytest.mark.skipif(not os.path.exists(NODE), reason="node runtime not found")
 
@@ -74,25 +74,21 @@ def _placeholders(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 # F24：动作移出决策行
 # ---------------------------------------------------------------------------
-class TestReasonSaveMovedOutOfDecisionRow:
-    def test_action_is_a_dropdown_item_not_a_row_button(self):
+class TestReasonSavePlacement:
+    def test_action_is_available_for_nonempty_custom_reasons(self):
         source = _read("workflow_controls.js")
-        assert "data-wf-save-reason" in source, "F24：存为常用理由必须是下拉里的特殊项"
-        assert "__save_reason__" in source, "F24：特殊项必须有自己的值，不能冒充理由取值"
-        assert "已存为常用理由" in source, "F24：写入后必须有可感知反馈"
-        # 破坏即红：把按钮塞回 select.parentElement（决策行）即命中此断言
-        assert "select.parentElement.append(b)" not in source, \
-            "F24：存为常用理由按钮不得再挂进决策行"
-        assert "Save as reusable reason" not in source, \
-            "F24：旧按钮文案应随按钮一并移除（动作改为下拉项）"
+        assert "select.querySelector('[data-wf-save-reason]')?.remove()" in source
+        assert "saveAction.hidden=select.value!=='__custom__'||!custom?.value.trim()" in source
+        assert "已存为常用理由" in source
 
-    def test_custom_reason_row_holds_input_only(self):
-        """自定义输入框仍住在 .wf-custom-reason-row（移动端整行布局契约），
-        但该行里不再有第二个子元素（按钮）。"""
+    def test_screening_custom_reason_places_save_icon_inside_field(self):
         source = _read("workflow_controls.js")
-        match = re.search(r"row\.append\(custom\)", source)
-        assert match, "F24：自定义输入框应单独进 .wf-custom-reason-row"
-        assert "row.append(custom,save)" not in source, "F24：行内不得再挂保存按钮"
+        styles = _read("screen_reader.css")
+        assert "customRow.append(custom)" in source
+        assert "saveAction.append(svg)" in source
+        assert "customRow.append(saveAction)" in source
+        assert "padding-inline-end:50px" in styles
+        assert "inset-inline-end:" in styles
 
 
 # ---------------------------------------------------------------------------

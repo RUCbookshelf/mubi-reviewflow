@@ -15,25 +15,32 @@ MIGRATION_VERSION = 3
 
 
 def migrate(path: Path) -> None:
-    with closing(workflow.connect(path)) as conn:
-        if workflow.has_table(conn, 'workflow_import_undo'):
-            return
-        backup = path.with_name(path.name + '.pre-import-undo-v3.bak')
-        # b15·F4-78：不能只看 exists()——0 字节/截断/写坏的残留 .bak 会被永久
-        # 当作有效备份而跳过真备份，迁移 DDL 照常执行。判据与 coding_evidence
-        # 的同族备份（b11·F3-17）一致：可读且含表才算可用，否则原子重写并校验。
-        if not _backup_is_usable(backup):
-            _write_backup_atomic(conn, backup)
-        with conn:
-            conn.execute('BEGIN IMMEDIATE')
-            conn.execute('''CREATE TABLE IF NOT EXISTS workflow_import_undo(
-                id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL,
-                actor_id TEXT NOT NULL, kind TEXT NOT NULL, subject_id TEXT NOT NULL,
-                before_json TEXT NOT NULL, after_json TEXT NOT NULL,
-                policy_version INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'available',
-                created_at TEXT NOT NULL)''')
-            conn.execute('INSERT OR IGNORE INTO workflow_migrations VALUES(?,?)',
-                         (MIGRATION_VERSION, imports.now()))
+    # S1 函数体站点收口（原 18/19 行：connect 写连接 + has_table）：坏库/不可读
+    # 抛 review_imports.StorageUnavailable（sqlite3.DatabaseError 子类）——链外
+    # 无其他调用方（仅 review_imports_api read_context:498 / mutate:589，均在链
+    # 内由其站点包译成 typed 503），子类关系保证既有 except 面零漂移。
+    try:
+        with closing(workflow.connect(path)) as conn:
+            if workflow.has_table(conn, 'workflow_import_undo'):
+                return
+            backup = path.with_name(path.name + '.pre-import-undo-v3.bak')
+            # b15·F4-78：不能只看 exists()——0 字节/截断/写坏的残留 .bak 会被永久
+            # 当作有效备份而跳过真备份，迁移 DDL 照常执行。判据与 coding_evidence
+            # 的同族备份（b11·F3-17）一致：可读且含表才算可用，否则原子重写并校验。
+            if not _backup_is_usable(backup):
+                _write_backup_atomic(conn, backup)
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                conn.execute('''CREATE TABLE IF NOT EXISTS workflow_import_undo(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL, kind TEXT NOT NULL, subject_id TEXT NOT NULL,
+                    before_json TEXT NOT NULL, after_json TEXT NOT NULL,
+                    policy_version INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'available',
+                    created_at TEXT NOT NULL)''')
+                conn.execute('INSERT OR IGNORE INTO workflow_migrations VALUES(?,?)',
+                             (MIGRATION_VERSION, imports.now()))
+    except sqlite3.DatabaseError as exc:
+        raise imports.StorageUnavailable('import review storage unavailable: %s' % exc) from exc
 
 
 def snapshot(conn, kind: str, subject: str) -> dict:
@@ -61,25 +68,20 @@ def snapshot(conn, kind: str, subject: str) -> dict:
     members_by_candidate: dict[str, list] = {}
     active_by_candidate: dict[str, list] = {}
     if candidate_ids:
-        for candidate_id, ref_id in conn.execute(
+        # Include active members because confirming a duplicate can fill blanks
+        # on an existing article. Fetch both types only for the selected candidates.
+        for candidate_id, ref_type, ref_id in conn.execute(
                 "".join((
-                    "SELECT candidate_id,ref_id FROM workflow_import_candidate_members ",
-                    "WHERE ref_type='record' AND candidate_id IN (",
+                    "SELECT candidate_id,ref_type,ref_id FROM workflow_import_candidate_members ",
+                    "WHERE ref_type IN ('record','active') AND candidate_id IN (",
                     ",".join('?' for _ in candidate_ids), ")",
                 )),
                 tuple(candidate_ids)):
-            members_by_candidate.setdefault(candidate_id, []).append(ref_id)
-        # 已入任务成员的文献行也必须进快照：确认重复的「只补空」会改写保留条目
-        # （B3），撤销必须能把该行题录还原（NULL/空串保真）。
-        for candidate_id, ref_id in conn.execute(
-                "SELECT candidate_id,ref_id FROM workflow_import_candidate_members "
-                "WHERE ref_type='active'"):
-            if candidate_id in candidate_ids:
-                active_by_candidate.setdefault(candidate_id, []).append(ref_id)
-        for candidate_id in members_by_candidate:
-            members_by_candidate[candidate_id].sort()
-        for candidate_id in active_by_candidate:
-            active_by_candidate[candidate_id].sort()
+            members = members_by_candidate if ref_type == 'record' else active_by_candidate
+            members.setdefault(candidate_id, []).append(ref_id)
+        for members in (members_by_candidate, active_by_candidate):
+            for refs in members.values():
+                refs.sort()
     part_ids = []
     for action in parts:
         part_kind, part_id = action['kind'], action['id']
@@ -306,6 +308,10 @@ def restore(conn, batch: str, actor: str) -> dict:
     for candidate in before.get('candidates') or []:
         conn.execute('UPDATE workflow_import_field_merges SET undone=1 '
                      'WHERE undone=0 AND candidate_id=?', (candidate['id'],))
+    # T1-G / D1-82 §4.3 收口点④bis：撤销字段合并也会改写 articles 的列，
+    # 同事务按新值刷新受影响报告的字段来源。
+    from coscreen import review_field_provenance as field_prov
+    field_prov.refresh_for_records(conn, [r['id'] for r in before['records']])
     conn.execute("UPDATE workflow_import_undo SET state='undone' WHERE id=?", (row['id'],))
     return {'undone': True, 'subject_id': row['subject_id'], 'kind': row['kind']}
 

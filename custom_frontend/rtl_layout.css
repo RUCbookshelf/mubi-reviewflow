@@ -1,0 +1,12 @@
+html[dir="rtl"] :is(input[type="email"], input[type="url"], pre, code, kbd) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+html[dir="rtl"] :is(.rf-reading-list-body, .rf-prisma-reconciliation, .rf-prisma-preflight, #rfAssignmentsBody) {
+  text-align: start;
+}
+
+html[dir="rtl"] :is(#rfAssignmentsBody, #rf-personal-catalog, .rf-prisma-preflight) {
+  overflow-wrap: anywhere;
+}

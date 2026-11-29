@@ -92,6 +92,21 @@ _RIS_TYPE_BY_ITEM_TYPE = {
     "webpage": "ELEC",
 }
 
+# Match the primary creator roles in Zotero's RIS translator.
+_RIS_PRIMARY_CREATOR_BY_TYPE = {
+    "artwork": "artist",
+    "audioRecording": "composer",
+    "computerProgram": "programmer",
+    "film": "director",
+    "interview": "interviewee",
+    "map": "cartographer",
+    "patent": "inventor",
+    "podcast": "podcaster",
+    "radioBroadcast": "director",
+    "tvBroadcast": "director",
+    "videoRecording": "director",
+}
+
 _YEAR_RE = re.compile(r"(1[5-9]\d\d|20\d\d)")
 _COLLECTION_KEY_RE = re.compile(r"[A-Za-z0-9]{1,32}")
 
@@ -351,7 +366,8 @@ def item_to_ris_lines(item: dict) -> list[str]:
     重导同一库沿用同一键，去重/更新语义与手工导出 RIS 完全一致。
     """
     data = item.get("data") if isinstance(item.get("data"), dict) else {}
-    lines = [f"TY  - {_RIS_TYPE_BY_ITEM_TYPE.get(str(data.get('itemType') or ''), 'GEN')}"]
+    item_type = str(data.get("itemType") or "")
+    lines = [f"TY  - {_RIS_TYPE_BY_ITEM_TYPE.get(item_type, 'GEN')}"]
     key = _one_line(item.get("key"))
     if key:
         lines.append(f"ID  - {key}")
@@ -360,10 +376,22 @@ def item_to_ris_lines(item: dict) -> list[str]:
         lines.append(f"T1  - {title}")
     creators = data.get("creators")
     if isinstance(creators, list):
+        creator_tags = {
+            "author": "AU",
+            _RIS_PRIMARY_CREATOR_BY_TYPE.get(item_type, "author"): "AU",
+            "editor": "A3" if item_type == "book" else "A2",
+            "seriesEditor": "A2" if item_type in {"book", "report"} else "A3",
+            "translator": "A4",
+            "bookAuthor": "C2",
+        }
         for creator in creators:
-            text = _creator_text(creator if isinstance(creator, dict) else {})
-            if text:
-                lines.append(f"AU  - {text}")
+            if not isinstance(creator, dict):
+                continue
+            role = creator.get("creatorType")
+            tag = creator_tags.get(role) if isinstance(role, str) and role else "AU"
+            text = _creator_text(creator)
+            if tag and text:
+                lines.append(f"{tag}  - {text}")
     journal = ""
     for field in ("publicationTitle", "proceedingsTitle", "bookTitle",
                   "seriesTitle", "reportTitle"):
@@ -531,6 +559,8 @@ def register_zotero_local_routes(app, require_user, task_lookup,
         """导入所选集合：条目合成 RIS 虚拟文件 → 受保护导入管线（去重/待审/
         确认/溯源全部复用）；写库只经 app.state.review_imports.upload()。"""
         _authorize(task_id, user)
+        # 使用与上传相同的写权限，先授权再读取本机文献。
+        await asyncio.to_thread(app.state.review_imports.authorize, task_id, user, screener)
         # 复审 R8#W1-2：集合键来自请求体，可能含孤立代理字符（"\\ud800" 是合法
         # JSON 转义）。它既会进 409 message，也会原样回显到响应体
         # （result["zotero"]["collections"][*]["key"]）——任一处序列化即 500。
@@ -546,20 +576,22 @@ def register_zotero_local_routes(app, require_user, task_lookup,
                     code="zotero_collection_not_found")
             selected: list[dict] = []
             seen: set[str] = set()
-            total = 0
+            total_rows = 0
             for collection_key in keys:
                 items = await asyncio.to_thread(
                     fetch_collection_items, collection_key)
-                fresh = [item for item in items if item["key"] not in seen]
-                seen.update(item["key"] for item in fresh)
-                total += len(fresh)
-                if total > MAX_ITEMS_PER_IMPORT:
+                seen.update(item["key"] for item in items)
+                # Keep each collection's membership for source attribution. The
+                # protected importer merges matching articles across files.
+                total_rows += len(items)
+                if total_rows > MAX_ITEMS_PER_IMPORT:
                     raise ZoteroLocalError(
-                        f"所选集合合计超过单次导入上限（{MAX_ITEMS_PER_IMPORT} 条），"
+                        f"所选集合的来源记录合计超过单次导入上限（{MAX_ITEMS_PER_IMPORT} 条，"
+                        "跨集合重复条目分别计数），"
                         "请分批导入。", code="zotero_too_many_items")
                 selected.append({"key": collection_key,
                                  "name": by_key[collection_key]["name"],
-                                 "items": fresh})
+                                 "items": items})
         except ZoteroLocalError as exc:
             raise _guide(exc) from None
         except HTTPException:
@@ -607,7 +639,7 @@ def register_zotero_local_routes(app, require_user, task_lookup,
             job_id=None, screener=screener)
         result["zotero"] = {
             "endpoint": BASE_URL,
-            "total_items": sum(len(entry["items"]) for entry in selected),
+            "total_items": len(seen),
             "collections": [{"key": entry["key"], "name": entry["name"],
                              "items": len(entry["items"])} for entry in selected],
         }

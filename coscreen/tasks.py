@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 import zipfile
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -99,6 +99,7 @@ __all__ = [
     "touch_task",
     "trash_root",
     "trash_ttl_days",
+    "update_task_metadata",
     "sweep_trash",
     "purge_task",
     "migrate_scan",
@@ -193,11 +194,18 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
     """原子写 JSON：同目录临时文件 + ``os.replace``（进程崩溃不留半截文件）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{uuid.uuid4().hex[:6]}")
-    tmp.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning("Unable to remove temporary JSON file %s", tmp, exc_info=True)
+        raise
 
 
 def _write_task_json(task_dir: Path, payload: dict) -> None:
@@ -261,7 +269,10 @@ def _info_from_json(task_dir: Path, raw: dict) -> TaskInfo:
 
 
 def list_tasks(
-    data_dir: str | Path = "data", include_archived: bool = False
+    data_dir: str | Path = "data",
+    include_archived: bool = False,
+    *,
+    task_read_guard: Callable[[Path], AbstractContextManager[None]] | None = None,
 ) -> list[TaskInfo]:
     """扫描注册表：目录清单 × task.json 合并。
 
@@ -274,8 +285,12 @@ def list_tasks(
     if not root.is_dir():
         return []
     infos: list[TaskInfo] = []
-    for task_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        raw = _read_task_json(task_dir)
+    guard = task_read_guard if task_read_guard is not None else nullcontext
+    for task_dir in sorted(root.iterdir()):
+        with guard(task_dir):
+            if not task_dir.is_dir():
+                continue
+            raw = _read_task_json(task_dir)
         if raw is None:
             continue  # 目录刚创建、还没有 task.json：跳过（create_task 的瞬态）
         if raw == {}:
@@ -354,6 +369,11 @@ def similar_task_names(
 # 注册表 CRUD
 # ---------------------------------------------------------------------------
 
+# Name checks and publication must be serialized across tasks in the backend process.
+_TASK_REGISTRY_LOCK = threading.Lock()
+_TASK_ID_ALLOCATION_ATTEMPTS = 16
+
+
 def create_task(
     name: str, description: str = "", data_dir: str | Path = "data"
 ) -> TaskInfo:
@@ -366,22 +386,42 @@ def create_task(
     clean = (name or "").strip()
     if not clean or not sanitize_component(clean, ""):
         raise ValueError("任务名不能为空。")
-    for info in list_tasks(data_dir, include_archived=True):
-        if info.display_name.strip() == clean:
-            raise ValueError(f"已有同名任务：{info.display_name}")
-    task_id = new_task_id(clean)
-    task_dir = tasks_root(data_dir) / task_id
-    task_dir.mkdir(parents=True, exist_ok=True)
-    info = TaskInfo(
-        task_id=task_id,
-        dir=task_dir,
-        display_name=clean,
-        description=(description or "").strip(),
-        created_at=_now_iso(),
-        last_used_at=_now_iso(),
-    )
-    _write_task_json(task_dir, _json_payload(info))
-    return info
+    clean_description = (description or "").strip()
+    with _TASK_REGISTRY_LOCK:
+        for other in list_tasks(data_dir, include_archived=True):
+            if other.display_name.strip() == clean:
+                raise ValueError(f"已有同名任务：{other.display_name}")
+
+        root = tasks_root(data_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        for _ in range(_TASK_ID_ALLOCATION_ATTEMPTS):
+            task_id = new_task_id(clean)
+            task_dir = root / task_id
+            try:
+                task_dir.mkdir()
+            except FileExistsError:
+                continue
+            break
+        else:
+            raise FileExistsError("Could not allocate a unique task directory")
+
+        try:
+            info = TaskInfo(
+                task_id=task_id,
+                dir=task_dir,
+                display_name=clean,
+                description=clean_description,
+                created_at=_now_iso(),
+                last_used_at=_now_iso(),
+            )
+            _write_task_json(task_dir, _json_payload(info))
+        except BaseException:
+            try:
+                task_dir.rmdir()
+            except OSError:
+                _LOG.warning("Unable to remove empty task directory %s", task_dir, exc_info=True)
+            raise
+        return info
 
 
 def _json_payload(info: TaskInfo) -> dict:
@@ -431,15 +471,38 @@ def _mutate_task(
 
 def rename_task(task_id: str, new_name: str, data_dir: str | Path = "data") -> TaskInfo:
     """重命名任务：只改 task.json 的 display_name（目录与 taskId 不变）。"""
-    clean = (new_name or "").strip()
-    if not clean:
+    return update_task_metadata(task_id, data_dir, name=new_name or "")
+
+
+def update_task_metadata(
+    task_id: str,
+    data_dir: str | Path = "data",
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    archived: bool | None = None,
+) -> TaskInfo:
+    """Apply the selected metadata fields in one atomic task.json replacement."""
+
+    def apply(info: TaskInfo) -> None:
+        if name is not None:
+            info.display_name = name
+        if description is not None:
+            info.description = description.strip()
+        if archived is not None:
+            info.archived = archived
+
+    if name is None:
+        return _mutate_task(task_id, data_dir, apply)
+
+    name = name.strip()
+    if not name:
         raise ValueError("任务名不能为空。")
-    for info in list_tasks(data_dir, include_archived=True):
-        if info.task_id != task_id and info.display_name.strip() == clean:
-            raise ValueError(f"已有同名任务：{info.display_name}")
-    return _mutate_task(
-        task_id, data_dir, lambda info: setattr(info, "display_name", clean)
-    )
+    with _TASK_REGISTRY_LOCK:
+        for other in list_tasks(data_dir, include_archived=True):
+            if other.task_id != task_id and other.display_name.strip() == name:
+                raise ValueError(f"已有同名任务：{other.display_name}")
+        return _mutate_task(task_id, data_dir, apply)
 
 
 def archive_task(
@@ -516,7 +579,8 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
     - **U5-P2**：本进程持锁（后端请求期任务锁）且规范名在途计数 >1 时同样
       拒绝——DELETE 请求自身占 1，>1 说明还有导入/分析等操作在跑。计数钩子
       由 ``register_inflight_counter`` 注册（custom_backend 中间件）；未注册
-      （CLI/测试直调）时保持旧行为（本进程持锁不算占用）。
+      （CLI/测试直调）时保持旧行为（本进程持锁不算占用）。锁文件暂不可读时，
+      仍可按当前进程登记的同一路径识别本进程持锁。
     """
     info = find_task(task_id, data_dir)
     if info is None:
@@ -531,7 +595,9 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
         raise ValueError(
             f"任务正被其他窗口使用（PID {holder.get('pid')}），请先关闭后再删除。"
         )
-    if holder and holder.get("pid") == os.getpid():
+    pid = os.getpid()
+    local_owner = holder.get("pid") if holder else _HELD_LOCKS.get(lock_path)
+    if local_owner == pid:
         inflight = 0
         if _inflight_requests is not None:
             try:  # 计数钩子异常不阻断删除（退回旧行为：仅本请求持锁）
@@ -542,7 +608,14 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
             raise ValueError("任务有操作进行中（导入/分析等），请等待完成后再删除。")
     dst = trash_root(data_dir) / f"{_now_iso().replace(':', '')}_{info.task_id}"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(info.dir), str(dst))
+    if os.path.lexists(dst):
+        raise FileExistsError("Recycle-bin entry already exists")
+    # Never fall back to copy-and-delete: an open file can leave a partial task.
+    os.rename(info.dir, dst)
+    if local_owner == pid:
+        # The request's lock moved with the task. Release it at its new path
+        # so a manually restored directory can be opened by this process.
+        release_task_lock(dst / lock_path.name)
     return dst
 
 
@@ -991,21 +1064,29 @@ def set_fulltext_path(db_path: str | Path, zotero_key: str, new_path: str) -> No
 
 
 def resolve_fulltext_raw(
-    raw: str, db_path: str | Path, data_dir: str | Path = "data"
+    raw: str, db_path: str | Path, data_dir: str | Path = "data", *,
+    allowed_roots: tuple[Path, ...] | None = None,
 ) -> Path | None:
     """把 fulltexts.path 的历史取值解析为真实文件路径（找不到返回 None）。
 
     历史行可能是 绝对路径、应用根相对（data/pdfs/x.pdf）或任务目录相对
     （pdfs/x.pdf）：按 应用根 CWD -> data_dir 父目录 -> 数据库父目录 的固定
-    顺序探测，返回第一个存在的候选；全部不存在时返回 None。
+    顺序探测，返回第一个存在的候选。运行中读取可通过 allowed_roots 将候选
+    限定在已解析的任务目录内，迁移仍可探测旧目录。
     """
     p = Path(raw)
-    if p.is_absolute():
+    if p.is_absolute() and allowed_roots is None:
         return p if p.is_file() else None
-    bases = (Path.cwd(), Path(data_dir).resolve().parent, Path(db_path).parent)
+    candidates = (p,) if p.is_absolute() else tuple(base / p for base in (
+        Path.cwd(), Path(data_dir).resolve().parent, Path(db_path).parent))
     seen: set[Path] = set()
-    for base in bases:
-        cand = (base / p).resolve()
+    for candidate in candidates:
+        try:
+            cand = candidate.resolve()
+            if allowed_roots is not None and not any(cand.is_relative_to(root) for root in allowed_roots):
+                continue
+        except (OSError, RuntimeError, ValueError):
+            continue
         if cand in seen:
             continue
         seen.add(cand)
@@ -1017,6 +1098,9 @@ def resolve_fulltext_raw(
 # ---------------------------------------------------------------------------
 # 迁移：平铺库扫描与整理
 # ---------------------------------------------------------------------------
+
+_MIGRATION_STATE_LOCK = threading.Lock()
+
 
 @dataclass
 class MigrationItem:
@@ -1343,14 +1427,15 @@ def apply_migration(
             _organize_pdfs(item, moved_db, info.dir, root, entry)
             touch_task(info.task_id, data_dir=root, throttle=0)
         results.append(entry)
-    state = _read_state(root)
-    known = _done_db_names(root)
-    ok_results = [e for e in results if e.get("ok")]
-    for entry in ok_results:
-        known.add(entry["db"])
-    merged = [e for e in state.get("items", []) if isinstance(e, dict)
-              and e.get("db") not in known]
-    state["items"] = merged + ok_results  # 只记成功项：失败项留给下次扫描重试
-    state["applied_at"] = _now_iso()
-    _write_state(root, state)
+    with _MIGRATION_STATE_LOCK:
+        state = _read_state(root)
+        registered = {
+            str(entry["db"]): entry for entry in state.get("items", [])
+            if isinstance(entry, dict) and entry.get("db")
+        }
+        # Failed items must remain eligible for a retry without erasing a prior success.
+        registered.update({entry["db"]: entry for entry in results if entry.get("ok")})
+        state["items"] = list(registered.values())
+        state["applied_at"] = _now_iso()
+        _write_state(root, state)
     return {"backup": backup, "results": results}

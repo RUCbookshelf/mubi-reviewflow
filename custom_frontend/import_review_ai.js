@@ -49,7 +49,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
   const fieldLabel=field=>T(fieldLabels[field]||'Field');
 
   function reference(batchId,item,pendingOnly=false){
-    if(!batchId||item.legacy)return null;
+    if(!batchId||item.legacy||item.kind==='identity_conflict')return null;
     if(item.members&&(!pendingOnly||['pending','undecided'].includes(item.status))){
       return {batch_id:batchId,kind:'duplicate_group',item_id:item.review_id};
     }

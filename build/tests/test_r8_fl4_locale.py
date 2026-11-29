@@ -38,7 +38,7 @@ FRONTEND = REPO / "custom_frontend"
 INDEX = FRONTEND / "index.html"
 
 NODE_CANDIDATES = (
-    r"C:\Users\16073\AppData\Local\hermes\node\node.exe",
+    r"C:\Users\example\AppData\Local\hermes\node\node.exe",
 )
 
 # ---------------------------------------------------------------- 词典键清单
@@ -198,6 +198,10 @@ function register(pairs, source) {
     const zh = entry[0], en = entry[1];
     const previous = dictionary.get(zh) || dictionary.get(en);
     const row = LANGS.map((_, i) => entry[i] || (previous ? previous[i] : undefined) || en);
+    if (entry.aliasOnly) {
+      for (const alias of entry.aliases || []) dictionary.set(alias, row);
+      continue;
+    }
     mark(zh, entry);
     if (source !== 'seed') { if (!regs.has(zh)) regs.set(zh, []); regs.get(zh).push(en); }
     for (const value of row) if (value) dictionary.set(value, row);

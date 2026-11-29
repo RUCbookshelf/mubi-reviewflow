@@ -139,23 +139,23 @@
     "Pending",
     "À faire",
     "Ожидается",
-    "Pendiente",
+    "Por completar",
     "未完了",
-    "Pendente",
+    "Por concluir",
     "Ausstehend",
-    "На чекању",
+    "За довршавање",
     "대기 중"
   ],
   [
     "已完成",
     "Complete",
-    "Terminé",
+    "Finalisé",
     "Выполнено",
     "Completado",
-    "完了",
-    "Concluído",
+    "完了済み",
+    "Já concluído",
     "Erledigt",
     "Завршено",
-    "완료"
+    "완료됨"
   ]
 ]);})();

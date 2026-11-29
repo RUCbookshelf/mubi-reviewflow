@@ -60,10 +60,10 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
    return !!catalog&&!catalog.hidden&&window.RFAnalysisWorkspace.currentRoute().page==='analysis'
      && !window.RFAnalysisWorkspace.currentRoute().tool;
  },null,{timeout:30000});
- /* 分析工作区的路由是异步落地的：applyRoute 只是发起，真正的 renderTool 可能在下一轮。
-     断言前先等目标方法在 currentRoute() 里生效，再等它的落地卡可见。 */
+ /* 通过工作区导航同步地址和分析视图。断言前确认目标方法与落地卡已经生效，
+     登录收尾重读地址时也能恢复到同一个方法。 */
  const routeTo=async(p,route,cardId)=>{
-  await p.evaluate(r=>window.RFAnalysisWorkspace.applyRoute(r,{history:false}),route);
+  await p.evaluate(r=>window.RFWorkspaceShell.navigate(r),route);
   if(route.tool)await p.waitForFunction(t=>window.RFAnalysisWorkspace.currentRoute().tool===t,route.tool,{timeout:15000});
   if(cardId)await p.waitForFunction(id=>{
     const card=document.getElementById(id);
@@ -111,6 +111,78 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await taskResponse.json();
  }
 
+ if(process.argv.includes('--help-event-ticket')){
+  await check('F19 换票期间可打开帮助，实际保存期间仍保护导航',async()=>{
+   const p=await page(token);
+   const ticketUrl=url+'/api/events/ticket';
+   const ticketRequest=req=>req.url()===ticketUrl&&req.method()==='POST';
+   let releaseTicket;
+   const ticketGate=new Promise(resolve=>{releaseTicket=resolve;});
+   let releaseSave=()=>{};
+   try{
+    await p.route(ticketUrl,async route=>{
+     if(ticketRequest(route.request()))await ticketGate;
+     await route.continue();
+    });
+    await Promise.all([
+     p.waitForRequest(ticketRequest),
+     p.goto(url+'/#workspace/home',{waitUntil:'domcontentloaded'}),
+    ]);
+    await ready(p);
+    // Place the fixture on screening before testing the help link's own guard.
+    await p.evaluate(()=>window.go('screen',{guarded:true}));
+    await p.waitForFunction(()=>S.page==='screen');
+    const openHelpEntry=async()=>{
+     const menu=p.locator('.page[data-p="screen"] details.rfl-reading');
+     if(!await menu.evaluate(node=>node.open))await menu.locator(':scope > summary').click();
+     return menu.locator('[data-rf-help-entry="screen"]');
+    };
+    const helpPage=p.locator('.page[data-p="help"]');
+    await (await openHelpEntry()).click();
+    await helpPage.waitFor({state:'visible',timeout:9000});
+    const ticket=p.waitForResponse(response=>ticketRequest(response.request()));
+    releaseTicket();
+    assert.ok((await ticket).ok(),'事件票据应由真实服务器签发');
+
+    await routeTo(p,{page:'screen'});
+    await p.waitForFunction(()=>S.page==='screen');
+    const entry=await openHelpEntry();
+    const savePath=await p.evaluate(()=>taskApi()+'/highlight/sets');
+    const saveUrl=url+savePath;
+    const saveRequest=req=>req.url()===saveUrl&&req.method()==='PUT';
+    const saveGate=new Promise(resolve=>{releaseSave=resolve;});
+    await p.route(saveUrl,async route=>{
+     if(saveRequest(route.request()))await saveGate;
+     await route.continue();
+    });
+    await Promise.all([
+     p.waitForRequest(saveRequest),
+     p.evaluate(path=>{
+      window.__rfHelpTestSave=api(path,{method:'PUT',body:{sets:[],active_set_id:null}});
+     },savePath),
+    ]);
+    const toastCount=await p.evaluate(()=>window.__rfToasts.length);
+    await entry.click();
+    await p.waitForFunction(count=>window.__rfToasts.slice(count)
+     .some(text=>text.includes('请等待当前保存或上传完成。')),toastCount,{timeout:9000});
+    assert.equal(await helpPage.isVisible(),false);
+    releaseSave();
+    const saved=await p.evaluate(()=>window.__rfHelpTestSave);
+    assert.deepEqual(saved?.sets,[],'关键词设置应由真实服务器保存');
+    await entry.click();
+    await helpPage.waitFor({state:'visible',timeout:9000});
+   }finally{
+    releaseTicket();
+    releaseSave();
+    await close(p);
+   }
+  });
+  assert.deepEqual(errors,[],'页面脚本错误：\n'+errors.join('\n'));
+  console.log(JSON.stringify({checks,errors:errors.length}));
+  await browser.close();
+  return;
+ }
+
  // ---------------------------------------------------------------- F11
  await check('F11 注册成功后告知“独立用户/下一步”，登录路径不误报',async()=>{
   const suffix=Date.now().toString().slice(-8);
@@ -152,7 +224,9 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   const p2=await page(token);
   await p2.goto(url+'/#workspace/analysis',{waitUntil:'domcontentloaded'});
   await ready(p2);
-  await p2.waitForTimeout(800);
+  // Authentication readiness precedes task loading and initial route application.
+  await p2.waitForFunction(()=>S.page==='analysis' && document.querySelector('section[data-p=analysis].on')?.getClientRects().length > 0, null, {timeout:30000});
+  assert.equal(await p2.evaluate(()=>location.hash),'#workspace/analysis','正常深链片段不得改变');
   assert.equal(await p2.evaluate(()=>[...document.querySelectorAll('.toast')].some(n=>n.textContent.includes('未识别的链接'))),false,'正常深链不得误报');
   assert.equal(await p2.evaluate(()=>S.page),'analysis');
   await close(p2);
@@ -287,8 +361,11 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await ready(p);
   await p.waitForFunction(()=>{
    const sheet=window.RFNavigationSheet,toggle=document.getElementById('rfSidebarToggle');
-   return !!sheet&&!!toggle&&toggle.getAttribute('aria-expanded')!==null;
-  },null,{timeout:15000});
+   const taskSelector=document.getElementById('taskSel');
+   return S.page==='home' && taskSelector && !taskSelector.disabled
+     && !!sheet && !!toggle && toggle.hasAttribute('aria-expanded');
+  },null,{timeout:30000});
+  await p.locator('#appMain section.page.on[data-p="home"]').waitFor({state:'visible'});
   /* 登录收尾的 go()/任务上下文落定还会各派发一次 workspace-changed，每次都会按
      「路由变了就收起」的规则关掉抽屉。等这些收尾事件停稳，再验证「导航才收起、
      不导航不收起」，否则对照组测到的是收尾事件而不是本条行为。 */

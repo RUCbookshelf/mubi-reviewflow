@@ -961,6 +961,190 @@ class EndpointPins(unittest.TestCase):
         fetch.assert_called_once_with("cursor[tiab]", "2024-05-05")
         self.assertEqual(response.json()["since_date"], "2024-05-05")
 
+    def test_check_now_pubmed_override_uses_its_own_date(self):
+        from unittest import mock
+
+        from custom_backend import living_review_plugin as lr_plugin
+
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        saved = self.client.post(
+            endpoint + "/save-search", headers=self.auth,
+            json={"database": "pubmed", "query_string": "original[tiab]",
+                  "last_run_date": "2024-05-05", "total_hits_last": 0})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        strategy = saved.json()["search_records"][0]
+        other = self.client.post(
+            endpoint + "/save-search", headers=self.auth,
+            json={"database": "pubmed", "query_string": "temporary[tiab]",
+                  "last_run_date": "2024-07-07", "total_hits_last": 3})
+        self.assertEqual(other.status_code, 200, other.text)
+        records = other.json()["search_records"]
+        selection = {"strategy_id": strategy["strategy_id"],
+                     "query_string": "temporary[tiab]"}
+
+        with mock.patch.object(lr_plugin, "fetch_pubmed_updates", return_value=[]) as fetch:
+            missing_date = self.client.post(
+                endpoint + "/check-now", headers=self.auth, json=selection)
+            self.assertEqual(missing_date.status_code, 400, missing_date.text)
+            fetch.assert_not_called()
+            checked = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "since_date": "2024-01-01"})
+        self.assertEqual(checked.status_code, 200, checked.text)
+        fetch.assert_called_once_with("temporary[tiab]", "2024-01-01")
+        self.assertIsNone(checked.json()["strategy_id"])
+        self.assertEqual(checked.json()["search_records"], records)
+
+        with mock.patch.object(lr_plugin, "fetch_pubmed_updates", return_value=[]) as fetch:
+            matched = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={"query_string": "temporary[tiab]"})
+        self.assertEqual(matched.status_code, 200, matched.text)
+        fetch.assert_called_once_with("temporary[tiab]", "2024-07-07")
+
+    def test_check_now_eric_override_keeps_the_saved_scan_offset(self):
+        from unittest import mock
+
+        from custom_backend import eric_incremental_api as eric_inc
+
+        original = 'title:("original")'
+        temporary = 'title:("temporary")'
+        strategy = self._create(database="eric", query_text=original, subscribe=True)
+        other = self._create(database="eric", query_text=temporary, subscribe=True)
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        selection = {"strategy_id": strategy["id"]}
+
+        def snapshot(query, *, start):
+            return {"source": "eric", "endpoint": eric_inc.eric.ERIC_API_URL,
+                    "query": query, "total_hits": 10, "scanned": 1,
+                    "start": start, "limit": 1, "unstable": 0, "truncated": True,
+                    "remaining_hits": 9 - start, "scan_next": start + 1,
+                    "records": []}
+
+        with mock.patch.object(eric_inc, "fetch_eric_incremental", side_effect=snapshot) as fetch:
+            first = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "query_string": f" {original} "})
+            self.assertEqual(first.status_code, 200, first.text)
+            override = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={**selection, "query_string": temporary})
+            self.assertEqual(override.status_code, 200, override.text)
+            preview = self.client.get(
+                endpoint + "/preview", headers=self.auth,
+                params={**selection, "query": temporary})
+            self.assertEqual(preview.status_code, 200, preview.text)
+            resumed = self.client.post(endpoint + "/check-now", headers=self.auth, json=selection)
+            self.assertEqual(resumed.status_code, 200, resumed.text)
+            matched = self.client.post(
+                endpoint + "/check-now", headers=self.auth,
+                json={"source": "eric", "query_string": temporary})
+            self.assertEqual(matched.status_code, 200, matched.text)
+
+        self.assertEqual(fetch.call_args_list, [
+            mock.call(original, start=0), mock.call(temporary, start=0),
+            mock.call(temporary, start=1), mock.call(original, start=1),
+            mock.call(temporary, start=0),
+        ])
+        self.assertIsNone(override.json()["strategy_id"])
+        self.assertIsNone(preview.json()["strategy_id"])
+        self.assertEqual(override.json()["search_records"], first.json()["search_records"])
+        self.assertEqual(matched.json()["strategy_id"], other["id"])
+
+    def _cursor_inflight_case(self, change):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest import mock
+        from custom_backend import living_review_plugin as plugin
+
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        original = "cursor-original[tiab]"
+        saved = self.client.post(endpoint + "/save-search", headers=self.auth,
+            json={"database": "pubmed", "query_string": original,
+                  "last_run_date": "2024-05-05", "total_hits_last": 7})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        sid = saved.json()["search_records"][0]["strategy_id"]
+        started, release = Event(), Event()
+        def fetch(query, since):
+            self.assertEqual((query, since), (original, "2024-05-05"))
+            started.set()
+            self.assertTrue(release.wait(15))
+            return [{"title": "Cursor result retained", "year": 2025,
+                     "zotero_key": "PMID-12345678"}]
+        def check():
+            return self.client.post(endpoint + "/check-now", headers=self.auth,
+                                    json={"strategy_id": sid})
+        with mock.patch.object(core, "_now", return_value="2026-01-01T00:00:00+00:00"):
+            with mock.patch.object(plugin, "fetch_pubmed_updates", side_effect=fetch):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(check)
+                    try:
+                        self.assertTrue(started.wait(15), "fetch did not start")
+                        if change in ("edit", "aba"):
+                            update = self.client.put(f"{self.base}/strategies/{sid}",
+                                headers=self.auth, json={"query_text": "broader[tiab]"})
+                            self.assertEqual(update.status_code, 200, update.text)
+                            self.assertEqual(update.json()["strategy"]["last_run_date"], "")
+                            self.assertIsNone(update.json()["strategy"]["hit_count"])
+                            self.assertEqual(update.json()["strategy"]["hit_source"], "")
+                            self.assertEqual(update.json()["strategy"]["hit_at"], "")
+                            if change == "aba":
+                                update = self.client.put(f"{self.base}/strategies/{sid}",
+                                    headers=self.auth, json={"query_text": original})
+                                self.assertEqual(update.status_code, 200, update.text)
+                        else:
+                            update = self.client.post(endpoint + "/save-search", headers=self.auth,
+                                json={"database": "pubmed", "query_string": original,
+                                      "last_run_date": "2024-06-06" if change == "new_date" else "2024-05-05",
+                                      "total_hits_last": 0})
+                            self.assertEqual(update.status_code, 200, update.text)
+                    finally:
+                        release.set()
+                    response = future.result(timeout=30)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertFalse(body["cursor_advanced"])
+        self.assertEqual(body["fetched"], 1)
+        self.assertIsNotNone(body["import"])
+        self.assertGreater(body["activated_new"] + body["pending_new"], 0)
+        self.assertEqual(body["history_entry"]["fetched"], 1)
+        current = next(row for row in body["search_records"] if row["strategy_id"] == sid)
+        expected_date = {"same_date": "2024-05-05", "new_date": "2024-06-06"}.get(change, "")
+        self.assertEqual(current["last_run_date"], expected_date)
+        self.assertIsNone(current["last_fetched_count"])
+        history = self.client.get(endpoint + "/history", headers=self.auth)
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertTrue(any(item["fetched"] == 1 for item in history.json()["history"]))
+
+    def test_pubmed_cursor_stale_after_query_edit_preserves_import(self):
+        self._cursor_inflight_case("edit")
+
+    def test_pubmed_cursor_stale_after_same_second_aba(self):
+        self._cursor_inflight_case("aba")
+
+    def test_pubmed_cursor_stale_after_same_date_manual_save(self):
+        self._cursor_inflight_case("same_date")
+
+    def test_pubmed_cursor_stale_after_new_date_manual_save(self):
+        self._cursor_inflight_case("new_date")
+
+    def test_pubmed_cursor_normal_check_and_explicit_retry(self):
+        from unittest import mock
+        from custom_backend import living_review_plugin as plugin
+        endpoint = f"/api/tasks/{self.task}/living-review"
+        saved = self.client.post(endpoint + "/save-search", headers=self.auth,
+            json={"database":"pubmed", "query_string":"normal[tiab]",
+                  "last_run_date":"2024-05-05", "total_hits_last":0})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        sid = saved.json()["search_records"][0]["strategy_id"]
+        with mock.patch.object(plugin, "fetch_pubmed_updates", return_value=[]):
+            for _ in range(2):
+                result = self.client.post(endpoint + "/check-now", headers=self.auth,
+                    json={"strategy_id":sid, "since_date":"2024-01-01"})
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertIs(result.json()["cursor_advanced"], True)
+                self.assertEqual(result.json()["search_records"][0]["last_fetched_count"], 0)
+
     def test_check_now_old_path_matches_pubmed_only(self):
         """R3-P2：同文本的 embase 条目不得抢占旧客户端的 PubMed 检查。"""
         from unittest import mock

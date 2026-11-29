@@ -114,27 +114,29 @@ const
   first; report whether the directory ended up free. The PowerShell body is
   written to a temp file so it needs no shell quoting; exit 0 = nothing
   running, 3 = still running. }
-function StopInstalledProcesses(const Root: String): Boolean;
+function StopInstalledProcesses(const Root, ExcludedExe: String): Boolean;
 var
   Script, ScriptFile: String;
   ResultCode: Integer;
 begin
   Script :=
-    '$d = $args[0]' + #13#10 +
+    '$d = $args[0]; $e = $args[1]' + #13#10 +
     'if (-not $d) { exit 0 }' + #13#10 +
     '$f = [IO.Path]::GetFullPath($d).TrimEnd([char]92) + [string][char]92' + #13#10 +
-    'function Live { $n = 0; foreach ($p in Get-Process) { try { if ($p.Path -and $p.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase)) { $n++ } } catch {} }; return $n }' + #13#10 +
+    'function Live { $n = 0; foreach ($p in Get-Process) { try { if ($p.Path -and $p.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase) -and -not [String]::Equals($p.Path, $e, [StringComparison]::OrdinalIgnoreCase)) { $n++ } } catch {} }; return $n }' + #13#10 +
     'if ((Live) -eq 0) { exit 0 }' + #13#10 +
-    'foreach ($p in Get-Process) { try { if ($p.Path -and $p.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase)) { $p.Kill() } } catch {} }' + #13#10 +
+    'foreach ($p in Get-Process) { try { if ($p.Path -and $p.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase) -and -not [String]::Equals($p.Path, $e, [StringComparison]::OrdinalIgnoreCase)) { $p.Kill() } } catch {} }' + #13#10 +
     'Start-Sleep -Seconds 2' + #13#10 +
     'if ((Live) -eq 0) { exit 0 }' + #13#10 +
     'exit 3';
   ScriptFile := ExpandConstant('{tmp}\rf_stop_instances.ps1');
-  SaveStringToFile(ScriptFile, Script, False);
-  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptFile + '" "' + Root + '"',
-    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Result := ResultCode = 0;
+  if not SaveStringToFile(ScriptFile, Script, False) then begin
+    Result := False;
+    exit;
+  end;
+  Result := Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptFile + '" "' + Root + '" "' + ExcludedExe + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
 { F1-30: retire the other engine's uninstall identity when this package takes
@@ -150,7 +152,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not StopInstalledProcesses(ExpandConstant('{app}')) then
+  if not StopInstalledProcesses(ExpandConstant('{app}'), '') then
     Result := '无法关闭正在运行的木笔ReviewFlow：请从任务管理器结束 ReviewFlow 后重试安装。';
 end;
 
@@ -169,7 +171,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then begin
-    if not StopInstalledProcesses(ExpandConstant('{app}')) then
+    if not StopInstalledProcesses(ExpandConstant('{app}'), ExpandConstant('{uninstallexe}')) then
       if MsgBox('无法关闭正在运行的木笔ReviewFlow，卸载可能留下残余文件。仍要继续吗？',
                 mbConfirmation, MB_YESNO) = IDNO then
         Abort;

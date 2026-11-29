@@ -424,7 +424,13 @@ def result_moderators(conn: sqlite3.Connection, result_ids: list[int]) -> list[d
 
 def save_analysis_run(conn: sqlite3.Connection, specification: dict,
                       input_snapshot: dict, result: dict, software_version: str) -> str:
-    """Persist one completed run; callers must supply the actual input snapshot."""
+    """Persist one completed run; callers must supply the actual input snapshot.
+
+    B3b-1（D1-44）：签名不变；同事务内把本次运行的报告/研究依赖写入
+    ``analysis_run_report_dependencies``（**跟着运行所在的库**）。表缺失（旧库
+    未迁移 17）→ 跳过，读路径按空集容忍。依赖是历史事实，之后研究图变更时由
+    ``review_corrections`` 跨库扫描命中并标 ``requires_review``（不改写本表）。
+    """
     run_id = str(uuid.uuid4())
     payload = [json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
                for value in (specification, input_snapshot, result)]
@@ -432,7 +438,70 @@ def save_analysis_run(conn: sqlite3.Connection, specification: dict,
         "INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)",
         (run_id, datetime.now(timezone.utc).isoformat(), *payload, software_version),
     )
+    _record_run_dependencies(conn, run_id, input_snapshot)
     return run_id
+
+
+def _record_run_dependencies(conn: sqlite3.Connection, run_id: str,
+                             input_snapshot: dict) -> None:
+    """从快照 ``effects[]`` 取 ``source_key``/``study_id``/``effect_version_id``
+    写依赖行（幂等；表缺失=旧库 → 跳过）。
+
+    各 run 类型的 ``effects[].source_key`` 键名一致（综合/dependent GLS/
+    multilevel REML/RoB v2 同形）；没有 ``effects`` 数组的运行自然无行。
+    """
+    try:
+        present = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='analysis_run_report_dependencies'").fetchone()
+    except sqlite3.Error:
+        return
+    if present is None:
+        return
+    effects = input_snapshot.get("effects") if isinstance(input_snapshot, dict) else None
+    if not isinstance(effects, list):
+        return
+    for effect in effects:
+        if not isinstance(effect, dict):
+            continue
+        report_id = effect.get("source_key")
+        if not report_id:
+            continue
+        conn.execute(
+            "INSERT OR IGNORE INTO analysis_run_report_dependencies("
+            "run_id,report_id,study_id,evidence_version) VALUES(?,?,?,?)",
+            (run_id, str(report_id), str(effect.get("study_id") or ""),
+             effect.get("effect_version_id")))
+
+
+def list_analysis_runs(conn: sqlite3.Connection, limit: int, before: int | None) -> dict:
+    """Browse the append-only run table without loading frozen inputs and results."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_runs'"
+    ).fetchone() is None:
+        return {"runs": [], "next_before": None}
+    if before is None:
+        rows = conn.execute(
+            "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+            "ORDER BY rowid DESC LIMIT ?", (limit + 1,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+            "WHERE rowid < ? ORDER BY rowid DESC LIMIT ?", (before, limit + 1),
+        ).fetchall()
+    runs = []
+    for _, run_id, created_at, raw_spec in rows[:limit]:
+        try:
+            spec = json.loads(raw_spec)
+        except (TypeError, ValueError, RecursionError):
+            spec = None
+        fields = ("comparison", "outcome", "timepoint", "model", "model_scope", "analysis_type")
+        summary = {name: spec[name] for name in fields
+                   if isinstance(spec, dict) and isinstance(spec.get(name), str)}
+        runs.append({"run_id": run_id, "created_at": created_at, "analysis": summary,
+                     **_run_review_status(conn, run_id)})
+    return {"runs": runs, "next_before": rows[limit - 1][0] if len(rows) > limit else None}
 
 
 def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
@@ -459,11 +528,43 @@ def load_analysis_run(conn: sqlite3.Connection, run_id: str) -> dict | None:
         record["load_error"] = (
             "stored analysis run has unparsable JSON in: " + ", ".join(unreadable)
         )
+    record.update(_run_review_status(conn, run_id))
     return record
 
 
+def _run_review_status(conn: sqlite3.Connection, run_id: str) -> dict:
+    """运行复核状态（B3b-1 附加字段）。
+
+    状态表缺失 → ``current``（旧库无该语义，如实按「无待复核」读，不 500）；
+    表在但无行 → ``current``；有行 → 原样给状态与原因/时间。读取障碍
+    （坏库/锁）→ 不阻断运行读取：退回 ``current`` 但带 ``review_status_unknown``
+    标记，让调用方知道「未知」而非「确认有效」。
+    """
+    try:
+        present = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='analysis_run_review_status'").fetchone()
+        if present is None:
+            return {"review_status": "current", "review_reason": "",
+                    "review_marked_at": ""}
+        row = conn.execute(
+            "SELECT status,reason,marked_at FROM analysis_run_review_status "
+            "WHERE run_id=?", (run_id,)).fetchone()
+    except sqlite3.Error:
+        return {"review_status": "current", "review_reason": "",
+                "review_marked_at": "", "review_status_unknown": True}
+    if row is None:
+        return {"review_status": "current", "review_reason": "",
+                "review_marked_at": ""}
+    return {"review_status": row[0] or "current", "review_reason": row[1] or "",
+            "review_marked_at": row[2] or ""}
+
+
 def create_synthesis_run(db_path, specification: dict, project_id: str,
-                         coding_freeze: dict | None = None) -> dict:
+                         coding_freeze: dict | None = None, *,
+                         relation_index: dict | None = None,
+                         sample_scopes: dict | None = None,
+                         owner_db=None, source_revision: int | None = None) -> dict:
     """Fit from one locked, exact selection and persist the fitted result."""
     from contextlib import closing
 
@@ -481,8 +582,8 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
         ci_method not in {"normal", "hksj"} or
         (model == "fixed" and ci_method == "hksj")):
         raise ValueError("unsupported measure or model")
-    with closing(db._connect(db_path)) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
+    from coscreen.analysis_review_pending import run_connection
+    with run_connection(db_path, owner_db, source_revision) as conn:
         raw = conn.execute(
             "SELECT result_id,study_id,comparison,outcome,timepoint,measure,estimate,se,source_key,"
             "input_json,entry_method,selected,source_locator FROM review_effects "
@@ -520,6 +621,19 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
             [row["result_id"] for row in rows],
         ).fetchall()
         review_analysis._reject_shared_recorded_design(recorded_designs)
+        # D1-49：标准独立综合输入守卫——与 selected_effects 读路径共用同一
+        # 判据函数（读写一致）。已确认共享关系跨研究 → DependentSynthesisInputs
+        # （HTTP 层译结构化 409）；私有建议只记 warn；无关系行为不变。
+        # D1-59：HTTP 层传属主库的关系索引（关系裁决一律存属主库，与效应/
+        # 运行存放在哪个筛选员库无关）；不传时沿用「从传入连接算」的旧行为。
+        relations = (relation_index if relation_index is not None
+                     else review_analysis.report_relation_index(conn))
+        # B3b-2 (a)：样本范围声明同为属主库事实，读写同判据。
+        scopes = (sample_scopes if sample_scopes is not None
+                  else relations.get('sample_scopes')
+                  or review_analysis.sample_scope_index(conn))
+        selection_issues = review_analysis.check_dependent_selected_inputs(
+            relations, rows, scopes)
         versions = effect_versions(conn, [row["result_id"] for row in rows])
         article_fields = ("zotero_key", "title", "authors", "journal", "year", "doi", "url")
         source_articles = {}
@@ -553,14 +667,67 @@ def create_synthesis_run(db_path, specification: dict, project_id: str,
                     "algorithm_version": "legacy_inverse_variance_v1",
                     "result_selection": "selected_exact_stratum", "exclusion_rules": [],
                     "random_seed": None}
+        # D1-48：快照如实标出「选中却未给理由」的效应（附加字段，不阻止运行；
+        # 理由必填留给新前端，见 review_analysis 旁表说明）。
+        reasons = review_analysis.selection_reasons(conn)
+        selection_gaps = sorted(row["result_id"] for row in rows
+                                if row["result_id"] not in reasons)
         snapshot = {"effects": versions, "source_articles": source_articles,
                     "n_effects": len(versions),
                     "n_studies": len(groups), "n_clusters": n_clusters,
                     "cluster_assumption": cluster_assumption,
-                    "coding_freeze": coding_freeze}
+                    "coding_freeze": coding_freeze,
+                    "selection_gaps": selection_gaps,
+                    "issues": selection_issues}
         attach_method_sources(result, snapshot, synthesis_method_source_ids(model, ci_method))
+        # D1-67②：哈希键集合与基线完全一致——``selection_gaps``（升序）与
+        # ``issues`` 是提示性附加字段，不进哈希体；同输入必须得到与改动前
+        # 相同的摘要（任务 2 复算导出以它为 snapshot_hash 做跨版本比对）。
+        hash_body = {key: value for key, value in snapshot.items()
+                     if key not in ("selection_gaps", "issues")}
         snapshot["data_sha256"] = hashlib.sha256(json.dumps(
-            snapshot, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+            hash_body, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")).hexdigest()
+        if source_revision is not None:
+            snapshot['source_catalog_revision'] = source_revision
         run_id = save_analysis_run(conn, run_spec, snapshot, result, __version__)
     return {"run_id": run_id, "specification": run_spec,
             "input_snapshot": snapshot, "result": result}
+
+
+def list_complex_run_inputs(conn: sqlite3.Connection, comparison: str, measure: str) -> list[dict]:
+    """Expose the exact selected rows and the current design in one read snapshot."""
+    rows = conn.execute(
+        """SELECT e.result_id, e.study_id, e.outcome, e.timepoint, e.source_key,
+                  e.estimate, e.se, v.effect_version_id, v.revision,
+                  d.cluster_id, d.sample_id, d.structure_note, d.revision
+           FROM review_effects e
+           LEFT JOIN review_effect_versions v ON v.effect_version_id=(
+               SELECT latest.effect_version_id FROM review_effect_versions latest
+               WHERE latest.result_id=e.result_id ORDER BY latest.revision DESC LIMIT 1
+           ) AND v.selected=e.selected AND v.study_id=e.study_id
+             AND v.comparison=e.comparison AND v.outcome=e.outcome
+             AND v.timepoint=e.timepoint AND v.measure=e.measure
+             AND v.source_key=e.source_key AND v.estimate=e.estimate AND v.se=e.se
+             AND v.input_json=e.input_json AND v.entry_method=e.entry_method
+             AND v.source_locator=e.source_locator
+           LEFT JOIN review_effect_design d ON d.result_id=e.result_id
+           WHERE e.selected=1 AND e.comparison=? AND e.measure=?
+           ORDER BY e.study_id,e.outcome,e.timepoint,e.result_id""",
+        (comparison, measure),
+    ).fetchall()
+    fields = ("result_id", "study_id", "outcome", "timepoint", "source_key",
+              "estimate", "se", "effect_version_id", "effect_revision")
+    design_fields = ("cluster_id", "sample_id", "structure_note", "revision")
+    return [dict(zip(fields, row[:9]), design=dict(zip(design_fields, row[9:]))
+                 if row[12] is not None else None) for row in rows]
+
+
+def require_run_design_revisions(designs: list[dict], expected: object) -> None:
+    """Keep the run tied to the declarations the user reviewed at submission."""
+    if expected is None:
+        return  # Existing API callers may omit optimistic locking.
+    revisions = {str(design["result_id"]): design["revision"] for design in designs}
+    if (not isinstance(expected, dict) or any(type(value) is not int for value in expected.values())
+            or expected != revisions):
+        from coscreen.dependent_effects import KernelError
+        raise KernelError("effect_design_conflict", "effect design revisions changed")

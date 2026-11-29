@@ -571,7 +571,7 @@ class SofPins(W7TablesBase):
         row = self._sof_row(rows)
         self.assertIn("1/2 项研究", row["研究局限性"])
         tail = "\n".join(",".join(r) for r in rows)
-        self.assertIn("1/2 项研究无评价记录", tail)
+        self.assertIn("1/2 项研究没有可用于汇总的来源评价", tail)
 
     def test_publication_bias_small_sample_signal_is_documented(self):
         """n<10 时既有建议器仍返回「无降级」+ ``insufficient_studies_no_auto_downgrade``
@@ -693,6 +693,16 @@ class ConsensusPermissionPins(W7TablesBase):
             json={"user_id": self.member["id"], "role": "reconciler"},
             headers=self.auth)
         self.assertEqual(response.status_code, 201, response.text)
+        # 2.1.6 语义：访问角色升级 + 属主显式单选业务角色为仲裁者两步——
+        # 只补授权不改单选时成员同时持有编码者与仲裁者授权，团队流守卫
+        # 409 team.role.conflict；consensus:write 判定以业务角色单选为准
+        # （未配置=409 team.role.unconfigured）。
+        from coscreen import task_collaboration as _collab
+        _collab.set_business_role(
+            _collab.shared_store_path(self.info.dir),
+            actor_user_id=self.owner["id"],
+            user_id=self.member["id"],
+            business_role="reconciler", task_id=self.task)
 
     def _member_sof(self, *, detail=0, **body):
         payload = {"format": "csv"}
@@ -794,16 +804,7 @@ class ConsensusPermissionPins(W7TablesBase):
 
 
 class ConsensusGateInjectionPins(W7TablesBase):
-    """2.1.5 收尾清债 C1：``_consensus_gate`` 必须用**注册期注入**的宿主判定
-    函数（``register_tables_routes(..., arbitration_store=...)``），请求期
-    ``from custom_backend.main import _arbitration_store`` 仅作为未注入
-    （``None``）时的兜底。
-
-    背景：旧实现只能在请求期从宿主模块取函数对象（注册区当时冻结）；现在
-    注册区已解冻，注入是显式依赖、可被测试替换，兜底 import 只服务独立
-    注册（未传参）的调用方。若实现退回「永远请求期导入」，钉 1 必红；
-    若注入参数被移除（兜底 import 也删掉），钉 2/钉 3 必红。
-    """
+    """表格裁决使用注册方提供的独立读写回调。"""
 
     PREFIX = "w7inj"
 
@@ -814,13 +815,16 @@ class ConsensusGateInjectionPins(W7TablesBase):
     def test_sof_gate_uses_registration_time_injection_not_request_time_import(self):
         """钉 1（先红）：端点侧必须吃注册期注入的函数对象。
 
-        打桩 ``custom_backend.main._arbitration_store``：若 tables 仍在请求期
+        打桩宿主的读、写仲裁闸门：若 tables 仍在请求期
         ``import`` 取该属性，成员的 rob_tool SoF 会撞桩（AssertionError →
         500）；注入路径捕获的是注册时的原函数对象，桩不可见 → 正常结构化
         403 ``tables_rob_requires_consensus``。
         """
         self._seed()  # 权限闸在校验工具/读库之前：无成员库也能到闸
-        with mock.patch("custom_backend.main._arbitration_store", self._boom):
+        with (
+            mock.patch("custom_backend.main._arbitration_read_store", self._boom),
+            mock.patch("custom_backend.main._arbitration_store", self._boom),
+        ):
             response = self.client.post(
                 self.sof, json={"format": "csv", "rob_tool": TOOL},
                 headers=self.member_auth)
@@ -846,17 +850,18 @@ class ConsensusGateInjectionPins(W7TablesBase):
         self.assertEqual(body["error_code"], "tables_rob_requires_consensus")
         self.assertEqual(body["message_key"], "tables.rob_requires_consensus")
 
-    def test_none_argument_falls_back_to_request_time_import(self):
-        """钉 3：``arbitration_store=None``（未注入）保留请求期导入兜底。"""
-        calls = []
-
-        def recorder(task_id, user):
-            calls.append((task_id, user))
-            return Path("sentinel-store.db")
-
-        with mock.patch("custom_backend.main._arbitration_store", recorder):
-            _consensus_gate(self.task, self.member)  # 不注入
-        self.assertEqual(calls, [(self.task, self.member)])
+    def test_missing_gate_rejects_operation_without_using_the_other_gate(self):
+        for read in (False, True):
+            with self.subTest(read=read):
+                with self.assertRaises(HTTPException) as caught:
+                    _consensus_gate(
+                        self.task, self.member,
+                        arbitration_store=self._boom if read else None,
+                        arbitration_read_store=None if read else self._boom,
+                        read=read,
+                    )
+                self.assertEqual(caught.exception.status_code, 403)
+                self.assertEqual(caught.exception.detail["error_code"], "tables_rob_requires_consensus")
 
 
 # ---------------------------------------------------------------------------

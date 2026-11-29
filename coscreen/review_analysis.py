@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 import sys
 from collections import Counter
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from coscreen.db import _add_column_if_missing, _connect
+from coscreen import review_report_links as link_mod
 from coscreen.measure_registry import MEASURE_REGISTRY
 from coscreen.pool_compatibility import NON_DIRECTIONAL_MEASURES, require_compatible_effects
 
@@ -38,6 +40,12 @@ MEASURES = RATIOS | {"RD", "MD", "SMD", "FISHER_Z", "LOG_ROM", "PAIRED_OR", "PAI
 # w²（以及 Σw²）超出 float64 上限。此域由 save_effect 的合法小 se（<~2.7e-78）
 # 触发，字面 c=Σw−Σw²/Σw 会因 Σw²=inf 而变负，τ² 被静默钳 0。
 _W_SQUARE_OVERFLOW_LIMIT = math.sqrt(sys.float_info.max)
+# Below this SD, its square loses normal float precision before pooling.
+_SD_SQUARE_UNDERFLOW_LIMIT = math.sqrt(sys.float_info.min)
+
+#: 未显式给 ``links`` 元数据时的关系默认值（与旧布局读路径一致）。
+_DEFAULT_LINK_DETAILS = (link_mod.DEFAULT_ROLE, link_mod.DEFAULT_LOCATOR,
+                         link_mod.DEFAULT_BASIS)
 
 
 def binary_effect(events_t: int, total_t: int, events_c: int, total_c: int, measure: str) -> dict:
@@ -77,12 +85,10 @@ def continuous_effect(n_t: int, mean_t: float, sd_t: float,
        any(not math.isfinite(x) for x in (mean_t, sd_t, mean_c, sd_c)) or min(sd_t, sd_c) < 0:
         raise ValueError("each arm needs n >= 2, finite mean and nonnegative SD")
     diff = mean_t-mean_c
-    # b14·F4-100：:91 的门只做 isfinite，合法有限但极大的臂级 SD（IPD 的
-    # ±1.5e308 参与者值经 stdev 得 1.73e308）在下面的 ``sd_t**2`` 处抛
-    # OverflowError(34)（CPython 的幂运算先抛错，``x*x`` 才是 inf）。该异常
-    # 不在端点 ``except ValueError`` 覆盖内 → HTTP 500。算式逐字保留（正常
-    # 输入的估计与 SE 逐位不变），只在外面把溢出翻译成同一条 ValueError 契约；
-    # 乘法路径溢出成 inf 的中间量由随后的有限性判定接住。
+    # Keep the established arithmetic in the ordinary range. SMD is invariant
+    # to measurement units: overflowing an intermediate pooled variance must
+    # not turn a nonzero difference into a zero effect (diff / inf).
+    pooled_sd = None
     try:
         if measure == "MD":
             estimate, variance = diff, sd_t**2/n_t + sd_c**2/n_c
@@ -90,15 +96,48 @@ def continuous_effect(n_t: int, mean_t: float, sd_t: float,
             total = n_t+n_c
             df = total-2
             pooled_sd = math.sqrt(((n_t-1)*sd_t**2+(n_c-1)*sd_c**2)/df)
-            if pooled_sd == 0:
+            if pooled_sd == 0 and max(sd_t, sd_c) == 0:
                 raise ValueError("SMD needs a positive pooled SD")
             correction = 1-3/(4*df-1)
-            d = diff/pooled_sd
+            d = diff/pooled_sd if pooled_sd else math.nan
             estimate = correction*d
             variance = correction**2 * (total/(n_t*n_c) + d**2/(2*total))
-    except OverflowError as exc:
-        raise ValueError("arm summaries are too large to represent: the sampling variance "
-                         "exceeds the finite range") from exc
+    except OverflowError:
+        estimate, variance = math.nan, math.nan
+    if measure == "SMD" and (not math.isfinite(estimate) or not math.isfinite(variance)
+                              or pooled_sd is None or not math.isfinite(pooled_sd)
+                              or pooled_sd == 0
+                              or (sd_t < _SD_SQUARE_UNDERFLOW_LIMIT
+                                  and sd_c < _SD_SQUARE_UNDERFLOW_LIMIT)):
+        # Scale only in the exceptional range; the dimensionless pooled SD
+        # stays in [0, 1], even if squaring the original SD over/underflows.
+        sd_scale = max(sd_t, sd_c)
+        if sd_scale == 0:
+            raise ValueError("SMD needs a positive pooled SD")
+        total = n_t + n_c
+        df = total - 2
+        correction = 1 - 3 / (4 * df - 1)
+        scaled_pool = math.hypot((sd_t / sd_scale) * math.sqrt((n_t - 1) / df),
+                                 (sd_c / sd_scale) * math.sqrt((n_c - 1) / df))
+        if math.isfinite(diff):
+            scaled_diff = diff / sd_scale
+            # Divide first when representable (including subnormal units).
+            # If d would overflow, multiplying by J first may still recover
+            # a representable g. J is at most 1, so no new overflow occurs.
+            corrected_diff = (correction * scaled_diff if math.isfinite(scaled_diff)
+                              else (correction * diff) / sd_scale)
+        else:
+            corrected_diff = ((correction * mean_t) / sd_scale
+                              - (correction * mean_c) / sd_scale)
+        estimate = corrected_diff / scaled_pool
+        se = math.hypot(correction * math.sqrt(total / (n_t * n_c)),
+                        estimate / math.sqrt(2 * total))
+        if not math.isfinite(estimate) or not math.isfinite(se) or se <= 0:
+            raise ValueError("arm summaries are outside the finite effect/SE range")
+        return {"measure": measure, "estimate": estimate, "se": se, "se_scale": "natural"}
+    if measure == "MD" and (not math.isfinite(estimate) or not math.isfinite(variance)):
+        raise ValueError("arm summaries are too large to represent: the effect or sampling "
+                         "variance exceeds the finite range")
     if variance <= 0:
         raise ValueError("zero sampling variance: this result needs a different method")
     return {"measure": measure, "estimate": estimate, "se": math.sqrt(variance), "se_scale": "natural"}
@@ -110,89 +149,203 @@ def _linked(conn, study_id: str, source_key: str) -> None:
         raise ValueError("source report must be linked to this study")
 
 
-def save_study(db: DbPath, study_id: str, label: str, reports: list[str]) -> None:
+def save_study(db: DbPath, study_id: str, label: str, reports: list[str], *,
+               links: list[dict] | None = None) -> None:
+    """全量保存一项研究的关系（报告不在 ``reports``/``links`` 即从本研究移除）。
+
+    ``links`` 为可选的逐关系元数据 ``{report_id, role, locator, basis}``；
+    未列出的报告按旧默认值（``role='primary'``、空 locator/basis）。一份报告
+    可以同时挂多项研究；从本研究移除只删 ``(study_id, zotero_key)`` 这一对，
+    不影响它在其他研究下的关系。
+    """
     study_id, label = study_id.strip(), label.strip()
     if not study_id or not label or not reports:
         raise ValueError("study id, label and at least one report are required")
     if len(set(reports)) != len(reports):
         raise ValueError("duplicate report key")
-    with closing(_connect(db)) as conn, conn:
-        for key in reports:
-            row = conn.execute("SELECT study_id FROM review_reports WHERE zotero_key=?", (key,)).fetchone()
-            if row and row[0] != study_id:
-                raise ValueError(f"report {key} already linked to another study")
-            article = conn.execute("SELECT is_duplicate_of FROM articles WHERE zotero_key=?", (key,)).fetchone()
-            if article is None or article[0] is not None:
-                raise ValueError(f"report {key} is missing or marked as duplicate")
-        old_keys = {row[0] for row in conn.execute(
-            "SELECT zotero_key FROM review_reports WHERE study_id=?", (study_id,))}
-        removed = old_keys - set(reports)
-        source_tables = ["review_effects", "review_rob", "review_dta_results",
-                         "review_qual_findings", "review_dose_curves"]
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_binary_arms'").fetchone():
-            source_tables.append("review_binary_arms")
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_network_studies'").fetchone():
-            source_tables.append("review_network_studies")
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_single_group_counts'").fetchone():
-            source_tables.append("review_single_group_counts")
-        for key in removed:
-            # 表名来自模块内固定枚举 → 逐条字面量选择（标识符不拼接）。
-            uses_result = False
-            for table in source_tables:
-                if table == "review_effects":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_effects WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_rob":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_rob WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_dta_results":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_dta_results WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_qual_findings":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_qual_findings WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_dose_curves":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_dose_curves WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_binary_arms":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_binary_arms WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_network_studies":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_network_studies WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                elif table == "review_single_group_counts":
-                    hit = conn.execute(
-                        "SELECT 1 FROM review_single_group_counts WHERE study_id=? AND source_key=? LIMIT 1",
-                        (study_id, key)).fetchone()
-                else:
-                    hit = None
-                if hit is not None:
-                    uses_result = True
-                    break
-            if uses_result:
-                raise ValueError(f"report {key} is used by an analysis result; update that source first")
-        conn.execute("INSERT INTO review_studies(id,label) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
-                     (study_id, label))
-        for key in removed:
-            conn.execute("DELETE FROM review_reports WHERE zotero_key=?", (key,))
-        for key in reports:
-            conn.execute("INSERT INTO review_reports(zotero_key,study_id) VALUES (?,?) ON CONFLICT(zotero_key) DO NOTHING",
-                         (key, study_id))
-
-
-def list_studies(db: DbPath) -> list[dict]:
+    details = _link_details(reports, links)
     with closing(_connect(db)) as conn:
+        # D1-51：布局升级是惰性的，由写入口触发（不碰 db._connect）。
+        # 失败抛出 ReviewReportsUpgradeError，绝不退回旧 SQL 继续写。
+        link_mod.ensure_composite(conn, db)
+        with conn:
+            for key in reports:
+                article = conn.execute("SELECT is_duplicate_of FROM articles WHERE zotero_key=?", (key,)).fetchone()
+                if article is None or article[0] is not None:
+                    raise ValueError(f"report {key} is missing or marked as duplicate")
+            existing = {row[0]: (row[1], row[2], row[3]) for row in conn.execute(
+                "SELECT zotero_key,role,locator,basis FROM review_reports WHERE study_id=?",
+                (study_id,))}
+            removed = set(existing) - set(reports)
+            if links is None:
+                # D1-61：省略 links = 保留已存在关系的元数据（期望值 == 存量），
+                # 只同步报告集合；新挂的报告用旧默认值。显式传 links（含空表）
+                # 仍按原语义：未列出的报告复位为默认值。
+                desired = {key: existing[key] if key in existing else _DEFAULT_LINK_DETAILS
+                           for key in reports}
+            else:
+                desired = {key: details.get(key, _DEFAULT_LINK_DETAILS) for key in reports}
+            pending = [(key, desired[key]) for key in reports
+                       if existing.get(key) != desired[key]]
+            study_row = conn.execute(
+                "SELECT label FROM review_studies WHERE id=?", (study_id,)).fetchone()
+            renamed = study_row is None or study_row[0] != label
+            if not removed and not pending and not renamed:
+                # 全等保存：零写入（库文件字节不变，含 schema）。
+                return
+            source_tables = ["review_effects", "review_rob", "review_dta_results",
+                             "review_qual_findings", "review_dose_curves"]
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_binary_arms'").fetchone():
+                source_tables.append("review_binary_arms")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_network_studies'").fetchone():
+                source_tables.append("review_network_studies")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_single_group_counts'").fetchone():
+                source_tables.append("review_single_group_counts")
+            for key in removed:
+                # 表名来自模块内固定枚举 → 逐条字面量选择（标识符不拼接）。
+                uses_result = False
+                for table in source_tables:
+                    if table == "review_effects":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_effects WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_rob":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_rob WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_dta_results":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_dta_results WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_qual_findings":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_qual_findings WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_dose_curves":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_dose_curves WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_binary_arms":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_binary_arms WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_network_studies":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_network_studies WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    elif table == "review_single_group_counts":
+                        hit = conn.execute(
+                            "SELECT 1 FROM review_single_group_counts WHERE study_id=? AND source_key=? LIMIT 1",
+                            (study_id, key)).fetchone()
+                    else:
+                        hit = None
+                    if hit is not None:
+                        uses_result = True
+                        break
+                if uses_result:
+                    raise ValueError(f"report {key} is used by an analysis result; update that source first")
+            # review_studies.updated_at 已由 ensure_composite 补齐（复合布局必
+            # 有该列）；此前的两列兜底分支在产品路径不可达（N-5 删除）。
+            conn.execute(
+                "INSERT INTO review_studies(id,label,updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET label=excluded.label, "
+                "updated_at=excluded.updated_at",
+                (study_id, label, _utc_now()))
+            for key in removed:
+                # 只删这一对：同一报告在别的研究下的关系保持不变。
+                conn.execute("DELETE FROM review_reports WHERE study_id=? AND zotero_key=?",
+                             (study_id, key))
+            for key, (role, locator, basis) in pending:
+                conn.execute(
+                    "INSERT INTO review_reports(zotero_key,study_id,role,locator,basis,effective_version) "
+                    "VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(study_id,zotero_key) DO UPDATE SET "
+                    "role=excluded.role, locator=excluded.locator, basis=excluded.basis, "
+                    "effective_version=CASE WHEN review_reports.role<>excluded.role "
+                    "OR review_reports.locator<>excluded.locator "
+                    "OR review_reports.basis<>excluded.basis "
+                    "THEN review_reports.effective_version+1 ELSE review_reports.effective_version END",
+                    (key, study_id, role, locator, basis, link_mod.DEFAULT_EFFECTIVE_VERSION))
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _link_details(reports: list[str], links: list[dict] | None) -> dict[str, tuple[str, str, str]]:
+    """校验并归一化 ``links``（未知报告/重复/非法 role 一律 ValueError）。"""
+    known = set(reports)
+    details: dict[str, tuple[str, str, str]] = {}
+    for item in links or []:
+        if not isinstance(item, dict):
+            raise ValueError("link entries must be objects")
+        report_id = item.get("report_id")
+        if not isinstance(report_id, str) or not report_id:
+            raise ValueError("link report_id is required")
+        if report_id not in known:
+            raise ValueError(f"link report {report_id} is not in reports")
+        if report_id in details:
+            raise ValueError(f"duplicate link for report {report_id}")
+        role = item.get("role") or link_mod.DEFAULT_ROLE
+        if role not in link_mod.LINK_ROLES:
+            raise ValueError(f"link role must be one of {sorted(link_mod.LINK_ROLES)}")
+        locator = item.get("locator") or ""
+        basis = item.get("basis") or ""
+        if not isinstance(locator, str) or not isinstance(basis, str):
+            raise ValueError("link locator/basis must be strings")
+        details[report_id] = (role, locator.strip(), basis.strip())
+    return details
+
+
+def list_studies(db: DbPath, *, include_archived: bool = True) -> list[dict]:
+    """研究图：每项 ``reports[]``（在用报告）与 ``links[]``（逐关系元数据）。
+
+    ``include_archived=False`` 时归档报告从 ``links[]`` 与 ``reports[]`` 同时
+    剔除；``True`` 时 ``links[]`` 含归档项并标 ``lifecycle_state='archived'``，
+    而 ``reports[]`` 始终只含在用报告（D1-46）。
+    """
+    with closing(_connect(db)) as conn:
+        # B3a 复审 N-4：复用本函数已打开的连接读归档键，不再每次多开一个
+        # 只读连接；读失败仍按 D1-32「失败即关闭」上抛 ArchiveUnavailable。
+        archived = _archived_report_keys(conn)
         studies = conn.execute("SELECT id,label FROM review_studies ORDER BY id").fetchall()
-        return [{"id": sid, "label": label, "reports": [r[0] for r in conn.execute(
-            "SELECT zotero_key FROM review_reports WHERE study_id=? ORDER BY zotero_key", (sid,))]}
-            for sid, label in studies]
+        scopes = sample_scope_index(conn)["declarations"]
+        grouped: dict[str, list[dict]] = {}
+        for item in link_mod.links(conn):
+            entry = dict(item)
+            entry["lifecycle_state"] = "archived" if entry["report_id"] in archived else "live"
+            sample_scope = scopes.get((entry["report_id"], entry["study_id"]))
+            if sample_scope is not None:
+                entry["sample_scope"] = sample_scope
+            grouped.setdefault(entry["study_id"], []).append(entry)
+    result = []
+    for sid, label in studies:
+        items = grouped.get(sid, [])
+        live = [entry for entry in items if entry["lifecycle_state"] != "archived"]
+        result.append({"id": sid, "label": label,
+                       "reports": [entry["report_id"] for entry in live],
+                       "links": items if include_archived else live})
+    return result
+
+
+def _archived_report_keys(conn: sqlite3.Connection) -> set[str]:
+    """B2 归档投影（只调用，不改 ``review_corrections``）。
+
+    N-4：在调用方**已打开**的连接上读（``review_corrections.
+    archived_report_keys`` 对缺表给空集）；任何读错误译成
+    :class:`review_corrections.ArchiveUnavailable`，遵循 D1-32「失败即
+    关闭」——绝不把读失败伪装成「没有归档」。
+    """
+    from coscreen import review_corrections as corrections  # 延迟导入避免环
+
+    try:
+        return corrections.archived_report_keys(conn)
+    except sqlite3.OperationalError as exc:
+        raise corrections.ArchiveUnavailable(
+            'archived report keys unreadable: %s' % exc) from exc
+    except (sqlite3.Error, OSError) as exc:
+        raise corrections.ArchiveUnavailable(
+            'archived report keys unreadable: %s' % exc) from exc
 
 
 def coding_summary(db: DbPath, dimension_id: int, kind: str = "categorical") -> dict:
@@ -430,6 +583,58 @@ def save_arm_effect(db: DbPath, study_id: str, comparison: str, outcome: str, ti
                        append=append, source_locator=source_locator)
 
 
+#: 选择理由旁表（D1-48）：理由不是效应数值变更，不进 ``input_json``（那会
+#触发 ``review_effect_versions`` 新版本并混入统计输入）。首次写入时惰性建
+#表，不改 ``analysis_storage._SCHEMA`` 与 ``ensure_analysis_storage``；读路
+#径对表不存在容忍。理由**可选、不阻止运行**（现前端不传理由；设必填会破
+#坏现有界面）——缺理由由效应列表 ``selection_reason_required`` 与运行快照
+#``selection_gaps`` 如实标出，「必填」留给新前端。
+_SELECTION_REASONS_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS review_result_selection_reasons("
+    "result_id INTEGER PRIMARY KEY,"
+    "reason TEXT NOT NULL,"
+    "chosen_by TEXT NOT NULL DEFAULT '',"
+    "chosen_at TEXT NOT NULL)"
+)
+# 旁表**不得**对 ``review_effects`` 建外键（D1-65）：``db._ensure_effect_schema``
+# 在 measure 码注册表追加时会整表重建（DROP TABLE 前 foreign_keys 仍 ON，
+# db.py 禁改），子表带外键 + 已有理由行 → ``_connect`` 直接 IntegrityError，
+# 整库打不开且产品内无修复入口。与同域既有旁表 ``review_effect_design``
+# 同款（只有 ``result_id INTEGER PRIMARY KEY``，无外键）。效应行被重建
+# 换新 result_id 后，旧理由行成为孤儿：按「理由跟随的是选择事件，不是行
+# 身份」处理——查找/合并只按现存 result_id 命中，孤儿行不参与、不报错，
+# 留在表里供审计（无清理入口，与历史版本表同口径）。
+_SELECTION_REASONS_EXISTS_SQL = (
+    "SELECT 1 FROM sqlite_master WHERE type='table' "
+    "AND name='review_result_selection_reasons'"
+)
+_SELECTION_REASONS_ALL_SQL = (
+    "SELECT result_id,reason,chosen_by,chosen_at FROM review_result_selection_reasons"
+)
+_SELECTION_REASONS_UPSERT_SQL = (
+    "INSERT INTO review_result_selection_reasons(result_id,reason,chosen_by,chosen_at) "
+    "VALUES (?,?,?,?) ON CONFLICT(result_id) DO UPDATE SET "
+    "reason=excluded.reason,chosen_by=excluded.chosen_by,chosen_at=excluded.chosen_at"
+)
+
+
+def selection_reasons(conn: sqlite3.Connection) -> dict[int, dict]:
+    """``result_id → {reason, chosen_by, chosen_at}``；表不存在返回空映射。"""
+    if conn.execute(_SELECTION_REASONS_EXISTS_SQL).fetchone() is None:
+        return {}
+    return {row[0]: {"reason": row[1], "chosen_by": row[2], "chosen_at": row[3]}
+            for row in conn.execute(_SELECTION_REASONS_ALL_SQL).fetchall()}
+
+
+def record_selection_reason(conn: sqlite3.Connection, result_id: int,
+                            reason: str, chosen_by: str = "") -> str:
+    """同事务写理由行（首次惰性建表；同一条效应重新选择则替换）。"""
+    conn.execute(_SELECTION_REASONS_TABLE_SQL)
+    chosen_at = _utc_now()
+    conn.execute(_SELECTION_REASONS_UPSERT_SQL, (result_id, reason, chosen_by, chosen_at))
+    return chosen_at
+
+
 def list_effects(db: DbPath) -> list[dict]:
     with closing(_connect(db)) as conn:
         rows = conn.execute(
@@ -437,13 +642,38 @@ def list_effects(db: DbPath) -> list[dict]:
             "entry_method,selected,source_locator FROM review_effects "
             "ORDER BY study_id,comparison,outcome,timepoint,result_id"
         ).fetchall()
+        # D1-48：理由只读（表可能不存在），选择缺口按选层如实标注。
+        reasons = selection_reasons(conn)
     keys = ("result_id", "study_id", "comparison", "outcome", "timepoint", "measure", "estimate", "se",
             "source_key", "input_data", "entry_method", "selected", "source_locator")
-    return [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    effects = [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    strata: dict[tuple, list[dict]] = {}
+    for item in effects:
+        stratum = (item["study_id"], item["comparison"], item["outcome"], item["timepoint"])
+        strata.setdefault(stratum, []).append(item)
+    for items in strata.values():
+        alternatives = any(not item["selected"] for item in items)
+        for item in items:
+            reason = reasons.get(item["result_id"])
+            item["selection_reason"] = reason["reason"] if reason else None
+            # 选中行在同选层有未选中的备选、且没有理由 → 界面应提示补理由。
+            item["selection_reason_required"] = bool(item["selected"]) and alternatives and reason is None
+    return effects
 
 
-def select_effect(db: DbPath, result_id: int) -> int:
-    """Atomically select one saved result within its study and analysis stratum."""
+class EffectSelectionChanged(ValueError):
+    """The selected alternative or its rationale differs from the editor's view."""
+
+
+def select_effect(db: DbPath, result_id: int, *, reason: str | None = None,
+                  chosen_by: str = "", expected_selected_result_id: int | None = None,
+                  expected_selected_reason: str | None = None) -> int:
+    """Atomically select one saved result within its study and analysis stratum.
+
+    ``reason``/``chosen_by`` 为 keyword-only 可选（D1-48；既有位置参数不
+    变）：传入理由时在同一事务写旁表（惰性建表、重新选择替换）；不传时
+    旁表不动——缺理由由效应列表与运行快照如实标出，不阻止运行。
+    """
     with closing(_connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         target = conn.execute(
@@ -451,11 +681,35 @@ def select_effect(db: DbPath, result_id: int) -> int:
         ).fetchone()
         if target is None:
             raise ValueError("effect result does not exist")
+        if expected_selected_result_id is not None:
+            current = conn.execute(
+                "SELECT result_id FROM review_effects "
+                "WHERE study_id=? AND comparison=? AND outcome=? AND timepoint=? AND selected=1",
+                target,
+            ).fetchall()
+            ids = [row[0] for row in current]
+            if ids != ([expected_selected_result_id] if expected_selected_result_id else []):
+                raise EffectSelectionChanged("Selected effect changed. Reload the current results.")
+            if expected_selected_result_id:
+                has_reasons = conn.execute(_SELECTION_REASONS_EXISTS_SQL).fetchone()
+                saved = conn.execute(
+                    "SELECT reason FROM review_result_selection_reasons WHERE result_id=?",
+                    (expected_selected_result_id,),
+                ).fetchone() if has_reasons else None
+                current_reason = saved[0] if saved else None
+                if current_reason != expected_selected_reason:
+                    raise EffectSelectionChanged("Selection rationale changed. Reload the current results.")
         conn.execute(
-            "UPDATE review_effects SET selected=0 WHERE study_id=? AND comparison=? AND outcome=? AND timepoint=?",
-            target,
+            "UPDATE review_effects SET selected=0 WHERE study_id=? AND comparison=? "
+            "AND outcome=? AND timepoint=? AND result_id<>? AND selected=1",
+            (*target, result_id),
         )
-        conn.execute("UPDATE review_effects SET selected=1 WHERE result_id=?", (result_id,))
+        conn.execute("UPDATE review_effects SET selected=1 WHERE result_id=? AND selected=0", (result_id,))
+        if reason is not None:
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("selection reason must be a nonempty string when provided")
+            record_selection_reason(conn, result_id, reason.strip(),
+                                    chosen_by.strip() if isinstance(chosen_by, str) else "")
     return result_id
 
 
@@ -510,8 +764,279 @@ def _reject_shared_recorded_design(recorded_designs: list[tuple]) -> None:
             )
 
 
+#: 已确认共享关系的类型集合（D1-49b）：``report_evidence_state`` 的
+#``actor='*'``（共享裁决）行里，study/sample/partial 任一即表示两份报告
+#不构成独立研究／独立样本。uncertain/independent 不在拦截面内。
+SHARED_RELATION_TYPES = frozenset({"study", "sample", "partial"})
+
+_RELATION_ROWS_SQL = "SELECT actor,state FROM report_evidence_state"
+
+#: 样本范围声明（迁移 15，属主库为权威）。``independence`` 取
+#: ``independent|same|partially_overlapping|uncertain``；只有 ``independent``
+#: 能放行 D1-49(a)（同一报告的两个不同研究各贡献选中效应）。同 (report, study)
+#: 可留多版本，读取取最新 ``version``。
+_SAMPLE_SCOPE_ROWS_SQL = (
+    "SELECT report_id,study_id,scope_json,version FROM review_report_sample_scopes "
+    "ORDER BY report_id,study_id,version")
+
+
+class DependentSynthesisInputs(Exception):
+    """两份选中效应的来源报告有已确认共享关系、却挂在不同研究（D1-49b）。
+
+    标准独立综合把它们当成两个独立研究会重复计入同一样本。``pairs`` 逐对
+    给出两条效应的 ``result_id``／报告键／研究 id 与关系类型；库层不用字符
+    串 ``ValueError``（避免混入既有 400 信封），HTTP 层译成结构化 409
+    ``dependent_inputs_undeclared``（契约 ``detail.code`` + ``detail.params``）。
+    """
+
+    def __init__(self, pairs: list[dict]) -> None:
+        super().__init__(
+            "selected effects share confirmed report relations across different studies")
+        self.pairs = pairs
+
+
+class SameReportCrossStudyInputs(DependentSynthesisInputs):
+    """同一份报告为两个不同研究各贡献选中效应、且未声明独立子研究（D1-49a）。
+
+    作为 :class:`DependentSynthesisInputs` 的子类（便于既有「逐节降级」的捕获点
+    同样生效），但带自己的结构化码 ``same_report_cross_study``：冲突对不带「报告
+    关系」——同一份报告根本没有一对自身的关系；``pairs`` 逐对给出 ``result_id``／
+    报告键／两个研究 id。HTTP 层优先按本类译结构化 409，指引补
+    ``sample_scope.independence="independent"`` 或归到同一研究。
+    """
+
+    code = "same_report_cross_study"
+
+    def __init__(self, pairs: list[dict]) -> None:
+        super().__init__(pairs)
+
+
+def _sample_scope_index_on(conn: sqlite3.Connection) -> dict:
+    """``report_relation_index`` 内联取样本范围声明（同一属主库连接）。"""
+    return sample_scope_index(conn)
+
+
+def sample_scope_index(conn: sqlite3.Connection) -> dict:
+    """样本范围声明索引（B3b-2 / D1-49(a)）：``{(report_id, study_id): 最新声明}``。
+
+    读迁移 15 的 ``review_report_sample_scopes``（HTTP 层传属主库连接；库层不传
+    时从传入连接算——单人任务两库同一文件）。同一 (report, study) 多版本时取
+    ``version`` 最大的一行；``scope_json`` 解析失败的行跳过并按 ``unreadable``
+    计数（与关系索引同一「不拦运行、但明示」口径）。
+
+    返回 ``{"declarations": {(report,study): dict}, "unreadable": n}``。表不存在
+    （旧库）→ 空索引（不因可选数据缺失而拦存量任务）。
+    """
+    index: dict = {"declarations": {}, "unreadable": 0}
+    try:
+        rows = conn.execute(_SAMPLE_SCOPE_ROWS_SQL).fetchall()
+    except sqlite3.OperationalError:
+        return index
+    for report_id, study_id, raw, version in rows:
+        try:
+            scope = json.loads(raw)
+        except (TypeError, ValueError):
+            index["unreadable"] += 1
+            continue
+        if not isinstance(scope, dict):
+            index["unreadable"] += 1
+            continue
+        key = (str(report_id), str(study_id))
+        current = index["declarations"].get(key)
+        if current is None or int(version or 0) >= int(current.get("_version") or 0):
+            index["declarations"][key] = {**scope, "_version": int(version or 0)}
+    return index
+
+
+def _sample_scope_independent(scopes: dict, report_id: str,
+                              study_ids: set[str]) -> bool:
+    """该报告对**全部**涉及研究都声明了 ``independence == "independent"``？
+
+    D1-49(a) 的放行条件：用户明确声明这些是独立子研究（同一份报告的两个独立
+    子研究是合法场景）。缺任一声明或声明值不是 ``independent`` → 不放行。
+    """
+    declarations = scopes.get("declarations") or {}
+    if not study_ids:
+        return False
+    for study_id in study_ids:
+        entry = declarations.get((str(report_id), str(study_id)))
+        if not entry or entry.get("independence") != "independent":
+            return False
+    return True
+
+
+def same_report_two_studies_pairs(rows: list[dict], scopes: dict) -> list[dict]:
+    """D1-49(a)：同一报告为两个不同研究各贡献选中效应、且未声明独立子研究。
+
+    返回冲突对（``result_id_a``/``result_id_b``/``report``/``study_a``/
+    ``study_b``），按稳定键排序；``rows`` 已按选层给出。判据与读/写两路径共用。
+
+    放行条件由 :func:`_sample_scope_independent` 给出：该报告对两个（及所有
+    涉及）研究都有 ``independence == "independent"`` 的样本范围声明。
+    """
+    by_report: dict[str, list[dict]] = {}
+    for row in rows:
+        by_report.setdefault(row["source_key"], []).append(row)
+    conflicts: list[dict] = []
+    for report_id, items in sorted(by_report.items()):
+        studies = {item["study_id"] for item in items}
+        if len(studies) < 2:
+            continue
+        if _sample_scope_independent(scopes, report_id, studies):
+            continue
+        ordered = sorted(items, key=lambda item: (item["study_id"],
+                                                 item["result_id"]))
+        # 逐对给出（同一报告可能挂三个以上研究：所有跨研究组合都要能定位）。
+        for i, first in enumerate(ordered):
+            for second in ordered[i + 1:]:
+                if first["study_id"] == second["study_id"]:
+                    continue
+                conflicts.append({
+                    "result_id_a": first["result_id"],
+                    "result_id_b": second["result_id"],
+                    "report": report_id,
+                    "study_a": first["study_id"],
+                    "study_b": second["study_id"],
+                })
+    return conflicts
+
+
+def report_relation_index(conn: sqlite3.Connection) -> dict[str, dict[tuple[str, str], list[dict]]]:
+    """读报告关系工作区（与 report_evidence_api 同库），供守卫判据使用。
+
+    返回 ``{"confirmed": …, "suggested": …, "unreadable": <n>}``：
+    ``confirmed`` 是 ``actor='*'`` 行中 type ∈ :data:`SHARED_RELATION_TYPES`
+    的已确认关系；``suggested`` 是个人行（actor≠'*'）的同类关系（私有建议，
+    只 warn 不拦）。键为报告键的无序对 ``(min, max)``。
+    ``report_evidence_state`` 表不存在（旧库从未用过关系工作区）时按「没有
+    这类关系」处理——不因可选数据缺失而拦存量任务（D1-49d）。某行状态不是
+    合法 JSON（或 ``links`` 不是列表）时该行按无关系处理、计数进
+    ``unreadable``（D1-58：不拦运行——关系工作区没有修复入口——但经
+    :func:`relation_index_issues` 明示依赖检查未能完整执行）。
+    """
+    index: dict = {"confirmed": {}, "suggested": {}, "unreadable": 0}
+    # B3b-2 (a)：样本范围声明与关系裁决同存属主库——同一索引一起带走，避免
+    # HTTP 层每个调用点各加一个参数（D1-59 的同一「属主库为权威」口径）。
+    index["sample_scopes"] = _sample_scope_index_on(conn)
+    try:
+        rows = conn.execute(_RELATION_ROWS_SQL).fetchall()
+    except sqlite3.OperationalError:
+        return index
+    for actor, raw in rows:
+        try:
+            links = (json.loads(raw) or {}).get("links")
+        except (TypeError, ValueError):
+            index["unreadable"] += 1
+            continue
+        if not isinstance(links, list):
+            index["unreadable"] += 1
+            continue
+        bucket = "confirmed" if actor == "*" else "suggested"
+        for link in links:
+            if not isinstance(link, dict) or link.get("type") not in SHARED_RELATION_TYPES:
+                continue
+            a, b = link.get("a"), link.get("b")
+            if not isinstance(a, str) or not isinstance(b, str) or a == b:
+                continue
+            entry: dict = {"type": link["type"]}
+            if isinstance(link.get("id"), str):
+                entry["id"] = link["id"]
+            index[bucket].setdefault((min(a, b), max(a, b)), []).append(entry)
+    return index
+
+
+def _relation_pair(effect_a: dict, effect_b: dict, relation: dict) -> dict:
+    pair = {
+        "result_id_a": effect_a["result_id"], "result_id_b": effect_b["result_id"],
+        "report_a": effect_a["source_key"], "report_b": effect_b["source_key"],
+        "study_a": effect_a["study_id"], "study_b": effect_b["study_id"],
+        "relation_type": relation["type"],
+    }
+    if "id" in relation:
+        pair["relation_id"] = relation["id"]
+    return pair
+
+
+def relation_index_issues(relations: dict) -> list[dict]:
+    """关系索引自身的数据质量 warn（D1-58）：``report_relation_index`` 读不
+    了的行 → 对这些行承载的关系，依赖检查未能执行。不拦运行（关系工作区
+    没有修复入口，拦死会把分析卡住），但调用方必须把 warn 明示给用户——
+    写路径进运行快照 ``issues``，读路径（HTTP 层持有同一索引）进读响应。
+    """
+    unreadable = relations.get("unreadable") or 0
+    if unreadable:
+        return [{"code": "relations_unreadable", "severity": "warn", "rows": unreadable}]
+    return []
+
+
+def check_dependent_selected_inputs(relations: dict, rows: list[dict],
+                                   sample_scopes: dict | None = None) -> list[dict]:
+    """综合输入守卫的**唯一判据**：读、写两路径共用（D1-49 读/写一致）。
+
+    ``relations`` 是 :func:`report_relation_index` 的结果；``rows`` 是同一
+    选层的已选中效应（含 ``result_id``/``study_id``/``source_key``）；
+    ``sample_scopes`` 是 :func:`sample_scope_index` 的结果（可选——旧调用方,
+    不传时按「没有任何独立子研究声明」处理，即 (a) 拦得更严）。
+
+    - (a) **同一份报告**为两个不同研究各贡献选中效应、且该报告对这两项研究
+      都没有 ``independence == "independent"`` 的样本范围声明 → 抛
+      :class:`SameReportCrossStudyInputs`（L02 的重复计入；L04 的合法双研究
+      须显式声明独立子研究才放行）；
+    - (b) 两条选中效应的来源报告存在**已确认**共享关系（study/sample/
+      partial）且挂在不同研究 → 抛 :class:`DependentSynthesisInputs`，
+      ``pairs`` 逐对给出冲突项；
+    - 私有建议关系只返回 warn 级 issues（不拦）；
+    - (d) 没有任何关系的报告照常放行（返回 ``[]``，行为不变）。
+    """
+    by_report: dict[str, list[dict]] = {}
+    for row in rows:
+        by_report.setdefault(row["source_key"], []).append(row)
+    # D1-49(a) 先判：同一报告的跨研究选中效应（不涉及报告间关系）。
+    scopes = sample_scopes if sample_scopes is not None else {
+        "declarations": {}, "unreadable": 0}
+    same_report = same_report_two_studies_pairs(rows, scopes)
+    if same_report:
+        raise SameReportCrossStudyInputs(same_report)
+    keys = sorted(by_report)
+    confirmed_pairs: list[dict] = []
+    suggested_pairs: list[dict] = []
+    for i, key_a in enumerate(keys):
+        for key_b in keys[i + 1:]:
+            for bucket, sink in (("confirmed", confirmed_pairs), ("suggested", suggested_pairs)):
+                links = relations[bucket].get((key_a, key_b))
+                if not links:
+                    continue
+                crossed = [(a, b, link) for a in by_report[key_a] for b in by_report[key_b]
+                           for link in links if a["study_id"] != b["study_id"]]
+                sink.extend(_relation_pair(a, b, link) for a, b, link in crossed)
+    if confirmed_pairs:
+        confirmed_pairs.sort(key=lambda pair: (
+            pair["result_id_a"], pair["result_id_b"],
+            str(pair.get("relation_id", "")), pair["relation_type"]))
+        raise DependentSynthesisInputs(confirmed_pairs)
+    issues: list[dict] = []
+    if suggested_pairs:
+        # D1-67①：suggested 与 confirmed 同一稳定键排序——warn pairs 不得随
+        # 证据工作区 JSON 里 links 的顺序变化。
+        suggested_pairs.sort(key=lambda pair: (
+            pair["result_id_a"], pair["result_id_b"],
+            str(pair.get("relation_id", "")), pair["relation_type"]))
+        issues.append({"code": "suggested_dependent_inputs", "severity": "warn",
+                       "pairs": suggested_pairs})
+    # D1-58：行损坏 → 依赖检查未能完整执行，明示 warn（排在私有建议之后）。
+    issues.extend(relation_index_issues(relations))
+    unreadable_scopes = (scopes.get("unreadable") or 0)
+    if unreadable_scopes:
+        # 样本范围行损坏 → (a) 的放行判定未能完整执行（不拦，但明示）。
+        issues.append({"code": "sample_scopes_unreadable", "severity": "warn",
+                       "rows": unreadable_scopes})
+    return issues
+
+
 def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
-                     measure: str | None = None) -> list[dict]:
+                     measure: str | None = None, *,
+                     relation_index: dict | None = None,
+                     sample_scopes: dict | None = None) -> list[dict]:
     """Return one explicitly selected result per independent study in an exact stratum."""
     with closing(_connect(db)) as conn:
         counts = conn.execute(
@@ -536,12 +1061,25 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
             "WHERE e.comparison=? AND e.outcome=? AND e.timepoint=? AND e.selected=1",
             (comparison, outcome, timepoint),
         ).fetchall()
+        # D1-49：报告关系只读一次，判据在下方与写路径共用同一函数。
+        # D1-59：关系裁决（report_evidence_state，个人行与 actor='*' 共享行）
+        # 一律存放在属主库，HTTP 层用属主库算好索引传入；不传时沿用「从传
+        # 入连接算」的旧行为（库层向后兼容；单人任务两库本就是同一个库）。
+        relations = (relation_index if relation_index is not None
+                     else report_relation_index(conn))
+        # B3b-2 (a)：样本范围声明同属属主库；不传时从本连接算（与关系索引同口径）。
+        scopes = (sample_scopes if sample_scopes is not None
+                  else relations.get('sample_scopes')
+                  or sample_scope_index(conn))
     # ponytail 守卫语义原样迁入 _reject_shared_recorded_design（review67 M-03
     # 提取为双路径共用），本读路径与 create_synthesis_run 持久化路径同判定。
     _reject_shared_recorded_design(recorded_designs)
     keys = ("result_id", "study_id", "comparison", "outcome", "timepoint", "measure", "estimate", "se",
             "source_key", "input_data", "entry_method", "selected", "source_locator")
     effects = [dict(zip(keys, (*row[:9], json.loads(row[9]), *row[10:]))) for row in rows]
+    # D1-49：标准独立综合输入守卫（a 同报告跨研究 / b 拦已确认共享关系 /
+    # d 无关系放行），与 create_synthesis_run 持久化路径共用同一判据函数。
+    check_dependent_selected_inputs(relations, effects, scopes)
     require_compatible_effects(effects, measure)
     if measure is not None and any(row["measure"] != measure for row in effects):
         raise ValueError(f"incompatible selected effect measures for this comparison/outcome/timepoint; expected {measure}")
@@ -549,7 +1087,8 @@ def selected_effects(db: DbPath, comparison: str, outcome: str, timepoint: str,
 
 
 def synthesize(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: str,
-               model: str = "fixed", ci_method: str = "normal") -> dict:
+               model: str = "fixed", ci_method: str = "normal", *,
+               relation_index: dict | None = None) -> dict:
     """Inverse-variance synthesis; DL random effects, normal 95% CI.
 
     The caller must select a common outcome, time point, comparison and measure.
@@ -558,7 +1097,8 @@ def synthesize(db: DbPath, comparison: str, outcome: str, timepoint: str, measur
     if measure not in MEASURES or model not in {"fixed", "random", "random_pm", "random_reml"} or \
        ci_method not in {"normal", "hksj"} or (model == "fixed" and ci_method == "hksj"):
         raise ValueError("unsupported measure or model")
-    rows = selected_effects(db, comparison, outcome, timepoint, measure)
+    rows = selected_effects(db, comparison, outcome, timepoint, measure,
+                            relation_index=relation_index)
     if len(rows) < 2:
         raise ValueError("at least two independent studies are required")
     return _synthesize_rows(rows, measure, model, ci_method)
@@ -630,28 +1170,26 @@ def _screened_inverse_variance_weights(rows: list[dict]) -> list[float]:
     return weights
 
 
-def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str) -> dict:
+def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str, *,
+                     direction_reference: str = "Comparison") -> dict:
     require_compatible_effects(rows, measure)
     from scipy.stats import chi2, norm, t  # statistical dependency, installed with statsmodels
 
     y = [math.log(r["estimate"]) if measure in RATIOS else r["estimate"] for r in rows]
     w = _screened_inverse_variance_weights(rows)
-    fixed = sum(a*b for a, b in zip(w, y)) / sum(w)
+    total_w = sum(w)
+    fixed = sum(a*b for a, b in zip(w, y)) / total_w
     q = sum(a*(b-fixed)**2 for a, b in zip(w, y))
     df = len(rows) - 1
-    c = sum(w) - sum(a*a for a in w) / sum(w)
-    # L-05（review67）：权重极端悬殊（任一 w>√float_max≈1.34e154，即 se<~2.7e-78
-    # 的荒谬域，save_effect 合法输入）时 Σw² 溢出为 inf，上面的字面式把 c 变成
-    # -inf，τ² 被静默钳 0——实测双研究 se=1e-80 输出 i2=100% 但 CI 宽为 0 的自
-    # 相矛盾结果。此时改用数学等价的成对式 c = 2·Σw·Σᵢ<ⱼ rᵢrⱼ（r=w/Σw）按可
-    # 用精度重算（各 r≤1，成对积求和既不溢出也不吞掉小权重对应的 catastrophic
-    # cancellation）；正常域仍走字面式，合法输入逐位不变（MM10-01 口径）。
-    if not math.isfinite(c):
-        total_w = sum(w)
-        shares = [weight / total_w for weight in w]
-        pair_sum = sum(shares[i] * shares[j]
-                       for i in range(len(shares)) for j in range(i + 1, len(shares)))
-        c = 2.0 * total_w * pair_sum
+    c = total_w - sum(a*a for a in w) / total_w
+    if not math.isfinite(c) or c <= total_w * math.sqrt(sys.float_info.epsilon):
+        # C = sum(w_i * (1 - w_i / total_w)). For the largest weight,
+        # sum the other weights directly to avoid subtracting nearly equal floats.
+        # For every other weight, its share is at most one half.
+        largest_index = w.index(max(w))
+        other_weights = w[:largest_index] + w[largest_index + 1:]
+        c = (w[largest_index] / total_w) * math.fsum(other_weights)
+        c += math.fsum(weight * (1.0 - weight / total_w) for weight in other_weights)
     tau2 = max(0.0, (q-df)/c) if c > 0 else 0.0
     if model == "random_pm":
         import numpy as np
@@ -732,7 +1270,7 @@ def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str)
                    or not row["input_data"].get("effect_direction")]
         if unknown:
             warnings.append("Effect direction is unconfirmed for: " + ", ".join(unknown) +
-                            ". Check each source against Comparison before interpreting this pool.")
+                            f". Check each source against {direction_reference} before interpreting this pool.")
     ci_low_analysis, ci_high_analysis = pooled-critical*pooled_se, pooled+critical*pooled_se
     pooled_display = display(pooled)
     ci_low_display, ci_high_display = display(ci_low_analysis), display(ci_high_analysis)
@@ -763,8 +1301,10 @@ def _synthesize_rows(rows: list[dict], measure: str, model: str, ci_method: str)
 
 
 def leave_one_out(db: DbPath, comparison: str, outcome: str, timepoint: str, measure: str,
-                  model: str = "fixed", ci_method: str = "normal") -> list[dict]:
-    rows = selected_effects(db, comparison, outcome, timepoint, measure)
+                  model: str = "fixed", ci_method: str = "normal", *,
+                  relation_index: dict | None = None) -> list[dict]:
+    rows = selected_effects(db, comparison, outcome, timepoint, measure,
+                            relation_index=relation_index)
     if len(rows) < 3:
         raise ValueError("leave-one-out requires at least three independent studies")
     return [{"excluded_study": row["study_id"], "excluded_result_id": row["result_id"],

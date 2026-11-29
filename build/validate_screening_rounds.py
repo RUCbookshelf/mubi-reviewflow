@@ -64,6 +64,9 @@ owner=call('POST','/api/auth/register',json={'username':'preview.owner','passwor
 client.headers['Authorization']='Bearer '+owner['token']
 task=call('POST','/api/tasks',json={'name':'Binary screening validation'})
 tid=task['task_id'];base='/api/tasks/'+tid
+# Screening assertions require the same explicit role choice as the UI.
+call('PUT',base+'/collaboration/business-role/'+str(owner['user']['id']),
+     json={'business_role':'coder'})
 
 def ris(key,title,database='',doi=''):
     return f'TY  - JOUR\nID  - {key}\nTI  - {title}\nAU  - Reviewer, Example\nPY  - 2024\n'+(f'DB  - {database}\n' if database else '')+(f'DO  - {doi}\n' if doi else '')+'ER  - \n'

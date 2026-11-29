@@ -4,9 +4,11 @@ MM7-01: the release-payload verifier must compare the WHOLE payload tree against
         source tree, not an 11-file whitelist. The fake payload below tampers with a
         file that was never whitelisted (custom_backend/hidden.py) and deletes another
         (coscreen/x.py); pre-fix the verifier exits 0 on exactly this state.
-MM7-02: release.yml and build_windows.bat must invoke the four static validators; the
-        wiring greps fail while the calls are absent, and the mutation nails prove the
-        wired validators exit non-zero once an asserted object is broken.
+MM7-02: the release gate must run the six static validators after the payload check -
+        since 2.1.6 (TST-03) via the single entry build/run_validation.py in release.yml
+        and per-script wiring in the packaging scripts; the wiring greps fail while the
+        calls are absent, and the mutation nails prove the wired validators exit
+        non-zero once an asserted object is broken.
 MM7-03: the string source of validate_import_review_static.cjs and the injection list of
         import_review_browser.cjs must be resolved from the <script src> manifest parsed
         out of custom_frontend/index.html (live load list), never from hardcoded names.
@@ -48,17 +50,48 @@ REPO = Path(__file__).resolve().parents[2]
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
-FOUR_VALIDATORS = (
+# TST-03 (2.1.6 Task 8): six validators = the pre-2.1.6 four plus the two that
+# were green but wired nowhere (validate_team_prisma.py,
+# validate_evidence_locale_static.cjs). The full gate lives in
+# build/run_validation.py - CI calls that entry, so release.yml no longer
+# spells the validator paths itself.
+SIX_VALIDATORS = (
     "build/validate_import_review.py",
     "build/validate_screening_rounds.py",
+    "build/validate_team_prisma.py",
     "build/validate_import_review_static.cjs",
     "build/validate_team_prisma_static.js",
+    "build/validate_evidence_locale_static.cjs",
 )
+
+# R26-I (Terra argv ruling): fixed child bootstrap, byte-equal to the product
+# PY_CHILD_BOOTSTRAP constant; drift is red by design.
+PY_CHILD_BOOTSTRAP_RULING = (
+    'import runpy,sys;'
+    'root=sys.argv.pop(1);kind=sys.argv.pop(1);entry=sys.argv.pop(1);'
+    'sys.path.insert(0,root);sys.argv[0]=entry;'
+    "runpy.run_module(entry,run_name='__main__') if kind=='module' "
+    "else runpy.run_path(entry,run_name='__main__')"
+)
+
+
+def _validation_plan_json():
+    """Read-only export of the REAL execution plan from the CI entry.
+
+    Runs build/run_validation.py --list --json as a subprocess (never imports
+    the module): what the static nails assert on is the actual CLI contract,
+    so a plan that only exists in comments cannot pass (TST-03 dual-read)."""
+    proc = subprocess.run(
+        [sys.executable, "build/run_validation.py", "--list", "--json"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
 
 
 # --------------------------------------------------------------------------- MM7-01
@@ -244,6 +277,47 @@ def _linux_payload(tmp_path: Path) -> tuple[Path, Path]:
     return source, payload
 
 
+@pytest.mark.parametrize('platform,payload_factory', [
+    ('windows', _fake_release_tree), ('macos', _macos_payload), ('linux', _linux_payload),
+])
+def test_local_metadata_is_excluded_from_source_but_rejected_in_payload(tmp_path, platform, payload_factory):
+    verifier = _load_verifier()
+    source, payload = payload_factory(tmp_path)
+    metadata = 'custom_frontend/.mimosa/build-note.txt'
+    _write_tree(source, {metadata: 'local workspace note'})
+    clean = verifier.verify_payload(source, payload, platform, require_payload=True)
+    assert clean['ok'], clean['problems']
+    assert metadata not in clean['files']
+    source_only = verifier.verify_payload(source, None, platform)
+    assert metadata not in source_only['files']
+
+    _write_tree(payload, {metadata: 'local workspace note'})
+    rejected = verifier.verify_payload(source, payload, platform, require_payload=True)
+    assert not rejected['ok']
+    assert rejected['problems'] == ['payload includes local .mimosa metadata in custom_frontend/']
+
+
+def test_frozen_build_data_staging_omits_workspace_metadata(tmp_path):
+    source = tmp_path / 'source'
+    staged = tmp_path / 'staged'
+    content = {
+        'custom_backend/app.py': 'backend',
+        'custom_frontend/index.html': 'application',
+        'custom_frontend/font-assets/.asset-note': 'bundled font attribution',
+        'custom_frontend/other/.mimosa': 'file with the same name as the metadata directory',
+        'coscreen/assets/logo.txt': 'logo',
+    }
+    for directory in ('custom_backend', 'custom_frontend/font-assets', 'coscreen/assets'):
+        _write_tree(source, {f'{directory}/.mimosa/build-note.txt': 'local workspace note'})
+    _write_tree(source, content)
+
+    subprocess.run([sys.executable, str(REPO / 'build/stage_packaged_data.py'), str(source), str(staged)],
+                   check=True, timeout=20)
+    staged_files = {path.relative_to(staged).as_posix(): path.read_text(encoding='utf-8')
+                    for path in staged.rglob('*') if path.is_file()}
+    assert staged_files == content
+
+
 def test_mm7_01_macos_clean_payload_passes(tmp_path):
     """Reviewer probe regression: the loose coscreen/assets subtree must line up with
     the source keys (a prefixing bug previously made every macos/linux build fail)."""
@@ -295,19 +369,67 @@ def test_mm7_01_macos_cli_end_to_end_on_fake_tree(tmp_path):
 
 # --------------------------------------------------------------------------- MM7-02
 
-def test_mm7_02_release_yml_runs_all_four_validators_after_payload_verify():
+def test_mm7_02_release_yml_runs_all_six_validators_after_payload_verify():
+    """Dual-read (TST-03 2.1.6): (1) release.yml invokes the single entry
+    build/run_validation.py after the payload check - the workflow no longer
+    hand-copies the command list; (2) the entry's real exported plan covers
+    all six validators, so the coverage claim lives in executable argv, not
+    in a comment that could drift from what runs.
+
+    The yml read is line-based (a command line starting with
+    ``python build/run_validation.py``): a comment merely mentioning the
+    entry must not satisfy it (mutation-probed 2026-11-14 - a substring
+    assert stayed green against a comment, which is exactly the fake-green
+    the TST-03 brief bans)."""
     text = (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     anchor = text.index("verify_release_payload.py")
-    for rel in FOUR_VALIDATORS:
-        pos = text.find(rel)
-        assert pos > anchor, f"{rel} must run after verify_release_payload.py in release.yml"
+    step = text[text.index("Run static validators"):text.index("actions/upload-artifact")]
+    call_lines = [ln for ln in step.splitlines()
+                  if ln.lstrip().startswith("python build/run_validation.py")]
+    assert call_lines, (
+        "release.yml must invoke the single entry build/run_validation.py as a command"
+    )
+    call_pos = text.find(call_lines[0].strip())
+    assert call_pos > anchor, (
+        "the run_validation.py call must come after verify_release_payload.py"
+    )
+    plan = _validation_plan_json()
+    # R26-I（Terra 裁定）：三个 Python validator 以绝对路径经隔离 child
+    # 计划（-I -B -X utf8=<父实际模式> -c 固定 bootstrap + "script" +
+    # str(REPO/rel)）；三个 Node validator 保持相对 argv。父模式不硬编码，
+    # 预期取同 flags/env 探针实测值（_validation_plan_json 无 -I 同 env）。
+    utf8_probe = subprocess.run(
+        [sys.executable, "-c", "import sys; print(sys.flags.utf8_mode)"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=120,
+    )
+    assert utf8_probe.returncode == 0, utf8_probe.stderr
+    expected_head = [
+        sys.executable, "-I", "-B", "-X", f"utf8={utf8_probe.stdout.strip()}",
+        "-c", PY_CHILD_BOOTSTRAP_RULING, str(REPO),
+    ]
+    plan_files = {arg for step in plan["steps"] for arg in step["argv"]}
+    for rel in SIX_VALIDATORS[:3]:
+        expected_entry = str(REPO / rel)
+        assert expected_entry in plan_files, (
+            f"{rel} must be in the run_validation.py plan (absolute entry)"
+        )
+        py_steps = [s for s in plan["steps"] if s["argv"][9:10] == [expected_entry]]
+        assert len(py_steps) == 1, (
+            f"{rel} must be planned exactly once as an absolute script entry"
+        )
+        argv = py_steps[0]["argv"]
+        assert argv[:8] == expected_head and argv[8] == "script", (
+            f"{rel} must run through the R26-I isolated child: {argv}"
+        )
+    for rel in SIX_VALIDATORS[3:]:
+        assert rel in plan_files, f"{rel} must be in the run_validation.py plan"
 
 
-def test_mm7_02_build_windows_bat_runs_all_four_validators_after_step_4():
+def test_mm7_02_build_windows_bat_runs_all_six_validators_after_step_4():
     text = (REPO / "build" / "build_windows.bat").read_text(encoding="utf-8")
     step4 = text.index("[4/6]")
     step5 = text.index("[5/6]")
-    for rel in FOUR_VALIDATORS:
+    for rel in SIX_VALIDATORS:
         name = rel.split("/")[-1]  # the bat invokes them as %SRCDIR%\<name>
         pos = text.find(name)
         assert step4 < pos < step5, f"{rel} must run between [4/6] and [5/6] in build_windows.bat"
@@ -440,7 +562,6 @@ def test_mm7_03_browser_test_injections_come_from_parsed_manifest():
     reason="playwright runtime not configured (set REVIEWFLOW_PLAYWRIGHT and PLAYWRIGHT_BROWSERS_PATH)",
 )
 @pytest.mark.skipif(not os.path.exists(NODE), reason="node runtime not found")
-@unittest.skipIf(os.environ.get("CI") == "true", "浏览器骨架需本地图形会话")
 def test_mm7_03_browser_harness_executes_green():
     """R2 review guard: the live-panel harness must actually run green wherever a
     playwright runtime is configured (its Accept step was broken in R2 review)."""
@@ -589,6 +710,44 @@ def test_mm7_05_frontend_healthy_tree_prints_success_urls(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "Backend: http://localhost:8613/api" in proc.stdout
     assert "Frontend: http://localhost:8614" in proc.stdout
+
+
+@pytest.mark.skipif(BASH is None, reason="bash not found")
+@pytest.mark.parametrize(("failed_service", "exit_status"), [("backend", 7), ("frontend", 9)])
+def test_mm7_05_frontend_start_propagates_child_failure(tmp_path, failed_service, exit_status):
+    tree = tmp_path / "tree"
+    _write_tree(tree, {
+        "build/requirements-app.txt": "fastapi>=0.110\n",
+        "custom_frontend/index.html": "<html></html>\n",
+    })
+    _stub(tree, ".venv/bin/python", SLEEP_STUB)
+    _stub(tree, ".venv/bin/pip", PIP_STUB)
+    stalled = """#!/bin/sh
+trap 'touch peer.stopped; exit 0' TERM
+touch peer.ready
+remaining=30
+while [ "$remaining" -gt 0 ]; do
+    sleep 0.1
+    remaining=$((remaining - 1))
+done
+"""
+    fail = f"""#!/bin/sh
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -f peer.ready ]; then exit {exit_status}; fi
+    sleep 0.1
+done
+exit 99
+"""
+    path_stub = tmp_path / "pathstubs"
+    _stub(tree, ".venv/bin/uvicorn", fail if failed_service == "backend" else stalled)
+    _stub(path_stub, "python3", fail if failed_service == "frontend" else stalled)
+    script = tree / "custom_frontend/start.sh"
+    shutil.copyfile(REPO / "custom_frontend/start.sh", script)
+
+    proc = _run_script(script, tree, {"PATH": str(path_stub) + os.pathsep + os.environ["PATH"]})
+
+    assert proc.returncode == exit_status, proc.stdout + proc.stderr
+    assert (tree / "peer.stopped").is_file(), proc.stdout + proc.stderr
 
 
 # --------------------------------------------------------------------------- MM9-01
@@ -804,6 +963,6 @@ def test_mm9_12_verifier_outputs_are_git_ignored():
     ):
         proc = subprocess.run(
             [GIT, "-C", str(REPO), "check-ignore", "-q", path],
-            capture_output=True,
+            env=os.environ.copy(), capture_output=True,
         )
         assert proc.returncode == 0, f"{path} must be git-ignored (exit {proc.returncode})"

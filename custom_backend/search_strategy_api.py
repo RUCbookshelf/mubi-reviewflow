@@ -332,7 +332,7 @@ def register_search_strategy_routes(
 
     def _translate_error(exc: core.SearchStrategyError) -> HTTPException:
         status = 503 if exc.code == "storage_unavailable" else 409 if exc.code in {
-            "strategy_not_draft", "final_not_deletable",
+            "strategy_not_draft", "final_not_deletable", "strategy_has_press_review",
             "no_final_strategies", "legacy_backup_failed",
         } else 404 if exc.code in {
             "strategy_not_found", "snapshot_not_found",

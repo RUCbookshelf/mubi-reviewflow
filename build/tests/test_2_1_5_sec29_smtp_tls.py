@@ -45,7 +45,6 @@ class _FakeSMTP:
 class SmtpStarttlsPins(unittest.TestCase):
     def _config(self):
         pw_env = notify.ENV_NAME_PREFIX + "SEC29_SMTP_PW"
-        os.environ[pw_env] = "test-password"
         return {"host": "smtp.example.test", "port": 587,
                 "from_addr": "a@example.test", "to_addr": "b@example.test",
                 "username": "user", "password_env": pw_env,
@@ -60,9 +59,10 @@ class SmtpStarttlsPins(unittest.TestCase):
                 holder["client"] = self
 
         with mock.patch.object(notify.smtplib, "SMTP", _Cap), \
-                mock.patch.object(notify, "validate_public_hostname",
-                                  lambda *a, **k: None):
+                mock.patch.object(notify, "_resolve_host", return_value=["93.184.216.34"]) as resolve, \
+                mock.patch.dict(os.environ, {config["password_env"]: "test-password"}):
             notify._send_smtp(config, "text", timeout=5.0)
+        resolve.assert_called_once_with(config["host"], config["port"])
         return holder["client"]
 
     def test_starttls_uses_verifying_context(self):

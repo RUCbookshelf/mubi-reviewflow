@@ -303,26 +303,45 @@ def register_highlight_routes(
     def _save_state(info, username: str, sets: list[dict],
                     active: str | None) -> str:
         path = _db_path(info, username, ensure=True)
-        updated_at = db_mod._now()
+        active_id = active or ""
+        rows = [
+            (item["set_id"], item["name"],
+             json.dumps(item["terms"], ensure_ascii=False), position)
+            for position, item in enumerate(sets)
+        ]
         try:
             with closing(sqlite3.connect(path, timeout=_WRITE_TIMEOUT)) as conn:
                 conn.executescript(_SCHEMA)  # 幂等建表（可加）
                 try:
+                    # 在同一个写事务内判断是否需要替换，串行处理并发保存。
+                    conn.execute("BEGIN IMMEDIATE")
+                    state = conn.execute(
+                        "SELECT active_set_id, updated_at FROM keyword_highlight_state "
+                        "WHERE singleton = 1"
+                    ).fetchone()
+                    if state is not None and state[0] == active_id:
+                        saved_at = state[1]
+                        stored_rows = conn.execute(
+                            "SELECT set_id, name, terms_json, position, updated_at "
+                            "FROM keyword_highlight_sets ORDER BY position, set_id"
+                        ).fetchall()
+                        if stored_rows == [(*row, saved_at) for row in rows]:
+                            conn.commit()
+                            return saved_at
+
+                    updated_at = db_mod._now()
                     conn.execute("DELETE FROM keyword_highlight_sets")
-                    for position, item in enumerate(sets):
-                        conn.execute(
-                            "INSERT INTO keyword_highlight_sets "
-                            "(set_id, name, terms_json, position, updated_at) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (item["set_id"], item["name"],
-                             json.dumps(item["terms"], ensure_ascii=False),
-                             position, updated_at),
-                        )
+                    conn.executemany(
+                        "INSERT INTO keyword_highlight_sets "
+                        "(set_id, name, terms_json, position, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        ((*row, updated_at) for row in rows),
+                    )
                     conn.execute("DELETE FROM keyword_highlight_state")
                     conn.execute(
                         "INSERT INTO keyword_highlight_state "
                         "(singleton, active_set_id, updated_at) VALUES (1, ?, ?)",
-                        (active or "", updated_at),
+                        (active_id, updated_at),
                     )
                     conn.commit()
                 except Exception:

@@ -36,7 +36,7 @@ REPO = Path(__file__).resolve().parents[2]
 NODE = (
     os.environ.get("RF_NODE")
     or shutil.which("node")
-    or r"C:\Users\16073\AppData\Local\hermes\node\node.exe"
+    or r"C:\Users\example\AppData\Local\hermes\node\node.exe"
 )
 pytestmark = pytest.mark.skipif(not os.path.exists(NODE), reason="node runtime not found")
 

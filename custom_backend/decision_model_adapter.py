@@ -81,6 +81,10 @@ from custom_backend.ai_suggest_api import (
     _OPENER,
     _OUTBOUND_SEMAPHORE,
     _ProviderBusyError,
+    _ProviderBaseUrlBlockedError,
+    _ProviderDnsUnavailableError,
+    _ProviderReadError,
+    _outbound_guard,
 )
 
 __all__ = [
@@ -250,8 +254,9 @@ def post_decision(body: dict, *, api_key: str, base_url: str, model: str,
 
 def _post_decision_locked(body: dict, *, api_key: str, base_url: str, model: str,
                           timeout: float) -> dict:
-    """``post_decision`` 的原实现（已持并发闸；测试注入 fake 替换 ``post_decision``）。"""
-    url = systemone_url(base_url)
+    """Send only to addresses checked by the shared outbound guard, under the gate."""
+    normalized, pins = _outbound_guard(base_url or DECISION_DEFAULT_BASE_URL)
+    url = systemone_url(normalized)
     payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(  # noqa: S310  base_url 经用户配置并限 http(s)
         url, data=payload, method="POST",
@@ -261,32 +266,50 @@ def _post_decision_locked(body: dict, *, api_key: str, base_url: str, model: str
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         })
-    try:
-        with _OPENER.open(request, timeout=timeout) as response:  # noqa: S310
-            raw = response.read(MAX_PROVIDER_BYTES + 1)
-            if len(raw) > MAX_PROVIDER_BYTES:
+    for index, address in enumerate(pins):
+        request.pinned_address = address
+        # The shared guard has already applied the server/desktop address policy;
+        # desktop loopback endpoints must remain usable by the pinned transport.
+        request.pinned_allow_private = True
+        response_started = False
+        try:
+            response = _OPENER.open(request, timeout=timeout)  # noqa: S310
+            response_started = True
+            with response:
+                raw = response.read(MAX_PROVIDER_BYTES + 1)
+                if len(raw) > MAX_PROVIDER_BYTES:
+                    raise ProviderError(
+                        f"决策模型响应超过 {MAX_PROVIDER_BYTES // 1024} KiB 读取上限。")
+                parsed = json.loads(raw.decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
                 raise ProviderError(
-                    f"决策模型响应超过 {MAX_PROVIDER_BYTES // 1024} KiB 读取上限。")
-            parsed = json.loads(raw.decode("utf-8", "replace"))
-    except urllib.error.HTTPError as exc:
-        if 300 <= exc.code < 400:
-            raise ProviderError(
-                f"决策模型端点 HTTP {exc.code}: 重定向被拒绝（为保护 API 钥匙不外发，"
-                "请直接配置最终端点）。") from None
-        # 非 2xx 只回状态码（与 MM-06 同口径：不回显响应体，避免 SSRF 读预言机）。
-        raise ProviderError(f"决策模型端点 HTTP {exc.code}（详情不回显）",
-                            status=exc.code) from None
-    except urllib.error.URLError as exc:
-        reason = getattr(exc, "reason", None)
-        text = f"决策模型端点连接失败: {reason}" if reason else "决策模型端点连接失败"
-        raise ProviderError(text) from None
-    except http.client.HTTPException as exc:  # InvalidURL 等 URL 级错误绝不冒泡 500
-        raise ProviderError(f"决策模型端点 URL 非法: {type(exc).__name__}") from None
-    except (TimeoutError, OSError) as exc:
-        raise ProviderError(
-            f"决策模型端点超时（{int(timeout)}s）: {type(exc).__name__}") from None
-    except ValueError as exc:
-        raise ProviderError("决策模型响应不是合法 JSON。") from None
+                    f"决策模型端点 HTTP {exc.code}: 重定向被拒绝（为保护 API 钥匙不外发，"
+                    "请直接配置最终端点）。") from None
+            # Never echo the response body or replay an HTTP response on another IP.
+            raise ProviderError(f"决策模型端点 HTTP {exc.code}（详情不回显）",
+                                status=exc.code) from None
+        except urllib.error.URLError as exc:
+            if response_started:
+                raise _ProviderReadError("决策模型响应读取中断；执行结果未知，请检查后手动重试。") from None
+            reason = getattr(exc, "reason", None)
+            text = f"决策模型端点连接失败: {reason}" if reason else "决策模型端点连接失败"
+            error = ProviderError(text)
+        except http.client.HTTPException as exc:
+            if response_started:
+                raise _ProviderReadError("决策模型响应读取中断；执行结果未知，请检查后手动重试。") from None
+            raise ProviderError(f"决策模型端点 URL 非法: {type(exc).__name__}") from None
+        except (TimeoutError, OSError) as exc:
+            if response_started:
+                raise _ProviderReadError("决策模型响应读取中断；执行结果未知，请检查后手动重试。") from None
+            error = ProviderError(
+                f"决策模型端点超时（{int(timeout)}s）: {type(exc).__name__}")
+        except ValueError:
+            raise ProviderError("决策模型响应不是合法 JSON。") from None
+        else:
+            break
+        if index + 1 == len(pins):
+            raise error from None
     if not isinstance(parsed, dict):
         raise ProviderError("决策模型响应不是 JSON 对象。")
     return parsed
@@ -304,8 +327,8 @@ def call_decision(body: dict, *, api_key: str, base_url: str, model: str,
         try:
             return post_decision(body, api_key=api_key, base_url=base_url,
                                  model=model, timeout=timeout)
-        except _ProviderBusyError:
-            raise          # sec29b W4④：并发满不重试（同 _call_provider 口径）
+        except (_ProviderBusyError, _ProviderReadError):
+            raise          # Busy and unknown POST results are not replayable.
         except ProviderError as exc:
             last = exc
             transient = exc.status is None or exc.status >= 500 or exc.status == 429
@@ -314,6 +337,8 @@ def call_decision(body: dict, *, api_key: str, base_url: str, model: str,
             # 不发生——评审 BLOCKER 修复）。
             if not transient or attempt == PROVIDER_RETRIES - 1:
                 break
+    if isinstance(last, (_ProviderDnsUnavailableError, _ProviderBaseUrlBlockedError)):
+        raise last from None
     message = str(last or "决策模型调用失败")
     if api_key and api_key in message:  # 双保险：错误消息绝不携带明文
         message = message.replace(api_key, "***")

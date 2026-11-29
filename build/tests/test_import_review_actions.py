@@ -1,4 +1,5 @@
 """Integration regressions using only disposable catalogues and authenticated APIs."""
+import csv
 from pathlib import Path
 import sys, os, tempfile, unittest, json, time, gc
 from contextlib import closing
@@ -62,6 +63,27 @@ class ReviewActionsTests(unittest.TestCase):
   self.assertEqual(r.status_code,200,r.text);d=r.json();self.assertEqual(d['policy_version'],v+1);self.assertTrue(d['undo']['available'])
   self.assertEqual(len(d['review_updates']['records']),2);self.assertEqual(len(d['review_updates']['candidates']),1)
   r=self.post('/undo',{});self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['review_updates']['candidates'][0]['status'],'pending')
+ def test_export_uses_the_current_batch_filename_for_reused_records(self):
+  task = self.client.post('/api/tasks', json={'name': 'Filename provenance'}).json()['task_id']
+  task_path = f'/api/tasks/{task}'
+  content = b'TY  - JOUR\nTI  - An example of reading research\nAU  - Example, A\nPY  - 2024\nER  - \n'
+  filenames = ['SearchResults.ris', 'SEARCHRESULTS.ris']
+  exports = []
+  for filename in filenames:
+   uploaded = self.client.post(task_path + '/import', files={'file': (filename, content)})
+   self.assertEqual(uploaded.status_code, 200, uploaded.text)
+   batch_path = task_path + '/import-batches/' + uploaded.json()['batch_id']
+   detail = self.client.get(batch_path)
+   self.assertEqual(detail.status_code, 200, detail.text)
+   self.assertEqual(detail.json()['files'][0]['filename'], filename)
+   response = self.client.get(batch_path + '/export')
+   self.assertEqual(response.status_code, 200, response.text)
+   rows = list(csv.DictReader(response.content.decode('utf-8-sig').splitlines()))
+   self.assertEqual(len(rows), 1, response.text)
+   exports.append(rows[0])
+  self.assertEqual(exports[0]['record_id'], exports[1]['record_id'])
+  self.assertEqual(exports[0]['source_id'], exports[1]['source_id'])
+  self.assertEqual([row['filename'] for row in exports], filenames)
  def test_atomic_bulk_and_one_undo(self):
   self.seed(3);r=self.post('/bulk-review',{'actions':[{'kind':'candidate','id':str(i),'keeper_record_id':str(i)+'a'} for i in range(3)]})
   self.assertEqual(r.status_code,200,r.text);self.assertEqual(len(r.json()['review_updates']['records']),6)
@@ -77,6 +99,43 @@ class ReviewActionsTests(unittest.TestCase):
  def test_title_only_not_bulk_eligible(self):
   with closing(wf.connect(self.db)) as c, c:self.group(c,'title',doi='')
   self.assertEqual(self.post('/bulk-review',{'actions':[{'kind':'candidate','id':'title','keeper_record_id':'titlea'}]}).status_code,409)
+ def test_bulk_review_distinguishes_surnames_with_shared_initials(self):
+  task_response = self.client.post('/api/tasks', json={'name': 'Bulk review author initials'})
+  self.assertEqual(task_response.status_code, 201, task_response.text)
+  task_path = f"/api/tasks/{task_response.json()['task_id']}"
+  if self.client.get('/api/runtime').json()['mode'] == 'server':
+   role = self.client.put(task_path + '/collaboration/business-role/' + str(self.user['user_id']),
+                          json={'business_role': 'coder'})
+   self.assertEqual(role.status_code, 200, role.text)
+  seed = b'TY  - JOUR\nID  - SEED0001\nTI  - Unrelated screening record\nER  - \n'
+  seed_upload = self.client.post(task_path + '/import', files={'file': ('seed.ris', seed)})
+  self.assertEqual(seed_upload.status_code, 200, seed_upload.text)
+  decision = self.client.post(task_path + '/decisions',
+                              json={'zotero_key': 'SEED0001', 'decision': 'include'})
+  self.assertEqual(decision.status_code, 200, decision.text)
+  title = 'A synthetic study of classroom reading strategies'
+  ris = ''.join(
+   f'TY  - JOUR\nID  - {key}\nTI  - {title}\nAU  - {author}\nPY  - 2024\nER  - \n'
+   for key, author in (('INITIAL1', 'Smith J. A.'), ('INITIAL2', 'Brown J. A.')))
+  uploaded = self.client.post(task_path + '/import', files={'file': ('authors.ris', ris.encode('ascii'))})
+  self.assertEqual(uploaded.status_code, 200, uploaded.text)
+  self.assertTrue(uploaded.json()['staged'])
+  batch_path = task_path + '/import-batches/' + uploaded.json()['batch_id']
+  listed = self.client.get(batch_path + '/candidates')
+  self.assertEqual(listed.status_code, 200, listed.text)
+  candidates = listed.json()['candidates']
+  self.assertEqual(len(candidates), 1, listed.text)
+  candidate = candidates[0]
+  version = self.client.get(task_path + '/workflow-settings').json()['version']
+  reviewed = self.client.post(batch_path + '/bulk-review', json={
+   'expected_policy_version': version,
+   'actions': [{'kind': 'candidate', 'id': candidate['id'],
+                'keeper_record_id': candidate['members'][0]['ref_id']}],
+  })
+  self.assertEqual((candidate['bulk_eligible'], reviewed.status_code), (False, 409), reviewed.text)
+  self.assertEqual(self.client.get(task_path + '/workflow-settings').json()['version'], version)
+  remaining = self.client.get(batch_path + '/candidates').json()['candidates']
+  self.assertEqual([(row['id'], row['status']) for row in remaining], [(candidate['id'], 'pending')])
  def test_invalid_duplicate_actions_and_empty_rejected(self):
   self.seed();action={'kind':'candidate','id':'0','keeper_record_id':'0a'}
   self.assertEqual(self.post('/bulk-review',{'actions':[action,action]}).status_code,409)

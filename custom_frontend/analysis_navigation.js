@@ -201,7 +201,7 @@
   const head=h('header',{class:'an-analysis-header'});
   const title=h('h3',{text:T('合并分析')});
   const status=h('span',{id:'anRunStatus',class:'an-run-state','role':'status',text:T('未运行')});
-  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'));
+  const actions=h('div',{class:'an-header-actions'},$id('anSynthesize'),$id('anReproduction'),$id('anRunHistory'));
   const exportTrigger=button('anExportMenuButton','导出','btn an-export-button');
   const exportPopover=h('div',{id:'anExportMenu',class:'an-export-menu',hidden:true});
   exportTrigger.setAttribute('aria-expanded','false'); exportTrigger.setAttribute('aria-controls',exportPopover.id);
@@ -230,7 +230,7 @@
   const heterogeneityNote=$id('anHeterogeneityNote');
   const raw=h('details',{class:'an-support-details an-raw-record'},h('summary',{text:T('查看原始计算记录')}),
     h('p',{class:'hint',text:T('原始字段保留用于核查，不作为界面文案翻译。')}),$id('anSynthesisResult'));
-  panels.results.append(previous,empty,$id('anSynthesisOverview'),figure,warnings);
+  panels.results.append(previous,empty,$id('anSynthesisInputReview'),$id('anSynthesisOverview'),figure,warnings);
   const heterogeneityEmpty=h('p',{id:'anHeterogeneityEmpty',class:'hint',text:T('先运行合并分析，再查看异质性统计量。')});
   panels.heterogeneity.append(h('p',{class:'an-view-description',text:T('此处复用最近一次合并分析，不单独生成新的检验结果。')}),heterogeneityEmpty,heterogeneityNote);
   panels.methods.append(raw);
@@ -262,7 +262,8 @@
     if(id==='anSynthesisCsv') exportPopover.append(h('h4',{text:T('数据与审计记录')}));
     const control=$id(id);control.textContent=T(label);exportPopover.append(control);
   }
-  exportPopover.append(h('p',{class:'hint',text:T('报告会按已应用的设置重新计算。')}));
+  const exportNote=h('p',{class:'hint',text:T('报告会按已应用的设置重新计算。')});
+  exportPopover.append(exportNote);
 
   // The small settings sidebar is an editor, not a second permanent parameter page.
   const committedHolder=h('div',{class:'an-committed-controls',hidden:true});committed.forEach(input=>committedHolder.append(input));
@@ -733,6 +734,12 @@
     heterogeneityEmpty.hidden=!!state.snapshot;
     if(state.snapshot)renderHeterogeneity(state.snapshot.result);
     const hasCurrent=state.status==='ready';
+    const saved=hasCurrent&&!!state.snapshot?.result?.run_id;
+    for (const format of ['Word','PowerPoint','LaTeX']) {
+      const id={Word:'anReportDocx',PowerPoint:'anReportPptx',LaTeX:'anReportTex'}[format];
+      $id(id).textContent=T(saved?'导出 '+format+' 报告':'重新计算并导出 '+format);
+    }
+    exportNote.textContent=T(saved?'analysis.reproduction.saved_export':'报告会按已应用的设置重新计算。');
     empty.hidden=hasCurrent||!!state.snapshot;
     figure.hidden=!hasCurrent;
     stale.hidden=!state.snapshot||hasCurrent;

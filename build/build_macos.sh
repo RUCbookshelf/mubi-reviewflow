@@ -64,6 +64,28 @@ BUNDLE="$(compute_bundle_versions "$APP_VERSION")" || exit 1
 BUNDLE_VERSION="${BUNDLE%%$'\n'*}"
 BUNDLE_BUILD="${BUNDLE##*$'\n'}"
 
+# Validate the requested architecture before touching the shared lock or prior outputs.
+# F1-7: PyInstaller used to take whatever architecture the runner happened to
+# have. The release matrix previously labelled an arm64 runner macos-x64, so
+# the DMG's real architecture could disagree with its label without a check.
+# The target is now derived from the HOST explicitly and passed to PyInstaller
+# (PyInstaller refuses to cross-build, so a mismatch is caught, not shipped),
+# and the frozen executable's architecture is asserted after the build.
+# REVIEWFLOW_MACOS_ARCH overrides the host when the label and the runner
+# disagree - the operator must then run on a matching machine.
+resolve_target_arch() {
+  local machine="${1:-}"
+  case "$machine" in
+    arm64|aarch64) echo "arm64" ;;
+    x86_64|amd64|x64) echo "x86_64" ;;
+    *) return 1 ;;
+  esac
+}
+TARGET_ARCH="$(resolve_target_arch "${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}")" || {
+  echo "ERROR: unsupported machine '${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}' for a macOS build (expected arm64 or x86_64)" >&2
+  exit 1
+}
+
 # F1-3: two builds from the same checkout share $WORK and $DIST (build_macos.sh
 # writes into the same $DIST), and one instance's `rm -rf` used to delete the
 # other's tree mid-build. `mkdir` is atomic on Linux and macOS alike, so it is
@@ -108,21 +130,24 @@ PY="$BUILD/work-macos/venv/bin/python"
 "$PY" -m pip install --upgrade "pip>=25,<27" "wheel>=0.45,<1"
 "$PY" -m pip install -r "$BUILD/requirements-app.txt" "pyinstaller>=6.10,<7"
 
-# MM9-07: a local build runs exactly the same four static validators CI runs
-# (release.yml) - previously they ran only in CI, so a locally built DMG shipped
-# without any of these gates. Node.js is required for the two JavaScript
-# validators, the same hard requirement build_windows.bat already enforces.
-# httpx goes to a throwaway --target dir so PyInstaller never freezes it.
+# MM9-07: a local build runs exactly the same six static validators CI runs
+# (build/run_validation.py, TST-03 2.1.6) - previously they ran only in CI, so
+# a locally built DMG shipped without any of these gates. Node.js is required
+# for the three JavaScript validators, the same hard requirement
+# build_windows.bat already enforces. httpx goes to a throwaway --target dir
+# so PyInstaller never freezes it.
 "$PY" -m pip install --no-build-isolation --prefer-binary --no-warn-script-location \
   --disable-pip-version-check --target "$BUILD/work-macos/validator_deps" httpx >/dev/null
 REVIEWFLOW_VALIDATION_DEPENDENCIES="$BUILD/work-macos/validator_deps" "$PY" "$BUILD/validate_import_review.py"
 REVIEWFLOW_VALIDATION_DEPENDENCIES="$BUILD/work-macos/validator_deps" "$PY" "$BUILD/validate_screening_rounds.py"
+REVIEWFLOW_VALIDATION_DEPENDENCIES="$BUILD/work-macos/validator_deps" "$PY" "$BUILD/validate_team_prisma.py"
 command -v node >/dev/null 2>&1 || {
   echo "ERROR: node is required to run the JavaScript static validators (install Node.js or add it to PATH)" >&2
   exit 1
 }
 node "$BUILD/validate_import_review_static.cjs"
 node "$BUILD/validate_team_prisma_static.js"
+node "$BUILD/validate_evidence_locale_static.cjs"
 
 # F1-8/F1-11: every iconset slot now carries its true pixel size. Previously
 # icon_512x512.png and icon_256x256@2x.png were both overwritten with the
@@ -143,39 +168,34 @@ sips -z 1024 1024 "$BUILD/icon_256.png" --out "$ICONSET/icon_512x512@2x.png" >/d
 rm -f "$ICONSET/icon_64x64.png"
 iconutil -c icns "$ICONSET" -o "$BUILD/work-macos/ReviewFlow.icns"
 
-# F1-7: PyInstaller used to take whatever architecture the runner happened to
-# have. The release matrix labels this artifact macos-x64 while `macos-14`
-# runners are arm64, so the DMG's real architecture was a property of the
-# machine, not of the release - and nothing downstream looked at the Mach-O.
-# The target is now derived from the HOST explicitly and passed to PyInstaller
-# (PyInstaller refuses to cross-build, so a mismatch is caught, not shipped),
-# and the frozen executable's architecture is asserted after the build.
-# REVIEWFLOW_MACOS_ARCH overrides the host when the label and the runner
-# disagree - the operator must then run on a matching machine.
-resolve_target_arch() {
-  local machine="${1:-}"
-  case "$machine" in
-    arm64|aarch64) echo "arm64" ;;
-    x86_64|amd64|x64) echo "x86_64" ;;
-    *) return 1 ;;
-  esac
-}
-TARGET_ARCH="$(resolve_target_arch "${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}")" || {
-  echo "ERROR: unsupported machine '${REVIEWFLOW_MACOS_ARCH:-$(uname -m)}' for a macOS build (expected arm64 or x86_64)" >&2
-  exit 1
-}
+cairo_args=()
+if [ -n "${REVIEWFLOW_CAIRO_LIB_DIR:-}" ]; then
+  cairo_dylib="$REVIEWFLOW_CAIRO_LIB_DIR/libcairo.2.dylib"
+  if [ ! -f "$cairo_dylib" ]; then
+    echo "ERROR: Cairo library is missing: $cairo_dylib" >&2
+    exit 1
+  fi
+  # CairoSVG uses CFFI to load Cairo dynamically. Collect the native library
+  # explicitly so the DMG does not depend on the build machine's Homebrew.
+  export DYLD_LIBRARY_PATH="$REVIEWFLOW_CAIRO_LIB_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+  "$PY" -c 'import cairosvg; cairosvg.svg2png(bytestring=b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>")'
+  cairo_args+=(--add-binary "$cairo_dylib:." --runtime-hook "$BUILD/macos_cairo_runtime.py")
+fi
 
+PACKAGED_DATA="$BUILD/work-macos/packaged-data"
+"$PY" "$BUILD/stage_packaged_data.py" "$ROOT" "$PACKAGED_DATA"
 "$PY" -m PyInstaller \
   --noconfirm --clean --onedir --windowed --name "$APP_NAME" \
   --target-architecture "$TARGET_ARCH" \
   --icon "$BUILD/work-macos/ReviewFlow.icns" \
-  --add-data "$ROOT/custom_backend:custom_backend" \
-  --add-data "$ROOT/custom_frontend:custom_frontend" \
+  --add-data "$PACKAGED_DATA/custom_backend:custom_backend" \
+  --add-data "$PACKAGED_DATA/custom_frontend:custom_frontend" \
   --add-data "$ROOT/VERSION:." \
-  --add-data "$ROOT/coscreen/assets:coscreen/assets" \
+  --add-data "$PACKAGED_DATA/coscreen/assets:coscreen/assets" \
   --collect-all scipy --collect-all sklearn --collect-all statsmodels \
   --collect-all pandas --collect-data babel \
   --hidden-import custom_backend.auth_recovery \
+  ${cairo_args[@]+"${cairo_args[@]}"} \
   "$BUILD/launcher.py" --distpath "$DIST" --workpath "$BUILD/work-macos/pyinstaller"
 
 APP="$DIST/$APP_NAME.app"
@@ -196,6 +216,12 @@ case " $FROZEN_ARCHS " in
     ;;
 esac
 echo "built architecture: $TARGET_ARCH"
+if [ -n "${REVIEWFLOW_CAIRO_LIB_DIR:-}" ]; then
+  test -f "$APP/Contents/Frameworks/libcairo.2.dylib"
+  env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
+    "$FROZEN_EXE" --check-rasterizer
+  echo "bundled Cairo PNG export: OK"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier edu.ruc.bookshelf.reviewflow" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $BUNDLE_VERSION" "$APP/Contents/Info.plist" || \
   /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $BUNDLE_VERSION" "$APP/Contents/Info.plist"
@@ -204,10 +230,12 @@ echo "built architecture: $TARGET_ARCH"
 /usr/libexec/PlistBuddy -c "Add :ReviewFlowVersion string $APP_VERSION" "$APP/Contents/Info.plist"
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
-hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DIST/$APP_NAME.dmg"
+DMG="$DIST/$APP_NAME.dmg"
+hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DMG"
+# Verify the image's internal checksum before writing the distribution checksum.
+hdiutil verify "$DMG"
 # F1-12: record the bare artifact name so SHA256SUMS.txt stays portable - the
 # previous absolute-path entry could only be re-verified on the build machine.
 ( cd "$DIST" && shasum -a 256 "$APP_NAME.dmg" > SHA256SUMS.txt )
-# MM9-07 (cont.): verify the finished payload tree against the checked-out
-# sources with the same gate CI runs on the built artifact.
+# MM9-07 (cont.): compare the staged application tree with the checked-out sources.
 "$PY" "$BUILD/verify_release_payload.py" macos

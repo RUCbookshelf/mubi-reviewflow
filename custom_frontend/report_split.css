@@ -1,0 +1,11 @@
+.split-citation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.split-citation-card { padding: 12px; min-width: 0; border: 1px solid var(--border); border-radius: 9px; }
+.split-citation-card h4, .split-citation p { margin: 0 0 4px; }
+.split-citation, .split-citation-card { overflow-wrap: anywhere; }
+.split-citation-card .split-citation + .split-citation { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.split-recovery-form { display: grid; gap: 8px; padding-block: 8px; justify-items: start; }
+.split-recovery-form label { width: 100%; }
+.correction-outcome .correction-list li .split-work-destination { margin-block: 5px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .split-citation-grid { grid-template-columns: minmax(0, 1fr); }
+}

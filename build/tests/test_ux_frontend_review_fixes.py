@@ -47,7 +47,7 @@ FRONTEND = ROOT / "custom_frontend"
 _NODE_CANDIDATES = [
     os.environ.get("REVIEWFLOW_NODE"),
     shutil.which("node"),
-    r"C:\Users\16073\AppData\Local\hermes\node\node.exe",
+    r"C:\Users\example\AppData\Local\hermes\node\node.exe",
 ]
 _EDGE_CANDIDATES = [
     os.environ.get("REVIEWFLOW_EDGE"),
@@ -181,7 +181,8 @@ process.exit(fail?1:0);
         self.assertIn("if (translatedHit) error.rfLocalized = true;", html,
                       "errOf 翻译命中必须在 ApiError 上置 rfLocalized")
         # message_key 查词典（V1/V3：结构体没有 message 字段也有文案）
-        self.assertIn("const keyed = window.RFServerMessage(payload.message_key, payload.params);", html,
+        self.assertIn("const key = payload.message_key || ", html)
+        self.assertIn("const keyed = window.RFServerMessage(key, payload.params);", html,
                       "errOf 对象分支必须先按 message_key 查词典（V1/V3 无 message 也能渲染）")
         self.assertIn("return RFLang.has(source) ? T(source, params) : null;", html,
                       "RFServerMessage 必须命中词典才回文案（不把 error_code/message_key 当展示串）")
@@ -189,8 +190,8 @@ process.exit(fail?1:0);
         self.assertIn("Object.hasOwn(named, name) ? named[name] : undefined", html,
                       "params 具名占位符必须插值（{task_id} 等留在文案里即未渲染）")
         # 无 message_key 时的回退（V2 中文 message / V6 detail / V5 纯串）
-        self.assertIn("const source = [payload.message, payload.detail, payload.details]"
-                      ".find(value => typeof value === 'string' && value);", html,
+        self.assertRegex(html, r"const source = \[payload\.message, payload\.detail, payload\.details"
+                         r"(?:, [^\]]+)?\]\s*\.find\(value => typeof value === 'string' && value\);",
                       "无 message_key 时必须回退到 message/detail/details")
         self.assertIn("const message = keyed || (source && T(source));", html,
                       "errOf 对象分支主消息必须过 T()（keyed 优先，回退不裸显）")
@@ -395,11 +396,11 @@ class CompletionBadgeBehaviorTests(unittest.TestCase):
             "const legacy=" + json.dumps(legacy_groups, ensure_ascii=False) + ";\n" +
             r"""
 const fs=require('fs'),path=require('path');
-const src=fs.readFileSync(path.join(process.cwd(),'custom_frontend','unified_import_workspace.js'),'utf8');
+const src=fs.readFileSync(path.join(process.cwd(),'custom_frontend','unified_import_workspace.js'),'utf8').replace(/\r\n/g,'\n');
 const pick=(re,name)=>{const m=src.match(re);if(!m){console.log('FAIL 提取失败: '+name);process.exit(1);}return m[0];};
 const idDecl=pick(/const id=item=>[^\n]*/,'id');
 const badgeSrc=pick(/function completionBadge\(item\)\{[^\n]*\}/,'completionBadge');
-const catSrc=pick(/function category\(item\)\{[^\n]*\}/,'category');
+const catSrc=pick(/function category\(item\)\{(?:[^\n]*\}|\n[\s\S]*?^ \})/m,'category');
 const itemsSrc=pick(/function items\(\)\{[^\n]*\}/,'items');
 const readySrc=pick(/function readyCount\(\)\{[^\n]*\}/,'readyCount');
 const M=require(path.join(process.cwd(),'custom_frontend','import_review_model.js'));
