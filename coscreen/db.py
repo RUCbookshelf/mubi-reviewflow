@@ -1737,8 +1737,10 @@ def title_duplicate_review_progress(db_path: StrPath) -> dict:
         excluded_records = conn.execute(
             "SELECT COUNT(DISTINCT m.zotero_key) FROM title_duplicate_members m "
             "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE r.status='duplicate' "
-            "AND m.zotero_key<>r.keeper_key"
+            "WHERE (r.status='duplicate' AND m.zotero_key<>r.keeper_key) "
+            "OR EXISTS (SELECT 1 FROM json_each(r.members_json) j "
+            "WHERE json_extract(j.value, '$.zotero_key')=m.zotero_key "
+            "AND json_extract(j.value, '$.review_keeper')<>m.zotero_key)"
         ).fetchone()[0]
     return {"pending_groups": int(pending or 0), "candidate_groups": int(total or 0),
             "pending_records": int(pending_records or 0),
@@ -1789,8 +1791,8 @@ def undo_title_duplicate_review(db_path: StrPath, actor: str) -> bool:
         conn.executemany("UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?",
                          [(r[1], r[0]) for r in before["articles"]])
         conn.execute(
-            "UPDATE title_duplicate_reviews SET status=?,keeper_key=?,decision_by=?,updated_at=? WHERE review_id=?",
-            (*before["review"][:4], entry[1]),
+            "UPDATE title_duplicate_reviews SET status=?,keeper_key=?,decision_by=?,updated_at=?,members_json=? WHERE review_id=?",
+            (*before["review"], entry[1]),
         )
         conn.execute("UPDATE title_duplicate_undo SET undone=1 WHERE seq=?", (entry[0],))
     return True
@@ -1834,11 +1836,11 @@ def _title_review_marks_before_duplicate(
 
 def decide_title_duplicate_review(
     db_path: StrPath, review_id: str, decision: str, keeper_key: str = "",
-    decided_by: str = "",
+    decided_by: str = "", *, member_keys: list[str] | None = None,
 ) -> bool:
     """Resolve a candidate group; confirmed duplicates are excluded from screening."""
-    if decision not in {"duplicate", "not_duplicate", "undecided"}:
-        raise ValueError("decision must be duplicate, not_duplicate, or undecided")
+    if decision not in {"duplicate", "not_duplicate", "undecided", "merge_selected", "reopen"}:
+        raise ValueError("Unsupported duplicate review decision")
     now = _now()
     with closing(_connect(db_path)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1852,7 +1854,47 @@ def decide_title_duplicate_review(
         prior_status, prior_keeper = row[0], row[2]
         members = json.loads(row[1])
         keys = {m["zotero_key"] for m in members}
-        if decision == "duplicate":
+        marks = {article[0]: article[1] for article in before["articles"]}
+        partitions = {member["zotero_key"]: member["review_keeper"]
+                      for member in members if member.get("review_keeper")}
+        status = decision
+        saved_keeper = ""
+        if decision == "merge_selected":
+            selected = set(member_keys or [])
+            if (prior_status not in {"pending", "undecided"} or len(selected) < 2
+                    or keeper_key not in selected or not selected <= keys
+                    or selected.intersection(partitions)
+                    or any(marks[key] is not None for key in selected)):
+                raise ValueError("Select at least two available records and a keeper among them.")
+            for member in members:
+                if member["zotero_key"] in selected:
+                    member["review_keeper"] = keeper_key
+            conn.executemany(
+                "UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?",
+                [(keeper_key, key) for key in selected if key != keeper_key],
+            )
+            status = "undecided"
+        elif decision == "reopen":
+            if prior_status not in {"duplicate", "not_duplicate"}:
+                raise ValueError("Only a completed review can be reopened.")
+            if prior_status == "duplicate":
+                origin = _title_review_marks_before_duplicate(conn, review_id)
+                targets = {key: prior_keeper for key in keys if key != prior_keeper}
+                if any(key not in origin or marks[key] != keeper for key, keeper in targets.items()):
+                    raise ValueError("Duplicate links have changed or their history is unavailable.")
+                restore = [(origin[key], key) for key in targets]
+            else:
+                targets = {key: keeper for key, keeper in partitions.items() if key != keeper}
+                if any(marks[key] != keeper for key, keeper in targets.items()):
+                    raise ValueError("Duplicate links have changed since the saved review.")
+                restore = [(None, key) for key in targets]
+            conn.executemany("UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?", restore)
+            for member in members:
+                member.pop("review_keeper", None)
+            status = "pending"
+        elif decision == "duplicate":
+            if partitions:
+                raise ValueError("Finish or undo the selected merges before merging the whole group.")
             if keeper_key not in keys:
                 raise ValueError("keeper_key must identify a member of the candidate group")
             duplicate_keys = [m["zotero_key"] for m in members
@@ -1862,6 +1904,7 @@ def decide_title_duplicate_review(
                 [(keeper_key, key) for key in duplicate_keys],
             )
             status = "duplicate"
+            saved_keeper = keeper_key
         else:
             # r9 夜扫 b04·F3-29：把已判 duplicate 的组翻转为 not_duplicate /
             # undecided 时，必须回滚**本组上一次 duplicate 决策写入的**标记，
@@ -1900,8 +1943,8 @@ def decide_title_duplicate_review(
                     )
             status = "not_duplicate" if decision == "not_duplicate" else "undecided"
         conn.execute(
-            "UPDATE title_duplicate_reviews SET status=?,keeper_key=?,decision_by=?,updated_at=? WHERE review_id=?",
-            (status, keeper_key if decision == "duplicate" else "", decided_by, now, review_id),
+            "UPDATE title_duplicate_reviews SET status=?,keeper_key=?,decision_by=?,updated_at=?,members_json=? WHERE review_id=?",
+            (status, saved_keeper, decided_by, now, json.dumps(members, ensure_ascii=False), review_id),
         )
         after = _title_review_snapshot(conn, review_id)
         conn.execute(

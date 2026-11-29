@@ -61,3 +61,92 @@
 /* review67 L-33：更新两种批量确认的十语种说明。 */RFLang.register([
  ["加入任务前，本次核验操作仍可撤销。", "You can undo this until records are added to the task.", "Avant l’ajout à la tâche, cette vérification peut encore être annulée.", "До добавления в задачу эту проверку ещё можно отменить.", "Antes de añadir a la tarea, esta revisión aún puede deshacerse.", "タスクに追加する前なら、この確認はまだ取り消せます。", "Antes de adicionar à tarefa, esta revisão ainda pode ser desfeita.", "Vor dem Hinzufügen zur Aufgabe kann diese Prüfung noch rückgängig gemacht werden.", "Пре додавања у задатак ова провера се још може опозвати.", "작업에 추가하기 전에는 이 검토를 아직 취소할 수 있습니다."]
 ]);
+
+RFLang.register([
+  [
+    "仅合并选中的记录",
+    "Merge selected duplicates",
+    "Fusionner les doublons sélectionnés",
+    "Объединить выбранные дубликаты",
+    "Combinar duplicados seleccionados",
+    "選択した重複を統合",
+    "Combinar duplicados selecionados",
+    "Ausgewählte Dubletten zusammenführen",
+    "Spoji izabrane duplikate",
+    "선택한 중복 항목 병합"
+  ],
+  [
+    "勾选以合并",
+    "Select for duplicate merge",
+    "Sélectionner pour la fusion",
+    "Выбрать для объединения",
+    "Seleccionar para combinar",
+    "統合する項目を選択",
+    "Selecionar para combinar",
+    "Zum Zusammenführen auswählen",
+    "Izaberi za spajanje",
+    "병합할 항목 선택"
+  ],
+  [
+    "已保留的主记录",
+    "Retained record",
+    "Notice conservée",
+    "Сохранённая запись",
+    "Registro conservado",
+    "保持したレコード",
+    "Registro mantido",
+    "Beibehaltener Datensatz",
+    "Zadržani zapis",
+    "유지된 레코드"
+  ],
+  [
+    "完成核验，剩余记录分别保留",
+    "Finish review and keep remaining records",
+    "Terminer et conserver les autres notices",
+    "Завершить и сохранить остальные записи",
+    "Finalizar y conservar los registros restantes",
+    "確認を完了して残りを保持",
+    "Concluir e manter os outros registros",
+    "Prüfung abschließen und übrige Datensätze behalten",
+    "Završi proveru i zadrži preostale zapise",
+    "검토를 마치고 나머지 레코드 유지"
+  ],
+  [
+    "已保存所选记录的合并结果",
+    "Selected duplicate merges saved",
+    "Fusions sélectionnées enregistrées",
+    "Выбранные объединения сохранены",
+    "Combinaciones seleccionadas guardadas",
+    "選択した統合を保存しました",
+    "Combinações selecionadas salvas",
+    "Ausgewählte Zusammenführungen gespeichert",
+    "Izabrana spajanja su sačuvana",
+    "선택한 병합이 저장되었습니다"
+  ],
+  [
+    "重新核验",
+    "Reopen duplicate review",
+    "Rouvrir la vérification des doublons",
+    "Открыть проверку дубликатов заново",
+    "Reabrir la revisión de duplicados",
+    "重複確認を再開",
+    "Reabrir a revisão de duplicados",
+    "Duplikatprüfung erneut öffnen",
+    "Ponovo otvori proveru duplikata",
+    "중복 검토 다시 열기"
+  ],
+  [
+    "重新核验并恢复本次合并的记录？",
+    "Reopen this review and restore records merged by it?",
+    "Rouvrir cette vérification et restaurer les notices fusionnées ?",
+    "Открыть проверку заново и восстановить объединённые записи?",
+    "¿Reabrir la revisión y restaurar los registros combinados?",
+    "確認を再開して統合したレコードを復元しますか？",
+    "Reabrir a revisão e restaurar os registros combinados?",
+    "Prüfung erneut öffnen und zusammengeführte Datensätze wiederherstellen?",
+    "Ponovo otvoriti proveru i vratiti spojene zapise?",
+    "검토를 다시 열고 병합된 레코드를 복원하시겠습니까?"
+  ]
+]);
+
+RFLang.register([["合并后保留的主记录", "Primary record to keep after merging", "Notice principale à conserver après la fusion", "Основная запись, сохраняемая после объединения", "Registro principal que se conservará tras la combinación", "統合後に残す主レコード", "Registro principal a manter após a combinação", "Nach der Zusammenführung beizubehaltender Hauptdatensatz", "Glavni zapis koji se zadržava nakon spajanja", "병합 후 유지할 기본 레코드"], ["请只勾选属于同一篇文献的记录。", "Select only the records for the same publication", "Sélectionnez uniquement les notices de la même publication", "Выберите только записи одной и той же публикации", "Selecciona solo los registros de la misma publicación", "同じ文献のレコードだけを選択してください", "Selecione apenas os registros da mesma publicação", "Wählen Sie nur Datensätze derselben Publikation aus", "Izaberi samo zapise iste publikacije", "같은 문헌에 해당하는 레코드만 선택하세요"]]);

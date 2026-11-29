@@ -249,7 +249,7 @@
   const space=n('div',null,{class:'review-space',id:'wf-import-attention',role:'tabpanel','aria-labelledby':'wf-review-tab-'+tab}),side=n('aside',null,{class:'queue-side'}),label=n('div',null,{class:'queue-label'}),queue=n('div',null,{class:'queue'});label.append(n('span','Review queue'),l('span',visible.length));side.append(label,queue);if(taskDuplicates){space.setAttribute('data-legacy-scope','true');host.append(taskDuplicateFilter());}{/* r10-U2（导入12项 #10-A）：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组，
    组头常显并给出该组该做什么；其它页签保持单一队列。 */let seenGroup='';for(const item of visible.slice(page*20,page*20+20)){if(tab==='later'){const group=laterGroup(item);if(group!==seenGroup){seenGroup=group;const head=n('div',null,{class:'queue-group-label','data-later-group':group,style:'display:flex;justify-content:space-between;gap:6px;margin:2px 0 0;padding:4px 2px;font-size:11px;font-weight:600;color:var(--muted);border-top:1px solid var(--border)'}),count=visible.filter(entry=>laterGroup(entry)===group).length;head.append(n('span',LATER_GROUP_LABEL[group]),l('span',count));queue.append(head);}}const key=id(item),aiBadge=AI?.badge(active,item),rowSignature=JSON.stringify([item,tab,busy,RFLang.get(),category(item),scopeBadge(item),aiBadge?.outerHTML]),cached=queueCache.get(key);if(cached?.signature===rowSignature){cached.button.classList.toggle('active',key===selected);cached.button.setAttribute('aria-current',String(key===selected));queue.append(cached.button);continue;}const button=b('',()=>{const old=view();selected=key;dirty=false;render();position(old);},'queue-item'+(key===selected?' active':''));queueCache.set(key,{signature:rowSignature,button});button.disabled=busy;button.id='wf-queue-'+encodeURIComponent(key);button.setAttribute('aria-current',String(key===selected));/* 高4（评审修正）：队列项同款状态徽标（仅已完成分类），与阅读卡同一 completionBadge，语义一致。 */if(category(item)==='completed'){const state=completionBadge(item);button.append(n('span',state,{class:'badge'+(state==='已核验待启用'?' amber':'')}));}/* r10-U2（F30）：稍后处理栏的两个来源徽标（依赖阻塞/仅本浏览器）。 */{const scope=scopeBadge(item);if(scope)button.append(n('span',scope,{class:'badge amber'}));}button.append(l('span',title(item),{class:'qtitle'}));if(aiBadge)button.append(aiBadge);queue.append(button);}}if(visible.length>20){const prev=b('Previous page',()=>{page--;selected=null;render();}),next=b('Next page',()=>{page++;selected=null;render();});prev.disabled=page===0;next.disabled=(page+1)*20>=visible.length;side.append(prev,next);}const main=n('div',null,{class:'main-panel'}),item=visible.find(item=>id(item)===selected);main.append(item?(held?.key===selected&&held.tab===tab&&held.card?.dataset.reviewFingerprint===JSON.stringify(item)?held.card:reader(item)):empty());const mobileNav=n('div',null,{class:'record-nav'}),pick=n('select',null,{'aria-label':T('Choose a review record')});for(const [index,r] of (compactViewport.matches?visible:[]).entries())pick.append(l('option',(index+1)+'/'+visible.length+' · '+title(r),{value:id(r)}));pick.value=selected||'';pick.disabled=busy||!visible.length;pick.onchange=()=>{const old=view();selected=pick.value;dirty=false;render();position(old);};const at=visible.findIndex(r=>id(r)===selected),step=delta=>{const old=view();selected=id(visible[at+delta]);dirty=false;render();position(old);},prev=b('',()=>step(-1)),next=b('',()=>step(1));prev.append(icon('chevron'));prev.classList.add('previous');prev.setAttribute('aria-label',T('Previous record'));next.append(icon('chevron'));next.setAttribute('aria-label',T('Next record'));prev.disabled=busy||at<=0;next.disabled=busy||at<0||at>=visible.length-1;mobileNav.append(prev,pick,next);space.append(side,mobileNav,main);host.append(space);/* r10-U2（F34）：撤销按钮禁用时按原因给 title——启用后核验窗口关闭
    （本地记录的启用事实或服务端已无可用撤销）/ 本次尚无保存 / 无管理权；
-   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],select[data-import-field],textarea[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
+   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],input[type=checkbox][data-import-field],select[data-import-field],textarea[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
    不是「启用（过滤）」；副标题明确它不作出纳入决定、不改变筛选结果。 */
  help.append(n('b','Add reviewed records to the task'),n('p','Adds resolved records or source links. This is not an inclusion decision; unresolved candidates and information differences stay staged.'));const activate=write(ADD_TO_TASK,confirmActivation,!active||!ImportReviewUpdates.canActivate(batch,busy));activate.classList.add('primary');activate.append(l('span',' ('+readyCount()+')'));bar.append(help,activate);host.append(bar);const controls=n('div',null,{class:'report-actions'});controls.append(b('All batches',I.list),b('Export provenance CSV',I.exportCurrent),b('Refresh',()=>I.open(active,true)));host.append(controls);const shown=new Set(visible.slice(page*20,page*20+20).map(id));for(const key of queueCache.keys())if(!shown.has(key))queueCache.delete(key);for(const control of controls.querySelectorAll('button'))control.disabled=busy;if(!batch.can_manage)host.querySelector('.status-message').textContent=T('The task owner reviews metadata and activates records.');
    if(batch.hold_for_replacement)help.replaceChildren(n('p','import_correction.held_for_replacement'));
@@ -302,11 +302,79 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
    return item.bulk_eligible===false&&item.bulk_ineligible_reason
      ?T('import.merge.ineligible.'+item.bulk_ineligible_reason):'';
  }
+ function selectedDuplicateReader(item,body,actions,help){
+   const key=reviewKey(item),members=item.members;
+   const selection=fieldEdits.get(key)||{selected:new Set(),keeper:''};
+   const compare=n('div',null,{class:'compare'});
+   const caption=member=>{
+     const article=member.article||member.record?.article||member.record?.original||member;
+     return ['#'+(members.indexOf(member)+1),article.authors,article.year,article.doi,article.title]
+       .filter(Boolean).join(' · ');
+   };
+   const label=n('label','Primary record to keep after merging',{class:'identity-basis'});
+   const keeper=n('select',null,{'data-import-field':''});
+   label.append(keeper);
+   const merge=write('Merge selected duplicates',()=>{
+     const chosen=members.filter(member=>selection.selected.has(memberId(member)));
+     const dialog=n('dialog',null,{'aria-label':T('Merge selected duplicates')});
+     const list=n('ul');
+     for(const member of chosen){
+       list.append(l('li',caption(member)+(memberId(member)===selection.keeper?' · '+T('Retained record'):'')));
+     }
+     const submit=b('Merge selected duplicates',()=>{
+       dialog.close();dialog.remove();
+       mutate(item,{status:'merge_selected',keeper:selection.keeper,member_keys:[...selection.selected]});
+     });
+     const cancel=b('Cancel',()=>dialog.close());
+     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+     dialog.append(n('h3','Merge selected duplicates'),list,submit,cancel);
+     host.append(dialog);dialog.showModal();cancel.focus();
+   },true);
+   function update(){
+     keeper.replaceChildren(n('option','import.review.select_keeper',{value:''}));
+     for(const member of members.filter(member=>selection.selected.has(memberId(member)))){
+       const value=memberId(member);
+       keeper.append(l('option',caption(member),{value}));
+     }
+     if(!selection.selected.has(selection.keeper))selection.keeper='';
+     keeper.value=selection.keeper;
+     label.hidden=selection.selected.size<2;
+     keeper.disabled=busy||!batch.can_manage||selection.selected.size<2;
+     keeper.dataset.importBlocked=String(selection.selected.size<2);
+     merge.dataset.importBlocked=String(!selection.keeper||selection.selected.size<2);
+     merge.disabled=busy||!batch.can_manage||merge.dataset.importBlocked==='true';
+   }
+   keeper.onchange=()=>{selection.keeper=keeper.value;fieldEdits.set(key,selection);dirty=true;update();};
+   for(const member of members){
+     const value=memberId(member);
+     const control=n('label');
+     if(member.review_keeper){
+       control.append(n('span',member.review_keeper===value?'Retained record':'Duplicate confirmed'));
+     }else{
+       const checkbox=n('input',null,{type:'checkbox','data-import-field':''});
+       checkbox.checked=selection.selected.has(value);
+       checkbox.disabled=busy||!batch.can_manage;
+       checkbox.onchange=()=>{
+         if(checkbox.checked)selection.selected.add(value);else selection.selected.delete(value);
+         fieldEdits.set(key,selection);dirty=true;update();
+       };
+       control.append(checkbox,l('span','#'+(members.indexOf(member)+1)+' · '+T('Select for duplicate merge')));
+     }
+     compare.append(recordCard(member,control));
+   }
+   body.append(n('p','Select only the records for the same publication',{class:'hint'}),compare,label);
+   actions.append(merge,write(members.some(member=>member.review_keeper)?'Finish review and keep remaining records':'Not duplicates — keep all',()=>mutate(item,{status:'not_duplicate'})));
+   help.hidden=true;
+   update();
+ }
  function candidateReader(item,body,actions,help){
    const compare=n('div',null,{class:'compare'}),members=item.members||[];
    const activeMembers=members.filter(member=>member.ref_type==='active'),key=reviewKey(item);
    const final=['duplicate','not_duplicate'].includes(item.status);
    const identity=item.kind==='identity_conflict';
+   if(item.legacy&&!final&&(members.length>2||members.some(member=>member.review_keeper))){
+     selectedDuplicateReader(item,body,actions,help);return;
+   }
    const basis=()=>fieldEdits.get(key)?.basis?.trim()||undefined;
    if(identity&&!final){
      body.append(n('p','import.identity.explanation',{class:'hint'}));
@@ -370,7 +438,10 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
      const result=identity
        ? (item.status==='duplicate'?'import.identity.same_saved':'import.identity.separate_saved')
        : (item.status==='duplicate'?'Duplicate confirmed':'Not duplicates');
-     body.append(n('p',result));
+     body.append(n('p',item.legacy&&members.some(member=>member.review_keeper)?'Selected duplicate merges saved':result));
+     if(item.legacy)actions.append(write('Reopen duplicate review',()=>{
+       if(window.confirm(T('Reopen this review and restore records merged by it?')))mutate(item,{status:'reopen'});
+     }));
      help.hidden=true;
    }
  }
@@ -525,7 +596,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
    let path,body;
    if(item.legacy){
      path=taskApi()+'/title-duplicate-reviews/'+encodeURIComponent(item.review_id)+scrQ();
-     body={decision:payload.status,keeper_key:payload.keeper||''};
+     body={decision:payload.status,keeper_key:payload.keeper||'',member_keys:payload.member_keys};
    }else{
      path=taskApi()+'/import-batches/'+encodeURIComponent(active)+(item.members?'/candidates/'+encodeURIComponent(item.review_id):'/metadata/'+encodeURIComponent(item.record_id));
      body={...payload,expected_policy_version:W.version()};
@@ -544,7 +615,19 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        followUp='The group decision is saved; its staged member records moved to Ready to add to task.';
      }
      if(item.legacy){
-       const row={...item,status:payload.status,keeper_key:payload.keeper||null};
+       const status={merge_selected:'undecided',reopen:'pending'}[payload.status]||payload.status;
+       const members=item.members.map(member=>{
+         if(payload.status==='reopen'){
+           const {review_keeper,...rest}=member;return rest;
+         }
+         return payload.member_keys?.includes(memberId(member))?{...member,review_keeper:payload.keeper}:member;
+       });
+       const row={...item,members,status,keeper_key:status==='duplicate'?payload.keeper:null};
+       if(payload.status==='reopen'){
+         showDecidedDuplicates=false;
+         const pending=legacy.filter(group=>group===item||!isDecidedDuplicate(group));
+         page=Math.floor(Math.max(0,pending.indexOf(item))/20);
+       }
        const index=legacy.indexOf(item);
        overlays.apply({legacy:[row]});legacy=overlays.merge('legacy',legacy);
        if(tab===taskDuplicateTab&&!showDecidedDuplicates&&isDecidedDuplicate(row)){

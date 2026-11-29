@@ -1172,7 +1172,8 @@ class BatchDecisionPreviewIn(BaseModel):
 
 
 class TitleDuplicateDecisionIn(BaseModel):
-    decision: Literal["duplicate", "not_duplicate", "undecided"]
+    decision: Literal["duplicate", "not_duplicate", "undecided", "merge_selected", "reopen"]
+    member_keys: list[str] | None = Field(default=None, max_length=500)
     keeper_key: str = Field(default="", max_length=300)
 
 
@@ -5093,7 +5094,8 @@ def decide_title_duplicate_review(
     db = _screener_db(info, screener or user["username"])
     try:
         found = db_mod.decide_title_duplicate_review(
-            db, review_id, body.decision, body.keeper_key, user["username"]
+            db, review_id, body.decision, body.keeper_key, user["username"],
+            member_keys=body.member_keys,
         )
     except ValueError as exc:
         raise _bad(str(exc), 400) from exc

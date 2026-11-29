@@ -9068,7 +9068,9 @@
             "enum": [
               "duplicate",
               "not_duplicate",
-              "undecided"
+              "undecided",
+              "merge_selected",
+              "reopen"
             ],
             "title": "Decision",
             "type": "string"
@@ -9078,6 +9080,21 @@
             "maxLength": 300,
             "title": "Keeper Key",
             "type": "string"
+          },
+          "member_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Keys"
           }
         },
         "required": [

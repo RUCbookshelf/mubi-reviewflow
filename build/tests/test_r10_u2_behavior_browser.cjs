@@ -68,7 +68,7 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
     // 任务级 legacy 组（真实形状：成员只有 RIS 字段，无 ref_type/record）
     window.legacyGroups = ['Legacy Same Title Pair', 'Next Legacy Pair'].map((title, index) => ({
       review_id: 'L' + (index + 1), status: 'pending', normalized_title: title,
-      members: ['a', 'b'].map(key => ({ zotero_key: 'lg-' + index + key, title }))
+      members: (index===0?['a','b','c','d','e']:['a','b']).map(key => ({ zotero_key: 'lg-' + index + key, title }))
     }));
     window.legacyFailure = false;
 
@@ -86,7 +86,12 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
         if (url.includes('title-duplicate-reviews')) {
           if (legacyFailure) throw Error('Legacy save failed');
           const legacyGroup = legacyGroups.find(group => group.review_id === id);
-          legacyGroup.status = options.body.decision;
+          const {decision,member_keys,keeper_key}=options.body;
+          legacyGroup.status = {reopen:'pending',merge_selected:'undecided'}[decision]||decision;
+          for(const member of legacyGroup.members){
+            if(decision==='reopen')delete member.review_keeper;
+            if(member_keys?.includes(member.zotero_key))member.review_keeper=keeper_key;
+          }
           return { undo_available: false };
         }
         undoAvailable = true;
@@ -231,6 +236,22 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   assert.equal(await page.locator('[data-legacy-scope] .record-nav option').count(), 2);
   await page.setViewportSize({ width: 1440, height: 1000 });
   assert.equal(await taskQueue.locator('.queue-item').count(), 2);
+  page.on('dialog', dialog => dialog.accept());
+  await page.getByRole('button',{name:'Reopen duplicate review',exact:true}).click();
+  const checks=page.locator('.main-panel input[type=checkbox]');
+  assert.equal(await page.locator('.main-panel select').isVisible(),false);
+  await checks.nth(0).check();
+  await checks.nth(1).check();
+  assert.match(await page.locator('.main-panel select option[value=lg-0a]').innerText(), /#1/);
+  assert.match(await page.locator('.main-panel select option[value=lg-0b]').innerText(), /#2/);
+  await page.locator('.main-panel select').selectOption('lg-0a');
+  await page.getByRole('button',{name:'Merge selected duplicates',exact:true}).click();
+  assert.equal(await page.locator('dialog[open] li').count(),2);
+  await page.locator('dialog[open]').getByRole('button',{name:'Merge selected duplicates',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.main-panel input[type=checkbox]').length===3);
+  assert.match(await taskQueue.locator('[aria-current=true]').innerText(), /Legacy Same Title Pair/);
+  await page.getByRole('button',{name:'Finish review and keep remaining records',exact:true}).click();
+  await page.locator('[data-legacy-scope] .main-panel .empty').waitFor();
 
   // —— F34：撤销禁用时 title 说明原因（本次尚无保存） ——
   await page.locator('#wf-review-tab-duplicate').click();

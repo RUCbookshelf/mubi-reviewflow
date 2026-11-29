@@ -57,3 +57,35 @@ def test_legacy_fallback_and_invalid_chains(tmp_path):
     assert export._imported_source_files(path) == {
         "A": "duplicate.ris; old.ris", "B": "duplicate.ris", "C": "cycle1.ris",
         "D": "cycle2.ris", "E": "missing.ris"}
+
+
+def test_selected_title_duplicates_can_be_finished_and_reopened(tmp_path):
+    path = tmp_path / "selected.db"
+    db.init_db(path)
+    keys = list("ABCDE")
+    db.upsert_articles(
+        path, [Article(zotero_key=key, title="Same title") for key in keys], [],
+        title_review_groups=[{"normalized_title": "same title", "members": [
+            {"zotero_key": key, "imported_in_batch": True} for key in keys]}],
+    )
+    review_id = db.list_title_duplicate_reviews(path)[0][0]["review_id"]
+
+    def marks():
+        with sqlite3.connect(path) as conn:
+            return dict(conn.execute("SELECT zotero_key,is_duplicate_of FROM articles"))
+
+    assert db.decide_title_duplicate_review(path, review_id, "merge_selected", "A", "alice",
+                                            member_keys=["A", "B"])
+    assert db.title_duplicate_review_progress(path)["pending_groups"] == 1
+    assert db.decide_title_duplicate_review(path, review_id, "merge_selected", "C", "alice",
+                                            member_keys=["C", "D"])
+    assert marks() == {"A": None, "B": "A", "C": None, "D": "C", "E": None}
+    assert db.decide_title_duplicate_review(path, review_id, "not_duplicate", decided_by="alice")
+    assert db.title_duplicate_review_progress(path)["confirmed_duplicate_records_excluded"] == 2
+    assert db.list_title_duplicate_reviews(path)[1] == 0
+    assert db.decide_title_duplicate_review(path, review_id, "reopen", decided_by="alice")
+    assert marks() == dict.fromkeys(keys)
+    assert not any("review_keeper" in member for member in
+                   db.list_title_duplicate_reviews(path)[0][0]["members"])
+    assert db.undo_title_duplicate_review(path, "alice")
+    assert marks() == {"A": None, "B": "A", "C": None, "D": "C", "E": None}
