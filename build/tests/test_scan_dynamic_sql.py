@@ -162,13 +162,13 @@ SCANNER = _load_scanner()
 #:   re-key 流程随正（这两文件当前无白名单条目，若落地后新增命中需另行 triage）。
 EXPECTED_WHITELIST_KEYS = frozenset({
     # Reviewed IRL additions: fixed internal identifiers or bound IN values.
-    ("coscreen/db.py", 1943),
-    ("coscreen/db.py", 1945),
+    ("coscreen/db.py", 1986),
+    ("coscreen/db.py", 1988),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5419),
-    ("custom_backend/main.py", 10118),
+    ("custom_backend/main.py", 5421),
+    ("custom_backend/main.py", 10120),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -247,7 +247,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 502),
     ("coscreen/team_vote_ledger.py", 724),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2608),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2609),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

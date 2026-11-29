@@ -98,7 +98,7 @@ coscreen/team_vote_ledger.py:417#表名取自固定 _STAGE_TABLES 映射的字�
 coscreen/team_vote_ledger.py:502#表名由 _stage_table 在固定 _STAGE_TABLES 映射内解析（未知 stage 直接 ValueError），其余全为字面量，stage 参数绑定
 coscreen/team_vote_ledger.py:724#表名同上取自固定 _STAGE_TABLES 映射；stage/key 参数绑定
 # ---- custom_backend/main.py：IN(?) 分块占位符 ----
-custom_backend/main.py:2608#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/main.py:2609#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
 # ---- custom_backend/team_keyed_domain.py：固定 required_schema 表名 + IN 占位符 + 固定续页分支 ----
 custom_backend/team_keyed_domain.py:60#IN(?) 占位符个数由固定 required_schema 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 custom_backend/team_keyed_domain.py:77#PRAGMA 表名取自固定 required_schema 的字面量表名，非外部输入
@@ -108,12 +108,12 @@ custom_backend/team_keyed_domain.py:207#PRAGMA 表名取自固定 required_schem
 custom_backend/team_keyed_domain.py:261#间接命中（sql@247）：仅拼接固定字面量分支的续页条件（after/order 两形态），值全部参数绑定
 
 # Reviewed IRL screening and personal catalog additions; identifiers and fragments are internal.
-coscreen/db.py:1943#Criterion table is checked against two fixed internal table names; key is bound.
-coscreen/db.py:1945#Criterion table is checked against two fixed internal table names; key and reference are bound.
+coscreen/db.py:1986#Criterion table is checked against two fixed internal table names; key is bound.
+coscreen/db.py:1988#Criterion table is checked against two fixed internal table names; key and reference are bound.
 coscreen/personal_catalog.py:34#DROP targets only three literal internal tables in a disposable package copy.
 coscreen/personal_catalog.py:72#Only question mark placeholders are generated from chunk length; label and report IDs are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
-custom_backend/main.py:5419#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:10118#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:5421#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
+custom_backend/main.py:10120#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/personal_catalog_api.py:132#Only question mark placeholders are generated from chunk length; report IDs are bound.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.
