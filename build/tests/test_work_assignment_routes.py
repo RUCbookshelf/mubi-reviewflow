@@ -77,6 +77,11 @@ class FulltextAssignmentRoutesTests(unittest.TestCase):
     def setUpClass(cls):
         from build.tests.test_216_pkgc_progress_queue import PkgcProgressQueueTests
         class AssignmentTeam(PkgcProgressQueueTests):
+            username_prefix = "assignment-"
+            task_id = {}
+            collab_path = {}
+            user_db = {}
+
             @classmethod
             def _vote_setup(cls, name, key, stage):
                 if key != 'PKGC1' or stage != 'fulltext':

@@ -87,6 +87,7 @@ class _EnvGuard:
 class PkgcProgressQueueTests(unittest.TestCase):
     """One real team (pre-join seals) + one real solo task; name order."""
 
+    username_prefix = ""
     task_id = {}
     collab_path = {}
     user_db = {}
@@ -102,7 +103,7 @@ class PkgcProgressQueueTests(unittest.TestCase):
         cls.main_mod = main_mod
         cls.users = {}
         for name in ("pkowner", "pka", "pkb", "pkd", "pksolo"):
-            user = auth_mod.create_user(name, "PkgC-Progress-2026")
+            user = auth_mod.create_user(cls.username_prefix + name, "PkgC-Progress-2026")
             cls.users[name] = {
                 "user_id": user["id"], "username": user["username"],
                 "token": auth_mod.create_access_token(
