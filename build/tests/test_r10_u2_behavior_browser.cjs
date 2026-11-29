@@ -66,8 +66,11 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
         record: { record_id: 'g' + i + '-' + j, state: 'staged', article: { title: 'Group ' + i, doi: '10.1234/group-' + i } } })),
     }));
     // 任务级 legacy 组（真实形状：成员只有 RIS 字段，无 ref_type/record）
-    window.legacyGroups = [{ review_id: 'L1', status: 'pending', normalized_title: 'legacy pair',
-      members: [{ zotero_key: 'lg-a', title: 'Legacy Same Title Pair' }, { zotero_key: 'lg-b', title: 'Legacy Same Title Pair' }] }];
+    window.legacyGroups = ['Legacy Same Title Pair', 'Next Legacy Pair'].map((title, index) => ({
+      review_id: 'L' + (index + 1), status: 'pending', normalized_title: title,
+      members: ['a', 'b'].map(key => ({ zotero_key: 'lg-' + index + key, title }))
+    }));
+    window.legacyFailure = false;
 
     window.counts = () => ({ attention: recordData.filter(r => r.attention_reason !== 'completed').length, completed: 0, ready: recordData.filter(r => r.attention_reason === 'ready').length, needs_review: recordData.filter(r => ['duplicate', 'metadata', 'dependency', 'waiting'].includes(r.attention_reason)).length });
     window.summary = () => ({ batch_id: 'fixture-batch', id: 'fixture-batch', created_at: '2026-10-25T23:57:00',
@@ -79,8 +82,14 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
       if (options.method === 'POST') {
         await new Promise(r => setTimeout(r, 20));
         if (url.endsWith('/undo')) { undoAvailable = false; return { ...summary(), review_updates: { records: [], candidates: [] } }; }
-        undoAvailable = true;
         const id = decodeURIComponent(url.split('/').pop());
+        if (url.includes('title-duplicate-reviews')) {
+          if (legacyFailure) throw Error('Legacy save failed');
+          const legacyGroup = legacyGroups.find(group => group.review_id === id);
+          legacyGroup.status = options.body.decision;
+          return { undo_available: false };
+        }
+        undoAvailable = true;
         const group = groupData.find(g => g.review_id === id);
         if (group) {
           group.status = options.body.status || 'duplicate';
@@ -123,7 +132,7 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   // —— F32：页签计数单位常显；完成态计数无「≥」；空分类不得出现「≥ 0」 ——
   const tabTexts = await page.evaluate(() => [...document.querySelectorAll('#wf-import-review .tabs [role=tab]')]
     .map(b => ({ text: b.textContent, unit: b.querySelector('.count-unit')?.textContent || '' })));
-  assert.equal(tabTexts.length, 5);
+  assert.equal(tabTexts.length, 6);
   for (const t of tabTexts) assert.ok(t.unit.trim(), 'F32：每个页签计数旁必须有单位小字：' + JSON.stringify(t));
   assert.ok(tabTexts.every(t => !t.text.includes('≥')), 'F32：加载完成后计数不得带「≥」：' + JSON.stringify(tabTexts.map(t => t.text)));
   assert.ok(await page.evaluate(() => !/≥\s*0/.test(document.querySelector('#wf-import-review .tabs').textContent)), 'F32：空分类不得显示「≥ 0」');
@@ -195,17 +204,33 @@ const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_expo
   assert.equal(new Set(queueKeys).size, queueKeys.length, '#10-A：分组不得重复渲染同一队列项');
 
   // —— #6-A：任务级 legacy 组在独立分区，不在批次页签队列 ——
-  const scopeVisible = await page.locator('#wf-import-review [data-legacy-scope]').isVisible();
-  assert.ok(scopeVisible, '#6-A：任务级分区必须可见');
-  const legacyInQueue = await page.locator('#wf-import-review .queue .queue-item:has(.qtitle:text-is("Legacy Same Title Pair"))').count();
-  assert.equal(legacyInQueue, 0, '#6-A：legacy 项不得进入批次分类队列');
-  const legacyInScope = await page.locator('#wf-import-review [data-legacy-scope] .legacy-queue .queue-item:has(.qtitle:text-is("Legacy Same Title Pair"))').count();
-  assert.equal(legacyInScope, 1, '#6-A：legacy 项必须在任务级分区内');
-  await page.locator('#wf-import-review [data-legacy-scope] .legacy-queue .queue-item').first().click();
+  assert.equal(await page.locator('.queue .qtitle:text-is("Legacy Same Title Pair")').count(), 0);
+  await page.locator('#wf-review-tab-taskDuplicate').click();
+  const taskQueue = page.locator('[data-legacy-scope] .queue');
+  assert.equal(await taskQueue.locator('.queue-item').count(), 2);
+  assert.match(await taskQueue.locator('[aria-current=true]').innerText(), /Legacy Same Title Pair/);
   assert.match(await page.locator('.main-panel .card .card-kicker').innerText(), /Task-level duplicate checks \(outside this batch\)/, '#6-A：legacy 阅读卡 kicker 必须说明不属于本批次');
   // 语言索引为 1（英文）：徽标由 completionBadge/legacy 分支以中文源串经 T() 渲染。
   const legacyBadges = await page.locator('.main-panel .card .badge').allInnerTexts();
   assert.ok(legacyBadges.some(t => /^(待核验|Pending review)$/.test(t)), '#6-A：未决 legacy 组必须标「待核验」，实际：' + JSON.stringify(legacyBadges));
+
+  const decide = () => page.locator('.main-panel button[data-import-mutation]').filter({ hasText: 'Not duplicates' }).click();
+  await page.evaluate(() => { legacyFailure = true; });
+  await decide();
+  await page.locator('.status-message').filter({ hasText: 'Legacy save failed' }).waitFor();
+  assert.match(await taskQueue.locator('[aria-current=true]').innerText(), /Legacy Same Title Pair/);
+  await page.evaluate(() => { legacyFailure = false; });
+  await decide();
+  await taskQueue.locator('[aria-current=true]').filter({ hasText: 'Next Legacy Pair' }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.match(await page.locator('[data-legacy-scope] .record-nav option:checked').innerText(), /Next Legacy Pair/);
+  assert.equal(await page.locator('[data-legacy-scope]').evaluate(panel => panel.scrollWidth > panel.clientWidth), false);
+  await decide();
+  await page.locator('[data-legacy-scope] .main-panel .empty').waitFor();
+  await page.locator('.task-duplicate-filter').selectOption('decided');
+  assert.equal(await page.locator('[data-legacy-scope] .record-nav option').count(), 2);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  assert.equal(await taskQueue.locator('.queue-item').count(), 2);
 
   // —— F34：撤销禁用时 title 说明原因（本次尚无保存） ——
   await page.locator('#wf-review-tab-duplicate').click();

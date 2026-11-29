@@ -14,7 +14,7 @@ const root=path.resolve(__dirname,'../..');
   window.version=1;window.failure=false;window.calls=[];window.phase=0;window.before=null;
   window.WorkflowControls={scope:()=> 'fixture',settings:()=>({can_manage:true}),version:()=>version,acceptImportVersion:v=>version=v,refresh:async()=>{},error:e=>{},errorText:e=>e.message};
   window.recordData=Array.from({length:200},(_,i)=>({record_id:'r'+i,state:'staged',attention_reason:'duplicate',filename:'01-Wiley.ris',article:{title:'Literature '+Math.floor(i/2),doi:'10.test/'+Math.floor(i/2)},original:{title:'Literature '+Math.floor(i/2)}}));
-  window.groupData=Array.from({length:100},(_,i)=>({review_id:'g'+i,status:'pending',kind:'title',members:[0,1].map(j=>({ref_type:'record',ref_id:'r'+(i*2+j),record:structuredClone(recordData[i*2+j])}))}));
+  window.groupData=Array.from({length:100},(_,i)=>({review_id:'g'+i,status:'pending',kind:'title',bulk_eligible:true,members:[0,1].map(j=>({ref_type:'record',ref_id:'r'+(i*2+j),record:structuredClone(recordData[i*2+j])}))}));
   window.summary=()=>({batch_id:'b',created_at:'2026-10-13T10:00:00',files:[{filename:'01-Wiley.ris'},{filename:'02-ERIC.ris'}],can_manage:true,undo:{available:!!before},policy_version:version});
   window.api=async(url,options={})=>{
    calls.push({url,method:options.method||'GET'});
@@ -23,7 +23,7 @@ const root=path.resolve(__dirname,'../..');
     if(url.endsWith('/undo')){recordData=before.records;groupData=before.groups;before=null;version++;return {...summary(),review_updates:{records:structuredClone(recordData),candidates:structuredClone(groupData)}};}
     before={records:structuredClone(recordData),groups:structuredClone(groupData)};
     const actions=options.body.actions||[{kind:'candidate',id:url.split('/').pop()}];const changed=[];
-    for(const a of actions){const g=groupData.find(g=>g.review_id===a.id);g.status=options.body.status||'duplicate';changed.push(g);for(const m of g.members){const r=recordData.find(r=>r.record_id===m.ref_id);r.attention_reason='ready';}}
+    for(const a of actions){const g=groupData.find(g=>g.review_id===a.id);g.status=options.body.status||'duplicate';g.bulk_eligible=false;changed.push(g);for(const m of g.members){const r=recordData.find(r=>r.record_id===m.ref_id);r.attention_reason='ready';}}
     version++;return{...summary(),review_updates:{records:structuredClone(changed.flatMap(g=>g.members.map(m=>recordData.find(r=>r.record_id===m.ref_id)))),candidates:structuredClone(changed)}};
    }
    if(url.includes('/import-history')){await new Promise(r=>setTimeout(r,2000));return{pending_import_records:200};}

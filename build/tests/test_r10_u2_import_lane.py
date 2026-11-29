@@ -133,7 +133,7 @@ class ImportReviewBehaviourSourceTests(unittest.TestCase):
         self.assertIn("if(item.metadata&&deferred().has(id(item)))return 'Saved only in this browser';", self.src,
                       "F30：本地暂存项必须标「仅保存在本浏览器」")
         window = self.src[self.src.index("function scopeBadge"):]
-        window = window[:window.index("function legacySection")]
+        window = window[:window.index("const taskDuplicateTab")]
         self.assertNotIn("undecided", window, "F30：主动暂缓（undecided）不得加标识")
 
     def test_save_flash_near_actions(self):
@@ -263,8 +263,8 @@ class ImportReviewBehaviourSourceTests(unittest.TestCase):
         """#6-A：任务级 legacy 组不进批次分类列表，由独立分区承载。"""
         items_line = re.search(r"function items\(\)\{[^\n]*\}", self.src).group(0)
         self.assertNotIn(",...legacy,", items_line, "#6-A：items() 不得再并入 legacy 组")
-        self.assertIn("function legacySection()", self.src, "#6-A：必须有任务级分区")
-        self.assertIn("'legacy-queue'", self.src, "#6-A：分区使用独立类名，不与批次队列混算")
+        self.assertIn("const taskDuplicateTab=", self.src, "#6-A：必须有任务级页签")
+        self.assertIn("let visible=taskDuplicates?legacy.filter", self.src, "#6-A：任务级队列独立于批次范围")
         self.assertIn("data-legacy-scope", self.src, "#6-A：分区必须可被外部定位")
 
     def test_completed_flow_badges(self):

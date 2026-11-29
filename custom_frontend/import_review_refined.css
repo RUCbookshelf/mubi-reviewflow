@@ -21,9 +21,10 @@
 #wf-import-review .status-message{font-size:.75rem;min-height:20px;margin:4px 0;color:var(--primary)}
 #wf-import-review .status-message:empty{display:none}
 #wf-import-review .tabs-wrap{margin-top:5px;min-width:0;overflow:hidden}
-#wf-import-review .tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;width:100%;min-width:0}
+#wf-import-review .tabs{display:grid;grid-template-columns:repeat(var(--review-tab-count,5),minmax(0,1fr));gap:0;width:100%;min-width:0}
 #wf-import-review .tabs .tab{display:flex;gap:3px;justify-content:center;align-items:center;min-width:0;padding:9px 4px;font-size:.8rem;white-space:normal;line-height:1.4}
 #wf-import-review .tabs .count{font-size:.7rem;margin:0;flex:none}
+#wf-import-review .task-duplicate-filter{max-width:100%;margin-top:8px}
 #wf-import-review .review-space{display:grid;margin-top:12px;gap:12px;grid-template-columns:230px minmax(0,1fr);align-items:stretch;min-height:470px}
 #wf-import-review .queue-item{display:block;min-width:0;max-width:none;width:100%;min-height:60px;padding:12px}
 #wf-import-review .queue-item .qtitle{font-size:.8rem;line-height:1.5}
