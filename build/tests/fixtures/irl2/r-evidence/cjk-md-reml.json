@@ -222,7 +222,7 @@
     "os": "Windows (AMD64)",
     "r": "R version 4.6.1 (2026-06-24 ucrt)"
   },
-  "generated_at": "2026-11-23T18:43:10.808472+00:00",
+  "generated_at": "2026-12-05T19:35:57.339298+00:00",
   "hksj_crosscheck": null,
   "items": [
     {
@@ -354,9 +354,14 @@
     "not_comparable_items": [],
     "passed": true
   },
-  "run_id": "424bcc2c-69bf-4ea6-b2c9-eeff753978a5",
+  "review": {
+    "review_marked_at": null,
+    "review_reason": null,
+    "review_status": "current"
+  },
+  "run_id": "41e314ba-7d30-4e14-9b47-847f2e308e2d",
   "schema": "reviewflow.reproduction.evidence/1",
-  "script_version": "reviewflow.reproduction.r.v1",
+  "script_version": "reviewflow.reproduction.r.v2",
   "shape": {
     "smd_j": "n/a",
     "zero_cell_correction": "n/a"

@@ -22,13 +22,13 @@
       "ci_high": 0.8539311969777115,
       "ci_low": 0.22398876919859273,
       "i2_percent": 98.57885268705866,
-      "pi_high": 1.7099281597385318,
-      "pi_low": -0.6320081935622276,
+      "pi_high": 1.7099281597385314,
+      "pi_low": -0.6320081935622274,
       "pooled": 0.5389599830881521,
       "q": 351.8284103603252,
       "q_df": 5,
       "se": 0.16069959892324456,
-      "tau2": 0.15204944680419735
+      "tau2": 0.15204944680419732
     },
     "k": 6,
     "locale": "en_US.UTF-8",
@@ -70,18 +70,18 @@
         "rel_diff": 0
       },
       "pi_high": {
-        "abs_diff": 0,
-        "independent": 1.7099281597385318,
+        "abs_diff": 4.440892098500626e-16,
+        "independent": 1.7099281597385314,
         "item": "pi_high",
         "own": 1.7099281597385318,
-        "rel_diff": 0
+        "rel_diff": 2.5971220329979775e-16
       },
       "pi_low": {
-        "abs_diff": 0,
-        "independent": -0.6320081935622276,
+        "abs_diff": 2.220446049250313e-16,
+        "independent": -0.6320081935622274,
         "item": "pi_low",
         "own": -0.6320081935622276,
-        "rel_diff": 0
+        "rel_diff": 3.513318453571105e-16
       },
       "pooled": {
         "abs_diff": 0,
@@ -112,11 +112,11 @@
         "rel_diff": 0
       },
       "tau2": {
-        "abs_diff": 0,
-        "independent": 0.15204944680419735,
+        "abs_diff": 2.7755575615628914e-17,
+        "independent": 0.15204944680419732,
         "item": "tau2",
         "own": 0.15204944680419735,
-        "rel_diff": 0
+        "rel_diff": 1.8254308844261257e-16
       }
     },
     "r_version": "R version 4.6.1 (2026-06-24 ucrt)",
@@ -157,10 +157,10 @@
       "tolerance_profile": "closed_form"
     },
     {
-      "abs_diff": 0.0,
+      "abs_diff": 2.7755575615628914e-17,
       "item": "driver_tau2",
       "pass": true,
-      "rel_diff": 0.0,
+      "rel_diff": 1.825430884426126e-16,
       "status": "compared",
       "tolerance_profile": "closed_form_heterogeneity"
     },
@@ -189,26 +189,26 @@
       "tolerance_profile": "closed_form_heterogeneity"
     },
     {
-      "abs_diff": 0.0,
+      "abs_diff": 2.220446049250313e-16,
       "item": "driver_pi_low",
       "pass": true,
-      "rel_diff": 0.0,
+      "rel_diff": 3.513318453571106e-16,
       "status": "compared",
       "tolerance_profile": "prediction_interval"
     },
     {
-      "abs_diff": 0.0,
+      "abs_diff": 4.440892098500626e-16,
       "item": "driver_pi_high",
       "pass": true,
-      "rel_diff": 0.0,
+      "rel_diff": 2.597122032997978e-16,
       "status": "compared",
       "tolerance_profile": "prediction_interval"
     }
   ],
   "driver_summary": {
     "failed_items": [],
-    "max_abs_diff": 0.0,
-    "max_rel_diff": 0.0,
+    "max_abs_diff": 4.440892098500626e-16,
+    "max_rel_diff": 3.513318453571106e-16,
     "n_compared": 10,
     "n_failed": 0,
     "n_not_comparable": 0,
@@ -222,7 +222,7 @@
     "os": "Windows (AMD64)",
     "r": "R version 4.6.1 (2026-06-24 ucrt)"
   },
-  "generated_at": "2026-11-23T18:42:15.552366+00:00",
+  "generated_at": "2026-12-05T19:35:00.651849+00:00",
   "hksj_crosscheck": null,
   "items": [
     {
@@ -342,9 +342,14 @@
   "rebuild_formulas": [],
   "rebuild_script_version": null,
   "rebuild_summary": null,
-  "run_id": "8aa35403-c295-4efd-96d1-e413eae597b0",
+  "review": {
+    "review_marked_at": null,
+    "review_reason": null,
+    "review_status": "current"
+  },
+  "run_id": "83ba239a-4847-43a9-8c50-a90269abcddb",
   "schema": "reviewflow.reproduction.evidence/1",
-  "script_version": "reviewflow.reproduction.r.v1",
+  "script_version": "reviewflow.reproduction.r.v2",
   "shape": {
     "smd_j": "n/a",
     "zero_cell_correction": "n/a"

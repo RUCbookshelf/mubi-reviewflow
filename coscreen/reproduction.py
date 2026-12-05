@@ -56,7 +56,7 @@ __all__ = [
 ]
 
 #: 模板版本即包合同版本；改脚本必须新增版本键，旧运行继续用旧模板。
-SCRIPT_VERSION = "reviewflow.reproduction.r.v1"
+SCRIPT_VERSION = "reviewflow.reproduction.r.v2"
 TEMPLATE_VERSION_BY_ALGORITHM = {"legacy_inverse_variance_v1": SCRIPT_VERSION}
 
 PHASE1_ALGORITHM = "legacy_inverse_variance_v1"

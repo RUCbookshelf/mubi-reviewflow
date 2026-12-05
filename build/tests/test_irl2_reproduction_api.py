@@ -135,7 +135,7 @@ class ReproductionApiTests(unittest.TestCase):
         self.assertEqual({"zero_cell_correction": "n/a", "smd_j": "n/a"},
                          payload["verification"]["shape"])
         self.assertTrue(payload["can_download"])
-        self.assertEqual("reviewflow.reproduction.r.v1", payload["script_version"])
+        self.assertEqual("reviewflow.reproduction.r.v2", payload["script_version"])
         self.assertIn("metafor", payload["script"])
         self.assertEqual(3, payload["analysis"]["n_effects"])
         roles = {entry["path"]: entry["role"] for entry in payload["files"]}
