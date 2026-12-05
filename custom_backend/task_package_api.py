@@ -79,6 +79,7 @@ import zipfile
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, closing
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from urllib.parse import quote
@@ -109,6 +110,7 @@ __all__ = [
     "PACKAGE_SCHEMA",
     "PACKAGE_TEMP_TTL_SECONDS",
     "TaskPackageError",
+    "heal_import_history_owner",
     "register_task_package_routes",
     "validate_import_package",
 ]
@@ -1948,7 +1950,8 @@ def _rewrite_collaboration_store(base: Path, name: str, *, task_id: str,
 
 
 def _rewrite_history(base: Path, name: str, *, task_id: str,
-                     screener_map: Mapping[str, str]) -> None:
+                     screener_map: Mapping[str, str]) -> list[str]:
+    """改写历史库的任务号与历史键，返回改写后的全部历史键（去重、排序）。"""
     try:
         with closing(_open_rw(base, name)) as conn, conn:
             conn.execute("UPDATE imports SET task_id=?", (task_id,))
@@ -1956,9 +1959,136 @@ def _rewrite_history(base: Path, name: str, *, task_id: str,
                 if source and source != target:
                     conn.execute("UPDATE imports SET screener=? WHERE screener=?",
                                  (target, source))
+            return [str(row[0]) for row in conn.execute(
+                "SELECT DISTINCT screener FROM imports ORDER BY screener")]
     except (sqlite3.Error, TaskPackageError):
         # 历史库仅作展示，结构损坏不阻断整包导入（数据已随成员落盘）。
         logger.warning("导入历史库改写失败（保留原样）", exc_info=True)
+        return []
+
+
+def _history_scope_map(slug_map: Mapping[str, str], *, importer: str) -> dict[str, str]:
+    """导入历史 ``screener`` 键的改写映射：键是**账号身份**（完整用户名），不是库文件名。
+
+    历史行按「任务 + 属主用户名」精确匹配读取，恢复不改变任何成员的身份，
+    所以正常的包不需要改写任何键。唯一要改的是旧版恢复留下的键：旧版把
+    属主的历史键改写成了库文件 slug（邮箱式用户名因此读不到自己的历史），
+    从这类任务再导出的包里只剩 slug。只有导入者本人的 slug 能无歧义地回到
+    导入者的用户名——导入者是认证身份，且同一部署里 slug 相同的账号只会有
+    一个（注册即拒绝）；其余键一律保留原样，由调用方如实记日志。
+    """
+    importer_slug = tasks_mod.slugify_screener(importer)
+    if importer_slug in slug_map and importer_slug != importer:
+        return {importer_slug: importer}
+    return {}
+
+
+def _member_registry_names(screeners: object, slug_map: Mapping[str, str],
+                           scope_map: Mapping[str, str]) -> list[str]:
+    """恢复后 ``task.json`` 的 ``screeners``：登记名是账号身份（展示名），不是库文件名。
+
+    注册表的读写方一律按用户名比对（成员名单、打卡、团队存储准备）；旧版恢复
+    写入 slug，邮箱式账号在恢复后的任务里就对不上自己的登记名，再导出的包也
+    因此丢失展示名。登记名只在清洗**仅丢弃了 ``@``** 时无损保留（其余字符
+    本就在白名单内，不会把自由文本带进注册表）；自由文本旧名、库文件被改名
+    （``-imported``）的成员沿用 slug，与旧行为一致。
+    """
+    registered: dict[str, str] = {}
+    for display in (screeners if isinstance(screeners, list) else []):
+        if isinstance(display, str) and display.strip():
+            registered.setdefault(tasks_mod.slugify_screener(display), display)
+    names: list[str] = []
+    for source, target in slug_map.items():
+        display = registered.get(source)
+        name = target
+        if display is not None and target == source and display.replace("@", "") == source:
+            name = display
+        names.append(scope_map.get(name, name))
+    return names
+
+
+def _account_named(username: str) -> bool | None:
+    """本部署是否有恰好这个用户名的账号；账号表读不到时返回 ``None``。"""
+    from custom_backend import auth
+    try:
+        return auth.get_user(username) is not None
+    except sqlite3.Error:
+        return None
+
+
+def _unassigned_history_scopes(keys: Iterable[str], *,
+                               settled: tuple[str, ...]) -> list[str]:
+    """对不上本部署任何账号身份的历史键（只读核对，不改数据）。
+
+    ``settled`` 是不必核对的键（导入者本人的用户名，以及正要改回给他的
+    slug）。其余没有同名账号的键，恢复后没有谁能读到；归属无法证明，所以
+    保留原样交由调用方记日志，不做猜测性改写。账号表读不到时按无法判定
+    返回空表。
+    """
+    unresolved: list[str] = []
+    for key in keys:
+        if key in settled:
+            continue
+        named = _account_named(key)
+        if named is None:
+            return []
+        if not named:
+            unresolved.append(key)
+    return unresolved
+
+
+@lru_cache(maxsize=1024)
+def _report_unassigned_history_scopes(task_id: str, keys: tuple[str, ...]) -> None:
+    """同一任务、同一组键在一个进程内只报一次（读取路径每次都会经过这里）。"""
+    logger.warning(
+        "导入历史：%d 个历史键对不上本部署的账号身份，已保留原样：task=%s keys=%r",
+        len(keys), task_id, keys)
+
+
+def heal_import_history_owner(info: Any, user: Mapping[str, Any]) -> int:
+    """读取导入历史前的幂等自愈；返回改回请求者用户名的行数。
+
+    旧版任务包恢复把属主的历史键改写成了库文件 slug，邮箱式用户名因此在自己
+    恢复出来的任务里读不到导入历史。请求者来读时把键改回来，三条都成立才写：
+
+    - 请求者用户名清洗后会变（含 ``@`` 等字符；普通用户名不受影响，零开销）；
+    - 本任务的历史库里有以该 slug 为键的行；
+    - 本部署没有用户名恰为该 slug 的账号（注册闸本就拒绝同 slug 共存，这里仍
+      显式查一次账号表；读不到就不写）。
+
+    只改请求者自己 slug 的那些行（单事务），第二次调用零行。其余对不上账号的
+    键保留原样，只记一次日志。任何失败都不阻断读取。
+    """
+    username = str(user["username"])
+    slug = tasks_mod.slugify_screener(username)
+    if slug == username:
+        return 0
+    try:
+        history = _contained(Path(info.dir), "import_history.sqlite3")
+        if not history.is_file():  # 从未导入过的任务没有历史库，不替它建。
+            return 0
+        with closing(sqlite3.connect(str(history), timeout=15)) as conn:
+            keys = tuple(str(row[0]) for row in conn.execute(
+                "SELECT DISTINCT screener FROM imports WHERE task_id=? ORDER BY screener",
+                (info.task_id,)))
+            unassigned = tuple(_unassigned_history_scopes(keys, settled=(username, slug)))
+            if unassigned:
+                _report_unassigned_history_scopes(str(info.task_id), unassigned)
+            if slug not in keys or _account_named(slug) is not False:
+                return 0
+            with conn:
+                rebound = conn.execute(
+                    "UPDATE imports SET screener=? WHERE task_id=? AND screener=?",
+                    (username, info.task_id, slug)).rowcount
+    except (sqlite3.Error, TaskPackageError, OSError, ValueError):
+        logger.warning("导入历史属主键自愈失败（读取照常进行）：task=%s key=%r",
+                       getattr(info, "task_id", None), slug, exc_info=True)
+        return 0
+    if rebound:
+        logger.warning(
+            "导入历史属主键自愈：%d 行历史键由库文件名改回属主用户名：task=%s key=%r -> %r",
+            rebound, info.task_id, slug, username)
+    return rebound
 
 
 def _fulltext_rows_by_key(base: Path, names: Iterable[str]) -> dict[str, list[str]]:
@@ -2867,14 +2997,12 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
     final_dir = _contained(tasks_root, new_id)
 
     slug_map = _slug_map_for(parsed["db_members"])
-    # 导入历史库的 screener 列存的是**展示名**（如邮箱用户名），而数据库文件
-    # 用 slug；两条键都要映射到导入后的目标 slug。
-    screener_map: dict[str, str] = dict(slug_map)
-    for display in task_payload.get("screeners") or []:
-        if isinstance(display, str) and display.strip():
-            slug = tasks_mod.slugify_screener(display)
-            if slug in slug_map:
-                screener_map[display] = slug_map[slug]
+    # 导入历史的 screener 列是**账号身份**（写入侧存任务属主的完整用户名，
+    # 读取按完整用户名精确匹配），与库文件用的 slug 是两回事：恢复不把身份
+    # 改写成文件名，只把旧版恢复改坏的导入者本人键还原（见 _history_scope_map）。
+    importer_name = str(user["username"])
+    screener_map = _history_scope_map(slug_map, importer=importer_name)
+    history_keys: list[str] = []
     temp_dir = Path(tempfile.mkdtemp(prefix=_IMPORT_TMP_PREFIX, dir=tasks_root)).resolve()
     try:
         temp_dir.relative_to(tasks_root)
@@ -2930,8 +3058,15 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                 # 下划线（main._import_history_db）；导入落位时改回运行时名。
                 _extract_member(archive, "import-history.sqlite3", temp_dir,
                                 "import_history.sqlite3")
-                _rewrite_history(temp_dir, "import_history.sqlite3",
-                                 task_id=new_id, screener_map=screener_map)
+                history_keys = _rewrite_history(
+                    temp_dir, "import_history.sqlite3",
+                    task_id=new_id, screener_map=screener_map)
+                unassigned = _unassigned_history_scopes(
+                    history_keys, settled=(importer_name, *screener_map))
+                if unassigned:
+                    logger.warning(
+                        "任务包恢复：导入历史里 %d 个历史键对不上本部署的账号身份，"
+                        "已保留原样：task=%s keys=%r", len(unassigned), new_id, unassigned)
 
             owner_id = int(user["user_id"])
             owner_name = str(user["username"])
@@ -3055,7 +3190,8 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
             "task_id": new_id,
             "display_name": display_name,
             "description": str(task_payload.get("description") or ""),
-            "screeners": [slug_map[source] for source in slug_map],
+            "screeners": _member_registry_names(
+                task_payload.get("screeners"), slug_map, screener_map),
             "created_at": _local_now(),
             "last_used_at": _local_now(),
             "archived": False,
