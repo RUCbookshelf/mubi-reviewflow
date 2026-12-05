@@ -90,6 +90,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
+from coscreen import analysis_storage
 from coscreen import coding_evidence, coding_image_package
 from coscreen import fulltext as fulltext_mod
 from coscreen import review_package_exports as package_exports
@@ -3247,6 +3248,26 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                             conn.execute(
                                 "UPDATE trace_field_lifecycles SET task_id=? WHERE task_id=?",
                                 (new_id, old_task_id))
+                finally:
+                    conn.close()
+            # 恢复出来的分析运行归恢复后的任务所有。包内运行规格写的仍是原任务号，
+            # 预览、下载复算包、按运行号回放都会被归属校验拒绝（409）。只改写
+            # 归属键，其余内容原样；不可变触发器在同一事务内撤下并原样重建。
+            # 与轨迹改写同一失败语义：任一库失败即整包导入失败（不留半改库）。
+            for db_file in sorted(temp_dir.glob("*.db")):
+                conn = sqlite3.connect(str(db_file))
+                try:
+                    try:
+                        has_runs = conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='analysis_runs'").fetchone() is not None
+                    except sqlite3.DatabaseError:
+                        # 非库成员（垃圾/炸弹字节），处置交由既有的成员校验路径。
+                        continue
+                    if has_runs:
+                        with conn:
+                            conn.execute("BEGIN IMMEDIATE")
+                            analysis_storage.adopt_restored_runs(conn, new_id)
                 finally:
                     conn.close()
         if final_dir.exists():  # 理论上不可达（new_task_id 已避让），防御性兜底。
