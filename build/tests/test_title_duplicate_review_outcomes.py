@@ -23,6 +23,7 @@ import sqlite3
 import subprocess
 import unittest
 import uuid
+from unittest import mock
 
 import pytest
 
@@ -298,6 +299,241 @@ class TitleDuplicateReviewOutcomes(unittest.TestCase):
         self.assertEqual({row["zotero_key"]: row["member_role"] for row in self._export(task)},
                          {keys["A1"]: "keeper", keys["A2"]: "merged", keys["B1"]: "unreviewed",
                           keys["B2"]: "unreviewed", keys["C1"]: "unreviewed"})
+
+    # ---- merging one pair: saved work stays complete, the rest keeps waiting ----
+
+    #: note texts saved on A2 only; none of them may leave the author's own views
+    PRIVATE_NOTES = ("private note on A2", "private coding note on A2",
+                     "private highlight note on A2", "private page note on A2")
+
+    def _seed_work(self, task, review_id, keys) -> dict:
+        """Saved work on every same-title record, saved while the review was finished
+        (records of an open same-title group accept no new full-text notes): a screening
+        decision (reason, notes, tags), coding values, a coding note and highlight notes.
+        The review is reopened afterwards. Returns the coding dimension ids by name."""
+        from coscreen import coding as coding_mod
+        from coscreen import tasks as tasks_mod
+        from custom_backend import main as main_mod
+
+        self._decide(task, review_id, "not_duplicate")
+        for label, decision, reason, notes, tags in (
+                ("A1", "include", "", "note on A1", "a1"),
+                ("A2", "include", "", "private note on A2", "flag,a2"),
+                ("B1", "include", "", "note on B1", ""),
+                ("B2", "exclude", "Outside scope", "note on B2", ""),
+                ("C1", "include", "", "note on C1", "")):
+            payload = {"zotero_key": keys[label], "decision": decision, "notes": notes, "tags": tags}
+            if reason:
+                payload["reason"] = reason
+            response = self.client.post(f"/api/tasks/{task}/decisions", json=payload, headers=self.auth)
+            self.assertEqual(response.status_code, 200, response.text[:300])
+        dimensions = {}
+        for name, dtype, options in (("Design", "choice", ["RCT", "Cohort"]), ("Setting", "text", None)):
+            payload = {"name": name, "dtype": dtype}
+            if options:
+                payload["options"] = options
+            response = self.client.post(f"/api/tasks/{task}/coding/dimensions", headers=self.auth, json=payload)
+            self.assertEqual(response.status_code, 201, response.text[:200])
+            dimensions[name] = response.json().get("id") or response.json()["dimension"]["id"]
+        for label, name, value in (("A1", "Design", "RCT"), ("A2", "Design", "Cohort"),
+                                   ("A2", "Setting", "Clinic"), ("B1", "Design", "RCT"),
+                                   ("C1", "Setting", "School")):
+            response = self.client.post(f"/api/tasks/{task}/coding/values", headers=self.auth,
+                                        json={"dim_id": dimensions[name], "zotero_key": keys[label], "value": value})
+            self.assertEqual(response.status_code, 200, response.text[:300])
+        info = tasks_mod.find_task(task, main_mod.DATA_DIR)
+        own_db = main_mod._screener_db(info, self.username)
+        coding_mod.save_coding_note(own_db, dimensions["Design"], keys["A2"], "private coding note on A2")
+        coding_mod.save_coding_note(own_db, dimensions["Design"], keys["A1"], "coding note on A1")
+        response = self.client.post(f"/api/tasks/{task}/highlights", headers=self.auth, json={
+            "zotero_key": keys["A2"],
+            "events": [{"kind": "highlight", "page": 3, "text": "highlighted sentence on A2", "color": "amber",
+                        "note": "private highlight note on A2", "rects": []},
+                       {"kind": "highlight", "page": 5, "text": "second sentence on A2", "color": "terra",
+                        "note": "private page note on A2", "rects": []}]})
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        self._decide(task, review_id, "reopen")
+        return dimensions
+
+    def _record_work(self, task, key) -> dict:
+        """What the author's own reads return for one record, field by field."""
+        decisions = self.client.get(f"/api/tasks/{task}/decisions", headers=self.auth).json()["decisions"]
+        coding = self.client.get(f"/api/tasks/{task}/coding/values/{key}", headers=self.auth).json()
+        highlights = self.client.get(f"/api/tasks/{task}/highlights/{key}", headers=self.auth).json()["highlights"]
+        return {"decision": next((row for row in decisions if row["zotero_key"] == key), None),
+                "coding": (coding["values"], coding["notes"]),
+                "highlights": [{field: row[field] for field in ("id", "page", "text", "color", "note", "created_at")}
+                               for row in highlights]}
+
+    def _work(self, task, keys) -> dict:
+        return {label: self._record_work(task, key) for label, key in keys.items()}
+
+    def _marks(self, task, keys) -> dict:
+        """The duplicate mark of every record, read from the author's screening database."""
+        from coscreen import tasks as tasks_mod
+        from custom_backend import main as main_mod
+
+        info = tasks_mod.find_task(task, main_mod.DATA_DIR)
+        marks = {article.zotero_key: article.is_duplicate_of for article in db_mod.list_articles(
+            main_mod._screener_db(info, self.username), include_duplicates=True)}
+        return {label: marks.get(key) for label, key in keys.items()}
+
+    def _keepers(self, task, keys) -> dict:
+        members = _group(self.client, self.auth, task)["members"]
+        return {label: next(member for member in members if member["zotero_key"] == key).get("review_keeper")
+                for label, key in keys.items()}
+
+    def _roles(self, task, keys) -> dict:
+        return {row["zotero_key"]: row["member_role"] for row in self._export(task)}
+
+    def _assert_work_unchanged(self, task, keys, before_work, before_tables, when):
+        self.assertEqual(self._work_tables(task), before_tables, f"{when}: saved rows change")
+        self.assertEqual(self._work(task, keys), before_work, f"{when}: saved values are no longer complete")
+
+    def test_pair_merge_keeps_each_records_saved_work_complete_and_the_rest_waiting(self):
+        task, keys = same_title_task(self.client, self.auth)
+        review_id = _group(self.client, self.auth, task)["review_id"]
+        dimensions = self._seed_work(task, review_id, keys)
+        before_work = self._work(task, keys)
+        before_tables = self._work_tables(task)
+        design, setting = str(dimensions["Design"]), str(dimensions["Setting"])
+        decision = before_work["A2"]["decision"]
+        self.assertEqual((decision["decision"], decision["notes"], decision["tags"]),
+                         ("include", "private note on A2", "flag,a2"))
+        excluded = before_work["B2"]["decision"]
+        self.assertEqual((excluded["decision"], excluded.get("exclusion_reason", excluded.get("reason")),
+                          excluded["notes"]), ("exclude", "Outside scope", "note on B2"))
+        coding_a2 = ({design: "Cohort", setting: "Clinic"}, {design: "private coding note on A2"})
+        self.assertEqual(before_work["A2"]["coding"], coding_a2)
+        self.assertEqual([(row["page"], row["note"]) for row in before_work["A2"]["highlights"]],
+                         [(3, "private highlight note on A2"), (5, "private page note on A2")])
+
+        self._decide(task, review_id, "merge_selected", keys["A1"], [keys["A1"], keys["A2"]])
+
+        # The pair: A2 is merged into A1 and keeps every value it had; A1 gains nothing from it.
+        self.assertEqual(self._marks(task, keys), {"A1": None, "A2": keys["A1"], "B1": None, "B2": None, "C1": None})
+        self.assertEqual(self._keepers(task, keys),
+                         {"A1": keys["A1"], "A2": keys["A1"], "B1": None, "B2": None, "C1": None})
+        self.assertIn(_group(self.client, self.auth, task)["status"], ("pending", "undecided"),
+                      "merging one pair does not finish the review; the rest still waits")
+        self.assertEqual(self._roles(task, keys), {keys["A1"]: "keeper", keys["A2"]: "merged", keys["B1"]: "unreviewed",
+                                                   keys["B2"]: "unreviewed", keys["C1"]: "unreviewed"})
+        self.assertEqual(merged_members(self._export(task)), {keys["A2"]: keys["A1"]})
+        self._assert_work_unchanged(task, keys, before_work, before_tables, "after the pair merge")
+        after = self._work(task, keys)
+        self.assertEqual(after["A2"]["decision"], before_work["A2"]["decision"])
+        self.assertEqual(after["A2"]["coding"], coding_a2)
+        self.assertEqual(after["A1"]["decision"]["notes"], "note on A1")
+        self.assertEqual(after["A1"]["coding"], ({design: "RCT"}, {design: "coding note on A1"}))
+        self.assertEqual(after["A1"]["highlights"], [])
+
+        # The other three records wait for their own handling and keep their own values.
+        for label in ("B1", "B2", "C1"):
+            self.assertIsNone(self._marks(task, keys)[label])
+            self.assertIsNone(self._keepers(task, keys)[label])
+            self.assertEqual(after[label], before_work[label])
+
+        # They can still be handled one by one afterwards.
+        self._decide(task, review_id, "merge_selected", keys["B1"], [keys["B1"], keys["B2"]])
+        self.assertEqual(self._roles(task, keys), {keys["A1"]: "keeper", keys["A2"]: "merged", keys["B1"]: "keeper",
+                                                   keys["B2"]: "merged", keys["C1"]: "unreviewed"})
+        self._decide(task, review_id, "not_duplicate")
+        self.assertEqual(_group(self.client, self.auth, task)["status"], "not_duplicate")
+        self.assertEqual(self._roles(task, keys)[keys["C1"]], "standalone")
+        self._assert_work_unchanged(task, keys, before_work, before_tables, "after the other records were handled")
+        response = self.client.post(f"/api/tasks/{task}/title-duplicate-undo", headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text[:200])
+        self.assertEqual(self._roles(task, keys), {keys["A1"]: "keeper", keys["A2"]: "merged", keys["B1"]: "keeper",
+                                                   keys["B2"]: "merged", keys["C1"]: "unreviewed"})
+        self._assert_work_unchanged(task, keys, before_work, before_tables, "after the undo")
+
+    def test_undoing_the_pair_merge_brings_the_merged_record_back_with_its_values(self):
+        task, keys = same_title_task(self.client, self.auth)
+        review_id = _group(self.client, self.auth, task)["review_id"]
+        dimensions = self._seed_work(task, review_id, keys)
+        before_work = self._work(task, keys)
+        before_tables = self._work_tables(task)
+
+        self._decide(task, review_id, "merge_selected", keys["A1"], [keys["A1"], keys["A2"]])
+        self.assertEqual(self._marks(task, keys)["A2"], keys["A1"])
+        self.assertTrue(self._list(task)["undo_available"])
+        self._assert_work_unchanged(task, keys, before_work, before_tables, "while A2 is merged")
+
+        response = self.client.post(f"/api/tasks/{task}/title-duplicate-undo", headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text[:200])
+
+        # A2 is its own record again: no mark, no keeper, back in the unreviewed group.
+        self.assertEqual(self._marks(task, keys), dict.fromkeys(keys))
+        self.assertEqual(self._keepers(task, keys), dict.fromkeys(keys))
+        self.assertEqual(_group(self.client, self.auth, task)["status"], "pending")
+        rows = self._export(task)
+        self.assertEqual({row["zotero_key"]: row["member_role"] for row in rows},
+                         dict.fromkeys(keys.values(), "unreviewed"))
+        self.assertEqual(merged_members(rows), {})
+        self.assertTrue(all(row["merged_into_key"] == "" for row in rows))
+        # ... and its values are the ones it had before the merge.
+        self._assert_work_unchanged(task, keys, before_work, before_tables, "after the undo")
+        back = self._work(task, keys)["A2"]
+        design, setting = str(dimensions["Design"]), str(dimensions["Setting"])
+        self.assertEqual(back["decision"], before_work["A2"]["decision"])
+        self.assertEqual(back["decision"]["notes"], "private note on A2")
+        self.assertEqual(back["coding"], ({design: "Cohort", setting: "Clinic"}, {design: "private coding note on A2"}))
+        self.assertEqual([(row["page"], row["note"]) for row in back["highlights"]],
+                         [(3, "private highlight note on A2"), (5, "private page note on A2")])
+
+    def test_private_notes_of_a_merged_record_reach_no_shared_view(self):
+        from custom_backend import auth as auth_mod
+
+        task, keys = same_title_task(self.client, self.auth)
+        review_id = _group(self.client, self.auth, task)["review_id"]
+        self._seed_work(task, review_id, keys)
+        self._decide(task, review_id, "merge_selected", keys["A1"], [keys["A1"], keys["A2"]])
+
+        def no_private_text(response, where):
+            for note in self.PRIVATE_NOTES:
+                self.assertNotIn(note, response.text, f"{where} carries a private note")
+
+        # Task-level payloads and exports describe the records, never the notes saved on them.
+        for path in ("/title-duplicate-reviews?limit=25&offset=0&view=all", "/title-duplicate-reviews/export",
+                     "/team-progress", "/import-batches?limit=5&offset=0", "/import-review-summary"):
+            no_private_text(self.client.get(f"/api/tasks/{task}{path}", headers=self.auth), path)
+
+        def account(name):
+            user = auth_mod.create_user(name, "Same-Title-Review-2026")
+            token = auth_mod.create_access_token(user["id"], user["username"])
+            return user["username"], {"Authorization": "Bearer " + token}
+
+        stranger_name, stranger = account("sametitle" + uuid.uuid4().hex[:8])
+        member_name, member = account("sametitle" + uuid.uuid4().hex[:8])
+        # A team member may open the task but only ever sees their own workspace
+        # (invites exist in the server mode only).
+        own = f"/api/tasks/{task}"
+        reads = ("/decisions", f"/coding/values/{keys['A2']}", f"/highlights/{keys['A2']}",
+                 "/title-duplicate-reviews?limit=25&offset=0&view=all", "/title-duplicate-reviews/export",
+                 "/team-progress", "/export/decisions", "/export/highlights")
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "server"}):
+            invite = self.client.post(own + "/collaboration/invite", headers=self.auth,
+                                      json={"username": member_name, "role": "coder"})
+            self.assertEqual(invite.status_code, 201, invite.text[:300])
+            for name, headers in ((stranger_name, stranger), (member_name, member)):
+                for path in reads:
+                    no_private_text(self.client.get(own + path, headers=headers), f"{path} as another account")
+                    # Naming the author as the screener must not open the author's workspace.
+                    response = self.client.get(f"{own}{path}{'&' if '?' in path else '?'}screener={self.username}",
+                                               headers=headers)
+                    no_private_text(response, f"{path}?screener=<author> as another account")
+            for path in (f"/coding/values/{keys['A2']}", "/title-duplicate-reviews?limit=25&offset=0&view=all",
+                         "/title-duplicate-reviews/export"):
+                response = self.client.get(
+                    f"{own}{path}{'&' if '?' in path else '?'}screener={self.username}", headers=member)
+                self.assertIn(response.status_code, (403, 404),
+                              f"naming the author as screener must be refused: {path}")
+            # The member's own workspace of this task is empty; the author's values did not move into it.
+            self.assertEqual(self.client.get(own + "/decisions", headers=member).json()["decisions"], [])
+            coding = self.client.get(own + f"/coding/values/{keys['A2']}", headers=member).json()
+            self.assertEqual((coding["values"], coding["notes"]), ({}, {}))
+            highlights = self.client.get(own + f"/highlights/{keys['A2']}", headers=member)
+            self.assertEqual(highlights.json()["highlights"], [])
 
 
 def _node_exe():
