@@ -26,7 +26,7 @@ import unittest
 import uuid
 
 from custom_backend.prisma_task_metrics import identification_provenance
-from test_irl_prisma_reconcile import Helpers
+from test_irl_prisma_reconcile import Helpers, TeamFixtureMixin
 
 G1_TITLE = "Writing feedback in school"
 G2_TITLE = "Teacher portfolios"
@@ -391,6 +391,55 @@ class ReopenedGroupScreeningTests(GroupFixtureMixin, unittest.TestCase):
         self.assertEqual(self.ris_included(base, "stage2"), 1)
         self.assertEqual(done["flow_arithmetic"]["status"], "ok", done["flow_arithmetic"])
 
+
+class ReopenedGroupTeamModeTests(TeamFixtureMixin, GroupFixtureMixin, Helpers):
+    """团队模式：重新核验中的同名组成员同样不进入当前团队数字。"""
+
+    def test_team_mode_ignores_earlier_votes_of_reopened_group(self):
+        task_id, base, db, member = self.team_task(
+            "team-reopened-group", reports=("T1",), with_member=True)
+        # 同名组在任务建队之后经正常导入产生。
+        self.import_ris(base, "pair.ris", [("A1", "Orchards and yields", "10.4/a1"),
+                                           ("A2", "Orchards and yields", "10.4/a2")])
+        self.set_source_type(base, "pair.ris", "database")
+        groups = self.client.get(base + "/title-duplicate-reviews", headers=self.headers,
+                                 params={"view": "all"}).json()["groups"]
+        review_id = next(group["review_id"] for group in groups
+                         if "A1" in [m["zotero_key"] for m in group["members"]])
+        # 核验期间成员不可筛：先完成核验（判不同），再让成员投票。
+        response = self.client.post(base + "/title-duplicate-reviews/" + review_id,
+                                    headers=self.headers,
+                                    json={"decision": "not_duplicate"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.set_stages_paused(db, False)
+        for key in ("A1", "A2"):
+            self._cast_vote(base, member["headers"], key, "/decisions")
+            self._cast_vote(base, member["headers"], key, "/stage2/decisions")
+        team = self.metrics(base, mode="team")
+        self.assertEqual(self.cells(team)["records_screened.db_registry"]["value"], 2, team)
+        # 夹具自带的 T1 尚未筛选：待筛只有它一条。
+        self.assertEqual(team["pending"]["unscreened"], 1, team["pending"])
+        response = self.client.post(base + "/title-duplicate-reviews/" + review_id,
+                                    headers=self.headers, json={"decision": "reopen"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.set_stages_paused(db, True)
+        team = self.metrics(base, mode="team")
+        cells = self.cells(team)
+        self.assertEqual(cells["records_screened.db_registry"]["value"], 0,
+                         cells["records_screened.db_registry"])
+        # 重新核验的两条既不算已筛也不算待筛：待筛仍只有 T1。
+        self.assertEqual(team["pending"]["unscreened"], 1, team["pending"])
+        self.assertEqual(team["pending"]["title_review_pending_records"], 2, team["pending"])
+        self.assertFalse(team["complete"], team)
+        frozen = self.client.post(
+            base + "/prisma-metrics/snapshots",
+            headers={**self.headers, "Idempotency-Key": self.command_key("team-reopened")},
+            json={"context_version": self.context_version(base), "mode": "team",
+                  "manual_cells": []})
+        self.assertEqual(frozen.status_code, 409, frozen.text)
+        blockers = [item["code"] for item in
+                    frozen.json()["detail"]["params"]["blockers"]]
+        self.assertIn("title_review_pending", blockers, blockers)
 
 if __name__ == "__main__":
     unittest.main()
