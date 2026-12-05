@@ -688,6 +688,12 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         collab.set_business_role(
             cls.collab_path, actor_user_id=owner["user_id"], user_id=uid,
             business_role="coder", task_id=cls.task_id)
+        # 属主（reconciler）打开参与筛选：团队进度按当前工作角色计数，没有
+        # 筛选角色的成员没有初筛/复筛工作（0/0），属主行就不再体现归档排除。
+        toggle = cls.client.put(
+            f"/api/tasks/{cls.task_id}/collaboration/members/{owner['user_id']}/screening",
+            json={"screening_enabled": True}, headers=cls._auth("t1fowner"))
+        assert toggle.status_code == 200, toggle.text
         for path in cls.user_db.values():
             db_mod.init_db(path)
             workflow.migrate(path)
@@ -772,15 +778,17 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         def rows_by_user(tp):
             return {row["username"]: row for row in tp["members"]}
 
-        # 归档前：属主 stage1 total=2/screened=1、stage2 total=1、coding total=1；
-        # 成员双盲：total=2、stage2/coding 全空（成员库无决定）
+        # 归档前：属主 stage1 total=2/screened=1、成员 stage1 total=2（双盲：成员
+        # 库无决定）。团队任务的进度按工作队列资格计数：初筛尚未由全队定论
+        # （成员未投），复筛与编码工作域为空——两段对属主和成员都是 0，与
+        # work-queue 同口径（旧 /stage2/queue 端点仍是成员库口径，保留原断言）。
         for name in (owner, member):
             p = self._progress(name)
             self.assertEqual(p["stage1"]["total"], 2, (name, p["stage1"]))
-            self.assertEqual(p["stage2"]["total"], 1 if name == owner else 0,
-                             (name, p["stage2"]))
-            self.assertEqual(p["coding"]["total"], 1 if name == owner else 0,
-                             (name, p["coding"]))
+            self.assertEqual(p["stage1"]["screened"], 1 if name == owner else 0,
+                             (name, p["stage1"]))
+            self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
+            self.assertEqual(p["coding"]["total"], 0, (name, p["coding"]))
         self.assertEqual(self._stage2_queue(member), {"queue": [], "total": 0})
         owner_q = self._stage2_queue(owner)
         self.assertEqual([i["zotero_key"] for i in owner_q["queue"]], ["T1F-A"],
@@ -788,8 +796,8 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         rows = rows_by_user(self._team_progress(owner))
         self.assertEqual(rows[owner]["stage1"]["total"], 2, rows)
         self.assertEqual(rows[owner]["stage1"]["completed"], 1, rows)
-        self.assertEqual(rows[owner]["stage2"]["total"], 1, rows)
-        self.assertEqual(rows[owner]["coding"]["total"], 1, rows)
+        self.assertEqual(rows[owner]["stage2"]["total"], 0, rows)
+        self.assertEqual(rows[owner]["coding"]["total"], 0, rows)
         self.assertEqual(rows[member]["stage1"]["total"], 2, rows)
         self.assertEqual(rows[member]["stage1"]["completed"], 0, rows)
         self.assertEqual(rows[member]["stage2"]["total"], 0, rows)
@@ -802,8 +810,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
             self.assertEqual(p["stage1"]["total"], 1, (name, p["stage1"]))
             self.assertEqual(p["stage1"]["screened"], 1 if name == owner else 0,
                              (name, p["stage1"]))
-            self.assertEqual(p["stage2"]["total"], 1 if name == owner else 0,
-                             (name, p["stage2"]))
+            self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
         rows = rows_by_user(self._team_progress(owner))
         self.assertEqual(rows[owner]["stage1"]["total"], 1, rows)
         self.assertEqual(rows[member]["stage1"]["total"], 1, rows)
@@ -839,8 +846,9 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         for name in (owner, member):
             p = self._progress(name)
             self.assertEqual(p["stage1"]["total"], 1, (name, p["stage1"]))
-            self.assertEqual(p["stage2"]["total"], 1 if name == owner else 0,
-                             (name, p["stage2"]))
+            self.assertEqual(p["stage1"]["screened"], 1 if name == owner else 0,
+                             (name, p["stage1"]))
+            self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
         self.assertEqual([i["zotero_key"] for i in
                           self._stage2_queue(owner)["queue"]], ["T1F-A"])
 
