@@ -1718,6 +1718,36 @@ def list_title_duplicate_reviews(
               "decision_by": r[5], "updated_at": r[6]} for r in rows], total)
 
 
+def title_duplicate_member_roles(group: dict) -> dict[str, tuple[str, str]]:
+    """Outcome of every member of a review group.
+
+    Maps zotero_key to (role, merged_into_key). Roles: ``keeper`` is the record
+    others were merged into, ``merged`` a record linked to a retained record,
+    ``standalone`` a record kept separate by a finished review, ``unreviewed`` a
+    record of a review that is still open. Reads the member-level keepers, so
+    partial merges are distinguishable from a whole-group decision.
+    """
+    members = group.get("members") or []
+    keepers = {member["zotero_key"]: member["review_keeper"] for member in members
+               if member.get("review_keeper")}
+    decided = group.get("status") in {"duplicate", "not_duplicate"}
+    if group.get("status") == "duplicate" and group.get("keeper_key"):
+        keepers = {member["zotero_key"]: group["keeper_key"] for member in members
+                   if member["zotero_key"] != group["keeper_key"]}
+    retained = set(keepers.values())
+    roles = {}
+    for member in members:
+        key = member["zotero_key"]
+        target = keepers.get(key, "")
+        if target and target != key:
+            roles[key] = ("merged", target)
+        elif key in retained:
+            roles[key] = ("keeper", "")
+        else:
+            roles[key] = ("standalone" if decided else "unreviewed", "")
+    return roles
+
+
 def title_duplicate_review_progress(db_path: StrPath) -> dict:
     with closing(_connect(db_path)) as conn:
         pending, total = conn.execute(
@@ -1768,24 +1798,37 @@ def _title_review_snapshot(conn: sqlite3.Connection, review_id: str) -> dict:
     ).fetchall()]}
 
 
+def _title_duplicate_undo_entry(conn: sqlite3.Connection, actor: str) -> tuple | None:
+    """The actor's newest unconsumed review step with its before/after snapshots."""
+    entry = conn.execute(
+        "SELECT seq,review_id,before_json,after_json FROM title_duplicate_undo "
+        "WHERE actor=? AND undone=0 ORDER BY seq DESC LIMIT 1", (actor,)
+    ).fetchone()
+    if entry is None:
+        return None
+    return entry[0], entry[1], json.loads(entry[2]), json.loads(entry[3])
+
+
 def title_duplicate_undo_available(db_path: StrPath, actor: str) -> bool:
+    """Whether the newest saved step still meets the precondition of the undo.
+
+    The same comparison as ``undo_title_duplicate_review``: a step whose member
+    records changed afterwards is not offered instead of failing when chosen.
+    An earlier step is never offered in place of a blocked newest one.
+    """
     with closing(_connect(db_path)) as conn:
-        return conn.execute(
-            "SELECT 1 FROM title_duplicate_undo WHERE actor=? AND undone=0 LIMIT 1", (actor,)
-        ).fetchone() is not None
+        entry = _title_duplicate_undo_entry(conn, actor)
+        return entry is not None and _title_review_snapshot(conn, entry[1]) == entry[3]
 
 
 def undo_title_duplicate_review(db_path: StrPath, actor: str) -> bool:
     """Restore the latest decision atomically without overwriting subsequent edits."""
     with closing(_connect(db_path)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        entry = conn.execute(
-            "SELECT seq,review_id,before_json,after_json FROM title_duplicate_undo "
-            "WHERE actor=? AND undone=0 ORDER BY seq DESC LIMIT 1", (actor,)
-        ).fetchone()
+        entry = _title_duplicate_undo_entry(conn, actor)
         if entry is None:
             return False
-        before, after = json.loads(entry[2]), json.loads(entry[3])
+        before, after = entry[2], entry[3]
         if _title_review_snapshot(conn, entry[1]) != after:
             raise ValueError("相关记录已有后续变更，无法安全撤销。")
         conn.executemany("UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?",
