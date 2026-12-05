@@ -76,6 +76,21 @@ fixed_effect <- sum(w_fixed * yi) / sum(w_fixed)
 q_value <- sum(w_fixed * (yi - fixed_effect)^2)
 i2 <- if (q_value > 0) max(0, (q_value - df) / q_value) * 100 else 0
 tau2 <- if (model == "fixed") 0 else as.numeric(fit$tau2)
+if (model == "random") {
+  # DerSimonian-Laird through the pairwise identity, deliberately a different
+  # algebraic route from the bundle script: with W = sum(w),
+  #   Q = (1/W) * sum_{i<j} w_i w_j (y_i - y_j)^2
+  #   c = (2/W) * sum_{i<j} w_i w_j
+  #   tau2 = (Q - df) / c = (sum_{i<j} w_i w_j (y_i - y_j)^2 - df * W) / (2 * sum_{i<j} w_i w_j)
+  # Neither W - sum(w^2) / W nor metafor's projection-matrix trace is formed, so
+  # no subtraction of nearly equal numbers happens when one weight dominates.
+  pair <- which(upper.tri(diag(k)), arr.ind = TRUE)
+  pair_weight <- w_fixed[pair[, 1]] * w_fixed[pair[, 2]]
+  pair_total <- sum(pair_weight)
+  pair_gap <- (yi[pair[, 1]] - yi[pair[, 2]])^2
+  tau2 <- if (pair_total > 0)
+    max(0, (sum(pair_weight * pair_gap) - df * sum(w_fixed)) / (2 * pair_total)) else 0
+}
 if (model == "random_pm") {
   eq <- function(t2) {
     w <- 1 / (vi + t2)

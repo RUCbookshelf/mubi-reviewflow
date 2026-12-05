@@ -245,10 +245,30 @@ def test_approved_shapes_are_exactly_the_evidenced_shapes():
     promoted = {(entry[1], entry[2], entry[3], entry[0], entry[4], entry[5], entry[6])
                 for entry in reproduction.VERIFIED_PROFILES}
     # dl-hksj-hetero 是「s2>1 放大」的判别力证据，不单独晋升：它与 dl-hksj
-    # 同形状、同键，因此其形状已在 promoted 集合里被覆盖。
+    # 同形状、同键，因此其形状已在 promoted 集合里被覆盖。dl-normal-concentrated
+    # 同理：权重集中时的 DL 边界证据，与 dl-normal 同形状。
     missing = evidenced - promoted
     assert not missing, f"evidence shape without promotion: {sorted(missing)}"
     assert promoted <= evidenced, "promotion without matching evidence shape"
+
+
+def test_concentrated_weight_record_keeps_both_estimates():
+    """权重集中边界的证据：脚本的闭式值与 metafor 的漂移值同在一份记录里。
+
+    入库文件是真实 R 写出的历史记录（不随本机 metafor 版本变化）：独立驱动的
+    配对形式给出教科书值 τ²=1.5、合并 0.75，同一记录里的 metafor 参考值偏离它们。
+    """
+    record = _load(EVIDENCE / "dl-normal-concentrated.json")
+    assert record["status"] == "passed" and record["promoted"] is False
+    assert (record["measure"], record["model"], record["ci_method"]) == ("MD", "random", "normal")
+    assert record["summary"]["n_failed"] == 0, record["summary"]
+    assert record["driver_summary"]["n_failed"] == 0, record["driver_summary"]
+    values = record["driver"]["independent_values"]
+    reference = record["driver"]["metafor"]
+    assert values["tau2"] == pytest.approx(1.5, rel=1e-12)
+    assert values["pooled"] == pytest.approx(0.75, rel=1e-12)
+    assert abs(reference["tau2"] - 1.5) > 0.1, reference["tau2"]
+    assert abs(reference["pooled"] - 0.75) > 0.01, reference["pooled"]
 
 
 def test_unreferenced_shape_would_break_the_table():
