@@ -1,4 +1,4 @@
-"""导入更正命令（IRL-1 B2/B3b-1/B3b-2）：预览、提交、收据与十一类命令的纯执行层。
+"""导入更正命令（IRL-1 B2/B3b-1/B3b-2）：预览、提交、收据与各命令的纯执行层。
 
 本模块拥有 ``workflow_migrations`` **版本 12 / 14 / 15 / 17** 的表，不复制导入
 身份判定逻辑：
@@ -33,7 +33,8 @@
 
 命令：``withdraw``、``replace``、``restore``、``split_report``、
 ``purge_original``、``purge_withdrawn``、``edit_study_links``、
-``merge_studies``、``split_study``、``set_retrieval``、``set_report_disposition``。
+``merge_studies``、``split_study``、``set_retrieval``、``set_report_disposition``、
+``set_report_source``。
 
 错误一律用本模块自己的 ``detail.code``（契约 §2 错误表），不改旧端点形状。
 SQL 文本恒为字面量常量；可选条件用 ``? IS NULL OR col=?`` 短路，不做拼接。
@@ -64,11 +65,12 @@ RUN_PENDING_VERSION = 20
 VERSIONS = (STUDY_ALIASES_VERSION, CORRECTIONS_VERSION, REPORT_STATE_VERSION,
             RUN_DEPENDENCIES_VERSION, RUN_PENDING_VERSION)
 
-#: 本阶段实现的十一类命令（B3b-1 追加三个研究图命令；B3b-2 追加两个报告状态命令）。
+#: 本阶段实现的命令（B3b-1 追加三个研究图命令；B3b-2 追加两个报告状态命令；
+#: ``set_report_source`` 为来源未记录的人工补录行补记来源）。
 KINDS = ('withdraw', 'replace', 'restore', 'split_report',
          'purge_original', 'purge_withdrawn',
          'edit_study_links', 'merge_studies', 'split_study',
-         'set_retrieval', 'set_report_disposition')
+         'set_retrieval', 'set_report_disposition', 'set_report_source')
 
 #: 研究图命令：三者都写属主库的权威图（单人=属主；团队须裁决权 + 独立阶段全暂停）。
 STUDY_KINDS = ('edit_study_links', 'merge_studies', 'split_study')
@@ -176,6 +178,10 @@ _KIND_INVALIDATE = {
     'set_report_disposition': ('full_text_queue', 'coding', 'studies',
                                'analysis', 'prisma', 'report_evidence',
                                'manuscript'),
+    # 来源是导入层事实：按来源筛选的队列、PRISMA 来路与去重格都读它。
+    'set_report_source': ('imports', 'title_queue', 'full_text_queue', 'coding',
+                          'studies', 'analysis', 'prisma', 'report_evidence',
+                          'manuscript'),
 }
 
 #: 工作载荷计数表：``(表名, 键列, 对象种类)``。每张表的 SQL 为字面量常量。
@@ -956,6 +962,7 @@ def normalize_command(command: dict) -> dict:
         'split_study': {'study_id'},
         'set_retrieval': {'report_id'},
         'set_report_disposition': {'report_id'},
+        'set_report_source': {'report_id'},
     }[kind]
     if selector not in required:
         raise CommandError(422, 'invalid_command',
@@ -1066,6 +1073,9 @@ def _validate_options(kind: str, options: dict) -> None:
         _validate_retrieval_options(options)
     elif kind == 'set_report_disposition':
         _validate_disposition_options(options)
+    elif kind == 'set_report_source':
+        if set(options) - {'source_id'} or not isinstance(options.get('source_id'), str)                 or not options['source_id']:
+            raise CommandError(422, 'invalid_command', {'field': 'options.source_id'})
 
 
 def _validate_retrieval_options(options: dict) -> None:
@@ -1992,7 +2002,20 @@ def split_source_page(conn, report_id: str, *, after: str, limit: int) -> dict:
            WHERE c.id>? ORDER BY c.id LIMIT ?''',
         (report_id, 'report:' + report_id, after, limit + 1)).fetchall()
     items = [identity.occurrence_item(conn, row) for row in rows[:limit]]
-    return {'report': dict(report), 'items': items,
+    report = dict(report)
+    # 原报告只有一个具体来源时，补录题录可以准确继承它（被合并的那条题录行
+    # 就来自这个来源）；有多个来源或只有占位来源时不预选，由用户选择或保持
+    # 「未记录」。原报告自己的来源关联不动。
+    typed = conn.execute(
+        'SELECT s.id,s.name FROM workflow_article_sources a '
+        'JOIN workflow_sources s ON s.id=a.source_id '
+        'WHERE a.zotero_key=? AND s.id<>? ORDER BY s.id',
+        (report_id, workflow.UNASSIGNED)).fetchall()
+    report['sources'] = [{'id': row[0], 'name': row[1]} for row in typed]
+    report['inherited_source'] = (
+        {**report['sources'][0], 'basis': 'single_report_source'}
+        if len(typed) == 1 else None)
+    return {'report': report, 'items': items,
             'next_id': items[-1]['occurrence_id'] if len(rows) > limit else None}
 
 
@@ -2136,22 +2159,37 @@ def _preview_split(conn, command, options, task_dir, history_path) -> dict:
         (record_id,)).fetchone() is not None
         for record_id in {source['record_id'] for source in candidates})
     resolved = [action for (kind, _), action in assignments.items() if kind in _MOVABLE]
+
+    def moved_count(*kinds: str) -> int:
+        return sum(action == 'move_to_split' for (kind, _), action in assignments.items()
+                   if kind in kinds)
+    # 计数分两层：``decisions`` 等是实际会迁到新报告的工作记录数（与回执同义），
+    # ``*_affected`` 是原报告上本次涉及、需要逐项决定去向的工作记录数。
+    work_affected = {
+        'decisions_affected': work.get('decision', 0) + work.get('fulltext_decision', 0),
+        'attachments_affected': work.get('attachment', 0),
+        'annotations_affected': work.get('annotation', 0),
+        'coding_values_affected': work.get('coding_value', 0) + work.get('coding_note', 0),
+        'studies_affected': work.get('study_link', 0)}
     counts = {'occurrences': len(candidates), 'split_reports': 1,
               'assignments_moved': resolved.count('move_to_split'),
               'assignments_review_required': _counts_sum(work) - len(resolved)
                   + resolved.count('review_required'),
               'metadata_proposals_closed': pending_proposals,
-              'decisions': work.get('decision', 0) + work.get('fulltext_decision', 0),
-              'attachments': work.get('attachment', 0),
-              'annotations': work.get('annotation', 0),
-              'coding_values': work.get('coding_value', 0),
-              'studies': work.get('study_link', 0)}
+              'decisions': moved_count('decision', 'fulltext_decision'),
+              'attachments': moved_count('attachment'),
+              'annotations': moved_count('annotation'),
+              'coding_values': moved_count('coding_value', 'coding_note'),
+              # 研究关系不可迁移，始终留在原报告。
+              'studies': 0, **work_affected}
     return {'counts': counts, 'effects': [], 'details': details,
             'issues': issues, 'metric_changes': None,
             'can_commit': not any(issue['severity'] == 'block' for issue in issues),
             'candidates': candidates,
             'scope_batches': sorted({source['batch_id'] for source in candidates}),
             'scope_reports': [report_id],
+            'work_affected': work_affected,
+            'assignments_review_required': counts['assignments_review_required'],
             # B3b-2 §3.5：历史拆出影响原报告；拆出后的新报告由提交回执给出。
             'affected_report_ids': [command['scope']['report_id']],
             'affected_study_ids': []}
@@ -2233,6 +2271,61 @@ def _payload_bytes(history_path: Path, history_id: str, file_index: int) -> int:
     return int(row[0] or 0) if row else 0
 
 
+def _original_file_plans(conn, files, removing: set[str]) -> list[dict]:
+    """永久清理对每份原件的处置——预览与执行共用的唯一判据。
+
+    条目级清理只删 ``removing``（本次明确选中的 occurrence）。同一份已存
+    载荷上的其余每一行都继续引用它（未选中的已撤回行也能恢复，恢复后同样
+    要下载原件），所以只要 ``in_use`` 非零，这份载荷就不进清理队列、字节
+    计 0。``fingerprint`` 标识这份引用集合，提交事务里与预览落库的那份逐
+    文件比对。
+    """
+    plans = []
+    for batch_id, file_index, file_id in files:
+        refs = _history_refs(conn, batch_id, file_index)
+        in_use = [tuple(row) for row in conn.execute(
+            'SELECT o.occurrence_id,o.disposition FROM workflow_import_occurrences o '
+            'JOIN workflow_import_batches b ON b.id=o.batch_id '
+            'WHERE b.history_id=? AND o.file_index=? ORDER BY o.occurrence_id',
+            (refs[0], file_index))] if refs else []
+        in_use = [row for row in in_use if row[0] not in removing]
+        plans.append({
+            'batch_id': batch_id, 'file_index': int(file_index), 'file_id': file_id,
+            'history_id': refs[0] if refs else None, 'in_use': len(in_use),
+            'remove': bool(refs) and not in_use,
+            'fingerprint': hashlib.sha256(
+                json.dumps(in_use).encode('utf-8')).hexdigest()[:16]})
+    return plans
+
+
+def _check_previewed_purge_plan(plans: list[dict], previewed) -> None:
+    """提交事务里重验原件引用：当前引用集合须与预览落库的那份逐文件一致。
+
+    预览之后引用有任何变化（含「预览说可删、此刻仍有在用行」）就整单拒绝
+    （调用方事务回滚）并列出在用数。预览早于本判据落库的（无 ``purge_plan``）
+    由 ``context_version`` 比对把关。
+    """
+    if not previewed:
+        return
+    seen = {(item['batch_id'], int(item['file_index'])): item for item in previewed}
+    for item in plans:
+        before = seen.get((item['batch_id'], item['file_index']))
+        if before is None or before.get('fingerprint') != item['fingerprint']:
+            raise CommandError(409, 'purge_blocked',
+                               {'file_id': item['file_id'],
+                                'reason': 'references_changed',
+                                'in_use': item['in_use']})
+
+
+def history_blob_in_use(conn, history_id: str, file_index: int) -> int:
+    """一份历史载荷此刻仍被多少 occurrence 引用（清理执行前的最后一道闸）。"""
+    return int(conn.execute(
+        'SELECT COUNT(*) FROM workflow_import_occurrences o '
+        'JOIN workflow_import_batches b ON b.id=o.batch_id '
+        'WHERE b.history_id=? AND o.file_index=?',
+        (history_id, file_index)).fetchone()[0])
+
+
 def _preview_purge_withdrawn(conn, command, options, task_dir, history_path) -> dict:
     scope = resolve_scope(conn, command)
     occurrences = scope['occurrences']
@@ -2246,7 +2339,8 @@ def _preview_purge_withdrawn(conn, command, options, task_dir, history_path) -> 
                              occurrence_ids=not_withdrawn[:20],
                              count=len(not_withdrawn)))
     counts = {'files': 0, 'occurrences': len(occurrences), 'purge_blocked': 0,
-              'purge_bytes': 0, 'reports_removed': 0, 'attachments_removed': 0}
+              'purge_bytes': 0, 'reports_removed': 0, 'attachments_removed': 0,
+              'payloads_removed': 0, 'payloads_kept': 0}
     files = _resolve_scope_files(conn, command['scope'])
     counts['files'] = len(files)
     blocked_reports = 0
@@ -2282,20 +2376,30 @@ def _preview_purge_withdrawn(conn, command, options, task_dir, history_path) -> 
             details.append({'object_kind': 'attachment_payload', 'object_id': pdf,
                             'effect': 'remove_payload', 'label': key})
     counts['purge_blocked'] = blocked_reports
-    for batch_id, file_index, file_id in files:
-        size = 0
-        refs = _history_refs(conn, batch_id, file_index)
-        if refs:
-            size = _payload_bytes(history_path, refs[0], file_index)
-        counts['purge_bytes'] += size
-        effects.append({'object_kind': 'file', 'object_id': file_id,
-                        'effect': 'remove_payload', 'label': ''})
+    # 条目级清理只动本次选中的行：同文件还有在用行时，原件不列为清理目标。
+    plans = _original_file_plans(conn, files,
+                                 {row['occurrence_id'] for row in occurrences})
+    for item in plans:
+        target = {'object_kind': 'file', 'object_id': item['file_id']}
+        if not item['remove']:
+            counts['payloads_kept'] += 1
+            effects.append({**target, 'effect': 'keep',
+                            'label': 'shared_original' if item['in_use'] else 'history_missing'})
+            if item['in_use']:
+                issues.append(_issue('shared_original_kept', 'info',
+                                     file_id=item['file_id'], in_use=item['in_use']))
+            continue
+        counts['payloads_removed'] += 1
+        counts['purge_bytes'] += _payload_bytes(history_path, item['history_id'],
+                                                item['file_index'])
+        effects.append({**target, 'effect': 'remove_payload', 'label': ''})
     can_commit = (not not_withdrawn and blocked_reports == 0)
     return {'counts': counts, 'effects': effects, 'details': details,
             'issues': issues, 'metric_changes': [], 'can_commit': can_commit,
             'scope_occurrences': occurrences,
             'scope_batches': scope['batch_ids'],
-            'scope_reports': sorted(scope['reports'])}
+            'scope_reports': sorted(scope['reports']),
+            'purge_plan': plans}
 
 
 # ---------------------------------------------------------------------------
@@ -2705,8 +2809,14 @@ def _preview_edit_study_links(conn, command, options) -> dict:
     for run_id in sorted(affected):
         details.append({'object_kind': 'analysis_run', 'object_id': run_id,
                         'effect': 'requires_review', 'label': ''})
-    counts = {'studies': 1, 'reports': len(affected_reports),
+    # 计数分两层：``<对象>`` 是实际会新建/改写的关系数（与回执同义），
+    # ``<对象>_affected`` 是本次涉及的对象数（无论最终是否变化）。
+    counts = {'studies': 0 if study_id else 1, 'studies_affected': 1,
+              'reports': len({i for i in add_ids if i not in existing}
+                             | {i for i in remove_ids if i in existing} | sample_ids),
+              'reports_affected': len(affected_reports),
               'links_added': len([i for i in add_ids if i not in existing]),
+              'links_updated': len([i for i in add_ids if i in existing]),
               'links_removed': len([i for i in remove_ids if i in existing]),
               'analysis_runs': len(affected)}
     return {'counts': counts, 'effects': effects, 'details': details,
@@ -3407,6 +3517,136 @@ def _execute_set_disposition(conn, plan_data, options, actor_id: str,
             'report_ids': [report_id]}
 
 
+# ---------------------------------------------------------------------------
+# 人工补录行的来源（set_report_source）
+#
+# 人工补录不来自任何导入文件，来源默认「未记录」（保留的占位来源）。补录时
+# 可明确选择任务里的具体来源；早于该入口的补录行经 ``set_report_source`` 走
+# 预览 → 提交补记，原值写进身份事件（可审计）。这里不替用户猜来源：真正
+# 未知的行保持未记录，由 PRISMA 如实给出原因。
+# ---------------------------------------------------------------------------
+
+def _require_task_source(conn, source_id: str) -> str:
+    """来源校验与 ``/import`` 同一集合：必须是本任务来源表里的具体来源。
+
+    保留的占位来源（``UNASSIGNED``）就是「未记录」本身，不能作为补记目标。
+    返回来源名称（预览用）。找不到 → 400 ``unknown_source``；占位 → 422。
+    """
+    rows = {row[0]: row[1] for row in conn.execute('SELECT id,name FROM workflow_sources')}
+    if source_id not in rows:
+        raise CommandError(400, 'unknown_source', {'field': 'source_id'})
+    if source_id == workflow.UNASSIGNED:
+        raise CommandError(422, 'invalid_command',
+                           {'field': 'source_id', 'reason': 'reserved_source'})
+    return rows[source_id]
+
+
+def _recovery_source_rows(conn, report_id: str) -> list[dict]:
+    """报告下来自人工补录、仍挂在该报告上的来源行（occurrence 级）。"""
+    return [dict(row) for row in conn.execute(
+        '''SELECT o.occurrence_id,o.batch_id,o.record_id,o.file_index,
+                  r.source_id AS record_source,r.digest,r.row_index,
+                  f.source_id AS file_source
+           FROM workflow_import_occurrences o
+           JOIN workflow_source_records r ON r.id=o.record_id
+           LEFT JOIN workflow_import_files f ON f.batch_id=o.batch_id AND f.file_index=o.file_index
+           WHERE r.canonical_key=? AND r.state='active' AND EXISTS(
+               SELECT 1 FROM workflow_import_identity_events e
+               WHERE e.action='recovery_occurrence' AND e.record_id=r.id)
+           ORDER BY o.occurrence_id''', (report_id,))]
+
+
+def unrecorded_recovery_reports(conn, limit: int = 200) -> dict:
+    """来源未记录的人工补录行所在的报告（产品内补记入口的清单）。"""
+    rows = conn.execute(
+        '''SELECT r.canonical_key AS report_id,a.title,COUNT(*) AS source_rows
+           FROM workflow_source_records r JOIN articles a ON a.zotero_key=r.canonical_key
+           WHERE r.state='active' AND r.canonical_key IS NOT NULL AND r.canonical_key<>''
+             AND (r.source_id IS NULL OR r.source_id='' OR r.source_id=?)
+             AND EXISTS(SELECT 1 FROM workflow_import_identity_events e
+                        WHERE e.action='recovery_occurrence' AND e.record_id=r.id)
+           GROUP BY r.canonical_key ORDER BY r.canonical_key LIMIT ?''',
+        (workflow.UNASSIGNED, limit + 1)).fetchall()
+    return {'items': [{'report_id': row[0], 'title': row[1], 'source_rows': row[2]}
+                      for row in rows[:limit]],
+            'truncated': len(rows) > limit}
+
+
+def _preview_set_report_source(conn, command, options) -> dict:
+    """为报告下来源未记录的人工补录行补记来源（预览；提交写审计事件）。"""
+    report_id = command['scope']['report_id']
+    if conn.execute('SELECT 1 FROM articles WHERE zotero_key=? AND is_duplicate_of IS NULL',
+                    (report_id,)).fetchone() is None:
+        raise CommandError(404, 'not_found', {'report_id': report_id})
+    source_name = _require_task_source(conn, options['source_id'])
+    rows = _recovery_source_rows(conn, report_id)
+    issues: list[dict] = []
+    effects: list[dict] = []
+    if not rows:
+        issues.append(_issue('source_not_correctable', 'block', report_id=report_id,
+                             reason='no_recovery_rows'))
+    unrecorded = [row for row in rows
+                  if (row['record_source'] or workflow.UNASSIGNED) == workflow.UNASSIGNED]
+    if rows and not unrecorded:
+        issues.append(_issue('source_not_correctable', 'block', report_id=report_id,
+                             reason='source_already_recorded'))
+    for row in unrecorded:
+        # 来源行有 (来源, 摘要, 行号) 唯一约束：同来源下已有同摘要的行时如实阻断。
+        clash = conn.execute(
+            'SELECT id FROM workflow_source_records WHERE source_id=? AND digest=? '
+            'AND row_index=? AND id<>?',
+            (options['source_id'], row['digest'], row['row_index'], row['record_id'])).fetchone()
+        if clash:
+            issues.append(_issue('source_record_conflict', 'block',
+                                 occurrence_id=row['occurrence_id']))
+            effects.append({'object_kind': 'occurrence', 'object_id': row['occurrence_id'],
+                            'effect': 'blocked', 'label': 'source_record_conflict'})
+            continue
+        effects.append({'object_kind': 'occurrence', 'object_id': row['occurrence_id'],
+                        'effect': 'set_source', 'label': source_name})
+    return {'counts': {'reports': 1, 'occurrences': len(unrecorded)},
+            'effects': effects, 'details': [],
+            'issues': issues, 'metric_changes': None,
+            'can_commit': not any(issue['severity'] == 'block' for issue in issues),
+            'scope_batches': sorted({row['batch_id'] for row in unrecorded}),
+            'source_rows': unrecorded,
+            'affected_report_ids': [], 'affected_study_ids': []}
+
+
+def _execute_set_report_source(conn, plan_data, command, actor_id: str, owner_db) -> dict:
+    """给来源未记录的人工补录行补记来源；原值「未记录」与理由写进身份事件。"""
+    report_id = plan_data['report_id']
+    source_id = command['options']['source_id']
+    rows = plan_data.get('source_rows') or []
+    if not rows:
+        raise CommandError(409, 'dependencies_changed', {'reason': 'no_recovery_rows'})
+    reason = command.get('reason') or {}
+    for row in rows:
+        conn.execute('UPDATE workflow_source_records SET source_id=? WHERE id=?',
+                     (source_id, row['record_id']))
+        conn.execute('UPDATE workflow_import_occurrences SET source_id=? WHERE occurrence_id=?',
+                     (source_id, row['occurrence_id']))
+        if row['file_source'] is not None:
+            conn.execute('UPDATE workflow_import_files SET source_id=? '
+                         'WHERE batch_id=? AND file_index=?',
+                         (source_id, row['batch_id'], row['file_index']))
+        identity.write_event(
+            conn, action='correction_set_source', occurrence_id=row['occurrence_id'],
+            batch_id=row['batch_id'], record_id=row['record_id'],
+            identity_token='source:' + source_id,
+            reason_codes=['source_unrecorded', reason.get('code') or 'unspecified'],
+            conflict_fields=['source_id'], actor_id=actor_id,
+            basis=reason.get('note') or '')
+    try:
+        workflow.associate_sources(Path(owner_db), [report_id], [source_id], conn=conn)
+    except ValueError as exc:
+        raise CommandError(409, 'dependencies_changed', {'report_id': report_id}) from exc
+    return {'counts': {'reports': 1, 'occurrences': len(rows)},
+            'restore': {'occurrences': [], 'archived_reports': []},
+            'created_reports': [], 'created_studies': [],
+            'review_required': False, 'report_ids': [report_id]}
+
+
 def plan(conn, command: dict, *, task_dir, history_path,
          cell_values=None) -> dict:
     """计算预览（无业务状态写入）；返回契约 §2 的预览载荷片段。
@@ -3442,6 +3682,8 @@ def plan(conn, command: dict, *, task_dir, history_path,
     elif kind == 'set_report_disposition':
         result = _preview_set_disposition(conn, command, options, task_dir,
                                           history_path)
+    elif kind == 'set_report_source':
+        result = _preview_set_report_source(conn, command, options)
     else:
         scope = resolve_scope(conn, command)
         result = (_preview_replace if kind == 'replace' else _preview_withdraw)(
@@ -3464,6 +3706,7 @@ def plan(conn, command: dict, *, task_dir, history_path,
     # B3b-1 复审整改：凡会跨库标 requires_review 的命令，预览里把「库无法检查」
     # 如实列成 warn（不是 block——看得见的未知不阻断合法提交）。
     _append_library_unavailable(result, kind, conn, task_dir)
+    _align_run_counts(result, kind)
     result.setdefault('details', [])
     return result
 
@@ -3492,6 +3735,10 @@ def _append_library_unavailable(result: dict, kind: str, conn,
     if not owner_db:
         return
     scan = affected_runs_across_libraries(task_dir, owner_db, study_ids, report_ids)
+    # 与提交同一套扫描命中的运行（库文件名 → run_id，D1-78 不对外给路径）：
+    # ``counts.analysis_runs`` 与逐运行明细行都从这份清单出。
+    result['marked_runs'] = {Path(path).name: list(run_ids)
+                             for path, run_ids in scan['hits'].items()}
     if not scan['unavailable']:
         return
     issues = result.setdefault('issues', [])
@@ -3501,6 +3748,33 @@ def _append_library_unavailable(result: dict, kind: str, conn,
                              reason_code=item['code']))
     # warn 不改变 can_commit；但若此前 can_commit 由「issues 里没有 block」推出，
     # 追加 warn 后仍成立——这里不重算，仅确保 issues 顺序与既有约定一致。
+
+
+def _align_run_counts(result: dict, kind: str) -> None:
+    """预览的 ``counts.analysis_runs`` 与回执同义：本次会标 ``requires_review``
+    的保存运行数（跨库命中合计），且每个运行在 ``details`` 里各有一行可对账。
+
+    撤回/替换的回执取「报告上的分析数据对象数」与命中合计的较大者，预览同式；
+    其余会跨库标记的命令两侧都只取命中合计。恢复命令的回执不报该计数，不动。
+    """
+    if kind in ('restore',) or 'marked_runs' not in result:
+        return
+    runs = result['marked_runs']
+    hit = sum(len(run_ids) for run_ids in runs.values())
+    counts = result.setdefault('counts', {})
+    if kind in ('withdraw', 'replace'):
+        counts['analysis_runs'] = max(int(counts.get('analysis_runs') or 0), hit)
+    else:
+        counts['analysis_runs'] = hit
+    listed = {item['object_id'] for item in result.get('details') or []
+              if item.get('object_kind') == 'analysis_run'}
+    details = result.setdefault('details', [])
+    for library in sorted(runs):
+        for run_id in runs[library]:
+            if run_id not in listed:
+                listed.add(run_id)
+                details.append({'object_kind': 'analysis_run', 'object_id': run_id,
+                                'effect': 'requires_review', 'label': ''})
 
 
 # ---------------------------------------------------------------------------
@@ -3521,6 +3795,76 @@ def operation_by_key(conn, actor_id: str, idempotency_key: str):
     return conn.execute(
         'SELECT * FROM review_correction_operations WHERE actor_id=? AND idempotency_key=?',
         (actor_id, idempotency_key)).fetchone()
+
+
+#: 可被 ``restore`` 回逆的命令（与 ``_preview_restore`` 同一组）。
+RESTORABLE_KINDS = ('withdraw', 'replace', 'split_report')
+
+
+def restore_states(conn, rows) -> dict[str, dict]:
+    """从最新操作与当前状态派生各操作此刻的可恢复性与冲突原因。
+
+    ``restore_available`` 列只是写入时的快照：同一行之后可能已被恢复、被更
+    晚的撤回/替换取代或被永久清理。判据与 ``_preview_restore`` 一致：
+
+    * 更晚的撤回/替换快照含同一 occurrence → ``superseded``（带取代它的操作号）；
+    * 行已不存在 → ``purged``；
+    * 行当前不是 ``withdrawn``：有恢复事件 → ``restored``，否则 ``not_withdrawn``。
+
+    任一来源行仍可恢复才 ``available``。返回 ``{operation_id: {restore_available,
+    restore_conflicts: [{code, occurrences, operation_id?}]}}``；一次调用对一批
+    操作只做三条固定查询（不随行数逐条查库）。
+    """
+    states: dict[str, dict] = {}
+    restorable = [row for row in rows if row['kind'] in RESTORABLE_KINDS]
+    later: dict[str, dict[str, set[str]]] = {}
+    if restorable:
+        seen: list[tuple[str, set[str]]] = []
+        for snapshot in conn.execute(
+                "SELECT operation_id,restore_json FROM review_correction_operations "
+                "WHERE kind IN ('withdraw','replace') ORDER BY rowid"):
+            ids = {item['occurrence_id'] for item in
+                   json.loads(snapshot[1] or '{}').get('occurrences', [])}
+            # ``later[较早操作][更晚操作] = 两者共有的 occurrence``（按 rowid 顺序，
+            # 字典里最先出现的就是最早的那次取代）。
+            for other, past in seen:
+                if ids & past:
+                    later.setdefault(other, {})[snapshot[0]] = ids & past
+            seen.append((snapshot[0], ids))
+        dispositions = {row[0]: row[1] for row in conn.execute(
+            'SELECT occurrence_id,disposition FROM workflow_import_occurrences')}
+        restored = {row[0] for row in conn.execute(
+            "SELECT DISTINCT occurrence_id FROM workflow_import_identity_events "
+            "WHERE action='correction_restore'")}
+    for row in rows:
+        if row['kind'] not in RESTORABLE_KINDS:
+            states[row['operation_id']] = {'restore_available': False,
+                                           'restore_conflicts': []}
+            continue
+        occurrences = json.loads(row['restore_json'] or '{}').get('occurrences') or []
+        superseding = later.get(row['operation_id']) or {}
+        conflicts: dict[str, dict] = {}
+        available = False
+        for item in occurrences:
+            occurrence_id = item['occurrence_id']
+            hit = next(((other, ids) for other, ids in superseding.items()
+                        if occurrence_id in ids), None)
+            if hit:
+                code, by = 'superseded', hit[0]
+            elif occurrence_id not in dispositions:
+                code, by = 'purged', None
+            elif dispositions[occurrence_id] != 'withdrawn':
+                code = 'restored' if occurrence_id in restored else 'not_withdrawn'
+                by = None
+            else:
+                available = True
+                continue
+            conflict = conflicts.setdefault(code, {'code': code, 'occurrences': 0,
+                                                   'operation_id': by})
+            conflict['occurrences'] += 1
+        states[row['operation_id']] = {
+            'restore_available': available, 'restore_conflicts': list(conflicts.values())}
+    return states
 
 
 def receipt_payload(row, *, cleanup: dict | None = None) -> dict:
@@ -3823,6 +4167,9 @@ def _ensure_preview_columns(conn: sqlite3.Connection) -> None:
     计划落库，提交时以它为准并逐行核对前值。
 
     表不存在则跳过（迁移 14 未跑，写路径另有门）。
+
+    ``purge_plan_json``：永久清理预览对每份原件的处置与引用指纹，提交事务
+    里逐文件重验当前引用（见 ``_check_previewed_purge_plan``）。
     """
     if not workflow.has_table(conn, 'review_correction_previews'):
         return
@@ -3831,6 +4178,9 @@ def _ensure_preview_columns(conn: sqlite3.Connection) -> None:
     if 'field_changes_json' not in columns:
         conn.execute("ALTER TABLE review_correction_previews "
                      "ADD COLUMN field_changes_json TEXT NOT NULL DEFAULT '[]'")
+    if 'purge_plan_json' not in columns:
+        conn.execute("ALTER TABLE review_correction_previews "
+                     "ADD COLUMN purge_plan_json TEXT NOT NULL DEFAULT ''")
 
 
 def check_field_fuse(conn, field_changes) -> None:
@@ -4168,14 +4518,19 @@ def _execute_split(conn, plan_data, options, actor_id: str, owner_db) -> dict:
     from coscreen import review_field_provenance as field_prov
     field_prov.refresh_for_records(conn, [item['record_id'] for item in candidates])
     field_prov.refresh_provenance(conn, report_id)
-    return {'counts': {'occurrences': len(candidates), 'split_reports': 1,
-                       'assignments_moved': sum(moved.values()),
-                       'metadata_proposals_closed': closed,
-                       'decisions': moved['decision'] + moved['fulltext_decision'],
-                       'attachments': moved['attachment'],
-                       'annotations': moved['annotation'],
-                       'coding_values': moved['coding_value'] + moved['coding_note'],
-                       'studies': 0},
+    # 与预览同一口径：迁移数来自实际改写，``*_affected`` 来自原报告上的涉及数。
+    counts = {'occurrences': len(candidates), 'split_reports': 1,
+              'assignments_moved': sum(moved.values()),
+              'assignments_review_required': int(
+                  plan_data.get('assignments_review_required') or 0),
+              'metadata_proposals_closed': closed,
+              'decisions': moved['decision'] + moved['fulltext_decision'],
+              'attachments': moved['attachment'],
+              'annotations': moved['annotation'],
+              'coding_values': moved['coding_value'] + moved['coding_note'],
+              'studies': 0,
+              **(plan_data.get('work_affected') or {})}
+    return {'counts': counts,
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [new_key], 'created_studies': [],
             'review_required': True}
@@ -4398,6 +4753,15 @@ def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
                      (study_id, label, _utc_now()))
     stamp = _utc_now()
     existing = _study_links(conn, study_id)
+    # 与预览同一口径：``reports`` 是实际改写关系的报告数，``*_affected`` 是涉及数。
+    written = {item['report_id'] for item in add if item['report_id'] not in existing}
+    written |= {item['report_id'] for item in remove if item['report_id'] in existing}
+    if options.get('sample_scope') is not None:
+        written.add(options['sample_scope']['report_id'])
+    link_counts = {
+        'links_added': len([i for i in add if i['report_id'] not in existing]),
+        'links_updated': len([i for i in add if i['report_id'] in existing]),
+        'links_removed': len([i for i in remove if i['report_id'] in existing])}
     # 移除：只删本研究这一对（不动别的研究关系）；分析数据逐行处置。
     analysis = _study_analysis_rows(conn, study_id)
     for item in remove:
@@ -4442,9 +4806,10 @@ def _execute_edit_study_links(conn, plan_data, options, actor_id: str,
     marking = _mark_across(conn, plan_data, task_dir, owner_db, operation_id,
                            'study_graph_changed')
     hit = _marking_hit(marking)
-    return {'counts': {'studies': 1 if new_label else 0,
-                       'reports': len(add) + len(remove) + int(sample_edit is not None),
-                       'links_added': len(add), 'links_removed': len(remove),
+    return {'counts': {'studies': 1 if new_label else 0, 'studies_affected': 1,
+                       'reports': len(written),
+                       'reports_affected': len(plan_data.get('affected_report_ids') or []),
+                       **link_counts,
                        'analysis_runs': max(hit, len(affected))},
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [study_id] if new_label else [],
@@ -4650,7 +5015,8 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
     keys = sorted(plan_data.get('scope_reports') or [])
     removed_reports = []
     blocked = []
-    for key in keys:
+    attachments_removed = 0
+    for key in sorted(keys):
         # B3b-2：同预览口径——任务级报告状态不阻断，删报告时级联删。
         if _counts_sum(blocking_work_counts(conn, key)):
             blocked.append(key)
@@ -4674,20 +5040,24 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
         pdf = _attachment_path(conn, key)
         if pdf and options.get('include_unreferenced_attachments'):
             _queue_cleanup(conn, operation_id, 'attachment', pdf)
+            attachments_removed += 1
     files = _resolve_scope_files(conn, command['scope'])
+    # 与预览同一判据，且此刻的引用集合须与预览落库的一致（否则整单回滚）。
+    plans = _original_file_plans(conn, files,
+                                 {row['occurrence_id'] for row in occurrences})
+    _check_previewed_purge_plan(plans, plan_data.get('previewed_purge_plan'))
     freed = 0
-    for batch_id, file_index, file_id in files:
-        refs = _history_refs(conn, batch_id, file_index)
-        if refs is None:
+    payloads_removed = 0
+    for item in plans:
+        if not item['remove']:
             continue
-        history_id, digest = refs
-        # D1-39：同摘要的其他行各持一份独立 BLOB，不阻断清理。
-        freed += _payload_bytes(history_path, history_id, file_index)
+        freed += _payload_bytes(history_path, item['history_id'], item['file_index'])
         conn.execute(
             '''UPDATE workflow_import_file_meta SET archive_state='cleanup_pending'
-               WHERE batch_id=? AND file_index=?''', (batch_id, file_index))
+               WHERE batch_id=? AND file_index=?''', (item['batch_id'], item['file_index']))
         _queue_cleanup(conn, operation_id, 'history_blob',
-                       '%s:%s' % (history_id, file_index))
+                       '%s:%s' % (item['history_id'], item['file_index']))
+        payloads_removed += 1
     affected_records = {row['record_id'] for row in occurrences}
     for record_id in affected_records:
         others = conn.execute(
@@ -4715,7 +5085,10 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
     counts = {'files': len(files), 'occurrences': len(occurrences),
               'reports_removed': len(removed_reports),
               'purge_blocked': len(blocked),
-              'purge_bytes': freed}
+              'purge_bytes': freed,
+              'attachments_removed': attachments_removed,
+              'payloads_removed': payloads_removed,
+              'payloads_kept': len(plans) - payloads_removed}
     return {'counts': counts,
             'restore': {'occurrences': [], 'archived_reports': []},
             'created_reports': [], 'created_studies': [],
@@ -4777,6 +5150,10 @@ def execute(conn, command: dict, plan_data: dict, *, task_id: str, actor_id: str
         result = _execute_set_disposition(conn, plan_data, options, actor_id,
                                           operation_id, task_dir=task_dir,
                                           owner_db=owner_db)
+    elif kind == 'set_report_source':
+        plan_data['report_id'] = command['scope']['report_id']
+        result = _execute_set_report_source(conn, plan_data, command, actor_id,
+                                            owner_db)
     else:
         result = _execute_withdraw(conn, plan_data, options, actor_id)
     # B3b-2 §3.5：撤回/替换/恢复/历史拆出四个更正命令在影响到被运行使用的报告/
@@ -4896,7 +5273,25 @@ def run_cleanup(conn, operation_id: str, *, history_path, owner_db) -> dict:
     errors: list[str] = []
     done: list[str] = []
     stamp = now()
+    # 永久清理的原件在动字节前再核一次引用：此刻仍有在用行的不删，如实记
+    # 失败（重试端点用同一判据拒绝并列出在用数）。原件删除命令按文件显式
+    # 选择，不走这道闸（D1-39）。
+    row = conn.execute('SELECT kind FROM review_correction_operations WHERE operation_id=?',
+                       (operation_id,)).fetchone()
+    guarded = row is not None and row[0] == 'purge_withdrawn'
     for item in targets:
+        in_use = 0
+        if guarded and item['target_kind'] == 'history_blob':
+            history_id, file_index = item['target_id'].split(':', 1)
+            in_use = history_blob_in_use(conn, history_id, int(file_index))
+        if in_use:
+            detail = 'shared_original:%d' % in_use
+            errors.append('%s:%s:%s' % (item['target_kind'], item['target_id'], detail))
+            conn.execute(
+                '''UPDATE review_correction_purge_queue SET state='failed',
+                    attempts=attempts+1,last_error=?,updated_at=? WHERE seq=?''',
+                (detail, stamp, item['seq']))
+            continue
         try:
             _cleanup_target(item['target_kind'], item['target_id'],
                             history_path=history_path, owner_db=owner_db)
@@ -4940,12 +5335,17 @@ def update_operation_cleanup(conn, operation_id: str, cleanup: dict) -> dict:
 
 def recovery_occurrence(conn, *, actor_id: str, report_id: str, title: str,
                         authors: str, year, item_type: str, doi, basis: str,
-                        search_run_id=None) -> dict:
+                        search_run_id=None, source_id: str | None = None) -> dict:
     """登记人工补录题录：独立 recovery 批次的 staged occurrence。
 
     它不写 ``articles``、不进有效识别与筛选；后续只能经 ``split_report``
     的 ``recovery_occurrence_id`` 启用。
+
+    ``source_id``：这次补录明确选择的任务来源，写到补录行的三处来源位
+    （批次文件行、来源行、occurrence）。不给时保持「未记录」（``UNASSIGNED``）
+    ——这是一个真实的未知，不替用户猜。调用方须已按 ``/import`` 同一集合校验。
     """
+    source_id = source_id or workflow.UNASSIGNED
     batch_id = 'recovery-' + uuid.uuid4().hex[:20]
     stamp = now()
     conn.execute(
@@ -4955,7 +5355,7 @@ def recovery_occurrence(conn, *, actor_id: str, report_id: str, title: str,
                                hold_for_replacement=False)
     conn.execute(
         'INSERT INTO workflow_import_files VALUES(?,?,?,?,?)',
-        (batch_id, 0, 'recovery.ris', 'recovery', workflow.UNASSIGNED))
+        (batch_id, 0, 'recovery.ris', 'recovery', source_id))
     identity.upsert_file_meta(conn, batch_id, 0, search_run_id=search_run_id)
     payload = {'zotero_key': '', 'item_type': item_type, 'title': title,
                'authors': authors, 'journal': '', 'year': year, 'doi': doi,
@@ -4974,14 +5374,14 @@ def recovery_occurrence(conn, *, actor_id: str, report_id: str, title: str,
            (id,source_id,digest,row_index,filename,original_json,article_json,
             incoming_key,staged_key,canonical_key,target_record_id,outcome,created_at)
            VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,'recovery_occurrence',?)''',
-        (record_id, workflow.UNASSIGNED, digest, 1, 'recovery.ris',
+        (record_id, source_id, digest, 1, 'recovery.ris',
          json.dumps(payload, ensure_ascii=False), json.dumps(data, ensure_ascii=False),
          staged_key, staged_key, stamp))
     conn.execute('INSERT INTO workflow_import_members VALUES(?,?,?)',
                  (batch_id, record_id, 0))
     occurrence_id = identity.ensure_occurrence(
         conn, batch_id=batch_id, file_index=0, record_id=record_id, row_index=1,
-        source_id=workflow.UNASSIGNED, search_run_id=search_run_id,
+        source_id=source_id, search_run_id=search_run_id,
         disposition='awaiting_identity_review', reason='recovery_occurrence',
         legacy_outcome='recovery_occurrence')
     identity.write_event(conn, action='recovery_occurrence', occurrence_id=occurrence_id,
