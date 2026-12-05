@@ -74,3 +74,36 @@ def test_unavailable_pooled_coordinates_do_not_produce_a_forest_row():
     doc = Document(BytesIO(build_docx(report)))
     assert [row.cells[0].text for row in doc.tables[0].rows] == ["Study", "S1", "S2", "S3"]
     assert "Pooled" not in _presentation_text(report)
+
+
+def test_word_report_flags_a_saved_run_marked_for_review():
+    report = _report("MD", "fixed")
+    report["result"].update({"review_status": "requires_review",
+                             "review_reason": "retrieval_changed",
+                             "review_marked_at": "2026-12-05T03:16:07+00:00"})
+    doc = Document(BytesIO(build_docx(report)))
+    note = next(p.text for p in doc.paragraphs if "pending review" in p.text)
+    pooled = next(p.text for p in doc.paragraphs if p.text.startswith("MD "))
+    assert note == ("The saved analysis inputs are pending review: the study graph "
+                    "changed after this run was saved. Reason: retrieval_changed. "
+                    "Marked for review at 2026-12-05T03:16:07+00:00.")
+    assert "95% CI" in pooled  # the saved estimate itself is unchanged
+
+
+def test_word_report_shows_no_review_note_without_a_marking():
+    for review_fields in ({}, {"review_status": "current", "review_reason": "",
+                               "review_marked_at": ""}):
+        report = _report("MD", "fixed")
+        report["result"].update(review_fields)
+        doc = Document(BytesIO(build_docx(report)))
+        assert not any("pending review" in p.text for p in doc.paragraphs)
+
+
+def test_word_report_states_an_unreadable_review_status():
+    report = _report("MD", "fixed")
+    report["result"].update({"review_status": "unknown", "review_reason": None,
+                             "review_marked_at": None, "review_status_unknown": True})
+    doc = Document(BytesIO(build_docx(report)))
+    note = next(p.text for p in doc.paragraphs if "review status" in p.text)
+    assert note == ("The review status of this saved run could not be read "
+                    "(unknown, not confirmed current).")

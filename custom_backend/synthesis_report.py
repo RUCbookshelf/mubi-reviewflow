@@ -7,6 +7,7 @@ import math
 import textwrap
 from io import BytesIO
 
+from coscreen.reproduction import review_pending_text
 from coscreen.review_analysis import effect_scale_label
 
 _LOG_SCALE_MEASURES = {"RR", "OR", "HR", "RATE_RATIO"}
@@ -194,6 +195,27 @@ def _report_title(report: dict) -> str:
     return f"Synthesis report: {report['outcome']}"
 
 
+def _review_pending_note(result: dict) -> str:
+    """Visible pending-review note for a replayed saved run; "" when current.
+
+    Reads the review fields that the run replay attaches to ``result`` and
+    reuses the reproduction package's wording (``review_pending_text``), so the
+    Word report, the run's audit export and the reproduction package state the
+    marking identically. The marking time is appended because the report must
+    show reason and time, like the run's CSV audit export.
+    """
+    fields = {"review_status": result.get("review_status") or "current",
+              "review_reason": result.get("review_reason") or None,
+              "review_marked_at": result.get("review_marked_at") or None}
+    if result.get("review_status_unknown"):
+        fields["review_status"] = "unknown"
+    note = review_pending_text(fields)
+    marked_at = fields.get("review_marked_at")
+    if note and marked_at:
+        note += f" Marked for review at {marked_at}."
+    return note
+
+
 def _heterogeneity_interval_note(result: dict) -> str:
     interval = result.get("heterogeneity_intervals")
     if not interval:
@@ -222,6 +244,8 @@ def build_docx(report: dict) -> bytes:
     context = (f"{report['comparison']} · {report['outcome']} · {report['timepoint']} · "
                f"{report['measure']} · {result['n_studies']} studies")
     document.add_paragraph(context)
+    if note := _review_pending_note(result):
+        document.add_paragraph(note)
     document.add_heading("Pooled result", level=1)
     paragraph = document.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
