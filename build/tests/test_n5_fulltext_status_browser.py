@@ -4,6 +4,7 @@ overlap). Runs the node --test suite that renders the real toolbar markup
 with the real app stylesheets; skipped honestly when playwright is not
 configured."""
 import os
+import shutil
 import unittest
 from pathlib import Path
 
@@ -11,8 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def _node_exe():
-    exe = os.environ.get("R2UI_NODE") or "node"
-    return exe
+    return shutil.which("node")
 
 
 class FulltextToolbarNailTests(unittest.TestCase):
