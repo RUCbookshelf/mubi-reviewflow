@@ -456,10 +456,11 @@ class TestPlanStability:
         assert node_step["argv"][0] == node
         assert node_step["argv"][1] == "--test"
         node_suites = node_step["argv"][2:]
-        # 29 suites since the search-quality label test joined the release gate.
-        assert len(set(node_suites)) == len(node_suites) == 29
+        # 30 suites since the server message key dictionary pin joined the release gate.
+        assert len(set(node_suites)) == len(node_suites) == 30
         assert "build/tests/frontend_team_role_state.test.cjs" in node_suites
         assert "build/tests/arabic_ui_controls.test.cjs" in node_suites
         assert "build/tests/corrections_locale_coverage.test.cjs" in node_suites
         assert "build/tests/frontend_literal_lookups.test.cjs" in node_suites
         assert "build/tests/search_quality_labels.test.cjs" in node_suites
+        assert "build/tests/server_message_keys.test.cjs" in node_suites

@@ -98,6 +98,7 @@ NODE_TEST_FILES = (
     "build/tests/corrections_locale_coverage.test.cjs",
     "build/tests/frontend_literal_lookups.test.cjs",
     "build/tests/search_quality_labels.test.cjs",
+    "build/tests/server_message_keys.test.cjs",
 )
 
 PY_VALIDATORS = (
