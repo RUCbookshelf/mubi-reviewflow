@@ -188,7 +188,7 @@
       ctx.run(() => ctx.fetch(path, {method: 'PUT', body}), saved);
     };
     form.append(grid(editableMatch ? field(t('match_state'), match) : null, field(t('index_status'), index)),
-      candidates.length ? field(t('use_candidate'), picker) : null,
+      candidates.length ? field(t('use_candidate_evidence'), picker) : null,
       grid(field(t('evidence_type'), kind), field(t('evidence_value'), value)),
       field(T('备注'), note), hint(t('strong_evidence_hint')),
       row(submit(T('保存'))), status);
