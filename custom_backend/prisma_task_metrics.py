@@ -303,6 +303,7 @@ MESSAGES = {
     'parse_failed_unknown': '解析失败数不可计数，保持未知。',
     'manual_value_missing': '该项需要人工填报后才有数字。',
     'not_derived_by_caliber': '该分支未纳入当前计数口径。',
+    'title_review_pending': '同名核验尚未完成：重新核验中的记录暂不计入当前筛选数字。',
 }
 
 
@@ -630,7 +631,7 @@ def _live_record_ids(originals, occurrences, withdrawn_extra=(), withdrawn_remov
     return live
 
 
-def _flow_rows(originals, withdrawn_rows, live_records, archived=frozenset()):
+def _flow_rows(originals, withdrawn_rows, live_records, archived=frozenset(), root=None):
     """D1-83：一条已撤回 / 已清理的来源行在流程图算术里**只被计一次**。
 
     返回 ``{'identified_records', 'dedup_records', 'destination', 'retained_last'}``：
@@ -644,8 +645,12 @@ def _flow_rows(originals, withdrawn_rows, live_records, archived=frozenset()):
       识别行）→ 不进识别行、也不进去向格（审计看 ``records_withdrawn.total``）。
 
     ``live_records`` = 仍有非撤回 occurrence 的来源行 id；``archived`` = 归档报告键
-    （含预览的 ``archive_add``）。
+    （含预览的 ``archive_add``）；``root`` = 文章键 → 报告根键（沿重复归属解析），
+    缺省为恒等。「同一报告是否还有别的来源行」按**报告**判断，与更正预览 /
+    提交解析记录→报告的口径一致：同名重复组的成员各有一条自己的来源行，撤回
+    其中一条时报告通常还有其他成员的行，不是「最后一行」。
     """
+    root = root or (lambda key: key)
     identified = {row['id'] for row in originals
                   if row['state'] == 'active' and row['canonical_key']}
     dedup = set(identified)
@@ -671,11 +676,13 @@ def _flow_rows(originals, withdrawn_rows, live_records, archived=frozenset()):
                            'correction_after_screening'):
             # 去重基数不再含这一行（规则表「去重数 不计」）。
             dedup.discard(record_id)
+            report = str(root(key))
             other_live_row = any(
-                other['state'] == 'active' and other['canonical_key'] == key
-                and other['id'] in live and other['id'] != record_id
+                other['state'] == 'active' and other['id'] in live
+                and other['id'] != record_id and other['canonical_key']
+                and str(root(other['canonical_key'])) == report
                 for other in originals)
-            if not other_live_row and str(key) not in archived:
+            if not other_live_row and report not in archived:
                 # 报告组里已无别的活动来源行、且报告仍在活动集合：这一行是
                 # 识别行里的最后一行，保留活动 → 不进去向格。
                 retained_last.append(row)
@@ -832,6 +839,14 @@ def _split_preview_decisions(conn, table: str) -> dict:
     return {row['zotero_key']: dict(row) for row in rows}
 
 
+def _archived_report_keys(conn) -> set[str]:
+    """调用方连接里的归档报告键（与 ``archived_report_keys_for`` 读同一张表）。"""
+    if not workflow.has_table(conn, 'review_correction_report_archive'):
+        return set()
+    return {row[0] for row in conn.execute(
+        'SELECT report_id FROM review_correction_report_archive')}
+
+
 def identification_provenance(owner_db: Path, *, include_pending: bool = False) -> dict:
     """Read the same source-record and report identity snapshot used by task metrics."""
     try:
@@ -844,10 +859,14 @@ def identification_provenance(owner_db: Path, *, include_pending: bool = False) 
                     seen.add(key); key = articles[key]['is_duplicate_of']
                 return key
             active_keys = {k for k,a in articles.items() if a['is_duplicate_of'] is None}
+            archived = _archived_report_keys(conn)
             originals = [dict(r) for r in conn.execute('SELECT source_id,canonical_key,state FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
             active = [r for r in originals if r['state'] == 'active' and r['canonical_key']]
             represented = {root(r['canonical_key']) for r in active}
-            complete_provenance = active_keys <= represented and represented <= active_keys
+            # 与 ``summary`` 同一条比较式：来路完整性只检查当前活动集合里的报告
+            # （已归档报告保留历史、不再承担来路）。
+            provenance_required = active_keys - archived
+            complete_provenance = provenance_required <= represented and represented <= active_keys
             counts = Counter(r['source_id'] for r in active)
             catalog = {s['id']: s for s in workflow.sources(owner_db, conn=conn)}
             unidentified = any(not catalog.get(sid, {}).get('source_type') for sid in counts)
@@ -909,6 +928,15 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                 return key
             active_keys = {k for k,a in articles.items() if a['is_duplicate_of'] is None}
             originals = [dict(r) for r in conn.execute('SELECT * FROM workflow_source_records')] if workflow.has_table(conn, 'workflow_source_records') else []
+            # 重新核验（pending/undecided）中的同名组成员：与 /progress、初筛与
+            # 复筛队列同一谓词——核验完成前不在当前可筛集合里。
+            pending_group_keys: set = set()
+            if workflow.has_table(conn, 'title_duplicate_members'):
+                pending_group_keys = {row[0] for row in conn.execute(
+                    '''SELECT DISTINCT m.zotero_key FROM title_duplicate_members m
+                       JOIN title_duplicate_reviews r ON r.review_id=m.review_id
+                       WHERE m.imported_in_batch=1
+                       AND r.status IN ('pending','undecided')''')}
             # B4a：暂存/撤回去向（§3.3b）、解析行数与解析失败数（D1-24）、
             # 检索状态清单（D1-13）。逐条读成普通 dict/list，事务外只用纯数据。
             staged_records = []
@@ -964,11 +992,16 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
                 withdrawn_extra=simulate.get('withdrawn_add') if simulate else (),
                 withdrawn_remove=simulate.get('withdrawn_remove') if simulate else ())
             flow = _flow_rows(originals, flow_withdrawn, live_records,
-                              archived=flow_archived)
+                              archived=flow_archived, root=root)
             active = [r for r in originals if r['state'] == 'active' and r['canonical_key']
                       and r['id'] in flow['identified_records']]
             represented = {root(r['canonical_key']) for r in active}
-            complete_provenance = active_keys <= represented and represented <= active_keys
+            # 来路完整性只针对**当前活动集合**里的报告（D1-72：已归档报告不进任何
+            # 「当前」数字）。唯一来源被撤回后归档的报告保留历史、不再承担来路；
+            # 否则去重两格会一直未知、冻结被拦。真正无来路的活动报告仍会暴露。
+            provenance_required = active_keys - flow_archived
+            complete_provenance = (provenance_required <= represented
+                                   and represented <= active_keys)
             counts = Counter(r['source_id'] for r in active)
             catalog = {s['id']: s for s in workflow.sources(ctx.owner_db)}
             unidentified = any(not catalog.get(sid, {}).get('source_type') for sid in counts)
@@ -1056,6 +1089,9 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
         first, first_unresolved = outcomes(ctx, 'stage1', mode)
         second, second_unresolved = outcomes(ctx, 'stage2', mode)
     first = {k:v for k,v in first.items() if k in active_keys}
+    # 重新核验中的同名组成员不在当前可筛集合里：组上早先的初筛决定仍可审计，
+    # 但不进入当前的已筛 / 拟获取 / 纳入数字（与 /progress 同口径）。
+    first = {k:v for k,v in first.items() if k not in pending_group_keys}
     sought = {k for k,v in first.items() if v['decision'] in {'include','maybe'}}
     # D1-72 / 任务书 §3.6：已归档报告不在「拟获取」集合里。同一拟获取集合派生的
     # 旧字段一律随之排除（逐个列出）：reports_sought_db、reports_sought_other、
@@ -1076,9 +1112,12 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     full_pending = sum(v['decision']=='maybe' for v in second.values())
     # D1-72 / §3.3c：已归档报告不计入任何「当前」数字（初筛/排除/待评估……）。
     first_live = {k: v for k, v in first.items() if k not in archived_owner}
-    active_live = active_keys - archived_owner
-    ready = (len(first_live)==len(active_live) and not first_unresolved
-             and not second_unresolved and not full_pending and sought <= set(second))
+    active_live = active_keys - archived_owner - pending_group_keys
+    pending_group_records = len(pending_group_keys & (active_keys - archived_owner))
+    # 核验完成前含未核对数据，只能算草稿：不因这些记录「不计入待筛」而变成可冻结。
+    ready = (not pending_group_records and len(first_live)==len(active_live)
+             and not first_unresolved and not second_unresolved
+             and not full_pending and sought <= set(second))
     warnings = []
     if not complete_provenance: warnings.append('Original import counts need confirmation for legacy records.')
     if unidentified: warnings.append('Confirm source types before applying identification counts.')
@@ -1126,7 +1165,8 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
             'pending':{'unscreened':len(active_live-set(first_live)),
                        'team_unresolved':first_unresolved+second_unresolved,
                        'fulltext_unresolved':full_pending,
-                       'staged_records':len(staged_records)},
+                       'staged_records':len(staged_records),
+                       'title_review_pending_records':pending_group_records},
             'sources':list(catalog.values()), 'coverage_complete':complete_provenance and not unidentified,
             **payload_extra}
     if team_projection is not None:
@@ -1171,13 +1211,16 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     if not ready:
         issues.append(_issue('screening_incomplete', 'block',
                              pending=payload['pending']))
+    if pending_group_records:
+        issues.append(_issue('title_review_pending', 'block',
+                             records=pending_group_records))
     if unidentified:
         issues.append(_issue('source_type_unknown', 'warn',
                              sources=[row['source_id'] for row in active
                                       if not catalog.get(row['source_id'], {}).get('source_type')][:20]))
     if not complete_provenance:
         issues.append(_issue('provenance_incomplete', 'warn',
-                             missing=sorted(active_keys - represented)[:20]))
+                             missing=sorted(provenance_required - represented)[:20]))
     pending_grouping = sorted(key for key in included if key not in group_links)
     if pending_grouping:
         issues.append(_issue('included_study_pending_confirmation', 'warn',
