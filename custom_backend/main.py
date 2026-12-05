@@ -2955,6 +2955,13 @@ def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
     ``archive_state_unknown: true``（读成功不带该字段，旧客户端零影响）。
     返回 (progress, archive_state_unknown)。"""
     from coscreen import review_corrections as _corrections
+    # 团队任务：回执进度与 /progress、工作队列同一资格口径（成员加入前已封存
+    # 的报告同样计入总数）；按键通道不可用时沿用下方的成员库读数。
+    from custom_backend.team_progress import queue_member_progress, screening_stage_block
+    if db.parent == info.dir and db.name == f"{tasks_mod.slugify_screener(user['username'])}.db":
+        _scoped = queue_member_progress(app.state.review_workflow, info, user, actor_db=db)
+        if _scoped is not None:
+            return screening_stage_block(_scoped["fulltext" if stage2 else "screen"]), False
     try:
         _archived = _archived_report_keys_for_view(info, db, user)
     except HTTPException:
@@ -4159,11 +4166,20 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
     # 视角与属主视角都按属主库归档键排除，口径一致）。
     from coscreen import review_corrections as _corrections
+    team = _task_is_team(info)
+    # 团队任务：成员三段读数与工作队列、/progress 同一资格口径（全队工作域一次
+    # 读取，各成员按工作角色与本人决定计数；成员加入前已封存的报告同样计入）。
+    # 按键通道不可用时 queue_domains 为 None，沿用按成员库计数的既有读数。
+    _queue_domains = None
+    if team:
+        from custom_backend.team_progress import queue_stage_domains
+        _queue_domains = queue_stage_domains(app.state.review_workflow, info.task_id, user)
     try:
         members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
                                      owner_db=_coding_owner_db(info),
                                      collaboration_store=store,
-                                     arbitration_user_ids=user_ids)
+                                     arbitration_user_ids=user_ids,
+                                     queue_domains=_queue_domains)
     except (_corrections.ArchiveUnavailable,
             collaboration_mod.OwnerUnavailableError) as exc:
         raise HTTPException(503, {"error_code": "storage_unavailable",
@@ -4183,7 +4199,6 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
             # team-progress 读变成 503（标记写入可在下次属主请求重试）。
             logger.warning("Screening backfill deferred for task %s (store busy)", info.task_id)
     screening_flags = collaboration_mod.list_screening_flags(store, task_id=info.task_id)
-    team = _task_is_team(info)
     business_roles = {}
     repair = None
     if team:
@@ -5321,23 +5336,35 @@ def download_import_file(
 def progress(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    # IRL-1 T1-F/D1-72：活动视图口径——已归档报告（review_correction_report_archive）
-    # 不计入任何当前数字；总数与已完成**同时**排除（不得出现 screened>total、
-    # 「剩余 N 而队列为空」）。归档键按属主库读（成员视角同口径），读失败由
-    # _archived_report_keys_for_view 抛 503 storage_unavailable，绝不静默放行。
-    # 无归档键（空集）保持旧调用形状：行为逐字节不变。
-    _archived = _archived_report_keys_for_view(info, db, user)
-    if _archived:
-        from coscreen import review_corrections as _corrections
-        stage1 = _corrections.get_progress_excluding(db, _archived)
-        stage2 = get_stage2_progress(db, exclude_keys=_archived)
-        _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
-        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
-                                            queue=_queue)
+    # 团队任务（读本人工作区）：三段读数与工作队列、保存门同一资格口径——按
+    # 当前成员的工作角色、允许来源和实际决定计数，成员加入前已封存的报告同样
+    # 计入；按键通道不可用时沿用下方的成员库读数（数值与旧版相同）。
+    _scoped = None
+    if not screener or screener == user["username"]:
+        from custom_backend.team_progress import queue_member_progress, screening_stage_block
+        _scoped = queue_member_progress(app.state.review_workflow, info, user, actor_db=db)
+    if _scoped is not None:
+        stage1 = screening_stage_block(_scoped["screen"])
+        stage2 = screening_stage_block(_scoped["fulltext"])
+        coding = _scoped["coding"]
     else:
-        stage1 = db_mod.get_progress(db)
-        stage2 = get_stage2_progress(db)
-        coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
+        # IRL-1 T1-F/D1-72：活动视图口径——已归档报告（review_correction_report_archive）
+        # 不计入任何当前数字；总数与已完成**同时**排除（不得出现 screened>total、
+        # 「剩余 N 而队列为空」）。归档键按属主库读（成员视角同口径），读失败由
+        # _archived_report_keys_for_view 抛 503 storage_unavailable，绝不静默放行。
+        # 无归档键（空集）保持旧调用形状：行为逐字节不变。
+        _archived = _archived_report_keys_for_view(info, db, user)
+        if _archived:
+            from coscreen import review_corrections as _corrections
+            stage1 = _corrections.get_progress_excluding(db, _archived)
+            stage2 = get_stage2_progress(db, exclude_keys=_archived)
+            _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
+            coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
+                                                queue=_queue)
+        else:
+            stage1 = db_mod.get_progress(db)
+            stage2 = get_stage2_progress(db)
+            coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
     return {
         "stage1": stage1,
         "stage2": stage2,
