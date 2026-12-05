@@ -27,8 +27,11 @@ _PAREN_RE = re.compile(r"\(([^()]*)\)")
 # 年份合法区间（与既有行为一致）
 _YEAR_MIN, _YEAR_MAX = 1500, 2100
 
-# 标题首尾需剥离的字符：ASCII 标点 + 空白 + 常用中英文排版标点
+# 标题首尾需剥离的字符（仅匹配键 normalize_title 使用，见该函数 docstring）：
+# ASCII 标点 + 空白 + 常用中英文排版标点
 _TITLE_STRIP_CHARS = string.punctuation + string.whitespace + "，。、；：？！“”‘’《》〈〉【】（）·—…．"
+# 展示题名（display_title）唯一继续剥离的字符：句末句点
+_SENTENCE_FINAL_PERIODS = ".。．"
 
 # build_zotero_key 在 raw 中查找的候选键名（小写）
 _KEY_FIELDS: tuple[str, ...] = ("key", "id", "an", "accession_number")
@@ -179,7 +182,11 @@ def _strip_doi_tail_punct(s: str) -> str:
 
 
 def normalize_title(title: str) -> str:
-    """规范化标题：压缩内部空白、剥离首尾标点与空白。
+    """匹配用标题键：压缩内部空白、剥离首尾标点与空白。
+
+    供去重比较、内容哈希（记录身份）与来源键判定使用；入库展示的题名另由
+    ``display_title`` 派生。本函数的口径不得改动：既有库的 content_hash、
+    自动键与 _record_id 都由它的输出算出，改了会让历史标识漂移。
 
     不做小写化——小写在去重比较时进行（见 dedup.py 的 _norm_title /
     normalize_title_candidate，历史引用的外部 "SPEC.md §4" 锚点从未入库，
@@ -189,6 +196,22 @@ def normalize_title(title: str) -> str:
         return ""
     s = _MULTI_WS_RE.sub(" ", str(title)).strip()
     return s.strip(_TITLE_STRIP_CHARS).strip()
+
+
+def display_title(title: str) -> str:
+    """入库展示的题名：规整空白，保留来源中的标点，只去句末句点。
+
+    空白规整与 ``normalize_title`` 逐字相同（压缩连续空白、去首尾空白）；
+    成对括号、方括号、引号、问号、叹号与全角标点按来源原样保留，不再像
+    匹配键那样剥掉——``Title (P001)`` 曾入库成 ``Title (P001``。唯一继续
+    剥离的是句末句点（``.`` ``。`` ``．``）：它是句读而不是题名的一部分，
+    PubMed / ERIC 等来源几乎每条题名都带，沿用既有展示口径。
+    ``normalize_title(display_title(x)) == normalize_title(x)`` 恒成立：同一
+    来源值可以并行派生展示题名与匹配键，互不影响。
+    """
+    if not title:
+        return ""
+    return _MULTI_WS_RE.sub(" ", str(title)).strip().rstrip(_SENTENCE_FINAL_PERIODS).strip()
 
 
 def _clean_part(part: object) -> str:

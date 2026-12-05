@@ -262,8 +262,8 @@ class Cp1252SymbolPrefixTests(unittest.TestCase):
                           "同一 GBK 文件重导必须原地更新（修复前新增 1 条）")
             with closing(sqlite3.connect(db)) as conn:
                 rows = conn.execute("SELECT zotero_key, title FROM articles").fetchall()
-            # 标题尾部 ")" 由既有的 normalize_title 尾标点规则剥离（基线同款），
-            # 此处只断言无重复行、无 cp1252 乱码。
+            # 入库题名保留来源首尾标点（尾部 ")" 不再剥离）；此处只断言无重复行、
+            # 无 cp1252 乱码。
             self.assertEqual([r[0] for r in rows], ["G1"])
             self.assertIn("±", rows[0][1])
             self.assertNotIn("¡", rows[0][1])
