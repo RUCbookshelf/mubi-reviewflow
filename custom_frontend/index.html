@@ -5340,7 +5340,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=3"></script>
+<script src="./arabic_locale.js?v=4"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261128-merge"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -8111,9 +8111,14 @@ async function fullDecide(decision) {
     WorkflowControls.updateProgress('fulltext').catch(WorkflowControls.error);
     S.ftUndoSaved = null;
     /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
-       并延长停留时间，使“保存了哪条”在连续筛选时可被感知。 */
+       并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
+       同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
+       显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
     const name = (cur.title || '').slice(0, 22) + '…';
-    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reason) }[decision], DEC_KEY[decision], 4500);
+    const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
+      option.value === reason && !option.hasAttribute('data-library'));
+    const reasonText = reasonPresetFt ? T(reason) : reason;
+    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
     const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
     if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
     else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }

@@ -21,6 +21,13 @@ function loadArabicDictionary() {
   return entries;
 }
 
+function corpusIncludes(text) {
+  for (const file of ['import_review_refined_locale.js', 'workflow_locale.js', 'import_export_help_locale.js', 'review_corrections_locale.js']) {
+    if (readFileSync(path.join(frontend, file), 'utf8').includes('"' + text + '"')) return true;
+  }
+  return false;
+}
+
 function presetReasonValues(html) {
   const values = new Set();
   // #ftReason is static markup; #excReason is built in script from a literal array.
@@ -119,4 +126,75 @@ test('the saved-decision toast splits preset reasons from free text', () => {
   const splitBlock = html.slice(splitAt, splitAt + 400);
   assert.ok(splitBlock.includes("option.value === reason && !option.hasAttribute('data-library')"),
     'preset detection must exclude reusable-library options (user text stays verbatim)');
+});
+
+test('arabic dictionary covers the import-corrections and report-split label keys', () => {
+  const entries = loadArabicDictionary();
+  const aliasKeys = [
+    'shared_original_kept', 'shared_original', 'payloads_removed', 'payloads_kept',
+    'attachments_removed', 'restore_unavailable_superseded', 'restore_unavailable_restored',
+    'restore_unavailable_purged', 'restore_unavailable_not_withdrawn', 'studies_affected',
+    'reports_affected', 'links_updated', 'decisions_affected', 'attachments_affected',
+    'annotations_affected', 'coding_values_affected', 'set_report_source', 'set_source',
+    'source_unrecorded', 'source_unrecorded_help', 'source_not_correctable',
+    'source_record_conflict', 'unknown_source', 'source_choose',
+    'source', 'keep_source_unrecorded', 'inherited_source',
+  ];
+  for (const key of aliasKeys) {
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim(), 'missing arabic entry: ' + key);
+    assert.doesNotMatch(value, CJK, 'arabic value contains CJK: ' + key);
+  }
+});
+
+test('arabic dictionary covers the merge-flow and import-report strings', () => {
+  const refined = readFileSync(path.join(frontend, 'import_review_refined_locale.js'), 'utf8');
+  const entries = loadArabicDictionary();
+  const zhKeys = ['已并入记录 #{0}', '独立保留', '已并入 {0} 条记录', '至少勾选两条记录，才能把它们合并到一条保留记录。',
+    '再勾选一条记录，然后选择要保留的记录。', '请选择合并后要保留的主记录。',
+    '每条记录都分别保留并完成本次核验；无需勾选记录即可使用。',
+    '记录 #{0} 上已保存的筛选决定、编码值或笔记留在该记录上。',
+    '上次核验涉及的记录之后已有变更，该步骤已无法撤销。', '导入报告未能刷新。'];
+  for (const key of zhKeys) {
+    assert.ok(refined.includes(key), 'source string left the locale file, re-pin this test: ' + key);
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim() && !CJK.test(value), 'missing arabic entry: ' + key);
+  }
+  // English-keyed merge strings resolve through the row chain (row[1] -> row[0]).
+  const chain = [['保留记录', 'Retained record'], ['已确认重复', 'Duplicate confirmed'], ['不是重复', 'Not duplicates']];
+  for (const [zh, en] of chain) {
+    assert.ok(refined.includes('"' + en + '"') || corpusIncludes(en), 'english key must exist in a locale row: ' + en);
+    const value = entries[zh];
+    assert.ok(typeof value === 'string' && value.trim() && !CJK.test(value), 'missing arabic entry for chain key: ' + zh);
+  }
+  const storageKeys = ['迁移将在下次启动时执行。可点击「重启软件」，或退出应用后重新打开。', '重启应用后生效'];
+  for (const key of storageKeys) {
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim() && !CJK.test(value), 'missing arabic entry: ' + key);
+  }
+});
+
+test('arabic dictionary covers the screening reading-tools and completion leftovers', () => {
+  const entries = loadArabicDictionary();
+  const keys = ['阅读帮助', '批量获取', 'reading.note', 'reading.note_saved', '查找选项', '专注阅读',
+    '退出专注', '按 Esc 退出专注阅读', '当前范围初筛已完成。', '前往导出 →', '纳入 {0}', '排除 {0}',
+    '核验疑似重复', '重新打乱剩余记录',
+    '✓ 复筛纳入《{0}》', '✗ 复筛排除《{0}》 · 理由：{1}', '🎉 复筛队列全部完成'];
+  for (const key of keys) {
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim(), 'missing arabic entry: ' + key);
+    assert.doesNotMatch(value, CJK, 'arabic value contains CJK: ' + key);
+  }
+});
+
+test('the full-text saved-decision toast splits preset reasons from free text', () => {
+  const html = readFileSync(path.join(frontend, 'index.html'), 'utf8');
+  const toastLine = html.match(/include: T\('✓ 复筛纳入《\{0\}》', name\), exclude: T\('✗ 复筛排除《\{0\}》 · 理由：\{1\}', name, (\w+)\)/);
+  assert.ok(toastLine, 'full-text decision toast no longer renders the reason through the display split');
+  assert.equal(toastLine[1], 'reasonText', 'the full-text toast must use the split display value, not the raw reason');
+  const ftAt = html.indexOf('const reasonPresetFt');
+  assert.ok(ftAt > 0, 'full-text preset detection is missing from the decision save path');
+  const ftBlock = html.slice(ftAt, ftAt + 400);
+  assert.ok(ftBlock.includes("option.value === reason && !option.hasAttribute('data-library')"),
+    'full-text preset detection must exclude reusable-library options');
 });
