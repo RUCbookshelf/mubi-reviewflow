@@ -297,7 +297,8 @@ class S01ArchiveAlignmentTests(UserMixin, unittest.TestCase):
                          restored["fields"])
         self.assertEqual(restored["fields"]["reports_not_retrieved_db"], 1,
                          restored["fields"])
-        self.assertEqual(restored["fields"]["reports_assessed_db"], 3,
+        # B 记为未获取：留在它上面的全文决定不计入已评估数（恢复前后都是 2）。
+        self.assertEqual(restored["fields"]["reports_assessed_db"], 2,
                          restored["fields"])
 
 
