@@ -10,10 +10,12 @@
     'import_error_outside_scope', 'eligible_search_removed_before_screening',
     'correction_after_screening',
   ];
-  const label = (key = '') => {
-    const translation = t(key);
+  const label = (key = '', ...args) => {
+    const translation = t(key, ...args);
     return translation === 'import_correction.' + key ? String(key).replaceAll('_', ' ').replaceAll('.', ' · ') : translation;
   };
+  // Effect captions are free text unless the code has a dictionary entry.
+  const knownLabel = key => { const translation = t(key); return translation === 'import_correction.' + key ? key : translation; };
   const button = (text, onclick, primary = false) => el('button', {
     type: 'button', class: 'btn ' + (primary ? 'b-inc' : 'b-out'), text, onclick,
   });
@@ -74,6 +76,7 @@
       stale_context: 'preview_no_longer_valid', field_changed_since_preview: 'preview_no_longer_valid',
       stale_cursor: 'list_changed',
       forbidden: 'permission', task_read_only: 'read_only', stage_locked: 'stage_locked',
+      unknown_source: 'unknown_source',
     };
     function showError(error) {
       const known = errors[code(error)];
@@ -91,7 +94,7 @@
       if (!canSplit()) return;
       command('split_report', {report_id: id}, name, (host, same, setWrite) =>
         window.RFReportSplit.mount(host, {
-          apiRoot, get, reportId: id, initialSources, current: same, showError, setWrite,
+          apiRoot, get, task, reportId: id, initialSources, current: same, showError, setWrite,
         }));
     }
 
@@ -171,12 +174,25 @@
       } catch (error) { if (same()) showError(error); }
     }
 
+    function sourceEditor(editor, same) {
+      const source = el('select', {}, option('', t('source_choose')));
+      editor.append(note(t('source_unrecorded_help')), field('set_report_source', source));
+      get(task + '/sources').then(result => {
+        if (!same()) return;
+        for (const entry of result.sources || []) if (!entry.reserved) source.append(option(entry.id, entry.name));
+      }).catch(error => { if (same()) showError(error); });
+      return () => source.value ? {options: {source_id: source.value}} : null;
+    }
+
     async function browseReport(receipt) {
       const same = startView();
       feedback.textContent = T('正在加载…');
       try {
-        const catalogue = await get(task + '/report-evidence?catalogue=true&status_report_id=' + enc(reportId));
+        const [catalogue, fresh] = await Promise.all([
+          get(task + '/report-evidence?catalogue=true&status_report_id=' + enc(reportId)),
+          get(apiRoot + '/capabilities')]);
         if (!same()) return;
+        capabilities = fresh;
         feedback.textContent = '';
         const report = catalogue.reports?.find(entry => entry.zotero_key === reportId);
         if (!report) {
@@ -193,12 +209,19 @@
           body.append(note(receipt.operation_id));
           if (receipt.review_required) body.append(note(t('analysis_review_required')));
         }
-        if (!capabilities.can_write_task_facts) {
-          feedback.textContent = t(errors[capabilities.task_fact_block] || 'permission');
-          return;
-        }
         const reportScope = {report_id: reportId};
         const actions = el('div', {class: 'row'});
+        // Recovered citations whose source was never recorded: correction entry that leaves an identity event.
+        const unrecorded = (capabilities.source_unrecorded?.items || []).some(item => item.report_id === reportId);
+        if (unrecorded && allowed('preview_set_report_source') && allowed('commit')) {
+          actions.append(button(label('set_report_source'), () => command('set_report_source', reportScope,
+            report.title || reportId, editor => sourceEditor(editor, same))));
+        }
+        if (!capabilities.can_write_task_facts) {
+          feedback.textContent = t(errors[capabilities.task_fact_block] || 'permission');
+          if (actions.childElementCount) body.append(actions);
+          return;
+        }
         actions.append(button(label('set_retrieval'), () => command('set_retrieval', reportScope,
           report.title || reportId, editor => retrievalEditor(editor, report, catalogue.status_details?.retrieval))));
         actions.append(button(label('set_report_disposition'), async () => {
@@ -459,7 +482,8 @@
       return items.map(item => {
         const screening = item.object_kind === 'decision' || item.object_kind === 'fulltext_decision';
         const decisions = {include: '纳入', exclude: '排除', maybe: '暂不确定'};
-        const caption = screening && decisions[item.label] ? T(decisions[item.label]) : item.label;
+        const caption = screening && decisions[item.label] ? T(decisions[item.label])
+          : item.label ? knownLabel(item.label) : '';
         const row = el('li', {},
           el('strong', {text: label(item.effect)}),
           el('span', {text: [label(item.object_kind), caption || item.object_id].filter(Boolean).join(' · ')}));
@@ -471,7 +495,7 @@
 
     function command(kind, scope, scopeLabel, reportEditor) {
       const splitting = kind === 'split_report';
-      const canWrite = reportEditor && !splitting ? capabilities.can_write_task_facts :
+      const canWrite = reportEditor && !splitting && kind !== 'set_report_source' ? capabilities.can_write_task_facts :
         allowed('preview_' + kind) && allowed('commit');
       if (!canWrite || capabilities.context_version == null) return;
       const same = startView();
@@ -615,7 +639,8 @@
           .map(item => [item.object_id, item.label]));
         for (const issue of response.issues || []) {
           const target = issue.params?.report_id;
-          const issueText = el('p', {text: label(issue.code)});
+          const issueText = el('p', {text: label(issue.code,
+            ...(issue.params?.in_use == null ? [] : [issue.params.in_use]))});
           outcome.append(issueText);
           if (removesSources && ['report_resolution_required', 'basis_required'].includes(issue.code) && target) {
             const choice = el('select', {}, option('', t('select_report_action')),
@@ -778,6 +803,10 @@
         if (receipt.restore_available && allowed('preview_restore') && allowed('commit')) {
           actions.append(button(t('restore'), () => command('restore', {operation_id: receipt.operation_id},
             label(receipt.kind) + ' · ' + receipt.operation_id)));
+        }
+        // Restorability is derived when the list is read; say why it no longer holds.
+        if (['withdraw', 'replace', 'split_report'].includes(receipt.kind)) {
+          for (const conflict of receipt.restore_conflicts || []) detail.append(note(t('restore_unavailable_' + conflict.code)));
         }
         if (['cleanup_failed', 'cleanup_pending'].includes(receipt.status) && allowed('retry_cleanup')) {
           actions.append(button(t('retry_cleanup'), async event => {
