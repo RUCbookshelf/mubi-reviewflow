@@ -20,7 +20,7 @@
   nav.onkeydown=e=>{const i=entries.findIndex(v=>v[0]===current);let next;if(e.key==='ArrowRight')next=(i+1)%entries.length;if(e.key==='ArrowLeft')next=(i+entries.length-1)%entries.length;if(e.key==='Home')next=0;if(e.key==='End')next=entries.length-1;if(next!=null){e.preventDefault();select(entries[next][0],true);}};
   if(bar)nav.append(bar);host.append(nav);new ResizeObserver(()=>measure(false)).observe(nav);UI.tabRefresh.push(()=>measure(false));return {nav,select,current:()=>current};
  };UI.tabRefresh=[];
- function context(host){const box=n('div',null,{class:host.dataset.p==='import'?'context-bar':'context'});for(const key of ['Current task','Record owner']){const row=n('div');row.append(n('span',key),literal('b','—',{'data-io-context':key}));box.append(row);}box.append(n('div','Saved records only',{class:'context-note'}));host.append(box);return box;}
+ function context(host){const box=n('div',null,{class:host.dataset.p==='import'?'context-bar':'context'});for(const key of ['Current task','Record owner']){const row=n('div',null,{class:'context-row'});row.append(n('span',key),literal('b','—',{'data-io-context':key}));box.append(row);}box.append(n('div','Saved records only',{class:'context-note'}));host.append(box);return box;}
  function updateContext(){for(const file of document.querySelectorAll('[data-io-filename]'))file.textContent=file.dataset.ioFilename.replace('USER',S.user?.username||'USER');for(const item of document.querySelectorAll('[data-io-context]'))item.textContent=item.dataset.ioContext==='Current task'?(S.task?.name||T('请先选择任务')):(S.screener||S.user?.username||'—');}
  const importPage=q('[data-p="import"]'),exportPage=q('[data-p="export"]');
  // Move originals, never clone a control that has a save/download handler.

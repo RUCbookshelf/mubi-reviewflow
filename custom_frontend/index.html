@@ -737,8 +737,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importBusyCancel { width:100%; }
 #importBusyCancelHint { margin:8px 0 0; text-align:center; }
 </style>
-<link rel="stylesheet" href="./analysis_workbench.css?v=20261127-selection">
-<link rel="stylesheet" href="./workspace_shell.css?v=20261127-selection">
+<link rel="stylesheet" href="./analysis_workbench.css?v=20261206-who-name-wrap">
+<link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
 <link rel="stylesheet" href="./reader_page.css?v=20261121-reader-pages">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
 <link rel="stylesheet" href="./navigation_hierarchy.css?v=20261127-selection">
@@ -5962,7 +5962,7 @@ $$('.page[data-p="home"] .steps .step').forEach((card,index)=>{
 function refreshAllText() {
   try { syncThemeChrome(document.documentElement.dataset.theme); } catch (e) {}
   try { setAuthMode(authMode, true); } catch (e) {}
-  try { if (S.user) $('#whoName').textContent = T('当前用户：{0}', S.user.username); } catch (e) {}
+  try { if (S.user) { const whoName = $('#whoName'); whoName.textContent = T('当前用户：{0}', S.user.username); whoName.title = whoName.textContent; } } catch (e) {}
   try { renderALChrome(); } catch (e) {}
   try { refreshProgress(); } catch (e) {}
   try { if (runtimeMode === 'server') refreshTeam(); } catch (e) {}
@@ -10568,7 +10568,7 @@ async function enterApp() {
     runtimeMode = runtime.mode; restartSupported = runtime.restart_supported === true;
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; }
   $('#rf-restart-button').hidden = !restartSupported;
-  $('#whoName').textContent = T('当前用户：{0}', S.user.username);
+  const whoName = $('#whoName'); whoName.textContent = T('当前用户：{0}', S.user.username); whoName.title = whoName.textContent;
   $('#authScreen').style.display = 'none';
   window.RFAuthAtlas?.setHidden(true);
   $('#appShell').style.display = '';
@@ -10803,7 +10803,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261126-shared-history-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261121-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261126-irl-corrections-r2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261206-import-context-gap"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261205-duplicate-review-outcomes"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
@@ -10846,14 +10846,14 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy.js?v=20261126-quality6"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261128-merge"></script>
-<link rel="stylesheet" href="./mobile_concept.css?v=20261127-screening-tools">
+<link rel="stylesheet" href="./mobile_concept.css?v=20261206-task-context-tap">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261206-mobile-arabic-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress_locale.js?v=20261206-workspace-arabic"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=custom-reason-inline-save"></script>
-<link rel="stylesheet" href="./mobile_motion.css?v=20261013-motion13">
+<link rel="stylesheet" href="./mobile_motion.css?v=20261206-task-context-tap">
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261013-svg2-polish1">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=2.1.2.2"></script>
-<link rel="stylesheet" href="import_export_workspace.css?v=20261205-import-guide-tab-row">
+<link rel="stylesheet" href="import_export_workspace.css?v=20261206-import-context-gap">
 <link rel="stylesheet" href="import_review_refined.css?v=20261129-task-duplicates">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261128-merge"></script>
@@ -10880,13 +10880,13 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./retraction_watch.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=2.1.5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261206-evidence-arabic"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261206-term-list-title"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261206-home-arabic-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=arabic-controls"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=arabic-controls"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
-<link rel="stylesheet" href="./mobile-app-layout.css?v=20261205-fulltext-status-row">
+<link rel="stylesheet" href="./mobile-app-layout.css?v=20261206-task-context-tap">
 <link rel="stylesheet" href="./rtl_layout.css?v=1">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>

@@ -271,7 +271,7 @@ body[data-workspace="analysis"] > .footer {left:196px;border-color:var(--an-line
 .page[data-p="analysis"] label {font-family:var(--font-body)}
 .page[data-p="analysis"] i:lang(zh),.page[data-p="analysis"] em:lang(zh) {font-style:normal}
 body[data-workspace="analysis"] #logoutBtn {white-space:nowrap;flex-shrink:0}
-body[data-workspace="analysis"] #whoName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 
 /* New evidence/report tools inherit the analysis workspace's typography and spacing. */
 .page[data-p="analysis"] :is(.rf-grade,.rf-manuscript,.rf-living,.rf-em) {margin-top:0;min-width:0}

@@ -80,7 +80,7 @@
     for (const record of e.records.values()) {
       const id = recordId(record.row), name = record.name.value.trim() || '未命名词组';
       const count = termsOf(record.terms).length;
-      setText(record.label, name); setText(record.count, count + ' 个词');
+      setText(record.label, name); record.label.title = name; setText(record.count, count + ' 个词');
       const status = id && id === e.savedActive ? '已激活' : id && id === e.active.value && id !== e.savedActive ? '待激活' : !id ? '未保存' : '';
       setText(record.badge, status); record.badge.hidden = !status;
       record.item.classList.toggle('rfkl-active', !!id && id === e.savedActive);
