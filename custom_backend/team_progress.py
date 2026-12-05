@@ -448,10 +448,11 @@ def list_team_progress(
     created.
 
     ``queue_domains``（团队任务）：:func:`queue_stage_domains` 给出的全队工作
-    域。给定且 ``collaboration_store``/``arbitration_user_ids`` 可用时，各行的
+    域。给定且 ``arbitration_user_ids``（username -> user id）可用时，各行的
     三段读数改按工作队列资格计数（:func:`queue_scoped_counts`：本人决定落在
     工作域内的篇数 + 该阶段工作角色），与 ``/progress``、写回执同一口径；
-    缺省 ``None`` 或角色名册不可读时保持按成员库计数的既有读数。
+    缺省 ``None`` 或角色名册不可读时保持按成员库计数的既有读数。不传
+    ``collaboration_store`` 的只读调用方（工作区总览）照样可用，行形状不变。
 
     Arbitration contract (frozen 2026-11-18): when ``collaboration_store`` is
     given, every row additionally carries an ``"arbitration"`` object
@@ -494,11 +495,15 @@ def list_team_progress(
         arbitration = session_progress(collaboration_store, task_id)
     # 团队任务队列口径：全队工作域已由调用方取得时，各成员按其当前工作角色在
     # 工作域上计数。角色名册不可读 → 整批回落到按成员库计数的既有读数。
+    # 名册从调用方给的协作库读；没给（只读总览不附带仲裁汇总）则读任务目录
+    # 下的协作库——arbitration_user_ids 只是成员的 username -> user id 映射。
     queue_roles: dict[str, tuple[bool, bool]] = {}
-    if queue_domains is not None and collaboration_store is not None and arbitration_user_ids:
+    if queue_domains is not None and arbitration_user_ids:
+        roles_store = (Path(collaboration_store) if collaboration_store is not None
+                       else task_collaboration.shared_store_path(task_dir))
         try:
             queue_roles = {
-                username: work_roles(Path(collaboration_store), task_id, int(user_id))
+                username: work_roles(roles_store, task_id, int(user_id))
                 for username, user_id in arbitration_user_ids.items()}
         except (task_collaboration.OwnerUnavailableError, sqlite3.Error, OSError) as exc:
             logger.warning("team work roles unavailable for task %s: %s", task_id, exc)

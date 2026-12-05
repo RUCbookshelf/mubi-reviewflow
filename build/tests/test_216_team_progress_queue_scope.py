@@ -368,6 +368,37 @@ class TeamProgressQueueScopeTests(unittest.TestCase):
                         if item["writable"] or item["completed"]]
             self.assertEqual(block["total"], len(workable), stage)
 
+    def test_h_workspace_overview_rows_match_team_progress(self):
+        """The home overview's team member progress counts on the same rule."""
+        resp = self.client.get(f"/api/tasks/{self.task_id}/workspace-overview",
+                               headers=self._auth("tpqowner"))
+        self.assertEqual(resp.status_code, 200, resp.text)
+        overview = {row["username"]: row for row in resp.json()["team_progress"]["members"]}
+        # the late member's full-text row: the workable reports plus the two the
+        # team sealed before joining (library-based rows used to say 0/0)
+        late = overview[self._member("tpqc")]["stage2"]
+        self.assertEqual((late["completed"], late["total"]),
+                         (len(SEALED) + 1, len(OPEN + SEALED) + 1))
+        rows = self._team_progress()
+        self.assertEqual(set(overview), set(rows))
+        for name, row in rows.items():
+            for stage in ("stage1", "stage2", "coding"):
+                self.assertEqual((overview[name][stage]["completed"], overview[name][stage]["total"]),
+                                 (row[stage]["completed"], row[stage]["total"]), (name, stage))
+            # the overview rows keep their shape: no arbitration summary is added
+            self.assertNotIn("arbitration", overview[name])
+        own = self._progress("tpqc")["stage2"]
+        self.assertEqual((own["screened"], own["total"]), (late["completed"], late["total"]))
+        # the late member reads the same row from their own overview
+        resp = self.client.get(f"/api/tasks/{self.task_id}/workspace-overview",
+                               headers=self._auth("tpqc"))
+        self.assertEqual(resp.status_code, 200, resp.text)
+        member_rows = {row["username"]: row for row in resp.json()["team_progress"]["members"]}
+        self.assertEqual({stage: member_rows[self._member("tpqc")][stage]
+                          for stage in ("stage1", "stage2", "coding")},
+                         {stage: overview[self._member("tpqc")][stage]
+                          for stage in ("stage1", "stage2", "coding")})
+
 
 class PendingTitleMembersExcludedFromStageTotals(unittest.TestCase):
     """Library-based rows: members of a pending title review are not screenable."""

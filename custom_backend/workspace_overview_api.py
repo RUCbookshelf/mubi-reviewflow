@@ -143,13 +143,22 @@ def build_workspace_overview(runtime, task_id: str, user: dict,
         if ctx.task_kind == "team":
             team_progress = {"count_state": "unavailable", "reason_code": "overview.team_progress_unavailable"}
             if account_lookup:
-                from custom_backend.team_progress import list_team_progress
+                from custom_backend.team_progress import list_team_progress, queue_stage_domains
                 ids = task_collaboration.list_participant_ids(ctx.collaboration_db,
                             actor_user_id=user["user_id"], task_id=ctx.info.task_id)
                 accounts = [account_lookup(uid) for uid in ids]
+                user_ids = {a["username"]: a["id"] for a in accounts}
                 if all(accounts):
-                    members = list_team_progress(ctx.info.task_id, [a["username"] for a in accounts],
-                                                 runtime.data_dir, owner_db=ctx.owner_db)
+                    # Same counting rule as /team-progress and /progress: the team
+                    # work domains are read once and every member is counted on
+                    # their own role and decisions. Without queue domains (keyed
+                    # channel unavailable) the rows stay library-based; the
+                    # overview never fails for it.
+                    domains = queue_stage_domains(runtime, ctx.info.task_id, user)
+                    members = list_team_progress(ctx.info.task_id, list(user_ids),
+                                                 runtime.data_dir, owner_db=ctx.owner_db,
+                                                 arbitration_user_ids=user_ids,
+                                                 queue_domains=domains)
                     team_progress = {"count_state": "known", "members": members}
         return {"task": {"task_id": ctx.info.task_id, "name": ctx.info.display_name,
                          "kind": ctx.task_kind, "can_manage": ctx.can_manage,
