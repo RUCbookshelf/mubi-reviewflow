@@ -39,7 +39,6 @@
     source.addEventListener('change', () => { sourceTouched = true; });
     const sourceName = id => (id && id !== UNASSIGNED && taskSources.get(id))
       || (id && id !== UNASSIGNED ? id : t('keep_source_unrecorded'));
-    const nameOf = record => sourceName(record.source_id);
     get(task + '/sources').then(result => {
       if (!current()) return;
       for (const entry of result.sources || []) {
@@ -76,7 +75,7 @@
 
     function refreshSelection(notify = true) {
       const records = sourceMode.value === 'recovery' ? [pending.get(recoveryId)].filter(Boolean) : [...selected.values()];
-      target.replaceChildren(...records.map(record => citation(record, nameOf)));
+      target.replaceChildren(...records.map(record => citation(record, sourceName)));
       if (!records.length) target.append(note(t('no_selection')));
       if (notify) update(sourceMode);
     }
@@ -103,12 +102,12 @@
         else selected.delete(record.occurrence_id);
         refreshSelection();
       });
-      (isRecovery ? recoveryList : sourceList).append(el('li', {}, el('label', {}, check, citation(record, nameOf))));
+      (isRecovery ? recoveryList : sourceList).append(el('li', {}, el('label', {}, check, citation(record, sourceName))));
     }
 
     async function fetchSources(cursor) {
       if (loading) return;
-      loading = more.disabled = true;
+      loading = more.disabled = save.disabled = true;
       status.textContent = T('正在加载…');
       try {
         const query = cursor ? '?' + new URLSearchParams({cursor}) : '';
@@ -140,6 +139,7 @@
         if (error.code === 'stale_cursor') pageCursor = null;
       } finally {
         loading = more.disabled = false;
+        save.disabled = saving || !ready;
         more.hidden = !pageCursor && !retry;
       }
     }
@@ -154,7 +154,8 @@
       ['doi', 'DOI', el('input', {class: 'input', maxlength: '256'})],
       ['basis', null, el('textarea', {class: 'ta', rows: '2', required: '', maxlength: '2000'})],
     ];
-    const save = el('button', {type: 'submit', class: 'btn b-out', text: t('save_recovery')});
+    // A recovery can only be saved once a source page has loaded; the button shows that state.
+    const save = el('button', {type: 'submit', class: 'btn b-out', text: t('save_recovery'), disabled: ''});
     const manualForm = el('form', {class: 'split-recovery-form'},
       ...fields.map(([key, text, control]) => label(text ? T(text) : t(key), control)),
       label(t('source'), source), sourceNote, save);
@@ -195,7 +196,8 @@
         refreshSelection();
       } catch (error) { if (current()) showError(error); }
       finally {
-        saving = save.disabled = false;
+        saving = false;
+        save.disabled = loading || !ready;
         if (current()) setWrite(false);
       }
     });

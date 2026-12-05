@@ -181,7 +181,7 @@
         if (!same()) return;
         for (const entry of result.sources || []) if (!entry.reserved) source.append(option(entry.id, entry.name));
       }).catch(error => { if (same()) showError(error); });
-      return () => source.value ? {options: {source_id: source.value}} : null;
+      return () => source.value ? {source_id: source.value} : null;
     }
 
     async function browseReport(receipt) {
@@ -215,7 +215,7 @@
         const unrecorded = (capabilities.source_unrecorded?.items || []).some(item => item.report_id === reportId);
         if (unrecorded && allowed('preview_set_report_source') && allowed('commit')) {
           actions.append(button(label('set_report_source'), () => command('set_report_source', reportScope,
-            report.title || reportId, editor => sourceEditor(editor, same))));
+            report.title || reportId, (editor, live) => sourceEditor(editor, live))));
         }
         if (!capabilities.can_write_task_facts) {
           feedback.textContent = t(errors[capabilities.task_fact_block] || 'permission');
