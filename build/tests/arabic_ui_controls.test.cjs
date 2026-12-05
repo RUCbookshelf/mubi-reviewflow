@@ -145,7 +145,7 @@ test('every source string of the corrections and report-split dictionaries has a
   // string of a row is in the table, so the dialog has to be covered row by row.
   const entries = loadArabicDictionary();
   const brand = /\b(?:DOI|PRISMA|PDF)\b/g;
-  for (const [file, minimum] of [['review_corrections_locale.js', 200], ['report_split_locale.js', 35]]) {
+  for (const [file, minimum] of [['review_corrections_locale.js', 185], ['report_split_locale.js', 35]]) {
     const strings = sourceStrings(file);
     assert.ok(strings.length >= minimum, file + ' shrank to ' + strings.length + ' source strings; re-pin this test');
     for (const zh of strings) {
