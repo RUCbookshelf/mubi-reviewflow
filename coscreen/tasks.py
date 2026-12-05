@@ -46,6 +46,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 import uuid
 import zipfile
 from contextlib import AbstractContextManager, closing, nullcontext
@@ -190,6 +191,30 @@ def _read_task_json(task_dir: Path) -> dict | None:
     return raw if isinstance(raw, dict) else {}
 
 
+#: Windows 上 ``os.replace`` 遇到目标文件正被别的句柄打开（同进程并发读 task.json、
+#: 杀毒或索引器）时以 ``PermissionError``（WinError 5 / 32）失败，占用通常瞬间即
+#: 释放。只对这两个错误码做有限次重试，其余错误原样抛出；非 Windows 不重试。
+_REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4)
+_REPLACE_RETRY_WINERRORS = frozenset({5, 32})
+
+
+def _replace_file(tmp: Path, path: Path) -> None:
+    """``os.replace``；Windows 上对瞬时的 ``PermissionError`` 有限重试（总等待有上限）。"""
+    if os.name != "nt":
+        os.replace(tmp, path)
+        return
+    attempts = len(_REPLACE_RETRY_DELAYS) + 1
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(_REPLACE_RETRY_DELAYS[attempt - 1])
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            if exc.winerror not in _REPLACE_RETRY_WINERRORS or attempt == attempts - 1:
+                raise
+
+
 def _atomic_write_json(path: Path, payload: dict) -> None:
     """原子写 JSON：同目录临时文件 + ``os.replace``（进程崩溃不留半截文件）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,7 +224,7 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
             encoding="utf-8",
         )
-        os.replace(tmp, path)
+        _replace_file(tmp, path)
     except BaseException:
         try:
             tmp.unlink(missing_ok=True)
@@ -447,8 +472,9 @@ def _mutate_task(
 
     以 task.json 路径为粒度的进程内互斥：并发调用（如 register_screener 与
     touch_task 交错）不再互相覆盖——后写者基于先写者的最新快照继续改。
-    单进程后端（uvicorn 单进程）内这已是全部竞态来源；写盘本身原子
-    （temp + os.replace，见 _atomic_write_json）。
+    单进程后端（uvicorn 单进程）内写者之间这已是全部竞态来源；读侧
+    （``find_task``/``list_tasks``）不取这把锁，写盘本身原子（temp +
+    os.replace），Windows 上目标正被读句柄打开时由 ``_replace_file`` 有限重试。
     """
     info0 = find_task(task_id, data_dir)
     if info0 is None:
@@ -549,6 +575,8 @@ def touch_task(
     """更新 last_used_at（节流：距上次写入不足 throttle 秒则跳过，避免频繁重写）。
 
     返回是否真正写入；任务不存在/损坏降级时静默返回 False（不打断 UI）。
+    写盘失败同样返回 False 并记日志：本函数只在业务写入提交之后作簿记调用，
+    last_used_at 写不进去不能把调用方已经持久化的结果变成失败。
     """
     info = find_task(task_id, data_dir)
     if info is None or info.degraded:
@@ -564,9 +592,13 @@ def touch_task(
                 return False
         except ValueError:
             pass
-    return _mutate_task(
-        task_id, data_dir, lambda info: setattr(info, "last_used_at", now)
-    ) is not None
+    try:
+        return _mutate_task(
+            task_id, data_dir, lambda info: setattr(info, "last_used_at", now)
+        ) is not None
+    except OSError as exc:
+        _LOG.warning("Unable to touch task %s: %s", task_id, exc, exc_info=True)
+        return False
 
 
 def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
