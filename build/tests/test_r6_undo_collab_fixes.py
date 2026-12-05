@@ -355,8 +355,10 @@ class StaticGuardTests(unittest.TestCase):
         # 20261120-arb-reasons-kbd；当时漏更新本钉对（守卫 18ab3c7 起红，
         # S4 波次复核定位），现按既定约定补钉。
         # 2.1.6 词典统一、全页盲裁决与历史只读提示。
-        pinned_token = '20261128-merge'
-        pinned_sha256 = '0833042f30958d014b0f2437bd4887bccd7cd71f3ece0e9a9a70edcd97c9cd03'
+        # 词典缺口收口：批量匹配全文 PDF 对话框、登出前的待同步判定确认与
+        # 「名称」标签共 12 条十语言词条加入共享词典，令牌上调并重新钉对。
+        pinned_token = '20261206-literal-lookups'
+        pinned_sha256 = '70b938c82deb029257f1e0b851156967cf1fc8a9ae0c83958ba97c50fd6df116'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

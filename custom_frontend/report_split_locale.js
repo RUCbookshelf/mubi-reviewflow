@@ -40,6 +40,9 @@
     ['import_correction.move','迁移','Move','Déplacer','Перенести','Mover','移動','Mover','Verschieben','Premesti','이동'],
     ['import_correction.requires_review','待复核','Needs review','Nécessite une vérification','Требует проверки','Por revisar','要確認','A verificar','Zu prüfen','Za proveru','재검토 필요'],
     ['import_correction.metadata_proposals_closed','关闭指向原报告的元数据提案','Metadata proposals for the original report closed','Propositions de métadonnées du rapport d’origine clôturées','Предложения метаданных для исходного отчёта закрыты','Propuestas de metadatos del informe original cerradas','元の報告へのメタデータ提案を終了','Propostas de metadados do relatório original encerradas','Metadatenvorschläge für den ursprünglichen Bericht geschlossen','Zatvoreni predlozi metapodataka za izvorni izveštaj','원본 보고서 메타데이터 제안 종료'],
+    ['book','图书','Book','Livre','Книга','Libro','書籍','Livro','Buch','Knjiga','도서'],
+    ['book_chapter','图书章节','Book chapter','Chapitre d’ouvrage','Глава книги','Capítulo de libro','書籍の章','Capítulo de livro','Buchkapitel','Poglavlje knjige','도서의 장'],
+    ['conference_paper','会议论文','Conference paper','Article de conférence','Доклад конференции','Artículo de conferencia','会議論文','Artigo de conferência','Konferenzbeitrag','Rad sa konferencije','학술대회 논문'],
   ];
   RFLang.register(rows.map(([key, ...translations]) =>
     Object.assign(translations, {aliases: [key.includes('.') ? key : 'report_split.' + key]})));

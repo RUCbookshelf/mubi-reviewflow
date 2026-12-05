@@ -21,6 +21,18 @@ function loadArabicDictionary() {
   return entries;
 }
 
+/* Chinese source strings (first slot) of a key + ten translations dictionary. */
+function sourceStrings(file) {
+  const strings = new Set();
+  const RFLang = {
+    register(entries) {
+      for (const entry of entries) if (Array.isArray(entry) && typeof entry[0] === 'string') strings.add(entry[0]);
+    },
+  };
+  runInNewContext(readFileSync(path.join(frontend, file), 'utf8'), { window: { RFLang }, RFLang }, { filename: file });
+  return [...strings];
+}
+
 function corpusIncludes(text) {
   for (const file of ['import_review_refined_locale.js', 'workflow_locale.js', 'import_export_help_locale.js', 'review_corrections_locale.js']) {
     if (readFileSync(path.join(frontend, file), 'utf8').includes('"' + text + '"')) return true;
@@ -126,6 +138,23 @@ test('the saved-decision toast splits preset reasons from free text', () => {
   const splitBlock = html.slice(splitAt, splitAt + 400);
   assert.ok(splitBlock.includes("option.value === reason && !option.hasAttribute('data-library')"),
     'preset detection must exclude reusable-library options (user text stays verbatim)');
+});
+
+test('every source string of the corrections and report-split dictionaries has an arabic entry', () => {
+  // The arabic lookup falls back to English when neither the alias nor the Chinese source
+  // string of a row is in the table, so the dialog has to be covered row by row.
+  const entries = loadArabicDictionary();
+  const brand = /\b(?:DOI|PRISMA|PDF)\b/g;
+  for (const [file, minimum] of [['review_corrections_locale.js', 200], ['report_split_locale.js', 35]]) {
+    const strings = sourceStrings(file);
+    assert.ok(strings.length >= minimum, file + ' shrank to ' + strings.length + ' source strings; re-pin this test');
+    for (const zh of strings) {
+      const value = entries[zh];
+      assert.ok(typeof value === 'string' && value.trim(), file + ': missing arabic entry for: ' + zh);
+      assert.doesNotMatch(value, CJK, file + ': arabic value contains CJK: ' + zh);
+      assert.doesNotMatch(value.replace(brand, ''), LATIN, file + ': arabic value contains latin text: ' + zh);
+    }
+  }
 });
 
 test('arabic dictionary covers the import-corrections and report-split label keys', () => {
