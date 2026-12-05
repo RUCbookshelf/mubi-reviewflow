@@ -363,7 +363,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
         coding values or notes to the retained record. Say so before the user
         commits, and name the records of this selection that hold such work. */
      const note=n('p','Merging links the selected records to the retained record. Saved screening decisions, coding values and notes are not moved: they stay on the record they were saved for, and merged records leave the screening and coding queues. To see that work again, undo this merge or reopen the review.');
-     const saveNoteForRow=row=>{const item=items.get(memberId(row.member));if(item&&row.saved)item.append(text('Saved screening decisions, coding values or notes on record #{0} stay on that record.',members.indexOf(row.member)+1));};
+     const saveNoteForRow=row=>{const item=items.get(memberId(row.member));if(!item||!row.saved)return;const note=n('div','Saved screening decisions, coding values or notes on record #{0} stay on that record.');note.textContent=T('Saved screening decisions, coding values or notes on record #{0} stay on that record.',members.indexOf(row.member)+1);item.append(note);};
      const submit=b('Merge selected duplicates',()=>{
        dialog.close();dialog.remove();
        mutate(item,{status:'merge_selected',keeper:selection.keeper,member_keys:[...selection.selected]});
