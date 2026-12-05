@@ -456,8 +456,8 @@ class TestPlanStability:
         assert node_step["argv"][0] == node
         assert node_step["argv"][1] == "--test"
         node_suites = node_step["argv"][2:]
-        # 27 suites since the correction dictionary coverage test joined the release gate.
-        assert len(set(node_suites)) == len(node_suites) == 27
+        # 28 suites since the server message key dictionary pin joined the release gate.
+        assert len(set(node_suites)) == len(node_suites) == 28
         assert "build/tests/frontend_team_role_state.test.cjs" in node_suites
         assert "build/tests/arabic_ui_controls.test.cjs" in node_suites
         assert "build/tests/corrections_locale_coverage.test.cjs" in node_suites
