@@ -428,6 +428,41 @@ def _spawn_server(port: int, restart_file: Path) -> subprocess.Popen:
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _queued_migration() -> bool:
+    """Whether Settings queued a data-folder move that has not been applied yet.
+
+    Settings that cannot be read leave nothing to apply: the backend is then
+    relaunched from the folder it was using.
+    """
+    from coscreen import local_storage
+
+    try:
+        return bool(local_storage._read_config().get("pending"))
+    except RuntimeError:
+        return False
+
+
+def _activate_data_dir(default: Path) -> Path:
+    """Serve from the configured folder, applying a queued data-folder move first.
+
+    Call it only while no backend is running: the move needs the exclusive
+    data-directory lease a backend holds while it serves. A failed move keeps
+    the previous folder active and leaves the reason in the storage settings.
+    """
+    from coscreen import local_storage
+
+    if os.name == "nt" and local_storage._read_config().get("pending"):
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "即将迁移研究数据。文件较多时可能需要几分钟；完成后会打开应用。请勿重复启动。",
+            "木笔ReviewFlow",
+            0x40,
+        )
+    return local_storage.initialize_data_dir(default, prefer_config=True)
+
+
 def _prepare_console() -> None:
     """Keep startup prints from crashing on a non-UTF-8 code page.
 
@@ -586,17 +621,7 @@ def main(process_lock=None) -> int:
                 return 0
         default = default_data_dir()
         if migration_enabled and not child_mode:
-            queued = local_storage._read_config().get("pending")
-            if os.name == "nt" and queued:
-                import ctypes
-
-                ctypes.windll.user32.MessageBoxW(
-                    None,
-                    "即将迁移研究数据。文件较多时可能需要几分钟；完成后会打开应用。请勿重复启动。",
-                    "木笔ReviewFlow",
-                    0x40,
-                )
-            data_dir = local_storage.initialize_data_dir(default, prefer_config=True)
+            data_dir = _activate_data_dir(default)
         else:
             data_dir = Path(external_data).expanduser().resolve()
         os.environ["COBOOKSHELF_DATA_DIR"] = str(data_dir)
@@ -627,6 +652,14 @@ def main(process_lock=None) -> int:
             restart_file.unlink(missing_ok=True)
             if action != "restart":
                 break
+            if migration_enabled and _queued_migration():
+                # “重启软件”和冷启动走同一个入口：旧后端已退出、让出了数据目录的
+                # 独占锁，这时执行“数据存放位置”里排队的迁移，新后端从迁移后的
+                # 目录启动。迁移失败则仍从原目录启动，原因写在存储设置的 last_error。
+                # 先迁移再等端口就绪：耗时的迁移不占用 wait_and_open 的等待时限。
+                data_dir = _activate_data_dir(default)
+                os.environ["COBOOKSHELF_DATA_DIR"] = str(data_dir)
+                _say(f"数据目录: {data_dir}")
             # 重启窗口里端口可能已被别的程序抢占：沿用旧端口会静默绑定失败。
             new_port = find_free_port(port)
             if new_port != port:
