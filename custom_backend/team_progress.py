@@ -213,7 +213,7 @@ def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path, *
 # 团队任务的队列资格口径（与工作队列/保存门同一按键通道）
 # ---------------------------------------------------------------------------
 
-#: 界面阶段 → 进度块名。
+#: 按队列资格计数的三个界面阶段。
 _QUEUE_STAGES = ("screen", "fulltext", "coding")
 
 
