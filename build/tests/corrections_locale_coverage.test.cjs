@@ -17,6 +17,8 @@ function loadLocaleRows(file) {
   const keys = new Set();
   const zhSlots = new Set();
   const aliases = new Set();
+  const aliasCount = new Map();
+  const keyOnly = new Set();
   const window = { RFLang: { register: rows => rows.push(...[]) } };
   const collected = [];
   const RFLang = {
@@ -33,10 +35,14 @@ function loadLocaleRows(file) {
       .map(k => entry[k]);
     if (!labels.length) continue;
     zhSlots.add(labels[0]);
+    if (entry.aliasOnly) keyOnly.add(labels[0]);
     for (const value of labels) keys.add(value);
-    for (const alias of entry.aliases || []) aliases.add(alias);
+    for (const alias of entry.aliases || []) {
+      aliases.add(alias);
+      aliasCount.set(alias, (aliasCount.get(alias) || 0) + 1);
+    }
   }
-  return { keys, zhSlots, aliases };
+  return { keys, zhSlots, aliases, aliasCount, keyOnly };
 }
 
 function usedKeys(file, prefix) {
@@ -63,6 +69,30 @@ test('every corrections label key has a dictionary row', () => {
   ];
   const missing = used.filter(key => !aliases.has(key));
   assert.deepEqual(missing, [], 'correction labels without a dictionary row: ' + missing.join(', '));
+});
+
+test('each label key names one row', () => {
+  // A second row under a key replaces the first for every language, and which
+  // one wins depends only on script order: the purge option "Also remove
+  // attachments with no remaining references" once read "Include the PDF
+  // attachments as well".
+  const counts = new Map();
+  for (const file of ['review_corrections_locale.js', 'report_split_locale.js']) {
+    for (const [alias, count] of loadLocaleRows(file).aliasCount) counts.set(alias, (counts.get(alias) || 0) + count);
+  }
+  const repeated = [...counts].filter(([, count]) => count > 1).map(([alias]) => alias);
+  assert.deepEqual(repeated, [], 'keys with more than one row: ' + repeated.join(', '));
+});
+
+test('captions reached through their key leave shared words to the screens that own them', () => {
+  // 纳入 reads "Included" on a screening decision chip and 冲突 belongs to the
+  // duplicates page, so a caption reached through import_correction.<key> must
+  // stay behind that key instead of registering its Chinese as a global label.
+  const corr = loadLocaleRows('review_corrections_locale.js');
+  for (const zh of ['纳入', '排除', '暂不确定', '冲突', '归档', '报告', '已识别', '合并的研究']) {
+    assert.ok(corr.zhSlots.has(zh), 'missing dictionary row for: ' + zh);
+    assert.ok(corr.keyOnly.has(zh), 'translated elsewhere, so it must be reached by key only: ' + zh);
+  }
 });
 
 test('the batch screening entry has dictionary rows for its source strings', () => {
