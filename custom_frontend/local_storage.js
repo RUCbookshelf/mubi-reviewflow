@@ -111,16 +111,16 @@
     "PDF, 문헌, 선별, 코딩 및 추적 데이터는 같은 폴더에 저장됩니다."
   ],
   [
-    "迁移将在下次启动时执行。请先退出应用；Windows 用户可重启电脑后再打开。",
-    "The migration will run the next time the app starts. Exit the app first; on Windows, you can restart your computer before reopening it.",
-    "La migration sera effectuée au prochain démarrage. Quittez d’abord l’application ; sous Windows, vous pouvez redémarrer l’ordinateur avant de la rouvrir.",
-    "Перенос будет выполнен при следующем запуске. Сначала закройте приложение; в Windows перед повторным запуском можно перезагрузить компьютер.",
-    "La migración se realizará la próxima vez que se inicie la aplicación. Ciérrela primero; en Windows, puede reiniciar el equipo antes de volver a abrirla.",
-    "移行は次回の起動時に実行されます。先にアプリを終了してください。Windows では、パソコンを再起動してからアプリを開くこともできます。",
-    "A migração será feita na próxima inicialização. Primeiro, feche o aplicativo; no Windows, você pode reiniciar o computador antes de abri-lo novamente.",
-    "Die Migration wird beim nächsten Start ausgeführt. Beenden Sie zuerst die Anwendung. Unter Windows können Sie den Computer neu starten, bevor Sie sie wieder öffnen.",
-    "Пренос ће бити обављен при следећем покретању. Прво затворите апликацију; у оперативном систему Windows можете поново покренути рачунар пре него што је поново отворите.",
-    "이전은 다음 실행 시 진행됩니다. 먼저 앱을 종료하세요. Windows에서는 컴퓨터를 다시 시작한 뒤 앱을 열어도 됩니다."
+    "迁移将在下次启动时执行。可点击「重启软件」，或退出应用后重新打开。",
+    "The migration will run the next time the app starts. Click Restart app, or exit and reopen the app.",
+    "La migration sera effectuée au prochain démarrage. Cliquez sur Redémarrer l’application, ou quittez puis rouvrez l’application.",
+    "Перенос будет выполнен при следующем запуске. Нажмите «Перезапустить приложение» или закройте приложение и откройте его снова.",
+    "La migración se realizará la próxima vez que se inicie la aplicación. Pulse Reiniciar la aplicación, o cierre la aplicación y vuelva a abrirla.",
+    "移行は次回の起動時に実行されます。「アプリを再起動」を押すか、アプリを終了してから開き直してください。",
+    "A migração será feita na próxima inicialização. Clique em Reiniciar o aplicativo, ou feche o aplicativo e abra-o novamente.",
+    "Die Migration wird beim nächsten Start ausgeführt. Klicken Sie auf App neu starten, oder beenden Sie die Anwendung und öffnen Sie sie erneut.",
+    "Пренос ће бити обављен при следећем покретању. Кликните на „Поново покрени апликацију“ или затворите апликацију и поново је отворите.",
+    "이전은 다음 실행 시 진행됩니다. '앱 다시 시작'을 누르거나 앱을 종료한 뒤 다시 여세요."
   ],
   [
     "迁移完成前继续使用当前目录。",
@@ -611,7 +611,7 @@
       const pending = node('dl', null, {class:'local-storage-facts'});
       pending.append(item('待迁移目录', state.pending_path)); panel.append(pending);
       const restart = node('div', null, {class:'local-storage-restart',role:'status'});
-      restart.append(node('strong', '重启应用后生效'), node('p', '迁移将在下次启动时执行。请先退出应用；Windows 用户可重启电脑后再打开。'));
+      restart.append(node('strong', '重启应用后生效'), node('p', '迁移将在下次启动时执行。可点击「重启软件」，或退出应用后重新打开。'));
       panel.append(restart);
       panel.append(node('p', '迁移完成前继续使用当前目录。', {class:'hint'}));
       panel.append(button('取消迁移', () => act(() => api('/api/local-storage/migration/cancel',{method:'POST'}),'已取消迁移。')));
