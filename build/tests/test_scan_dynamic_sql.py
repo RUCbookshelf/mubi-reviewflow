@@ -162,13 +162,16 @@ SCANNER = _load_scanner()
 #:   re-key 流程随正（这两文件当前无白名单条目，若落地后新增命中需另行 triage）。
 EXPECTED_WHITELIST_KEYS = frozenset({
     # Reviewed IRL additions: fixed internal identifiers or bound IN values.
-    ("coscreen/db.py", 1986),
-    ("coscreen/db.py", 1988),
+    # 2026-12 re-key: the criterion-table statements moved down with the duplicate
+    # review member outcomes (coscreen/db.py) and the import history healing and
+    # team progress additions (custom_backend/main.py); only line numbers changed.
+    ("coscreen/db.py", 2029),
+    ("coscreen/db.py", 2031),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5421),
-    ("custom_backend/main.py", 10120),
+    ("custom_backend/main.py", 5478),
+    ("custom_backend/main.py", 10177),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.

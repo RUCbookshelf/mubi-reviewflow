@@ -108,12 +108,12 @@ custom_backend/team_keyed_domain.py:207#PRAGMA 表名取自固定 required_schem
 custom_backend/team_keyed_domain.py:261#间接命中（sql@247）：仅拼接固定字面量分支的续页条件（after/order 两形态），值全部参数绑定
 
 # Reviewed IRL screening and personal catalog additions; identifiers and fragments are internal.
-coscreen/db.py:1986#Criterion table is checked against two fixed internal table names; key is bound.
-coscreen/db.py:1988#Criterion table is checked against two fixed internal table names; key and reference are bound.
+coscreen/db.py:2029#Criterion table is checked against two fixed internal table names; key is bound.
+coscreen/db.py:2031#Criterion table is checked against two fixed internal table names; key and reference are bound.
 coscreen/personal_catalog.py:34#DROP targets only three literal internal tables in a disposable package copy.
 coscreen/personal_catalog.py:72#Only question mark placeholders are generated from chunk length; label and report IDs are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
-custom_backend/main.py:5421#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:10120#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:5478#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
+custom_backend/main.py:10177#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/personal_catalog_api.py:132#Only question mark placeholders are generated from chunk length; report IDs are bound.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.

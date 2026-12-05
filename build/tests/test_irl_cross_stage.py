@@ -484,8 +484,13 @@ class Combo3SplitStaleReplayTests(CrossStageBase):
         preview = body.json()
         self.assertTrue(preview["can_commit"], preview)
         # C04 依赖清单按属主库计：编码值（人工字段）入清单；成员票在成员库，
-        # 但它抬高 context_version——下面的旧预览提交就是被它拒绝的
-        self.assertGreaterEqual(preview["counts"]["coding_values"], 1, preview)
+        # 但它抬高 context_version——下面的旧预览提交就是被它拒绝的。
+        # 预览与回执同一口径：``coding_values`` 是实际迁到新报告的数（这里
+        # 为 0——该值留在原报告待复核），涉及数在 ``coding_values_affected``。
+        self.assertEqual(preview["counts"]["coding_values"], 0, preview)
+        self.assertGreaterEqual(preview["counts"]["coding_values_affected"], 1, preview)
+        self.assertIn("coding_value", {item["object_kind"] for item in preview["effects"]},
+                      preview)
         stale_key = "cs3-split-stale"
         version_before = self.context_version(base)
         # C06（整改续作恢复的触发方式）：成员在预览后**改写自己的决定**

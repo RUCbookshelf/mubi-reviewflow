@@ -6458,6 +6458,18 @@
             "title": "Report Id",
             "type": "string"
           },
+          "source_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
           "title": {
             "maxLength": 2000,
             "minLength": 1,

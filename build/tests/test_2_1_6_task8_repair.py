@@ -456,5 +456,7 @@ class TestPlanStability:
         assert node_step["argv"][0] == node
         assert node_step["argv"][1] == "--test"
         node_suites = node_step["argv"][2:]
-        assert len(set(node_suites)) == len(node_suites) == 25
+        # 26 suites since the Arabic interface controls nail joined the release gate.
+        assert len(set(node_suites)) == len(node_suites) == 26
         assert "build/tests/frontend_team_role_state.test.cjs" in node_suites
+        assert "build/tests/arabic_ui_controls.test.cjs" in node_suites
