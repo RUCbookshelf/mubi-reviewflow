@@ -198,6 +198,19 @@ CREATE TRIGGER IF NOT EXISTS analysis_runs_no_delete BEFORE DELETE ON analysis_r
 """
 
 
+def _trigger_statement(name: str) -> str:
+    """The ``CREATE TRIGGER`` statement of *name*, spelled as the schema spells it."""
+    for statement in _SCHEMA.split(";\n"):
+        if f"TRIGGER IF NOT EXISTS {name} " in statement:
+            return statement[statement.index("CREATE TRIGGER"):].strip() + ";"
+    raise LookupError(name)
+
+
+#: 恢复任务包时要单独撤下并重建运行表的「禁止更新」触发器（见
+#: :func:`adopt_restored_runs`），这里从 schema 文本里取同一条语句，避免重抄。
+_RUNS_NO_UPDATE_SQL = _trigger_statement("analysis_runs_no_update")
+
+
 def ensure_analysis_storage(conn: sqlite3.Connection) -> None:
     """Upgrade a database copy or task database without rewriting legacy rows."""
     conn.executescript(_SCHEMA)
@@ -440,6 +453,36 @@ def save_analysis_run(conn: sqlite3.Connection, specification: dict,
     )
     _record_run_dependencies(conn, run_id, input_snapshot)
     return run_id
+
+
+def adopt_restored_runs(conn: sqlite3.Connection, task_id: str) -> int:
+    """Point the stored runs of a restored library at the task that now owns it.
+
+    A task package carries member libraries as they were, so a restored run
+    still names the task it was created in and the ownership check refuses to
+    preview, bundle or replay it in the restored task.  Only the package
+    restore assembly calls this, inside its own transaction, on the staged
+    copy of a library that does not belong to any task yet.  The no-update
+    trigger is lifted for the rewrite and put back unchanged; a run that has
+    no owner key is left alone, and only that key changes.
+    """
+    conn.execute("DROP TRIGGER IF EXISTS analysis_runs_no_update")
+    changed = 0
+    for rowid, specification_json in conn.execute(
+            "SELECT rowid, specification_json FROM analysis_runs").fetchall():
+        specification = json.loads(specification_json)
+        if not isinstance(specification, dict):
+            continue
+        if "project_id" not in specification or specification["project_id"] == task_id:
+            continue
+        specification["project_id"] = task_id
+        conn.execute(
+            "UPDATE analysis_runs SET specification_json=? WHERE rowid=?",
+            (json.dumps(specification, ensure_ascii=False, allow_nan=False, sort_keys=True),
+             rowid))
+        changed += 1
+    conn.execute(_RUNS_NO_UPDATE_SQL)
+    return changed
 
 
 def _record_run_dependencies(conn: sqlite3.Connection, run_id: str,
