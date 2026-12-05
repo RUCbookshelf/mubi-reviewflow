@@ -34,23 +34,28 @@ class SidebarAccountLineTests(unittest.TestCase):
 
 
 class MobileTaskSwitcherTests(unittest.TestCase):
-    def test_concept_bar_gives_the_switcher_a_32px_row(self) -> None:
+    def test_concept_bar_keeps_its_geometry_and_extends_the_switcher(self) -> None:
         css = read("mobile_concept.css")
-        self.assertIn("grid-template-rows:25px 32px", css)
-        self.assertIn("#rfTaskContext{grid-column:2;grid-row:2;margin:0;padding:0;min-height:32px", css)
+        self.assertIn("grid-template-rows:25px 20px", css, "app bar height must not change")
+        self.assertIn("min-height:72px", css)
+        self.assertIn("#rfTaskContext{grid-column:2;grid-row:2;margin:-8px 0;padding:8px 0;min-height:20px", css)
+        self.assertIn("position:relative;z-index:1;color:var(--muted)", css)
+        self.assertNotIn("grid-template-rows:25px 32px", css)
+        self.assertNotIn("min-height:84px", css)
 
-    def test_collapse_ceiling_clears_the_taller_switcher(self) -> None:
+    def test_preview_bar_keeps_its_geometry(self) -> None:
+        css = read("mobile-app-layout.css")
+        self.assertIn("grid-template-rows:25px 16px!important", css)
+        self.assertIn("height:56px;min-height:56px!important", css)
+        self.assertIn("--rfma-top:56px", css)
+        self.assertIn("padding-top:56px!important", css)
+        self.assertNotIn("66px", css, "the app bar height must stay 56px")
+
+    def test_collapse_ceiling_clears_the_extended_switcher(self) -> None:
         css = read("mobile_motion.css")
         self.assertIn("max-height:48px", css)
         self.assertIn("#appMain .top.rf-mobile-compact #rfTaskContext{opacity:0;max-height:0", css,
                       "the collapsed-header behaviour must stay intact")
-
-    def test_preview_bar_gives_the_switcher_a_32px_row(self) -> None:
-        css = read("mobile-app-layout.css")
-        self.assertIn("grid-template-rows:24px 32px!important", css)
-        self.assertIn("height:66px;min-height:66px!important", css)
-        self.assertIn("--rfma-top:66px", css)
-        self.assertIn("padding-top:66px!important", css)
 
 
 class ImportContextRowTests(unittest.TestCase):
@@ -72,7 +77,6 @@ class TermListTitleTests(unittest.TestCase):
                       "analysis_workbench.css?v=20261206-who-name-wrap",
                       "mobile_concept.css?v=20261206-task-context-tap",
                       "mobile_motion.css?v=20261206-task-context-tap",
-                      "mobile-app-layout.css?v=20261206-task-context-tap",
                       "import_export_workspace.js?v=20261206-import-context-gap",
                       "import_export_workspace.css?v=20261206-import-context-gap",
                       "keyword-layout.js?v=20261206-term-list-title"):
