@@ -187,6 +187,22 @@ test('arabic dictionary covers the screening reading-tools and completion leftov
   }
 });
 
+test('arabic dictionary covers identity-group buttons and split-report labels', () => {
+  const entries = loadArabicDictionary();
+  const keys = ['import.identity.same', 'import.identity.separate', 'import.identity.same_saved',
+    'import.identity.separate_saved', 'report_split.no_selection', 'import_correction.reason',
+    '计数待确认', '会议论文', '期刊论文', '图书', '图书章节', '学位论文', '报告', '其他',
+    'Merge selected duplicates', 'Retained record', 'Select for duplicate merge',
+    'Not duplicates — keep all', 'Finish review and keep remaining records',
+    'Primary record to keep after merging', 'Select only the records for the same publication',
+    'View original source record'];
+  for (const key of keys) {
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim(), 'missing arabic entry: ' + key);
+    assert.doesNotMatch(value, CJK, 'arabic value contains CJK: ' + key);
+  }
+});
+
 test('the full-text saved-decision toast splits preset reasons from free text', () => {
   const html = readFileSync(path.join(frontend, 'index.html'), 'utf8');
   const toastLine = html.match(/include: T\('✓ 复筛纳入《\{0\}》', name\), exclude: T\('✗ 复筛排除《\{0\}》 · 理由：\{1\}', name, (\w+)\)/);
