@@ -33,7 +33,7 @@ class FulltextToolbarNailTests(unittest.TestCase):
 def subprocess_run_nail(exe):
     import subprocess
     return subprocess.run(
-        [exe, "--test", str(REPO / "build" / "tests" / "n5_fulltext_status_browser.cjs")],
+        [exe, "--test", str(REPO / "build" / "tests" / "fulltext_mobile_toolbar_browser.cjs")],
         cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=300,
         env=dict(os.environ))
 
