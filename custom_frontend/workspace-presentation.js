@@ -7,6 +7,12 @@
   const main = document.getElementById('appMain');
   if (!main) return;
   const languages = ['zh-CN','en','fr','ru','es','ja','pt','de','sr','ko'];
+  /* Arabic has no slot in the positional copy table (indexOf would clamp to zh),
+     so it keeps its own strings instead of falling back to Chinese. */
+  const arabicCopy = {
+    hint: '؛ يمكنك أيضًا تفعيل إبراز الكلمات المفتاحية في العناوين والملخصات للعثور على المصطلحات ذات الاهتمام.',
+    action: 'تفعيل إبراز الكلمات المفتاحية'
+  };
   const copy = {
     hint: [
       '；也可开启题录关键词高亮，快速定位题名与摘要中的关注词。',
@@ -25,6 +31,7 @@
   let tipFrame = 0;
   function text(key) {
     const language = window.RFLang?.get?.() || document.documentElement.lang;
+    if (language === 'ar') return arabicCopy[key];
     return copy[key][Math.max(0,languages.indexOf(language))];
   }
   function keywordLaunch() {
