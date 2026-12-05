@@ -16,10 +16,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BACKEND = ("coscreen/review_corrections.py", "custom_backend/review_corrections_api.py")
-LOCALE = REPO / "custom_frontend" / "review_corrections_locale.js"
+LOCALES = ("review_corrections_locale.js", "report_split_locale.js")
 LANGUAGES = 10
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
-_ROW = re.compile(r"^\s*\[\s*(['\"])([a-z0-9_]+)\1\s*,(.*)\]\s*,?\s*$", re.M)
+_ROW = re.compile(r"^\s*\[\s*(['\"])(import_correction\.[a-z0-9_]+|[a-z0-9_]+)\1\s*,(.*)\]\s*,?\s*$", re.M)
 
 
 def _is_counts(target: ast.expr) -> bool:
@@ -91,11 +91,21 @@ def count_keys(source: str) -> set[str]:
 
 
 def locale_rows() -> dict[str, list[str]]:
-    """key -> translations (Chinese first), one row per dictionary entry."""
+    """key -> translations (Chinese first), one row per dictionary entry.
+
+    A receipt caption lives in the correction dictionary, except the counts of a
+    report split, which the neighbouring split dictionary names under the same keys."""
     rows = {}
-    for match in _ROW.finditer(LOCALE.read_text(encoding="utf-8")):
-        cells = [cell.strip().strip("'\"") for cell in re.split(r",\s*(?=['\"])", match.group(3))]
-        rows[match.group(2)] = cells
+    for name in LOCALES:
+        text = (REPO / "custom_frontend" / name).read_text(encoding="utf-8")
+        for match in _ROW.finditer(text):
+            key = match.group(2)
+            if key.startswith("import_correction."):
+                key = key.removeprefix("import_correction.")
+            elif name != LOCALES[0]:
+                continue  # a label of the split page itself
+            cells = [cell.strip().strip("'\"") for cell in re.split(r",\s*(?=['\"])", match.group(3))]
+            rows[key] = cells
     return rows
 
 

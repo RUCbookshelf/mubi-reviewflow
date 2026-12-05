@@ -72,14 +72,16 @@ test('every corrections label key has a dictionary row', () => {
 });
 
 test('each label key names one row', () => {
-  // A second row under a key replaces the first for every language: the purge
-  // option "Also remove attachments with no remaining references" once read
-  // "Include the PDF attachments as well".
+  // A second row under a key replaces the first for every language, and which
+  // one wins depends only on script order: the purge option "Also remove
+  // attachments with no remaining references" once read "Include the PDF
+  // attachments as well".
+  const counts = new Map();
   for (const file of ['review_corrections_locale.js', 'report_split_locale.js']) {
-    const repeated = [...loadLocaleRows(file).aliasCount]
-      .filter(([, count]) => count > 1).map(([alias]) => alias);
-    assert.deepEqual(repeated, [], 'keys with more than one row in ' + file + ': ' + repeated.join(', '));
+    for (const [alias, count] of loadLocaleRows(file).aliasCount) counts.set(alias, (counts.get(alias) || 0) + count);
   }
+  const repeated = [...counts].filter(([, count]) => count > 1).map(([alias]) => alias);
+  assert.deepEqual(repeated, [], 'keys with more than one row: ' + repeated.join(', '));
 });
 
 test('captions reached through their key leave shared words to the screens that own them', () => {
