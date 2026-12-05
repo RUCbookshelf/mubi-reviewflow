@@ -402,5 +402,13 @@
     ['正在载入工作区…','Loading workspace…','Chargement de l’espace de travail…','Загрузка рабочего пространства…','Cargando el espacio de trabajo…','ワークスペースを読み込み中…','Carregando o espaço de trabalho…','Arbeitsbereich wird geladen…','Учитавање радног простора…','작업 공간 불러오는 중…'],
     ['工作区载入失败，请重试登录。','The workspace could not load. Please sign in again.','L’espace de travail n’a pas pu être chargé. Reconnectez-vous.','Не удалось загрузить рабочее пространство. Войдите снова.','No se pudo cargar el espacio de trabajo. Inicie sesión de nuevo.','ワークスペースを読み込めませんでした。もう一度ログインしてください。','Não foi possível carregar o espaço de trabalho. Entre novamente.','Der Arbeitsbereich konnte nicht geladen werden. Melden Sie sich erneut an.','Радни простор није учитан. Пријавите се поново.','작업 공간을 불러오지 못했습니다. 다시 로그인하세요.']
   );
+  /* Titles of the groups in the command bar of the screening pages. */
+  rows.push(
+    ['阅读辅助','Reading aids','Aides à la lecture','Средства помощи при чтении','Ayudas de lectura','閲覧補助','Apoio à leitura','Lesehilfen','Помоћ при читању','읽기 지원'],
+    ['文献工具','Article tools','Outils pour l’article','Инструменты для статьи','Herramientas del artículo','文献ツール','Ferramentas do artigo','Artikelwerkzeuge','Алати за рад','문헌 도구'],
+    ['训练与提醒','Training and reminders','Entraînement et rappels','Тренировка и напоминания','Entrenamiento y recordatorios','練習とリマインダー','Treinamento e lembretes','Training und Erinnerungen','Обука и подсећања','훈련 및 알림'],
+    ['决策历史','Decision history','Historique des décisions','История решений','Historial de decisiones','判定履歴','Histórico de decisões','Entscheidungsverlauf','Историја одлука','결정 이력'],
+    ['查找理由','Find a reason','Rechercher un motif','Найти причину','Buscar un motivo','理由を検索','Buscar um motivo','Grund suchen','Пронађи разлог','사유 찾기']
+  );
   window.RFLang?.register(rows);
 })();

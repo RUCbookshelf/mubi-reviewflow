@@ -4,7 +4,7 @@
  * alias keys (import_correction.<key>, report_split.<key>), so every key used
  * in code must exist as a registered alias, and the reading workspace entry
  * must have a dictionary row keyed by its Chinese source string. */
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -56,6 +56,70 @@ function usedKeys(file, prefix) {
   return [...keys].filter(Boolean).map(k => prefix + k);
 }
 
+/* One inline table of index.html (rows / APP_ROWS / PRISMA_ROWS), evaluated the way
+ * the engine registers it at start-up. */
+function inlineTable(html, name) {
+  const declaration = new RegExp('const\\s+' + name + '\\s*=\\s*\\[').exec(html);
+  assert.ok(declaration, 'index.html lost the inline table ' + name);
+  const start = declaration.index + declaration[0].length - 1;
+  let depth = 0;
+  let quote = null;
+  let end = -1;
+  for (let index = start; index < html.length && end < 0; index += 1) {
+    const char = html[index];
+    if (quote) {
+      if (char === '\\') index += 1;
+      else if (char === quote) quote = null;
+    } else if (char === "'" || char === '"' || char === '`') quote = char;
+    else if (char === '[') depth += 1;
+    else if (char === ']' && (depth -= 1) === 0) end = index;
+  }
+  assert.ok(end > start, 'index.html inline table ' + name + ' is not closed');
+  const table = runInNewContext('(' + html.slice(start, end + 1) + ')', {}, { timeout: 20000 });
+  assert.ok(Array.isArray(table), 'index.html inline table ' + name + ' is not an array');
+  return table;
+}
+
+/* The ten-language dictionary as the engine registers it: every *_locale.js row plus
+ * the inline tables of index.html. Returns Map<chinese source string, row>. Text that
+ * only lives in the arabic table is not in it: the other languages would show it verbatim. */
+function dictionaryRows() {
+  const rows = new Map();
+  const RFLang = {
+    register(entries) {
+      if (!Array.isArray(entries)) return;
+      for (const row of entries) if (Array.isArray(row) && typeof row[0] === 'string') rows.set(row[0], Array.from(row));
+    },
+    t: value => value,
+    get: () => 'zh-CN',
+    index: () => 0,
+    capture: () => null,
+    render: value => value,
+  };
+  const sandbox = {
+    RFLang,
+    console: { warn() {}, log() {}, error() {} },
+    navigator: { language: 'zh-CN' },
+    localStorage: { getItem: () => null, setItem() {} },
+    document: {
+      querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {},
+      getElementById: () => null, documentElement: { lang: '' }, body: { appendChild() {}, addEventListener() {} },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  for (const file of readdirSync(frontend).filter(name => name.endsWith('_locale.js')).sort()) {
+    runInNewContext(readFileSync(path.join(frontend, file), 'utf8'), sandbox, { filename: file });
+  }
+  const html = readFileSync(path.join(frontend, 'index.html'), 'utf8');
+  for (const name of ['rows', 'APP_ROWS', 'PRISMA_ROWS']) {
+    for (const row of inlineTable(html, name)) {
+      if (Array.isArray(row) && typeof row[0] === 'string') rows.set(row[0], row);
+    }
+  }
+  return rows;
+}
+
 test('every corrections label key has a dictionary row', () => {
   const corr = loadLocaleRows('review_corrections_locale.js');
   const split = loadLocaleRows('report_split_locale.js');
@@ -104,4 +168,21 @@ test('the batch screening entry has dictionary rows for its source strings', () 
   const source = readFileSync(path.join(frontend, 'reading_workspace.js'), 'utf8');
   assert.ok(source.includes("T('批量筛选判定')"), 'the batch entry must keep using the pinned source string');
   assert.ok(source.includes("T('筛选判定')"), 'the verdict select must keep using the pinned source string');
+});
+
+test('the record-type options of the recovery form resolve in the ten-language dictionary', () => {
+  // The options pass explicit text through T(), so that text needs a dictionary row of its
+  // own; an entry in the arabic table alone leaves the other languages with the Chinese key.
+  const source = readFileSync(path.join(frontend, 'report_split.js'), 'utf8');
+  const select = source.match(/'item_type', '文献类型', el\('select', \{\},([\s\S]*?)\)\],/);
+  assert.ok(select, 'report_split.js lost the record-type select of the recovery form; re-pin this test');
+  const labels = [...select[1].matchAll(/option\('[A-Z]+', T\('([^']+)'\)\)/g)].map(match => match[1]);
+  assert.equal(labels.length, 7, 'the record-type select must keep its seven explicit options');
+  const rows = dictionaryRows();
+  assert.ok(rows.size > 500, 'the dictionary loader went idle: ' + rows.size + ' rows');
+  for (const zh of labels) {
+    const row = rows.get(zh);
+    assert.ok(row, 'record-type option without a ten-language dictionary row: ' + zh);
+    assert.ok(typeof row[1] === 'string' && row[1].trim(), 'record-type option without an English label: ' + zh);
+  }
 });
