@@ -764,5 +764,10 @@
     '复筛进度 {0} / {1} · 纳入 {2}': 'فرز النص الكامل {0} / {1} · المدرَج {2}',
   };
   for (const [k, v] of Object.entries(wsAr)) window.RFArabic.set(k, v);
+  for (const [k, v] of Object.entries({
+    '范围：{0} / {1} 已完成': 'النطاق: {0} / {1} مكتمل',
+    '团队范围：{0} / {1} 已完成': 'نطاق الفريق: {0} / {1} مكتمل',
+    '证据范围：{0} / {1} 项要求已完成': 'نطاق الأدلة: {0} / {1} متطلبات مكتملة'
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();

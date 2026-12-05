@@ -70,6 +70,22 @@
      '{0} grupos', '{0} Gruppen',
      '{0} група', '{0}개 그룹',
      '{0} مجموعات'],
+    ['范围：{0} / {1} 已完成', 'Scope: {0} / {1} complete',
+     'Portée : {0} / {1} terminés', 'Область: {0} / {1} выполнено',
+     'Alcance: {0} / {1} completados', '範囲: {0} / {1} 完了',
+     'Escopo: {0} / {1} concluídos', 'Umfang: {0} / {1} abgeschlossen',
+     'Обухват: {0} / {1} завршено', '범위: {0} / {1} 완료',
+     'النطاق: {0} / {1} مكتمل'],
+    ['团队范围：{0} / {1} 已完成', 'Scope: team complete {0} / {1}',
+     'Portée d’équipe : {0} / {1} terminés', 'Область команды: {0} / {1} выполнено',
+     'Alcance del equipo: {0} / {1} completados', 'チームの範囲: {0} / {1} 完了',
+     'Escopo da equipe: {0} / {1} concluídos', 'Teamumfang: {0} / {1} abgeschlossen',
+     'Обухват тима: {0} / {1} завршено', '팀 범위: {0} / {1} 완료'],
+    ['证据范围：{0} / {1} 项要求已完成', 'Evidence scope: {0} / {1} requirements complete',
+     'Portée des preuves : {0} / {1} exigences complétées', 'Область доказательств: {0} / {1} требований выполнено',
+     'Alcance de evidencias: {0} / {1} requisitos completados', 'エビデンスの範囲: {0} / {1} 要件完了',
+     'Escopo de evidências: {0} / {1} requisitos concluídos', 'Belegumfang: {0} / {1} Anforderungen erfüllt',
+     'Обухват доказатака: {0} / {1} захтева испуњено', '증거 범위: {0} / {1} 요건 완료'],
   ];
   RFLang.register(rows);
 })();
