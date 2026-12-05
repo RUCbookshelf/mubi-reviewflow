@@ -45,7 +45,7 @@
  body.rf-mobile-app-preview #ftQueueToggle,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1}
  body.rf-mobile-app-preview #cbPrev{font-size:22px!important}
  body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-actions{grid-template-columns:minmax(100px,auto) minmax(0,1fr)}
- body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-status{left:112px;right:0}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-status{position:static;margin:0;left:auto;right:auto;min-height:30px;justify-content:flex-start;padding:0 4px}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{position:absolute;top:0;left:50px;right:125px;min-height:44px;margin:0;justify-content:center;pointer-events:none}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{padding:0;font-size:12px;background:transparent;white-space:nowrap}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{right:50px}
