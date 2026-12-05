@@ -49,6 +49,7 @@ _WRITE_ACTIONS = ('preview_withdraw', 'preview_replace', 'preview_restore',
                   'preview_purge_withdrawn', 'preview_edit_study_links',
                   'preview_merge_studies', 'preview_split_study',
                   'preview_set_retrieval', 'preview_set_report_disposition',
+                  'preview_set_report_source',
                   'commit', 'retry_cleanup', 'recovery_occurrence',
                   'confirm_run_review')
 
@@ -81,6 +82,8 @@ class RecoveryBody(BaseModel):
     item_type: str = Field(min_length=1, max_length=64)
     doi: str | None = Field(default=None, max_length=256)
     basis: str = Field(min_length=1, max_length=2000)
+    #: 这次补录明确选择的任务来源；缺省 = 「未记录」（真实的未知，不猜）。
+    source_id: str | None = Field(default=None, max_length=64)
 
 
 class RunReviewBody(BaseModel):
@@ -406,6 +409,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     'fields_needs_review': field_review['fields_needs_review'],
                     'fields_needs_review_truncated':
                         field_review['fields_needs_review_truncated'],
+                    # 来源未记录的人工补录行所在的报告：产品内补记来源的入口。
+                    'source_unrecorded': corrections.unrecorded_recovery_reports(conn),
                 }
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
@@ -574,6 +579,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             conn.execute('UPDATE review_correction_previews SET field_changes_json=? '
                          'WHERE preview_id=?',
                          (json.dumps(field_changes, ensure_ascii=False), preview_id))
+            if plan.get('purge_plan'):
+                # 永久清理对每份原件的处置与引用指纹：提交事务里逐文件重验。
+                conn.execute('UPDATE review_correction_previews SET purge_plan_json=? '
+                             'WHERE preview_id=?',
+                             (json.dumps(plan['purge_plan'], ensure_ascii=False), preview_id))
             conn.executemany(
                 'INSERT INTO review_correction_preview_details(preview_id,seq,object_kind,'
                 'object_id,effect,label) VALUES(?,?,?,?,?,?)',
@@ -709,9 +719,11 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 逐行核对前值（只有撤回 / 替换类命令有计划）。
                     corrections._ensure_preview_columns(conn)
                     planned = conn.execute(
-                        'SELECT field_changes_json FROM review_correction_previews '
+                        'SELECT field_changes_json,purge_plan_json FROM review_correction_previews '
                         'WHERE preview_id=?', (body.preview_id,)).fetchone()
                     stored_changes = json.loads(planned[0] or '[]') if planned else []
+                    previewed_purge = (json.loads(planned[1] or 'null')
+                                       if planned else None) or None
                     if stored_changes:
                         try:
                             corrections.check_field_fuse(conn, stored_changes)
@@ -737,6 +749,7 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     # 重算的结果。重算只用于其它对象面（依赖/归档）的可用性判断。
                     plan = dict(plan)
                     plan['field_changes'] = stored_changes
+                    plan['previewed_purge_plan'] = previewed_purge
                     operation_id, receipt = corrections.execute(
                         conn, command, plan, task_id=str(fresh.info.task_id),
                         actor_id=str(user['user_id']), owner_db=fresh.owner_db,
@@ -995,7 +1008,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                      limit + 1)).fetchall()
                 more = len(rows) > limit
                 rows = rows[:limit]
-                items = [_present_operation(conn, row) for row in rows]
+                states = corrections.restore_states(conn, rows)
+                items = [_present_operation(conn, row, states[row['operation_id']])
+                         for row in rows]
                 next_cursor = None
                 if more:
                     last = rows[-1]
@@ -1038,7 +1053,10 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 # 重验引用（不重做业务更正）：清理目标仍被占用 → 409 purge_blocked。
                 blocked = _revalidate_cleanup(conn, operation_id)
                 if blocked:
-                    raise _error(409, 'purge_blocked', {'targets': blocked})
+                    raise _error(409, 'purge_blocked', {
+                        'targets': [item['target'] for item in blocked],
+                        'in_use': {item['target']: item['in_use'] for item in blocked
+                                   if item['in_use']}})
                 receipt = corrections.update_operation_cleanup(conn, operation_id, {})
         except sqlite3.DatabaseError as exc:
             raise _storage_error(exc) from exc
@@ -1060,6 +1078,9 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                    'authors': body.authors, 'year': body.year,
                    'item_type': body.item_type, 'doi': body.doi,
                    'basis': body.basis}
+        # 不带来源的旧请求：规范请求与从前逐字节相同。
+        if body.source_id:
+            payload['source_id'] = body.source_id
         request_sha = corrections.canonical_request(payload)
         try:
             with runtime.write_guard(task_id, user, 'screen') as fresh:
@@ -1070,6 +1091,12 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                         (body.report_id,)).fetchone()
                     if key_row is None:
                         raise _error(404, 'not_found', {'report_id': body.report_id})
+                    if body.source_id:
+                        # 与 /import 同一集合：来源必须属于本任务的来源表（含保留
+                        # 占位）；其他任务的来源、无权来源都不在其中。
+                        known = {row[0] for row in conn.execute('SELECT id FROM workflow_sources')}
+                        if body.source_id not in known:
+                            raise _error(400, 'unknown_source', {'field': 'source_id'})
                     existing = conn.execute(
                         '''SELECT request_sha256,occurrence_id,batch_id
                            FROM review_correction_recovery_keys
@@ -1086,7 +1113,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     created = corrections.recovery_occurrence(
                         conn, actor_id=str(user['user_id']), report_id=body.report_id,
                         title=body.title, authors=body.authors, year=body.year,
-                        item_type=body.item_type, doi=body.doi, basis=body.basis)
+                        item_type=body.item_type, doi=body.doi, basis=body.basis,
+                        source_id=body.source_id)
                     conn.execute(
                         '''INSERT INTO review_correction_recovery_keys(
                             task_id,actor_id,idempotency_key,request_sha256,occurrence_id,
@@ -1171,8 +1199,12 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             response.status_code = 202
         return receipt
 
-    def _present_operation(conn, row):
+    def _present_operation(conn, row, state=None):
         receipt = corrections.receipt_payload(row)
+        # 可恢复性从最新操作与当前状态派生（写入时的快照会随后续恢复/再撤回失效）。
+        state = state or corrections.restore_states(conn, [row])[row['operation_id']]
+        receipt['restore_available'] = state['restore_available']
+        receipt['restore_conflicts'] = state['restore_conflicts']
         pending = conn.execute(
             "SELECT COUNT(*) FROM review_correction_purge_queue WHERE operation_id=? "
             "AND state IN ('pending','failed')", (row['operation_id'],)).fetchone()[0]
@@ -1187,8 +1219,15 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         return receipt
 
     def _revalidate_cleanup(conn, operation_id):
-        """清理前重验引用：目标历史行仍可定位才继续（D1-39：同摘要不阻断）。"""
+        """清理前重验引用（D1-39：同摘要不阻断）。
+
+        返回受阻目标 ``[{target, reason, in_use}]``：历史行已定位不到，或
+        永久清理的原件此刻仍被在用行引用（与清理执行同一判据）。
+        """
         blocked = []
+        row = conn.execute('SELECT kind FROM review_correction_operations WHERE operation_id=?',
+                           (operation_id,)).fetchone()
+        guarded = row is not None and row[0] == 'purge_withdrawn'
         for target in conn.execute(
                 "SELECT target_kind,target_id FROM review_correction_purge_queue "
                 "WHERE operation_id=? AND state IN ('pending','failed') ORDER BY seq",
@@ -1202,7 +1241,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                 'WHERE b.history_id=? AND f.file_index=?',
                 (history_id, int(file_index))).fetchone()
             if row is None:
-                blocked.append(target['target_id'])
+                blocked.append({'target': target['target_id'], 'reason': 'history_missing',
+                                'in_use': 0})
+            elif guarded:
+                in_use = corrections.history_blob_in_use(conn, history_id, int(file_index))
+                if in_use:
+                    blocked.append({'target': target['target_id'], 'reason': 'shared_original',
+                                    'in_use': in_use})
         return blocked
 
 

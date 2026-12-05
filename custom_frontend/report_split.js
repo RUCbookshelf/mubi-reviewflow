@@ -11,15 +11,43 @@
   const button = (text, onclick) => el('button', {type: 'button', class: 'btn b-out sm', text, onclick});
   const update = node => node.dispatchEvent(new Event('input', {bubbles: true}));
 
-  function citation(record) {
+  const UNASSIGNED = '00000000-0000-0000-0000-000000000000';
+
+  function citation(record, sourceName = () => '') {
+    const source = record.disposition_reason === 'recovery_occurrence'
+      ? sourceName(record.source_id) : '';
     return el('div', {class: 'split-citation'},
       el('strong', {text: record.title || record.report_id || record.occurrence_id}),
       note([record.authors, record.year, record.item_type, record.doi].filter(Boolean).join(' · ')),
-      record.filename && el('small', {text: [record.filename, record.row_index].filter(Boolean).join(' · ')}));
+      record.filename && el('small', {text: [record.filename, record.row_index].filter(Boolean).join(' · ')}),
+      source && el('small', {text: t('source') + ' · ' + source}));
   }
 
-  function mount(host, {apiRoot, get, reportId, initialSources, current, showError, setWrite}) {
+  function mount(host, {apiRoot, get, task, reportId, initialSources, current, showError, setWrite}) {
     const selected = new Map(initialSources.map(record => [record.occurrence_id, record]));
+    // A recovered citation has no import file: its source is whatever the user
+    // chooses here, or stays "not recorded" (a real unknown that PRISMA reports as such).
+    const taskSources = new Map();
+    const source = el('select', {}, option('', t('keep_source_unrecorded')));
+    const sourceNote = note('');
+    let inherited;
+    // The inherited preselection is a default only: once the user has picked a
+    // value, a late-arriving source page must not override that choice.
+    let sourceTouched = false;
+    const preselectSource = () => { if (!sourceTouched) source.value = inherited?.id || ''; };
+    source.addEventListener('input', () => { sourceTouched = true; });
+    source.addEventListener('change', () => { sourceTouched = true; });
+    const sourceName = id => (id && id !== UNASSIGNED && taskSources.get(id))
+      || (id && id !== UNASSIGNED ? id : t('keep_source_unrecorded'));
+    get(task + '/sources').then(result => {
+      if (!current()) return;
+      for (const entry of result.sources || []) {
+        if (entry.reserved) continue;
+        taskSources.set(entry.id, entry.name);
+        source.append(option(entry.id, entry.name));
+      }
+      preselectSource();
+    }).catch(error => { if (current()) showError(error); });
     const pending = new Map();
     const assignments = new Map();
     const sourceMode = el('select', {}, option('original'), option('recovery'));
@@ -47,7 +75,7 @@
 
     function refreshSelection(notify = true) {
       const records = sourceMode.value === 'recovery' ? [pending.get(recoveryId)].filter(Boolean) : [...selected.values()];
-      target.replaceChildren(...records.map(citation));
+      target.replaceChildren(...records.map(record => citation(record, sourceName)));
       if (!records.length) target.append(note(t('no_selection')));
       if (notify) update(sourceMode);
     }
@@ -74,12 +102,12 @@
         else selected.delete(record.occurrence_id);
         refreshSelection();
       });
-      (isRecovery ? recoveryList : sourceList).append(el('li', {}, el('label', {}, check, citation(record))));
+      (isRecovery ? recoveryList : sourceList).append(el('li', {}, el('label', {}, check, citation(record, sourceName))));
     }
 
     async function fetchSources(cursor) {
       if (loading) return;
-      loading = more.disabled = true;
+      loading = more.disabled = save.disabled = true;
       status.textContent = T('正在加载…');
       try {
         const query = cursor ? '?' + new URLSearchParams({cursor}) : '';
@@ -93,6 +121,11 @@
           sourceList.replaceChildren();
           recoveryList.replaceChildren();
           pending.clear();
+          // The original report has exactly one source: the merged citation row
+          // came from it, so it is preselected with that basis shown.
+          inherited = result.report?.inherited_source || null;
+          preselectSource();
+          sourceNote.textContent = inherited ? t('inherited_source', inherited.name) : '';
         }
         result.items.forEach(row);
         pageCursor = result.next_cursor;
@@ -106,6 +139,7 @@
         if (error.code === 'stale_cursor') pageCursor = null;
       } finally {
         loading = more.disabled = false;
+        save.disabled = saving || !ready;
         more.hidden = !pageCursor && !retry;
       }
     }
@@ -120,9 +154,11 @@
       ['doi', 'DOI', el('input', {class: 'input', maxlength: '256'})],
       ['basis', null, el('textarea', {class: 'ta', rows: '2', required: '', maxlength: '2000'})],
     ];
-    const save = el('button', {type: 'submit', class: 'btn b-out', text: t('save_recovery')});
+    // A recovery can only be saved once a source page has loaded; the button shows that state.
+    const save = el('button', {type: 'submit', class: 'btn b-out', text: t('save_recovery'), disabled: ''});
     const manualForm = el('form', {class: 'split-recovery-form'},
-      ...fields.map(([key, text, control]) => label(text ? T(text) : t(key), control)), save);
+      ...fields.map(([key, text, control]) => label(text ? T(text) : t(key), control)),
+      label(t('source'), source), sourceNote, save);
     const details = el('details', {}, el('summary', {text: t('new_recovery')}), manualForm);
     recovery.append(note(t('recovery_note')), details);
     manualForm.addEventListener('submit', async event => {
@@ -138,6 +174,7 @@
         }
         body[key] = key === 'year' ? (value ? Number(value) : null) : value;
       }
+      if (source.value) body.source_id = source.value;
       const signature = JSON.stringify(body);
       if (attempt?.signature !== signature) attempt = {signature, key: crypto.randomUUID()};
       saving = save.disabled = true;
@@ -154,10 +191,13 @@
         if (!pending.has(recoveryId)) row(entry);
         details.open = false;
         manualForm.reset();
+        sourceTouched = false;
+        preselectSource();
         refreshSelection();
       } catch (error) { if (current()) showError(error); }
       finally {
-        saving = save.disabled = false;
+        saving = false;
+        save.disabled = loading || !ready;
         if (current()) setWrite(false);
       }
     });
