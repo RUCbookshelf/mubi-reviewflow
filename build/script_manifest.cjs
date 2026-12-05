@@ -183,5 +183,5 @@ function assertNoUnloadedFrontendFiles(root,manifest){
     throw Error('MM9-09 reverse manifest rule: '+problems.join('; '));
 }
 
-module.exports={loadScriptManifest,findWorkspaceModule,manifestFiles,
+module.exports={loadScriptManifest,scriptSrcs,findWorkspaceModule,manifestFiles,
   manifestModuleDefining,manifestModulesMatching,assertNoUnloadedFrontendFiles};

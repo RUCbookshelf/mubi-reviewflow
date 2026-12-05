@@ -97,6 +97,7 @@ NODE_TEST_FILES = (
     "build/tests/arabic_ui_controls.test.cjs",
     "build/tests/corrections_locale_coverage.test.cjs",
     "build/tests/frontend_literal_lookups.test.cjs",
+    "build/tests/preview_arabic_tables.test.cjs",
 )
 
 PY_VALIDATORS = (

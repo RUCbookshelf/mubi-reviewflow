@@ -613,3 +613,76 @@ def test_f1_77_a_required_input_being_deleted_still_fails(tmp_path):
     proc = _run(tree, TEAM_GATE)
     assert proc.returncode != 0
     assert "required validator input is missing" in proc.stderr
+
+
+# --------------------------------------------------------------------------- #
+# 收口 - a <script src> element that carries text content is dead weight
+# --------------------------------------------------------------------------- #
+class _ScriptTextAndSrc(HTMLParser):
+    """Follow the browser's script-data state: after a <script> start tag every
+    byte up to </script> is element text, never a nested tag."""
+
+    def __init__(self, html: str):
+        super().__init__(convert_charrefs=True)
+        self.entries: list[tuple[str | None, str]] = []
+        self._src: str | None = None
+        self._buf: list[str] = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._src = dict(attrs).get("src")
+            self._buf = []
+
+    def handle_data(self, data):
+        if self._src is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.entries.append((self._src, "".join(self._buf).strip()))
+            self._src = None
+
+
+def _normalise_loader(src: str) -> str:
+    path = urlsplit(src)
+    rel = path.path
+    if rel.startswith("./"):
+        rel = rel[2:]
+    return PurePosixPath(rel).as_posix()
+
+
+def test_loader_script_elements_carry_no_text_and_match_the_manifest():
+    """RED before the fix: a lost </script> turned the next loader into element
+    text of the previous one, so the browser never loaded it (the regex gates
+    kept scanning src= and stayed green). HTMLParser follows the script-data
+    state, so (1) every src-bearing element must have empty text and (2) the
+    src set it sees must be exactly the set build/script_manifest.cjs scans."""
+    html = (REPO / "custom_frontend" / "index.html").read_text(encoding="utf-8")
+    parsed = _ScriptTextAndSrc(html)
+    with_text = [src for src, text in parsed.entries if src and text]
+    assert with_text == [], f"external script elements carry text: {with_text}"
+
+    loader = subprocess.run(
+        [NODE, "-e",
+         "const m=require('./build/script_manifest.cjs');"
+         "const fs=require('fs');"
+         "const norm=s=>{const p=require('path').posix;"
+         "let rel=s.split('?')[0].split('#')[0];"
+         "if(rel.startsWith('./'))rel=rel.slice(2);"
+         "return p.normalize(rel);};"
+         "const html=fs.readFileSync('custom_frontend/index.html','utf8');"
+         "console.log(JSON.stringify({scanned:m.scriptSrcs(html).map(norm),"
+         "manifest:m.loadScriptManifest('.')}))"],
+        cwd=REPO, capture_output=True, text=True, encoding="utf-8")
+    assert loader.returncode == 0, loader.stderr
+    seen = json.loads(loader.stdout)
+    parsed_srcs = {_normalise_loader(src) for src, _ in parsed.entries if src}
+    scanned = set(seen["scanned"])
+    assert parsed_srcs == scanned, (
+        "HTMLParser and script_manifest.cjs disagree on loaded scripts: "
+        f"parser-only={sorted(parsed_srcs - scanned)} "
+        f"scanner-only={sorted(scanned - parsed_srcs)}")
+    for src in parsed_srcs:
+        assert src in set(seen["manifest"]), f"manifest misses loaded module {src}"

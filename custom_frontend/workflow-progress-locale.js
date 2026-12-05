@@ -54,6 +54,22 @@
      'Apenas o proprietário da tarefa pode desfazer a revisão de importação', 'Nur der Aufgabeninhaber kann die Importprüfung widerrufen',
      'Само власник задатка може опозвати преглед увоза', '가져오기 검토를 되돌릴 수 있는 사람은 작업 소유자뿐입니다',
      'مالك المهمة وحده يمكنه التراجع عن مراجعة الاستيراد'],
+    ['需要你处理', 'Needs your review',
+     'À traiter', 'Требует обработки', 'Pendiente de procesar', '処理が必要',
+     'Pendente de processamento', 'Zu bearbeiten', 'За обраду', '처리 필요',
+     'بحاجة إلى معالجة'],
+    ['{0} 项待处理', '{0} items pending',
+     '{0} éléments à traiter', '{0} элементов к обработке',
+     '{0} elementos pendientes', '{0} 件を処理',
+     '{0} itens pendentes', '{0} Elemente ausstehend',
+     '{0} ставки за обраду', '처리할 {0}건',
+     '{0} عنصرًا قيد المعالجة'],
+    ['{0} 组', '{0} groups',
+     '{0} groupes', '{0} групп',
+     '{0} grupos', '{0} グループ',
+     '{0} grupos', '{0} Gruppen',
+     '{0} група', '{0}개 그룹',
+     '{0} مجموعات'],
   ];
   RFLang.register(rows);
 })();
