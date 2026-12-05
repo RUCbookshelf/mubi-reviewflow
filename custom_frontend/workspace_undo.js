@@ -67,16 +67,18 @@
   }
   async function refresh(stage = stages[S.page]) {
     reset(); sync();
-    if (!stage || !S.task || !S.user) return;
+    if (!stage || !S.task || !S.user) return false;
     const current = scope(), ticket = ++tickets[stage];
+    let loaded = false;
     try {
       const result = await api(taskApi() + '/undo/' + stage + scrQ());
-      if (current !== scope() || ticket !== tickets[stage]) return;
-      latest[stage] = result.latest;
+      if (current !== scope() || ticket !== tickets[stage]) return false;
+      latest[stage] = result.latest; loaded = true;
     } catch (_) {
       if (current === scope() && ticket === tickets[stage]) latest[stage] = null;
     }
     sync();
+    return loaded;
   }
   function restoreReason(select, custom, reason) {
     if (!select) return;
@@ -86,6 +88,18 @@
   }
   async function reopen(stage, result) {
     return WorkflowControls.reopen(stage, result.zotero_key, result.access_context || 'personal', null, {guarded:true});
+  }
+  /* 失败回执后的重新对齐。撤销在服务端可能已经提交（提交之后的簿记写入失败、
+     回执途中断开）：界面若停在旧状态，计数就是错的，下一次点击还会按过期的
+     latest 再发一次。重新读状态——所请求的条目已不在待撤销位置，就按成功路径
+     对齐（重开该文献、刷新进度）并返回 true；它仍是 latest，说明确实未执行，
+     返回 false。读不到状态时无法判断，按失败处理。 */
+  async function realign(stage, entry, page, current) {
+    if (!(await refresh(stage)) || current !== scope()) return false;
+    if (latest[stage]?.entry_id === entry.entry_id) return false;
+    if (S.page === page) { try { await reopen(stage, entry); } catch (_) {} }
+    if (current === scope()) { try { await refreshProgress(); } catch (_) {} }
+    return true;
   }
   async function undo(stage, linkedEntryId = null) {
     if (busy || saving || apiPendingWrites || !S.task) return;
@@ -135,7 +149,12 @@
               toast(T(historyLockMessage), 'warn');
               return historyLockReason;
             }
+          } else if (await realign(stage, entry, page, current)) {
+            /* 回执失败但服务端已提交：界面已按最新状态对齐，按成功提示。 */
+            toast(T('已恢复上次保存前的状态'), 'inc');
+            return;
           }
+          if (current !== scope()) return;
           toast(T('撤销失败：') + T(error.message), 'warn');
           if (error.status === 409) WorkflowControls.error(error);
         }
