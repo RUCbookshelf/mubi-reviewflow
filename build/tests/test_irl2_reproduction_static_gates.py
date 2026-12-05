@@ -115,6 +115,25 @@ class TestTemplateIsolation:
         assert "format_number(display_value(value))" not in template
         assert "format_number(display_value(ref_value))" not in template
 
+    def test_dl_tau2_is_computed_by_the_script_and_metafor_kept_as_reference(self):
+        """DL 的 τ² 由脚本内的闭式计算；metafor 的同一估计量只留在参考列。
+
+        metafor 从投影矩阵 W − WX(X'WX)⁻¹X'W 的迹取 C，一项权重占绝对优势时
+        矩阵元素是两个近乎相等的数之差，τ² 随之漂移。渲染后的脚本必须在 DL
+        分支内给出自己的 τ²（不再从 ``fit$tau2`` 取），参考列继续读 metafor。
+        """
+        script = reproduction.render_script("MD", "random", "normal", 4)
+        label = 'tau2_method <- "reviewflow_dl_closed_form"'
+        assert label in script
+        # 标签位于 DL 分支内：从最后一个 DL 守卫到标签之间是闭式本体，不读 fit$tau2。
+        guard = script.rindex('if (model_code == "DL") {')
+        body = script[guard:script.index(label)]
+        assert "max(0, (q_value - df) / c_value)" in body
+        assert "fit$tau2" not in body
+        assert 'add_row("tau2", tau2, tau2_method, as.numeric(fit$tau2), "metafor",' in script
+        # 其它估计量的方法标签不变。
+        assert 'tau2_method <- "reviewflow_pm_equation"' in script
+
     def test_bundle_paths_are_fixed_names(self):
         allowed = {"README.md", "manifest.json", "analysis_input.csv",
                    "source_inputs.csv", "data_dictionary.csv", "selection.csv",

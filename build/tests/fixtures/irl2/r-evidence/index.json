@@ -177,6 +177,28 @@
       }
     },
     {
+      "case": "dl-normal-concentrated",
+      "path": "dl-normal-concentrated.json",
+      "promoted": false,
+      "sha256": "cc18f4104bae9c1d9d896751056ada51c74056caca09c6dafe36434c45f677b8",
+      "shape": {
+        "smd_j": "n/a",
+        "zero_cell_correction": "n/a"
+      },
+      "status": "passed",
+      "summary": {
+        "failed_items": [],
+        "max_abs_diff": 9.020562075079397e-17,
+        "max_rel_diff": 1.982529616888952e-15,
+        "n_compared": 9,
+        "n_failed": 0,
+        "n_not_comparable": 0,
+        "n_rows": 9,
+        "not_comparable_items": [],
+        "passed": true
+      }
+    },
+    {
       "case": "smd-exact-reml",
       "path": "smd-exact-reml.json",
       "promoted": true,

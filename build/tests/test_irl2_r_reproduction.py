@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import fractions
 import io
 import json
 import os
@@ -700,7 +701,176 @@ class TestDriverValuesParticipateInJudgment:
 
 
 # ---------------------------------------------------------------------------
-# 证据写出（只在 REVIEWFLOW_R_EVIDENCE_DIR 有值时）
+# 权重高度集中时的 DL 估计量（真实 R；无 R 时 skip）
+# ---------------------------------------------------------------------------
+
+#: 四研究：首项的权重约 1e16，其余同量级；k ≥ 3，带预测区间。
+_CONCENTRATED_FOUR = [(0.2, 1e-8), (1.8, 1.0), (2.4, 0.8), (-0.5, 1.2)]
+#: 常规权重（对照）。
+_ORDINARY_SIX = [(0.20, 0.04), (0.90, 0.05), (-0.10, 0.06), (1.20, 0.08),
+                 (0.30, 0.03), (0.75, 0.05)]
+_PILOT_KEY = {"pooled": "pooled_analysis", "ci_low": "ci_analysis_low",
+              "ci_high": "ci_analysis_high", "tau2": "tau2"}
+
+
+def _exact_weights(values: list[tuple[float, float]],
+                   tau2: fractions.Fraction = fractions.Fraction(0)) -> list[fractions.Fraction]:
+    """权重 1/(v+τ²)，v 取 ``se**2`` 的浮点值（即包内 ``analysis_input.csv`` 的 vi）。"""
+    return [1 / (fractions.Fraction(se * se) + tau2) for _, se in values]
+
+
+def _exact_dl_tau2(values: list[tuple[float, float]]) -> fractions.Fraction:
+    """DL 的 τ² 在精确有理数域的闭式值：独立于产品 Python 与 R 的第三条路径。
+
+    τ² = (Q − (k−1)) / C，Q = Σ wᵢ(yᵢ − μ̂)²，C = Σ wᵢ − Σ wᵢ² / Σ wᵢ，
+    μ̂ = Σ wᵢyᵢ / Σ wᵢ；全部精确，不存在相消误差。
+    """
+    w = _exact_weights(values)
+    total = sum(w)
+    pooled = sum(a * fractions.Fraction(y) for a, (y, _) in zip(w, values)) / total
+    q = sum(a * (fractions.Fraction(y) - pooled) ** 2 for a, (y, _) in zip(w, values))
+    c = total - sum(a * a for a in w) / total
+    return max(fractions.Fraction(0), (q - (len(values) - 1)) / c)
+
+
+def _near(value: float, reference: float, rel: float = 1e-9) -> bool:
+    return abs(value - reference) <= rel * abs(reference)
+
+
+class TestDLEstimatorUnderConcentratedWeights:
+    """一项研究的权重压倒其余研究时，DL 的 τ² 必须等于产品的闭式值。
+
+    metafor 从投影矩阵 W − WX(X'WX)⁻¹X'W 的迹取 C；一项权重占绝对优势时
+    矩阵元素是两个近乎相等的数之差，τ²（连带合并值与区间）随之漂移，而
+    metafor 只给一条告警。包内脚本因此自己计算 τ²，并与产品用同一分支条件：
+    朴素式 c = W − Σw²/W 相消时，改由其余权重直接写出最大权重的份额。metafor
+    的值留在参考列。
+    """
+
+    @staticmethod
+    def _replay(tmp: str, values: list[tuple[float, float]],
+                **spec) -> tuple[dict, dict, dict, dict]:
+        import csv
+
+        db_path = _new_db(tmp)
+        for i, (est, se) in enumerate(values, 1):
+            review_analysis.save_effect(
+                db_path, f"s{i}", "C", "O", "T", "MD", est, se, f"k{i}",
+                {"effect_direction": "first_vs_second"}, entry_method="manual")
+        workspace = Path(tmp) / "ws"
+        workspace.mkdir()
+        result = harness.run_r_comparison(_bundle(_run(db_path, **spec)),
+                                          workspace=workspace, keep=True)
+        bundle_dir = Path(result["bundle_dir"])
+        read = lambda name: (bundle_dir / name).read_text(encoding="utf-8")  # noqa: E731
+        comparison = {row["item"]: row
+                      for row in csv.DictReader(io.StringIO(read("comparison.csv")))}
+        pilot = json.loads(read("pilot_result.json"))["reviewflow_result"]
+        return result, _r_results_rows(read("r_results.csv")), comparison, pilot
+
+    def _assert_reproduced(self, result: dict, rows: dict, comparison: dict,
+                           pilot: dict, expected_tau2: float,
+                           items: tuple[str, ...]) -> None:
+        assert result["status"] == "passed", result
+        tau2 = float(rows["tau2"]["value_analysis"])
+        assert _near(tau2, expected_tau2), (tau2, expected_tau2)
+        assert _near(float(pilot["tau2"]), expected_tau2), pilot["tau2"]
+        # 独立驱动（配对形式）与包内脚本（主导权重拆分形式）是两条代数路径。
+        assert _near(float(result["driver"]["independent_values"]["tau2"]), expected_tau2)
+        assert rows["tau2"]["method"] == "reviewflow_dl_closed_form"
+        # 差异来源保留在参考列：metafor 的同一个估计量。
+        assert rows["tau2"]["r_reference_method"] == "metafor"
+        assert float(rows["tau2"]["r_reference_analysis"]) >= 0
+        assert set(items) <= set(comparison)
+        failed = {item: row for item, row in comparison.items() if row["pass"] != "true"}
+        assert not failed, failed
+        for item in items:
+            if item in _PILOT_KEY:
+                assert _near(float(rows[item]["value_analysis"]),
+                             float(pilot[_PILOT_KEY[item]])), item
+
+    @pytest.mark.parametrize("ci_method", ["normal", "hksj"])
+    @pytest.mark.parametrize("small_se", [1e-8, 1e-10])
+    def test_two_study_dl_matches_exact_closed_form(self, small_se: float, ci_method: str):
+        _require_r()
+        values = [(0.0, small_se), (2.0, 1.0)]
+        expected = _exact_dl_tau2(values)
+        # 夹具自检：两项研究时 DL 有与实现无关的闭式 τ² = (Δ² − v1 − v2)/2 → 1.5，
+        # 合并值 0.75。
+        assert abs(float(expected) - 1.5) <= 1e-12
+        random_weights = _exact_weights(values, expected)
+        expected_pooled = sum(a * fractions.Fraction(y)
+                              for a, (y, _) in zip(random_weights, values)) / sum(random_weights)
+        assert abs(float(expected_pooled) - 0.75) <= 1e-12
+        with tempfile.TemporaryDirectory(prefix="rf_a4_dlconc_") as tmp:
+            result, rows, comparison, pilot = self._replay(
+                tmp, values, model="random", ci_method=ci_method)
+        self._assert_reproduced(result, rows, comparison, pilot, float(expected),
+                                ("pooled", "ci_low", "ci_high", "tau2", "q", "i2_percent"))
+        pooled = float(rows["pooled"]["value_analysis"])
+        assert _near(pooled, float(expected_pooled)), pooled
+
+    def test_dl_follows_the_product_rule_while_it_still_uses_the_plain_c(self):
+        """产品仍用朴素 c = W − Σw²/W 的窄带里，脚本必须复现产品的数字。
+
+        产品的切换条件是 c <= W·sqrt(eps)。SE 1e-4 对 1（权重比 1e8）时朴素 c 仍在
+        阈值之上，带约 2.5e-9 的相对舍入噪声，高于闭式档 1e-9 的相对容差：脚本若
+        一律用无相消形式，comparison.csv 会在这一带判 tau2=false。脚本与产品用同一
+        分支条件，所以逐位一致；独立驱动的配对形式是精确值，它如实报出这段噪声。
+        """
+        _require_r()
+        values = [(0.0, 1e-4), (2.0, 1.0)]
+        exact = float(_exact_dl_tau2(values))
+        assert abs(exact - 1.499999995) <= 1e-12
+        with tempfile.TemporaryDirectory(prefix="rf_a4_dlband_") as tmp:
+            result, rows, comparison, pilot = self._replay(
+                tmp, values, model="random", ci_method="normal")
+        saved = float(pilot["tau2"])
+        # 夹具自检：产品此刻带着朴素式的噪声，且高于闭式档容差（否则本用例不再落在窄带内）。
+        noise = abs(saved - exact)
+        assert noise > 1e-9 * exact and noise > 1e-12 and noise < 1e-7 * exact, (saved, exact)
+        assert float(rows["tau2"]["value_analysis"]) == saved
+        for item in ("pooled", "ci_low", "ci_high", "tau2"):
+            assert comparison[item]["pass"] == "true", (item, comparison[item])
+        # 独立驱动的配对形式是精确值：它如实报出产品自己的这段噪声。
+        driver_tau2 = float(result["driver"]["independent_values"]["tau2"])
+        assert abs(driver_tau2 - exact) <= 1e-12 * exact
+        assert "driver_tau2" in result["comparison"]["driver_summary"]["failed_items"]
+
+    def test_four_study_dl_matches_saved_product_result(self):
+        _require_r()
+        values = _CONCENTRATED_FOUR
+        expected = _exact_dl_tau2(values)
+        assert abs(float(expected) - 1.1456716417910446) <= 1e-12
+        with tempfile.TemporaryDirectory(prefix="rf_a4_dlconc4_") as tmp:
+            result, rows, comparison, pilot = self._replay(
+                tmp, values, model="random", ci_method="normal")
+        self._assert_reproduced(
+            result, rows, comparison, pilot, float(expected),
+            ("pooled", "ci_low", "ci_high", "tau2", "q", "i2_percent", "pi_low", "pi_high"))
+        # 四研究才有预测区间：t(k−2)·sqrt(τ² + se²)，与产品保存值同一串数字。
+        pi_low, pi_high = pilot["prediction_interval_analysis_95"]
+        assert _near(float(rows["pi_low"]["value_analysis"]), float(pi_low))
+        assert _near(float(rows["pi_high"]["value_analysis"]), float(pi_high))
+
+    def test_ordinary_data_closed_form_still_agrees_with_metafor(self):
+        """常规权重下闭式与 metafor 的 DL 一致（对照不因改写而退化）。"""
+        _require_r()
+        with tempfile.TemporaryDirectory(prefix="rf_a4_dlord_") as tmp:
+            result, rows, comparison, pilot = self._replay(
+                tmp, _ORDINARY_SIX, model="random", ci_method="normal")
+        self._assert_reproduced(
+            result, rows, comparison, pilot, float(_exact_dl_tau2(_ORDINARY_SIX)),
+            ("pooled", "ci_low", "ci_high", "tau2", "q", "i2_percent", "pi_low", "pi_high"))
+        own = float(rows["tau2"]["value_analysis"])
+        reference = float(rows["tau2"]["r_reference_analysis"])
+        assert abs(own - reference) <= 1e-10 * reference, (own, reference)
+        # 脚本此前直接取 metafor 的值；常规数据上它与产品的数字逐位相同，现在仍相同。
+        assert _near(own, 0.15204944680419735, rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# 证据写出（只在 REVIEWFLOW_R_EVIDENCE_DIR 有值）
 # ---------------------------------------------------------------------------
 
 class TestEvidenceWrite:
