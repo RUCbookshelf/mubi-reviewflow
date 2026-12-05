@@ -661,7 +661,8 @@
       select.value=selected[stage];
       if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly)){
         progressApplied[stage]=progressTicket;
-        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':'Scope: {0} / {1} complete',p.completed,p.total);
+        // 团队任务的范围行数的是全队已封存的篇数，与本人的进度标签不同口径，文案写明「全队」。
+        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':policy.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
         showSkipPending(stage,host,result);
       }
       host.querySelector('.wf-readonly').textContent=result.paused?T('Paused — saved work is read-only.'):'';
@@ -685,7 +686,7 @@
     if(current!==scope()||source!==selected[stage]||ticket<progressApplied[stage]||!progressModeCurrent(stage,false))return;
     progressApplied[stage]=ticket;
     const host=tools(stage),p=result.scope_progress;
-    queueIndicator(host, '.wf-scope-progress').textContent=T('Scope: {0} / {1} complete',p.completed,p.total);
+    queueIndicator(host, '.wf-scope-progress').textContent=T(settings?.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
     showSkipPending(stage,host,result);
   };
   W.decorateStage=stage=>{

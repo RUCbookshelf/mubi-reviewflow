@@ -126,3 +126,70 @@ test('a single-user task keeps its label (queue completion and own progress agre
   assert.equal(nodes.cbSaveProg.textContent, '编码进度 2 / 6');
   assert.equal(nodes.capCode.textContent, '编码进度 2 / 6');
 });
+
+/* 范围行（.wf-scope-progress）与进度标签同屏：团队任务里它数的是全队已封存的篇数，
+ * 文案写明「全队」；单人任务与证据提交队列的文案不变。运行两处真实的绘制代码。 */
+const controls = fs.readFileSync(path.join(ROOT, 'custom_frontend/workflow_controls.js'), 'utf8');
+const locale = fs.readFileSync(path.join(ROOT, 'custom_frontend/workflow_locale.js'), 'utf8');
+
+function scopeScene(taskKind, mode = 'personal') {
+  const hosts = {};
+  const tools = stage => hosts[stage] || (hosts[stage] = {
+    progress: { textContent: '' }, readonly: { textContent: '' },
+    select: { options: [], replaceChildren(option) { this.options = [option]; }, append(option) { this.options.push(option); } },
+    querySelector(selector) { return selector === 'select' ? this.select : selector === '.wf-scope-progress' ? this.progress : this.readonly; },
+  });
+  const counts = { screen: 0, fulltext: 0, coding: 0 };
+  const W = { renderAllowed: () => true, clearRecovery() {}, errorText: error => error.message };
+  const c = {
+    W, S: { task: { task_id: 'A' } }, scope: () => 'A|user', selected: { screen: '', fulltext: '', coding: '' },
+    order: 'import', tickets: { ...counts }, progressTickets: { ...counts }, progressApplied: { ...counts }, mode,
+    settings: { version: 1, sources: [], task_kind: taskKind }, autoReload: true, pendingStages: new Set(),
+    pendingPolicyRefresh: false, queues: {}, items: {}, readOnlyKeys: {}, URLSearchParams, tools,
+    queueIndicator: (host, selector) => host.querySelector(selector), queueSelect: (stage, host) => host.select,
+    taskApi: () => '/task/A', T: (text, a, b) => text.replace('{0}', a).replace('{1}', b),
+    n: (tag, text, attrs) => ({ value: attrs?.value || '' }), el: () => ({}), showSkipPending() {},
+    api: async () => ({ policy_version: 1, allowed_sources: [], scope_progress: { completed: 0, total: 6 }, pending: 0 }),
+  };
+  c.progressModeCurrent = (stage, evidenceOnly) => stage !== 'coding' || (c.mode === 'evidence') === evidenceOnly;
+  const start = '  W.queue=async(stage,', end = '  W.item=async(stage,key)=>{';
+  vm.runInNewContext(controls.slice(controls.indexOf(start), controls.indexOf(end)) +
+    controls.slice(controls.indexOf('  W.updateProgress=async stage=>{'), controls.indexOf('  W.decorateStage=stage=>{')), c);
+  return { W, hosts };
+}
+
+test('a team task names the team in the scope row at both paint points', async () => {
+  const team = scopeScene('team');
+  await team.W.queue('coding');
+  assert.equal(team.hosts.coding.progress.textContent, 'Scope: team complete 0 / 6');
+  await team.W.updateProgress('coding');
+  assert.equal(team.hosts.coding.progress.textContent, 'Scope: team complete 0 / 6');
+});
+
+test('a single-user or legacy task keeps the scope row text', async () => {
+  for (const kind of ['personal', undefined]) {
+    const solo = scopeScene(kind);
+    await solo.W.queue('coding');
+    assert.equal(solo.hosts.coding.progress.textContent, 'Scope: 0 / 6 complete');
+    await solo.W.updateProgress('coding');
+    assert.equal(solo.hosts.coding.progress.textContent, 'Scope: 0 / 6 complete');
+  }
+});
+
+test('the shared-evidence queue keeps its own scope row text in a team task', async () => {
+  const team = scopeScene('team', 'evidence');
+  await team.W.queue('coding', { evidenceOnly: true, url: '/evidence' });
+  assert.equal(team.hosts.coding.progress.textContent, 'Evidence scope: 0 / 6 requirements complete');
+});
+
+test('the team scope row is translated in every interface language', () => {
+  const at = locale.indexOf('"Scope: team complete {0} / {1}"');
+  assert.ok(at >= 0, 'the dictionary carries the team scope row');
+  const columns = vm.runInNewContext('(' + locale.slice(locale.lastIndexOf('[', at), locale.indexOf(']', at) + 1) + ')');
+  assert.equal(columns.length, 10);
+  assert.equal(columns[0], '当前范围：全队已完成 {0}／{1}');
+  for (const column of columns) {
+    assert.match(column, /\{0\}/);
+    assert.match(column, /\{1\}/);
+  }
+});
