@@ -36,7 +36,8 @@ from coscreen import import_history  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import task_package_api  # noqa: E402
-from custom_backend.main import DATA_DIR, app  # noqa: E402
+from custom_backend import main as main_module  # noqa: E402
+from custom_backend.main import COLLABORATION_STORE_CORRUPT_MESSAGE, DATA_DIR, app  # noqa: E402
 
 OWNER = "alice@example.test"          # slug: aliceexample.test
 OWNER_SLUG = "aliceexample.test"
@@ -404,6 +405,64 @@ class ReadTimeHealOfSlugKeyedHistory(_PackageHistoryBase):
         # 成员读过了，行仍是旧键；只有属主本人来读才改回。
         self.assertEqual(self.history_rows(task_id), [(task_id, OWNER_SLUG)])
         self.assert_history_readable(OWNER, task_id, import_id)
+
+
+class HealOnlyAfterAuthorization(_PackageHistoryBase):
+    """自愈只在参与者鉴权确认通过之后才写。"""
+
+    def slug_keyed_package(self) -> tuple[bytes, str]:
+        """A 的旧式包：历史行键与登记名都是 A 的 slug（旧版恢复留下的样子）。"""
+        task_id = self.create_task(OWNER, self._testMethodName)
+        import_id = self.import_ris(OWNER, task_id)
+        restored = self.restore(OWNER, self.export(OWNER, task_id))["task_id"]
+        task_dir = self.task_dir(restored)
+        with closing(sqlite3.connect(str(task_dir / "import_history.sqlite3"))) as conn, conn:
+            conn.execute("UPDATE imports SET screener=?", (OWNER_SLUG,))
+        payload = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+        payload["screeners"] = [OWNER_SLUG]
+        (task_dir / "task.json").write_bytes(
+            (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        return self.export(OWNER, restored), import_id
+
+    def setUp(self):
+        package, self.import_id = self.slug_keyed_package()
+        # 另一个账号恢复了 A 的包：历史行键仍是 A 的 slug，而 A 不是这个任务的参与者
+        # （任务目录里带着 A 的成员库文件）。
+        self.task_id = self.restore(OTHER, package)["task_id"]
+        self.base = f"/api/tasks/{self.task_id}/import-history"
+        self.assertEqual(self.history_rows(self.task_id), [(self.task_id, OWNER_SLUG)])
+
+    def corrupt_collaboration_store(self) -> None:
+        store = self.task_dir(self.task_id) / "collaboration.db"
+        for suffix in ("-wal", "-shm"):
+            Path(str(store) + suffix).unlink(missing_ok=True)
+        store.write_bytes(b"this is not a sqlite database at all")
+
+    def test_non_participant_is_refused_before_any_heal(self):
+        listed = self.client.get(self.base, headers=self.auth(OWNER))
+        self.assertEqual(listed.status_code, 403, listed.text)
+        downloaded = self.client.get(f"{self.base}/{self.import_id}/files/0", headers=self.auth(OWNER))
+        self.assertEqual(downloaded.status_code, 403, downloaded.text[:200])
+        self.assertEqual(self.history_rows(self.task_id), [(self.task_id, OWNER_SLUG)])
+
+    def test_no_heal_while_participation_cannot_be_verified(self):
+        # desktop 模式下协作库损坏：请求闸按「可能参与者」放行读取，但此时核验不了
+        # 身份——读取照旧走各自的降级口径（损坏指引），自愈一行都不能写。
+        self.corrupt_collaboration_store()
+        repair_guidance = {"detail": COLLABORATION_STORE_CORRUPT_MESSAGE}
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_MODE": "desktop"}):
+            info = tasks_mod.find_task(self.task_id, DATA_DIR)
+            self.assertTrue(main_module._probable_task_participant(info, self.accounts[OWNER]))
+            listed = self.client.get(self.base, headers=self.auth(OWNER))
+            downloaded = self.client.get(
+                f"{self.base}/{self.import_id}/files/0", headers=self.auth(OWNER))
+            owner_listed = self.client.get(self.base, headers=self.auth(OTHER))
+            owner_downloaded = self.client.get(
+                f"{self.base}/{self.import_id}/files/0", headers=self.auth(OTHER))
+        for response in (listed, downloaded, owner_listed, owner_downloaded):
+            self.assertEqual(response.status_code, 409, response.text[:200])
+            self.assertEqual(response.json(), repair_guidance)
+        self.assertEqual(self.history_rows(self.task_id), [(self.task_id, OWNER_SLUG)])
 
 
 if __name__ == "__main__":

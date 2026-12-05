@@ -5179,9 +5179,26 @@ def export_title_duplicate_reviews(
 
 
 def _heal_import_history_owner(info: tasks_mod.TaskInfo, user: dict) -> None:
-    """读取导入历史前的幂等自愈：旧版任务包恢复把属主的历史键写成了库文件 slug。"""
-    from custom_backend import task_package_api
-    task_package_api.heal_import_history_owner(info, user)
+    """读取导入历史前的幂等自愈：先确认请求者是该任务的属主或参与者，再写。
+
+    旧版任务包恢复把属主的历史键写成了库文件 slug。``require_user`` 已按
+    同一判据拦过非参与者，这里在写之前再确认一次：协作库损坏或暂不可读时，
+    desktop 模式的请求闸会按「可能参与者」放行读取，但那时核验不了身份，
+    自愈一行都不写，读取照旧走各自的口径。普通用户名的历史键不会被改坏，
+    没有历史库的任务也无从改起，这两类直接跳过。
+    """
+    if tasks_mod.slugify_screener(user["username"]) == user["username"]:
+        return
+    if not (info.dir / "import_history.sqlite3").is_file():
+        return
+    try:
+        participant = _task_visible_to(info, user)
+    except collaboration_mod.OwnerUnavailableError:
+        # 含协作库永久损坏（CollaborationStoreCorruptError 是它的子类）。
+        participant = False
+    if participant:
+        from custom_backend import task_package_api
+        task_package_api.heal_import_history_owner(info, user)
 
 
 @app.get("/api/tasks/{task_id}/import-history")
