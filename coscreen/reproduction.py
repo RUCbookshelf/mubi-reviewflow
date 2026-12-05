@@ -1333,6 +1333,25 @@ i2_percent <- if (q_value > 0) max(0, (q_value - q_df) / q_value) * 100 else 0
 
 tau2 <- if (is.null(fit$tau2) || is.na(fit$tau2)) 0 else as.numeric(fit$tau2)
 tau2_method <- "metafor"
+if (model_code == "DL") {
+  # DerSimonian-Laird as declared in specification.json and as ReviewFlow computes
+  # it: c = W - sum(w^2) / W unless that difference lies within sqrt(eps) * W of
+  # zero. Beyond that point subtracting nearly equal numbers dominates (and so
+  # does the trace of metafor's projection matrix, whose tau2 drifts with it while
+  # it only warns); the share of the largest weight, 1 - w_i / W, is then the sum
+  # of the other weights over W, formed from those weights directly. metafor's own
+  # estimate stays in the reference column of r_results.csv.
+  w_total <- sum(w_fixed)
+  c_value <- w_total - sum(w_fixed * w_fixed) / w_total
+  if (!is.finite(c_value) || c_value <= w_total * sqrt(.Machine$double.eps)) {
+    largest <- which.max(w_fixed)
+    other <- w_fixed[-largest]
+    c_value <- (w_fixed[largest] / w_total) * sum(other)
+    c_value <- c_value + sum(other * (1 - other / w_total))
+  }
+  tau2 <- if (c_value > 0) max(0, (q_value - df) / c_value) else 0
+  tau2_method <- "reviewflow_dl_closed_form"
+}
 if (model_code == "PM") {
   pm_equation <- function(value) {
     weights <- 1 / (vi + value)
@@ -1485,7 +1504,8 @@ add_row("hksj_scale", hksj_scale, "reviewflow_hksj_scale", NA_real_, "",
         "sqrt(max(1,s2)); NA when the interval rule is not HKSJ")
 add_row("pi_spread", pi_spread, pi_method, NA_real_, "",
         "half-width of the prediction interval (uses se_used)")
-add_row("tau2", tau2, tau2_method, as.numeric(fit$tau2), "metafor", "")
+add_row("tau2", tau2, tau2_method, as.numeric(fit$tau2), "metafor",
+        "reference: metafor's own estimate; DL uses the projection-matrix trace, which drifts")
 add_row("q", q_value, "reviewflow_fixed_Q", as.numeric(fit$QE), "metafor_QE", "")
 add_row("q_df", q_df, "k_minus_1", as.numeric(fit$k) - 1, "k_minus_1", "")
 add_row("q_p", q_p, "reviewflow_chi2_sf", as.numeric(fit$QEp), "metafor_QEp", "")
@@ -2192,6 +2212,8 @@ def _readme(plan: dict, file_entries: list[dict]) -> bytes:
         "| ReviewFlow rule | R expression |",
         "|---|---|",
         "| Pooling | inverse-variance weights |",
+        "| tau-squared | DL: max(0,(Q-df)/c) computed in the script; PM: root of the "
+        "Paule-Mandel equation; REML: metafor |",
         "| Heterogeneity | fixed inverse-variance Q: max(0,(Q-df)/Q)*100 |",
         "| Normal interval | 1.96 for fixed/DL/PM, qnorm(0.975) for REML |",
         "| HKSJ | se*sqrt(max(1,s2)) with t(df=k-1); "
