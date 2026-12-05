@@ -5167,9 +5167,13 @@ def export_title_duplicate_reviews(
         "keeper_key", "zotero_key",
         "imported_in_batch", "source_file", "title", "authors", "year", "journal",
         "volume", "issue", "pages", "doi", "original_record_json",
+        # Member-level outcome: partial merges keep no group-level keeper_key.
+        "member_role", "review_keeper", "merged_into_key",
     ])
     for group in groups:
+        outcomes = db_mod.title_duplicate_member_roles(group)
         for member in group["members"]:
+            role, merged_into = outcomes.get(member["zotero_key"], ("unreviewed", ""))
             # MM-05：公式注入防护（同仓其余 5 处 CSV 导出同款）——以 =/+/-/@/
             # Tab/CR 开头的字符串单元格补 ' 前缀；csv 引号转义不阻止 Excel
             # 解引号后按公式求值，跨用户场景（成员导入落属主库、属主导出）
@@ -5182,6 +5186,7 @@ def export_title_duplicate_reviews(
                 member["authors"], member["year"], member["journal"],
                 member["volume"], member["issue"], member["pages"], member["doi"],
                 json.dumps(member["raw"], ensure_ascii=False),
+                role, member.get("review_keeper", ""), merged_into,
             ]
             writer.writerow([
                 ("'" + value if isinstance(value, str)

@@ -7,6 +7,10 @@
  /* r10-U2（F34）：撤销窗口是否已被本次启用关闭——只在「本会话真的启用过」
     之后为真，用来区分「本来就没有可撤销操作」与「启用把窗口关掉了」。 */
  let undoClosedByActivation=false;
+ /* The newest task-level review step exists but no longer meets the undo
+    precondition (its records changed afterwards); kept apart from "nothing
+    to undo" so the toolbar can name the reason. */
+ let legacyUndoBlocked=false;
  let indicatorFrame=0,indicatorObserver=null;
  /* r14：列表视图缓存——每次 I.list 成功取回的批次数组与分页信息。语言切换时
     列表必须用**已有数据**重渲染（批次统计行的单位词是渲染时译好再拼进 T()
@@ -216,7 +220,7 @@
    否则会显示 complete 0/0 与“此分类暂无记录”（评审修正）。 */const cachedCount=cached?cached.records.length+cached.groups.length+cached.legacy.length:0;const cachedUsable=cached&&cachedCount>0;loadState=cachedUsable?{phase:'complete',loaded:cachedCount,total:cachedCount}:{phase:'initial',loaded:0,total:null};host.setAttribute('aria-busy','true');if(!preserve)host.replaceChildren(loadingStatus(),ImportReviewLoading.skeleton());
   const base=batchId?taskApi()+'/import-batches/'+encodeURIComponent(batchId):null,specs=[...(batchId?[{path:base+'?view=all',key:'records',priority:preserve?Math.max(0,priority.records):0},{path:base+'/candidates?view=all',key:'candidates',priority:preserve?Math.max(0,priority.candidates):0}]:[]),{path:taskApi()+'/title-duplicate-reviews'+scrQ()+(scrQ()?'&':'?')+'view=all',key:'groups',priority:preserve?Math.max(0,priority.groups):0}];let first=true,reported=false;
   loader=ImportReviewLoading.create(specs,valid,state=>{if(!valid())return;/* 高5（F31）：缓存确有数据时压住 initial/background 的可见状态切换
-   （静默合并），failed 与 complete 照常透传；空缓存不压（见 cachedUsable）。 */loadState=cachedUsable&&['initial','background'].includes(state.phase)?loadState:state;const source=state.feeds.find(f=>f.key==='records'),candidates=state.feeds.find(f=>f.key==='candidates'),prior=state.feeds.find(f=>f.key==='groups');records=overlays.merge('records',source?.result?source.all:(cached?.records||[]));groups=overlays.merge('candidates',candidates?.result?candidates.all:(cached?.groups||[]));legacy=overlays.merge('legacy',prior?.result?prior.all.map(g=>({...g,legacy:true})):(cached?.legacy||[]));legacyUndo=savedLegacyUndo??(prior?.result?!!prior.result.undo_available:!!cached?.legacyUndo);batch=source?.result||cached?.batch||{can_manage:!batchId&&!!W.settings()?.can_manage,review_counts:{},undo:{available:false}};if(state.phase==='failed'){loadState={...state,loaded:records.length+groups.length+legacy.length,total:state.total??(cached?cached.records.length+cached.groups.length+cached.legacy.length:null)};}if(savedBatch)batch={...batch,...savedBatch};reviewVersion=Math.max(reviewVersion,Number(batch.policy_version)||0);W.acceptImportVersion(reviewVersion,scope);U.importPolicy(batch);legacyUndo=legacyUndo&&batch.legacy_undo_allowed!==false;
+   （静默合并），failed 与 complete 照常透传；空缓存不压（见 cachedUsable）。 */loadState=cachedUsable&&['initial','background'].includes(state.phase)?loadState:state;const source=state.feeds.find(f=>f.key==='records'),candidates=state.feeds.find(f=>f.key==='candidates'),prior=state.feeds.find(f=>f.key==='groups');records=overlays.merge('records',source?.result?source.all:(cached?.records||[]));groups=overlays.merge('candidates',candidates?.result?candidates.all:(cached?.groups||[]));legacy=overlays.merge('legacy',prior?.result?prior.all.map(g=>({...g,legacy:true})):(cached?.legacy||[]));legacyUndo=prior?.result?!!prior.result.undo_available:(savedLegacyUndo??!!cached?.legacyUndo);batch=source?.result||cached?.batch||{can_manage:!batchId&&!!W.settings()?.can_manage,review_counts:{},undo:{available:false}};if(state.phase==='failed'){loadState={...state,loaded:records.length+groups.length+legacy.length,total:state.total??(cached?cached.records.length+cached.groups.length+cached.legacy.length:null)};}if(savedBatch)batch={...batch,...savedBatch};reviewVersion=Math.max(reviewVersion,Number(batch.policy_version)||0);W.acceptImportVersion(reviewVersion,scope);U.importPolicy(batch);legacyUndo=legacyUndo&&batch.legacy_undo_allowed!==false;
    if(!reported&&source?.result){reported=true;const original=reports.get(batchId)||{},report={...original,...batch,source_files:batch.files,files:original.files};I.remember(report);renderImportReport(report);}
    if(busy){host.querySelector('.load-state')?.replaceWith(loadingStatus());return;}const location=first?old:view(),focused=document.activeElement;if(host.querySelector('dialog[open]')){host.querySelector('.load-state')?.replaceWith(loadingStatus());}else{render(!first||preserve);position(location,true);}if(!first){const focusTarget=focused?.isConnected?focused:focused?.id?document.getElementById(focused.id):null;if(focusTarget&&focusTarget!==document.body)focusTarget.focus({preventScroll:true});}host.removeAttribute('aria-busy');first=false;
   });const current=loader;
@@ -228,7 +232,10 @@
   const total=groups.length+legacy.length+records.filter(r=>r.metadata).length,done=groups.filter(g=>['duplicate','not_duplicate'].includes(g.status)).length+legacy.filter(g=>['duplicate','not_duplicate'].includes(g.status)).length+records.filter(r=>r.metadata&&r.metadata.action&&r.metadata.action!=='pending').length;
   /* r10-U2（导入12项 #7-A+B）：主进度只显示用户要做的事——「待你处理：N 项」
    （后端 review_counts.needs_review 与 /attention 同源），其余数字收进 title；
-   完成度按「已核验/需要核验」保留在副行。 */const meta=n('div',null,{class:'compact-files'}),/* 状态行可换行：320px 窄屏 + 长语种下「待你处理 N 项」不得把来源文件/帮助挤出视口。 */progress=n('div',null,{class:'compact-progress',style:'min-width:0;flex-wrap:wrap;white-space:normal'}),needs=Number(batch?.review_counts?.needs_review??records.filter(r=>['duplicate','metadata','dependency','waiting'].includes(M.reason(r))).length);progress.append(n('span','Needs your review'),l('b',needs+' '+T('items')),n('span',total?done+' / '+total:loadState?.phase==='complete'?T('No review needed'):'—'));progress.title=T('Needs your review: {0}. Reviewed: {1} of {2}.',needs,done,total);meta.append(progress);
+   完成度按「已核验/需要核验」保留在副行。 */const meta=n('div',null,{class:'compact-files'}),/* 状态行可换行：320px 窄屏 + 长语种下「待你处理 N 项」不得把来源文件/帮助挤出视口。 */progress=n('div',null,{class:'compact-progress',style:'min-width:0;flex-wrap:wrap;white-space:normal'}),needs=Number(batch?.review_counts?.needs_review??records.filter(r=>['duplicate','metadata','dependency','waiting'].includes(M.reason(r))).length);const pendingTaskGroups=legacy.filter(group=>!isDecidedDuplicate(group)).length;progress.append(n('span','Needs your review'),l('b',needs+' '+T('items')),n('span',total?done+' / '+total:loadState?.phase==='complete'?T('No review needed'):'—'));
+  /* Task-level groups live outside the open batch, so they are neither part
+     of needs_review nor shared with it: same count and unit as their tab. */
+  if(pendingTaskGroups)progress.append(l('span',' · '),n('span','Task-level duplicate checks (outside this batch)'),l('b',pendingTaskGroups+' '+T('groups')));progress.title=T('Needs your review: {0}. Reviewed: {1} of {2}.',needs,done,total)+(pendingTaskGroups?' '+T('Task-level duplicate checks (outside this batch)')+': '+pendingTaskGroups+'.':'');meta.append(progress);
   const sources=n('details',null,{class:'sources-detail'}),sourceHead=n('summary');sourceHead.append(l('span',T('Source files')+' · '+(batch.files||[]).length),icon('chevron'));const sourceList=n('div');for(const file of batch.files||[])sourceList.append(l('span',file.filename||file.name,{class:'file'}));sources.append(sourceHead,sourceList);meta.append(sources);const explain=b('Help',helpDialog);explain.prepend(icon('info'));meta.append(explain);
   const toolbar=n('div',null,{class:'compact-tools'}),undo=write('Undo last review',I.undo,!(batch.undo?.available||legacyUndo));undo.classList.add('undo');undo.prepend(icon('undo'));undo.title=navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z';const bulk=write('Confirm eligible duplicates',()=>bulkDialog('candidate'),!groups.some(group=>group.bulk_eligible===true)),keep=write('Keep existing information in bulk',()=>bulkDialog('metadata'),!records.some(r=>r.metadata&&r.metadata.action==null));toolbar.append(bulk,keep,undo);
   host.replaceChildren(selector,meta,toolbar,n('p',null,{class:'status-message',role:'status','aria-live':'polite'}));host.querySelector('.status-message').textContent=errorMessage;
@@ -249,7 +256,7 @@
   const space=n('div',null,{class:'review-space',id:'wf-import-attention',role:'tabpanel','aria-labelledby':'wf-review-tab-'+tab}),side=n('aside',null,{class:'queue-side'}),label=n('div',null,{class:'queue-label'}),queue=n('div',null,{class:'queue'});label.append(n('span','Review queue'),l('span',visible.length));side.append(label,queue);if(taskDuplicates){space.setAttribute('data-legacy-scope','true');host.append(taskDuplicateFilter());}{/* r10-U2（导入12项 #10-A）：'稍后处理' 栏按「我暂缓的 / 等待关联记录」分组，
    组头常显并给出该组该做什么；其它页签保持单一队列。 */let seenGroup='';for(const item of visible.slice(page*20,page*20+20)){if(tab==='later'){const group=laterGroup(item);if(group!==seenGroup){seenGroup=group;const head=n('div',null,{class:'queue-group-label','data-later-group':group,style:'display:flex;justify-content:space-between;gap:6px;margin:2px 0 0;padding:4px 2px;font-size:11px;font-weight:600;color:var(--muted);border-top:1px solid var(--border)'}),count=visible.filter(entry=>laterGroup(entry)===group).length;head.append(n('span',LATER_GROUP_LABEL[group]),l('span',count));queue.append(head);}}const key=id(item),aiBadge=AI?.badge(active,item),rowSignature=JSON.stringify([item,tab,busy,RFLang.get(),category(item),scopeBadge(item),aiBadge?.outerHTML]),cached=queueCache.get(key);if(cached?.signature===rowSignature){cached.button.classList.toggle('active',key===selected);cached.button.setAttribute('aria-current',String(key===selected));queue.append(cached.button);continue;}const button=b('',()=>{const old=view();selected=key;dirty=false;render();position(old);},'queue-item'+(key===selected?' active':''));queueCache.set(key,{signature:rowSignature,button});button.disabled=busy;button.id='wf-queue-'+encodeURIComponent(key);button.setAttribute('aria-current',String(key===selected));/* 高4（评审修正）：队列项同款状态徽标（仅已完成分类），与阅读卡同一 completionBadge，语义一致。 */if(category(item)==='completed'){const state=completionBadge(item);button.append(n('span',state,{class:'badge'+(state==='已核验待启用'?' amber':'')}));}/* r10-U2（F30）：稍后处理栏的两个来源徽标（依赖阻塞/仅本浏览器）。 */{const scope=scopeBadge(item);if(scope)button.append(n('span',scope,{class:'badge amber'}));}button.append(l('span',title(item),{class:'qtitle'}));if(aiBadge)button.append(aiBadge);queue.append(button);}}if(visible.length>20){const prev=b('Previous page',()=>{page--;selected=null;render();}),next=b('Next page',()=>{page++;selected=null;render();});prev.disabled=page===0;next.disabled=(page+1)*20>=visible.length;side.append(prev,next);}const main=n('div',null,{class:'main-panel'}),item=visible.find(item=>id(item)===selected);main.append(item?(held?.key===selected&&held.tab===tab&&held.card?.dataset.reviewFingerprint===JSON.stringify(item)?held.card:reader(item)):empty());const mobileNav=n('div',null,{class:'record-nav'}),pick=n('select',null,{'aria-label':T('Choose a review record')});for(const [index,r] of (compactViewport.matches?visible:[]).entries())pick.append(l('option',(index+1)+'/'+visible.length+' · '+title(r),{value:id(r)}));pick.value=selected||'';pick.disabled=busy||!visible.length;pick.onchange=()=>{const old=view();selected=pick.value;dirty=false;render();position(old);};const at=visible.findIndex(r=>id(r)===selected),step=delta=>{const old=view();selected=id(visible[at+delta]);dirty=false;render();position(old);},prev=b('',()=>step(-1)),next=b('',()=>step(1));prev.append(icon('chevron'));prev.classList.add('previous');prev.setAttribute('aria-label',T('Previous record'));next.append(icon('chevron'));next.setAttribute('aria-label',T('Next record'));prev.disabled=busy||at<=0;next.disabled=busy||at<0||at>=visible.length-1;mobileNav.append(prev,pick,next);space.append(side,mobileNav,main);host.append(space);/* r10-U2（F34）：撤销按钮禁用时按原因给 title——启用后核验窗口关闭
    （本地记录的启用事实或服务端已无可用撤销）/ 本次尚无保存 / 无管理权；
-   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],input[type=checkbox][data-import-field],select[data-import-field],textarea[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
+   可撤销时退回原快捷键提示。 */{const undoReason=!batch.can_manage?'Only the task owner can undo import review':!(batch.undo?.available||legacyUndo)?(legacyUndoBlocked?'Records in your last review changed afterwards, so that step can no longer be undone.':undoClosedByActivation?'Adding records to the task closed the undo window; earlier reviews can no longer be undone':'Nothing to undo yet'):'Undo ends when you add records to the task, save another review, or someone else changes the data.';undo.title=T((navigator.platform.includes('Mac')?'⌘ Z':'Ctrl Z')+' · ')+T(undoReason);}if(held?.card===main.firstElementChild){for(const button of main.querySelectorAll('[data-import-mutation]'))button.disabled=busy||!batch.can_manage||(button.dataset.importActivation?!ImportReviewUpdates.canActivate(batch,busy):button.dataset.importBlocked==='true');for(const radio of main.querySelectorAll('input[type=radio][data-import-blocked],input[type=checkbox][data-import-field],select[data-import-field],textarea[data-import-field]'))radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';}const bar=n('div',null,{class:'footer-bar',id:'wf-import-activation'}),help=n('div');/* r10-U2（导入12项 #2 文案级）：把抽象动作名讲清——「加入任务/补充来源」而
    不是「启用（过滤）」；副标题明确它不作出纳入决定、不改变筛选结果。 */
  help.append(n('b','Add reviewed records to the task'),n('p','Adds resolved records or source links. This is not an inclusion decision; unresolved candidates and information differences stay staged.'));const activate=write(ADD_TO_TASK,confirmActivation,!active||!ImportReviewUpdates.canActivate(batch,busy));activate.classList.add('primary');activate.append(l('span',' ('+readyCount()+')'));bar.append(help,activate);host.append(bar);const controls=n('div',null,{class:'report-actions'});controls.append(b('All batches',I.list),b('Export provenance CSV',I.exportCurrent),b('Refresh',()=>I.open(active,true)));host.append(controls);const shown=new Set(visible.slice(page*20,page*20+20).map(id));for(const key of queueCache.keys())if(!shown.has(key))queueCache.delete(key);for(const control of controls.querySelectorAll('button'))control.disabled=busy;if(!batch.can_manage)host.querySelector('.status-message').textContent=T('The task owner reviews metadata and activates records.');
    if(batch.hold_for_replacement)help.replaceChildren(n('p','import_correction.held_for_replacement'));
@@ -288,6 +295,38 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
      (allowed.some(member=>memberId(member)===suggested)?suggested:memberId(allowed[0]||{}));
  }
  const memberTitle=member=>member?.article?.title||member?.record?.article?.title||member?.title||member?.ref_id||'—';
+ /* A translated sentence with parameters (the node helpers only take a key). */
+ function text(key,...args){const node=n('span',key);node.textContent=T(key,...args);return node;}
+ /* Decided task-level groups carry their outcome per member. A partial merge
+    stores the retained record on each merged member only, so the group-level
+    keeper_key cannot tell which records were merged into which. Same roles as
+    the CSV export: keeper, merged, standalone (finished review) or unreviewed. */
+ function memberOutcomes(item){
+   const members=item.members||[],keepers=new Map();
+   for(const member of members)if(member.review_keeper)keepers.set(memberId(member),member.review_keeper);
+   if(item.status==='duplicate'&&item.keeper_key)for(const member of members)if(memberId(member)!==item.keeper_key)keepers.set(memberId(member),item.keeper_key);
+   const retained=new Set(keepers.values()),decided=['duplicate','not_duplicate'].includes(item.status);
+   return new Map(members.map(member=>{const key=memberId(member),target=keepers.get(key)||'';return [key,target&&target!==key?{role:'merged',into:target}:retained.has(key)?{role:'keeper'}:{role:decided?'standalone':'unreviewed'}];}));
+ }
+ function memberOutcome(outcome,item){
+   const box=n('p',null,{class:'member-outcome'});
+   if(!outcome||outcome.role==='unreviewed')return box;
+   const label=n('span',null,{class:'badge'});
+   if(outcome.role==='merged')label.textContent=T('Merged into record #{0}',item.members.findIndex(member=>memberId(member)===outcome.into)+1);
+   else label.textContent=T(outcome.role==='keeper'?'Retained record':'Kept separately');
+   box.append(label);
+   return box;
+ }
+ /* What the viewer can already read for these records through their own
+    screening and coding endpoints. The merge confirmation names the saved work
+    that stays on each record; when the reads fail it keeps the general note. */
+ async function savedWorkFor(members){
+   const results=await Promise.allSettled([api(taskApi()+'/decisions'+scrQ()),...members.map(member=>api(taskApi()+'/coding/values/'+encodeURIComponent(memberId(member))+scrQ()))]);
+   if(results.some(result=>result.status!=='fulfilled'))return null;
+   const decisions=results[0].value?.decisions,coding=results.slice(1).map(result=>result.value?.values);
+   if(!Array.isArray(decisions)||coding.some(values=>!values||typeof values!=='object'))return null;
+   return members.map((member,index)=>({member,saved:decisions.some(row=>row.zotero_key===memberId(member))||Object.keys(coding[index]).length>0}));
+ }
  const keeperFields=member=>member?.ref_type==='active'?{keeper_key:member.ref_id}:{keeper_record_id:member.ref_id};
  function keeperCaption(item,keeper){
    const member=item.members.find(row=>memberId(row)===keeper);
@@ -317,19 +356,32 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
    const merge=write('Merge selected duplicates',()=>{
      const chosen=members.filter(member=>selection.selected.has(memberId(member)));
      const dialog=n('dialog',null,{'aria-label':T('Merge selected duplicates')});
-     const list=n('ul');
+     const list=n('ul'),items=new Map();
      for(const member of chosen){
-       list.append(l('li',caption(member)+(memberId(member)===selection.keeper?' · '+T('Retained record'):'')));
+       const row=l('li',caption(member)+(memberId(member)===selection.keeper?' · '+T('Retained record'):''));
+       items.set(memberId(member),row);list.append(row);
      }
+     /* A task-level merge links records; it does not move saved decisions,
+        coding values or notes to the retained record. Say so before the user
+        commits, and name the records of this selection that hold such work. */
+     const note=n('p','Merging links the selected records to the retained record. Saved screening decisions, coding values and notes are not moved: they stay on the record they were saved for, and merged records leave the screening and coding queues. To see that work again, undo this merge or reopen the review.');
+     const saveNoteForRow=row=>{const item=items.get(memberId(row.member));if(!item||!row.saved)return;const note=n('div','Saved screening decisions, coding values or notes on record #{0} stay on that record.');note.textContent=T('Saved screening decisions, coding values or notes on record #{0} stay on that record.',members.indexOf(row.member)+1);item.append(note);};
      const submit=b('Merge selected duplicates',()=>{
        dialog.close();dialog.remove();
        mutate(item,{status:'merge_selected',keeper:selection.keeper,member_keys:[...selection.selected]});
      });
      const cancel=b('Cancel',()=>dialog.close());
      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-     dialog.append(n('h3','Merge selected duplicates'),list,submit,cancel);
+     dialog.append(n('h3','Merge selected duplicates'),list,note,submit,cancel);
      host.append(dialog);dialog.showModal();cancel.focus();
+     void savedWorkFor(chosen).then(rows=>{if(!dialog.isConnected||!rows)return;rows.forEach(saveNoteForRow);}).catch(()=>{});
    },true);
+   /* The two primary actions explain themselves in the card, not only on
+      hover: the text is visible, referenced by aria-describedby and mirrored
+      in title. The explanations follow the real enabling conditions. */
+   const mergeHelp=n('p',null,{id:'wf-dup-merge-help'}),keepHelp=n('p',null,{id:'wf-dup-keep-help'});
+   keepHelp.textContent=T('Keeps every record separate and finishes this review. Available without selecting any record.');
+   merge.setAttribute('aria-describedby',mergeHelp.id);
    function update(){
      keeper.replaceChildren(n('option','import.review.select_keeper',{value:''}));
      for(const member of members.filter(member=>selection.selected.has(memberId(member)))){
@@ -343,6 +395,9 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
      keeper.dataset.importBlocked=String(selection.selected.size<2);
      merge.dataset.importBlocked=String(!selection.keeper||selection.selected.size<2);
      merge.disabled=busy||!batch.can_manage||merge.dataset.importBlocked==='true';
+     merge.title=mergeHelp.textContent=selection.selected.size<2
+       ?T(selection.selected.size?'Select one more record, then choose the record to retain.':'Select at least two records to merge them into one retained record.')
+       :T(selection.keeper?'Merges the selected records into the retained record. Saved screening decisions, coding values and notes stay on the record they were saved for.':'Choose the primary record to keep after merging.');
    }
    keeper.onchange=()=>{selection.keeper=keeper.value;fieldEdits.set(key,selection);dirty=true;update();};
    for(const member of members){
@@ -363,8 +418,10 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
      compare.append(recordCard(member,control));
    }
    body.append(n('p','Select only the records for the same publication',{class:'hint'}),compare,label);
-   actions.append(merge,write(members.some(member=>member.review_keeper)?'Finish review and keep remaining records':'Not duplicates — keep all',()=>mutate(item,{status:'not_duplicate'})));
-   help.hidden=true;
+   const keepAll=write(members.some(member=>member.review_keeper)?'Finish review and keep remaining records':'Not duplicates — keep all',()=>mutate(item,{status:'not_duplicate'}));
+   keepAll.title=keepHelp.textContent;keepAll.setAttribute('aria-describedby',keepHelp.id);
+   actions.append(merge,keepAll);
+   help.hidden=false;help.append(mergeHelp,keepHelp);
    update();
  }
  function candidateReader(item,body,actions,help){
@@ -401,8 +458,11 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        if(controls)conflictTools.append(controls);
      }
    }
+   const outcomes=item.legacy&&final?memberOutcomes(item):null;
    for(const member of members){
-     const value=memberId(member),choice=n('label'),radio=n('input',null,{type:'radio',name:'keeper-'+item.review_id,value});
+     const value=memberId(member);
+     if(outcomes){compare.append(recordCard(member,memberOutcome(outcomes.get(value),item),true,identity));continue;}
+     const choice=n('label'),radio=n('input',null,{type:'radio',name:'keeper-'+item.review_id,value});
      radio.checked=keeper===value;
      radio.dataset.importBlocked=String(final||(!item.legacy&&activeMembers.length>0&&member.ref_type!=='active'));
      radio.disabled=busy||!batch.can_manage||radio.dataset.importBlocked==='true';
@@ -439,6 +499,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        ? (item.status==='duplicate'?'import.identity.same_saved':'import.identity.separate_saved')
        : (item.status==='duplicate'?'Duplicate confirmed':'Not duplicates');
      body.append(n('p',item.legacy&&members.some(member=>member.review_keeper)?'Selected duplicate merges saved':result));
+     if(outcomes){const merged=[...outcomes.values()].filter(outcome=>outcome.role==='merged').length;if(merged)body.append(text('{0} records merged into retained records',merged));}
      if(item.legacy)actions.append(write('Reopen duplicate review',()=>{
        if(window.confirm(T('Reopen this review and restore records merged by it?')))mutate(item,{status:'reopen'});
      }));
@@ -636,8 +697,26 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
          selected=next?id(next):null;
          page=next?Math.floor(remaining.indexOf(next)/20):0;
        }
-       legacyUndo=result.undo_available===true;savedLegacyUndo=legacyUndo;if(batch)batch.undo={available:false};
+       legacyUndo=result.undo_available===true;savedLegacyUndo=legacyUndo;if(legacyUndo)legacyUndoBlocked=false;if(batch)batch.undo={available:false};
+       void refreshReport();
      }
+   });
+ }
+ /* The report of the open batch is rendered when the batch is opened. A
+    task-level review changes its screening total without reopening it, so the
+    summary is read again; a response for another task, screener or batch is
+    ignored, and a failed read leaves the last report with a retry. */
+ function refreshReport(){
+   const scope=W.scope(),batchId=active;
+   if(!batchId)return Promise.resolve();
+   return api(taskApi()+'/import-batches/'+encodeURIComponent(batchId)+'?view=all').then(summary=>{
+     if(scope!==W.scope()||batchId!==active)return;
+     const original=reports.get(batchId)||{},report={...original,...summary,source_files:summary.files,files:original.files};
+     I.remember(report);renderImportReport(report);
+   }).catch(()=>{
+     if(scope!==W.scope()||batchId!==active)return;
+     const hint=document.getElementById('repHint');
+     if(hint)hint.replaceChildren(n('span','The import report was not refreshed.'),b('Retry / refresh',()=>refreshReport()));
    });
  }
  function bulkDialog(kind){
@@ -716,9 +795,18 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        视图状态，从缺口续拉到 complete；不依赖 batchId===active/loadState.phase
        ——激活期间可能已有新的 I.open（Refresh/切批次），恢复的必须是当前
        loader，且 resume() 自带 valid() 守卫，无效即空转）。 */if(failed&&loader)void loader.resume();if(scope===W.scope()&&batchId===active){render();position(old);}}}
- I.undo=async()=>{if(busy||!batch?.can_manage)return;const useNew=batch.undo?.available,old=lastView||view();if(useNew){await saveRequest(taskApi()+'/import-batches/'+encodeURIComponent(active)+'/undo',{expected_policy_version:W.version()},()=>{tab=old.tab;selected=old.selected;page=old.page;defer(old.selected,false);});position(old,true);}else{const scope=W.scope(),batchId=active;busy=true;try{await api(taskApi()+'/title-duplicate-undo'+scrQ(),{method:'POST'});if(scope!==W.scope()||batchId!==active)return;tab=old.tab;selected=old.selected;page=old.page;defer(old.selected,false);await I.open(active,true);auxiliary();}finally{busy=false;if(scope===W.scope()&&batchId===active){render();position(old,true);}}}};
- document.addEventListener('keydown',e=>{if(S.page!=='import'||U.reviewHost.hidden||busy||window.RFModalActive?.()||document.querySelector('dialog[open],[role=dialog][aria-modal=true]')||!(batch?.undo?.available||legacyUndo)||!batch?.can_manage||e.repeat||e.isComposing||e.altKey||e.shiftKey||e.key.toLowerCase()!=='z'||!(e.ctrlKey||e.metaKey)||e.target.closest('input,textarea,select,[contenteditable]'))return;e.preventDefault();I.undo().catch(W.error);});
- document.addEventListener('reviewflow:workspace-changed',e=>{if(e.detail==='import'&&!host.children.length)I.list(false).catch(W.error);if(e.detail==='home')I.notice().catch(W.error);});
+ I.undo=async()=>{if(busy||!batch?.can_manage)return;const useNew=batch.undo?.available,old=lastView||view();if(useNew){await saveRequest(taskApi()+'/import-batches/'+encodeURIComponent(active)+'/undo',{expected_policy_version:W.version()},()=>{tab=old.tab;selected=old.selected;page=old.page;defer(old.selected,false);});position(old,true);}else{const scope=W.scope(),batchId=active;busy=true;try{await api(taskApi()+'/title-duplicate-undo'+scrQ(),{method:'POST'});if(scope!==W.scope()||batchId!==active)return;tab=old.tab;selected=old.selected;page=old.page;defer(old.selected,false);legacyUndoBlocked=false;await I.open(active,true);auxiliary();}catch(error){if(scope!==W.scope()||batchId!==active)return;/* The server refused the undo (409): the saved step no longer meets its precondition. Drop it and read the eligibility again instead of offering the same failing step. */if(error.status===409){savedLegacyUndo=false;legacyUndo=false;legacyUndoBlocked=true;errorMessage=W.errorText(error);await I.open(active,true);}W.error(error);}finally{busy=false;if(scope===W.scope()&&batchId===active){render();position(old,true);/* The batch was reopened while this undo was busy, so the loader skipped its
+       own rendering; clear its busy mark with the final render. */host.removeAttribute('aria-busy');}}}};
+ /* Undo eligibility is read again whenever the import page is shown again:
+    work saved on another page (a screening decision on a merged-group record)
+    can invalidate the newest task-level step. */
+ I.undoEligibility=async()=>{const scope=W.scope(),batchId=active;try{const result=await api(taskApi()+'/title-duplicate-reviews'+scrQ()+(scrQ()?'&':'?')+'limit=1&offset=0');if(scope!==W.scope()||batchId!==active||busy||!host.querySelector('.review-space')||host.querySelector('dialog[open]'))return;const available=result.undo_available===true;/* The status line names the reason too: the tooltip of a disabled button is out of reach for touch and keyboard. */if(savedLegacyUndo&&!available){if(!legacyUndoBlocked)errorMessage=T('Records in your last review changed afterwards, so that step can no longer be undone.');legacyUndoBlocked=true;}legacyUndo=available;savedLegacyUndo=available;render(true);}catch(_){/* the last read eligibility stays */}};
+ /* The import busy overlay keeps role=dialog and aria-modal=true in the DOM
+    while hidden, so a modal blocks the shortcut only when it is open or laid
+    out; keyboard handling follows the visible workspace, not the markup. */
+ function modalOpen(){return [...document.querySelectorAll('dialog[open],[role=dialog][aria-modal=true]')].some(node=>node.open===true||(!node.hidden&&node.getClientRects().length>0));}
+ document.addEventListener('keydown',e=>{if(S.page!=='import'||U.reviewHost.hidden||busy||window.RFModalActive?.()||modalOpen()||!(batch?.undo?.available||legacyUndo)||!batch?.can_manage||e.repeat||e.isComposing||e.altKey||e.shiftKey||e.key.toLowerCase()!=='z'||!(e.ctrlKey||e.metaKey)||e.target.closest('input,textarea,select,[contenteditable]'))return;e.preventDefault();I.undo().catch(W.error);});
+ document.addEventListener('reviewflow:workspace-changed',e=>{if(e.detail==='import'){if(!host.children.length)I.list(false).catch(W.error);else if(batch&&!listView)void I.undoEligibility();}if(e.detail==='home')I.notice().catch(W.error);});
  function refresh(eventVersion){if(eventVersion&&!ImportReviewUpdates.needsReload(reviewVersion,eventVersion))return;if(refreshing||busy||S.page!=='import'||!active||(loadState&&loadState.phase!=='complete'))return;if(dirty){const message=host.querySelector('.status-message');if(message)message.textContent=T('Import data changed. Refresh when ready; your selection is retained.');return;}const scope=W.scope(),batchId=active;refreshing=true;Promise.resolve(W.refresh('import',false)).then(()=>{if(scope===W.scope()&&batchId===active&&!busy&&ImportReviewUpdates.needsReload(reviewVersion,W.version()))return I.open(active,true);}).catch(W.error).finally(()=>refreshing=false);}
  document.addEventListener('reviewflow:workflow-changed',e=>{if(String(e.detail?.task_id)===String(S.task?.task_id)&&String(e.detail?.reason||'').startsWith('import-'))refresh(e.detail?.version);});
  document.addEventListener('reviewflow:correction-committed',event=>{
@@ -729,7 +817,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
   else if(listView)I.list(false);
  });
  document.addEventListener('reviewflow:language-changed',()=>{/* r14：列表视图（active===null；batch 可能是上一次打开的残留对象）用缓存数据重渲染——统计行单位词是渲染期翻译的，不重渲染就会「句子变了、records/groups 仍是旧语言」。详情视图沿用整页重渲染。 */if(listView){/* review67 L-35：列表请求失败时保留当前错误视图。 */if(listBatches){const old=view();renderList();position(old);}return;}if(batch){const old=view();render();position(old,true);}});
- document.addEventListener('reviewflow:task-context-changed',()=>{if(context===W.scope())return;context=W.scope();ticket++;deferredCache=null;renderSignature='';noticeSignature='';queueCache.clear();active=null;listView=false;listBatches=null;listTotal=0;listHasNext=false;batch=null;records=[];groups=[];legacy=[];legacyUndo=false;undoClosedByActivation=false;loader=null;loadState=null;overlays=ImportReviewUpdates.create();savedBatch=null;savedLegacyUndo=null;reviewVersion=0,refreshing=false;batchOptions=[];reports.clear();keepers.clear();fieldEdits.clear();mergeFeedback=null;AI?.reset();page=0;listPage=0;dirty=false;lastView=null;host.replaceChildren();host.removeAttribute('aria-busy');if(S.task){I.notice().catch(W.error);if(S.page==='import')I.list(false).catch(W.error);}});
+ document.addEventListener('reviewflow:task-context-changed',()=>{if(context===W.scope())return;context=W.scope();ticket++;deferredCache=null;renderSignature='';noticeSignature='';queueCache.clear();active=null;listView=false;listBatches=null;listTotal=0;listHasNext=false;batch=null;records=[];groups=[];legacy=[];legacyUndo=false;legacyUndoBlocked=false;undoClosedByActivation=false;loader=null;loadState=null;overlays=ImportReviewUpdates.create();savedBatch=null;savedLegacyUndo=null;reviewVersion=0,refreshing=false;batchOptions=[];reports.clear();keepers.clear();fieldEdits.clear();mergeFeedback=null;AI?.reset();page=0;listPage=0;dirty=false;lastView=null;host.replaceChildren();host.removeAttribute('aria-busy');if(S.task){I.notice().catch(W.error);if(S.page==='import')I.list(false).catch(W.error);}});
  compactViewport.addEventListener('change',()=>{if(batch&&!listView){const old=view();render(true);position(old,true);}});
  window.addEventListener('storage',event=>{if(event.key==='rf_import_deferred:'+W.scope()+':'+active){deferredCache=null;if(batch&&!listView)render(true);}});
  setInterval(()=>{if(!document.hidden)refresh();},30000);
