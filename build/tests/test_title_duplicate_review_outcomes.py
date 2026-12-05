@@ -7,12 +7,20 @@ Three behaviours that the review queue relies on:
   in the CSV export, which keeps its original columns.
 - Merging records leaves every saved decision, coding value and note on the
   record it was saved for; undoing the merge leaves them untouched as well.
+
+The workspace behaviours (undo shortcut, action explanations, pending summary)
+run in a real browser through ``test_title_duplicate_review_shortcut_browser.cjs``.
 """
 from __future__ import annotations
 
 import csv
 import io
+import os
+import pathlib
+import re
+import shutil
 import sqlite3
+import subprocess
 import unittest
 import uuid
 
@@ -21,6 +29,7 @@ import pytest
 from coscreen import db as db_mod
 from coscreen.models import Article
 
+REPO = pathlib.Path(__file__).resolve().parents[2]
 YEAR_LABELS = {"2019": "A1", "2020": "A2", "2021": "B1", "2022": "B2", "2023": "C1"}
 ORIGINAL_EXPORT_COLUMNS = [
     "review_id", "status", "decision_by", "updated_at", "normalized_title",
@@ -109,6 +118,27 @@ def test_blocked_latest_step_is_not_skipped_for_an_earlier_one(tmp_path):
         db_mod.undo_title_duplicate_review(path, "alice")
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM title_duplicate_undo WHERE undone=0").fetchone()[0] == 2
+
+
+def test_undo_reasons_are_registered_translations():
+    """Every reason offered for a disabled undo is a registered English key, so
+    it shows in the interface language instead of falling back to English."""
+    frontend = REPO / "custom_frontend"
+    workspace = (frontend / "unified_import_workspace.js").read_text(encoding="utf-8")
+    statement = re.search(r"const undoReason=(.*?);undo\.title=", workspace, re.S).group(1)
+    locale_text = "\n".join(p.read_text(encoding="utf-8") for p in frontend.glob("*locale*.js"))
+    reasons = re.findall(r"'([^']+)'", statement)
+    assert len(reasons) == 5, reasons
+    for reason in reasons:
+        assert f'"{reason}"' in locale_text, reason
+
+
+def test_task_level_undo_clears_the_busy_mark_of_the_reopened_batch():
+    """The batch is reopened while the undo is still busy, so the loader skips
+    its own closing render; the undo clears the busy mark with its final one."""
+    workspace = (REPO / "custom_frontend" / "unified_import_workspace.js").read_text(encoding="utf-8")
+    undo = workspace[workspace.index("I.undo=async()=>"):workspace.index("I.undoEligibility=")]
+    assert "host.removeAttribute('aria-busy')" in undo
 
 
 class TitleDuplicateReviewOutcomes(unittest.TestCase):
@@ -268,3 +298,26 @@ class TitleDuplicateReviewOutcomes(unittest.TestCase):
         self.assertEqual({row["zotero_key"]: row["member_role"] for row in self._export(task)},
                          {keys["A1"]: "keeper", keys["A2"]: "merged", keys["B1"]: "unreviewed",
                           keys["B2"]: "unreviewed", keys["C1"]: "unreviewed"})
+
+
+def _node_exe():
+    return shutil.which("node")
+
+
+@unittest.skipIf(os.environ.get("CI") == "true", "真实浏览器钉需本地图形会话")
+class WorkspaceBrowserNailTests(unittest.TestCase):
+    """真浏览器钉子（未配置 playwright 时如实 skip，不冒充通过）。"""
+
+    @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
+                         "playwright runtime not configured")
+    def test_shortcut_and_explanations_in_browser(self):
+        exe = _node_exe()
+        if exe is None:
+            self.skipTest("node 不可用")
+        proc = subprocess.run(
+            [exe, "--test", "--test-reporter=tap", str(REPO / "build" / "tests" / "test_title_duplicate_review_shortcut_browser.cjs")],
+            cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=600,
+            env=dict(os.environ))
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-3000:])
+        self.assertIn("# pass 2", proc.stdout, proc.stdout[-3000:])
+        self.assertIn("# fail 0", proc.stdout, proc.stdout[-3000:])
