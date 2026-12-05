@@ -311,8 +311,10 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
  function memberOutcome(outcome,item){
    const box=n('p',null,{class:'member-outcome'});
    if(!outcome||outcome.role==='unreviewed')return box;
-   if(outcome.role==='merged')box.append(text('Merged into record #{0}',item.members.findIndex(member=>memberId(member)===outcome.into)+1));
-   else box.append(n('span',outcome.role==='keeper'?'Retained record':'Kept separately',{class:'badge'}));
+   const label=n('span',null,{class:'badge'});
+   if(outcome.role==='merged')label.textContent=T('Merged into record #{0}',item.members.findIndex(member=>memberId(member)===outcome.into)+1);
+   else label.textContent=T(outcome.role==='keeper'?'Retained record':'Kept separately');
+   box.append(label);
    return box;
  }
  /* What the viewer can already read for these records through their own
