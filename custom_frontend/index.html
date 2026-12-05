@@ -5340,7 +5340,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=2"></script>
+<script src="./arabic_locale.js?v=3"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261128-merge"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -7395,9 +7395,14 @@ async function screenDecide(decision) {
     WorkflowControls.updateProgress('screen').catch(WorkflowControls.error);
     S.screenEditingKey = null;
     /* 保存反馈（F03）：toast 标明题名片段与理由，并延长停留时间，
-       使“保存了哪条”在连续筛选时可被感知。 */
+       使“保存了哪条”在连续筛选时可被感知。理由按「预设词表 / 自由文本」
+       分流显示（与研究轨迹图的理由模板同口径）：预设理由随界面语言显示，
+       用户自定义理由原样输出。decision 保存的 reason 值本身不变。 */
     const name = (r.title || '').slice(0, 22) + '…';
-    toast({ include: T('✓ 已纳入《{0}》', name), exclude: T('✗ 已排除《{0}》 · 理由：{1}', name, reason) }[decision], DEC_KEY[decision], 4500);
+    const reasonPreset = reason && [...($('#excReason')?.options || [])].some(option =>
+      option.value === reason && !option.hasAttribute('data-library'));
+    const reasonText = reasonPreset ? T(reason) : reason;
+    toast({ include: T('✓ 已纳入《{0}》', name), exclude: T('✗ 已排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
     const animation = ++screenAnimationVersion;
     $('#scrCard').classList.add('out');
     setTimeout(async () => {
@@ -10856,7 +10861,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=reason-search-field"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=arabic-controls"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261128-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-workspace-queries"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261129-batch-preview"></script>
@@ -10873,8 +10878,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261113-ui-approved2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261128-merge"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261128-merge"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=20261113-ui-approved2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=arabic-controls"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=arabic-controls"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
 <link rel="stylesheet" href="./mobile-app-layout.css?v=custom-reason-inline-save">
 <link rel="stylesheet" href="./rtl_layout.css?v=1">

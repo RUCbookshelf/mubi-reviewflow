@@ -19,7 +19,10 @@
   const families = {qualitative:'qual',mixed_methods:'mixed',discourse:'discourse',survey:'quan',rct:'quan',cohort:'quan',case_control:'quan',cross_sectional:'quan',diagnostic:'quan',meta_analysis:'review',systematic_review:'review'};
   const names = {qual:['质 (Qual-)','Qual-'],quan:['量 (Quan-)','Quan-'],review:['综 (Review)','Review'],mixed:['混 (Mixed)','Mixed'],discourse:['语 (Discourse)','Discourse']};
   const lang = () => typeof RFLang === 'undefined' ? 'zh-CN' : RFLang.get();
-  const text = key => words[key][Math.max(0,languages.indexOf(lang()))];
+  /* Arabic has no positional slot (indexOf would clamp to zh), so it keeps its
+     own strings instead of falling back to Chinese. */
+  const arabicWords = {label:'التعرّف على تصميم الدراسة', on:'مفعّل', off:'مغلق', reading:'مساعدات القراءة'};
+  const text = key => lang() === 'ar' ? arabicWords[key] : words[key][Math.max(0,languages.indexOf(lang()))];
   const translate = (...args) => typeof T === 'function' ? T(...args) : args[0];
   const q = selector => page.querySelector(selector);
   function current() {
