@@ -32,6 +32,7 @@ os.environ["REVIEWFLOW_MODE"] = "server"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from coscreen import import_history  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import task_package_api  # noqa: E402
@@ -264,6 +265,145 @@ class SlugKeyedHistoryFromOlderRestores(_PackageHistoryBase):
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual(listed.json()["imports"], [])
         self.assertTrue(any(OWNER_SLUG in line for line in logs.output), logs.output)
+
+
+class ReadTimeHealOfSlugKeyedHistory(_PackageHistoryBase):
+    """旧版恢复留在盘上的 slug 键：请求者来读时就地、幂等地改回本人用户名。"""
+
+    GHOST = "ghost.account.test"        # 对不上任何账号的历史键
+
+    def old_shape_task(self, suffix: str = "") -> tuple[str, str]:
+        """恢复一次，再把历史行与登记名改回旧版恢复留下的样子。"""
+        task_id = self.create_task(OWNER, self._testMethodName + suffix)
+        import_id = self.import_ris(OWNER, task_id)
+        restored = self.restore(OWNER, self.export(OWNER, task_id))["task_id"]
+        task_dir = self.task_dir(restored)
+        with closing(sqlite3.connect(str(task_dir / "import_history.sqlite3"))) as conn, conn:
+            conn.execute("UPDATE imports SET screener=?", (OWNER_SLUG,))
+        payload = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+        payload["screeners"] = [OWNER_SLUG]
+        (task_dir / "task.json").write_bytes(
+            (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        return restored, import_id
+
+    def owner(self) -> dict:
+        return {"user_id": self.accounts[OWNER]["user_id"], "username": OWNER}
+
+    def test_owner_read_heals_rows_in_place_and_is_idempotent(self):
+        task_id, import_id = self.old_shape_task()
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER_SLUG)])
+
+        listed = self.client.get(f"/api/tasks/{task_id}/import-history", headers=self.auth(OWNER))
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual([item["id"] for item in listed.json()["imports"]], [import_id])
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER)])
+        # 自愈只改历史行；成员登记名不动（它在再恢复时才会回到展示名）。
+        self.assertEqual(self.registered_screeners(task_id), [OWNER_SLUG])
+        downloaded = self.client.get(
+            f"/api/tasks/{task_id}/import-history/{import_id}/files/0", headers=self.auth(OWNER))
+        self.assertEqual(downloaded.status_code, 200, downloaded.text[:200])
+        self.assertEqual(downloaded.content, _RIS)
+
+        # 第二次：零行变更，库里每一行都与第一次读之后相同。
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        self.assertEqual(task_package_api.heal_import_history_owner(info, self.owner()), 0)
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER)])
+        self.assert_history_readable(OWNER, task_id, import_id)
+
+    def test_download_route_heals_without_a_prior_list(self):
+        task_id, import_id = self.old_shape_task()
+        downloaded = self.client.get(
+            f"/api/tasks/{task_id}/import-history/{import_id}/files/0", headers=self.auth(OWNER))
+        self.assertEqual(downloaded.status_code, 200, downloaded.text[:200])
+        self.assertEqual(downloaded.content, _RIS)
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER)])
+
+    def test_heal_needs_the_account_table_to_rule_out_an_account_named_like_the_slug(self):
+        task_id, import_id = self.old_shape_task()
+        base = f"/api/tasks/{task_id}/import-history"
+        for unavailable in (None, True):
+            with self.subTest(account_named_slug=unavailable):
+                with mock.patch.object(task_package_api, "_account_named", return_value=unavailable):
+                    listed = self.client.get(base, headers=self.auth(OWNER))
+                self.assertEqual(listed.status_code, 200, listed.text)
+                self.assertEqual(listed.json()["imports"], [])
+                self.assertEqual(self.history_rows(task_id), [(task_id, OWNER_SLUG)])
+        # 没有同名账号：三条都成立，改回。
+        listed = self.client.get(base, headers=self.auth(OWNER))
+        self.assertEqual([item["id"] for item in listed.json()["imports"]], [import_id])
+
+    def test_plain_username_and_missing_or_damaged_history_database_are_left_alone(self):
+        plain_task = self.create_task(PLAIN, self._testMethodName + "-plain")
+        self.import_ris(PLAIN, plain_task)
+        self.assertEqual(task_package_api.heal_import_history_owner(
+            tasks_mod.find_task(plain_task, DATA_DIR),
+            {"user_id": self.accounts[PLAIN]["user_id"], "username": PLAIN}), 0)
+
+        empty = tasks_mod.find_task(self.create_task(OWNER, self._testMethodName + "-empty"), DATA_DIR)
+        history = empty.dir / "import_history.sqlite3"
+        self.assertFalse(history.exists())
+        self.assertEqual(task_package_api.heal_import_history_owner(empty, self.owner()), 0)
+        self.assertFalse(history.exists())
+
+        task_id, _import_id = self.old_shape_task()
+        history = self.task_dir(task_id) / "import_history.sqlite3"
+        history.write_bytes(b"not a sqlite database\n" * 32)
+        self.assertEqual(task_package_api.heal_import_history_owner(
+            tasks_mod.find_task(task_id, DATA_DIR), self.owner()), 0)
+
+    def test_heal_failure_does_not_break_the_read(self):
+        # 对照：同样的旧形状任务，自愈正常时读取后行已改回。
+        control, _control_import = self.old_shape_task()
+        self.client.get(f"/api/tasks/{control}/import-history", headers=self.auth(OWNER))
+        self.assertEqual(self.history_rows(control), [(control, OWNER)])
+        # 自愈失败：读取照常返回，数据保持原样。
+        task_id, _import_id = self.old_shape_task("-failing")
+        with mock.patch.object(task_package_api, "_account_named",
+                               side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertLogs(task_package_api.__name__, level="WARNING") as logs:
+                listed = self.client.get(
+                    f"/api/tasks/{task_id}/import-history", headers=self.auth(OWNER))
+        self.assertTrue(any("自愈失败" in line for line in logs.output), logs.output)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["imports"], [])
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER_SLUG)])
+
+    def test_unassigned_keys_are_kept_and_reported_once(self):
+        task_id, import_id = self.old_shape_task()
+        import_history.save_import(
+            self.task_dir(task_id) / "import_history.sqlite3", task_id=task_id,
+            screener=self.GHOST, import_type="single", stats={"imported": 1},
+            files=[("ghost.ris", b"TY  - JOUR\n")])
+        with self.assertLogs(task_package_api.__name__, level="WARNING") as logs:
+            for _attempt in (1, 2):
+                listed = self.client.get(
+                    f"/api/tasks/{task_id}/import-history", headers=self.auth(OWNER))
+                self.assertEqual([item["id"] for item in listed.json()["imports"]], [import_id])
+        self.assertEqual(self.history_rows(task_id), sorted([(task_id, OWNER), (task_id, self.GHOST)]))
+        reported = [line for line in logs.output if self.GHOST in line]
+        self.assertEqual(len(reported), 1, logs.output)
+        healed = [line for line in logs.output if "自愈：" in line]
+        self.assertEqual(len(healed), 1, logs.output)
+
+    def test_other_accounts_neither_trigger_nor_benefit_from_the_heal(self):
+        task_id, import_id = self.old_shape_task()
+        base = f"/api/tasks/{task_id}/import-history"
+        listed = self.client.get(base, headers=self.auth(OTHER))
+        self.assertEqual(listed.status_code, 403, listed.text)
+        invited = self.client.post(
+            f"/api/tasks/{task_id}/collaboration/invite",
+            json={"username": MEMBER, "role": "coder"}, headers=self.auth(OWNER))
+        self.assertEqual(invited.status_code, 201, invited.text)
+        own = self.client.get(base, headers=self.auth(MEMBER))
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json()["imports"], [])
+        borrowed = self.client.get(base, params={"screener": OWNER}, headers=self.auth(MEMBER))
+        self.assertEqual(borrowed.status_code, 403, borrowed.text[:200])
+        downloaded = self.client.get(f"{base}/{import_id}/files/0", headers=self.auth(MEMBER))
+        self.assertEqual(downloaded.status_code, 404, downloaded.text[:200])
+        # 成员读过了，行仍是旧键；只有属主本人来读才改回。
+        self.assertEqual(self.history_rows(task_id), [(task_id, OWNER_SLUG)])
+        self.assert_history_readable(OWNER, task_id, import_id)
 
 
 if __name__ == "__main__":

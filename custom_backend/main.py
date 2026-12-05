@@ -5178,6 +5178,12 @@ def export_title_duplicate_reviews(
     return _file_response(data, "text/csv; charset=utf-8", "title-duplicate-review.csv")
 
 
+def _heal_import_history_owner(info: tasks_mod.TaskInfo, user: dict) -> None:
+    """读取导入历史前的幂等自愈：旧版任务包恢复把属主的历史键写成了库文件 slug。"""
+    from custom_backend import task_package_api
+    task_package_api.heal_import_history_owner(info, user)
+
+
 @app.get("/api/tasks/{task_id}/import-history")
 def list_import_history(
     task_id: str,
@@ -5187,6 +5193,7 @@ def list_import_history(
     user: dict = Depends(require_user),
 ) -> dict:
     info = _task_or_404(task_id)
+    _heal_import_history_owner(info, user)
     imports, next_offset = import_history_mod.list_imports(
         _import_history_db(info), task_id=task_id,
         screener=screener or user["username"],
@@ -5294,6 +5301,7 @@ def download_import_file(
     user: dict = Depends(require_user),
 ) -> Response:
     info = _task_or_404(task_id)
+    _heal_import_history_owner(info, user)
     found = import_history_mod.get_import_file(
         _import_history_db(info), task_id=task_id,
         screener=screener or user["username"], import_id=batch_id, file_index=file_id,
