@@ -492,7 +492,7 @@ class PackagePins(_ApiBase):
             conn.execute("UPDATE fulltexts SET filename=? WHERE zotero_key=?",
                          ("Original K02.pdf", "K02"))
         self.decide({"K01": "include", "K02": "exclude", "K03": "include"})
-        import_history.save_import(
+        history_id = import_history.save_import(
             self.info.dir / "import_history.sqlite3", task_id=self.task,
             screener=self.users[0]["username"], import_type="single",
             stats={"imported": 3}, files=[("sample.ris", b"TY  - JOUR\n")])
@@ -541,9 +541,22 @@ class PackagePins(_ApiBase):
         self.assertEqual(owner["owner_user_id"], self.users[2]["user_id"])
         self.assertEqual(owner["owner_username"], self.users[2]["username"])
 
+        # 历史键与成员登记名都是账号身份（属主的完整用户名），不是库文件名
+        # slug：读取按完整用户名精确匹配，改写成 slug 属主就读不到自己的历史。
         with closing(sqlite3.connect(str(new_info.dir / "import_history.sqlite3"))) as conn:
             history = conn.execute("SELECT task_id, screener FROM imports").fetchall()
-        self.assertEqual(history, [(result["task_id"], new_name)])
+        self.assertEqual(history, [(result["task_id"], self.users[0]["username"])])
+        self.assertEqual(new_info.screeners, [self.users[0]["username"]])
+        # 恢复后以属主身份读历史：与读取路由同一作用域口径（任务 + 属主用户名）。
+        history_db = new_info.dir / "import_history.sqlite3"
+        rows, _next = import_history.list_imports(
+            history_db, task_id=result["task_id"], screener=self.users[0]["username"])
+        self.assertEqual([row["id"] for row in rows], [history_id])
+        self.assertEqual(
+            import_history.get_import_file(
+                history_db, task_id=result["task_id"], screener=self.users[0]["username"],
+                import_id=history_id, file_index=0),
+            ("sample.ris", b"TY  - JOUR\n"))
 
     def test_pdf_member_restore_streams_not_whole_member_buffer(self):
         """D1（先红）：整包导入的 PDF 成员必须流式恢复，不得整块入内存。

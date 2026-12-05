@@ -1,0 +1,270 @@
+# -*- coding: utf-8 -*-
+"""任务包恢复后，属主自己的导入历史必须仍可读、原件仍可下载。
+
+导入历史行按「任务 + 属主的完整用户名」写入并精确匹配读取。恢复任务包时，
+这个键是**账号身份**，不能被改写成成员库的文件名 slug：邮箱式用户名
+（``alice@example.test``）的 slug 是 ``aliceexample.test``，一旦被改写，
+属主恢复自己的包后就看不到导入历史、下载不了原件。成员登记名同理。
+
+运行：
+    python -m pytest build/tests/test_package_import_history_owner.py -q
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+import zipfile
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+fixture = tempfile.TemporaryDirectory(prefix="rf_package_history_owner_")
+os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
+os.environ["REVIEWFLOW_MODE"] = "server"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from coscreen import tasks as tasks_mod  # noqa: E402
+from custom_backend import auth as auth_mod  # noqa: E402
+from custom_backend import task_package_api  # noqa: E402
+from custom_backend.main import DATA_DIR, app  # noqa: E402
+
+OWNER = "alice@example.test"          # slug: aliceexample.test
+OWNER_SLUG = "aliceexample.test"
+PLAIN = "plaincarol"
+OTHER = "other.account@example.test"
+MEMBER = "member.dave@example.test"
+LOOKALIKE = "aliceexample.test"       # 与属主 slug 完全同名：注册必须被拒绝
+NEAR_LOOKALIKE = "aliceexample.test1"
+
+_RIS = (
+    "TY  - JOUR\nID  - item-1\nTI  - Title (P001)\nAU  - Author0, T\nPY  - 2000\n"
+    "DO  - 10.5555/example.distinct.1\nER  - \n\n"
+    "TY  - JOUR\nID  - item-2\nTI  - [Trial]\nAU  - Author1, T\nPY  - 2001\n"
+    "DO  - 10.5555/example.distinct.2\nER  - \n\n"
+).encode("utf-8")
+_RIS_SHA256 = hashlib.sha256(_RIS).hexdigest()
+
+
+class _PackageHistoryBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(app)
+        cls.client.__enter__()
+        cls.accounts: dict[str, dict] = {}
+        for name in (OWNER, PLAIN, OTHER, MEMBER, NEAR_LOOKALIKE):
+            try:
+                user = auth_mod.create_user(name, "Package-History-Test-2026")
+            except auth_mod.AuthError:
+                user = auth_mod.get_user(name)
+            cls.accounts[name] = {
+                "user_id": user["id"], "username": user["username"],
+                "token": auth_mod.create_access_token(user["id"], user["username"]),
+            }
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+
+    def auth(self, username: str) -> dict:
+        return {"Authorization": "Bearer " + self.accounts[username]["token"]}
+
+    def create_task(self, username: str, name: str) -> str:
+        response = self.client.post("/api/tasks", json={"name": name}, headers=self.auth(username))
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["task_id"]
+
+    def import_ris(self, username: str, task_id: str) -> str:
+        response = self.client.post(
+            f"/api/tasks/{task_id}/import", files={"file": ("distinct.ris", _RIS)},
+            headers=self.auth(username))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["import_id"]
+
+    def export(self, username: str, task_id: str, *, include_search: bool = False) -> bytes:
+        response = self.client.post(
+            f"/api/tasks/{task_id}/package/export",
+            json={"include_pdfs": False, "include_search": include_search},
+            headers=self.auth(username))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.content
+
+    def restore(self, username: str, package: bytes) -> dict:
+        digest = hashlib.sha256(package).hexdigest()
+        response = self.client.post(
+            "/api/tasks/import-package", files={"package": ("package.zip", package, "application/zip")},
+            data={"preview_sha256": digest}, headers=self.auth(username))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def assert_history_readable(self, username: str, task_id: str, import_id: str) -> None:
+        """属主视角：历史列表有这一条，原件逐字节一致。"""
+        base = f"/api/tasks/{task_id}/import-history"
+        listed = self.client.get(base, headers=self.auth(username))
+        self.assertEqual(listed.status_code, 200, listed.text)
+        imports = listed.json()["imports"]
+        self.assertEqual([item["id"] for item in imports], [import_id])
+        self.assertEqual(imports[0]["files"][0]["sha256"], _RIS_SHA256)
+        downloaded = self.client.get(f"{base}/{import_id}/files/0", headers=self.auth(username))
+        self.assertEqual(downloaded.status_code, 200, downloaded.text[:200])
+        self.assertEqual(downloaded.content, _RIS)
+
+    @staticmethod
+    def task_dir(task_id: str) -> Path:
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        assert info is not None
+        return info.dir
+
+    def history_rows(self, task_id: str) -> list[tuple[str, str]]:
+        with closing(sqlite3.connect(str(self.task_dir(task_id) / "import_history.sqlite3"))) as conn:
+            return sorted(conn.execute("SELECT task_id, screener FROM imports").fetchall())
+
+    def registered_screeners(self, task_id: str) -> list[str]:
+        payload = json.loads((self.task_dir(task_id) / "task.json").read_text(encoding="utf-8"))
+        return payload["screeners"]
+
+
+class SameAccountRestore(_PackageHistoryBase):
+    def _roundtrip(self, username: str, label: str) -> tuple[str, str, bytes]:
+        task_id = self.create_task(username, f"history-{label}")
+        import_id = self.import_ris(username, task_id)
+        package = self.export(username, task_id)
+        return task_id, import_id, package
+
+    def test_email_username_reads_history_after_restoring_own_package(self):
+        _source, import_id, package = self._roundtrip(OWNER, "email")
+        restored = self.restore(OWNER, package)
+        new_task = restored["task_id"]
+
+        self.assert_history_readable(OWNER, new_task, import_id)
+        # 历史键与成员登记名都是账号身份，不是库文件名。
+        self.assertEqual(self.history_rows(new_task), [(new_task, OWNER)])
+        self.assertEqual(self.registered_screeners(new_task), [OWNER])
+        self.assertEqual(restored["member_slug_map"], {OWNER_SLUG: OWNER_SLUG})
+
+    def test_plain_username_gets_the_same_result(self):
+        _source, import_id, package = self._roundtrip(PLAIN, "plain")
+        new_task = self.restore(PLAIN, package)["task_id"]
+
+        self.assert_history_readable(PLAIN, new_task, import_id)
+        self.assertEqual(self.history_rows(new_task), [(new_task, PLAIN)])
+        self.assertEqual(self.registered_screeners(new_task), [PLAIN])
+
+    def test_repeated_restore_and_second_backup_stay_readable(self):
+        _source, import_id, package = self._roundtrip(OWNER, "again")
+        first = self.restore(OWNER, package)["task_id"]
+        second = self.restore(OWNER, package)["task_id"]
+        self.assert_history_readable(OWNER, first, import_id)
+        self.assert_history_readable(OWNER, second, import_id)
+
+        # 恢复出的任务再备份一次：第二代包仍带展示名，恢复后照样可读。
+        second_package = self.export(OWNER, first, include_search=True)
+        with zipfile.ZipFile(io.BytesIO(second_package)) as archive:
+            sanitized = json.loads(archive.read("task.sanitized.json").decode("utf-8"))
+        self.assertEqual(sanitized["screeners"], [OWNER])
+        third = self.restore(OWNER, second_package)["task_id"]
+        self.assert_history_readable(OWNER, third, import_id)
+        self.assertEqual(self.registered_screeners(third), [OWNER])
+
+
+class IsolationAfterRestore(_PackageHistoryBase):
+    def setUp(self):
+        task_id = self.create_task(OWNER, self._testMethodName)
+        self.import_id = self.import_ris(OWNER, task_id)
+        self.task_id = self.restore(OWNER, self.export(OWNER, task_id))["task_id"]
+        self.base = f"/api/tasks/{self.task_id}/import-history"
+
+    def test_account_named_like_the_owner_slug_cannot_register(self):
+        # 恢复映射把「导入者本人的 slug」还原成导入者用户名，唯一性靠的就是这条闸，
+        # 且与注册先后无关：先有 slug 同名账号时，邮箱式用户名同样被拒。
+        with self.assertRaises(auth_mod.AuthError):
+            auth_mod.create_user(LOOKALIKE, "Package-History-Test-2026")
+        with tempfile.TemporaryDirectory(prefix="rf_package_history_order_") as fresh, \
+                mock.patch.dict(os.environ, {"COBOOKSHELF_DATA_DIR": fresh}):
+            auth_mod.create_user(LOOKALIKE, "Package-History-Test-2026")
+            with self.assertRaises(auth_mod.AuthError):
+                auth_mod.create_user(OWNER, "Package-History-Test-2026")
+
+    def test_unrelated_and_lookalike_accounts_cannot_read_the_history(self):
+        # 非参与者：列表与下载都在任务参与闸被拒（403），到不了作用域比对。
+        for username in (OTHER, NEAR_LOOKALIKE):
+            with self.subTest(username=username):
+                listed = self.client.get(self.base, headers=self.auth(username))
+                self.assertEqual(listed.status_code, 403, listed.text)
+                downloaded = self.client.get(
+                    f"{self.base}/{self.import_id}/files/0", headers=self.auth(username))
+                self.assertEqual(downloaded.status_code, 403, downloaded.text[:200])
+
+    def test_member_cannot_borrow_the_owner_scope(self):
+        invited = self.client.post(
+            f"/api/tasks/{self.task_id}/collaboration/invite",
+            json={"username": MEMBER, "role": "coder"}, headers=self.auth(OWNER))
+        self.assertEqual(invited.status_code, 201, invited.text)
+
+        own = self.client.get(self.base, headers=self.auth(MEMBER))
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json()["imports"], [])
+        borrowed = self.client.get(
+            self.base, params={"screener": OWNER}, headers=self.auth(MEMBER))
+        self.assertEqual(borrowed.status_code, 403, borrowed.text[:200])
+        downloaded = self.client.get(
+            f"{self.base}/{self.import_id}/files/0", headers=self.auth(MEMBER))
+        self.assertEqual(downloaded.status_code, 404, downloaded.text[:200])
+        # 属主本人不受影响。
+        self.assert_history_readable(OWNER, self.task_id, self.import_id)
+
+
+class SlugKeyedHistoryFromOlderRestores(_PackageHistoryBase):
+    """旧版恢复把属主的历史键和登记名都写成了 slug；这样的任务再导出的包。"""
+
+    def setUp(self):
+        task_id = self.create_task(OWNER, self._testMethodName)
+        self.import_id = self.import_ris(OWNER, task_id)
+        old_restored = self.restore(OWNER, self.export(OWNER, task_id))["task_id"]
+        task_dir = self.task_dir(old_restored)
+        with closing(sqlite3.connect(str(task_dir / "import_history.sqlite3"))) as conn, conn:
+            conn.execute("UPDATE imports SET screener=?", (OWNER_SLUG,))
+        payload = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+        payload["screeners"] = [OWNER_SLUG]
+        (task_dir / "task.json").write_bytes(
+            (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        self.package = self.export(OWNER, old_restored)
+        with closing(sqlite3.connect(str(self.task_dir(old_restored) / "import_history.sqlite3"))) as conn:
+            assert conn.execute("SELECT screener FROM imports").fetchall() == [(OWNER_SLUG,)]
+
+    def test_importer_gets_back_history_keyed_by_their_own_slug(self):
+        with zipfile.ZipFile(io.BytesIO(self.package)) as archive:
+            sanitized = json.loads(archive.read("task.sanitized.json").decode("utf-8"))
+        self.assertEqual(sanitized["screeners"], [OWNER_SLUG])
+
+        restored = self.restore(OWNER, self.package)
+        new_task = restored["task_id"]
+        self.assert_history_readable(OWNER, new_task, self.import_id)
+        self.assertEqual(self.history_rows(new_task), [(new_task, OWNER)])
+        self.assertEqual(self.registered_screeners(new_task), [OWNER])
+        # 幂等：同一个包再恢复一次，结果相同。
+        again = self.restore(OWNER, self.package)["task_id"]
+        self.assert_history_readable(OWNER, again, self.import_id)
+
+    def test_other_importer_leaves_unproven_keys_untouched_and_reports(self):
+        with self.assertLogs(task_package_api.__name__, level="WARNING") as logs:
+            restored = self.restore(OTHER, self.package)
+        new_task = restored["task_id"]
+        self.assertEqual(self.history_rows(new_task), [(new_task, OWNER_SLUG)])
+        self.assertEqual(self.registered_screeners(new_task), [OWNER_SLUG])
+        listed = self.client.get(f"/api/tasks/{new_task}/import-history", headers=self.auth(OTHER))
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["imports"], [])
+        self.assertTrue(any(OWNER_SLUG in line for line in logs.output), logs.output)
+
+
+if __name__ == "__main__":
+    unittest.main()
