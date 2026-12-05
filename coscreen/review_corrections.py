@@ -1074,7 +1074,8 @@ def _validate_options(kind: str, options: dict) -> None:
     elif kind == 'set_report_disposition':
         _validate_disposition_options(options)
     elif kind == 'set_report_source':
-        if set(options) - {'source_id'} or not isinstance(options.get('source_id'), str)                 or not options['source_id']:
+        if (set(options) - {'source_id'}
+                or not isinstance(options.get('source_id'), str) or not options['source_id']):
             raise CommandError(422, 'invalid_command', {'field': 'options.source_id'})
 
 
