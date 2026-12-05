@@ -18,6 +18,7 @@ import rispy
 from coscreen.models import Article, compute_content_hash
 from coscreen.normalize import (
     build_zotero_key,
+    display_title,
     extract_year,
     first_author_given_names,
     first_author_surname,
@@ -260,7 +261,11 @@ def parse_ris(path: str | Path) -> list[Article]:
             raise ParseError(f"RIS 第 {record_no} 条记录格式异常：非键值结构")
 
         view = _record_view(record)
-        title = normalize_title(_first(view, _TITLE_KEYS))
+        # 入库题名保留来源标点（展示/导出用）；匹配键沿用剥标点的规范化题名，
+        # content_hash 与 _record_id 都由它算出，既有库的记录身份不漂移
+        source_title = _first(view, _TITLE_KEYS)
+        title = display_title(source_title)
+        match_title = normalize_title(source_title)
         doi = normalize_doi(_first(view, _DOI_KEYS))
 
         year = extract_year(_first(view, _YEAR_KEYS))
@@ -273,7 +278,7 @@ def parse_ris(path: str | Path) -> list[Article]:
         journal = _first(view, _JOURNAL_KEYS)
         url = _first(view, _URL_KEYS)
 
-        content_hash = compute_content_hash(doi, title)
+        content_hash = compute_content_hash(doi, match_title)
 
         # raw 剔除 "_" 前缀键（R6-P2 防御对称；rispy 正常不产生此类键名）
         raw = {k: v for k, v in record.items() if not str(k).startswith("_")}
@@ -372,7 +377,7 @@ def parse_ris(path: str | Path) -> list[Article]:
             # 去重引擎 R6-D5，解析器与既有下游行为不因本字段改变
             base_record_id = content_record_id(
                 doi=doi,
-                title=title,
+                title=match_title,
                 authors=authors,
                 journal=journal,
                 year=year,

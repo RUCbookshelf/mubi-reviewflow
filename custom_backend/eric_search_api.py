@@ -46,7 +46,7 @@ from typing import Any, Callable
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from coscreen.normalize import normalize_authors, normalize_doi, normalize_title
+from coscreen.normalize import display_title, normalize_authors, normalize_doi
 
 logger = logging.getLogger(__name__)
 
@@ -420,7 +420,8 @@ def doc_to_article(doc: dict) -> dict | None:
 
     映射（蓝图逐字段）：
     - ``id`` → ``zotero_key`` / RIS ``ID``（ERIC ID 全局稳定，如 ``EJ1482166``）；
-    - ``title`` → ``title``（``normalize_title`` 同口径）；
+    - ``title`` → ``title``（``display_title``：规整空白、去句末句点，其余来源
+      标点保留——匹配键与内容哈希由导入管线解析虚拟 RIS 时另算）；
     - ``author`` → ``authors``（数组或分号串，``normalize_authors``）；
     - ``description`` → ``abstract``；
     - ``publicationdateyear`` → ``year``；
@@ -440,7 +441,7 @@ def doc_to_article(doc: dict) -> dict | None:
     return {
         "zotero_key": eric_id,
         "item_type": _ris_type(doc),
-        "title": normalize_title(_one_line(doc.get("title"))),
+        "title": display_title(_one_line(doc.get("title"))),
         "authors": _author_string(doc.get("author")),
         "journal": _first_text(doc.get("source")),
         "year": _year(doc.get("publicationdateyear")),

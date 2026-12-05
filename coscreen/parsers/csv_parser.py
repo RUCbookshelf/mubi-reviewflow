@@ -18,6 +18,7 @@ import pandas as pd
 from coscreen.models import Article, compute_content_hash
 from coscreen.normalize import (
     build_zotero_key,
+    display_title,
     extract_year,
     first_author_given_names,
     first_author_surname,
@@ -577,7 +578,11 @@ def parse_csv(path: str | Path) -> list[Article]:
         get = _row_getter(row, colmap)
         physical_line = physical_lines[idx] if line_map_ok else idx + 2
 
-        title = normalize_title(get("title"))
+        # 入库题名保留来源标点（展示/导出用）；匹配键沿用剥标点的规范化题名，
+        # content_hash 与 _record_id 都由它算出，既有库的记录身份不漂移
+        source_title = get("title")
+        title = display_title(source_title)
+        match_title = normalize_title(source_title)
         doi = normalize_doi(get("doi"))
         key_raw = get("zotero_key")
         if not key_raw:
@@ -593,7 +598,7 @@ def parse_csv(path: str | Path) -> list[Article]:
                     break
 
         # 无 Key 且无 DOI/标题（无法构建 content_hash）的行视为损坏数据
-        if not key_raw and not title and not doi:
+        if not key_raw and not match_title and not doi:
             raise ParseError(
                 f"CSV 第 {physical_line} 行数据缺少 Key、Title 与 DOI，无法构建唯一标识"
             )
@@ -605,7 +610,7 @@ def parse_csv(path: str | Path) -> list[Article]:
         journal = get("journal")
         url = get("url")
 
-        content_hash = compute_content_hash(doi, title)
+        content_hash = compute_content_hash(doi, match_title)
 
         # raw 剔除保留列名（R6-P2）：内部 "_" 前缀字段由解析器自行注入，
         # 用户同名列透传会让下游信任注入值（合并/重定向任意行键）
@@ -693,7 +698,7 @@ def parse_csv(path: str | Path) -> list[Article]:
             # occurrence，不折叠真实重复行；消费归去重引擎 R6-D5
             base_record_id = content_record_id(
                 doi=doi,
-                title=title,
+                title=match_title,
                 authors=authors,
                 journal=journal,
                 year=year,

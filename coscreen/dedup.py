@@ -54,6 +54,7 @@ from coscreen.normalize import (
     first_author_surname,
     given_names_compatible,
     normalize_doi,
+    normalize_title,
     years_compatible,
 )
 
@@ -515,7 +516,9 @@ def _stable_content_id(art: Article) -> str:
     if not base_id:
         base_id = str(raw.get("_fallback_id") or "").strip()
     if not base_id:
-        base_id = f"{art.doi}|{art.title}|{art.authors}|{art.year}"
+        # 题名段取匹配键（剥首尾标点）：入库题名保留来源标点（display_title），
+        # 直接用 art.title 会让同一文献的消歧后缀随题名形态变化
+        base_id = f"{art.doi}|{normalize_title(art.title)}|{art.authors}|{art.year}"
     return base_id
 
 
@@ -836,7 +839,9 @@ def stabilize_conflicting_keys(
                 f"（{', '.join(preserved)}）保留了库内既有值——"
                 "请人工复核元数据是否需要更新"
             )
-        fresh_hash = compute_content_hash(art.doi, art.title)
+        # 题名按匹配键（剥首尾标点）入哈希，与解析器算 content_hash 的输入同一
+        # 口径——入库题名保留来源标点后直接用 art.title 会算出不同的摘要
+        fresh_hash = compute_content_hash(art.doi, normalize_title(art.title))
         if art.content_hash != fresh_hash:
             art.content_hash = fresh_hash
 

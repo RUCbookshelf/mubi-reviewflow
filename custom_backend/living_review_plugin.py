@@ -36,7 +36,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from coscreen.normalize import normalize_authors, normalize_doi, normalize_title
+from coscreen.normalize import display_title, normalize_authors, normalize_doi
 
 __all__ = [
     "DEFAULT_TIMEOUT_SECONDS",
@@ -401,7 +401,8 @@ def parse_medline_records(text: str) -> list[dict]:
         pmid = _field(record, "PMID") or _field(record, "PM")
         if not pmid:
             continue
-        title = normalize_title(_field(record, "TI"))
+        # 题名保留来源标点；匹配键与内容哈希由导入管线解析虚拟 RIS 时另算
+        title = display_title(_field(record, "TI"))
         doi = ""
         for tag in ("LID", "AID"):
             for candidate in record.get(tag, "").split(";"):
