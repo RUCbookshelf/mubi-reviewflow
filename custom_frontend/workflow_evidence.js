@@ -206,7 +206,8 @@
         }
       }
       current={...current,evidence:{...current.evidence,...result.evidence}};
-      baseline=signature();if(result.progress)applyCodingProgress(result.progress);
+      baseline=signature();
+      // 编码进度由页面收到本事件后按 /progress 刷新；回执里的 progress 不用于标签。
       document.dispatchEvent(new CustomEvent('reviewflow:coding-form-saved',{detail:key}));
       updateGaps();
       if(mode==='personal')await W.updateProgress('coding');
