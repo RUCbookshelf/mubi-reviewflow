@@ -58,7 +58,8 @@ def _svg_to_pdf(svg: str) -> bytes:
 
         from reportlab.graphics import renderPDF
         from svglib.svglib import svg2rlg
-        drawing = svg2rlg(io.BytesIO(svg_bytes))
+        from coscreen.svg_render import with_figure_font
+        drawing = svg2rlg(io.BytesIO(with_figure_font(svg_bytes)))
         if drawing is None or drawing.width <= 0:
             raise ValueError("SVG 没有可绘制内容")
         return renderPDF.drawToString(drawing)
