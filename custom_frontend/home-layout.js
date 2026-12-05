@@ -29,8 +29,28 @@
     '阅读偏好': ['Reading preferences', 'Préférences de lecture', 'Параметры чтения', 'Preferencias de lectura', '閲覧設定', 'Preferências de leitura', 'Lesepräferenzen', 'Поставке читања', '읽기 환경설정'],
     '显示偏好': ['Display preferences', 'Préférences d’affichage', 'Параметры отображения', 'Preferencias de visualización', '表示設定', 'Preferências de exibição', 'Anzeigepräferenzen', 'Поставке приказа', '표시 환경설정']
   };
+  /* Arabic has no positional slot (indexOf would fall through to the product
+     dictionary and show Chinese), so the preview keeps its own strings. */
+  const arabic = {
+    [keyStorageNotice]: 'مكان التخزين: يحفظ التطبيق المكتبي مفاتيح API في مجلد بيانات جهازك؛ ويحفظها إصدار الخادم في مجلد بيانات الخادم الذي يستضيف ReviewFlow. ملفات المفاتيح غير مشفّرة حاليًا؛ ويقيّد التطبيق أذونات الوصول إليها قدر الإمكان. لا تُحفظ مفاتيح API بشكل دائم في المتصفح ولا تُضمَّن في مجلدات المهام أو حزم التصدير.',
+    '从当前任务继续，按研究流程进入工作区。': 'أكمِل مهمتك الحالية وافتح مساحة عمل لكل مرحلة من مراحل البحث.',
+    '管理任务、成员与各阶段可使用的文献来源。': 'أدرِ المهام والأعضاء ومصادر المراجع المتاحة في كل مرحلة.',
+    '分别管理初筛与复筛的常用排除理由。': 'أدرِ أسباب الاستبعاد القابلة لإعادة الاستخدام لفرز العناوين والملخصات وفرز النص الكامل على حدة.',
+    '设置文献排序策略、更新间隔与阅读偏好。': 'اضبط ترتيب المراجع وفواصل التحديث وتفضيلات القراءة.',
+    '模型设置': 'إعدادات النماذج',
+    '配置通用模型与决策模型的个人 API Key。': 'اضبط مفاتيح API الشخصية للنماذج العامة ونماذج اتخاذ القرار.',
+    '明确哪些维度需要证据，并配置编码辅助与综合方法。': 'حدّد الأبعاد التي تتطلب أدلة، واضبط مساعدة الترميز وطرق التجميع.',
+    '调整语言、主题与界面密度，查看当前的数据存放设置。': 'اضبط اللغة والمظهر وكثافة الواجهة، وراجع إعدادات تخزين البيانات.',
+    '文献与筛选': 'المراجع والفرز',
+    '证据与分析': 'الأدلة والتحليل',
+    '协作与产出': 'التعاون والمنتجات',
+    '任务列表': 'قائمة المهام',
+    '阅读偏好': 'تفضيلات القراءة',
+    '显示偏好': 'تفضيلات العرض'
+  };
   const tr = text => {
     const language = typeof RFLang !== 'undefined' ? RFLang.get() : 'zh-CN';
+    if (language === 'ar' && arabic[text]) return arabic[text];
     const index = languages.indexOf(language);
     return translations[text] && index >= 0 ? translations[text][index] : typeof T === 'function' ? T(text) : text;
   };

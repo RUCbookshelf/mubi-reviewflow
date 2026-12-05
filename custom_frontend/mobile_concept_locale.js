@@ -1,7 +1,7 @@
 /* Mobile labels from the approved concept; no example data. */
 // Plain server-confirmed save label; demo suffixes are never used by the product.
 window.RFMobileLabels = {
-  "Continue your current review.": {
+  "Continue your current review.": {"ar": "أكمِل مراجعتك الحالية.",
     "en": "Continue your current review.",
     "zh-CN": "继续当前的文献综述任务。",
     "fr": "Poursuivez votre revue de littérature en cours.",
@@ -13,7 +13,7 @@ window.RFMobileLabels = {
     "sr": "Наставите са тренутним прегледом.",
     "ko": "현재 문헌 검토를 계속하세요."
   },
-  "Workflow shortcuts": {
+  "Workflow shortcuts": {"ar": "اختصارات سير العمل",
     "en": "Workflow shortcuts",
     "zh-CN": "流程快捷入口",
     "fr": "Raccourcis de flux de travail",
@@ -25,7 +25,7 @@ window.RFMobileLabels = {
     "sr": "Пречице тока посла",
     "ko": "작업 흐름 단축키"
   },
-  "Screening options": {
+  "Screening options": {"ar": "خيارات الفرز",
     "en": "Screening options",
     "zh-CN": "筛选选项",
     "fr": "Options de sélection des références",
@@ -37,7 +37,7 @@ window.RFMobileLabels = {
     "sr": "Опције скрининга",
     "ko": "스크리닝 옵션"
   },
-  "Reader options": {
+  "Reader options": {"ar": "خيارات القارئ",
     "en": "Reader options",
     "zh-CN": "阅读选项",
     "ru": "Параметры чтения",
@@ -49,7 +49,7 @@ window.RFMobileLabels = {
     "ja": "リーダーのオプション",
     "ko": "리더 옵션"
   },
-  "Open source document": {
+  "Open source document": {"ar": "افتح مستند المصدر",
     "en": "Open source document",
     "zh-CN": "展开来源文档",
     "fr": "Ouvrir le document source",
@@ -61,7 +61,7 @@ window.RFMobileLabels = {
     "ja": "原文資料を開く",
     "ko": "원문 문서 열기"
   },
-  "Import metadata": {
+  "Import metadata": {"ar": "استيراد البيانات الوصفية",
     "zh-CN": "导入元数据",
     "en": "Import metadata",
     "fr": "Importer des métadonnées",
@@ -73,7 +73,7 @@ window.RFMobileLabels = {
     "sr": "Увоз метаподатака",
     "ko": "메타데이터 가져오기"
   },
-  "Screening decisions": {
+  "Screening decisions": {"ar": "قرارات الفرز",
     "en": "Screening decisions",
     "zh-CN": "筛选决定",
     "fr": "Décisions de sélection",
@@ -85,7 +85,7 @@ window.RFMobileLabels = {
     "sr": "Одлуке о скринингу",
     "ko": "심사 결정"
   },
-  "Included literature": {
+  "Included literature": {"ar": "المراجع المدرَجة",
     "en": "Included literature",
     "zh-CN": "纳入文献",
     "fr": "Littérature incluse",
@@ -97,7 +97,7 @@ window.RFMobileLabels = {
     "ja": "含まれる文献",
     "ko": "포함된 문헌"
   },
-  "Coding & evidence": {
+  "Coding & evidence": {"ar": "الترميز والأدلة",
     "en": "Coding & evidence",
     "zh-CN": "编码与证据",
     "fr": "Codage et preuve",
@@ -109,7 +109,7 @@ window.RFMobileLabels = {
     "ja": "コーディングと証拠",
     "ko": "코딩 및 증거"
   },
-  "Agreement summary": {
+  "Agreement summary": {"ar": "ملخص الاتفاق",
     "en": "Agreement summary",
     "zh-CN": "一致性摘要",
     "fr": "Résumé de l'accord",
@@ -121,7 +121,7 @@ window.RFMobileLabels = {
     "sr": "Сажетак сагласности оцењивача",
     "ko": "평가자 간 일치도 요약"
   },
-  "Flow counts": {
+  "Flow counts": {"ar": "أعداد المخطط الانسيابي",
     "en": "Flow counts",
     "zh-CN": "流程计数",
     "fr": "Effectifs du diagramme de flux",
@@ -133,7 +133,7 @@ window.RFMobileLabels = {
     "ja": "フロー図の件数",
     "ko": "흐름도의 단계별 건수"
   },
-  "Find a topic": {
+  "Find a topic": {"ar": "ابحث عن موضوع",
     "en": "Find a topic",
     "zh-CN": "查找主题",
     "fr": "Trouver un sujet",
@@ -145,7 +145,7 @@ window.RFMobileLabels = {
     "sr": "Пронађите тему",
     "ko": "주제 찾기"
   },
-  "Article details": {
+  "Article details": {"ar": "تفاصيل المقال",
     "en": "Article details",
     "zh-CN": "文献信息",
     "ru": "Подробности статьи",
@@ -157,7 +157,7 @@ window.RFMobileLabels = {
     "ja": "文献の詳細",
     "ko": "문헌 상세정보"
   },
-  "Active records": {
+  "Active records": {"ar": "السجلات النشطة",
     "en": "Active records",
     "zh-CN": "已启用记录",
     "fr": "Enregistrements actifs",
@@ -169,7 +169,7 @@ window.RFMobileLabels = {
     "sr": "Активни записи",
     "ko": "활성 레코드"
   },
-  "Awaiting import review": {
+  "Awaiting import review": {"ar": "بانتظار مراجعة الاستيراد",
     "en": "Awaiting import review",
     "zh-CN": "待导入核验",
     "fr": "En attente de révision des importations",
@@ -181,7 +181,7 @@ window.RFMobileLabels = {
     "sr": "Чека се преглед увоза",
     "ko": "가져온 기록의 검토 대기"
   },
-  "Review new imports": {
+  "Review new imports": {"ar": "مراجعة الاستيرادات الجديدة",
     "en": "Review new imports",
     "zh-CN": "核验新增导入",
     "fr": "Examiner les nouvelles importations",
@@ -193,7 +193,7 @@ window.RFMobileLabels = {
     "sr": "Прегледајте нове увозе",
     "ko": "새로 가져온 기록 검토"
   },
-  "Team task": {
+  "Team task": {"ar": "مهمة جماعية",
     "zh-CN": "团队任务",
     "en": "Team task",
     "fr": "Tâche d’équipe",
@@ -205,7 +205,7 @@ window.RFMobileLabels = {
     "sr": "Тимски задатак",
     "ko": "팀 작업"
   },
-  "Personal task": {
+  "Personal task": {"ar": "مهمة فردية",
     "zh-CN": "个人任务",
     "en": "Personal task",
     "fr": "Tâche personnelle",
@@ -217,7 +217,7 @@ window.RFMobileLabels = {
     "sr": "Лични задатак",
     "ko": "개인 작업"
   },
-  "Coding options": {
+  "Coding options": {"ar": "خيارات الترميز",
     "zh-CN": "编码选项",
     "en": "Coding options",
     "fr": "Options de codage",
@@ -229,7 +229,7 @@ window.RFMobileLabels = {
     "sr": "Опције кодирања",
     "ko": "코딩 옵션"
   },
-  "Trace & provenance": {
+  "Trace & provenance": {"ar": "الأثر والمصدر",
     "en": "Trace & provenance",
     "zh-CN": "轨迹与来源",
     "fr": "Trace & provenance",
@@ -241,7 +241,7 @@ window.RFMobileLabels = {
     "ja": "痕跡と来歴",
     "ko": "추적 및 출처"
   },
-  "Dimensions & evidence": {
+  "Dimensions & evidence": {"ar": "الأبعاد والأدلة",
     "en": "Dimensions & evidence",
     "zh-CN": "维度与证据",
     "fr": "Dimensions de codage et éléments probants",
@@ -255,13 +255,17 @@ window.RFMobileLabels = {
   }
 };
 'use strict';
-Object.assign(window.RFMobileLabels,{"Trace filters":{"zh-CN":"轨迹筛选","en":"Trace filters","fr":"Filtres de l’historique","ru":"Фильтры истории","es":"Filtros del historial","ja":"履歴フィルター","pt":"Filtros do histórico","de":"Verlaufsfilter","sr":"Филтери историје","ko":"기록 필터"}});
-Object.assign(window.RFMobileLabels,{"Search": {"zh-CN": "搜索", "en": "Search", "fr": "Rechercher", "ru": "Поиск", "es": "Buscar", "ja": "検索", "pt": "Pesquisar", "de": "Suchen", "sr": "Претрага", "ko": "검색"}, "Search this page": {"zh-CN": "搜索当前页面", "en": "Search this page", "fr": "Rechercher sur cette page", "ru": "Поиск на этой странице", "es": "Buscar en esta página", "ja": "このページを検索", "pt": "Pesquisar nesta página", "de": "Diese Seite durchsuchen", "sr": "Претражи ову страницу", "ko": "이 페이지 검색"}, "Close search": {"zh-CN": "收起搜索", "en": "Close search", "fr": "Réduire la recherche", "ru": "Свернуть поиск", "es": "Contraer búsqueda", "ja": "検索を閉じる", "pt": "Recolher pesquisa", "de": "Suche einklappen", "sr": "Затвори претрагу", "ko": "검색 접기"}, "No matching records": {"zh-CN": "没有匹配的记录", "en": "No matching records", "fr": "Aucun résultat correspondant", "ru": "Нет подходящих записей", "es": "No hay registros coincidentes", "ja": "一致する記録がありません", "pt": "Nenhum registro correspondente", "de": "Keine passenden Einträge", "sr": "Нема одговарајућих записа", "ko": "일치하는 기록 없음"}, "Saving…": {"zh-CN": "正在保存…", "en": "Saving…", "fr": "Enregistrement…", "ru": "Сохранение…", "es": "Guardando…", "ja": "保存中…", "pt": "Salvando…", "de": "Wird gespeichert…", "sr": "Чување…", "ko": "저장 중…"}, "Not saved. Your entries are retained.": {"zh-CN": "尚未保存，已保留填写内容。", "en": "Not saved. Your entries are retained.", "fr": "Non enregistré. Vos saisies sont conservées.", "ru": "Не сохранено. Введённые данные сохранены в форме.", "es": "No se ha guardado. Se conserva lo introducido.", "ja": "未保存です。入力内容は保持されています。", "pt": "Não salvo. Os dados digitados foram mantidos.", "de": "Nicht gespeichert. Ihre Eingaben bleiben erhalten.", "sr": "Није сачувано. Унети подаци су задржани.", "ko": "저장되지 않았습니다. 입력 내용은 유지됩니다."}, "Retry": {"zh-CN": "重试", "en": "Retry", "fr": "Réessayer", "ru": "Повторить", "es": "Reintentar", "ja": "再試行", "pt": "Tentar novamente", "de": "Erneut versuchen", "sr": "Покушај поново", "ko": "다시 시도"}});
+Object.assign(window.RFMobileLabels,{"Trace filters":{"ar": "مرشحات السجل","zh-CN":"轨迹筛选","en":"Trace filters","fr":"Filtres de l’historique","ru":"Фильтры истории","es":"Filtros del historial","ja":"履歴フィルター","pt":"Filtros do histórico","de":"Verlaufsfilter","sr":"Филтери историје","ko":"기록 필터"}});
+Object.assign(window.RFMobileLabels,{"Search": {"ar": "بحث","zh-CN": "搜索", "en": "Search", "fr": "Rechercher", "ru": "Поиск", "es": "Buscar", "ja": "検索", "pt": "Pesquisar", "de": "Suchen", "sr": "Претрага", "ko": "검색"}, "Search this page": {"ar": "ابحث في هذه الصفحة","zh-CN": "搜索当前页面", "en": "Search this page", "fr": "Rechercher sur cette page", "ru": "Поиск на этой странице", "es": "Buscar en esta página", "ja": "このページを検索", "pt": "Pesquisar nesta página", "de": "Diese Seite durchsuchen", "sr": "Претражи ову страницу", "ko": "이 페이지 검색"}, "Close search": {"ar": "أغلق البحث","zh-CN": "收起搜索", "en": "Close search", "fr": "Réduire la recherche", "ru": "Свернуть поиск", "es": "Contraer búsqueda", "ja": "検索を閉じる", "pt": "Recolher pesquisa", "de": "Suche einklappen", "sr": "Затвори претрагу", "ko": "검색 접기"}, "No matching records": {"ar": "لا سجلات مطابقة","zh-CN": "没有匹配的记录", "en": "No matching records", "fr": "Aucun résultat correspondant", "ru": "Нет подходящих записей", "es": "No hay registros coincidentes", "ja": "一致する記録がありません", "pt": "Nenhum registro correspondente", "de": "Keine passenden Einträge", "sr": "Нема одговарајућих записа", "ko": "일치하는 기록 없음"}, "Saving…": {"ar": "جارٍ الحفظ…","zh-CN": "正在保存…", "en": "Saving…", "fr": "Enregistrement…", "ru": "Сохранение…", "es": "Guardando…", "ja": "保存中…", "pt": "Salvando…", "de": "Wird gespeichert…", "sr": "Чување…", "ko": "저장 중…"}, "Not saved. Your entries are retained.": {"ar": "لم يُحفظ؛ وقد احُتُفظ بمدخلاتك.","zh-CN": "尚未保存，已保留填写内容。", "en": "Not saved. Your entries are retained.", "fr": "Non enregistré. Vos saisies sont conservées.", "ru": "Не сохранено. Введённые данные сохранены в форме.", "es": "No se ha guardado. Se conserva lo introducido.", "ja": "未保存です。入力内容は保持されています。", "pt": "Não salvo. Os dados digitados foram mantidos.", "de": "Nicht gespeichert. Ihre Eingaben bleiben erhalten.", "sr": "Није сачувано. Унети подаци су задржани.", "ko": "저장되지 않았습니다. 입력 내용은 유지됩니다."}, "Retry": {"ar": "أعد المحاولة","zh-CN": "重试", "en": "Retry", "fr": "Réessayer", "ru": "Повторить", "es": "Reintentar", "ja": "再試行", "pt": "Tentar novamente", "de": "Erneut versuchen", "sr": "Покушај поново", "ko": "다시 시도"}});
 
-Object.assign(window.RFMobileLabels,{"Saved":{"zh-CN":"已保存","en":"Saved","fr":"Enregistré","ru":"Сохранено","es":"Guardado","ja":"保存済み","pt":"Salvo","de":"Gespeichert","sr":"Сачувано","ko":"저장됨"}});
-Object.assign(window.RFMobileLabels,{"Screening":{"en":"Screening","zh-CN":"筛选","fr":"Sélection","ru":"Отбор","es":"Cribado","ja":"スクリーニング","pt":"Triagem","de":"Screening","sr":"Скрининг","ko":"선별"},"Coding":{"en":"Coding","zh-CN":"编码","fr":"Codage","ru":"Кодирование","es":"Codificación","ja":"コーディング","pt":"Codificação","de":"Kodierung","sr":"Кодирање","ko":"코딩"},"Appearance":{"en":"Appearance","zh-CN":"外观","fr":"Apparence","ru":"Оформление","es":"Apariencia","ja":"表示設定","pt":"Aparência","de":"Darstellung","sr":"Изглед","ko":"화면 설정"}});
+Object.assign(window.RFMobileLabels,{"Saved":{"ar": "تم الحفظ","zh-CN":"已保存","en":"Saved","fr":"Enregistré","ru":"Сохранено","es":"Guardado","ja":"保存済み","pt":"Salvo","de":"Gespeichert","sr":"Сачувано","ko":"저장됨"}});
+Object.assign(window.RFMobileLabels,{"Screening":{"ar": "الفرز","en":"Screening","zh-CN":"筛选","fr":"Sélection","ru":"Отбор","es":"Cribado","ja":"スクリーニング","pt":"Triagem","de":"Screening","sr":"Скрининг","ko":"선별"},"Coding":{"ar": "الترميز","en":"Coding","zh-CN":"编码","fr":"Codage","ru":"Кодирование","es":"Codificación","ja":"コーディング","pt":"Codificação","de":"Kodierung","sr":"Кодирање","ko":"코딩"},"Appearance":{"ar": "المظهر","en":"Appearance","zh-CN":"外观","fr":"Apparence","ru":"Оформление","es":"Apariencia","ja":"表示設定","pt":"Aparência","de":"Darstellung","sr":"Изглед","ko":"화면 설정"}});
 // r10-U3：移动端决策条「停止」短标签（F43）与阶段切换条无障碍名（F41）。
 Object.assign(window.RFMobileLabels,{
   "Stop": {"zh-CN":"停止","en":"Stop","fr":"Arrêter","ru":"Стоп","es":"Detener","ja":"停止","pt":"Parar","de":"Stopp","sr":"Заустави","ko":"중지"},
   "Workflow stages": {"zh-CN":"工作流阶段","en":"Workflow stages","fr":"Étapes du flux de travail","ru":"Этапы рабочего процесса","es":"Etapas del flujo de trabajo","ja":"ワークフローの段階","pt":"Etapas do fluxo de trabalho","de":"Workflow-Phasen","sr":"Фазе радног тока","ko":"워크플로 단계"}
 });
+Object.assign(window.RFMobileLabels,{"Features at a glance":{"ar":"نظرة سريعة على الوظائف","en":"Features at a glance"}});
+Object.assign(window.RFMobileLabels,{"Close":{"ar":"إغلاق","en":"Close"}});
+Object.assign(window.RFMobileLabels,{"Stop":{"ar":"إيقاف","en":"Stop"}});
+Object.assign(window.RFMobileLabels,{"Workflow stages":{"ar":"مراحل سير العمل","en":"Workflow stages"}});

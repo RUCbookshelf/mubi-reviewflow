@@ -38,12 +38,43 @@
     removed:['已移除本地字体','Imported font removed','Police importée supprimée','Импортированный шрифт удалён','Fuente importada eliminada','読み込んだフォントを削除しました','Fonte importada removida','Importierte Schrift entfernt','Увезени фонт је уклоњен','가져온 글꼴 삭제됨'],
     deleteFailed:['无法删除此浏览器保存的字体，请重试或清除此网站的浏览数据。','The saved font could not be deleted. Retry or clear this site’s browser data.','La police n’a pas pu être supprimée. Réessayez ou effacez les données de ce site.','Не удалось удалить сохранённый шрифт. Повторите попытку или очистите данные сайта.','No se pudo eliminar la fuente guardada. Reintente o borre los datos del sitio.','保存済みフォントを削除できませんでした。再試行するか、このサイトのデータを消去してください。','Não foi possível excluir a fonte salva. Tente novamente ou limpe os dados deste site.','Die gespeicherte Schrift konnte nicht gelöscht werden. Versuchen Sie es erneut oder löschen Sie die Websitedaten.','Сачувани фонт није обрисан. Покушајте поново или обришите податке сајта.','저장된 글꼴을 삭제하지 못했습니다. 다시 시도하거나 이 사이트의 데이터를 지우세요.']
   };
+  /* Arabic has no positional slot (a miss would clamp to the Chinese entry),
+     so the panel keeps its own strings. */
+  const arabic = {
+    size: 'حجم الخط',
+    small: 'صغير',
+    standard: 'قياسي',
+    large: 'كبير',
+    extraLarge: 'كبير جدًا',
+    sizeNote: 'ينطبق حجم الخط على الواجهة ونص المراجع؛ ولا يتغير تخطيط صفحات PDF.',
+    sizeSession: 'طُبّق حجم الخط على هذه الجلسة؛ تعذّر على هذا المتصفح حفظ التفضيل.',
+    font: 'الخط',
+    original: 'الخط الافتراضي',
+    import: 'استيراد ملف خط',
+    remove: 'إزالة الخط المستورد',
+    local: 'خط مستورد',
+    note: 'يُستخدم للواجهة ونص المراجع ولا يغيّر تخطيط PDF الأصلي. يدعم TTF وOTF وWOFF وWOFF2 بحد أقصى 32 MB للملف.',
+    privacy: 'تُحفظ ملفات الخطوط في هذا المتصفح فقط ولا تُرفع أبدًا؛ ويمكنك إزالتها في أي وقت. مسح بيانات الموقع يحذف الخطوط المستوردة أيضًا.',
+    loading: 'جارٍ تحميل الخط…',
+    failed: 'تعذّر تحميل هذا الخط؛ اختر ملف خط آخر.',
+    invalid: 'اختر ملف خط TTF أو OTF أو WOFF أو WOFF2 بحجم لا يتجاوز 32 MB.',
+    session: 'لا يمكن لهذا المتصفح حفظ الخط؛ وهو متاح لهذه الجلسة، ويجب استيراده مجددًا بعد إعادة الفتح.',
+    saved: 'محفوظ في هذا المتصفح',
+    preferenceSession: 'تعذّر حفظ اختيار الخط؛ وسارٍ في هذه الجلسة، وأعد اختياره بعد إعادة الفتح.',
+    removed: 'أُزيل الخط المستورد',
+    deleteFailed: 'تعذّر حذف الخط المحفوظ في هذا المتصفح؛ أعد المحاولة أو امسح بيانات الموقع.'
+  };
   let block, select, sizeSelect, picker, remove, status, localRecord = null, localFace = null;
   let selectedSize = 'standard';
   let selected = 'default', requestId = 0, localRevision = 0, busy = false, dbPromise = null;
   let noticeKey = '', localSaved = false, hasStoredLocal = false, scheduled = 0;
   const faces = new Map();
-  function tr(key) { const lang = window.RFLang?.get?.() || root.lang || 'zh-CN'; const index = languages.indexOf(lang); return dictionary[key][index < 0 ? 0 : index + 1]; }
+  function tr(key) {
+    const lang = window.RFLang?.get?.() || root.lang || 'zh-CN';
+    if (lang === 'ar' && arabic[key]) return arabic[key];
+    const index = languages.indexOf(lang);
+    return dictionary[key][index < 0 ? 0 : index + 1];
+  }
   function element(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
   function applySize(value, persist) {
     if (!Object.hasOwn(fontSizes, value)) value = 'standard';
