@@ -571,6 +571,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #prIssues ul{margin:4px 0 8px 4px;list-style:none}
 #prIssues li{padding:7px 12px;margin:6px 0;border-radius:10px;font-size:.8rem;line-height:1.7}
 #prIssues li.c-exc{background:rgba(176,86,63,.08);border:1px solid rgba(176,86,63,.25);color:var(--danger)}
+.pr-draft-source{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:6px 0;padding:6px 10px;border:1px solid var(--border);border-radius:8px}
+.pr-draft-source.is-other-task{background:rgba(176,86,63,.08);border-color:rgba(176,86,63,.4);color:var(--danger)}
 #prIssues li.c-may{background:rgba(194,168,120,.12);border:1px solid rgba(194,168,120,.35);color:#765C2C}
 [data-theme=dark] #prIssues li.c-may{color:var(--accent)}
 #prIssues li:not(.c-exc):not(.c-may){background:var(--bg);border:1px solid var(--border);color:var(--muted)}
@@ -5340,7 +5342,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261206-reconciliation-prompts"></script>
+<script src="./arabic_locale.js?v=20261207-draft-source-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261206-literal-lookups"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -8881,12 +8883,52 @@ $('#prGenerate').addEventListener('click', async () => {
 /* ---------- PRISMA：结果区渲染（生成后 / 切换语言后共用） ----------
    校验列表、流程图与下载按钮都由 prLast 重绘；切换语言时调用本函数即可让
    文案（含 SVG 标签）与界面语言同步，不需要重新请求后端。 */
+/* ---------- PRISMA：手工草稿的来源 ----------
+   表单和流程图里的数字只有两种来路：某次导入的任务指标（可指定冻结版本），或者
+   纯手工填写。草稿只有一份，切任务时原样保留；打开的任务不是来源任务时，结果区
+   明确说出这一点，下载的文件也写明来源（JSON/SVG 的元数据、PNG 的文本块、PDF 的
+   信息字典、DOT 的注释行）。 */
+function prDraftSource() {
+  const provenance = window.PrismaTaskUI?.provenance;
+  return provenance?.task_id ? provenance : null;
+}
+function prDraftIsOtherTask() {
+  const source = prDraftSource();
+  return !!source && !!S.task && source.task_id !== S.task.task_id;
+}
+function prDraftFileSource() {
+  const source = prDraftSource();
+  if (!source) return 'ReviewFlow PRISMA 2020 flow figure; source: manual entry, no task metrics';
+  return 'ReviewFlow PRISMA 2020 flow figure; source: task "' + (source.task_name || source.task_id) +
+    '" (' + source.task_id + (source.snapshot_id ? '), frozen version ' + source.snapshot_id : '') + ')';
+}
+function prDraftSourceNote() {
+  const source = prDraftSource(), other = prDraftIsOtherTask();
+  const note = el('p', {class: 'hint pr-draft-source' + (other ? ' is-other-task' : ''), role: 'status'});
+  let text;
+  if (!source) text = T('手工草稿：未导入任务指标。');
+  else {
+    const from = source.task_name || source.task_id;
+    const open = S.task ? (S.task.name || S.task.task_id) : '';
+    if (!other) text = source.snapshot_id
+      ? T('草稿来源：任务《{0}》冻结版本 {1} 的指标。', from, source.snapshot_id)
+      : T('草稿来源：任务《{0}》的指标。', from);
+    else text = source.snapshot_id
+      ? T('显示的是任务《{0}》冻结版本 {2} 的草稿，不是当前任务《{1}》的数字；下载的文件同样属于任务《{0}》。', from, open, source.snapshot_id)
+      : T('显示的是任务《{0}》的草稿，不是当前任务《{1}》的数字；下载的文件同样属于任务《{0}》。', from, open);
+  }
+  note.textContent = text;
+  if (other) note.append(el('button', {type: 'button', class: 'btn b-out sm', text: T('导入任务指标'),
+    onclick: () => $('#prImport').click()}));
+  return note;
+}
 function prRenderResult() {
   const d = S.prLast, view = $('#prView'), box = $('#prIssues');
   if (!d || !view || !box) return;
   box.textContent = '';
   view.hidden = true; view.textContent = '';
   ['prSvgDl', 'prPngDl', 'prPdfDl', 'prDotDl', 'prJsonDl'].forEach(id => { $('#' + id).style.display = 'none'; });
+  box.append(prDraftSourceNote());
   const chip = el('span', {
     class: 'chip ' + (d.ok ? 'c-inc' : 'c-exc'),
     text: d.ok ? T('勾稽一致，可以导出') : T('存在 {0} 处待对齐', (d.errors || []).length)
@@ -8926,9 +8968,16 @@ function prRefreshLangUI() {
     cap.textContent = T('数据来源：当前任务的实际筛选结果（「自动」字段已按勾稽规则填充）');
   }
 }
+/* 切换任务不换草稿，但来源说明要说清草稿属于谁：切任务后重画结果区。 */
+document.addEventListener('reviewflow:task-context-changed', () => { if (S.prLast) prRenderResult(); });
+/* 下载提示里带上来源：打开的不是来源任务时，用户要知道拿到的是谁的图。 */
+function prDraftDownloadSuffix() {
+  const source = prDraftSource();
+  return prDraftIsOtherTask() ? T('（任务《{0}》的草稿）', source.task_name || source.task_id) : '';
+}
 $('#prDotDl').addEventListener('click', () => {
   if (!S.prLast) return;
-  const blob = new Blob([S.prLast.dot], { type: 'text/vnd.graphviz' });
+  const blob = new Blob(['// ' + prDraftFileSource() + '\n' + S.prLast.dot], { type: 'text/vnd.graphviz' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'prisma.dot';
   document.body.appendChild(a); a.click(); a.remove();
 });
@@ -8937,22 +8986,22 @@ $('#prSvgDl').addEventListener('click', () => {
   const s = prSvgString();
   if (!s) { toast(T('请先生成流程图'), 'warn'); return; }
   prDownloadBlob(new Blob([s], { type: 'image/svg+xml;charset=utf-8' }), 'prisma_2020_flow.svg');
-  toast(T('✓ 已下载：') + 'prisma_2020_flow.svg', 'inc');
+  toast(T('✓ 已下载：') + 'prisma_2020_flow.svg' + prDraftDownloadSuffix(), 'inc');
 });
 $('#prPngDl').addEventListener('click', async () => {
   try {
     const canvas = await prSvgToCanvas(300 / 96);   /* 300 DPI 光栅化 */
     if (!canvas) { toast(T('请先生成流程图'), 'warn'); return; }
-    prDownloadBlob(await prPngWithDpi(canvas, 300), 'prisma_2020_flow_300dpi.png');
-    toast(T('✓ 已下载：') + 'prisma_2020_flow_300dpi.png（' + canvas.width + '×' + canvas.height + ' px）', 'inc');
+    prDownloadBlob(await prPngWithDpi(canvas, 300, prDraftFileSource()), 'prisma_2020_flow_300dpi.png');
+    toast(T('✓ 已下载：') + 'prisma_2020_flow_300dpi.png（' + canvas.width + '×' + canvas.height + ' px）' + prDraftDownloadSuffix(), 'inc');
   } catch (e) { toast(T('PNG 导出失败：') + e.message, 'warn'); }
 });
 $('#prPdfDl').addEventListener('click', async () => {
   try {
-    const blob = await prSvgToPdf();
+    const blob = await prSvgToPdf(prDraftFileSource());
     if (!blob) { toast(T('请先生成流程图'), 'warn'); return; }
     prDownloadBlob(blob, 'prisma_2020_flow.pdf');
-    toast(T('✓ 已下载：') + 'prisma_2020_flow.pdf', 'inc');
+    toast(T('✓ 已下载：') + 'prisma_2020_flow.pdf' + prDraftDownloadSuffix(), 'inc');
   } catch (e) { toast(T('生成失败：') + e.message, 'warn'); }
 });
 
@@ -9495,7 +9544,18 @@ function prCrc32(buf) {   /* PNG pHYs 注入所需 CRC-32 */
   for (let i = 0; i < buf.length; i++) c = table[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
-async function prPngWithDpi(canvas, dpi) {   /* 在 IHDR 后插入 pHYs（物理分辨率元数据） */
+function prPngText(keyword, value) {   /* iTXt 块（UTF-8 文本）：tEXt 只认 Latin-1，任务名可能是中文 */
+  const enc = new TextEncoder(), key = enc.encode(keyword), text = enc.encode(value);
+  /* 关键字 \0 压缩标志(0) 压缩方法(0) 语言标记 \0 译名 \0 文本 */
+  const data = new Uint8Array(key.length + 5 + text.length);
+  data.set(key); data.set(text, key.length + 5);
+  const chunk = new Uint8Array(12 + data.length), dv = new DataView(chunk.buffer);
+  dv.setUint32(0, data.length); chunk.set([0x69, 0x54, 0x58, 0x74], 4);    /* 'iTXt' */
+  chunk.set(data, 8);
+  dv.setUint32(8 + data.length, prCrc32(chunk.subarray(4, 8 + data.length)));
+  return chunk;
+}
+async function prPngWithDpi(canvas, dpi, text = '') {   /* 在 IHDR 后插入 pHYs（物理分辨率元数据）；给了 text 再跟一块 iTXt */
   const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
   const buf = new Uint8Array(await blob.arrayBuffer());
   const ppm = Math.round(dpi / 0.0254);
@@ -9503,11 +9563,23 @@ async function prPngWithDpi(canvas, dpi) {   /* 在 IHDR 后插入 pHYs（物理
   dv.setUint32(0, 9); chunk.set([0x70, 0x48, 0x59, 0x73], 4);            /* 'pHYs' */
   dv.setUint32(8, ppm); dv.setUint32(12, ppm); chunk[16] = 1;            /* 单位=米 */
   dv.setUint32(17, prCrc32(chunk.subarray(4, 17)));
-  const out = new Uint8Array(buf.length + 21);
-  out.set(buf.subarray(0, 33), 0); out.set(chunk, 33); out.set(buf.subarray(33), 54);
+  const itxt = text ? prPngText('Source', text) : null, extra = itxt ? itxt.length : 0;
+  const out = new Uint8Array(buf.length + 21 + extra);
+  out.set(buf.subarray(0, 33), 0); out.set(chunk, 33);
+  if (itxt) out.set(itxt, 54);
+  out.set(buf.subarray(33), 54 + extra);
   return new Blob([out], { type: 'image/png' });
 }
-async function prSvgToPdf() {   /* 单页 PDF：FlateDecode RGB 位图（300 DPI），MediaBox 按物理尺寸 */
+function prPdfText(text) {   /* PDF 文本串：带字节序标记的 UTF-16BE 十六进制串，任何文字都适用 */
+  let hex = 'FEFF';
+  for (const ch of text) {
+    const point = ch.codePointAt(0);
+    const units = point > 0xFFFF ? [0xD800 + ((point - 0x10000) >> 10), 0xDC00 + ((point - 0x10000) & 0x3FF)] : [point];
+    for (const unit of units) hex += unit.toString(16).padStart(4, '0');
+  }
+  return '<' + hex + '>';
+}
+async function prSvgToPdf(source = '') {   /* 单页 PDF：FlateDecode RGB 位图（300 DPI），MediaBox 按物理尺寸；source 是草稿来源，写进信息字典 */
   const canvas = await prSvgToCanvas(300 / 72);
   if (!canvas) return null;
   const imgW = canvas.width, imgH = canvas.height;
@@ -9537,10 +9609,16 @@ async function prSvgToPdf() {   /* 单页 PDF：FlateDecode RGB 位图（300 DPI
   push('\nendstream\nendobj\n');
   const content = 'q ' + pageW + ' 0 0 ' + pageH + ' 0 0 cm /Im0 Do Q\n';
   offs[5] = offset; push('5 0 obj\n<</Length ' + enc.encode(content).length + '>>\nstream\n' + content + 'endstream\nendobj\n');
+  const objects = 5 + (source ? 1 : 0);
+  if (source) {
+    offs[6] = offset;
+    push('6 0 obj\n<</Title ' + prPdfText(source) + ' /Producer (ReviewFlow)>>\nendobj\n');
+  }
   const xref = offset;
-  push('xref\n0 6\n0000000000 65535 f \n');
-  for (let i = 1; i <= 5; i++) push(String(offs[i]).padStart(10, '0') + ' 00000 n \n');
-  push('trailer\n<</Size 6 /Root 1 0 R>>\nstartxref\n' + xref + '\n%%EOF');
+  push('xref\n0 ' + (objects + 1) + '\n0000000000 65535 f \n');
+  for (let i = 1; i <= objects; i++) push(String(offs[i]).padStart(10, '0') + ' 00000 n \n');
+  push('trailer\n<</Size ' + (objects + 1) + ' /Root 1 0 R' + (source ? ' /Info 6 0 R' : '') +
+    '>>\nstartxref\n' + xref + '\n%%EOF');
   return new Blob(parts, { type: 'application/pdf' });
 }
 
@@ -10815,10 +10893,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261206-arabic-progress-units"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261128-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261126-irl-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261126-snapshot"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261206-reconciliation-prompts"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261206-reconciliation-prompts"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261207-draft-source-task"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261207-draft-source"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261207-draft-source-snapshots"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261205-undo-realign"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>

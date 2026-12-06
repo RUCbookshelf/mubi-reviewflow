@@ -59,6 +59,8 @@
   const section = node('section', null, {class: 'pr-task-metrics rf-prisma-reconciliation'});
   const controls = node('div', null, {class: 'rf-prisma-actions'});
   const status = node('p', '', {class: 'hint', role: 'status', tabindex: '-1'});
+  // Which task the numbers below belong to: the form and figure above may be another task's draft.
+  const owner = node('p', '', {class: 'hint rf-prisma-owner'});
   const content = node('div');
   const snapshot = node('input', null, {class: 'input', type: 'text', maxlength: '128', autocomplete: 'off'});
   const snapshotField = node('label', null, {}, node('span', T('冻结版本编号')), snapshot);
@@ -70,7 +72,7 @@
   });
   const title = node('h3', T('PRISMA 对账与冻结版本'));
   controls.append(live, snapshotField, open);
-  section.append(title, controls, status, content);
+  section.append(title, controls, status, owner, content);
   mode.closest('.pr-task-metrics').after(section);
 
   let view;
@@ -188,6 +190,7 @@
       document.dispatchEvent(new Event('reviewflow:prisma-export-selection-changed'));
     }
     status.textContent = '';
+    owner.textContent = '';
     content.replaceChildren();
   }
 
@@ -226,6 +229,7 @@
     const {result, capabilities, id} = view;
     const describe = window.RFPrismaSnapshots.describe;
     status.textContent = describe(id, result.review_status);
+    owner.textContent = T('对账对象：当前任务《{0}》。', S.task?.name || S.task?.task_id || '');
     const pinned = button('使用最近确认的版本', () => load(result.snapshot_id));
     const actions = node('div', null, {class: 'rf-prisma-actions', role: 'group', 'aria-label': T('下载流程图')});
     if (!id && result.review_status === 'current' && result.snapshot_id) actions.append(pinned);
@@ -433,6 +437,7 @@
     live.textContent = T('查看当前对账');
     snapshotField.firstElementChild.textContent = T('冻结版本编号');
     open.textContent = T('打开冻结版本');
+    if (view) owner.textContent = T('对账对象：当前任务《{0}》。', S.task?.name || S.task?.task_id || '');
     if (view?.id) render();
   });
 })();

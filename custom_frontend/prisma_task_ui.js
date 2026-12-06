@@ -121,16 +121,19 @@
       dialog.append(button('Apply selected metrics',()=>{
         if(context()!==scope){finish();status('The task changed. Reload the queue.');return;}
         applying=true;
+        const chosen=choices.filter(c=>c.check.checked);
         try{
-          U.provenance={task_id:S.task.task_id,policy_version:result.version,metric_mode:result.mode,...(pinned?{snapshot_id:pinned}:{}),applied_at:new Date().toISOString(),fields:choices.filter(c=>c.check.checked).map(c=>c.key),snapshot:Object.fromEntries(choices.filter(c=>c.check.checked).map(c=>[c.key,c.value])),warnings:result.warnings,pending:result.pending};
-          for(const choice of choices.filter(c=>c.check.checked)){
+          // Nothing ticked changes nothing: say so, and leave the source of the form as it was.
+          if(!chosen.length){status('No metric was selected; the form keeps its current values.');return;}
+          U.provenance={task_id:S.task.task_id,task_name:S.task.name,policy_version:result.version,metric_mode:result.mode,...(pinned?{snapshot_id:pinned}:{}),applied_at:new Date().toISOString(),fields:chosen.map(c=>c.key),snapshot:Object.fromEntries(chosen.map(c=>[c.key,c.value])),warnings:result.warnings,pending:result.pending};
+          for(const choice of chosen){
             if(choice.id){$('#'+choice.id).value=String(choice.value);PR_AUTO.manual.add(choice.id);}
             else{
               const [hostId,make]=choice.list,host=$('#'+hostId);host.replaceChildren();
               for(const entry of choice.value){const row=make();host.append(row);const inputs=row.querySelectorAll('input');inputs[0].value=entry.name||entry.reason;inputs[1].value=String(entry.n);if(entry.source_type)row.querySelector('select').value=entry.source_type;}
             }
           }
-          if(choices.some(c=>c.check.checked&&c.key==='identified_rows_other'))$('#prScope').value='db_reg_other';
+          if(chosen.some(c=>c.key==='identified_rows_other'))$('#prScope').value='db_reg_other';
           lastTask=scope;status('Selected task metrics applied. Review unresolved counts before generating.');
           $('#prImportCap').style.display='none';
         }finally{applying=false;modes();finish();}
