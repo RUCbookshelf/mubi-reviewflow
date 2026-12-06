@@ -740,5 +740,50 @@ class SealConflictRepairTests(P2RetirementMatrixBase):
         self.assertEqual(caught.exception.code, "not_owner")
 
 
+class NonOwnerRemovalPreparesNothingTests(P2RetirementMatrixBase):
+    """非属主成员发起移除：被拒绝之前不得对任何库做准备写入。
+
+    修复入口（强制移除）没有路由层的属主闸；协调器在属主校验之前有一段
+    锁外准备，会给被点名的成员库与协作库补装团队表。属主身份读得出时，
+    非属主必须在准备之前就被拒绝。
+    """
+
+    def _team_table_names(self, username):
+        path = self.user_paths[username]
+        with closing(sqlite3.connect(str(path))) as conn:
+            return sorted(r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+                " AND name LIKE 'team_%'").fetchall())
+
+    def test_non_owner_force_remove_leaves_the_target_library_untouched(self):
+        self._make_task()
+        self._add_member("bob")
+        self._add_member("carol")
+        dropped = self._drop_team_tables("carol", "team_terminal%")
+        self.assertTrue(dropped, "夹具必须真的删掉目标成员的 F1 表")
+        before = self._team_table_names("carol")
+        self.assertNotIn("team_terminal_seals", before)
+        with self.assertRaises(self.lifecycle.TeamManagementError) as caught:
+            self.lifecycle.run_team_management(
+                self.runtime, self.info,
+                {"user_id": USERS["bob"], "username": "bob"},
+                action="remove", target_user_id=USERS["carol"],
+                payload={"role": "coder"}, request_id="req-non-owner-remove-1",
+                request_sha256="b" * 64, force=True)
+        self.assertEqual(caught.exception.code, "not_owner")
+        self.assertEqual(
+            self._team_table_names("carol"), before,
+            "非属主被拒之前不得给目标成员库补装团队表")
+
+    def test_owner_remove_still_prepares_the_target_library(self):
+        self._make_task()
+        self._add_member("bob")
+        self._add_member("carol")
+        self._drop_team_tables("carol", "team_terminal%")
+        outcome = self._manage(action="remove", target="carol",
+                               payload={"role": "coder"})
+        self.assertEqual(outcome["outcome"], "committed")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

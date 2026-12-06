@@ -1468,6 +1468,29 @@ def verify_repaired_team_protocol(runtime, info, user: Mapping) -> Mapping:
 # 公开入口 3：名册管理协调器（C10；五入口共用一个 collab 目标）
 # ---------------------------------------------------------------------------
 
+def _readable_owner_id(info: object) -> int | None:
+    """协作库读得出属主时返回其用户号；读不出一律 ``None``。
+
+    只读、不建库：目录缺失、协作库损坏或被占用、没有属主记录、属主号形状
+    不合法，都归为"读不出"。供移除路径在锁外准备**之前**判断操作者身份；
+    读不出时不在这里新增失败面，交由写窗内的属主校验照常判定。
+    """
+    task_dir = getattr(info, "dir", None)
+    if task_dir is None:
+        return None
+    try:
+        owner = task_collaboration.get_owner(
+            task_collaboration.shared_store_path(Path(task_dir)),
+            task_id=getattr(info, "task_id", None))
+    except (task_collaboration.CollaborationStoreCorruptError,
+            task_collaboration.OwnerUnavailableError, sqlite3.Error, OSError):
+        return None
+    owner_id = (owner or {}).get("owner_user_id")
+    if isinstance(owner_id, bool) or not isinstance(owner_id, int) or owner_id <= 0:
+        return None
+    return owner_id
+
+
 def run_team_management(
     runtime: object,
     info: object,
@@ -1524,6 +1547,15 @@ def run_team_management(
     # 修复前一致（归档层仍按原 typed 口径拒绝），绝不按 username 猜测。
     extra_reserve_paths: tuple = ()
     if action == "remove":
+        # 属主预检先于锁外准备：协作库读得出属主、而操作者不是属主时，直接按
+        # not_owner 拒绝。非属主成员不得让服务端对被点名的成员库与协作库做
+        # 任何准备写入（修复入口没有路由层的属主闸，会走到这里）。读不出属主
+        # （协作库损坏/被占用，正是修复入口要服务的场景）时不在此时拒绝，
+        # 仍由下方写窗内的属主校验判定，失败语义与此前逐字一致。
+        readable_owner = _readable_owner_id(info)
+        if readable_owner is not None and readable_owner != user_id:
+            raise TeamManagementError(
+                "not_owner", "only the task owner may manage the roster")
         target_username = _accounts_username_for(runtime, target_user_id)
         target_path = (
             _member_path(info, target_username) if target_username else None)
