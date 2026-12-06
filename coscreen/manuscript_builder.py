@@ -511,19 +511,27 @@ def forest_plot_svg(result: dict, title: str = "") -> str:
     return svg.render()
 
 
-def prisma_counts_from_cells(cells_payload) -> dict:
+def prisma_counts_from_cells(cells_payload, fields=None, issues=None) -> dict:
     """对账格 → 流程图的计数字典（B4b-1 R1：图形/稿件唯一计数来源）。
 
     ``cells_payload`` 是 ``[{cell_id, value, …}]``（``GET prisma-metrics`` /
     冻结快照的 ``cells``）。任一组成格为 ``null`` → 该数为 ``None``（图里画
-    「—」）。**不读旧 ``fields``**：旧字段的识别数会漏掉来源类型未确认的行、
-    已筛选数只含数据库分支。
+    「—」）。**数值只读对账格，不读旧 ``fields``**：旧字段的识别数会漏掉来源
+    类型未确认的行、已筛选数只含数据库分支。
+
+    ``fields`` / ``issues``（可选，冻结快照的另两段载荷）只补充**非数值**的
+    展示信息：逐来源识别行、排除理由行、格的适用性标记（``*_not_applicable``）
+    与「纳入研究待归组」问题。不给时相关键为空值，图上不展示理由行。
     """
     cells = {str(cell.get("cell_id")): cell for cell in (cells_payload or [])}
+    fields = fields if isinstance(fields, dict) else {}
 
     def value(cell_id):
         cell = cells.get(cell_id)
         return None if cell is None else cell.get("value")
+
+    def codes(cell_id):
+        return (cells.get(cell_id) or {}).get("issue_codes") or []
 
     def total(*cell_ids):
         running = 0
@@ -544,6 +552,17 @@ def prisma_counts_from_cells(cells_payload) -> dict:
     assessed = total("reports_assessed.db_registry",
                      "reports_assessed.other_sources")
     unclassified = value("records_identified.unclassified") or 0
+    not_retrieved_db = value("reports_not_retrieved.db_registry")
+    if not_retrieved_db is not None:
+        not_retrieved_state = "known"
+    elif "not_retrieved_not_applicable" in codes("reports_not_retrieved.db_registry"):
+        not_retrieved_state = "not_applicable"
+    else:
+        not_retrieved_state = "unknown"
+    pending_report_count = next((int(issue.get("params", {}).get("count", 0))
+                                 for issue in (issues or [])
+                                 if issue.get("code") == "included_study_pending_confirmation"),
+                                0)
     return {
         "identified": identified,
         "identified_after_duplicates": (
@@ -556,7 +575,7 @@ def prisma_counts_from_cells(cells_payload) -> dict:
                                   "records_excluded_screening.other_sources"),
         "reports_sought": total("reports_sought.db_registry",
                                 "reports_sought.other_sources"),
-        "reports_not_retrieved": value("reports_not_retrieved.db_registry"),
+        "reports_not_retrieved": not_retrieved_db,
         "reports_assessed": assessed,
         "reports_excluded_fulltext": total(
             "reports_excluded_fulltext.db_registry",
@@ -566,11 +585,172 @@ def prisma_counts_from_cells(cells_payload) -> dict:
         "stage2_included": value("included_reports.all"),
         "included_studies": value("included_studies.all"),
         "unconfirmed_source_types": int(unclassified) if unclassified else 0,
+        # ---- 扩展键：逐路径数值与展示信息（流程图扩展版式用）----
+        "identified_db": value("records_identified.db_registry"),
+        "identified_other": value("records_identified.other_sources"),
+        "identified_rows_db": [dict(row) for row in fields.get("identified_rows_db") or []],
+        "identified_rows_other": [dict(row) for row in fields.get("identified_rows_other") or []],
+        "duplicates_db": value("duplicates_removed.db_registry"),
+        "duplicates_other": value("duplicates_removed.other_sources"),
+        "screened_db": value("records_screened.db_registry"),
+        "screened_other": value("records_screened.other_sources"),
+        "excluded_screening_db": value("records_excluded_screening.db_registry"),
+        "excluded_screening_other": value("records_excluded_screening.other_sources"),
+        "screening_reasons": [dict(row) for row in fields.get("screening_exclusion_reasons") or []],
+        "removed_before_screening": total(
+            "records_removed_before_screening.eligible_search_removed_before_screening",
+            "records_removed_before_screening.correction_after_screening"),
+        "sought_db": value("reports_sought.db_registry"),
+        "sought_other": value("reports_sought.other_sources"),
+        "not_retrieved_db": not_retrieved_db,
+        "not_retrieved_other": value("reports_not_retrieved.other_sources"),
+        "not_retrieved_state": not_retrieved_state,
+        "assessed_db": value("reports_assessed.db_registry"),
+        "assessed_other": value("reports_assessed.other_sources"),
+        "excluded_fulltext_db": value("reports_excluded_fulltext.db_registry"),
+        "excluded_fulltext_other": value("reports_excluded_fulltext.other_sources"),
+        "fulltext_reasons": ([dict(row) for row in fields.get("exclusion_reasons_db") or []]
+                             + [dict(row) for row in fields.get("exclusion_reasons_other") or []]),
+        "fields_provided": fields is not None,
+        "has_studies_cell": "included_studies.all" in cells,
+        "study_pending_issue": "included_study_pending_confirmation" in codes("included_studies.all"),
+        "pending_report_count": pending_report_count,
     }
 
 
-def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
-    """PRISMA 2020 研究筛选流程图 SVG（主列 4 框 + 右侧排除框，纯字符串）。
+#: Fixed label repertoire of the flow figure, per language. Selected with the
+#: ``lang`` keyword argument of :func:`prisma_flow_svg`; neither the API nor
+#: the manuscript passes it today — where the figure language comes from is a
+#: product decision that has not been made. English keeps the wording the
+#: figure uses today. The repertoire stays inside ASCII, CJK ideographs,
+#: CJK punctuation, U+2014 (em dash = unknown) and U+00B7 (pathway separator);
+#: the typographic minus U+2212 is deliberately avoided because it has no
+#: glyph in CJK fonts on the raster conversion paths (ASCII hyphen instead).
+_PRISMA_FLOW_LABELS = {
+    "en": {
+        "title": "PRISMA 2020 study flow",
+        "identified_db": "Records identified from databases/registers",
+        "identified_other": "Records identified from other sources",
+        "identified": "Records identified",
+        "pathways": "databases/registers {db} · other sources {other}",
+        "n": "n = {n}",
+        "after_duplicates": "Records after duplicates removed",
+        "screened": "Records screened",
+        "sought": "Reports sought for retrieval",
+        "assessed": "Reports assessed for eligibility",
+        "assessed_hint": "full-text reports = sought - not retrieved",
+        "included_reports": "Reports included",
+        "reports_hint": "reports of the included studies",
+        "included_studies": "Studies included",
+        "studies_hint": "distinct studies the reports are linked to",
+        "included_stage1": "Records included at title/abstract screening",
+        "map_many": "{reports} reports correspond to {studies} studies",
+        "map_one": "each report corresponds to its own study",
+        "duplicates": "Duplicate records removed",
+        "removed_other": "Records removed before screening (other reasons)",
+        "excluded_screening": "Records excluded at screening",
+        "not_retrieved": "Reports not retrieved",
+        "not_applicable": "not applicable: no report was sought",
+        "not_recorded": "not recorded in this snapshot",
+        "excluded_fulltext": "Reports excluded at second stage",
+        "reasons_not_recorded": "exclusion reasons not recorded",
+        "studies_not_recorded": "Studies included: not recorded in this snapshot.",
+        "studies_pending": "Grouping pending: {count} included report(s) are not linked to a study yet.",
+        "equation": "stored cells do not close {expr}: {left} vs {right}; the figure shows the stored values",
+        "eq_sought": "reports sought = records screened - records excluded at screening",
+        "eq_assessed": "reports assessed = reports sought - reports not retrieved",
+        "eq_included": "reports included = reports assessed - reports excluded at second stage",
+        "unconfirmed": "Includes {count} record(s) with unconfirmed source type.",
+        "note": "Counts derived from this task's screening library; PRISMA 2020 "
+                "(Page et al. 2021, BMJ 372:n71).",
+        "draft": "DRAFT — counts not verified (review_status: {status}). "
+                 "Freeze a PRISMA snapshot before citing this figure.",
+    },
+    "zh-CN": {
+        "title": "PRISMA 2020 研究筛选流程图",
+        "identified_db": "从数据库/注册库识别的记录",
+        "identified_other": "从其他来源识别的记录",
+        "identified": "识别的记录",
+        "pathways": "数据库/注册库 {db} · 其他来源 {other}",
+        "n": "n = {n}",
+        "after_duplicates": "去除重复后的记录",
+        "screened": "筛选的记录",
+        "sought": "拟获取的报告",
+        "assessed": "评估的报告",
+        "assessed_hint": "全文报告数 = 拟获取 - 未获取",
+        "included_reports": "纳入的报告",
+        "reports_hint": "纳入研究的报告数",
+        "included_studies": "纳入的研究",
+        "studies_hint": "报告所对应的独立研究数",
+        "included_stage1": "题录/摘要筛选阶段纳入的记录",
+        "map_many": "{reports} 份报告对应 {studies} 项研究",
+        "map_one": "每份报告对应一项研究",
+        "duplicates": "去除的重复记录",
+        "removed_other": "筛选前移除的记录（其他原因）",
+        "excluded_screening": "初筛排除的记录",
+        "not_retrieved": "未获取的报告",
+        "not_applicable": "不适用：没有拟获取的报告",
+        "not_recorded": "该快照未记录",
+        "excluded_fulltext": "全文阶段排除的报告",
+        "reasons_not_recorded": "未记录排除理由",
+        "studies_not_recorded": "纳入研究数：该快照未记录。",
+        "studies_pending": "归组待确认：{count} 份纳入报告尚未与研究关联。",
+        "equation": "存储格不满足等式 {expr}：{left} ≠ {right}；图中按存储格原值显示。",
+        "eq_sought": "拟获取 = 筛选的记录 - 初筛排除",
+        "eq_assessed": "评估的报告 = 拟获取 - 未获取",
+        "eq_included": "纳入的报告 = 评估的报告 - 全文阶段排除",
+        "unconfirmed": "包含 {count} 条来源类型未确认的记录。",
+        "note": "数字取自本任务的筛选库；PRISMA 2020（Page 等，2021，BMJ 372:n71）。",
+        "draft": "草稿 — 数字未经核对（review_status: {status}）。"
+                 "请在引用本图前冻结 PRISMA 快照。",
+    },
+}
+
+
+def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
+                    lang: str = "en") -> str:
+    """PRISMA 2020 研究筛选流程图 SVG（扩展版式，纯字符串）。
+
+    版式：主列六框——识别（含逐来源行与双路径拆分）→ 去重后 → 筛选 →
+    拟获取 → 评估（下带「全文报告数 = 拟获取 - 未获取」小注）→ 纳入（报告数、
+    研究数、映射行）；右侧四框——重复、初筛排除（含逐条理由与筛前移除）、
+    未获取、全文阶段排除（含逐条理由）；底部注记。宽 1040 px，高随内容。
+
+    ``counts`` 由 :func:`prisma_counts_from_cells` 从**对账格 cells** 派生
+    （数值唯一来源；见 ``custom_backend.figure_exports``）。未知或不适用一律
+    画破折号加注，**绝不折 0**；存储格的数照原值画——已知值之间不满足图内
+    等式时在注记里说明，不改数。
+
+    可选键见 :func:`prisma_counts_from_cells`。另有旧形态入参兼容：
+    ``identification_complete`` 为 ``False`` 或带 ``identified_other`` 的稿件
+    计数（识别来源未确认，或混有其他来源记录）仍用紧凑的筛选摘要版式；
+    ``stage2_assessed == 0`` 且无任何第二阶段键时画无第二阶段的短版式
+    （纳入框用题录/摘要标签）。
+
+    ``draft_status``（R1 / P06）：非 ``None`` 时在底部加一行**可见**的草稿
+    说明；已冻结快照由调用方传 ``None``。``lang``：``"en"``（默认）或
+    ``"zh-CN"``，仅供调用方以关键字参数选择；接口与稿件均未接。
+    """
+    scoped = 'identification_complete' in counts
+    if scoped and (not counts.get('identification_complete')
+                   or counts.get('identified_other')):
+        return _prisma_flow_svg_screening_only(counts, draft_status)
+    stage2_unknown = ("reports_sought" not in counts
+                      and "sought_db" not in counts)
+    if counts.get("stage2_assessed") == 0 and stage2_unknown:
+        return _prisma_flow_svg_stage1(counts, draft_status, lang)
+    return _prisma_flow_svg_extended(counts, draft_status, lang)
+
+
+def _prisma_flow_labels(lang: str) -> dict:
+    labels = _PRISMA_FLOW_LABELS.get(lang)
+    if labels is None:
+        raise ValueError(f"unsupported figure language: {lang!r}")
+    return labels
+
+
+def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> str:
+    """紧凑筛选摘要版式（识别来源未确认时的兼容路径，行为与历史版本一致）。
 
     ``counts``：identified / duplicates_removed / records_screened /
     records_excluded / records_included（缺项按 ``—`` 标注，绝不折 0）。B4b-1
@@ -581,9 +761,6 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
     ``reports_sought`` / ``reports_not_retrieved`` / ``reports_assessed`` /
     ``reports_excluded_fulltext`` / ``included_studies`` /
     ``unconfirmed_source_types``。
-
-    ``draft_status``（R1 / P06）：非 ``None`` 时在底部加一行**可见**的草稿
-    说明（图是英文的，用英文）；已冻结快照由调用方传 ``None``。
     """
     def n(key: str) -> str:
         value = counts.get(key)
@@ -658,6 +835,279 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None) -> str:
                  "Freeze a PRISMA snapshot before citing this figure.",
                  size=10, bold=True, fill="#b3261e")
     return svg.render()
+
+
+def _prisma_flow_line(text: str, size: int = 11, bold: bool = False) -> dict:
+    return {"text": text, "size": size, "bold": bold}
+
+
+def _prisma_flow_box(lines: list, *, fill: str = "#eef3f7",
+                     width: float = 440.0, x: float = 40.0) -> dict:
+    return {"lines": lines, "h": 18 * len(lines) + 14, "w": width, "x": x,
+            "fill": fill}
+
+
+def _prisma_flow_units(text: str) -> int:
+    """文本的显示宽度单位：CJK/全角字形计 2，其余计 1。
+
+    栅格化路径上 CJK 字形是全宽（10px 字号下宽 ≈ 字号本身），拉丁字形约为
+    半宽，因此按单位而非字符数估宽才能同时约束中英文，避免长理由溢出侧框。
+    """
+    total = 0
+    for ch in text:
+        if ("\u2e80" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7af"
+                or "\uf900" <= ch <= "\ufaff" or "\ufe30" <= ch <= "\uffef"
+                or ch == "\u2014"):
+            total += 2
+        else:
+            total += 1
+    return total
+
+
+def _prisma_flow_row(text: str, max_units: int = 80) -> dict:
+    """逐理由/逐来源行（10px）。按显示宽度截断加省略号，避免溢出侧框。"""
+    if _prisma_flow_units(text) > max_units:
+        trimmed = text
+        while _prisma_flow_units(trimmed) > max_units - 1:
+            trimmed = trimmed[:-1]
+        text = trimmed + "…"
+    return _prisma_flow_line(text, 10)
+
+
+def _prisma_flow_draw(main: list, side: dict, notes: list,
+                      draft_status: str | None, labels: dict) -> str:
+    """主列 + 侧框 + 底注的共用绘制（宽 1040，高随内容；箭头与连线）。"""
+    top, gap_min = 44.0, 52.0
+    gaps = [max(gap_min, (side[i]["h"] + 14 if i in side else 0))
+            for i in range(len(main) - 1)]
+    footer = 16 * len(notes) + (34 if draft_status else 12)
+    height = int(top + sum(item["h"] for item in main) + sum(gaps) + footer)
+    svg = _Svg(1040, height)
+    svg.text(40, 24, labels["title"], size=14, bold=True)
+    tops, y = [], top
+    for index, item in enumerate(main):
+        tops.append(y)
+        svg.rect(item["x"], y, item["w"], item["h"], fill=item["fill"])
+        for offset, entry in enumerate(item["lines"]):
+            svg.text(item["x"] + item["w"] / 2, y + 18 + 18 * offset, entry["text"],
+                     size=entry["size"], anchor="middle", bold=entry["bold"])
+        if index:
+            prev = tops[index - 1]
+            svg.line(item["x"] + item["w"] / 2, prev + main[index - 1]["h"],
+                     item["x"] + item["w"] / 2, y, stroke="#1f364c")
+            svg.polygon([(item["x"] + item["w"] / 2 - 5, y - 8),
+                         (item["x"] + item["w"] / 2 + 5, y - 8),
+                         (item["x"] + item["w"] / 2, y)])
+        y += item["h"] + (gaps[index] if index < len(gaps) else 0)
+    for index, item in side.items():
+        upper, lower = tops[index] + main[index]["h"], tops[index + 1]
+        mid = (upper + lower) / 2
+        svg.rect(item["x"], mid - item["h"] / 2, item["w"], item["h"], fill=item["fill"])
+        for offset, entry in enumerate(item["lines"]):
+            svg.text(item["x"] + item["w"] / 2, mid - item["h"] / 2 + 18 + 18 * offset,
+                     entry["text"], size=entry["size"], anchor="middle", bold=entry["bold"])
+        svg.line(main[index]["x"] + main[index]["w"], mid, item["x"], mid,
+                 stroke="#1f364c")
+        svg.polygon([(item["x"] - 8, mid - 5), (item["x"] - 8, mid + 5), (item["x"], mid)])
+    note_y = height - footer + 16
+    for note in notes:
+        svg.text(40, note_y, note, size=9, fill="#6a7782")
+        note_y += 16
+    if draft_status:
+        svg.text(40, height - 10, labels["draft"].format(status=draft_status),
+                 size=10, bold=True, fill="#b3261e")
+    return svg.render()
+
+
+def _prisma_flow_svg_stage1(counts: dict, draft_status: str | None,
+                            lang: str) -> str:
+    """无第二阶段的短版式：识别 → 去重后 → 筛选 → 纳入（题录/摘要标签）。"""
+    labels = _prisma_flow_labels(lang)
+
+    def num(value):
+        return "—" if value is None else str(int(value))
+
+    after = counts.get("identified_after_duplicates")
+    if (after is None and counts.get("identified") is not None
+            and counts.get("duplicates_removed") is not None):
+        after = int(counts["identified"]) - int(counts["duplicates_removed"])
+    main = [
+        _prisma_flow_box([_prisma_flow_line(labels["identified"]),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("identified"))), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["after_duplicates"]),
+                          _prisma_flow_line(labels["n"].format(n=num(after)), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["screened"]),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("records_screened"))), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["included_stage1"]),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("records_included"))), 12, True)]),
+    ]
+    side = {
+        0: _prisma_flow_box(
+            [_prisma_flow_line(labels["duplicates"]),
+             _prisma_flow_line(labels["n"].format(n=num(counts.get("duplicates_removed"))), 12, True)],
+            fill="#f7f7f7", width=460.0, x=540.0),
+        2: _prisma_flow_box(
+            [_prisma_flow_line(labels["excluded_screening"]),
+             _prisma_flow_line(labels["n"].format(n=num(counts.get("records_excluded"))), 12, True),
+             _prisma_flow_line(labels["removed_other"]),
+             _prisma_flow_line(labels["n"].format(n=num(counts.get("removed_before_screening"))), 12, True)],
+            fill="#f7f7f7", width=460.0, x=540.0),
+    }
+    return _prisma_flow_draw(main, side, [labels["note"]], draft_status, labels)
+
+
+def _prisma_flow_svg_extended(counts: dict, draft_status: str | None,
+                              lang: str) -> str:
+    """扩展版式：主列六框 + 右侧四框 + 底注（存储格数值照画，未知画破折号）。"""
+    labels = _prisma_flow_labels(lang)
+    dash = "—"
+    # 旧形态稿件计数（无对账格）的第二阶段键名不同：同语义键补齐，格口径
+    # （reports_* / records_included）优先，绝不覆盖已知的数。
+    if counts.get("reports_assessed") is None:
+        counts = {**counts, "reports_assessed": counts.get("stage2_assessed")}
+    if counts.get("records_included") is None:
+        counts = {**counts, "records_included": counts.get("stage2_included")}
+
+    def num(value):
+        return dash if value is None else str(int(value))
+
+    def pathways(db, other):
+        if (other or 0) == 0:
+            return []
+        return [_prisma_flow_line(labels["pathways"].format(db=num(db), other=num(other)), 10)]
+
+    def reason_rows(rows):
+        return [_prisma_flow_row(f"{row.get('reason', '')}: n = {num(row.get('n'))}")
+                for row in rows or []]
+
+    # ---- 主列 ------------------------------------------------------------
+    identified_rows = counts.get("identified_rows_db") or []
+    other_rows = counts.get("identified_rows_other") or []
+    first = [_prisma_flow_line(labels["identified_db"] if identified_rows
+                               else labels["identified"])]
+    for row in identified_rows:
+        first.append(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
+    if other_rows:
+        first.append(_prisma_flow_line(labels["identified_other"]))
+        for row in other_rows:
+            first.append(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
+    if (counts.get("identified_other") or 0) != 0 or other_rows:
+        first.append(_prisma_flow_line(labels["pathways"].format(
+            db=num(counts.get("identified_db")),
+            other=num(counts.get("identified_other"))), 10))
+    first.append(_prisma_flow_line(labels["n"].format(n=num(counts.get("identified"))), 12, True))
+    after_duplicates = counts.get("identified_after_duplicates")
+    if (after_duplicates is None and counts.get("identified") is not None):
+        removed = counts.get("verified_duplicates_removed")
+        if removed is None:
+            removed = counts.get("duplicates_removed")
+        if removed is not None:
+            after_duplicates = int(counts["identified"]) - int(removed)
+    main = [
+        _prisma_flow_box(first),
+        _prisma_flow_box([_prisma_flow_line(labels["after_duplicates"]),
+                          _prisma_flow_line(labels["n"].format(n=num(after_duplicates)), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["screened"]),
+                          *pathways(counts.get("screened_db"), counts.get("screened_other")),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("records_screened"))), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["sought"]),
+                          *pathways(counts.get("sought_db"), counts.get("sought_other")),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("reports_sought"))), 12, True)]),
+        _prisma_flow_box([_prisma_flow_line(labels["assessed"]),
+                          *pathways(counts.get("assessed_db"), counts.get("assessed_other")),
+                          _prisma_flow_line(labels["n"].format(n=num(counts.get("reports_assessed"))), 12, True),
+                          _prisma_flow_line(labels["assessed_hint"], 9)]),
+    ]
+    reports = counts.get("records_included")
+    studies = counts.get("included_studies")
+    last = [_prisma_flow_line(labels["included_reports"]),
+            _prisma_flow_line(labels["n"].format(n=num(reports)), 12, True),
+            _prisma_flow_line(labels["reports_hint"], 9),
+            _prisma_flow_line(labels["included_studies"]),
+            _prisma_flow_line(labels["n"].format(n=num(studies)), 12, True),
+            _prisma_flow_line(labels["studies_hint"], 9)]
+    if reports and studies is not None:
+        last.append(_prisma_flow_line(
+            labels["map_many"].format(reports=int(reports), studies=int(studies))
+            if int(reports) != int(studies) else labels["map_one"], 10))
+    main.append(_prisma_flow_box(last))
+
+    # ---- 右侧四框 --------------------------------------------------------
+    not_retrieved_state = counts.get("not_retrieved_state")
+    not_retrieved = [_prisma_flow_line(labels["not_retrieved"]),
+                     *pathways(counts.get("not_retrieved_db"), counts.get("not_retrieved_other")),
+                     _prisma_flow_line(labels["n"].format(
+                         n=num(counts.get("not_retrieved_db"))
+                         if not_retrieved_state == "known" else dash), 12, True)]
+    if not_retrieved_state == "not_applicable":
+        not_retrieved.append(_prisma_flow_line(labels["not_applicable"], 9))
+    elif not_retrieved_state == "unknown":
+        not_retrieved.append(_prisma_flow_line(labels["not_recorded"], 9))
+    screening_excluded = counts.get("records_excluded")
+    screening_lines = [_prisma_flow_line(labels["excluded_screening"]),
+                       *pathways(counts.get("excluded_screening_db"), counts.get("excluded_screening_other")),
+                       _prisma_flow_line(labels["n"].format(n=num(screening_excluded)), 12, True)]
+    screening_lines += reason_rows(counts.get("screening_reasons"))
+    if (screening_excluded or 0) > 0 and not counts.get("screening_reasons") \
+            and counts.get("fields_provided"):
+        screening_lines.append(_prisma_flow_line(labels["reasons_not_recorded"], 10))
+    screening_lines.append(_prisma_flow_line(labels["removed_other"]))
+    screening_lines.append(_prisma_flow_line(
+        labels["n"].format(n=num(counts.get("removed_before_screening"))), 12, True))
+    fulltext_excluded = counts.get("reports_excluded_fulltext")
+    fulltext_lines = [_prisma_flow_line(labels["excluded_fulltext"]),
+                      *pathways(counts.get("excluded_fulltext_db"), counts.get("excluded_fulltext_other")),
+                      _prisma_flow_line(labels["n"].format(n=num(fulltext_excluded)), 12, True)]
+    fulltext_lines += reason_rows(counts.get("fulltext_reasons"))
+    if (fulltext_excluded or 0) > 0 and not counts.get("fulltext_reasons") \
+            and counts.get("fields_provided"):
+        fulltext_lines.append(_prisma_flow_line(labels["reasons_not_recorded"], 10))
+    side = {
+        0: _prisma_flow_box(
+            [_prisma_flow_line(labels["duplicates"]),
+             *pathways(counts.get("duplicates_db"), counts.get("duplicates_other")),
+             _prisma_flow_line(labels["n"].format(n=num(counts.get("duplicates_removed"))), 12, True)],
+            fill="#f7f7f7", width=460.0, x=540.0),
+        2: _prisma_flow_box(screening_lines, fill="#f7f7f7", width=460.0, x=540.0),
+        3: _prisma_flow_box(not_retrieved, fill="#f7f7f7", width=460.0, x=540.0),
+        4: _prisma_flow_box(fulltext_lines, fill="#f7f7f7", width=460.0, x=540.0),
+    }
+
+    # ---- 底注：等式闭合检查 + 状态注记 -----------------------------------
+    notes = []
+    sought = counts.get("reports_sought")
+    screened = counts.get("records_screened")
+    excluded_screening = counts.get("records_excluded")
+    assessed = counts.get("reports_assessed")
+    excluded_fulltext = counts.get("reports_excluded_fulltext")
+    nr_db, nr_other = counts.get("not_retrieved_db"), counts.get("not_retrieved_other")
+    not_retrieved = None if nr_db is None or nr_other is None \
+        else int(nr_db) + int(nr_other)
+    if (None not in (sought, screened, excluded_screening)
+            and sought != int(screened) - int(excluded_screening)):
+        notes.append(labels["equation"].format(
+            expr=labels["eq_sought"],
+            left=str(int(screened) - int(excluded_screening)), right=str(int(sought))))
+    if (None not in (sought, not_retrieved, assessed)
+            and assessed != sought - not_retrieved):
+        notes.append(labels["equation"].format(
+            expr=labels["eq_assessed"],
+            left=str(int(sought) - int(not_retrieved)), right=str(int(assessed))))
+    if (None not in (assessed, excluded_fulltext, reports)
+            and reports != int(assessed) - int(excluded_fulltext)):
+        notes.append(labels["equation"].format(
+            expr=labels["eq_included"],
+            left=str(int(assessed) - int(excluded_fulltext)), right=str(int(reports))))
+    if counts.get("has_studies_cell") is False:
+        notes.append(labels["studies_not_recorded"])
+    elif counts.get("study_pending_issue"):
+        notes.append(labels["studies_pending"].format(
+            count=counts.get("pending_report_count") or 0))
+    unconfirmed = counts.get("unconfirmed_source_types")
+    if isinstance(unconfirmed, int) and unconfirmed > 0:
+        notes.append(labels["unconfirmed"].format(count=unconfirmed))
+    notes.append(labels["note"])
+    return _prisma_flow_draw(main, side, notes, draft_status, labels)
 
 
 def svg_to_png(svg: str, output_width: int = 1560) -> bytes:
