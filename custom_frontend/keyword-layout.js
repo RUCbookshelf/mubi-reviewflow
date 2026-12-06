@@ -2,6 +2,15 @@
 (function () {
   'use strict';
   if (window.RFKeywordLayoutPreview) return;
+  /* Interface text goes through t(), so the editor follows the interface language. */
+  const t = (...args) => typeof T === 'function' ? T(...args) : args[0];
+  /* Texts chosen by a condition at run time; each is shown through t(). */
+  const SET_STATUS = { unsaved: '未保存', active: '已激活', pending: '待激活' };
+  const LIST_ITEM_LABEL = {
+    [SET_STATUS.unsaved]: '{0}，{1} 个词，未保存',
+    [SET_STATUS.active]: '{0}，{1} 个词，已激活',
+    [SET_STATUS.pending]: '{0}，{1} 个词，待激活'
+  };
   const q = (root, selector) => root?.querySelector(selector);
   const qa = (root, selector) => [...(root?.querySelectorAll(selector) || [])];
   const commonTerms = ['研究','research','方法','method','结果','results','分析','analysis','数据','data','结论','conclusion','样本','sample','参与者','participants'];
@@ -78,28 +87,28 @@
     const e = entry, current = e.records.get(e.selected), busy = e.fields.disabled;
     let dirty = e.records.size !== e.initialSize || e.active.value !== e.savedActive;
     for (const record of e.records.values()) {
-      const id = recordId(record.row), name = record.name.value.trim() || '未命名词组';
+      const id = recordId(record.row), name = record.name.value.trim() || t('未命名词组');
       const count = termsOf(record.terms).length;
-      setText(record.label, name); setText(record.count, count + ' 个词');
-      const status = id && id === e.savedActive ? '已激活' : id && id === e.active.value && id !== e.savedActive ? '待激活' : !id ? '未保存' : '';
-      setText(record.badge, status); record.badge.hidden = !status;
+      setText(record.label, name); setText(record.count, t('{0} 个词', count));
+      const status = !id ? SET_STATUS.unsaved : id === e.savedActive ? SET_STATUS.active : id === e.active.value ? SET_STATUS.pending : '';
+      setText(record.badge, status ? t(status) : ''); record.badge.hidden = !status;
       record.item.classList.toggle('rfkl-active', !!id && id === e.savedActive);
-      record.select.setAttribute('aria-label', name + '，' + count + ' 个词' + (status ? '，' + status : ''));
+      record.select.setAttribute('aria-label', t(status ? LIST_ITEM_LABEL[status] : '{0}，{1} 个词', name, count));
       if (record.name.value !== record.initialName || record.terms.value !== record.initialTerms || !id) dirty = true;
     }
     const id = current && recordId(current.row);
     e.dirty = dirty;
-    setText(e.activate, !current ? '激活词组' : !id ? '保存后可激活' : id === e.savedActive ? '已激活' : '激活词组');
+    setText(e.activate, !current ? t('激活词组') : !id ? t('保存后可激活') : id === e.savedActive ? t(SET_STATUS.active) : t('激活词组'));
     e.activate.disabled = busy || dirty || !id || id === e.savedActive;
-    e.activate.title = dirty ? '请先保存修改，再激活' : '';
+    e.activate.title = dirty ? t('请先保存修改，再激活') : '';
     e.stop.disabled = busy || dirty || !e.savedActive && !e.active.value;
-    e.stop.title = dirty ? '请先保存修改，再停用' : '';
+    e.stop.title = dirty ? t('请先保存修改，再停用') : '';
     e.common.hidden = !current || current.name.value.trim().toLowerCase() !== 'default';
     e.common.disabled = busy;
-    setText(e.note, e.feedback || (dirty ? '有未保存的更改 · 保存将保存全部词组。请先保存修改，再激活。' : '选择词组仅切换编辑对象；激活后才用于题名与摘要高亮。'));
+    setText(e.note, e.feedback || (dirty ? t('有未保存的更改 · 保存将保存全部词组。请先保存修改，再激活。') : t('选择词组仅切换编辑对象；激活后才用于题名与摘要高亮。')));
     e.note.classList.toggle('rfkl-dirty', dirty);
     e.empty.hidden = e.records.size !== 0;
-    setText(e.total, e.records.size + ' 个词组');
+    setText(e.total, t('{0} 个词组', e.records.size));
   }
 
   function addCommon() {
@@ -114,7 +123,7 @@
       record.terms.value = record.terms.value.replace(/\s*$/, '') + (values.length ? '\n' : '') + additions.join('\n');
       record.terms.dispatchEvent(new Event('input',{bubbles:true}));
     }
-    entry.feedback = additions.length ? '已添加 ' + additions.length + ' 个常用词到草稿，保存后生效。' : '常用词均已存在，没有重复添加。';
+    entry.feedback = additions.length ? t('已添加 {0} 个常用词到草稿，保存后生效。', additions.length) : t('常用词均已存在，没有重复添加。');
     updateState();
   }
 
@@ -144,10 +153,10 @@
       const metadata = e.j.add('span','rfkl-list-meta',select);
       const count = e.j.add('span','',metadata), badge = e.j.add('span','rfkl-badge',metadata);
       e.j.move(remove,item); e.j.mark(remove,'rfkl-remove');
-      e.j.property(remove,'textContent','删除');
-      const nameLabel = e.j.add('span','rfkl-field-label',row,'词组名称'); row.insertBefore(nameLabel,name);
-      const termLabel = e.j.add('span','rfkl-field-label',row,'关键词'); row.insertBefore(termLabel,terms);
-      const hint = e.j.add('p','rfkl-terms-hint',row,'每行一个词或短语，支持中文和英文。激活后将在题名与摘要中高亮显示。');
+      e.j.property(remove,'textContent',t('删除'));
+      const nameLabel = e.j.add('span','rfkl-field-label',row,t('词组名称')); row.insertBefore(nameLabel,name);
+      const termLabel = e.j.add('span','rfkl-field-label',row,t('关键词')); row.insertBefore(termLabel,terms);
+      const hint = e.j.add('p','rfkl-terms-hint',row,t('每行一个词或短语，支持中文和英文。激活后将在题名与摘要中高亮显示。'));
       e.j.mark(row,'rfkl-editor-row');
       const baseline = e.baseline.rows.get(row);
       e.records.set(row,{row,name,terms,remove,item,select,label,count,badge,initialName:baseline?.name ?? name.value,initialTerms:baseline?.terms ?? terms.value});
@@ -179,20 +188,20 @@
     const top = j.add('div','rfkl-top',fields); fields.prepend(top);
     j.move(heading,top);
     const actions = j.add('div','rfkl-actions',top);
-    j.move(add,actions); j.move(save,actions); j.property(add,'textContent','新建词组'); j.property(save,'textContent','保存全部');
-    e.activate = j.add('button','btn b-out rfkl-activate',actions,'激活词组'); e.activate.type='button';
+    j.move(add,actions); j.move(save,actions); j.property(add,'textContent',t('新建词组')); j.property(save,'textContent',t('保存全部'));
+    e.activate = j.add('button','btn b-out rfkl-activate',actions,t('激活词组')); e.activate.type='button';
     j.move(close,actions);
     const workspace = j.add('div','rfkl-workspace',fields);
-    const aside = j.add('aside','rfkl-sidebar',workspace); aside.setAttribute('aria-label','关键词词组');
+    const aside = j.add('aside','rfkl-sidebar',workspace); aside.setAttribute('aria-label',t('关键词词组'));
     const caption = j.add('div','rfkl-list-caption',aside);
-    j.add('strong','',caption,'词组'); e.total = j.add('span','',caption);
+    j.add('strong','',caption,t('词组')); e.total = j.add('span','',caption);
     e.list = j.add('div','rfkl-list',aside);
-    e.stop = j.add('button','rfkl-stop',aside,'停用高亮'); e.stop.type='button';
+    e.stop = j.add('button','rfkl-stop',aside,t('停用高亮')); e.stop.type='button';
     const right = j.add('div','rfkl-editor',workspace);
     j.move(setList,right); j.mark(setList,'rfkl-set-list');
-    e.empty = j.add('p','rfkl-empty',right,'还没有词组。点击“新建词组”开始。');
+    e.empty = j.add('p','rfkl-empty',right,t('还没有词组。点击“新建词组”开始。'));
     const editorActions = j.add('div','rfkl-editor-actions',right);
-    e.common = j.add('button','btn b-out sm',editorActions,'添加常用词'); e.common.type='button';
+    e.common = j.add('button','btn b-out sm',editorActions,t('添加常用词')); e.common.type='button';
     e.note = j.add('p','rfkl-note',fields);
     j.listen(form,'input',()=>{e.feedback='';updateState();}); j.listen(active,'change',updateState);
     j.listen(add,'click',()=>{e.feedback='';},true);
@@ -207,7 +216,7 @@
         const emptyName = !record.name.value.trim();
         if (!emptyName && values.length<=previewLimits.terms && tooLong<0) continue;
         event.preventDefault(); event.stopImmediatePropagation(); selectRow(record.row); (emptyName?record.name:record.terms).focus({preventScroll:true});
-        e.feedback=emptyName ? '请填写词组名称，再保存。' : values.length>previewLimits.terms ? '此词组最多可保存 500 个关键词，请减少后重试。' : '第 '+(tooLong+1)+' 个关键词超过 200 字符，请缩短后重试。';
+        e.feedback=emptyName ? t('请填写词组名称，再保存。') : values.length>previewLimits.terms ? t('此词组最多可保存 {0} 个关键词，请减少后重试。', previewLimits.terms) : t('第 {0} 个关键词超过 {1} 字符，请缩短后重试。', tooLong+1, previewLimits.termLength);
         updateState();
         return;
       }
@@ -219,7 +228,7 @@
       event.preventDefault();
       if (invalidFocused) return;
       invalidFocused = true; selectRow(row); event.target.focus({preventScroll:true});
-      e.feedback='请填写词组名称，再保存。'; updateState();
+      e.feedback=t('请填写词组名称，再保存。'); updateState();
       setTimeout(()=>{invalidFocused=false;},0);
     },true);
     if (!offered.has(form)) {

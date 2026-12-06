@@ -100,6 +100,7 @@ NODE_TEST_FILES = (
     "build/tests/search_quality_labels.test.cjs",
     "build/tests/server_message_keys.test.cjs",
     "build/tests/preview_arabic_tables.test.cjs",
+    "build/tests/keyword_layout_labels.test.cjs",
 )
 
 PY_VALIDATORS = (
