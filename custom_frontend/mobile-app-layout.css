@@ -1,12 +1,12 @@
 @media(max-width:760px){
- body.rf-mobile-app-preview{--rfma-nav:calc(58px + env(safe-area-inset-bottom,0px));--rfma-top:66px;--rfma-dock:62px;}
- body.rf-mobile-app-preview #appMain>.top{position:fixed!important;inset:0 0 auto;z-index:65;height:66px;min-height:66px!important;grid-template-columns:minmax(0,1fr) auto!important;grid-template-rows:24px 32px!important;padding:5px 14px!important;gap:0!important;}
- body.rf-mobile-app-preview #appMain .top #rfMobilePageTitle{grid-column:1;grid-row:1;font-size:16px;line-height:24px}
+ body.rf-mobile-app-preview{--rfma-nav:calc(58px + env(safe-area-inset-bottom,0px));--rfma-top:56px;--rfma-dock:62px;}
+ body.rf-mobile-app-preview #appMain>.top{position:fixed!important;inset:0 0 auto;z-index:65;height:56px;min-height:56px!important;grid-template-columns:minmax(0,1fr) auto!important;grid-template-rows:25px 16px!important;padding:7px 14px!important;gap:0!important;}
+ body.rf-mobile-app-preview #appMain .top #rfMobilePageTitle{grid-column:1;grid-row:1;font-size:16px}
  body.rf-mobile-app-preview #appMain .top #rfTaskContext{grid-column:1;grid-row:2}
  body.rf-mobile-app-preview #appMain .top #rfCurrentTask{max-width:70vw}
  body.rf-mobile-app-preview #rfMobileNavigation,body.rf-mobile-app-preview #appMain .top>.trace-shortcut-status,body.rf-mobile-app-preview #appMain .top>div:last-child,body.rf-mobile-app-preview #rfNavigationSheet:not(:has(#rfSidebarToggle[aria-expanded=true])){display:none!important}
  body.rf-mobile-app-preview #rfmaAppTools{grid-column:2;grid-row:1/3;min-height:44px;padding:0 10px;border:0;border-radius:10px;background:var(--primary-light);color:var(--primary);font-size:12px}
- body.rf-mobile-app-preview #appMain{padding-top:66px!important;height:100dvh;box-sizing:border-box}
+ body.rf-mobile-app-preview #appMain{padding-top:56px!important;height:100dvh;box-sizing:border-box}
  body.rf-mobile-app-preview #appMain>.view{padding:8px 12px calc(var(--rfma-nav) + var(--rfma-dock) + 16px)!important;scroll-padding-bottom:calc(var(--rfma-nav) + var(--rfma-dock) + 16px);height:100%;min-height:0;}
  body.rf-mobile-app-preview .rfma-bottom-nav{position:fixed;inset:auto 0 0;z-index:70;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:4px 6px calc(4px + env(safe-area-inset-bottom,0px));height:var(--rfma-nav);box-sizing:border-box;background:var(--surface);border-top:1px solid var(--border)}
  body.rf-mobile-app-preview .rfma-nav-item{border:0;background:transparent;color:var(--muted);min-width:0;min-height:44px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:500 10px/1.2 var(--font-body)}
@@ -52,7 +52,7 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status #ftSideToggle,body.rf-mobile-app-preview #appMain :is(.rf-mobile-document-actions,.rf-mobile-screen-actions)>[data-undo-stage],body.rf-mobile-app-preview #rfPilotEntry{display:none!important}
  body.rf-mobile-app-preview #appMain :is(#ftDocTitle,#cbTitle){font:600 16px/1.45 var(--font-body)!important;margin:2px 0 8px!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
  body.rf-mobile-app-preview #appMain .rf-fulltext-reader .ft-layout{margin:0!important}
- body.rf-mobile-app-preview #appMain .rf-fulltext-reader .pdfstage{height:calc(100dvh - 66px - var(--rfma-nav) - var(--rfma-dock) - 116px)!important;min-height:240px;max-height:none;border-radius:12px;}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .pdfstage{height:calc(100dvh - 56px - var(--rfma-nav) - var(--rfma-dock) - 116px)!important;min-height:240px;max-height:none;border-radius:12px;}
  body.rf-mobile-app-preview #appMain .pdf-toolbar{flex-wrap:nowrap!important;height:44px!important;min-height:44px;padding:0 4px;overflow:auto;gap:2px;white-space:nowrap}
  body.rf-mobile-app-preview #appMain .pdf-toolbar>*{flex-shrink:0}
  body.rf-mobile-app-preview #appMain .pdf-toolbar .pdfbtn{min-width:44px;min-height:44px}
