@@ -1,5 +1,5 @@
 /* Floating checklist uses the existing theme tokens. */
-#rfImportGuide{position:fixed;right:22px;z-index:15;width:310px;max-width:calc(100vw - 28px);background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.12);font:13px/1.5 var(--font-body)}
+#rfImportGuide{position:fixed;inset-inline-end:22px;z-index:15;width:310px;max-width:calc(100vw - 28px);background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.12);font:13px/1.5 var(--font-body)}
 #rfImportGuide[hidden]{display:none!important}
 #rfImportGuide>summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;list-style:none}
 #rfImportGuide>summary::-webkit-details-marker{display:none}
@@ -22,7 +22,7 @@
 #rfImportGuide .rf-guide-message{font-size:11px;color:var(--muted);margin:12px 0 0}
 #rfImportGuide .rf-guide-error{cursor:pointer;color:var(--danger)}
 #rfImportGuide :focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:4px}
-@media(max-width:760px){#rfImportGuide{right:14px;width:280px}}
+@media(max-width:760px){#rfImportGuide{inset-inline-end:14px;width:280px}}
 
 /* Keep the review section distinct from the import metric table. */
 #titleDupWrap{margin-top:24px;padding:20px;border:1px solid var(--border);border-top:4px solid var(--primary);border-radius:12px;background:var(--surface)}
