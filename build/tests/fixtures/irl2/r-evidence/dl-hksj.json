@@ -28,7 +28,7 @@
       "q": 351.8284103603252,
       "q_df": 5,
       "se": 0.19856025208331024,
-      "tau2": 0.15204944680419735
+      "tau2": 0.15204944680419732
     },
     "k": 6,
     "locale": "en_US.UTF-8",
@@ -112,11 +112,11 @@
         "rel_diff": 0
       },
       "tau2": {
-        "abs_diff": 0,
-        "independent": 0.15204944680419735,
+        "abs_diff": 2.7755575615628914e-17,
+        "independent": 0.15204944680419732,
         "item": "tau2",
         "own": 0.15204944680419735,
-        "rel_diff": 0
+        "rel_diff": 1.8254308844261257e-16
       }
     },
     "r_version": "R version 4.6.1 (2026-06-24 ucrt)",
@@ -157,10 +157,10 @@
       "tolerance_profile": "closed_form"
     },
     {
-      "abs_diff": 0.0,
+      "abs_diff": 2.7755575615628914e-17,
       "item": "driver_tau2",
       "pass": true,
-      "rel_diff": 0.0,
+      "rel_diff": 1.825430884426126e-16,
       "status": "compared",
       "tolerance_profile": "closed_form_heterogeneity"
     },
@@ -207,8 +207,8 @@
   ],
   "driver_summary": {
     "failed_items": [],
-    "max_abs_diff": 0.0,
-    "max_rel_diff": 0.0,
+    "max_abs_diff": 2.7755575615628914e-17,
+    "max_rel_diff": 1.825430884426126e-16,
     "n_compared": 10,
     "n_failed": 0,
     "n_not_comparable": 0,
@@ -222,7 +222,7 @@
     "os": "Windows (AMD64)",
     "r": "R version 4.6.1 (2026-06-24 ucrt)"
   },
-  "generated_at": "2026-11-23T18:42:22.597162+00:00",
+  "generated_at": "2026-12-05T19:35:07.727361+00:00",
   "hksj_crosscheck": [
     {
       "abs_diff": 2.7755575615628914e-17,
@@ -364,9 +364,14 @@
   "rebuild_formulas": [],
   "rebuild_script_version": null,
   "rebuild_summary": null,
-  "run_id": "17705c92-f278-4392-b339-477af4344ba5",
+  "review": {
+    "review_marked_at": null,
+    "review_reason": null,
+    "review_status": "current"
+  },
+  "run_id": "98f7b984-d95f-44b5-936e-c6f866bd6495",
   "schema": "reviewflow.reproduction.evidence/1",
-  "script_version": "reviewflow.reproduction.r.v1",
+  "script_version": "reviewflow.reproduction.r.v2",
   "shape": {
     "smd_j": "n/a",
     "zero_cell_correction": "n/a"

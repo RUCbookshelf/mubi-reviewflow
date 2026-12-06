@@ -17,6 +17,7 @@ OpenAPI 事实从 ``docs/openapi.json`` 与源码 AST 读取。
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
 import sys
@@ -33,6 +34,26 @@ sys.path.insert(0, str(REPO))
 from coscreen import reproduction  # noqa: E402
 
 _SCRIPT_HEADER_TOKENS = ("#!/usr/bin/env Rscript", "options(stringsAsFactors = FALSE")
+
+#: Registered sha256 of the **pre-render** template body, keyed by the script
+#: version key. The template body is the contract behind the version key:
+#: editing the body requires introducing a new version key (see the comment
+#: above ``SCRIPT_VERSION`` in ``coscreen/reproduction.py``) and registering
+#: the new body hash here. Changing a template body without bumping the key,
+#: or bumping the key without registering its body hash, turns this gate red.
+#: The pre-render body is pinned because rendered scripts differ per enum
+#: combination and cannot be mapped 1:1 to a version key.
+_TEMPLATE_BODY_SHA256_BY_VERSION = {
+    # The key is a literal on purpose: it must NOT follow SCRIPT_VERSION
+    # automatically, so bumping the version key without registering the new
+    # key's body hash here is caught.
+    "reviewflow.reproduction.r.v2": "ccf50827aaf9195cbc2f337f512710093813ac486f291b34b170d9a80b6ec223",
+}
+
+#: Same pinning for the rebuild template: ``REBUILD_SCRIPT_VERSION`` is the key
+#: that ``render_rebuild_script`` substitutes into ``__REBUILD_VERSION__``, so
+#: its template body is pinned the same way.
+_REBUILD_TEMPLATE_BODY_SHA256 = "900865f508dc99a418358960533c0d0032b7bc1f965389d2916d937ffec6b209"
 
 
 def _main_tree() -> ast.Module:
@@ -162,6 +183,41 @@ class TestTemplateIsolation:
         # 模板里只有两个占位符（版本与 measure）。
         assert set(re.findall(r"__[A-Za-z_]+__", template)) == {"__REBUILD_VERSION__",
                                                                "__MEASURE__"}
+
+    def test_template_body_sha256_is_pinned_per_version_key(self):
+        """Pin the pre-render ``run_analysis.R`` body to the version key.
+
+        Purpose: editing the template body without bumping ``SCRIPT_VERSION``
+        (and registering the new body hash in
+        ``_TEMPLATE_BODY_SHA256_BY_VERSION``) must turn this gate red, so the
+        version key always identifies the exact template bytes that a
+        reproduction bundle ships.
+        """
+        assert reproduction.SCRIPT_VERSION in _TEMPLATE_BODY_SHA256_BY_VERSION, (
+            "no template body sha256 registered for the current script "
+            "version key; bumping the key requires registering its template "
+            "body hash in _TEMPLATE_BODY_SHA256_BY_VERSION")
+        for version, expected in _TEMPLATE_BODY_SHA256_BY_VERSION.items():
+            body = reproduction.SCRIPT_TEMPLATES[version]
+            digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+            assert digest == expected, version
+
+    def test_rebuild_template_body_sha256_is_pinned_to_rebuild_version(self):
+        """Pin the pre-render ``rebuild_effects.R`` body to its version key.
+
+        Same contract as the main template: the body is the byte-level meaning
+        of ``REBUILD_SCRIPT_VERSION``; editing it without introducing a new
+        rebuild version key must turn this gate red. The body is taken from
+        the source literal with the same slicing as
+        ``test_rebuild_template_has_no_free_text_channel``.
+        """
+        source = REPRO.read_text(encoding="utf-8")
+        marker = "_REBUILD_TEMPLATE = r'''"
+        start = source.index(marker) + len(marker)
+        end = source.index("'''\n\n\ndef render_rebuild_script")
+        body = source[start:end]
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        assert digest == _REBUILD_TEMPLATE_BODY_SHA256, reproduction.REBUILD_SCRIPT_VERSION
 
 
 class TestRouteRegistration:
