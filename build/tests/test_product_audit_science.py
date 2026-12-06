@@ -158,8 +158,8 @@ class ScreeningReportStages(unittest.TestCase):
         import xml.etree.ElementTree as ET
         text = [el.text for el in ET.fromstring(prisma_flow_svg(counts)).iter()
                 if el.tag.endswith("text")]
-        self.assertEqual(text[text.index("Reports assessed at second stage") + 1], "n = 30")
-        self.assertEqual(text[text.index("Reports included at second stage") + 1], "n = 10")
+        self.assertEqual(text[text.index("Reports assessed for eligibility") + 1], "n = 30")
+        self.assertEqual(text[text.index("Reports included") + 1], "n = 10")
 
 
 if __name__ == "__main__":

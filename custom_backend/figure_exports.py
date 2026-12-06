@@ -72,12 +72,12 @@ def _cell_value(cells: dict, cell_id: str):
     return None if cell is None else cell.get("value")
 
 
-def prisma_counts_from_cells(cells_payload) -> dict:
+def prisma_counts_from_cells(cells_payload, fields=None, issues=None) -> dict:
     """对账格 → 流程图的计数字典（单一实现见 ``manuscript_builder``）。
 
     图形出口与稿件内联图必须用同一个派生：本函数只是转调，避免两份口径。
     """
-    return manuscript_builder.prisma_counts_from_cells(cells_payload)
+    return manuscript_builder.prisma_counts_from_cells(cells_payload, fields, issues)
 
 
 def register_figure_routes(app, require_user, task_or_404, screener_db):
@@ -123,7 +123,9 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
                     "params": {"snapshot_id": snapshot_id},
                     "retryable": False,
                     "message": "该快照已不可重现，请选择仍可读取的历史版本或重新预览。"})
-            counts = prisma_counts_from_cells(frozen.get("cells") or [])
+            counts = prisma_counts_from_cells(frozen.get("cells") or [],
+                                              frozen.get("fields"),
+                                              frozen.get("issues"))
             used_snapshot_id = snapshot_id
             review_status = frozen.get("review_status") or "current"
         else:
@@ -137,9 +139,11 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
             cells = state.get("cells")
             if cells is None:
                 # 未知：不猜数——所有合计都是 null，图里画「—」并标草稿。
-                counts = prisma_counts_from_cells([])
+                counts = prisma_counts_from_cells([], state.get("fields"),
+                                                  state.get("issues"))
             else:
-                counts = prisma_counts_from_cells(cells)
+                counts = prisma_counts_from_cells(cells, state.get("fields"),
+                                                  state.get("issues"))
             used_snapshot_id = state.get("snapshot_id")
             review_status = state.get("review_status") or "unknown"
         draft = snapshot_id is None and review_status not in (None, "current")

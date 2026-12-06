@@ -136,13 +136,16 @@ class Helpers(unittest.TestCase):
 
     @staticmethod
     def _figure_value(svg_bytes: bytes, label: str) -> str:
-        """取出某标签框后面的 ``n = X`` 文本（SVG 结构固定：label 后紧跟值）。"""
+        """取出某标签框的 ``n = X`` 文本（扩展版式里标签与值之间可有路径行）。"""
         import re
         text = svg_bytes.decode("utf-8")
         texts = re.findall(r"<text[^>]*>([^<]*)</text>", text)
         for index, item in enumerate(texts):
             if item.strip() == label:
-                return texts[index + 1].strip()
+                for follow in texts[index + 1:]:
+                    if follow.strip().startswith("n = "):
+                        return follow.strip()
+                break
         raise AssertionError("label %r not found in figure" % label)
 
     def import_ris(self, base: str, filename: str, entries) -> None:

@@ -2901,7 +2901,7 @@ def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
     # S3（R2）：降级缝 fail-closed——``review_status`` 取不到时给显式的
     # ``unknown``，让稿件/图形按草稿标注，而不是静默按「无标记」出数。
     empty = {"snapshot_id": None, "review_status": "unknown", "issues": [],
-             "cells": None, "included_set_caliber": None,
+             "cells": None, "fields": None, "included_set_caliber": None,
              "report_ids": None, "study_ids": None}
     try:
         ctx = app.state.review_workflow.context(info.task_id, user)
@@ -2929,6 +2929,7 @@ def _current_output_state(info: tasks_mod.TaskInfo, user: dict, db: Path,
             "review_status": payload.get("review_status"),
             "issues": list(payload.get("issues") or []),
             "cells": list(payload.get("cells") or []),
+            "fields": payload.get("fields"),
             "included_set_caliber": payload.get("included_set_caliber"),
             "report_ids": payload.get("report_ids"),
             "study_ids": payload.get("study_ids")}
