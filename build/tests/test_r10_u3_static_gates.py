@@ -499,7 +499,47 @@ class TestLocaleAndTokens:
             row = labels[key]
             missing = [lang for lang in LANGS if not str(row.get(lang, "")).strip()]
             assert not missing, f"{key} 缺槽：{missing}"
-            assert len(row) == 10, f"{key} 必须恰为十语言，实为 {len(row)}"
+            # 十语言之外只允许再带阿拉伯语槽（移动端标签表不经过全局阿拉伯语表）。
+            extra = sorted(set(row) - set(LANGS))
+            assert extra in ([], ["ar"]), f"{key} 不得出现十语言与阿拉伯语以外的槽：{extra}"
+
+    def test_later_rows_never_shrink_an_existing_label(self):
+        """同一个键被后面的 Object.assign 再次赋值时，不得丢掉已有的语言槽。
+
+        破坏即红：在文件末尾追加
+        ``Object.assign(window.RFMobileLabels,{"Stop":{"ar":"…","en":"Stop"}});``
+        ——"Stop" 原有的九个语言槽被整体替换——即命中本断言。
+        """
+        script = (
+            "const fs=require('fs'),vm=require('vm');"
+            "const ctx=vm.createContext({window:{},records:[],table:{}});"
+            "vm.runInContext('const real=Object.assign;"
+            "Object.defineProperty(window,\"RFMobileLabels\",{configurable:true,"
+            "get(){return table;},"
+            "set(value){records.push(JSON.parse(JSON.stringify(value)));table=value;}});"
+            "Object.assign=function(target,source){"
+            "if(source&&target===window.RFMobileLabels)"
+            "records.push(JSON.parse(JSON.stringify(source)));"
+            "return real.apply(Object,arguments);};',ctx);"
+            "vm.runInContext(fs.readFileSync(process.argv[1],\"utf8\"),ctx);"
+            "process.stdout.write(JSON.stringify(ctx.records));"
+        )
+        proc = subprocess.run(
+            [NODE, "-e", script, str(FRONTEND / "mobile_concept_locale.js")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        assert proc.returncode == 0, proc.stderr[-1200:]
+        folded: dict[str, dict[str, str]] = {}
+        shrunk = []
+        for record in json.loads(proc.stdout):
+            for key, row in record.items():
+                previous = folded.get(key)
+                if previous is not None:
+                    lost = [lang for lang, text in previous.items() if row.get(lang) != text]
+                    if lost:
+                        shrunk.append(f"{key}: {lost}")
+                folded[key] = row
+        assert not shrunk, "后面的行覆盖了已有的语言槽：" + "; ".join(shrunk)
 
     def test_placeholders_are_consistent_per_slot(self):
         labels = _mobile_labels()
