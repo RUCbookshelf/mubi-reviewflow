@@ -12,11 +12,13 @@ is a refused step: nothing may change.  A "not sure" full-text decision can
 only exist in a library kept from before the decision was retired; one test
 writes such a row directly and checks that it still keeps the task open.
 
-One known exception is pinned as it is today: a report recorded as not
-retrieved still needs a full-text decision before the task can be frozen, and
-that decision then counts it as assessed, which breaks "reports sought −
-reports not retrieved = reports assessed" in the form (rule R4).  No other
-rule may fail on a freezable task.
+A report recorded as not retrieved is settled by that record: it needs no
+full-text decision of its own, and a decision left on it by the earlier rule
+is not counted.  So on every freezable task "reports sought − reports not
+retrieved = reports assessed" (rule R4) holds, and no other rule may fail
+either.  A sought report without any retrieval record is not settled: the
+"not retrieved" cell stays unknown instead of claiming a zero, and the task
+cannot be frozen, with or without a full-text decision on that report.
 
 A failure prints the seed, the step and the operations so far.
 ``REVIEWFLOW_PRISMA_FLOW_SEEDS`` sets how many seeds run (default 4, two
@@ -77,14 +79,17 @@ class FlowModel:
     def expected(self) -> dict:
         sought = self.sought
         not_retrieved = {key for key in sought if self.retrieval.get(key) == "not_retrieved"}
-        second = {key: decision for key, decision in self.second.items() if key in sought}
+        # A report recorded as not retrieved is settled by that record: a full-text
+        # decision left on it is not counted, whichever decision it was.
+        second = {key: decision for key, decision in self.second.items()
+                  if key in sought and key not in not_retrieved}
         included = {key for key, decision in second.items() if decision == "include"}
         first_exclusions = [(self.first_reason.get(key, ""), key) for key, decision in self.first.items()
                             if decision == "exclude"]
         full_text_exclusions = [(self.second_reason.get(key, ""), key) for key, decision in second.items()
                                 if decision == "exclude"]
         complete = (len(self.first) == len(self.keys)
-                    and all(key in second for key in sought)
+                    and all(key in second or key in not_retrieved for key in sought)
                     and "maybe" not in second.values())
         grouped = all(self.studies.get(key) for key in included)
         # "Not retrieved" is only a number once a retrieval record exists: with no
@@ -113,7 +118,8 @@ class FlowModel:
                         "staged_records": 0, "title_review_pending_records": 0},
             "complete": complete,
             "freezable": complete and retrieval_known and grouped,
-            "not_retrieved_assessed": any(key in second for key in not_retrieved),
+            "not_retrieved": bool(not_retrieved),
+            "not_retrieved_decided": any(key in self.second for key in not_retrieved),
             "blank_reason": any(not reason for reason, _ in first_exclusions + full_text_exclusions),
         }
 
@@ -168,8 +174,10 @@ def apply_step(model: FlowModel, step: tuple, act) -> None:
         model.studies.setdefault(key, set()).add(step[2])
 
 
-def finish(model: FlowModel, act) -> None:
-    """Bring the flow to the state the current rule needs before freezing."""
+def finish(model: FlowModel, act, unrecorded=None) -> None:
+    """Bring the flow to the state the current rule needs before freezing.
+    ``unrecorded`` is called once screening is done and names the sought
+    reports that are left without a retrieval record."""
     for key in model.keys:
         if key not in model.first or model.first[key] == "maybe":
             if act("first", key, "include", ""):
@@ -177,9 +185,13 @@ def finish(model: FlowModel, act) -> None:
         elif model.first[key] == "exclude" and not model.first_reason[key]:
             if act("first", key, "exclude", "out of scope"):
                 model.first_reason[key] = "out of scope"
+    without = set(unrecorded(model)) if unrecorded else set()
     for key in sorted(model.sought):
-        if key not in model.retrieval and act("retrieval", key, "retrieved"):
+        if (key not in model.retrieval and key not in without
+                and act("retrieval", key, "retrieved")):
             model.retrieval[key] = "retrieved"
+        if model.retrieval.get(key) == "not_retrieved":
+            continue        # settled by its record: no full-text decision needed
         if key not in model.second or model.second[key] == "maybe":
             if act("second", key, "include", ""):
                 model.second[key], model.second_reason[key] = "include", ""
@@ -316,7 +328,9 @@ class PrismaFlowPropertyTests(unittest.TestCase):
         self.assertEqual(screened, excluded + sought, note)
         self.assertGreaterEqual(sought, assessed, note)
         if payload["complete"]:
-            self.assertEqual(sought, assessed, note)
+            # every sought report is assessed or recorded as not retrieved
+            not_retrieved = fields["reports_not_retrieved_db"] or 0
+            self.assertEqual(sought - not_retrieved, assessed, note)
 
     def _freeze(self, base: str):
         version = self.client.get(base + "/review-corrections/capabilities",
@@ -347,7 +361,8 @@ class PrismaFlowPropertyTests(unittest.TestCase):
         self._check(note, model, payload)
         expected = model.expected()
         self.seen["full_text_open"] += bool(model.sought - set(model.second))
-        self.seen["not_retrieved_assessed"] += expected["not_retrieved_assessed"]
+        self.seen["not_retrieved"] += expected["not_retrieved"]
+        self.seen["not_retrieved_decided"] += expected["not_retrieved_decided"]
         self.seen["blank_reason"] += expected["blank_reason"]
         frozen = self._freeze(base)
         if not expected["freezable"]:
@@ -360,7 +375,7 @@ class PrismaFlowPropertyTests(unittest.TestCase):
         failed = {issue.rule for issue in validate(form_from(payload["fields"])).errors}
         self.assertLessEqual(failed, {"R4", "R5", "R8", "R13"}, {**note, "errors": sorted(failed)})
         if not expected["blank_reason"]:
-            self.assertEqual({"R4"} if expected["not_retrieved_assessed"] else set(), failed, note)
+            self.assertEqual(set(), failed, note)
 
     # -- the properties -------------------------------------------------------
     def test_random_sequences_stay_consistent(self):
@@ -373,7 +388,7 @@ class PrismaFlowPropertyTests(unittest.TestCase):
         # The sequences are worth something only if they reach both outcomes.
         self.assertGreater(self.seen["frozen"], 0, self.seen)
         self.assertGreater(self.seen["blocked"], 0, self.seen)
-        self.assertGreater(self.seen["not_retrieved_assessed"], 0, self.seen)
+        self.assertGreater(self.seen["not_retrieved"], 0, self.seen)
         self.assertGreaterEqual(self.seen["full_text_open"], SEEDS // 2, self.seen)
 
     def test_old_not_sure_full_text_decision_still_blocks_freezing(self):
@@ -395,6 +410,55 @@ class PrismaFlowPropertyTests(unittest.TestCase):
         frozen = self._freeze(base)
         self.assertEqual(409, frozen.status_code, frozen.text)
         self.assertEqual("snapshot_requires_review", frozen.json()["detail"]["code"])
+
+    def test_not_retrieved_report_is_settled_by_its_retrieval_record(self):
+        """The earlier rule asked for an exclusion on such a report before the
+        task could be frozen.  Once the report is recorded as not retrieved,
+        that decision is not counted and no other one is needed."""
+        base, library = self._task()
+        model = FlowModel(RECORDS)
+        finish(model, self._server_act(base, library))
+        key = sorted(model.sought)[0]
+        self.assertTrue(self._decide(base, key, "second", "exclude", "not retrievable"))
+        model.second[key], model.second_reason[key] = "exclude", "not retrievable"
+        self.assertTrue(self._set_retrieval(base, key, "not_retrieved"))
+        model.retrieval[key] = "not_retrieved"
+        payload = self._metrics(base)
+        note = {"step": "not retrieved after an exclusion was recorded"}
+        self._check(note, model, payload)
+        expected = model.expected()
+        self.assertTrue(expected["not_retrieved_decided"], note)
+        self.assertTrue(expected["freezable"], note)
+        self.assertTrue(payload["complete"], payload["pending"])
+        self.assertEqual([], [row for row in payload["fields"]["exclusion_reasons_db"]
+                              if row["reason"] == "not retrievable"], note)
+        frozen = self._freeze(base)
+        self.assertEqual(200, frozen.status_code, frozen.text)
+        self.assertEqual(set(), {issue.rule for issue in validate(form_from(payload["fields"])).errors})
+
+    def test_sought_report_without_a_retrieval_record_still_blocks_freezing(self):
+        """Not retrieved is only known once a retrieval record exists.  A sought
+        report without one keeps the task from freezing even with a full-text
+        decision on it: the cell is uncertain while other reports are recorded,
+        and unknown when nothing was recorded at all."""
+        cases = (("one report", lambda model: sorted(model.sought)[:1], 0),
+                 ("every report", lambda model: model.sought, None))
+        for name, unrecorded, cell in cases:
+            with self.subTest(unrecorded=name):
+                base, library = self._task()
+                model = FlowModel(RECORDS)
+                finish(model, self._server_act(base, library), unrecorded)
+                expected = model.expected()
+                payload = self._metrics(base)
+                note = {"step": "no retrieval record for " + name}
+                self._check(note, model, payload)
+                self.assertTrue(expected["complete"], note)
+                self.assertFalse(expected["freezable"], note)
+                self.assertIs(cell, payload["fields"]["reports_not_retrieved_db"], note)
+                self.assertFalse(payload["reports_not_retrieved_certain"], note)
+                frozen = self._freeze(base)
+                self.assertEqual(409, frozen.status_code, frozen.text)
+                self.assertEqual("snapshot_requires_review", frozen.json()["detail"]["code"])
 
 
 if __name__ == "__main__":
