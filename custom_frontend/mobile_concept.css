@@ -26,7 +26,10 @@
   #rfMobileNavigation{grid-column:1;grid-row:1/3;width:44px;height:48px;padding:11px;border:0;background:transparent;color:var(--ink);border-radius:14px;cursor:pointer}
   #rfMobileNavigation svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   #rfMobilePageTitle{grid-column:2;grid-row:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 14px/25px 'Segoe UI','Microsoft YaHei',sans-serif}
-  #appMain .top #rfTaskContext{grid-column:2;grid-row:2;margin:0;padding:0;min-height:20px;min-width:0;max-width:none;border:0;display:flex;justify-content:flex-start;color:var(--muted)}
+  /* Tap target: transparent padding stretches the switcher to 36px (32px in the
+     preview grid) while the negative margins keep the app bar geometry identical;
+     it may overlap the static title and the bottom padding, which are not clickable. */
+  #appMain .top #rfTaskContext{grid-column:2;grid-row:2;margin:-8px 0;padding:8px 0;min-height:20px;min-width:0;max-width:none;border:0;display:flex;align-items:center;justify-content:flex-start;position:relative;z-index:1;color:var(--muted)}
   #appMain .top .rf-task-label{display:none}
   #appMain .top #rfCurrentTask{font-size:11px;max-width:100%;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #appMain .top>div:last-child{grid-column:4;grid-row:1/3;gap:5px!important;margin:0}
