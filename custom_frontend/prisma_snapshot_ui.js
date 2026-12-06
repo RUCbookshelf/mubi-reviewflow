@@ -30,6 +30,8 @@
   const issueLabels = {
     included_study_pending_confirmation: '纳入报告仍有待归组',
     cell_unknown: '计数待确认',
+    retrieval_coverage_incomplete: '检索记录不全：部分拟获取的报告还没有检索记录，未获取数不确定。',
+    cell_uncertain: '这个计数还不确定。',
     included_study: '纳入研究',
     included_report: '纳入报告',
     report: '报告',
