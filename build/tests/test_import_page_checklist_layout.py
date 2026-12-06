@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
 """导入页「导入待办」浮层与导入标签行：静态钉 + 真实实例上的浏览器钉。
 
-导入待办（#rfImportGuide）在桌面宽度下固定悬浮在导入页右上角，展开时盖住标签行右端：
-1280×800 的界面里最右一格标签整格被盖住，用户点上去触发的是待办里的「检查轨迹是否开启」，
-页面直接跳去轨迹页。修法是局部布局：待办展开时标签行在右侧让出浮层那么宽的位置
-（body.rf-import-guide-open .rf-import-page #io-import-tabs），收起后的胶囊停在标签行上方，
-不需要让位；待办自己的展开 / 收起与键盘可达性都不变。
+导入待办（#rfImportGuide）在桌面宽度下固定悬浮在导入页行尾一侧的上方角落（从左到右的语言在右上角，
+从右到左的语言在左上角），展开时盖住标签行的行尾：1280×800 的界面里最靠行尾的一格标签整格被盖住，
+用户点上去触发的是待办里的「检查轨迹是否开启」，页面直接跳去轨迹页。修法是局部布局：待办展开时
+标签行在行尾让出浮层那么宽的位置（body.rf-import-guide-open .rf-import-page #io-import-tabs），
+收起后的胶囊停在标签行上方，不需要让位；待办自己的展开 / 收起与键盘可达性都不变。
+
+浮层停靠在「行尾」（inset-inline-end）而不是物理右边：从右到左的界面里，页标题、当前任务那一行和
+批次选择框都从右边开始，浮层停在物理右边会盖住它们的开头。
 
 本文件两部分：
 
-1. 静态钉（总能跑）：样式表里有这条让位规则，只在展开态生效，让位宽度不小于浮层宽度；
-   待办仍是可键盘开合的 details / summary，没有被 pointer-events 或 display 关掉；
-   index.html 里该样式表的 ?v= 令牌已随内容上调。
+1. 静态钉（总能跑）：样式表里有这条让位规则，只在展开态生效，让位宽度不小于浮层宽度，且让在行尾一侧；
+   浮层自己的固定定位规则都停靠在行尾，不用物理左右；待办仍是可键盘开合的 details / summary，
+   没有被 pointer-events 或 display 关掉；index.html 里该样式表的 ?v= 令牌已随内容上调。
 2. 浏览器钉（test_import_page_checklist_layout_browser.cjs）：在独立数据目录 + 独立端口
    （19831 起，避开其他泳道）起一个真实实例，交给 node 在真实 Chromium 里按 1280×800 中文、
    阿拉伯语（从右到左）、1024 / 800 宽、390 宽手机逐项走一遍；无论成败都停进程、删临时目录。
@@ -95,13 +98,31 @@ class ImportChecklistLayoutTests(unittest.TestCase):
         for threshold, body in _media_blocks(css, "min-width"):
             for selector, declarations in _rules(body):
                 if "#io-import-tabs" in selector:
-                    padding = re.search(r"(?:^|;)padding-right:(\d+)px", declarations)
+                    padding = re.search(r"(?:^|;)padding-inline-end:(\d+)px", declarations)
                     found.append((threshold, selector, int(padding.group(1)) if padding else 0))
         assert found, "标签行没有为展开的导入待办让位的规则"
         for threshold, selector, padding in found:
             assert threshold <= 761, f"让位规则从 {threshold}px 才生效，桌面布局的其余宽度仍被遮挡：{selector}"
             assert "body.rf-import-guide-open" in selector, f"让位必须只在待办展开时生效：{selector}"
             assert padding >= width, f"让位宽度 {padding}px 小于浮层宽度 {width}px：{selector}"
+
+    def test_checklist_is_anchored_to_the_inline_end(self):
+        """浮层必须停在行尾一侧：从右到左的界面里页标题、当前任务行和批次选择框从右边开始。"""
+        anchored = 0
+        for name in sorted(FRONTEND.glob("*.css")):
+            css = name.read_text(encoding="utf-8")
+            bodies = [css] + [body for kind in ("max-width", "min-width") for _, body in _media_blocks(css, kind)]
+            for body in bodies:
+                for selector, declarations in _rules(body):
+                    if not _targets_guide_itself(selector):
+                        continue
+                    self.assertNotRegex(declarations, r"(?:^|;)(?:right|left):\s*[^;]+",
+                                        f"{name.name}: 浮层不能用物理左右定位：{selector}")
+                    if re.search(r"(?:^|;)position:\s*fixed", declarations):
+                        self.assertRegex(declarations, r"(?:^|;)inset-inline-end:\s*\d+px",
+                                         f"{name.name}: 浮层必须停靠在行尾（inset-inline-end）：{selector}")
+                        anchored += 1
+        self.assertGreaterEqual(anchored, 2, "两份样式表里的固定定位规则都要在")
 
     def test_checklist_keeps_its_disclosure_and_keyboard_behaviour(self):
         script = _read("import_guide.js")

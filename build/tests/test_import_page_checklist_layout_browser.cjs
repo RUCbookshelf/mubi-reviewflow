@@ -6,7 +6,8 @@
      node --test --test-reporter=tap build/tests/test_import_page_checklist_layout_browser.cjs
    Breaking each behaviour turns its test red:
    - the expanded checklist covers the right end of the tab row -> "expanded" red;
-   - the right-to-left layout is not covered -> "right-to-left" red;
+   - the right-to-left layout is not covered, or the checklist covers the start of the heading or of the
+     context row there -> "right-to-left" red;
    - narrower desktop windows are not covered -> "narrow desktop" red;
    - the checklist no longer collapses and expands, by pointer and by keyboard -> "collapse" red;
    - the keyboard can no longer reach the history tab -> "keyboard" red;
@@ -167,6 +168,26 @@ function assertRowIsClear(info, label) {
   }
 }
 
+/* The checklist floats at the end of the line: the right corner from left to right, the left corner from
+   right to left, where the heading and the context row start. Every text of theirs stays clear of it. */
+async function assertStartOfPageIsClear(page, info, label) {
+  const g = info.guide;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(250);
+  const texts = await page.evaluate(() => {
+    const rect = el => { const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom }; };
+    const page = document.querySelector('section.rf-import-page');
+    const leaves = root => [...root.querySelectorAll('*')].filter(el => !el.children.length && el.textContent.trim());
+    return [...page.querySelectorAll('.page-heading h2,.page-heading p'), ...leaves(page.querySelector('.context-bar'))]
+      .map(el => ({ text: el.textContent.trim().slice(0, 40), ...rect(el) }));
+  });
+  assert.ok(texts.length >= 3, `${label}: the heading and the context row were not found (${texts.length} texts)`);
+  for (const text of texts) {
+    const under = g.left < text.right && g.right > text.left && g.top < text.bottom && g.bottom > text.top;
+    assert.equal(under, false, `${label}: the checklist rectangle covers "${text.text}"`);
+  }
+}
+
 async function pointerClickTab(page, id) {
   await page.evaluate(i => document.getElementById(i).scrollIntoView({ block: 'center' }), 'io-import-tab-' + id);
   await page.waitForTimeout(200);
@@ -201,6 +222,8 @@ test('expanded checklist leaves every import tab clickable at 1280x800 in Chines
     const info = await layout(page);
     assert.equal(info.guide.open, true, 'the checklist starts expanded');
     assertRowIsClear(info, '1280x800 zh');
+    assert.ok(info.guide.left >= 640, `the checklist sits at the right edge from left to right (left edge ${info.guide.left})`);
+    await assertStartOfPageIsClear(page, info, '1280x800 zh');
     for (const id of TABS) {
       const state = await pointerClickTab(page, id);
       assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, `click on the ${id} tab`);
@@ -211,12 +234,15 @@ test('expanded checklist leaves every import tab clickable at 1280x800 in Chines
   } finally { await browser.close(); }
 });
 
-test('right-to-left layout leaves every import tab clickable at 1280x800', async () => {
+test('right-to-left layout leaves every import tab clickable and the start of the page visible at 1280x800', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page, dir } = await openImportPage(browser, { width: 1280, height: 800 }, 'ar');
     assert.equal(dir, 'rtl', 'the Arabic interface is right-to-left');
-    assertRowIsClear(await layout(page), '1280x800 ar');
+    const info = await layout(page);
+    assertRowIsClear(info, '1280x800 ar');
+    assert.ok(info.guide.right <= 640, `the checklist sits at the left edge from right to left (right edge ${info.guide.right})`);
+    await assertStartOfPageIsClear(page, info, '1280x800 ar');
     const state = await pointerClickTab(page, 'history');
     assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the history tab');
     await showReportTab(page);
