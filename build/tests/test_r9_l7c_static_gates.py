@@ -410,14 +410,14 @@ def test_f1_82_register_of_an_empty_list_fails_the_gate(tmp_path):
 
 def test_f1_82_clean_tree_still_reports_every_row(tmp_path):
     """Control: the fail-closed rule must not shrink the validated set. The live
-    locale pack registers 101 rows and the gate must still count all of them.
+    locale pack registers 108 rows and the gate must still count all of them.
     Compare its pack count with the files in the test fixture."""
     tree = _tree(tmp_path, (TEAM_GATE,))
     proc = _run(tree, TEAM_GATE)
     assert proc.returncode == 0, proc.stderr
     report = json.loads(proc.stdout)
     assert report["status"] == "passed"
-    assert report["ten_language_rows"] == 101
+    assert report["ten_language_rows"] == 108
     assert report["language_pack_files"] == len(list((tree / "custom_frontend").glob("*_locale.js")))
 
 
