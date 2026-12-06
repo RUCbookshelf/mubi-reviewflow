@@ -4221,7 +4221,7 @@
         "type": "object"
       },
       "ManuscriptIn": {
-        "description": "稿件生成请求（规格 §4.3：format/sections/include_figures/reference_style）。\n\nmodel/ci_method 为附加可选参数：生成稿件时对各效应量层重新合成所需\n（与 /analysis/grade/auto-suggest 的 model 查询参数同一做法，显式可覆盖、\n默认 random/normal，并在输出 meta 与方法学段落中如实记录）。\n\n``snapshot_id``（B4b-1）：指定一份已冻结的 PRISMA 快照时，稿件的纳入\n报告/研究集合与该快照逐字一致（同一冻结版本），并在下载头\n``X-ReviewFlow-Snapshot-Id`` 与预览 JSON 的 ``snapshot_id`` 回显；旧版\n无权、缺失或不再可重现 → 404 / 409 ``snapshot_expired``，绝不悄悄换成\n当前版本。``articles_scope=\"library\"`` 取回旧行为（全库非重复题录，不做\n纳入过滤），缺省 ``\"included\"`` = 纳入集合（裁定 D1-11）。",
+        "description": "稿件生成请求（规格 §4.3：format/sections/include_figures/reference_style）。\n\nmodel/ci_method 为附加可选参数：生成稿件时对各效应量层重新合成所需\n（与 /analysis/grade/auto-suggest 的 model 查询参数同一做法，显式可覆盖、\n默认 random/normal，并在输出 meta 与方法学段落中如实记录）。\n\n``snapshot_id``（B4b-1）：指定一份已冻结的 PRISMA 快照时，稿件的纳入\n报告/研究集合与该快照逐字一致（同一冻结版本），并在下载头\n``X-ReviewFlow-Snapshot-Id`` 与预览 JSON 的 ``snapshot_id`` 回显；旧版\n无权、缺失或不再可重现 → 404 / 409 ``snapshot_expired``，绝不悄悄换成\n当前版本。``articles_scope=\"library\"`` 取回旧行为（全库非重复题录，不做\n纳入过滤），缺省 ``\"included\"`` = 纳入集合（裁定 D1-11）。\n\n``figure_layout`` / ``figure_lang``：结果流程图的选择。缺省 ``compact`` 与\n不给语言 = 英文紧凑图（稿件一直如此，正文只有英文）；``extended`` 为扩展\n版式。语言不可用时图回退英文（稿件不受影响），下载头\n``X-ReviewFlow-Figure-Language`` / ``-Layout`` / ``-Language-Fallback``\n如实回显。",
         "properties": {
           "articles_scope": {
             "default": "included",
@@ -4239,6 +4239,27 @@
               "hksj"
             ],
             "title": "Ci Method",
+            "type": "string"
+          },
+          "figure_lang": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Figure Lang"
+          },
+          "figure_layout": {
+            "default": "compact",
+            "enum": [
+              "compact",
+              "extended"
+            ],
+            "title": "Figure Layout",
             "type": "string"
           },
           "format": {
@@ -17048,6 +17069,37 @@
             }
           },
           {
+            "in": "query",
+            "name": "figure_lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Figure Lang"
+            }
+          },
+          {
+            "in": "query",
+            "name": "figure_layout",
+            "required": false,
+            "schema": {
+              "default": "compact",
+              "enum": [
+                "compact",
+                "extended"
+              ],
+              "title": "Figure Layout",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -27276,6 +27328,37 @@
                 }
               ],
               "title": "Snapshot Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "layout",
+            "required": false,
+            "schema": {
+              "default": "compact",
+              "enum": [
+                "compact",
+                "extended"
+              ],
+              "title": "Layout",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lang"
             }
           },
           {

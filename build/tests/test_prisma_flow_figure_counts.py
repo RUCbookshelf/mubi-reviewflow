@@ -4,7 +4,9 @@ display, mapping lines, per-reason rows and the four output channels.
 Every expected value below is hand-computed and written as a Python literal;
 no fixture outside the repository is read. Figures are derived through the
 product entry points (``prisma_counts_from_cells`` + ``prisma_flow_svg``),
-exactly as the export route and the manuscript build them.
+exactly as the export route and the manuscript build them. The extended layout
+is requested explicitly here (``layout="extended"``); the compact four-box
+figure is the default (see ``test_prisma_figure_options.py`` for the options).
 """
 
 from __future__ import annotations
@@ -208,9 +210,10 @@ def figure_counts(cells, fields=None, issues=None):
     return mb.prisma_counts_from_cells(cells, fields, issues)
 
 
-def figure_svg(cells, fields=None, issues=None, lang="en", draft_status=None):
+def figure_svg(cells, fields=None, issues=None, lang="en", draft_status=None,
+               layout="extended"):
     return mb.prisma_flow_svg(figure_counts(cells, fields, issues),
-                              draft_status=draft_status, lang=lang)
+                              draft_status=draft_status, lang=lang, layout=layout)
 
 
 def figure_texts(svg):
@@ -398,6 +401,16 @@ class BoxValueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             figure_svg(CELLS_A, FIELDS_A, lang="fr")
 
+    def test_default_layout_is_compact(self):
+        """不指定版式时是紧凑四框图：扩展版式（逐路径行、逐条理由）必须显式选择。"""
+        svg = mb.prisma_flow_svg(figure_counts(CELLS_A, FIELDS_A))
+        self.assertIn('width="800"', svg)
+        texts = figure_texts(svg)
+        self.assertIn("Reports assessed at second stage", texts)
+        self.assertNotIn("Reports sought for retrieval", texts)
+        self.assertNotIn("Irrelevant population", texts)
+        self.assertEqual(svg, figure_svg(CELLS_A, FIELDS_A, layout="compact"))
+
     def test_long_cjk_reason_row_is_truncated_to_the_side_box_width(self):
         """足够长的中文理由按显示宽度截断（CJK 字形计 2 单位），不溢出侧框。"""
         long_reason = "纳入后经复核发现主要结局指标无法由原始文献还原" * 6
@@ -497,10 +510,14 @@ class OutputChannelTests(unittest.TestCase):
         self.assertIn("Irrelevant population", text)
 
     def test_word_manuscript_embeds_the_figure(self):
+        """稿件显式选扩展版式时，Word 内嵌的是扩展图。"""
         from docx import Document
-        data = {"prisma_cells": CELLS_A}
+        data = {"prisma_cells": CELLS_A, "prisma_fields": FIELDS_A,
+                "figure_layout": "extended"}
         manuscript = mb.build_manuscript(data, sections=["results_flow"],
                                          include_figures=True)
+        self.assertIn("Irrelevant population: n = 1",
+                      manuscript["sections"][0]["figure"]["svg"])
         doc = Document(io.BytesIO(mb.render_docx(manuscript)))
         self.assertGreaterEqual(len(doc.inline_shapes), 1)
 

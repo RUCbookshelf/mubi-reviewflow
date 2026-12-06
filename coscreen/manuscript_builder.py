@@ -66,6 +66,7 @@ __all__ = [
     "render_docx",
     "forest_plot_svg",
     "prisma_flow_svg",
+    "resolve_figure_language",
     "svg_to_png",
 ]
 
@@ -618,17 +619,33 @@ def prisma_counts_from_cells(cells_payload, fields=None, issues=None) -> dict:
     }
 
 
+#: 版式：``compact``（四框主列 + 右侧排除框，默认）与 ``extended``（主列六框 +
+#: 右侧四框，含逐来源与逐理由行）。
+PRISMA_FLOW_LAYOUTS = ("compact", "extended")
+
+
 #: Fixed label repertoire of the flow figure, per language. Selected with the
-#: ``lang`` keyword argument of :func:`prisma_flow_svg`; neither the API nor
-#: the manuscript passes it today — where the figure language comes from is a
-#: product decision that has not been made. English keeps the wording the
-#: figure uses today. The repertoire stays inside ASCII, CJK ideographs,
-#: CJK punctuation, U+2014 (em dash = unknown) and U+00B7 (pathway separator);
-#: the typographic minus U+2212 is deliberately avoided because it has no
-#: glyph in CJK fonts on the raster conversion paths (ASCII hyphen instead).
+#: ``lang`` keyword argument of :func:`prisma_flow_svg`; the figure route takes
+#: it from its ``lang`` query parameter and the manuscript from ``figure_lang``,
+#: both through :func:`resolve_figure_language` (unavailable languages fall
+#: back to English). English keeps the wording the compact figure has always
+#: used. The repertoire stays inside ASCII, CJK ideographs, CJK punctuation,
+#: U+2014 (em dash = unknown) and U+00B7 (pathway separator); the typographic
+#: minus U+2212 is deliberately avoided because it has no glyph in CJK fonts
+#: on the raster conversion paths (ASCII hyphen instead).
 _PRISMA_FLOW_LABELS = {
     "en": {
         "title": "PRISMA 2020 study flow",
+        # ---- 紧凑版式专用的文字（其余键两种版式共用）----
+        "summary_title": "Screening summary (identification pathways omitted)",
+        "pathways_omitted": "Identification pathways are not shown. ",
+        "identified_scoped": "Database/register records identified",
+        "after_duplicates_scoped": "Database/register records after duplicates removed",
+        "assessed_second_stage": "Reports assessed at second stage",
+        "included_second_stage": "Reports included at second stage",
+        "recorded_included": "Records recorded as included",
+        "duplicates_scoped": "Database/register duplicates removed",
+        "note_sep": " ",
         "identified_db": "Records identified from databases/registers",
         "identified_other": "Records identified from other sources",
         "identified": "Records identified",
@@ -668,6 +685,15 @@ _PRISMA_FLOW_LABELS = {
     },
     "zh-CN": {
         "title": "PRISMA 2020 研究筛选流程图",
+        "summary_title": "筛选摘要（未显示识别来源路径）",
+        "pathways_omitted": "未显示识别来源路径。",
+        "identified_scoped": "从数据库/注册库识别的记录",
+        "after_duplicates_scoped": "数据库/注册库记录去除重复后",
+        "assessed_second_stage": "第二阶段评估的报告",
+        "included_second_stage": "第二阶段纳入的报告",
+        "recorded_included": "记录为纳入的记录",
+        "duplicates_scoped": "数据库/注册库的重复记录",
+        "note_sep": "",
         "identified_db": "从数据库/注册库识别的记录",
         "identified_other": "从其他来源识别的记录",
         "identified": "识别的记录",
@@ -708,13 +734,19 @@ _PRISMA_FLOW_LABELS = {
 
 
 def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
-                    lang: str = "en") -> str:
-    """PRISMA 2020 研究筛选流程图 SVG（扩展版式，纯字符串）。
+                    lang: str = "en", layout: str = "compact") -> str:
+    """PRISMA 2020 研究筛选流程图 SVG（纯字符串）。
 
-    版式：主列六框——识别（含逐来源行与双路径拆分）→ 去重后 → 筛选 →
-    拟获取 → 评估（下带「全文报告数 = 拟获取 - 未获取」小注）→ 纳入（报告数、
-    研究数、映射行）；右侧四框——重复、初筛排除（含逐条理由与筛前移除）、
-    未获取、全文阶段排除（含逐条理由）；底部注记。宽 1040 px，高随内容。
+    ``layout`` 选版式（:data:`PRISMA_FLOW_LAYOUTS`，其他值抛 ``ValueError``）：
+
+    * ``"compact"``（默认）：四框主列 + 右侧排除框，宽 800 px。``lang="en"``
+      时与扩展版式出现之前的图**逐字节相同**（旧快照见
+      ``build/tests/fixtures/prisma-flow/``）。
+    * ``"extended"``：主列六框——识别（含逐来源行与双路径拆分）→ 去重后 →
+      筛选 → 拟获取 → 评估（下带「全文报告数 = 拟获取 - 未获取」小注）→ 纳入
+      （报告数、研究数、映射行）；右侧四框——重复、初筛排除（含逐条理由与筛前
+      移除）、未获取、全文阶段排除（含逐条理由）；底部注记。宽 1040 px，高随
+      内容。
 
     ``counts`` 由 :func:`prisma_counts_from_cells` 从**对账格 cells** 派生
     （数值唯一来源；见 ``custom_backend.figure_exports``）。未知或不适用一律
@@ -723,23 +755,49 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
 
     可选键见 :func:`prisma_counts_from_cells`。另有旧形态入参兼容：
     ``identification_complete`` 为 ``False`` 或带 ``identified_other`` 的稿件
-    计数（识别来源未确认，或混有其他来源记录）仍用紧凑的筛选摘要版式；
-    ``stage2_assessed == 0`` 且无任何第二阶段键时画无第二阶段的短版式
-    （纳入框用题录/摘要标签）。
+    计数（识别来源未确认，或混有其他来源记录）：紧凑版式照画全部已知的数；
+    扩展版式改画紧凑的筛选摘要版式。``stage2_assessed == 0`` 且无任何第二
+    阶段键时扩展版式画无第二阶段的短版式（纳入框用题录/摘要标签）。
 
     ``draft_status``（R1 / P06）：非 ``None`` 时在底部加一行**可见**的草稿
     说明；已冻结快照由调用方传 ``None``。``lang``：``"en"``（默认）或
-    ``"zh-CN"``，仅供调用方以关键字参数选择；接口与稿件均未接。
+    ``"zh-CN"``，其他值抛 ``ValueError``；接口与稿件先用
+    :func:`resolve_figure_language` 把用户给的语言落到这两者之一。
     """
+    if layout not in PRISMA_FLOW_LAYOUTS:
+        raise ValueError(
+            f"unsupported figure layout: {layout!r}; expected one of "
+            f"{list(PRISMA_FLOW_LAYOUTS)}")
+    if layout == "compact":
+        return _prisma_flow_svg_compact(counts, draft_status, lang)
     scoped = 'identification_complete' in counts
     if scoped and (not counts.get('identification_complete')
                    or counts.get('identified_other')):
-        return _prisma_flow_svg_screening_only(counts, draft_status)
+        return _prisma_flow_svg_compact(counts, draft_status, lang)
     stage2_unknown = ("reports_sought" not in counts
                       and "sought_db" not in counts)
     if counts.get("stage2_assessed") == 0 and stage2_unknown:
         return _prisma_flow_svg_stage1(counts, draft_status, lang)
     return _prisma_flow_svg_extended(counts, draft_status, lang)
+
+
+def resolve_figure_language(requested) -> tuple[str, bool]:
+    """用户给的图形语言 → ``(可绘制的语言, 是否回退)``。
+
+    ``None`` / 空串 → ``("en", False)``。匹配不分大小写，``_`` 视同 ``-``：
+    ``en`` 或 ``en-*`` → 英文；``zh`` / ``zh-cn`` / ``zh-hans`` / ``zh-sg`` /
+    ``zh-tw`` / ``zh-hant`` / ``zh-hk`` / ``zh-mo`` → ``"zh-CN"``（目前唯一的
+    中文图文案）；其余一律 ``("en", True)``——调用方据此给回退提示，绝不报错。
+    """
+    if requested is None or requested == "":
+        return "en", False
+    tag = str(requested).replace("_", "-").lower()
+    if tag == "en" or tag.startswith("en-"):
+        return "en", False
+    if tag in ("zh", "zh-cn", "zh-hans", "zh-sg", "zh-tw", "zh-hant",
+               "zh-hk", "zh-mo"):
+        return "zh-CN", False
+    return "en", True
 
 
 def _prisma_flow_labels(lang: str) -> dict:
@@ -749,8 +807,9 @@ def _prisma_flow_labels(lang: str) -> dict:
     return labels
 
 
-def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> str:
-    """紧凑筛选摘要版式（识别来源未确认时的兼容路径，行为与历史版本一致）。
+def _prisma_flow_svg_compact(counts: dict, draft_status: str | None,
+                             lang: str = "en") -> str:
+    """紧凑版式：四框主列 + 右侧排除框（默认版式，行为与历史版本一致）。
 
     ``counts``：identified / duplicates_removed / records_screened /
     records_excluded / records_included（缺项按 ``—`` 标注，绝不折 0）。B4b-1
@@ -761,7 +820,11 @@ def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> s
     ``reports_sought`` / ``reports_not_retrieved`` / ``reports_assessed`` /
     ``reports_excluded_fulltext`` / ``included_studies`` /
     ``unconfirmed_source_types``。
+
+    ``lang`` 只换文字（:data:`_PRISMA_FLOW_LABELS`），不改版式与数字。
     """
+    labels = _prisma_flow_labels(lang)
+
     def n(key: str) -> str:
         value = counts.get(key)
         return "—" if value is None else str(int(value))
@@ -775,24 +838,24 @@ def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> s
     if after_duplicates is None and counts.get("identified") is not None and verified_duplicates is not None:
         after_duplicates = int(counts["identified"]) - int(verified_duplicates)
     identification_rows = [
-        ("Database/register records identified" if scoped else "Records identified", n("identified")),
-        ("Database/register records after duplicates removed" if scoped else "Records after duplicates removed",
+        (labels["identified_scoped"] if scoped else labels["identified"], n("identified")),
+        (labels["after_duplicates_scoped"] if scoped else labels["after_duplicates"],
          str(int(after_duplicates)) if after_duplicates is not None else "—"),
     ]
-    main_rows = ([] if screening_only else identification_rows) + [("Records screened", n("records_screened"))]
+    main_rows = ([] if screening_only else identification_rows) + [(labels["screened"], n("records_screened"))]
     if counts.get("stage2_assessed"):
         main_rows.extend([
-            ("Reports assessed at second stage", n("stage2_assessed")),
-            ("Reports included at second stage", n("stage2_included")),
+            (labels["assessed_second_stage"], n("stage2_assessed")),
+            (labels["included_second_stage"], n("stage2_included")),
         ])
     else:
-        label = ("Records included at title/abstract screening"
-                 if counts.get("stage2_assessed") == 0 else "Records recorded as included")
+        label = (labels["included_stage1"]
+                 if counts.get("stage2_assessed") == 0 else labels["recorded_included"])
         main_rows.append((label, n("records_included")))
     side_rows = [
-        ("Database/register duplicates removed" if scoped else "Duplicate records removed",
+        (labels["duplicates_scoped"] if scoped else labels["duplicates"],
          "—" if verified_duplicates is None else str(int(verified_duplicates))),
-        ("Records excluded at screening", n("records_excluded")),
+        (labels["excluded_screening"], n("records_excluded")),
     ]
     if screening_only:
         side_rows = [side_rows[1]]
@@ -803,8 +866,8 @@ def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> s
     height = int(box_h * len(main_rows) + gap * (len(main_rows) - 1) + 40
                  + (18 if draft_status else 0))
     svg = _Svg(width, height)
-    svg.text(8, 24, "Screening summary (identification pathways omitted)" if screening_only
-             else "PRISMA 2020 study flow", size=14, bold=True)
+    svg.text(8, 24, labels["summary_title"] if screening_only
+             else labels["title"], size=14, bold=True)
     for index, (label, value) in enumerate(main_rows):
         y = 34 + (box_h + gap) * index
         svg.rect(80, y, box_w, box_h)
@@ -822,17 +885,14 @@ def _prisma_flow_svg_screening_only(counts: dict, draft_status: str | None) -> s
         svg.text(side_x + side_w / 2, y + 15, f"n = {value}", size=12, anchor="middle", bold=True)
         svg.line(80 + box_w, y, side_x, y, stroke="#1f364c")
         svg.polygon([(side_x - 8, y - 5), (side_x - 8, y + 5), (side_x, y)])
-    note = ("Identification pathways are not shown. " if screening_only else "") + ("Counts derived from this task's screening library; PRISMA 2020 "
-            "(Page et al. 2021, BMJ 372:n71).")
+    note = (labels["pathways_omitted"] if screening_only else "") + labels["note"]
     unconfirmed = counts.get("unconfirmed_source_types")
     if isinstance(unconfirmed, int) and unconfirmed > 0:
-        note += (f" Includes {unconfirmed} record(s) with unconfirmed source type.")
+        note += labels["note_sep"] + labels["unconfirmed"].format(count=unconfirmed)
     footer_y = height - 26 if draft_status else height - 8
     svg.text(8, footer_y, note, size=9, fill="#6a7782")
     if draft_status:
-        svg.text(8, height - 8,
-                 f"DRAFT — counts not verified (review_status: {draft_status}). "
-                 "Freeze a PRISMA snapshot before citing this figure.",
+        svg.text(8, height - 8, labels["draft"].format(status=draft_status),
                  size=10, bold=True, fill="#b3261e")
     return svg.render()
 
@@ -1233,7 +1293,10 @@ def _prisma_counts(data: dict) -> dict | None:
     """
     cells = data.get("prisma_cells")
     if isinstance(cells, list) and cells:
-        return prisma_counts_from_cells(cells)
+        # ``prisma_fields`` / ``prisma_issues``（冻结快照或当前状态的另两段载荷）
+        # 只补充展示信息（逐来源行、排除理由行）；数值仍只读对账格。
+        return prisma_counts_from_cells(cells, data.get("prisma_fields"),
+                                        data.get("prisma_issues"))
     if "prisma_cells" in data:
         # S3（R2）fail-closed：调用方**给过** cells 但为空（状态/逐格取不到）时
         # 不得回退旧 ``fields`` 口径——否则正文数字与图/指标页不一致，且不带草稿
@@ -1424,7 +1487,18 @@ def _section_results_flow(data: dict) -> dict:
     table = {"columns": ["Stage", "Records"], "rows": rows}
     figure = None
     if scoped or counts.get("identified") is not None:
-        svg = prisma_flow_svg(counts, draft_status=data.get("review_status") if data.get("review_status") not in (None, "current") else None)
+        # 图形选项随数据传入：``figure_layout``（默认紧凑）与 ``figure_lang``
+        # （不可用的语言回退英文，不报错）。表格与正文不受影响。
+        layout = data.get("figure_layout") or "compact"
+        if layout not in PRISMA_FLOW_LAYOUTS:
+            raise ManuscriptError(
+                f"未知流程图版式 {layout!r}；合法取值：{list(PRISMA_FLOW_LAYOUTS)}。")
+        language, _fell_back = resolve_figure_language(data.get("figure_lang"))
+        svg = prisma_flow_svg(
+            counts,
+            draft_status=(data.get("review_status")
+                          if data.get("review_status") not in (None, "current") else None),
+            lang=language, layout=layout)
         figure = {"name": "prisma-flow", "alt": ("Screening summary diagram" if scoped
                   and (not counts.get('identification_complete') or counts.get('identified_other'))
                   else "PRISMA 2020 study flow diagram"),

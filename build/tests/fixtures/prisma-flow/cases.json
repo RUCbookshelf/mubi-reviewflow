@@ -1,0 +1,357 @@
+{
+ "base_commit": "a926bd8",
+ "cases": [
+  {
+   "name": "cells-stage2",
+   "draft_status": null,
+   "cells": [
+    {
+     "cell_id": "records_identified.db_registry",
+     "value": 120
+    },
+    {
+     "cell_id": "records_identified.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_identified.unclassified",
+     "value": 0
+    },
+    {
+     "cell_id": "duplicates_removed.db_registry",
+     "value": 12
+    },
+    {
+     "cell_id": "duplicates_removed.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_screened.db_registry",
+     "value": 108
+    },
+    {
+     "cell_id": "records_screened.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_excluded_screening.db_registry",
+     "value": 80
+    },
+    {
+     "cell_id": "records_excluded_screening.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_sought.db_registry",
+     "value": 28
+    },
+    {
+     "cell_id": "reports_sought.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_not_retrieved.db_registry",
+     "value": 2
+    },
+    {
+     "cell_id": "reports_not_retrieved.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_assessed.db_registry",
+     "value": 26
+    },
+    {
+     "cell_id": "reports_assessed.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.db_registry",
+     "value": 9
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "included_reports.all",
+     "value": 17
+    }
+   ]
+  },
+  {
+   "name": "cells-stage1",
+   "draft_status": null,
+   "cells": [
+    {
+     "cell_id": "records_identified.db_registry",
+     "value": 5
+    },
+    {
+     "cell_id": "records_identified.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_identified.unclassified",
+     "value": 0
+    },
+    {
+     "cell_id": "duplicates_removed.db_registry",
+     "value": 0
+    },
+    {
+     "cell_id": "duplicates_removed.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_screened.db_registry",
+     "value": 5
+    },
+    {
+     "cell_id": "records_screened.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_excluded_screening.db_registry",
+     "value": 5
+    },
+    {
+     "cell_id": "records_excluded_screening.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_sought.db_registry",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_sought.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_not_retrieved.db_registry",
+     "value": null,
+     "issue_codes": [
+      "not_retrieved_not_applicable"
+     ]
+    },
+    {
+     "cell_id": "reports_assessed.db_registry",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_assessed.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.db_registry",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "included_reports.all",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "name": "cells-draft-unconfirmed",
+   "draft_status": "draft",
+   "cells": [
+    {
+     "cell_id": "records_identified.db_registry",
+     "value": 40
+    },
+    {
+     "cell_id": "records_identified.other_sources",
+     "value": 6
+    },
+    {
+     "cell_id": "records_identified.unclassified",
+     "value": 3
+    },
+    {
+     "cell_id": "duplicates_removed.db_registry",
+     "value": 4
+    },
+    {
+     "cell_id": "duplicates_removed.other_sources",
+     "value": 1
+    },
+    {
+     "cell_id": "records_screened.db_registry",
+     "value": 36
+    },
+    {
+     "cell_id": "records_screened.other_sources",
+     "value": 6
+    },
+    {
+     "cell_id": "records_excluded_screening.db_registry",
+     "value": 30
+    },
+    {
+     "cell_id": "records_excluded_screening.other_sources",
+     "value": 2
+    },
+    {
+     "cell_id": "reports_sought.db_registry",
+     "value": 6
+    },
+    {
+     "cell_id": "reports_sought.other_sources",
+     "value": 4
+    },
+    {
+     "cell_id": "reports_not_retrieved.db_registry",
+     "value": 1
+    },
+    {
+     "cell_id": "reports_not_retrieved.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "reports_assessed.db_registry",
+     "value": 5
+    },
+    {
+     "cell_id": "reports_assessed.other_sources",
+     "value": 4
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.db_registry",
+     "value": 2
+    },
+    {
+     "cell_id": "reports_excluded_fulltext.other_sources",
+     "value": 1
+    },
+    {
+     "cell_id": "included_reports.all",
+     "value": 6
+    }
+   ]
+  },
+  {
+   "name": "cells-unknown-assessment",
+   "draft_status": "unknown",
+   "cells": [
+    {
+     "cell_id": "records_identified.db_registry",
+     "value": 50
+    },
+    {
+     "cell_id": "records_identified.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_identified.unclassified",
+     "value": 0
+    },
+    {
+     "cell_id": "duplicates_removed.db_registry",
+     "value": null
+    },
+    {
+     "cell_id": "duplicates_removed.other_sources",
+     "value": null
+    },
+    {
+     "cell_id": "records_screened.db_registry",
+     "value": 20
+    },
+    {
+     "cell_id": "records_screened.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "records_excluded_screening.db_registry",
+     "value": 12
+    },
+    {
+     "cell_id": "records_excluded_screening.other_sources",
+     "value": 0
+    },
+    {
+     "cell_id": "included_reports.all",
+     "value": null
+    }
+   ]
+  },
+  {
+   "name": "scoped-complete",
+   "draft_status": null,
+   "counts": {
+    "identified": 200,
+    "duplicates_removed": 20,
+    "verified_duplicates_removed": 20,
+    "identification_complete": true,
+    "identified_other": 0,
+    "personal_decisions": true,
+    "screening_incomplete": false,
+    "records_screened": 180,
+    "records_excluded": 150,
+    "records_included": 12,
+    "stage2_assessed": 30,
+    "stage2_included": 12
+   }
+  },
+  {
+   "name": "scoped-screening-only",
+   "draft_status": null,
+   "counts": {
+    "identified": null,
+    "duplicates_removed": 7,
+    "verified_duplicates_removed": 7,
+    "identification_complete": false,
+    "identified_other": null,
+    "personal_decisions": true,
+    "screening_incomplete": true,
+    "records_screened": 45,
+    "records_excluded": 40,
+    "records_included": 5,
+    "stage2_assessed": null,
+    "stage2_included": null
+   }
+  },
+  {
+   "name": "scoped-other-sources",
+   "draft_status": null,
+   "counts": {
+    "identified": 210,
+    "duplicates_removed": 20,
+    "verified_duplicates_removed": 20,
+    "identification_complete": true,
+    "identified_other": 4,
+    "personal_decisions": true,
+    "screening_incomplete": false,
+    "records_screened": 190,
+    "records_excluded": 150,
+    "records_included": 12,
+    "stage2_assessed": 40,
+    "stage2_included": 12
+   }
+  },
+  {
+   "name": "scoped-complete-draft",
+   "draft_status": "requires_review",
+   "counts": {
+    "identified": 200,
+    "duplicates_removed": 20,
+    "verified_duplicates_removed": 20,
+    "identification_complete": true,
+    "identified_other": 0,
+    "personal_decisions": true,
+    "screening_incomplete": true,
+    "records_screened": 180,
+    "records_excluded": 150,
+    "records_included": 12,
+    "stage2_assessed": 30,
+    "stage2_included": 12,
+    "unconfirmed_source_types": 2
+   }
+  }
+ ]
+}

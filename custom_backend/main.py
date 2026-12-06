@@ -212,7 +212,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
-    expose_headers=["X-ReviewFlow-Snapshot-Id", "X-ReviewFlow-Review-Status"],
+    # 流程图选项的头与快照/状态头一样要让跨源前端读得到（回退提示靠它）。
+    expose_headers=["X-ReviewFlow-Snapshot-Id", "X-ReviewFlow-Review-Status",
+                    "X-ReviewFlow-Figure-Language", "X-ReviewFlow-Figure-Layout",
+                    "X-ReviewFlow-Figure-Language-Fallback"],
     max_age=600,
 )
 app.add_middleware(SecurityHeadersMiddleware)
@@ -11916,6 +11919,12 @@ class ManuscriptIn(BaseModel):
     无权、缺失或不再可重现 → 404 / 409 ``snapshot_expired``，绝不悄悄换成
     当前版本。``articles_scope="library"`` 取回旧行为（全库非重复题录，不做
     纳入过滤），缺省 ``"included"`` = 纳入集合（裁定 D1-11）。
+
+    ``figure_layout`` / ``figure_lang``：结果流程图的选择。缺省 ``compact`` 与
+    不给语言 = 英文紧凑图（稿件一直如此，正文只有英文）；``extended`` 为扩展
+    版式。语言不可用时图回退英文（稿件不受影响），下载头
+    ``X-ReviewFlow-Figure-Language`` / ``-Layout`` / ``-Language-Fallback``
+    如实回显。
     """
     format: Literal["docx", "latex", "markdown"] = "docx"
     sections: list[str] = Field(default_factory=lambda: ["all"], max_length=25)
@@ -11926,6 +11935,8 @@ class ManuscriptIn(BaseModel):
     snapshot_id: str | None = Field(default=None, max_length=128)
     articles_scope: Literal["included", "library"] = "included"
     mode: Literal["reviewer", "team"] = "reviewer"
+    figure_lang: str | None = Field(default=None, max_length=32)
+    figure_layout: Literal["compact", "extended"] = "compact"
 
 
 def _manuscript_ref_dict(article) -> dict:
@@ -12086,12 +12097,16 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             "stage2_included": stage2["include"],
         }
         # 同一快照 / 当前派生：流程图、正文计数都从**对账格**取（R1 第 2 条）。
+        # ``prisma_fields`` / ``prisma_issues`` 是同一载荷的另两段，只给流程图的
+        # 展示信息（逐来源行、排除理由行、归组待确认注记），不参与任何数字。
         prisma_cells = None
+        prisma_fields = None
         data_has_cells = True
         review_status = None
         issues = []
         if snapshot_id is not None:
             prisma_cells = list(frozen.get("cells") or [])
+            prisma_fields = frozen.get("fields")
             review_status = frozen.get("review_status") or "current"
             issues = list(frozen.get("issues") or [])
         else:
@@ -12099,6 +12114,7 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             if state is None:
                 state = _current_output_state(info, user, db, mode=mode)
             prisma_cells = state.get("cells")
+            prisma_fields = state.get("fields")
             review_status = state.get("review_status") or "unknown"
             issues = state.get("issues") or []
             if state.get("legacy_fallback"):
@@ -12270,6 +12286,8 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
         "articles_scope": "library" if articles_scope == "library" else "included",
         # R1：流程图/正文计数走对账格；未核对的导出带 review_status 与 issues。
         **({"prisma_cells": prisma_cells} if data_has_cells else {}),
+        "prisma_fields": prisma_fields,
+        "prisma_issues": list(issues),
         "review_status": review_status,
         "issues": issues,
         "mode": mode,
@@ -12283,13 +12301,29 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
     }
 
 
+def _figure_option_headers(figure_lang: str | None, figure_layout: str) -> dict:
+    """稿件流程图选项的响应头：实际绘制的语言、回显的版式、回退标记——与正文
+    图形出口（``figure_exports``）同一组头。"""
+    from coscreen import manuscript_builder
+    from custom_backend import figure_exports
+
+    language, fell_back = manuscript_builder.resolve_figure_language(figure_lang)
+    return figure_exports.figure_option_headers(language=language,
+                                                layout=figure_layout,
+                                                fell_back=fell_back)
+
+
 def _build_manuscript_or_400(data: dict, sections: list[str], include_figures: bool,
-                             reference_style: str) -> dict:
+                             reference_style: str, *, figure_lang: str | None = None,
+                             figure_layout: str = "compact") -> dict:
+    """``figure_lang`` / ``figure_layout`` 是结果流程图的选择，随数据交给构建器
+    （``_section_results_flow`` 读 ``data["figure_lang"]`` / ``["figure_layout"]``）。"""
     from coscreen import manuscript_builder
 
+    payload = {**data, "figure_lang": figure_lang, "figure_layout": figure_layout}
     try:
         return manuscript_builder.build_manuscript(
-            data, sections=sections, include_figures=include_figures,
+            payload, sections=sections, include_figures=include_figures,
             reference_style=reference_style)
     except manuscript_builder.ManuscriptError as exc:
         raise _bad(exc, 400) from exc
@@ -12317,7 +12351,9 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
         snapshot_id=body.snapshot_id, articles_scope=body.articles_scope,
         mode=body.mode)
     manuscript = _build_manuscript_or_400(data, body.sections, body.include_figures,
-                                          body.reference_style)
+                                          body.reference_style,
+                                          figure_lang=body.figure_lang,
+                                          figure_layout=body.figure_layout)
     media_type, suffix = _MANUSCRIPT_MEDIA[body.format]
     if body.format == "docx":
         payload = manuscript_builder.render_docx(manuscript)
@@ -12335,6 +12371,8 @@ def manuscript_generate(task_id: str, body: ManuscriptIn,
         response.headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
     if current_status and not body.snapshot_id:
         response.headers["X-ReviewFlow-Review-Status"] = str(current_status)
+    # 流程图实际使用的语言 / 版式。
+    response.headers.update(_figure_option_headers(body.figure_lang, body.figure_layout))
     return response
 
 
@@ -12351,6 +12389,9 @@ def manuscript_preview(task_id: str,
                            default="included", pattern="^(included|library)$"),
                        mode: str = Query(
                            default="reviewer", pattern="^(reviewer|team)$"),
+                       figure_lang: str | None = Query(default=None, max_length=32),
+                       figure_layout: Literal["compact", "extended"] = "compact",
+                       response: Response = None,
                        user: dict = Depends(require_user)) -> dict:
     """返回 Markdown 预览（全部章节；图表内联为 data-URI SVG，前端直接渲染）。"""
     from coscreen import manuscript_builder
@@ -12361,10 +12402,14 @@ def manuscript_preview(task_id: str,
     data = _collect_manuscript_data(
         info, user, model, ci_method,
         snapshot_id=snapshot_id, articles_scope=articles_scope, mode=mode)
-    manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style)
+    manuscript = _build_manuscript_or_400(data, ["all"], True, reference_style,
+                                          figure_lang=figure_lang,
+                                          figure_layout=figure_layout)
     # S2（R2）：同上——同一载荷一次取齐，不重复调用。
     used_snapshot_id = data.get("snapshot_id")
     review_status = data.get("review_status")
+    # 流程图实际使用的语言 / 版式。
+    response.headers.update(_figure_option_headers(figure_lang, figure_layout))
     return {
         "markdown": manuscript_builder.render_markdown(manuscript),
         "meta": manuscript["meta"],

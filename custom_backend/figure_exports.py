@@ -4,7 +4,16 @@
 Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PNG」并能与
 稿件、Table 1、任务包对账。本模块补一个**只读**的图形出口：
 
-* ``GET T/figures/prisma-flow?format=svg|png|pdf[&mode=reviewer|team][&snapshot_id=…]``
+* ``GET T/figures/prisma-flow?format=svg|png|pdf[&mode=reviewer|team][&snapshot_id=…]
+  [&layout=compact|extended][&lang=…]``
+* 版式与语言（可选）：``layout`` 缺省 ``compact``（四框图）；``extended`` 为扩展
+  版式（逐来源、逐理由行）。``lang`` 是用户显式选的图语言，经
+  ``manuscript_builder.resolve_figure_language`` 落到 ``en`` / ``zh-CN``；
+  不可用的语言回退英文、**不报错**。响应头 ``X-ReviewFlow-Figure-Language``
+  （实际绘制的语言）、``X-ReviewFlow-Figure-Layout``（回显请求）、
+  ``X-ReviewFlow-Figure-Language-Fallback: true``（仅回退时）。SVG 响应在
+  ``<svg …>`` 起始标签后带一个 ``<metadata id="reviewflow-figure">`` JSON
+  （任务、实际版本、状态、模式、版式、语言）；PNG/PDF 仍转换不带它的 SVG。
 * 计数来源（B4b-1 整改 R1）：**只从对账格 ``cells`` 取**，与指标页逐格一致——
   identified = ``records_identified.{db_registry,other_sources,unclassified}`` 之和；
   screened/excluded/sought/not_retrieved/assessed/excluded_fulltext 各自两分支之和；
@@ -25,11 +34,13 @@ svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG。
 from __future__ import annotations
 
 import io
+import json
 import logging
 import sqlite3
 import sys
 from contextlib import closing
 from typing import Literal
+from xml.sax.saxutils import escape as _xml_escape
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -42,6 +53,11 @@ logger = logging.getLogger(__name__)
 
 #: 图形出口支持的格式（契约 §3 + 验收 P08）。
 FIGURE_FORMATS = ("svg", "png", "pdf")
+
+#: SVG 响应里紧跟 ``<svg …>`` 起始标签的元数据元素：这张图是哪个任务、哪个
+#: 版本、哪种模式 / 版式 / 语言画的（JSON，纯 ASCII）。PNG/PDF 与稿件内联图
+#: 仍转换不带它的 SVG。
+FIGURE_METADATA_ID = "reviewflow-figure"
 
 _MEDIA = {"svg": "image/svg+xml; charset=utf-8",
           "png": "image/png",
@@ -80,6 +96,26 @@ def prisma_counts_from_cells(cells_payload, fields=None, issues=None) -> dict:
     return manuscript_builder.prisma_counts_from_cells(cells_payload, fields, issues)
 
 
+def figure_option_headers(language: str, layout: str, fell_back: bool) -> dict:
+    """流程图选项的响应头：实际绘制的语言、回显的版式；回退头只在回退时出现。
+
+    正文图形出口与稿件 generate / preview 共用这一组头。
+    """
+    headers = {"X-ReviewFlow-Figure-Language": language,
+               "X-ReviewFlow-Figure-Layout": layout}
+    if fell_back:
+        headers["X-ReviewFlow-Figure-Language-Fallback"] = "true"
+    return headers
+
+
+def _svg_with_metadata(svg: str, **facts) -> str:
+    """在 ``<svg …>`` 起始标签之后插入 :data:`FIGURE_METADATA_ID` 元素。"""
+    payload = _xml_escape(json.dumps(facts, ensure_ascii=True, sort_keys=True))
+    opened = svg.index(">") + 1
+    return (f'{svg[:opened]}\n<metadata id="{FIGURE_METADATA_ID}">{payload}'
+            f"</metadata>{svg[opened:]}")
+
+
 def register_figure_routes(app, require_user, task_or_404, screener_db):
     """在 ``app`` 上注册正文图形出口（main.py 一行调用）。"""
 
@@ -91,6 +127,8 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
                                default="reviewer"),
                            snapshot_id: str | None = Query(default=None,
                                                            max_length=128),
+                           layout: Literal["compact", "extended"] = "compact",
+                           lang: str | None = Query(default=None, max_length=32),
                            user: dict = Depends(require_user)) -> Response:
         """PRISMA 流程图（SVG/PNG/PDF）；``snapshot_id`` 指定冻结版本。"""
         from custom_backend import main as main_mod
@@ -147,11 +185,17 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
             used_snapshot_id = state.get("snapshot_id")
             review_status = state.get("review_status") or "unknown"
         draft = snapshot_id is None and review_status not in (None, "current")
+        # 版式与语言：语言不可用时回退英文（不报错），由响应头如实说明。
+        language, fell_back = manuscript_builder.resolve_figure_language(lang)
         svg = manuscript_builder.prisma_flow_svg(
-            counts, draft_status=review_status if draft else None)
+            counts, draft_status=review_status if draft else None,
+            lang=language, layout=layout)
         try:
             if format == "svg":
-                body = svg.encode("utf-8")
+                body = _svg_with_metadata(
+                    svg, task_id=task_id, snapshot_id=used_snapshot_id,
+                    review_status=review_status, mode=mode, layout=layout,
+                    language=language).encode("utf-8")
             elif format == "png":
                 body = manuscript_builder.svg_to_png(svg)
             else:
@@ -164,5 +208,6 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
             headers["X-ReviewFlow-Snapshot-Id"] = str(used_snapshot_id)
         if review_status and snapshot_id is None:
             headers["X-ReviewFlow-Review-Status"] = str(review_status)
+        headers.update(figure_option_headers(language, layout, fell_back))
         return Response(content=body, media_type=_MEDIA[format],
                         headers=headers)
