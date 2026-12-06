@@ -140,6 +140,18 @@
       CI_METHODS.map(([v, label]) => el('option', { value: v, text: T(label) })));
     const figCheck = el('input', { type: 'checkbox', checked: '' });
     figCheck.checked = true;
+    /* 流程图选项：版式默认紧凑；语言默认跟随稿件（稿件为英文时图即英文），
+       用户可显式选 English / 中文。两项与对账区块共用同一组词典键。 */
+    const FIGURE_LAYOUTS = [['compact', '紧凑版式'], ['extended', '扩展版式']];
+    const FIGURE_LANGUAGES = [['', '跟随稿件语言'], ['en', 'English'], ['zh-CN', '中文']];
+    const figLayoutSel = el('select', { class: 'input', 'aria-label': T('流程图版式') },
+      FIGURE_LAYOUTS.map(([v, label]) => el('option', { value: v, text: T(label) })));
+    const figLangSel = el('select', { class: 'input', 'aria-label': T('流程图语言') },
+      FIGURE_LANGUAGES.map(([v, label]) => el('option', { value: v, text: v ? label : T(label) })));
+    figCheck.addEventListener('change', () => { figLayoutSel.disabled = figLangSel.disabled = !figCheck.checked; });
+    const figureControls = el('div', { class: 'rf-ms-controls' },
+      el('label', {}, el('span', { text: T('流程图版式') }), figLayoutSel),
+      el('label', {}, el('span', { text: T('流程图语言') }), figLangSel));
 
     const controls = el('div', { class: 'rf-ms-controls' },
       el('label', {}, el('span', { text: T('格式') }), formatSel),
@@ -160,7 +172,7 @@
       heading, hint,
       el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
         el('b', { style: 'font-size:.82rem', text: T('稿件章节') }), allBtn),
-      sectionsBox, controls,
+      sectionsBox, controls, figureControls,
       preflight,
       el('div', { class: 'rf-ms-actions' }, genBtn, previewBtn),
       snapshotLine, statusLine, previewCap, previewBox);
@@ -194,6 +206,14 @@
       if (typeof toast === 'function') toast(T('请先选择任务'), 'warn');
       return false;
     }
+    /* 版式与语言的请求参数：语言留空表示跟随稿件（由后端按稿件语言绘制）。 */
+    function figureParams() {
+      return { figure_layout: figLayoutSel.value, ...(figLangSel.value ? { figure_lang: figLangSel.value } : {}) };
+    }
+    function figureChoice(layout, language) {
+      return T('流程图：{0}', [T(layout === 'extended' ? '扩展版式' : '紧凑版式'),
+        language === 'zh-CN' ? '中文' : 'English'].join(' · '));
+    }
 
     /* ---- [生成并下载]：POST generate → 文件流下载 ---- */
     genBtn.addEventListener('click', safe(generate));
@@ -212,6 +232,7 @@
           format: params.format, sections: keys, include_figures: figCheck.checked,
           reference_style: params.reference_style, model: params.model, ci_method: params.ci_method,
           articles_scope: params.articles_scope,
+          ...figureParams(),
           ...window.RFPrismaSnapshots?.selection(),
         };
         ticket = ++version;
@@ -232,7 +253,10 @@
           setTimeout(() => URL.revokeObjectURL(a.href), 3000);
           const source = window.RFPrismaSnapshots?.describe(response.headers.get('X-ReviewFlow-Snapshot-Id'),
             response.headers.get('X-ReviewFlow-Review-Status'));
-          statusLine.textContent = [T('✓ 已生成并下载：') + name, source].filter(Boolean).join(' · ');
+          /* 图的版式与语言取响应头（实际绘制的），与文件内容一致。 */
+          const figure = figCheck.checked && response.headers.get('X-ReviewFlow-Figure-Layout')
+            ? figureChoice(response.headers.get('X-ReviewFlow-Figure-Layout'), response.headers.get('X-ReviewFlow-Figure-Language')) : '';
+          statusLine.textContent = [T('✓ 已生成并下载：') + name, source, figure].filter(Boolean).join(' · ');
           if (typeof toast === 'function') toast(T('✓ 已下载：') + name, 'inc');
         } finally {
           if (genBtn.dataset.requestTicket === String(ticket)) genBtn.disabled = false;
@@ -255,7 +279,7 @@
         const selection = window.RFPrismaSnapshots?.selection();
         const q = '?' + new URLSearchParams({
           reference_style: params.reference_style, model: params.model, ci_method: params.ci_method,
-          articles_scope: params.articles_scope, ...selection,
+          articles_scope: params.articles_scope, ...figureParams(), ...selection,
         });
         ticket = ++version;
         previewBtn.disabled = true;
@@ -267,7 +291,9 @@
           window.RFPrismaSnapshots?.sameVersion(d.snapshot_id, selection?.snapshot_id);
           previewData = d;
           renderPreview(d);
-          statusLine.textContent = T('✓ 预览已生成（全部章节；含图内联为 SVG）。');
+          /* 预览是 JSON（无响应头），按当前所选报告版式与语言；语言留空即跟随稿件。 */
+          statusLine.textContent = T('✓ 预览已生成（全部章节；含图内联为 SVG）。') + ' · ' +
+            figureChoice(figLayoutSel.value, figLangSel.value || 'en');
         } finally {
           if (previewBtn.dataset.requestTicket === String(ticket)) previewBtn.disabled = false;
         }
@@ -391,13 +417,17 @@
         allBtn.textContent = T(sectionChecks.every(c => c.checked) ? '全不选' : '全选');
         /* 先记当前值再重建选项（replaceChildren 会清掉选中态） */
         const keep = { format: formatSel.value, ref: refSel.value, scope: articleScopeSel.value,
-          model: modelSel.value, ci: ciSel.value };
+          model: modelSel.value, ci: ciSel.value, figureLayout: figLayoutSel.value, figureLang: figLangSel.value };
         formatSel.replaceChildren(...FORMATS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         refSel.replaceChildren(...REF_STYLES.map(([v, label]) => el('option', { value: v, text: T(label) })));
         articleScopeLabel.textContent = T('稿件文献范围');
         articleScopeSel.replaceChildren(...ARTICLE_SCOPES.map(([v, label]) => el('option', { value: v, text: T(label) })));
         modelSel.replaceChildren(...MODELS.map(([v, label]) => el('option', { value: v, text: T(label) })));
         ciSel.replaceChildren(...CI_METHODS.map(([v, label]) => el('option', { value: v, text: T(label) })));
+        figLayoutSel.replaceChildren(...FIGURE_LAYOUTS.map(([v, label]) => el('option', { value: v, text: T(label) })));
+        figLangSel.replaceChildren(...FIGURE_LANGUAGES.map(([v, label]) => el('option', { value: v, text: v ? label : T(label) })));
+        figLayoutSel.value = keep.figureLayout || 'compact';
+        figLangSel.value = keep.figureLang || '';
         formatSel.value = keep.format || 'docx';
         refSel.value = keep.ref || 'ama';
         articleScopeSel.value = keep.scope || 'included';

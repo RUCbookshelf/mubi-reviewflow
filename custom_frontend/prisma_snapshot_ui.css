@@ -16,6 +16,14 @@
 .rf-prisma-manual { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px; padding-block: 8px; }
 .rf-prisma-reconciliation, .rf-prisma-records, .rf-ms-snapshot, .rf-em-snapshot { overflow-wrap: anywhere; }
 .rf-prisma-records button + button { margin-inline-start: 8px; }
+.rf-prisma-figure-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.rf-prisma-figure-options label { display: grid; gap: 4px; min-width: 0; flex: 1 1 12rem; }
+.rf-prisma-figure-open { display: block; max-width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: zoom-in; }
+.rf-prisma-figure { display: block; max-width: 100%; height: auto; }
+.rf-prisma-figure-dialog { max-width: min(96vw, 72rem); max-height: 92vh; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; }
+.rf-prisma-figure-dialog[open] { display: grid; gap: 8px; justify-items: start; }
+.rf-prisma-figure-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.rf-prisma-figure-large { max-width: 100%; max-height: calc(92vh - 7rem); height: auto; background: #fff; }
 @media (max-width: 540px) {
   .rf-prisma-actions label { flex-basis: 100%; }
   .rf-prisma-manual { grid-template-columns: minmax(0, 1fr); }
