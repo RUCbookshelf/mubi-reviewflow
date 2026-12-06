@@ -915,7 +915,7 @@ class TestVersionTokenBump(unittest.TestCase):
         "analysis_grade.js": "20261128-merge",
         "protocol_designer.js": "20261206-impact-preview",
         "evidence_mapper.js": "20261128-merge",
-        "import_export_workspace.js": "20261126-irl-corrections-r2",
+        "import_export_workspace.js": "20261206-import-context-gap",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",
         "analysis_subgroup_random.js": "20261030-r8fl5",
