@@ -350,8 +350,19 @@ async function fulltextDecide(page, kind, reason) {
   if (kind === 'exclude') {
     await page.locator('#ftReason').selectOption(reason || '人群不符');
   }
-  await page.locator(kind === 'include' ? '#ftInc' : '#ftExc').click();
-  await page.waitForTimeout(650);
+  /* 状态等待（原固定 650ms，同 screenDecide）：团队任务的保存常要半秒以上，
+     保存未完成时页面会忽略下一次判定点击。先等保存响应（POST /stage2/decisions）
+     成功，再等页面把这条决定写进 S.ftDec；保存未完成不进行下一步交互。 */
+  const key = await page.evaluate(() => (S.ftQueue || [])[S.ftIdx]?.zotero_key || '');
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/stage2/decisions')
+      && item.request().method() === 'POST', { timeout: 15000 }),
+    page.locator(kind === 'include' ? '#ftInc' : '#ftExc').click(),
+  ]);
+  assert.equal(response.status(), 200,
+    `复筛保存响应失败（${kind}）：${response.status()} ${(await response.text()).slice(0, 200)}`);
+  await waitFor(page, target => !!(S.ftDec || {})[target], `复筛保存写入页面（${key}）`,
+    { timeout: 15000, arg: key });
 }
 
 /* 按「与筛选计划一致的当前文献」做决定，避免依赖队列顺序。 */
