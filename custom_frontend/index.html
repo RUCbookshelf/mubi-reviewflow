@@ -7446,6 +7446,12 @@ async function screenDecide(decision) {
 
 /* ---------- 文献复筛 ---------- */
 let fulltextLoadVersion = 0;
+/* 复筛队列为空时的说明：有未取得全文的报告时，告诉用户它们在“全部文献”里。 */
+function fulltextEmptyTitle() {
+  return S.ftNotRetrieved?.length
+    ? T('当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。', S.ftNotRetrieved.length)
+    : T('当前范围没有初筛纳入的文献可供复筛。');
+}
 async function loadFulltext({startPending = false} = {}) {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   const version = S.taskVersion, screener = S.screener, ticket = ++fulltextLoadVersion;
@@ -7555,12 +7561,6 @@ async function renderFtDoc() {
   WorkflowControls.decorateStage('fulltext');
   reason.disabled = customReason.disabled = $('#ftExc').disabled;
   WorkflowControls.markDecisionClean('fulltext');
-}
-/* 复筛队列为空时的说明：有未取得全文的报告时，告诉用户它们在“全部文献”里。 */
-function fulltextEmptyTitle() {
-  return S.ftNotRetrieved?.length
-    ? T('当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。', S.ftNotRetrieved.length)
-    : T('当前范围没有初筛纳入的文献可供复筛。');
 }
 /* ---------- pdf.js 4.x 原生阅读器工厂（复筛全文页 + 编码页 共用） ----------
    取代旧「fetch → blob → objectURL → iframe」方案：
