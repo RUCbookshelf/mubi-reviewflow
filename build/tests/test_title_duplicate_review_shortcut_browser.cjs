@@ -21,8 +21,11 @@ const root = path.resolve(__dirname, '../..'), frontend = path.join(root, 'custo
 const manifest = loadScriptManifest(root);
 const workspace = findWorkspaceModule(root, manifest);
 const exportHelpers = manifestFiles(manifest, ['import_export_workspace.js'])[0];
+/* The pending summary line reads its count templates from the progress
+   dictionary, so the page needs it besides the import dictionaries. */
 const locales = manifestFiles(manifest, ['import_review_locale.js', 'import_export_locale.js',
-  'import_review_refined_locale.js', 'import_guide_locale.js', 'workflow_locale.js', 'interface_locale.js']);
+  'import_review_refined_locale.js', 'import_guide_locale.js', 'workflow_locale.js', 'interface_locale.js',
+  'workflow-progress-locale.js']);
 
 // The import busy overlay exactly as index.html ships it: role=dialog and
 // aria-modal=true stay in the markup while the overlay is hidden.
