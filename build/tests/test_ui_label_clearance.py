@@ -79,7 +79,7 @@ class TermListTitleTests(unittest.TestCase):
                       "mobile_motion.css?v=20261206-task-context-tap",
                       "import_export_workspace.js?v=20261206-import-context-gap",
                       "import_export_workspace.css?v=20261206-import-context-gap",
-                      "keyword-layout.js?v=20261206-term-list-title"):
+                      "keyword-layout.js?v=20261206-keyword-editor-labels"):
             self.assertIn(token, html, token)
 
 
