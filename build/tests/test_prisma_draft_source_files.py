@@ -301,7 +301,8 @@ class DraftSourcePageTests(unittest.TestCase):
 
     def test_reconciliation_names_the_open_task(self):
         self.assertIn("const owner = node('p', '', {class: 'hint rf-prisma-owner'});", self.snapshot_ui)
-        self.assertIn("section.append(title, controls, status, owner, content);", self.snapshot_ui)
+        # The block may hold more after the counts (the dialog of the large figure).
+        self.assertRegex(self.snapshot_ui, r"section\.append\(title, controls, status, owner, content[,)]")
         self.assertIn("owner.textContent = T('对账对象：当前任务《{0}》。', S.task?.name || S.task?.task_id || '');",
                       self.snapshot_ui)
         self.assertIn("owner.textContent = '';", self.snapshot_ui)

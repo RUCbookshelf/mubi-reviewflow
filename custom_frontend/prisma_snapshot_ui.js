@@ -62,6 +62,35 @@
   // Which task the numbers below belong to: the form and figure above may be another task's draft.
   const owner = node('p', '', {class: 'hint rf-prisma-owner'});
   const content = node('div');
+  // Figure options of the task: the compact layout is the default; the extended
+  // one lists each source and each exclusion reason. The figure is drawn in
+  // Chinese or English.
+  const layoutSelect = node('select', null, {class: 'input', 'aria-label': T('流程图版式')},
+    node('option', T('紧凑版式'), {value: 'compact'}), node('option', T('扩展版式'), {value: 'extended'}));
+  const languageSelect = node('select', null, {class: 'input', 'aria-label': T('流程图语言')},
+    node('option', T('跟随界面语言'), {value: ''}), node('option', 'English', {value: 'en'}),
+    node('option', '中文', {value: 'zh-CN'}));
+  const figureOptions = node('div', null, {class: 'rf-prisma-figure-options'},
+    node('label', null, {}, node('span', T('流程图版式')), layoutSelect),
+    node('label', null, {}, node('span', T('流程图语言')), languageSelect));
+  const figureHint = node('p', '', {class: 'hint rf-prisma-figure-hint'});
+  const languageHint = node('p', '', {class: 'hint rf-prisma-figure-hint', hidden: ''});
+  const figureNote = node('p', '', {class: 'hint rf-prisma-figure-note', role: 'status'});
+  const figurePreview = node('img', null, {class: 'rf-prisma-figure'});
+  // The block is narrow on wide screens: selecting the small figure opens it large.
+  const figureLarge = node('img', null, {class: 'rf-prisma-figure-large'});
+  const figureLargeCaption = node('p', '', {class: 'hint'});
+  const figureDialog = node('dialog', null, {class: 'rf-prisma-figure-dialog', 'aria-label': T('流程图预览')},
+    button('关闭', () => figureDialog.close()), figureLargeCaption, figureLarge);
+  const figureOpen = node('button', null, {type: 'button', class: 'rf-prisma-figure-open',
+    'aria-label': T('点击图片放大'), hidden: ''}, figurePreview);
+  const figureOpenHint = node('p', T('点击图片放大'), {class: 'hint rf-prisma-figure-enlarge', hidden: ''});
+  figureOpen.addEventListener('click', () => {
+    figureLarge.src = figurePreview.src;
+    figureLarge.alt = figurePreview.alt;
+    figureLargeCaption.textContent = figurePreview.alt;
+    figureDialog.showModal();
+  });
   const snapshot = node('input', null, {class: 'input', type: 'text', maxlength: '128', autocomplete: 'off'});
   const snapshotField = node('label', null, {}, node('span', T('冻结版本编号')), snapshot);
   const live = button('查看当前对账', () => load());
@@ -72,7 +101,7 @@
   });
   const title = node('h3', T('PRISMA 对账与冻结版本'));
   controls.append(live, snapshotField, open);
-  section.append(title, controls, status, owner, content);
+  section.append(title, controls, status, owner, content, figureDialog);
   mode.closest('.pr-task-metrics').after(section);
 
   let view;
@@ -178,9 +207,11 @@
 
   function clear() {
     request++;
+    figureRequest++;
     pending = null;
     manualDraft.clear();
     recordDialog?.close();
+    figureDialog.close();
     snapshot.value = '';
     live.disabled = open.disabled = snapshot.disabled = false;
     content.inert = false;
@@ -193,6 +224,50 @@
     owner.textContent = '';
     content.replaceChildren();
   }
+
+  /* ---- The figure of the counts above ----
+     The preview and the downloads ask for the same task, snapshot and mode as the
+     counts. Without an explicit language the figure follows the interface language;
+     it exists in Chinese and English only, so every other interface gets English. */
+  const FIGURE_LANGUAGES = {'zh-CN': '中文', en: 'English'};
+  const interfaceHasFigure = () => /^(zh|en)([-_]|$)/i.test(String(window.RFLang?.get() || ''));
+  const figureLanguage = () => {
+    if (languageSelect.value) return languageSelect.value;
+    return /^zh([-_]|$)/i.test(String(window.RFLang?.get() || '')) ? 'zh-CN' : 'en';
+  };
+  const layoutName = () => T(layoutSelect.value === 'extended' ? '扩展版式' : '紧凑版式');
+  function syncFigureHints() {
+    figureHint.textContent = T(layoutSelect.value === 'extended'
+      ? '按来源分列，并列出排除理由与数量、未取得全文数。' : '四个框：识别、初筛、全文评估、纳入。');
+    languageHint.textContent = T('流程图只有中文和英文；界面是其他语言时，下载的流程图用英文。');
+    languageHint.hidden = !!languageSelect.value || interfaceHasFigure();
+  }
+  let figureRequest = 0;
+  async function showFigure() {
+    const current = view, params = selected() || {}, ticket = ++figureRequest;
+    const layout = layoutSelect.value, language = figureLanguage();
+    const active = () => ticket === figureRequest && current === view;
+    figureOpen.hidden = figureOpenHint.hidden = true;
+    figureNote.textContent = T('正在载入流程图…');
+    try {
+      const response = await api(taskApi() + '/figures/prisma-flow?' +
+        new URLSearchParams({format: 'svg', layout, lang: language, ...params}), {response: true});
+      sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);
+      const svg = await response.text();
+      if (!active()) return;
+      figureNote.textContent = [T('流程图预览'), layoutName(), FIGURE_LANGUAGES[language],
+        window.RFPrismaSnapshots.exportContext()].join(' · ');
+      figurePreview.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      figurePreview.alt = figureNote.textContent;
+      figureOpen.hidden = figureOpenHint.hidden = false;
+    } catch (error) {
+      if (active()) figureNote.textContent = errorText(error);
+    }
+  }
+  const refreshFigure = () => { syncFigureHints(); if (view) void showFigure(); };
+  layoutSelect.addEventListener('change', refreshFigure);
+  languageSelect.addEventListener('change', refreshFigure);
+  document.addEventListener('reviewflow:language-changed', refreshFigure);
 
   async function load(id) {
     if (!S.task) { status.textContent = T('Select a task to import metrics. Manual entry is still available.'); return; }
@@ -243,7 +318,9 @@
         } catch (error) { if (view?.id === id) status.textContent = errorText(error); }
       }));
     }
-    content.replaceChildren(actions);
+    content.replaceChildren(figureOptions, figureHint, languageHint, figureNote, figureOpen, figureOpenHint, actions);
+    syncFigureHints();
+    void showFigure();
     const included = node('dl', null, {class: 'rf-prisma-cells'});
     const details = node('dl', null, {class: 'rf-prisma-cells'});
     for (const cell of result.cells) {
@@ -346,16 +423,21 @@
   async function figure(format, trigger) {
     const current = view, params = selected() || {};
     const active = () => current === view && scope() === current.scope;
+    const layout = layoutSelect.value, language = figureLanguage();
     trigger.disabled = true;
     try {
       const response = await api(taskApi() + '/figures/prisma-flow?' +
-        new URLSearchParams({format, ...params}), {response: true});
+        new URLSearchParams({format, layout, lang: language, ...params}), {response: true});
       sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);
       const blob = await response.blob();
       if (!active()) return;
-      download(blob, 'prisma-flow.' + format);
-      status.textContent = window.RFPrismaSnapshots.describe(
-        response.headers.get('X-ReviewFlow-Snapshot-Id'), response.headers.get('X-ReviewFlow-Review-Status'));
+      // The file name tells the layout and the language when they are not the defaults.
+      download(blob, 'prisma-flow' + (layout === 'extended' ? '.extended' : '') +
+        (language === 'zh-CN' ? '.zh-CN' : '') + '.' + format);
+      status.textContent = [
+        window.RFPrismaSnapshots.describe(
+          response.headers.get('X-ReviewFlow-Snapshot-Id'), response.headers.get('X-ReviewFlow-Review-Status')),
+        layoutName(), FIGURE_LANGUAGES[language]].filter(Boolean).join(' · ');
     } catch (error) { if (active()) status.textContent = errorText(error); }
     finally { trigger.disabled = false; }
   }
