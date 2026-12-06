@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 from coscreen import config, task_collaboration, tasks
+from custom_backend.fulltext_retrieval import not_retrieved_keys, not_retrieved_keys_on
 
 logger = logging.getLogger(__name__)
 
@@ -284,14 +285,24 @@ def queue_stage_domains(runtime, task_id: str, user: dict) -> dict[str, dict] | 
                         and key in view.chain
                         and view.chain[key].cleared is True]
 
+            # 全文记为未获取的报告没有全文可判：同时离开复筛的工作域与已完成集
+            # （总数与已完成一起缩小，不出现「剩余 N 而队列为空」），另记一份供
+            # 界面显示「未获取 N」。记录改动后下一次读取自动重算。
+            unacquired = (not_retrieved_keys(ctx.owner_db, domain)
+                          if ctx.owner_db.is_file() else set())
+            fulltext_cleared = cleared(fulltext_chain)
             pools = {"screen": [key for key in domain if key in canonical],
-                     "fulltext": cleared(fulltext_chain),
+                     "fulltext": [key for key in fulltext_cleared if key not in unacquired],
                      "coding": cleared(coding_chain)}
             for stage, keys in pools.items():
                 domains[stage]["keys"] = [
                     key for key in keys
                     if set(links.get(key) or {workflow_store.UNASSIGNED}) & allowed[stage]]
-            domains["fulltext"]["completed"] = completed
+            domains["fulltext"]["completed"] = {key for key in completed
+                                                if key not in unacquired}
+            domains["fulltext"]["not_retrieved"] = [
+                key for key in fulltext_cleared if key in unacquired
+                and set(links.get(key) or {workflow_store.UNASSIGNED}) & allowed["fulltext"]]
             return domains
     except task_collaboration.CollaborationStoreCorruptError:
         raise  # 永久损坏交全局处理器（desktop 409 修库指引 / server 503）
@@ -373,6 +384,10 @@ def queue_scoped_counts(conn: sqlite3.Connection, actor_db: Path, owner_db: Path
             "completed": len(done), "total": len(keys), "by_decision": by_decision,
             "updated_at": max((stamp for _decision, stamp in own.values()
                                if stamp is not None), default=None)}
+        if stage == "fulltext":
+            # 全文未获取的报告：不在工作域内，单独给出篇数供界面显示。
+            counts[stage]["not_retrieved"] = (
+                len(domains[stage].get("not_retrieved") or []) if screener else 0)
     queue = list(domains["coding"]["keys"]) if coder else []
     progress = _queue_coding_progress(conn, actor_db, owner_db or actor_db, queue)
     # ``completed`` 与筛选两段同名（团队进度行），``coded`` 与单人进度同形。
@@ -385,13 +400,19 @@ def queue_scoped_counts(conn: sqlite3.Connection, actor_db: Path, owner_db: Path
 
 def screening_stage_block(counts: dict) -> dict[str, int]:
     """队列口径读数 → 与单人进度同形的筛选块
-    ``{total, screened, remaining, include, exclude, maybe}``。"""
+    ``{total, screened, remaining, include, exclude, maybe}``。
+
+    复筛块在任务里有全文未获取的报告时多一个 ``not_retrieved``（篇数，已在
+    total 之外）；没有这类报告时形状不变。"""
     by_decision = counts["by_decision"]
-    return {"total": counts["total"], "screened": counts["completed"],
-            "remaining": counts["total"] - counts["completed"],
-            "include": by_decision.get("include", 0),
-            "exclude": by_decision.get("exclude", 0),
-            "maybe": by_decision.get("maybe", 0)}
+    block = {"total": counts["total"], "screened": counts["completed"],
+             "remaining": counts["total"] - counts["completed"],
+             "include": by_decision.get("include", 0),
+             "exclude": by_decision.get("exclude", 0),
+             "maybe": by_decision.get("maybe", 0)}
+    if counts.get("not_retrieved"):
+        block["not_retrieved"] = counts["not_retrieved"]
+    return block
 
 
 def queue_member_progress(runtime, info, user: dict, *,
@@ -476,9 +497,17 @@ def list_team_progress(
     # storage_unavailable（D1-32，不静默当作无归档）。owner_db 未给（旧直接
     # 调用方）保持旧行为：不过滤。
     archived_keys: set[str] = set()
+    # 全文记为未获取的报告同口径离开复筛的总数与已完成（属主库里的任务事实）。
+    not_retrieved: set[str] = set()
     if owner_db is not None:
         from coscreen import review_corrections
         archived_keys = review_corrections.archived_report_keys_for(owner_db)
+        if Path(owner_db).is_file():
+            try:
+                with closing(_readonly_connection(Path(owner_db))) as owner_conn:
+                    not_retrieved = not_retrieved_keys_on(owner_conn)
+            except sqlite3.Error as exc:
+                logger.warning("retrieval records unreadable for task %s: %s", task_id, exc)
         # 待裁决同名核验组同样只在属主库裁决：成员库是目录副本，没有核验行。
         # 与归档键同一做法——按属主库读一次，属主行与成员行同口径排除；读
         # 失败与归档键同契约（ArchiveUnavailable，调用端点译 503）。
@@ -561,7 +590,7 @@ def list_team_progress(
                     "stage1": _screen_progress(conn, "decisions",
                                                exclude_keys=archived_keys),
                     "stage2": _screen_progress(conn, "stage2_decisions",
-                                               exclude_keys=archived_keys),
+                                               exclude_keys=archived_keys | not_retrieved),
                     "coding": _coding_progress(conn, resolved, owner_db or resolved,
                                                exclude_keys=archived_keys),
                 }

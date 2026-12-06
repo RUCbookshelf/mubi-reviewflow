@@ -2842,6 +2842,51 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
                                   "params": {}, "retryable": True}) from exc
 
 
+def _not_retrieved_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
+                                        user: dict) -> set[str]:
+    """记为全文未获取的报告键（与归档键同一视角：服务器模式下读属主库）。
+
+    检索记录是任务事实，只写属主库；读失败 = 未知：同归档键一样抛结构化
+    503 ``storage_unavailable``，不静默当作没有未获取的报告。
+    """
+    from custom_backend.fulltext_retrieval import RetrievalUnavailable, not_retrieved_keys
+    try:
+        if _server_mode():
+            owner = collaboration_mod.get_owner(_collaboration_store(info),
+                                                task_id=info.task_id)
+            if owner is not None and owner["owner_user_id"] != user["user_id"]:
+                source = info.dir / (
+                    f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
+            else:
+                source = db
+        else:
+            source = db
+        return not_retrieved_keys(source)
+    except (RetrievalUnavailable,
+            collaboration_mod.OwnerUnavailableError) as exc:
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
+
+
+def _stage2_progress_with_retrieval(info: tasks_mod.TaskInfo, db: Path, user: dict,
+                                    archived: set[str]) -> dict:
+    """单人/成员库口径的复筛进度块，全文未获取的报告同时离开总数与已完成。
+
+    与已归档报告同一做法（总数与已完成一起缩小）；``not_retrieved`` 是离开的
+    篇数，只在大于 0 时带上（没有这类报告时结果与原先逐字节相同）。
+    """
+    unacquired = _not_retrieved_report_keys_for_view(info, db, user)
+    exclude = set(archived) | unacquired
+    progress = (get_stage2_progress(db, exclude_keys=exclude) if exclude
+                else get_stage2_progress(db))
+    if unacquired:
+        before = (get_stage2_progress(db, exclude_keys=set(archived)) if archived
+                  else get_stage2_progress(db))
+        progress["not_retrieved"] = before["total"] - progress["total"]
+    return progress
+
+
 def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
                               snapshot_id: str, *, mode: str = "reviewer",
                               ctx=None) -> dict:
@@ -2972,11 +3017,22 @@ def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
         # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
         # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
         return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
+    try:
+        _archived = _archived_report_keys_for_view(info, db, user)
+    except HTTPException:
+        # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
+        # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
+        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
+    if stage2:
+        # 全文未获取的报告与 /progress 同口径离开复筛的总数与已完成。
+        try:
+            return _stage2_progress_with_retrieval(info, db, user, _archived), False
+        except HTTPException:
+            return (get_stage2_progress(db, exclude_keys=_archived) if _archived
+                    else get_stage2_progress(db)), True
     if not _archived:
-        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), False
-    progress = (get_stage2_progress(db, exclude_keys=_archived) if stage2
-                else _corrections.get_progress_excluding(db, _archived))
-    return progress, False
+        return db_mod.get_progress(db), False
+    return _corrections.get_progress_excluding(db, _archived), False
 
 
 def _collaboration_store(info: tasks_mod.TaskInfo) -> Path:
@@ -5387,17 +5443,17 @@ def progress(task_id: str, screener: str | None = None, user: dict = Depends(req
         # 「剩余 N 而队列为空」）。归档键按属主库读（成员视角同口径），读失败由
         # _archived_report_keys_for_view 抛 503 storage_unavailable，绝不静默放行。
         # 无归档键（空集）保持旧调用形状：行为逐字节不变。
+        # 全文记为未获取的报告同口径：总数与已完成同时排除，另给篇数。
         _archived = _archived_report_keys_for_view(info, db, user)
+        stage2 = _stage2_progress_with_retrieval(info, db, user, _archived)
         if _archived:
             from coscreen import review_corrections as _corrections
             stage1 = _corrections.get_progress_excluding(db, _archived)
-            stage2 = get_stage2_progress(db, exclude_keys=_archived)
             _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
             coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
                                                 queue=_queue)
         else:
             stage1 = db_mod.get_progress(db)
-            stage2 = get_stage2_progress(db)
             coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
     return {
         "stage1": stage1,
@@ -5742,10 +5798,15 @@ def list_stage2(task_id: str, screener: str | None = None, user: dict = Depends(
     db = _screener_db(info, screener or user["username"])
     rows = _decision_references(db, list_stage2_decisions(db), 'stage2_decisions')
     titles = {a.zotero_key: a.title for a in db_mod.list_articles(db, include_duplicates=True)}
-    return {
+    payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
         "total": len(rows),
     }
+    # 历史照实保留；全文记为未获取的报告上留下的决定不计入当前统计，这里点名。
+    unacquired = {r["zotero_key"] for r in rows} & _not_retrieved_report_keys_for_view(info, db, user)
+    if unacquired:
+        payload["not_counted"] = sorted(unacquired)
+    return payload
 
 
 @app.post("/api/tasks/{task_id}/stage2/decisions")
@@ -5830,6 +5891,9 @@ def stage2_queue_ep(task_id: str, screener: str | None = None,
     _archived = _archived_report_keys_for_view(info, db, user)
     if _archived:
         keys = [k for k in keys if k not in _archived]
+    # 全文记为未获取的报告不在可判队列里（total 同步缩小）；篇数另行给出。
+    _unacquired = [k for k in keys if k in _not_retrieved_report_keys_for_view(info, db, user)]
+    keys = [k for k in keys if k not in set(_unacquired)]
     by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
     settings = _load_al_settings(info, screener_name)
     if settings["strategy"] == _CLUSTER_STRATEGY and len(keys) > 1:
@@ -5849,7 +5913,10 @@ def stage2_queue_ep(task_id: str, screener: str | None = None,
         }
         for k in keys if k in by_key
     ]
-    return {"queue": items, "total": len(items)}
+    payload = {"queue": items, "total": len(items)}
+    if _unacquired:
+        payload["not_retrieved"] = len(_unacquired)
+    return payload
 
 
 # ---------------------------------------------------------------------------

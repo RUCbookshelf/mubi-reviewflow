@@ -751,7 +751,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./workspace_layouts.css?v=20261127-shared-decision">
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
 <link rel="stylesheet" href="./workflow-layout.css?v=reason-search-padding">
-<link rel="stylesheet" href="./reading_workspace.css?v=reading-search-icon">
+<link rel="stylesheet" href="./reading_workspace.css?v=20261207-not-retrieved-rows">
 <link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
 <link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
 <link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
@@ -4260,6 +4260,8 @@ function createBackground(canvas) {
   ["保存失败：","Save failed: ","Échec de l'enregistrement : ","Не удалось сохранить: ","Error al guardar: ","保存に失敗：","Falha ao salvar: ","Speichern fehlgeschlagen: ","Чување није успело: ", "저장 실패:"],
   ["初筛进度 {0} / {1} · 纳入 {2}","Screening {0} / {1} · included {2}","Sélection {0} / {1} · incluses {2}","Первичный отбор {0} / {1} · включено {2}","Cribado {0} / {1} · incluidos {2}","スクリーニング {0} / {1} · 採用 {2}","Triagem {0} / {1} · incluídos {2}","Screening {0} / {1} · eingeschlossen {2}","Скрининг {0} / {1} · укључено {2}", "초록 선별 진행률 {0} / {1} · 포함 {2}"],
   ["复筛进度 {0} / {1} · 纳入 {2}","Full-text {0} / {1} · included {2}","Plein texte {0} / {1} · incluses {2}","Полные тексты {0} / {1} · включено {2}","Texto completo {0} / {1} · incluidos {2}","全文 {0} / {1} · 採用 {2}","Texto completo {0} / {1} · incluídos {2}","Volltext {0} / {1} · eingeschlossen {2}","Пун текст {0} / {1} · укључено {2}", "전문 선별 진행률 {0} / {1} · 포함 {2}"],
+  ["已评估 {0} / {1}，未获取 {2}，待筛 {3}","Assessed {0} / {1}, not retrieved {2}, pending {3}","Évalués {0} / {1}, non obtenus {2}, en attente {3}","Оценено {0} / {1}, не получено {2}, ожидают {3}","Evaluados {0} / {1}, no obtenidos {2}, pendientes {3}","評価済み {0} / {1}、未取得 {2}、未判定 {3}","Avaliados {0} / {1}, não obtidos {2}, pendentes {3}","Bewertet {0} / {1}, nicht erhalten {2}, offen {3}","Ocijenjeno {0} / {1}, nije dobijeno {2}, na čekanju {3}","평가 {0} / {1}, 미확보 {2}, 대기 {3}"],
+  ["当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。","No full-text report is pending in this scope; {0} not retrieved. See “All articles”.","Aucun rapport plein texte n’est en attente dans ce périmètre ; {0} n’ont pas été obtenus. Voir « Tous les articles ».","В этой области нет отчётов, ожидающих оценки полного текста; не получено отчётов: {0}. См. «Все статьи».","No hay informes de texto completo pendientes en este ámbito; {0} no se obtuvieron. Consulte «Todos los artículos».","この範囲に判定待ちの全文レポートはありません。{0} 件は全文を入手できませんでした。「すべての文献」を参照してください。","Nenhum relatório de texto integral pendente neste escopo; {0} não foram obtidos. Veja «Todos os artigos».","In diesem Bereich wartet kein Volltextbericht; {0} wurden nicht beschafft. Siehe „Alle Artikel“.","U ovom opsegu nema izveštaja sa punim tekstom na čekanju; {0} nije pribavljeno. Vidi „Svi radovi“.","이 범위에 평가 대기 중인 전문 보고서가 없습니다. {0}건은 전문을 확보하지 못했습니다. «모든 문헌»을 참고하세요."],
   ["编码进度 {0} / {1}","Coding {0} / {1}","Codage {0} / {1}","Кодирование {0} / {1}","Codificación {0} / {1}","コーディング {0} / {1}","Codificação {0} / {1}","Kodierung {0} / {1}","Кодирање {0} / {1}", "코딩 진행률 {0} / {1}"],
   ["已切换任务：《{0}》","Switched to task “{0}”","Tâche changée : « {0} »","Переключено на задачу «{0}»","Tarea cambiada: “{0}”","タスクを切り替え：「{0}」","Tarefa alterada: “{0}”","Zu Aufgabe „{0}“ gewechselt","Прешло се на задатак „{0}“", "작업 전환됨: «{0}»"],
   ["当前筛选员：{0}（双盲：只读本人数据库）","Current screener: {0} (double-blind: reads only their own database)","Évaluateur actuel : {0} (double aveugle : accès à sa seule base)","Текущий отборщик: {0} (двойное слепое: читает только свою базу)","Revisor actual: {0} (doble ciego: solo accede a su propia base)","現在のスクリーナー：{0}（二重盲検：本人のDBのみ参照）","Revisor atual: {0} (duplo-cego: acessa apenas o próprio banco)","Aktueller Screener: {0} (doppelblind: liest nur die eigene DB)","Тренутни члан тима за одабир: {0} (у двоструко слепом поступку чита само сопствену базу)", "현재 선별자: {0} (이중 눈가림: 본인의 데이터베이스만 조회)"],
@@ -5340,7 +5342,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261206-reconciliation-prompts"></script>
+<script src="./arabic_locale.js?v=20261207-not-retrieved-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261206-literal-lookups"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -5650,6 +5652,7 @@ async function logout(msg, { token = AUTH_TOKEN, force = false } = {}) {
   S.screeningEnabled = true;
   syncScreeningNotices();
   S.articles = []; S.articlesBase = []; S.decisions = {}; S.ftQueue = []; S.cbQueue = []; S.dims = [];
+  S.ftNotRetrieved = null; S.ftCanEditRetrieval = false;
   S.prLast = null; S.screenLoadedTask = null;
   screenRequestVersion++; alRankVersion++; progressVersion++; analysisLoadGeneration++;
   clearInterval(analysisLoadTimer);
@@ -6401,6 +6404,7 @@ async function pickTask(taskId, opts = {}) {
     $('#newTaskNext').hidden = true;
     S.articles = []; S.articlesBase = []; S.decisions = {}; S.screenLoadedTask = null;
     S.ftQueue = []; S.cbQueue = [];
+    S.ftNotRetrieved = null; S.ftCanEditRetrieval = false;
     FtPdf.close(); CbPdf.close();
     resetImportUI();
     document.dispatchEvent(new Event('reviewflow:analysis-task-changed'));
@@ -6512,6 +6516,14 @@ $('#newTaskName').addEventListener('keydown', event => {
 
 /* ---------- 侧栏进度（真实数据） ---------- */
 let progressVersion = 0;
+/* 有明确未获取的全文报告时，复筛进度分开写：已评估（可判范围内）、未获取、待筛。 */
+function fulltextCaption(s2) {
+  if (Number(s2?.not_retrieved) > 0) return T('已评估 {0} / {1}，未获取 {2}，待筛 {3}',
+    s2.screened, s2.total, s2.not_retrieved, Math.max(0, Number(s2.remaining) || 0));
+  return s2?.total
+    ? T('复筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include)
+    : T('复筛进度 —');
+}
 async function refreshProgress({ resetIndicators = true } = {}) {
   const ticket = ++progressVersion, taskId = S.task?.task_id, screener = S.screener, token = AUTH_TOKEN;
   const saveChip = $('#cbSaveProg');
@@ -6533,9 +6545,7 @@ async function refreshProgress({ resetIndicators = true } = {}) {
   $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
   $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
   $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
-  $('#capFull').textContent = s2.total
-    ? T('复筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include)
-    : T('复筛进度 —');
+  $('#capFull').textContent = fulltextCaption(s2);
   $('#barCode').style.width = (c.total ? c.coded / c.total * 100 : 0).toFixed(1) + '%';
   $('#capCode').textContent = c.total ? T('编码进度 {0} / {1}', c.coded, c.total) : T('编码进度 —');
   if (saveChip) saveChip.textContent = T('编码进度 {0} / {1}', c.coded, c.total);
@@ -7453,6 +7463,8 @@ async function loadFulltext({startPending = false} = {}) {
     const dd = await api(taskApi() + '/stage2/decisions' + scrQ());
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     S.ftQueue = d.queue;
+    S.ftNotRetrieved = d.not_retrieved || null;
+    S.ftCanEditRetrieval = !!d.can_edit_retrieval;
     S.fulltextPositionScope = positionScope;
     S.ftDec = {};
     S.ftDecisionRows = {};
@@ -7469,7 +7481,7 @@ async function loadFulltext({startPending = false} = {}) {
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     const emptyQueue = !S.ftQueue.length;
     if (emptyQueue) {
-      $('#ftDocTitle').textContent = T('当前范围没有初筛纳入的文献可供复筛。');
+      $('#ftDocTitle').textContent = fulltextEmptyTitle();
       window.RFRetraction?.mountBadge($('#ftDocTitle'), null);
     }
     const article = curFt(), render = renderFtDoc(), renderTicket = ftRenderVersion;
@@ -7486,6 +7498,14 @@ async function loadFulltext({startPending = false} = {}) {
 }
 S.ftDec = {};
 function curFt() { return S.ftQueue[S.ftIdx] || null; }
+/* 取得状态等更正提交后复筛队列会变（未取得全文的报告进出可判范围）：在复筛页
+   且没有未保存的决定时重读队列；有草稿时留给用户保存或离开后再读。 */
+document.addEventListener('reviewflow:correction-committed', event => {
+  try {
+    if (S.page === 'fulltext' && S.task && (event.detail?.invalidate || []).includes('full_text_queue') &&
+        !window.WorkflowControls?.decisionDirty()) void loadFulltext();
+  } catch (e) {}
+});
 let ftRenderVersion = 0;
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
@@ -7520,7 +7540,7 @@ async function renderFtDoc() {
     }
   }
   $('#ftDocLabel').textContent = T('Full-text report {0} / {1}', S.ftQueue.length ? S.ftIdx + 1 : 0, S.ftQueue.length);
-  $('#ftDocTitle').textContent = cur ? (cur.title || cur.zotero_key) : '—';
+  $('#ftDocTitle').textContent = cur ? (cur.title || cur.zotero_key) : fulltextEmptyTitle();
   window.RFRetraction?.mountBadge($('#ftDocTitle'), cur?.zotero_key);
   const chip = $('#ftDocChip');
   const st = cur ? S.ftDec[cur.zotero_key] : null;
@@ -7533,6 +7553,12 @@ async function renderFtDoc() {
   WorkflowControls.decorateStage('fulltext');
   reason.disabled = customReason.disabled = $('#ftExc').disabled;
   WorkflowControls.markDecisionClean('fulltext');
+}
+/* 复筛队列为空时的说明：有未取得全文的报告时，告诉用户它们在“全部文献”里。 */
+function fulltextEmptyTitle() {
+  return S.ftNotRetrieved?.length
+    ? T('当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。', S.ftNotRetrieved.length)
+    : T('当前范围没有初筛纳入的文献可供复筛。');
 }
 /* ---------- pdf.js 4.x 原生阅读器工厂（复筛全文页 + 编码页 共用） ----------
    取代旧「fetch → blob → objectURL → iframe」方案：
@@ -7885,7 +7911,7 @@ async function openFtPdf() {
   const current = () => ticket === ftPdfOpenVersion && version === S.taskVersion &&
     token === AUTH_TOKEN && screener === S.screener && curFt()?.zotero_key === cur?.zotero_key;
   const wrap = $('#pdfWrap'), frame = $('#pdfFrame'), emptyBox = $('#pdfEmpty'), emptyText = $('#pdfEmptyText');
-  if (!cur) { wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex'; emptyText.textContent = T('队列为空'); return; }
+  if (!cur) { wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex'; emptyText.textContent = S.ftNotRetrieved?.length ? fulltextEmptyTitle() : T('队列为空'); return; }
   wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex';
   emptyText.textContent = T('正在载入 PDF…');
   try {
@@ -8125,7 +8151,7 @@ async function fullDecide(decision) {
     else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
     const s2 = d.progress;
     $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
-    $('#capFull').textContent = T('复筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include);
+    $('#capFull').textContent = fulltextCaption(s2);
   } catch (e) {
     if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(e);
   } finally {
@@ -10758,7 +10784,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
-<script src="./workflow_locale.js?v=20261206-keyword-editor-term-sets"></script>
+<script src="./workflow_locale.js?v=20261207-not-retrieved-reason"></script>
 <script src="./screening_skip_locale.js?v=20261121-skip"></script>
 <script src="./server_messages_locale.js?v=20261206-server-sentences"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261121-216-export-language"></script>
@@ -10792,7 +10818,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261128-workflow">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261205-team-scope-count"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261207-not-retrieved-reason"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
@@ -10867,9 +10893,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=arabic-controls"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261206-pending-decisions"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261207-not-retrieved-status"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-workspace-queries"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261129-batch-preview"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261207-not-retrieved-list"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./personal_catalog_ui.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261127-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>

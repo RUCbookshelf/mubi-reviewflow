@@ -8,8 +8,8 @@
 coscreen/review_workflow.py:290#IN 占位符只生成固定问号，来源键全部使用参数绑定
 coscreen/included_reports.py:62#IN 占位符只生成固定问号，题录键全部使用参数绑定
 custom_backend/fulltext_read_facts.py:34#查询前缀只能从两种固定 SQL 字面量选择，IN 仅生成问号，报告键全部参数绑定
-custom_backend/screening_read_service.py:78#IN 占位符只生成固定问号，报告键全部使用参数绑定
-custom_backend/screening_read_service.py:156#IN 占位符只生成固定问号，题录键全部使用参数绑定
+custom_backend/fulltext_retrieval.py:51#IN 占位符只生成固定问号，报告键全部使用参数绑定
+custom_backend/screening_read_service.py:177#IN 占位符只生成固定问号，题录键全部使用参数绑定
 custom_backend/import_review_actions.py:143#IN(?) 占位符个数由 record_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:352#IN(?) 占位符个数由 subject_ids 数量决定，SQLite 不支持绑定占位符列表；拼入内容仅为 '?'，id 值经参数绑定
 custom_backend/research_trace_api.py:388#ATTACH 的 schema 别名是 SQLite 标识符无法绑定；值由内部整数序号生成 trace_store_<index>
@@ -32,7 +32,7 @@ coscreen/analysis_storage.py:661#IN(?) 占位符个数由选中效应 result_id 
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。
-custom_backend/review_workflow_api.py:1925#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
+custom_backend/review_workflow_api.py:2008#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
 custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固定常量（data_tables 族内部映射，同 research_trace.py:743；SQLite 标识符不能参数绑定），拼入内容非外部输入，语句本身无数据值参数
 # ============================================================================
 # SQLGATE 对齐包（2026-11-20）：2.1.6 夜间各波新增的 52 处动态拼装点逐条
@@ -113,7 +113,7 @@ coscreen/db.py:2031#Criterion table is checked against two fixed internal table 
 coscreen/personal_catalog.py:34#DROP targets only three literal internal tables in a disposable package copy.
 coscreen/personal_catalog.py:72#Only question mark placeholders are generated from chunk length; label and report IDs are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
-custom_backend/main.py:5478#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:10177#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:5535#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
+custom_backend/main.py:10245#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/personal_catalog_api.py:132#Only question mark placeholders are generated from chunk length; report IDs are bound.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.
