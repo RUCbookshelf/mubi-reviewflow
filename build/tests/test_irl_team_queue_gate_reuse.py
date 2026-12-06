@@ -14,7 +14,9 @@ def test_request_gate_reuse_matches_single_key_and_bounds_reads():
     scope = SimpleNamespace(canonical_keys=Mock(return_value=canonical), task_id="task",
                             collab_connection=Mock(return_value=object()))
     ctx = SimpleNamespace(info=SimpleNamespace(degraded=False), owner_db="owner.db")
-    runtime = SimpleNamespace(allowed_sources=Mock(return_value=["allowed"]))
+    # The full-text gate also asks which reports are recorded as not retrieved.
+    runtime = SimpleNamespace(allowed_sources=Mock(return_value=["allowed"]),
+                              _not_retrieved=Mock(return_value=frozenset()))
     links = {key: {"allowed"} for key in canonical}
     links["outside"] = {"other"}
     chain = SimpleNamespace(issues={"chain_issue": SimpleNamespace(reason="chain_error")},
@@ -35,13 +37,14 @@ def test_request_gate_reuse_matches_single_key_and_bounds_reads():
                             "open_issue": "open_error", "outside": "article_outside_scope",
                             "missing": "article_not_eligible"}
         for item in (settings, source_links, chain_view, stage_view, history,
-                     scope.canonical_keys, runtime.allowed_sources):
+                     scope.canonical_keys, runtime.allowed_sources, runtime._not_retrieved):
             item.reset_mock()
         facts = {"chain_view": chain, "open_view": opened}
         actual = {key: gate(runtime, ctx, scope, "fulltext", key, gate_facts=facts) for key in keys}
         assert actual == expected
         assert (settings.call_count, source_links.call_count, runtime.allowed_sources.call_count,
-                history.call_count, scope.canonical_keys.call_count) == (1, 1, 1, 1, 1)
+                history.call_count, scope.canonical_keys.call_count,
+                runtime._not_retrieved.call_count) == (1, 1, 1, 1, 1, 1)
         assert chain_view.call_count == stage_view.call_count == 0
 
 
