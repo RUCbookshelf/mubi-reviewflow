@@ -161,9 +161,16 @@ class NotRetrievedReportTests(unittest.TestCase):
 
     def test_full_text_decision_left_on_a_not_retrieved_report_is_not_counted(self):
         # The earlier rule made users record an exclusion for such a report
-        # before the task could be frozen; that record no longer counts.
-        _, base, _ = self._ready_task("not_retrieved")
+        # before the task could be frozen. A decision recorded that way, before
+        # the report was marked, no longer counts; while the record stands a
+        # new full-text decision is refused.
+        _, base, _ = self._ready_task("sought")
         self._decide(base, "K2", "exclude", "stage2", reason="not retrievable")
+        self._set_retrieval(base, "K2", "not_retrieved")
+        refused = self.client.post(base + "/stage2/decisions", headers=self.headers,
+                                   json={"zotero_key": "K2", "decision": "include",
+                                         "reason": "", "notes": "", "tags": None})
+        self.assertEqual(409, refused.status_code, refused.text)
         payload = self._metrics(base)
         self.assertTrue(payload["complete"], payload["pending"])
         fields = payload["fields"]

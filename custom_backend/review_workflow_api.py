@@ -18,8 +18,18 @@ from coscreen import binary_reset, coding, coding_evidence, review_workflow as s
 from coscreen.models import Article
 from coscreen.team_history_guard import TeamHistoryReadOnlyError
 from custom_backend.events import BUS
+from custom_backend.fulltext_retrieval import (
+    NOT_RETRIEVED,
+    NOT_RETRIEVED_REASON,
+    RetrievalUnavailable,
+    not_retrieved_keys,
+    retrieval_edit_allowed,
+)
 # Preserve the historical import path for callers outside this module.
 from custom_backend.team_history_read import adjudicated_history_by_stage
+
+#: Article fields carried by every queue entry and by the not-retrieved list.
+_QUEUE_ARTICLE_FIELDS = ("title", "authors", "journal", "year", "doi", "item_type")
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime coupling
     from collections.abc import Callable, Mapping  # P15 mutate 注解专用
@@ -1118,7 +1128,8 @@ class WorkflowRuntime:
         except sqlite3.DatabaseError as exc:
             raise WorkflowRuntime._screener_library_503() from exc
 
-    def eligible(self, ctx: WorkflowContext, stage: str) -> tuple[list[dict], dict]:
+    def eligible(self, ctx: WorkflowContext, stage: str, *,
+                 keep_not_retrieved: bool = False) -> tuple[list[dict], dict]:
         rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
         # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
         # D1-32：读失败 = 未知 → 503（fail-closed），不得放行归档报告。
@@ -1148,6 +1159,11 @@ class WorkflowRuntime:
             initial = self.saved_rows(ctx.actor_db, "screen")
             rows = [row for row in rows
                     if initial.get(row['zotero_key'], {}).get('decision') == 'include']
+            if not keep_not_retrieved:
+                # 全文未获取的报告没有全文可判：离开待筛，记录改动后下一次读取
+                # 自动回来。列表另行下发它们（见 not_retrieved_rows）。
+                unacquired = self._not_retrieved(ctx, [row['zotero_key'] for row in rows])
+                rows = [row for row in rows if row['zotero_key'] not in unacquired]
         elif stage == "coding":
             initial = self.saved_rows(ctx.actor_db, "screen")
             second = self.saved_rows(ctx.actor_db, "fulltext")
@@ -1157,6 +1173,41 @@ class WorkflowRuntime:
                             and second.get(key, {}).get("decision") != "maybe"}
             rows = [row for row in rows if row["zotero_key"] in included]
         return rows, saved
+
+    def _not_retrieved(self, ctx: WorkflowContext, keys) -> set[str]:
+        """属主库里记为全文未获取的报告键；读不到 → 503（不当成没有记录）。"""
+        try:
+            return not_retrieved_keys(ctx.owner_db, keys)
+        except RetrievalUnavailable as exc:
+            raise self._screener_library_503() from exc
+
+    def not_retrieved_rows(self, ctx: WorkflowContext) -> list[dict]:
+        """本人初筛纳入、但全文记为未获取的报告（列表用；不属于可判队列）。"""
+        rows, _saved = self.eligible(ctx, "fulltext", keep_not_retrieved=True)
+        unacquired = self._not_retrieved(ctx, [row['zotero_key'] for row in rows])
+        return [row for row in rows if row['zotero_key'] in unacquired]
+
+    def _not_retrieved_items(self, articles: dict, own: dict | None,
+                             saved: dict | None = None) -> list[dict]:
+        """「全文未获取」清单条目：与队列条目同形，外加获取状态与不可判的原因。
+
+        ``own``（团队本人票）或 ``saved``（单人已保存决定）给出这篇上已有的全文
+        决定——历史照实保留，但它不计入当前统计。
+        """
+        decisions = own if own is not None else (saved or {})
+        items = []
+        for key in articles:
+            article = articles[key] or {}
+            decided = decisions.get(key)
+            decision = (decided.get('decision') if isinstance(decided, dict) else None)
+            items.append({
+                "key": key, "zotero_key": key,
+                **{name: article.get(name) for name in _QUEUE_ARTICLE_FIELDS},
+                "retrieval_state": NOT_RETRIEVED,
+                "writable": False, "reason": NOT_RETRIEVED_REASON, "completed": False,
+                "decision": decision, "decision_counted": False,
+            })
+        return items
 
     def allowed_sources(self, ctx: WorkflowContext, stage: str) -> list[str]:
         inputs = _team_inputs(ctx)
@@ -1242,6 +1293,9 @@ class WorkflowRuntime:
                     return "article_not_eligible"
         if not (links or {store.UNASSIGNED}) & set(self.allowed_sources(ctx, stage)):
             return "article_outside_scope"
+        if stage == "fulltext" and key in self._not_retrieved(ctx, (key,)):
+            # 没有全文可判：记录改动前，点击、快捷键、批量、撤销走同一道门。
+            return NOT_RETRIEVED_REASON
         return None
 
     @contextmanager
@@ -1426,11 +1480,22 @@ class WorkflowRuntime:
             state = store.settings(ctx.owner_db)
             # 2.1.5 W1：轮次机制移除——不再下发 remaining_uncertain /
             # screening_round（表与历史快照保留，供回滚读取）。
-            return {"queue": queue, "total": len(queue), "pending": progress(scoped)["pending"],
+            payload = {"queue": queue, "total": len(queue), "pending": progress(scoped)["pending"],
                     "skipped_pending": skipped_pending,
                     "scope_progress": progress(scoped), "overall_progress": overall if stage == "screen" else progress(rows),
                     "policy_version": state["version"], "allowed_sources": self.allowed_sources(ctx, stage),
                     "paused": state["stages"][stage]["mode"] == "paused"}
+            if stage == "fulltext":
+                # 全文未获取的报告不属于可判队列；「全部文献」列表另行收到它们。
+                # 没有这类报告时载荷与原先逐字节相同。
+                unacquired = self._not_retrieved_items(
+                    {row['zotero_key']: row for row in self.scoped(
+                        ctx, stage, self.not_retrieved_rows(ctx), source_id)},
+                    None, saved)
+                if unacquired:
+                    payload.update(not_retrieved=unacquired,
+                                   can_edit_retrieval=retrieval_edit_allowed(ctx, state))
+            return payload
 
     def _team_queue(self, task_id: str, user: dict, stage: str,
                     source_id: str | None, order: str, *,
@@ -1588,6 +1653,10 @@ class WorkflowRuntime:
                     if key not in issues
                     and chain_view.chain.get(key) is not None
                     and chain_view.chain[key].cleared is True]
+        # 全文未获取的报告不在可判队列里；链上已通过的留在「全部文献」清单中。
+        unacquired = (self._not_retrieved(ctx, None) if stage == "fulltext" else set())
+        not_retrieved = [key for key in keys if key in unacquired]
+        keys = [key for key in keys if key not in unacquired]
         # 排序（只换序，不换集）：随机 journal / 聚类钩子。
         if order == "random" and ctx.owner is not None:
             jscope = json.dumps({"stage": stage, "source_id": source_id},
@@ -1618,17 +1687,20 @@ class WorkflowRuntime:
         allowed = set(self.allowed_sources(ctx, stage))
         if source_id is not None:
             allowed &= {source_id}
-        articles = self._compact_articles_on_scope(scope, tuple(keys))
+        articles = self._compact_articles_on_scope(scope, tuple(keys + not_retrieved))
         scoped = [key for key in keys
                   if set(links.get(key) or {store.UNASSIGNED}) & allowed]
+        not_retrieved_scoped = [key for key in not_retrieved
+                                if set(links.get(key) or {store.UNASSIGNED}) & allowed]
         if assignment_only:
             from coscreen import work_assignments
             owner_conn = scope._owner_conn_or_none()
             assigned = (work_assignments.active_report_ids(
                 owner_conn, recipient=str(ctx.user['user_id']), stage=stage,
-                eligible_report_ids=scoped)
+                eligible_report_ids=scoped + not_retrieved_scoped)
                 if store.has_table(owner_conn, 'work_assignment_events') else set())
             scoped = [key for key in scoped if key in assigned]
+            not_retrieved_scoped = [key for key in not_retrieved_scoped if key in assigned]
         queue = []
         for key in scoped:
             article = articles.get(key) or {}
@@ -1650,7 +1722,7 @@ class WorkflowRuntime:
         overall = progress(keys)
         scope_progress = progress(scoped)
         state = store.settings(ctx.owner_db)
-        return {"queue": queue, "total": len(queue),
+        payload = {"queue": queue, "total": len(queue),
                 "pending": scope_progress["pending"],
                 "skipped_pending": sum(
                     1 for key in scoped
@@ -1660,6 +1732,12 @@ class WorkflowRuntime:
                 "policy_version": state["version"],
                 "allowed_sources": self.allowed_sources(ctx, stage),
                 "paused": state["stages"][stage]["mode"] == "paused"}
+        if stage == "fulltext" and not_retrieved_scoped:
+            own = self._own_vote_rows(ctx, scope, stage, tuple(not_retrieved_scoped))
+            payload.update(not_retrieved=self._not_retrieved_items(
+                {key: articles.get(key) for key in not_retrieved_scoped}, own),
+                can_edit_retrieval=retrieval_edit_allowed(ctx, state))
+        return payload
 
     def skip_order(self, ctx: WorkflowContext, task_id: str, user: dict, stage: str) -> dict[str, int]:
         """读取「暂时跳过」覆盖层：{zotero_key: skip_seq}（2026-11-18 裁定 #3/#4）。
@@ -1831,6 +1909,11 @@ class WorkflowRuntime:
                 return "team_item_upstream_stage1_not_evaluated"
             if item.cleared is not True:
                 return team_item_gate_reason(item) or "team_item_unknown"
+        if stage == "fulltext" and key in fact(
+                "not_retrieved", lambda: self._not_retrieved(ctx, None)):
+            # 全文未获取：与 require_team_write 的检索记录检查同位（链之后、
+            # 同阶段完成之前），队列/详情读到的 reason 即真实保存被拒的 code。
+            return NOT_RETRIEVED_REASON
         open_stage = _STAGE_OPEN_VIEW[stage]
         if open_stage is not None:
             view = fact("open_view", lambda: team_stage_view(scope, open_stage, item_keys=(key,)))

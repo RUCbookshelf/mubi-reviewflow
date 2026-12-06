@@ -165,20 +165,23 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # 2026-12 re-key: the criterion-table statements moved down with the duplicate
     # review member outcomes (coscreen/db.py) and the import history healing and
     # team progress additions (custom_backend/main.py); only line numbers changed.
+    # 2026-12 re-key: the not-retrieved full-text work moved the statements of
+    # main.py and review_workflow_api.py down; the key lookup of the retrieval
+    # record moved from screening_read_service.py into fulltext_retrieval.py.
     ("coscreen/db.py", 2029),
     ("coscreen/db.py", 2031),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5478),
-    ("custom_backend/main.py", 10177),
+    ("custom_backend/main.py", 5535),
+    ("custom_backend/main.py", 10245),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
     ("custom_backend/fulltext_read_facts.py", 34),
-    ("custom_backend/screening_read_service.py", 78),
-    ("custom_backend/screening_read_service.py", 156),
+    ("custom_backend/fulltext_retrieval.py", 51),
+    ("custom_backend/screening_read_service.py", 177),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 352),
@@ -193,8 +196,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 290),
     ("coscreen/review_workflow.py", 160),
-    # ---- P23 keyed read（1232→1251→1529→1871 四度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 1925),
+    # ---- P23 keyed read（1232→1251→1529→1871→2008 五度 re-key；T1-F 单人分支插行）----
+    ("custom_backend/review_workflow_api.py", 2008),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----

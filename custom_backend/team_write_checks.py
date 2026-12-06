@@ -77,6 +77,7 @@ from coscreen import review_workflow as workflow_store
 from coscreen import task_collaboration
 from coscreen.team_flow_types import TeamOperation
 from coscreen.team_history_guard import adjudicated_history_keys_on
+from custom_backend.fulltext_retrieval import NOT_RETRIEVED_REASON, not_retrieved_keys_on
 from custom_backend.team_screening_runtime import (
     TeamFlowUnavailableError,
     team_chain_view,
@@ -480,6 +481,29 @@ def _require_chain(
             blocked[first], stage=stage, item_keys=blocked.keys())
 
 
+def _require_fulltext_retrieved(
+    inputs: TeamWriteInputs,
+    operation: TeamOperation,
+    keys: tuple[str, ...],
+) -> None:
+    """全文未获取的报告没有全文可判：复筛的投票与撤销都拒绝。
+
+    检索记录是属主库里的任务事实；记录经既有的获取状态更正改回已取得后，
+    下一次检查自然放行。批注类操作不在其列。
+    """
+    if operation.stage != "fulltext" or operation.name not in (
+            "member_vote", "member_undo"):
+        return
+    unacquired = not_retrieved_keys_on(inputs.owner_conn, keys)
+    offenders = [key for key in keys if key in unacquired]
+    if offenders:
+        raise TeamWriteBlocked(
+            NOT_RETRIEVED_REASON,
+            stage=operation.stage,
+            item_keys=offenders,
+        )
+
+
 def _require_stage_open(
     inputs: TeamWriteInputs,
     rule: _StageRule,
@@ -561,8 +585,9 @@ def require_team_write(
     """在保留窗口内完成全部纯检查；通过返回 ``None``，否则抛结构化异常。
 
     顺序：operation/keys 校验 → 目标身份与连接契约 → team/角色 → degraded →
-    canonical → policy（仅上表标记为是的 operation）→ 链 → 同阶段完成/
-    当前一致/raw 历史锁（``stage_completed_read_only``）→ footprint。
+    canonical → policy（仅上表标记为是的 operation）→ 链 → 全文未获取（仅复筛的
+    member_vote / member_undo）→ 同阶段完成/当前一致/raw 历史锁
+    （``stage_completed_read_only``）→ footprint。
     所有请求键先一次性物化校验，任一拒绝整批失败，零业务写入；本函数不
     BEGIN/COMMIT/ROLLBACK/CLOSE、不执行 DDL/迁移、不改 row_factory、不做
     notify/SSE、不初始化 trace。多个键的链/策略/完成拒绝在 ``item_keys``
@@ -590,5 +615,6 @@ def require_team_write(
     if settings is not None:
         _require_policy(inputs, operation, keys, settings)
     _require_chain(inputs, rule, keys, operation.stage)
+    _require_fulltext_retrieved(inputs, operation, keys)
     _require_stage_open(inputs, rule, keys, operation.stage)
     _require_footprint(inputs, operation, keys)

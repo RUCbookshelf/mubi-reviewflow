@@ -6,7 +6,7 @@
   const pageSize = 60;
   const statusLabel = {
     all: 'reading.all', pending: 'reading.pending', skip: 'reading.skipped',
-    include: '纳入', exclude: '排除', completed: '已完成'
+    include: '纳入', exclude: '排除', completed: '已完成', not_retrieved: 'reading.not_retrieved'
   };
   const views = new Map();
   const viewSettings = new Map();
@@ -169,13 +169,35 @@
   });
 
   function itemStatus(article, decision, skipped) {
+    if (article.retrieval_state === 'not_retrieved') return 'not_retrieved';
     if (decision === 'include' || decision === 'exclude') return decision;
     if (article.completed || decision) return 'completed';
     return skipped?.has(article.zotero_key) ? 'skip' : 'pending';
   }
 
+  /* A report whose full text was not retrieved has nothing to decide, so its row
+     only opens the existing retrieval-status editor. The row stays in the list of
+     all reports; a decision left on it earlier is shown but not counted. */
+  function notRetrievedRecord(view, article, state) {
+    const meta = [article.year,T(statusLabel[state]),
+      article.decision ? T('reading.not_counted') : ''].filter(Boolean).join(' · ');
+    const record = el('div',{class:'rf-reading-record rf-reading-record-static','data-status':state});
+    record.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}),
+      el('small',{class:'rf-reading-record-meta',text:meta}));
+    const editable = typeof article.can_edit_retrieval === 'boolean'
+      ? article.can_edit_retrieval : S.ftCanEditRetrieval;
+    if (editable) {
+      const edit = button('btn b-out sm', event => {
+        if (S.page === view.stage && view.ready) RFImportCorrections.openReport(article.zotero_key,event.currentTarget);
+      });
+      edit.textContent = T('reading.edit_retrieval');
+      record.append(edit);
+    }
+    return record;
+  }
+
   function drawList(view, followSelection = false) {
-    const counts = {all:0, pending:0, skip:0, include:0, exclude:0};
+    const counts = {all:0, pending:0, skip:0, include:0, exclude:0, not_retrieved:0};
     let matches = [];
     let start = 0;
     const term = view.search.value.trim().toLocaleLowerCase();
@@ -224,9 +246,11 @@
       start = view.page * pageSize;
       matches = matches.slice(start, start + pageSize);
     }
-    view.catalogVisible = remote && !result ? [] : matches.map(({article}) => ({key:article.zotero_key,title:titleOf(article)}));
+    view.catalogVisible = remote && !result ? [] : matches.filter(({state}) => state !== 'not_retrieved')
+      .map(({article}) => ({key:article.zotero_key,title:titleOf(article)}));
     const rows = matches.map(({article, state}) => {
       const key = article.zotero_key;
+      if (state === 'not_retrieved') return el('li', {}, notRetrievedRecord(view, article, state));
       const item = button('rf-reading-record', async () => {
         if (view.selecting) return;
         view.selecting = true;
@@ -432,7 +456,9 @@
       do {
         const result = await api(matchPath,{method:'POST',body:{...criteria,cursor}});
         if (!current()) return;
-        for (const row of result.items) gathered.set(row.key,{key:row.key,title:row.title});
+        for (const row of result.items) {
+          if (row.retrieval_state !== 'not_retrieved') gathered.set(row.key,{key:row.key,title:row.title});
+        }
         cursor = result.next_cursor || undefined;
       } while (cursor);
       reports = [...gathered.values()];
@@ -669,7 +695,8 @@
       ? el('label',{class:'rf-reading-search-field'},view.search,icon('M15.5 15.5 21 21M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z'))
       : view.search;
     view.filter = el('select', {class:'input'},
-      ...['all','pending','skip','include','exclude'].map(value => el('option',{value})));
+      ...(stage==='fulltext' ? ['all','pending','skip','include','exclude','not_retrieved']
+        : ['all','pending','skip','include','exclude']).map(value => el('option',{value})));
     view.filter.addEventListener('change', () => reset());
     view.list = el('ol', {class:'rf-reading-records'});
     view.empty = el('p', {class:'rf-reading-empty',role:'status'});
@@ -752,7 +779,11 @@
     const queue = view.ready ? (screen ? S.articles : S.ftQueue) : [];
     view.active = queue[screen ? S.scrIdx : S.ftIdx];
     const skipped = screen ? S.screenSkippedKeys : S.ftSkippedKeys;
-    view.rows = queue.map(article => ({
+    // The list of all reports also shows the full-text reports that were not
+    // retrieved, after the queue; they are never the active report.
+    const listed = view.ready && !screen && S.ftNotRetrieved?.length
+      ? queue.concat(S.ftNotRetrieved) : queue;
+    view.rows = listed.map(article => ({
       article,
       ...RFReadingFilters.metadata(article),
       state: itemStatus(article, screen ? S.decisions[article.zotero_key]?.decision : S.ftDec[article.zotero_key], skipped)

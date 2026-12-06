@@ -17,7 +17,8 @@ _FACET_LIMIT = 100
 _OUTPUT_FIELDS = frozenset(('key', 'zotero_key', 'title', 'authors', 'journal',
     'year', 'doi', 'item_type', 'source', 'language', 'keywords', 'status',
     'writable', 'reason', 'completed', 'position', 'attachment_state', 'retrieval_state',
-    'abstract_state', 'can_screen', 'can_edit_retrieval', 'can_open_pdf'))
+    'abstract_state', 'can_screen', 'can_edit_retrieval', 'can_open_pdf',
+    'decision', 'decision_counted'))
 
 
 class ExpiredCursor(ValueError):

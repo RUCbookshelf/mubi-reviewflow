@@ -9,6 +9,13 @@ from fastapi import HTTPException
 from coscreen import review_workflow as store
 from coscreen import task_collaboration
 from custom_backend.fulltext_read_facts import project_fulltext_facts
+from custom_backend.fulltext_retrieval import (
+    NOT_RETRIEVED,
+    NOT_RETRIEVED_REASON,
+    RetrievalUnavailable,
+    not_retrieved_keys,
+    retrieval_edit_allowed,
+)
 from custom_backend.screening_pagination import paginate_projection
 
 
@@ -26,11 +33,17 @@ def screening_write_blocks(ctx, scope, stage, keys, state):
                            item_keys=tuple(keys))
     history = adjudicated_history_keys_on(scope.collab_connection(),
                                          task_id=scope.task_id, stage=stage)
+    unacquired = (not_retrieved_keys(ctx.owner_db, keys) if stage == 'fulltext'
+                  else set())
     reasons = {}
     for key in keys:
         issue = view.issues.get(key)
         if issue is not None:
             reasons[key] = issue.reason
+        elif key in unacquired:
+            # Same order as the save gate: no full text to judge comes before
+            # the stage-completed lock.
+            reasons[key] = NOT_RETRIEVED_REASON
         elif key in view.completion or key in history:
             reasons[key] = 'stage_completed_read_only'
         else:
@@ -39,13 +52,18 @@ def screening_write_blocks(ctx, scope, stage, keys, state):
 
 
 @contextmanager
-def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *, include_not_retrieved=False):
+def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *,
+                                include_not_retrieved=False, keep_not_retrieved=False):
     """Yield the existing queue domain under the task's read guard.
 
     Team results stay inside protected_keyed_read_scope; callers must finish
-    reads before exiting. The optional worklist extension includes scoped
-    not-retrieved reports without granting them screening write access. No
-    catalog sync, queue-order hook, or random journal writer runs.
+    reads before exiting. Reports recorded as not retrieved are not part of the
+    full-text work, so they leave the domain. ``keep_not_retrieved`` keeps them
+    in the full-text domain (the list of all reports shows them with their own
+    status); ``include_not_retrieved`` additionally adds the not-retrieved
+    reports of the screening scope to it (the retrieval worklist). Neither
+    grants them screening write access. No catalog sync, queue-order hook, or
+    random journal writer runs.
     """
     if stage not in ('screen', 'fulltext'):
         raise ValueError('Unsupported screening stage')
@@ -66,25 +84,22 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
 
         rows = load_scope()
         def not_retrieved(scoped_keys):
-            if not include_not_retrieved or stage != 'fulltext' or not ctx.owner_db.is_file():
+            if stage != 'fulltext':
                 return set()
-            with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
-                if not store.has_table(conn, 'review_report_retrieval'):
-                    return set()
-                found = set()
-                for start in range(0, len(scoped_keys), 400):
-                    batch = scoped_keys[start:start + 400]
-                    marks = ','.join('?' for _ in batch)  # Only question marks; keys are bound.
-                    found.update(row[0] for row in conn.execute(
-                        f"SELECT report_id FROM review_report_retrieval WHERE status='not_retrieved' AND report_id IN ({marks})", batch))
-                return found
+            try:
+                return not_retrieved_keys(ctx.owner_db, scoped_keys)
+            except RetrievalUnavailable as exc:
+                raise runtime._screener_library_503() from exc
 
         if ctx.task_kind != 'team':
             if stage == 'fulltext':
                 screen = runtime.saved_rows(ctx.actor_db, 'screen')
                 unacquired = not_retrieved([row['zotero_key'] for row in rows])
-                rows = [row for row in rows if screen.get(row['zotero_key'], {}).get('decision') == 'include'
-                        or row['zotero_key'] in unacquired]
+                rows = [row for row in rows
+                        if (row['zotero_key'] in unacquired and include_not_retrieved)
+                        or screen.get(row['zotero_key'], {}).get('decision') == 'include']
+                if not keep_not_retrieved:
+                    rows = [row for row in rows if row['zotero_key'] not in unacquired]
             yield ctx, rows, None
             return
         if not rows:
@@ -112,9 +127,12 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
                     if view.issues:
                         raise HTTPException(503, 'Team screening eligibility is unavailable; retry.')
                     unacquired = not_retrieved([row['zotero_key'] for row in rows])
-                    rows = [row for row in rows if row['zotero_key'] in unacquired or
+                    rows = [row for row in rows if
+                            (row['zotero_key'] in unacquired and include_not_retrieved) or
                             (view.chain.get(row['zotero_key']) is not None and
                              view.chain[row['zotero_key']].cleared is True)]
+                    if not keep_not_retrieved:
+                        rows = [row for row in rows if row['zotero_key'] not in unacquired]
                 yield ctx, rows, scope
             finally:
                 ctx.team_read_scope = None
@@ -135,8 +153,11 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
     try:
         if worklist and stage != 'fulltext':
             raise ValueError('Fulltext worklist requires fulltext stage')
+        # The list of all reports keeps the not-retrieved full-text reports and
+        # shows them with their own status; the decidable queue never has them.
         with authorized_queue_projection(runtime, task_id, user, stage, source_id,
-                                         include_not_retrieved=worklist) as (ctx, domain, scope):
+                                         include_not_retrieved=worklist,
+                                         keep_not_retrieved=stage == 'fulltext') as (ctx, domain, scope):
             keys = [row['zotero_key'] for row in domain]
             if not ctx.owner_db.is_file():
                 if projection_hook is not None:
@@ -175,27 +196,33 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                     if skips:
                         keys.sort(key=lambda key: (1, skips[key]) if key in skips else (0, 0))
                     state = store.settings(ctx.owner_db)
-                    queue_keys = set(keys)
+                    try:
+                        unacquired = (not_retrieved_keys(ctx.owner_db, keys)
+                                      if stage == 'fulltext' else set())
+                    except RetrievalUnavailable as exc:
+                        raise runtime._screener_library_503() from exc
+                    queue_keys = set(keys) - unacquired
+                    if unacquired:
+                        # In the list of all reports the not-retrieved ones follow the
+                        # work and the skipped reports.
+                        keys.sort(key=lambda key: key in unacquired)
                     if worklist:
                         if scope is not None:
                             from custom_backend.team_screening_runtime import team_chain_view
                             chain = team_chain_view(scope, 'stage2', item_keys=tuple(keys))
                             if chain.issues:
                                 raise HTTPException(503, 'Team screening eligibility is unavailable; retry.')
-                            queue_keys = {key for key in keys if chain.chain.get(key) is not None
+                            queue_keys = {key for key in keys if key not in unacquired
+                                          and chain.chain.get(key) is not None
                                           and chain.chain[key].cleared is True}
                         else:
                             initial = runtime.saved_rows(ctx.actor_db, 'screen')
-                            queue_keys = {key for key in keys if initial.get(key, {}).get('decision') == 'include'}
+                            queue_keys = {key for key in keys if key not in unacquired
+                                          and initial.get(key, {}).get('decision') == 'include'}
                     team_blocks = screening_write_blocks(ctx, scope, stage, list(queue_keys), state) if scope is not None else {}
-                    can_edit_retrieval = False
-                    if worklist and not ctx.info.degraded:
-                        if ctx.task_kind == 'team':
-                            can_edit_retrieval = (all(state['stages'][s]['mode'] == 'paused' for s in ('screen', 'fulltext', 'coding'))
-                                and task_collaboration.has_team_action_role(ctx.collaboration_db,
-                                    user_id=int(user['user_id']), action='consensus:write', task_id=ctx.info.task_id))
-                        else:
-                            can_edit_retrieval = ctx.can_manage
+                    # Whether retrieval records may be edited now (permission only).
+                    can_edit_retrieval = (retrieval_edit_allowed(ctx, state)
+                                          if stage == 'fulltext' else False)
                     links = store.source_links(ctx.owner_db)
                     allowed = set(runtime.allowed_sources(ctx, stage))
                     if source_id is not None:
@@ -210,10 +237,15 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                         record['authors'] = [name.strip() for name in raw_authors.split(';') if name.strip()]
                         record['abstract_state'] = 'present' if (record.get('abstract') or '').strip() else 'missing'
                         decision = (own.get(key) or {}).get('decision')
-                        status = [decision, 'processed'] if decision in ('include', 'exclude') else ['pending']
-                        if key in skips and decision not in ('include', 'exclude'):
-                            status.append('skipped')
-                        if key not in queue_keys:
+                        if key in unacquired:
+                            status = [NOT_RETRIEVED]
+                        else:
+                            status = [decision, 'processed'] if decision in ('include', 'exclude') else ['pending']
+                            if key in skips and decision not in ('include', 'exclude'):
+                                status.append('skipped')
+                        if key in unacquired:
+                            reason = NOT_RETRIEVED_REASON
+                        elif key not in queue_keys:
                             reason = 'article_not_eligible'
                         elif scope is not None:
                             reason = team_blocks[key]
@@ -229,16 +261,21 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                                 'source': [names.get(sid, sid) for sid in sorted(set(links.get(key) or {store.UNASSIGNED}) & allowed)],
                                 'writable': bool(permit and reason is None),
                                 'reason': reason if reason else (None if permit else 'screening_not_enabled'),
-                                'completed': (reason == 'stage_completed_read_only' if scope is not None
+                                'completed': (False if key in unacquired else
+                                              reason == 'stage_completed_read_only' if scope is not None
                                               else decision in ('include', 'exclude'))}
                         if decision == 'exclude' and saved.get(key, {}).get('decision') == decision:
                             item['exclusion_reason'] = saved[key].get('exclusion_reason') or ''
+                        if key in unacquired and decision in ('include', 'exclude'):
+                            # A decision left before the report was marked stays in the
+                            # history; the list shows it and says that it is not counted.
+                            item.update(decision=decision, decision_counted=False)
                         if stage == 'fulltext':
                             item.update(facts.get(key, {'retrieval_state': None, 'attachment_state': 'unavailable'}))
-                        if worklist:
-                            item.update(can_screen=item['writable'], can_edit_retrieval=bool(can_edit_retrieval),
-                                        can_open_pdf=(item['attachment_state'] == 'available' and 1 <= len(key) <= 300
-                                                      and not any(c in key for c in ('/', '\\', '\x00'))))
+                            if worklist or key in unacquired:
+                                item.update(can_screen=item['writable'], can_edit_retrieval=bool(can_edit_retrieval),
+                                            can_open_pdf=(item['attachment_state'] == 'available' and 1 <= len(key) <= 300
+                                                          and not any(c in key for c in ('/', '\\', '\x00'))))
                         rows.append(item)
                     if projection_hook is not None:
                         return projection_hook(ctx, scope, rows, state)
@@ -270,7 +307,8 @@ def aggregate_fulltext_worklist(runtime, task_id, user, source_id=None):
     from collections import Counter
     try:
         with authorized_queue_projection(runtime, task_id, user, 'fulltext', source_id,
-                                         include_not_retrieved=True) as (ctx, domain, _scope):
+                                         include_not_retrieved=True,
+                                         keep_not_retrieved=True) as (ctx, domain, _scope):
             keys = [row['zotero_key'] for row in domain]
             state = store.settings(ctx.owner_db)
             if not keys:
