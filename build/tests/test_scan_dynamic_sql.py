@@ -189,7 +189,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/db.py", 838),
     ("coscreen/db.py", 1432),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
-    ("coscreen/analysis_storage.py", 618),
+    ("coscreen/analysis_storage.py", 661),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 290),
     ("coscreen/review_workflow.py", 160),
