@@ -262,10 +262,8 @@ Object.assign(window.RFMobileLabels,{"Saved":{"ar": "تم الحفظ","zh-CN":"�
 Object.assign(window.RFMobileLabels,{"Screening":{"ar": "الفرز","en":"Screening","zh-CN":"筛选","fr":"Sélection","ru":"Отбор","es":"Cribado","ja":"スクリーニング","pt":"Triagem","de":"Screening","sr":"Скрининг","ko":"선별"},"Coding":{"ar": "الترميز","en":"Coding","zh-CN":"编码","fr":"Codage","ru":"Кодирование","es":"Codificación","ja":"コーディング","pt":"Codificação","de":"Kodierung","sr":"Кодирање","ko":"코딩"},"Appearance":{"ar": "المظهر","en":"Appearance","zh-CN":"外观","fr":"Apparence","ru":"Оформление","es":"Apariencia","ja":"表示設定","pt":"Aparência","de":"Darstellung","sr":"Изглед","ko":"화면 설정"}});
 // r10-U3：移动端决策条「停止」短标签（F43）与阶段切换条无障碍名（F41）。
 Object.assign(window.RFMobileLabels,{
-  "Stop": {"zh-CN":"停止","en":"Stop","fr":"Arrêter","ru":"Стоп","es":"Detener","ja":"停止","pt":"Parar","de":"Stopp","sr":"Заустави","ko":"중지"},
-  "Workflow stages": {"zh-CN":"工作流阶段","en":"Workflow stages","fr":"Étapes du flux de travail","ru":"Этапы рабочего процесса","es":"Etapas del flujo de trabajo","ja":"ワークフローの段階","pt":"Etapas do fluxo de trabalho","de":"Workflow-Phasen","sr":"Фазе радног тока","ko":"워크플로 단계"}
+  "Stop": {"ar":"إيقاف","zh-CN":"停止","en":"Stop","fr":"Arrêter","ru":"Стоп","es":"Detener","ja":"停止","pt":"Parar","de":"Stopp","sr":"Заустави","ko":"중지"},
+  "Workflow stages": {"ar":"مراحل سير العمل","zh-CN":"工作流阶段","en":"Workflow stages","fr":"Étapes du flux de travail","ru":"Этапы рабочего процесса","es":"Etapas del flujo de trabajo","ja":"ワークフローの段階","pt":"Etapas do fluxo de trabalho","de":"Workflow-Phasen","sr":"Фазе радног тока","ko":"워크플로 단계"}
 });
 Object.assign(window.RFMobileLabels,{"Features at a glance":{"ar":"نظرة سريعة على الوظائف","en":"Features at a glance"}});
 Object.assign(window.RFMobileLabels,{"Close":{"ar":"إغلاق","en":"Close"}});
-Object.assign(window.RFMobileLabels,{"Stop":{"ar":"إيقاف","en":"Stop"}});
-Object.assign(window.RFMobileLabels,{"Workflow stages":{"ar":"مراحل سير العمل","en":"Workflow stages"}});
