@@ -615,12 +615,10 @@ class Combo4TeamUnresolvedBlocksFinalTests(CrossStageBase):
                   "mode": "team", "manual_cells": []})
         self.assertEqual(frozen.status_code, 409, frozen.text)
         self.assertEqual(frozen.json()["detail"]["code"], "snapshot_requires_review")
-        # 按顺序补齐：B 按协议排除（确实无法取得），C 纳入 → 恢复阶段写票
+        # 按顺序补齐：B 的未获取记录已算处理完毕，不再需要全文决定；C 纳入 → 恢复阶段写票
         self.set_stages_paused(owner_db, paused=False)
-        for key, decision, reason in (("B", "exclude", "not retrievable"),
-                                      ("C", "include", "")):
-            for headers in (owner, member):
-                self._vote(base, headers, key, decision, "fulltext", reason=reason)
+        for headers in (owner, member):
+            self._vote(base, headers, "C", "include", "fulltext")
         self.set_stages_paused(owner_db, paused=True)
         # 完整后：1 纳入报告（C）；确认的零可核查（certain 的 0）
         payload = self.metrics(base, mode="team")
@@ -648,9 +646,10 @@ class Combo4TeamUnresolvedBlocksFinalTests(CrossStageBase):
         self.assertEqual(frozen.json()["review_status"], "current")
         cells_frozen = self.cells(frozen.json())
         self.assertEqual(cells_frozen["included_reports.all"]["value"], 1)
-        self.assertEqual(cells_frozen["reports_excluded_fulltext.db_registry"]["value"], 2)
+        self.assertEqual(cells_frozen["reports_not_retrieved.db_registry"]["value"], 1)
+        self.assertEqual(cells_frozen["reports_excluded_fulltext.db_registry"]["value"], 1)
         self.assertEqual(self.cell_ids(base, "reports_excluded_fulltext.db_registry"),
-                         {"B", "D"})
+                         {"D"})
 
 
 if __name__ == "__main__":

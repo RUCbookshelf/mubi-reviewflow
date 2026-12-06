@@ -27,10 +27,11 @@ DOI d1、R2 学位论文 DOI d2、R3 期刊 DOI d3）；数据库 B ``search-b.r
      读到（``lifecycle_state: "archived"``）；逐篇 restore 回到基准。
 
 口径说明（与任务书期望的差异以实测为准、报告单列）：识别总数用三格之
-和（B4a 报告 §13）；R2 拟获取但未获取、按产品语义没有全文决定（含
-``included_report`` 处置的报告不得经检索命令改走未获取），故任务停在
-「筛选未完成」，纳入报告/研究的**格值**为 null，id 集合经格 items、
-``study_ids`` 与 ``analysis/studies`` 对账。
+和（B4a 报告 §13）；R2 拟获取、已记录为未获取——这份记录本身就让它处理
+完毕，不需要全文决定（含 ``included_report`` 处置的报告不得经检索命令
+改走未获取），故计数完整：纳入报告 2、纳入研究 1；任务从未冻结，状态为
+``requires_review``，id 集合经格 items、``study_ids`` 与
+``analysis/studies`` 对账。
 运行：``pytest build/tests/test_irl_common_counts.py -q``。
 """
 from __future__ import annotations
@@ -192,9 +193,9 @@ class CommonCountsBase(Base):
         # 解析行数 = 三份导入的原始行合计
         self.assertEqual(cells["records_parsed"]["value"], 6)
         if study_id is not None:
-            # ready=False（R2 拟获取未获取、无全文决定）→ payload 层的
-            # study_ids 如实为 null；研究 id 集合经记录端点对账。
-            self.assertIsNone(payload["study_ids"])
+            # R2 记为未获取即已处理完毕 → 计数完整；从未冻结时状态为
+            # requires_review，payload 层给出纳入研究的 id 集合。
+            self.assertEqual(payload["study_ids"], [study_id])
             self.assertEqual(self.cell_ids(base, "included_studies.all"),
                              {study_id})
 
@@ -277,18 +278,21 @@ class BaselineOutputTests(CommonCountsBase):
         payload = self.metrics(base)
         self.assert_baseline_stable(base, payload, study_id)
         cells = self.cells(payload)
-        # 纳入集合：值保持 null（R2 拟获取未获取、无全文决定 → 筛选未完成），
-        # id 集合仍可对账：两份纳入报告 R1、R3 与一项研究
-        self.assertIsNone(cells["included_reports.all"]["value"])
+        # 纳入集合：R2 记为未获取即已处理完毕，计数完整——两份纳入报告
+        # R1、R3 与一项研究；任务从未冻结 → requires_review。
+        self.assertEqual(cells["included_reports.all"]["value"], 2)
         self.assertEqual(self.cell_ids(base, "included_reports.all"),
                          {"R1", "R3"})
-        self.assertIsNone(cells["included_studies.all"]["value"])
+        self.assertEqual(cells["included_studies.all"]["value"], 1)
         self.assertEqual(self.cell_ids(base, "included_studies.all"),
                          {study_id})
-        self.assertEqual(payload["report_ids"], None)
-        self.assertEqual(payload["fields"]["reports_of_included_studies"], None)
-        self.assertEqual(payload["fields"]["studies_included"], None)
-        self.assertEqual(payload["review_status"], "incomplete")
+        self.assertEqual(sorted(payload["report_ids"]), ["R1", "R3"])
+        self.assertEqual(payload["study_ids"], [study_id])
+        self.assertEqual(payload["fields"]["reports_of_included_studies"], 2)
+        self.assertEqual(payload["fields"]["studies_included"], 1)
+        self.assertEqual(payload["review_status"], "requires_review")
+        self.assertTrue(payload["complete"], payload.get("pending"))
+        self.assertEqual(payload["pending"]["fulltext_unresolved"], 0)
         # 记录端点：每格列出的对象与计数一致（识别格按「行」计、对象 id 是
         # 原始键，故只对行数；报告格直接对键集合）
         self.assertEqual(len(self.records_for_cell(
@@ -332,7 +336,7 @@ class SecondOutputTests(CommonCountsBase):
                          {"R1", "R3"})
         self.assertEqual(self.cell_ids(base, "included_studies.all"),
                          {study_id})
-        self.assertIsNone(payload["study_ids"])
+        self.assertEqual(payload["study_ids"], [study_id])
         studies = self.studies(base)
         by_id = {study["id"]: study for study in studies}
         self.assertEqual({item["report_id"] for item in by_id[study_r2]["links"]},
@@ -345,9 +349,8 @@ class SecondOutputTests(CommonCountsBase):
         payload = self.metrics(base)
         self.assertEqual(self.cell_ids(base, "included_reports.all"),
                          {"R1", "R3"})
-        # 2 项研究的 id 集合经记录端点对账（payload 层 study_ids 因
-        # ready=False 仍为 null——「未完时不能确认最终图表」的口径）
-        self.assertIsNone(payload["study_ids"])
+        # 2 项纳入研究的 id 集合：记录端点与 payload 层一致
+        self.assertEqual(set(payload["study_ids"]), {study_id, study_r3})
         self.assertEqual(self.cell_ids(base, "included_studies.all"),
                          {study_id, study_r3})
         links = {}
@@ -513,7 +516,13 @@ class FourthOutputTests(CommonCountsBase):
                      if row["file_id"] == file_b["file_id"])
         return occ_a, occ_b
 
-    def _archive_report(self, base: str, report_id: str, title: str, key: str):
+    def _archive_report(self, base: str, report_id: str, title: str, key: str,
+                        *, last_report_of_study: bool = False):
+        """撤回两行来源并归档 ``report_id``。
+
+        ``last_report_of_study``：该报告是其所属研究仅剩的一份纳入报告，
+        归档后纳入研究数随之减一。
+        """
         occ_a, occ_b = self._occ_pairs(base, title)
         resolutions = [{"report_id": report_id, "action": "archive_with_history",
                         "basis": "合成数据：归档一篇纳入报告"}]
@@ -578,7 +587,11 @@ class FourthOutputTests(CommonCountsBase):
         self.assertTrue(preview_a["can_commit"], preview_a)
         announced_a = {item["cell_id"]: (item["before"], item["after"])
                        for item in self.assert_metric_changes_available(preview_a)}
-        self.assertEqual(announced_a, {
+        # 归档的是一篇纳入报告 → 纳入报告数减一
+        expected_a = {
+            "included_reports.all":
+                (after_b["included_reports.all"],
+                 after_b["included_reports.all"] - 1),
             "records_removed_before_screening.correction_after_screening":
                 (after_b["records_removed_before_screening."
                          "correction_after_screening"],
@@ -595,9 +608,11 @@ class FourthOutputTests(CommonCountsBase):
                  after_b["reports_assessed.db_registry"] - 1),
             "reports_sought.db_registry":
                 (after_b["reports_sought.db_registry"],
-                 after_b["reports_sought.db_registry"] - 1)}, announced_a)
-        self.assertNotIn("included_reports.all", announced_a)
-        self.assertNotIn("included_studies.all", announced_a)
+                 after_b["reports_sought.db_registry"] - 1)}
+        if last_report_of_study:
+            expected_a["included_studies.all"] = (
+                after_b["included_studies.all"], after_b["included_studies.all"] - 1)
+        self.assertEqual(announced_a, expected_a)
         receipt_a = self.assert_changes_match_cells(base, preview_a, key + "-a")
         self.assertEqual(receipt_a["counts"]["reports_archived"], 1, receipt_a)
         self.assertEqual(receipt_a["counts"]["occurrences"], 1, receipt_a)
@@ -640,9 +655,9 @@ class FourthOutputTests(CommonCountsBase):
         self.assertIn("R1", full)
         self.assertEqual(full["R1"]["lifecycle_state"], "archived")
         self.assertEqual(full["R3"]["lifecycle_state"], "live")
-        # 再归档 R3 → 纳入报告 0、纳入研究 0
+        # 再归档 R3 → 纳入报告 0、纳入研究 0（R3 是该研究仅剩的一份报告）
         (receipt_r3a, receipt_r3b) = self._archive_report(
-            base, "R3", TITLE_R3, "cc-arch-r3")
+            base, "R3", TITLE_R3, "cc-arch-r3", last_report_of_study=True)
         payload = self.metrics(base)
         self.assertEqual(self.cell_ids(base, "included_reports.all"), set())
         self.assertEqual(self.cell_ids(base, "included_studies.all"), set())

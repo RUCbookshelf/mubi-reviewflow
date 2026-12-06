@@ -243,6 +243,16 @@ def _not_retrieved_metrics(ctx, archived, sought_keys) -> tuple[int | None, bool
     return int(value), len(recorded) == len(scope)
 
 
+def _not_retrieved_keys(retrieval_rows, sought_keys) -> set:
+    """拟获取报告里，检索记录写明「未获取」的那些。
+
+    这样的报告凭检索记录就算处理完毕：只计入「未获取」格，不需要自己的
+    全文决定（拟获取 − 未获取 = 评估）。
+    """
+    return {str(row[0]) for row in retrieval_rows
+            if str(row[1]) == 'not_retrieved' and str(row[0]) in sought_keys}
+
+
 # ---------------------------------------------------------------------------
 # B4a：逐格派生（cells / issues / review_status）
 # ---------------------------------------------------------------------------
@@ -500,10 +510,9 @@ def _derive_cells(*, fields, db_rows, other_rows, active, catalog, articles,
         'reports_sought.other_sources', int(fields['reports_sought_other']), 'derived',
         basis='初筛纳入/待定的其他来源报告（排除已归档）',
         items=_key_items(sorted(sought & other_keys), 'sought_other')))
-    not_retrieved_items = [{'object_kind': 'report', 'object_id': str(row[0]),
-                            'reason': 'retrieval:' + str(row[1]), 'counted': True}
-                           for row in retrieval_rows
-                           if str(row[0]) in sought and str(row[1]) == 'not_retrieved']
+    not_retrieved_items = [{'object_kind': 'report', 'object_id': key,
+                            'reason': 'retrieval:not_retrieved', 'counted': True}
+                           for key in sorted(_not_retrieved_keys(retrieval_rows, sought))]
     if not sought:
         # 没有拟获取报告：「未获取」不适用（不是未知）。旧字段仍是 null（D1-13
         # 「从未记录 → null」），格如实标 not applicable 并**不**阻断冻结。
@@ -1107,7 +1116,12 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
         withdrawn_rows = [row for row in withdrawn_rows
                           if str(row['occurrence_id']) not in drop]
     sought -= archived_owner
-    second = {k:v for k,v in second.items() if k in sought}
+    # 检索记录写明「未获取」的拟获取报告凭这条记录就算处理完毕：不评估、不
+    # 计入全文排除与理由（即使早先的强制流程在它上面留过全文决定），只计入
+    # 「未获取」格——拟获取 − 未获取 = 评估。
+    not_retrieved_reports = _not_retrieved_keys(retrieval_rows, sought)
+    second = {k:v for k,v in second.items()
+              if k in sought and k not in not_retrieved_reports}
     included = {k for k,v in second.items() if v['decision']=='include'}
     full_pending = sum(v['decision']=='maybe' for v in second.values())
     # D1-72 / §3.3c：已归档报告不计入任何「当前」数字（初筛/排除/待评估……）。
@@ -1117,7 +1131,7 @@ def summary(ctx, mode: str, runtime=None, *, with_items: bool = False,
     # 核验完成前含未核对数据，只能算草稿：不因这些记录「不计入待筛」而变成可冻结。
     ready = (not pending_group_records and len(first_live)==len(active_live)
              and not first_unresolved and not second_unresolved
-             and not full_pending and sought <= set(second))
+             and not full_pending and (sought - not_retrieved_reports) <= set(second))
     warnings = []
     if not complete_provenance: warnings.append('Original import counts need confirmation for legacy records.')
     if unidentified: warnings.append('Confirm source types before applying identification counts.')
