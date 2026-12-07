@@ -22,7 +22,12 @@ real team task (team building transplanted from test_216_team_flow_api_matrix.py
 13. a personal task keeps the plain archive;
 14. the full-text stage follows the same path;
 15. readers keep earlier decisions when a later record holds only some keys;
-16. the readiness check reads each member's votes once per stage.
+16. the readiness check reads each member's votes once per stage;
+17. an item the other arbitrator finalizes while this archive is between its
+    two windows refuses the archive, so no record contradicts the workflow;
+18. a vote left by a library outside the roster, or a record the workflow does
+    not track, does not stop the other items from taking effect;
+19. a failed archive lookup is reported as pending.
 
 Run: pytest build/tests/test_2_1_7_page_arbitration_effect.py
 """
@@ -413,6 +418,21 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self._decide(label, CONFLICT, "include")
         self.assertEqual(self._finish(label).json()["workflow"]["sealed"], [CONFLICT])
 
+    def test_opening_again_requeues_a_decided_item_whose_votes_changed(self):
+        label = "openrequeue"
+        self._three_member_conflict(label)
+        self._open(label)
+        self._decide(label, CONFLICT, "include")
+        self._set_modes(label, "all")
+        self._vote(label, "p217c", CONFLICT, "include", notes=THIRD_NOTE)   # still a conflict
+        self._set_modes(label, "paused")
+
+        reopened = self._open(label).json()
+        self.assertEqual(reopened["status"], "open")
+        self.assertEqual(self._shapes(reopened["items"]), [(CONFLICT, "pending", None)])
+        self._decide(label, CONFLICT, "exclude", reason=REASON)
+        self.assertEqual(self._finish(label).json()["workflow"]["sealed"], [CONFLICT])
+
     # ------------------------------------------------------------------
     # 3. how votes are compared
     # ------------------------------------------------------------------
@@ -783,6 +803,38 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(len(self._records(label)), 1)
         self.assertEqual(self._seals(label), {})
 
+    def test_merge_page_ignores_votes_seen_of_the_wrong_shape(self):
+        label = "mergeshape"
+        self._conflict_team(label)
+        resolutions = [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}]
+        for value in ([], "p217a", 7):
+            with self.subTest(votes_seen=value):
+                saved = self._server_save(label, resolutions, value)
+                self.assertEqual(saved.status_code, 201, saved.text)
+                self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+
+    def test_merge_page_compares_the_reason_of_a_reported_vote(self):
+        label = "mergereason"
+        self._conflict_team(label)
+        resolutions = [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}]
+        same = {CONFLICT: {"p217a": {"decision": "include", "reason": ""},
+                           "p217b": {"decision": "exclude", "reason": ""}}}
+        saved = self._server_save(label, resolutions, same)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
+
+        # The page saw another reason for the second member's vote.
+        label = "mergereason2"
+        self._conflict_team(label)
+        other = {CONFLICT: {"p217a": {"decision": "include", "reason": ""},
+                            "p217b": {"decision": "exclude", "reason": REASON}}}
+        saved = self._server_save(label, resolutions, other)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [])
+        self.assertEqual(saved.json()["workflow"]["pending"], {CONFLICT: "votes_changed"})
+        self.assertEqual(self._seals(label), {})
+
     def test_merge_page_csv_upload_takes_effect(self):
         label = "mergecsv"
         self._conflict_team(label)
@@ -801,6 +853,32 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 201, saved.text)
         self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
         self.assertEqual(self._seals(label), {CONFLICT: "include"})
+
+    def test_merge_page_csv_upload_with_votes_that_changed_only_saves(self):
+        label = "csvstale"
+        self._conflict_team(label)
+        from coscreen.export import export_decisions
+
+        files = []
+        for name in ("p217a", "p217b"):
+            path = Path(self.main_mod.DATA_DIR) / f"p217-{label}-{name}.csv"
+            export_decisions(self.user_db[label][name], path)
+            files.append(("files", (f"{name}.csv", path.read_bytes(), "text/csv")))
+        # After the export a member changes the reason: still a conflict, but not
+        # the votes the uploaded tables show.
+        self._set_modes(label, "all")
+        self._vote(label, "p217b", CONFLICT, "exclude", reason=REASON)
+        self._set_modes(label, "paused")
+        saved = self.client.post(
+            f"{self._api(label)}/screening-arbitrations", files=files,
+            data={"stage": "stage1", "resolutions": json.dumps(
+                [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}])},
+            headers=self._auth("p217owner"))
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [])
+        self.assertEqual(saved.json()["workflow"]["pending"], {CONFLICT: "votes_changed"})
+        self.assertEqual(len(self._records(label)), 1)
+        self.assertEqual(self._seals(label), {})
 
     # ------------------------------------------------------------------
     # 13. a personal task
@@ -967,6 +1045,159 @@ class PageArbitrationEffectTests(unittest.TestCase):
                               str(self.users["p217b"]["user_id"]): "exclude"})
             self.assertTrue(all(entry["library_id"] and entry["revision"] >= 1
                                 for entry in snapshot["ready"][CONFLICT]["attestation"].values()))
+
+    # ------------------------------------------------------------------
+    # 17. the item is finalized while this archive is between its two windows
+    # ------------------------------------------------------------------
+
+    def _other_arbitrator_seals_first(self, label, decision):
+        """Let the other arbitrator seal the item right before this archive commits."""
+        from custom_backend import arbitration_session_api as api
+
+        real_finish = api.run_team_arbitration_finish
+        other = self.users["p217r2"]
+        state = {}
+
+        def finish_after_the_other(runtime, info, user, **kwargs):
+            if not state.get("done"):
+                # The flag goes first: the other arbitrator's seal reaches this
+                # same function once and must then take the real one.
+                state["done"] = True
+                state["result"] = api.seal_page_decisions(
+                    runtime, self._info(label),
+                    {"user_id": other["user_id"], "username": other["username"]},
+                    stage="stage1", store=self.collab_path[label],
+                    decided={CONFLICT: (decision, REASON if decision == "exclude" else "")},
+                    sealed={})
+            return real_finish(runtime, info, user, **kwargs)
+
+        return state, mock.patch.object(api, "run_team_arbitration_finish",
+                                        side_effect=finish_after_the_other)
+
+    def _record_writers(self, label):
+        with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
+            return [str(row[0]) for row in conn.execute(
+                "SELECT arbitrator_id FROM screening_arbitrations ORDER BY id")]
+
+    def test_item_the_other_arbitrator_finalized_in_between_refuses_the_archive(self):
+        label = "between"
+        self._build_team(label, (CONFLICT,), ("p217a", "p217b"), arbitrators=("p217r2",))
+        self._vote(label, "p217a", CONFLICT, "include")
+        self._vote(label, "p217b", CONFLICT, "exclude")
+        self._set_modes(label, "paused")
+        self._open(label)
+        self._decide(label, CONFLICT, "include")
+
+        state, patch = self._other_arbitrator_seals_first(label, "exclude")
+        with patch:
+            refused = self._finish(label, expect=409)
+        self.assertEqual(state["result"]["sealed"], [CONFLICT])
+        self.assertEqual(self._code(refused), "arbitration_item_finalized")
+        self.assertNotIn(str(self.users["p217owner"]["user_id"]), self._record_writers(label),
+                         "no record of this archive claims a decision the workflow does not have")
+        self.assertEqual(self._seals(label), {CONFLICT: "exclude"})
+        self.assertEqual(self._status(label)[CONFLICT], "final_exclude")
+
+        # Reloaded, the item has left the queue; the archive goes through without it.
+        reopened = self._open(label).json()
+        self.assertEqual(self._shapes(reopened["items"]), [])
+        archived = self._finish(label).json()
+        self.assertEqual(archived["status"], "completed")
+        self.assertEqual(self._rows(archived["record"])[CONFLICT], ("adjudicated", "exclude"))
+        from custom_backend import task_package_api
+        self.assertEqual(
+            task_package_api._effective_decisions(self._info(label), "stage1").get(CONFLICT),
+            "exclude", "readers and workflow agree")
+
+    def test_item_the_other_arbitrator_finalized_the_same_way_in_between(self):
+        label = "betweensame"
+        self._build_team(label, (CONFLICT,), ("p217a", "p217b"), arbitrators=("p217r2",))
+        self._vote(label, "p217a", CONFLICT, "include")
+        self._vote(label, "p217b", CONFLICT, "exclude")
+        self._set_modes(label, "paused")
+        self._open(label)
+        self._decide(label, CONFLICT, "include")
+
+        state, patch = self._other_arbitrator_seals_first(label, "include")
+        with patch:
+            finished = self._finish(label).json()
+        self.assertEqual(state["result"]["sealed"], [CONFLICT])
+        self.assertEqual(finished["status"], "completed")
+        self.assertEqual(finished["workflow"],
+                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+        self.assertEqual(self._attestations(label), 1, "one sealing, not two")
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+
+    # ------------------------------------------------------------------
+    # 18. votes and records the workflow does not count
+    # ------------------------------------------------------------------
+
+    def test_vote_left_by_a_library_outside_the_roster_does_not_block_sealing(self):
+        label = "outsider"
+        self._build_team(label, (CONFLICT,), ("p217a", "p217b"), libraries=("p217x",))
+        self._vote(label, "p217a", CONFLICT, "include")
+        self._vote(label, "p217b", CONFLICT, "exclude")
+        # Somebody who is not on the roster voted before the pause; the page
+        # shows the conflict, the workflow counts the two members only.
+        from coscreen import db as db_mod
+        db_mod.save_decision(self.user_db[label]["p217x"], CONFLICT, "exclude",
+                             exclusion_reason="", notes="left before the pause")
+        self._set_modes(label, "paused")
+        self.assertEqual(self._shapes(self._open(label).json()["items"]),
+                         [(CONFLICT, "pending", None)])
+        self._decide(label, CONFLICT, "include")
+        finished = self._finish(label).json()
+        self.assertEqual(finished["workflow"],
+                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+        self.assertEqual(self._open(label).json()["workflow"]["pending"], {})
+
+    def test_records_outside_the_workflow_do_not_block_the_other_ones(self):
+        label = "outside"
+        self._conflict_team(label)
+        # A reference that is in the members' libraries only (left there by an
+        # import that is gone): the page lists it, the workflow does not know it.
+        from coscreen import db as db_mod
+        for name, decision in (("p217a", "include"), ("p217b", "exclude")):
+            path = self.user_db[label][name]
+            with closing(sqlite3.connect(str(path), timeout=15)) as conn:
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.executemany(_INSERT_ARTICLE, [("GHOST", "left in the libraries", 99)])
+                conn.commit()
+            db_mod.save_decision(path, "GHOST", decision, exclusion_reason="", notes=name)
+        opened = self._open(label).json()
+        self.assertEqual(sorted(item["zotero_key"] for item in opened["items"]),
+                         ["GHOST", CONFLICT])
+        self._decide(label, "GHOST", "include")
+        self._decide(label, CONFLICT, "include")
+        finished = self._finish(label).json()
+        self.assertEqual(finished["workflow"],
+                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+        self.assertEqual({item["zotero_key"]: item.get("finalized") for item in finished["items"]},
+                         {"GHOST": None, CONFLICT: True})
+
+    # ------------------------------------------------------------------
+    # 19. a failed archive lookup is reported as pending
+    # ------------------------------------------------------------------
+
+    def test_archive_lookup_failure_is_reported_as_pending(self):
+        label = "lookupfail"
+        self._conflict_team(label)
+        self._plain_archive(label)
+        from custom_backend import arbitration_session_api as api
+        with mock.patch.object(api, "decision_arbitration_rows",
+                               side_effect=sqlite3.ProgrammingError("no such table")):
+            reopened = self._open(label)
+        self.assertEqual(reopened.status_code, 200, reopened.text[:300])
+        self.assertEqual(reopened.json()["workflow"],
+                         {"sealed": [], "pending": {CONFLICT: "not_sealed"},
+                          "error": "seal_failed", "unavailable": None})
+        self.assertEqual(self._seals(label), {})
+        self.assertEqual(self._open(label).json()["workflow"]["pending"], {},
+                         "the next opening seals it")
 
 
 if __name__ == "__main__":

@@ -35312,7 +35312,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/server-save": {
       "post": {
-        "description": "服务器来源的仲裁保存（R1）：只接受 JSON，合表由后端现取。\n\n请求体 ``{stage, resolutions, server_source: true}``；缺少服务器来源标记\n或形状不符一律 400。合表从任务目录内的个人库只读重建，客户端无法替换\n合并输入（防伪造）。\n\n团队任务：保存的裁决同时在团队流程里生效。请求可带 ``votes_seen``\n（``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票），与实时票面\n不一致的条目只保存、暂不生效。返回值多一个 ``workflow`` 字段列出已生效\n与暂未生效的条目及原因；与已生效结论冲突时返回 409\n``arbitration_item_finalized``。个人任务的返回值不变。",
+        "description": "服务器来源的仲裁保存（R1）：只接受 JSON，合表由后端现取。\n\n请求体 ``{stage, resolutions, server_source: true}``；缺少服务器来源标记\n或形状不符一律 400。合表从任务目录内的个人库只读重建，客户端无法替换\n合并输入（防伪造）。\n\n团队任务：保存的裁决同时在团队流程里生效。请求可带 ``votes_seen``\n（``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票；每一票也可以写成\n``{decision, reason}```），与实时票面不一致的条目只保存、暂不生效。返回值\n多一个 ``workflow`` 字段列出已生效与暂未生效的条目及原因；与已生效结论\n冲突时返回 409 ``arbitration_item_finalized``。个人任务的返回值不变。",
         "operationId": "save_server_sourced_screening_arbitration_api_tasks__task_id__screening_arbitrations_server_save_post",
         "parameters": [
           {

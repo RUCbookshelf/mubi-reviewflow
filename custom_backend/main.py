@@ -6642,10 +6642,10 @@ async def save_server_sourced_screening_arbitration(
     合并输入（防伪造）。
 
     团队任务：保存的裁决同时在团队流程里生效。请求可带 ``votes_seen``
-    （``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票），与实时票面
-    不一致的条目只保存、暂不生效。返回值多一个 ``workflow`` 字段列出已生效
-    与暂未生效的条目及原因；与已生效结论冲突时返回 409
-    ``arbitration_item_finalized``。个人任务的返回值不变。
+    （``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票；每一票也可以写成
+    ``{decision, reason}```），与实时票面不一致的条目只保存、暂不生效。返回值
+    多一个 ``workflow`` 字段列出已生效与暂未生效的条目及原因；与已生效结论
+    冲突时返回 409 ``arbitration_item_finalized``。个人任务的返回值不变。
     """
     if not _server_mode():
         raise _bad("团队协作仅在服务器模式下开放。", 404)

@@ -8479,10 +8479,10 @@ function mergeWorkflowHint(workflow) {
   const reasons = Object.values(workflow?.pending || {});
   if (!reasons.length) return '';
   const changed = reasons.filter(reason => reason === 'votes_changed').length;
-  const hint = changed
-    ? RFServerMessage('team.arbitration_merge_votes_changed', {n: changed})
-    : RFServerMessage('team.arbitration_seal_pending', {n: reasons.length});
-  return hint ? ' ' + hint : '';
+  const hints = [];
+  if (changed) hints.push(RFServerMessage('team.arbitration_merge_votes_changed', {n: changed}));
+  if (reasons.length > changed) hints.push(RFServerMessage('team.arbitration_seal_pending', {n: reasons.length - changed}));
+  return hints.filter(Boolean).map(hint => ' ' + hint).join('');
 }
 $('#mergeStage').addEventListener('change', () => {
   S.merge = null;
@@ -10918,7 +10918,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261207-not-retrieved-reason"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>

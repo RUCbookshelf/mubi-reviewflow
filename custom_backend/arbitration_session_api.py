@@ -1350,15 +1350,23 @@ def _role_state_ro(store, task_id: str):
 def _page_votes_differ(page_votes, opinions, required) -> bool:
     """页面看到的票面与写窗口内读到的票面是否不一致（同 votes_changed 口径）。
 
-    两边的筛选员都换成库文件名再比。页面只带了结论时（合并仲裁页的服务器
-    保存，``reason`` 为 None）只比结论。
+    只比必需筛选成员：团队流程只以他们的票为准，名册以外的人留下的票不在
+    窗口的读取范围内，也不影响签核（否则那些票会被当成“票被删了”，条目
+    永远生效不了）。两边的筛选员都换成库文件名再比。页面只带了结论时
+    （合并仲裁页的服务器保存，``reason`` 为 None）只比结论。
     """
     if not page_votes:
         return False
-    shown = [{"name": tasks_mod.slugify_screener(str(vote.get("name"))),
-              "decision": str(vote.get("decision") or ""),
-              "reason": None if vote.get("reason") is None else str(vote.get("reason"))}
-             for vote in page_votes if isinstance(vote, Mapping)]
+    roster = {tasks_mod.slugify_screener(str(name)) for name in required.values()}
+    shown = []
+    for vote in page_votes:
+        if not isinstance(vote, Mapping):
+            continue
+        name = tasks_mod.slugify_screener(str(vote.get("name")))
+        if name in roster:
+            shown.append({"name": name,
+                          "decision": str(vote.get("decision") or ""),
+                          "reason": None if vote.get("reason") is None else str(vote.get("reason"))})
     live = []
     for uid, name in required.items():
         entry = opinions.get(uid)
@@ -1374,6 +1382,32 @@ def _page_votes_differ(page_votes, opinions, required) -> bool:
     return session_mod.votes_changed(shown, live)
 
 
+def _keys_outside_the_workflow(runtime, info, user, stage: str, keys) -> set[str]:
+    """团队流程不跟踪的条目：重复记录、题录待复核、已不在任务里的记录。
+
+    这些条目的裁决不可能在流程里生效，而写窗口遇到它们会整批拒绝，所以
+    进窗口之前先排除。读不到时按“没有这样的条目”处理，由写窗口照常把关。
+    """
+    try:
+        view = runtime.keyed_work_items(
+            info.task_id, dict(user), _TEAM_OPERATION_STAGE[stage], keys)
+    except Exception:  # noqa: BLE001 - 读不到就不排除
+        return set()
+    errors = view.get("item_errors") if isinstance(view, Mapping) else None
+    return {str(key) for key, error in (errors or {}).items()
+            if isinstance(error, Mapping) and error.get("reason") == "key_not_in_domain"}
+
+
+def _not_ready_reasons(exc: Exception) -> dict[str, str] | None:
+    """提交窗口“部分条目不再就绪”拒绝里的逐条原因；不是这种拒绝时为 None。"""
+    detail = getattr(exc, "detail", None)
+    if not (isinstance(detail, Mapping)
+            and detail.get("error_code") == "team_arbitration_key_not_ready"):
+        return None
+    reasons = detail.get("params", {}).get("reasons")
+    return dict(reasons) if isinstance(reasons, Mapping) else {}
+
+
 def run_team_arbitration_seal(
     runtime, info, user, *, stage: str, decisions: Mapping[str, tuple[str, str]],
     page_votes: Mapping[str, Any] | None, request_id: str, request_sha256: str,
@@ -1385,18 +1419,27 @@ def run_team_arbitration_seal(
     看到的票面（``page_votes``）与窗口内读到的票面不一致的条目不签。第二个
     窗口由 :func:`run_team_arbitration_finish` 完成。
 
-    返回 ``{"sealed": [...], "pending": {zotero_key: reason}}``；出错原样上抛，
-    由 :func:`seal_page_decisions` 决定是否阻塞归档。
+    返回 ``{"sealed": [...], "pending": {zotero_key: reason}}``。团队流程不
+    跟踪的条目（``not_in_workflow``）和窗口一之后不再可签核的条目（例如被
+    别的裁决员先生效；原因取提交窗口给出的那条）记进 ``pending``，不上抛；
+    :func:`seal_page_decisions` 会再对照生效结论判一次。其它出错原样上抛，
+    由它决定是否阻塞归档。
     """
     from coscreen.team_flow_types import TeamOperation
     from custom_backend.team_flow_commit import _roster_and_required, _usernames
     from custom_backend.team_screening_write import retained_team_write_inputs
 
     user_id = int(user["user_id"])
+    pending: dict[str, str] = {}
+    outside = _keys_outside_the_workflow(runtime, info, user, stage, sorted(decisions))
+    for key in sorted(outside):
+        pending[key] = "not_in_workflow"
+    decisions = {key: value for key, value in decisions.items() if key not in outside}
+    if not decisions:
+        return {"sealed": [], "pending": pending}
     # 与单条裁决同一做法：建表在窗口之外（幂等）。
     session_mod.prepare_team_session_storage(str(_store_path_of(info)))
     versions: dict[str, str] = {}
-    pending: dict[str, str] = {}
     sealable: list[str] = []
     with retained_team_write_inputs(
             runtime, info, dict(user), target_kind="collab",
@@ -1440,10 +1483,20 @@ def run_team_arbitration_seal(
                     expected_key_version=current[key])["key_version"]
     if not sealable:
         return {"sealed": [], "pending": pending}
-    outcome = run_team_arbitration_finish(
-        runtime, info, user, stage=stage, item_keys=sealable,
-        expected_key_versions=versions, request_id=request_id,
-        request_sha256=request_sha256)
+    try:
+        outcome = run_team_arbitration_finish(
+            runtime, info, user, stage=stage, item_keys=sealable,
+            expected_key_versions=versions, request_id=request_id,
+            request_sha256=request_sha256)
+    except Exception as exc:  # noqa: BLE001 - 只接“部分条目不再就绪”，其余上抛
+        reasons = _not_ready_reasons(exc)
+        if reasons is None:
+            raise
+        # 提交是整批全成或全不成：窗口一之后不再可签核的条目（例如被别的
+        # 裁决员先生效）会连累整批，这里逐条记下原因，交给调用方按原因处理。
+        for key in sealable:
+            pending[key] = reasons.get(key, "not_ready")
+        return {"sealed": [], "pending": pending}
     if outcome.get("outcome") != "committed":
         raise _SealOutcomeUnknown("the sealing commit could not be confirmed")
     finished = list(outcome["result"]["finished_keys"])
@@ -1478,8 +1531,9 @@ def _finalized_conflict(keys) -> _TeamArbitrationHttp:
         "该条目的仲裁已生效，不能改判。", params={"zotero_keys": sorted(keys)})
 
 
-#: 就绪检查的结论里不用裁决员再处理的两种：已生效（另有归并），或已不再是冲突。
-_NOT_PENDING = frozenset({"already_final", "no_conflict", "not_conflict"})
+#: 就绪检查的结论里不用裁决员再处理的几种：已生效（另有归并）、已不再是
+#: 冲突、团队流程不跟踪的条目（重复记录、题录待复核、已不在任务里）。
+_NOT_PENDING = frozenset({"already_final", "no_conflict", "not_conflict", "not_in_workflow"})
 
 
 def seal_page_decisions(runtime, info, user, *, stage: str, store, decided, sealed,
@@ -1541,28 +1595,37 @@ def seal_page_decisions(runtime, info, user, *, stage: str, store, decided, seal
             runtime, info, user, stage=stage, decisions=to_seal,
             page_votes={key: (page_votes or {}).get(key) for key in to_seal},
             request_id=request_id, request_sha256=request_sha256)
-        # 读完成见证到进窗口之间，别的裁决员可能刚好把同一条目生效了。
-        effective = (_sealed_items_ro(store, stage)
-                     if "already_final" in result["pending"].values() else {})
     except Exception as exc:  # noqa: BLE001 - 补签出错不阻塞归档
         report["error"] = _seal_error_code(exc)
         report["pending"] = {key: "not_sealed" for key in sorted(to_seal)}
         logger.warning(
             "page arbitration sealing deferred: task=%s stage=%s actor=%s items=%s: %r",
             info.task_id, stage, user_id, sorted(to_seal), exc)
-        return report
-    finalized_elsewhere = [key for key, reason in result["pending"].items()
-                           if reason == "already_final"]
-    clash = [key for key in finalized_elsewhere
-             if (effective.get(key) or {}).get("decision") != to_seal[key][0]]
+    else:
+        # 已被别人生效的、已不再是冲突的、团队流程不跟踪的条目，都不用裁决员再处理。
+        report["pending"] = {key: reason for key, reason in result["pending"].items()
+                             if reason not in _NOT_PENDING}
+        report["sealed"] = sorted(report["sealed"] + list(result["sealed"]))
+    _align_with_seals(report, to_seal, store, stage)
+    return report
+
+
+def _align_with_seals(report: dict, to_seal, store, stage: str) -> None:
+    """对照此刻的生效结论收尾。
+
+    读完成见证到提交之间，别的裁决员可能把同一条目生效了；提交窗口对这种
+    条目的拒绝原因并不固定，所以不看原因，直接对照现在的生效结论：结论
+    相同算已生效，结论不同则拒绝归档，不留与流程相反的记录。
+    """
+    effective = _sealed_items_ro(store, stage)
+    elsewhere = [key for key in sorted(to_seal) if key in effective]
+    clash = [key for key in elsewhere
+             if effective[key].get("decision") != to_seal[key][0]]
     if clash:
         raise _finalized_conflict(clash)
-    # 已被别人生效的、以及已不再是冲突的条目，都不用裁决员再处理，不列进 pending。
-    report["pending"] = {key: reason for key, reason in result["pending"].items()
-                         if reason not in _NOT_PENDING}
-    report["sealed"] = sorted(report["sealed"] + list(result["sealed"])
-                              + finalized_elsewhere)
-    return report
+    for key in elsewhere:
+        report["pending"].pop(key, None)
+    report["sealed"] = sorted(set(report["sealed"]) | set(elsewhere))
 
 
 def _workflow_report() -> dict:
@@ -1586,6 +1649,9 @@ def seal_archived_items(runtime, info, user, *, stage, store, sealed, decided,
                        info.task_id, stage, exc)
         report = _workflow_report()
         report["error"] = "seal_failed"
+        # 读不到归档记录，分不出哪些已经归档：把还没生效的已裁决条目都列为
+        # 待处理，页脚才会提示（宁多勿漏）。
+        report["pending"] = {key: "not_sealed" for key in sorted(decided) if key not in sealed}
         return report
     to_seal = {key: (item["decision"], item["reason"])
                for key, item in decided.items()
@@ -1621,9 +1687,11 @@ def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions
                            votes_seen=None):
     """合并仲裁页保存时的补签；调用方先补签、后写这一页自己的记录。
 
-    ``votes_seen`` 是页面渲染每一条时看到的票面
-    ``{zotero_key: {筛选员: 结论}}``（服务器来源保存时随请求带上）；没有带
-    时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务返回 None。
+    ``votes_seen`` 是页面渲染每一条时看到的票面，服务器来源保存时随请求
+    带上：``{zotero_key: {筛选员: 结论}}``，每一票也可以写成
+    ``{decision, reason}``（合并仲裁页只显示结论，所以只比结论）。没有带
+    或形状不对时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务返回
+    None。
     """
     team = _page_team(info)
     if team is None:
@@ -1646,13 +1714,19 @@ def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions
     def cell(value) -> str:
         return "" if value is None or value != value else str(value)
 
+    def vote_seen(name, value) -> dict:
+        entry = value if isinstance(value, Mapping) else {"decision": value}
+        reason = entry.get("reason")
+        return {"name": str(name), "decision": cell(entry.get("decision")),
+                "reason": None if reason is None else cell(reason)}
+
     keys = merged["zotero_key"].astype(str)
+    shown_votes = votes_seen if isinstance(votes_seen, Mapping) else {}
     page_votes: dict[str, list] = {}
     for key in decided:
-        shown = (votes_seen or {}).get(key)
+        shown = shown_votes.get(key)
         if isinstance(shown, Mapping):
-            page_votes[key] = [{"name": str(name), "decision": cell(decision), "reason": None}
-                               for name, decision in shown.items()]
+            page_votes[key] = [vote_seen(name, value) for name, value in shown.items()]
             continue
         rows = merged[keys == key]
         if not rows.empty:

@@ -125,9 +125,13 @@ ptm = _p22_load_candidate(
 # sha256(ast.dump(function_node, include_attributes=False).encode("utf-8")).
 # Generate once from that git object, never from the module under test. These
 # structural anchors supplement the independent behavioral expectations below.
+# "outcomes" was re-anchored once, deliberately, when it started to take each
+# reference's effective arbitration row (decision_arbitration_rows) instead of
+# the newest record only; the per-reviewer exports and "decisions" keep the
+# original anchor.
 _P22_BASELINE_FUNCTION_AST_SHA256 = {
     "decisions": "79157ac54bc087a810f2b97adbb02583d59d06dff62394ffb8eedeb0191dcb20",
-    "outcomes": "17113a3f6997e206420d08e8ddd1132cc18677b8bc7f61a7794633f901af3af2",
+    "outcomes": "5ee667084de4c8d41913f2993272b44e2d83e8e336824d502b8144ede66069e1",
 }
 
 from coscreen import db as dbm  # noqa: E402

@@ -140,7 +140,16 @@
     run(session, async () => {
       const body = {stage:session.stage, zotero_key:item.zotero_key, decision};
       if (decision === 'exclude') body.reason = reason;
-      const result = await request(session, '/item', {method:'POST', body});
+      let result;
+      try {
+        result = await request(session, '/item', {method:'POST', body});
+      } catch (error) {
+        /* 条目在裁决期间被别的裁决员生效：重新载入后它已不在自己的队列里。 */
+        if (error.errorCode !== 'arbitration_item_finalized') throw error;
+        await load(session);
+        session.error = error;
+        return;
+      }
       if (!isCurrent(session)) return;
       session.data = result;
       session.reveal = result.reveal;
