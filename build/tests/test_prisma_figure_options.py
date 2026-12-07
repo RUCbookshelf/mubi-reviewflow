@@ -6,7 +6,9 @@ manuscript again. The extended layout is requested with ``layout=extended`` /
 ``figure_layout=extended``; the figure language with ``lang`` / ``figure_lang``
 and falls back to English when it is not available, which the response headers
 say (``X-ReviewFlow-Figure-Language``, ``X-ReviewFlow-Figure-Layout``,
-``X-ReviewFlow-Figure-Language-Fallback``).
+``X-ReviewFlow-Figure-Language-Fallback``). Chinese is available for the
+conversions only on a machine that has a font for it; where there is none the
+downloads and the Word figure are English instead of empty boxes.
 
 ``fixtures/prisma-flow/`` holds golden files made with the manuscript builder of
 commit a926bd8, before the extended layout existed: ``cases.json`` lists the
@@ -30,6 +32,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from pathlib import Path
+from unittest import mock
 
 from coscreen import manuscript_builder as mb
 
@@ -47,6 +50,10 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import figure_exports  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
+
+#: Chinese is drawn in the conversions only where the machine has a font for it.
+CHINESE_DRAWABLE = mb.figure_language_drawable("zh-CN")
+NO_CHINESE_FONT = "no font with Chinese characters on this machine"
 
 
 def tearDownModule():
@@ -161,25 +168,59 @@ class ExtendedDispatchTests(unittest.TestCase):
 class FigureLanguageTests(unittest.TestCase):
     """``resolve_figure_language``: requested tag -> (language, fell back)."""
 
+    NOT_DRAWN = mock.patch.object(mb, "figure_language_drawable", return_value=False)
+
     def test_resolution_table(self):
-        for requested, expected in (
-                (None, ("en", False)), ("", ("en", False)),
-                ("en", ("en", False)), ("EN", ("en", False)), ("en-GB", ("en", False)),
-                ("en_US", ("en", False)), ("zh", ("zh-CN", False)), ("zh-cn", ("zh-CN", False)),
-                ("ZH_cn", ("zh-CN", False)), ("zh-Hans", ("zh-CN", False)),
-                ("zh-SG", ("zh-CN", False)), ("zh-TW", ("zh-CN", False)),
-                ("zh-Hant", ("zh-CN", False)), ("zh-HK", ("zh-CN", False)),
-                ("zh-MO", ("zh-CN", False)),
-                ("fr", ("en", True)), ("ar", ("en", True)), ("ja", ("en", True)),
-                ("de-DE", ("en", True)), ("zh-Hant-TW", ("en", True)), ("english", ("en", True))):
-            with self.subTest(requested=requested):
-                self.assertEqual(expected, mb.resolve_figure_language(requested))
+        # Where the machine can draw Chinese; the other case is below.
+        with mock.patch.object(mb, "figure_language_drawable", return_value=True):
+            for requested, expected in (
+                    (None, ("en", False)), ("", ("en", False)),
+                    ("en", ("en", False)), ("EN", ("en", False)), ("en-GB", ("en", False)),
+                    ("en_US", ("en", False)), ("zh", ("zh-CN", False)), ("zh-cn", ("zh-CN", False)),
+                    ("ZH_cn", ("zh-CN", False)), ("zh-Hans", ("zh-CN", False)),
+                    ("zh-SG", ("zh-CN", False)), ("zh-TW", ("zh-CN", False)),
+                    ("zh-Hant", ("zh-CN", False)), ("zh-HK", ("zh-CN", False)),
+                    ("zh-MO", ("zh-CN", False)),
+                    ("fr", ("en", True)), ("ar", ("en", True)), ("ja", ("en", True)),
+                    ("de-DE", ("en", True)), ("zh-Hant-TW", ("en", True)), ("english", ("en", True))):
+                with self.subTest(requested=requested):
+                    self.assertEqual(expected, mb.resolve_figure_language(requested))
+
+    def test_chinese_falls_back_where_the_machine_cannot_draw_it(self):
+        with self.NOT_DRAWN:
+            for requested in ("zh", "zh-CN", "zh_TW"):
+                with self.subTest(requested=requested):
+                    self.assertEqual(("en", True), mb.resolve_figure_language(requested))
+                    # The browser draws the SVG with its own fonts.
+                    self.assertEqual(("zh-CN", False),
+                                     mb.resolve_figure_language(requested, shown_by_browser=True))
+            for requested in (None, "", "en", "fr"):
+                with self.subTest(requested=requested):
+                    self.assertEqual(mb.resolve_figure_language(requested, shown_by_browser=True),
+                                     mb.resolve_figure_language(requested))
+
+    def test_drawability_is_asked_with_every_character_of_the_language(self):
+        from coscreen import svg_render
+        characters = "".join(sorted({char for label in mb._PRISMA_FLOW_LABELS["zh-CN"].values()
+                                     for char in label if ord(char) > 127}))
+        self.assertGreater(len(characters), 100)
+        with mock.patch.object(svg_render, "text_can_be_drawn",
+                               side_effect=[False, True]) as asked:
+            self.assertFalse(mb.figure_language_drawable("zh-CN"))
+            self.assertTrue(mb.figure_language_drawable("zh-CN"))
+        self.assertEqual([(characters,), (characters,)],
+                         [call.args for call in asked.call_args_list])
+        with mock.patch.object(svg_render, "text_can_be_drawn", return_value=True) as asked:
+            self.assertTrue(mb.figure_language_drawable("en"))
+        self.assertNotIn("研", asked.call_args.args[0])
 
     def test_resolved_languages_are_the_only_ones_the_builder_draws(self):
         self.assertEqual({"en", "zh-CN"}, set(mb._PRISMA_FLOW_LABELS))
-        for requested in (None, "", "en", "zh_TW", "fr"):
-            language, _ = mb.resolve_figure_language(requested)
-            self.assertIn(language, mb._PRISMA_FLOW_LABELS)
+        for drawable in (True, False):
+            for requested in (None, "", "en", "zh_TW", "fr"):
+                with mock.patch.object(mb, "figure_language_drawable", return_value=drawable):
+                    language, _ = mb.resolve_figure_language(requested)
+                self.assertIn(language, mb._PRISMA_FLOW_LABELS, (drawable, requested))
 
 
 class CompactChineseTests(unittest.TestCase):
@@ -295,9 +336,17 @@ class ManuscriptBuilderTests(unittest.TestCase):
     def test_extended_layout_and_language_come_from_the_data(self):
         figure = self.figure({"prisma_cells": self.CELLS, "figure_layout": "extended"})
         self.assertIn("Reports assessed for eligibility", figure["svg"])
-        chinese = self.figure({"prisma_cells": self.CELLS, "figure_lang": "zh-CN"})
+        with mock.patch.object(mb, "figure_language_drawable", return_value=True):
+            chinese = self.figure({"prisma_cells": self.CELLS, "figure_lang": "zh-CN"})
         self.assertIn("PRISMA 2020 研究筛选流程图", chinese["svg"])
         self.assertIn("第二阶段评估的报告", chinese["svg"])
+
+    def test_chinese_falls_back_to_english_where_the_machine_cannot_draw_it(self):
+        with mock.patch.object(mb, "figure_language_drawable", return_value=False):
+            figure = self.figure({"prisma_cells": self.CELLS, "figure_lang": "zh-CN",
+                                  "figure_layout": "extended"})
+        self.assertEqual(self.figure({"prisma_cells": self.CELLS, "figure_layout": "extended"}),
+                         figure, "the figure a Word export can draw, not one with empty boxes")
 
     def test_unknown_layout_is_a_manuscript_error(self):
         with self.assertRaises(mb.ManuscriptError):
@@ -565,6 +614,7 @@ class FigureRouteTests(SyntheticTask):
                 self.assertEqual("true", extended.headers.get(self.FALLBACK))
                 self.assertEqual("en", extended.headers.get(self.LANGUAGE))
 
+    @unittest.skipUnless(CHINESE_DRAWABLE, NO_CHINESE_FONT)
     def test_png_and_pdf_convert_for_both_layouts_and_languages(self):
         from PIL import Image
         for layout in ("compact", "extended"):
@@ -585,6 +635,25 @@ class FigureRouteTests(SyntheticTask):
                     self.assertIn(title, text)
                     self.assertIn("n = 4" if layout == "extended" else "n = 3", text)
                     self.assertNotIn("review_status", text)
+
+    def test_downloads_fall_back_to_english_where_chinese_cannot_be_drawn(self):
+        """The browser draws the SVG itself; the PNG and PDF are drawn here."""
+        with mock.patch.object(mb, "figure_language_drawable", return_value=False):
+            for layout in ("compact", "extended"):
+                with self.subTest(layout=layout):
+                    svg = self.figure(layout=layout, lang="zh-CN")
+                    self.assertEqual({self.LANGUAGE: "zh-CN", self.LAYOUT: layout,
+                                      self.FALLBACK: None}, self.option_headers(svg))
+                    self.assertEqual("PRISMA 2020 研究筛选流程图", texts_of(self.plain(svg))[0])
+                    for format in ("png", "pdf"):
+                        download = self.figure(format, layout=layout, lang="zh-CN")
+                        self.assertEqual({self.LANGUAGE: "en", self.LAYOUT: layout,
+                                          self.FALLBACK: "true"}, self.option_headers(download),
+                                         format)
+                    pdf = self.figure("pdf", layout=layout, lang="zh-CN").content
+                    self.assertIn("PRISMA 2020 study flow", pdf_text(pdf))
+                    png = self.figure("png", layout=layout, lang="zh-CN").content
+                    self.assertTrue(same_picture(png, self.figure("png", layout=layout).content))
 
     def test_png_and_pdf_convert_the_plain_svg(self):
         """The converters receive the SVG without the metadata element."""
@@ -736,6 +805,7 @@ class ManuscriptOptionTests(SyntheticTask):
         self.assertTrue(same_picture(images[0], mb.svg_to_png(svg)))
         self.assertFalse(same_picture(images[0], mb.svg_to_png(self.expected_svg())))
 
+    @unittest.skipUnless(CHINESE_DRAWABLE, NO_CHINESE_FONT)
     def test_chinese_figure_in_an_english_manuscript(self):
         preview = self.preview(figure_lang="zh-CN")
         texts = texts_of(self.preview_svg(preview))
@@ -751,6 +821,17 @@ class ManuscriptOptionTests(SyntheticTask):
         images = docx_images(docx.content)
         self.assertTrue(same_picture(images[0], mb.svg_to_png(self.expected_svg(
             layout="extended", lang="zh-CN"))))
+
+    def test_chinese_figure_falls_back_to_english_where_it_cannot_be_drawn(self):
+        with mock.patch.object(mb, "figure_language_drawable", return_value=False):
+            preview = self.preview(figure_lang="zh-CN", figure_layout="extended")
+            self.assertEqual("PRISMA 2020 study flow", texts_of(self.preview_svg(preview))[0])
+            docx = self.generate(figure_lang="zh-CN", figure_layout="extended")
+        for response in (preview, docx):
+            self.assertEqual({self.LANGUAGE: "en", self.LAYOUT: "extended",
+                              self.FALLBACK: "true"}, self.option_headers(response))
+        images = docx_images(docx.content)
+        self.assertTrue(same_picture(images[0], mb.svg_to_png(self.expected_svg(layout="extended"))))
 
     def test_unavailable_language_falls_back_to_english_with_a_header(self):
         for entry in (lambda: self.generate(figure_lang="fr"),

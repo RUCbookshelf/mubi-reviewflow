@@ -6,6 +6,13 @@ Windows (the family ``DejaVu Sans, Arial, sans-serif`` resolved to Arial).
 ``with_figure_font`` names a Chinese font first for such figures only; figures
 without such text are converted unchanged, so their output does not depend on
 the fonts installed on the machine.
+
+Linux and macOS convert with Cairo, which uses the first family of the list
+only and does not fall back per glyph either: the same figures were drawn
+with empty boxes there. ``with_installed_family`` names an installed family
+that has those characters first; :func:`text_can_be_drawn` tells whether the
+machine has one, so that a figure language can fall back to English where it
+has not.
 """
 from __future__ import annotations
 
@@ -13,6 +20,7 @@ import io
 import os
 import re
 import sys
+from functools import lru_cache
 
 #: svglib takes the first word of a font family that it knows, so the family of
 #: the figure font has to be a single word.
@@ -25,6 +33,16 @@ SYSTEM_FONTS = (
     ("Deng.ttf", "Dengb.ttf"),
     ("msyh.ttc", "msyhbd.ttc"),
     ("simhei.ttf", None),
+)
+#: Families with the characters of Chinese, Japanese and Korean text that are
+#: common on Linux and macOS, best first. The Cairo conversion tries them in
+#: this order and takes the first one that is installed and has every
+#: character of the figure.
+INSTALLED_CJK_FAMILIES = (
+    "Noto Sans CJK SC", "Source Han Sans SC", "Source Han Sans CN", "Noto Sans SC",
+    "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback",
+    "PingFang SC", "Hiragino Sans GB", "STHeiti", "Heiti SC", "Songti SC",
+    "Arial Unicode MS", "Noto Serif CJK SC",
 )
 _CJK = re.compile(
     "[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef"
@@ -106,10 +124,65 @@ def with_figure_font(svg: bytes) -> bytes:
     return svg.replace(_MINUS.encode(), b"-") if _font_lacks_minus else svg
 
 
+@lru_cache(maxsize=64)
+def _family_draws(family: str, characters: str) -> bool:
+    """Whether the Cairo conversion draws every one of these characters with
+    this family, in both weights. A character the family lacks gives the
+    empty glyph, which is drawn as a box."""
+    try:
+        import cairocffi as cairo
+        for weight in (cairo.FONT_WEIGHT_NORMAL, cairo.FONT_WEIGHT_BOLD):
+            face = cairo.ToyFontFace(family, cairo.FONT_SLANT_NORMAL, weight)
+            scaled = cairo.ScaledFont(face, cairo.Matrix(), cairo.Matrix(),
+                                      cairo.FontOptions())
+            glyphs = scaled.text_to_glyphs(0.0, 0.0, characters.encode("utf-8"), False)
+            if any(glyph[0] == 0 for glyph in glyphs):
+                return False
+    except Exception:  # noqa: BLE001 - the font engine cannot be asked means no
+        return False
+    return True
+
+
+def installed_figure_family(svg: bytes) -> str | None:
+    """The first installed family that has every character of this figure, or
+    None when the figure has no Chinese, Japanese or Korean text or the
+    machine has no such family."""
+    text = svg.decode("utf-8", errors="ignore")
+    if not has_cjk(text):
+        return None
+    characters = "".join(sorted({char for char in text if ord(char) > 127}))
+    return next((family for family in INSTALLED_CJK_FAMILIES
+                 if _family_draws(family, characters)), None)
+
+
+def with_installed_family(svg: bytes) -> bytes:
+    """Put an installed family with the figure's Chinese, Japanese or Korean
+    characters first, for the conversion that takes the first family only.
+
+    Figures without such text, and figures for which no such family is
+    installed, are returned byte for byte.
+    """
+    family = installed_figure_family(svg)
+    if family is None:
+        return svg
+    return svg.replace(b'font-family="', f'font-family="{family}, '.encode())
+
+
+def text_can_be_drawn(text: str) -> bool:
+    """Whether the PNG and PDF conversions on this machine keep every character
+    of this text. False means a figure with it would lose characters, so its
+    language has to fall back to English."""
+    if not has_cjk(text):
+        return True
+    if sys.platform == "win32":
+        return figure_font_source() is not None
+    return installed_figure_family(text.encode("utf-8")) is not None
+
+
 def svg_to_png(svg: bytes, output_width: int) -> bytes:
     if sys.platform != 'win32':
         import cairosvg
-        return cairosvg.svg2png(bytestring=svg, output_width=output_width)
+        return cairosvg.svg2png(bytestring=with_installed_family(svg), output_width=output_width)
     from svglib.svglib import svg2rlg
     from reportlab.graphics import renderPM
     drawing = svg2rlg(io.BytesIO(with_figure_font(svg)))

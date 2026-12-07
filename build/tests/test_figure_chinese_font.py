@@ -1,9 +1,10 @@
-"""Figures with Chinese, Japanese or Korean text keep their characters on Windows.
+"""Figures with Chinese, Japanese or Korean text keep their characters.
 
-svglib draws a run of text in one font and does not fall back per glyph, so
-such figures lost these characters in PNG and PDF downloads and in Word
-exports. A Chinese font is named first for these figures only; figures without
-such text are converted exactly as before.
+svglib (Windows) and Cairo (Linux, macOS) each draw a run of text in one
+font and do not fall back per glyph, so such figures lost these characters in
+PNG and PDF downloads and in Word exports: on Windows entirely, on the other
+systems as empty boxes. A font with these characters is named first for these
+figures only; figures without such text are converted exactly as before.
 """
 from __future__ import annotations
 
@@ -34,6 +35,17 @@ def ink(png: bytes) -> int:
     """Number of dark pixels: 0 when nothing was drawn."""
     from PIL import Image
     return sum(1 for value in Image.open(io.BytesIO(png)).convert("L").tobytes() if value < 200)
+
+
+def changed_pixels(left: bytes, right: bytes) -> int:
+    """How many pixels two transparent PNGs differ in, each laid on white paper."""
+    from PIL import Image, ImageChops
+    pictures = []
+    for png in (left, right):
+        with Image.open(io.BytesIO(png)) as image:
+            paper = Image.new("RGBA", image.size, "white")
+            pictures.append(Image.alpha_composite(paper, image.convert("RGBA")).convert("L"))
+    return sum(1 for value in ImageChops.difference(*pictures).tobytes() if value > 32)
 
 
 class FigureFontSwitchTests(unittest.TestCase):
@@ -219,6 +231,108 @@ class FigureFontRenderingTests(unittest.TestCase):
                 svg_render.svg_to_png(CHINESE, 320)
         self.assertEqual([ASCII, CHINESE.replace(b'font-family="', b'font-family="ReviewFlowCJK, '),
                           ASCII, CHINESE], seen)
+
+
+# ---- Linux and macOS: an installed family comes first -----------------------
+
+INSTALLED = 'font-family="Noto Sans CJK SC, DejaVu Sans, Arial, sans-serif"'
+
+
+class InstalledFamilyTests(unittest.TestCase):
+    """Which family comes first, checked with a stand-in for the font engine."""
+
+    def tearDown(self):
+        svg_render._family_draws.cache_clear()
+
+    def test_figures_without_such_text_are_returned_unchanged(self):
+        with mock.patch.object(svg_render, "_family_draws", return_value=True):
+            self.assertEqual(ASCII, svg_render.with_installed_family(ASCII))
+
+    def test_such_figures_name_the_first_family_that_has_every_character(self):
+        # The first family lacks the pathway separator, the second has all.
+        def draws(family, characters):
+            return family == "Source Han Sans SC" or "·" not in characters
+
+        families = ("Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei")
+        svg = figure("数据库 · 15")
+        with (mock.patch.object(svg_render, "INSTALLED_CJK_FAMILIES", families),
+              mock.patch.object(svg_render, "_family_draws", side_effect=draws) as asked):
+            self.assertEqual(svg.replace(b'font-family="', b'font-family="Source Han Sans SC, '),
+                             svg_render.with_installed_family(svg))
+        self.assertEqual([("Noto Sans CJK SC", "·库据数"),
+                          ("Source Han Sans SC", "·库据数")],
+                         sorted((call.args[0], "".join(sorted(call.args[1])))
+                                for call in asked.call_args_list))
+
+    def test_without_such_a_family_nothing_changes(self):
+        with mock.patch.object(svg_render, "_family_draws", return_value=False):
+            self.assertEqual(CHINESE, svg_render.with_installed_family(CHINESE))
+            self.assertIsNone(svg_render.installed_figure_family(CHINESE))
+
+    def test_the_font_engine_cannot_be_asked_means_no_family(self):
+        with mock.patch.dict(sys.modules, {"cairocffi": None}):
+            # An import that finds None in sys.modules raises ImportError.
+            self.assertFalse(svg_render._family_draws("Noto Sans CJK SC", "纳入"))
+        svg_render._family_draws.cache_clear()
+
+    def test_text_can_be_drawn_follows_the_family_and_the_platform(self):
+        from types import SimpleNamespace
+        families = SimpleNamespace(family=None)
+        with (mock.patch.object(svg_render, "_family_draws",
+                                side_effect=lambda family, characters: family == families.family),
+              mock.patch.object(svg_render, "figure_font_source", return_value=None) as windows):
+            for platform in ("linux", "darwin"):
+                families.family = None
+                with mock.patch.object(svg_render.sys, "platform", platform):
+                    self.assertFalse(svg_render.text_can_be_drawn("纳入的研究"), platform)
+                    families.family = "Noto Sans CJK SC"
+                    self.assertTrue(svg_render.text_can_be_drawn("纳入的研究"), platform)
+            with mock.patch.object(svg_render.sys, "platform", "win32"):
+                self.assertFalse(svg_render.text_can_be_drawn("纳入的研究"))
+                windows.return_value = "system"
+                self.assertTrue(svg_render.text_can_be_drawn("纳入的研究"))
+        for text in ("Reports sought", "— 3 · 4"):
+            self.assertTrue(svg_render.text_can_be_drawn(text), text)
+
+    def test_png_and_pdf_conversions_receive_the_family_first(self):
+        from custom_backend import figure_exports
+        seen = []
+        fake = SimpleNamespace(
+            svg2png=lambda **kwargs: seen.append(kwargs["bytestring"]) or b"png",
+            svg2pdf=lambda **kwargs: seen.append(kwargs["bytestring"]) or b"%PDF-fake")
+        with (mock.patch.object(svg_render.sys, "platform", "linux"),
+              mock.patch.dict(sys.modules, {"cairosvg": fake}),
+              mock.patch.object(svg_render, "_family_draws", return_value=True)):
+            svg_render.svg_to_png(CHINESE, 320)
+            svg_render.svg_to_png(ASCII, 320)
+            figure_exports._svg_to_pdf(CHINESE.decode("utf-8"))
+            figure_exports._svg_to_pdf(ASCII.decode("utf-8"))
+        self.assertEqual([CHINESE.replace(b'font-family="', b'font-family="Noto Sans CJK SC, '),
+                          ASCII,
+                          CHINESE.replace(b'font-family="', b'font-family="Noto Sans CJK SC, '),
+                          ASCII], seen)
+
+
+@unittest.skipIf(sys.platform == "win32",
+                 "the Cairo conversion is used on Linux and macOS only")
+class InstalledFamilyRenderingTests(unittest.TestCase):
+    def setUp(self):
+        if svg_render.installed_figure_family(CHINESE) is None:
+            self.skipTest("no installed family with Chinese characters on this machine")
+
+    def test_chinese_text_is_drawn_and_kept_in_the_pdf_text(self):
+        from pypdf import PdfReader
+        from custom_backend import figure_exports
+        self.assertGreater(changed_pixels(svg_render.svg_to_png(CHINESE, 320),
+                                          svg_render.svg_to_png(figure(""), 320)), 50)
+        pdf = figure_exports._svg_to_pdf(CHINESE.decode("utf-8"))
+        self.assertIn("纳入的研究", PdfReader(io.BytesIO(pdf)).pages[0].extract_text())
+
+    def test_different_characters_are_drawn_as_different_pictures(self):
+        """Empty boxes look the same whatever the characters are: two strings
+        of equal length would give the same picture."""
+        self.assertGreater(changed_pixels(svg_render.svg_to_png(figure("纳入的研究"), 320),
+                                          svg_render.svg_to_png(figure("去除重复后"), 320)), 50)
 
 
 if __name__ == "__main__":

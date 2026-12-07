@@ -67,6 +67,7 @@ __all__ = [
     "forest_plot_svg",
     "prisma_flow_svg",
     "resolve_figure_language",
+    "figure_language_drawable",
     "svg_to_png",
 ]
 
@@ -628,7 +629,8 @@ PRISMA_FLOW_LAYOUTS = ("compact", "extended")
 #: ``lang`` keyword argument of :func:`prisma_flow_svg`; the figure route takes
 #: it from its ``lang`` query parameter and the manuscript from ``figure_lang``,
 #: both through :func:`resolve_figure_language` (unavailable languages fall
-#: back to English). English keeps the wording the compact figure has always
+#: back to English, and so does Chinese where the machine cannot draw it).
+#: English keeps the wording the compact figure has always
 #: used. The repertoire stays inside ASCII, CJK ideographs, CJK punctuation,
 #: U+2014 (em dash = unknown) and U+00B7 (pathway separator); the typographic
 #: minus U+2212 is deliberately avoided because it has no glyph in CJK fonts
@@ -781,13 +783,30 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
     return _prisma_flow_svg_extended(counts, draft_status, lang)
 
 
-def resolve_figure_language(requested) -> tuple[str, bool]:
-    """用户给的图形语言 → ``(可绘制的语言, 是否回退)``。
+def figure_language_drawable(language: str) -> bool:
+    """这台机器的图形转换能否画出该图形语言的全部文字。
+
+    PNG、PDF 和 Word 里的图由后端转换：Windows 用中文字体文件，Linux 和
+    macOS 用系统里装了的中日韩字体。都没有时汉字会被画成空方框，返回
+    False，调用方据此回退英文。
+    """
+    from coscreen import svg_render
+    characters = "".join(sorted({char for label in _PRISMA_FLOW_LABELS.get(language, {}).values()
+                                 for char in label if ord(char) > 127}))
+    return svg_render.text_can_be_drawn(characters)
+
+
+def resolve_figure_language(requested, shown_by_browser: bool = False) -> tuple[str, bool]:
+    """用户给的图形语言 → ``(实际绘制的语言, 是否回退)``。
 
     ``None`` / 空串 → ``("en", False)``。匹配不分大小写，``_`` 视同 ``-``：
     ``en`` 或 ``en-*`` → 英文；``zh`` / ``zh-cn`` / ``zh-hans`` / ``zh-sg`` /
     ``zh-tw`` / ``zh-hant`` / ``zh-hk`` / ``zh-mo`` → ``"zh-CN"``（目前唯一的
     中文图文案）；其余一律 ``("en", True)``——调用方据此给回退提示，绝不报错。
+
+    中文还要求这台机器画得出来（:func:`figure_language_drawable`）：没有可用的
+    中文字体时同样回退英文。页面上的 SVG 由浏览器绘制、不经后端转换，调用方
+    传 ``shown_by_browser=True`` 时不受此限。
     """
     if requested is None or requested == "":
         return "en", False
@@ -796,7 +815,9 @@ def resolve_figure_language(requested) -> tuple[str, bool]:
         return "en", False
     if tag in ("zh", "zh-cn", "zh-hans", "zh-sg", "zh-tw", "zh-hant",
                "zh-hk", "zh-mo"):
-        return "zh-CN", False
+        if shown_by_browser or figure_language_drawable("zh-CN"):
+            return "zh-CN", False
+        return "en", True
     return "en", True
 
 

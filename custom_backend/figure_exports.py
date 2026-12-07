@@ -9,7 +9,9 @@ Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PN
 * 版式与语言（可选）：``layout`` 缺省 ``compact``（四框图）；``extended`` 为扩展
   版式（逐来源、逐理由行）。``lang`` 是用户显式选的图语言，经
   ``manuscript_builder.resolve_figure_language`` 落到 ``en`` / ``zh-CN``；
-  不可用的语言回退英文、**不报错**。响应头 ``X-ReviewFlow-Figure-Language``
+  不可用的语言回退英文、**不报错**。PNG 和 PDF 由后端转换，机器上没有能画出
+  汉字的字体时中文同样回退英文（SVG 由浏览器绘制，不受影响）。响应头
+  ``X-ReviewFlow-Figure-Language``
   （实际绘制的语言）、``X-ReviewFlow-Figure-Layout``（回显请求）、
   ``X-ReviewFlow-Figure-Language-Fallback: true``（仅回退时）。SVG 响应在
   ``<svg …>`` 起始标签后带一个 ``<metadata id="reviewflow-figure">`` JSON
@@ -29,7 +31,8 @@ Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PN
   指定旧版无权/缺失/不可重现 → 404 / 409 ``snapshot_expired``，绝不回退。
 
 不写库、不联网；PNG/PDF 和稿件共用同一份 SVG。图形转换在 Windows 使用
-svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG。
+svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG（汉字用机器上已安装的
+中日韩字体）。
 """
 from __future__ import annotations
 
@@ -70,7 +73,8 @@ def _svg_to_pdf(svg: str) -> bytes:
         svg_bytes = svg.encode("utf-8")
         if sys.platform != "win32":
             import cairosvg
-            return cairosvg.svg2pdf(bytestring=svg_bytes)
+            from coscreen.svg_render import with_installed_family
+            return cairosvg.svg2pdf(bytestring=with_installed_family(svg_bytes))
 
         from reportlab.graphics import renderPDF
         from svglib.svglib import svg2rlg
@@ -185,8 +189,10 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
             used_snapshot_id = state.get("snapshot_id")
             review_status = state.get("review_status") or "unknown"
         draft = snapshot_id is None and review_status not in (None, "current")
-        # 版式与语言：语言不可用时回退英文（不报错），由响应头如实说明。
-        language, fell_back = manuscript_builder.resolve_figure_language(lang)
+        # 版式与语言：语言不可用时回退英文（不报错），由响应头如实说明。SVG 由
+        # 浏览器绘制；PNG 和 PDF 由后端转换，机器上没有中文字体时中文也回退。
+        language, fell_back = manuscript_builder.resolve_figure_language(
+            lang, shown_by_browser=(format == "svg"))
         svg = manuscript_builder.prisma_flow_svg(
             counts, draft_status=review_status if draft else None,
             lang=language, layout=layout)
