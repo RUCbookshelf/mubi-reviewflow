@@ -27,7 +27,10 @@ real team task (team building transplanted from test_216_team_flow_api_matrix.py
     two windows refuses the archive, so no record contradicts the workflow;
 18. a vote left by a library outside the roster, or a record the workflow does
     not track, does not stop the other items from taking effect;
-19. a failed archive lookup is reported as pending.
+19. a failed archive lookup is reported as pending;
+20. on the merge page a vote the page could not read counts as a change, a
+    vote cast after the page was drawn does not;
+21. a vote that lands between the two windows never gives a seal.
 
 Run: pytest build/tests/test_2_1_7_page_arbitration_effect.py
 """
@@ -880,6 +883,61 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(len(self._records(label)), 1)
         self.assertEqual(self._seals(label), {})
 
+    # ---- 20. votes the merge page could not read -----------------------
+
+    def test_merge_page_treats_an_unreadable_reported_vote_as_a_change(self):
+        label = "mergeunreadable"
+        self._three_member_conflict(label)
+        resolutions = [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}]
+        shown = {"p217a": "include", "p217b": "exclude", "p217c": "exclude"}
+        # After the page was drawn the second member votes the other way: still
+        # a conflict, but not the votes the arbitrator saw.
+        self._set_modes(label, "all")
+        self._vote(label, "p217b", CONFLICT, "include", notes="changed my mind")
+        self._set_modes(label, "paused")
+
+        # The page could not read the vote of the second member.
+        for unreadable in ({"reason": ""}, {"decision": None}, {"decision": ""},
+                           None, 7):
+            with self.subTest(vote=unreadable):
+                saved = self._server_save(
+                    label, resolutions, {CONFLICT: dict(shown, p217b=unreadable)})
+                self.assertEqual(saved.status_code, 201, saved.text)
+                self.assertEqual(saved.json()["workflow"]["sealed"], [])
+                self.assertEqual(saved.json()["workflow"]["pending"],
+                                 {CONFLICT: "votes_changed"})
+        self.assertEqual(self._seals(label), {})
+        self.assertEqual(self._attestations(label), 0)
+        self.assertEqual(self._status(label)[CONFLICT], "awaiting_arbitration")
+
+        # Saved again with the votes the page shows now: the decision takes effect.
+        saved = self._server_save(
+            label, resolutions, {CONFLICT: dict(shown, p217b="include")})
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+
+    def test_merge_page_vote_cast_after_the_page_was_drawn_is_not_a_change(self):
+        label = "mergelate"
+        self._build_team(label, (CONFLICT,), ("p217a", "p217b", "p217c"))
+        self._vote(label, "p217a", CONFLICT, "include")
+        self._vote(label, "p217b", CONFLICT, "exclude")
+        self._set_modes(label, "paused")
+        # The page shows the votes of two members; the third member votes before
+        # the arbitrator saves.
+        self._set_modes(label, "all")
+        self._vote(label, "p217c", CONFLICT, "exclude", notes=THIRD_NOTE)
+        self._set_modes(label, "paused")
+        shown = {"p217a": "include", "p217b": "exclude", "p217c": ""}
+
+        saved = self._server_save(
+            label, [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}],
+            {CONFLICT: shown})
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+
     # ------------------------------------------------------------------
     # 13. a personal task
     # ------------------------------------------------------------------
@@ -1126,6 +1184,49 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(finished["workflow"],
                          {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
         self.assertEqual(self._attestations(label), 1, "one sealing, not two")
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+
+    # ---- 21. a vote lands between the two windows -----------------------
+
+    def test_vote_changed_between_the_two_windows_is_never_sealed(self):
+        label = "betweenwindows"
+        self._three_member_conflict(label)
+        self._open(label)
+        self._decide(label, CONFLICT, "include")
+        from custom_backend import arbitration_session_api as api
+        real_finish = api.run_team_arbitration_finish
+        landed = []
+
+        def vote_lands_between_the_windows(*args, **kwargs):
+            if not landed:
+                # The first window has closed and the second is not open yet.
+                landed.append(True)
+                self._set_modes(label, "all")
+                self._vote(label, "p217b", CONFLICT, "exclude", reason=REASON)
+                self._set_modes(label, "paused")
+            return real_finish(*args, **kwargs)
+
+        with mock.patch.object(api, "run_team_arbitration_finish",
+                               side_effect=vote_lands_between_the_windows):
+            finished = self._finish(label).json()
+        self.assertTrue(landed)
+        self.assertEqual(finished["status"], "completed", "the archive is not blocked")
+        self.assertEqual(finished["workflow"]["sealed"], [])
+        self.assertEqual(finished["workflow"]["pending"], {CONFLICT: "not_sealed"})
+        self.assertEqual(finished["workflow"]["error"], "arbitration_refresh_required")
+        self.assertEqual(self._shapes(finished["items"]), [(CONFLICT, "decided", None)])
+        self.assertEqual(self._seals(label), {})
+        self.assertEqual(self._attestations(label), 0)
+        self.assertEqual(len(self._records(label)), 1, "the archive only")
+
+        # The archived votes are not the current ones: the item comes back.
+        reopened = self._open(label).json()
+        self.assertEqual(reopened["status"], "open")
+        self.assertEqual(self._shapes(reopened["items"]), [(CONFLICT, "pending", None)])
+        self._decide(label, CONFLICT, "include")
+        self.assertEqual(self._finish(label).json()["workflow"]["sealed"], [CONFLICT])
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+        self.assertEqual(self._attestations(label), 1)
         self.assertEqual(self._status(label)[CONFLICT], "final_include")
 
     # ------------------------------------------------------------------

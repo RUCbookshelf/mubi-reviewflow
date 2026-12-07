@@ -1689,9 +1689,10 @@ def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions
 
     ``votes_seen`` 是页面渲染每一条时看到的票面，服务器来源保存时随请求
     带上：``{zotero_key: {筛选员: 结论}}``，每一票也可以写成
-    ``{decision, reason}``（合并仲裁页只显示结论，所以只比结论）。没有带
-    或形状不对时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务返回
-    None。
+    ``{decision, reason}``（合并仲裁页只显示结论，所以只比结论）。空字符串
+    表示页面画出时这位筛选员还没有票；读不出结论的一票按“票面变了”处理。
+    没有带或形状不对时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务
+    返回 None。
     """
     team = _page_team(info)
     if team is None:
@@ -1714,11 +1715,20 @@ def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions
     def cell(value) -> str:
         return "" if value is None or value != value else str(value)
 
+    # 空字符串是“页面画出时这位筛选员还没有票”，不算变化。读不出结论的一票
+    # （对象里没有可用的 decision，或值不是字符串）则带着下面这段文字参加比较：
+    # 实时票不可能是这个值，这一条只会被判成“票面变了”，不会悄悄退出比较。
+    unreadable = "\x00"
+
     def vote_seen(name, value) -> dict:
-        entry = value if isinstance(value, Mapping) else {"decision": value}
-        reason = entry.get("reason")
-        return {"name": str(name), "decision": cell(entry.get("decision")),
-                "reason": None if reason is None else cell(reason)}
+        if isinstance(value, Mapping):
+            decision = cell(value.get("decision")) or unreadable
+            reason = value.get("reason")
+            return {"name": str(name), "decision": decision,
+                    "reason": None if reason is None else cell(reason)}
+        if isinstance(value, str):
+            return {"name": str(name), "decision": value, "reason": None}
+        return {"name": str(name), "decision": unreadable, "reason": None}
 
     keys = merged["zotero_key"].astype(str)
     shown_votes = votes_seen if isinstance(votes_seen, Mapping) else {}
