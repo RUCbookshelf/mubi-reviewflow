@@ -155,7 +155,7 @@ def register_arbitration_session_routes(
         """
         info, store = _context(task_id, user)
         try:
-            team = _page_team(info)
+            team = _page_team(app, info)
             sealed = _sealed_items_ro(store, stage) if team else None
             payload = session_mod.open_session(
                 store,
@@ -192,7 +192,7 @@ def register_arbitration_session_routes(
         """裁决单条冲突；成功后才返回该条的 reveal（先判后示）。"""
         info, store = _context(task_id, user)
         try:
-            team = _page_team(info)
+            team = _page_team(app, info)
             if team is not None and body.zotero_key in _sealed_items_ro(store, body.stage):
                 raise session_mod.ArbitrationSessionItemFinalized("该条目的仲裁已生效，不能改判。")
             return session_mod.decide(
@@ -245,7 +245,7 @@ def register_arbitration_session_routes(
         """
         info, store = _context(task_id, user)
         try:
-            team = _page_team(info)
+            team = _page_team(app, info)
             sealed = _sealed_items_ro(store, body.stage) if team else None
             stored = (session_mod.decided_items(
                 store, task_id=info.task_id, stage=body.stage,
@@ -1288,22 +1288,22 @@ def run_team_arbitration_finish(
 #   会话里等下次续做，不会出现“签了一半”的条目。
 # - 补签出错不阻塞归档/保存：错误进 ``workflow.error``，下次打开裁决页重试；
 #   只有“条目已被别人生效且结论不同”上抛 409。
-# - 团队依赖由 ``register_team_arbitration_routes`` 注入（legacy 路由注册时
-#   拿不到它们，与 ``_STORE_PATH_RESOLVER`` 同一做法）。
-
-_TEAM_PAGE_DEPENDENCIES: dict = {}
+# - 团队依赖（是否团队任务、流程运行时）跟着 app 实例走，存在
+#   ``app.state.team_arbitration_page``，由 ``register_team_arbitration_routes``
+#   写入（legacy 路由注册时拿不到它们）。不放模块级全局：同一进程里再加载
+#   一份后端时，全局会被后加载的那份覆盖，先加载的 app 就用到了别人的函数。
 
 
 class _SealOutcomeUnknown(RuntimeError):
     """补签的提交窗口返回 unknown：按“尚未生效、下次重试”处理。"""
 
 
-def _page_team(info):
-    """团队任务返回页面补签要用的依赖；个人任务（或未注册 team 路由）为 None。"""
-    is_team_task = _TEAM_PAGE_DEPENDENCIES.get("is_team_task")
-    if is_team_task is None or not is_team_task(info):
+def _page_team(app, info):
+    """团队任务返回这个 app 的页面补签依赖；个人任务（或未注册 team 路由）为 None。"""
+    team = getattr(app.state, "team_arbitration_page", None)
+    if team is None or not team["is_team_task"](info):
         return None
-    return _TEAM_PAGE_DEPENDENCIES
+    return team
 
 
 def _sealed_items_ro(store, stage: str) -> dict[str, dict[str, str]]:
@@ -1512,12 +1512,9 @@ def _seal_error_code(exc: Exception) -> str:
         return "team_flow_unknown_outcome"
     detail = getattr(exc, "detail", None)
     if not (isinstance(detail, Mapping) and detail.get("error_code")):
-        fallback = _TEAM_PAGE_DEPENDENCIES.get("bad") or (
-            lambda message, status=503: HTTPException(status, str(message)))
         try:
             mapped = _team_http_for(
-                exc, _TEAM_PAGE_DEPENDENCIES.get("unavailable_message") or str(exc),
-                fallback)
+                exc, str(exc), lambda message, status=503: HTTPException(status, str(message)))
         except Exception:  # noqa: BLE001 - 归类失败也不能阻塞归档
             return "seal_failed"
         detail = getattr(mapped, "detail", None)
@@ -1683,10 +1680,11 @@ def _mark_finalized(payload: dict, keys) -> None:
             item["finalized"] = True
 
 
-def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions,
+def seal_saved_arbitration(app, info, user, *, stage: str, store, merged, resolutions,
                            votes_seen=None):
     """合并仲裁页保存时的补签；调用方先补签、后写这一页自己的记录。
 
+    ``app`` 是处理这次保存的应用实例：补签要用的团队依赖跟着它走。
     ``votes_seen`` 是页面渲染每一条时看到的票面，服务器来源保存时随请求
     带上：``{zotero_key: {筛选员: 结论}}``，每一票也可以写成
     ``{decision, reason}``（合并仲裁页只显示结论，所以只比结论）。空字符串
@@ -1694,7 +1692,7 @@ def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions
     没有带或形状不对时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务
     返回 None。
     """
-    team = _page_team(info)
+    team = _page_team(app, info)
     if team is None:
         return None
     from coscreen.screening_arbitration import (
@@ -1783,11 +1781,11 @@ def register_team_arbitration_routes(
     from custom_backend.workspace_undo_api import member_request_fingerprint
     _STORE_PATH_RESOLVER["collaboration_store"] = collaboration_store
     # 页面会话（legacy 路由）归档时的补签要用这几样依赖；legacy 路由注册在
-    # 先、拿不到它们，所以在这里补上（同 _STORE_PATH_RESOLVER 的做法）。
-    _TEAM_PAGE_DEPENDENCIES.update(
-        is_team_task=is_team_task,
-        runtime_getter=runtime_getter or (lambda _info: app.state.review_workflow),
-        bad=bad, unavailable_message=unavailable_message)
+    # 先、拿不到它们，所以在这里补上。跟着这个 app 走，不放模块级全局：
+    # 同一进程里再加载一份后端时，各用各的（见 _page_team）。
+    app.state.team_arbitration_page = {
+        "is_team_task": is_team_task,
+        "runtime_getter": runtime_getter or (lambda _info: app.state.review_workflow)}
 
     def _context(task_id: str, user: dict):
         info = task_lookup(task_id)

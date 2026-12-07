@@ -6540,7 +6540,7 @@ async def _save_server_sourced_arbitration(
         merged = merge_decision_packages(named)
         # 团队任务：先让这些裁决在团队流程里生效，再写这一页自己的记录。
         workflow = seal_saved_arbitration(
-            info, user, stage=stage, store=store, merged=merged,
+            app, info, user, stage=stage, store=store, merged=merged,
             resolutions=choices, votes_seen=payload.get("votes_seen"))
         saved = append_decision_arbitration(
             store, stage=stage, merged=merged, resolutions=choices,
@@ -6606,7 +6606,7 @@ async def save_screening_arbitration(
         # 团队任务：上传的表就是裁决员看到的表；先让裁决在团队流程里生效，
         # 再写这一页自己的记录。
         workflow = seal_saved_arbitration(
-            _task_or_404(task_id), user, stage=stage, store=store, merged=merged,
+            app, _task_or_404(task_id), user, stage=stage, store=store, merged=merged,
             resolutions=choices)
         saved = append_decision_arbitration(
             store, stage=stage, merged=merged, resolutions=choices,

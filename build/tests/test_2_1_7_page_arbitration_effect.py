@@ -30,7 +30,9 @@ real team task (team building transplanted from test_216_team_flow_api_matrix.py
 19. a failed archive lookup is reported as pending;
 20. on the merge page a vote the page could not read counts as a change, a
     vote cast after the page was drawn does not;
-21. a vote that lands between the two windows never gives a seal.
+21. a vote that lands between the two windows never gives a seal;
+22. a second backend instance registered in the same process does not change
+    how this app seals.
 
 Run: pytest build/tests/test_2_1_7_page_arbitration_effect.py
 """
@@ -47,6 +49,8 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
+
+from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -1299,6 +1303,36 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(self._seals(label), {})
         self.assertEqual(self._open(label).json()["workflow"]["pending"], {},
                          "the next opening seals it")
+
+    # ------------------------------------------------------------------
+    # 22. another backend instance in the same process
+    # ------------------------------------------------------------------
+
+    def test_another_backend_instance_registered_later_is_not_consulted(self):
+        """A test may load the backend a second time; each app keeps its own helpers."""
+        label = "twoapps"
+        self._conflict_team(label)
+        from fastapi import FastAPI
+
+        from custom_backend import arbitration_session_api as api
+
+        def not_this_app(info):
+            raise AssertionError("the other instance was asked about this task")
+
+        # The path resolver it registers is module-level; leave it as it was.
+        with mock.patch.dict(api._STORE_PATH_RESOLVER):
+            api.register_team_arbitration_routes(
+                FastAPI(), lambda: None, lambda task_id: None, lambda info: None,
+                not_this_app, lambda message, status=503: HTTPException(status, message),
+                "unavailable")
+        saved = self._server_save(
+            label, [{"zotero_key": CONFLICT, "decision": "include", "rationale": ""}],
+            {CONFLICT: {"p217a": "include", "p217b": "exclude"}})
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(saved.json()["workflow"]["sealed"], [CONFLICT])
+        self.assertEqual(self._seals(label), {CONFLICT: "include"})
+        self.assertEqual(self._status(label)[CONFLICT], "final_include")
+        self.assertEqual(self._open(label).json()["workflow"]["pending"], {})
 
 
 if __name__ == "__main__":
