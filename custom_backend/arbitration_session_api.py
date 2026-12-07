@@ -142,7 +142,7 @@ def register_arbitration_session_routes(
         stage: Literal["stage1", "stage2"] = "stage1",
         user: dict = Depends(require_user),
     ) -> dict:
-        """打开/恢复逐条裁决会话（队列零泄露；已完成会话冻结返回）。"""
+        """打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。"""
         info, store = _context(task_id, user)
         try:
             return session_mod.open_session(

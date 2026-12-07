@@ -16,6 +16,10 @@
 6. stage2 同口径：读 stage2_decisions、条目带 ``fulltext_available``。
 7. 权限/双盲/503 守卫与 r12/r14 既有端点复用同一函数。
 
+归档不是终点（5b）：归档后又出现新冲突（例如队长开放了新的来源）时，再次加载
+会把会话重新打开——既有裁决原样保留，新冲突以待裁决入队；没有新冲突则保持
+已归档。
+
 运行：pytest build/tests/test_2_1_5_arbitration_session.py
 """
 import json
@@ -475,6 +479,133 @@ class ArbitrationSessionTests(unittest.TestCase):
         self.assertEqual(reopened.json()["snapshot_id"], record["id"])
         self.assertTrue(all(item["status"] == "decided"
                             for item in reopened.json()["items"]))
+
+    # ---- 5b. 归档后又出现新冲突（例如队长开放了新的来源） ----------------
+
+    def _archive_two_conflicts(self) -> dict:
+        """裁决完 K1/K2 两条冲突并归档，返回归档载荷。"""
+        self._seed_three()
+        self.assertEqual(self._open().status_code, 200)
+        self.assertEqual(self._decide("K1", "exclude", reason="主题不符合").status_code, 200)
+        self.assertEqual(self._decide("K2", "include").status_code, 200)
+        finished = self._finish()
+        self.assertEqual(finished.status_code, 200, finished.text)
+        return finished.json()
+
+    def _add_later_article(self, index: int, key: str) -> None:
+        article = Article(zotero_key=key, title=f"Study {key}", journal="Journal Four",
+                          year=2023, doi=f"10.1000/{key.lower()}",
+                          abstract=f"Abstract for {key}")
+        db_mod.upsert_articles(self._screener_db(index), [article], [])
+
+    def test_new_conflicts_after_archive_reopen_the_session_and_keep_decisions(self):
+        first_record = self._archive_two_conflicts()["record"]["id"]
+        # 归档之后才开放筛选的文献：三名成员各自做出决定，K4、K5 都是冲突。
+        later = {0: {"K4": "include", "K5": "include"},
+                 1: {"K4": "exclude", "K5": "include"},
+                 2: {"K4": "include", "K5": "exclude"}}
+        for index, decisions in later.items():
+            for key in decisions:
+                self._add_later_article(index, key)
+                reason = "人群不符" if decisions[key] == "exclude" else ""
+                db_mod.save_decision(self._screener_db(index), key, decisions[key],
+                                     exclusion_reason=reason, notes="")
+
+        reopened = self._open()
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        payload = reopened.json()
+        self.assertEqual(payload["status"], "open")
+        self.assertIsNone(payload["snapshot_id"])
+        self.assertIsNone(payload["completed_at"])
+        self.assertEqual(
+            {item["zotero_key"]: item["status"] for item in payload["items"]},
+            {"K1": "decided", "K2": "decided", "K4": "pending", "K5": "pending"})
+        self.assertEqual((payload["summary"]["total"], payload["summary"]["decided"],
+                          payload["summary"]["remaining"]), (4, 2, 2))
+        self._assert_no_leak(payload)
+        # 既有裁决的理由与揭示原样保留；未裁决的新条目仍先判后示。
+        reveal = self._reveal("K1").json()
+        self.assertEqual((reveal["decision"], reveal["reason"]), ("exclude", "主题不符合"))
+        blocked = self._reveal("K4")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        # 团队进度回到进行中：已完成 2，共 4 条。
+        progress = session_mod.session_progress(self._store_path(), self.task)
+        self.assertEqual(progress[str(self.users[0]["user_id"])]["stage1"],
+                         {"completed": 2, "total": 4, "status": "open",
+                          "updated_at": payload["updated_at"]})
+
+        # 新冲突未裁决完不能归档。
+        incomplete = self._finish()
+        self.assertEqual(incomplete.status_code, 409, incomplete.text)
+        self.assertEqual(incomplete.json()["detail"]["params"]["remaining"], 2)
+        self.assertEqual(self._decide("K4", "include").status_code, 200)
+        self.assertEqual(self._decide("K5", "exclude", reason="设计不符").status_code, 200)
+        finished = self._finish()
+        self.assertEqual(finished.status_code, 200, finished.text)
+        second = finished.json()
+        self.assertEqual(second["status"], "completed")
+        self.assertEqual(second["snapshot_id"], second["record"]["id"])
+        self.assertNotEqual(second["record"]["id"], first_record)
+
+        # 新记录是覆盖全部冲突的完整记录：既有裁决带上，新冲突已裁。
+        rows = {row["zotero_key"]: row for row in second["record"]["records"]}
+        self.assertEqual({key: row["arbitration_status"] for key, row in rows.items()},
+                         {"K1": "adjudicated", "K2": "adjudicated", "K3": "agreed",
+                          "K4": "adjudicated", "K5": "adjudicated"})
+        self.assertEqual((rows["K1"]["final_decision"], rows["K1"]["arbitration_reason"]),
+                         ("exclude", "主题不符合"))
+        self.assertEqual(rows["K5"]["final_decision"], "exclude")
+
+        # 旧记录原样保留，最新记录是完整的那份；会话仍是单例；重复归档幂等。
+        self.assertEqual(self._arbitration_record_count(), 2)
+        self.assertEqual(arbitration_mod.get_decision_arbitration(
+            self._store_path(), first_record)["id"], first_record)
+        self.assertEqual(arbitration_mod.latest_decision_arbitration(
+            self._store_path(), "stage1")["id"], second["record"]["id"])
+        self.assertEqual(self._session_rows(), 1)
+        again = self._finish()
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertTrue(again.json()["already_completed"])
+        self.assertEqual(again.json()["record"]["id"], second["record"]["id"])
+        self.assertEqual(self._arbitration_record_count(), 2)
+
+    def test_archived_session_stays_frozen_without_new_conflicts(self):
+        """归档后既有冲突只是变少、没有新条目：会话保持已归档。"""
+        first = self._archive_two_conflicts()
+        # 一名成员改了 K2 的决定，K2 不再是冲突。
+        self._add_later_article(1, "K4")
+        db_mod.save_decision(self._screener_db(1), "K2", "exclude",
+                             exclusion_reason="人群不符", notes="")
+        db_mod.save_decision(self._screener_db(1), "K4", "include",
+                             exclusion_reason="", notes="")
+
+        reopened = self._open()
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        payload = reopened.json()
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["snapshot_id"], first["record"]["id"])
+        self.assertEqual(
+            {item["zotero_key"]: item["status"] for item in payload["items"]},
+            {"K1": "decided", "K2": "decided"})
+        self.assertEqual(self._arbitration_record_count(), 1)
+
+    def test_locked_library_keeps_archived_session_closed(self):
+        """已归档会话核对新冲突时遇到成员库锁忙：503 重试，会话与记录不变。"""
+        first = self._archive_two_conflicts()
+        with self._exclusive_lock(self._screener_db(2)), mock.patch.object(
+                arbitration_mod, "SCREENER_READ_TIMEOUT", 0.2):
+            response = self._open()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("K1", response.text)
+        self.assertEqual(self._arbitration_record_count(), 1)
+        with closing(sqlite3.connect(self._store_path())) as conn:
+            session = conn.execute(
+                "SELECT status, snapshot_id FROM arbitration_session").fetchone()
+        self.assertEqual(tuple(session), ("completed", first["record"]["id"]))
+        # 锁释放后正常加载，仍是已归档。
+        reopened = self._open()
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(reopened.json()["status"], "completed")
 
     # ---- 6. stage2 同口径 + 连全文 -------------------------------------
 
