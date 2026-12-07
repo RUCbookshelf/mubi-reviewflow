@@ -24,3 +24,7 @@
 
 # Reproduction evidence records are UTF-8/LF and indexed by their byte hashes.
 /build/tests/fixtures/irl2/r-evidence/*.json text eol=lf
+
+# The stored PRISMA figures are compared byte for byte with the figure the
+# builder draws; a checkout that adds carriage returns would fail that comparison.
+/build/tests/fixtures/prisma-flow/*.svg text eol=lf
