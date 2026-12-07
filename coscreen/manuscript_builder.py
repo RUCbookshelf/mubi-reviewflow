@@ -789,6 +789,9 @@ def figure_language_drawable(language: str) -> bool:
     PNG、PDF 和 Word 里的图由后端转换：Windows 用中文字体文件，Linux 和
     macOS 用系统里装了的中日韩字体。都没有时汉字会被画成空方框，返回
     False，调用方据此回退英文。
+
+    这里只看这种语言固定的图文字；转换时 ``svg_render`` 按整张图里实际出现的
+    字符再挑一次字体。图里只有 ASCII 的数和状态词是动态的，所以两者一致。
     """
     from coscreen import svg_render
     characters = "".join(sorted({char for label in _PRISMA_FLOW_LABELS.get(language, {}).values()

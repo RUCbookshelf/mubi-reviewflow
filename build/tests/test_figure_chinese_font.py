@@ -235,9 +235,6 @@ class FigureFontRenderingTests(unittest.TestCase):
 
 # ---- Linux and macOS: an installed family comes first -----------------------
 
-INSTALLED = 'font-family="Noto Sans CJK SC, DejaVu Sans, Arial, sans-serif"'
-
-
 class InstalledFamilyTests(unittest.TestCase):
     """Which family comes first, checked with a stand-in for the font engine."""
 
@@ -321,10 +318,12 @@ class InstalledFamilyRenderingTests(unittest.TestCase):
             self.skipTest("no installed family with Chinese characters on this machine")
 
     def test_chinese_text_is_drawn_and_kept_in_the_pdf_text(self):
+        import cairosvg
         from pypdf import PdfReader
         from custom_backend import figure_exports
-        self.assertGreater(changed_pixels(svg_render.svg_to_png(CHINESE, 320),
-                                          svg_render.svg_to_png(figure(""), 320)), 50)
+        # What the unchanged figure gives: every character as an empty box.
+        unchanged = cairosvg.svg2png(bytestring=CHINESE, output_width=320)
+        self.assertGreater(changed_pixels(svg_render.svg_to_png(CHINESE, 320), unchanged), 50)
         pdf = figure_exports._svg_to_pdf(CHINESE.decode("utf-8"))
         self.assertIn("纳入的研究", PdfReader(io.BytesIO(pdf)).pages[0].extract_text())
 
