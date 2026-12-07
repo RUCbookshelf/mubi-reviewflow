@@ -35274,7 +35274,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/session": {
       "get": {
-        "description": "打开/恢复逐条裁决会话（队列零泄露；已完成会话冻结返回）。",
+        "description": "打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。",
         "operationId": "get_arbitration_session_api_tasks__task_id__screening_arbitrations_session_get",
         "parameters": [
           {

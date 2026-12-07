@@ -20,7 +20,10 @@
    这与既有 ``GET /api/tasks/{id}/fulltext/{key}``（默认读当前用户库）的
    可见性一致，前端据该标记决定是否渲染「打开全文」。
 7. **断点续作** —— ``open_session`` 可重复调用：已裁决条目与理由原样保留，
-   只按当前冲突集刷新元数据与队列；已完成会话冻结返回，绝不重置。
+   只按当前冲突集刷新元数据与队列；已完成会话在冲突集里没有新条目时冻结
+   返回，绝不重置。归档后又出现新冲突（例如队长开放了新的来源）时会话
+   重新打开：既有裁决留在队列里，新冲突以待裁决入队，再次完成时归档成
+   新的完整记录。
 
 存储（挂任务协作库，全部 ``CREATE TABLE IF NOT EXISTS``，幂等；旧版代码
 不读取这两张表，自然忽略）：
@@ -628,8 +631,10 @@ def open_session(
 
     冲突集每次都由 :func:`load_screener_decision_packages` +
     :func:`merge_decision_packages` 从任务目录现取（服务器模式全员决策，
-    503 锁忙口径与双盲守卫由 API 层在调用前执行）。已完成会话直接冻结
-    返回，不重读筛选员库、也不改动任何既有裁决。
+    503 锁忙口径与双盲守卫由 API 层在调用前执行）。已完成会话在冲突集里
+    没有会话之外的条目时冻结返回，不改动任何既有裁决；出现了新冲突
+    （例如归档后队长又开放了新的来源）则重新打开——既有裁决与理由原样
+    保留，新冲突以待裁决入队，下次 :func:`finish` 归档成新的完整记录。
     """
     task = _task_id(task_id)
     stage = _stage(stage)
@@ -640,18 +645,22 @@ def open_session(
     except OSError as exc:
         raise ArbitrationStoreUnavailable("仲裁会话存储目录不可写。") from exc
 
-    with closing(_store_connection(path)) as conn:
-        _ensure_schema(conn)
-        existing = _session_row(conn, task, stage, actor)
-        if existing is not None and existing["status"] == SESSION_COMPLETED:
-            return _session_payload(conn, existing)
-
-    # 冲突集重建：锁忙/IO 故障按 503 上抛，绝不落成缺员冲突集。
+    # 冲突集重建：每次都现取，已归档会话也不例外（否则归档后新出现的冲突
+    # 进不了队列）。锁忙/IO 故障按 503 上抛，绝不落成缺员冲突集。
     named = load_screener_decision_packages(db_files, stage=stage)
     merged = merge_decision_packages(named)
     names = list(named)
     entries = _conflict_items(merged, names)
     keys = [key for key, _ in entries]
+
+    with closing(_store_connection(path)) as conn:
+        _ensure_schema(conn)
+        existing = _session_row(conn, task, stage, actor)
+        if existing is not None and existing["status"] == SESSION_COMPLETED:
+            archived = {row["zotero_key"] for row in _decision_rows(conn, task, stage, actor)}
+            if not set(keys) - archived:
+                return _session_payload(conn, existing)
+
     metadata = _load_article_metadata(db_files, catalog_db, keys)
     fulltext = _load_fulltext_keys(fulltext_db) if stage == "stage2" else set()
     summary = _aggregate_summary(merged, names)
@@ -674,6 +683,16 @@ def open_session(
                     "UPDATE arbitration_session SET summary_json=?, updated_at=? "
                     "WHERE task_id=? AND stage=? AND arbitrator_id=?",
                     (_canonical_json(summary), now, task, stage, actor),
+                )
+            elif set(keys) - {row["zotero_key"]
+                              for row in _decision_rows(conn, task, stage, actor)}:
+                # 已归档会话出现了新冲突：回到进行中。按事务内的队列复核一次，
+                # 并发下刚被另一请求归档的会话不会被误重开。
+                conn.execute(
+                    "UPDATE arbitration_session SET status=?, summary_json=?, "
+                    "snapshot_id=NULL, completed_at=NULL, updated_at=? "
+                    "WHERE task_id=? AND stage=? AND arbitrator_id=?",
+                    (SESSION_OPEN, _canonical_json(summary), now, task, stage, actor),
                 )
 
             # 按当前冲突集重建队列：既有裁决（decision 非空）与理由原样保留，
