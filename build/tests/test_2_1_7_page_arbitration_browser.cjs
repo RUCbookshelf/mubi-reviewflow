@@ -201,7 +201,9 @@ async function openAs(browser, base, token, hash, { language = null, taskId = nu
 }
 
 async function pickTaskIn(page, taskId) {
-  await page.evaluate(id => pickTask(id, { silent: true }), taskId);
+  /* The page refreshes its task list every 30 s, so a task created through the
+     API is unknown to it until the next refresh: refresh the list first. */
+  await page.evaluate(async id => { await loadTasks(); await pickTask(id, { silent: true }); }, taskId);
   await page.waitForFunction(id => typeof S !== 'undefined' && S.task && S.task.task_id === id, taskId, { timeout: 25000 });
   await page.waitForTimeout(800);
 }
