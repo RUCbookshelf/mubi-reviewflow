@@ -404,17 +404,25 @@ def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
                     stage_universe.add(str(row[0]))
             except Exception:  # noqa: BLE001 - 单成员库不可读＝缺席
                 continue
-        for key in sorted(stage_universe):
+        # 每位成员一次读完整个阶段。读票函数每次调用都带一遍全库校验，
+        # 逐键调用时耗时随文献数按平方增长（5,000 条 × 3 人约 46 秒）。
+        snapshots: dict = {}
+        ordered_keys = sorted(stage_universe)
+        for uid in required:
+            conn = member_connections.get(uid)
+            if conn is None:
+                continue
+            try:
+                snapshots[uid] = vote_snapshot_keys_on(conn, ledger_stage, ordered_keys)
+            except Exception:  # noqa: BLE001 - ledger typed 失败＝不可确认
+                continue
+        for key in ordered_keys:
             per_uid: dict = {}
             per_proof: dict = {}
             for uid in required:
                 conn = member_connections.get(uid)
-                if conn is None:
-                    per_uid[uid] = {}
-                    continue
-                try:
-                    snapshot = vote_snapshot_keys_on(conn, ledger_stage, (key,))
-                except Exception:  # noqa: BLE001 - ledger typed 失败＝不可确认
+                snapshot = snapshots.get(uid)
+                if conn is None or snapshot is None:
                     per_uid[uid] = {}
                     continue
                 row = snapshot.rows.get(key)
