@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -49,20 +50,48 @@ _REQUIRED_KEYS = ("schema", "case", "run_id", "snapshot_hash", "support_level",
 _VOLATILE = frozenset({"run_id", "snapshot_hash", "generated_at", "support_level",
                        "promoted", "environment"})
 
+#: 重生成比对时只核对结构的子树：``(证据文件, 键, …)``。
+#: metafor 自己的拟合值在权重高度集中的用例里本来就是漂移值（见
+#: ``irl2_make_evidence.py`` 里 ``CONCENTRATED`` 的说明），漂到哪一个数取决于
+#: 平台和 BLAS：同一份数据，Windows 上 τ² 漂到 2.0，Linux 构建机上漂到 0。入库
+#: 记录留的是生成平台上的那一个，它只说明「metafor 在这里不可靠」，不是要逐位
+#: 复现的参考值。脚本自己的结果、独立驱动的闭式值和逐项判定仍逐位比对。
+_DRIFTED_REFERENCE_KEYS = (("dl-normal-concentrated.json", "driver", "metafor"),)
+_DRIFTED_REFERENCES = frozenset(".".join(parts) for parts in _DRIFTED_REFERENCE_KEYS)
 
-def _assert_regenerated_matches(actual, expected, path="record"):
+
+def _is_finite_number(value) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _assert_drifted_reference(actual, expected, path):
+    """Same keys; every leaf is a number or a not-available marker, as metafor reports it."""
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict) and actual.keys() == expected.keys(), path
+        for key in expected:
+            _assert_drifted_reference(actual[key], expected[key], f"{path}.{key}")
+        return
+    assert expected is None or expected == "NA" or _is_finite_number(expected), (path, expected)
+    assert actual is None or actual == "NA" or _is_finite_number(actual), (path, actual)
+
+
+def _assert_regenerated_matches(actual, expected, path="record", drifted=frozenset()):
     """Compare structure and decisions exactly, allowing floating point noise."""
+    if path in drifted:
+        _assert_drifted_reference(actual, expected, path)
+        return
     if isinstance(expected, dict):
         assert isinstance(actual, dict) and actual.keys() == expected.keys(), path
         for key in expected:
             if key in {"r_version", "metafor_version", "locale"}:
                 assert actual[key], f"{path}.{key}"
                 continue
-            _assert_regenerated_matches(actual[key], expected[key], f"{path}.{key}")
+            _assert_regenerated_matches(actual[key], expected[key], f"{path}.{key}", drifted)
     elif isinstance(expected, list):
         assert isinstance(actual, list) and len(actual) == len(expected), path
         for index, (a, e) in enumerate(zip(actual, expected)):
-            _assert_regenerated_matches(a, e, f"{path}[{index}]")
+            _assert_regenerated_matches(a, e, f"{path}[{index}]", drifted)
     elif (isinstance(expected, (int, float)) and not isinstance(expected, bool)
           and not path.endswith(("tolerance_abs", "tolerance_rel"))):
         assert isinstance(actual, (int, float)) and not isinstance(actual, bool), path
@@ -79,6 +108,37 @@ def test_regeneration_comparison_rejects_decision_and_material_numeric_changes()
                     {**reference, "tolerance_abs": 1e-6}):
         with pytest.raises(AssertionError):
             _assert_regenerated_matches(changed, reference)
+
+
+def test_regeneration_comparison_keeps_only_the_shape_of_a_drifted_reference():
+    reference = {"tau2": 2.0000000000000004, "pooled": 0.8, "ci_high": 2.947,
+                 "pi_low": "NA"}
+    drifted = frozenset({"case.json.driver.metafor"})
+    path = "case.json.driver.metafor"
+    # Another platform drifts to other numbers, or to no value: same evidence.
+    _assert_regenerated_matches({**reference, "tau2": 0, "pooled": 1e-16}, reference,
+                                path, drifted)
+    _assert_regenerated_matches({**reference, "tau2": None}, reference, path, drifted)
+    for changed in ({"tau2": 0},                        # a key is gone
+                    {**reference, "extra": 1},          # a key was added
+                    {**reference, "tau2": "drifted"},   # text instead of a number
+                    {**reference, "tau2": True}):       # a flag instead of a number
+        with pytest.raises(AssertionError):
+            _assert_regenerated_matches(changed, reference, path, drifted)
+    # Outside that subtree numbers are compared as before.
+    with pytest.raises(AssertionError):
+        _assert_regenerated_matches({"tau2": 0}, {"tau2": 2.0},
+                                    "case.json.driver.independent_values", drifted)
+
+
+def test_drifted_reference_paths_exist_in_the_committed_records():
+    """A renamed record or key must not leave the declaration above pointing at nothing."""
+    by_file = _by_file()
+    for parts in _DRIFTED_REFERENCE_KEYS:
+        value = by_file[parts[0]]
+        for key in parts[1:]:
+            value = value[key]
+        assert isinstance(value, dict) and value, parts
 
 
 def _evidence_files() -> list[Path]:
@@ -359,7 +419,9 @@ def test_evidence_can_be_regenerated_and_matches_numerically():
 
     忽略每次运行天然不同的字段（``run_id``/``snapshot_hash``/``generated_at``/
     ``support_level``/``promoted``及环境）；其余结构和判定必须一致，浮点值
-    允许跨平台舍入误差，容差配置本身仍须精确一致。
+    允许跨平台舍入误差，容差配置本身仍须精确一致。metafor 在权重高度集中的
+    用例里的漂移值换一个平台就是另一个数，那里只核对结构（见
+    ``_DRIFTED_REFERENCES``）。
     """
     rscript = harness.find_rscript()
     assert rscript
@@ -387,7 +449,8 @@ def test_evidence_can_be_regenerated_and_matches_numerically():
                 if key in _VOLATILE:
                     continue
                 assert key in fresh, (name, key)
-                _assert_regenerated_matches(fresh[key], committed_record[key], f"{name}.{key}")
+                _assert_regenerated_matches(fresh[key], committed_record[key],
+                                            f"{name}.{key}", _DRIFTED_REFERENCES)
 
 
 def test_regeneration_tool_is_not_a_test_dependency():

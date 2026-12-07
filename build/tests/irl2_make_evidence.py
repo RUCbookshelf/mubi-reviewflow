@@ -186,7 +186,9 @@ HETERO = [(0.0, 0.1), (0.2, 0.1), (0.4, 0.15), (0.6, 0.2), (4.0, 0.6)]
 # One study's weight dwarfs the other (variance ratio 1e16): the plain
 # c = W - sum(w^2)/W cancels away, so the script must take the branch that forms
 # the largest weight's share from the other weights. metafor's own DL estimate
-# drifts here; it is kept in the record as driver.metafor.tau2.
+# drifts here; it is kept in the record as driver.metafor.tau2. Where it drifts
+# to depends on the platform and its BLAS, so the regeneration check compares
+# that part of the record by shape only (test_irl2_r_evidence.py).
 CONCENTRATED = [(0.0, 1e-8), (2.0, 1.0)]
 SMD_ARMS = [(10, 10.0, 2.0, 10, 8.0, 2.0), (12, 11.0, 2.4, 12, 9.0, 2.1),
             (30, 12.0, 3.0, 28, 10.5, 2.7)]
