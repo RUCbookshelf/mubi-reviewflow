@@ -6,18 +6,18 @@
   <p><a href="https://github.com/RUCbookshelf/mubi-reviewflow">GitHub</a> · <a href="https://github.com/RUCbookshelf/mubi-reviewflow/releases">Releases</a> · <a href="CHANGELOG.md">更新日志 / Changelog</a> · <a href="https://github.com/RUCbookshelf/mubi-reviewflow/issues">Issues</a></p>
 </div>
 
-**v2.1.6** · [下载 / Downloads](https://github.com/RUCbookshelf/mubi-reviewflow/releases/tag/v2.1.6) · [更新日志 / Changelog](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/CHANGELOG.md)
+**v2.1.7** · [下载 / Downloads](https://github.com/RUCbookshelf/mubi-reviewflow/releases/tag/v2.1.7) · [更新日志 / Changelog](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.7/CHANGELOG.md)
 
-v2.1.6 安装包覆盖 Windows x64、macOS Apple Silicon（arm64）和 Linux x86_64。发布页附各平台的构建清单与 `SHA256SUMS.txt`。从源码使用同一版本时，请检出 `v2.1.6` 标签。
+v2.1.7 安装包覆盖 Windows x64、macOS Apple Silicon（arm64）和 Linux x86_64。发布页附各平台的构建清单与 `SHA256SUMS.txt`。从源码使用同一版本时，请检出 `v2.1.7` 标签。
 
-[导入文献](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/IMPORT_LITERATURE_USER_GUIDE.zh-CN.md) · [报告关联与证据](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.6/docs/REPORT_LINKS_AND_EVIDENCE.zh-CN.md) · [主动学习、中文特征与停止规则](#主动学习排序与中文特征) · [Screening methods and exports](#active-learning-and-chinese-text-features)
+[导入文献](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.7/docs/IMPORT_LITERATURE_USER_GUIDE.zh-CN.md) · [报告关联与证据](https://github.com/RUCbookshelf/mubi-reviewflow/blob/v2.1.7/docs/REPORT_LINKS_AND_EVIDENCE.zh-CN.md) · [主动学习、中文特征与停止规则](#主动学习排序与中文特征) · [Screening methods and exports](#active-learning-and-chinese-text-features)
 
 ## 中文
 
 木笔 ReviewFlow 将文献导入、筛选、编码、数据分析与研究过程记录放在同一个工作台中，避免来回调动软件。
 个人可以在本机离线使用；团队可以部署到服务器，共享任务文献和进度，同时独立保存各自的筛选决定。
 
-v2.1.6 支持导入身份核验、按来源撤回与恢复、同一研究多份报告关联，以及初筛与复筛的组合筛选和个人笔记。分析页可导出 R 复算脚本与数据，检索质检可用基准集评估检索词。
+支持导入身份核验、按来源撤回与恢复、同一研究多份报告关联，以及初筛与复筛的组合筛选和个人笔记。分析页可导出 R 复算脚本与数据，检索质检可用基准集评估检索词；PRISMA 流程图可选紧凑或扩展版式，图有中文、英文两种语言。
 
 应用采用 FastAPI 后端、浏览器前端和 Python 计算模块。桌面安装包包含 Python 与运行依赖，通过浏览器打开界面；使用者无需自行配置 Python 或 WSL。您可以直接前往Releases下载Linux、Windows、macOS对应安装包进行体验。
 
@@ -83,7 +83,7 @@ v2.1.6 支持导入身份核验、按来源撤回与恢复、同一研究多份�
 
 ### 排序日志与导出
 
-| 需要留存的材料 | v2.1.6 的获取方式与范围 |
+| 需要留存的材料 | v2.1.7 的获取方式与范围 |
 | --- | --- |
 | 当前排序快照 | 用登录账号请求 `GET /api/tasks/{task_id}/al/rank`，将返回的 JSON 保存到研究材料。数组 `order` 的顺序就是该次响应的名次，每项含 `zotero_key` 与 `score`。同时返回 `strategy`、`seed`、`n_labeled`、`min_labeled`、`reorder_interval` 等。另存 `GET /al/profiles` 与 `GET /al/settings`（均使用同一任务 API 前缀）可以保留当时的模型预设及设置 |
 | 人工筛选决定和变更 | 「导出结果」提供初筛决定 CSV，「轨迹」可导出筛选、编码等已记录的操作。两类文件用于核对人工判断历程，不含每轮机器学习的候选名次和分数 |
@@ -108,7 +108,7 @@ v2.1.6 支持导入身份核验、按来源撤回与恢复、同一研究多份�
 准备 Python 3.12 和 Git。Linux 的 SVG 渲染需要系统 Cairo 库；Ubuntu 可先安装 `python3-venv`、`libcairo2`。随后运行：
 
 ```bash
-git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.7 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -184,7 +184,7 @@ python -m pytest build/tests -q
 
 ReviewFlow is a workspace for systematic reviews and meta-analysis, covering reference import, screening, coding, analysis and records of the research process. Individuals can work locally offline. Teams can deploy it on a server to share references and progress while keeping each reviewer's decisions separate.
 
-v2.1.6 adds import identity review, source withdrawal and restoration, links between reports of the same study, and combined filters and personal notes in both screening stages. It can also export R reproduction scripts and data, and evaluate search terms against a reference set.
+Import identity review, withdrawal and restoration by source, links between reports of the same study, and combined filters and personal notes in both screening stages are available. The analysis page can export R reproduction scripts and data, and search terms can be evaluated against a reference set. The PRISMA flow figure comes in a compact and an extended layout, in Chinese or English.
 
 The application uses FastAPI, a browser interface and Python calculation modules. Desktop packages bundle Python and runtime dependencies; users do not need to install Python or WSL. The [Releases](https://github.com/RUCbookshelf/mubi-reviewflow/releases) page lists the current version and available desktop installers.
 
@@ -248,7 +248,7 @@ The browser stores the sample and its outcome. The reviewer decides when to stop
 
 ### Ranking logs and exports
 
-| Material | How to capture it in v2.1.6 |
+| Material | How to capture it in v2.1.7 |
 | --- | --- |
 | Current ranking snapshot | Save the authenticated JSON response from `GET /api/tasks/{task_id}/al/rank`. The array `order` records the rank of each pending `zotero_key` and its `score`. The response includes `strategy`, `seed`, `n_labeled`, `min_labeled` and `reorder_interval`. Save `GET /al/profiles` and `GET /al/settings` under the same task API prefix to capture the active profile and settings |
 | Screening decisions and changes | **Export results** provides the initial-screening decisions CSV. **Trace** exports recorded screening and coding actions. These exports document human actions and omit the per-round model ranks and scores |
@@ -269,7 +269,7 @@ Check [Releases](https://github.com/RUCbookshelf/mubi-reviewflow/releases) for a
 For source use on Ubuntu or macOS, install Python 3.12 and Git. Linux SVG rendering requires Cairo; on Ubuntu install `python3-venv` and `libcairo2` as needed.
 
 ```bash
-git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.7 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -614,7 +614,7 @@ ReviewFlow — рабочая среда для систематических �
 Для запуска из исходников в Ubuntu или macOS нужны Python 3.12 и Git. Для SVG в Linux нужна библиотека Cairo; в Ubuntu при необходимости установите `python3-venv` и `libcairo2`.
 
 ```bash
-git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.7 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate
@@ -716,7 +716,7 @@ Consultez les paquets disponibles dans [Releases](https://github.com/RUCbookshel
 Pour utiliser les sources sous Ubuntu ou macOS, installez Python 3.12 et Git. Le rendu SVG sous Linux nécessite Cairo ; sous Ubuntu, installez `python3-venv` et `libcairo2` si nécessaire.
 
 ```bash
-git clone --branch v2.1.6 https://github.com/RUCbookshelf/mubi-reviewflow.git
+git clone --branch v2.1.7 https://github.com/RUCbookshelf/mubi-reviewflow.git
 cd mubi-reviewflow
 python3 -m venv .venv
 source .venv/bin/activate

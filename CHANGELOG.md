@@ -6,7 +6,157 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 
 ---
 
-## [2.1.6] — 未发布 / Unreleased
+## [2.1.7] — 2026-12-08
+
+### 中文
+
+#### 变更摘要
+
+- 团队仲裁：队长开放新来源后，裁决页能载入新出现的冲突；在盲裁决页和合并仲裁页完成的裁决，现在会真正在团队流程里生效。
+- 带来 2.1.6 上线后审查出的 21 项修复：任务包恢复、迟加入成员的进度、PRISMA 去重计数、永久清理、应用内重启、导入核验页、阿拉伯语界面等。
+- 复筛与 PRISMA：记为「未取得全文」的报告不再算作待筛；流程图新增可选的扩展版式，并可选择图的语言；切换任务后，手工草稿和下载文件会写明属于哪个任务。
+- 界面文字：十种语言里会显示中文的 43 句话补齐，阿拉伯语词条补到约 1,450 条；Windows 上导出的图能显示中文和日文。
+
+#### 团队仲裁
+
+##### 开放新来源后，裁决页能载入新的冲突
+
+- 修复：队长开放更多来源、成员筛完之后，裁决员的盲裁决页停在已归档的旧会话上，新出现的冲突载不进来。现在出现新冲突时，已归档的会话会重新打开。
+
+##### 页面上的裁决在流程里生效
+
+- 盲裁决页「完成并归档」、合并仲裁页保存之后，已裁决的条目立即在团队流程里生效：状态变为终局纳入或终局排除，纳入的条目进入复筛队列，团队成员不能再改动这些条目的筛选决定。
+- 2.1.7 之前归档过、但没有在流程里生效的裁决，在裁决员下次打开裁决页时自动补上，不需要重做；其中成员的票后来变过的条目会重新排队。
+- 裁决期间成员改了票：该条目回到待裁决，归档被拒绝并提示重新载入，不会按旧票生效。
+- 已被别的裁决员生效的条目，不再出现在自己的队列里；自己已生效的条目显示为已裁决、只读。
+- 阅读器、PRISMA 计数这些读取仲裁记录的地方，改为按条目取当前有效的裁决：后来只含部分冲突的一份记录，不再遮住先前已裁决的条目；成员的票后来变过的旧裁决不再被采用。
+- 没有做成生效的条目（团队流程未登记、必需筛选成员不足两人、还有成员没筛到这条）不挡住归档：页脚提示暂未生效的条数，下次打开裁决页自动重试。
+- 逐条仲裁的查看、揭示、提交在大文献库上明显变快：就绪检查由「每条文献、每位成员各读一次票」改为每位成员每个阶段读一次（5,000 条文献、3 位成员：约 40 秒降到约 0.3 秒）。
+
+#### 复筛与 PRISMA
+
+- 明确记为「未取得全文」的报告离开复筛的待判队列、「下一篇」的顺序和待筛计数，留在「全部文献」里，有自己的状态和「编辑取得状态」入口，可按状态单独筛出。进度显示把「已评估 / 未获取 / 待筛」分开写。标记期间不能给它记录全文决定；改回「已取得」后按现有权限和已有决定重新计算。
+- 冻结任务时的记账：检索记录写明「未获取」的报告凭这条记录就算处理完毕（13 篇拟获取、1 篇未获取、12 篇已评估的任务可以冻结，填表时 13 − 1 = 12）；留在它上面的旧决定不计入。获取情况还缺记录时仍然拒绝冻结，未知的数不补成 0。
+- 流程图版式与语言：对账区新增「流程图版式」（紧凑 / 扩展，默认紧凑）和「流程图语言」（跟随界面 / English / 中文），下面是一张随选项刷新的预览图。下载的 PNG、PDF 与预览用同一份数据，文件名带版式和语言。扩展版式画出逐来源识别数、初筛与全文阶段每条排除理由和数量、拟获取与未获取的报告数、纳入的报告数与研究数。稿件面板有同样的两个选择，默认跟随稿件语言。
+- 切换任务后的手工草稿：结果区写明草稿来自哪个任务；当前打开的是别的任务时，醒目提示「显示的是任务 A 的草稿，不是当前任务 B 的数字」，下载的五种文件（DOT、JSON、SVG、PNG、PDF）都带上同一句来源。一项都没勾选就点「应用」时，表单不变，提示如实说明。
+
+#### 改进与修复
+
+- Windows 上导出的图能显示中文和日文（图里有这类文字时选用能画出它们的字体）。
+- 任务注册表被别的读取短暂占用时，保存不再报错；服务器已经提交而回执丢失时，页面会按实际结果重新对齐。
+- 从任务包恢复出来的分析运行，可以下载复算包；它现在归属于恢复后的任务。
+- 团队进度（个人进度、团队进度、工作区总览、保存回执）改用与工作队列相同的口径计数。
+- 复算包里的 R 脚本带版本标识；权重高度集中时也能复现产品结果。
+- 界面：十种语言里会显示中文的 43 句话补齐，并加了常驻检查；阿拉伯语词条从 375 条补到 1,449 条；修复导航抽屉里用户名被裁掉、手机页头的任务切换条难点中、导入页标签与取值贴在一起、阿拉伯语导入页「导入清单」浮层盖住页标题等遮挡问题。
+
+##### 2.1.6 审查修复摘要（21 项）
+
+- 任务包恢复后，用户名里带 @ 的账号看不到自己的导入历史和原始文件（旧版恢复过的任务读取时会自动修正）。
+- 迟加入的团队成员做复筛和编码，个人进度、团队进度和保存回执不计这些工作；团队成员初筛进度把还没核验的记录算进总数。
+- 撤回同名重复组的唯一来源行后，PRISMA「去除重复」少计并拦截冻结；以「导入错误 / 范围外」撤回最后一条来源后，归档报告被当成「缺少导入来源」；人工补录拆分后两个去重格永远「未知」（更正对话框里可以补记来源）；重新核验期间的计数（新增「题录待复核」块，核验完成前不可冻结）。
+- 永久清理单条已撤回记录时，把同一文件里整份原件列为清理目标。
+- 应用内「重启软件」不执行已排队的数据目录迁移。
+- 导入核验页：核验收尾后报告数字不刷新；顶部汇总不显示任务级待核验组；「撤销上一步」在不可用时仍显示可用；快捷键 Ctrl+Z 不起作用；「仅合并选中的记录」的结果在「已核验」页和 CSV 导出里看不出来（CSV 末尾新增 3 列）；两个主操作按钮没有悬停说明。
+- 更正记录：已恢复或已被取代的撤回仍显示可「恢复」；更正命令的预览与回执里同名计数含义不同。
+- 被标「待复核」的保存运行，下载的 Word 报告不带任何标识。
+- 导入时标题首尾的成对括号、方括号、引号、问号被剥掉并随导出传出。
+- 阿拉伯语界面多个控件没有译文，英文与中文混在同一页。
+
+#### 已知边界与升级注意
+
+1. **裁决生效后，成员不能再改这些条目的筛选决定。** 团队流程一直如此（逐条仲裁提交后即锁定），现在对裁决页归档和合并仲裁页保存同样适用。
+2. **打开裁决页会自动补签。** 2.1.7 之前归档、但没有生效的裁决，裁决员下次打开裁决页时自动补上；其中成员的票后来变过的条目会回到待裁决，需要重裁一次。条目多时第一次打开会慢一些（200 条约多 1 秒）。
+3. **记录历史里每次归档多一条记录。** 多出的那条只含本次生效的冲突行，用于签核；「查看或导出仲裁记录」看到的仍是完整的那一份。
+4. **少数裁决可能暂未生效。** 团队流程未登记、必需筛选成员不足两人、或还有成员没筛到这条时，裁决照常归档但暂不生效，页脚有提示，下次打开裁决页自动重试；在此之前这些条目在流程里仍是「待仲裁」。
+5. **「未获取全文」的报告。** 凭检索记录就算处理完毕，留在它上面的旧决定不计入统计；已冻结的任务保持原值。检索状态还是「获取中 / 待归类」但已有决定的报告，仍留在待办里。
+6. **导入题名保留来源里的标点**，只去掉句末句点；去重匹配键和记录身份不变。
+7. **复算脚本带版本标识（r.v2）。** 历史运行重新下载复算包时，用的是当前版本的脚本模板，清单如实写明。
+8. **Windows 上导出的图：韩文仍不显示**（中文、日文可以）。补救办法会改变默认表现或增加安装包体积，留待后续版本。
+9. **流程图只有中文和英文。** 界面是其他语言时，下载的流程图用英文，页面会提示。
+10. **PRISMA 手工草稿仍是整个页面一份、只存在内存里**，刷新即失；现在会标明它来自哪个任务。
+11. **合并仲裁页仍按原始票面列出分歧**，其中包括裁决已经在流程里生效的条目。对已生效的条目保存不同的结论会被拒绝（提示「该条目的仲裁已生效，不能改判」）；保存相同的结论照常保存。
+
+#### 升级提示（请转达团队成员）
+
+- 裁决员：升级后第一次打开裁决页会多花一点时间，这是在把以前的裁决补进流程。页脚如果提示「有 N 条已归档的仲裁暂未在流程里生效」，再打开一次即可；一直出现时，请任务属主检查团队设置。
+- 归档时提示「筛选意见在裁决期间发生了变化」：相关条目已回到待裁决，重新载入后按新的票面重裁。
+
+### English
+
+#### Summary
+
+- Team arbitration: after the captain opens more sources, the arbitration page loads the conflicts that appeared; arbitration completed on the blind arbitration page and on the merge page now takes effect in the team workflow.
+- Brings the 21 fixes from the review after 2.1.6: task-package restore, progress of late-joining members, PRISMA deduplication counts, permanent cleanup, in-app restart, the import review page and the Arabic interface, among others.
+- Full-text screening and PRISMA: reports recorded as not retrieved no longer count as pending; the flow figure has an optional extended layout and a choice of figure language; after switching tasks, the manual draft and the downloaded files say which task they belong to.
+- Interface texts: 43 sentences that showed Chinese in the other nine languages are translated, the Arabic dictionary grows to about 1,450 entries; figures converted on Windows show Chinese and Japanese.
+
+#### Team arbitration
+
+##### The arbitration page loads new conflicts after more sources are opened
+
+- Fixed: after the captain opened more sources and the members finished screening, the arbitrator's blind arbitration page stayed on the archived session and could not load the conflicts that had appeared. An archived session now reopens when new conflicts appear.
+
+##### Arbitration done on the pages takes effect in the workflow
+
+- After "Finish and archive" on the blind arbitration page, and after saving on the merge page, the arbitrated references take effect in the team workflow at once: their status becomes final include or final exclude, included references enter the full-text queue, and members can no longer change screening decisions on them.
+- Arbitration archived before 2.1.7 that never took effect is completed the next time the arbitrator opens the arbitration page; references whose members' votes changed since then go back to the queue.
+- If members changed their votes during arbitration, the reference goes back to the queue and archiving is refused with a note to reload; it is never applied to stale votes.
+- References finalized by another arbitrator no longer appear in your queue; your own finalized references are shown as decided and read-only.
+- Readers of arbitration records (the reference reader, the PRISMA counts) now take each reference's effective decision: a later record that covers only some conflicts no longer hides references decided earlier, and an old decision whose votes changed is no longer used.
+- References that cannot take effect yet (the task is not registered in the team workflow, fewer than two required screeners, or a member has not reached the reference yet) do not block archiving: the footer shows how many are pending, and the page retries when it is opened again.
+- The per-item arbitration views, reveals and commits are much faster on large libraries: the readiness check reads each member's votes once per stage instead of once per reference and member (5,000 references and three members: about 40 seconds down to about 0.3 seconds).
+
+#### Full-text screening and PRISMA
+
+- A report explicitly recorded as "not retrieved" leaves the full-text queue, the next-report order and the pending counts. It stays in the list of all reports with its own status and the existing retrieval-status editor, and it can be filtered by that status. The progress caption separates assessed, not retrieved and pending. While it is marked, no full-text decision can be recorded on it; changing it back to retrieved recomputes it under the existing permissions and decisions.
+- Freezing a task: a report whose retrieval record says "not retrieved" counts as handled by that record alone (a task with 13 reports planned for retrieval, 1 not retrieved and 12 assessed can be frozen, and the form balances as 13 − 1 = 12); an old decision left on it is not counted. Freezing is still refused while retrieval records are missing; unknown numbers are never filled with 0.
+- Figure layout and language: the reconciliation block gets a figure layout (compact or extended; compact is the default) and a figure language (follow the interface, English or Chinese), with a preview that refreshes with the choice. The PNG and PDF downloads use the same data as the preview, and the file name carries the layout and language. The extended layout draws per-source identification counts, each exclusion reason and count of both screening stages, reports planned for retrieval and not retrieved, included reports and included studies. The manuscript panel has the same two choices and follows the manuscript language by default.
+- The manual draft after switching tasks: the result area says which task the draft comes from; when another task is open, a prominent note says that the draft belongs to task A and not to the current task B, and the five downloaded files (DOT, JSON, SVG, PNG, PDF) all carry the same source line. Applying with nothing selected leaves the form unchanged and says so.
+
+#### Improvements and fixes
+
+- Figures converted on Windows show Chinese and Japanese (a font that can draw them is used when the figure contains such text).
+- Saving no longer fails when the task registry is briefly held by another read; when the server committed but the receipt was lost, the page realigns with the actual result.
+- Analysis runs restored from a task package can download their reproduction bundle; they now belong to the restored task.
+- Team progress (personal progress, team progress, workspace overview, save receipts) counts with the same rule as the work queue.
+- The R script in a reproduction bundle carries a version key and reproduces the product's result when weights are highly concentrated.
+- Interface: the 43 sentences that showed Chinese in the other nine languages are translated, with a permanent check; the Arabic dictionary grows from 375 to 1,449 entries; clipped user names in the navigation drawer, the hard-to-tap task switcher in the phone header, labels touching their values on the import page, and the import checklist covering the page title in Arabic are fixed.
+
+##### Summary of the review fixes since 2.1.6 (21)
+
+- After a task package was restored, accounts with @ in their user name could not see their own import history and original files (tasks restored by the old version are corrected when the history is read).
+- Full-text screening and coding done by members who joined late were missing from personal progress, team progress and save receipts; the members' stage-1 progress counted records still awaiting review in its total.
+- PRISMA deduplication counts after withdrawing the only source row of a duplicate group (undercount and freeze blocked); after withdrawing the last source as "import error / out of scope" an archived report was treated as "missing import source"; after a manual split both deduplication cells stayed "unknown" (the source can now be recorded in the corrections dialog); counts while a group is under review again (a new "records pending review" block; no freeze until the review is done).
+- Permanently cleaning one withdrawn record listed the whole original file shared with other records as a cleanup target.
+- "Restart" inside the app did not run a queued data-folder move.
+- Import review page: report numbers did not refresh after the review finished; the summary did not show task-level groups; "Undo last step" looked available when it was not; the Ctrl+Z shortcut did not work; the outcome of "merge only the selected records" was invisible on the reviewed page and in the CSV export (three columns appended); the two main buttons had no tooltips.
+- Correction history: restored or superseded withdrawals still showed "Restore"; previews and receipts of a correction used the same count name with different meanings.
+- Word reports of saved runs marked "pending review" carried no mark.
+- Paired brackets, quotes and question marks at the ends of titles were stripped on import and exported that way.
+- Many controls of the Arabic interface had no translation, with English and Chinese on the same page.
+
+#### Known boundaries and upgrade notes
+
+1. **Once arbitration takes effect, members can no longer change screening decisions on those references.** The team workflow always worked this way after a per-item arbitration commit; it now applies to the arbitration page and the merge page as well.
+2. **Opening the arbitration page completes earlier arbitration.** Arbitration archived before 2.1.7 that never took effect is completed the next time the arbitrator opens the page; references whose members' votes changed since then go back to the queue and must be arbitrated again. With many references the first opening takes a little longer (about one second more for 200).
+3. **Each archive adds one more record to the history.** The extra record holds only the conflicts that took effect at that time, for the attestation; "View or export arbitration records" still shows the complete one.
+4. **Some arbitration may stay pending.** When the task is not registered in the team workflow, fewer than two required screeners exist, or a member has not reached the reference yet, arbitration is archived but does not take effect; the footer says so and the page retries when opened again. Until then those references remain "pending arbitration" in the workflow.
+5. **Reports "not retrieved".** They count as handled by their retrieval record, and an old decision left on them is not counted; frozen tasks keep their values. Reports still "being retrieved" or "unclassified" that already have a decision stay in the queue.
+6. **Imported titles keep the punctuation of the source**; only a final full stop is removed. Deduplication keys and record identities are unchanged.
+7. **The reproduction script carries a version key (r.v2).** A historical run downloaded again gets the script template of the current version, and the manifest says so.
+8. **Figures converted on Windows: Korean is still not drawn** (Chinese and Japanese are). The remedy changes the default look or the package size and is left for a later version.
+9. **The flow figure exists in Chinese and English only.** With an interface in another language the downloaded figure is English, and the page says so.
+10. **The manual PRISMA draft is still one per page and lives in memory only**; it is lost on refresh. It now says which task it comes from.
+11. **The merge page still lists disagreements by the raw votes**, including references whose arbitration already took effect. Saving a different decision for such a reference is refused with a note; saving the same decision saves as usual.
+
+#### Upgrade notes for your team
+
+- Arbitrators: the first opening of the arbitration page after the upgrade takes a little longer; it completes earlier arbitration in the workflow. If the footer says that N archived arbitration decisions have not taken effect yet, open the page again; if the note stays, the task owner should check the team settings.
+- When archiving says that screening decisions changed during arbitration, those references are back in the queue; reload and arbitrate them again on the current votes.
+
+---
+
+## [2.1.6] — 2026-11-28
 
 ### 中文
 
