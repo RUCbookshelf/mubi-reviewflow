@@ -80,6 +80,8 @@ class FakeFace:
 WITHOUT_MINUS = set()
 
 
+@unittest.skipUnless(sys.platform == "win32",
+                     "the font is looked up for the svglib conversion, which exists on Windows only")
 class FigureFontLookupTests(unittest.TestCase):
     """Where the font comes from, checked with stand-ins for the real fonts."""
 

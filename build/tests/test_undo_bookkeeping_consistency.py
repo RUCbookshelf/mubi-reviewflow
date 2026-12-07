@@ -190,6 +190,7 @@ class UndoBookkeepingConsistencyTests(unittest.TestCase):
         return state
 
     # -- 1. briefly locked registry: retried, receipt returned -------------
+    @unittest.skipUnless(_WINDOWS, "the retry branch is Windows-only")
     def test_briefly_locked_registry_is_retried_and_undo_is_answered(self):
         other = (self._save(self.keys[1]), self.keys[1])
         counts = self._snapshot()["counts"]
@@ -217,6 +218,7 @@ class UndoBookkeepingConsistencyTests(unittest.TestCase):
         self.assertNotEqual(self._last_used(), _STALE, "the retried touch did write")
 
     # -- 2. persistent failure: committed undo keeps its receipt -----------
+    @unittest.skipUnless(_WINDOWS, "the retry branch is Windows-only")
     def test_persistent_registry_lock_does_not_turn_committed_undo_into_500(self):
         other = (self._save(self.keys[1]), self.keys[1])
         counts = self._snapshot()["counts"]
