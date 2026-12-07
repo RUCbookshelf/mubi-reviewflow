@@ -168,13 +168,15 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # 2026-12 re-key: the not-retrieved full-text work moved the statements of
     # main.py and review_workflow_api.py down; the key lookup of the retrieval
     # record moved from screening_read_service.py into fulltext_retrieval.py.
+    # 2026-12 re-key: page arbitration sealing moved the criterion-table statement
+    # of main.py and the attestation listing of screening_arbitration.py down.
     ("coscreen/db.py", 2029),
     ("coscreen/db.py", 2031),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
     ("custom_backend/main.py", 5538),
-    ("custom_backend/main.py", 10248),
+    ("custom_backend/main.py", 10280),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -206,7 +208,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
     ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
-    ("coscreen/screening_arbitration.py", 1092),
+    ("coscreen/screening_arbitration.py", 1182),
     # coscreen/task_collaboration.py（固定表/列名 + 'main.' 字面量二选一 + IN 占位符）
     ("coscreen/task_collaboration.py", 420),
     ("coscreen/task_collaboration.py", 435),

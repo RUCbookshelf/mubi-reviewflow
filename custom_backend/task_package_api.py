@@ -99,7 +99,7 @@ from coscreen import sof_judgments as sof_judgments_mod
 from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
-from coscreen.screening_arbitration import latest_decision_arbitration
+from coscreen.screening_arbitration import decision_arbitration_rows, record_voters
 from custom_backend import search_package
 
 __all__ = [
@@ -531,9 +531,10 @@ def _effective_decisions(info: Any, stage: str) -> dict[str, str]:
     2. 只有一个筛选员有决策 → 其决策即生效（单机/单人任务的常态）。
     3. 多个筛选员：
        - 所有筛选员都投了该条目且取值一致 → 该值生效；
-       - 否则查最新仲裁快照（collaboration.db）：仅当快照的投票人集合与
-         当前投票人一致、且每个投票人的决策与快照记录逐项相等时，采用
-         ``final_decision``（``agreed``/``adjudicated``）；过期快照一律
+       - 否则查仲裁记录（collaboration.db）：每一条目取最新的一条已裁决
+         记录行（后一份只含部分冲突的记录不遮蔽先前的裁决）；仅当该行的
+         投票人集合与当前投票人一致、且每个投票人的决策与该行逐项相等时，
+         采用 ``final_decision``（``agreed``/``adjudicated``）；过期的行一律
          忽略（防止改票后旧仲裁继续生效）。
     4. 冲突且无有效仲裁 → 该条目不进入任何 include 范围（保守口径，
        绝不把未解决冲突当成纳入）。
@@ -548,19 +549,11 @@ def _effective_decisions(info: Any, stage: str) -> dict[str, str]:
     if len(votes) == 1:
         return dict(next(iter(votes.values())))
 
-    snapshot: dict[str, Any] | None
+    saved_rows: dict[str, dict[str, Any]] = {}
     try:
-        snapshot = latest_decision_arbitration(_collaboration_store(info), stage)
+        saved_rows = decision_arbitration_rows(_collaboration_store(info), stage)
     except (sqlite3.Error, OSError):
         logger.warning("仲裁快照读取失败，冲突条目按未解决处理", exc_info=True)
-        snapshot = None
-    snap_rows: dict[str, dict[str, Any]] = {}
-    if snapshot:
-        snap_rows = {
-            str(record.get("zotero_key")): record
-            for record in snapshot.get("records") or []
-            if isinstance(record, dict) and record.get("zotero_key")
-        }
 
     names = set(votes)
     keys: set[str] = set()
@@ -572,20 +565,16 @@ def _effective_decisions(info: Any, stage: str) -> dict[str, str]:
         if len(current) == len(names) and len(set(current.values())) == 1:
             effective[key] = next(iter(current.values()))
             continue
-        record = snap_rows.get(key)
+        record = saved_rows.get(key)
         if not record or record.get("arbitration_status") not in {"agreed", "adjudicated"}:
             continue
         final = record.get("final_decision")
         if not final:
             continue
-        snap_names = {
-            column[len("decision_"):]
-            for column in record
-            if column.startswith("decision_")
-        }
-        if snap_names != names:
+        voters = record_voters(record)
+        if set(voters) != names:
             continue
-        if all(str(record.get("decision_" + name, "")) == current.get(name)
+        if all(str(record.get("decision_" + voters[name], "")) == current.get(name)
                for name in names):
             effective[key] = str(final)
     return effective

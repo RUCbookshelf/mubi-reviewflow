@@ -5344,9 +5344,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261207-figure-options-arabic"></script>
+<script src="./arabic_locale.js?v=20261207-page-arbitration-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261206-literal-lookups"></script>
+<script src="./interface_locale.js?v=20261207-page-arbitration"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -8473,6 +8473,17 @@ function renderConf() {
 $('#onlyConflict').addEventListener('change', () => { S.mergePage = 0; renderConf(); });
 $('#mergePrev').addEventListener('click', () => { S.mergePage--; renderConf(); });
 $('#mergeNext').addEventListener('click', () => { S.mergePage++; renderConf(); });
+/* 团队任务的保存会让这些裁决在团队流程里生效；还没生效的条目在这里提示
+   （个人任务的返回值里没有 workflow）。 */
+function mergeWorkflowHint(workflow) {
+  const reasons = Object.values(workflow?.pending || {});
+  if (!reasons.length) return '';
+  const changed = reasons.filter(reason => reason === 'votes_changed').length;
+  const hint = changed
+    ? RFServerMessage('team.arbitration_merge_votes_changed', {n: changed})
+    : RFServerMessage('team.arbitration_seal_pending', {n: reasons.length});
+  return hint ? ' ' + hint : '';
+}
 $('#mergeStage').addEventListener('change', () => {
   S.merge = null;
   S.mergeFiles = null;
@@ -8506,10 +8517,18 @@ $('#mergeSave').addEventListener('click', async () => {
       ([zotero_key, value]) => ({zotero_key, ...value}));
     let saved;
     if (S.mergeServerSource) {
-      /* R1：服务器来源保存不重传文件，后端按 stage 现取合并表。 */
+      /* R1：服务器来源保存不重传文件，后端按 stage 现取合并表。
+         页面渲染每一条时看到的票随请求带上：团队任务据此核对票面，加载
+         之后票变了的条目只保存、暂不在流程里生效。 */
+      const names = Object.keys(saveMerge.summary.participation || {});
+      const votes_seen = {};
+      for (const {zotero_key} of resolutions) {
+        const row = saveMerge.merged.find(r => r.zotero_key === zotero_key);
+        if (row) votes_seen[zotero_key] = Object.fromEntries(names.map(name => [name, row['decision_' + name] || '']));
+      }
       saved = await api(taskApi() + '/screening-arbitrations/server-save', {
         method: 'POST',
-        body: {stage: S.mergeStage, resolutions, server_source: true}
+        body: {stage: S.mergeStage, resolutions, server_source: true, votes_seen}
       });
     } else {
       const form = new FormData();
@@ -8522,7 +8541,8 @@ $('#mergeSave').addEventListener('click', async () => {
     S.savedArbitration = saved;
     $('#mergeDownload').hidden = false;
     const remaining = saved.records.filter(row => row.arbitration_status === 'unresolved').length;
-    $('#mergeSaveStatus').textContent = T('仲裁记录 #{0} 已保存；{1} 条仍待仲裁。个人原始决策未改动。', saved.id, remaining);
+    $('#mergeSaveStatus').textContent = T('仲裁记录 #{0} 已保存；{1} 条仍待仲裁。个人原始决策未改动。', saved.id, remaining)
+      + mergeWorkflowHint(saved.workflow);
   } catch (error) {
     if (S.task?.task_id === saveTask && S.merge === saveMerge) $('#mergeSaveStatus').textContent = error.message;
   } finally {
@@ -10898,7 +10918,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261207-not-retrieved-reason"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261121-216"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>

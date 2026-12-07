@@ -6534,10 +6534,15 @@ async def _save_server_sourced_arbitration(
         ScreenerLibraryUnavailableError, append_decision_arbitration,
         load_screener_decision_packages, merge_decision_packages,
     )
+    from custom_backend.arbitration_session_api import seal_saved_arbitration
     try:
         named = load_screener_decision_packages(info.db_files, stage=stage)
         merged = merge_decision_packages(named)
-        return append_decision_arbitration(
+        # 团队任务：先让这些裁决在团队流程里生效，再写这一页自己的记录。
+        workflow = seal_saved_arbitration(
+            info, user, stage=stage, store=store, merged=merged,
+            resolutions=choices, votes_seen=payload.get("votes_seen"))
+        saved = append_decision_arbitration(
             store, stage=stage, merged=merged, resolutions=choices,
             arbitrator_id=user["user_id"],
         )
@@ -6556,6 +6561,9 @@ async def _save_server_sourced_arbitration(
             "message": "仲裁会话存储暂时不可用，请稍后重试。"}) from exc
     except ValueError as exc:
         raise _arbitration_resolution_error(exc) from exc
+    if workflow is not None:
+        saved["workflow"] = workflow
+    return saved
 
 
 @app.post("/api/tasks/{task_id}/screening-arbitrations", status_code=201)
@@ -6570,6 +6578,11 @@ async def save_screening_arbitration(
 
     服务器来源的保存走 ``POST .../screening-arbitrations/server-save``：
     不重传文件，由后端从任务目录现取合并表。
+
+    团队任务：保存的裁决同时在团队流程里生效（上传的表就是裁决员看到的
+    票，票面已变的条目只保存、暂不生效），返回值多一个 ``workflow`` 字段
+    列出已生效与暂未生效的条目；与已生效结论冲突时返回 409
+    ``arbitration_item_finalized``。个人任务的返回值不变。
     """
     store = _arbitration_store(task_id, user)
     if not 2 <= len(files) <= 9:
@@ -6587,8 +6600,14 @@ async def save_screening_arbitration(
     from coscreen.screening_arbitration import (
         append_decision_arbitration, merge_decision_packages,
     )
+    from custom_backend.arbitration_session_api import seal_saved_arbitration
     try:
         merged = merge_decision_packages(named)
+        # 团队任务：上传的表就是裁决员看到的表；先让裁决在团队流程里生效，
+        # 再写这一页自己的记录。
+        workflow = seal_saved_arbitration(
+            _task_or_404(task_id), user, stage=stage, store=store, merged=merged,
+            resolutions=choices)
         saved = append_decision_arbitration(
             store, stage=stage, merged=merged, resolutions=choices,
             arbitrator_id=user["user_id"],
@@ -6605,6 +6624,8 @@ async def save_screening_arbitration(
             "message": "仲裁会话存储暂时不可用，请稍后重试。"}) from exc
     except ValueError as exc:
         raise _arbitration_resolution_error(exc) from exc
+    if workflow is not None:
+        saved["workflow"] = workflow
     return saved
 
 
@@ -6619,6 +6640,12 @@ async def save_server_sourced_screening_arbitration(
     请求体 ``{stage, resolutions, server_source: true}``；缺少服务器来源标记
     或形状不符一律 400。合表从任务目录内的个人库只读重建，客户端无法替换
     合并输入（防伪造）。
+
+    团队任务：保存的裁决同时在团队流程里生效。请求可带 ``votes_seen``
+    （``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票），与实时票面
+    不一致的条目只保存、暂不生效。返回值多一个 ``workflow`` 字段列出已生效
+    与暂未生效的条目及原因；与已生效结论冲突时返回 409
+    ``arbitration_item_finalized``。个人任务的返回值不变。
     """
     if not _server_mode():
         raise _bad("团队协作仅在服务器模式下开放。", 404)
@@ -6632,10 +6659,15 @@ def latest_screening_arbitration(
     task_id: str, stage: Literal["stage1", "stage2"] = "stage1",
     user: dict = Depends(require_user),
 ) -> dict:
+    """该阶段最新的一份归档记录；没有记录时 404。
+
+    团队任务里逐条仲裁每提交一批会多写一份只含那几条冲突的签核用记录；
+    页面归档的完整记录与它并存时，这里返回最新的那份完整记录。
+    """
     # 2.1.6 FLOW II-A：generic latest 是纯历史读——R-1 属主保留查看，走读门。
     store = _arbitration_read_store(task_id, user)
-    from coscreen.screening_arbitration import latest_decision_arbitration
-    record = latest_decision_arbitration(store, stage)
+    from coscreen.screening_arbitration import latest_archived_decision_arbitration
+    record = latest_archived_decision_arbitration(store, stage)
     if record is None:
         raise _bad("尚无仲裁记录。", 404)
     return record

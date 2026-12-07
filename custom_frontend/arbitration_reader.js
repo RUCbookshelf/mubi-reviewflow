@@ -34,6 +34,17 @@
     key ? {stage, zotero_key:key} : {stage});
   const currentItem = session => session.data?.items.find(item => item.zotero_key === session.key);
   const errorText = error => RFServerMessage(error.messageKey, error.params) || error.message;
+  /* 归档被拒、重新载入后才能继续的情况：还有冲突未裁决、裁决期间票面变了、
+     条目已被别的裁决员生效。 */
+  const RELOAD_ON_FINISH = new Set(['arbitration_session_incomplete',
+    'arbitration_votes_changed', 'arbitration_item_finalized']);
+  /* 已生效的标记只在打开与归档的返回值里带；单条裁决的返回值不带，沿用上一次的。 */
+  const rememberFinalized = (session, data) => {
+    if (data.workflow)
+      session.finalized = new Set(data.items.filter(item => item.finalized).map(item => item.zotero_key));
+  };
+  const isFinalized = (session, item) =>
+    item.finalized === true || !!session.finalized?.has(item.zotero_key);
   const decisionLabel = decision => T(DEC_LABEL[decision] || '未决');
   window.RFArbitrationReader = {
     available,
@@ -98,6 +109,7 @@
     const data = await request(session, '?' + paramsFor(session.stage));
     if (!isCurrent(session)) return;
     session.data = data;
+    rememberFinalized(session, data);
     session.key = data.items.find(item => item.zotero_key === key)?.zotero_key ||
       data.items.find(item => item.status === 'pending')?.zotero_key || data.items[0]?.zotero_key || null;
     session.editing = false;
@@ -291,12 +303,16 @@
       literal('p', [decisionLabel(reveal.decision), reveal.reason, reveal.decided_at].filter(Boolean).join(' · ')),
       el('ul', {}, (reveal.screeners || []).map(screener =>
         literal('li', [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ')))));
-    if (session.data.status === 'open')
+    if (isFinalized(session, item)) {
+      /* 团队任务里已在流程里生效的裁决不能改判：原位置换成一句说明。 */
+      panel.append(literal('p', RFServerMessage('team.arbitration_item_finalized'), {class:'hint', role:'status'}));
+    } else if (session.data.status === 'open') {
       panel.append(button('改判', () => {
         session.editing = true;
         render(session);
         page.querySelector('#rf-arbitration-include')?.focus();
       }, session.busy));
+    }
     card.append(panel);
   }
 
@@ -349,9 +365,12 @@
     run(session, async () => {
       try {
         const data = await request(session, '/finish', {method:'POST', body:{stage:session.stage}});
-        if (isCurrent(session)) session.data = data;
+        if (isCurrent(session)) {
+          session.data = data;
+          rememberFinalized(session, data);
+        }
       } catch (error) {
-        if (error.errorCode !== 'arbitration_session_incomplete') throw error;
+        if (!RELOAD_ON_FINISH.has(error.errorCode)) throw error;
         await load(session);
         session.error = error;
       }
@@ -437,6 +456,10 @@
     } else {
       footer.append(button('完成并归档仲裁', () => finish(session), session.busy || remaining > 0, true));
     }
+    /* 团队任务：归档过但还没在团队流程里生效的裁决（个人任务的返回值没有 workflow）。 */
+    const notSealed = Object.keys(data.workflow?.pending || {}).length;
+    const pendingHint = notSealed && RFServerMessage('team.arbitration_seal_pending', {n:notSealed});
+    if (pendingHint) footer.append(literal('p', pendingHint, {class:'hint', role:'status'}));
     footer.hidden = false;
   }
 

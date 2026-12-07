@@ -23,7 +23,11 @@
    只按当前冲突集刷新元数据与队列；已完成会话在冲突集里没有新条目时冻结
    返回，绝不重置。归档后又出现新冲突（例如队长开放了新的来源）时会话
    重新打开：既有裁决留在队列里，新冲突以待裁决入队，再次完成时归档成
-   新的完整记录。
+   新的完整记录。已裁决条目的票面在裁决之后变了（:func:`votes_changed`）
+   时同样回到待裁决。团队任务里，已在团队流程里生效的条目
+   （``sealed_items``）视同已解决：别人生效的条目不进本裁决员的队列，
+   归档时 API 层可在票面核对之后、写记录之前把结论送进团队流程
+   （:func:`finish` 的 ``seal`` 回调）。
 
 存储（挂任务协作库，全部 ``CREATE TABLE IF NOT EXISTS``，幂等；旧版代码
 不读取这两张表，自然忽略）：
@@ -47,7 +51,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from coscreen.screening_arbitration import (
     SCREENER_READ_TIMEOUT,
@@ -168,6 +172,20 @@ class ArbitrationSessionIncomplete(ArbitrationSessionRejected):
 
     code = "arbitration_session_incomplete"
     message_key = "team.arbitration_session_incomplete"
+
+
+class ArbitrationSessionVotesChanged(ArbitrationSessionRejected):
+    """已裁决条目的票面在裁决之后变了：条目已回到待裁决，需重新裁决。"""
+
+    code = "arbitration_votes_changed"
+    message_key = "team.arbitration_votes_changed"
+
+
+class ArbitrationSessionItemFinalized(ArbitrationSessionRejected):
+    """该条目的仲裁已在团队流程里生效（已有完成见证），不能再裁决。"""
+
+    code = "arbitration_item_finalized"
+    message_key = "team.arbitration_item_finalized"
 
 
 class ArbitrationStoreUnavailable(RuntimeError):
@@ -617,6 +635,77 @@ def _conflict_items(merged: Any, names: list[str]) -> list[tuple[str, list[dict[
     return entries
 
 
+def votes_changed(before: Any, after: Any) -> bool:
+    """同一冲突条目的两份票面（:func:`_conflict_items` 的形状）是否变了。
+
+    只看两份票面里都有票的筛选员——后来才加入、后来才投票的成员不算变化
+    （原有成员的票没变，裁决员又是盲裁决）。结论或排除理由不同，或某位有
+    票的筛选员在新票面里没了票，都算变化。
+    """
+    def with_votes(votes: Any) -> dict[str, Mapping[str, Any]]:
+        return {
+            _text(vote.get("name")): vote
+            for vote in (votes if isinstance(votes, list) else [])
+            if isinstance(vote, Mapping) and vote.get("name") and _text(vote.get("decision"))
+        }
+
+    old, new = with_votes(before), with_votes(after)
+    for name, vote in old.items():
+        current = new.get(name)
+        if current is None:
+            return True
+        if (_text(vote.get("decision")) != _text(current.get("decision"))
+                or _text(vote.get("reason")) != _text(current.get("reason"))):
+            return True
+    return False
+
+
+def _requeued_keys(keys: Iterable[str], rows: Mapping[str, sqlite3.Row],
+                   live_votes: Mapping[str, Any], sealed: Mapping[str, Any]) -> list[str]:
+    """队列里“已裁决、但票面在裁决之后变了”的条目（已生效的条目不重排）。"""
+    return [key for key in keys
+            if key not in sealed and (row := rows.get(key)) is not None and row["decision"]
+            and votes_changed(_json_loads(row["votes_json"], []), live_votes.get(key, []))]
+
+
+def conflict_keys(db_files: Iterable[StrPath], stage: str) -> set[str]:
+    """当前仍是冲突的条目（与 :func:`open_session` 同一加载器和合并器；只读）。"""
+    stage_name = _stage(stage)
+    named = load_screener_decision_packages(db_files, stage=stage_name)
+    merged = merge_decision_packages(named)
+    return {key for key, _ in _conflict_items(merged, list(named))}
+
+
+def decided_items(store_path: StrPath, *, task_id: str, stage: str,
+                  arbitrator_id: str | int) -> dict[str, dict[str, Any]]:
+    """本裁决员在该阶段已裁决的条目：结论、理由与裁决时看到的票面（只读）。"""
+    task, stage_name, actor = _task_id(task_id), _stage(stage), _actor(arbitrator_id)
+    path = Path(store_path)
+    if not path.is_file():
+        return {}
+    with closing(_read_only_connection(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(
+                "SELECT zotero_key, decision, reason, votes_json FROM arbitration_decision "
+                "WHERE task_id=? AND stage=? AND arbitrator_id=? AND decision IS NOT NULL "
+                "ORDER BY zotero_key",
+                (task, stage_name, actor),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return {}  # 表未建＝尚无裁决
+        except sqlite3.Error as exc:
+            raise ArbitrationStoreUnavailable("仲裁裁决读取失败。") from exc
+    return {
+        str(row["zotero_key"]): {
+            "decision": str(row["decision"]),
+            "reason": _text(row["reason"]),
+            "votes": _json_loads(row["votes_json"], []),
+        }
+        for row in rows
+    }
+
+
 def open_session(
     store_path: StrPath,
     *,
@@ -626,6 +715,7 @@ def open_session(
     arbitrator_id: str | int,
     catalog_db: StrPath | None = None,
     fulltext_db: StrPath | None = None,
+    sealed_items: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """建立（或恢复）逐条裁决会话并返回队列；重复调用不丢已裁决进度。
 
@@ -635,10 +725,21 @@ def open_session(
     没有会话之外的条目时冻结返回，不改动任何既有裁决；出现了新冲突
     （例如归档后队长又开放了新的来源）则重新打开——既有裁决与理由原样
     保留，新冲突以待裁决入队，下次 :func:`finish` 归档成新的完整记录。
+
+    ``sealed_items`` 是 ``{zotero_key: {"decision", "reason"}}``：本阶段已在
+    团队流程里生效（已有完成见证）的条目，由 API 层查得后传入，个人任务
+    不传。已被别人生效的条目不进本裁决员的队列，本会话里与之不同的旧裁决
+    一并清掉；本裁决员自己裁决并已生效的条目留在队列里（API 层据此标
+    ``finalized``）。
+
+    票面核对：已裁决条目当前的票与它上次打开时看到的不同
+    （:func:`votes_changed`），该条回到待裁决并刷新票面。已归档的会话
+    因此也会重新打开。
     """
     task = _task_id(task_id)
     stage = _stage(stage)
     actor = _actor(arbitrator_id)
+    sealed = dict(sealed_items or {})
     path = Path(store_path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -651,14 +752,28 @@ def open_session(
     merged = merge_decision_packages(named)
     names = list(named)
     entries = _conflict_items(merged, names)
-    keys = [key for key, _ in entries]
+    live_votes = {key: votes for key, votes in entries}
 
     with closing(_store_connection(path)) as conn:
         _ensure_schema(conn)
         existing = _session_row(conn, task, stage, actor)
+        stored = ({row["zotero_key"]: row
+                   for row in _decision_rows(conn, task, stage, actor)}
+                  if existing is not None else {})
+        own = {key: row for key, row in stored.items() if row["decision"]}
+        # 队列 = 尚未生效的冲突 + 本裁决员自己裁决并已生效的条目。
+        keys = [
+            key for key, _ in entries
+            if key not in sealed
+            or (key in own and _text(own[key]["decision"]) == _text(sealed[key].get("decision")))
+        ]
         if existing is not None and existing["status"] == SESSION_COMPLETED:
-            archived = {row["zotero_key"] for row in _decision_rows(conn, task, stage, actor)}
-            if not set(keys) - archived:
+            # 归档后只是冲突变少（有的条目不再是冲突）不算新情况，照旧冻结。
+            # 要重新打开或清理的只有：尚未生效的新冲突、票面变过的裁决，以及
+            # 已被别的裁决员生效的旧结论（清出队列）。
+            taken_by_others = {key for key in stored if key in sealed and key not in keys}
+            if (not set(keys) - set(own) and not taken_by_others
+                    and not _requeued_keys(keys, stored, live_votes, sealed)):
                 return _session_payload(conn, existing)
 
     metadata = _load_article_metadata(db_files, catalog_db, keys)
@@ -671,42 +786,51 @@ def open_session(
         try:
             conn.execute("BEGIN IMMEDIATE")
             current = _session_row(conn, task, stage, actor)
+            stored = {row["zotero_key"]: row
+                      for row in _decision_rows(conn, task, stage, actor)}
+            current_keys = set(keys)
+            requeued = set(_requeued_keys(keys, stored, live_votes, sealed))
+            for key, row in stored.items():
+                if key not in current_keys:
+                    conn.execute(
+                        "DELETE FROM arbitration_decision "
+                        "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
+                        (task, stage, actor, key),
+                    )
+            decided_keys = {key for key, row in stored.items()
+                            if row["decision"] and key in current_keys}
+            summary_json = _canonical_json(summary)
             if current is None:
                 conn.execute(
                     "INSERT INTO arbitration_session "
                     "(task_id,stage,arbitrator_id,status,summary_json,created_at,updated_at) "
                     "VALUES(?,?,?,?,?,?,?)",
-                    (task, stage, actor, SESSION_OPEN, _canonical_json(summary), now, now),
+                    (task, stage, actor, SESSION_OPEN, summary_json, now, now),
                 )
             elif current["status"] == SESSION_OPEN:
                 conn.execute(
                     "UPDATE arbitration_session SET summary_json=?, updated_at=? "
                     "WHERE task_id=? AND stage=? AND arbitrator_id=?",
-                    (_canonical_json(summary), now, task, stage, actor),
+                    (summary_json, now, task, stage, actor),
                 )
-            elif set(keys) - {row["zotero_key"]
-                              for row in _decision_rows(conn, task, stage, actor)}:
-                # 已归档会话出现了新冲突：回到进行中。按事务内的队列复核一次，
-                # 并发下刚被另一请求归档的会话不会被误重开。
+            elif (set(keys) - decided_keys) - set(sealed) or requeued:
+                # 已归档会话出现了尚未生效的新冲突，或有已裁决条目因票面变化
+                # 回到待裁决：回到进行中。按事务内的队列复核一次，并发下刚被
+                # 另一请求归档的会话不会被误重开。
                 conn.execute(
                     "UPDATE arbitration_session SET status=?, summary_json=?, "
                     "snapshot_id=NULL, completed_at=NULL, updated_at=? "
                     "WHERE task_id=? AND stage=? AND arbitrator_id=?",
-                    (SESSION_OPEN, _canonical_json(summary), now, task, stage, actor),
+                    (SESSION_OPEN, summary_json, now, task, stage, actor),
                 )
 
             # 按当前冲突集重建队列：既有裁决（decision 非空）与理由原样保留，
-            # 只刷新元数据/投票快照；不在冲突集中的旧条目清理（阶段已暂停，
-            # 正常不会发生；若发生，该条已不是冲突，留着只会污染进度）。
-            current_keys = set(keys)
-            for row in _decision_rows(conn, task, stage, actor):
-                if row["zotero_key"] not in current_keys:
-                    conn.execute(
-                        "DELETE FROM arbitration_decision "
-                        "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
-                        (task, stage, actor, row["zotero_key"]),
-                    )
+            # 只刷新元数据/投票快照；不在队列中的旧条目清理（阶段已暂停，
+            # 正常不会发生；若发生，该条已不是冲突或已被别人生效，留着只会
+            # 污染进度）。票面变过的已裁决条目回到待裁决。
             for key, votes in entries:
+                if key not in current_keys:
+                    continue
                 meta = dict(metadata.get(key) or {})
                 meta["fulltext_available"] = key in fulltext
                 conn.execute(
@@ -718,6 +842,13 @@ def open_session(
                     (task, stage, actor, key, _canonical_json(meta),
                      _canonical_json(votes)),
                 )
+                if key in requeued:
+                    conn.execute(
+                        "UPDATE arbitration_decision "
+                        "SET decision=NULL, reason='', decided_at=NULL, revealed=0 "
+                        "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
+                        (task, stage, actor, key),
+                    )
             conn.commit()
         except sqlite3.Error as exc:
             conn.rollback()
@@ -853,17 +984,30 @@ def finish(
     stage: str,
     db_files: Iterable[StrPath],
     arbitrator_id: str | int,
+    sealed_items: Mapping[str, Mapping[str, Any]] | None = None,
+    seal: Callable[[dict[str, tuple[str, str]]], Mapping[str, Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """全部冲突裁决后，把会话快照进既有 append-only 仲裁记录并置 completed。
 
     格式与 ``append_decision_arbitration`` 完全一致（含全员原始决策列）。
     未完成时抛 :class:`ArbitrationSessionIncomplete`（结构化 409，携带剩余
     条数），绝不落半成品记录。重复 finish 幂等返回同一条快照。
+
+    票面核对：已裁决条目当前的票与它上次打开时看到的不同
+    （:func:`votes_changed`），该条回到待裁决并抛
+    :class:`ArbitrationSessionVotesChanged`（结构化 409），不写记录。
+
+    ``sealed_items``（``{zotero_key: {"decision", "reason"}}``）是本阶段已在
+    团队流程里生效的条目：视同已解决，记录里这些条目带生效结论。``seal``
+    是 API 层的可选回调，在票面核对之后、写记录之前调用：入参是本会话
+    已裁决的条目 ``{zotero_key: (decision, reason)}``，返回补签之后全部已
+    生效条目的 ``{zotero_key: {"decision", "reason"}}``。个人任务两者都不传。
     """
     task = _task_id(task_id)
     stage = _stage(stage)
     actor = _actor(arbitrator_id)
     path = Path(store_path)
+    sealed = dict(sealed_items or {})
 
     with closing(_store_connection(path)) as conn:
         _ensure_schema(conn)
@@ -876,8 +1020,57 @@ def finish(
     # 现取合并表：与 open 同一加载器/合并器，保证记录格式与 r12/r18 一致。
     named = load_screener_decision_packages(db_files, stage=stage)
     merged = merge_decision_packages(named)
-    conflicts = merged[merged["status"] == "conflict"]
-    conflict_keys = [str(key) for key in conflicts["zotero_key"]]
+    live_votes = {key: votes for key, votes in _conflict_items(merged, list(named))}
+    conflict_keys = list(live_votes)
+
+    with closing(_store_connection(path)) as conn:
+        _ensure_schema(conn)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            session = _session_row(conn, task, stage, actor)
+            if session is None:
+                raise ArbitrationSessionNotOpen("仲裁会话尚未开始，请先加载冲突集。")
+            if session["status"] == SESSION_COMPLETED:
+                conn.rollback()
+                return _completed_payload(conn, session, path)
+            stored = {row["zotero_key"]: row
+                      for row in _decision_rows(conn, task, stage, actor)}
+            requeued = _requeued_keys(sorted(stored), stored, live_votes, sealed)
+            for key in requeued:
+                conn.execute(
+                    "UPDATE arbitration_decision "
+                    "SET decision=NULL, reason='', decided_at=NULL, revealed=0, votes_json=? "
+                    "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
+                    (_canonical_json(live_votes.get(key, [])), task, stage, actor, key),
+                )
+            decided = {
+                key: (str(row["decision"]), _text(row["reason"]))
+                for key, row in stored.items()
+                if row["decision"] and key not in requeued
+            }
+            missing = [key for key in conflict_keys if key not in decided and key not in sealed]
+            conn.commit()
+        except sqlite3.Error as exc:
+            conn.rollback()
+            raise ArbitrationStoreUnavailable("仲裁会话写入失败。") from exc
+        except Exception:
+            conn.rollback()
+            raise
+    if requeued:
+        raise ArbitrationSessionVotesChanged(
+            "有 {n} 条冲突的筛选意见在裁决期间发生了变化，已重新排队，请重新裁决。",
+            params={"n": len(requeued), "requeued": len(requeued),
+                    "remaining": len(missing) + len(requeued)},
+        )
+    if missing:
+        raise ArbitrationSessionIncomplete(
+            f"仍有 {len(missing)} 条冲突未裁决，完成后才能生成仲裁记录。",
+            params={"remaining": len(missing), "total": len(conflict_keys)},
+        )
+
+    if seal is not None:
+        # 票面核对之后、写记录之前补签：完整记录最后写，编号最大的一份就是完整的。
+        sealed = {**sealed, **dict(seal(dict(decided)) or {})}
 
     with closing(_store_connection(path)) as conn:
         _ensure_schema(conn)
@@ -886,21 +1079,25 @@ def finish(
             raise ArbitrationSessionNotOpen("仲裁会话尚未开始，请先加载冲突集。")
         if session["status"] == SESSION_COMPLETED:
             return _completed_payload(conn, session, path)
+        # 补签期间可能又有新的裁决：重读一遍，记录与会话里的裁决保持一致。
         decided = {
             row["zotero_key"]: (str(row["decision"]), _text(row["reason"]))
             for row in _decision_rows(conn, task, stage, actor)
             if row["decision"]
         }
-        missing = [key for key in conflict_keys if key not in decided]
-        if missing:
-            raise ArbitrationSessionIncomplete(
-                f"仍有 {len(missing)} 条冲突未裁决，完成后才能生成仲裁记录。",
-                params={"remaining": len(missing), "total": len(conflict_keys)},
-            )
-        resolutions = [
-            {"zotero_key": key, "decision": decided[key][0], "rationale": decided[key][1]}
-            for key in conflict_keys
-        ]
+    missing = [key for key in conflict_keys if key not in decided and key not in sealed]
+    if missing:
+        raise ArbitrationSessionIncomplete(
+            f"仍有 {len(missing)} 条冲突未裁决，完成后才能生成仲裁记录。",
+            params={"remaining": len(missing), "total": len(conflict_keys)},
+        )
+    resolutions = [
+        {"zotero_key": key, "decision": decided[key][0], "rationale": decided[key][1]}
+        if key in decided else
+        {"zotero_key": key, "decision": _text(sealed[key].get("decision")),
+         "rationale": _text(sealed[key].get("reason"))}
+        for key in conflict_keys
+    ]
 
     # append-only 记录（自带事务）：绝不与本模块的 BEGIN IMMEDIATE 嵌套。
     # 存储锁忙/IO 故障按 503 语义上抛（与筛选员库锁忙同口径），绝不把

@@ -5,8 +5,9 @@ P22（C11）：team 模式的 metrics/records 追加「当前团队投影」分�
 只读 scope + 统一 keyed views：每键 F1/可信当前意见/按键 attestation；
 2026-11-15 裁定锚——完成条目保留完成时结论与名单，新名单只作用于未完成）。
 旧路径零改动：reviewer 模式、personal/legacy 任务、按人 raw 导出、独立 CSV、
-generic latest（``latest_decision_arbitration``）与 ``outcomes()`` 本体均按
-基线保留，不全局过滤任何 loader。
+generic latest（``latest_decision_arbitration``）均按基线保留，不全局过滤任何
+loader。``outcomes()`` 自 2.1.7 起读按条目汇总的记录行
+（``decision_arbitration_rows``）。
 
 B4a（IRL-1）：在**不改旧字段**的前提下把每个数字变成可对账的格：``cells``
 （逐格 ``{cell_id,value,origin,certain,issue_codes,basis}``）、``issues``、
@@ -94,9 +95,11 @@ def outcomes(ctx, stage: str, mode: str) -> tuple[dict, int]:
     if owner_votes:
         names.add(ctx.owner['owner_username'])
     votes = {name: decisions(ctx.info.dir / (tasks.slugify_screener(name) + '.db'), table) for name in sorted(names)}
-    from coscreen.screening_arbitration import latest_decision_arbitration
-    saved = latest_decision_arbitration(ctx.collaboration_db, stage)
-    saved_rows = {r['zotero_key']: r for r in saved['records']} if saved else {}
+    from coscreen.screening_arbitration import decision_arbitration_rows, record_voters
+    # 每一条目取最新的一条已裁决记录行：后一份只含部分冲突的记录不遮蔽
+    # 先前的裁决；票面时间与该行所属记录的时间比。
+    saved_rows = decision_arbitration_rows(ctx.collaboration_db, stage)
+    libraries = {name: tasks.slugify_screener(name) for name in votes}
     result, unresolved = {}, 0
     for key in set().union(*(set(v) for v in votes.values())) if votes else set():
         current = [v[key] for v in votes.values() if key in v]
@@ -106,25 +109,28 @@ def outcomes(ctx, stage: str, mode: str) -> tuple[dict, int]:
             result[key] = {'decision': values[0], 'exclusion_reason': next(iter(reasons)) if len(reasons) == 1 else ''}
             continue
         old = saved_rows.get(key)
-        # An adjudication snapshot is usable only for the unchanged live votes.
-        old_names = {k[len('decision_'):] for k in (old or {}) if k.startswith('decision_')}
+        # An adjudication row is usable only for the unchanged live votes.
+        # Records written by pages name voters by library file, the per-item
+        # team flow by user name; both are compared as library files.
+        voters = record_voters(old) if old else {}
         def unchanged_vote(name):
             live = votes[name].get(key)
-            if not live:
+            column = voters.get(libraries[name])
+            if not live or not column:
                 return False
-            if any(str(old.get(f'{field}_{name}', '') or '') != str(live.get(field, '') or '')
+            if any(str(old.get(f'{field}_{column}', '') or '') != str(live.get(field, '') or '')
                    for field in ('decision', 'exclusion_reason', 'notes')):
                 return False
             try:
                 # Legacy decision times are local, whereas adjudication times are UTC.
                 current_time = datetime.fromisoformat(live.get('updated_at') or live['screened_at']).astimezone(timezone.utc)
-                snapshot_time = datetime.fromisoformat(saved['created_at'].replace('Z', '+00:00'))
+                snapshot_time = datetime.fromisoformat(old['created_at'].replace('Z', '+00:00'))
                 return current_time <= snapshot_time
             except (KeyError, TypeError, ValueError):
                 return False
         # Export labels must identify exactly the current reviewers. Unverifiable
         # offline labels and stale snapshots require manual confirmation.
-        unchanged = old and old_names == set(votes) and all(unchanged_vote(name) for name in votes)
+        unchanged = old and set(voters) == set(libraries.values()) and all(unchanged_vote(name) for name in votes)
         if unchanged and old.get('arbitration_status') == 'adjudicated' and old.get('final_decision'):
             result[key] = {'decision': old['final_decision'], 'exclusion_reason': ''}
         else:

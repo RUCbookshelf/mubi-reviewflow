@@ -542,6 +542,96 @@ def latest_decision_arbitration(store_path: StrPath, stage: str) -> dict[str, An
     return _read_record(row) if row else None
 
 
+def decision_arbitration_rows(
+    store_path: StrPath, stage: str, *, arbitrator_id: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """每一条目最新的一条已裁决记录行（读取方的共同入口）。
+
+    遍历该阶段全部记录，从新到旧，取第一条 ``agreed``/``adjudicated`` 的
+    行；新记录里的 ``unresolved`` 行不覆盖旧记录里已裁决的行。行上带所属
+    记录的 ``record_id`` 与 ``created_at``。给了 ``arbitrator_id`` 时只看该
+    裁决人写的记录。库文件不存在、还没有记录或读不出来时返回空。
+    """
+    if stage not in {"stage1", "stage2"}:
+        raise ValueError("stage 必须为 stage1 或 stage2")
+    path = Path(store_path)
+    if not path.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            if arbitrator_id is None:
+                rows = conn.execute(
+                    "SELECT * FROM screening_arbitrations WHERE stage=? ORDER BY id DESC",
+                    (stage,)).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM screening_arbitrations WHERE stage=? AND arbitrator_id=?"
+                    " ORDER BY id DESC", (stage, str(arbitrator_id))).fetchall()
+    # 同 latest_decision_arbitration：局部页损坏降级为空，ProgrammingError 除外。
+    except sqlite3.ProgrammingError:
+        raise
+    except sqlite3.DatabaseError:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        try:
+            record = _read_record(row)
+        except (TypeError, ValueError):
+            continue  # 内容损坏的记录按“没有裁决”处理，不影响其它记录
+        for saved in record["records"]:
+            key = str(saved.get("zotero_key")) if isinstance(saved, dict) else ""
+            if (key and key not in out
+                    and saved.get("arbitration_status") in {"agreed", "adjudicated"}):
+                out[key] = {**saved, "record_id": record["id"],
+                            "created_at": record["created_at"]}
+    return out
+
+
+def record_voters(record: dict[str, Any]) -> dict[str, str]:
+    """记录行里的投票人：库文件名 -> 行里的列名后缀。
+
+    页面写的记录用库文件名作列名，团队逐条仲裁写的用用户名；换成库文件名
+    之后，读取方就能用同一把尺子比对当前的票。
+    """
+    from coscreen.tasks import slugify_screener
+
+    voters: dict[str, str] = {}
+    for column in record:
+        if isinstance(column, str) and column.startswith("decision_"):
+            voters.setdefault(slugify_screener(column[len("decision_"):]),
+                              column[len("decision_"):])
+    return voters
+
+
+def latest_archived_decision_arbitration(
+    store_path: StrPath, stage: str,
+) -> dict[str, Any] | None:
+    """最新的一份归档记录：有不带签核证明的记录时，取其中最新的一份。
+
+    团队逐条仲裁每提交一批就写一份只含那几条冲突的“签核用”记录（带签核
+    证明）；页面归档写的完整记录不带。两类都有时，完整记录才是用户眼里的
+    “仲裁记录”。只有签核用记录时（没用过页面的任务）退回编号最大的一份。
+    """
+    record = latest_decision_arbitration(store_path, stage)
+    if record is None:
+        return None
+    path = Path(store_path)
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM screening_arbitrations WHERE stage=? AND id NOT IN"
+                " (SELECT record_id FROM screening_arbitration_attestations)"
+                " ORDER BY id DESC LIMIT 1", (stage,)).fetchone()
+    # 没有签核表（从没做过逐条仲裁）或暂时读不了：按编号最大的一份。
+    except sqlite3.ProgrammingError:
+        raise
+    except sqlite3.DatabaseError:
+        return record
+    return _read_record(row) if row is not None else record
+
+
 # ---------------------------------------------------------------------------
 # S1b（2.1.6 team flow）：授权仲裁 attestation 存储——纯新增，generic 语义零改动。
 #

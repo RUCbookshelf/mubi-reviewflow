@@ -35100,7 +35100,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations": {
       "post": {
-        "description": "上传 2-9 份决策 CSV 保存仲裁记录（离线流程，行为原样保留）。\n\n服务器来源的保存走 ``POST .../screening-arbitrations/server-save``：\n不重传文件，由后端从任务目录现取合并表。",
+        "description": "上传 2-9 份决策 CSV 保存仲裁记录（离线流程，行为原样保留）。\n\n服务器来源的保存走 ``POST .../screening-arbitrations/server-save``：\n不重传文件，由后端从任务目录现取合并表。\n\n团队任务：保存的裁决同时在团队流程里生效（上传的表就是裁决员看到的\n票，票面已变的条目只保存、暂不生效），返回值多一个 ``workflow`` 字段\n列出已生效与暂未生效的条目；与已生效结论冲突时返回 409\n``arbitration_item_finalized``。个人任务的返回值不变。",
         "operationId": "save_screening_arbitration_api_tasks__task_id__screening_arbitrations_post",
         "parameters": [
           {
@@ -35168,6 +35168,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/latest": {
       "get": {
+        "description": "该阶段最新的一份归档记录；没有记录时 404。\n\n团队任务里逐条仲裁每提交一批会多写一份只含那几条冲突的签核用记录；\n页面归档的完整记录与它并存时，这里返回最新的那份完整记录。",
         "operationId": "latest_screening_arbitration_api_tasks__task_id__screening_arbitrations_latest_get",
         "parameters": [
           {
@@ -35311,7 +35312,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/server-save": {
       "post": {
-        "description": "服务器来源的仲裁保存（R1）：只接受 JSON，合表由后端现取。\n\n请求体 ``{stage, resolutions, server_source: true}``；缺少服务器来源标记\n或形状不符一律 400。合表从任务目录内的个人库只读重建，客户端无法替换\n合并输入（防伪造）。",
+        "description": "服务器来源的仲裁保存（R1）：只接受 JSON，合表由后端现取。\n\n请求体 ``{stage, resolutions, server_source: true}``；缺少服务器来源标记\n或形状不符一律 400。合表从任务目录内的个人库只读重建，客户端无法替换\n合并输入（防伪造）。\n\n团队任务：保存的裁决同时在团队流程里生效。请求可带 ``votes_seen``\n（``{zotero_key: {筛选员: 结论}}``，页面渲染时看到的票），与实时票面\n不一致的条目只保存、暂不生效。返回值多一个 ``workflow`` 字段列出已生效\n与暂未生效的条目及原因；与已生效结论冲突时返回 409\n``arbitration_item_finalized``。个人任务的返回值不变。",
         "operationId": "save_server_sourced_screening_arbitration_api_tasks__task_id__screening_arbitrations_server_save_post",
         "parameters": [
           {
@@ -35369,7 +35370,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/session": {
       "get": {
-        "description": "打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。",
+        "description": "打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。\n\n团队任务：已被别的裁决员生效的条目不进队列，本裁决员已生效的条目\n标 ``finalized``；归档过但还没在团队流程里生效的裁决在这里补签\n（``seal_archived_items``），结果放进返回值的 ``workflow``。",
         "operationId": "get_arbitration_session_api_tasks__task_id__screening_arbitrations_session_get",
         "parameters": [
           {
@@ -35441,7 +35442,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/session/finish": {
       "post": {
-        "description": "全部冲突已裁决后落 append-only 记录；未完成 -> 结构化 409。",
+        "description": "全部冲突已裁决后落 append-only 记录；未完成 -> 结构化 409。\n\n团队任务：票面核对之后、写记录之前把本会话已裁决的条目补签进团队\n流程（``seal_page_decisions``），补签结果放进返回值的 ``workflow``，\n生效的条目标 ``finalized``。个人任务两者都没有。",
         "operationId": "finish_arbitration_session_api_tasks__task_id__screening_arbitrations_session_finish_post",
         "parameters": [
           {

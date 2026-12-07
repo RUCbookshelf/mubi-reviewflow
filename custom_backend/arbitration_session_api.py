@@ -26,7 +26,9 @@
 """
 from __future__ import annotations
 
-from typing import Literal, Mapping
+import logging
+import sqlite3
+from typing import Any, Literal, Mapping
 
 from fastapi import Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -36,7 +38,10 @@ from coscreen import tasks as tasks_mod
 from coscreen.screening_arbitration import (
     ArbitrationDecisionRejected,
     ScreenerLibraryUnavailableError,
+    decision_arbitration_rows,
 )
+
+logger = logging.getLogger(__name__)
 
 _SESSION_PATH = "/api/tasks/{task_id}/screening-arbitrations/session"
 _RECORD_ROUTE_PATH = "/api/tasks/{task_id}/screening-arbitrations/{record_id}"
@@ -142,10 +147,17 @@ def register_arbitration_session_routes(
         stage: Literal["stage1", "stage2"] = "stage1",
         user: dict = Depends(require_user),
     ) -> dict:
-        """打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。"""
+        """打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。
+
+        团队任务：已被别的裁决员生效的条目不进队列，本裁决员已生效的条目
+        标 ``finalized``；归档过但还没在团队流程里生效的裁决在这里补签
+        （``seal_archived_items``），结果放进返回值的 ``workflow``。
+        """
         info, store = _context(task_id, user)
         try:
-            return session_mod.open_session(
+            team = _page_team(info)
+            sealed = _sealed_items_ro(store, stage) if team else None
+            payload = session_mod.open_session(
                 store,
                 task_id=info.task_id,
                 stage=stage,
@@ -155,11 +167,21 @@ def register_arbitration_session_routes(
                 # stage2「连全文」只看当前裁决者自己的库——与既有 fulltext
                 # 端点（默认 screener=当前用户）可见范围一致，标记不会骗人。
                 fulltext_db=info.dir / f"{tasks_mod.slugify_screener(user['username'])}.db",
-            )
+                sealed_items=sealed)
+            if team is not None:
+                payload["workflow"] = seal_archived_items(
+                    team["runtime_getter"](info), info, user, stage=stage, store=store,
+                    sealed=sealed, db_files=info.db_files,
+                    decided=session_mod.decided_items(
+                        store, task_id=info.task_id, stage=stage,
+                        arbitrator_id=user["user_id"]))
+                _mark_finalized(payload,
+                                set(sealed) | set(payload["workflow"]["sealed"]))
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001 —— 统一结构化映射，绝不 500
             raise _session_error(exc) from exc
+        return payload
 
     @app.post(_SESSION_PATH + "/item")
     def decide_arbitration_session_item(
@@ -170,6 +192,9 @@ def register_arbitration_session_routes(
         """裁决单条冲突；成功后才返回该条的 reveal（先判后示）。"""
         info, store = _context(task_id, user)
         try:
+            team = _page_team(info)
+            if team is not None and body.zotero_key in _sealed_items_ro(store, body.stage):
+                raise session_mod.ArbitrationSessionItemFinalized("该条目的仲裁已生效，不能改判。")
             return session_mod.decide(
                 store,
                 task_id=info.task_id,
@@ -212,20 +237,49 @@ def register_arbitration_session_routes(
         body: SessionStageIn,
         user: dict = Depends(require_user),
     ) -> dict:
-        """全部冲突已裁决后落 append-only 记录；未完成 -> 结构化 409。"""
+        """全部冲突已裁决后落 append-only 记录；未完成 -> 结构化 409。
+
+        团队任务：票面核对之后、写记录之前把本会话已裁决的条目补签进团队
+        流程（``seal_page_decisions``），补签结果放进返回值的 ``workflow``，
+        生效的条目标 ``finalized``。个人任务两者都没有。
+        """
         info, store = _context(task_id, user)
         try:
-            return session_mod.finish(
+            team = _page_team(info)
+            sealed = _sealed_items_ro(store, body.stage) if team else None
+            stored = (session_mod.decided_items(
+                store, task_id=info.task_id, stage=body.stage,
+                arbitrator_id=user["user_id"]) if team else {})
+            reports: list = []
+
+            def seal(decided):
+                result = seal_page_decisions(
+                    team["runtime_getter"](info), info, user, stage=body.stage,
+                    store=store, decided=dict(decided), sealed=sealed,
+                    page_votes={key: (stored.get(key) or {}).get("votes")
+                                for key in decided})
+                reports.append(result)
+                return {key: sealed.get(key)
+                        or {"decision": decided[key][0], "reason": decided[key][1]}
+                        for key in result["sealed"]}
+
+            payload = session_mod.finish(
                 store,
                 task_id=info.task_id,
                 stage=body.stage,
                 db_files=info.db_files,
                 arbitrator_id=user["user_id"],
-            )
+                sealed_items=sealed,
+                seal=seal if team is not None else None)
+            if team is not None:
+                payload["workflow"] = reports[0] if reports else _workflow_report()
+                _mark_finalized(payload,
+                                set(sealed) | set(payload["workflow"]["sealed"]))
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
             raise _session_error(exc) from exc
+        return payload
 
     _hoist_session_routes(app)
 
@@ -1222,6 +1276,396 @@ def run_team_arbitration_finish(
     return payload
 
 
+# ===========================================================================
+# 页面裁决补签（2.1.7）：页面上的结论走同一条逐条签核出口
+# ===========================================================================
+#
+# - 页面会话（legacy ``arbitration_session``）只是裁决员的工作区。归档与保存
+#   时由这里把“已裁决、尚未生效”的条目送进上面的逐条协调函数：写窗口一 =
+#   open + decide（窗口内核对页面看到的票面），写窗口二 = 未改动的
+#   ``run_team_arbitration_finish``（签核记录 + 完成见证 + 回执一次提交）。
+#   两个窗口之间不持锁；其间票面若变，提交整体拒绝，已写入的结论留在逐条
+#   会话里等下次续做，不会出现“签了一半”的条目。
+# - 补签出错不阻塞归档/保存：错误进 ``workflow.error``，下次打开裁决页重试；
+#   只有“条目已被别人生效且结论不同”上抛 409。
+# - 团队依赖由 ``register_team_arbitration_routes`` 注入（legacy 路由注册时
+#   拿不到它们，与 ``_STORE_PATH_RESOLVER`` 同一做法）。
+
+_TEAM_PAGE_DEPENDENCIES: dict = {}
+
+
+class _SealOutcomeUnknown(RuntimeError):
+    """补签的提交窗口返回 unknown：按“尚未生效、下次重试”处理。"""
+
+
+def _page_team(info):
+    """团队任务返回页面补签要用的依赖；个人任务（或未注册 team 路由）为 None。"""
+    is_team_task = _TEAM_PAGE_DEPENDENCIES.get("is_team_task")
+    if is_team_task is None or not is_team_task(info):
+        return None
+    return _TEAM_PAGE_DEPENDENCIES
+
+
+def _sealed_items_ro(store, stage: str) -> dict[str, dict[str, str]]:
+    """本阶段已有“裁决”完成见证的条目 -> 生效结论与理由（只读）。
+
+    任务未登记团队流程、协作库里还没有完成见证表时返回空。
+    """
+    from coscreen.team_terminal_facts import TerminalFactsUnavailable, list_seals_on
+
+    instance = _instance_id_ro(store)
+    if not instance:
+        return {}
+    try:
+        conn = _ro_collab(store)
+    except sqlite3.Error:
+        return {}
+    try:
+        seals = list_seals_on(conn, task_instance_id=instance, stage=stage)
+    except (TerminalFactsUnavailable, sqlite3.Error, ValueError):
+        return {}
+    finally:
+        conn.close()
+    effective: dict[str, dict[str, str]] = {}
+    for seal in seals:
+        payload = seal.get("payload") or {}
+        if payload.get("kind") == "adjudicated" and payload.get("final_decision"):
+            effective[str(payload.get("item_key"))] = {
+                "decision": str(payload["final_decision"]),
+                "reason": str((payload.get("arbitration") or {}).get("rationale") or ""),
+            }
+    return effective
+
+
+def _role_state_ro(store, task_id: str):
+    from coscreen import task_collaboration as _collab
+
+    conn = _ro_collab(store)
+    try:
+        return _collab.read_team_role_state_on(conn, task_id=task_id)
+    finally:
+        conn.close()
+
+
+def _page_votes_differ(page_votes, opinions, required) -> bool:
+    """页面看到的票面与写窗口内读到的票面是否不一致（同 votes_changed 口径）。
+
+    两边的筛选员都换成库文件名再比。页面只带了结论时（合并仲裁页的服务器
+    保存，``reason`` 为 None）只比结论。
+    """
+    if not page_votes:
+        return False
+    shown = [{"name": tasks_mod.slugify_screener(str(vote.get("name"))),
+              "decision": str(vote.get("decision") or ""),
+              "reason": None if vote.get("reason") is None else str(vote.get("reason"))}
+             for vote in page_votes if isinstance(vote, Mapping)]
+    live = []
+    for uid, name in required.items():
+        entry = opinions.get(uid)
+        if entry is None:
+            entry = opinions.get(str(uid))
+        entry = entry if isinstance(entry, Mapping) else {}
+        live.append({"name": tasks_mod.slugify_screener(name),
+                     "decision": entry.get("decision") or "",
+                     "reason": entry.get("exclusion_reason") or ""})
+    if any(vote["reason"] is None for vote in shown):
+        for vote in shown + live:
+            vote["reason"] = ""
+    return session_mod.votes_changed(shown, live)
+
+
+def run_team_arbitration_seal(
+    runtime, info, user, *, stage: str, decisions: Mapping[str, tuple[str, str]],
+    page_votes: Mapping[str, Any] | None, request_id: str, request_sha256: str,
+) -> dict:
+    """把页面上已经做出的裁决批量送进逐条签核流程（两个先后进行的写窗口）。
+
+    ``decided`` 形状为 ``{zotero_key: (decision, reason)}``。第一个窗口按逐条
+    流程同一份就绪快照取“当前可签核”的条目，写入逐条会话并逐条裁决；页面
+    看到的票面（``page_votes``）与窗口内读到的票面不一致的条目不签。第二个
+    窗口由 :func:`run_team_arbitration_finish` 完成。
+
+    返回 ``{"sealed": [...], "pending": {zotero_key: reason}}``；出错原样上抛，
+    由 :func:`seal_page_decisions` 决定是否阻塞归档。
+    """
+    from coscreen.team_flow_types import TeamOperation
+    from custom_backend.team_flow_commit import _roster_and_required, _usernames
+    from custom_backend.team_screening_write import retained_team_write_inputs
+
+    user_id = int(user["user_id"])
+    # 与单条裁决同一做法：建表在窗口之外（幂等）。
+    session_mod.prepare_team_session_storage(str(_store_path_of(info)))
+    versions: dict[str, str] = {}
+    pending: dict[str, str] = {}
+    sealable: list[str] = []
+    with retained_team_write_inputs(
+            runtime, info, dict(user), target_kind="collab",
+            operation=TeamOperation(name=_TEAM_OPERATION_NAME,
+                                    stage=_TEAM_OPERATION_STAGE[stage]),
+            item_keys=sorted(decisions)) as inputs:
+        state = inputs.scope.role_state()
+        _require_reconciler_entry(state, user_id)
+        usernames = _usernames(inputs)
+        _roster, required_uids = _roster_and_required(inputs)
+        required = {uid: usernames.get(uid, "") for uid in required_uids}
+        instance = inputs.plan.binding.task_instance_id
+        snapshot = _enumerate_ready_snapshot(
+            _window_member_connections(inputs, required), required, inputs.collab_conn,
+            stage=stage, task_instance_id=instance)
+        ready, blocked = snapshot["ready"], snapshot["blocked"]
+        for key in sorted(decisions):
+            if key not in ready:
+                pending[key] = blocked.get(key, "not_conflict")
+            elif _page_votes_differ((page_votes or {}).get(key), ready[key]["opinions"],
+                                    required):
+                pending[key] = "votes_changed"
+            else:
+                sealable.append(key)
+        if sealable:
+            # 会话按整个就绪集打开（与单条裁决、提交相同）：只传要签的条目会
+            # 把这位裁决员其它还没提交的结论从会话里清掉。
+            opened = session_mod.open_team_session_on(
+                inputs.target_conn,
+                task_id=inputs.plan.binding.task_id,
+                task_instance_id=instance, stage=stage, round_id=None,
+                actor_user_id=user_id, item_keys=sorted(ready),
+                input_proofs=ready)
+            current = {item["zotero_key"]: item["key_version"] for item in opened["items"]}
+            for key in sealable:
+                decision, reason = decisions[key]
+                versions[key] = session_mod.decide_team_item_on(
+                    inputs.target_conn, task_instance_id=instance, stage=stage,
+                    actor_user_id=user_id, session_id=opened["session_id"],
+                    item_key=key, decision=decision, reason=reason,
+                    expected_key_version=current[key])["key_version"]
+    if not sealable:
+        return {"sealed": [], "pending": pending}
+    outcome = run_team_arbitration_finish(
+        runtime, info, user, stage=stage, item_keys=sealable,
+        expected_key_versions=versions, request_id=request_id,
+        request_sha256=request_sha256)
+    if outcome.get("outcome") != "committed":
+        raise _SealOutcomeUnknown("the sealing commit could not be confirmed")
+    finished = list(outcome["result"]["finished_keys"])
+    for key in sealable:
+        if key not in finished:
+            pending[key] = "not_ready"
+    return {"sealed": finished, "pending": pending}
+
+
+def _seal_error_code(exc: Exception) -> str:
+    """补签出错的归类代码（只给页面提示用，不含任何票面）。"""
+    if isinstance(exc, _SealOutcomeUnknown):
+        return "team_flow_unknown_outcome"
+    detail = getattr(exc, "detail", None)
+    if not (isinstance(detail, Mapping) and detail.get("error_code")):
+        fallback = _TEAM_PAGE_DEPENDENCIES.get("bad") or (
+            lambda message, status=503: HTTPException(status, str(message)))
+        try:
+            mapped = _team_http_for(
+                exc, _TEAM_PAGE_DEPENDENCIES.get("unavailable_message") or str(exc),
+                fallback)
+        except Exception:  # noqa: BLE001 - 归类失败也不能阻塞归档
+            return "seal_failed"
+        detail = getattr(mapped, "detail", None)
+    code = detail.get("error_code") if isinstance(detail, Mapping) else None
+    return str(code) if code else "seal_failed"
+
+
+def _finalized_conflict(keys) -> _TeamArbitrationHttp:
+    return _TeamArbitrationHttp(
+        409, "arbitration_item_finalized", "team.arbitration_item_finalized",
+        "该条目的仲裁已生效，不能改判。", params={"zotero_keys": sorted(keys)})
+
+
+#: 就绪检查的结论里不用裁决员再处理的两种：已生效（另有归并），或已不再是冲突。
+_NOT_PENDING = frozenset({"already_final", "no_conflict", "not_conflict"})
+
+
+def seal_page_decisions(runtime, info, user, *, stage: str, store, decided, sealed,
+                        page_votes=None) -> dict:
+    """把页面上已做出的裁决补签进团队流程；只有与已生效结论冲突才抛错。
+
+    ``decided``：``{zotero_key: (decision, reason)}``；``sealed``：调用前已经
+    生效的条目 ``{zotero_key: {"decision", "reason"}}``。返回
+    ``{"sealed": [...], "pending": {zotero_key: reason}, "error": code,
+    "unavailable": code}``。
+
+    - 条目已被别的裁决员生效且结论不同：抛 409 ``arbitration_item_finalized``；
+      结论相同视为已生效。
+    - 前置条件不满足（团队流程未登记、必需筛选成员不足两人、当前账号不是
+      仲裁员）记 ``unavailable``；其它出错记 ``error``。两者都不上抛，调用方
+      照常归档，下次打开裁决页时重试。
+    """
+    from custom_backend.workspace_undo_api import member_request_fingerprint
+
+    user_id = int(user["user_id"])
+    report = _workflow_report()
+    to_seal: dict[str, tuple[str, str]] = {}
+    conflicting: list[str] = []
+    for key, decision in sorted(decided.items()):
+        effective = sealed.get(key)
+        if effective is None:
+            to_seal[key] = decision
+        elif effective.get("decision") == decision[0]:
+            report["sealed"].append(key)
+        else:
+            conflicting.append(key)
+    if conflicting:
+        raise _finalized_conflict(conflicting)
+    if not to_seal:
+        return report
+    # 前置条件不满足时这些条目也还没生效：列进 pending，页脚才会提示。
+    deferred = {key: "unavailable" for key in sorted(to_seal)}
+    try:
+        if not _instance_id_ro(store):
+            report["unavailable"] = "task_not_registered"
+            report["pending"] = deferred
+            return report
+        state = _role_state_ro(store, info.task_id)
+        _require_reconciler_entry(state, user_id)
+        _required_members(state)
+    except _TeamArbitrationHttp as exc:
+        report["unavailable"] = str(exc.detail.get("error_code"))
+        report["pending"] = deferred
+        return report
+    except Exception:  # noqa: BLE001 - 协作库暂不可读
+        report["unavailable"] = "team_arbitration_state_unavailable"
+        report["pending"] = deferred
+        return report
+    request_id, request_sha256 = member_request_fingerprint(None, {
+        "task_id": info.task_id, "stage": stage,
+        "route": "team-arbitration-page-seal", "item_keys": sorted(to_seal)})
+    try:
+        result = run_team_arbitration_seal(
+            runtime, info, user, stage=stage, decisions=to_seal,
+            page_votes={key: (page_votes or {}).get(key) for key in to_seal},
+            request_id=request_id, request_sha256=request_sha256)
+        # 读完成见证到进窗口之间，别的裁决员可能刚好把同一条目生效了。
+        effective = (_sealed_items_ro(store, stage)
+                     if "already_final" in result["pending"].values() else {})
+    except Exception as exc:  # noqa: BLE001 - 补签出错不阻塞归档
+        report["error"] = _seal_error_code(exc)
+        report["pending"] = {key: "not_sealed" for key in sorted(to_seal)}
+        logger.warning(
+            "page arbitration sealing deferred: task=%s stage=%s actor=%s items=%s: %r",
+            info.task_id, stage, user_id, sorted(to_seal), exc)
+        return report
+    finalized_elsewhere = [key for key, reason in result["pending"].items()
+                           if reason == "already_final"]
+    clash = [key for key in finalized_elsewhere
+             if (effective.get(key) or {}).get("decision") != to_seal[key][0]]
+    if clash:
+        raise _finalized_conflict(clash)
+    # 已被别人生效的、以及已不再是冲突的条目，都不用裁决员再处理，不列进 pending。
+    report["pending"] = {key: reason for key, reason in result["pending"].items()
+                         if reason not in _NOT_PENDING}
+    report["sealed"] = sorted(report["sealed"] + list(result["sealed"])
+                              + finalized_elsewhere)
+    return report
+
+
+def _workflow_report() -> dict:
+    return {"sealed": [], "pending": {}, "error": None, "unavailable": None}
+
+
+def seal_archived_items(runtime, info, user, *, stage, store, sealed, decided,
+                        db_files=()) -> dict:
+    """打开裁决页时的补签：只处理归档过、还没生效、现在仍是冲突的条目。
+
+    ``decided`` 是本裁决员在该阶段已裁决的条目（``decided_items`` 的形状）。
+    还没归档的裁决仍然可以改判，这里不签；成员后来投成一致的条目不再需要
+    裁决，也不签、不提示。没有待补签的条目时直接返回，不做就绪检查。补签
+    出错同样只写进返回值，不影响页面打开。
+    """
+    try:
+        archived = decision_arbitration_rows(
+            store, stage, arbitrator_id=str(user["user_id"]))
+    except Exception as exc:  # noqa: BLE001 - 补签出错不影响页面打开
+        logger.warning("page arbitration archive lookup failed: task=%s stage=%s: %r",
+                       info.task_id, stage, exc)
+        report = _workflow_report()
+        report["error"] = "seal_failed"
+        return report
+    to_seal = {key: (item["decision"], item["reason"])
+               for key, item in decided.items()
+               if key not in sealed
+               and (archived.get(key) or {}).get("arbitration_status") == "adjudicated"}
+    if not to_seal:
+        return _workflow_report()
+    try:
+        still_conflicts = session_mod.conflict_keys(db_files, stage)
+    except Exception as exc:  # noqa: BLE001 - 成员库暂不可读：下次打开再试
+        logger.warning("page arbitration conflict lookup failed: task=%s stage=%s: %r",
+                       info.task_id, stage, exc)
+        report = _workflow_report()
+        report["error"] = _seal_error_code(exc)
+        report["pending"] = {key: "not_sealed" for key in sorted(to_seal)}
+        return report
+    to_seal = {key: value for key, value in to_seal.items() if key in still_conflicts}
+    if not to_seal:
+        return _workflow_report()
+    return seal_page_decisions(
+        runtime, info, user, stage=stage, store=store, decided=to_seal, sealed=sealed,
+        page_votes={key: item["votes"] for key, item in decided.items() if key in to_seal})
+
+
+def _mark_finalized(payload: dict, keys) -> None:
+    """队列里已生效的条目标上 finalized（只有标记，不含任何票面）。"""
+    for item in payload.get("items") or []:
+        if item.get("status") == "decided" and str(item.get("zotero_key")) in keys:
+            item["finalized"] = True
+
+
+def seal_saved_arbitration(info, user, *, stage: str, store, merged, resolutions,
+                           votes_seen=None):
+    """合并仲裁页保存时的补签；调用方先补签、后写这一页自己的记录。
+
+    ``votes_seen`` 是页面渲染每一条时看到的票面
+    ``{zotero_key: {筛选员: 结论}}``（服务器来源保存时随请求带上）；没有带
+    时（CSV 上传）``merged`` 就是裁决员看到的表。个人任务返回 None。
+    """
+    team = _page_team(info)
+    if team is None:
+        return None
+    from coscreen.screening_arbitration import (
+        resolve_decision_conflicts,
+        validate_arbitration_decision,
+    )
+
+    # 与写记录同一套校验先走一遍：结论不合法时什么都不会生效。
+    resolve_decision_conflicts(merged, list(resolutions))
+    decided = {
+        str(item["zotero_key"]): validate_arbitration_decision(
+            item.get("decision"), item.get("rationale", ""),
+            zotero_key=str(item["zotero_key"]))
+        for item in resolutions}
+    names = [column[len("decision_"):] for column in merged.columns
+             if column.startswith("decision_")]
+
+    def cell(value) -> str:
+        return "" if value is None or value != value else str(value)
+
+    keys = merged["zotero_key"].astype(str)
+    page_votes: dict[str, list] = {}
+    for key in decided:
+        shown = (votes_seen or {}).get(key)
+        if isinstance(shown, Mapping):
+            page_votes[key] = [{"name": str(name), "decision": cell(decision), "reason": None}
+                               for name, decision in shown.items()]
+            continue
+        rows = merged[keys == key]
+        if not rows.empty:
+            row = rows.iloc[0]
+            page_votes[key] = [{"name": name, "decision": cell(row.get(f"decision_{name}")),
+                                "reason": cell(row.get(f"exclusion_reason_{name}"))}
+                               for name in names]
+    return seal_page_decisions(
+        team["runtime_getter"](info), info, user, stage=stage, store=store,
+        decided=decided, sealed=_sealed_items_ro(store, stage),
+        page_votes=page_votes or None)
+
+
 class TeamDecideIn(BaseModel):
     stage: Literal["stage1", "stage2"]
     zotero_key: str = Field(min_length=1, max_length=300)
@@ -1254,6 +1698,12 @@ def register_team_arbitration_routes(
     成员库路径 ``<slug(username)>.db`` 依赖它解析。"""
     from custom_backend.workspace_undo_api import member_request_fingerprint
     _STORE_PATH_RESOLVER["collaboration_store"] = collaboration_store
+    # 页面会话（legacy 路由）归档时的补签要用这几样依赖；legacy 路由注册在
+    # 先、拿不到它们，所以在这里补上（同 _STORE_PATH_RESOLVER 的做法）。
+    _TEAM_PAGE_DEPENDENCIES.update(
+        is_team_task=is_team_task,
+        runtime_getter=runtime_getter or (lambda _info: app.state.review_workflow),
+        bad=bad, unavailable_message=unavailable_message)
 
     def _context(task_id: str, user: dict):
         info = task_lookup(task_id)

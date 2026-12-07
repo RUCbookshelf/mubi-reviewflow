@@ -738,11 +738,19 @@ let TASK_ID = '';
       assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /已合并 2 份决策 CSV/);
       const conflicts = await adjPage.locator('#confBody select').count();
       assert.ok(conflicts >= 1, '上传的 CSVs 应产生冲突行');
+      /* 第一条冲突在前面的服务器保存里已经在团队流程里生效（结论为排除）：
+         改成另一个结论会被拒绝并说明原因；按原结论再保存一次照常成功。 */
       await adjPage.locator('#confBody select').first().selectOption('include');
+      await adjPage.locator('#mergeSave').click();
+      await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已生效'),
+        '已生效的条目拒绝改判', { timeout: 15000 });
+      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /该条目的仲裁已生效，不能改判/);
+      await adjPage.locator('#confBody select').first().selectOption('exclude');
+      await adjPage.locator('#confBody input').first().fill('证据不足，按排除处理');
       await adjPage.locator('#mergeSave').click();
       await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已保存'),
         'CSV 保存完成', { timeout: 15000 });
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /仲裁记录 #\d+ 已保存/);
+      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /仲裁记录 #\d+ 已保存；0 条仍待仲裁/);
     });
 
     await check('6 desktop 模式服务器加载入口隐藏/禁用，CSV 流程不变', async () => {

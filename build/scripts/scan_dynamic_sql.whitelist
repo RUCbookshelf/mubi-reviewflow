@@ -51,7 +51,7 @@ coscreen/db.py:1432#迁移 UPDATE 的表/列/追加条件全部来自本库 sqli
 # ---- coscreen/research_trace.py：固定必备列映射 ----
 coscreen/research_trace.py:381#PRAGMA 表名取自模块级固定 _PREPARED_REQUIRED_COLUMNS 映射（SQLite 标识符不能绑定），非外部输入
 # ---- coscreen/screening_arbitration.py：固定子句片段 ----
-coscreen/screening_arbitration.py:1092#SELECT 列名全为字面量；WHERE 子句仅由固定字面量片段（stage=?/task_id=?/record_id=?）按过滤器有无拼接，值全部参数绑定
+coscreen/screening_arbitration.py:1182#SELECT 列名全为字面量；WHERE 子句仅由固定字面量片段（stage=?/task_id=?/record_id=?）按过滤器有无拼接，值全部参数绑定
 # ---- coscreen/task_collaboration.py：固定表名/列名 + 借还前缀二选一 + IN 占位符 ----
 coscreen/task_collaboration.py:420#IN(?) 占位符个数由固定 required_tables ∪ expected_trigger_sql 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 coscreen/task_collaboration.py:435#IN(?) 占位符个数由固定 mutation_tables 数量决定；拼入内容仅为 '?'，表名经参数绑定
@@ -114,6 +114,6 @@ coscreen/personal_catalog.py:34#DROP targets only three literal internal tables 
 coscreen/personal_catalog.py:72#Only question mark placeholders are generated from chunk length; label and report IDs are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
 custom_backend/main.py:5538#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:10248#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:10280#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/personal_catalog_api.py:132#Only question mark placeholders are generated from chunk length; report IDs are bound.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.
