@@ -55,7 +55,9 @@ jobs:
           python-version: "3.12"
       - name: Install Linux build dependencies
         if: matrix.command == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libcairo2-dev pkg-config libfuse2
+        # fonts-noto-cjk: the Chinese flow figure is drawn in the validation
+        # step, as it is on a machine that has a Chinese font.
+        run: sudo apt-get update && sudo apt-get install -y libcairo2-dev pkg-config libfuse2 fonts-noto-cjk
       - name: Install macOS Cairo rendering library
         if: matrix.command == 'macos'
         shell: bash

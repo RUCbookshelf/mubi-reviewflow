@@ -37,7 +37,7 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 
 - 明确记为「未取得全文」的报告离开复筛的待判队列、「下一篇」的顺序和待筛计数，留在「全部文献」里，有自己的状态和「编辑取得状态」入口，可按状态单独筛出。进度显示把「已评估 / 未获取 / 待筛」分开写。标记期间不能给它记录全文决定；改回「已取得」后按现有权限和已有决定重新计算。
 - 冻结任务时的记账：检索记录写明「未获取」的报告凭这条记录就算处理完毕（13 篇拟获取、1 篇未获取、12 篇已评估的任务可以冻结，填表时 13 − 1 = 12）；留在它上面的旧决定不计入。获取情况还缺记录时仍然拒绝冻结，未知的数不补成 0。
-- 流程图版式与语言：对账区新增「流程图版式」（紧凑 / 扩展，默认紧凑）和「流程图语言」（跟随界面 / English / 中文），下面是一张随选项刷新的预览图。下载的 PNG、PDF 与预览用同一份数据，文件名带版式和语言。扩展版式画出逐来源识别数、初筛与全文阶段每条排除理由和数量、拟获取与未获取的报告数、纳入的报告数与研究数。稿件面板有同样的两个选择，默认跟随稿件语言。
+- 流程图版式与语言：对账区新增「流程图版式」（紧凑 / 扩展，默认紧凑）和「流程图语言」（跟随界面 / English / 中文），下面是一张随选项刷新的预览图。下载的 PNG、PDF 与预览用同一份数据，文件名带版式和语言。扩展版式画出逐来源识别数、初筛与全文阶段每条排除理由和数量、拟获取与未获取的报告数、纳入的报告数与研究数。稿件面板有同样的两个选择，默认跟随稿件语言。Linux 和 macOS 上，下载的 PNG、PDF 和 Word 里的中文图用系统里装了的中文字体画出；机器上没有中文字体时（例如没装中文字体的服务器），这些文件里的流程图回退成英文，不再显示空方框，页面预览不受影响。
 - 切换任务后的手工草稿：结果区写明草稿来自哪个任务；当前打开的是别的任务时，醒目提示「显示的是任务 A 的草稿，不是当前任务 B 的数字」，下载的五种文件（DOT、JSON、SVG、PNG、PDF）都带上同一句来源。一项都没勾选就点「应用」时，表单不变，提示如实说明。
 
 #### 改进与修复
@@ -72,7 +72,7 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 6. **导入题名保留来源里的标点**，只去掉句末句点；去重匹配键和记录身份不变。
 7. **复算脚本带版本标识（r.v2）。** 历史运行重新下载复算包时，用的是当前版本的脚本模板，清单如实写明。
 8. **Windows 上导出的图：韩文仍不显示**（中文、日文可以）。补救办法会改变默认表现或增加安装包体积，留待后续版本。
-9. **流程图只有中文和英文。** 界面是其他语言时，下载的流程图用英文，页面会提示。
+9. **流程图只有中文和英文。** 界面是其他语言时，下载的流程图用英文，页面会提示。Linux 服务器上没有中文字体时，下载的 PNG、PDF 和 Word 里的流程图也是英文（页面预览仍是中文）；按部署文档装一套中文字体即可。
 10. **PRISMA 手工草稿仍是整个页面一份、只存在内存里**，刷新即失；现在会标明它来自哪个任务。
 11. **合并仲裁页仍按原始票面列出分歧**，其中包括裁决已经在流程里生效的条目。对已生效的条目保存不同的结论会被拒绝（提示「该条目的仲裁已生效，不能改判」）；保存相同的结论照常保存。
 
@@ -110,7 +110,7 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 
 - A report explicitly recorded as "not retrieved" leaves the full-text queue, the next-report order and the pending counts. It stays in the list of all reports with its own status and the existing retrieval-status editor, and it can be filtered by that status. The progress caption separates assessed, not retrieved and pending. While it is marked, no full-text decision can be recorded on it; changing it back to retrieved recomputes it under the existing permissions and decisions.
 - Freezing a task: a report whose retrieval record says "not retrieved" counts as handled by that record alone (a task with 13 reports planned for retrieval, 1 not retrieved and 12 assessed can be frozen, and the form balances as 13 − 1 = 12); an old decision left on it is not counted. Freezing is still refused while retrieval records are missing; unknown numbers are never filled with 0.
-- Figure layout and language: the reconciliation block gets a figure layout (compact or extended; compact is the default) and a figure language (follow the interface, English or Chinese), with a preview that refreshes with the choice. The PNG and PDF downloads use the same data as the preview, and the file name carries the layout and language. The extended layout draws per-source identification counts, each exclusion reason and count of both screening stages, reports planned for retrieval and not retrieved, included reports and included studies. The manuscript panel has the same two choices and follows the manuscript language by default.
+- Figure layout and language: the reconciliation block gets a figure layout (compact or extended; compact is the default) and a figure language (follow the interface, English or Chinese), with a preview that refreshes with the choice. The PNG and PDF downloads use the same data as the preview, and the file name carries the layout and language. The extended layout draws per-source identification counts, each exclusion reason and count of both screening stages, reports planned for retrieval and not retrieved, included reports and included studies. The manuscript panel has the same two choices and follows the manuscript language by default. On Linux and macOS the Chinese figure in the PNG, PDF and Word exports is drawn with a Chinese font installed on the machine; where the machine has none (a server without such fonts), the figure in those files falls back to English instead of empty boxes, and the preview on the page is not affected.
 - The manual draft after switching tasks: the result area says which task the draft comes from; when another task is open, a prominent note says that the draft belongs to task A and not to the current task B, and the five downloaded files (DOT, JSON, SVG, PNG, PDF) all carry the same source line. Applying with nothing selected leaves the form unchanged and says so.
 
 #### Improvements and fixes
@@ -145,7 +145,7 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 6. **Imported titles keep the punctuation of the source**; only a final full stop is removed. Deduplication keys and record identities are unchanged.
 7. **The reproduction script carries a version key (r.v2).** A historical run downloaded again gets the script template of the current version, and the manifest says so.
 8. **Figures converted on Windows: Korean is still not drawn** (Chinese and Japanese are). The remedy changes the default look or the package size and is left for a later version.
-9. **The flow figure exists in Chinese and English only.** With an interface in another language the downloaded figure is English, and the page says so.
+9. **The flow figure exists in Chinese and English only.** With an interface in another language the downloaded figure is English, and the page says so. On a Linux server without a Chinese font, the figure in the PNG, PDF and Word exports is English as well (the preview on the page stays Chinese); the deployment guide says which font package to install.
 10. **The manual PRISMA draft is still one per page and lives in memory only**; it is lost on refresh. It now says which task it comes from.
 11. **The merge page still lists disagreements by the raw votes**, including references whose arbitration already took effect. Saving a different decision for such a reference is refused with a note; saving the same decision saves as usual.
 

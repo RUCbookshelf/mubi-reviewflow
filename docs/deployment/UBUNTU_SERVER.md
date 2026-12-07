@@ -23,6 +23,8 @@ cd mubi-reviewflow
 
 `libcairo2` 用于 Linux 下的 SVG 渲染；缺少它可能导致部分图形导出异常。
 
+要让中文流程图出现在 PNG、PDF 和 Word 导出里，还需要一套中文字体（例如 `sudo apt-get install -y fonts-noto-cjk`）；没有时这些导出里的流程图回退成英文，页面上的流程图不受影响。
+
 ### 2. 创建虚拟环境并安装依赖
 
 ```bash
@@ -298,6 +300,8 @@ cd mubi-reviewflow
 
 `libcairo2` is used for SVG rendering on Linux; without it, some graphic exports may fail.
 
+To get the Chinese flow figure in PNG, PDF and Word exports, also install a Chinese font (for example `sudo apt-get install -y fonts-noto-cjk`); without one, the figure in those exports falls back to English, while the figure on the page is not affected.
+
 ### 2. Create a virtual environment and install dependencies
 
 ```bash
@@ -527,6 +531,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 `libcairo2` sert au rendu SVG sous Linux. Le fichier de dépendances est `build/requirements-app.txt` (pas de `requirements.txt` à la racine). `COBOOKSHELF_DATA_DIR` doit être un chemin absolu ; sauvegardez tout ce répertoire, qui contient comptes, tâches, imports, PDF et décisions.
 
+Pour obtenir le diagramme de flux en chinois dans les exports PNG, PDF et Word, installez aussi une police chinoise (par exemple `sudo apt-get install -y fonts-noto-cjk`) ; à défaut, le diagramme de ces exports repasse en anglais, celui affiché dans la page n'est pas concerné.
+
 ### Démarrer le mode serveur
 
 N’utilisez pas `build/launcher.py` pour un serveur d’équipe : il force le mode bureau et désactive les invitations et la progression partagée. Lancez directement `build_app()` :
@@ -571,6 +577,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 ```
 
 `libcairo2` нужен для SVG в Linux. Файл зависимостей — `build/requirements-app.txt`, а не корневой `requirements.txt`. `COBOOKSHELF_DATA_DIR` должен быть абсолютным путём. Регулярно копируйте весь каталог данных с аккаунтами, БД, оригиналами, PDF и решениями.
+
+Чтобы блок-схема на китайском появлялась в экспорте PNG, PDF и Word, установите ещё китайский шрифт (например, `sudo apt-get install -y fonts-noto-cjk`); без него схема в этих экспортах будет на английском, а схема на странице не затрагивается.
 
 ### Запуск сервера команды
 
@@ -617,6 +625,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 `libcairo2` permite renderizar SVG en Linux. El archivo de dependencias es `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` debe ser una ruta absoluta. Haga copias periódicas del directorio completo, que contiene cuentas, base de datos, originales, PDF y decisiones.
 
+Para obtener el diagrama de flujo en chino en las exportaciones PNG, PDF y Word, instale también una fuente china (por ejemplo, `sudo apt-get install -y fonts-noto-cjk`); sin ella, el diagrama de esas exportaciones vuelve al inglés, y el diagrama de la página no se ve afectado.
+
 ### Iniciar el modo servidor
 
 No use `build/launcher.py` para el servidor de equipo: fuerza el modo escritorio y desactiva invitaciones y progreso compartido. Inicie directamente `build_app()`:
@@ -661,6 +671,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 ```
 
 `libcairo2` は Linux の SVG 描画に必要です。依存ファイルは `build/requirements-app.txt` です。`COBOOKSHELF_DATA_DIR` は絶対パスにしてください。アカウント、DB、原本、PDF、判定を含むデータディレクトリ全体を定期的にバックアップします。
+
+PNG・PDF・Word の出力に中国語のフローチャートを入れるには、中国語フォントも追加します（例: `sudo apt-get install -y fonts-noto-cjk`）。なければ、それらの出力のフローチャートは英語に戻り、ページ上のフローチャートには影響しません。
 
 ### サーバーモードで起動
 
@@ -707,6 +719,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 `libcairo2` é usado para renderizar SVG no Linux. O arquivo de dependências é `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` deve ser absoluto. Faça backup periódico do diretório completo com contas, banco, originais, PDFs e decisões.
 
+Para ter o diagrama de fluxo em chinês nas exportações PNG, PDF e Word, instale também uma fonte chinesa (por exemplo, `sudo apt-get install -y fonts-noto-cjk`); sem ela, o diagrama nessas exportações volta ao inglês, e o diagrama da página não é afetado.
+
 ### Iniciar em modo servidor
 
 Não use `build/launcher.py` para o servidor de equipe: ele força o modo desktop, sem convites ou progresso compartilhado. Inicie diretamente `build_app()`:
@@ -751,6 +765,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 ```
 
 `libcairo2` unterstützt SVG-Rendering unter Linux. Die Abhängigkeitsdatei ist `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` muss ein absoluter Pfad sein. Das gesamte Verzeichnis mit Konten, Datenbank, Importoriginalen, PDFs und Entscheidungen regelmäßig sichern.
+
+Damit das Flussdiagramm auf Chinesisch in PNG-, PDF- und Word-Exporten erscheint, installieren Sie zusätzlich eine chinesische Schrift (zum Beispiel `sudo apt-get install -y fonts-noto-cjk`); ohne eine wird das Diagramm in diesen Exporten auf Englisch zurückfallen, das Diagramm auf der Seite bleibt unberührt.
 
 ### Servermodus starten
 
@@ -797,6 +813,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 `libcairo2` služi za SVG prikaz u Linux-u. Datoteka zavisnosti je `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` mora biti apsolutna putanja. Redovno čuvajte ceo direktorijum sa nalozima, bazom, originalima, PDF-ovima i odlukama.
 
+Da se diagram poteka v kitajščini pojavi v izvozih PNG, PDF in Word, namestite še kitajsko pisavo (na primer `sudo apt-get install -y fonts-noto-cjk`); brez nje se diagram v teh izvozih povrne v angleščino, diagram na strani pa ni prizadet.
+
 ### Pokretanje serverskog režima
 
 Nemojte koristiti `build/launcher.py` za timski server: on forsira desktop režim bez timskih pozivnica i zajedničkog napretka. Pokrenite `build_app()` direktno:
@@ -841,6 +859,8 @@ mkdir -p /home/ubuntu/reviewflow-data
 ```
 
 `libcairo2`는 Linux SVG 렌더링에 사용됩니다. 의존성 파일은 루트의 `requirements.txt`가 아니라 `build/requirements-app.txt`입니다. `COBOOKSHELF_DATA_DIR`는 절대 경로여야 합니다. 계정, 작업 DB, 원본, PDF, 판정이 든 데이터 디렉터리 전체를 정기 백업하세요.
+
+PNG, PDF, Word 내보내기에 중국어 흐름도를 넣으려면 중국어 글꼴도 추가로 설치하세요(예: `sudo apt-get install -y fonts-noto-cjk`). 없으면 이 내보내기의 흐름도는 영어로 대체되며, 페이지의 흐름도는 영향을 받지 않습니다.
 
 ### 서버 모드 시작
 
