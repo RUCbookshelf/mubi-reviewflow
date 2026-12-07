@@ -53,14 +53,17 @@ _VOLATILE = frozenset({"run_id", "snapshot_hash", "generated_at", "support_level
 #: 重生成比对时放宽的子树：``(证据文件, 键, …)``。
 #: metafor 自己的拟合值在权重高度集中的用例里本来就是漂移值（见
 #: ``irl2_make_evidence.py`` 里 ``CONCENTRATED`` 的说明），漂到哪一个数取决于
-#: 平台和 BLAS：同一份数据，Windows 上 τ² 漂到 2.0，Linux 构建机上是另一个数。
-#: 入库记录留的是生成平台上的那一个，它只说明「metafor 在这里不可靠」，不是要
-#: 逐位复现的参考值。脚本自己的结果、独立驱动的闭式值和逐项判定仍逐位比对。
+#: 平台和 BLAS：同一份数据，Windows 上 τ² 漂到 2.0、I² 报 66.7%、Q 报 3（闭式值
+#: 是 4），Linux 构建机上 I² 是 0。入库记录留的是生成平台上的那几个数，它们只
+#: 说明「metafor 在这里不可靠」，不是要逐位复现的参考值。脚本自己的结果、
+#: 独立驱动的闭式值和逐项判定仍逐位比对。
 _DRIFTED_REFERENCE_KEYS = (("dl-normal-concentrated.json", "driver", "metafor"),)
 _DRIFTED_REFERENCES = frozenset(".".join(parts) for parts in _DRIFTED_REFERENCE_KEYS)
-#: 那个子树里跟着 τ² 走的五项：只核对是不是数字。不随 τ² 变的 Q、I² 和
-#: 「不适用」标记照常比对，调用方式错了仍会被发现。
-_DRIFTED_LEAVES = frozenset(("tau2", "se", "pooled", "ci_low", "ci_high"))
+#: 那个子树里 metafor 自己的七个拟合值：只核对是不是数字。「不适用」标记照常
+#: 比对，调用方式错了（例如该不适用的量算出了数）仍会被发现。
+_DRIFTED_LEAVES = frozenset(("tau2", "se", "pooled", "ci_low", "ci_high", "i2", "q"))
+#: 那个子树里除拟合值以外只剩这三个标记。
+_NOT_AVAILABLE_MARKERS = {"hksj_ci_high": "NA", "hksj_ci_low": "NA", "hksj_se": "NA"}
 
 
 def _is_finite_number(value) -> bool:
@@ -69,7 +72,7 @@ def _is_finite_number(value) -> bool:
 
 
 def _assert_drifted_reference(actual, expected, path):
-    """Same keys; the values that move with τ² only have to be finite numbers."""
+    """Same keys; metafor's own fit values only have to be finite numbers."""
     assert isinstance(expected, dict) and actual.keys() == expected.keys(), path
     for key, value in expected.items():
         if key in _DRIFTED_LEAVES:
@@ -112,21 +115,20 @@ def test_regeneration_comparison_rejects_decision_and_material_numeric_changes()
             _assert_regenerated_matches(changed, reference)
 
 
-def test_regeneration_comparison_relaxes_only_the_values_that_move_with_tau2():
+def test_regeneration_comparison_relaxes_only_the_fit_values_of_a_drifted_reference():
     reference = {"tau2": 2.0000000000000004, "pooled": 0.8, "se": 1.09, "ci_high": 2.947,
                  "ci_low": -1.347, "q": 3, "i2": 66.66666666666667, "hksj_se": "NA"}
     drifted = frozenset({"case.json.driver.metafor"})
     path = "case.json.driver.metafor"
     # Another platform drifts to other numbers: the same evidence.
-    other = {**reference, "tau2": 0, "pooled": 1e-16, "se": 0.4, "ci_high": 0.8, "ci_low": -0.8}
+    other = {**reference, "tau2": 0, "pooled": 1e-16, "se": 0.4, "ci_high": 0.8, "ci_low": -0.8,
+             "q": 4, "i2": 0}
     _assert_regenerated_matches(other, reference, path, drifted)
     for changed in ({"tau2": 0},                        # a key is gone
                     {**reference, "extra": 1},          # a key was added
                     {**reference, "tau2": "drifted"},   # text instead of a number
                     {**reference, "tau2": None},        # no value instead of a number
                     {**reference, "tau2": True},        # a flag instead of a number
-                    {**other, "q": 2.9},                # Q does not move with τ²
-                    {**other, "i2": 60.0},              # nor does I²
                     {**other, "hksj_se": 0.5},          # "not available" stays a marker
                     {**other, "hksj_se": "not applicable"}):
         with pytest.raises(AssertionError):
@@ -146,6 +148,9 @@ def test_drifted_reference_paths_exist_in_the_committed_records():
             value = value[key]
         assert isinstance(value, dict) and value, parts
         assert _DRIFTED_LEAVES <= value.keys(), parts
+        # Everything that is still compared exactly is one of these markers.
+        assert {key: item for key, item in value.items() if key not in _DRIFTED_LEAVES} == (
+            _NOT_AVAILABLE_MARKERS), parts
 
 
 def _evidence_files() -> list[Path]:
@@ -427,7 +432,7 @@ def test_evidence_can_be_regenerated_and_matches_numerically():
     忽略每次运行天然不同的字段（``run_id``/``snapshot_hash``/``generated_at``/
     ``support_level``/``promoted``及环境）；其余结构和判定必须一致，浮点值
     允许跨平台舍入误差，容差配置本身仍须精确一致。metafor 在权重高度集中的
-    用例里跟着 τ² 走的几个值换一个平台就是另一个数，那里只核对是不是数字
+    用例里自己的拟合值换一个平台就是另一组数，那里只核对它们是不是数字
     （见 ``_DRIFTED_REFERENCES`` 与 ``_DRIFTED_LEAVES``）。
     """
     rscript = harness.find_rscript()
