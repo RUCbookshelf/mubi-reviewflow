@@ -41,6 +41,7 @@ from coscreen.dedup import (
 )
 from coscreen.measure_registry import MEASURE_CODES
 from coscreen.models import Article
+from coscreen import request_connections  # 请求内共用的连接（仅依赖标准库，无环）
 
 StrPath = str | Path
 
@@ -400,6 +401,10 @@ _MIGRATE_LOCK = threading.Lock()
 #: 进程内已迁移标记：{库文件绝对路径: 迁移完成时的 schema cookie}。
 _MIGRATED_SCHEMAS: dict[Path, int] = {}
 
+#: 本入口在 ``request_connections`` 里的名字：同一请求里以这一方式打开的
+#: 连接可以互相接替。
+_OPENED_AS = "screener-library"
+
 # S1a：本进程已确认存在真实 32hex library_id 的库路径集合。仅缓存安装
 # 成本（§13.6）：不证明当前库可信——每个实际打开的连接仍执行账本结构
 # 定义级验证（见 _connect 快路径与自愈链）；失败即清除，后续连接重试。
@@ -611,11 +616,15 @@ def _ensure_effect_schema(conn: sqlite3.Connection) -> None:
 
 
 def _connect(db_path: StrPath) -> sqlite3.Connection:
+    # 共用连接的请求里，同一请求先前交还的连接原样再给一次（设置已做完）。
+    again = request_connections.take(_OPENED_AS, db_path)
+    if again is not None:
+        return again
     # 尚不存在的库文件由本次连接创建：库内不可能存在既有数据，自愈建表过程
     # 免逐事务 fsync（synchronous=NORMAL）；断电最坏回到未建库状态，下次打开
     # 由下方幂等自愈序列原样重建。既有库仍保持默认 FULL，行为不变。
     creating = not os.path.exists(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, **request_connections.connect_options())
     try:
         with _MIGRATE_LOCK:  # 连接初始化与自愈迁移序列进程内串行（跨进程由写事务串行）
             conn.execute("PRAGMA journal_mode=WAL")
@@ -644,11 +653,11 @@ def _connect(db_path: StrPath) -> sqlite3.Connection:
                     _tv_state = "broken"
                 if _tv_state == "installed":
                     _LEDGER_READY.add(path)
-                    return conn
+                    return request_connections.keep(_OPENED_AS, db_path, conn)
                 if _tv_state == "broken":
                     _LEDGER_READY.discard(path)
                     team_vote_ledger.note_broken_once(path)
-                    return conn
+                    return request_connections.keep(_OPENED_AS, db_path, conn)
                 _MIGRATED_SCHEMAS.pop(path, None)
                 _LEDGER_READY.discard(path)
             _ensure_tags_column(conn)  # 旧库自愈（幂等）：补齐 decisions.tags 列
@@ -712,7 +721,7 @@ def _connect(db_path: StrPath) -> sqlite3.Connection:
                     )
                 except (sqlite3.Error, TypeError, IndexError):
                     pass
-        return conn
+        return request_connections.keep(_OPENED_AS, db_path, conn)
     except BaseException:
         conn.close()
         raise

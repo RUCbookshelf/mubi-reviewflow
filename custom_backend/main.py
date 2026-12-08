@@ -75,6 +75,7 @@ from coscreen import db as db_mod
 from coscreen import import_history as import_history_mod
 from coscreen import dta_analysis as dta_mod
 from coscreen import qualitative_analysis as qual_mod
+from coscreen import request_connections
 from coscreen import tasks as tasks_mod
 from coscreen.pool_compatibility import NON_DIRECTIONAL_MEASURES
 from coscreen.al.ranker import ActiveLearningRanker
@@ -703,6 +704,46 @@ class TaskLockMiddleware:
                     tasks_mod.release_task_lock(entry[1])
 
 
+#: 共用数据库连接的路由（模块级常量供回归测试核对）。只列从头到尾只读写
+#: 任务目录里数据库的路由：它们不删除、不改名、不替换任何文件——Windows 下
+#: 被打开的文件不能删除或改名，所以删除任务、改名、导入导出等路由不在表内，
+#: 照旧每个查询各开各的连接。
+_SHARED_CONNECTION_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
+    (frozenset({"GET", "POST"}), re.compile(r"^/api/tasks/[^/]+/(stage2/)?decisions$")),
+    (frozenset({"GET"}), re.compile(r"^/api/tasks/[^/]+/progress$")),
+    (frozenset({"GET"}), re.compile(r"^/api/tasks/[^/]+/work-items/(screen|fulltext|coding)/[^/]+$")),
+    (frozenset({"GET", "POST"}), re.compile(r"^/api/tasks/[^/]+/work-queue/(screen|fulltext|coding)(/(filter|skip))?$")),
+    (frozenset({"GET", "PUT"}), re.compile(r"^/api/tasks/[^/]+/workflow-settings$")),
+    (frozenset({"GET"}), re.compile(r"^/api/tasks/[^/]+/(reason-library|al/status|screening/daily-status|workspace-overview|criteria-panel|articles)$")),
+)
+
+
+class SharedConnectionsMiddleware:
+    """筛选类请求共用数据库连接（见 ``coscreen.request_connections``）。
+
+    请求进入时建立本请求的连接组；响应开始返回时连接全部关闭。此后端点
+    不再运行，流式响应的后台生成和收尾任务再开的只是普通连接——请求一
+    结束，任何文件都不会再被它占着。
+    """
+
+    def __init__(self, app, routes: tuple = _SHARED_CONNECTION_ROUTES) -> None:  # noqa: ANN001
+        self.app, self.routes = app, routes
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if (scope["type"] != "http" or not request_connections.ENABLED
+                or not any(scope.get("method") in methods and pattern.match(scope.get("path", ""))
+                           for methods, pattern in self.routes)):
+            await self.app(scope, receive, send)
+            return
+        with request_connections.shared_connections():
+            async def send_then_release(message) -> None:  # noqa: ANN001
+                if message["type"] == "http.response.start":
+                    request_connections.release()
+                await send(message)
+
+            await self.app(scope, receive, send_then_release)
+
+
 #: U5-P3：multipart 上传在请求体解析/落盘前的预检（字节数 + 文件 part 数）。
 #: **上限取各端点真实限制 + multipart 开销余量**（boundary/文件名/表单字段），
 #: 只提前拒绝超限流量，不收紧也不放宽端点既有校验：
@@ -799,6 +840,10 @@ app.add_middleware(
 # 注册（后 add 者为外层）——删除进行中的任务级 409 语义优先于上传预检的
 # 401/411/413/415（规则端点非 multipart 的 415 不得抢在删除互斥 409 前）。
 app.add_middleware(TaskLockMiddleware)
+
+# 共用连接的请求组在任务锁之外（最外层）：取锁前的参与者预检也读协作库，
+# 与端点里的读取共用同一个连接。响应开始返回即整组关闭（见类说明）。
+app.add_middleware(SharedConnectionsMiddleware)
 
 
 @app.exception_handler(Exception)

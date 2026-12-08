@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from coscreen import request_connections
+
 UNASSIGNED = "00000000-0000-0000-0000-000000000000"
 STAGES = ("screen", "fulltext", "coding")
 SCHEMA_VERSION = 1
@@ -58,12 +60,18 @@ def normalized(text: str) -> str:
 
 
 def connect(db: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
+    opened_as = "workflow-library-read" if read_only else "workflow-library"
+    # 共用连接的请求里，同一请求先前交还的连接原样再给一次（设置已做完）。
+    again = request_connections.take(opened_as, db)
+    if again is not None:
+        return again
     path = Path(db).resolve()
-    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15) if read_only else sqlite3.connect(path, timeout=15)
+    conn = (sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15, **request_connections.connect_options())
+            if read_only else sqlite3.connect(path, timeout=15, **request_connections.connect_options()))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    return request_connections.keep(opened_as, path, conn)
 
 
 def has_table(conn: sqlite3.Connection, table: str) -> bool:

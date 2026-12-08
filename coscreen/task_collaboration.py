@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+from coscreen import request_connections
+
 DB_FILENAME = "collaboration.db"
 ROLES = frozenset({"coder", "reconciler"})
 
@@ -211,17 +213,23 @@ def _migrate_member_settings(conn: sqlite3.Connection) -> bool:
 
 
 def _connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    opened_as = "collaboration-library-read" if read_only else "collaboration-library"
     if read_only:
         if not path.is_file():
             raise FileNotFoundError(path)
+    # 共用连接的请求里，同一请求先前交还的连接原样再给一次（设置已做完）。
+    again = request_connections.take(opened_as, path)
+    if again is not None:
+        return again
+    if read_only:
         uri = path.resolve().as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=15)
+        conn = sqlite3.connect(uri, uri=True, timeout=15, **request_connections.connect_options())
     else:
-        conn = sqlite3.connect(path, timeout=15)
+        conn = sqlite3.connect(path, timeout=15, **request_connections.connect_options())
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    return request_connections.keep(opened_as, path, conn)
 
 
 @contextmanager
