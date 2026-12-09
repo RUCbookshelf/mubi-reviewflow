@@ -1556,29 +1556,22 @@ class SealLookup:
     not kept beyond that plan.
     """
 
-    __slots__ = ("_rows", "_used")
+    __slots__ = ("_rows",)
 
     def __init__(self, rows: dict[str, sqlite3.Row]) -> None:
         self._rows = rows
-        self._used: set[str] = set()
 
     def get(self, item_key: str) -> dict[str, Any] | None:
         """The checked seal stored under ``item_key``, or ``None``.
 
         The row is checked here exactly as ``read_seal_on`` checks it, so a
-        corrupt row raises the same ``TerminalFactsUnavailable``.
+        corrupt row raises the same ``TerminalFactsUnavailable``.  A row under
+        a key nobody asks for is never looked at, as with ``read_seal_on``.
         """
-        self._used.add(item_key)
         row = self._rows.get(item_key)
         if row is None:
             return None
         return _record_from_row(row)
-
-    def check_rest(self) -> None:
-        """Check the rows nobody looked up; a corrupt one raises as ``get`` does."""
-        for item_key, row in self._rows.items():
-            if item_key not in self._used:
-                _record_from_row(row)
 
 
 def read_seals_on(conn: sqlite3.Connection, *, task_instance_id: str,
@@ -1590,9 +1583,8 @@ def read_seals_on(conn: sqlite3.Connection, *, task_instance_id: str,
     stage than there are keys to answer: those keys are then cheaper to read
     one by one, and no row has been fetched for them.
 
-    Unlike ``read_seal_on``, which checks only the row it was asked for, the
-    whole range ends up checked: a corrupt row under a key nobody asked for is
-    refused too (``SealLookup.check_rest``).
+    Only the keys that are asked for by ``SealLookup.get`` are checked, exactly
+    as ``read_seal_on`` checks the one key it was asked for.
     """
     _require_on_conn(conn, api="read_seals_on")
     task_instance_id = _task_instance_id(task_instance_id)

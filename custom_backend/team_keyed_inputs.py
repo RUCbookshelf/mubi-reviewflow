@@ -67,8 +67,8 @@ reserve 归 P09/P10）。
 少查几次（各有开关，见 coscreen.runtime_switches）：封存记录按「阶段 ×
 键」逐条读是常态；一次读取要查的键达到 ``_BULK_MIN_KEYS`` 时，每个阶段
 一条语句整段读出来再查表（``read_seals_on``），对这次查的键结果与逐条读
-相同，只是这一段里没被查的键上有坏行也会被拒绝。封存表的结构核对在一
-段读取里每条连接只做一次（``layout_checked``）。
+相同，没被查的键照旧不看。封存表的结构核对在一段读取里每条连接只做一次
+（``layout_checked``）。
 """
 
 from __future__ import annotations
@@ -299,10 +299,8 @@ def _read_collab_seals(collab_conn: sqlite3.Connection, *,
     任务级 fail-closed。
 
     要查的键达到 ``_BULK_MIN_KEYS`` 且开关开着时走整段读法
-    （``_read_collab_seals_in_bulk``）：对这次查的键，命中、未命中、剪枝、
-    pending 的顺序、失败的 reason 都与逐条读相同；只是更严——这个任务这个
-    阶段里没被查的键（含被剪枝的 stage2 目标）上有坏行，也会按
-    collab_seals_unreadable 拒绝。
+    （``_read_collab_seals_in_bulk``）：命中、未命中、剪枝、pending 的顺序、
+    失败的 reason 都与逐条读相同；没被查的键上有坏行，两种读法都不看。
     """
     read = (_read_collab_seals_in_bulk
             if runtime_switches.SEAL_READS_IN_BULK
@@ -372,14 +370,12 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
     """Phase 1 的整段读法：每个阶段一条语句读出来，再按查表回答。
 
     一个阶段里第一条要读的键处整段读（``read_seals_on``）；表里这一阶段的
-    行比要查的键还多时它返回 None，这个阶段照旧逐条读。整段是在最后才核
-    对没人查的行：这次查的键上有坏行，仍按逐条读的顺序先报出来。
+    行比要查的键还多时它返回 None，这个阶段照旧逐条读。
     """
     records: dict[tuple[str, str], Mapping[str, object]] = {}
     pending: list[tuple[str, str]] = []
     pruned: set[str] = set()
     not_prepared = False
-    tables: list[tuple[str, SealLookup]] = []
     for stage in stages:
         seals: SealLookup | None = None    # 读过仍是 None：这个阶段逐条读
         asked = False
@@ -395,8 +391,6 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
                     seals = read_seals_on(
                         collab_conn, task_instance_id=task_instance_id,
                         stage=stage, item_keys=item_keys)
-                    if seals is not None:
-                        tables.append((stage, seals))
                 record = (seals.get(key) if seals is not None else
                           read_seal_on(
                               collab_conn, task_instance_id=task_instance_id,
@@ -419,16 +413,6 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
                     pruned.add(key)
             else:
                 pending.append((stage, key))
-    for stage, seals in tables:
-        try:
-            seals.check_rest()
-        except TerminalFactsUnavailable as exc:
-            if exc.reason == "connection_contract":
-                raise
-            raise KeyedPlanUnavailableError(
-                "collab_seals_unreadable",
-                detail=f"collab F1 read failed for stage={stage}: "
-                       f"{exc}") from exc
     return records, pending, frozenset(pruned), not_prepared
 
 
@@ -451,9 +435,8 @@ def _scan_holder_seals(conn: sqlite3.Connection, *,
     （坏 D 候选）；found＝命中的完整校验记录。
 
     目标达到 ``_BULK_MIN_KEYS`` 且开关开着时走整段读法
-    （``_scan_holder_seals_in_bulk``）：对这次查的目标结果与逐条读相同；
-    只是更严——这个任务这个阶段里没被查的键上有坏行，也按
-    holder_seals_unreadable:corrupt 返回。
+    （``_scan_holder_seals_in_bulk``）：对这次查的目标结果与逐条读相同；没被
+    查的键上有坏行，两种读法都不看。
     """
     scan = (_scan_holder_seals_in_bulk
             if runtime_switches.SEAL_READS_IN_BULK
@@ -495,7 +478,7 @@ def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
     """Phase 2 单 holder 扫描的整段读法：每个阶段一条语句读出来，再按查表回答。
 
     目标按传入的顺序逐个查表，所以这次查的目标上有坏行时，报出来的仍是
-    逐条读会报的那一个；整段里没人查的行在最后核对。
+    逐条读会报的那一个。
     """
     found: dict[tuple[str, str], Mapping[str, object]] = {}
     tables: dict[str, SealLookup | None] = {}
@@ -512,9 +495,6 @@ def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
                                    stage=stage, item_key=key))
             if record is not None:
                 found[(stage, key)] = record
-        for seals in tables.values():
-            if seals is not None:
-                seals.check_rest()
     except TerminalFactsUnavailable as exc:
         if exc.reason == "not_prepared":
             return {}, None, True

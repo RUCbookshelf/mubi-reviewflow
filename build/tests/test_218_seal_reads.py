@@ -18,8 +18,8 @@
 - 整段读和逐条读，对这次查的键逐项相同：命中、未命中、多阶段、链式剪枝、
   pending 的顺序、表没建（not_prepared）、结构坏了、读取失败、连接合同；
   键数在阈值上下各测一遍；整条读取计划（多个成员库、冲突的封存记录）相同；
-- 这次查的键上有坏行：两种读法都拒绝；没查的键上有坏行：只有整段读会拒绝
-  （比原来严，是有意的）；
+- 这次查的键上有坏行：两种读法都拒绝，报的是同一个键；没查的键上有坏行：
+  两种读法都不看（结果照旧，不因为整段读而变严）；
 - 结构核对每条连接每段只做一次；换一条连接重新核对；核对没通过不被记住；
   段结束就忘；不在借用连接上执行 PRAGMA 或任何写语句；不留住连接；
 - 开关关闭时回到老路（数次数、比对结果）。
@@ -378,22 +378,30 @@ class CollabBulkReadTests(SealLibraryCase):
                     self.assertIn(f"collab F1 read failed for stage={stage} key='K7'", text)
                     self.assertIn("content_sha256 does not match the payload", text)
 
-    def test_a_corrupt_row_under_a_key_nobody_asked_for_is_refused_only_when_read_in_bulk(self):
+    def test_a_corrupt_row_under_a_key_nobody_asked_for_changes_nothing_in_either_read(self):
         path = self.library("elsewhere.db", [("stage1", "K1", "include")])
         add_corrupt_row(path, stage="stage1", key="NOT-ASKED")
         asked = keys(32)
-        with switches(bulk=False, once=True), closing(borrowed(path)) as conn:
-            records, pending, _, not_prepared = self.read_collab(conn, asked, stages=("stage1",),
-                                                                 chained=False)
+        results = {}
+        for bulk in (False, True):
+            with self.subTest(bulk=bulk), switches(bulk=bulk, once=True), \
+                    closing(borrowed(path)) as conn:
+                results[bulk] = outcome(
+                    lambda: self.read_collab(conn, asked, stages=("stage1",), chained=False))
+        self.assertEqual(results[True], results[False])
+        kind, (records, pending, _, not_prepared) = results[True]
+        self.assertEqual(kind, "ok")
         self.assertEqual(sorted(records), [("stage1", "K1")])
         self.assertEqual((pending, not_prepared),
                          ([("stage1", key) for key in asked if key != "K1"], False))
+        # The same row is refused as soon as its key is one of those asked for.
         with switches(bulk=True, once=True), closing(borrowed(path)) as conn:
             kind, error, reason, text = outcome(
-                lambda: self.read_collab(conn, asked, stages=("stage1",), chained=False))
+                lambda: self.read_collab(conn, asked + ("NOT-ASKED",), stages=("stage1",),
+                                         chained=False))
         self.assertEqual((kind, error, reason),
                          ("error", "KeyedPlanUnavailableError", "collab_seals_unreadable"))
-        self.assertIn("collab F1 read failed for stage=stage1: ", text)
+        self.assertIn("collab F1 read failed for stage=stage1 key='NOT-ASKED'", text)
 
     def test_a_table_far_larger_than_the_request_is_read_one_by_one(self):
         seals = [("stage1", f"OTHER{index}", "include") for index in range(200)]
@@ -513,17 +521,21 @@ class HolderScanBulkReadTests(SealLibraryCase):
                     result = self.scan(conn, self.targets(32))
                 self.assertEqual(result, ({}, "holder_seals_unreadable:corrupt", False))
 
-    def test_a_corrupt_row_under_a_target_nobody_asked_for_is_refused_only_in_bulk(self):
+    def test_a_corrupt_row_under_a_target_nobody_asked_for_changes_nothing_in_either_read(self):
         path = self.library("holder-elsewhere.db", [("stage1", "K1", "include")], origin="actor")
         add_corrupt_row(path, stage="stage1", key="NOT-ASKED")
         with closing(borrowed(path)) as probe:
             expected = {("stage1", "K1"): self.read_seal(probe, "K1")}
         results = {}
         for bulk in (False, True):
-            with switches(bulk=bulk, once=bulk), closing(borrowed(path)) as conn:
+            with self.subTest(bulk=bulk), switches(bulk=bulk, once=bulk), \
+                    closing(borrowed(path)) as conn:
                 results[bulk] = self.scan(conn, self.targets(32))
-        self.assertEqual(results, {False: (expected, None, False),
-                                   True: ({}, "holder_seals_unreadable:corrupt", False)})
+        self.assertEqual(results, {False: (expected, None, False), True: (expected, None, False)})
+        # The same row is refused as soon as its key is one of those asked for.
+        with switches(bulk=True, once=True), closing(borrowed(path)) as conn:
+            self.assertEqual(self.scan(conn, self.targets(32) + (("stage1", "NOT-ASKED"),)),
+                             ({}, "holder_seals_unreadable:corrupt", False))
 
     def test_a_table_far_larger_than_the_request_is_read_one_by_one(self):
         seals = [("stage1", f"OTHER{index}", "include") for index in range(200)]
@@ -781,14 +793,13 @@ class ReadSealsOnTests(SealLibraryCase):
     def read_stage(self, conn, stage, item_keys):
         return tf.read_seals_on(conn, task_instance_id=INSTANCE, stage=stage, item_keys=item_keys)
 
-    def test_it_answers_by_lookup_and_checks_every_row_in_the_end(self):
+    def test_it_answers_by_lookup(self):
         seals = [("stage1", "K1", "include"), ("stage2", "K1", "exclude"), ("stage1", "X9", "include")]
         path = self.library("lookup.db", seals)
         with closing(borrowed(path)) as conn:
             seals_of = self.read_stage(conn, "stage1", keys(3))
             self.assertEqual(seals_of.get("K1"), self.read_seal(conn, "K1"))
             self.assertIsNone(seals_of.get("K0"))
-            seals_of.check_rest()
             self.assertEqual(self.read_stage(conn, "stage2", keys(3)).get("K1"),
                              self.read_seal(conn, "K1", "stage2"))
 
@@ -801,25 +812,24 @@ class ReadSealsOnTests(SealLibraryCase):
             seals_of = self.read_stage(conn, "stage1", keys(6))              # 6 行，6 个键：整段读
             self.assertEqual(seals_of.get("K1"), self.read_seal(conn, "K1"))
             self.assertEqual(seals_of.get("OTHER4")["payload"]["item_key"], "OTHER4")
-            seals_of.check_rest()
 
     def test_an_empty_stage_is_an_empty_answer(self):
         path = self.library("empty.db", [("stage1", "K1", "include")])
         with closing(borrowed(path)) as conn:
             seals_of = self.read_stage(conn, "stage2", keys(40))
             self.assertIsNone(seals_of.get("K1"))
-            seals_of.check_rest()
 
     def test_a_corrupt_row_is_raised_for_the_key_that_was_asked_for(self):
         path = self.library("bulk-corrupt.db", [("stage1", "K1", "include")])
         add_corrupt_row(path, stage="stage1", key="K2")
         add_corrupt_row(path, stage="stage1", key="NOT-ASKED")
         with closing(borrowed(path)) as conn:
-            seals_of = self.read_stage(conn, "stage1", keys(40))
+            seals_of = self.read_stage(conn, "stage1", keys(40))          # 读的时候不核对任何一行
             self.assertIsNotNone(seals_of.get("K1"))
             self.assert_reason("corrupt", lambda: seals_of.get("K2"))
-            self.assert_reason("corrupt", seals_of.check_rest)
+            self.assert_reason("corrupt", lambda: seals_of.get("NOT-ASKED"))
             self.assert_reason("corrupt", lambda: self.read_seal(conn, "K2"))
+            self.assert_reason("corrupt", lambda: self.read_seal(conn, "NOT-ASKED"))
             with closing(borrowed(path)) as outside:
                 self.assertEqual(self.read_seal(outside, "K1")["seal_id"],
                                  seals_of.get("K1")["seal_id"])
