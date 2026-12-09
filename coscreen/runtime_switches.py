@@ -45,3 +45,6 @@ CANONICAL_KEYS_ONCE_PER_SCOPE = _switch("CANONICAL_KEYS_ONCE_PER_SCOPE")
 #: 筛选类请求里，任务在不在、路径的真实位置、任务的属主这些事查过一次就不再
 #: 查第二遍（coscreen.request_memory）。
 TASK_FACTS_ONCE_PER_REQUEST = _switch("TASK_FACTS_ONCE_PER_REQUEST")
+#: 团队保存前的归属检查只读被保存的那几条文献自己的规范记录，不再把任务里
+#: 全部文献的键读一遍（custom_backend.team_write_checks._require_canonical）。
+CANONICAL_CHECK_FROM_ARTICLE = _switch("CANONICAL_CHECK_FROM_ARTICLE")

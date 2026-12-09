@@ -69,7 +69,7 @@ import）的真实键域解析与再检查属 P13 ``team_flow_commit`` 提交层
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -379,13 +379,28 @@ def _current_version(settings: Mapping[str, Any] | None) -> int | None:
     return version if isinstance(version, int) and not isinstance(version, bool) else None
 
 
+def _canonical_domain_of(inputs: TeamWriteInputs, keys: tuple[str, ...]) -> Container[str]:
+    """这些键里哪些在任务的文献域里：拿它做「在不在」的判断。
+
+    开关 ``CANONICAL_CHECK_FROM_ARTICLE`` 打开时只读这几条文献自己的规范记录
+    （按主键取，量只和这几个键有关）；这条路读不了（比如旧库缺标题复核的表、
+    连接坏了）时回到原来的做法，把任务里全部文献的键读一遍，报错也照旧。
+    """
+    if runtime_switches.CANONICAL_CHECK_FROM_ARTICLE:
+        try:
+            return inputs.scope.keyed_canonical_keys(keys)
+        except (TeamFlowUnavailableError, sqlite3.Error):
+            pass                  # 读不了就照原来的做法读：结果和报错都与原来一样
+    return set(inputs.scope.canonical_keys())
+
+
 def _require_canonical(
     inputs: TeamWriteInputs,
     keys: tuple[str, ...],
     stage: str,
     settings: Mapping[str, Any] | None,
 ) -> None:
-    domain = set(inputs.scope.canonical_keys())
+    domain = _canonical_domain_of(inputs, keys)
     offenders = [key for key in keys if key not in domain]
     if offenders:
         raise TeamWriteBlocked(
