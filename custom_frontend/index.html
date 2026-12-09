@@ -6144,14 +6144,21 @@ async function connectEvents() {
         if (taskEvents !== source || AUTH_TOKEN !== token) return;
         await loadTasks();
         if (taskEvents !== source || AUTH_TOKEN !== token) return;
+        // Tasks are told apart by id: two tasks may share a name, and going by the
+        // name alone would swallow the notice (another task of that name is still
+        // listed) or raise a false one. The name is only shown.
+        const byId = typeof change.task_id === 'string';
+        const key = byId ? change.task_id : change.task_name;
+        const sameTask = task => (byId ? task.task_id === key : task.name === key);
         const duplicate = lastNotice && lastNotice.reason === change.reason &&
-          lastNotice.task_name === change.task_name && Date.now() - lastNotice.at < 2000;
+          (byId ? lastNotice.task_id === key : lastNotice.task_name === key) &&
+          Date.now() - lastNotice.at < 2000;
         if (change.reason === 'invited' && !duplicate) {
           toast(T('你已被加入团队任务“{0}”，任务列表已更新', change.task_name));
           lastNotice = {...change, at:Date.now()};
         }
         // Revoking one of several roles does not remove task membership yet.
-        else if (change.reason === 'revoked' && !duplicate && !S.tasks.some(task => task.name === change.task_name)) {
+        else if (change.reason === 'revoked' && !duplicate && !S.tasks.some(sameTask)) {
           toast(T('你已被移出团队任务“{0}”', change.task_name), 'warn');
           lastNotice = {...change, at:Date.now()};
         }

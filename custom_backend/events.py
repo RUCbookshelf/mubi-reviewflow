@@ -52,6 +52,11 @@ class EventBus:
 BUS = EventBus()
 
 
-def notify_tasks_changed(user_id: int, reason: str, task_name: str) -> None:
+def notify_tasks_changed(user_id: int, reason: str, task_name: str, task_id: str) -> None:
+    """Tell a connected user that their membership in one task changed.
+
+    The page tells tasks apart by ``task_id``; ``task_name`` is only shown. Two
+    tasks may share a name, so a name alone cannot say which one changed.
+    """
     BUS.publish(user_id, {"type": "tasks-changed", "reason": reason,
-                          "task_name": task_name})
+                          "task_id": task_id, "task_name": task_name})

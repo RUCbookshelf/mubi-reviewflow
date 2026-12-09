@@ -4120,7 +4120,7 @@ def collaboration_invite(task_id: str, body: CollaborationInviteIn,
                                       **_management_partial_truth_body(envelope, None)})
         prepare = _prepare_invited_member_storage(info, target)
         tasks_mod.register_screener(info.task_id, target["username"], DATA_DIR)
-        notify_tasks_changed(target["id"], "invited", info.display_name)
+        notify_tasks_changed(target["id"], "invited", info.display_name, info.task_id)
         grant = envelope["outcome"]["result"]["writer"]
         return {"grant": {**grant, "username": target["username"]},
                 "membership_committed": True,
@@ -4140,7 +4140,7 @@ def collaboration_invite(task_id: str, body: CollaborationInviteIn,
             role=body.role, task_id=info.task_id)
         app.state.review_workflow.latch_team(info.task_id, user)
     tasks_mod.register_screener(info.task_id, target["username"], DATA_DIR)
-    notify_tasks_changed(target["id"], "invited", info.display_name)
+    notify_tasks_changed(target["id"], "invited", info.display_name, info.task_id)
     # R7：legacy 分支补齐 ``source_registration``（与 P18 分支同形）——
     # 该路径不准备成员库，故如实 pending（成员首次团队写经咽喉 auto-prepare
     # 自愈并在准备成功后就地补登记 F2）。
@@ -4407,7 +4407,7 @@ def collaboration_grant_role(task_id: str, body: CollaborationRoleIn,
                                       **_management_partial_truth_body(envelope, None)})
         prepare = _prepare_invited_member_storage(info, target)
         tasks_mod.register_screener(info.task_id, target["username"], DATA_DIR)
-        notify_tasks_changed(body.user_id, "invited", info.display_name)
+        notify_tasks_changed(body.user_id, "invited", info.display_name, info.task_id)
         grant = envelope["outcome"]["result"]["writer"]
         return {"grant": {**grant, "username": target["username"]},
                 "membership_committed": True,
@@ -4426,7 +4426,7 @@ def collaboration_grant_role(task_id: str, body: CollaborationRoleIn,
             path, actor_user_id=user["user_id"], user_id=body.user_id,
             role=body.role, task_id=info.task_id)
         app.state.review_workflow.latch_team(info.task_id, user)
-    notify_tasks_changed(body.user_id, "invited", info.display_name)
+    notify_tasks_changed(body.user_id, "invited", info.display_name, info.task_id)
     # R7：legacy 分支补齐 ``source_registration``（与 P18 分支同形；如实
     # pending，成员首写经咽喉 auto-prepare 自愈并补登记 F2）。
     return {"grant": {**grant, "username": target["username"]},
@@ -4541,7 +4541,7 @@ def collaboration_revoke_role(task_id: str, target_user_id: int,
         cleanup = _post_revoke_file_cleanup(info, path, user, target_user_id,
                                             revoked_truthy=revoked)
         if revoked:
-            notify_tasks_changed(target_user_id, "revoked", info.display_name)
+            notify_tasks_changed(target_user_id, "revoked", info.display_name, info.task_id)
         return {"revoked": revoked,
                 "membership_committed": True,
                 "roster_revision": envelope["outcome"].get("roster_revision"),
@@ -4580,7 +4580,7 @@ def collaboration_revoke_role(task_id: str, target_user_id: int,
                 # 以乱理 slug 残留在筛选员名单。改名保留数据（可手工改回），再
                 # 邀请时按同名新建个人库。
                 _quarantine_member_db(info, target["username"])
-        notify_tasks_changed(target_user_id, "revoked", info.display_name)
+        notify_tasks_changed(target_user_id, "revoked", info.display_name, info.task_id)
     return {"revoked": revoked}
 
 
