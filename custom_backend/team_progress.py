@@ -254,12 +254,10 @@ class _Domains:
 #: 记住的全队工作域 {任务: _Domains}。读写都在那个任务的锁里进行。
 _DOMAINS: dict[str, _Domains] = {}
 _DOMAINS_LIMIT = 32
-
-#: 记住的结果最多用这么久，到时间整个重算一遍。写入流水管得住本进程里的写入；
-#: 管不住的是没经过它的改动（比如服务器开着的时候别的进程直接改了库），也管不住
-#: 「只坏了后面某一页」的属主库：核对里读一行看不出来，那样的目录最迟在这时由
-#: 整个重算报错。和个人进度记住的总数是同一个时限（定义在那边）。
-REMEMBERED_FOR_SECONDS = catalogue._PROGRESS_REMEMBERED_FOR_SECONDS
+#: 记住的结果有时限（coscreen.db._PROGRESS_REMEMBERED_FOR_SECONDS，和个人进度用的
+#: 同一个），到时整个重算一遍。写入流水管得住本进程里的写入；管不住的是没经过它
+#: 的改动（比如服务器开着的时候别的进程直接改了库），也管不住「只坏了后面某一页」
+#: 的属主库：核对里读一行看不出来，那样的目录最迟到时由整个重算报错。
 
 
 def _now() -> float:
@@ -484,7 +482,7 @@ def _remembered_domains(runtime, info, task_id: str, user: dict, ctx, state) -> 
     if (remembered is None or state.log != remembered.log
             or state.outside != remembered.outside):
         return None
-    if _now() - remembered.built > REMEMBERED_FOR_SECONDS:
+    if _now() - remembered.built > catalogue._PROGRESS_REMEMBERED_FOR_SECONDS:
         return None    # 记得太久了：没经过流水的改动也该被看到，整个重算一遍
     own = task_writes.current()
     own_here = own is not None and own.task_id == task_id and not own.untouched

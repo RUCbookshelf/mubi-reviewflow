@@ -1582,7 +1582,7 @@ class RememberDecisionTests(_TeamTask):
 
     def test_a_remembered_result_is_counted_again_after_a_while(self):
         clock = {"now": 1000.0}
-        limit = team_progress.REMEMBERED_FOR_SECONDS
+        limit = personal_progress.db_mod._PROGRESS_REMEMBERED_FOR_SECONDS
         with mock.patch.object(team_progress, "_now", lambda: clock["now"]):
             self.read()
             self.saved(KEYS[0])
