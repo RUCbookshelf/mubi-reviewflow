@@ -21,5 +21,8 @@ def _switch(name: str) -> bool:
 SHARED_CONNECTIONS = _switch("SHARED_CONNECTIONS")
 #: 建表自检、账本安装与完整核对、超长键迁移每个库文件只做一次（coscreen.db）。
 LIBRARY_CHECK_ONCE = _switch("LIBRARY_CHECK_ONCE")
+#: 保存前的来源范围检查只看这条文献自己的来源，不再逐个来源数全库
+#: （custom_backend.review_workflow_api.WorkflowRuntime.writable_reason）。
+SOURCE_SCOPE_FROM_ARTICLE = _switch("SOURCE_SCOPE_FROM_ARTICLE")
 #: 进度只在决定表上数，总数按目录版本记住（coscreen.db.get_progress）。
 PROGRESS_FROM_DECISIONS = _switch("PROGRESS_FROM_DECISIONS")
