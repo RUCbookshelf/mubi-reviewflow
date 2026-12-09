@@ -35,6 +35,21 @@
     if (!dims.length) { body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('方案为空 —— 下方添加第一个维度。')}))); return; }
     const typeLabel = {choice:'单选', text:'填空'};
     for (const dimension of dims) {
+      const rename = el('button', {class:'btn b-out sm', style:'margin-right:6px', text:T('改名'), onclick:async () => {
+        if (!begin(scope)) return;
+        try {
+          const name = await RFConfirm({title:T('重命名'), message:T('新的维度名称：'), input:true, value:dimension.name, danger:false});
+          if (!name || !scope.current()) return;
+          if (name !== dimension.name) {
+            await api(scope.base + '/coding/dimensions/' + dimension.id + scope.query, {method:'PUT', body:{name}});
+            if (!scope.current()) return;
+            toast(T('已将维度「{0}」改名为「{1}」', dimension.name, name), 'inc');
+          }
+          end(scope);
+          await loadDims();
+        } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
+        finally { end(scope); }
+      }});
       const remove = el('button', {class:'btn b-out sm', text:T('删除'), onclick:async () => {
         if (!begin(scope)) return;
         try {
@@ -51,7 +66,7 @@
         el('td', {}, el('b', {text:dimension.name}), dimension.description ? el('div', {class:'hint', style:'margin:2px 0 0', text:dimension.description}) : null),
         el('td', {text:T(dimension.multi_select ? '多选' : typeLabel[dimension.dtype] || dimension.dtype) + (dimension.unit ? '（' + dimension.unit + '）' : '')}),
         el('td', {}, dimension.options?.length ? dimension.options.map(option => el('span', {class:'chip', text:option})) : el('span', {class:'hint', text:'—'})),
-        el('td', {}, remove)));
+        el('td', {}, rename, remove)));
     }
   }
   $('#addDimBtn').addEventListener('click', async () => {

@@ -50,8 +50,22 @@ test('coding scheme file reads cannot write after task, screener or token change
 });
 test('dimension deletion cancels after its task changes while confirmation is open',async()=>{
   const s=scene(),load=s.load();s.calls[0].resolve({dimensions:[{id:1,name:'A dimension',dtype:'text'}]});await load;
-  const remove=s.elements['#dimBody'].children[0].children[3].children[0];const flight=remove.click();s.change();s.confirms[0].resolve(true);await flight;
+  const remove=s.elements['#dimBody'].children[0].children[3].children.find(node=>node.text==='删除');const flight=remove.click();s.change();s.confirms[0].resolve(true);await flight;
   assert.equal(s.calls.length,1);assert.deepEqual(s.notices,[]);
+});
+test('a dimension can be renamed in place; an unchanged or empty name sends nothing',async()=>{
+  const s=scene(),load=s.load();s.calls[0].resolve({dimensions:[{id:9,name:'old',dtype:'text'}]});await load;
+  const rename=s.elements['#dimBody'].children[0].children[3].children.find(node=>node.text==='改名');
+  const flight=rename.click();assert.equal(s.confirms.length,1);s.confirms[0].resolve('new name');await settle();
+  assert.equal(s.calls[1].options.method,'PUT');assert.equal(s.calls[1].options.body.name,'new name');assert.match(s.calls[1].url,/tasks\/A\/coding\/dimensions\/9/);
+  s.calls[1].resolve({});await settle();s.calls[2].resolve({dimensions:[]});await flight;
+  assert.deepEqual(s.notices,[['已将维度「old」改名为「new name」','inc']]);
+  for(const answer of ['', 'old']){
+    const t=scene(),l=t.load();t.calls[0].resolve({dimensions:[{id:9,name:'old',dtype:'text'}]});await l;
+    const r=t.elements['#dimBody'].children[0].children[3].children.find(node=>node.text==='改名');const f=r.click();t.confirms[0].resolve(answer);await settle();
+    for(const call of t.calls.slice(1))call.resolve({dimensions:[]});await f;
+    assert.ok(t.calls.slice(1).every(call=>call.options.method!=='PUT'),answer);assert.deepEqual(t.notices,[]);
+  }
 });
 test('old add success and error preserve the new task draft and feedback',async()=>{
   for(const fail of [false,true]){
@@ -80,7 +94,7 @@ test('a completed write releases the mutation lock while its display refresh is 
 test('normal scheme import, export and delete retain original endpoints and behavior',async()=>{
   const s=scene(),file=s.file({text:async()=>'{"dimensions":[]}'});await settle();assert.equal(s.calls[0].options.body.replace,true);s.calls[0].resolve({imported:0});await settle();s.calls[1].resolve({dimensions:[]});await file;
   const output=s.elements['#schemeExport2'].click();s.calls[2].resolve({dimensions:[]});await output;assert.equal(s.downloads.length,1);
-  const load=s.load();s.calls[3].resolve({dimensions:[{id:9,name:'normal',dtype:'text'}]});await load;const remove=s.elements['#dimBody'].children[0].children[3].children[0].click();s.confirms[0].resolve(true);await settle();assert.equal(s.calls[4].options.method,'DELETE');assert.match(s.calls[4].url,/tasks\/A\/coding\/dimensions\/9/);s.calls[4].resolve({});await settle();s.calls[5].resolve({dimensions:[]});await remove;
+  const load=s.load();s.calls[3].resolve({dimensions:[{id:9,name:'normal',dtype:'text'}]});await load;const remove=s.elements['#dimBody'].children[0].children[3].children.find(node=>node.text==='删除').click();s.confirms[0].resolve(true);await settle();assert.equal(s.calls[4].options.method,'DELETE');assert.match(s.calls[4].url,/tasks\/A\/coding\/dimensions\/9/);s.calls[4].resolve({});await settle();s.calls[5].resolve({dimensions:[]});await remove;
 });
 test('stale exports do not download after switching accounts',async()=>{
   const s=scene(),flight=s.elements['#schemeExport2'].click();s.context.AUTH_TOKEN='another';s.calls[0].resolve({dimensions:[]});await flight;assert.deepEqual(s.downloads,[]);assert.deepEqual(s.notices,[]);
