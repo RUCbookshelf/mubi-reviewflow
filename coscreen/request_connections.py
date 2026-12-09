@@ -9,10 +9,17 @@
 留下的连接一次只交给一个调用方，交出去时与新建的连接同样干净：没有未
 结束的事务（有就回滚，与真正关闭连接的效果相同）、行与文本的工厂仍是打开
 时的设置、没有附加的数据库和临时表、连接设置与打开时一致、没有在上面登记
-SQL 函数。任何一条不满足的连接不再交出，随请求组一起关闭。
+SQL 函数。任何一条不满足的连接不再交出，随请求组一起关闭。发现不了的一样：
+上一位调用方没读完就放手的游标——产品里没有这样用的地方，关掉的连接本来也
+读不了它。
 
 关闭时只读连接先关、读写连接最后关：只读连接不会把预写日志并回库文件，
 最后关的必须是读写连接，库文件在磁盘上才是完整的。
+
+一条连接在同一时刻只由一方处理：在调用方手里、正在交还（恢复和检查）、
+停在请求组里，三者必居其一。请求组只关停在它里面的连接；正在交还的由交还
+的一方在锁内决定去留。所以请求提前结束（比如客户端断开）时另一方还在交还
+连接，也不会出现两边同时碰同一条连接。
 
 三个集中开连接的入口（筛选员库、工作流库、协作库）各做两步：``take`` 取
 不到留下的连接才照旧新建，新建设置做完后交给 ``keep`` 登记。
@@ -84,7 +91,8 @@ def _read_only_first(connection: KeptConnection) -> bool:
 class KeptConnection(sqlite3.Connection):
     """``close()`` 把连接交还给请求；不属于任何请求时才真正关闭。"""
 
-    _state = "new"                     # new → leased ⇄ idle → closed
+    #: new → leased → returning → idle ⇄ leased → closed；dropped＝交还了但不再交出。
+    _state = "new"
     _request: _ConnectionSet | None = None
     _key: tuple[str, str] | None = None
     _settings: tuple = ()
@@ -92,7 +100,7 @@ class KeptConnection(sqlite3.Connection):
 
     def close(self) -> None:
         if self._state == "leased":
-            self._state = "idle"       # 已交还：调用方再 close 一次什么也不做
+            self._state = "returning"   # 调用方已放手；之后再 close 什么也不做
             self._request.hand_back(self)
         elif self._state == "new":
             _close(self)
@@ -158,36 +166,44 @@ class _ConnectionSet:
         return connection
 
     def hand_back(self, connection: KeptConnection) -> None:
+        """调用方放手的连接：恢复成新建时的样子，留给同一请求的下一位调用方。"""
         with self._guard:
             if self._closed:
-                _close(connection)
+                _close(connection)     # 请求已结束：此刻没有别人会碰这条连接
                 return
         try:
             reusable = connection._reusable and _as_new(connection)
         except Exception:              # 任何没料到的情况都按「不再交出」处理，关闭不得打断调用方
             reusable = False
         if reusable:
-            connection.set_trace_callback(None)
-            connection.set_progress_handler(None, 0)
-            connection.set_authorizer(None)
+            try:
+                connection.set_trace_callback(None)
+                connection.set_progress_handler(None, 0)
+                connection.set_authorizer(None)
+            except Exception:
+                reusable = False
+        # 恢复和检查期间请求可能已经结束：这期间连接是「正在交还」，请求组不会
+        # 碰它，由这里在锁内决定它是留下还是关闭——一条连接只关一次。
         with self._guard:
             if self._closed:
                 _close(connection)
             elif reusable:
+                connection._state = "idle"
                 self._idle.setdefault(connection._key, []).append(connection)
-            # 不再交出的连接留在请求组里，随请求组一起关（见 close 里的顺序）。
+            else:
+                connection._state = "dropped"    # 不再交出：留在请求组里，随请求组一起关
 
     def close(self) -> None:
-        """还在调用方手里的连接等它交还时再关。"""
+        """还在调用方手里、或正在交还的连接，等它们交还时再关。"""
         with self._guard:
             self._closed = True
             opening, self._open = self._open, set()
             self._idle.clear()
-        # 只读连接从不清空、也不删除预写日志；读写连接必须最后关：库文件在
-        # 磁盘上才是完整的（备份、任务包拷贝的正是这个文件）。
-        for connection in sorted(opening, key=_read_only_first):
-            if connection._state == "idle":
-                _close(connection)
+            # 只读连接从不清空、也不删除预写日志；读写连接必须最后关：库文件在
+            # 磁盘上才是完整的（备份、任务包拷贝的正是这个文件）。
+            for connection in sorted(opening, key=_read_only_first):
+                if connection._state in ("idle", "dropped"):
+                    _close(connection)
 
 
 _REQUEST: ContextVar[_ConnectionSet | None] = ContextVar("request_connections", default=None)

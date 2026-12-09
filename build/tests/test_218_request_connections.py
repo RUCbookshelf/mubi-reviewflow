@@ -238,6 +238,50 @@ class SharedConnectionScopeTests(unittest.TestCase):
             self.assertEqual(second.execute("SELECT 1").fetchone()[0], 1)
             second.close()
 
+    def test_a_connection_being_handed_back_is_not_closed_under_its_feet(self):
+        """The request may end while another thread is still handing a connection back."""
+        entered, proceed, outcome = threading.Event(), threading.Event(), []
+        restore = request_connections._as_new
+
+        def slow_restore(connection):
+            entered.set()
+            proceed.wait(10)
+            return restore(connection)
+
+        with mock.patch.object(request_connections, "_as_new", slow_restore), request_connections.shared_connections():
+            held = db_mod._connect(self.library)
+            handing = threading.Thread(target=lambda: outcome.append(self._quietly(held.close)))
+            handing.start()
+            self.assertTrue(entered.wait(10))
+            request_connections.release()               # the response starts now
+            self.assertFalse(closed(held))               # nobody closes it while it is being handed back
+            proceed.set()
+            handing.join(10)
+            request_connections.release()               # a second time changes nothing
+        self.assertEqual(outcome, [None])
+        self.assertTrue(closed(held))
+
+    @staticmethod
+    def _quietly(work):
+        try:
+            work()
+        except Exception as exc:                        # noqa: BLE001 - reported by the caller
+            return exc
+        return None
+
+    def test_handing_back_and_ending_the_request_many_times_over_never_clash(self):
+        errors = []
+        for _ in range(300):
+            with request_connections.shared_connections():
+                request = request_connections._REQUEST.get()
+                held = db_mod._connect(self.library)
+                handing = threading.Thread(target=lambda: errors.append(self._quietly(held.close)))
+                handing.start()
+                request.close()
+                handing.join(10)
+            self.assertTrue(closed(held))
+        self.assertEqual(errors, [None] * 300)
+
     def test_nothing_is_kept_once_the_response_has_started(self):
         with request_connections.shared_connections():
             held = db_mod._connect(self.library)
