@@ -234,7 +234,7 @@ class _Domains:
     done: int = 0                         # 算它（或上次更新它）时，这个任务已结束的写入次数
     outside: int = 0                      # 那时不在任何任务路径上的写入次数
     log: int = 0                          # 那时这个任务的写入流水的编号
-    fingerprint: tuple = ()               # 算它时任务级的几样输入（见 _task_fingerprint）
+    fingerprint: tuple | None = ()        # 算它时任务级的几样输入（见 _task_fingerprint）
     built: float = 0.0                    # 整个算出来那一刻（_now）；更新几条不改它
 
     def answer(self) -> dict[str, dict]:
@@ -334,11 +334,12 @@ def _unacquired_keys(ctx, domain) -> set[str]:
     """属主库里记为全文未获取的报告，只看 ``domain`` 里的。
 
     与 :func:`not_retrieved_keys` 给键的说法是同一份记录（未获取的通常只有几条，
-    整份读出来再取交集，比把上万个键分批传进去便宜）。读不了照旧报错。
+    整份读出来再取交集，比把上万个键分批传进去便宜）；键也照它那样按文本比。
+    读不了照旧报错。
     """
     if not domain or not ctx.owner_db.is_file():
         return set()
-    return not_retrieved_keys(ctx.owner_db) & frozenset(domain)
+    return not_retrieved_keys(ctx.owner_db) & frozenset(str(key) for key in domain)
 
 
 def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> _Domains:
@@ -407,15 +408,20 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
     )
 
 
-def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: set[str]) -> tuple:
-    """任务级的几样输入：工作流设置、来源的启用情况、文献目录版本、未结的标题复核、名册，
-    再加属主库里已归档的报告、全文记为未获取的报告。
+def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: set[str]) -> tuple | None:
+    """任务级的几样输入：工作流设置、来源的启用情况、文献目录版本、库的结构版本、
+    未结的标题复核、名册，再加属主库里已归档的报告、全文记为未获取的报告。
 
     保存一个条目的决定不会动它们（动它们的是别的写请求）。只更新被改的条目
     之前先对一次，对不上就整个重算。归档和未获取这两份每次都现读（调用方读好
     传进来）：读不了就照整个重算时一样报错，不拿记住的结果顶替；被人绕过产品
     改了，下一次读取就重算。
+
+    返回 None 表示「这个库的文献目录不能靠版本号记住」：目录表读不了，或者抬
+    目录版本的三个触发器没有都装在文献表上。这样的库每次都整个重算，由重算去
+    报它原来的错、读到此刻真实的文献。
     """
+    from coscreen import db as catalogue
     from coscreen import review_workflow as workflow_store
 
     settings: tuple = ()
@@ -423,12 +429,27 @@ def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: s
     reviews: tuple = ()
     if ctx.owner_db.is_file():
         with closing(workflow_store.connect(ctx.owner_db, read_only=True)) as conn:
+            # 文献目录每次看一眼（表在、列在、第一行读得动），和个人进度用同一条语句。
+            # 看不了不在这里报错：交给整个重算，报它原来的错。
+            try:
+                conn.execute(catalogue._ARTICLE_READABLE_ON).fetchall()
+                structure = catalogue._structure_version_on(conn)
+            except sqlite3.Error:
+                return None
+            # 目录版本只在抬它的三个触发器都装在文献表上时作数（判据和个人进度、建库自检
+            # 是同一个）：触发器不在的库，文献被绕过产品增删改，版本不会动，记住的
+            # 工作域就对不上真实的文献。
+            if catalogue._catalogue_revision_on(conn) is None:
+                return None
             if workflow_store.has_table(conn, "workflow_state"):
                 row = conn.execute("SELECT * FROM workflow_state WHERE singleton=1").fetchone()
                 if row is not None:
                     names = set(row.keys())
+                    # 结构版本也对一遍：目录触发器被删掉的那段时间里文献被人绕过产品改过，
+                    # 之后触发器又装了回来，目录版本没有动，结构版本动了。
                     settings = (row["version"] if "version" in names else None,
-                                row["catalog_revision"] if "catalog_revision" in names else None)
+                                row["catalog_revision"] if "catalog_revision" in names else None,
+                                structure)
             if workflow_store.has_table(conn, "workflow_sources"):
                 sources = tuple(tuple(row) for row in conn.execute(
                     "SELECT id, active FROM workflow_sources ORDER BY created_at,id"))
@@ -488,9 +509,11 @@ def _remembered_domains(runtime, info, task_id: str, user: dict, ctx, state) -> 
     # 任务级的几样输入每次都对一遍（几个小查询）：文献目录、标题复核、设置、
     # 来源、名册、归档的报告、未获取的报告里任何一样变了，就算不出自写请求
     # 也重算。归档和未获取的报告是必须读到的东西：读不了就报错，不给记住的
-    # 结果。
-    if _task_fingerprint(info, task_id, ctx, _archived_keys(runtime, ctx),
-                         _unacquired_keys(ctx, remembered.domain)) != remembered.fingerprint:
+    # 结果。文献目录的版本靠不住的库（读不了、触发器没有都装在文献表上）没有
+    # 可对的核对值：每次都整个重算。
+    fingerprint = _task_fingerprint(info, task_id, ctx, _archived_keys(runtime, ctx),
+                                    _unacquired_keys(ctx, remembered.domain))
+    if fingerprint is None or fingerprint != remembered.fingerprint:
         return None
     if not changes:
         return remembered.answer()

@@ -13,7 +13,10 @@
   全文未获取的报告）每次都对一遍，不经过流水的改动也能发现；记住的结果放久了
   也整个重算；
 - 归档和未获取这两份是必须读到的东西：读不了就照整个重算时一样报错（进度接口
-  503），不拿记住的结果顶替。
+  503），不拿记住的结果顶替；
+- 文献目录也一样：读不了，或者抬目录版本的触发器没有都装在文献表上，就不拿
+  记住的结果，每次整个重算。触发器被删掉又装回来之间文献被人改过，目录版本看
+  不出来，靠库的结构版本发现。
 
 本文件分三层钉住：
 - 写入流水本身：一笔写请求怎么记、保存了条目怎么记、说不清改了什么怎么记；
@@ -46,6 +49,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from coscreen import runtime_switches  # noqa: E402
 from custom_backend import task_writes  # noqa: E402
 from custom_backend import team_progress  # noqa: E402
+import test_218_progress_from_decisions as personal_progress  # noqa: E402
 
 _UPSERT_LIBRARY = (
     "INSERT INTO team_vote_revision_meta (singleton, format_version,"
@@ -56,9 +60,30 @@ _INSERT_ARTICLE = (
     "INSERT INTO articles (zotero_key, title, is_duplicate_of, import_order)"
     " VALUES (?, ?, NULL, ?)")
 _LATCH = "UPDATE workflow_state SET team_latched=1 WHERE singleton=1"
+#: 属主库里抬文献目录版本的三个触发器（coscreen.review_workflow._SCHEMA）。
+CATALOG_TRIGGERS = ("workflow_catalog_insert", "workflow_catalog_update",
+                    "workflow_catalog_delete")
 KEYS = [f"TSQ{index:02d}" for index in range(1, 28)]
 MANY = [f"TSX{index:04d}" for index in range(600)]   # 比流水留下的记录数还多
 PASSWORD = "Tsq-Remember-2026"
+
+
+def _body_of(resp):
+    """接口的回答；不是 JSON 的（没被接住的 500）给原文。"""
+    try:
+        return resp.json()
+    except ValueError:
+        return resp.text
+
+
+def _answered(send):
+    """发一个请求的原样结果：(状态码, 回答)；没被接住的异常给 ("raised", 异常类型, 原文)。
+    测试客户端把这种异常直接抛出来（真实服务器上是 500）。"""
+    try:
+        resp = send()
+    except Exception as error:  # noqa: BLE001 - 要比较的正是抛没抛、抛的什么
+        return "raised", type(error).__name__, str(error)
+    return resp.status_code, _body_of(resp)
 
 
 def _borrowed_writer(path):
@@ -423,6 +448,26 @@ class _TeamTask(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.text)
         return resp.json()["members"]
 
+    def _team_table(self, remembered=True):
+        """团队进度表接口的原样回答。不断言状态码。"""
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", remembered):
+            return _answered(lambda: self.client.get(
+                f"/api/tasks/{self.task_id}/team-progress", headers=self._auth("tsqowner")))
+
+    def _reads(self, name, remembered=True):
+        """一个成员读进度接口和三个阶段的工作队列接口：{读法: 原样回答}。不断言状态码。"""
+        routes = {"progress": "progress", **{stage: f"work-queue/{stage}" for stage in
+                                             ("screen", "fulltext", "coding")}}
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", remembered):
+            return {read: _answered(lambda route=route: self.client.get(
+                f"/api/tasks/{self.task_id}/{route}", headers=self._auth(name)))
+                    for read, route in routes.items()}
+
+    def _save(self, name, key, remembered=True):
+        """一次保存的原样回执。不断言状态码。"""
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", remembered):
+            return _answered(lambda: self._vote(name, key, expect=None))
+
     def assert_same(self, label):
         self.assertIsNotNone(self._domains(), label)       # 按键通道可用：确实是团队工作域
         self.assertEqual(self._domains(), self._domains(remembered=False), label)
@@ -531,9 +576,16 @@ class RememberedTeamStateTests(_TeamTask):
                 resp = self.client.get(f"/api/tasks/{self.task_id}/team-progress",
                                        headers=self._auth("tsqowner"))
                 self.assertEqual(resp.status_code, 503, resp.text[:200])
+                # 三个阶段的工作队列也要读归档表：一样报错，开关打开与关闭相同
+                for name in ("tsqowner", "tsqb"):
+                    reads = self._reads(name)
+                    self.assertTrue(all(status != 200 for status, _ in reads.values()), reads)
+                    self.assertEqual(reads, self._reads(name, remembered=False), name)
             self.assertEqual(self._progress("tsqb"), before)              # 表修好了：照常
 
-    def test_a_broken_retrieval_table_is_reported_not_covered_by_the_remembered_answer(self):
+    def test_progress_reports_a_broken_retrieval_table_instead_of_the_remembered_answer(self):
+        """进度接口读不了检索记录时照整个重算时一样报错。团队进度表不在此列：它读不了
+        检索记录时照旧只记日志、照常回答（既有做法），开关打开与关闭相同。"""
         owner_db = self.user_db["tsqowner"]
         with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
             # 保证这张表在，但库里没有「全文未获取」的报告：记住的结果里未获取是空的，
@@ -554,10 +606,225 @@ class RememberedTeamStateTests(_TeamTask):
                         self.assertEqual(resp.status_code, 503, (name, resp.text[:200]))
                         self.assertEqual(resp.json()["detail"]["error_code"], "storage_unavailable",
                                          name)
+                    self.assertEqual(self._team_table(), self._team_table(remembered=False))
+                    for name in ("tsqowner", "tsqb"):
+                        reads = self._reads(name)
+                        self.assertEqual(reads["fulltext"][0], 503, reads["fulltext"])   # 复筛要读它
+                        self.assertEqual(reads, self._reads(name, remembered=False), name)
                 self.assertEqual(self._progress("tsqb"), before)          # 表修好了：照常
             finally:
                 with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
                     conn.execute("DELETE FROM review_report_retrieval WHERE report_id=?", ("TSQ22",))
+
+    def _catalogue_definition(self):
+        """属主库文献表此刻的建表语句（照它另建一张列相同的表）。"""
+        with closing(sqlite3.connect(str(self.user_db["tsqowner"]), timeout=15)) as conn:
+            return conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='articles'").fetchone()[0]
+
+    def _catalogue_triggers(self):
+        """属主库此刻抬目录版本的三个触发器的建触发器语句（照它们原样装回去）。"""
+        with closing(sqlite3.connect(str(self.user_db["tsqowner"]), timeout=15)) as conn:
+            statements = [row[0] for row in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='articles'"
+                " AND name IN (?,?,?) ORDER BY name", CATALOG_TRIGGERS)]
+        self.assertEqual(len(statements), len(CATALOG_TRIGGERS), statements)
+        return statements
+
+    @contextmanager
+    def _owner_library_changed(self, statements, restore):
+        """属主库被人绕过产品改动（存储上真实的改动，不是替身）；用完改回去。"""
+
+        def run(lines):
+            with closing(sqlite3.connect(str(self.user_db["tsqowner"]), timeout=15)) as conn:
+                conn.executescript(";\n".join(lines) + ";")
+
+        run(statements)
+        try:
+            yield
+        finally:
+            run(restore)
+
+    def _counts(self):
+        """数整个重算跑了多少次。"""
+        return mock.patch.object(team_progress, "_count_domains",
+                                wraps=team_progress._count_domains)
+
+    @contextmanager
+    def _owner_file_damaged(self, noticed=None, what="the article table is damaged at its first record"):
+        """属主库的文件坏了一页：默认是文献目录第一行所在的那页；给了 ``noticed`` 就挑它认的
+        那一页。库的结构不动。用完按字节改回去。"""
+        library = self.user_db["tsqowner"]
+        with closing(sqlite3.connect(str(library), timeout=15)) as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        original = library.read_bytes()
+        try:
+            if noticed is None:
+                personal_progress.damage_the_first_records_page(library)
+            else:
+                personal_progress.damage_a_page(library, noticed, what)
+            yield
+        finally:
+            with closing(sqlite3.connect(str(library), timeout=15)) as conn:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            library.write_bytes(original)
+
+    def test_damage_at_the_start_of_the_catalogue_is_reported_not_covered_by_the_remembered_answer(self):
+        """属主库的文件坏在文献目录第一行所在的页上：读不了就是读不了。记住的结果还在
+        时限内也不用：开关打开与关闭回答相同，不拿记住的结果顶替。"""
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            self.assertIn("TSQ22", self._domains()["screen"]["keys"])      # 全队工作域已经记住
+            before = self._progress("tsqb")
+            with self._owner_file_damaged():
+                self.assertIsNone(self._domains())                         # 属主库读不了：按键通道不可用
+                self.assertEqual(self._team_table(), self._team_table(remembered=False))
+                for name in ("tsqowner", "tsqb"):
+                    reads = self._reads(name)
+                    self.assertNotIn("TSQ22", str(reads), name)
+                    self.assertEqual(reads, self._reads(name, remembered=False), name)
+            self.assertEqual(self._progress("tsqb"), before)              # 文件改回去：照常
+
+    def test_damage_in_the_archive_table_is_reported_not_covered_by_the_remembered_answer(self):
+        """归档表所在的那一页坏了（库的结构没动）：用记住的结果之前照样要读它，读不了就
+        照整个重算时一样报错。开关打开与关闭回答相同。"""
+        self._archive_table()
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            self.assertIn("TSQ22", self._domains()["screen"]["keys"])      # 全队工作域已经记住
+            before = self._progress("tsqb")
+            unreadable = personal_progress.unreadable_table(
+                "SELECT report_id FROM review_correction_report_archive")   # 产品读归档键的那条
+            with self._owner_file_damaged(unreadable, "the archive table is unreadable"):
+                table = self._team_table()
+                self.assertEqual(table[0], 503, table)
+                self.assertEqual(table, self._team_table(remembered=False))
+                for name in ("tsqowner", "tsqb"):
+                    reads = self._reads(name)
+                    self.assertEqual(reads["progress"][0], 503, reads["progress"])
+                    self.assertEqual(reads, self._reads(name, remembered=False), name)
+            self.assertEqual(self._progress("tsqb"), before)              # 文件改回去：照常
+
+    def test_damage_in_the_retrieval_table_is_reported_by_progress_not_covered_by_the_remembered_answer(self):
+        """全文获取表所在的那一页坏了（库的结构没动）：进度接口用记住的结果之前照样要读它，
+        读不了就照整个重算时一样报错；团队进度表照旧只记日志、照常回答。开关打开与关闭
+        回答相同。"""
+        owner_db = self.user_db["tsqowner"]
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            self._record_retrieval(owner_db, "TSQ22", "retrieved")        # 表在，但没有未获取的报告
+            try:
+                self.assertIn("TSQ22", self._domains()["screen"]["keys"])
+                before = self._progress("tsqb")
+                unreadable = personal_progress.unreadable_table(
+                    "SELECT report_id FROM review_report_retrieval WHERE status='not_retrieved'")
+                with self._owner_file_damaged(unreadable, "the retrieval table is unreadable"):
+                    self.assertEqual(self._team_table(), self._team_table(remembered=False))
+                    for name in ("tsqowner", "tsqb"):
+                        reads = self._reads(name)
+                        self.assertEqual(reads["progress"][0], 503, reads["progress"])
+                        self.assertEqual(reads, self._reads(name, remembered=False), name)
+                self.assertEqual(self._progress("tsqb"), before)          # 文件改回去：照常
+            finally:
+                with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                    conn.execute("DELETE FROM review_report_retrieval WHERE report_id=?", ("TSQ22",))
+
+    def test_a_catalogue_that_cannot_be_read_is_reported_not_covered_by_the_remembered_answer(self):
+        """属主库的文献目录被换成同名但缺列的表：读不了就是读不了。进度接口、团队进度表、
+        三个工作队列、保存，开关打开与关闭回答相同（属主的进度读数报错），不拿记住的
+        结果顶替。"""
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            self.assertIn("TSQ22", self._domains()["screen"]["keys"])      # 全队工作域已经记住
+            before = self._progress("tsqb")
+            unreadable = self._broken_table(
+                "ALTER TABLE articles RENAME TO tsq_saved_articles",
+                "CREATE TABLE articles(zotero_key TEXT)",
+                "DROP TABLE articles",
+                "ALTER TABLE tsq_saved_articles RENAME TO articles")
+            with unreadable:
+                self.assertIsNone(self._domains())                         # 属主库读不了：按键通道不可用
+                table = self._team_table()
+                self.assertEqual(table[0], "raised", table)                # 团队进度表报错
+                self.assertEqual(table, self._team_table(remembered=False))
+                for name in ("tsqowner", "tsqb"):
+                    reads = self._reads(name)
+                    self.assertNotIn("TSQ22", str(reads), name)
+                    self.assertEqual(reads, self._reads(name, remembered=False), name)
+                owner = self._reads("tsqowner")
+                self.assertEqual(owner["progress"][0], "raised", owner["progress"])
+                receipt = self._save("tsqb", "TSQ23")
+                refused = self._save("tsqb", "TSQ23", remembered=False)
+                self.assertEqual(receipt, refused, "save receipt")        # 保存也读不了目录
+                self.assertNotEqual(receipt[0], 200, receipt)
+            self.assertEqual(self._progress("tsqb"), before)              # 表修好了：照常
+
+    def test_a_catalogue_rebuilt_behind_the_product_is_counted_again(self):
+        """文献表被人改名、另建一张列相同的空表：抬目录版本的触发器跟着改名的表走了，
+        目录版本不会动，按版本记住的工作域就对不上真实的文献。这样的库每次都整个重算，
+        开关打开与关闭读到的一样。"""
+        rebuilt = self._broken_table("ALTER TABLE articles RENAME TO tsq_saved_articles",
+                                     self._catalogue_definition(), "DROP TABLE articles",
+                                     "ALTER TABLE tsq_saved_articles RENAME TO articles")
+        with self._counts() as counted, \
+                mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            self.assertIn("TSQ22", before["screen"]["keys"])
+            with rebuilt:
+                empty = self._domains()
+                self.assertEqual([empty[stage]["keys"] for stage in ("screen", "fulltext", "coding")],
+                                 [[], [], []])
+                self.assertEqual(counted.call_count, 2)                  # 版本靠不住：整个重算
+                self._domains()
+                self.assertEqual(counted.call_count, 3)                  # 再读一次：又整个重算
+                for name in ("tsqowner", "tsqb"):
+                    self.assertEqual(self._reads(name), self._reads(name, remembered=False), name)
+            self.assertEqual(self._domains(), before)                    # 表改回去：照常
+
+    #: 绕过产品往属主库加一条文献（目录触发器在不在都这么写）。
+    _ADD_RECORD = ("INSERT INTO articles (zotero_key, title, is_duplicate_of, import_order)"
+                   " VALUES ('TSQ29', 'TSQ 29', NULL, 28)")
+
+    def test_records_added_behind_the_product_are_seen_while_the_catalogue_triggers_are_missing(self):
+        """目录触发器被删掉的库：文献被人直接加进去，目录版本不会动。这样的库每次都整个
+        重算，开关打开与关闭都读到此刻真实的文献。"""
+        triggers = self._catalogue_triggers()
+        missing = self._owner_library_changed(
+            [f"DROP TRIGGER {name}" for name in CATALOG_TRIGGERS] + [self._ADD_RECORD],
+            ["DELETE FROM articles WHERE zotero_key='TSQ29'", *triggers])
+        with self._counts() as counted, \
+                mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            self.assertIn("TSQ22", before["screen"]["keys"])             # 全队工作域已经记住
+            warmed = counted.call_count
+            with missing:
+                seen = self._domains()
+                self.assertIn("TSQ29", seen["screen"]["keys"])
+                self.assertEqual(counted.call_count, warmed + 1)
+                self._domains()
+                self.assertEqual(counted.call_count, warmed + 2)         # 触发器不在：每次都整个重算
+                self.assertEqual(seen, self._domains(remembered=False))
+                for name in ("tsqowner", "tsqb"):
+                    self.assertEqual(self._reads(name), self._reads(name, remembered=False), name)
+            self.assertEqual(self._domains(), before)                    # 改回去：照常
+
+    def test_records_added_while_the_triggers_were_missing_are_seen_once_the_triggers_are_back(self):
+        """触发器被删掉的那段时间里文献被人直接加进去，之后触发器又装了回来：目录版本没有
+        动，看不出目录变过；库的结构版本动了，下一次读取照样整个重算。"""
+        triggers = self._catalogue_triggers()
+        changed = self._owner_library_changed(
+            [f"DROP TRIGGER {name}" for name in CATALOG_TRIGGERS]
+            + [self._ADD_RECORD, *triggers],
+            ["DELETE FROM articles WHERE zotero_key='TSQ29'"])
+        with self._counts() as counted, \
+                mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            self.assertIn("TSQ22", before["screen"]["keys"])
+            warmed = counted.call_count
+            with changed:
+                seen = self._domains()
+                self.assertIn("TSQ29", seen["screen"]["keys"])            # 下一次读取就看到
+                self.assertEqual(counted.call_count, warmed + 1)
+                self._domains()
+                self.assertEqual(counted.call_count, warmed + 1)         # 触发器装回来了：又能记住
+                self.assertEqual(seen, self._domains(remembered=False))
+            self.assertEqual(self._domains(), before)                    # 改回去：照常
 
     def test_a_write_outside_every_task_makes_every_task_count_again(self):
         full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
@@ -967,11 +1234,19 @@ class RememberedTeamStateTests(_TeamTask):
                 self.assertNotIn("TSQ22", domains["screen"]["keys"])
                 self._domains()
                 self.assertEqual(counted.call_count, 2)                  # 没再改：记住的结果里有它
-                self.assertEqual(domains, self._domains(remembered=False))
+                seen = counted.call_count
+                with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                    conn.execute("UPDATE review_correction_report_archive SET report_id=?"
+                                 " WHERE report_id=?", ("TSQ21", "TSQ22"))     # 换一条：条数没变
+                swapped = self._domains()
+                self.assertEqual(counted.call_count, seen + 1)            # 换的是哪一条也看得见
+                self.assertIn("TSQ22", swapped["screen"]["keys"])
+                self.assertNotIn("TSQ21", swapped["screen"]["keys"])
+                self.assertEqual(swapped, self._domains(remembered=False))
             finally:
                 with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
-                    conn.execute("DELETE FROM review_correction_report_archive WHERE report_id=?",
-                                 ("TSQ22",))
+                    conn.execute("DELETE FROM review_correction_report_archive WHERE report_id IN (?,?)",
+                                 ("TSQ22", "TSQ21"))
             self.assertEqual(self._domains(), before)
 
     def test_recorded_as_not_retrieved_behind_the_product_is_seen_at_the_next_read(self):
@@ -996,10 +1271,19 @@ class RememberedTeamStateTests(_TeamTask):
                 self._domains()
                 self.assertEqual(counted.call_count, base + 1)           # 没再改：记住的结果里有它
                 self.assertEqual(domains, self._domains(remembered=False))
+                seen = counted.call_count
+                self._record_retrieval(owner_db, "TSQ01", "retrieved")
+                self._record_retrieval(owner_db, "TSQ20", "not_retrieved")   # 换一条：条数没变
+                swapped = self._domains()
+                self.assertEqual(counted.call_count, seen + 1)             # 换的是哪一条也看得见
+                self.assertIn("TSQ01", swapped["fulltext"]["keys"])
+                self.assertNotIn("TSQ01", swapped["fulltext"]["not_retrieved"])
+                self.assertEqual(swapped, self._domains(remembered=False))
                 self.assertEqual(self._progress("tsqb"), self._progress("tsqb", remembered=False))
             finally:
                 with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
-                    conn.execute("DELETE FROM review_report_retrieval WHERE report_id=?", ("TSQ01",))
+                    conn.execute("DELETE FROM review_report_retrieval WHERE report_id IN (?,?)",
+                                 ("TSQ01", "TSQ20"))
             self.assertEqual(self._domains(), before)
 
     def test_an_unavailable_channel_is_not_remembered(self):

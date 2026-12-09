@@ -23,6 +23,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import closing
 from dataclasses import dataclass
@@ -796,10 +797,16 @@ def _library_key(db_path: StrPath) -> str:
 
 
 def _catalogue_revision_on(conn: sqlite3.Connection) -> int | None:
-    """文献目录版本；目录触发器不全的库返回 None（它的文献增删改不留版本痕迹）。"""
+    """文献目录版本；三个目录触发器没有都装在文献表上的库返回 None。
+
+    触发器不全的库，文献增删改不留版本痕迹。触发器要装在 ``articles`` 上才算数：
+    文献表被人改名、另建一张同名表时，旧触发器跟着改名的表走，名字还在，却不再
+    给新表的改动抬版本。
+    """
     try:
         triggers = conn.execute(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN (?,?,?)",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='articles'"
+            " AND name IN (?,?,?)",
             _CATALOG_TRIGGERS).fetchone()[0]
         if triggers != len(_CATALOG_TRIGGERS):
             return None
@@ -807,6 +814,11 @@ def _catalogue_revision_on(conn: sqlite3.Connection) -> int | None:
             "SELECT catalog_revision FROM workflow_state WHERE singleton=1").fetchone()[0])
     except (sqlite3.Error, TypeError, IndexError, ValueError):
         return None
+
+
+def _structure_version_on(conn: sqlite3.Connection) -> int:
+    """库的结构版本：建表、删表、改表、建删触发器之后都会变；只改数据的写入不变。"""
+    return int(conn.execute("PRAGMA schema_version").fetchone()[0])
 
 
 def _catalogue_and_ledger_on(conn: sqlite3.Connection) -> tuple[int, str] | None:
@@ -2513,8 +2525,12 @@ _TOTAL_ON = (
     "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
     "AND r.status IN ('pending','undecided'))")
 #: 复用记住的总数之前看一眼文献目录还读得了（表在、列在、第一行读得动）。只取
-#: 一行，不数。
+#: 一行，不数。目录只坏了后面某一页时这里看不出来：那样的目录最迟在记住的总数
+#: 过期、整个重数一遍时报错。
 _ARTICLE_READABLE_ON = "SELECT zotero_key, is_duplicate_of FROM articles LIMIT 1"
+#: 记住的总数最多用这么久，到时整个重数一遍：读一遍全部文献才发现得了的情况
+#: （目录中途坏了一页）最迟在这时报错，和团队工作域记住的时长相同。
+_PROGRESS_REMEMBERED_FOR_SECONDS = 600.0
 _COUNTED_ON = (
     "SELECT dec.decision, COUNT(*) FROM decisions dec "
     "JOIN articles a ON a.zotero_key = dec.zotero_key "
@@ -2530,10 +2546,11 @@ _COUNTED_ON = (
 class _ProgressNote:
     """一次重算的结果，连同它依据的库版本。"""
 
-    version: tuple[int, frozenset]
+    version: tuple[tuple[int, int], frozenset]   # ((目录版本, 结构版本), 未结的标题复核成员)
     total: int
     blocked: set[str]      # 有决定却不计入的文献：重复、标题复核未结、文献已不在
     seen: int              # rowid 不超过它的决定行都逐条看过了
+    built: float           # time.monotonic()：这次重数完成的时刻
 
 
 #: 总数要数遍全部文献，「有决定却不计入」的那几条要把决定连回文献，而两者只随
@@ -2566,17 +2583,19 @@ def _screenable_on(conn: sqlite3.Connection, key: str) -> bool:
         (key,)).fetchone() is None
 
 
-def _recount_progress_on(conn: sqlite3.Connection, version: tuple[int, frozenset]) -> _ProgressNote:
+def _recount_progress_on(conn: sqlite3.Connection, version: tuple[tuple[int, int], frozenset]) -> _ProgressNote:
     """按老办法把整个库数一遍。先记下看到哪儿，再数：之后新进来的决定行逐条看。"""
     note = _ProgressNote(
         version=version, total=0, blocked=set(),
-        seen=conn.execute("SELECT COALESCE(MAX(rowid),0) FROM decisions").fetchone()[0])
+        seen=conn.execute("SELECT COALESCE(MAX(rowid),0) FROM decisions").fetchone()[0],
+        built=0.0)
     note.total = conn.execute(_TOTAL_ON).fetchone()[0]
     note.blocked = {row[0] for row in conn.execute(
         "SELECT d.zotero_key FROM decisions d LEFT JOIN articles a ON a.zotero_key=d.zotero_key "
         "WHERE a.zotero_key IS NULL OR a.is_duplicate_of IS NOT NULL OR EXISTS ("
         "SELECT 1 FROM title_duplicate_members m JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
         "WHERE m.zotero_key=d.zotero_key AND m.imported_in_batch=1 AND r.status IN ('pending','undecided'))")}
+    note.built = time.monotonic()
     return note
 
 
@@ -2614,7 +2633,7 @@ def _decisions_of_on(conn: sqlite3.Connection, table: str, keys) -> dict[str, st
 class _ProgressAnswer:
     """在决定表上数出来的初筛进度。"""
 
-    version: tuple[int, frozenset]
+    version: tuple[tuple[int, int], frozenset]   # 同 _ProgressNote.version
     total: int
     counts: dict[str, int]       # {决定: 计入的条数}
     blocked: set[str]            # 有决定却不计入的文献
@@ -2622,27 +2641,37 @@ class _ProgressAnswer:
 
 
 def _counted_on(conn: sqlite3.Connection, db_path: StrPath) -> _ProgressAnswer | None:
-    """在决定表上数初筛进度；库没有文献目录版本时返回 None，调用方按老办法数。
+    """在决定表上数初筛进度；库没有可信的文献目录版本、或者文献目录读不了时返回 None，
+    调用方按老办法数（报不报错、报什么错也都随老办法）。
 
     计入的条数 = 决定表上按决定分组数出来的条数 − 有决定却不计入的条数。
     """
     revision = _catalogue_revision_on(conn)
     if revision is None:
         return None
-    version = (revision, _open_review_members_on(conn))
+    # 结构版本也算进库的版本：目录触发器被删掉的那段时间里文献被人绕过产品改过，
+    # 之后触发器又装了回来，目录版本没有动，结构版本动了。
+    version = ((revision, _structure_version_on(conn)), _open_review_members_on(conn))
     path = _library_key(db_path)
     with _PROGRESS_LOCK:
         note = _PROGRESS.get(path)
-    if note is None or note.version != version:
-        note = _recount_progress_on(conn, version)
+    if (note is None or note.version != version
+            or time.monotonic() - note.built > _PROGRESS_REMEMBERED_FOR_SECONDS):
+        try:
+            note = _recount_progress_on(conn, version)
+        except sqlite3.Error:
+            return None    # 数不了（文献目录读不了）：交给调用方按老办法数
         with _PROGRESS_LOCK:
             if len(_PROGRESS) >= _PROGRESS_LIMIT and path not in _PROGRESS:
                 del _PROGRESS[next(iter(_PROGRESS))]  # 记得最久的先忘，用到时再数一遍
             _PROGRESS[path] = note
     else:
-        # 记住的总数是数文献目录数出来的：目录这会儿还读得了，它才作数。读不了
-        # 就照老办法一样报错，不拿记住的总数顶替。只看一行，不数。
-        conn.execute(_ARTICLE_READABLE_ON).fetchall()
+        # 记住的总数是数文献目录数出来的：目录这会儿还读得了，它才作数。读不了就
+        # 交给调用方按老办法数，不拿记住的总数顶替。只看一行，不数。
+        try:
+            conn.execute(_ARTICLE_READABLE_ON).fetchall()
+        except sqlite3.Error:
+            return None
     _look_at_new_decisions_on(conn, note)
     counted = dict.fromkeys(_COUNTED_DECISIONS, 0)
     shape = []

@@ -21,8 +21,11 @@ get_progress_excluding）。
 - 已归档的报告：每一类文献（已判定、未判定、重复、复核中、文献已不在……）
   单独归档、两两归档、成批归档，新旧结论相同；
 - 一个库每个版本只整库数一遍，之后的读取不再扫全库；
-- 文献目录版本靠不住的库（没有目录触发器）照旧用老办法；
-- 文献目录被弄坏之后，三个读法都照老办法一样报错，不拿记住的总数顶替；
+- 文献目录版本靠不住的库（抬目录版本的触发器没有都装在文献表上）照旧用老办法；
+  触发器被删掉又装回来之间改过的文献，靠库的结构版本发现；
+- 文献目录被弄坏之后不拿记住的总数顶替，报不报错、报什么错都和开关关闭时一样：
+  读不出一行的当场回到老办法；只坏了后面某一页、读一行看不出来的，记住的总数
+  还在时限内时照常给出，过了时限回到老办法；
 - 记住的库有数量上限；开关关闭时走老办法；
 - 一边保存一边读进度不会读出错数或报错；
 - 真实请求：保存的回执和进度接口，开关打开与关闭时回答相同。
@@ -128,6 +131,123 @@ def statements_of(work) -> list[str]:
 
 def count(statements: list[str], prefix: str) -> int:
     return sum(statement.startswith(prefix) for statement in statements)
+
+
+def progress_readers(library: Path) -> tuple:
+    """The three readings that reuse the remembered total, as callables."""
+    from coscreen import fulltext
+
+    return (lambda: db_mod.get_progress(library),
+            lambda: review_corrections.get_progress_excluding(library, {"K0000", "K0001"}),
+            lambda: fulltext.get_stage2_progress(library))
+
+
+def progress_reads(library: Path) -> tuple[dict, dict, dict]:
+    return tuple(read() for read in progress_readers(library))
+
+
+def outcome(read):
+    """What one reading gives: its value, or the error it raises (as text, to compare)."""
+    try:
+        return read()
+    except sqlite3.Error as error:
+        return f"raises {type(error).__name__}: {error}"
+
+
+def _seen_only_by_a_full_read(library: Path) -> bool:
+    """Reading one record of the catalogue still works; reading every record fails."""
+    try:
+        with closing(sqlite3.connect(library)) as conn:
+            conn.execute(db_mod._ARTICLE_READABLE_ON).fetchall()
+    except sqlite3.Error:
+        return False
+    try:
+        with closing(sqlite3.connect(library)) as conn:
+            conn.execute(db_mod._TOTAL_ON).fetchall()
+    except sqlite3.DatabaseError:
+        return True
+    return False
+
+
+def _unreadable_at_its_first_record(library: Path) -> bool:
+    """The library's version can still be read, but not the first record of the catalogue."""
+    try:
+        with closing(sqlite3.connect(library)) as conn:
+            if db_mod._catalogue_revision_on(conn) is None:
+                return False
+            conn.execute(db_mod._ARTICLE_READABLE_ON).fetchall()
+    except sqlite3.DatabaseError:
+        return True
+    return False
+
+
+def unreadable_table(statement: str):
+    """For damage_a_page: the catalogue and the settings still read, but the table that
+    ``statement`` reads does not."""
+    def noticed(library: Path) -> bool:
+        try:
+            with closing(sqlite3.connect(library)) as conn:
+                if db_mod._catalogue_revision_on(conn) is None:
+                    return False
+                conn.execute(db_mod._ARTICLE_READABLE_ON).fetchall()
+                conn.execute("SELECT * FROM workflow_state").fetchall()
+        except sqlite3.Error:
+            return False
+        try:
+            with closing(sqlite3.connect(library)) as conn:
+                conn.execute(statement).fetchall()
+        except sqlite3.DatabaseError:
+            return True
+        return False
+    return noticed
+
+
+def damage_a_page(library: Path, noticed, what: str, candidates=None) -> int:
+    """Overwrite one page of the library file with garbage.
+
+    The pages in ``candidates`` (page numbers, tried in order; default: every page after
+    the first) are tried until one is found whose damage is of the wanted kind, which
+    ``noticed(library)`` says. A page whose damage is of another kind is put back byte
+    for byte. Returns the page number.
+    """
+    with closing(sqlite3.connect(library)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        page_size = int(conn.execute("PRAGMA page_size").fetchone()[0])
+    if candidates is None:
+        candidates = range(2, page_count(library) + 1)
+    with open(library, "r+b") as handle:
+        for page in candidates:
+            handle.seek((page - 1) * page_size)
+            original = handle.read(page_size)
+            handle.seek((page - 1) * page_size)
+            handle.write(b"\x00\xff" * (page_size // 2))
+            handle.flush()
+            if noticed(library):
+                return page
+            handle.seek((page - 1) * page_size)
+            handle.write(original)
+            handle.flush()
+    raise AssertionError(f"no page of {library.name} found where {what}")
+
+
+def page_count(library: Path) -> int:
+    with closing(sqlite3.connect(library)) as conn:
+        return int(conn.execute("PRAGMA page_count").fetchone()[0])
+
+
+def damage_a_later_page(library: Path) -> int:
+    """Overwrite one page of the article table that its first record is not on: reading
+    a single record does not notice it, reading every record does."""
+    pages = page_count(library)
+    return damage_a_page(library, _seen_only_by_a_full_read,
+                         "the article table is damaged after its first records",
+                         range(pages, pages // 2, -1))
+
+
+def damage_the_first_records_page(library: Path) -> int:
+    """Overwrite one page of the article table that its first record is on: reading a
+    single record fails."""
+    return damage_a_page(library, _unreadable_at_its_first_record, "the article table is damaged at its first record")
 
 
 class ProgressFromDecisionsTests(unittest.TestCase):
@@ -386,6 +506,77 @@ class ProgressFromDecisionsTests(unittest.TestCase):
                 sql(self.library, "DROP TABLE articles")
                 sql(self.library, "ALTER TABLE articles_saved RENAME TO articles")
             self.assertEqual(reads(), warm)                  # 表修好了：照常
+
+    def test_a_catalogue_rebuilt_behind_the_product_is_counted_again(self):
+        """文献表被人改名、另建一张列相同的空表：抬目录版本的触发器跟着改名的表走了，
+        目录版本不会动，按版本记住的总数就对不上这样的目录。照老办法数。"""
+        self.same("as loaded")
+        with closing(sqlite3.connect(self.library)) as conn:
+            definition = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='articles'").fetchone()[0]
+        sql(self.library, "ALTER TABLE articles RENAME TO articles_saved")
+        sql(self.library, definition)
+        try:
+            with closing(db_mod._connect(self.library)) as conn:
+                self.assertIsNone(db_mod._catalogue_revision_on(conn))
+                self.assertIsNone(db_mod._counted_on(conn, self.library))
+            self.assertEqual(both_ways(self.library)[0]["total"], 0)
+            sql(self.library, "INSERT INTO articles(zotero_key,title,import_order) VALUES ('X1','x',1)")
+            self.same("after a record was added to the rebuilt table")
+        finally:
+            sql(self.library, "DROP TABLE articles")
+            sql(self.library, "ALTER TABLE articles_saved RENAME TO articles")
+        self.same("catalogue put back")
+
+    def test_a_change_made_while_the_catalogue_triggers_were_missing_is_counted_once_they_are_back(self):
+        """触发器被删掉的那段时间里文献被人直接加进去，之后触发器又装了回来：目录版本
+        没有动，看不出目录变过；库的结构版本动了，照样重数。"""
+        self.same("as loaded")
+        with closing(sqlite3.connect(self.library)) as conn:
+            triggers = [row[0] for row in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='articles'"
+                " AND name LIKE 'workflow_catalog_%' ORDER BY name")]
+        self.assertEqual(len(triggers), 3, triggers)
+        for name in ("workflow_catalog_insert", "workflow_catalog_update", "workflow_catalog_delete"):
+            sql(self.library, f"DROP TRIGGER {name}")
+        sql(self.library, "INSERT INTO articles(zotero_key,title,import_order) VALUES ('X1','x',1)")
+        try:
+            for definition in triggers:
+                sql(self.library, definition)
+            with switch_on():
+                self.assertEqual(db_mod.get_progress(self.library)["total"], 601)   # 看得到那条新文献
+            self.same("triggers back after a change made while they were missing")
+        finally:
+            sql(self.library, "DELETE FROM articles WHERE zotero_key='X1'")
+        self.same("record removed")
+
+    def test_damage_in_a_later_page_of_the_catalogue_is_reported_once_the_remembered_total_has_expired(self):
+        """只读一行看不出目录后面的页坏了。这样的目录，记住的总数还在时限内时照常给出
+        （读一行的代价换来的边界）；过了时限就按老办法来：哪个读法报错、哪个照常，和
+        开关关闭时一样，不一直拿记住的总数顶替。"""
+        with switch_on():
+            warm = progress_reads(self.library)                   # 三个读法各读一遍：总数已经记住
+            self.assertEqual(warm[0]["total"], 600)
+        damage_a_later_page(self.library)
+        with switch_off():
+            old = [outcome(read) for read in progress_readers(self.library)]   # 老办法
+        self.assertTrue(str(old[0]).startswith("raises"), old[0])
+        with switch_on(), mock.patch.object(db_mod, "_PROGRESS_REMEMBERED_FOR_SECONDS", 3600.0):
+            self.assertEqual(progress_reads(self.library), warm)  # 还在时限内：照常给出
+        with switch_on(), mock.patch.object(db_mod, "_PROGRESS_REMEMBERED_FOR_SECONDS", -1.0):
+            self.assertEqual([outcome(read) for read in progress_readers(self.library)], old)
+
+    def test_damage_on_the_page_of_the_first_record_is_reported_at_once(self):
+        """坏在第一行所在的页上：读一行就读不了。记住的总数还在时限内，也不用它：哪个
+        读法报错、哪个照常，和开关关闭时一样。"""
+        with switch_on():
+            progress_reads(self.library)                           # 总数已经记住
+        damage_the_first_records_page(self.library)
+        with switch_off():
+            old = [outcome(read) for read in progress_readers(self.library)]
+        self.assertTrue(str(old[0]).startswith("raises"), old[0])
+        with switch_on(), mock.patch.object(db_mod, "_PROGRESS_REMEMBERED_FOR_SECONDS", 3600.0):
+            self.assertEqual([outcome(read) for read in progress_readers(self.library)], old)
 
     def test_only_a_bounded_number_of_libraries_are_remembered(self):
         libraries = [library_with(self.folder, f"library{index}.db", count=20)[0] for index in range(4)]
