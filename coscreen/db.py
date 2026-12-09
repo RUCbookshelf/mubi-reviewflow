@@ -42,6 +42,7 @@ from coscreen.dedup import (
 from coscreen.measure_registry import MEASURE_CODES
 from coscreen.models import Article
 from coscreen import request_connections  # 请求内共用的连接（仅依赖标准库，无环）
+from coscreen import runtime_switches
 
 StrPath = str | Path
 
@@ -779,19 +780,96 @@ def is_coscreen_database(db_path: StrPath) -> bool:
     return row is not None
 
 
+#: init_db 的三件事（建表、装账本、迁移超长键）都成功做完的库：{库文件: 版本}。
+#: 版本 = (结构版本, 文献目录版本, 账本身份)；三者都没变，这三件事就没有可做的。
+_INITIALISED: dict[str, tuple[int, int, str]] = {}
+_INITIALISED_LOCK = threading.Lock()
+_INITIALISED_LIMIT = 512
+#: 文献增删改时抬高目录版本的触发器（见 review_workflow._SCHEMA）。
+_CATALOG_TRIGGERS = ("workflow_catalog_insert", "workflow_catalog_update",
+                    "workflow_catalog_delete")
+
+
+def _library_key(db_path: StrPath) -> str:
+    return os.path.normcase(os.path.abspath(os.fspath(db_path)))
+
+
+def _library_version_on(conn: sqlite3.Connection) -> tuple[int, int, str] | None:
+    """库现在的版本；靠它判断不了「变没变」的库返回 None（只能每次做完整自检）。
+
+    - 结构版本：任何建表、删表、改表都会变，建表自检看它；
+    - 文献目录版本：articles 有增删改就变，超长键迁移看它——前提是目录触发器
+      齐全，不全的库新进了超长键也发现不了；
+    - 账本身份：每个库安装账本时各得一个随机值，换入库、账本被删都会变。
+    """
+    try:
+        triggers = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN (?,?,?)",
+            _CATALOG_TRIGGERS).fetchone()[0]
+        if triggers != len(_CATALOG_TRIGGERS):
+            return None
+        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+        revision = int(conn.execute(
+            "SELECT catalog_revision FROM workflow_state WHERE singleton=1").fetchone()[0])
+        library_id = conn.execute(
+            "SELECT library_id FROM team_vote_revision_meta WHERE singleton=1").fetchone()
+        if library_id is None or library_id[0] is None:
+            return None
+    except (sqlite3.Error, TypeError, IndexError, ValueError):
+        return None
+    return schema_version, revision, str(library_id[0])
+
+
+def _library_version(db_path: StrPath) -> tuple[int, int, str] | None:
+    """读库现在的版本：请求里有现成连接就用它，新开的连接也留给同一请求接着用。"""
+    conn = request_connections.take(_OPENED_AS, db_path)
+    if conn is None:
+        if not os.path.exists(db_path):
+            return None  # 文件不在：调用方照旧从头建库
+        conn = _connect(db_path)
+    with closing(conn):
+        return _library_version_on(conn)
+
+
+def _init_already_done(db_path: StrPath) -> bool:
+    """上一次 init_db 成功之后库没有变过：同一结构、同一文献目录、同一账本。
+
+    建表只在表被删改后才有可做的，超长键迁移只在文献增删改后才有可做的，
+    装账本只在账本不在时才有可做的；装账本和迁移失败不会被记住，下次照旧重试。
+    """
+    with _INITIALISED_LOCK:
+        remembered = _INITIALISED.get(_library_key(db_path))
+    return remembered is not None and _library_version(db_path) == remembered
+
+
+def _remember_initialised(db_path: StrPath) -> None:
+    version = _library_version(db_path)
+    if version is None:
+        return
+    with _INITIALISED_LOCK:
+        key = _library_key(db_path)
+        if len(_INITIALISED) >= _INITIALISED_LIMIT and key not in _INITIALISED:
+            del _INITIALISED[next(iter(_INITIALISED))]  # 记得最久的先忘，用到时再做一遍
+        _INITIALISED[key] = version
+
+
 def init_db(db_path: StrPath) -> None:
     """建库建表（幂等，可重复调用）。"""
+    if runtime_switches.LIBRARY_CHECK_ONCE and _init_already_done(db_path):
+        return
     with closing(_connect(db_path)) as conn, conn:
         conn.executescript(_SCHEMA)
     # S1a：新库安装顺序＝_SCHEMA → ledger → 超长键迁移（超长键改写由已装
     # 触发器记账，旧 key 墓碑与新 key 行共存）。降级与下方超长键迁移同款：
     # 局部 catch 仅包账本调用（sqlite3.Error + VoteLedgerUnavailable），
     # 失败不阻断个人用途；team 可信消费 fail-closed，后续自动重试。
+    ledger_installed = True
     try:
         _tv_library_id = team_vote_ledger.install_in_db(db_path)
         if _tv_library_id:
             _LEDGER_READY.add(Path(db_path).resolve())
     except (sqlite3.Error, team_vote_ledger.VoteLedgerUnavailable) as exc:
+        ledger_installed = False
         _LEDGER_READY.discard(Path(db_path).resolve())
         logging.getLogger(__name__).warning(
             "init_db(%s): 团队票版本账本安装失败，已降级跳过（个人用途继续，"
@@ -805,12 +883,17 @@ def init_db(db_path: StrPath) -> None:
     # 500 重放且无旁路（库本身完好，仅超长键未迁移）。降级 = 记 WARNING 日志
     # + 跳过（库按 2.1.3 未迁移口径继续可用，下次 init_db 仍会重试迁移）；
     # 上方的建表 executescript 失败不在此列，照常抛出（schema 缺失不可降级）。
+    keys_migrated = True
     try:
         migrate_overlong_keys(db_path)
     except (ValueError, sqlite3.Error) as exc:
+        keys_migrated = False
         logging.getLogger(__name__).warning(
             "init_db(%s): 超长键迁移失败，已降级跳过（库按未迁移状态继续使用，"
             "后续 init_db 将自动重试）：%r", db_path, exc)
+    # 降级跳过的两步下次还要重试，所以只有全部成功才记住「已做完」。
+    if ledger_installed and keys_migrated:
+        _remember_initialised(db_path)
 
 
 # ---------------------------------------------------------------------------
