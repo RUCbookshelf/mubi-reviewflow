@@ -53,6 +53,7 @@ TSR/readonly 等只读面禁止调用 install。每连接完整验证为 O(ledge
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -60,6 +61,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable, Iterator, NamedTuple
 from uuid import uuid4
+
+from coscreen import runtime_switches
 
 LEDGER_FORMAT_VERSION = 2
 
@@ -750,12 +753,7 @@ def _vote_row_keys_on(
 
 # ---------------------------------------------------------------------------
 # 一条语句读一批键（开关 VOTES_IN_ONE_STATEMENT，见 coscreen.runtime_switches）。
-# 这两行 import 放在本节而不放在文件头：上面的语句按行号登记在
-# build/scripts/scan_dynamic_sql.whitelist，文件头多一行，登记就得跟着挪。
 # ---------------------------------------------------------------------------
-import json  # noqa: E402
-
-from coscreen import runtime_switches  # noqa: E402
 
 
 def _vote_rows_of(table: str) -> str:
