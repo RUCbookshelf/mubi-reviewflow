@@ -40,11 +40,15 @@ from pypdf import PdfReader
 from rapidfuzz import fuzz
 
 from coscreen import config
+from coscreen import runtime_switches
 from coscreen.db import (
     StrPath,
     _add_column_if_missing,  # noqa: PLC2701  同包内复用连接工厂模块的补列原语
     _connect,  # noqa: PLC2701  同包内复用唯一连接工厂（WAL/外键/旧库自愈）
+    _counted_on,  # noqa: PLC2701  初筛进度在决定表上数（开关打开时的复筛总数）
     _require_borrowed_write_conn,  # noqa: PLC2701  S2-A1 借用写入口校验（连接工厂模块）
+    _stage2_counted_on,  # noqa: PLC2701  复筛进度在决定表上数
+    _without_stage2_keys_on,  # noqa: PLC2701  复筛进度里去掉已归档和全文未获取的报告
     list_articles,
     list_decisions,
     upsert_decision_sql,
@@ -1189,11 +1193,20 @@ def get_stage2_progress(db_path: StrPath,
     **同时**排除（不得出现 screened>total）。缺省 None/空集 = 旧行为，执行
     的 SQL 与实现逐字不变（等价性用例 test_irl_active_views）。``coscreen/db.py``
     禁改，初筛一侧的排除实现见 ``review_corrections.get_progress_excluding``。
+
+    进度改为在决定表上数之后（开关 ``PROGRESS_FROM_DECISIONS``）：总数取初筛计入
+    的纳入条数，已判定在复筛决定表上分组数出来，再减去有决定却不计入的条数；
+    结论与下面两条查询相同。库没有文献目录版本时仍用这两条查询。
     """
     counts = {"include": 0, "exclude": 0, "maybe": 0}
     excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     with closing(_connect(db_path)) as conn:
-        if not excluded:
+        first = _counted_on(conn, db_path) if runtime_switches.PROGRESS_FROM_DECISIONS else None
+        if first is not None:
+            total, counts, blocked = _stage2_counted_on(conn, db_path, first)
+            if excluded:
+                total, counts = _without_stage2_keys_on(conn, blocked, excluded, total, counts)
+        elif not excluded:
             total = conn.execute(
                 "SELECT COUNT(*) FROM articles a "
                 "JOIN decisions d ON d.zotero_key=a.zotero_key AND d.decision='include' "
@@ -1241,6 +1254,10 @@ def get_stage2_progress(db_path: StrPath,
             ):
                 if decision in counts and str(key) not in excluded:
                     counts[decision] += 1
+    return _stage2_numbers(total, counts)
+
+
+def _stage2_numbers(total: int, counts: dict[str, int]) -> dict:
     screened = sum(counts.values())
     return {
         "total": total,
@@ -1250,6 +1267,32 @@ def get_stage2_progress(db_path: StrPath,
         "exclude": counts["exclude"],
         "maybe": counts["maybe"],
     }
+
+
+def stage2_progress_without(db_path: StrPath, archived: set[str], unacquired: set[str]) -> dict | None:
+    """复筛进度：已归档的报告和全文未获取的报告同时离开总数与已完成，只数一遍。
+
+    ``not_retrieved`` 是全文未获取的报告里本来会计入的篇数，只在 ``unacquired``
+    不为空时带上——与 :func:`get_stage2_progress` 分两次带排除集数出来的结论
+    相同。库没有文献目录版本时返回 None，调用方照旧分两次数。
+    """
+    archived = {str(key) for key in archived}
+    unacquired = {str(key) for key in unacquired}
+    with closing(_connect(db_path)) as conn:
+        first = _counted_on(conn, db_path)
+        if first is None:
+            return None
+        total, counts, blocked = _stage2_counted_on(conn, db_path, first)
+        if archived:
+            total, counts = _without_stage2_keys_on(conn, blocked, archived, total, counts)
+        progress = _stage2_numbers(total, counts)
+        if unacquired:
+            # 未获取的篇数 = 这一步从总数里去掉的篇数；和归档重复的报告上一步已经去掉。
+            before = total
+            total, counts = _without_stage2_keys_on(conn, blocked, unacquired - archived, total, counts)
+            progress = _stage2_numbers(total, counts)
+            progress["not_retrieved"] = before - total
+        return progress
 
 
 # ---------------------------------------------------------------------------

@@ -406,9 +406,10 @@ _MIGRATED_SCHEMAS: dict[Path, int] = {}
 #: 连接可以互相接替。
 _OPENED_AS = "screener-library"
 
-# S1a：本进程已确认存在真实 32hex library_id 的库路径集合。仅缓存安装
-# 成本（§13.6）：不证明当前库可信——每个实际打开的连接仍执行账本结构
-# 定义级验证（见 _connect 快路径与自愈链）；失败即清除，后续连接重试。
+# S1a：本进程确认存在真实 32hex library_id 的库路径集合。仅缓存安装成本
+# （§13.6）：不证明当前库可信——每个新打开的连接仍要给出账本状态（见 _connect
+# 快路径与自愈链）：库在本进程做完过 init_db 且版本没变时只再确认账本身份，
+# 其余情况完整核对；失败即清除，后续连接重试。
 _LEDGER_READY: set[Path] = set()
 
 
@@ -794,26 +795,34 @@ def _library_key(db_path: StrPath) -> str:
     return os.path.normcase(os.path.abspath(os.fspath(db_path)))
 
 
-def _catalogue_and_ledger_on(conn: sqlite3.Connection) -> tuple[int, str] | None:
-    """库的文献目录版本和账本身份；看不出文献变没变的库返回 None。
-
-    - 文献目录版本：articles 有增删改就变——前提是目录触发器齐全，不全的库
-      新进了超长键也发现不了；
-    - 账本身份：每个库安装账本时各得一个随机值，换入库、账本被删都会变。
-    """
+def _catalogue_revision_on(conn: sqlite3.Connection) -> int | None:
+    """文献目录版本；目录触发器不全的库返回 None（它的文献增删改不留版本痕迹）。"""
     try:
         triggers = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN (?,?,?)",
             _CATALOG_TRIGGERS).fetchone()[0]
         if triggers != len(_CATALOG_TRIGGERS):
             return None
-        revision = int(conn.execute(
+        return int(conn.execute(
             "SELECT catalog_revision FROM workflow_state WHERE singleton=1").fetchone()[0])
+    except (sqlite3.Error, TypeError, IndexError, ValueError):
+        return None
+
+
+def _catalogue_and_ledger_on(conn: sqlite3.Connection) -> tuple[int, str] | None:
+    """库的文献目录版本和账本身份；看不出文献变没变、或没有账本身份的库返回 None。
+
+    账本身份是每个库安装账本时各得的随机值：换入库、账本被删都会变。
+    """
+    revision = _catalogue_revision_on(conn)
+    if revision is None:
+        return None
+    try:
         library_id = conn.execute(
             "SELECT library_id FROM team_vote_revision_meta WHERE singleton=1").fetchone()
-        if library_id is None or library_id[0] is None:
-            return None
-    except (sqlite3.Error, TypeError, IndexError, ValueError):
+    except (sqlite3.Error, TypeError, IndexError):
+        return None
+    if library_id is None or library_id[0] is None:
         return None
     return revision, str(library_id[0])
 
@@ -2493,29 +2502,313 @@ def list_decisions_chrono(db_path: StrPath) -> list[dict]:
 # 进度
 # ---------------------------------------------------------------------------
 
+#: 数得清的决定值；其余取值一直不计入。
+_COUNTED_DECISIONS = ("include", "exclude", "maybe")
+
+#: 按老办法数：两条查询都从「全部文献」出发，量的多少随文献总数增长。
+_TOTAL_ON = (
+    "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM title_duplicate_members m "
+    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+    "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+    "AND r.status IN ('pending','undecided'))")
+_COUNTED_ON = (
+    "SELECT dec.decision, COUNT(*) FROM decisions dec "
+    "JOIN articles a ON a.zotero_key = dec.zotero_key "
+    "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+    "SELECT 1 FROM title_duplicate_members m "
+    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+    "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+    "AND r.status IN ('pending','undecided')) "
+    "GROUP BY dec.decision")
+
+
+@dataclass
+class _ProgressNote:
+    """一次重算的结果，连同它依据的库版本。"""
+
+    version: tuple[int, frozenset]
+    total: int
+    blocked: set[str]      # 有决定却不计入的文献：重复、标题复核未结、文献已不在
+    seen: int              # rowid 不超过它的决定行都逐条看过了
+
+
+#: 总数要数遍全部文献，「有决定却不计入」的那几条要把决定连回文献，而两者只随
+#: 文献目录和未结的标题复核变化。所以每个库记住上一次重算的结果，变了再重算：
+#: {库文件: _ProgressNote}。
+_PROGRESS: dict[str, _ProgressNote] = {}
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS_LIMIT = 256
+
+
+def _open_review_members_on(conn: sqlite3.Connection) -> frozenset:
+    """未结的标题复核里「本次导入」的成员：它们暂不计入总数和已判定。
+
+    复核的开关不改动文献目录版本，所以单独读出来，和目录版本一起当库的版本。
+    """
+    return frozenset(conn.execute(
+        "SELECT m.review_id, m.zotero_key FROM title_duplicate_members m "
+        "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+        "WHERE m.imported_in_batch=1 AND r.status IN ('pending','undecided')"))
+
+
+def _screenable_on(conn: sqlite3.Connection, key: str) -> bool:
+    """这条文献此刻计不计入：不是重复文献，也不在未结的标题复核里。"""
+    article = conn.execute("SELECT is_duplicate_of FROM articles WHERE zotero_key=?", (key,)).fetchone()
+    if article is None or article[0] is not None:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM title_duplicate_members m JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+        "WHERE m.zotero_key=? AND m.imported_in_batch=1 AND r.status IN ('pending','undecided') LIMIT 1",
+        (key,)).fetchone() is None
+
+
+def _recount_progress_on(conn: sqlite3.Connection, version: tuple[int, frozenset]) -> _ProgressNote:
+    """按老办法把整个库数一遍。先记下看到哪儿，再数：之后新进来的决定行逐条看。"""
+    note = _ProgressNote(
+        version=version, total=0, blocked=set(),
+        seen=conn.execute("SELECT COALESCE(MAX(rowid),0) FROM decisions").fetchone()[0])
+    note.total = conn.execute(_TOTAL_ON).fetchone()[0]
+    note.blocked = {row[0] for row in conn.execute(
+        "SELECT d.zotero_key FROM decisions d LEFT JOIN articles a ON a.zotero_key=d.zotero_key "
+        "WHERE a.zotero_key IS NULL OR a.is_duplicate_of IS NOT NULL OR EXISTS ("
+        "SELECT 1 FROM title_duplicate_members m JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+        "WHERE m.zotero_key=d.zotero_key AND m.imported_in_batch=1 AND r.status IN ('pending','undecided'))")}
+    return note
+
+
+def _look_at_new_decisions_on(conn: sqlite3.Connection, note: _ProgressNote) -> None:
+    """上次之后新进来的决定行逐条看：落在不计入的文献上的，记下来。
+
+    产品的保存只落在可以筛的文献上；这里兜住的是不经产品写进来的决定。
+    """
+    rows = conn.execute(
+        "SELECT rowid, zotero_key FROM decisions WHERE rowid > ? ORDER BY rowid", (note.seen,)).fetchall()
+    blocked = {key for _, key in rows if not _screenable_on(conn, key)}
+    with _PROGRESS_LOCK:
+        note.blocked |= blocked
+        if rows:
+            note.seen = max(note.seen, rows[-1][0])
+
+
+#: 两张决定表上「这些文献现存的决定」：按主键逐个取，各一条写死的语句。
+_ROWS_OF = {
+    "decisions": ("SELECT d.zotero_key, d.decision FROM decisions d, json_each(?) listed "
+                  "WHERE d.zotero_key = listed.value"),
+    "stage2_decisions": ("SELECT s.zotero_key, s.decision FROM stage2_decisions s, json_each(?) listed "
+                         "WHERE s.zotero_key = listed.value"),
+}
+
+
+def _decisions_of_on(conn: sqlite3.Connection, table: str, keys) -> dict[str, str]:
+    """这些文献上现存的决定：{文献: 决定}。按主键逐个取，量只和这些文献的数量有关。"""
+    if not keys:
+        return {}
+    return dict(conn.execute(_ROWS_OF[table], (json.dumps(list(keys)),)).fetchall())
+
+
+@dataclass
+class _ProgressAnswer:
+    """在决定表上数出来的初筛进度。"""
+
+    version: tuple[int, frozenset]
+    total: int
+    counts: dict[str, int]       # {决定: 计入的条数}
+    blocked: set[str]            # 有决定却不计入的文献
+    shape: tuple                 # 初筛决定表此刻的样子：每个决定值的 (条数, rowid 之和)
+
+
+def _counted_on(conn: sqlite3.Connection, db_path: StrPath) -> _ProgressAnswer | None:
+    """在决定表上数初筛进度；库没有文献目录版本时返回 None，调用方按老办法数。
+
+    计入的条数 = 决定表上按决定分组数出来的条数 − 有决定却不计入的条数。
+    """
+    revision = _catalogue_revision_on(conn)
+    if revision is None:
+        return None
+    version = (revision, _open_review_members_on(conn))
+    path = _library_key(db_path)
+    with _PROGRESS_LOCK:
+        note = _PROGRESS.get(path)
+    if note is None or note.version != version:
+        note = _recount_progress_on(conn, version)
+        with _PROGRESS_LOCK:
+            if len(_PROGRESS) >= _PROGRESS_LIMIT and path not in _PROGRESS:
+                del _PROGRESS[next(iter(_PROGRESS))]  # 记得最久的先忘，用到时再数一遍
+            _PROGRESS[path] = note
+    _look_at_new_decisions_on(conn, note)
+    counted = dict.fromkeys(_COUNTED_DECISIONS, 0)
+    shape = []
+    for decision, cnt, rowids in conn.execute(
+            "SELECT decision, COUNT(*), SUM(rowid) FROM decisions GROUP BY decision ORDER BY decision"):
+        shape.append((decision, cnt, rowids))
+        if decision in counted:
+            counted[decision] = cnt
+    with _PROGRESS_LOCK:
+        blocked = set(note.blocked)
+    for decision in _decisions_of_on(conn, "decisions", blocked).values():
+        if decision in counted:
+            counted[decision] -= 1
+    return _ProgressAnswer(version, note.total, counted, blocked, tuple(shape))
+
+
+def _excluded_from_progress_on(conn: sqlite3.Connection, blocked: set[str], keys) -> tuple[int, dict[str, int]]:
+    """这些报告里本来会计入进度的部分：(篇数, {决定: 条数})。
+
+    报告里的文献几乎都有决定：有决定的按主键查出来，不在不计入的文献里就计入；
+    决定后来删掉的才去看文献本身计不计入。
+    """
+    counted = dict.fromkeys(_COUNTED_DECISIONS, 0)
+    total = 0
+    decided = _decisions_of_on(conn, "decisions", keys)
+    for key, decision in decided.items():
+        if key not in blocked:
+            total += 1
+            if decision in counted:
+                counted[decision] += 1
+    for key in keys:
+        if key not in decided and _screenable_on(conn, key):
+            total += 1
+    return total, counted
+
+
+#: 复筛决定里，文献本身不计入的（重复、标题复核未结、文献已不在）。
+_STAGE2_UNSCREENABLE_ON = (
+    "SELECT s.zotero_key FROM stage2_decisions s "
+    "LEFT JOIN articles a ON a.zotero_key = s.zotero_key "
+    "WHERE a.zotero_key IS NULL OR a.is_duplicate_of IS NOT NULL OR EXISTS ("
+    "SELECT 1 FROM title_duplicate_members m "
+    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+    "WHERE m.zotero_key=s.zotero_key AND m.imported_in_batch=1 AND r.status IN ('pending','undecided'))")
+#: 复筛决定里，初筛的决定不是纳入的（没有决定，或是别的值）。
+_STAGE2_NOT_INCLUDED_ON = (
+    "SELECT s.zotero_key FROM stage2_decisions s "
+    "LEFT JOIN decisions d ON d.zotero_key = s.zotero_key AND d.decision = 'include' "
+    "WHERE d.zotero_key IS NULL")
+_STAGE2_COUNTED_ON = "SELECT decision, COUNT(*) FROM stage2_decisions GROUP BY decision"
+
+
+@dataclass
+class _Stage2Note:
+    """复筛一侧记住的「有决定却不计入」的文献，连同它依据的库版本和初筛决定表的样子。
+
+    两部分分开记：文献本身不计入的只随库版本变（要连回文献，贵）；初筛的决定
+    不是纳入的只随初筛决定表变（只查决定表，便宜）。
+    """
+
+    version: tuple[int, frozenset]
+    shape: tuple
+    seen: int                  # rowid 不超过它的复筛决定行都逐条看过了
+    unscreenable: set[str]     # 文献本身不计入的
+    not_included: set[str]     # 文献计入，初筛的决定却不是纳入
+
+    @property
+    def blocked(self) -> set[str]:
+        return self.unscreenable | self.not_included
+
+
+_STAGE2: dict[str, _Stage2Note] = {}
+_STAGE2_LOCK = threading.Lock()
+
+
+def _stage2_note_on(conn: sqlite3.Connection, db_path: StrPath, first: _ProgressAnswer) -> _Stage2Note:
+    """这个库此刻的复筛记录；库版本或初筛决定表变了，先把变了的那部分重看一遍。"""
+    path = _library_key(db_path)
+    with _STAGE2_LOCK:
+        note = _STAGE2.get(path)
+    if note is None or note.version != first.version:
+        # 先记下看到哪儿，再数：之后新进来的复筛决定行逐条看。
+        note = _Stage2Note(
+            version=first.version, shape=first.shape,
+            seen=conn.execute("SELECT COALESCE(MAX(rowid),0) FROM stage2_decisions").fetchone()[0],
+            unscreenable={row[0] for row in conn.execute(_STAGE2_UNSCREENABLE_ON)},
+            not_included=set())
+        note.not_included = {row[0] for row in conn.execute(_STAGE2_NOT_INCLUDED_ON)} - note.unscreenable
+        with _STAGE2_LOCK:
+            if len(_STAGE2) >= _PROGRESS_LIMIT and path not in _STAGE2:
+                del _STAGE2[next(iter(_STAGE2))]       # 记得最久的先忘，用到时再数一遍
+            _STAGE2[path] = note
+    elif note.shape != first.shape:
+        fresh = {row[0] for row in conn.execute(_STAGE2_NOT_INCLUDED_ON)}
+        with _STAGE2_LOCK:
+            note.not_included = fresh - note.unscreenable
+            note.shape = first.shape
+    rows = conn.execute(
+        "SELECT rowid, zotero_key FROM stage2_decisions WHERE rowid > ? ORDER BY rowid", (note.seen,)).fetchall()
+    unscreenable, not_included = set(), set()
+    for _, key in rows:
+        if not _screenable_on(conn, key):
+            unscreenable.add(key)
+        elif not _stage1_included_on(conn, key):
+            not_included.add(key)
+    with _STAGE2_LOCK:
+        note.unscreenable |= unscreenable
+        note.not_included |= not_included
+        if rows:
+            note.seen = max(note.seen, rows[-1][0])
+    return note
+
+
+def _stage1_included_on(conn: sqlite3.Connection, key: str) -> bool:
+    """这条文献初筛的决定是不是纳入。"""
+    return conn.execute("SELECT 1 FROM decisions WHERE zotero_key=? AND decision='include'",
+                        (key,)).fetchone() is not None
+
+
+def _stage2_counted_on(conn: sqlite3.Connection, db_path: StrPath,
+                       first: _ProgressAnswer) -> tuple[int, dict[str, int], set[str]]:
+    """复筛进度在决定表上数：(总数, {决定: 计入的条数}, 有复筛决定却不计入的文献)。
+
+    总数就是初筛计入的纳入条数；计入的条数 = 复筛决定表上分组数出来的条数 −
+    有复筛决定却不计入的条数。调用方先确认过库有文献目录版本（``first`` 不是
+    None），没有的库不走这里。
+    """
+    note = _stage2_note_on(conn, db_path, first)
+    counted = dict.fromkeys(_COUNTED_DECISIONS, 0)
+    for decision, cnt in conn.execute(_STAGE2_COUNTED_ON):
+        if decision in counted:
+            counted[decision] = cnt
+    with _STAGE2_LOCK:
+        blocked = note.blocked
+    for decision in _decisions_of_on(conn, "stage2_decisions", blocked).values():
+        if decision in counted:
+            counted[decision] -= 1
+    return first.counts["include"], counted, blocked
+
+
+def _without_stage2_keys_on(conn: sqlite3.Connection, blocked: set[str], keys, total: int,
+                            counts: dict[str, int]) -> tuple[int, dict[str, int]]:
+    """复筛进度里把这些报告同时从总数和已判定里去掉。
+
+    有复筛决定的照记住的结论看；还没有复筛决定的（纳入初筛、还没筛到）只进
+    总数，逐条看它此刻在不在总数里。
+    """
+    gone = 0
+    lost = dict.fromkeys(_COUNTED_DECISIONS, 0)
+    decided = _decisions_of_on(conn, "stage2_decisions", keys)
+    for key, decision in decided.items():
+        if key not in blocked:
+            gone += 1
+            if decision in lost:
+                lost[decision] += 1
+    for key in keys:
+        if key not in decided and _screenable_on(conn, key) and _stage1_included_on(conn, key):
+            gone += 1
+    return total - gone, {decision: counts[decision] - lost[decision] for decision in counts}
+
+
 def get_progress(db_path: StrPath) -> dict:
     """筛选进度：total 只统计非重复条目；重复条目上的决策不计入。"""
     counts = {"include": 0, "exclude": 0, "maybe": 0}
     with closing(_connect(db_path)) as conn:
-        total = conn.execute(
-            "SELECT COUNT(*) FROM articles a WHERE is_duplicate_of IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided'))"
-        ).fetchone()[0]
-        for decision, cnt in conn.execute(
-            "SELECT dec.decision, COUNT(*) FROM decisions dec "
-            "JOIN articles a ON a.zotero_key = dec.zotero_key "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided')) "
-            "GROUP BY dec.decision"
-        ):
-            if decision in counts:
-                counts[decision] = cnt
+        counted = (_counted_on(conn, db_path) if runtime_switches.PROGRESS_FROM_DECISIONS else None)
+        if counted is not None:
+            total, counts = counted.total, counted.counts
+        else:
+            total = conn.execute(_TOTAL_ON).fetchone()[0]
+            for decision, cnt in conn.execute(_COUNTED_ON):
+                if decision in counts:
+                    counts[decision] = cnt
     screened = sum(counts.values())
     return {
         "total": total,
@@ -2525,6 +2818,29 @@ def get_progress(db_path: StrPath) -> dict:
         "exclude": counts["exclude"],
         "maybe": counts["maybe"],
     }
+
+
+def count_labeled(db_path: StrPath) -> int:
+    """纳入和排除的决定一共多少条：可以用来训练的标签数。"""
+    with closing(_connect(db_path)) as conn:
+        return conn.execute("SELECT COUNT(*) FROM decisions WHERE decision IN ('include','exclude')").fetchone()[0]
+
+
+def count_trailing_excludes(db_path: StrPath) -> int:
+    """按时间先后排到最后，末尾连续有多少条是排除（停止提示用）。
+
+    排法与 :func:`list_decisions_chrono` 相同（先按更新时间，再按文献键）。它等于
+    最后一条不是排除的决定之后还有多少条决定，所以不用把全部决定排序。
+    """
+    with closing(_connect(db_path)) as conn:
+        last_other = conn.execute(
+            "SELECT updated_at, zotero_key FROM decisions WHERE decision <> 'exclude' "
+            "ORDER BY updated_at DESC, zotero_key DESC LIMIT 1").fetchone()
+        if last_other is None:
+            return conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
+        return conn.execute(
+            "SELECT COUNT(*) FROM decisions WHERE updated_at > ? OR (updated_at = ? AND zotero_key > ?)",
+            (last_other[0], last_other[0], last_other[1])).fetchone()[0]
 
 
 # ---------------------------------------------------------------------------

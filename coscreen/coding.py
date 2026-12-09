@@ -1569,6 +1569,27 @@ def coding_queue(db: StrPath, mode: str | None = None) -> list[str]:
     return [key for key in _include_keys(list_decisions(db)) if key not in stage2_decided]
 
 
+#: 编码队列只取键时不读文献行、不排序；与 :func:`coding_queue` 缺省模式是同一批文献。
+_STAGE2_INCLUDE_KEYS_SQL = "SELECT zotero_key FROM stage2_decisions WHERE decision = 'include'"
+_STAGE1_INCLUDE_KEYS_SQL = (
+    "SELECT d.zotero_key FROM decisions d "
+    "WHERE d.decision = 'include' AND NOT EXISTS ("
+    "SELECT 1 FROM stage2_decisions s WHERE s.zotero_key = d.zotero_key)")
+
+
+def coding_queue_keys(db: StrPath) -> set[str]:
+    """编码队列的键，不排顺序（:func:`coding_queue` 缺省模式的同一批文献）。
+
+    数进度只需要知道哪些文献在队列里；``coding_queue`` 要按导入顺序排好，得把
+    每条决定连回文献行，文献多时很慢。
+    """
+    with closing(_connect(db)) as conn:
+        keys = {row[0] for row in conn.execute(_STAGE2_INCLUDE_KEYS_SQL)}
+        if not keys:
+            keys = {row[0] for row in conn.execute(_STAGE1_INCLUDE_KEYS_SQL)}
+    return keys
+
+
 #: 已编码值口径（旧 ``coding_progress`` 与借用连接版共用同一 SQL 文本）。
 _FILLED_VALUES_SQL = (
     "SELECT dimension_id, zotero_key FROM coding_values "
@@ -1643,6 +1664,18 @@ def coding_progress(db: StrPath, *, owner_db: StrPath | None = None,
         "remaining": len(queue) - coded,
         "per_dimension": per_dimension,
     }
+
+
+def coding_progress_by_keys(db: StrPath, *, owner_db: StrPath | None = None,
+                            excluded: Iterable[str] | None = None) -> dict:
+    """与 :func:`coding_progress` 同四键；队列只取键、不排顺序（见 :func:`coding_queue_keys`）。
+
+    ``excluded`` 给定时把这些报告移出队列，与调用方自己过滤 ``coding_queue`` 同义。
+    """
+    queue = coding_queue_keys(db)
+    if excluded:
+        queue -= {str(key) for key in excluded}
+    return coding_progress(db, owner_db=owner_db, queue=queue)
 
 
 def coding_progress_on(

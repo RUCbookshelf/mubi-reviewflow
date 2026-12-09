@@ -72,6 +72,7 @@ from coscreen import dose_analysis as dose_mod
 from coscreen import ipd_analysis as ipd_mod
 from coscreen import config
 from coscreen import db as db_mod
+from coscreen import runtime_switches
 from coscreen import import_history as import_history_mod
 from coscreen import dta_analysis as dta_mod
 from coscreen import qualitative_analysis as qual_mod
@@ -110,6 +111,7 @@ from coscreen.fulltext import (
     preview_pdf_matches,
     save_pdf,
     save_stage2,
+    stage2_progress_without,
     stage2_queue,
 )
 from coscreen.parsers import ParseError, parse_file
@@ -2920,8 +2922,15 @@ def _stage2_progress_with_retrieval(info: tasks_mod.TaskInfo, db: Path, user: di
 
     与已归档报告同一做法（总数与已完成一起缩小）；``not_retrieved`` 是离开的
     篇数，只在大于 0 时带上（没有这类报告时结果与原先逐字节相同）。
+
+    进度在决定表上数之后（开关 ``PROGRESS_FROM_DECISIONS``）：只数一遍，归档和
+    全文未获取各自去掉多少都从这一次里算；库没有文献目录版本时照旧分两次数。
     """
     unacquired = _not_retrieved_report_keys_for_view(info, db, user)
+    if runtime_switches.PROGRESS_FROM_DECISIONS:
+        once = stage2_progress_without(db, set(archived), unacquired)
+        if once is not None:
+            return once
     exclude = set(archived) | unacquired
     progress = (get_stage2_progress(db, exclude_keys=exclude) if exclude
                 else get_stage2_progress(db))
@@ -5494,11 +5503,17 @@ def progress(task_id: str, screener: str | None = None, user: dict = Depends(req
         if _archived:
             from coscreen import review_corrections as _corrections
             stage1 = _corrections.get_progress_excluding(db, _archived)
+        else:
+            stage1 = db_mod.get_progress(db)
+        if runtime_switches.PROGRESS_FROM_DECISIONS:
+            # 编码队列只取键、不排顺序：进度是数出来的，与排好序的队列是同一批文献。
+            coding = coding_mod.coding_progress_by_keys(db, owner_db=_coding_owner_db(info) or db,
+                                                        excluded=_archived)
+        elif _archived:
             _queue = [k for k in coding_mod.coding_queue(db) if k not in _archived]
             coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db,
                                                 queue=_queue)
         else:
-            stage1 = db_mod.get_progress(db)
             coding = coding_mod.coding_progress(db, owner_db=_coding_owner_db(info) or db)
     return {
         "stage1": stage1,
@@ -6045,9 +6060,16 @@ def _load_al_settings(info: tasks_mod.TaskInfo, screener: str) -> dict:
 
 
 def _al_stop_payload(db: Path, stop_threshold: int) -> dict:
-    """停止建议：按时间先后取决策值 -> 尾部连续排除数 -> 是否建议暂停。"""
-    chrono = [str(r["decision"]) for r in db_mod.list_decisions_chrono(db)]
-    streak = al_current_streak(chrono)
+    """停止建议：按时间先后取决策值 -> 尾部连续排除数 -> 是否建议暂停。
+
+    开关 ``PROGRESS_FROM_DECISIONS`` 打开时，尾部连续排除数直接在决定表上数，
+    不把全部决定读出来排序；结论与 ``al_current_streak`` 相同。
+    """
+    if runtime_switches.PROGRESS_FROM_DECISIONS:
+        streak = db_mod.count_trailing_excludes(db)
+    else:
+        chrono = [str(r["decision"]) for r in db_mod.list_decisions_chrono(db)]
+        streak = al_current_streak(chrono)
     return {
         "streak": streak,
         "threshold": int(stop_threshold),
@@ -6057,6 +6079,8 @@ def _al_stop_payload(db: Path, stop_threshold: int) -> dict:
 
 def _al_n_labeled(db: Path) -> int:
     """可用标签数（include + exclude；maybe 不参与训练）。"""
+    if runtime_switches.PROGRESS_FROM_DECISIONS:
+        return db_mod.count_labeled(db)
     return sum(
         1 for r in db_mod.list_decisions(db)
         if r["decision"] in ("include", "exclude")

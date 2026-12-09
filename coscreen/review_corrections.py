@@ -764,32 +764,43 @@ def get_progress_excluding(db_path: str | Path,
     排除。排除集为空时直接委托 ``get_progress``：新旧函数逐键相同（等价性
     用例 ``build/tests/test_irl_active_views.py``）。排除路径用同一 WHERE 的
     键化变体 + Python 过滤，不做字符串拼接 SQL。
+
+    进度改为在决定表上数之后（开关 ``PROGRESS_FROM_DECISIONS``）：先取不带排除
+    集的进度，再按主键查出这些报告里本来会计入的部分，总数和已判定同时减掉。
+    结论与上面的键化变体相同；库没有文献目录版本时仍走键化变体。
     """
     excluded = {str(key) for key in exclude_keys} if exclude_keys else set()
     from coscreen import db as db_mod
+    from coscreen import runtime_switches
     if not excluded:
         return db_mod.get_progress(db_path)
     counts = {"include": 0, "exclude": 0, "maybe": 0}
     with closing(db_mod._connect(db_path)) as conn:
-        total = sum(
-            1 for (key,) in conn.execute(
-                "SELECT a.zotero_key FROM articles a WHERE is_duplicate_of IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM title_duplicate_members m "
+        counted = db_mod._counted_on(conn, db_path) if runtime_switches.PROGRESS_FROM_DECISIONS else None
+        if counted is not None:
+            gone_total, gone_counts = db_mod._excluded_from_progress_on(conn, counted.blocked, excluded)
+            total = counted.total - gone_total
+            counts = {decision: counted.counts[decision] - gone_counts[decision] for decision in counts}
+        else:
+            total = sum(
+                1 for (key,) in conn.execute(
+                    "SELECT a.zotero_key FROM articles a WHERE is_duplicate_of IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM title_duplicate_members m "
+                    "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                    "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
+                    "AND r.status IN ('pending','undecided'))"
+                ) if str(key) not in excluded)
+            for decision, key in conn.execute(
+                "SELECT dec.decision, dec.zotero_key FROM decisions dec "
+                "JOIN articles a ON a.zotero_key = dec.zotero_key "
+                "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM title_duplicate_members m "
                 "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
                 "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-                "AND r.status IN ('pending','undecided'))"
-            ) if str(key) not in excluded)
-        for decision, key in conn.execute(
-            "SELECT dec.decision, dec.zotero_key FROM decisions dec "
-            "JOIN articles a ON a.zotero_key = dec.zotero_key "
-            "WHERE a.is_duplicate_of IS NULL AND NOT EXISTS ("
-            "SELECT 1 FROM title_duplicate_members m "
-            "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
-            "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
-            "AND r.status IN ('pending','undecided')) "
-        ):
-            if decision in counts and str(key) not in excluded:
-                counts[decision] += 1
+                "AND r.status IN ('pending','undecided')) "
+            ):
+                if decision in counts and str(key) not in excluded:
+                    counts[decision] += 1
     screened = sum(counts.values())
     return {
         "total": total,
