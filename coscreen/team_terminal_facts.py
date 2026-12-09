@@ -9,9 +9,10 @@ an existing database file for the one explicit ``prepare`` step.
 
 Scope (authoritative: ``terminal-f1-storage-brief-20261116.md``):
 
-* five storage entry points only -- ``prepare_team_terminal_facts``,
-  ``append_seal_on``, ``read_seal_on``, ``list_seals_on``,
-  ``archive_seals_on``;
+* the storage entry points -- ``prepare_team_terminal_facts``, ``append_seal_on``,
+  ``read_seal_on``, ``list_seals_on``, ``archive_seals_on`` -- plus
+  ``read_seals_on``, the by-stage form of ``read_seal_on`` for callers that
+  need many keys of one connection;
 * borrowed ``*_on`` functions never open/close connections, never start or end
   transactions, never run DDL/PRAGMA, and never change ``row_factory``;
 * ``prepare_team_terminal_facts`` is the only function that owns a connection
@@ -41,8 +42,10 @@ __all__ = [
     "prepare_team_terminal_facts",
     "append_seal_on",
     "read_seal_on",
+    "read_seals_on",
     "list_seals_on",
     "archive_seals_on",
+    "SealLookup",
     "layout_checked",
     "TerminalFactsPayloadInvalid",
     "TerminalFactsConflict",
@@ -1077,6 +1080,7 @@ def _require_prepared(conn: sqlite3.Connection) -> None:
 
 
 def _check_layout(conn: sqlite3.Connection) -> None:
+    """Read the object set and the marker row; refuse anything but the expected layout."""
     rows = _objects(conn)
     if not rows:
         _not_prepared()
@@ -1543,6 +1547,75 @@ def read_seal_on(conn: sqlite3.Connection, *, task_instance_id: str,
     if row is None:
         return None
     return _record_from_row(row)
+
+
+class SealLookup:
+    """The seals of one task instance and stage, read with a single statement.
+
+    Made by ``read_seals_on`` for the one read plan that asked for it; it is
+    not kept beyond that plan.
+    """
+
+    __slots__ = ("_rows", "_used")
+
+    def __init__(self, rows: dict[str, sqlite3.Row]) -> None:
+        self._rows = rows
+        self._used: set[str] = set()
+
+    def get(self, item_key: str) -> dict[str, Any] | None:
+        """The checked seal stored under ``item_key``, or ``None``.
+
+        The row is checked here exactly as ``read_seal_on`` checks it, so a
+        corrupt row raises the same ``TerminalFactsUnavailable``.
+        """
+        self._used.add(item_key)
+        row = self._rows.get(item_key)
+        if row is None:
+            return None
+        return _record_from_row(row)
+
+    def check_rest(self) -> None:
+        """Check the rows nobody looked up; a corrupt one raises as ``get`` does."""
+        for item_key, row in self._rows.items():
+            if item_key not in self._used:
+                _record_from_row(row)
+
+
+def read_seals_on(conn: sqlite3.Connection, *, task_instance_id: str,
+                  stage: str, item_keys: Iterable[str]) -> SealLookup | None:
+    """Read one stage's seals in one statement, to answer ``item_keys`` by lookup.
+
+    Raises what ``read_seal_on`` raises for an unprepared, mismatched or
+    unreadable store.  Returns ``None`` when the table holds more seals of this
+    stage than there are keys to answer: those keys are then cheaper to read
+    one by one, and no row has been fetched for them.
+
+    Unlike ``read_seal_on``, which checks only the row it was asked for, the
+    whole range ends up checked: a corrupt row under a key nobody asked for is
+    refused too (``SealLookup.check_rest``).
+    """
+    _require_on_conn(conn, api="read_seals_on")
+    task_instance_id = _task_instance_id(task_instance_id)
+    if stage not in STAGES:
+        raise ValueError("stage must be 'stage1' or 'stage2'")
+    keys = {_item_key(item_key) for item_key in item_keys}
+    _require_prepared(conn)
+    stored = _execute(
+        conn,
+        "SELECT count(*) FROM main." + TABLE
+        + " WHERE task_instance_id=? AND stage=?",
+        (task_instance_id, stage), api="terminal facts read", fetch="one",
+    )[0]
+    if stored > len(keys):
+        return None
+    if not stored:
+        return SealLookup({})
+    rows = _execute(
+        conn,
+        _SELECT_RECORD + " WHERE task_instance_id=? AND stage=?",
+        (task_instance_id, stage), api="terminal facts read", fetch="all",
+    )
+    return SealLookup({row["item_key"]: row for row in rows})
 
 
 def list_seals_on(conn: sqlite3.Connection, *, task_instance_id: str,

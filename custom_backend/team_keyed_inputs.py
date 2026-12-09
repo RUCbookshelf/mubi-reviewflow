@@ -64,8 +64,11 @@ coding/appraisal→(stage1, stage2)（链式，stage1 exclude 剪枝 stage2）�
 来源身份参与发现；本模块不打开任何 owner/accounts 连接（保留集选择与
 reserve 归 P09/P10）。
 
-封存表的结构核对在一段读取里每条连接只做一次（``layout_checked``，开关见
-coscreen.runtime_switches）。
+少查几次（各有开关，见 coscreen.runtime_switches）：封存记录按「阶段 ×
+键」逐条读是常态；一次读取要查的键达到 ``_BULK_MIN_KEYS`` 时，每个阶段
+一条语句整段读出来再查表（``read_seals_on``），对这次查的键结果与逐条读
+相同，只是这一段里没被查的键上有坏行也会被拒绝。封存表的结构核对在一
+段读取里每条连接只做一次（``layout_checked``）。
 """
 
 from __future__ import annotations
@@ -85,9 +88,11 @@ from coscreen.team_flow_types import (
     normalize_item_keys,
 )
 from coscreen.team_terminal_facts import (
+    SealLookup,
     TerminalFactsUnavailable,
     layout_checked,
     read_seal_on,
+    read_seals_on,
 )
 from coscreen.team_terminal_registry import (
     TerminalRegistryUnavailable,
@@ -118,6 +123,10 @@ _OPERATION_F1_STAGES: Mapping[str, tuple[str, ...]] = {
 
 #: 临时 ro reader 的打开超时（秒）；与 team_screening_runtime._RO_TIMEOUT 同值。
 _PROVISIONAL_READ_TIMEOUT = 15.0
+
+#: 一次读取要查的键达到这个数，才把封存记录按阶段整段读出来再查表；
+#: 更少照旧逐条读。
+_BULK_MIN_KEYS = 32
 
 #: 覆盖完整（负发现可用）的 F2 coverage 状态。
 _COMPLETE_COVERAGE_STATUSES = frozenset({"new_covered", "legacy_forward_only"})
@@ -288,15 +297,23 @@ def _read_collab_seals(collab_conn: sqlite3.Connection, *,
     not_prepared＝collab F1 表未备（视为零 collab seal，干净继续，不当
     issue）。collab F1 损坏（非 not_prepared/非 connection_contract）为
     任务级 fail-closed。
+
+    要查的键达到 ``_BULK_MIN_KEYS`` 且开关开着时走整段读法
+    （``_read_collab_seals_in_bulk``）：对这次查的键，命中、未命中、剪枝、
+    pending 的顺序、失败的 reason 都与逐条读相同；只是更严——这个任务这个
+    阶段里没被查的键（含被剪枝的 stage2 目标）上有坏行，也会按
+    collab_seals_unreadable 拒绝。
     """
+    read = (_read_collab_seals_in_bulk
+            if runtime_switches.SEAL_READS_IN_BULK
+            and len(item_keys) >= _BULK_MIN_KEYS
+            else _read_collab_seals_one_by_one)
     if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
         with layout_checked(collab_conn):
-            return _read_collab_seals_one_by_one(
-                collab_conn, task_instance_id=task_instance_id, stages=stages,
-                item_keys=item_keys, chained=chained)
-    return _read_collab_seals_one_by_one(
-        collab_conn, task_instance_id=task_instance_id, stages=stages,
-        item_keys=item_keys, chained=chained)
+            return read(collab_conn, task_instance_id=task_instance_id,
+                        stages=stages, item_keys=item_keys, chained=chained)
+    return read(collab_conn, task_instance_id=task_instance_id,
+                stages=stages, item_keys=item_keys, chained=chained)
 
 
 def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
@@ -344,6 +361,77 @@ def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
     return records, pending, frozenset(pruned), not_prepared
 
 
+def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
+                               task_instance_id: str,
+                               stages: tuple[str, ...],
+                               item_keys: tuple[str, ...],
+                               chained: bool,
+                               ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
+                                          list[tuple[str, str]],
+                                          frozenset[str], bool]:
+    """Phase 1 的整段读法：每个阶段一条语句读出来，再按查表回答。
+
+    一个阶段里第一条要读的键处整段读（``read_seals_on``）；表里这一阶段的
+    行比要查的键还多时它返回 None，这个阶段照旧逐条读。整段是在最后才核
+    对没人查的行：这次查的键上有坏行，仍按逐条读的顺序先报出来。
+    """
+    records: dict[tuple[str, str], Mapping[str, object]] = {}
+    pending: list[tuple[str, str]] = []
+    pruned: set[str] = set()
+    not_prepared = False
+    tables: list[tuple[str, SealLookup]] = []
+    for stage in stages:
+        seals: SealLookup | None = None    # 读过仍是 None：这个阶段逐条读
+        asked = False
+        for key in item_keys:
+            if chained and stage == "stage2" and key in pruned:
+                continue
+            if not_prepared:
+                pending.append((stage, key))
+                continue
+            try:
+                if not asked:
+                    asked = True
+                    seals = read_seals_on(
+                        collab_conn, task_instance_id=task_instance_id,
+                        stage=stage, item_keys=item_keys)
+                    if seals is not None:
+                        tables.append((stage, seals))
+                record = (seals.get(key) if seals is not None else
+                          read_seal_on(
+                              collab_conn, task_instance_id=task_instance_id,
+                              stage=stage, item_key=key))
+            except TerminalFactsUnavailable as exc:
+                if exc.reason == "not_prepared":
+                    not_prepared = True
+                    pending.append((stage, key))
+                    continue
+                if exc.reason == "connection_contract":
+                    raise
+                raise KeyedPlanUnavailableError(
+                    "collab_seals_unreadable",
+                    detail=f"collab F1 read failed for stage={stage} "
+                           f"key={key!r}: {exc}") from exc
+            if record is not None:
+                records[(stage, key)] = record
+                if (chained and stage == "stage1"
+                        and record["payload"]["final_decision"] == "exclude"):
+                    pruned.add(key)
+            else:
+                pending.append((stage, key))
+    for stage, seals in tables:
+        try:
+            seals.check_rest()
+        except TerminalFactsUnavailable as exc:
+            if exc.reason == "connection_contract":
+                raise
+            raise KeyedPlanUnavailableError(
+                "collab_seals_unreadable",
+                detail=f"collab F1 read failed for stage={stage}: "
+                       f"{exc}") from exc
+    return records, pending, frozenset(pruned), not_prepared
+
+
 def _scan_holder_seals(conn: sqlite3.Connection, *,
                        task_instance_id: str,
                        targets: tuple[tuple[str, str], ...],
@@ -361,13 +449,21 @@ def _scan_holder_seals(conn: sqlite3.Connection, *,
     返回 (found, failure, not_prepared)。not_prepared＝该库无 F1 表（明确
     无键，干净）；failure 非 None＝该 holder F1 读取失败且非 not_prepared
     （坏 D 候选）；found＝命中的完整校验记录。
+
+    目标达到 ``_BULK_MIN_KEYS`` 且开关开着时走整段读法
+    （``_scan_holder_seals_in_bulk``）：对这次查的目标结果与逐条读相同；
+    只是更严——这个任务这个阶段里没被查的键上有坏行，也按
+    holder_seals_unreadable:corrupt 返回。
     """
+    scan = (_scan_holder_seals_in_bulk
+            if runtime_switches.SEAL_READS_IN_BULK
+            and len(targets) >= _BULK_MIN_KEYS
+            else _scan_holder_seals_one_by_one)
     if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
         with layout_checked(conn):
-            return _scan_holder_seals_one_by_one(
-                conn, task_instance_id=task_instance_id, targets=targets)
-    return _scan_holder_seals_one_by_one(
-        conn, task_instance_id=task_instance_id, targets=targets)
+            return scan(conn, task_instance_id=task_instance_id,
+                        targets=targets)
+    return scan(conn, task_instance_id=task_instance_id, targets=targets)
 
 
 def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
@@ -388,6 +484,41 @@ def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
             return {}, f"holder_seals_unreadable:{exc.reason}", False
         if record is not None:
             found[(stage, key)] = record
+    return found, None, False
+
+
+def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
+                               task_instance_id: str,
+                               targets: tuple[tuple[str, str], ...],
+                               ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
+                                          str | None, bool]:
+    """Phase 2 单 holder 扫描的整段读法：每个阶段一条语句读出来，再按查表回答。
+
+    目标按传入的顺序逐个查表，所以这次查的目标上有坏行时，报出来的仍是
+    逐条读会报的那一个；整段里没人查的行在最后核对。
+    """
+    found: dict[tuple[str, str], Mapping[str, object]] = {}
+    tables: dict[str, SealLookup | None] = {}
+    try:
+        for stage, key in targets:
+            if stage not in tables:
+                tables[stage] = read_seals_on(
+                    conn, task_instance_id=task_instance_id, stage=stage,
+                    item_keys=tuple(wanted for stage_of, wanted in targets
+                                    if stage_of == stage))
+            seals = tables[stage]
+            record = (seals.get(key) if seals is not None else
+                      read_seal_on(conn, task_instance_id=task_instance_id,
+                                   stage=stage, item_key=key))
+            if record is not None:
+                found[(stage, key)] = record
+        for seals in tables.values():
+            if seals is not None:
+                seals.check_rest()
+    except TerminalFactsUnavailable as exc:
+        if exc.reason == "not_prepared":
+            return {}, None, True
+        return {}, f"holder_seals_unreadable:{exc.reason}", False
     return found, None, False
 
 
@@ -563,7 +694,8 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
             #   副本/同 seal 双持有＝四字段同 seal（幂等豁免），异四元组
             #   ＝conflicting_seals 按键 fail-closed，不再按权威域静默
             #   FINAL 放行。
-            # 代价＝holder 数×目标键数的逐键点查，团队规模下可接受。
+            # 代价＝holder 数×目标键数；目标键多时每个阶段整段读出来再查表
+            # （见 _scan_holder_seals），团队规模下可接受。
             # 完全见证（pending 空）的计划不进入 Phase 2：P08 冻结的
             # 零枚举/零 holder 触碰不变式原样保持（写门/链式计划恒有
             # 未见证腿，冲突核验随之发生）。

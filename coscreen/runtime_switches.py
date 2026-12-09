@@ -29,3 +29,6 @@ PROGRESS_FROM_DECISIONS = _switch("PROGRESS_FROM_DECISIONS")
 #: 封存表的结构核对在一段读取里每条连接只做一次
 #: （coscreen.team_terminal_facts.layout_checked）。
 SEAL_LAYOUT_CHECK_ONCE = _switch("SEAL_LAYOUT_CHECK_ONCE")
+#: 读取计划里键多时把封存记录按阶段整段读出来再查表，不再逐个按键读
+#: （custom_backend.team_keyed_inputs._read_collab_seals、_scan_holder_seals）。
+SEAL_READS_IN_BULK = _switch("SEAL_READS_IN_BULK")
