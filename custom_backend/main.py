@@ -3095,12 +3095,6 @@ def _receipt_progress(info: tasks_mod.TaskInfo, db: Path, user: dict, *,
         # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
         # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
         return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
-    try:
-        _archived = _archived_report_keys_for_view(info, db, user)
-    except HTTPException:
-        # D1-76：辅助已把属主库不可解析（OwnerUnavailableError 等）统一译成
-        # 503；这里一律按「读失败」处理——写已成功，回执不得 503。
-        return (get_stage2_progress(db) if stage2 else db_mod.get_progress(db)), True
     if stage2:
         # 全文未获取的报告与 /progress 同口径离开复筛的总数与已完成。
         try:

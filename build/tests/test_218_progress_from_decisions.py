@@ -502,7 +502,7 @@ class ProgressRequestTests(unittest.TestCase):
         self.assertEqual(on, off)
         self.assertEqual(len(on), 10)
         self.assertIn('"total": 59', on[-1])
-        self.assertIn('"screened": 4', on[-1])
+        self.assertIn('"screened": 5', on[-1])       # four of this test and the receipt test's one
 
     def test_once_warm_a_request_no_longer_counts_the_whole_library(self):
         task_id = self.tasks["warm"]
@@ -526,6 +526,14 @@ class ProgressRequestTests(unittest.TestCase):
                 self._progress(task_id)
                 self.assertEqual(recount.call_count, 1)
                 self.assertEqual(self._progress(task_id)["stage1"]["screened"], 2)
+
+    def test_a_save_receipt_reads_the_archived_reports_once(self):
+        # The receipt of a personal save used to read them twice in a row.
+        for name in ("on", "off"):          # the same save on both tasks keeps them comparable below
+            with mock.patch.object(main_mod, "_archived_report_keys_for_view",
+                                   wraps=main_mod._archived_report_keys_for_view) as archived:
+                self._save(self.tasks[name], "K7", "include")
+            self.assertEqual(archived.call_count, 1)
 
 
 if __name__ == "__main__":
