@@ -2512,6 +2512,9 @@ _TOTAL_ON = (
     "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
     "WHERE m.zotero_key=a.zotero_key AND m.imported_in_batch=1 "
     "AND r.status IN ('pending','undecided'))")
+#: 复用记住的总数之前看一眼文献目录还读得了（表在、列在、第一行读得动）。只取
+#: 一行，不数。
+_ARTICLE_READABLE_ON = "SELECT zotero_key, is_duplicate_of FROM articles LIMIT 1"
 _COUNTED_ON = (
     "SELECT dec.decision, COUNT(*) FROM decisions dec "
     "JOIN articles a ON a.zotero_key = dec.zotero_key "
@@ -2636,6 +2639,10 @@ def _counted_on(conn: sqlite3.Connection, db_path: StrPath) -> _ProgressAnswer |
             if len(_PROGRESS) >= _PROGRESS_LIMIT and path not in _PROGRESS:
                 del _PROGRESS[next(iter(_PROGRESS))]  # 记得最久的先忘，用到时再数一遍
             _PROGRESS[path] = note
+    else:
+        # 记住的总数是数文献目录数出来的：目录这会儿还读得了，它才作数。读不了
+        # 就照老办法一样报错，不拿记住的总数顶替。只看一行，不数。
+        conn.execute(_ARTICLE_READABLE_ON).fetchall()
     _look_at_new_decisions_on(conn, note)
     counted = dict.fromkeys(_COUNTED_DECISIONS, 0)
     shape = []

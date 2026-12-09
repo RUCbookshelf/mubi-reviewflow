@@ -9,8 +9,11 @@
   开始、结束时中间件各记一笔，后台任务用 ``writing`` 声明一段；
 - 流水没走就直接再用记住的结果；走的都是「保存了一个条目的决定」，就只把这些
   条目重算一遍；别的写入之后整个重算；
-- 任务级的几样输入（设置、来源、文献目录版本、标题复核、名册）每次都对一遍，
-  不经过流水的改动也能发现；记住的结果放久了也整个重算。
+- 任务级的几样输入（设置、来源、文献目录版本、标题复核、名册、已归档的报告、
+  全文未获取的报告）每次都对一遍，不经过流水的改动也能发现；记住的结果放久了
+  也整个重算；
+- 归档和未获取这两份是必须读到的东西：读不了就照整个重算时一样报错（进度接口
+  503），不拿记住的结果顶替。
 
 本文件分三层钉住：
 - 写入流水本身：一笔写请求怎么记、保存了条目怎么记、说不清改了什么怎么记；
@@ -484,6 +487,78 @@ class RememberedTeamStateTests(_TeamTask):
             json={"business_role": "coder"}, headers=self._auth("tsqowner"))
         self.assertEqual(role.status_code, 200, role.text)
 
+    @contextmanager
+    def _broken_table(self, rename_away, make_broken, drop_broken, rename_back):
+        """属主库的一张表换成同名但缺列的坏结构（存储级读失败，不是替身）；用完换回来。"""
+
+        def run(*statements):
+            with closing(sqlite3.connect(str(self.user_db["tsqowner"]), timeout=15)) as conn, conn:
+                for statement in statements:
+                    conn.execute(statement)
+
+        run(rename_away, make_broken)
+        try:
+            yield
+        finally:
+            run(drop_broken, rename_back)
+
+    def _archive_table(self):
+        """属主库建起归档表，列与产品里的定义相同（产品里由更正功能的迁移建；
+        这里手搭的库没走到那一步）。"""
+        with closing(sqlite3.connect(str(self.user_db["tsqowner"]), timeout=15)) as conn, conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS review_correction_report_archive("
+                         " report_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,"
+                         " basis TEXT NOT NULL DEFAULT '', archived_at TEXT NOT NULL)")
+
+    def test_a_broken_archive_table_is_reported_not_covered_by_the_remembered_answer(self):
+        self._archive_table()
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            self.assertIn("TSQ22", self._domains()["screen"]["keys"])      # 全队工作域已经记住
+            before = self._progress("tsqb")
+            broken = self._broken_table(
+                "ALTER TABLE review_correction_report_archive RENAME TO tsq_saved_archive",
+                "CREATE TABLE review_correction_report_archive("
+                " operation_id TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '', archived_at TEXT NOT NULL)",
+                "DROP TABLE review_correction_report_archive",
+                "ALTER TABLE tsq_saved_archive RENAME TO review_correction_report_archive")
+            with broken:
+                for name in ("tsqowner", "tsqb"):
+                    resp = self.client.get(f"/api/tasks/{self.task_id}/progress",
+                                           headers=self._auth(name))
+                    self.assertEqual(resp.status_code, 503, (name, resp.text[:200]))
+                    self.assertEqual(resp.json()["detail"]["error_code"], "storage_unavailable", name)
+                    self.assertNotIn("TSQ22", resp.text, name)
+                resp = self.client.get(f"/api/tasks/{self.task_id}/team-progress",
+                                       headers=self._auth("tsqowner"))
+                self.assertEqual(resp.status_code, 503, resp.text[:200])
+            self.assertEqual(self._progress("tsqb"), before)              # 表修好了：照常
+
+    def test_a_broken_retrieval_table_is_reported_not_covered_by_the_remembered_answer(self):
+        owner_db = self.user_db["tsqowner"]
+        with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            # 保证这张表在，但库里没有「全文未获取」的报告：记住的结果里未获取是空的，
+            # 坏表只能靠「读不了」本身发现，不能靠对不上号触发重算。
+            self._record_retrieval(owner_db, "TSQ22", "retrieved")
+            try:
+                before = self._progress("tsqb")                           # 结果已经记住
+                self.assertNotIn("not_retrieved", before["stage2"])
+                broken = self._broken_table(
+                    "ALTER TABLE review_report_retrieval RENAME TO tsq_saved_retrieval",
+                    "CREATE TABLE review_report_retrieval(report_id TEXT)",
+                    "DROP TABLE review_report_retrieval",
+                    "ALTER TABLE tsq_saved_retrieval RENAME TO review_report_retrieval")
+                with broken:
+                    for name in ("tsqowner", "tsqb"):
+                        resp = self.client.get(f"/api/tasks/{self.task_id}/progress",
+                                               headers=self._auth(name))
+                        self.assertEqual(resp.status_code, 503, (name, resp.text[:200]))
+                        self.assertEqual(resp.json()["detail"]["error_code"], "storage_unavailable",
+                                         name)
+                self.assertEqual(self._progress("tsqb"), before)          # 表修好了：照常
+            finally:
+                with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                    conn.execute("DELETE FROM review_report_retrieval WHERE report_id=?", ("TSQ22",))
+
     def test_a_write_outside_every_task_makes_every_task_count_again(self):
         full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
         with full as counted:
@@ -659,8 +734,9 @@ class RememberedTeamStateTests(_TeamTask):
         real_unacquired = team_progress.not_retrieved_keys
 
         def only_this_report(owner_db, keys=None):
-            unacquired = real_unacquired(owner_db, keys)
-            return unacquired | ({"TSQ21"} & set(keys or ()))
+            # 与真函数同一个约定：不给键就给库里全部未获取的，给了键就只给这些键里的。
+            unacquired = real_unacquired(owner_db, keys) | {"TSQ21"}
+            return unacquired if keys is None else unacquired & set(keys)
 
         with mock.patch.object(team_progress, "not_retrieved_keys", only_this_report):
             self._settle("TSQ21", "fulltext")
@@ -873,6 +949,59 @@ class RememberedTeamStateTests(_TeamTask):
             self.assertEqual(counted.call_count, 4)        # 每次读都整个重算，保存回执里那次也一样
         self.assertEqual(team_progress._DOMAINS, {})
 
+    def test_an_archive_made_behind_the_product_is_seen_at_the_next_read(self):
+        owner_db = self.user_db["tsqowner"]
+        self._archive_table()
+        full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
+        with full as counted, mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            self.assertIn("TSQ22", before["screen"]["keys"])
+            with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                conn.execute("INSERT INTO review_correction_report_archive"
+                             "(report_id,operation_id,basis,archived_at) VALUES(?,?,?,?)",
+                             ("TSQ22", "tsq-archived-outside-the-product", "",
+                              "2026-12-10T00:00:00+00:00"))
+            try:
+                domains = self._domains()
+                self.assertEqual(counted.call_count, 2)                  # 改了就重算，不用等
+                self.assertNotIn("TSQ22", domains["screen"]["keys"])
+                self._domains()
+                self.assertEqual(counted.call_count, 2)                  # 没再改：记住的结果里有它
+                self.assertEqual(domains, self._domains(remembered=False))
+            finally:
+                with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                    conn.execute("DELETE FROM review_correction_report_archive WHERE report_id=?",
+                                 ("TSQ22",))
+            self.assertEqual(self._domains(), before)
+
+    def test_recorded_as_not_retrieved_behind_the_product_is_seen_at_the_next_read(self):
+        """TSQ01 筛进了复筛之后才轮到这条（整套按方法名顺序跑时前面的用例已经做到；
+        单独跑它时这里自己把 TSQ01 筛进复筛）。"""
+        owner_db = self.user_db["tsqowner"]
+        full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
+        with full as counted, mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            if "TSQ01" not in before["fulltext"]["keys"]:
+                self._vote("tsqowner", "TSQ01")
+                self._vote("tsqb", "TSQ01")                           # 两人都纳入：初筛已定
+                before = self._domains()
+            self.assertIn("TSQ01", before["fulltext"]["keys"])
+            base = counted.call_count
+            self._record_retrieval(owner_db, "TSQ01", "not_retrieved")    # 不经过写请求
+            try:
+                domains = self._domains()
+                self.assertEqual(counted.call_count, base + 1)           # 改了就重算，不用等
+                self.assertNotIn("TSQ01", domains["fulltext"]["keys"])
+                self.assertIn("TSQ01", domains["fulltext"]["not_retrieved"])
+                self._domains()
+                self.assertEqual(counted.call_count, base + 1)           # 没再改：记住的结果里有它
+                self.assertEqual(domains, self._domains(remembered=False))
+                self.assertEqual(self._progress("tsqb"), self._progress("tsqb", remembered=False))
+            finally:
+                with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
+                    conn.execute("DELETE FROM review_report_retrieval WHERE report_id=?", ("TSQ01",))
+            self.assertEqual(self._domains(), before)
+
     def test_an_unavailable_channel_is_not_remembered(self):
         broken = mock.patch.object(team_progress, "_count_domains", side_effect=OSError("locked"))
         with broken, mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
@@ -911,7 +1040,8 @@ class RememberDecisionTests(_TeamTask):
         for target, name, replacement in ((team_progress, "_count_domains", count),
                                           (team_progress, "_updated_domains", update),
                                           (team_progress, "_task_fingerprint",
-                                           lambda info, task_id, ctx: (self.world["prints"],)),
+                                           lambda info, task_id, ctx, archived, unacquired:
+                                           (self.world["prints"],)),
                                           (runtime_switches, "TEAM_STATE_REMEMBERED", True)):
             patcher = mock.patch.object(target, name, replacement)
             patcher.start()
@@ -965,6 +1095,18 @@ class RememberDecisionTests(_TeamTask):
         self.saved(KEYS[2])
         self.assert_settled(self.read(), KEYS[:3])
         self.assertEqual((self.full(), self.calls["updates"]), (2, [[("screen", KEYS[2])]]))
+
+    def test_an_unreadable_archive_or_retrieval_record_is_not_covered_by_the_remembered_answer(self):
+        from fastapi import HTTPException
+
+        self.read()                                                      # 先记住一份
+        unreadable = HTTPException(status_code=503, detail={"error_code": "storage_unavailable"})
+        with mock.patch.object(team_progress, "_archived_keys", side_effect=unreadable):
+            self.assertIsNone(self.read())
+        with mock.patch.object(team_progress, "_unacquired_keys",
+                               side_effect=RuntimeError("retrieval records unreadable")):
+            self.assertIsNone(self.read())
+        self.assertEqual(self.full(), 1)        # 没拿记住的结果顶替，也没有改走整个重算
 
     def test_another_write_still_running_counts_everything_again(self):
         self.read()

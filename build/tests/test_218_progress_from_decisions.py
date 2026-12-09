@@ -22,6 +22,7 @@ get_progress_excluding）。
   单独归档、两两归档、成批归档，新旧结论相同；
 - 一个库每个版本只整库数一遍，之后的读取不再扫全库；
 - 文献目录版本靠不住的库（没有目录触发器）照旧用老办法；
+- 文献目录被弄坏之后，三个读法都照老办法一样报错，不拿记住的总数顶替；
 - 记住的库有数量上限；开关关闭时走老办法；
 - 一边保存一边读进度不会读出错数或报错；
 - 真实请求：保存的回执和进度接口，开关打开与关闭时回答相同。
@@ -363,6 +364,28 @@ class ProgressFromDecisionsTests(unittest.TestCase):
         with switch_on():
             self.assertEqual(db_mod.get_progress(plain), {"total": 1, "screened": 1, "remaining": 0,
                                                           "include": 1, "exclude": 0, "maybe": 0})
+
+    def test_a_broken_article_table_is_reported_after_the_total_was_remembered(self):
+        """记住的总数来自文献目录：目录被弄坏后，读进度照老办法一样报错，不拿记住的总数顶替。"""
+        from coscreen import fulltext
+
+        def reads():
+            return (db_mod.get_progress(self.library),
+                    review_corrections.get_progress_excluding(self.library, set(self.decided[:5])),
+                    fulltext.get_stage2_progress(self.library))
+
+        with switch_on():
+            warm = reads()                                   # 三个读法各读一遍：总数已经记住
+            sql(self.library, "ALTER TABLE articles RENAME TO articles_saved")
+            sql(self.library, "CREATE TABLE articles(zotero_key TEXT)")
+            try:
+                for state in (switch_off(), switch_on()):
+                    with state, self.assertRaises(sqlite3.OperationalError):
+                        reads()
+            finally:
+                sql(self.library, "DROP TABLE articles")
+                sql(self.library, "ALTER TABLE articles_saved RENAME TO articles")
+            self.assertEqual(reads(), warm)                  # 表修好了：照常
 
     def test_only_a_bounded_number_of_libraries_are_remembered(self):
         libraries = [library_with(self.folder, f"library{index}.db", count=20)[0] for index in range(4)]

@@ -320,9 +320,29 @@ def _cleared(view, keys) -> frozenset[str]:
                      and view.chain[key].cleared is True)
 
 
+def _archived_keys(runtime, ctx) -> set[str]:
+    """属主库里已归档的报告。读不了就是读不了：照整个重算时一样报错，不当作没有归档。"""
+    from coscreen import review_corrections as corrections
+
+    try:
+        return corrections.archived_report_keys_for(ctx.owner_db)
+    except corrections.ArchiveUnavailable as exc:
+        raise runtime._screener_library_503() from exc
+
+
+def _unacquired_keys(ctx, domain) -> set[str]:
+    """属主库里记为全文未获取的报告，只看 ``domain`` 里的。
+
+    与 :func:`not_retrieved_keys` 给键的说法是同一份记录（未获取的通常只有几条，
+    整份读出来再取交集，比把上万个键分批传进去便宜）。读不了照旧报错。
+    """
+    if not domain or not ctx.owner_db.is_file():
+        return set()
+    return not_retrieved_keys(ctx.owner_db) & frozenset(domain)
+
+
 def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> _Domains:
     """把全队工作域整个算一遍。``state`` 是开始算之前这个任务的流水（记住结果时才给）。"""
-    from coscreen import review_corrections as corrections
     from coscreen import review_workflow as workflow_store
     from coscreen.team_flow_types import TeamOperation
     from coscreen.team_history_guard import adjudicated_history_keys_on
@@ -332,10 +352,7 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
         team_stage_view,
     )
 
-    try:
-        archived = corrections.archived_report_keys_for(ctx.owner_db)
-    except corrections.ArchiveUnavailable as exc:
-        raise runtime._screener_library_503() from exc
+    archived = _archived_keys(runtime, ctx)
     domain = tuple(
         str(row["zotero_key"]) for row in runtime.article_rows(ctx.owner_db, compact=True)
         if row.get("is_duplicate_of") is None
@@ -343,13 +360,18 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
     settings, sources = workflow_store.settings_and_sources(ctx.owner_db)
     allowed = {stage: frozenset(runtime._allowed_source_ids(settings["stages"][stage], sources))
                for stage in _QUEUE_STAGES}
+    # 全文记为未获取的报告没有全文可判：同时离开复筛的工作域与已完成集
+    # （总数与已完成一起缩小，不出现「剩余 N 而队列为空」），另记一份供
+    # 界面显示「未获取 N」。这份记录每次读取都现读，改了下一次读取就重算。
+    unacquired = _unacquired_keys(ctx, domain)
     counted = _Domains(
         domain=domain, screen=frozenset(), fulltext=frozenset(), coding=frozenset(),
         completed=frozenset(), not_retrieved=frozenset(), allowed=allowed,
         done=state.done if state is not None else 0,
         outside=state.outside if state is not None else 0,
         log=state.log if state is not None else 0,
-        fingerprint=_task_fingerprint(info, task_id, ctx) if state is not None else (),
+        fingerprint=(_task_fingerprint(info, task_id, ctx, archived, unacquired)
+                     if state is not None else ()),
         built=_now())
     if not domain:
         return counted
@@ -365,11 +387,6 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
                          scope.collab_connection(), task_id=task_id,
                          stage="fulltext")))
 
-    # 全文记为未获取的报告没有全文可判：同时离开复筛的工作域与已完成集
-    # （总数与已完成一起缩小，不出现「剩余 N 而队列为空」），另记一份供
-    # 界面显示「未获取 N」。记录改动后下一次读取自动重算。
-    unacquired = (not_retrieved_keys(ctx.owner_db, domain)
-                  if ctx.owner_db.is_file() else set())
     fulltext_cleared = _cleared(fulltext_chain, domain)
     links = workflow_store.source_links(ctx.owner_db)
 
@@ -390,11 +407,14 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
     )
 
 
-def _task_fingerprint(info, task_id: str, ctx) -> tuple:
-    """任务级的几样输入：工作流设置、来源的启用情况、文献目录版本、未结的标题复核、名册。
+def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: set[str]) -> tuple:
+    """任务级的几样输入：工作流设置、来源的启用情况、文献目录版本、未结的标题复核、名册，
+    再加属主库里已归档的报告、全文记为未获取的报告。
 
     保存一个条目的决定不会动它们（动它们的是别的写请求）。只更新被改的条目
-    之前先对一次，对不上就整个重算。
+    之前先对一次，对不上就整个重算。归档和未获取这两份每次都现读（调用方读好
+    传进来）：读不了就照整个重算时一样报错，不拿记住的结果顶替；被人绕过产品
+    改了，下一次读取就重算。
     """
     from coscreen import review_workflow as workflow_store
 
@@ -424,7 +444,7 @@ def _task_fingerprint(info, task_id: str, ctx) -> tuple:
     return (settings, sources, reviews, tuple(sorted(
         (entry.get("user_id"), str(entry.get("role")),
          bool(entry.get("required_screener")), bool(entry.get("conflict")))
-        for entry in roster)))
+        for entry in roster)), frozenset(archived), frozenset(unacquired))
 
 
 def _remember_domains(task_id: str, counted: _Domains) -> None:
@@ -466,8 +486,11 @@ def _remembered_domains(runtime, info, task_id: str, user: dict, ctx, state) -> 
     if own_here and not own.applied:
         changes.append(own.change)
     # 任务级的几样输入每次都对一遍（几个小查询）：文献目录、标题复核、设置、
-    # 来源、名册里任何一样变了，就算不出自写请求也重算。
-    if _task_fingerprint(info, task_id, ctx) != remembered.fingerprint:
+    # 来源、名册、归档的报告、未获取的报告里任何一样变了，就算不出自写请求
+    # 也重算。归档和未获取的报告是必须读到的东西：读不了就报错，不给记住的
+    # 结果。
+    if _task_fingerprint(info, task_id, ctx, _archived_keys(runtime, ctx),
+                         _unacquired_keys(ctx, remembered.domain)) != remembered.fingerprint:
         return None
     if not changes:
         return remembered.answer()
