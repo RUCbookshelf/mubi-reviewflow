@@ -456,8 +456,9 @@ class TestPlanStability:
         assert node_step["argv"][0] == node
         assert node_step["argv"][1] == "--test"
         node_suites = node_step["argv"][2:]
-        # 33 suites since the not-retrieved full-text labels joined the release gate.
-        assert len(set(node_suites)) == len(node_suites) == 33
+        # 33 suites since the not-retrieved full-text labels joined the release gate;
+        # 35 since the membership notice and the owner registration joined it.
+        assert len(set(node_suites)) == len(node_suites) == 35
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites
@@ -467,3 +468,5 @@ class TestPlanStability:
         assert "build/tests/frontend_literal_lookups.test.cjs" in node_suites
         assert "build/tests/search_quality_labels.test.cjs" in node_suites
         assert "build/tests/server_message_keys.test.cjs" in node_suites
+        assert "build/tests/frontend_membership_notice.test.cjs" in node_suites
+        assert "build/tests/frontend_owner_registration.test.cjs" in node_suites

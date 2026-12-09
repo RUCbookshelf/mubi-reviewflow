@@ -102,6 +102,8 @@ NODE_TEST_FILES = (
     "build/tests/preview_arabic_tables.test.cjs",
     "build/tests/keyword_layout_labels.test.cjs",
     "build/tests/fulltext_not_retrieved_labels.test.cjs",
+    "build/tests/frontend_membership_notice.test.cjs",
+    "build/tests/frontend_owner_registration.test.cjs",
 )
 
 PY_VALIDATORS = (
