@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from coscreen import request_connections
+from coscreen import request_connections, request_memory
 
 DB_FILENAME = "collaboration.db"
 ROLES = frozenset({"coder", "reconciler"})
@@ -217,6 +217,9 @@ def _connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     if read_only:
         if not path.is_file():
             raise FileNotFoundError(path)
+    else:
+        # 要往库里写了：这次请求读过它的任务级记录（比如属主）不再算数。
+        request_memory.forget_store(path)
     # 共用连接的请求里，同一请求先前交还的连接原样再给一次（设置已做完）。
     again = request_connections.take(opened_as, path)
     if again is not None:
@@ -237,14 +240,17 @@ def _write(path: Path) -> Iterator[sqlite3.Connection]:
     # ponytail: SQLite serializes writes per task; move hot tasks to a shared DB if this contends.
     if not path.is_file():
         raise ValueError("task collaboration store is not initialized")
-    with closing(_connect(path)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+    try:
+        with closing(_connect(path)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    finally:
+        request_memory.forget_store(path)     # 写完了：之后读到的才算数
 
 
 def _management_statement_result(
@@ -776,44 +782,48 @@ def initialize_task_store(
     owner_username = _username(owner_username)
     path = shared_store_path(task_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(_connect(path)) as conn:
-        conn.executescript(_SCHEMA)
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            # 新建库即写入回填完成标记：此后 grant_role 的新 reconciler 授权
-            # 一律显式默认关（语义见 _migrate_member_settings）。
-            _migrate_member_settings(conn)
-            row = conn.execute(
-                "SELECT task_id, owner_user_id, owner_username, created_at "
-                "FROM collaboration_task WHERE singleton=1"
-            ).fetchone()
-            if row is None:
-                created_at = _now()
-                conn.execute(
-                    "INSERT INTO collaboration_task"
-                    "(singleton,task_id,owner_user_id,owner_username,created_at) VALUES(1,?,?,?,?)",
-                    (task_id, owner_user_id, owner_username, created_at),
-                )
-                result = {
-                    "task_id": task_id,
-                    "owner_user_id": owner_user_id,
-                    "owner_username": owner_username,
-                    "created_at": created_at,
-                }
-            else:
-                if (
-                    row["task_id"] != task_id
-                    or int(row["owner_user_id"]) != owner_user_id
-                    or row["owner_username"] != owner_username
-                ):
-                    raise ValueError("task collaboration store is already bound to another owner or task")
-                result = dict(row)
-                result["owner_user_id"] = int(result["owner_user_id"])
-            conn.commit()
-            return result
-        except Exception:
-            conn.rollback()
-            raise
+    try:
+        with closing(_connect(path)) as conn:
+            conn.executescript(_SCHEMA)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                # 新建库即写入回填完成标记：此后 grant_role 的新 reconciler 授权
+                # 一律显式默认关（语义见 _migrate_member_settings）。
+                _migrate_member_settings(conn)
+                row = conn.execute(
+                    "SELECT task_id, owner_user_id, owner_username, created_at "
+                    "FROM collaboration_task WHERE singleton=1"
+                ).fetchone()
+                if row is None:
+                    created_at = _now()
+                    conn.execute(
+                        "INSERT INTO collaboration_task"
+                        "(singleton,task_id,owner_user_id,owner_username,created_at) VALUES(1,?,?,?,?)",
+                        (task_id, owner_user_id, owner_username, created_at),
+                    )
+                    result = {
+                        "task_id": task_id,
+                        "owner_user_id": owner_user_id,
+                        "owner_username": owner_username,
+                        "created_at": created_at,
+                    }
+                else:
+                    if (
+                        row["task_id"] != task_id
+                        or int(row["owner_user_id"]) != owner_user_id
+                        or row["owner_username"] != owner_username
+                    ):
+                        raise ValueError("task collaboration store is already bound to another owner or task")
+                    result = dict(row)
+                    result["owner_user_id"] = int(result["owner_user_id"])
+                conn.commit()
+                return result
+            except Exception:
+                conn.rollback()
+                raise
+    finally:
+        # 属主刚登记上（或登记失败）：这次请求之前读到的属主不再算数。
+        request_memory.forget_store(path)
 
 
 def _owner(
@@ -873,11 +883,20 @@ def get_owner(
     处理（返回 None，fail-closed），不再退化为“跳过绑定校验”的旧默认。
     读取失败（锁超时/IO/库损坏）抛 OwnerUnavailableError（503 重试语义），
     不折叠成“无 owner=legacy”。
+
+    筛选类请求里，同一个库的属主读过一次就不再打开库
+    （coscreen.request_memory）；本进程往这个库里写东西时作废。
     """
     if task_id is None:
         return None
+    owner = request_memory.store_fact(
+        store, ("owner", task_id), lambda: _read_owner(Path(store), task_id))
+    return None if owner is None else dict(owner)
+
+
+def _read_owner(store: Path, task_id: str) -> dict[str, object] | None:
     try:
-        with closing(_connect(Path(store), read_only=True)) as conn:
+        with closing(_connect(store, read_only=True)) as conn:
             row = _owner(conn, task_id)
             return {
                 "task_id": row["task_id"],

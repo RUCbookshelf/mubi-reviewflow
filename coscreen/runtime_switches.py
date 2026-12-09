@@ -42,3 +42,6 @@ VOTES_IN_ONE_STATEMENT = _switch("VOTES_IN_ONE_STATEMENT")
 #: 一段团队读取里，同一批条目的规范记录只向属主库读一次，再次要同一批时直接
 #: 用上一次的结果（custom_backend.team_screening_runtime.TeamReadScope.keyed_canonical_keys）。
 CANONICAL_KEYS_ONCE_PER_SCOPE = _switch("CANONICAL_KEYS_ONCE_PER_SCOPE")
+#: 筛选类请求里，任务在不在、路径的真实位置、任务的属主这些事查过一次就不再
+#: 查第二遍（coscreen.request_memory）。
+TASK_FACTS_ONCE_PER_REQUEST = _switch("TASK_FACTS_ONCE_PER_REQUEST")

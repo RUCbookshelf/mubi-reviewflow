@@ -46,7 +46,7 @@ import uuid
 import tempfile
 import threading
 import traceback
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime
 from io import BytesIO
@@ -77,6 +77,7 @@ from coscreen import import_history as import_history_mod
 from coscreen import dta_analysis as dta_mod
 from coscreen import qualitative_analysis as qual_mod
 from coscreen import request_connections
+from coscreen import request_memory
 from coscreen import tasks as tasks_mod
 from coscreen.pool_compatibility import NON_DIRECTIONAL_MEASURES
 from coscreen.al.ranker import ActiveLearningRanker
@@ -745,23 +746,26 @@ _SHARED_CONNECTION_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = 
 
 
 class SharedConnectionsMiddleware:
-    """筛选类请求共用数据库连接（见 ``coscreen.request_connections``）。
+    """筛选类请求共用数据库连接（见 ``coscreen.request_connections``），并把
+    查过的任务事实记住到请求结束（见 ``coscreen.request_memory``）。
 
     请求进入时建立本请求的连接组；响应开始返回时连接全部关闭。此后端点
     不再运行，流式响应的后台生成和收尾任务再开的只是普通连接——请求一
-    结束，任何文件都不会再被它占着。
+    结束，任何文件都不会再被它占着。两件事各有开关，路由是同一批。
     """
 
     def __init__(self, app, routes: tuple = _SHARED_CONNECTION_ROUTES) -> None:  # noqa: ANN001
         self.app, self.routes = app, routes
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-        if (scope["type"] != "http" or not request_connections.ENABLED
+        shared, remembered = request_connections.ENABLED, request_memory.ENABLED
+        if (scope["type"] != "http" or not (shared or remembered)
                 or not any(scope.get("method") in methods and pattern.match(scope.get("path", ""))
                            for methods, pattern in self.routes)):
             await self.app(scope, receive, send)
             return
-        with request_connections.shared_connections():
+        with (request_connections.shared_connections() if shared else nullcontext()), \
+                (request_memory.remembering() if remembered else nullcontext()):
             async def send_then_release(message) -> None:  # noqa: ANN001
                 if message["type"] == "http.response.start":
                     request_connections.release()
@@ -1881,7 +1885,8 @@ def _task_or_404(task_id: str) -> tasks_mod.TaskInfo:
     info = tasks_mod.find_task(task_id, DATA_DIR)
     if info is None:
         raise _bad("任务不存在。", 404)
-    if not is_within(info.dir, tasks_mod.tasks_root(DATA_DIR).resolve()):
+    # 根目录交给 is_within 解析：筛选类请求里它一次请求只解析一次。
+    if not is_within(info.dir, tasks_mod.tasks_root(DATA_DIR)):
         raise _bad("任务不存在。", 404)
     return info
 

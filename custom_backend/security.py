@@ -30,6 +30,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from coscreen import request_memory
+
 __all__ = [
     "AUTH_JSON_BODY_LIMIT_BYTES",
     "MAX_UPLOAD_BYTES",
@@ -516,9 +518,13 @@ class UploadRejected(Exception):
 # ---------------------------------------------------------------------------
 
 def is_within(child: Path, root: Path) -> bool:
-    """child 解析后是否位于 root 解析后的目录树内（防路径穿越逃逸）。"""
+    """child 解析后是否位于 root 解析后的目录树内（防路径穿越逃逸）。
+
+    筛选类请求里，同一个存在的路径在一次请求中只解析一次
+    （``coscreen.request_memory``）；其余时候每次都解析。
+    """
     try:
-        child.resolve().relative_to(root.resolve())
+        request_memory.resolved(child).relative_to(request_memory.resolved(root))
         return True
     except ValueError:
         return False

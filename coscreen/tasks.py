@@ -37,6 +37,7 @@ CWD 相对形式完全同 Flavor）——这样 ui/3 复筛工作台未改动的
 from __future__ import annotations
 
 import atexit
+import copy
 import json
 import logging
 import os
@@ -55,6 +56,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from coscreen import request_memory
 from coscreen.security import sanitize_component
 
 DEFAULT_SCREENER = "匿名"
@@ -180,15 +182,26 @@ def _now_iso() -> str:
 
 
 def _read_task_json(task_dir: Path) -> dict | None:
-    """读取 task.json；文件缺失返回 None，损坏/非法 JSON 返回空 dict 由调用方降级。"""
+    """读取 task.json；文件缺失返回 None，损坏/非法 JSON 返回空 dict 由调用方降级。
+
+    筛选类请求里同一个文件连着读时不再打开：文件没被换过（文件的编号、
+    大小、修改时间都没变）就把上一次读到的内容给一份副本
+    （coscreen.request_memory）。
+    """
     path = _task_json_path(task_dir)
-    if not path.is_file():
+    identity, remembered = request_memory.file_content(path)
+    if identity is None:
         return None
+    if remembered is not request_memory.MISSING:
+        return copy.deepcopy(remembered)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    return raw if isinstance(raw, dict) else {}
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    # 记下的那份自己留着，不给任何人；给出去的都是副本。
+    request_memory.remember_file(path, identity, copy.deepcopy(raw))
+    return raw
 
 
 #: Windows 上 ``os.replace`` 遇到目标文件正被别的句柄打开（同进程并发读 task.json、
