@@ -11,7 +11,10 @@
 - 在两万六千多种来源、文献、设置、阶段策略的组合上，新旧两种算法结论相同；
 - 重复文献不能替一个来源当见证；
 - 连来源表都没有的库，结论也相同；
-- 团队写入窗口里仍按原来的方式（通过窗口自带的连接）判断；
+- 团队保存窗口里的来源检查（team_write_checks._require_policy）同样只看这条文献
+  自己的来源：开关开关结论相同，打开时不再数全库、不读全部文献的来源；
+- ``WorkflowRuntime._in_source_scope`` 遇到团队写入窗口时仍按原来的方式（通过
+  窗口自带的连接）判断；
 - 真实请求：开关打开和关闭时，哪些文献能存、哪些被拒、拒绝的理由都相同；
   开关打开时一次保存不再去数全库。
 """
@@ -29,6 +32,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -40,9 +44,11 @@ from coscreen import db as db_mod  # noqa: E402
 from coscreen import review_imports  # noqa: E402
 from coscreen import review_workflow as store  # noqa: E402
 from coscreen import runtime_switches  # noqa: E402
+from coscreen.team_flow_types import TeamOperation  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
 from custom_backend import review_workflow_api  # noqa: E402
+from custom_backend import team_write_checks  # noqa: E402
 from custom_backend.main import _screener_db, _task_or_404, app  # noqa: E402
 from custom_backend.review_workflow_api import WorkflowRuntime  # noqa: E402
 
@@ -236,6 +242,85 @@ class SourceScopeOnArticleTests(unittest.TestCase):
             self.assertTrue(runtime._in_source_scope(ctx, "screen", policy, set()))
         decide.assert_called_with(ctx, "screen")
         self.assertEqual(decide.call_count, 3)
+
+
+class TeamWriteScopeTests(unittest.TestCase):
+    """团队保存窗口里的来源范围检查（team_write_checks._require_policy）。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="rf_218_scope_team_")
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name)
+        db_mod._INITIALISED.clear()
+        self.addCleanup(db_mod._INITIALISED.clear)
+
+    def refused(self, library: Path, reader, switched: bool) -> bool:
+        """开关取 `switched` 时，团队保存窗口的来源检查拒不拒 A0。"""
+        operation = TeamOperation(name="member_vote", stage="screen")
+        inputs = SimpleNamespace(ctx=SimpleNamespace(owner_db=library), owner_conn=reader)
+        with mock.patch.object(runtime_switches, "SOURCE_SCOPE_FROM_ARTICLE", switched):
+            try:
+                team_write_checks._require_policy(
+                    inputs, operation, ("A0",), store._settings_on_conn(reader))
+            except team_write_checks.TeamWriteBlocked as exc:
+                self.assertEqual((exc.code, exc.item_keys, exc.stage),
+                                 ("article_outside_scope", ("A0",), "screen"))
+                return True
+        return False
+
+    def test_the_team_write_check_decides_the_same_way(self):
+        library = source_library(self.folder)
+        link_sets = [set(combo) for size in range(len(IDS) + 1) for combo in itertools.combinations(IDS, size)]
+        selected = [list(combo) for size in range(len(IDS) + 1) for combo in itertools.combinations(IDS, size)]
+        compared = refused = 0
+        with closing(sqlite3.connect(library)) as writer, closing(store.connect(library, read_only=True)) as reader:
+            writer.execute("PRAGMA synchronous=OFF")          # a fixture, not a library anyone keeps
+            for active in itertools.product((False, True), repeat=len(IDS)):
+                for records in ({}, {"S2": 1}, {U: 1}):
+                    for elsewhere in ((), ("S1", "S3")):
+                        for policy in [{"mode": "all", "source_ids": []}] + [
+                                {"mode": "selected", "source_ids": chosen} for chosen in selected]:
+                            for own_links in link_sets:
+                                links = {"A1": {"S1"}, "A2": {"S2"}, "A3": set()}
+                                if own_links:
+                                    links["A0"] = own_links
+                                arrange(writer, active=dict(zip(IDS, active)), links=links, records=records,
+                                        policy=policy, referenced_elsewhere=elsewhere)
+                                reader.rollback()              # 下一步读到的是刚写进去的样子
+                                reader.execute("BEGIN")
+                                before = not counted_before_on(reader, "screen", "A0")
+                                answers = [self.refused(library, reader, switched) for switched in (False, True)]
+                                self.assertEqual(answers, [before, before],
+                                                 f"active={active} links={own_links} records={records} "
+                                                 f"elsewhere={elsewhere} policy={policy}")
+                                compared += 1
+                                refused += before
+        self.assertEqual(compared, 16 * 3 * 2 * 17 * 16)
+        self.assertGreater(refused, 0)
+        self.assertLess(refused, compared)
+
+    def test_with_the_switch_on_the_team_write_check_reads_by_key(self):
+        library = source_library(self.folder)
+        with closing(sqlite3.connect(library)) as writer:
+            writer.execute("PRAGMA synchronous=OFF")
+            arrange(writer, active={U: True, "S1": True}, links={"A0": {"S1"}, "A1": {"S1"}},
+                    records={}, policy={"mode": "all", "source_ids": []})
+        with closing(store.connect(library, read_only=True)) as reader:
+            reader.execute("BEGIN")
+            whole_library = mock.patch.object(
+                store, "_sources_on_conn", side_effect=AssertionError("counted the library"))
+            all_links = mock.patch.object(
+                store, "_source_links_on_conn", side_effect=AssertionError("read every link"))
+            with whole_library, all_links:
+                self.assertFalse(self.refused(library, reader, True))     # 打开：只按这条文献的键去读
+            self.assertFalse(self.refused(library, reader, False))        # 关闭：结论相同
+        with closing(sqlite3.connect(library)) as conn, conn:
+            conn.execute("UPDATE workflow_sources SET active=0 WHERE id='S1'")
+        with closing(store.connect(library, read_only=True)) as reader:
+            reader.execute("BEGIN")
+            with whole_library, all_links:
+                self.assertTrue(self.refused(library, reader, True))
+            self.assertTrue(self.refused(library, reader, False))
 
 
 class SourceScopeRequestTests(unittest.TestCase):

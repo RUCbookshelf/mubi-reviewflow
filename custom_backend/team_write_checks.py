@@ -74,6 +74,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from coscreen import review_workflow as workflow_store
+from coscreen import runtime_switches
 from coscreen import task_collaboration
 from coscreen.team_flow_types import TeamOperation
 from coscreen.team_history_guard import adjudicated_history_keys_on
@@ -415,20 +416,29 @@ def _require_policy(
     if stage_policy.get("mode") == "paused":
         raise TeamWriteBlocked(
             "stage_paused", stage=operation.stage, version=version)
-    sources = workflow_store.sources(ctx.owner_db, conn=inputs.owner_conn)
-    active = {source["id"] for source in sources if source.get("active")}
-    if stage_policy.get("mode") == "selected":
-        allowed = active & set(stage_policy.get("source_ids") or ())
+    if runtime_switches.SOURCE_SCOPE_FROM_ARTICLE:
+        # 只看这几条文献自己的来源（review_workflow.article_in_source_scope_on）：
+        # 结论与下面「逐个来源数全库」相同，但保存不随文献库变大而变慢。
+        links = workflow_store.source_links_for_keys(
+            ctx.owner_db, keys, conn=inputs.owner_conn)
+        offenders = [key for key in keys
+                     if not workflow_store.article_in_source_scope_on(
+                         inputs.owner_conn, stage_policy, links.get(key) or set())]
     else:
-        allowed = set(active)
-    links = workflow_store.source_links(ctx.owner_db, conn=inputs.owner_conn)
-    offenders: list[str] = []
-    for key in keys:
-        linked = links.get(key)
-        if not linked:
-            linked = {workflow_store.UNASSIGNED}
-        if not set(linked) & allowed:
-            offenders.append(key)
+        sources = workflow_store.sources(ctx.owner_db, conn=inputs.owner_conn)
+        active = {source["id"] for source in sources if source.get("active")}
+        if stage_policy.get("mode") == "selected":
+            allowed = active & set(stage_policy.get("source_ids") or ())
+        else:
+            allowed = set(active)
+        links = workflow_store.source_links(ctx.owner_db, conn=inputs.owner_conn)
+        offenders = []
+        for key in keys:
+            linked = links.get(key)
+            if not linked:
+                linked = {workflow_store.UNASSIGNED}
+            if not set(linked) & allowed:
+                offenders.append(key)
     if offenders:
         raise TeamWriteBlocked(
             "article_outside_scope",

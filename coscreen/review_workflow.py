@@ -302,6 +302,38 @@ def _source_links_for_keys_on_conn(conn: sqlite3.Connection, keys: tuple[str, ..
     return result
 
 
+def article_in_source_scope_on(conn: sqlite3.Connection, policy: dict, links: set[str]) -> bool:
+    """这条文献的来源是否落在 ``policy``（本阶段的来源设置）的范围内，只看这条文献自己的来源。
+
+    与「逐个来源数全库、再看文献的来源在不在其中」结论相同：来源清单只淘汰
+    「一条文献都没挂、也没有原始记录」的来源，而这条文献不是重复文献，它自己
+    就是它每个来源的那条文献，不必再数。只有文献没有任何来源记录时用到
+    「未分配来源」，才替它另找一条文献或一条原始记录。
+
+    ``links`` 是这条文献的来源编号；``policy`` 是本阶段的来源设置。只读，借用
+    调用方的连接。
+    """
+    candidates = links or {UNASSIGNED}
+    selected = set(policy["source_ids"]) if policy["mode"] == "selected" else None
+    if not has_table(conn, "workflow_sources"):
+        # 没有来源表：来源清单只有默认的「未分配来源」一项。
+        return UNASSIGNED in candidates and (selected is None or UNASSIGNED in selected)
+    active = {row[0]: bool(row[1]) for row in conn.execute("SELECT id, active FROM workflow_sources")}
+    for source_id in candidates:
+        if not active.get(source_id) or (selected is not None and source_id not in selected):
+            continue
+        if source_id in links:
+            return True
+        linked = conn.execute(
+            "SELECT 1 FROM workflow_article_sources s JOIN articles a ON a.zotero_key=s.zotero_key "
+            "WHERE s.source_id=? AND a.is_duplicate_of IS NULL LIMIT 1", (source_id,)).fetchone()
+        recorded = has_table(conn, "workflow_source_records") and conn.execute(
+            "SELECT 1 FROM workflow_source_records WHERE source_id=? LIMIT 1", (source_id,)).fetchone()
+        if linked or recorded:
+            return True
+    return False
+
+
 def associate_sources(db: str | Path, keys: Iterable[str], source_ids: Iterable[str], *,
                       conn: sqlite3.Connection | None = None) -> None:
     """Append overlapping source links; caller uses write_guard and activation transaction.

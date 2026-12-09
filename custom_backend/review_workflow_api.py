@@ -1228,31 +1228,9 @@ class WorkflowRuntime:
         """这条文献的来源是否落在当前阶段的来源范围内，只看这条文献自己的来源。
 
         与「逐个来源数全库、再看文献的来源在不在其中」（allowed_sources）结论
-        相同：来源清单只淘汰「一条文献都没挂、也没有原始记录」的来源，而这条
-        文献不是重复文献，它自己就是它每个来源的那条文献，不必再数。只有文献
-        没有任何来源记录时用到「未分配来源」，才替它另找一条文献或一条原始记录。
-
-        ``links`` 是这条文献的来源编号；``policy`` 是本阶段的来源设置。
+        相同（见 ``store.article_in_source_scope_on``）。
         """
-        candidates = links or {store.UNASSIGNED}
-        selected = set(policy["source_ids"]) if policy["mode"] == "selected" else None
-        if not store.has_table(conn, "workflow_sources"):
-            # 没有来源表：来源清单只有默认的「未分配来源」一项。
-            return store.UNASSIGNED in candidates and (selected is None or store.UNASSIGNED in selected)
-        active = {row[0]: bool(row[1]) for row in conn.execute("SELECT id, active FROM workflow_sources")}
-        for source_id in candidates:
-            if not active.get(source_id) or (selected is not None and source_id not in selected):
-                continue
-            if source_id in links:
-                return True
-            linked = conn.execute(
-                "SELECT 1 FROM workflow_article_sources s JOIN articles a ON a.zotero_key=s.zotero_key "
-                "WHERE s.source_id=? AND a.is_duplicate_of IS NULL LIMIT 1", (source_id,)).fetchone()
-            recorded = store.has_table(conn, "workflow_source_records") and conn.execute(
-                "SELECT 1 FROM workflow_source_records WHERE source_id=? LIMIT 1", (source_id,)).fetchone()
-            if linked or recorded:
-                return True
-        return False
+        return store.article_in_source_scope_on(conn, policy, links)
 
     def _in_source_scope(self, ctx: WorkflowContext, stage: str, policy: dict, links: set[str]) -> bool:
         """保存前的来源范围检查。团队写入窗口里照旧通过窗口自带的连接判断。"""
