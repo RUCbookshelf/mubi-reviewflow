@@ -21,8 +21,9 @@ get_progress_excluding）。
 - 已归档的报告：每一类文献（已判定、未判定、重复、复核中、文献已不在……）
   单独归档、两两归档、成批归档，新旧结论相同；
 - 一个库每个版本只整库数一遍，之后的读取不再扫全库；
-- 文献目录版本靠不住的库（抬目录版本的触发器没有都装在文献表上）照旧用老办法；
-  触发器被删掉又装回来之间改过的文献，靠库的结构版本发现；
+- 文献目录版本靠不住的库（抬目录版本的触发器没有都装在文献表上，或者名字在、
+  却不再抬版本）照旧用老办法；触发器被删掉又装回来之间改过的文献，靠库的结构
+  版本发现；
 - 文献目录被弄坏之后不拿记住的总数顶替，报不报错、报什么错都和开关关闭时一样：
   读不出一行的当场回到老办法；只坏了后面某一页、读一行看不出来的，记住的总数
   还在时限内时照常给出，过了时限回到老办法；
@@ -248,6 +249,26 @@ def damage_the_first_records_page(library: Path) -> int:
     """Overwrite one page of the article table that its first record is on: reading a
     single record fails."""
     return damage_a_page(library, _unreadable_at_its_first_record, "the article table is damaged at its first record")
+
+
+#: 抬文献目录版本的三个触发器（coscreen.review_workflow._SCHEMA）。
+TRIGGER_NAMES = ("workflow_catalog_insert", "workflow_catalog_update", "workflow_catalog_delete")
+
+
+def catalogue_triggers(library: Path) -> list[str]:
+    """The statements that created the three triggers bumping the catalogue version."""
+    with closing(sqlite3.connect(library)) as conn:
+        return [row[0] for row in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='articles'"
+            " AND name LIKE 'workflow_catalog_%' ORDER BY name")]
+
+
+def replace_catalogue_triggers(library: Path, statements) -> None:
+    """Drop the three triggers and run ``statements`` in their place."""
+    for name in TRIGGER_NAMES:
+        sql(library, f"DROP TRIGGER {name}")
+    for statement in statements:
+        sql(library, statement)
 
 
 class ProgressFromDecisionsTests(unittest.TestCase):
@@ -549,6 +570,27 @@ class ProgressFromDecisionsTests(unittest.TestCase):
         finally:
             sql(self.library, "DELETE FROM articles WHERE zotero_key='X1'")
         self.same("record removed")
+
+    def test_a_library_whose_catalogue_triggers_no_longer_bump_the_version_is_counted_the_old_way(self):
+        """触发器名字还在、也还挂在文献表上，却不再抬目录版本（被换成了空触发器）：
+        版本号看不出文献变没变，照老办法数。"""
+        self.same("as loaded")
+        original = catalogue_triggers(self.library)
+        self.assertEqual(len(original), 3, original)
+        silent = [f"CREATE TRIGGER {name} AFTER {event} ON articles BEGIN SELECT 1; END"
+                  for name, event in zip(TRIGGER_NAMES, ("INSERT", "UPDATE", "DELETE"))]
+        try:
+            replace_catalogue_triggers(self.library, silent)
+            with closing(db_mod._connect(self.library)) as conn:
+                self.assertIsNone(db_mod._catalogue_revision_on(conn))
+            sql(self.library, "INSERT INTO articles(zotero_key,title,import_order) VALUES ('X1','x',1)")
+            with switch_on():
+                self.assertEqual(db_mod.get_progress(self.library)["total"], 601)   # 看得到那条新文献
+            self.same("after a record was added under triggers that no longer bump the version")
+        finally:
+            sql(self.library, "DELETE FROM articles WHERE zotero_key='X1'")
+            replace_catalogue_triggers(self.library, original)
+        self.same("triggers put back")
 
     def test_damage_in_a_later_page_of_the_catalogue_is_reported_once_the_remembered_total_has_expired(self):
         """只读一行看不出目录后面的页坏了。这样的目录，记住的总数还在时限内时照常给出

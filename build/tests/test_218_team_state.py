@@ -14,9 +14,11 @@
   也整个重算；
 - 归档和未获取这两份是必须读到的东西：读不了就照整个重算时一样报错（进度接口
   503），不拿记住的结果顶替；
-- 文献目录也一样：读不了，或者抬目录版本的触发器没有都装在文献表上，就不拿
-  记住的结果，每次整个重算。触发器被删掉又装回来之间文献被人改过，目录版本看
-  不出来，靠库的结构版本发现。
+- 文献目录也一样：读不了，或者抬目录版本的触发器没有都装在文献表上（名字在、
+  却不再抬版本的空触发器也算），就不拿记住的结果，每次整个重算。触发器被删掉
+  又装回来之间文献被人改过，目录版本看不出来，靠库的结构版本发现；
+- 记住的结果最长用 10 分钟：属主库只坏了后面某一页时，核对里读一行看不出来，
+  最迟到时由整个重算报错（和个人进度是同一个时限）。
 
 本文件分三层钉住：
 - 写入流水本身：一笔写请求怎么记、保存了条目怎么记、说不清改了什么怎么记；
@@ -468,6 +470,13 @@ class _TeamTask(unittest.TestCase):
         with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", remembered):
             return _answered(lambda: self._vote(name, key, expect=None))
 
+    def _receipt_of_a_save(self, key, remembered=True):
+        """保存一条（撤销由调用方安排），取回执里前后两次可以比较的部分：
+        (状态码, 进度块, 「归档状态未知」的标记)。"""
+        receipt = self._save("tsqb", key, remembered)
+        body = receipt[1] if isinstance(receipt[1], dict) else {}
+        return receipt[0], body.get("progress"), body.get("archive_state_unknown")
+
     def assert_same(self, label):
         self.assertIsNotNone(self._domains(), label)       # 按键通道可用：确实是团队工作域
         self.assertEqual(self._domains(), self._domains(remembered=False), label)
@@ -560,13 +569,17 @@ class RememberedTeamStateTests(_TeamTask):
         with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
             self.assertIn("TSQ22", self._domains()["screen"]["keys"])      # 全队工作域已经记住
             before = self._progress("tsqb")
-            broken = self._broken_table(
-                "ALTER TABLE review_correction_report_archive RENAME TO tsq_saved_archive",
-                "CREATE TABLE review_correction_report_archive("
-                " operation_id TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '', archived_at TEXT NOT NULL)",
-                "DROP TABLE review_correction_report_archive",
-                "ALTER TABLE tsq_saved_archive RENAME TO review_correction_report_archive")
-            with broken:
+
+            def broken():
+                """属主库的归档表换成同名但缺列的坏结构（存储级读失败，不是替身）。"""
+                return self._broken_table(
+                    "ALTER TABLE review_correction_report_archive RENAME TO tsq_saved_archive",
+                    "CREATE TABLE review_correction_report_archive("
+                    " operation_id TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '', archived_at TEXT NOT NULL)",
+                    "DROP TABLE review_correction_report_archive",
+                    "ALTER TABLE tsq_saved_archive RENAME TO review_correction_report_archive")
+
+            with broken():
                 for name in ("tsqowner", "tsqb"):
                     resp = self.client.get(f"/api/tasks/{self.task_id}/progress",
                                            headers=self._auth(name))
@@ -581,6 +594,13 @@ class RememberedTeamStateTests(_TeamTask):
                     reads = self._reads(name)
                     self.assertTrue(all(status != 200 for status, _ in reads.values()), reads)
                     self.assertEqual(reads, self._reads(name, remembered=False), name)
+                # 保存是成功的：读不了归档表时回执里带上 archive_state_unknown
+                saved = self._receipt_of_a_save("TSQ26")
+                self.assertEqual((saved[0], saved[2]), (200, True), saved)
+            self._undo("tsqb", "screen")                                 # 撤销要等表修好
+            with broken():
+                self.assertEqual(self._receipt_of_a_save("TSQ26", remembered=False), saved)
+            self._undo("tsqb", "screen")
             self.assertEqual(self._progress("tsqb"), before)              # 表修好了：照常
 
     def test_progress_reports_a_broken_retrieval_table_instead_of_the_remembered_answer(self):
@@ -594,12 +614,16 @@ class RememberedTeamStateTests(_TeamTask):
             try:
                 before = self._progress("tsqb")                           # 结果已经记住
                 self.assertNotIn("not_retrieved", before["stage2"])
-                broken = self._broken_table(
-                    "ALTER TABLE review_report_retrieval RENAME TO tsq_saved_retrieval",
-                    "CREATE TABLE review_report_retrieval(report_id TEXT)",
-                    "DROP TABLE review_report_retrieval",
-                    "ALTER TABLE tsq_saved_retrieval RENAME TO review_report_retrieval")
-                with broken:
+
+                def broken():
+                    """属主库的全文获取表换成同名但缺列的坏结构（存储级读失败，不是替身）。"""
+                    return self._broken_table(
+                        "ALTER TABLE review_report_retrieval RENAME TO tsq_saved_retrieval",
+                        "CREATE TABLE review_report_retrieval(report_id TEXT)",
+                        "DROP TABLE review_report_retrieval",
+                        "ALTER TABLE tsq_saved_retrieval RENAME TO review_report_retrieval")
+
+                with broken():
                     for name in ("tsqowner", "tsqb"):
                         resp = self.client.get(f"/api/tasks/{self.task_id}/progress",
                                                headers=self._auth(name))
@@ -611,6 +635,12 @@ class RememberedTeamStateTests(_TeamTask):
                         reads = self._reads(name)
                         self.assertEqual(reads["fulltext"][0], 503, reads["fulltext"])   # 复筛要读它
                         self.assertEqual(reads, self._reads(name, remembered=False), name)
+                    saved = self._receipt_of_a_save("TSQ26")              # 保存回执照常
+                    self.assertEqual((saved[0], saved[2]), (200, None), saved)
+                self._undo("tsqb", "screen")                             # 撤销等表修好再做
+                with broken():
+                    self.assertEqual(self._receipt_of_a_save("TSQ26", remembered=False), saved)
+                self._undo("tsqb", "screen")
                 self.assertEqual(self._progress("tsqb"), before)          # 表修好了：照常
             finally:
                 with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
@@ -802,6 +832,30 @@ class RememberedTeamStateTests(_TeamTask):
                 self.assertEqual(seen, self._domains(remembered=False))
                 for name in ("tsqowner", "tsqb"):
                     self.assertEqual(self._reads(name), self._reads(name, remembered=False), name)
+            self.assertEqual(self._domains(), before)                    # 改回去：照常
+
+    def test_records_added_under_triggers_that_no_longer_bump_the_version_are_seen_at_the_next_read(self):
+        """触发器名字还在、也还挂在文献表上，却不再抬目录版本（被换成了空触发器）：
+        版本号看不出文献变没变。这样的库每次都整个重算，开关打开与关闭读到的一样。"""
+        triggers = self._catalogue_triggers()
+        silent = self._owner_library_changed(
+            [f"DROP TRIGGER {name}" for name in CATALOG_TRIGGERS]
+            + [f"CREATE TRIGGER {name} AFTER {event} ON articles BEGIN SELECT 1; END"
+               for name, event in zip(CATALOG_TRIGGERS, ("INSERT", "UPDATE", "DELETE"))]
+            + [self._ADD_RECORD],
+            ["DELETE FROM articles WHERE zotero_key='TSQ29'",
+             *[f"DROP TRIGGER {name}" for name in CATALOG_TRIGGERS], *triggers])
+        with self._counts() as counted, \
+                mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
+            before = self._domains()
+            self.assertIn("TSQ22", before["screen"]["keys"])
+            warmed = counted.call_count
+            with silent:
+                seen = self._domains()
+                self.assertIn("TSQ29", seen["screen"]["keys"])
+                self._domains()
+                self.assertEqual(counted.call_count, warmed + 2)         # 版本号靠不住：每次都整个重算
+                self.assertEqual(seen, self._domains(remembered=False))
             self.assertEqual(self._domains(), before)                    # 改回去：照常
 
     def test_records_added_while_the_triggers_were_missing_are_seen_once_the_triggers_are_back(self):

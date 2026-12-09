@@ -799,14 +799,14 @@ def _library_key(db_path: StrPath) -> str:
 def _catalogue_revision_on(conn: sqlite3.Connection) -> int | None:
     """文献目录版本；三个目录触发器没有都装在文献表上的库返回 None。
 
-    触发器不全的库，文献增删改不留版本痕迹。触发器要装在 ``articles`` 上才算数：
-    文献表被人改名、另建一张同名表时，旧触发器跟着改名的表走，名字还在，却不再
-    给新表的改动抬版本。
+    触发器不全的库，文献增删改不留版本痕迹。触发器要装在 ``articles`` 上、定义里
+    要提到目录版本才算数：文献表被人改名、另建一张同名表时，旧触发器跟着改名的
+    表走，名字还在，却不再给新表的改动抬版本；被换成同名的空触发器时也是这样。
     """
     try:
         triggers = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='articles'"
-            " AND name IN (?,?,?)",
+            " AND name IN (?,?,?) AND sql LIKE '%catalog_revision%'",
             _CATALOG_TRIGGERS).fetchone()[0]
         if triggers != len(_CATALOG_TRIGGERS):
             return None

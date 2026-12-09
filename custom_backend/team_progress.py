@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
-from coscreen import config, runtime_switches, task_collaboration, tasks
+from coscreen import config, db as catalogue, runtime_switches, task_collaboration, tasks
 from custom_backend.fulltext_retrieval import not_retrieved_keys, not_retrieved_keys_on
 
 logger = logging.getLogger(__name__)
@@ -256,8 +256,10 @@ _DOMAINS: dict[str, _Domains] = {}
 _DOMAINS_LIMIT = 32
 
 #: 记住的结果最多用这么久，到时间整个重算一遍。写入流水管得住本进程里的写入；
-#: 管不住的是没经过它的改动（比如服务器开着的时候别的进程直接改了库）。
-REMEMBERED_FOR_SECONDS = 600.0
+#: 管不住的是没经过它的改动（比如服务器开着的时候别的进程直接改了库），也管不住
+#: 「只坏了后面某一页」的属主库：核对里读一行看不出来，那样的目录最迟在这时由
+#: 整个重算报错。和个人进度记住的总数是同一个时限（定义在那边）。
+REMEMBERED_FOR_SECONDS = catalogue._PROGRESS_REMEMBERED_FOR_SECONDS
 
 
 def _now() -> float:
@@ -418,10 +420,9 @@ def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: s
     改了，下一次读取就重算。
 
     返回 None 表示「这个库的文献目录不能靠版本号记住」：目录表读不了，或者抬
-    目录版本的三个触发器没有都装在文献表上。这样的库每次都整个重算，由重算去
-    报它原来的错、读到此刻真实的文献。
+    目录版本的三个触发器没有都装在文献表上（被换成不抬版本的空触发器也算）。
+    这样的库每次都整个重算，由重算去报它原来的错、读到此刻真实的文献。
     """
-    from coscreen import db as catalogue
     from coscreen import review_workflow as workflow_store
 
     settings: tuple = ()
