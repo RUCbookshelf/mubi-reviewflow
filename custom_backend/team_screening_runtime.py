@@ -86,6 +86,7 @@ from typing import Iterator, Mapping, NamedTuple
 
 from coscreen import task_collaboration as collaboration_mod
 from coscreen import tasks as tasks_mod
+from coscreen import runtime_switches
 from coscreen.security import sanitize_component
 from coscreen.screening_arbitration import (
     ArbitrationAttestationStoreUnavailable,
@@ -366,6 +367,11 @@ class TeamReadScope:
         # 互不混用（全域快照已缓存时只读滤波复用，不反向污染）。
         self._keyed_vote_cache: dict[
             tuple[int, str, tuple[str, ...]], _KeyedMemberVotes] = {}
+        # 同一 scope 里已经读过规范记录的键域（开关 CANONICAL_KEYS_ONCE_PER_SCOPE）：
+        # 键是 (属主库连接, 请求键域)，换连接或换键域都不复用；scope 放下连接时
+        # 它也一起放下。
+        self._keyed_canonical_cache: dict[
+            tuple[sqlite3.Connection, tuple[str, ...]], tuple[str, ...]] = {}
 
     # -- 连接解析 -----------------------------------------------------------
 
@@ -767,10 +773,22 @@ class TeamReadScope:
         齐备、键域身份坏＝任务级 ``owner_db_unreadable`` typed；该严格性比旧
         全域 ``canonical_keys`` 的 title 表宽容更强，属 P00 冻结合同）。空
         键域短路返回 ``()``（链剪枝后 stage2 可为空；normalize 拒空集合）。
+
+        同一个 scope 里再次要同一批键时直接给上一次的结果（开关
+        CANONICAL_KEYS_ONCE_PER_SCOPE）：scope 持有的属主库连接一直在同一个
+        读事务里，重读不会不同。按连接和键域记住，不跨 scope、不跨连接；读
+        失败不记，下一次照常再读、照常报错。
         """
         if not item_keys:
             return ()
+        item_keys = tuple(item_keys)
         conn = self._owner_conn_or_none()
+        remember = runtime_switches.CANONICAL_KEYS_ONCE_PER_SCOPE
+        cache_key = (conn, item_keys)
+        if remember:
+            cached = self._keyed_canonical_cache.get(cache_key)
+            if cached is not None:
+                return cached
         try:
             rows = canonical_item_rows_on(conn, item_keys=item_keys)
         except sqlite3.ProgrammingError:
@@ -787,7 +805,10 @@ class TeamReadScope:
             raise TeamFlowUnavailableError(
                 "connection_contract",
                 detail=f"按键 canonical 键域读取连接合同违约: {exc}") from exc
-        return tuple(key for key in item_keys if key in rows)
+        answer = tuple(key for key in item_keys if key in rows)
+        if remember:
+            self._keyed_canonical_cache[cache_key] = answer
+        return answer
 
     def member_vote_snapshot_keys(self, user_id: int, username: str, slug: str,
                                   stage: str,

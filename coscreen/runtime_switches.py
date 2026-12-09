@@ -39,3 +39,6 @@ TEAM_STATE_REMEMBERED = _switch("TEAM_STATE_REMEMBERED")
 #: 团队任务按条目读成员的票时，一次调用只用一条语句取回全部要查的条目，不再
 #: 每个条目一条语句（coscreen.team_vote_ledger.vote_snapshot_keys_on）。
 VOTES_IN_ONE_STATEMENT = _switch("VOTES_IN_ONE_STATEMENT")
+#: 一段团队读取里，同一批条目的规范记录只向属主库读一次，再次要同一批时直接
+#: 用上一次的结果（custom_backend.team_screening_runtime.TeamReadScope.keyed_canonical_keys）。
+CANONICAL_KEYS_ONCE_PER_SCOPE = _switch("CANONICAL_KEYS_ONCE_PER_SCOPE")
