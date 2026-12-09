@@ -1258,13 +1258,8 @@ class WorkflowRuntime:
         """保存前的来源范围检查。团队写入窗口里照旧通过窗口自带的连接判断。"""
         if not runtime_switches.SOURCE_SCOPE_FROM_ARTICLE or _team_inputs(ctx) is not None:
             return bool((links or {store.UNASSIGNED}) & set(self.allowed_sources(ctx, stage)))
-        try:
-            with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
-                return self._article_in_source_scope_on(conn, policy, links)
-        except OSError as exc:
-            raise self._screener_library_503() from exc
-        except sqlite3.DatabaseError as exc:
-            raise self._screener_library_503() from exc
+        with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
+            return self._article_in_source_scope_on(conn, policy, links)
 
     def scoped(self, ctx: WorkflowContext, stage: str, rows: list[dict], source_id: str | None = None) -> list[dict]:
         inputs = _team_inputs(ctx)
