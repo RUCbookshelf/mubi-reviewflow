@@ -27,6 +27,7 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -423,6 +424,20 @@ class OwnerTests(unittest.TestCase):
             self.assertEqual(task_collaboration.get_owner(store, task_id="task-2")["owner_user_id"], 7)
             self.assertEqual(task_collaboration.get_owner(store, task_id="task-2")["owner_user_id"], 7)
         self.assertEqual(connecting.call_count, 3)            # opening to write, then one read
+
+    def test_the_owner_is_read_through_a_read_only_connection(self):
+        """读属主只以只读方式打开协作库：读的路由不占写锁，也不会把库建出来。"""
+        opened = []
+        real = sqlite3.connect
+
+        def connecting(database, *args, **kwargs):
+            opened.append(str(database))
+            return real(database, *args, **kwargs)
+
+        with mock.patch.object(sqlite3, "connect", connecting):
+            self.assertEqual(self.owner()["owner_user_id"], 1)
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].endswith("?mode=ro"), opened[0])
 
     def test_a_failed_read_is_not_remembered(self):
         self.store.write_bytes(b"this is not a sqlite database at all........")
