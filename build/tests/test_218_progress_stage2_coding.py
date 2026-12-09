@@ -645,6 +645,17 @@ class RequestTests(unittest.TestCase):
         self._both_ways(progress)
         self._both_ways(status)
 
+    def test_progress_does_not_build_an_ordered_coding_queue(self):
+        """进度只需要知道队列里有哪些文献，不需要它们的顺序：开关打开时不排编码队列。"""
+        path = f"/api/tasks/{self.tasks['main']}/progress"
+        with mock.patch.object(coding, "coding_queue", wraps=coding.coding_queue) as ordered:
+            with switch_on():
+                self.assertEqual(self.client.get(path, headers=self.headers).status_code, 200)
+            self.assertEqual(ordered.call_count, 0)
+            with switch_off():
+                self.assertEqual(self.client.get(path, headers=self.headers).status_code, 200)
+            self.assertEqual(ordered.call_count, 1)
+
     def _answers(self, task_id: str) -> list[str]:
         base = f"/api/tasks/{task_id}"
         requests = [("post", "/stage2/decisions", {"zotero_key": "K1", "decision": "include"}),
