@@ -1055,6 +1055,18 @@ class CanonicalKeysReadOnceTests(CanonicalKeysBase):
                 self.assertEqual(scope.keyed_canonical_keys(()), ())
         self.assertEqual(conn.calls, [])
 
+    def test_an_empty_answer_is_remembered(self):
+        """一个都不在规范记录里的键域，答案为空；空答案也是记下的，再问不去读库。"""
+        conn = self.connection(self.owner_db)
+        scope = self.scope(conn, "nothing")
+        start = len(conn.calls)
+        self.assertEqual(scope.keyed_canonical_keys(NOT_CANONICAL), ())
+        self.assertGreater(self.article_reads(conn, start), 0, "第一次读了库")
+        for _ in range(2):
+            start = len(conn.calls)
+            self.assertEqual(scope.keyed_canonical_keys(NOT_CANONICAL), ())
+            self.assertEqual(len(conn.calls) - start, 0, "空答案同样记住：再问不读库")
+
     def test_request_with_pages_and_whole_domain(self):
         """照请求里的样子调用：分页各读一次，整域再要几次只读一次。"""
         keys = CANONICAL + NOT_CANONICAL

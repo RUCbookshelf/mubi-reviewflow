@@ -212,6 +212,11 @@ def _kv_classify_statements(statements):
 #: 装进 json_each、再 ``CROSS JOIN decisions d``。两种都算票表读取。
 _KV_DECISIONS_TABLE_RE = re.compile(
     r"(?:FROM|JOIN)\s+(?:main\.)?(decisions|stage2_decisions)\b", re.IGNORECASE)
+#: 一条语句读必须按请求键连接票表：只认 ``d.zotero_key = requested.value``
+#: （或反过来）。少了这个条件就成了笛卡尔积，整张票表都会被读。
+_KV_JSON_JOIN_RE = re.compile(
+    r"\bON\s+(?:d\.zotero_key\s*=\s*requested\.value"
+    r"|requested\.value\s*=\s*d\.zotero_key)\b", re.IGNORECASE)
 
 
 def _kv_json_key_array(sql, param):
@@ -235,7 +240,8 @@ def _kv_decisions_reads_bounded(cursors, requested):
 
     返回 (票表读取事件数, 违规描述列表)。违规包括：票表 SELECT 未绑定任何
     请求域内键参数（全域扫描/未键定读取的形态证据）；一条语句读把请求键装在
-    一个 JSON 数组参数里，数组里出现请求域外的键同样算违规。
+    一个 JSON 数组参数里，数组里出现请求域外的键、或者语句没有按请求键连接
+    票表，同样算违规。
     """
     allowed = set(requested)
     count = 0
@@ -255,6 +261,9 @@ def _kv_decisions_reads_bounded(cursors, requested):
                 if isinstance(param, str) and param in allowed:
                     bound.append(param)
                 continue
+            if not _KV_JSON_JOIN_RE.search(sql):
+                violations.append(
+                    "票表的一条语句读没有按请求键连接票表: %r" % sql[:100])
             outside = [key for key in listed if key not in allowed]
             if outside:
                 violations.append(
