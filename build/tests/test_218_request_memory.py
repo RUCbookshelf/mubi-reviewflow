@@ -26,6 +26,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -199,6 +200,12 @@ class ResolvedPathTests(unittest.TestCase):
         self.assertIn(True, inside.values())
         self.assertIn(False, inside.values())
 
+    def test_is_within_resolves_an_existing_path_once_per_request(self):
+        with request_memory.remembering(), self.resolved_calls() as resolving:
+            for again in range(3):
+                self.assertTrue(security.is_within(self.tree.inside, self.tree.root))
+        self.assertEqual(resolving.call_count, 2)       # the folder and the root, once each
+
     def test_a_link_made_after_the_lookup_is_followed(self):
         """目录里多出一个指向外面的链接：之前查过它（那时它还不存在），之后要按新的算。"""
         target, link = self.tree.outside, self.tree.root / "link"
@@ -278,14 +285,18 @@ class TaskFileTests(unittest.TestCase):
         with request_memory.remembering(), counting:
             first = tasks_mod._read_task_json(self.task_dir)
             second = tasks_mod._read_task_json(self.task_dir)
-        self.assertEqual(first, {"display_name": "first"})
-        self.assertEqual(second, first)
-        self.assertIsNot(first, second)
-        first["display_name"] = "changed by the caller"
-        first["added"] = [1, 2]
+            self.assertEqual(first, {"display_name": "first"})
+            self.assertEqual(second, first)
+            self.assertIsNot(first, second)
+            first["display_name"] = "changed by the caller"     # what the first call was given
+            first["added"] = [1, 2]
+            second["added"] = [3, 4]                            # what the second call was given
+            again = tasks_mod._read_task_json(self.task_dir)
+        self.assertEqual(again, {"display_name": "first"})
+        self.assertIsNot(again, second)
+        self.assertEqual(opened, [self.path])
         with request_memory.remembering():
             self.assertEqual(tasks_mod._read_task_json(self.task_dir), {"display_name": "first"})
-        self.assertEqual(opened, [self.path])
 
     def test_nested_values_are_copies_too(self):
         self.write({"display_name": "n", "screeners": ["a", "b"]})
@@ -440,6 +451,19 @@ class OwnerTests(unittest.TestCase):
                                  ["owner_user_id"], 1)
         self.assertEqual(connecting.call_count, 2)
 
+    def test_the_same_task_in_another_store_is_another_fact(self):
+        """A task folder that was copied keeps its task number; the owner is read from each store's own rows."""
+        copy = self.base / "task-1-copy"
+        shutil.copytree(self.folder, copy)
+        other = copy / task_collaboration.DB_FILENAME
+        with closing(task_collaboration._connect(other)) as conn, conn:
+            conn.execute("UPDATE collaboration_task SET owner_user_id=9")
+        with request_memory.remembering(), self.opens() as connecting:
+            self.assertEqual(self.owner()["owner_user_id"], 1)
+            self.assertEqual(task_collaboration.get_owner(other, task_id="task-1")["owner_user_id"], 9)
+            self.assertEqual(self.owner()["owner_user_id"], 1)
+        self.assertEqual(connecting.call_count, 2)
+
     def test_writing_through_the_write_helper_invalidates(self):
         with request_memory.remembering():
             self.assertEqual(self.owner()["owner_user_id"], 1)
@@ -463,6 +487,14 @@ class OwnerTests(unittest.TestCase):
             with closing(task_collaboration._connect(self.store)) as conn, conn:
                 conn.execute("UPDATE collaboration_task SET owner_user_id=4")
             self.assertEqual(self.owner()["owner_user_id"], 4)
+
+    def test_an_owner_read_inside_the_write_is_read_again_after_it(self):
+        """The store was opened before the owner was read: the end of the write is what makes the read stale."""
+        with request_memory.remembering():
+            with task_collaboration._write(self.store) as conn:
+                self.assertEqual(self.owner()["owner_user_id"], 1)
+                conn.execute("UPDATE collaboration_task SET owner_user_id=3")
+            self.assertEqual(self.owner()["owner_user_id"], 3)
 
     def test_registering_the_owner_invalidates_even_when_it_fails(self):
         with request_memory.remembering():
@@ -712,6 +744,22 @@ class RequestMemoryRequestTests(unittest.TestCase):
         self.assertLess(once["task.json read"], every_time["task.json read"] // 3)
         self.assertLess(once["collaboration store opened"], every_time["collaboration store opened"] * 4 // 5)
         self.assertLessEqual(once["owner read"], 26, once)    # at most twice a request
+
+    def test_inside_a_request_the_tasks_root_is_resolved_by_the_containment_check_alone(self):
+        """The task lookup hands the tasks root over unresolved; resolving it there is what makes it once a request."""
+        real = pathlib.Path.resolve
+        plain = []
+
+        def resolving(self, *args, **kwargs):
+            if not kwargs.get("strict"):
+                plain.append(self)
+            return real(self, *args, **kwargs)
+
+        root = tasks_mod.tasks_root(main_mod.DATA_DIR)
+        with mock.patch.object(pathlib.Path, "resolve", resolving), request_memory.remembering():
+            _task_or_404(self.remembered)
+            _task_or_404(self.remembered)
+        self.assertNotIn(root, plain)
 
     def test_a_file_replaced_during_a_request_is_read_again(self):
         """The task description is looked at every time; a rename in the middle is noticed at once."""

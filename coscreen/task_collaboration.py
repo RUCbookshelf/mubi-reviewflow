@@ -250,7 +250,8 @@ def _write(path: Path) -> Iterator[sqlite3.Connection]:
                 conn.rollback()
                 raise
     finally:
-        request_memory.forget_store(path)     # 写完了：之后读到的才算数
+        # 写完了（或没写成）：这段里读到的东西不再算数，哪怕是在打开之后才读的。
+        request_memory.forget_store(path)
 
 
 def _management_statement_result(
@@ -782,48 +783,44 @@ def initialize_task_store(
     owner_username = _username(owner_username)
     path = shared_store_path(task_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with closing(_connect(path)) as conn:
-            conn.executescript(_SCHEMA)
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                # 新建库即写入回填完成标记：此后 grant_role 的新 reconciler 授权
-                # 一律显式默认关（语义见 _migrate_member_settings）。
-                _migrate_member_settings(conn)
-                row = conn.execute(
-                    "SELECT task_id, owner_user_id, owner_username, created_at "
-                    "FROM collaboration_task WHERE singleton=1"
-                ).fetchone()
-                if row is None:
-                    created_at = _now()
-                    conn.execute(
-                        "INSERT INTO collaboration_task"
-                        "(singleton,task_id,owner_user_id,owner_username,created_at) VALUES(1,?,?,?,?)",
-                        (task_id, owner_user_id, owner_username, created_at),
-                    )
-                    result = {
-                        "task_id": task_id,
-                        "owner_user_id": owner_user_id,
-                        "owner_username": owner_username,
-                        "created_at": created_at,
-                    }
-                else:
-                    if (
-                        row["task_id"] != task_id
-                        or int(row["owner_user_id"]) != owner_user_id
-                        or row["owner_username"] != owner_username
-                    ):
-                        raise ValueError("task collaboration store is already bound to another owner or task")
-                    result = dict(row)
-                    result["owner_user_id"] = int(result["owner_user_id"])
-                conn.commit()
-                return result
-            except Exception:
-                conn.rollback()
-                raise
-    finally:
-        # 属主刚登记上（或登记失败）：这次请求之前读到的属主不再算数。
-        request_memory.forget_store(path)
+    with closing(_connect(path)) as conn:
+        conn.executescript(_SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # 新建库即写入回填完成标记：此后 grant_role 的新 reconciler 授权
+            # 一律显式默认关（语义见 _migrate_member_settings）。
+            _migrate_member_settings(conn)
+            row = conn.execute(
+                "SELECT task_id, owner_user_id, owner_username, created_at "
+                "FROM collaboration_task WHERE singleton=1"
+            ).fetchone()
+            if row is None:
+                created_at = _now()
+                conn.execute(
+                    "INSERT INTO collaboration_task"
+                    "(singleton,task_id,owner_user_id,owner_username,created_at) VALUES(1,?,?,?,?)",
+                    (task_id, owner_user_id, owner_username, created_at),
+                )
+                result = {
+                    "task_id": task_id,
+                    "owner_user_id": owner_user_id,
+                    "owner_username": owner_username,
+                    "created_at": created_at,
+                }
+            else:
+                if (
+                    row["task_id"] != task_id
+                    or int(row["owner_user_id"]) != owner_user_id
+                    or row["owner_username"] != owner_username
+                ):
+                    raise ValueError("task collaboration store is already bound to another owner or task")
+                result = dict(row)
+                result["owner_user_id"] = int(result["owner_user_id"])
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def _owner(
