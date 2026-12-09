@@ -732,6 +732,49 @@ class RememberedTeamStateTests(_TeamTask):
             self._domains()
             self.assertEqual(counted.call_count, 2)      # 所以下一次读取整个重算
 
+    def test_opening_the_article_list_declares_its_catalogue_sync(self):
+        from custom_backend import shared_corpus
+
+        seen = []
+
+        def syncing(*args, **kwargs):
+            span = task_writes.current()
+            seen.append(None if span is None else span.task_id)
+
+        full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
+        with full as counted, mock.patch.object(shared_corpus, "sync_shared_articles", syncing):
+            self._domains()
+            self.assertEqual(counted.call_count, 1)
+            opened = self.client.get(f"/api/tasks/{self.task_id}/articles", headers=self._auth("tsqb"))
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertEqual(seen, [self.task_id])       # 同步成员库的那一段声明在这个任务上
+            self._domains()
+            self.assertEqual(counted.call_count, 2)      # 所以下一次读取整个重算
+
+    def test_opening_the_trace_settings_declares_its_default_write(self):
+        from custom_backend import research_trace_api
+
+        seen = []
+        reading_state = research_trace_api._read_state
+
+        def reading(*args, **kwargs):
+            if kwargs.get("initialize_default"):          # 只有会写入默认设置的那一次
+                span = task_writes.current()
+                seen.append(None if span is None else span.task_id)
+            return reading_state(*args, **kwargs)
+
+        full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
+        with full as counted, mock.patch.object(research_trace_api, "_read_state", reading):
+            self._domains()
+            self.assertEqual(counted.call_count, 1)
+            opened = self.client.get(f"/api/tasks/{self.task_id}/trace/settings",
+                                     headers=self._auth("tsqowner"))
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertTrue(seen, "这一页读了转写设置")
+            self.assertEqual(set(seen), {self.task_id})  # 写入默认设置的那一段声明在这个任务上
+            self._domains()
+            self.assertEqual(counted.call_count, 2)      # 所以下一次读取整个重算
+
     def test_the_saved_record_is_the_only_one_read_again(self):
         keyed_reads = importlib.import_module("custom_backend.team_keyed_reads")
         reads = []

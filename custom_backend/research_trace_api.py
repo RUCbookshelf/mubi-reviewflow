@@ -32,6 +32,7 @@ from coscreen.research_trace_export import (
     research_operations,
     validate_import_package,
 )
+from custom_backend import task_writes
 from custom_backend.report_evidence_api import compact_legacy_trace_events
 
 
@@ -1135,8 +1136,11 @@ def register_research_trace_routes(
     @app.get("/api/tasks/{task_id}/trace/settings")
     def get_settings(task_id: str, user: dict = Depends(require_user)):
         info, actor_id, paths = context(task_id, user, "trace:read")
-        for path in paths.values():
-            _read_state(path, str(info.task_id), actor_id, initialize_default=True)
+        # 第一次打开时写入默认的转写设置：这是一次写入。声明出来
+        # （custom_backend.task_writes），按写入失效的记住结果才知道。
+        with task_writes.writing(info.task_id):
+            for path in paths.values():
+                _read_state(path, str(info.task_id), actor_id, initialize_default=True)
         return _settings_payload(info, actor_id, paths)
 
     @app.put("/api/tasks/{task_id}/trace/settings", dependencies=[Depends(_body_within_limit)])

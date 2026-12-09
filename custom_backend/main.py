@@ -4868,11 +4868,14 @@ def list_articles(
                 from custom_backend.shared_corpus import (ReservedScreenerCollisionError,
                                                           sync_shared_articles)
                 try:
-                    sync_shared_articles(
-                        info.dir, owner_username=owner["owner_username"],
-                        member_username=user["username"],
-                        initialize_member=lambda: _screener_db(info, user["username"]),
-                    )
+                    # 同步会往这个成员的库里写属主的文献目录：这是一次写入。声明出来
+                    # （custom_backend.task_writes），按写入失效的记住结果才知道。
+                    with task_writes.writing(info.task_id):
+                        sync_shared_articles(
+                            info.dir, owner_username=owner["owner_username"],
+                            member_username=user["username"],
+                            initialize_member=lambda: _screener_db(info, user["username"]),
+                        )
                 except ReservedScreenerCollisionError:
                     # r6 #29：升级前已存在的撞名授权成员收敛为 409 撞名改名指引
                     # （修复前裸 ValueError -> 500）。
