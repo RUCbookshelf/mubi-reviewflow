@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from contextlib import closing
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
-from coscreen import config, task_collaboration, tasks
+from coscreen import config, runtime_switches, task_collaboration, tasks
 from custom_backend.fulltext_retrieval import not_retrieved_keys, not_retrieved_keys_on
 
 logger = logging.getLogger(__name__)
@@ -218,6 +220,50 @@ def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path, *
 _QUEUE_STAGES = ("screen", "fulltext", "coding")
 
 
+@dataclass(frozen=True)
+class _Domains:
+    """一次算出来的全队工作域（都记成集合），连同算它时这个任务的流水和几样任务级的输入。"""
+
+    domain: tuple[str, ...]               # 属主目录里此刻计入的文献，按目录序
+    screen: frozenset[str]                # 初筛：成员现在可以处理的报告
+    fulltext: frozenset[str]              # 复筛：成员现在可以处理的报告
+    coding: frozenset[str]                # 编码：成员现在可以处理的报告
+    completed: frozenset[str]             # 复筛：全队已完成的报告
+    not_retrieved: frozenset[str]         # 复筛：全文未获取、不然会在工作域里的报告
+    allowed: dict[str, frozenset[str]]    # 各阶段允许的来源（算它的时候的设置）
+    done: int = 0                         # 算它（或上次更新它）时，这个任务已结束的写入次数
+    outside: int = 0                      # 那时不在任何任务路径上的写入次数
+    log: int = 0                          # 那时这个任务的写入流水的编号
+    fingerprint: tuple = ()               # 算它时任务级的几样输入（见 _task_fingerprint）
+    built: float = 0.0                    # 整个算出来那一刻（_now）；更新几条不改它
+
+    def answer(self) -> dict[str, dict]:
+        """与一次一次算出来的那份同形；每次给新的一份。"""
+        return {
+            "screen": {"keys": [key for key in self.domain if key in self.screen],
+                       "completed": set()},
+            "fulltext": {"keys": [key for key in self.domain if key in self.fulltext],
+                         "completed": set(self.completed),
+                         "not_retrieved": [key for key in self.domain
+                                           if key in self.not_retrieved]},
+            "coding": {"keys": [key for key in self.domain if key in self.coding],
+                       "completed": set()},
+        }
+
+
+#: 记住的全队工作域 {任务: _Domains}。读写都在那个任务的锁里进行。
+_DOMAINS: dict[str, _Domains] = {}
+_DOMAINS_LIMIT = 32
+
+#: 记住的结果最多用这么久，到时间整个重算一遍。写入流水管得住本进程里的写入；
+#: 管不住的是没经过它的改动（比如服务器开着的时候别的进程直接改了库）。
+REMEMBERED_FOR_SECONDS = 600.0
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
 def queue_stage_domains(runtime, task_id: str, user: dict) -> dict[str, dict] | None:
     """团队任务三个阶段的全队工作域（与 ``GET /work-queue/{stage}`` 同规则）。
 
@@ -234,9 +280,48 @@ def queue_stage_domains(runtime, task_id: str, user: dict) -> dict[str, dict] | 
     文取属主库路径，不懒建成员库、不同步成员目录（团队进度是纯读端点）。
     按键通道不可用（typed 团队读错误、协作库锁忙等）时返回 ``None``，调用方
     保留按成员库计数的既有读数，不因此让进度读取失败。
+
+    开关 ``TEAM_STATE_REMEMBERED`` 打开时，算出来的全队工作域记住（流水见
+    ``custom_backend.task_writes``）：这个任务之后没有写入就直接再用；只有
+    保存条目决定的写入时，只把这些条目重算一遍；别的写入之后整个重算。
     """
     from fastapi import HTTPException
 
+    try:
+        info = runtime.task_lookup(task_id)
+        task_id = info.task_id
+        with runtime.lock(task_id):
+            ctx = runtime.readonly_context(task_id, user)
+            state = None
+            if runtime_switches.TEAM_STATE_REMEMBERED:
+                from custom_backend import task_writes
+
+                state = task_writes.state_of(task_id)
+                remembered = _remembered_domains(runtime, info, task_id, user, ctx, state)
+                if remembered is not None:
+                    return remembered
+            counted = _count_domains(runtime, info, task_id, user, ctx, state)
+            if state is not None:
+                _remember_domains(task_id, counted)
+                own = task_writes.current()
+                if own is not None and own.task_id == task_id and own.change:
+                    task_writes.mark_applied(own)    # 刚才算的这一遍已经含它
+            return counted.answer()
+    except task_collaboration.CollaborationStoreCorruptError:
+        raise  # 永久损坏交全局处理器（desktop 409 修库指引 / server 503）
+    except (HTTPException, sqlite3.Error, OSError, RuntimeError) as exc:
+        logger.warning("queue-scoped progress unavailable for task %s: %s", task_id, exc)
+        return None
+
+
+def _cleared(view, keys) -> frozenset[str]:
+    return frozenset(key for key in keys
+                     if key not in view.issues and key in view.chain
+                     and view.chain[key].cleared is True)
+
+
+def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> _Domains:
+    """把全队工作域整个算一遍。``state`` 是开始算之前这个任务的流水（记住结果时才给）。"""
     from coscreen import review_corrections as corrections
     from coscreen import review_workflow as workflow_store
     from coscreen.team_flow_types import TeamOperation
@@ -248,67 +333,210 @@ def queue_stage_domains(runtime, task_id: str, user: dict) -> dict[str, dict] | 
     )
 
     try:
-        info = runtime.task_lookup(task_id)
-        task_id = info.task_id
-        with runtime.lock(task_id):
-            ctx = runtime.readonly_context(task_id, user)
-            try:
-                archived = corrections.archived_report_keys_for(ctx.owner_db)
-            except corrections.ArchiveUnavailable as exc:
-                raise runtime._screener_library_503() from exc
-            domain = tuple(
-                str(row["zotero_key"]) for row in runtime.article_rows(ctx.owner_db, compact=True)
-                if row.get("is_duplicate_of") is None
-                and str(row["zotero_key"]) not in archived)
-            settings, sources = workflow_store.settings_and_sources(ctx.owner_db)
-            allowed = {stage: set(runtime._allowed_source_ids(settings["stages"][stage], sources))
-                       for stage in _QUEUE_STAGES}
-            links = workflow_store.source_links(ctx.owner_db)
-            domains = {stage: {"keys": [], "completed": set()} for stage in _QUEUE_STAGES}
-            if not domain:
-                return domains
-            operation = TeamOperation(name="work_items_read", stage="fulltext")
-            with protected_keyed_read_scope(runtime, info, dict(user),
-                                            operation=operation, item_keys=domain) as scope:
-                canonical = set(scope.canonical_keys())
-                fulltext_chain = team_chain_view(scope, "stage2", item_keys=domain)
-                coding_chain = team_chain_view(scope, "coding", item_keys=domain)
-                stage2_view = team_stage_view(scope, "stage2", item_keys=domain)
-                completed = (set(stage2_view.completion)
-                             | set(adjudicated_history_keys_on(
-                                 scope.collab_connection(), task_id=task_id,
-                                 stage="fulltext")))
+        archived = corrections.archived_report_keys_for(ctx.owner_db)
+    except corrections.ArchiveUnavailable as exc:
+        raise runtime._screener_library_503() from exc
+    domain = tuple(
+        str(row["zotero_key"]) for row in runtime.article_rows(ctx.owner_db, compact=True)
+        if row.get("is_duplicate_of") is None
+        and str(row["zotero_key"]) not in archived)
+    settings, sources = workflow_store.settings_and_sources(ctx.owner_db)
+    allowed = {stage: frozenset(runtime._allowed_source_ids(settings["stages"][stage], sources))
+               for stage in _QUEUE_STAGES}
+    counted = _Domains(
+        domain=domain, screen=frozenset(), fulltext=frozenset(), coding=frozenset(),
+        completed=frozenset(), not_retrieved=frozenset(), allowed=allowed,
+        done=state.done if state is not None else 0,
+        outside=state.outside if state is not None else 0,
+        log=state.log if state is not None else 0,
+        fingerprint=_task_fingerprint(info, task_id, ctx) if state is not None else (),
+        built=_now())
+    if not domain:
+        return counted
+    operation = TeamOperation(name="work_items_read", stage="fulltext")
+    with protected_keyed_read_scope(runtime, info, dict(user),
+                                    operation=operation, item_keys=domain) as scope:
+        canonical = set(scope.canonical_keys())
+        fulltext_chain = team_chain_view(scope, "stage2", item_keys=domain)
+        coding_chain = team_chain_view(scope, "coding", item_keys=domain)
+        stage2_view = team_stage_view(scope, "stage2", item_keys=domain)
+        completed = (set(stage2_view.completion)
+                     | set(adjudicated_history_keys_on(
+                         scope.collab_connection(), task_id=task_id,
+                         stage="fulltext")))
 
-            def cleared(view) -> list[str]:
-                return [key for key in domain
-                        if key not in view.issues
-                        and key in view.chain
-                        and view.chain[key].cleared is True]
+    # 全文记为未获取的报告没有全文可判：同时离开复筛的工作域与已完成集
+    # （总数与已完成一起缩小，不出现「剩余 N 而队列为空」），另记一份供
+    # 界面显示「未获取 N」。记录改动后下一次读取自动重算。
+    unacquired = (not_retrieved_keys(ctx.owner_db, domain)
+                  if ctx.owner_db.is_file() else set())
+    fulltext_cleared = _cleared(fulltext_chain, domain)
+    links = workflow_store.source_links(ctx.owner_db)
 
-            # 全文记为未获取的报告没有全文可判：同时离开复筛的工作域与已完成集
-            # （总数与已完成一起缩小，不出现「剩余 N 而队列为空」），另记一份供
-            # 界面显示「未获取 N」。记录改动后下一次读取自动重算。
-            unacquired = (not_retrieved_keys(ctx.owner_db, domain)
-                          if ctx.owner_db.is_file() else set())
-            fulltext_cleared = cleared(fulltext_chain)
-            pools = {"screen": [key for key in domain if key in canonical],
-                     "fulltext": [key for key in fulltext_cleared if key not in unacquired],
-                     "coding": cleared(coding_chain)}
-            for stage, keys in pools.items():
-                domains[stage]["keys"] = [
-                    key for key in keys
-                    if set(links.get(key) or {workflow_store.UNASSIGNED}) & allowed[stage]]
-            domains["fulltext"]["completed"] = {key for key in completed
-                                                if key not in unacquired}
-            domains["fulltext"]["not_retrieved"] = [
-                key for key in fulltext_cleared if key in unacquired
-                and set(links.get(key) or {workflow_store.UNASSIGNED}) & allowed["fulltext"]]
-            return domains
-    except task_collaboration.CollaborationStoreCorruptError:
-        raise  # 永久损坏交全局处理器（desktop 409 修库指引 / server 503）
-    except (HTTPException, sqlite3.Error, OSError, RuntimeError) as exc:
-        logger.warning("queue-scoped progress unavailable for task %s: %s", task_id, exc)
+    def within_policy(stage: str, keys) -> frozenset[str]:
+        return frozenset(
+            key for key in keys
+            if set(links.get(key) or {workflow_store.UNASSIGNED}) & allowed[stage])
+
+    return replace(
+        counted,
+        screen=within_policy("screen", (key for key in domain if key in canonical)),
+        fulltext=within_policy("fulltext",
+                               (key for key in fulltext_cleared if key not in unacquired)),
+        completed=frozenset(key for key in completed if key not in unacquired),
+        not_retrieved=within_policy(
+            "fulltext", (key for key in fulltext_cleared if key in unacquired)),
+        coding=within_policy("coding", _cleared(coding_chain, domain)),
+    )
+
+
+def _task_fingerprint(info, task_id: str, ctx) -> tuple:
+    """任务级的几样输入：工作流设置、来源的启用情况、文献目录版本、未结的标题复核、名册。
+
+    保存一个条目的决定不会动它们（动它们的是别的写请求）。只更新被改的条目
+    之前先对一次，对不上就整个重算。
+    """
+    from coscreen import review_workflow as workflow_store
+
+    settings: tuple = ()
+    sources: tuple = ()
+    reviews: tuple = ()
+    if ctx.owner_db.is_file():
+        with closing(workflow_store.connect(ctx.owner_db, read_only=True)) as conn:
+            if workflow_store.has_table(conn, "workflow_state"):
+                row = conn.execute("SELECT * FROM workflow_state WHERE singleton=1").fetchone()
+                if row is not None:
+                    names = set(row.keys())
+                    settings = (row["version"] if "version" in names else None,
+                                row["catalog_revision"] if "catalog_revision" in names else None)
+            if workflow_store.has_table(conn, "workflow_sources"):
+                sources = tuple(tuple(row) for row in conn.execute(
+                    "SELECT id, active FROM workflow_sources ORDER BY created_at,id"))
+            if (workflow_store.has_table(conn, "title_duplicate_members")
+                    and workflow_store.has_table(conn, "title_duplicate_reviews")):
+                reviews = tuple(sorted(
+                    f"{row[0]}\x00{row[1]}" for row in conn.execute(
+                        "SELECT m.review_id, m.zotero_key FROM title_duplicate_members m "
+                        "JOIN title_duplicate_reviews r ON r.review_id=m.review_id "
+                        "WHERE m.imported_in_batch=1 AND r.status IN ('pending','undecided')")))
+    roster = task_collaboration.active_screening_roster(
+        task_collaboration.shared_store_path(info.dir), task_id=task_id) or []
+    return (settings, sources, reviews, tuple(sorted(
+        (entry.get("user_id"), str(entry.get("role")),
+         bool(entry.get("required_screener")), bool(entry.get("conflict")))
+        for entry in roster)))
+
+
+def _remember_domains(task_id: str, counted: _Domains) -> None:
+    """把算好的全队工作域连同它带的流水记下来。"""
+    if task_id not in _DOMAINS and len(_DOMAINS) >= _DOMAINS_LIMIT:
+        del _DOMAINS[next(iter(_DOMAINS))]       # 记得最久的先忘，用到时再算一遍
+    _DOMAINS[task_id] = counted
+
+
+def _remembered_domains(runtime, info, task_id: str, user: dict, ctx, state) -> dict[str, dict] | None:
+    """记住的全队工作域：能用就给一份；只差几次保存就更新；该整个重算时返回 None。"""
+    from custom_backend import task_writes
+
+    remembered = _DOMAINS.get(task_id)
+    if (remembered is None or state.log != remembered.log
+            or state.outside != remembered.outside):
         return None
+    if _now() - remembered.built > REMEMBERED_FOR_SECONDS:
+        return None    # 记得太久了：没经过流水的改动也该被看到，整个重算一遍
+    own = task_writes.current()
+    own_here = own is not None and own.task_id == task_id and not own.untouched
+    if own_here and (own.change is None or not own.change[0]):
+        return None        # 这次请求写了什么说不清，或者还没保存过条目
+    writing = set(state.active)
+    if own is not None and own.task_id == task_id:
+        writing.discard(own.serial)
+    if writing:
+        return None        # 还有别的写入在进行：说不清它写完了没有
+    changes: list[tuple[str, str]] = []
+    if state.done > remembered.done:
+        if remembered.done + 1 < state.kept_from:
+            return None    # 中间的记录已经不在了
+        for item in state.finished:
+            if item.index <= remembered.done or item.applied:
+                continue
+            if item.change is None or not item.change[0]:
+                return None        # 不是一次保存：整个重算
+            changes.append(item.change)
+    if own_here and not own.applied:
+        changes.append(own.change)
+    # 任务级的几样输入每次都对一遍（几个小查询）：文献目录、标题复核、设置、
+    # 来源、名册里任何一样变了，就算不出自写请求也重算。
+    if _task_fingerprint(info, task_id, ctx) != remembered.fingerprint:
+        return None
+    if not changes:
+        return remembered.answer()
+    try:
+        updated = _updated_domains(runtime, info, task_id, user, ctx, remembered, changes)
+    except Exception as exc:  # noqa: BLE001 —— 更新不了就整个重算；重算也失败照旧报错
+        logger.warning("remembered team state cannot be updated for task %s: %r", task_id, exc)
+        return None
+    updated = replace(updated, done=state.done, outside=state.outside)
+    _remember_domains(task_id, updated)
+    if own_here:
+        task_writes.mark_applied(own)
+    return updated.answer()
+
+
+def _updated_domains(runtime, info, task_id: str, user: dict, ctx,
+                     remembered: _Domains, changes: list[tuple[str, str]]) -> _Domains:
+    """这些保存各改了一个条目：只把这些条目重算一遍，其余照记住的。"""
+    from coscreen import review_workflow as workflow_store
+    from coscreen.team_flow_types import TeamOperation
+    from coscreen.team_history_guard import adjudicated_history_keys_on
+    from custom_backend.team_keyed_reads import protected_keyed_read_scope
+    from custom_backend.team_screening_runtime import (
+        team_chain_view,
+        team_stage_view,
+    )
+
+    keys = tuple(key for key in dict.fromkeys(key for _stage, key in changes)
+                 if key in remembered.domain)
+    if not keys:
+        return remembered
+    operation = TeamOperation(name="work_items_read", stage="fulltext")
+    with protected_keyed_read_scope(runtime, info, dict(user),
+                                    operation=operation, item_keys=keys) as scope:
+        fulltext_chain = team_chain_view(scope, "stage2", item_keys=keys)
+        coding_chain = team_chain_view(scope, "coding", item_keys=keys)
+        stage2_view = team_stage_view(scope, "stage2", item_keys=keys)
+        completed = (set(stage2_view.completion)
+                     | set(adjudicated_history_keys_on(
+                         scope.collab_connection(), task_id=task_id,
+                         stage="fulltext")))
+    unacquired = (not_retrieved_keys(ctx.owner_db, keys)
+                  if ctx.owner_db.is_file() else set())
+    links = workflow_store.source_links_for_keys(ctx.owner_db, keys)
+
+    def in_policy(stage: str, key: str) -> bool:
+        return bool(set(links.get(key) or {workflow_store.UNASSIGNED})
+                    & remembered.allowed[stage])
+
+    fulltext_cleared = _cleared(fulltext_chain, keys)
+    coding_cleared = _cleared(coding_chain, keys)
+    fulltext, not_retrieved, completed_now, coding = (
+        set(remembered.fulltext), set(remembered.not_retrieved),
+        set(remembered.completed), set(remembered.coding))
+    for key in keys:
+        reaches_fulltext = key in fulltext_cleared and in_policy("fulltext", key)
+        fulltext.discard(key)
+        not_retrieved.discard(key)
+        completed_now.discard(key)
+        coding.discard(key)
+        if reaches_fulltext:
+            (not_retrieved if key in unacquired else fulltext).add(key)
+        if key in completed and key not in unacquired:
+            completed_now.add(key)
+        if key in coding_cleared and in_policy("coding", key):
+            coding.add(key)
+    return replace(remembered, fulltext=frozenset(fulltext),
+                   not_retrieved=frozenset(not_retrieved),
+                   completed=frozenset(completed_now), coding=frozenset(coding))
 
 
 def work_roles(store: Path, task_id: str, user_id: int) -> tuple[bool, bool]:

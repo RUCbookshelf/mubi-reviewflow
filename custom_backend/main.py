@@ -144,6 +144,7 @@ from coscreen.security import sanitize_component
 
 from custom_backend import auth
 from custom_backend import pilot_screening_api
+from custom_backend import task_writes
 from custom_backend.events import BUS, notify_tasks_changed
 from custom_backend.update_check import check_latest_release, current_version
 from custom_backend.source_provenance import source_articles
@@ -280,6 +281,10 @@ class TaskLockMiddleware:
 
     _PATH_RE = re.compile(r"^/api/tasks/([^/]+)")
     _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    #: 不在任何任务路径上、也不写任何任务数据的写路由（只是取一张事件流的票）。
+    #: 其余不在任务路径上的写请求都让所有任务记住的结果作废
+    #: （custom_backend.task_writes）；这几条每次打开页面都会发，不必算写入。
+    _NO_TASK_DATA_ROUTES = frozenset({"/api/events/ticket"})
     #: DELETE 置 deleting 标记后等待在途**读**请求排空的上限秒数（评审二轮：
     #: 读请求持有 SQLite 文件句柄，不排空就在 Windows 上触发 shutil.move 的
     #: copytree+rmtree 回退——半删原目录 + .trash 全量副本 + 500）。
@@ -555,6 +560,21 @@ class TaskLockMiddleware:
         return task_id
 
     async def __call__(self, scope, receive, send):  # noqa: ANN001
+        if scope["type"] != "http" or scope.get("method") not in self._WRITE_METHODS:
+            await self._with_task_lock(scope, receive, send, None)
+            return
+        # 写请求在流水上记一笔（custom_backend.task_writes）：记住的结果——比如团队
+        # 任务的全队工作域——据此知道这个任务写过了、该重算了。请求走到处理代码
+        # 之前先绑到任务上；不在任何任务路径上的写请求让所有任务的结果作废。
+        span = task_writes.begin()
+        token = task_writes.hold(span)
+        try:
+            await self._with_task_lock(scope, receive, send, span)
+        finally:
+            task_writes.release(token)
+            task_writes.end(span)
+
+    async def _with_task_lock(self, scope, receive, send, span):  # noqa: ANN001
         if scope["type"] != "http" or scope.get("method") == "OPTIONS":
             await self.app(scope, receive, send)
             return
@@ -564,6 +584,8 @@ class TaskLockMiddleware:
             return
         match = self._PATH_RE.match(scope.get("path", ""))
         if not match:
+            if span is not None and scope.get("path") not in self._NO_TASK_DATA_ROUTES:
+                task_writes.outside(span)
             await self.app(scope, receive, send)
             return
         # U5-P4：先做凭据存在性+有效性检查，未认证请求不触碰任务锁。
@@ -691,6 +713,8 @@ class TaskLockMiddleware:
         if early_response is not None:
             await self._busy_response(scope, early_response)(scope, receive, send)
             return
+        if span is not None and canonical is not None:
+            task_writes.bind(span, canonical)
         try:
             await self.app(scope, receive, send)
         finally:
@@ -4238,7 +4262,22 @@ def _member_mutate_notified(runtime, info, user, *, op_name: str, stage: str,
         _notify_team_workflow_changed(info, user, stage=stage, item_keys=(key,),
                                       change_kind=change_kind,
                                       reason=reason or op_name)
+        if op_name == "member_vote":
+            if _sealed_only(envelope.get("seals"), key):
+                # 这次写入只保存了这个条目的决定（连同它自己的封存）：记住的全队
+                # 工作域只需更新这一条。别的写入说不清改了什么，留给整个重算。
+                task_writes.note_saved(stage, key)
+            else:
+                task_writes.note_unknown()
+    elif op_name == "member_vote":
+        task_writes.note_untouched()       # 重放已有的回执：这次什么也没写
     return payload, dict(headers) if isinstance(headers, dict) else {}
+
+
+def _sealed_only(seals, key: str) -> bool:
+    """这次写入追加的封存记录都是关于 ``key`` 的（没有追加也是）。"""
+    return all(isinstance(item, dict) and item.get("item_key") == key
+               for item in (seals or ()))
 
 
 @app.get("/api/tasks/{task_id}/team-progress")

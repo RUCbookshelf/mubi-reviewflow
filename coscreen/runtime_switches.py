@@ -32,3 +32,7 @@ SEAL_LAYOUT_CHECK_ONCE = _switch("SEAL_LAYOUT_CHECK_ONCE")
 #: 读取计划里键多时把封存记录按阶段整段读出来再查表，不再逐个按键读
 #: （custom_backend.team_keyed_inputs._read_collab_seals、_scan_holder_seals）。
 SEAL_READS_IN_BULK = _switch("SEAL_READS_IN_BULK")
+#: 团队任务的全队工作域算一次记住，这个任务写过了再重算；保存一个条目只更新
+#: 这一条（custom_backend.team_progress.queue_stage_domains，写入的流水在
+#: custom_backend.task_writes）。
+TEAM_STATE_REMEMBERED = _switch("TEAM_STATE_REMEMBERED")
