@@ -40,6 +40,7 @@ from coscreen.screening_arbitration import (
     ScreenerLibraryUnavailableError,
     decision_arbitration_rows,
 )
+from custom_backend import task_writes
 
 logger = logging.getLogger(__name__)
 
@@ -169,12 +170,15 @@ def register_arbitration_session_routes(
                 fulltext_db=info.dir / f"{tasks_mod.slugify_screener(user['username'])}.db",
                 sealed_items=sealed)
             if team is not None:
-                payload["workflow"] = seal_archived_items(
-                    team["runtime_getter"](info), info, user, stage=stage, store=store,
-                    sealed=sealed, db_files=info.db_files,
-                    decided=session_mod.decided_items(
-                        store, task_id=info.task_id, stage=stage,
-                        arbitrator_id=user["user_id"]))
+                # 补签会往团队流程里写封存记录：这是一次写入。声明出来，记住的
+                # 全队工作域（custom_backend.team_progress）才知道该重算。
+                with task_writes.writing(info.task_id):
+                    payload["workflow"] = seal_archived_items(
+                        team["runtime_getter"](info), info, user, stage=stage, store=store,
+                        sealed=sealed, db_files=info.db_files,
+                        decided=session_mod.decided_items(
+                            store, task_id=info.task_id, stage=stage,
+                            arbitrator_id=user["user_id"]))
                 _mark_finalized(payload,
                                 set(sealed) | set(payload["workflow"]["sealed"]))
         except HTTPException:
