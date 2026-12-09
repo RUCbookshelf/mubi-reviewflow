@@ -45,7 +45,7 @@
   并仅清理自己。票行缺 ledger 行＝row_missing fail-closed，无默认
   revision 1，不把不可读当缺票。
 
-本模块仅依赖标准库，不 import coscreen.db（避免环）；db.py 的
+本模块除开关外仅依赖标准库，不 import coscreen.db（避免环）；db.py 的
 init_db/_connect 挂点与 S2 bootstrap（owner-only）是仅有的安装触达路径；
 TSR/readonly 等只读面禁止调用 install。每连接完整验证为 O(ledger 总行数
 含墓碑)（守恒裁定明示成本，正确性优先）。
@@ -748,17 +748,125 @@ def _vote_row_keys_on(
         cursor.close()
 
 
+# ---------------------------------------------------------------------------
+# 一条语句读一批键（开关 VOTES_IN_ONE_STATEMENT，见 coscreen.runtime_switches）。
+# 这两行 import 放在本节而不放在文件头：上面的语句按行号登记在
+# build/scripts/scan_dynamic_sql.whitelist，文件头多一行，登记就得跟着挪。
+# ---------------------------------------------------------------------------
+import json  # noqa: E402
+
+from coscreen import runtime_switches  # noqa: E402
+
+
+def _vote_rows_of(table: str) -> str:
+    """一条语句读一批请求键的票面：请求键作为一个 JSON 数组参数传进去。
+
+    列清单与 :func:`_vote_row_keys_on` 相同，另带一列请求键（``request_key``）。
+    ``CROSS JOIN`` 把 json_each 固定在外层：每个请求键按主键取行，读的行数只
+    和请求键数有关。
+    """
+    return (
+        "SELECT requested.value AS request_key,"
+        " typeof(d.zotero_key) AS key_type,"
+        " CAST(d.zotero_key AS BLOB) AS key_bytes,"
+        " typeof(d.decision) AS decision_type,"
+        " CAST(d.decision AS BLOB) AS decision_bytes,"
+        " typeof(d.exclusion_reason) AS exclusion_type,"
+        " CAST(d.exclusion_reason AS BLOB) AS exclusion_bytes,"
+        " typeof(d.notes) AS notes_type,"
+        " CAST(d.notes AS BLOB) AS notes_bytes,"
+        " typeof(d.tags) AS tags_type,"
+        " CAST(d.tags AS BLOB) AS tags_bytes,"
+        " typeof(d.screened_at) AS screened_type,"
+        " CAST(d.screened_at AS BLOB) AS screened_bytes,"
+        " typeof(d.updated_at) AS updated_type,"
+        " CAST(d.updated_at AS BLOB) AS updated_bytes,"
+        " r.revision AS revision "
+        f"FROM json_each(?) requested CROSS JOIN {table} d "
+        "ON d.zotero_key = requested.value "
+        "LEFT JOIN team_vote_revisions r "
+        "ON r.stage=? AND r.item_key=d.zotero_key"
+    )
+
+
+#: 两个阶段各自的读票语句（表名取自固定映射里的字面量；请求键与阶段都是参数）。
+_VOTE_ROWS_OF = {stage: _vote_rows_of(table) for stage, table in _STAGE_TABLES.items()}
+
+
+def _vote_rows_on(
+    conn: sqlite3.Connection, stage: str, keys: tuple[str, ...],
+) -> list[sqlite3.Row]:
+    """一条语句取回一批请求键的票面+revision（请求键作为一个 JSON 数组参数）。
+
+    自建 Cursor 完整物化（fetchall）并确定性关闭；只取请求键的行。同一键在
+    票表里出现多行时（没有主键约束的坏库）这些行相邻返回，先后与逐键读相同。
+    """
+    cursor = conn.execute(_VOTE_ROWS_OF[stage], (json.dumps(keys), stage))
+    try:
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+
+
+def _keyed_vote_row(raw: sqlite3.Row, key: str) -> dict | KeyedVoteIssue:
+    """一条取回的票面行归入 rows 行或该键的 issue（两种读法共用）。
+
+    判定顺序：缺 revision 行 → row_missing；revision 非法 → unreadable；
+    票面文本存储类型非法或解码失败 → unreadable。
+    """
+    revision = raw["revision"]
+    if revision is None:
+        return KeyedVoteIssue("row_missing", "票行缺对应 ledger 行")
+    if not isinstance(revision, int) or isinstance(revision, bool) \
+            or revision < 1:
+        return KeyedVoteIssue("unreadable", f"revision 非法: {revision!r}")
+    try:
+        row_key = _decode_vote_text(
+            raw["key_type"], raw["key_bytes"], "zotero_key")
+        if row_key != key:
+            raise ValueError("zotero_key 解码后与请求键不一致")
+        decision = _decode_vote_text(
+            raw["decision_type"], raw["decision_bytes"], "decision")
+        exclusion_reason = _decode_vote_text(
+            raw["exclusion_type"], raw["exclusion_bytes"], "exclusion_reason")
+        notes = _decode_vote_text(
+            raw["notes_type"], raw["notes_bytes"], "notes")
+        tags = _decode_vote_text(
+            raw["tags_type"], raw["tags_bytes"], "tags")
+        screened_at = _decode_vote_text(
+            raw["screened_type"], raw["screened_bytes"], "screened_at")
+        updated_at = _decode_vote_text(
+            raw["updated_type"], raw["updated_bytes"], "updated_at")
+    except ValueError as exc:
+        return KeyedVoteIssue("unreadable", str(exc))
+    return {
+        "zotero_key": row_key,
+        "decision": decision,
+        "exclusion_reason": exclusion_reason or "",
+        "notes": notes or "",
+        "tags": tags or "",
+        "screened_at": screened_at,
+        "updated_at": updated_at,
+        "revision": int(revision),
+    }
+
+
 def vote_snapshot_keys_on(
     conn: sqlite3.Connection, stage: str,
     item_keys: Iterable[str],
 ) -> KeyedVoteSnapshot:
-    """按键票面窄读：一次全局守恒校验 + 逐请求主键读票面与 revision。
+    """按键票面窄读：一次全局守恒校验 + 只取请求键的票面与 revision。
 
     每次调用恰好执行一次 :func:`_state_checked`（结构/meta/counter/触发器/
     守恒；借用调用方活动事务，``_read_snapshot`` 在已有事务内不
-    BEGIN/ROLLBACK），随后仅按请求主键逐键取票（``WHERE d.zotero_key=?``，
-    不读任何未请求键）。不逐键重复全局校验、不建跨调用隐藏验证缓存、不调用
-    强 library_id/revisions/vote_snapshot。
+    BEGIN/ROLLBACK），随后只取请求键的行：不读任何未请求键、不逐键重复全局
+    校验、不建跨调用隐藏验证缓存、不调用强 library_id/revisions/vote_snapshot。
+
+    取票用几条语句由开关 ``VOTES_IN_ONE_STATEMENT`` 决定（见
+    coscreen.runtime_switches）：开启时请求键作为一个 JSON 数组参数、一条
+    语句取回；关闭时每个请求键一条语句（``WHERE d.zotero_key=?``）。两种读法
+    的结果逐项相同；同一键在票表里出现多行时（没有主键约束的坏库），取到的
+    都是逐键读 ``fetchone()`` 取到的那一行。
 
     每个请求键恰落入 rows/absent_keys/issues 之一：无票行＝absent（墓碑不是
     "从未投票"证明）；有票缺 revision 行＝row_missing（优先于 unreadable）；
@@ -768,7 +876,7 @@ def vote_snapshot_keys_on(
     NULL→''；两时间列保留 None；revision int>=1）。
 
     全局失败（含守恒破坏/counter 坏/触发器缺）＝VoteLedgerUnavailable 源级
-    typed 失败，不返回伪空 DTO；逐键 SELECT 自身的 sqlite3.Error 原样上抛
+    typed 失败，不返回伪空 DTO；取票语句自身的 sqlite3.Error 原样上抛
     （ProgrammingError 最先透传）。借用合同见
     :func:`_require_borrowed_ledger_connection`。
     """
@@ -779,50 +887,30 @@ def vote_snapshot_keys_on(
     rows: dict[str, dict] = {}
     absent: list[str] = []
     issues: dict[str, KeyedVoteIssue] = {}
-    for key in keys:
-        raw = _vote_row_keys_on(conn, table, stage, key)
-        if raw is None:
-            absent.append(key)
-            continue
-        revision = raw["revision"]
-        if revision is None:
-            issues[key] = KeyedVoteIssue(
-                "row_missing", "票行缺对应 ledger 行")
-            continue
-        if not isinstance(revision, int) or isinstance(revision, bool) \
-                or revision < 1:
-            issues[key] = KeyedVoteIssue("unreadable", f"revision 非法: {revision!r}")
-            continue
-        try:
-            row_key = _decode_vote_text(
-                raw["key_type"], raw["key_bytes"], "zotero_key")
-            if row_key != key:
-                raise ValueError("zotero_key 解码后与请求键不一致")
-            decision = _decode_vote_text(
-                raw["decision_type"], raw["decision_bytes"], "decision")
-            exclusion_reason = _decode_vote_text(
-                raw["exclusion_type"], raw["exclusion_bytes"], "exclusion_reason")
-            notes = _decode_vote_text(
-                raw["notes_type"], raw["notes_bytes"], "notes")
-            tags = _decode_vote_text(
-                raw["tags_type"], raw["tags_bytes"], "tags")
-            screened_at = _decode_vote_text(
-                raw["screened_type"], raw["screened_bytes"], "screened_at")
-            updated_at = _decode_vote_text(
-                raw["updated_type"], raw["updated_bytes"], "updated_at")
-        except ValueError as exc:
-            issues[key] = KeyedVoteIssue("unreadable", str(exc))
-            continue
-        rows[key] = {
-            "zotero_key": row_key,
-            "decision": decision,
-            "exclusion_reason": exclusion_reason or "",
-            "notes": notes or "",
-            "tags": tags or "",
-            "screened_at": screened_at,
-            "updated_at": updated_at,
-            "revision": int(revision),
-        }
+    if runtime_switches.VOTES_IN_ONE_STATEMENT:
+        answered: set[str] = set()
+        for raw in _vote_rows_on(conn, stage, keys):
+            key = raw["request_key"]
+            if key in answered:
+                continue  # 同一键多行：只取先遇到的一行，同逐键读的 fetchone()
+            answered.add(key)
+            decided = _keyed_vote_row(raw, key)
+            if isinstance(decided, KeyedVoteIssue):
+                issues[key] = decided
+            else:
+                rows[key] = decided
+        absent.extend(key for key in keys if key not in answered)
+    else:
+        for key in keys:
+            raw = _vote_row_keys_on(conn, table, stage, key)
+            if raw is None:
+                absent.append(key)
+                continue
+            decided = _keyed_vote_row(raw, key)
+            if isinstance(decided, KeyedVoteIssue):
+                issues[key] = decided
+            else:
+                rows[key] = decided
     return KeyedVoteSnapshot(
         stage=stage,
         library_id=checked.library_id,  # type: ignore[arg-type]  # installed 必非 None

@@ -36,3 +36,6 @@ SEAL_READS_IN_BULK = _switch("SEAL_READS_IN_BULK")
 #: 这一条（custom_backend.team_progress.queue_stage_domains，写入的流水在
 #: custom_backend.task_writes）。
 TEAM_STATE_REMEMBERED = _switch("TEAM_STATE_REMEMBERED")
+#: 团队任务按条目读成员的票时，一次调用只用一条语句取回全部要查的条目，不再
+#: 每个条目一条语句（coscreen.team_vote_ledger.vote_snapshot_keys_on）。
+VOTES_IN_ONE_STATEMENT = _switch("VOTES_IN_ONE_STATEMENT")

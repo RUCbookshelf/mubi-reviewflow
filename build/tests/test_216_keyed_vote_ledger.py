@@ -84,6 +84,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 import re
 import sqlite3
 import sys
@@ -91,10 +92,13 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from coscreen import runtime_switches  # noqa: E402
 
 STAGE1, STAGE2 = "stage1", "stage2"
 
@@ -204,15 +208,34 @@ def _kv_classify_statements(statements):
     return buckets
 
 
+#: 票表读取语句的两种形态：逐键读是 ``FROM decisions d``；一条语句读把请求键
+#: 装进 json_each、再 ``CROSS JOIN decisions d``。两种都算票表读取。
 _KV_DECISIONS_TABLE_RE = re.compile(
-    r"FROM\s+(?:main\.)?(decisions|stage2_decisions)\b", re.IGNORECASE)
+    r"(?:FROM|JOIN)\s+(?:main\.)?(decisions|stage2_decisions)\b", re.IGNORECASE)
+
+
+def _kv_json_key_array(sql, param):
+    """语句用 json_each 而参数是 JSON 字符串数组时返回它的元素，否则返回 None。"""
+    if "json_each" not in (sql or ""):
+        return None
+    if not isinstance(param, str) or not param.lstrip().startswith("["):
+        return None
+    try:
+        listed = json.loads(param)
+    except ValueError:
+        return None
+    if not isinstance(listed, list) \
+            or not all(isinstance(item, str) for item in listed):
+        return None
+    return listed
 
 
 def _kv_decisions_reads_bounded(cursors, requested):
     """验证票表读取事件全部以请求键为界（未请求键零读取）。
 
     返回 (票表读取事件数, 违规描述列表)。违规包括：票表 SELECT 未绑定任何
-    请求域内键参数（全域扫描/未键定读取的形态证据）。
+    请求域内键参数（全域扫描/未键定读取的形态证据）；一条语句读把请求键装在
+    一个 JSON 数组参数里，数组里出现请求域外的键同样算违规。
     """
     allowed = set(requested)
     count = 0
@@ -225,7 +248,18 @@ def _kv_decisions_reads_bounded(cursors, requested):
         params = cursor.parameters
         if not isinstance(params, tuple):
             params = ()
-        bound = [p for p in params if isinstance(p, str) and p in allowed]
+        bound = []
+        for param in params:
+            listed = _kv_json_key_array(sql, param)
+            if listed is None:
+                if isinstance(param, str) and param in allowed:
+                    bound.append(param)
+                continue
+            outside = [key for key in listed if key not in allowed]
+            if outside:
+                violations.append(
+                    "票表读取的键数组含请求域外的键: %r" % (outside,))
+            bound.extend(listed)
         if not bound:
             violations.append(
                 "票表读取未绑定请求域键（未按键窄读）: %r" % sql[:100])
@@ -1167,15 +1201,16 @@ class KeyedSnapshotDomainTests(KeyedVoteLedgerTestBase):
                 self.assertNotIn(
                     "UX1", statement,
                     TAG_KEYED_DOMAIN + ": 未请求键不得出现在任何语句中")
-            # cursor 面：票表读取恰为请求键数、全部绑定请求域键、完整物化。
+            # cursor 面：票表读取全部绑定请求域键、完整物化。开关开启时全部
+            # 请求键由一条语句取回（开关关闭时回到逐键读，见本用例后半段）。
             window = probe.cursors[probe.cursor_offset:]
             count, violations = _kv_decisions_reads_bounded(window,
                                                             ("A1", "B1"))
             self.assertEqual(violations, [],
                              TAG_KEYED_DOMAIN + ": 未按键窄读: %r"
                              % (violations,))
-            self.assertEqual(count, 2,
-                             TAG_KEYED_DOMAIN + ": 票表读取次数==请求键数")
+            self.assertEqual(count, 1,
+                             TAG_KEYED_DOMAIN + ": 全部请求键一条语句取回")
             for cursor in window:
                 self.assertTrue(
                     cursor.fetchall_called or cursor.saw_empty
@@ -1186,6 +1221,30 @@ class KeyedSnapshotDomainTests(KeyedVoteLedgerTestBase):
                                     TAG_CONTRACT + ": 按键 cursor 必须确定关闭")
         finally:
             probe.close()
+        # 开关关闭：同一请求回到逐键读——结果相同，票表读取次数==请求键数。
+        with mock.patch.object(
+                runtime_switches, "VOTES_IN_ONE_STATEMENT", False):
+            probe_off = self._kv_open_borrowed(db)
+            try:
+                self._kv_reset_probe(probe_off)
+                snap_off = self.ledger.vote_snapshot_keys_on(
+                    probe_off, STAGE1, ("A1", "B1"))
+                self.assertEqual(snap_off, snap, TAG_KEYED_DOMAIN)
+                window_off = probe_off.cursors[probe_off.cursor_offset:]
+                count_off, violations_off = _kv_decisions_reads_bounded(
+                    window_off, ("A1", "B1"))
+                self.assertEqual(violations_off, [],
+                                 TAG_KEYED_DOMAIN + ": 未按键窄读: %r"
+                                 % (violations_off,))
+                self.assertEqual(count_off, 2,
+                                 TAG_KEYED_DOMAIN + ": 票表读取次数==请求键数")
+                for cursor in window_off:
+                    if "d.zotero_key" in cursor.sql:
+                        self.assertTrue(
+                            cursor.closed,
+                            TAG_CONTRACT + ": 按键 cursor 必须确定关闭")
+            finally:
+                probe_off.close()
         # 成对正控：同一库显式请求 UX1 → 真实得到 unreadable issue
         # （证明损坏存在，隔离来自按键窄读而非数据不存在）。
         probe2 = self._kv_open_borrowed(db)
