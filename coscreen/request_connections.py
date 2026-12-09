@@ -147,8 +147,8 @@ class _ConnectionSet:
     def keep(self, key: tuple[str, str], connection: KeptConnection) -> KeptConnection:
         try:
             connection._settings = _fingerprint(connection)
-        except (sqlite3.OperationalError, TypeError, IndexError):
-            return connection          # 分辨不出设置：照旧用完即关
+        except (sqlite3.Error, TypeError, IndexError):
+            return connection          # 分辨不出设置（坏库、锁忙）：照旧用完即关
         connection._request, connection._key = self, key
         with self._guard:
             if self._closed:

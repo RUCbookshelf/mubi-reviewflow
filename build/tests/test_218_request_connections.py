@@ -105,6 +105,31 @@ class SharedConnectionScopeTests(unittest.TestCase):
                         self.assertNotIsInstance(first, request_connections.KeptConnection)
                     self.assertTrue(closed(first))
 
+    def test_a_connection_whose_settings_cannot_be_read_is_left_to_its_caller(self):
+        """A damaged file: the caller's own first read reports it, and the caller closes the connection."""
+        broken = self.library.with_name("broken.db")
+        broken.write_bytes(b"this is not a sqlite database at all........")
+        real_connect = sqlite3.connect
+        made = []
+
+        def remembering(database, *args, **kwargs):
+            connection = real_connect(database, *args, **kwargs)
+            made.append(connection)
+            return connection
+
+        openers = (("screener library", lambda: db_mod._connect(broken)),
+                   ("workflow library", lambda: review_workflow.connect(broken)),
+                   ("collaboration library", lambda: task_collaboration._connect(broken)))
+        with mock.patch.object(sqlite3, "connect", remembering), request_connections.shared_connections():
+            for name, opener in openers:
+                with self.subTest(name):
+                    made.clear()
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        with closing(opener()) as conn:
+                            conn.execute("SELECT 1 FROM sqlite_master")   # the caller's first read
+                    self.assertEqual(len(made), 1)
+                    self.assertTrue(closed(made[0]))
+
     def test_the_next_caller_gets_the_same_connection(self):
         with request_connections.shared_connections():
             for name, opener in self.openers():
