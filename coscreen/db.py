@@ -642,14 +642,14 @@ def _connect(db_path: StrPath) -> sqlite3.Connection:
             except (sqlite3.Error, TypeError, IndexError):
                 schema_version = None
             if schema_version is not None and _MIGRATED_SCHEMAS.get(path) == schema_version:
-                # S1a（§13.6）：cookie 快路径同样对本次连接执行账本结构/约束/
-                # 六触发器定义验证，不凭 cookie/meta 单行宣称成功；_LEDGER_READY
-                # 仅是安装成本缓存。installed→照常快返回；broken→清 READY、记
-                # 警告（不修、不沿用旧 library_id），个人用途继续，team 可信
-                # 消费 fail-closed；absent→同路径换库或从未安装，失效 cookie
-                # 缓存并走下方完整自愈（含账本安装）。
+                # S1a（§13.6）：cookie 快路径同样要给出账本状态，不凭 cookie/meta 单行
+                # 宣称成功；_LEDGER_READY 仅是安装成本缓存。installed→照常快返回；
+                # broken→清 READY、记警告（不修、不沿用旧 library_id），个人用途继续，
+                # team 可信消费 fail-closed；absent→同路径换库或从未安装，失效 cookie
+                # 缓存并走下方完整自愈（含账本安装）。库在本进程做完过 init_db、之后
+                # 没变时，完整核对已经做过一遍，这里只再确认账本身份（_ledger_state）。
                 try:
-                    _tv_state = team_vote_ledger.ledger_state(conn)
+                    _tv_state = _ledger_state(conn, db_path, schema_version)
                 except sqlite3.Error:
                     _tv_state = "broken"
                 if _tv_state == "installed":
@@ -794,12 +794,11 @@ def _library_key(db_path: StrPath) -> str:
     return os.path.normcase(os.path.abspath(os.fspath(db_path)))
 
 
-def _library_version_on(conn: sqlite3.Connection) -> tuple[int, int, str] | None:
-    """库现在的版本；靠它判断不了「变没变」的库返回 None（只能每次做完整自检）。
+def _catalogue_and_ledger_on(conn: sqlite3.Connection) -> tuple[int, str] | None:
+    """库的文献目录版本和账本身份；看不出文献变没变的库返回 None。
 
-    - 结构版本：任何建表、删表、改表都会变，建表自检看它；
-    - 文献目录版本：articles 有增删改就变，超长键迁移看它——前提是目录触发器
-      齐全，不全的库新进了超长键也发现不了；
+    - 文献目录版本：articles 有增删改就变——前提是目录触发器齐全，不全的库
+      新进了超长键也发现不了；
     - 账本身份：每个库安装账本时各得一个随机值，换入库、账本被删都会变。
     """
     try:
@@ -808,7 +807,6 @@ def _library_version_on(conn: sqlite3.Connection) -> tuple[int, int, str] | None
             _CATALOG_TRIGGERS).fetchone()[0]
         if triggers != len(_CATALOG_TRIGGERS):
             return None
-        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
         revision = int(conn.execute(
             "SELECT catalog_revision FROM workflow_state WHERE singleton=1").fetchone()[0])
         library_id = conn.execute(
@@ -817,7 +815,37 @@ def _library_version_on(conn: sqlite3.Connection) -> tuple[int, int, str] | None
             return None
     except (sqlite3.Error, TypeError, IndexError, ValueError):
         return None
-    return schema_version, revision, str(library_id[0])
+    return revision, str(library_id[0])
+
+
+def _library_version_on(conn: sqlite3.Connection) -> tuple[int, int, str] | None:
+    """库现在的版本 = (结构版本, 文献目录版本, 账本身份)。
+
+    结构版本随任何建表、删表、改表变化；靠这三样判断不了「变没变」的库返回
+    None，只能每次做完整自检。
+    """
+    try:
+        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+    except (sqlite3.Error, TypeError, IndexError, ValueError):
+        return None
+    catalogue = _catalogue_and_ledger_on(conn)
+    return None if catalogue is None else (schema_version, *catalogue)
+
+
+def _ledger_state(conn: sqlite3.Connection, db_path: StrPath, schema_version: int) -> str:
+    """账本状态：installed / broken / absent。
+
+    本进程为这个库把建表、装账本、改键三件事做完的那一刻，账本完整核对过。
+    之后只要结构、文献目录、账本身份都没变，就不再逐行核对账本，只确认账本
+    身份还是同一个；有任何一样对不上，照旧完整核对。
+    """
+    if runtime_switches.LIBRARY_CHECK_ONCE:
+        with _INITIALISED_LOCK:
+            remembered = _INITIALISED.get(_library_key(db_path))
+        if remembered is not None and remembered[0] == schema_version \
+                and _catalogue_and_ledger_on(conn) == remembered[1:]:
+            return "installed"
+    return team_vote_ledger.ledger_state(conn)
 
 
 def _library_version(db_path: StrPath) -> tuple[int, int, str] | None:

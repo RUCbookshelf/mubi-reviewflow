@@ -15,6 +15,13 @@
 - 开关关闭时每次都做；
 - 请求里有现成连接时，这次检查不再开新连接；真实请求暖机之后不再重复这段
   起步工作，库在两次请求之间被弄坏时下一次请求会把它修好。
+
+账本的完整核对同样只在这个版本上做一次（coscreen.db 的 _ledger_state）：
+
+- 存决定只改账本的行、不改库的版本：之后每个连接都不再逐行核对账本；
+- 文献目录变了：下一个连接重新完整核对；
+- 换进来一个没有账本的库（哪怕结构版本恰好相同）：照样认出来并重装；
+- 账本被外部弄坏时，可信的读取方（library_id）仍然自己核对、仍然拒绝。
 """
 
 from __future__ import annotations
@@ -236,6 +243,69 @@ class LibraryInitOnceTests(unittest.TestCase):
         with mock.patch.object(db_mod.runtime_switches, "LIBRARY_CHECK_ONCE", False):
             for _ in range(2):
                 self.assertEqual(remember_calls(lambda: db_mod.init_db(library)), (1, 1))
+
+    def test_the_ledger_is_verified_in_full_once_per_library_version(self):
+        library = task_library(self.folder, articles=("K1",))
+        verified = mock.patch.object(db_mod.team_vote_ledger, "ledger_state",
+                                     wraps=db_mod.team_vote_ledger.ledger_state)
+        with verified as verify:
+            for note in ("first", "second", "third"):      # saving changes ledger rows, not the library version
+                db_mod.save_decision(library, "K1", "include", notes=note)
+                with closing(db_mod._connect(library)) as conn:
+                    self.assertEqual(db_mod.get_decision(library, "K1")["notes"], note)
+            self.assertEqual(verify.call_count, 0)
+            insert_article(library, "K2")                  # the article catalogue changed
+            with closing(db_mod._connect(library)) as conn:
+                pass
+            self.assertGreater(verify.call_count, 0)       # verified in full again
+            db_mod.init_db(library)                        # done again, and the new version remembered
+            settled = verify.call_count
+            for _ in range(2):
+                with closing(db_mod._connect(library)) as conn:
+                    pass
+            self.assertEqual(verify.call_count, settled)
+
+    def test_with_the_switch_off_every_connection_verifies_the_ledger(self):
+        library = task_library(self.folder, articles=("K1",))
+        verified = mock.patch.object(db_mod.team_vote_ledger, "ledger_state",
+                                     wraps=db_mod.team_vote_ledger.ledger_state)
+        with mock.patch.object(db_mod.runtime_switches, "LIBRARY_CHECK_ONCE", False), verified as verify:
+            for _ in range(3):
+                with closing(db_mod._connect(library)) as conn:
+                    pass
+            self.assertEqual(verify.call_count, 3)
+
+    def test_a_library_swapped_in_without_a_ledger_is_still_recognised_on_connect(self):
+        library = task_library(self.folder, articles=("K1",))
+        first_id = ledger_id(library)
+        backup = self.folder / "backup.db"
+        with closing(sqlite3.connect(library)) as source, closing(sqlite3.connect(backup)) as target:
+            source.backup(target)
+        with closing(sqlite3.connect(library)) as source:
+            cookie = source.execute("PRAGMA schema_version").fetchone()[0]
+        with closing(sqlite3.connect(backup)) as conn, conn:
+            for name in column(backup, "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE '%_tvr_%'"):
+                conn.execute(f"DROP TRIGGER {name}")
+            conn.execute("DROP TABLE team_vote_revision_meta")
+            conn.execute("DROP TABLE team_vote_revisions")
+            conn.execute(f"PRAGMA schema_version = {int(cookie)}")   # the same structure version as before
+        os.replace(backup, library)
+        with closing(db_mod._connect(library)) as conn:      # connect alone: init_db is not called
+            self.assertEqual(db_mod.team_vote_ledger.ledger_state(conn), "installed")
+        self.assertIsNotNone(ledger_id(library))
+        self.assertNotEqual(ledger_id(library), first_id)
+        db_mod.save_decision(library, "K1", "exclude")
+
+    def test_trusted_reads_still_verify_the_ledger_themselves(self):
+        library = task_library(self.folder, articles=("K1",))
+        db_mod.save_decision(library, "K1", "include")
+        with closing(sqlite3.connect(library)) as conn, conn:
+            conn.execute("UPDATE team_vote_revisions SET revision=revision+5 WHERE stage='stage1'")
+        with closing(db_mod._connect(library)) as conn:      # ordinary use goes on
+            self.assertIsNotNone(conn.execute("SELECT decision FROM decisions WHERE zotero_key='K1'").fetchone())
+        with closing(db_mod._connect(library)) as conn:
+            with self.assertRaises(db_mod.team_vote_ledger.VoteLedgerUnavailable):
+                db_mod.team_vote_ledger.library_id(conn)     # a trusted read checks the rows and refuses
 
     def test_inside_a_request_the_check_borrows_the_request_connection(self):
         library = task_library(self.folder)

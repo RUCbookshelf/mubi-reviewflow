@@ -19,7 +19,7 @@ def _switch(name: str) -> bool:
 
 #: 筛选类请求内共用数据库连接（coscreen.request_connections）。
 SHARED_CONNECTIONS = _switch("SHARED_CONNECTIONS")
-#: 建表自检、账本安装、超长键迁移每个库文件只做一次（coscreen.db.init_db）。
+#: 建表自检、账本安装与完整核对、超长键迁移每个库文件只做一次（coscreen.db）。
 LIBRARY_CHECK_ONCE = _switch("LIBRARY_CHECK_ONCE")
 #: 进度只在决定表上数，总数按目录版本记住（coscreen.db.get_progress）。
 PROGRESS_FROM_DECISIONS = _switch("PROGRESS_FROM_DECISIONS")
