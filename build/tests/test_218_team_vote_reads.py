@@ -725,7 +725,8 @@ class OnlyRequestedKeysAreReadTests(VoteReadsBase):
         conn = self.open(self.mixed_db)
         keys = ("H00", "A1", "M1", "GHOST")
         start, traced_from = len(conn.calls), len(conn.traced)
-        snapshot = ledger.vote_snapshot_keys_on(conn, STAGE1, keys)
+        with switch_votes(True):
+            snapshot = ledger.vote_snapshot_keys_on(conn, STAGE1, keys)
         self.assertEqual(set(snapshot.rows), {"H00"})
         self.assertEqual(snapshot.issues["M1"].reason, "row_missing")
         reads = vote_reads(conn, start)
@@ -905,6 +906,7 @@ class ErrorsAndBorrowedConnectionTests(VoteReadsBase):
     def test_environment_switches_turn_the_reads_back(self):
         conn = self.open(self.rich_db)
         keys = ("H00", "A1", "H01")
+        before = runtime_switches.VOTES_IN_ONE_STATEMENT
         for label, env in (
                 ("REVIEWFLOW_VOTES_IN_ONE_STATEMENT=off",
                  {"REVIEWFLOW_VOTES_IN_ONE_STATEMENT": "off"}),
@@ -921,7 +923,7 @@ class ErrorsAndBorrowedConnectionTests(VoteReadsBase):
                         self.assertEqual(set(snapshot.rows), {"H00", "H01"})
                 finally:
                     importlib.reload(runtime_switches)
-                self.assertTrue(runtime_switches.VOTES_IN_ONE_STATEMENT)
+                self.assertEqual(runtime_switches.VOTES_IN_ONE_STATEMENT, before)
 
 
 class _Disguised:
@@ -1019,6 +1021,12 @@ class CanonicalKeysBase(unittest.TestCase):
 
 class CanonicalKeysReadOnceTests(CanonicalKeysBase):
 
+    def setUp(self):
+        # 这些用例说的是「同一键域只读一次」开着时的样子；总开关关着跑整套时也要照常验。
+        remembering = switch_canonical(True)
+        remembering.start()
+        self.addCleanup(remembering.stop)
+
     def test_same_keys_are_read_once_per_scope(self):
         keys = CANONICAL[:120] + NOT_CANONICAL
         conn = self.connection(self.owner_db)
@@ -1105,6 +1113,9 @@ class CanonicalKeysReadOnceTests(CanonicalKeysBase):
         keys = CANONICAL[:5]
         conn = self.connection(self.owner_db)
         scope = self.scope(conn, "env")
+        # 以这个进程自己的环境为准（整套在总开关关着跑时也是），不以用例类里临时打开的开关为准。
+        importlib.reload(runtime_switches)
+        before = runtime_switches.CANONICAL_KEYS_ONCE_PER_SCOPE
         for label, env in (
                 ("REVIEWFLOW_CANONICAL_KEYS_ONCE_PER_SCOPE=off",
                  {"REVIEWFLOW_CANONICAL_KEYS_ONCE_PER_SCOPE": "off"}),
@@ -1121,7 +1132,7 @@ class CanonicalKeysReadOnceTests(CanonicalKeysBase):
                             self.assertGreater(self.article_reads(conn, start), 0)
                 finally:
                     importlib.reload(runtime_switches)
-                self.assertTrue(runtime_switches.CANONICAL_KEYS_ONCE_PER_SCOPE)
+                self.assertEqual(runtime_switches.CANONICAL_KEYS_ONCE_PER_SCOPE, before)
 
     def test_a_failed_read_is_not_remembered(self):
         keys = CANONICAL[:5]

@@ -100,6 +100,10 @@ class LibraryInitOnceTests(unittest.TestCase):
         self.folder = Path(self._tmp.name)
         db_mod._INITIALISED.clear()
         self.addCleanup(db_mod._INITIALISED.clear)
+        # 这些用例说的是「启动检查每个库只做一次」开着时的样子；总开关关着跑整套时也要照常验。
+        switched_on = mock.patch.object(db_mod.runtime_switches, "LIBRARY_CHECK_ONCE", True)
+        switched_on.start()
+        self.addCleanup(switched_on.stop)
 
     def test_a_library_is_checked_every_time_until_it_can_be_recognised(self):
         library = self.folder / "owner.db"
@@ -374,6 +378,12 @@ class LibraryInitInRequestTests(unittest.TestCase):
             for index in range(1, 6):
                 conn.execute("INSERT OR IGNORE INTO articles(zotero_key,title,import_order) VALUES (?,?,?)",
                              (f"K{index}", f"Record {index}", index))
+
+    def setUp(self):
+        # 同上：这里说的也是开关开着时的样子。
+        switched_on = mock.patch.object(db_mod.runtime_switches, "LIBRARY_CHECK_ONCE", True)
+        switched_on.start()
+        self.addCleanup(switched_on.stop)
 
     def _save(self, key):
         return self.client.post(f"/api/tasks/{self.task_id}/decisions",

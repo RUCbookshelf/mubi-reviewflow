@@ -526,6 +526,13 @@ class OwnerTests(unittest.TestCase):
 class RequestMemoryMiddlewareTests(unittest.TestCase):
     """中间件只为路由表里的请求记；两个开关各自独立。"""
 
+    def setUp(self):
+        # 这里说的是两个开关都开着时中间件的样子；总开关关着跑整套时也要照常验。
+        for module, name in ((request_memory, "ENABLED"), (request_connections, "ENABLED")):
+            switched_on = mock.patch.object(module, name, True)
+            switched_on.start()
+            self.addCleanup(switched_on.stop)
+
     @staticmethod
     def run_route(method, path, inner):
         async def receive():
@@ -643,6 +650,10 @@ class RequestMemoryRequestTests(unittest.TestCase):
         cls._rt_patch = mock.patch.object(app.state.review_workflow, "data_dir", cls._root)
         cls._rt_patch.start()
         cls.addClassCleanup(cls._rt_patch.stop)
+        # 「查得少」的阈值是按共用连接也开着时定的；总开关关着跑整套时这里照样把它打开。
+        cls._shared_patch = mock.patch.object(request_connections, "ENABLED", True)
+        cls._shared_patch.start()
+        cls.addClassCleanup(cls._shared_patch.stop)
         cls.client = TestClient(app)
         cls.client.__enter__()
         cls.addClassCleanup(cls.client.__exit__, None, None, None)
