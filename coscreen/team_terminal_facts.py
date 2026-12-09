@@ -18,7 +18,9 @@ Scope (authoritative: ``terminal-f1-storage-brief-20261116.md``):
   and executes DDL; it opens the existing file read/write, uses one explicit
   ``BEGIN IMMEDIATE`` and never creates a missing database;
 * payloads keep the complete completion-time roster, the complete raw ballot
-  face (``source_row``) for both kinds, and self-contained hashes.
+  face (``source_row``) for both kinds, and self-contained hashes;
+* ``layout_checked`` lets a caller that keeps one transaction open check the
+  seal-table layout once for the reads it makes in that block.
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ import json
 import re
 import sqlite3
 import sys
-from collections.abc import Iterable, Mapping
+import threading
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -39,6 +43,7 @@ __all__ = [
     "read_seal_on",
     "list_seals_on",
     "archive_seals_on",
+    "layout_checked",
     "TerminalFactsPayloadInvalid",
     "TerminalFactsConflict",
     "TerminalFactsUnavailable",
@@ -1010,13 +1015,68 @@ def _objects(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return rows
 
 
+# ---------------------------------------------------------------------------
+# Layout checked once per connection
+# ---------------------------------------------------------------------------
+
+#: Connections whose layout is trusted right now, as ``[connection, checked]``
+#: per open ``layout_checked`` block.  Kept per thread: a connection is used by
+#: one thread at a time, and nothing here outlives the block that pushed it.
+#: A native ``sqlite3.Connection`` takes neither attributes nor weak references,
+#: so the trust cannot be attached to the connection itself.
+_trusted_layouts = threading.local()
+
+
+def _open_layout_scopes() -> list[list[Any]]:
+    scopes = getattr(_trusted_layouts, "open", None)
+    if scopes is None:
+        scopes = []
+        _trusted_layouts.open = scopes
+    return scopes
+
+
+@contextmanager
+def layout_checked(conn: sqlite3.Connection) -> Iterator[None]:
+    """Check this connection's seal-table layout once for the reads in the block.
+
+    The first gated call inside the block runs the check as usual; the gated
+    calls that follow on the same connection skip it until the block ends.
+    Nothing is remembered for another connection, after the block, or when the
+    check fails.  No reference to the connection is kept past the block.
+
+    The caller keeps one transaction open for the whole block.  SQLite then
+    holds the schema still for it -- a rollback-journal writer cannot commit
+    past the shared lock, a WAL reader keeps its snapshot -- so one check does
+    cover every read inside.
+    """
+    scopes = _open_layout_scopes()
+    scopes.append([conn, False])
+    try:
+        yield
+    finally:
+        scopes.pop()
+
+
 def _require_prepared(conn: sqlite3.Connection) -> None:
     """Borrowed-schema gate: SELECT-only, no PRAGMA, no migration.
 
     The exact object set is enforced, not just the expected names: extra
     triggers (including a RAISE(IGNORE) INSERT suppressor) or extra user
     indexes make the layout a mismatch instead of a silently unsafe success.
+
+    Inside ``layout_checked`` the gate runs once per connection: a check that
+    passed there is not run again for that connection until the block ends.
     """
+    for scope in _open_layout_scopes():
+        if scope[0] is conn:
+            if not scope[1]:
+                _check_layout(conn)
+                scope[1] = True
+            return
+    _check_layout(conn)
+
+
+def _check_layout(conn: sqlite3.Connection) -> None:
     rows = _objects(conn)
     if not rows:
         _not_prepared()

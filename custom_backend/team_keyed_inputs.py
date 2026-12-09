@@ -63,6 +63,9 @@ coding/appraisal→(stage1, stage2)（链式，stage1 exclude 剪枝 stage2）�
 发现器对 owner 库不做特殊路径：owner 若为合法观察者，同样以 F2 登记
 来源身份参与发现；本模块不打开任何 owner/accounts 连接（保留集选择与
 reserve 归 P09/P10）。
+
+封存表的结构核对在一段读取里每条连接只做一次（``layout_checked``，开关见
+coscreen.runtime_switches）。
 """
 
 from __future__ import annotations
@@ -72,6 +75,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from coscreen import runtime_switches
 from coscreen.team_flow_types import (
     KeyIssue,
     KeyedReadPlan,
@@ -80,7 +84,11 @@ from coscreen.team_flow_types import (
     TeamOperation,
     normalize_item_keys,
 )
-from coscreen.team_terminal_facts import TerminalFactsUnavailable, read_seal_on
+from coscreen.team_terminal_facts import (
+    TerminalFactsUnavailable,
+    layout_checked,
+    read_seal_on,
+)
 from coscreen.team_terminal_registry import (
     TerminalRegistryUnavailable,
     iter_source_discovery_on,
@@ -281,6 +289,25 @@ def _read_collab_seals(collab_conn: sqlite3.Connection, *,
     issue）。collab F1 损坏（非 not_prepared/非 connection_contract）为
     任务级 fail-closed。
     """
+    if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
+        with layout_checked(collab_conn):
+            return _read_collab_seals_one_by_one(
+                collab_conn, task_instance_id=task_instance_id, stages=stages,
+                item_keys=item_keys, chained=chained)
+    return _read_collab_seals_one_by_one(
+        collab_conn, task_instance_id=task_instance_id, stages=stages,
+        item_keys=item_keys, chained=chained)
+
+
+def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
+                                  task_instance_id: str,
+                                  stages: tuple[str, ...],
+                                  item_keys: tuple[str, ...],
+                                  chained: bool,
+                                  ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
+                                             list[tuple[str, str]],
+                                             frozenset[str], bool]:
+    """Phase 1 的逐条读法：每个 (阶段, 键) 各读一次。"""
     records: dict[tuple[str, str], Mapping[str, object]] = {}
     pending: list[tuple[str, str]] = []
     pruned: set[str] = set()
@@ -335,6 +362,20 @@ def _scan_holder_seals(conn: sqlite3.Connection, *,
     无键，干净）；failure 非 None＝该 holder F1 读取失败且非 not_prepared
     （坏 D 候选）；found＝命中的完整校验记录。
     """
+    if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
+        with layout_checked(conn):
+            return _scan_holder_seals_one_by_one(
+                conn, task_instance_id=task_instance_id, targets=targets)
+    return _scan_holder_seals_one_by_one(
+        conn, task_instance_id=task_instance_id, targets=targets)
+
+
+def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
+                                  task_instance_id: str,
+                                  targets: tuple[tuple[str, str], ...],
+                                  ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
+                                             str | None, bool]:
+    """Phase 2 单 holder 扫描的逐条读法：每个目标各读一次。"""
     found: dict[tuple[str, str], Mapping[str, object]] = {}
     for stage, key in targets:
         try:

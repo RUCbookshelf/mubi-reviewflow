@@ -26,3 +26,6 @@ LIBRARY_CHECK_ONCE = _switch("LIBRARY_CHECK_ONCE")
 SOURCE_SCOPE_FROM_ARTICLE = _switch("SOURCE_SCOPE_FROM_ARTICLE")
 #: 进度只在决定表上数，总数按目录版本记住（coscreen.db.get_progress）。
 PROGRESS_FROM_DECISIONS = _switch("PROGRESS_FROM_DECISIONS")
+#: 封存表的结构核对在一段读取里每条连接只做一次
+#: （coscreen.team_terminal_facts.layout_checked）。
+SEAL_LAYOUT_CHECK_ONCE = _switch("SEAL_LAYOUT_CHECK_ONCE")
