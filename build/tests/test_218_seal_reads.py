@@ -20,6 +20,8 @@
   键数在阈值上下各测一遍；整条读取计划（多个成员库、冲突的封存记录）相同；
 - 这次查的键上有坏行：两种读法都拒绝，报的是同一个键；没查的键上有坏行：
   两种读法都不看（结果照旧，不因为整段读而变严）；
+- 同一个库里另一个任务的行：不拿来回答这个任务，它们里的坏行也不拒绝这次读取；
+- 整段读还是逐条读，按「这个阶段要查多少个键」判断；
 - 结构核对每条连接每段只做一次；换一条连接重新核对；核对没通过不被记住；
   段结束就忘；不在借用连接上执行 PRAGMA 或任何写语句；不留住连接；
 - 开关关闭时回到老路（数次数、比对结果）。
@@ -50,6 +52,7 @@ from custom_backend import team_keyed_inputs as tki  # noqa: E402
 from custom_backend import team_source_lifecycle as tsl  # noqa: E402
 
 INSTANCE = "instance-seals"
+OTHER_INSTANCE = "instance-of-another-task"
 SEALED_AT = "2026-11-18T09:00:00.000Z"
 LATER = "2026-11-18T09:30:00.000Z"
 OWNER_LIBRARY = "1a" * 16
@@ -155,10 +158,27 @@ def add_seals(path, seals, *, origin="collab"):
         release(conn)
 
 
-def add_corrupt_row(path, *, stage, key):
+def add_seals_of_another_task(path, seals, *, origin="collab"):
+    """另一个任务实例写进同一个库的合法封存。
+
+    封存表按「任务实例、阶段、键」唯一，所以同一个库里可以有另一个任务的行，
+    连键都可以和这个任务的相同。每一项是 (stage, key, decision)。
+    """
+    conn = borrowed(path, begin="BEGIN IMMEDIATE")
+    try:
+        for stage, key, decision in seals:
+            payload = seal_payload(stage=stage, key=key, decision=decision)
+            payload["task"]["task_instance_id"] = OTHER_INSTANCE
+            tf.append_seal_on(conn, payload, origin=origin)
+        conn.commit()
+    finally:
+        release(conn)
+
+
+def add_corrupt_row(path, *, stage, key, instance=INSTANCE):
     """一行过得了表的 CHECK、读的时候才被判坏的封存记录（内容哈希和正文对不上）。"""
     payload_json = tf.canonical_json(seal_payload(stage=stage, key=key, decision="include"))
-    seal_id = hashlib.sha256(f"corrupt:{stage}:{key}".encode("utf-8")).hexdigest()
+    seal_id = hashlib.sha256(f"corrupt:{instance}:{stage}:{key}".encode("utf-8")).hexdigest()
     conn = borrowed(path, begin="BEGIN IMMEDIATE")
     try:
         conn.execute(
@@ -166,7 +186,7 @@ def add_corrupt_row(path, *, stage, key):
             " item_key, kind, final_decision, content_sha256, payload_sha256,"
             " sealed_at, archived_at, origin, payload_json)"
             " VALUES (?,?,?,?,?,?,?,?,?,NULL,'collab',?)",
-            (seal_id, INSTANCE, stage, key, "unanimous", "include", "e" * 64,
+            (seal_id, instance, stage, key, "unanimous", "include", "e" * 64,
              hashlib.sha256(payload_json.encode("utf-8")).hexdigest(), SEALED_AT, payload_json))
         conn.commit()
     finally:
@@ -403,6 +423,26 @@ class CollabBulkReadTests(SealLibraryCase):
                          ("error", "KeyedPlanUnavailableError", "collab_seals_unreadable"))
         self.assertIn("collab F1 read failed for stage=stage1 key='NOT-ASKED'", text)
 
+    def test_rows_of_another_task_in_the_same_library_are_never_answered(self):
+        """同一个库里另一个任务的行：不拿来回答，也不因为它们里的坏行拒绝。"""
+        mine = [("stage1", "K1", "include"), ("stage1", "K5", "exclude"), ("stage2", "K1", "include")]
+        theirs = [("stage1", "K0", "exclude"), ("stage2", "K0", "include"), ("stage1", "K1", "exclude")]
+        plain = self.library("one-task.db", mine)
+        shared = self.library("two-tasks.db", mine)
+        add_seals_of_another_task(shared, theirs)
+        add_corrupt_row(shared, stage="stage2", key="K7", instance=OTHER_INSTANCE)
+        asked = keys(40)
+        for bulk, once in MODES:
+            with self.subTest(bulk=bulk, once=once), switches(bulk=bulk, once=once):
+                with closing(borrowed(plain)) as conn:
+                    expected = self.read_collab(conn, asked, chained=False)
+                with closing(borrowed(shared)) as conn:
+                    self.assertEqual(self.read_collab(conn, asked, chained=False), expected)
+        records, pending, _, not_prepared = expected
+        self.assertEqual(sorted(records), sorted((stage, key) for stage, key, _ in mine))
+        self.assertEqual((("stage1", "K0") in pending, ("stage2", "K7") in pending, not_prepared),
+                         (True, True, False))
+
     def test_a_table_far_larger_than_the_request_is_read_one_by_one(self):
         seals = [("stage1", f"OTHER{index}", "include") for index in range(200)]
         seals += [("stage1", "K3", "include"), ("stage2", "K4", "include")]
@@ -547,6 +587,33 @@ class HolderScanBulkReadTests(SealLibraryCase):
             found, _, _ = self.scan(conn, self.targets(40))
             self.assertEqual(sorted(found), [("stage1", "K3")])
             self.assertEqual(one_by_one.call_count, 40)
+
+    def test_rows_of_another_task_in_a_member_library_are_never_answered(self):
+        """成员库里另一个任务的行：不拿来回答，也不因为它们里的坏行拒绝。"""
+        mine = [("stage1", "K1", "include"), ("stage2", "K5", "include")]
+        theirs = [("stage1", "K0", "include"), ("stage1", "K1", "exclude"), ("stage2", "K1", "include")]
+        plain = self.library("holder-one-task.db", mine, origin="actor")
+        shared = self.library("holder-two-tasks.db", mine, origin="actor")
+        add_seals_of_another_task(shared, theirs, origin="actor")
+        add_corrupt_row(shared, stage="stage2", key="K7", instance=OTHER_INSTANCE)
+        with closing(borrowed(plain)) as probe:
+            expected = {("stage1", "K1"): self.read_seal(probe, "K1"),
+                        ("stage2", "K5"): self.read_seal(probe, "K5", "stage2")}
+        self.assertEqual(self.assert_same_in_every_mode(shared, self.targets(40)),
+                         ("ok", (expected, None, False)))
+
+    def test_each_stage_is_compared_with_its_own_keys(self):
+        """整段读还是逐条读，按「这个阶段要查多少个键」判断，两个阶段各算各的。"""
+        seals = [("stage1", "K0", "include")]
+        seals += [("stage2", f"OTHER{index}", "include") for index in range(20)]
+        path = self.library("holder-own-keys.db", seals, origin="actor")    # 初筛一行，复筛二十行
+        targets = (tuple(("stage1", key) for key in keys(32))
+                   + tuple(("stage2", key) for key in keys(8)))
+        with switches(bulk=True, once=True), counted(tki, "read_seal_on") as one_by_one, \
+                closing(borrowed(path)) as conn:
+            found, failure, not_prepared = self.scan(conn, targets)
+        self.assertEqual((sorted(found), failure, not_prepared), ([("stage1", "K0")], None, False))
+        self.assertEqual(one_by_one.call_count, 8)     # 复筛的二十行比要查的八个键多：逐条读
 
     def test_targets_keep_their_order_across_stages(self):
         seals = [("stage1", "K1", "include"), ("stage2", "K0", "include")]
