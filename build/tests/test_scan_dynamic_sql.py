@@ -170,8 +170,11 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # record moved from screening_read_service.py into fulltext_retrieval.py.
     # 2026-12 re-key: page arbitration sealing moved the criterion-table statement
     # of main.py and the attestation listing of screening_arbitration.py down.
-    ("coscreen/db.py", 2158),
-    ("coscreen/db.py", 2160),
+    # 2026-12 re-key: the catalogue checks in front of the remembered progress
+    # moved the statements of coscreen/db.py down (one import line, then twelve
+    # lines of the library structure check); only line numbers changed.
+    ("coscreen/db.py", 2171),
+    ("coscreen/db.py", 2173),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
@@ -189,10 +192,10 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/research_trace_api.py", 353),
     ("custom_backend/research_trace_api.py", 389),
     ("custom_backend/research_trace_api.py", 411),
-    # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行 ----
-    ("coscreen/db.py", 570),
-    ("coscreen/db.py", 967),
-    ("coscreen/db.py", 1561),
+    # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行；保存提速的目录检查再后移 1 行 / 13 行 ----
+    ("coscreen/db.py", 571),
+    ("coscreen/db.py", 980),
+    ("coscreen/db.py", 1574),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 661),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
