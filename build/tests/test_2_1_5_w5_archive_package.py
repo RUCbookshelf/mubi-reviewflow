@@ -883,6 +883,73 @@ class SecurityLimitsPins(_ApiBase):
         self.assertEqual(response.json()["detail"]["params"]["member"],
                          "fulltext/big.pdf")
 
+    def test_database_member_cap_follows_the_package_cap(self):
+        """任务的数据库成员不受其余成员那道上限约束：一万条文献的任务，属主库
+        就有一百多 MB，自己导出的包要能导回来。"""
+        self.new_task()
+        members = {
+            "task.sanitized.json": b'{"task_id":"t","display_name":"T"}',
+            "db/a.db": _SQLITE_MAGIC + b"\x00" * (6 * _MIB - 16),
+        }
+        payload = _build_raw_package(members)
+        original = task_package_api.MAX_MEMBER_BYTES
+        task_package_api.MAX_MEMBER_BYTES = 3 * _MIB
+        try:
+            response = self._import_raw(payload)
+        finally:
+            task_package_api.MAX_MEMBER_BYTES = original
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_database_member_over_the_package_cap_is_rejected(self):
+        """数据库成员的上限就是整包上限：过了，声明值这道闸先拒。"""
+        self.new_task()
+        members = {
+            "task.sanitized.json": b'{"task_id":"t","display_name":"T"}',
+            "db/a.db": _SQLITE_MAGIC + b"\x00" * (6 * _MIB - 16),
+        }
+        payload = _build_raw_package(members)
+        original = task_package_api.MAX_DATABASE_MEMBER_BYTES
+        task_package_api.MAX_DATABASE_MEMBER_BYTES = 3 * _MIB
+        try:
+            response = self._import_raw(payload)
+        finally:
+            task_package_api.MAX_DATABASE_MEMBER_BYTES = original
+        self.assertEqual(response.status_code, 400, response.text)
+        params = response.json()["detail"]["params"]
+        self.assertEqual((params["reason"], params["member"]),
+                         ("member_too_large", "db/a.db"))
+
+    def test_ordinary_members_keep_their_own_cap_next_to_a_large_database(self):
+        """同一个包里：数据库成员过了其余成员那道上限照收，PDF 过了照拒。"""
+        self.new_task()
+        members = {
+            "task.sanitized.json": b'{"task_id":"t","display_name":"T"}',
+            "db/a.db": _SQLITE_MAGIC + b"\x00" * (6 * _MIB - 16),
+            "fulltext/big.pdf": os.urandom(4 * _MIB),
+        }
+        payload = _build_raw_package(members)
+        original = task_package_api.MAX_MEMBER_BYTES
+        task_package_api.MAX_MEMBER_BYTES = 3 * _MIB
+        try:
+            response = self._import_raw(payload)
+        finally:
+            task_package_api.MAX_MEMBER_BYTES = original
+        self.assertEqual(response.status_code, 400, response.text)
+        params = response.json()["detail"]["params"]
+        self.assertEqual((params["reason"], params["member"]),
+                         ("member_too_large", "fulltext/big.pdf"))
+
+    def test_which_members_get_which_cap(self):
+        limit = task_package_api.member_limit
+        for name in ("db/alice.db", "collaboration.db", "import-history.sqlite3"):
+            self.assertEqual(limit(name), task_package_api.MAX_DATABASE_MEMBER_BYTES, name)
+        for name in ("task.sanitized.json", "manifest.json",
+                     "search/search_strategies.sqlite3", "search/living_review.json",
+                     "fulltext/abc.pdf", "coding-images/a.png"):
+            self.assertEqual(limit(name), task_package_api.MAX_MEMBER_BYTES, name)
+        self.assertGreater(task_package_api.MAX_DATABASE_MEMBER_BYTES,
+                           task_package_api.MAX_MEMBER_BYTES)
+
     def test_total_uncompressed_limit_pinned(self):
         self.new_task()
         members = {
@@ -924,17 +991,18 @@ class SecurityLimitsPins(_ApiBase):
             "db/a.db": _SQLITE_MAGIC + os.urandom(6 * _MIB),
         }
         payload = _build_raw_package(members)
-        original_cap = task_package_api.MAX_MEMBER_BYTES
-        task_package_api.MAX_MEMBER_BYTES = 3 * _MIB
+        original_cap = task_package_api.MAX_DATABASE_MEMBER_BYTES
+        task_package_api.MAX_DATABASE_MEMBER_BYTES = 3 * _MIB
         try:
             with mock.patch.object(task_package_api, "_check_member_declared",
                                    lambda info: None):
                 response = self._import_raw(payload)
         finally:
-            task_package_api.MAX_MEMBER_BYTES = original_cap
+            task_package_api.MAX_DATABASE_MEMBER_BYTES = original_cap
         self.assertEqual(response.status_code, 400, response.text)
         self.assertEqual(response.json()["detail"]["params"]["reason"],
                          "member_too_large")
+        self.assertEqual(response.json()["detail"]["params"]["member"], "db/a.db")
 
     def test_pdf_size_lie_rejected(self):
         """fulltexts[].size 谎报（1 vs 实际成员 512KiB）→ pdf_size_mismatch。"""

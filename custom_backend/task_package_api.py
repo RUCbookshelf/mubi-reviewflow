@@ -36,8 +36,9 @@ legacy 任务（无属主记录）本人操作放行，server 模式 legacy 任�
 终审 #41 加固（用户 2026-11-09 裁定）：
 
 * **流式解压 + 三限额**：逐成员 ``ZipFile.open`` 流式写出，杜绝
-  ``archive.read`` 整块入内存；单成员 100MB / 解压总量 2GB / 压缩比 2000x
-  在声明值与实际字节两道各查一次，超限结构化 400/413 并清场。
+  ``archive.read`` 整块入内存；单成员 100MB（任务的数据库按整包 2GB）/
+  解压总量 2GB / 压缩比 2000x 在声明值与实际字节两道各查一次，超限结构化
+  400/413 并清场。
 * **60 分钟临时保留上限**：上传 zip、解压暂存、导出/归档/体检工作目录都是
   分钟级路过文件——操作结束（成功/失败/客户端中断下载）即刻删除；每次触达
   任一整包端点惰性清扫超过 ``PACKAGE_TEMP_TTL_SECONDS`` 的全部前缀残留。
@@ -106,6 +107,7 @@ __all__ = [
     "MAX_ARCHIVE_EXPORT_BYTES",
     "MAX_PACKAGE_BYTES",
     "MAX_MEMBER_BYTES",
+    "MAX_DATABASE_MEMBER_BYTES",
     "MAX_UNCOMPRESSED_BYTES",
     "PACKAGE_READER_VERSION",
     "PACKAGE_SCHEMA",
@@ -137,10 +139,17 @@ MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 峰值 = zip + 解压内容 ≤ 2GB + 2GB = 4GB 瞬态（用户 2026-11-09 裁定的
 #: 空间承诺）；导出侧 total_bytes 同样受 2GB 上限约束，往返不会撞差异。
 MAX_UNCOMPRESSED_BYTES = MAX_PACKAGE_BYTES
-#: 单个解压成员实际上限（终审 #41）：db/协作库/历史库/PDF 一律 100MB——
-#: 与单 PDF 上限同口径；恶意/超大会员在校验与解压两阶段按声明值+实际字节
-#: 双重拦截（写盘数 MB 内即结构化 413/400 并清场）。
+#: 单个解压成员的上限按成员的种类定；在校验与解压两阶段按声明值+实际字节双重
+#: 拦截（终审 #41），恶意/超大会员写盘数 MB 内即结构化 413/400 并清场。
+#: - 任务自己的数据库（各人的文献库 db/*.db、协作库、导入历史）随任务变大，
+#:   上限与整包同为 2GB：一万条文献的任务，属主库就有一百多 MB，按 100MB 卡，
+#:   自己导出的包自己导不进。解压总量仍受 MAX_UNCOMPRESSED_BYTES 约束，
+#:   落盘上限不变；
+#: - 其余成员（PDF、编码图片、检索策略库、各种 JSON）仍是 100MB，与单个
+#:   PDF 上限同口径。
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
+MAX_DATABASE_MEMBER_BYTES = MAX_PACKAGE_BYTES
+_DATABASE_MEMBERS = ("collaboration.db", "import-history.sqlite3")
 #: 成员数上限（正常任务远低于此）。
 MAX_MEMBERS = 20_000
 #: 解压/压缩比上限（沿 research_trace_export 纪律；终审 #41 起逐成员声明值
@@ -1453,6 +1462,13 @@ def _validate_member_name(name: str) -> None:
         raise TaskPackageError("package_invalid", params={"reason": "member_name_invalid"})
 
 
+def member_limit(name: str) -> int:
+    """包成员 ``name`` 解压出来最多多少字节：任务的数据库按整包上限，其余按 100MB。"""
+    if name.startswith("db/") or name in _DATABASE_MEMBERS:
+        return MAX_DATABASE_MEMBER_BYTES
+    return MAX_MEMBER_BYTES
+
+
 def _check_member_declared(info: zipfile.ZipInfo) -> None:
     """三限额的声明值预检（写盘前零成本拦截，终审 #41）。
 
@@ -1461,7 +1477,7 @@ def _check_member_declared(info: zipfile.ZipInfo) -> None:
     字节流里被拦。压缩比用「每成员」口径——垫高其他成员的压缩总量不再能
     掩护单个 58 万倍压缩比的炸弹成员。
     """
-    if info.file_size > MAX_MEMBER_BYTES:
+    if info.file_size > member_limit(info.filename):
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
@@ -1478,7 +1494,7 @@ def _check_member_declared(info: zipfile.ZipInfo) -> None:
 def _check_member_actual(info: zipfile.ZipInfo, size_so_far: int,
                          total_so_far: int) -> None:
     """三限额的实际字节执行（流式解压逐块核对，终审 #41）。"""
-    if size_so_far > MAX_MEMBER_BYTES:
+    if size_so_far > member_limit(info.filename):
         raise TaskPackageError("package_invalid",
                                params={"reason": "member_too_large",
                                        "member": info.filename})
