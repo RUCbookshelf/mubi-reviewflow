@@ -5346,7 +5346,7 @@ function createBackground(canvas) {
 </script>
 <script src="./arabic_locale.js?v=20261207-page-arbitration-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261207-page-arbitration"></script>
+<script src="./interface_locale.js?v=20261210-owner-registration"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6251,11 +6251,47 @@ async function refreshTeam() {
   } catch (error) {
     if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
     delete panel.dataset.renderSignature;
-    $('#teamRepair').hidden = true;
     $('#teamInvite').hidden = true;
     $('#teamList').replaceChildren();
     $('#teamMessage').textContent = error.message;
+    renderOwnerRegistration(taskId, error);
   }
+}
+/* A task created before team features existed has no owner on record, so nobody
+   can manage it on a server. A past participant of the task can register as its
+   owner; the server decides who counts as a past participant. */
+function renderOwnerRegistration(taskId, error) {
+  const box = $('#teamRepair');
+  const needed = error.messageKey === 'coding.collaboration_owner_unset';
+  box.hidden = !needed;
+  if (!needed) return;
+  box.replaceChildren();
+  const button = el('button', {type:'button', class:'btn b-out', text:T('重新登记负责人')});
+  button.addEventListener('click', async () => {
+    if (teamMutationTaskId || S.task?.task_id !== taskId) return;
+    const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？') });
+    if (!agreed || teamMutationTaskId || S.task?.task_id !== taskId) return;
+    button.disabled = true;
+    let refusal = null;
+    try {
+      await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/rebind', {method:'POST', body:{confirm:true}});
+    } catch (failure) { refusal = failure; }
+    finally { button.disabled = false; }
+    if (refusal) {
+      if (S.task?.task_id === taskId) $('#teamMessage').textContent = refusal.message;
+      return;
+    }
+    /* The task has an owner again: bring the lists back before saying so (the
+       refreshed panel clears its message line, so the confirmation is a toast). */
+    if (S.task?.task_id === taskId) {
+      try {
+        await loadTasks();
+        if (S.task?.task_id === taskId) await refreshTeam();
+      } catch (failure) { toast(failure.message, 'warn'); }
+    }
+    toast(T('已重新登记负责人。'), 'inc');
+  });
+  box.append(button);
 }
 async function repairTeamRegistration(taskId, members) {
   const result = await mutateTeamMember(taskId,
@@ -10889,7 +10925,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
-<script src="./workflow_locale.js?v=20261207-not-retrieved-reason"></script>
+<script src="./workflow_locale.js?v=20261210-owner-on-record"></script>
 <script src="./screening_skip_locale.js?v=20261121-skip"></script>
 <script src="./server_messages_locale.js?v=20261206-server-sentences"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261121-216-export-language"></script>

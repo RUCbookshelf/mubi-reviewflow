@@ -359,8 +359,10 @@ class StaticGuardTests(unittest.TestCase):
         # 「名称」标签共 12 条十语言词条加入共享词典，令牌上调并重新钉对。
         # 页面上的仲裁在团队流程里生效：四句提示（票面变化重新排队、已生效
         # 不能改判、暂未生效、合并页票面变化）加入共享词典，令牌上调并重新钉对。
-        pinned_token = '20261207-page-arbitration'
-        pinned_sha256 = '335594d721f346fc6ec02d34d4455b68a1406da3fd8db314e5c449ed4b19f75b'
+        # 旧任务重新登记负责人的三句话、编码维度改名的三句话加入共享词典，
+        # 令牌上调并重新钉对。
+        pinned_token = '20261210-owner-registration'
+        pinned_sha256 = '086d4c18678b469ba85ff2bd92951980a97602afa42b3cd8e80aba05958f00d5'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')
