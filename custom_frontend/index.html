@@ -6997,8 +6997,11 @@ function takeALRank(d, decisionsAtRank, keepWaiting = false) {
   S.al.strategy = d.strategy || S.al.strategy;
   S.al.seed = (d.seed === 0 || d.seed) ? d.seed : S.al.seed;
   S.al.pending = !!d.pending;
+  /* 主题聚类行数多的时候先到的只是前面的那一段（complete 是假的）：后面的还按导入顺序，后台接着补 */
+  S.al.orderComplete = !(d.pending && d.complete === false);
   /* 还在算的回答带一个编号：下一次等着的时候带给服务器，服务器就知道这一份页面有了 */
   S.al.sequence = d.pending && Number.isInteger(d.sequence) ? d.sequence : null;
+  alRankNotice();
   S.al.orderKeys = [];
   S.al.scores = {};
   if (d.available && Array.isArray(d.order)) {
@@ -7027,6 +7030,13 @@ function stopALRankWait() {
 function decisionsNow() {
   return new Map(Object.entries(S.decisions).map(([key,value])=>[key,value.decision]));
 }
+function alRankNotice() {
+  /* 等排序的那条状态行按页面上现在这一份说话：只有前面的那一段时写明后面的还是导入顺序。
+     最新的顺序已经到了就不改它的话了：那条行马上要撤掉。 */
+  if (!S.al.pending) return;
+  window.RFScreenReason?.rankingText?.(S.al.orderComplete === false
+    ? '前面的文献已按主题排好，其余暂时按导入顺序' : '排序更新中…');
+}
 async function watchALRank(rankTicket, decisionsAtRank, askingAgain = false) {
   /* 最新的那一版排序还在后台算：页面先按上一次的顺序（第一次时是导入顺序）用着，这个
      请求在服务器上等着它，最多等 25 秒；算好了就按新顺序排。主题聚类行数多的时候
@@ -7040,6 +7050,7 @@ async function watchALRank(rankTicket, decisionsAtRank, askingAgain = false) {
     alRankWaiter = window.RFScreenReason?.ranking(true) || null;
   }
   alRankWaiting = new AbortController();
+  alRankNotice();
   const seen = S.al.sequence;
   let d;
   try { d = await api(taskApi() + '/al/rank' + scrQ() + (scrQ() ? '&' : '?') + 'wait=1'
@@ -11110,7 +11121,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
-<script src="./workflow_locale.js?v=20261210-dimension-name-taken"></script>
+<script src="./workflow_locale.js?v=20261210-cluster-order-partial"></script>
 <script src="./screening_skip_locale.js?v=20261121-skip"></script>
 <script src="./server_messages_locale.js?v=20261206-server-sentences"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261121-216-export-language"></script>
@@ -11131,7 +11142,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_profile_selector.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_stop_panel.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_blind_mode.js?v=20261012-home-wording1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=reason-search"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=20261210-cluster-order-partial"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §1.5/§2.5/§3.5；追加式接入，各自独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261129-reason-map"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261129-criteria2"></script>

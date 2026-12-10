@@ -51,4 +51,25 @@ test('the page tells the server which answer it has when it waits again, and sto
  assert.deepEqual(asked,['screener=A&wait=0','screener=A&wait=1&seen=3','screener=A&wait=1&seen=4']);
  assert.deepEqual([c.S.al.pending,c.S.al.sequence,c.S.al.orderKeys.join()],[false,null,'new']);
 });
+/* A cluster order of many records comes in parts. While only the front is there the line above
+   the card says that the rest still follows the import order; it says "updating" again when a
+   newer order starts being counted, and its words change without the line being put up again. */
+test('while only the front of a cluster order is there the line above the card says so',async()=>{
+ const c=fixture();const said=[];let up=0,down=0,tickets=0,lineUp=false;c.setTimeout=setTimeout;
+ c.window.RFScreenReason={ranking:on=>{if(!on){tickets=0;lineUp=false;return null;}tickets++;lineUp=true;up++;return()=>{tickets=Math.max(0,tickets-1);down++;if(!tickets)lineUp=false;};},rankingText:text=>{if(lineUp)said.push(text);}};
+ Object.assign(c,{AbortController:class{constructor(){this.signal={};}abort(){}},$:()=>({classList:{contains:()=>false}})});
+ const front={available:true,pending:true,complete:false,sequence:1,n_labeled:20,min_labeled:5,reorder_interval:20,order:[{zotero_key:'front',score:null}]};
+ const whole={available:true,complete:true,n_labeled:20,min_labeled:5,reorder_interval:20,order:[{zotero_key:'whole',score:null}]};
+ let answers=0;c.api=async url=>{c.ranks++;if(url.endsWith('wait=0'))return stillCounting;answers++;return answers<3?front:answers===3?{...stillCounting,sequence:2}:whole;};
+ await c.refreshALRank();
+ for(let round=0;round<40&&c.S.al.pending;round++)await new Promise(resolve=>setTimeout(resolve,100));
+ assert.deepEqual([c.S.al.pending,c.S.al.orderComplete,c.S.al.orderKeys.join(),c.ranks].join(),'false,true,whole,5');
+ const clusterLine='前面的文献已按主题排好，其余暂时按导入顺序';
+ /* 挂上那回说「排序更新中…」；开始等的时候手上还是上一份（完整的）回答，再说一遍；前段到了、
+    接着等的每回都说那句话；又要了新的一版（第三回等的回答是完整的上一份）说回「排序更新中…」，
+    接着等的时候再说一遍；整份到了不改话（那条行接着就撤了）。 */
+ assert.deepEqual(said,['排序更新中…','排序更新中…',clusterLine,clusterLine,clusterLine,clusterLine,'排序更新中…','排序更新中…']);
+ assert.deepEqual([up,down].join(),'2,2');
+ assert.equal(c.S.al.orderComplete,true);
+});
 test('evidence labels cover the existing ten languages',()=>{const rows=[],c={window:{},RFLang:{register:r=>rows.push(...r)}};vm.runInNewContext(fs.readFileSync('custom_frontend/report_evidence_locale.js','utf8'),c);assert.ok(rows.length>70);for(const row of rows){assert.equal(row.length,10);for(const text of row)assert.ok(text.trim());}});

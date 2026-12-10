@@ -339,6 +339,12 @@
     rankingTickets=0;rankingRow?.remove();rankingRow=null;
     return null;
   }
+  /* 这条状态行挂着的时候换它说的话（主题聚类只到了前面那一段时写明后面的还是导入顺序）；
+     没挂着就什么都不做。 */
+  function rankingText(text){
+    if(!rankingRow)return;
+    rankingRow.lastElementChild.textContent=T(text);
+  }
 
   /* ---- F28：被省略的「…」可点开完整已决列表（只读；多步撤销不在本期范围）---- */
   function decisionsInOrder(){
@@ -405,6 +411,7 @@
     missing:kind=>reasonError(kind),
     clearMessage:clearReasonError,
     ranking,
+    rankingText,
     lastReason,recentReasons
   });
   window.RFScreenHistory=Object.freeze({open:openHistory});

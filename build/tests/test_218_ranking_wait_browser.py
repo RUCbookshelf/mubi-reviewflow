@@ -22,7 +22,8 @@ again and keeps the exclusion reason just picked; after a save the next item is
 requested before the queue is refreshed; an order that arrives during the
 "saved" animation does not disturb the flow; switching back to import order
 stops waiting and removes the indicator; the cluster order is pending first and
-whole afterwards.
+whole afterwards; while only the front of a cluster order is ready the line
+above the card says that the rest still follows the import order.
 """
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_ranking_wait_browser.cjs"
 SERVER_PORT = 19781
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 10
+EXPECTED_CHECKS = 11
 
 
 def _node_exe() -> str | None:

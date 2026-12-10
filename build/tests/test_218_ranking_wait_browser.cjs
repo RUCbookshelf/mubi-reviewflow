@@ -575,6 +575,57 @@ const cardState = page => page.evaluate(() => ({
     assert.ok(keys.every(key => whole.data.order.find(item => item.zotero_key === key).score === null));
   });
 
+  await check('while only the front of a cluster order is ready the line above the card says so', async () => {
+    // One more decision makes a new version of the order, so the background walks the
+    // cluster order again and the front of it is ready long before the whole of it.
+    const openKeys = await undecidedKeys(taskId, user.token);
+    const saved = await http(`/api/tasks/${taskId}/decisions`, {
+      method: 'POST', token: user.token, body: { zotero_key: openKeys[0], decision: 'include', reason: '' } });
+    assert.equal(saved.status, 200, saved.text.slice(0, 200));
+    const clusterPage = await open(browser, user.token);
+    try {
+      await pick(clusterPage, taskId);
+      await nav(clusterPage, 'screen');
+      await waitFor(clusterPage, () => Array.isArray(S.articles) && S.articles.length > 0 && document.querySelector('#btnInc')
+        && document.getElementById('scrBody').getAttribute('aria-busy') !== 'true', 'the screening queue in import order');
+      await chooseOrder(clusterPage, '#alModeAI');
+      /* What the line above the card said from now on, in order (a change is kept once). */
+      await clusterPage.evaluate(() => {
+        window.__rankingSaid = [];
+        let last = null;
+        new MutationObserver(() => {
+          const node = document.querySelector('.rf-screen-ranking');
+          const text = node ? ((node.lastElementChild || node).textContent || '').trim() : null;
+          if (text === null || text === last) return;
+          last = text;
+          window.__rankingSaid.push(text);
+        }).observe(document, { childList: true, subtree: true, characterData: true });
+      });
+      await waitFor(clusterPage, () => S.al.mode === 'ai' && S.al.pending === true
+        && !!document.querySelector('.rf-screen-ranking'), 'the line above the card while the order is counted');
+      assert.equal((await cardState(clusterPage)).indicators.length, 1, 'one line above the card');
+      await clusterPage.evaluate(() => { window.__rankingRemoved = 0; });
+      await waitFor(clusterPage, () => S.al.orderComplete === false
+        && document.querySelector('.rf-screen-ranking')?.textContent.includes('前面的文献已按主题排好，其余暂时按导入顺序'),
+        'the line says that only the front is ordered by topic', { timeout: 60000 });
+      const state = await cardState(clusterPage);
+      const clusterLine = '前面的文献已按主题排好，其余暂时按导入顺序';
+      const said = await clusterPage.evaluate(() => window.__rankingSaid);
+      // It starts as "updating"; once only the front is there it says so and does not go back to
+      // "updating" while the rest still follows the import order.
+      assert.equal(said[0], '排序更新中…', JSON.stringify(said));
+      assert.ok(said.every(text => text === '排序更新中…' || text === clusterLine), JSON.stringify(said));
+      assert.equal(said[said.length - 1], clusterLine, JSON.stringify(said));
+      assert.equal(state.strategy, 'cluster');
+      assert.equal(state.indicators.length, 1, 'the line stays where it is; its words change');
+      assert.equal(await clusterPage.evaluate(() => window.__rankingRemoved), 0,
+        'the line was not taken down and put up again when its words changed');
+      note('what the line above the card said, in order', said);
+      assert.ok(state.order.length > 0, 'the front of the order is on the page already');
+      await shot(clusterPage, 'ranking-9-cluster-front');
+    } finally { await clusterPage.context().close(); }
+  });
+
   await check('no uncaught page error', async () => {
     assert.deepEqual(page.pageErrors, []);
     const log = await page.evaluate(() => window.__toastLog);

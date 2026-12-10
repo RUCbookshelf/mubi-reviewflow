@@ -18,3 +18,22 @@ test('an already visible ML hint follows asynchronously loaded/saved cluster str
   locale='fr';events.get('reviewflow:language-changed')();assert.match(currentTip.querySelector('span').textContent,/^fr:/);
   currentTip.children[2].onclick();assert.equal(currentTip,null);events.get('reviewflow:al-settings-saved')();c.buildTip();assert.equal(currentTip,null,'A dismissed hint must not reappear on later setting loads.');
 });
+test('the "updating the ranking" line changes its words while it is up, and nothing happens when it is not up',()=>{
+  /* A cluster order of many records comes in parts: while only the front is there the line says
+     that the rest still follows the import order. The line stays; only its words change. */
+  let line=null;
+  function el(tag,attrs={},...children){return {tag,...attrs,textContent:attrs.text||'',children,remove(){line=null;},get lastElementChild(){return this.children[this.children.length-1];}};}
+  const c={el,T:key=>'T:'+key,mlStatus:{after(node){line=node;}}};
+  const start=source.indexOf('  /* ---- F59');
+  vm.runInNewContext(source.slice(start,source.indexOf('  /* ---- F28',start)),c);
+  c.rankingText('前面的文献已按主题排好，其余暂时按导入顺序');
+  assert.equal(line,null,'no line is up: nothing to change and no error');
+  const done=c.ranking(true);
+  assert.equal(line.children[1].textContent,'T:排序更新中…');
+  c.rankingText('前面的文献已按主题排好，其余暂时按导入顺序');
+  assert.equal(line.children[1].textContent,'T:前面的文献已按主题排好，其余暂时按导入顺序');
+  c.rankingText('排序更新中…');
+  assert.equal(line.children[1].textContent,'T:排序更新中…');
+  done();
+  assert.equal(line,null,'the line is taken down when the order has arrived');
+});
