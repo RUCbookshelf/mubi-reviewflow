@@ -4302,7 +4302,7 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     # 修复前别名路径被折叠成 legacy -> 409 误报）。
     owner = collaboration_mod.get_owner(store, task_id=info.task_id)
     if owner is None:
-        raise HTTPException(409, LEGACY_OWNER_UNSET_MESSAGE)
+        raise _legacy_owner_migration_error()
     try:
         ids = collaboration_mod.list_participant_ids(
             store, actor_user_id=user["user_id"], task_id=info.task_id)
