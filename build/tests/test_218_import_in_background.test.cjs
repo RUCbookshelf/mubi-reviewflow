@@ -1,0 +1,270 @@
+'use strict';
+/*
+ * The page side of "importing runs in the background" (custom_frontend/index.html):
+ *  - the upload says it wants the background way and takes the answer as a raw response;
+ *  - a 202 is followed by job number: polled until it ends, then the very same code that
+ *    the synchronous answer went through draws the report and opens the batch review;
+ *  - a 200 (older server, or the switch is off) is the synchronous result, handled as before;
+ *  - a failed job hands the answer the server kept (status and body) to apiRequest, so the
+ *    notice is the same sentence as when the synchronous import fails (also the sentence of
+ *    the single-file limit);
+ *  - an interrupted job is announced with one sentence, not as a failure;
+ *  - cancelling stops the polling and says where the result can be found;
+ *  - opening the task again finds the import that is still running and follows it; one that
+ *    ended and was not seen yet is shown once.
+ *
+ * The code under test is cut out of index.html and run with a small fake page.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '../..');
+const html = fs.readFileSync(path.join(root, 'custom_frontend/index.html'), 'utf8');
+const start = html.indexOf('/* ---------- 导入在后台做：拿到任务号以后按任务号看进度');
+const end = html.indexOf("$('#importBusyCancel').addEventListener", start);
+assert.ok(start > 0 && end > start, 'the import block must be in index.html');
+const script = html.slice(start, end);
+
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/* A fake page. `upload` answers the POST; `states` answers the status polls in order. */
+function page({ upload, states = [], list = null, seen = {} } = {}) {
+  const nodes = {}, toasts = [], polls = [], waits = [], calls = { render: [], received: [], progress: [], refreshed: 0 };
+  const handlers = {};
+  let clock = 0;
+  const context = {
+    S: { task: { task_id: 'task-1' }, screener: 'alice', user: { username: 'alice' } },
+    T: (text, ...args) => args.length ? text.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) : text,
+    toast: (message, kind) => toasts.push({ message, kind }),
+    $: selector => nodes[selector] || (nodes[selector] = {
+      style: {}, classList: { add() {}, remove() {} }, textContent: '', hidden: true, append() {} }),
+    dz: { classList: { add() {} } },
+    el: (tag, attrs) => ({ tag, text: attrs.text }),
+    document: { addEventListener: (type, handler) => { handlers[type] = handler; }, dispatchEvent() {} },
+    sessionStorage: { store: seen, getItem(key) { return this.store[key] || null; },
+      setItem(key, value) { this.store[key] = value; } },
+    window: { WorkflowImports: { received: async report => { calls.received.push(report); },
+      assign: async () => ['auto'] }, ImportExportWorkspace: { oversize: () => false, clearQueue() {} } },
+    WorkflowControls: { error: error => { throw error; } },
+    ApiError,
+    taskApi: () => '/api/tasks/task-1',
+    scrQ: () => '?screener=alice',
+    importVersion: 0, importAbort: null,
+    showFileList() {}, refreshProgress: async () => { calls.refreshed += 1; },
+    renderImportReport: report => { calls.render.push(report); },
+    setImportBusy: (active, phase, percent) => { if (active) calls.progress.push([phase, percent]); },
+    noteImportProgress: () => false,
+    performance: { now: () => (clock += 5000) },
+    crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' },
+    FormData: class { constructor() { this.fields = []; } append(...entry) { this.fields.push(entry); } },
+    AbortController,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    setTimeout: (fn, ms) => { waits.push(ms); Promise.resolve().then(fn); },
+    api: async (url, opts = {}) => {
+      if (opts.signal && opts.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (opts.method === 'POST') return upload(url, opts);
+      if (/\/import-progress\//.test(url)) return { phase: 'starting', percent: 1 };   // the old progress file
+      assert.match(url, /\/import-jobs(\/|\?|$)/, `only the job is asked: ${url}`);
+      polls.push(url);
+      if (/\/import-jobs\?/.test(url)) return { jobs: list };
+      const next = states.length > 1 ? states.shift() : states[0];
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    // The real apiRequest turns a kept answer into the same ApiError the synchronous
+    // import produced; here that is the whole fake.
+    apiRequest: async (url, opts = {}) => {
+      assert.ok(opts.answered, 'the kept answer must go through apiRequest');
+      assert.equal(opts.answered.status, 400);
+      throw new ApiError(400, opts.answered.body.detail);
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(script, context);
+  const settle = async () => { for (let turn = 0; turn < 400; turn++) await Promise.resolve(); };
+  return { context, toasts, polls, waits, calls, handlers, settle };
+}
+
+const FILES = [{ name: 'a.ris', size: 120 }];
+const RESULT = { batch_id: 'batch-1', staged: false, n_imported: 12, exact_duplicate_excess: 2, title_review_pending: 0 };
+const RUNNING = { job_id: 'job-1', task_id: 'task-1', status: 'running', phase: 'fuzzy', percent: 40,
+  files: FILES, batch: false };
+const DONE = { ...RUNNING, status: 'done', phase: 'complete', percent: 100, result: RESULT };
+
+async function run(page) {
+  const asking = page.context.realImport(FILES);
+  await page.settle();
+  await asking;
+  await page.settle();
+}
+
+test('the upload asks for the background way and is followed by job number until it is done', async () => {
+  let posted = null;
+  const world = page({
+    upload: async (url, opts) => {
+      posted = opts;
+      return { status: 202, json: async () => ({ job_id: 'job-1', status: 'queued', status_url: '/api/tasks/task-1/import-jobs/job-1' }) };
+    },
+    states: [{ ...RUNNING, status: 'queued', percent: 0 }, RUNNING, DONE],
+  });
+  await run(world);
+  assert.equal(posted.form.fields.find(([name]) => name === 'in_background')[1], 'true');
+  assert.equal(posted.response, true, 'the page must see the status code of the upload');
+  assert.ok(posted.signal instanceof AbortSignal);
+  assert.ok(world.polls.length >= 3, `polled ${world.polls.length} times`);
+  assert.ok(world.polls.every(url => url.endsWith('/import-jobs/job-1?screener=alice')));
+  // (the two entries before the 202 came in are the old "uploading" display of the request itself)
+  assert.deepEqual(world.calls.progress.filter(([phase]) => phase !== 'parse' && phase !== 'starting'),
+    [['queued', 1], ['queued', 1], ['fuzzy', 40]]);
+  assert.deepEqual(world.calls.render, [RESULT], 'the report of the result, as after a synchronous import');
+  assert.deepEqual(world.calls.received, [RESULT]);
+  assert.equal(world.calls.refreshed, 1);
+  assert.deepEqual(world.toasts, [{ message: '导入完成：12 条，精确重复 2 条', kind: 'inc' }]);
+  assert.equal(JSON.parse(world.context.sessionStorage.store.rf_import_jobs_seen)['task-1'], 'job-1',
+    'the result was shown in this page');
+  assert.ok(world.waits.every(ms => ms === 350), 'polled every 350 ms as before');
+});
+
+test('a 200 from an older server (or with the switch off) is the synchronous result', async () => {
+  const world = page({ upload: async () => ({ status: 200, json: async () => RESULT }) });
+  await run(world);
+  assert.deepEqual(world.polls, [], 'nothing to follow');
+  assert.deepEqual(world.calls.render, [RESULT]);
+  assert.deepEqual(world.toasts.map(item => item.message), ['导入完成：12 条，精确重复 2 条']);
+});
+
+test('a failed job shows the sentence the synchronous import would have shown', async () => {
+  const detail = '解析失败（a.ris）：no records found';
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [{ ...RUNNING, status: 'failed', error: { status: 400, body: { detail } } }],
+  });
+  await run(world);
+  assert.deepEqual(world.calls.render, [], 'nothing was imported, no report');
+  assert.deepEqual(world.toasts, [{ message: '导入失败：' + detail, kind: 'warn' }]);
+});
+
+test('a file over the limit is announced with the same sentence as before', async () => {
+  const detail = '文件超过大小上限（100 MB）。';
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [{ ...RUNNING, status: 'failed', error: { status: 413, body: { detail } } }],
+  });
+  // The default fake insists on 400; here the kept answer is a 413.
+  world.context.apiRequest = async (url, opts) => {
+    assert.equal(opts.answered.status, 413);
+    throw new ApiError(opts.answered.status, opts.answered.body.detail);
+  };
+  await run(world);
+  assert.deepEqual(world.toasts, [{ message: '导入失败：' + detail, kind: 'warn' }]);
+});
+
+test('an import the server dropped is announced with one sentence, not as a failure', async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [{ ...RUNNING, status: 'interrupted', reason: 'server_restarted' }],
+  });
+  await run(world);
+  assert.deepEqual(world.toasts, [{ message: '服务器重启了，这次导入没有完成，请重新导入。', kind: 'warn' }]);
+});
+
+test('cancelling after the server took the files stops the polling and says where the result will be', async () => {
+  let afterCancel = 0;
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [...Array(200).fill(RUNNING), DONE],
+  });
+  const asking = world.context.realImport(FILES);
+  await world.settle();
+  assert.ok(world.polls.length >= 2, `polled ${world.polls.length} times before cancelling`);
+  world.context.importAbort.abort();
+  await asking.catch(() => {});
+  afterCancel = world.polls.length;
+  await world.settle();
+  assert.equal(world.polls.length, afterCancel, 'no polling after cancelling');
+  assert.deepEqual(world.calls.render, [], 'the result is not drawn by a page that stopped watching');
+  assert.equal(world.toasts.length, 1);
+  assert.match(world.toasts[0].message, /^已停止查看进度。导入在服务器上继续进行/);
+  assert.equal(world.context.importAbort, null);
+});
+
+test('cancelling while the files are still being sent keeps the old notice', async () => {
+  const world = page({
+    upload: (url, opts) => new Promise((resolve, reject) => {
+      opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    }),
+  });
+  const asking = world.context.realImport(FILES);
+  await world.settle();
+  world.context.importAbort.abort();
+  await asking.catch(() => {});
+  await world.settle();
+  assert.deepEqual(world.toasts, [{ message: '已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。', kind: 'warn' }]);
+});
+
+test('opening the task again follows the import that is still running', async () => {
+  const world = page({ states: [RUNNING, DONE], list: [RUNNING] });
+  await world.handlers['reviewflow:task-context-changed']();
+  await world.settle();
+  assert.equal(world.polls[0], '/api/tasks/task-1/import-jobs?screener=alice', 'first asks for the recent imports');
+  assert.ok(world.polls.length >= 3);
+  assert.deepEqual(world.calls.progress[0], ['fuzzy', 40], 'the progress is shown again at once');
+  assert.deepEqual(world.calls.render, [RESULT]);
+  assert.deepEqual(world.toasts.map(item => item.message), ['导入完成：12 条，精确重复 2 条']);
+});
+
+test('an import that ended unseen is shown once when the task is opened again', async () => {
+  const world = page({ list: [DONE] });
+  await world.handlers['reviewflow:task-context-changed']();
+  await world.settle();
+  assert.deepEqual(world.calls.render, [RESULT], 'the report of the last import is drawn');
+  assert.deepEqual(world.calls.received, [RESULT]);
+  assert.deepEqual(world.toasts, [{ message: '上次导入已完成。', kind: 'inc' }]);
+  await world.handlers['reviewflow:task-context-changed']();
+  await world.settle();
+  assert.deepEqual(world.calls.render, [RESULT], 'not a second time');
+  assert.equal(world.toasts.length, 1);
+});
+
+test('a failure that was not seen yet is announced when the task is opened again', async () => {
+  const failed = { ...DONE, status: 'failed', error: { status: 400, body: { detail: '解析失败（a.ris）：no records found' } } };
+  const world = page({ list: [failed] });
+  await world.handlers['reviewflow:task-context-changed']();
+  await world.settle();
+  assert.deepEqual(world.toasts, [{ message: '导入失败：解析失败（a.ris）：no records found', kind: 'warn' }]);
+  assert.deepEqual(world.calls.render, []);
+});
+
+test('a task without background imports changes nothing when it is opened', async () => {
+  const world = page({ list: [] });
+  await world.handlers['reviewflow:task-context-changed']();
+  await world.settle();
+  assert.deepEqual(world.toasts, []);
+  assert.deepEqual(world.calls.render, []);
+  // An older server has no such route: that must not disturb opening the task.
+  const older = page({ list: null });
+  older.context.api = async () => { throw new ApiError(404, '找不到'); };
+  await older.handlers['reviewflow:task-context-changed']();
+  await older.settle();
+  assert.deepEqual(older.toasts, []);
+});
+
+test('the new sentences are registered in ten languages and the page loads the dictionary', () => {
+  const rows = fs.readFileSync(path.join(root, 'custom_frontend/import_jobs_locale.js'), 'utf8')
+    .split('\n').filter(line => line.trim().startsWith('[')).map(line => JSON.parse(line.trim().replace(/,$/, '')));
+  const sources = ['文件已收到，排队等待处理…', '文献目录在比对期间变了，正在按最新的目录重新比对…',
+    '已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。', '上次导入已完成。',
+    '任务被删除时这次导入停了，没有导入任何文献。', '服务器重启了，这次导入没有完成，请重新导入。'];
+  assert.deepEqual(rows.map(row => row[0]), sources);
+  for (const row of rows) {
+    assert.equal(row.length, 10, row[0]);
+    assert.ok(row.every(slot => typeof slot === 'string' && slot.trim()), row[0]);
+  }
+  assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=[^"]+"><\/script>/);
+  for (const source of sources) assert.ok(html.includes(source), `used by the page: ${source}`);
+});
