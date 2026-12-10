@@ -291,8 +291,8 @@ class RankingJobs:
         whole = bool(part.get("complete", True))
         with self._lock:
             state.remembered, state.version, state.error, state.whole = part, version, None, whole
-            if version == state.failed:
-                state.failed = None
+            # 算成了一版：之前记下的「哪一版算错了」不再给任何人（再要那一版就重新算）
+            state.failed = None
             first = whole and version != state.written
             if first:
                 state.written = version

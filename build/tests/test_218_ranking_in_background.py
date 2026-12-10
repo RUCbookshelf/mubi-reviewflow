@@ -835,6 +835,32 @@ class RankingJobsAloneTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIsInstance(jobs.ask("k", "v1", failing)[1], RuntimeError)
 
+    def test_a_version_that_failed_is_counted_again_after_another_version_succeeded(self) -> None:
+        """某一版算错了（数据决定的错），之后另一版算成了：再要失败的那一版时重新算它、
+        照原样给它的错——不能把别的版本的顺序当成它的给出去。"""
+        jobs = RankingJobs()
+        calls = []
+
+        def compute(version):
+            def run(publish):
+                calls.append(version)
+                if version == "a":
+                    raise HTTPException(status_code=400, detail={"message": "只有一类标签"})
+                return version, {"order": [version]}
+            return run
+
+        jobs.ask("k", "a", compute("a"))
+        self._wait_until_idle(jobs)
+        jobs.ask("k", "b", compute("b"))
+        self._wait_until_idle(jobs)
+        remembered, error, fresh = jobs.ask("k", "a", compute("a"))
+        self.assertEqual((remembered, error, fresh), ({"order": ["b"]}, None, False))
+        self._wait_until_idle(jobs)
+        self.assertEqual(calls, ["a", "b", "a"])
+        again = jobs.ask("k", "a", compute("a"))
+        self.assertEqual((again[1].status_code, again[2]), (400, True))
+        self.assertEqual(len(calls), 3)
+
     def test_the_front_part_does_not_count_as_the_whole_order(self) -> None:
         jobs = RankingJobs()
         counted, go_on = threading.Event(), threading.Event()
