@@ -6613,16 +6613,19 @@ def _al_rank_answer(task_id: str, screener: str | None, user: dict) -> tuple[dic
             "available": False, "reason": "not_enough_labels", "n_labeled": n_labeled,
             "strategy": settings["strategy"], "seed": int(settings["seed"]), "order": [],
         }), None, None
-    version = _al_rank_version(db, settings, _al_profile_of(info, screener_name, settings))
+    profile = _al_profile_of(info, screener_name, settings)
+    version = _al_rank_version(db, settings, profile)
     if version is None:
         # 说不准这是哪一版数据（库读不了、文献目录的版本靠不住）：没法记住、没法比对，
         # 照原来的做法在这个请求里现算。
         part = _al_rank_here(info, db, screener_name, settings)
         return _al_rank_payload(db, settings, part), None, None
-    key = (info.task_id, screener_name)
+    # 一套排序设置一份：设置换了，按原来的设置算的那一份不拿来当「上一次的顺序」
+    identity = ranking_jobs.settings_identity(settings, profile, _AL_RANK_METHOD)
+    key = (info.task_id, screener_name, identity)
     remembered, error, fresh, sequence = ranking_jobs.ask_noted(
         key, version, lambda publish: _al_rank_compute(task_id, screener, user, publish),
-        store=info.dir / f"al_rank_{tasks_mod.slugify_screener(screener_name)}.json")
+        store=info.dir / f"al_rank_{tasks_mod.slugify_screener(screener_name)}.json", identity=identity)
     if error is not None: raise error
     if remembered is None:      # 第一次：什么都没有，页面照导入顺序显示
         payload = _al_rank_payload(db, settings, {

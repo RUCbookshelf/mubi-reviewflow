@@ -30,6 +30,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -38,7 +39,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -123,6 +124,7 @@ class _State:
     wanted: str | None = None               # 最近一次请求要的那一版
     compute: Compute | None = None
     store: Path | None = None
+    identity: str | None = None              # 记住的那一份是按哪一套排序设置算的（:func:`settings_identity`）
     queued: bool = False                    # 已经排给后台
     running: bool = False                   # 后台正在算
     written: str | None = None                 # 最近写进文件的是哪一版
@@ -148,8 +150,8 @@ class RankingJobs:
     # 请求这一侧
     # ------------------------------------------------------------------
 
-    def ask(self, key: Hashable, wanted: str, compute: Compute,
-            store: Path | None = None) -> tuple[dict | None, BaseException | None, bool]:
+    def ask(self, key: Hashable, wanted: str, compute: Compute, store: Path | None = None,
+            identity: str | None = None) -> tuple[dict | None, BaseException | None, bool]:
         """要 ``wanted`` 这一版的排序。
 
         返回 ``(现在就能给的那一份, 要给的错, 还用不用等)``。不用等：那一份是这一版
@@ -161,22 +163,27 @@ class RankingJobs:
         给出的接口错误（:class:`~fastapi.HTTPException`）每一次都是新做的一个，
         抛它就是了。
         """
-        return self.ask_noted(key, wanted, compute, store)[:3]
+        return self.ask_noted(key, wanted, compute, store, identity)[:3]
 
     def ask_noted(self, key: Hashable, wanted: str, compute: Compute,
-                  store: Path | None = None) -> tuple[dict | None, BaseException | None, bool, int]:
+                  store: Path | None = None, identity: str | None = None
+                  ) -> tuple[dict | None, BaseException | None, bool, int]:
         """和 :meth:`ask` 一样，最后多给一项：到这份回答为止，后台一共给出过几份。
 
         等着的请求把这一项带回去给页面；页面下一次等着的时候再带着它来
         （:meth:`ready` 的 ``seen``）：后台又给出了一份页面还没有的，等着的请求就先把
         新的一份带回去，再接着等。
+
+        ``identity`` 是这一套排序设置的指纹（:func:`settings_identity`）：文件里那一份
+        是按别的设置算的，就不拿来当上一次的顺序。
         """
         with self._lock:
             state = self._states.get(key)
             if state is None:
                 state = self._states[key] = _State()
-                state.remembered, state.version = _loaded(store)
+                state.remembered, state.version = _loaded(store, identity)
                 state.whole = state.remembered is None or bool(state.remembered.get("complete", True))
+                state.identity = identity
             self._states.move_to_end(key)
             self._forget_the_rest()
             continuing = (state.version == wanted and not state.whole
@@ -247,6 +254,16 @@ class RankingJobs:
         """
         with self._lock:
             return not self._active and not any(state.queued for state in self._states.values())
+
+    @staticmethod
+    def settings_identity(settings: Mapping[str, object], profile: str | None, method: int) -> str:
+        """一套排序设置的指纹（策略、种子、最少标注数、模型预设、算法代号）。
+
+        记住的顺序按它分开：设置换了就是另一份，原来那一份不拿来当「上一次的顺序」
+        先给页面；写进文件的那一份带着它，读的时候对不上（设置换了、算法换了）就当没有。
+        """
+        summary = (settings["strategy"], settings["seed"], settings["min_labeled"], profile, method)
+        return hashlib.sha256(repr(summary).encode("utf-8")).hexdigest()
 
     def forget(self) -> None:
         """全忘掉（测试用）。"""
@@ -353,10 +370,10 @@ class RankingJobs:
                 state.written = version
             store = state.store if first else None
         if store is not None:
-            _saved(store, version, part)
+            _saved(store, version, part, state.identity)
 
 
-def _saved(store: Path, version: str | None, part: dict) -> None:
+def _saved(store: Path, version: str | None, part: dict, identity: str | None = None) -> None:
     """把算好的一版写进任务目录（写临时文件再整个替换；写不进去就算了）。
 
     不建目录：算的时候任务被删了，目录没有了，这一版就不用留了。任务目录要挪走了
@@ -375,7 +392,8 @@ def _saved(store: Path, version: str | None, part: dict) -> None:
             fd, name = tempfile.mkstemp(prefix=store.name + "-", suffix=".tmp", dir=store.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    json.dump({"version": version, "order": part}, stream, ensure_ascii=False)
+                    json.dump({"version": version, "order": part, "settings": identity}, stream,
+                              ensure_ascii=False)
                 os.replace(name, store)
             finally:
                 if os.path.exists(name):
@@ -405,8 +423,8 @@ def _whole(part: object) -> bool:
                for item in order)
 
 
-def _loaded(store: Path | None) -> tuple[dict | None, str | None]:
-    """上一次写下的那一版（文件坏了、格式不对就当没有）。"""
+def _loaded(store: Path | None, identity: str | None = None) -> tuple[dict | None, str | None]:
+    """上一次写下的那一版（文件坏了、格式不对、按别的排序设置算的，都当没有）。"""
     if store is None or not store.is_file():
         return None, None
     try:
@@ -414,6 +432,8 @@ def _loaded(store: Path | None) -> tuple[dict | None, str | None]:
             kept = json.load(stream)
         version, part = kept["version"], kept["order"]
         if not isinstance(version, str) or not isinstance(part, dict):
+            return None, None
+        if identity is not None and kept.get("settings") != identity:
             return None, None
         if part.get("complete") is False or not _whole(part):
             return None, None

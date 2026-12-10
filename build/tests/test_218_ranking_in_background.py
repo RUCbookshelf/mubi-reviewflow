@@ -306,6 +306,27 @@ class RankingInBackgroundTest(unittest.TestCase):
         self.assertNotIn("pending", after)
         self.assertEqual(self._answer(after), self._answer(self._counted_in_the_request(task_id)))
 
+    def test_after_the_settings_changed_the_order_of_the_old_settings_is_not_given_first(self) -> None:
+        """换了排序策略：按原来的策略算的那一份不再先给页面——内存里记着的、文件里留着的
+        都一样；页面先按导入顺序显示，等新的那一份。"""
+        with self._slow_ranking(1.5):
+            in_memory = self._task("rank-jobs-other-settings", _articles(120))
+            self._get(in_memory, "wait=0")
+            self._wait_until_idle()
+            self._settings(in_memory, strategy="cluster")
+            changed = self._get(in_memory, "wait=0").json()
+            self.assertEqual((changed["available"], changed["pending"], changed["strategy"]),
+                             (False, True, "cluster"))
+            on_disk = self._task("rank-jobs-other-settings-file", _articles(120))
+            self._get(on_disk, "wait=0")
+            self._wait_until_idle()
+            self._settings(on_disk, strategy="cluster")
+            main_mod.ranking_jobs.forget()         # 文件里还是按原来的策略算的那一份
+            changed = self._get(on_disk, "wait=0").json()
+            self.assertEqual((changed["available"], changed["pending"], changed["strategy"]),
+                             (False, True, "cluster"))
+        self._wait_until_idle()
+
     def test_a_folder_that_cannot_be_written_keeps_the_answer_in_memory(self) -> None:
         task_id = self._task("rank-jobs-readonly", _articles(60))
         # 任务目录只读：连临时文件都建不出来
@@ -911,7 +932,7 @@ class RankingJobsAloneTest(unittest.TestCase):
         ranking_jobs_mod.resume(Path(folder.name))
         ranking_jobs_mod._saved(store, "v1", part)
         self.assertEqual(json.loads(store.read_text(encoding="utf-8")),
-                         {"version": "v1", "order": part})
+                         {"version": "v1", "order": part, "settings": None})
 
     def test_a_final_error_is_given_every_time_and_as_a_new_object(self) -> None:
         jobs = RankingJobs()
@@ -1162,6 +1183,97 @@ class RankingJobsAloneTest(unittest.TestCase):
             for broken in ({**whole, "order": ["K1"]}, without_labels, {**whole, "seed": "1"}, ["K1"]):
                 store.write_text(json.dumps({"version": "v9", "order": broken}), encoding="utf-8")
                 self.assertEqual(ranking_jobs_mod._loaded(store), (None, None), broken)
+
+    def test_the_whole_order_of_a_version_is_written_once_even_if_the_background_gives_it_twice(self) -> None:
+        """后台把同一版的整个顺序给了两回（算的时候先给一次，收尾又给一次）：文件只写一回。"""
+        jobs = RankingJobs()
+        whole = {"order": [{"zotero_key": "K1", "score": 0.5}], "available": True, "n_labeled": 7,
+                 "strategy": "max", "seed": 1}
+
+        def twice(publish):
+            publish("v1", whole)
+            return "v1", whole
+
+        with tempfile.TemporaryDirectory(prefix="rf_218_ranking_file_") as folder:
+            with mock.patch.object(ranking_jobs_mod, "_saved", wraps=ranking_jobs_mod._saved) as writing:
+                jobs.ask("k", "v1", twice, Path(folder) / "al_rank_someone.json")
+                self._wait_until_idle(jobs)
+            self.assertEqual(writing.call_count, 1)
+
+    def test_a_kept_order_counted_under_other_settings_is_not_given_as_the_previous_one(self) -> None:
+        """排序设置换了就是另一套：按原来的设置算的那一份不读回来、也不先给页面。"""
+        jobs = RankingJobs()
+        whole = {"order": [{"zotero_key": "K1", "score": 0.5}], "available": True, "n_labeled": 7,
+                 "strategy": "max", "seed": 1}
+        with tempfile.TemporaryDirectory(prefix="rf_218_ranking_file_") as folder:
+            store = Path(folder) / "al_rank_someone.json"
+            jobs.ask("k", "v1", lambda publish: ("v1", whole), store, "settings-a")
+            self._wait_until_idle(jobs)
+            self.assertEqual(ranking_jobs_mod._loaded(store, "settings-a"), (whole, "v1"))
+            self.assertEqual(ranking_jobs_mod._loaded(store, "settings-b"), (None, None))
+            self.assertEqual(ranking_jobs_mod._loaded(store), (whole, "v1"))    # 不问是哪套设置的不查这一层
+            counted, go_on = threading.Event(), threading.Event()
+            calls = []
+
+            def waiting(publish):
+                calls.append(1)
+                counted.set()
+                go_on.wait(10.0)
+                return "v1", whole
+
+            restarted = RankingJobs()
+            try:
+                self.assertEqual(restarted.ask_noted("k", "v1", waiting, store, "settings-b"),
+                                 (None, None, False, 0))
+                self.assertTrue(counted.wait(10.0))
+            finally:
+                go_on.set()
+            self._wait_until_idle(restarted)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(
+                RankingJobs().ask("k", "v1", lambda publish: ("v1", whole), store, "settings-b"),
+                (whole, None, True))
+
+    def test_a_request_that_carries_an_older_or_a_newer_copy_number(self) -> None:
+        """页面带着的编号比后台给过的旧：马上回（先把页面缺的那一份给它）；和后台给过的一样：
+        等下一份；比后台给过的还新（页面从别处拿到过更大的编号）：也马上回，让它换回后台
+        认得的编号；什么都没带：等整个顺序。"""
+        jobs = RankingJobs()
+        whole = {"order": [{"zotero_key": "K1", "score": 0.5}], "available": True, "n_labeled": 7,
+                 "strategy": "max", "seed": 1}
+        counted, go_on = threading.Event(), threading.Event()
+
+        def waiting(publish):
+            counted.set()
+            go_on.wait(10.0)
+            return "v1", whole
+
+        try:
+            self.assertEqual(jobs.ask_noted("k", "v1", waiting), (None, None, False, 0))
+            self.assertTrue(counted.wait(10.0))
+            self.assertFalse(jobs.ready("k", "v1"))
+            self.assertFalse(jobs.ready("k", "v1", 0, 0))
+            self.assertTrue(jobs.ready("k", "v1", 5, 0))
+        finally:
+            go_on.set()
+        self._wait_until_idle(jobs)
+        self.assertTrue(jobs.ready("k", "v1", 1, 1))                     # 整个顺序好了，不用等
+        counted, go_on = threading.Event(), threading.Event()
+
+        def waiting_again(publish):
+            counted.set()
+            go_on.wait(10.0)
+            return "v2", whole
+
+        try:
+            self.assertEqual(jobs.ask_noted("k", "v2", waiting_again)[1:], (None, False, 1))
+            self.assertTrue(counted.wait(10.0))
+            self.assertTrue(jobs.ready("k", "v2", 0, 0))
+            self.assertFalse(jobs.ready("k", "v2", 1, 1))
+            self.assertTrue(jobs.ready("k", "v2", 9, 9))
+        finally:
+            go_on.set()
+        self._wait_until_idle(jobs)
 
 
 if __name__ == "__main__":
