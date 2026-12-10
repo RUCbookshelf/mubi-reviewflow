@@ -778,6 +778,51 @@ class RankingInBackgroundTest(unittest.TestCase):
         self.assertIs(whole["complete"], True)
         self.assertEqual(_keys(whole), expected)
 
+    def test_the_first_waiting_request_gets_the_front_without_a_copy_number(self) -> None:
+        """页面第一次等着的时候手上没有任何一份，请求不带编号：前面的那一段一到就带着它
+        回来，不等整个顺序、也不等时限（每判几条就重新排一次，回回都是这样的第一次）。"""
+        task_id = self._task("rank-jobs-cluster-first", _articles(200), labelled=4)
+        self._settings(task_id, strategy="cluster")
+        expected = _keys(self._counted_in_the_request(task_id))
+        walking, released = topic_order.Walking.go, threading.Event()
+        compute = main_mod._al_rank_compute
+
+        def at_once(task, screener, user, publish):
+            return compute(task, screener, user, publish)
+
+        def in_steps(walking_object, matrix, steps=None, seconds=None, at_least=0):
+            result = walking(walking_object, matrix, steps=steps if steps is not None else 20)
+            if steps is None:
+                released.wait(10.0)        # 前面那一段给出去之后先停住
+            return result
+
+        def waited(query):
+            started = time.perf_counter()
+            return self._get(task_id, query).json(), time.perf_counter() - started
+
+        try:
+            with mock.patch.object(topic_order, "_DENSE_SIMILARITY_LIMIT", 50), \
+                    mock.patch.object(topic_order.Walking, "go", in_steps), \
+                    mock.patch.object(main_mod, "_al_rank_compute", at_once), \
+                    mock.patch.object(main_mod, "_AL_RANK_WAIT_SECONDS", 6.0):
+                front, seconds = waited("wait=1")
+                self.assertLess(seconds, 3.0, "前面的那一段到了，不带编号的请求也不该等满时限")
+                # 页面现在有了这一份：带着它的编号再等，后台停着没往下走，等到时限也只拿回这一份
+                again, seconds = waited("wait=1&seen=" + str(front["sequence"]))
+                self.assertGreaterEqual(seconds, 5.5)
+                self.assertEqual(_keys(again), _keys(front))
+        finally:
+            released.set()
+        self.assertIs(front["pending"], True)
+        self.assertIs(front["complete"], False)
+        self.assertEqual(sorted(_keys(front)), sorted(expected))
+        self.assertEqual(_keys(front)[:main_mod._CLUSTER_HEAD + 1],
+                         expected[:main_mod._CLUSTER_HEAD + 1])
+        self._wait_until_idle()
+        whole = self._get(task_id).json()
+        self.assertNotIn("pending", whole)
+        self.assertEqual(_keys(whole), expected)
+
 
 class RankingJobsAloneTest(unittest.TestCase):
     """排队的规矩本身：不经过接口，用一个假的「算一版」。"""

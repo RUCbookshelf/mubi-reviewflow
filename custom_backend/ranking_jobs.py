@@ -212,12 +212,15 @@ class RankingJobs:
         """「要等」的回答：手里有的先给出去，连同后台到这一刻给出过几份（见 :meth:`ask_noted`）。"""
         return state.remembered, None, False, state.published
 
-    def ready(self, key: Hashable, wanted: str, seen: int | None = None) -> bool:
+    def ready(self, key: Hashable, wanted: str, seen: int | None = None,
+              since: int | None = None) -> bool:
         """``wanted`` 这一版还用不用等（返回真的表示不用再等了，再问一次 :meth:`ask`）。
 
         主题聚类会先给前面的那一段、再给整个顺序：只给了一段而后台还在走，不算完。
         ``seen`` 是页面手上那一份的编号（:meth:`ask_noted` 给的）：后台又给出了一份，
-        等着的请求就可以先带着新的一份回来；不给 ``seen`` 的请求等到整个顺序。
+        等着的请求就可以先带着新的一份回来。``since`` 是这个请求自己开头拿到的那份
+        回答的编号：它等着的时候后台又给出了一份（主题聚类时就是前面的那一段），
+        同样先回来——页面手上还没有带编号的那一份时靠的是它。
         后台已经不在为它忙着的时候也不用等：后面又来了新的请求、要的已经是别的版本，
         或者这一回什么都没算出来（任务目录要挪走了）——再等也不会有新东西，重新问
         一次，该排再排。
@@ -231,7 +234,9 @@ class RankingJobs:
             if not (state.queued or state.running):
                 return True
             if seen is not None and state.published != seen:
-                return True        # 后台又给出了一份页面还没有的：先给页面
+                return True        # 页面手上那一份已经旧了：先把新的给页面
+            if since is not None and state.published != since:
+                return True        # 这个请求等着的时候后台又给出了一份：先给页面
             return state.version == wanted and state.whole
 
     def idle(self) -> bool:

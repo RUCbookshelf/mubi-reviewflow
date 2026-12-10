@@ -6650,10 +6650,10 @@ async def al_rank(task_id: str, screener: str | None = None, wait: int = 1, seen
     让后台去算。``wait=1``（默认）等着它，最多等 25 秒；``wait=0`` 一律立即返回。
     没等到时返回的是上一次算好的顺序（第一次时是一份空的，``available`` 是
     假的），``pending`` 是真的，``sequence`` 是这一份的编号。主题聚类行数多的
-    时候先给前面的那一段（``complete`` 是假的），后台接着把它走完。带 ``wait``
-    的请求带着页面上那一份的编号来（``seen``）：后台又给出一份就先带着它回来，
-    页面接着等；不带 ``seen`` 的等到整个顺序。任务开始被删除时，等着的请求马上
-    结束：它算一个在途的读请求，不结束的话删除要等它。
+    时候先给前面的那一段（``complete`` 是假的），后台接着把它走完。等着的请求
+    在后台又给出一份时先带着它回来（主题聚类时就是前面的那一段），页面接着等；
+    带着页面上那一份的编号来（``seen``）时，页面上那一份旧了也先回来。任务开始
+    被删除时，等着的请求马上结束：它算一个在途的读请求，不结束的话删除要等它。
     """
     if not runtime_switches.RANKING_IN_BACKGROUND:
         return await run_in_threadpool(_al_rank_now, task_id, screener, user)
@@ -6661,7 +6661,7 @@ async def al_rank(task_id: str, screener: str | None = None, wait: int = 1, seen
     if wait and payload.get("pending") and key is not None:
         deadline = time.monotonic() + _AL_RANK_WAIT_SECONDS
         while time.monotonic() < deadline:
-            if ranking_jobs.ready(key, wanted, seen) or TaskLockMiddleware.deleting(key[0]):
+            if ranking_jobs.ready(key, wanted, seen, payload.get("sequence")) or TaskLockMiddleware.deleting(key[0]):
                 break
             await asyncio.sleep(0.1)
         if not TaskLockMiddleware.deleting(key[0]):    # 正在删除的任务不再去碰它的目录
