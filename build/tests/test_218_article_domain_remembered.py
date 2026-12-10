@@ -120,6 +120,19 @@ class RememberedCatalogTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text[:400])
         return {item["key"] for item in response.json()["queue"]}
 
+    def pending_of(self, answers):
+        """一组回答里初筛队列上还没有决定的文献（整条队列里已决定的也列着，要看决定）。"""
+        queue, decisions = answers["queue screen"], answers["decisions screen"]
+        self.assertEqual((queue[0], decisions[0]), (200, 200), (queue[1][:400], decisions[1][:400]))
+        decided = {row["zotero_key"] for row in json.loads(decisions[1])["decisions"]}
+        return {item["key"] for item in json.loads(queue[1])["queue"]} - decided
+
+    def pending_count(self, answers):
+        """一组回答里只取计数（初筛）报的待定数。"""
+        counts = answers["counts screen"]
+        self.assertEqual(counts[0], 200, counts[1][:400])
+        return json.loads(counts[1])["pending"]
+
     def pending_keys(self):
         """个人任务初筛队列里还没有决定的文献。"""
         response = self.client.get(f"{self.personal.base}/decisions", headers=self.personal.owner.headers)
@@ -217,14 +230,17 @@ class RememberedCatalogTests(unittest.TestCase):
     def test_a_decision_save_does_not_read_the_catalogue_again(self):
         owner, base = self.personal.owner, self.personal.base
         self.assertIn("B3", self.pending_keys())
+        self.undo(self.personal.library, ("DELETE FROM decisions WHERE zotero_key=?", ("B3",)))
         with self.remembered(True):
-            self.answers(owner, base)
+            before = self.answers(owner, base)
             with self.counting() as counted:
                 saved = self.builder.decide(owner, base, "B3", "exclude")
-                self.answers(owner, base)
+                after = self.answers(owner, base)
             self.assertEqual(counted["rows"], 0)
+            # 保存之后这一次请求：不在待定里，待定数少一个（不只比开关开 / 关）。
+            self.assertNotIn("B3", self.pending_of(after))
+            self.assertEqual(self.pending_count(after), self.pending_count(before) - 1)
         self.assertEqual(saved.status_code, 200, saved.text)
-        self.undo(self.personal.library, ("DELETE FROM decisions WHERE zotero_key=?", ("B3",)))
         self.assertNotIn("B3", self.pending_keys())
         self.assert_same("after a decision saved through the request path", owner, base)
 
@@ -368,15 +384,18 @@ class RememberedCatalogTests(unittest.TestCase):
         """决定不记：请求路径之外存进来的决定，下一次请求就读到。"""
         owner, base = self.personal.owner, self.personal.base
         self.assertIn("S4", self.pending_keys())
+        self.undo(self.personal.library, ("DELETE FROM decisions WHERE zotero_key=?", ("S4",)))
         with self.remembered(True):
-            self.answers(owner, base)       # 先让文献目录记住
+            before = self.answers(owner, base)       # 先让文献目录记住
             importlib.import_module("coscreen.db").save_decision(self.personal.library, "S4", "exclude", "outside")
             after = self.answers(owner, base)
-        self.undo(self.personal.library, ("DELETE FROM decisions WHERE zotero_key=?", ("S4",)))
         with self.remembered(False):
             with_off = self.answers(owner, base)
         self.assertEqual(after, with_off)
-        self.assertNotIn("S4", self.pending_keys())
+        # 不靠「开着和关着相同」来判：存进去的决定这一次请求就要看到。
+        self.assertIn("S4", self.pending_of(before))
+        self.assertNotIn("S4", self.pending_of(after))
+        self.assertEqual(self.pending_count(after), self.pending_count(before) - 1)
 
     @needs_new_way
     def test_a_write_this_process_made_is_seen_even_when_the_version_cannot_show_it(self):
