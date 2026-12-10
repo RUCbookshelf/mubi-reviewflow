@@ -185,8 +185,9 @@ class TeamWriteNoBare500Tests(unittest.TestCase):
                 " LIMIT 1").fetchone()
         assert row is not None, "create_task must register the protocol row"
         cls.instance_id = row["task_instance_id"]
-        cached = {}
-        for name, path in ((OWNER, cls.owner_db), (MEMBER, cls.member_db)):
+        # 负责人的库由产品在新建任务时按真实身份登记成完成记录的来源；这里再用
+        # 假身份手工登记会与之冲突。只登记成员的库。
+        for name, path in ((MEMBER, cls.member_db),):
             uid = cls.users[name]["user_id"]
             library = "%032x" % uid
             token = tsl.make_source_identity(
@@ -204,7 +205,6 @@ class TeamWriteNoBare500Tests(unittest.TestCase):
                 writer.commit()
             finally:
                 _close_quietly(writer)
-            cached[name] = (uid, library, token)
         # 真实 runtime 装配（宿主形状；供直接调用 _mutate_team 的通道注入）
         cls.runtime = WorkflowRuntime(
             lambda _tid: info, cls.main_mod._screener_db,

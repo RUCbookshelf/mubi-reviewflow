@@ -407,6 +407,37 @@ class TeamLifecycleTests(unittest.TestCase):
     # 3. removal forms a new consensus under the new roster/revision
     # ------------------------------------------------------------------
     def test_remove_forms_new_consensus_with_roster_change(self):
+        # Two screeners stay when bob leaves: carol (a reconciler) screens too
+        # once her screening is switched on.  One person's agreement alone does
+        # not settle a team record (see the next test).
+        switched = self._manage(action="toggle", target=CAROL,
+                                payload={"enabled": True},
+                                request_id="req-consensus-toggle")
+        self.assertEqual(switched["outcome"], "committed")
+        self._seed_vote(ALICE, "K1", "screen", "include")
+        self._seed_vote(BOB, "K1", "screen", "exclude")
+        self._seed_vote(CAROL, "K1", "screen", "include")
+        previous_revision = self._protocol()["roster_revision"]
+
+        result = self._manage(action="remove", target=BOB,
+                              payload={"role": "coder"},
+                              request_id="req-consensus-remove")
+        self.assertEqual(result["outcome"], "committed")
+        seals = self._observation_seals()
+        # old set disagreed: no old-revision seal; the new set (alice and
+        # carol) is unanimous for the first time at the NEW revision.
+        self.assertEqual(len(seals), 1)
+        new_roster_uids = [p["uid"] for p in seals[0]["roster"]]
+        self.assertNotIn(BOB, new_roster_uids,
+                         "removed member must leave the new-consensus roster")
+        self.assertIn(ALICE, new_roster_uids)
+        self.assertIn(CAROL, new_roster_uids)
+        self.assertEqual(sorted(seals[0]["required_uids"]), [ALICE, CAROL])
+        self.assertEqual(seals[0]["roster_revision"], previous_revision + 1)
+        self.assertEqual(result["roster_revision"], previous_revision + 1)
+        self.assertEqual(self._grant_count(BOB, "coder"), 0)
+
+    def test_removal_leaving_one_screener_settles_nothing(self):
         self._seed_vote(ALICE, "K1", "screen", "include")
         self._seed_vote(BOB, "K1", "screen", "exclude")
         previous_revision = self._protocol()["roster_revision"]
@@ -415,18 +446,19 @@ class TeamLifecycleTests(unittest.TestCase):
                               payload={"role": "coder"},
                               request_id="req-consensus-remove")
         self.assertEqual(result["outcome"], "committed")
-        seals = self._observation_seals()
-        # old set disagreed: no old-revision seal; the new set (alice only)
-        # is unanimous for the first time at the NEW revision.
-        self.assertEqual(len(seals), 1)
-        new_roster_uids = [p["uid"] for p in seals[0]["roster"]]
-        self.assertNotIn(BOB, new_roster_uids,
-                         "removed member must leave the new-consensus roster")
-        self.assertIn(ALICE, new_roster_uids)
-        self.assertEqual(seals[0]["required_uids"], [ALICE])
-        self.assertEqual(seals[0]["roster_revision"], previous_revision + 1)
         self.assertEqual(result["roster_revision"], previous_revision + 1)
         self.assertEqual(self._grant_count(BOB, "coder"), 0)
+        seals = self._observation_seals()
+        if self.lifecycle.runtime_switches.UNANIMOUS_NEEDS_TWO:
+            # alice is the only screener left: her agreement alone does not
+            # settle the record, so it waits for whoever screens next.
+            self.assertEqual(seals, [])
+            return
+        # With the rule off (the old behaviour) the new set (alice only) is
+        # unanimous for the first time at the NEW revision.
+        self.assertEqual(len(seals), 1)
+        self.assertEqual(seals[0]["required_uids"], [ALICE])
+        self.assertEqual(seals[0]["roster_revision"], previous_revision + 1)
 
     # ------------------------------------------------------------------
     # 4. a legal observer source (not required) is archived on retirement

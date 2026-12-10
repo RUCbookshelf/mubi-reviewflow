@@ -553,15 +553,24 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         # (f) owner role variants on the roles team: participation switch,
         # business-role two-choice, removed member, zero-person, one-person.
         owner_name, coder = "p25rco", "p25rc1"
-        # one legal screener (rc1) completes stage1 alone (C01.2) -- the
+        # one legal screener (rc1) votes on stage1 -- the
         # removal below must run BEFORE any owner business-role switch:
         # after a business-role switch the removal coordinator currently
         # fails with a typed 503 (team_management_uncommitted, details
         # "'stage'"), recorded as red-side evidence in the REPORT.
+        # Whether rc1 alone completes stage1 (C01.2) depends on the rule:
+        # one person's agreement does not settle a team record.
+        switches = importlib.import_module("coscreen.runtime_switches")
+        one_person_settles = not switches.UNANIMOUS_NEEDS_TWO
         self._vote("roles", coder, KEY_R1, "include")
-        self.assertEqual(
-            self._required_uids("roles", "stage1", KEY_R1),
-            [uid[coder]["user_id"]])
+        if one_person_settles:
+            self.assertEqual(
+                self._required_uids("roles", "stage1", KEY_R1),
+                [uid[coder]["user_id"]])
+        else:
+            self.assertEqual(
+                self._seals("roles", stage="stage1", key=KEY_R1), [],
+                "one person's agreement does not settle a team record")
         # participation switch OFF for the reconciler owner -> no screening
         # (and zero business write).
         self._toggle_screening("roles", owner_name, owner_name, False)
@@ -614,13 +623,20 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         self.assertTrue(
             removed_body.get("file_cleanup", {}).get("member_db_renamed"),
             removed_body)
-        # the one-person completion seal survives via the retirement
-        # archive (collab copy): the completion projection of the removed
-        # member's finished key stays persisted/unanimous.
+        # With the rule off (the old behaviour) the one-person completion
+        # seal survives via the retirement archive (collab copy): the
+        # completion projection of the removed member's finished key stays
+        # persisted/unanimous.  With the rule on nothing is written for a
+        # one-person agreement, so the removed member holds no record and
+        # the record is not settled for whoever screens next.
         r1_view = self._keyed_view("roles", "screen", [KEY_R1], owner_name)
         r1_completion = r1_view["items_by_key"][KEY_R1]["completion"]
-        self.assertEqual(r1_completion["kind"], "unanimous", r1_completion)
-        self.assertTrue(r1_completion["persisted"], r1_completion)
+        if one_person_settles:
+            self.assertEqual(r1_completion["kind"], "unanimous", r1_completion)
+            self.assertTrue(r1_completion["persisted"], r1_completion)
+        else:
+            self.assertEqual(self._seals("roles", stage="stage1", key=KEY_R1), [])
+            self.assertFalse((r1_completion or {}).get("persisted"), r1_completion)
 
     # ------------------------------------------------------------------
     # M02/M03 anchor 1: completed stage1 stays read-only after D joins

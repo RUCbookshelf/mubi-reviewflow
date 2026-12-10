@@ -138,7 +138,10 @@ class EntrypointCoverageTests(unittest.TestCase):
             try:
                 conn.execute("PRAGMA foreign_keys=ON")
                 uid = cls.users[name]["user_id"]
-                conn.execute(_UPSERT_LIBRARY, ("%032x" % uid,))
+                if name != "p24owner":
+                    # 负责人的库在新建任务时已经按真实身份登记成完成记录的来源，
+                    # 身份不能再改写；成员的库照旧用固定身份（下面按它登记）。
+                    conn.execute(_UPSERT_LIBRARY, ("%032x" % uid,))
                 conn.executemany(_INSERT_ARTICLE, articles)
                 if name == "p24owner":
                     conn.execute(_LATCH)
