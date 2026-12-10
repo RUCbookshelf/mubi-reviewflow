@@ -5,7 +5,10 @@
  *    still being counted (the page no longer waits for the ranking);
  *  - when the new order arrives, the card being read stays on the screen and is
  *    not drawn again (the exclusion reason just picked is still there);
- *  - after a save the next item is requested before the queue is refreshed;
+ *  - while the page keeps waiting, the "updating the ranking" line above the
+ *    card stays up (it is not taken down and put up again at every answer);
+ *  - after a save the next item is requested before the queue is refreshed
+ *    (screening page and full-text page);
  *  - an order that arrives during the "saved" animation does not disturb the flow;
  *  - switching back to import order stops waiting and removes the indicator;
  *  - over the API the cluster order is pending first and whole afterwards.
@@ -172,6 +175,17 @@ async function open(browser, token) {
     };
     new MutationObserver(collect).observe(document, { childList: true, subtree: true, characterData: true });
     document.addEventListener('DOMContentLoaded', collect);
+    /* How often the "updating the ranking" line was taken off the page. While the page keeps
+       waiting for the newest order it must stay: it is not taken down and put up again. */
+    window.__rankingRemoved = 0;
+    new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches('.rf-screen-ranking') || node.querySelector('.rf-screen-ranking')) window.__rankingRemoved += 1;
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
   });
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   await page.goto(SERVER + '/#workspace/home');
@@ -312,6 +326,34 @@ const cardState = page => page.evaluate(() => ({
     assert.equal((await cardState(page)).key, first.key);
   });
 
+  await check('while the newest order is still being counted the "updating the ranking" line stays up between two waits', async () => {
+    // The waiting request is answered with "still counting" once more, as the server does when
+    // its waiting time runs out before the whole order is there: the page asks again, and the
+    // line above the card is not taken down and put up again in between.
+    const stillCounting = await page.evaluate(() => ({
+      available: false, reason: 'pending', pending: true, sequence: S.al.sequence, n_labeled: S.al.nLabeled,
+      min_labeled: S.al.minLabeled, reorder_interval: S.al.reorderInterval, strategy: S.al.strategy, seed: S.al.seed, order: [],
+    }));
+    const waiting = held.splice(0);
+    await page.evaluate(() => { window.__rankingRemoved = 0; });
+    await Promise.all(waiting.map(route => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify(stillCounting),
+    }).catch(() => {})));
+    const askedAgain = Date.now() + 5000;
+    while (held.length < 1 && Date.now() < askedAgain) await page.waitForTimeout(50);
+    assert.ok(held.length >= 1, 'the page must ask again for the newest order');
+    assert.equal(Number(new URL(held[0].request().url()).searchParams.get('seen')), stillCounting.sequence,
+      'asking again, the page tells the server which answer it has');
+    await page.waitForTimeout(700);
+    const state = await cardState(page);
+    assert.equal(state.key, first.key, 'the card being read stays on the screen');
+    assert.equal(state.pending, true);
+    assert.deepEqual(state.indicators, ['排序更新中…']);
+    assert.equal(await page.evaluate(() => window.__rankingRemoved), 0,
+      'the "updating the ranking" line was taken down and put up again');
+    assert.equal(held.length, 1, 'one waiting request is out at a time');
+  });
+
   let ranked = null;
   await check('the new order arrives: the card being read stays and is not drawn again', async () => {
     // The reader has picked an exclusion reason for this record but not saved yet.
@@ -395,6 +437,15 @@ const cardState = page => page.evaluate(() => ({
     await releaseHeld();
     await waitFor(page, key => S.articles[S.scrIdx]?.zotero_key !== key
       && document.getElementById('scrBody').getAttribute('aria-busy') !== 'true', 'the next card after the save', { arg: current.key });
+    // Two orders are counted on the way (the one after the record saved through the API, then
+    // the one after the click). Each is brought to the page as soon as it is there and the
+    // page asks again: let every further wait through until the newest order has arrived.
+    const newest = Date.now() + 15000;
+    while (Date.now() < newest && await page.evaluate(() => S.al.pending)) {
+      await releaseHeld();
+      await page.waitForTimeout(150);
+    }
+    await releaseHeld();
     await waitFor(page, () => S.al.pending === false, 'the newer order has arrived');
     await page.waitForTimeout(800);
     const after = await cardState(page);
@@ -439,6 +490,45 @@ const cardState = page => page.evaluate(() => ({
     assert.deepEqual(order.shown, order.base, 'import order is back');
     assert.equal(later.available, false);
     await shot(page, 'ranking-4-back-to-import-order');
+  });
+
+  await check('after a full-text save the next document is requested before the queue is refreshed', async () => {
+    await nav(page, 'fulltext');
+    await waitFor(page, () => S.fulltextLoadedTask === S.task?.task_id && S.ftQueue.length > 1
+      && document.getElementById('ftInc') && !document.getElementById('ftInc').disabled,
+      'the first full-text report');
+    await page.waitForTimeout(1200);       // let the PDF request of the first report finish (there is no PDF)
+    const current = await page.evaluate(() => S.ftQueue[S.ftIdx].zotero_key);
+    const before = page.requests.length;
+    await page.locator('#ftInc').click();
+    await waitFor(page, key => S.ftQueue[S.ftIdx]?.zotero_key !== key
+      && !document.getElementById('ftInc').disabled
+      && WorkflowControls.activeItem('fulltext')?.key === S.ftQueue[S.ftIdx].zotero_key,
+      'the next full-text report is on the screen', { arg: current });
+    const onScreenAt = Date.now();
+    const sentAt = () => page.requests.slice(before).map(request => [request[0], request[2]]);
+    const isItem = url => url.includes('/work-items/fulltext/');
+    const isReport = url => url.includes('/fulltext/') && !url.includes('work-items');
+    const isQueue = url => url.includes('/work-queue/fulltext?');
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && !sentAt().some(request => isQueue(request[1]))) await page.waitForTimeout(50);
+    // The order in which the browser sent the requests (they can share a millisecond).
+    const sent = sentAt();
+    const place = test => sent.findIndex(request => test(request[1]));
+    const itemAt = place(isItem), reportAt = place(isReport), queueAt = place(isQueue);
+    assert.ok(itemAt >= 0, 'the next document must be requested');
+    assert.ok(queueAt >= 0, 'the queue must be refreshed afterwards');
+    assert.ok(itemAt < queueAt, `the queue refresh was sent before the next document was asked for: ${
+      JSON.stringify(sent.map(request => request[1]))}`);
+    assert.ok(reportAt < 0 || reportAt < queueAt, `the queue refresh was sent before the report: ${
+      JSON.stringify(sent.map(request => request[1]))}`);
+    note('after the full-text save: next document requested, then queue refresh (ms after the request)',
+      { documentToQueue: sent[queueAt][0] - sent[itemAt][0], documentToOnScreen: onScreenAt - sent[itemAt][0] });
+    assert.ok((await page.evaluate(() => window.__toasts)).some(text => text.includes('复筛纳入《Study ')),
+      JSON.stringify(await page.evaluate(() => window.__toasts)));
+    const listing = await must(`/api/tasks/${taskId}/stage2/decisions`, { token: user.token });
+    assert.ok(JSON.stringify(listing).includes(current), 'the full-text decision was saved');
+    await shot(page, 'ranking-5-full-text-next-document');
   });
 
   /* The keys of the records without a decision, and whether an order is a permutation of them. */

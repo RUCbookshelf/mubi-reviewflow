@@ -5704,6 +5704,7 @@ const S = {
     strategy: 'max', seed: 42,
     reorderInterval: 20, pendingKeys: new Set(), rankedDecisions: new Map(), rankRetryAfter: 0,
     pending: false,                          /* 最新的那一版排序还在后台算 */
+    sequence: null,                          /* 页面手上这一份的编号（还在算的回答里带；下一次等着时带给服务器） */
     orderKeys: [], scores: {},             /* AI 队列（键序）与 P(纳入) 分数 */
     streak: 0, suggestStop: false, dismissStreak: -1
   }
@@ -6937,10 +6938,13 @@ async function refreshALRank() {
   if (S.al.pending && S.al.mode === 'ai') watchALRank(ticket, decisionsAtRequest);
   return true;
 }
-function takeALRank(d, decisionsAtRank) {
-  /* 服务器的一次回答记进页面状态：顺序、分数，以及这份顺序是按哪一刻的决定算的。 */
-  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
-  if (alRankWaiting) { alRankWaiting.abort(); alRankWaiting = null; }
+function takeALRank(d, decisionsAtRank, keepWaiting = false) {
+  /* 服务器的一次回答记进页面状态：顺序、分数，以及这份顺序是按哪一刻的决定算的。
+     keepWaiting：在等的那个请求和它挂的「排序更新中…」留着不撤——还要接着等。 */
+  if (!keepWaiting) {
+    if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+    if (alRankWaiting) { alRankWaiting.abort(); alRankWaiting = null; }
+  }
   S.al.available = !!d.available;
   S.al.reorderInterval = d.reorder_interval || 20;
   S.al.rankedDecisions = decisionsAtRank;
@@ -6952,6 +6956,8 @@ function takeALRank(d, decisionsAtRank) {
   S.al.strategy = d.strategy || S.al.strategy;
   S.al.seed = (d.seed === 0 || d.seed) ? d.seed : S.al.seed;
   S.al.pending = !!d.pending;
+  /* 还在算的回答带一个编号：下一次等着的时候带给服务器，服务器就知道这一份页面有了 */
+  S.al.sequence = d.pending && Number.isInteger(d.sequence) ? d.sequence : null;
   S.al.orderKeys = [];
   S.al.scores = {};
   if (d.available && Array.isArray(d.order)) {
@@ -6973,24 +6979,33 @@ function stopALRankWait() {
      回来了也不要，指示也撤掉。浏览器对一个站点同时只开几个连接，等着的请求多了会
      挤掉别的请求。 */
   alWaitVersion++;
+  S.al.sequence = null;
   if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
   if (alRankWaiting) { alRankWaiting.abort(); alRankWaiting = null; }
 }
 function decisionsNow() {
   return new Map(Object.entries(S.decisions).map(([key,value])=>[key,value.decision]));
 }
-async function watchALRank(rankTicket, decisionsAtRank) {
+async function watchALRank(rankTicket, decisionsAtRank, askingAgain = false) {
   /* 最新的那一版排序还在后台算：页面先按上一次的顺序（第一次时是导入顺序）用着，这个
-     请求在服务器上等着它，最多等 25 秒；算好了就按新顺序排。换了任务、换了排序方式，
-     或者又有一次新的重排，这次等着的结果就不要了。 */
+     请求在服务器上等着它，最多等 25 秒；算好了就按新顺序排。主题聚类行数多的时候
+     服务器先把前面的那一段送回来（还在算），这里按它排，接着等后面的：等着的时候
+     带上页面上这一份的编号（seen），后台一有新的一份，这个请求就先回来。
+     换了任务、换了排序方式，或者又有一次新的重排，这次等着的结果就不要了。
+     askingAgain：接着等。那条「排序更新中…」不撤了再挂——撤了再挂会闪一下。 */
   const ticket = ++alWaitVersion, taskId = S.task?.task_id, screener = S.screener;
-  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+  if (!askingAgain || !alRankWaiter) {
+    if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+    alRankWaiter = window.RFScreenReason?.ranking(true) || null;
+  }
   alRankWaiting = new AbortController();
-  alRankWaiter = window.RFScreenReason?.ranking(true) || null;
+  const seen = S.al.sequence;
   let d;
-  try { d = await api(taskApi() + '/al/rank' + scrQ() + (scrQ() ? '&' : '?') + 'wait=1', {signal: alRankWaiting.signal}); }
+  try { d = await api(taskApi() + '/al/rank' + scrQ() + (scrQ() ? '&' : '?') + 'wait=1'
+    + (seen === null ? '' : '&seen=' + seen), {signal: alRankWaiting.signal}); }
   catch (e) {
     if (e && e.name === 'AbortError') return;     // 取消了的不算失败
+    alRankWaiting = null;
     if (ticket !== alWaitVersion) return;
     if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
     if (rankTicket === alRankVersion && S.task?.task_id === taskId && S.screener === screener && S.al.mode === 'ai') {
@@ -7007,16 +7022,16 @@ async function watchALRank(rankTicket, decisionsAtRank) {
     if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
     return;
   }
-  takeALRank(d, decisionsAtRank);
+  takeALRank(d, decisionsAtRank, true);
   renderALChrome();
   /* 新顺序到了：正在看的那一篇留在画面上，不重新画它。卡片正在做“已保存”的动画时
      不动它：保存后的那一步会按新顺序取下一条。 */
   if (!$('#scrCard').classList.contains('out')) await applyAIOrder({keepCurrent:true});
   if (ticket !== alWaitVersion) return;
   if (S.al.pending) {
-    /* 算的这一版已经不是最新的了（算的时候数据又变了）：接着等更新的那一版 */
+    /* 最新的那一版还没算完（主题聚类只到了前面的那一段，或者算的时候数据又变了）：接着等 */
     const again = decisionsNow();
-    setTimeout(() => { if (ticket === alWaitVersion) watchALRank(rankTicket, again); }, 300);
+    setTimeout(() => { if (ticket === alWaitVersion) watchALRank(rankTicket, again, true); }, 300);
     return;
   }
   if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }

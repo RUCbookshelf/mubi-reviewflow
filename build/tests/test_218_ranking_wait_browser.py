@@ -42,7 +42,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_ranking_wait_browser.cjs"
 SERVER_PORT = 19781
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 8
+EXPECTED_CHECKS = 10
 
 
 def _node_exe() -> str | None:

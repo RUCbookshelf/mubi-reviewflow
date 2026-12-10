@@ -131,6 +131,24 @@ test('clearing a screen animation invalidates the old callback and cannot clear 
   assert.equal(x.calls.progress,1,'the decision was saved: its queue refresh is not dropped with the animation');
 });
 
+test('after a full-text save the next document is shown before the queue is refreshed, and a failed step still refreshes',async()=>{
+  for(const failing of [false,true]){
+    const order=[],controls={canSave:()=>true,error:error=>order.push('error:'+error.message),markDecisionClean(){},activeItem:()=>({}),updateProgress:stage=>{order.push('refresh:'+stage);return Promise.resolve();}};
+    const context={S:{task:{task_id:'task'},taskVersion:1,screener:'A',fulltextLoadedTask:'task',ftQueue:[{zotero_key:'A',title:'Study A'},{zotero_key:'B',title:'Study B'}],ftIdx:0,ftDec:{},ftDecisionRows:{},ftUndoSaved:null},
+      window:{WorkspaceUndo:{beginSave(){},endSave(){},isBusy:()=>false},WorkflowControls:controls},
+      WorkflowControls:controls,
+      taskApi:()=>'/task',scrQ:()=>'',api:async()=>{order.push('save');return {progress:{total:2,screened:1}};},
+      renderFtDoc:()=>{order.push('document');if(failing)throw Error('synthetic');},openFtPdf:()=>{order.push('pdf');},fulltextCaption:()=> 'caption',
+      T:value=>value,toast:()=>{},DEC_KEY:{include:'inc'},$:()=>({style:{}})};
+    context.curFt=()=>context.S.ftQueue[context.S.ftIdx];
+    vm.createContext(context);
+    vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
+    await context.fullDecide('include');
+    assert.deepEqual(order,failing?['save','document','refresh:fulltext','error:synthetic']:['save','document','pdf','refresh:fulltext']);
+    assert.equal(context.S.ftIdx,1,'the next document of the queue is selected');
+  }
+});
+
 test('workspace positions isolate account, task, screener, source, order and coding context',()=>{
   let source='personal',order='import',coding='personal';
   const view={scrollTop:120},abstract={scrollTop:35};

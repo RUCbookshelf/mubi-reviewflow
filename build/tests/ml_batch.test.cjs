@@ -32,4 +32,23 @@ test('a superseded wait is cancelled so one request waits at a time, and giving 
  await c.refreshALRank();assert.deepEqual(signals.map(signal=>signal.aborted),[true,false]);
  c.stopALRankWait();assert.deepEqual(signals.map(signal=>signal.aborted),[true,true]);
 });
+test('while the page keeps waiting for the new order the "updating the ranking" line is not taken down and put up again',async()=>{
+ const c=fixture();let up=0,down=0;c.window.RFScreenReason={ranking:on=>{if(!on)return null;up++;return()=>{down++;};}};c.setTimeout=setTimeout;
+ Object.assign(c,{AbortController:class{constructor(){this.signal={};}abort(){}},$:()=>({classList:{contains:()=>false}})});
+ c.api=async url=>{c.ranks++;return c.ranks<3?stillCounting:counted;};    // 两回回答还在算，第三回算好了
+ await c.refreshALRank();
+ for(let round=0;round<40&&c.S.al.pending;round++)await new Promise(resolve=>setTimeout(resolve,100));
+ assert.deepEqual([c.S.al.pending,c.S.al.orderKeys.join(),c.ranks].join(),'false,new,3');
+ /* 挂过两次：请求发出前那一次（回答到了就撤）和开始等的那一次；接着等不再撤了重挂（重挂是三次）。 */
+ assert.deepEqual([up,down].join(),'2,2');
+});
+test('the page tells the server which answer it has when it waits again, and stops once the newest order has arrived',async()=>{
+ const c=fixture();const asked=[];let answers=0;
+ Object.assign(c,{AbortController:class{constructor(){this.signal={};}abort(){}},$:()=>({classList:{contains:()=>false}})});
+ c.api=async url=>{c.ranks++;asked.push(url.split('?')[1]);answers++;return answers===1?{...stillCounting,sequence:3}:answers===2?{...stillCounting,sequence:4}:counted;};c.setTimeout=setTimeout;
+ await c.refreshALRank();
+ for(let round=0;round<40&&c.S.al.pending;round++)await new Promise(resolve=>setTimeout(resolve,100));
+ assert.deepEqual(asked,['screener=A&wait=0','screener=A&wait=1&seen=3','screener=A&wait=1&seen=4']);
+ assert.deepEqual([c.S.al.pending,c.S.al.sequence,c.S.al.orderKeys.join()],[false,null,'new']);
+});
 test('evidence labels cover the existing ten languages',()=>{const rows=[],c={window:{},RFLang:{register:r=>rows.push(...r)}};vm.runInNewContext(fs.readFileSync('custom_frontend/report_evidence_locale.js','utf8'),c);assert.ok(rows.length>70);for(const row of rows){assert.equal(row.length,10);for(const text of row)assert.ok(text.trim());}});
