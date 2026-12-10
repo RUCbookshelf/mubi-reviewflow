@@ -11,8 +11,8 @@ environment the test skips honestly instead of pretending to pass:
 
 It can also be run by hand against an instance started separately:
 
-    REVIEWFLOW_MODE=server python build/tests/report_evidence_instance.py --port 19731 --data-dir <scratch>/data
-    REVIEWFLOW_PAGE_ENTRIES_URL=http://127.0.0.1:19731 \\
+    REVIEWFLOW_MODE=server python build/tests/report_evidence_instance.py --port 19751 --data-dir <scratch>/data
+    REVIEWFLOW_PAGE_ENTRIES_URL=http://127.0.0.1:19751 \\
     REVIEWFLOW_PAGE_ENTRIES_DATA=<scratch>/data \\
     node build/tests/test_218_missing_page_entries_browser.cjs
 
@@ -38,7 +38,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_missing_page_entries_browser.cjs"
-SERVER_PORT = 19731
+SERVER_PORT = 19751
 READY_TIMEOUT = 90.0
 EXPECTED_CHECKS = 13
 
