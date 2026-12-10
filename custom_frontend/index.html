@@ -254,6 +254,11 @@ html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .team-repair{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
 .team-repair[hidden]{display:none}
 .team-repair p{margin:0;flex:1 1 20rem}
+.team-settled-rule{display:grid;gap:8px;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.team-settled-rule[hidden]{display:none}
+.team-settled-rule p{margin:0}
+.team-settled-rule-option{display:flex;gap:8px;align-items:baseline}
+.team-settled-rule-option small{display:block;color:var(--muted);font-size:.72rem}
 #teamMessage:empty{margin:0}
 .team-member.can-manage{grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto)) 36px}
 .team-member strong{overflow-wrap:anywhere}
@@ -1044,6 +1049,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <div class="team-heading"><h3 id="teamTitle" style="margin:0">团队进度</h3><span class="hint" id="teamStorage" style="margin-left:auto">此服务器保存任务数据</span></div>
     <p class="hint">这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。</p>
     <div class="team-repair" id="teamRepair" hidden></div>
+    <div class="team-settled-rule" id="teamSettledRule" hidden role="group" aria-label="新成员来了，哪些文献算已经定下来"></div>
     <p class="hint" id="teamMessage" role="status"></p>
     <div class="team-list" id="teamList" aria-live="polite"></div>
     <details id="rfAssignments"><summary>筛选与编码任务分配</summary><div id="rfAssignmentsBody"></div></details>
@@ -5355,9 +5361,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261211-import-notice-arabic"></script>
+<script src="./arabic_locale.js?v=20261211-settled-rule-import-notice-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261210-owner-question"></script>
+<script src="./interface_locale.js?v=20261211-settled-rule"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6226,6 +6232,62 @@ function renderTeamRepair(taskId, data) {
     ? '登记旧团队库后，可继续配置团队角色。'
     : '配置所有成员的业务角色，并确认成员库可用后，再验证旧团队库。')}), button);
 }
+/* 「新成员来了，哪些文献算已经定下来」的三档：服务器模式的团队任务才有（team-progress
+   的 settled_rule 给当前是哪一档）。负责人能改，改之前先把后果说清；别的成员只读。
+   排在后面的档更严：换档的确认话按「改严」「改松」分两句。 */
+const SETTLED_RULES = [
+  {value:'any_screener', name:'连一个人筛过的也算', note:'一个人筛过的文献，新成员不用再筛'},
+  {value:'two_in_agreement', name:'至少两个人意见一致才算（默认）', note:'两个人意见一致就算定下来'},
+  {value:'adjudicated_only', name:'只认裁决过的', note:'只有裁决过的才算定下来，成员一致过的文献新成员还得再筛'}];
+function settledRuleName(value) {
+  return T((SETTLED_RULES.find(rule => rule.value === value) || SETTLED_RULES[1]).name);
+}
+function renderSettledRule(taskId, data) {
+  const box = $('#teamSettledRule');
+  box.replaceChildren();
+  const view = data.settled_rule;
+  box.hidden = !view || typeof view.settled_rule !== 'string';
+  if (box.hidden) return;
+  const canChange = data.can_manage && data.legacy_registration !== 'unregistered';
+  box.append(el('p', {class:'hint', text:T('新成员来了，哪些文献算已经定下来')}));
+  let inputs = [];
+  const showCurrent = () => inputs.forEach(input => { input.checked = input.value === view.settled_rule; });
+  inputs = SETTLED_RULES.map(rule => {
+    const input = el('input', {type:'radio', name:'settled-rule-' + taskId, value:rule.value,
+      id:'settled-rule-' + rule.value + '-' + taskId});
+    input.disabled = !canChange;
+    input.addEventListener('change', () => {
+      if (!canChange || input.value === view.settled_rule) return showCurrent();
+      return changeSettledRule(taskId, input.value, view.settled_rule, showCurrent);
+    });
+    box.append(el('div', {class:'team-settled-rule-option'}, input,
+      el('label', {for:input.id}, el('span', {text:T(rule.name)}), el('small', {text:T(rule.note)}))));
+    return input;
+  });
+  showCurrent();
+}
+async function changeSettledRule(taskId, rule, current, showCurrent) {
+  if (teamMutationTaskId || S.task?.task_id !== taskId || rule === current
+      || !SETTLED_RULES.some(item => item.value === rule)) return showCurrent();
+  const rank = value => SETTLED_RULES.findIndex(item => item.value === value);
+  const message = rank(rule) > rank(current)
+    ? T('要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩不够数的文献会回到还没投过票的人的待筛里；投过的人不用重投。',
+        settledRuleName(current), settledRuleName(rule))
+    : T('要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩算数的文献，还没投过票的人就不用再筛了。',
+        settledRuleName(current), settledRuleName(rule));
+  const agreed = await RFConfirm({message});
+  if (!agreed || teamMutationTaskId || S.task?.task_id !== taskId) return showCurrent();
+  // mutateTeamMember 把失败咽掉只写在面板上；没改成时把单选拨回当前档。
+  let changed = false;
+  await mutateTeamMember(taskId, async () => {
+    const result = await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/settled-rule',
+      {method:'PUT', body:{settled_rule: rule}});
+    changed = true;
+    if (result.catch_up && result.catch_up.committed === false)
+      toast(T('规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。'), 'warn');
+  }, T('已改为「{0}」', settledRuleName(rule)));
+  if (!changed) showCurrent();
+}
 
 async function refreshTeam() {
   const panel = $('#teamPanel');
@@ -6254,6 +6316,7 @@ async function refreshTeam() {
     $('#teamInvite').hidden = !canChangeTeam;
     $('#teamMessage').textContent = '';
     renderTeamRepair(taskId, data);
+    renderSettledRule(taskId, data);
     const list = $('#teamList'); list.textContent = '';
     for (const rawMember of data.members) {
       const projected=roster.get(rawMember.user_id);
@@ -6270,6 +6333,8 @@ async function refreshTeam() {
     if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
     delete panel.dataset.renderSignature;
     $('#teamInvite').hidden = true;
+    $('#teamSettledRule').replaceChildren();
+    $('#teamSettledRule').hidden = true;
     $('#teamList').replaceChildren();
     $('#teamMessage').textContent = error.message;
     renderOwnerRegistration(taskId, error);
