@@ -5355,6 +5355,7 @@ function createBackground(canvas) {
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
 <script src="./import_progress_locale.js?v=20261005-fuzzy-progress1"></script>
+<script src="./import_jobs_locale.js?v=20261211-import-jobs"></script>
 <script src="./update_check_locale.js?v=20261121-dictionary"></script>
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
 <script src="./batch6_locale.js?v=20261210-owner-on-record"></script>
@@ -5452,6 +5453,9 @@ async function api(path, opts = {}) {
 }
 
 async function apiRequest(path, opts = {}) {
+  /* 后台导入（custom_backend.import_jobs）失败时，服务器已经把「同步的请求本来会怎么回」
+     记下来了：拿那份回答走下面同一个出错处理，提示的是同一句话。 */
+  if (opts.answered) throw await errOf({status: opts.answered.status}, opts.answered.body);
   const requestToken = AUTH_TOKEN;
   const headers = {};
   if (requestToken) headers.Authorization = 'Bearer ' + requestToken;
@@ -6705,7 +6709,9 @@ function setImportBusy(active, phase = 'parse', percent = 1, stalled = false) {
       : phase === 'exact' ? T('正在进行精确去重…')
         : phase === 'fuzzy' ? T('精确匹配已完成，正在分段查找标题和作者相似候选…')
           : phase === 'save' ? T('匹配已完成，正在保存导入结果…')
-            : T('正在解析文件并准备去重…');
+            : phase === 'queued' ? T('文件已收到，排队等待处理…')
+              : phase === 'recheck' ? T('文献目录在比对期间变了，正在按最新的目录重新比对…')
+                : T('正在解析文件并准备去重…');
     const elapsed = Math.max(0, Math.floor((performance.now() - importBusyStarted) / 1000));
     $('#importBusyMessage').textContent = stalled
       ? T('进度暂不可知（已用 {0} 分 {1} 秒）；导入仍在进行，可稍候或取消等待。', Math.floor(elapsed / 60), elapsed % 60)
@@ -6838,6 +6844,116 @@ function resetImportUI() {
   $('#batchFilesBody').replaceChildren(); $('#crossDupBody').replaceChildren(); $('#reportBody').replaceChildren();
   $('#goScreenBtn').style.display = 'none';
 }
+/* ---------- 导入在后台做：拿到任务号以后按任务号看进度（custom_backend.import_jobs） ---------- */
+/* 这个浏览器会话里，每个任务最近一次已经给用户看过结果的后台导入是哪一次：页面重新
+   打开时，做完了的只提一次，不每回打开都重画一遍。 */
+function importJobsSeen() {
+  try { return JSON.parse(sessionStorage.getItem('rf_import_jobs_seen') || '{}') || {}; } catch (_) { return {}; }
+}
+function rememberImportJob(job) {
+  if (!job || !job.task_id || !job.job_id) return;
+  try {
+    const seen = importJobsSeen();
+    seen[job.task_id] = job.job_id;
+    sessionStorage.setItem('rf_import_jobs_seen', JSON.stringify(seen));
+  } catch (_) {}
+}
+/* 没做完就丢了（服务器重启、任务被删）：不是导入出错，给一句话说明。 */
+function importInterrupted(reason) {
+  const error = new ApiError(409, T(reason === 'task_deleted'
+    ? '任务被删除时这次导入停了，没有导入任何文献。' : '服务器重启了，这次导入没有完成，请重新导入。'));
+  error.importInterrupted = true;
+  return error;
+}
+/* 导入做完之后的事。同步回来和后台做完走的是同一段：画导入报告、打开批次核验、提示。
+   again：页面重新打开时补看上一次的结果，只提一句「上次导入已完成」。 */
+async function importFinished(d, {ticket, taskId, screener, files, batch, again = false}) {
+  if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
+  $('#dzBarI').style.width = '100%';
+  dz.classList.add('done');
+  $('#dzInner').textContent = '';
+  $('#dzInner').append(T('✓ 已接收 '), el('b', { text: files.map(f => f.name).join('、') }));
+  renderImportReport(d);
+  window.ImportExportWorkspace?.clearQueue();
+  await window.WorkflowImports?.received(d);
+  if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
+  document.dispatchEvent(new CustomEvent('reviewflow:import-completed'));
+  $('#goScreenBtn').style.display = ''; // Existing active records remain available while additions are staged.
+  setImportBusy(false);
+  await refreshProgress();
+  toast(again ? T('上次导入已完成。') : d.staged ? T('导入已暂存，等待核验与激活。') : Number(d.title_review_pending || 0) > 0
+    ? T('导入已完成；标题候选待人工核验')
+    : batch
+      ? T('批量导入完成：解析 {0} 条，精确去重 {1} 条，导入 {2} 条', d.total_parsed, d.exact_duplicate_excess, d.imported)
+      : T('导入完成：{0} 条，精确重复 {1} 条', d.n_imported, d.exact_duplicate_excess), 'inc');
+}
+/* 按任务号等一次后台导入结束。做完了走 importFinished（和同步回来一样）；失败时把
+   服务器记下的那份回答交给 apiRequest，走它原来的出错处理，提示的是同一句话。
+   中途换了任务（或者登录过期）就不再跟着看。 */
+async function followImportJob(job, {ticket, taskId, screener, abort, files, batch, again = false}) {
+  const url = taskApi() + '/import-jobs/' + encodeURIComponent(job.job_id) + scrQ();
+  for (;;) {
+    if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
+    if (job.status === 'done') {
+      rememberImportJob(job);
+      return await importFinished(job.result, {ticket, taskId, screener, files, batch, again});
+    }
+    if (job.status === 'failed') { rememberImportJob(job); return await apiRequest(url, {answered: job.error}); }
+    if (job.status === 'interrupted') { rememberImportJob(job); throw importInterrupted(job.reason); }
+    if (job.status === 'running') setImportBusy(true, job.phase, job.percent, noteImportProgress(job.phase, job.percent));
+    else setImportBusy(true, 'queued', 1, false);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    job = await api(url, {signal: abort.signal});
+  }
+}
+/* 页面重新打开（刷新、关掉再开）或者换到别的任务：找到这个任务没做完的那一次后台
+   导入，接着显示进度；已经结束、这个页面还没给用户看过结果的，把结果（或者那句
+   说明）给他。 */
+let importResumeVersion = 0;
+async function resumeImportJobs() {
+  const taskId = S.task?.task_id, screener = S.screener, ticket = ++importResumeVersion;
+  if (!taskId || !S.user) return;
+  let jobs;
+  try { jobs = (await api(taskApi() + '/import-jobs' + scrQ())).jobs || []; }
+  catch (_) { return; } /* 老服务器没有这个接口，或者一时连不上：什么都不做 */
+  if (ticket !== importResumeVersion || S.task?.task_id !== taskId || S.screener !== screener || !jobs.length) return;
+  const job = jobs[0], files = job.files || [], batch = !!job.batch;
+  const unfinished = job.status === 'queued' || job.status === 'running';
+  if (!unfinished && importJobsSeen()[taskId] === job.job_id) return;
+  if (!unfinished) {
+    rememberImportJob(job);
+    if (job.status === 'done') {
+      await importFinished(job.result, {ticket: importVersion, taskId, screener, files, batch, again: true});
+      return;
+    }
+    if (job.status === 'failed') {
+      try { await apiRequest(taskApi() + '/import-jobs/' + encodeURIComponent(job.job_id) + scrQ(), {answered: job.error}); }
+      catch (e) {
+        if (ticket === importResumeVersion && S.task?.task_id === taskId) toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
+      }
+      return;
+    }
+    if (ticket === importResumeVersion && S.task?.task_id === taskId) toast(importInterrupted(job.reason).message, 'warn');
+    return;
+  }
+  showFileList(files);
+  $('#dzBar').style.display = 'block';
+  const abort = new AbortController();
+  importAbort = abort; /* 遮罩上的「取消导入」照常能用：只是不看了，导入照旧进行 */
+  setImportBusy(true, job.status === 'running' ? job.phase : 'queued', job.status === 'running' ? job.percent : 1);
+  try {
+    await followImportJob(job, {ticket: importVersion, taskId, screener, abort, files, batch});
+  } catch (e) {
+    if (e && e.name === 'AbortError') toast(T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。'), 'warn');
+    else if (e && e.importInterrupted) toast(e.message, 'warn');
+    else toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
+  } finally {
+    if (importAbort === abort) importAbort = null;
+    if (S.task?.task_id === taskId) setImportBusy(false);
+  }
+}
+document.addEventListener('reviewflow:task-context-changed', () => { resumeImportJobs(); });
+
 async function realImport(files, {holdForReplacement = false} = {}) {
   if (!S.task) { toast('请先在首页选择或创建任务', 'warn'); return; }
   const taskId = S.task.task_id, screener = S.screener, ticket = ++importVersion;
@@ -6861,6 +6977,7 @@ async function realImport(files, {holdForReplacement = false} = {}) {
   const fd = new FormData();
   const jobId = crypto.randomUUID();
   fd.append('job_id', jobId);
+  fd.append('in_background', 'true'); /* 明说「用后台的方式」：服务器只收文件，立刻回任务号 */
   if (holdForReplacement) fd.append('hold_for_replacement', 'true');
   fd.append(batch ? 'source_ids' : 'source_id', batch ? JSON.stringify(sourceIds) : sourceIds[0]);
   if (batch) files.forEach(f => fd.append('files', f, f.name));
@@ -6869,11 +6986,11 @@ async function realImport(files, {holdForReplacement = false} = {}) {
   /* 高7（F53 遮罩无取消）：本请求可被遮罩“取消导入”按钮中断（点击 →
      importAbort.abort() → fetch 以 AbortError 拒绝）。取消只停止本页等待，
      服务器可能仍在处理已上传的文件——catch 分支如实提示，不谎报“已撤销”。 */
-  const abort = new AbortController();
+  const abort = new AbortController(), accepted = {};
   importAbort = abort;
   setImportBusy(true, 'parse', 1);
   try {
-    const request = api(url, { method: 'POST', form: fd, signal: abort.signal });
+    const request = api(url, { method: 'POST', form: fd, signal: abort.signal, response: true });
     let settled = false;
     request.then(() => { settled = true; }, () => { settled = true; });
     while (!settled) {
@@ -6888,32 +7005,27 @@ async function realImport(files, {holdForReplacement = false} = {}) {
         setImportBusy(true, p.phase, p.percent, noteImportProgress(p.phase, p.percent));
       } catch (_) { /* The import request remains authoritative if polling briefly fails. */ }
     }
-    const d = await request;
+    const answer = await request;
     if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
-    $('#dzBarI').style.width = '100%';
-    dz.classList.add('done');
-    $('#dzInner').textContent = '';
-    $('#dzInner').append(T('✓ 已接收 '), el('b', { text: files.map(f => f.name).join('、') }));
-    renderImportReport(d);
-    window.ImportExportWorkspace?.clearQueue();
-    await window.WorkflowImports?.received(d);
-    if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
-    document.dispatchEvent(new CustomEvent('reviewflow:import-completed'));
-    $('#goScreenBtn').style.display = ''; // Existing active records remain available while additions are staged.
-    setImportBusy(false);
-    await refreshProgress();
-    toast(d.staged ? T('导入已暂存，等待核验与激活。') : Number(d.title_review_pending || 0) > 0
-      ? T('导入已完成；标题候选待人工核验')
-      : batch
-        ? T('批量导入完成：解析 {0} 条，精确去重 {1} 条，导入 {2} 条', d.total_parsed, d.exact_duplicate_excess, d.imported)
-        : T('导入完成：{0} 条，精确重复 {1} 条', d.n_imported, d.exact_duplicate_excess), 'inc');
+    /* 202：服务器只收了文件，后面按任务号看进度和结果。200：老服务器、或者开关关
+       着，这就是同步做完的结果——后面和原来一样。 */
+    if (answer.status === 202) {
+      accepted.job = true;
+      await followImportJob(await answer.json(), {ticket, taskId, screener, abort, files, batch});
+      return;
+    }
+    await importFinished(await answer.json(), {ticket, taskId, screener, files, batch});
   } catch (e) {
     if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
     $('#dzBar').style.display = 'none'; $('#dzBarI').style.width = '0';
     if (e && e.name === 'AbortError') {
       /* 用户主动取消：恢复交互由 finally 的 setImportBusy(false) 完成；
-         如实告知服务器端可能仍在处理，结果稍后可在批次列表查看。 */
-      toast(T('已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。'), 'warn');
+         如实告知服务器端可能仍在处理，结果稍后可在批次列表查看。服务器已经
+         收下文件、给了任务号的（后台导入）：导入照旧进行，说清回头在哪里看结果。 */
+      toast(accepted.job ? T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。')
+        : T('已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。'), 'warn');
+    } else if (e && e.importInterrupted) {
+      toast(e.message, 'warn');
     } else {
       toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
     }
