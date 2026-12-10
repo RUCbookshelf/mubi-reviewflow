@@ -14,7 +14,8 @@
 - 算错了照原来的样子回答（svm 只有一类标签的 400、任务不存在的 404、不是本人的 403），
   数据决定的错同样的一版不再重算，一时的错下一次请求再试；
 - 算的时候又来请求不重复排；算的时候又来了请求、要的是别的版本，接着按新要的算；
-  没有新请求就不接着算（不会停不下来）；设置换了，按原来的设置要的那一回不算；
+  没有新请求就不接着算（不会停不下来）；设置换了，按原来的设置要的那一回不算，
+  读完设置之后才换的记在它用到的那套设置名下；
 - 主题聚类行数多的时候先给前面的那一段，后台把它走完（走不完的分几次走，
   分几次走和一遍走完的顺序一样）；这一段一到，等着的请求先带着它回来；
 - 某一版算错之后另一版算成了，再要失败的那一版时重新算；任务删掉了，给它记的
@@ -440,6 +441,47 @@ class RankingInBackgroundTest(unittest.TestCase):
                 (None, None))
         self.assertEqual(published, [])
 
+    def test_settings_changed_after_they_were_read_are_filed_under_the_settings_the_count_used(self) -> None:
+        """后台已经读了设置、还没读数据的时候设置换了：这一回是按它读到的那套设置算的，就记在
+        那套设置名下——文件上的标签和里面的内容是同一套设置，重启后回到这套设置时先给的就是
+        它。新设置的顺序另有请求去算，不混进来。"""
+        task_id = self._task("rank-jobs-settings-after-read", _articles(120))
+        self._settings(task_id, strategy="mixed", seed=1)
+        original = main_mod._al_rank_words
+        changed = []
+
+        def changing(info):
+            if not changed:
+                changed.append(1)
+                self._settings(task_id, seed=2)        # 读完设置之后、读数据之前
+            return original(info)
+
+        def kept_file() -> dict:
+            info = tasks_mod.find_task(task_id, str(main_mod.DATA_DIR))
+            store = info.dir / f"al_rank_{tasks_mod.slugify_screener(self.username)}.json"
+            return json.loads(store.read_text(encoding="utf-8"))
+
+        def identity_of(seed: int) -> str:
+            info = tasks_mod.find_task(task_id, str(main_mod.DATA_DIR))
+            settings = main_mod._load_al_settings(info, self.username)
+            profile = main_mod._al_profile_of(info, self.username, settings)
+            return main_mod.ranking_jobs.settings_identity(
+                {**settings, "seed": seed}, profile, main_mod._AL_RANK_METHOD)
+
+        with mock.patch.object(main_mod, "_al_rank_words", changing):
+            first = self._get(task_id, "wait=0").json()
+            self._wait_until_idle()
+        self.assertEqual(changed, [1])
+        filed = kept_file()
+        self.assertEqual((filed["settings"], filed["order"]["seed"]),
+                         (identity_of(1), 1), "记在它用到的那套设置名下")
+        later = self._get(task_id).json()
+        self.assertNotIn("pending", later)
+        self.assertEqual((later["seed"], self._answer(later)),
+                         (2, self._answer(self._counted_in_the_request(task_id))))
+        filed = kept_file()
+        self.assertEqual((filed["settings"], filed["order"]["seed"]), (identity_of(2), 2))
+
     def test_after_only_the_seed_changed_the_order_of_the_old_seed_is_not_given_first(self) -> None:
         """只换了种子：按原来的种子算的那一份不先给页面（它也是另一套排序设置）。"""
         task_id = self._task("rank-jobs-other-seed", _articles(120))
@@ -773,9 +815,15 @@ class RankingInBackgroundTest(unittest.TestCase):
             asking.join(30.0)
             self._wait_until_idle()
         self.assertEqual(len(calls), 2)
-        self.assertEqual(answers[0].status_code, 200, answers[0].text)
-        self.assertNotIn("pending", answers[0].json())
-        self.assertEqual(self._answer(answers[0].json()),
+        # 等着的请求可能先带着上一版回来（后台又给出了一份就先回，见 RankingJobs.ready 的
+        # 说明）：机器慢的时候接着算的那一版还没好。那就再问，问到的必须是最新的那一版。
+        for _ in range(3):
+            if "pending" not in answers[-1].json():
+                break
+            answers.append(self._get(task_id))
+        self.assertEqual(answers[-1].status_code, 200, answers[-1].text)
+        self.assertNotIn("pending", answers[-1].json())
+        self.assertEqual(self._answer(answers[-1].json()),
                          self._answer(self._counted_in_the_request(task_id)))
 
     # ---- 主题聚类：先给前面的，后台把它走完 ----
