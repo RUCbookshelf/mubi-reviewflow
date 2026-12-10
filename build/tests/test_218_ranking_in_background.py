@@ -421,6 +421,25 @@ class RankingInBackgroundTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(self._answer(latest), self._answer(self._counted_in_the_request(task_id)))
 
+    def test_a_count_asked_for_under_settings_that_are_gone_counts_nothing(self) -> None:
+        """按某套设置要的那一回，轮到它算的时候设置已经换了：什么都不算、什么都不记——
+        不把新设置的顺序记到原来的设置名下（记进去的话，重启后回到原来的设置，
+        页面会先按别的设置的顺序显示）。"""
+        task_id = self._task("rank-jobs-settings-gone", _articles(120))
+        self._settings(task_id, strategy="mixed", seed=1)
+        info = tasks_mod.find_task(task_id, str(main_mod.DATA_DIR))
+        settings = main_mod._load_al_settings(info, self.username)
+        profile = main_mod._al_profile_of(info, self.username, settings)
+        gone = main_mod.ranking_jobs.settings_identity({**settings, "seed": 99}, profile, main_mod._AL_RANK_METHOD)
+        published = []
+        with mock.patch.object(main_mod, "_al_rank_order",
+                               side_effect=AssertionError("设置已经换了，不该按原来的设置再算")):
+            self.assertEqual(
+                main_mod._al_rank_compute(task_id, None, self.user,
+                                          lambda version, part: published.append(version), gone),
+                (None, None))
+        self.assertEqual(published, [])
+
     def test_after_only_the_seed_changed_the_order_of_the_old_seed_is_not_given_first(self) -> None:
         """只换了种子：按原来的种子算的那一份不先给页面（它也是另一套排序设置）。"""
         task_id = self._task("rank-jobs-other-seed", _articles(120))
