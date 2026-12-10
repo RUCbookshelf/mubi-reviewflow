@@ -911,9 +911,10 @@ class TestVersionTokenBump(unittest.TestCase):
     # 2026-11-13（CI 静态钉收口）：ui-polish 波改写 analysis_grade.js 与
     # protocol_designer.js 并按 MM5-01 纪律 bump 到 20261112-ui-polish——
     # 钉随正名（受保护可观察面=改动资产的令牌必须已 bump，非具体字符串）。
+    # 2026-12-10：「待找回」卡片改了 protocol_designer.js，令牌 bump 到 20261210-recoverable-tasks。
     ASSETS = {
         "analysis_grade.js": "20261128-merge",
-        "protocol_designer.js": "20261206-impact-preview",
+        "protocol_designer.js": "20261210-recoverable-tasks",
         "evidence_mapper.js": "20261128-merge",
         "import_export_workspace.js": "20261206-import-context-gap",
         "analysis_network_pscores.js": "20261030-r8fl5",
