@@ -1,0 +1,680 @@
+"""Importing: with the switch on one import computes each thing once — a title is
+normalized once, the title-by-title comparison runs once and every matching pass takes
+its share — and the results are the same item by item as with the switch off (the way it
+works today).
+
+Every case runs the same imports twice through the real routes (server mode): once with
+the switch off and once with it on, each into a fresh task. After every import it compares
+
+- what the matching produced on the inside: the exact pairs, the fuzzy pairs, the title
+  groups, the groups over the whole task, the duplicates inside the batch and those
+  already in the task;
+- what was written: the staged records, the candidates and their members, the articles,
+  the title reviews, the occurrences and the identity events;
+- the answer the page uses to draw the import report, and the numbers kept in the import
+  history.
+
+Two cases compare the matching layer alone with random lists of references. The cases that
+need the switch skip under ``REVIEWFLOW_FAST_PATHS=off``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import re
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from collections import deque
+from contextlib import closing, contextmanager, nullcontext
+from pathlib import Path
+from unittest import mock
+
+fixture = tempfile.TemporaryDirectory(prefix="rf_import_dedup_once_")
+os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
+os.environ["REVIEWFLOW_MODE"] = "server"
+
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import custom_backend.main as main_mod  # noqa: E402
+from custom_backend import auth as auth_mod
+from custom_backend import review_imports_api as api_mod
+from custom_backend.main import app, DATA_DIR
+from coscreen import dedup as dedup_mod, import_history, review_imports as store, runtime_switches, tasks as tasks_mod
+from coscreen.models import Article
+
+once = unittest.skipUnless(runtime_switches.IMPORT_DEDUP_ONCE, "IMPORT_DEDUP_ONCE is off")
+PATIENCE = float(os.environ.get("RF_DEDUP_ONCE_PATIENCE", "120"))
+UNFINISHED = ("queued", "running")
+#: 每次运行都不一样的编号（记录、批次、候选、这次导入自己）。
+GENERATED_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+#: 任务名里带着随机的一段，它会出现在导入历史记下的路径里。
+TASK_NAME = re.compile(r"import-once-[0-9a-f]{8}(?:-[0-9a-f]{4})*")
+#: 任何地方出现的编号。
+ANY_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+#: 导入写到的表（每次导入后整表比一遍）。
+TABLES = (
+    "articles", "title_duplicate_reviews", "title_duplicate_members", "workflow_sources",
+    "workflow_source_details", "workflow_source_records", "workflow_import_batches",
+    "workflow_import_files", "workflow_import_members", "workflow_import_metadata",
+    "workflow_import_candidates", "workflow_import_candidate_members",
+    "workflow_import_batch_meta", "workflow_import_file_meta",
+    "workflow_import_occurrences", "workflow_import_identity_events",
+)
+
+
+def ref(key, title, authors="Smith, John", year=2021, doi="") -> str:
+    lines = ["TY  - JOUR", f"ID  - {key}", f"TI  - {title}", f"AU  - {authors}", f"PY  - {year}"]
+    if doi:
+        lines.append(f"DO  - {doi}")
+    lines.append("ER  - ")
+    return "\n".join(lines) + "\n\n"
+
+
+def ris(*references) -> bytes:
+    return "".join(references).encode("utf-8")
+
+
+def digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def pairs(items) -> list:
+    return [(p.kept_key, p.dup_key, p.method, p.kept_index, p.dup_index) for p in items]
+
+
+def report_shape(report) -> dict:
+    return {"total": report.total, "unique": report.unique, "note": report.note,
+            "exact": pairs(report.exact_pairs), "fuzzy": pairs(report.fuzzy_pairs),
+            "conflict": pairs(report.key_conflict_pairs)}
+
+
+def plain(value):
+    """Only what stays the same from one run to the next (generated ids and times are dropped)."""
+    private = {"import_id", "batch_id", "id", "owner_id", "history_id", "file_id", "created_at",
+              "imported_at", "finished_at", "started_at", "completed_at", "updated_at"}
+    if isinstance(value, dict):
+        return {key: plain(item) for key, item in value.items() if key not in private and not key.endswith("_at")}
+    if isinstance(value, str):
+        value = TASK_NAME.sub("import-once-task", value)
+        return "<id>" if GENERATED_ID.fullmatch(value) else value
+    if isinstance(value, list):
+        return [plain(item) for item in value]
+    return value
+
+
+def canonical(value) -> str:
+    """比之前把两份都写成一行文字：里面不管哪里出现编号和任务名，都换成同一个记号。"""
+    text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    return TASK_NAME.sub("<task>", ANY_ID.sub("<id>", text))
+
+
+class MatchingBase(unittest.TestCase):
+    """两条线各走一遍、比对的工具。测试用例在下面的两个类里。"""
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(app)
+        cls.client.__enter__()
+        cls.users = []
+        for index in range(2):
+            user = auth_mod.create_user(f"importonce{index}{uuid.uuid4().hex[:6]}@example.test", "Import-2026!")
+            cls.users.append({"user_id": user["id"], "username": user["username"],
+                              "token": auth_mod.create_access_token(user["id"], user["username"])})
+
+    @classmethod
+    def tearDownClass(cls):
+        main_mod.import_jobs.wait_until_idle(PATIENCE)
+        cls.client.__exit__(None, None, None)
+        fixture.cleanup()
+
+    def setUp(self):
+        self.jobs = main_mod.import_jobs
+        self.runtime = app.state.review_imports
+        self.assertTrue(self.jobs.wait_until_idle(PATIENCE), "an earlier import is still running")
+        self.lock = threading.Lock()
+        self.seen = {"prepare": [], "title_groups": [], "legacy": [], "legacy_find": []}
+        self.counters = {"covers": 0, "work": 0}
+
+        def watch(module, name, record):
+            step = getattr(module, name)
+
+            def wrapped(*args, **kwargs):
+                answer = step(*args, **kwargs)
+                with self.lock:
+                    record(args, answer)
+                return answer
+            patched = mock.patch.object(module, name, new=wrapped)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+        def record_find(_, answer):
+            kept, report = answer
+            return {"kept": [a.zotero_key for a in kept], "report": report_shape(report)}
+
+        watch(store, "find_duplicates", lambda args, answer: self.seen["prepare"].append(record_find(args, answer)))
+        watch(api_mod, "find_duplicates", lambda args, answer: self.seen["legacy_find"].append(record_find(args, answer)))
+        step_groups = self.runtime.title_groups
+
+        def groups(article_list, incoming_keys, fuzzy_pairs):
+            answer = step_groups(article_list, incoming_keys, fuzzy_pairs)
+            with self.lock:
+                self.seen["title_groups"].append({
+                    "articles": [a.zotero_key for a in article_list], "incoming": sorted(incoming_keys),
+                    "fuzzy": pairs(fuzzy_pairs), "groups": answer})
+            return answer
+        patched = mock.patch.object(self.runtime, "title_groups", new=groups)
+        patched.start()
+        self.addCleanup(patched.stop)
+        step_plan = self.runtime.legacy_plan
+
+        def plan(conn, bid, existing, incoming, batch, new_record_ids, *args, **kwargs):
+            answer = step_plan(conn, bid, existing, incoming, batch, new_record_ids, *args, **kwargs)
+            with self.lock:
+                self.seen["legacy"].append(self.legacy_shape(answer, self.labels(conn)))
+            return answer
+        patched = mock.patch.object(self.runtime, "legacy_plan", new=plan)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.compare = self.cdist_calls()
+
+    def cdist_calls(self):
+        """数 RapidFuzz 被叫去比了多少对（行数 × 列数），以及共用的一份被用了几次。"""
+        original, cover = dedup_mod.process.cdist, dedup_mod.TitleComparisons.cover
+
+        def counted(*args, **kwargs):
+            with self.lock:
+                self.counters["work"] += len(args[0]) * len(args[1])
+            return original(*args, **kwargs)
+
+        def covered(inner, *args, **kwargs):
+            with self.lock:
+                self.counters["covers"] += 1
+            return cover(inner, *args, **kwargs)
+        for patched in (mock.patch.object(dedup_mod.process, "cdist", new=counted),
+                        mock.patch.object(dedup_mod.TitleComparisons, "cover", new=covered)):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    @staticmethod
+    def legacy_shape(answer, labels) -> dict:
+        return {"articles": [a.zotero_key for a in answer["articles"]], "pairs": pairs(answer["pairs"]),
+                "groups": answer["groups"],
+                "all_title_groups": [[a.zotero_key for a in g] for g in answer["all_title_groups"]],
+                "eligible": sorted(labels.get(r, r) for r in answer["eligible_record_ids"]),
+                "transfer": sorted(labels.get(c, c) for c in answer["transfer_candidate_ids"]),
+                "within": report_shape(answer["within"]), "report": report_shape(answer["report"]),
+                "previous": report_shape(answer["previous"]), "fuzzy": report_shape(answer["fuzzy"]),
+                "existing_keys": sorted(answer["existing_keys"]),
+                "incoming": [a.zotero_key for a in answer["incoming"]]}
+
+    # ----- 接口 -----
+    def auth(self, index=0):
+        return {"Authorization": "Bearer " + self.users[index]["token"]}
+
+    def task(self) -> str:
+        response = self.client.post("/api/tasks", json={"name": f"import-once-{uuid.uuid4().hex[:8]}"},
+                                    headers=self.auth())
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["task_id"]
+
+    def upload(self, task_id, items):
+        batch = len(items) > 1
+        route = "/import-batch" if batch else "/import"
+        field = "files" if batch else "file"
+        return self.client.post(f"/api/tasks/{task_id}{route}", headers=self.auth(), data={"job_id": str(uuid.uuid4())},
+                                files=[(field, (name, content, "text/plain")) for name, content in items])
+
+    def sync(self, task_id, items) -> dict:
+        answer = self.upload(task_id, items)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        return answer.json()
+
+    def begin(self, task_id, items) -> str:
+        """后台导入：收下文件就回任务号。"""
+        batch = len(items) > 1
+        route = "/import-batch" if batch else "/import"
+        field = "files" if batch else "file"
+        response = self.client.post(f"/api/tasks/{task_id}{route}", headers=self.auth(),
+                                    data={"job_id": str(uuid.uuid4()), "in_background": "true"},
+                                    files=[(field, (name, content, "text/plain")) for name, content in items])
+        self.assertEqual(response.status_code, 202, response.text)
+        return response.json()["job_id"]
+
+    def keys(self, task_id) -> list:
+        response = self.client.get(f"/api/tasks/{task_id}/articles", headers=self.auth())
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        return [row["zotero_key"] for row in response.json()["articles"]]
+
+    def vote(self, task_id, key):
+        answer = self.client.post(f"/api/tasks/{task_id}/decisions", headers=self.auth(),
+                                  json={"zotero_key": key, "decision": "include", "reason": ""})
+        self.assertEqual(answer.status_code, 200, answer.text)
+
+    # ----- 导入之后看到的一切 -----
+    def labels(self, conn) -> dict:
+        """把这次导入生成的编号（记录、候选、批次、标题复核）换成按内容定的名字。"""
+        names = {row["id"]: f"record:{row['source_id']}:{row['row_index']}"
+                 for row in conn.execute("SELECT id,source_id,row_index FROM workflow_source_records")}
+        names.update({row[0]: f"batch:{index}" for index, row in enumerate(
+            conn.execute("SELECT id FROM workflow_import_batches ORDER BY created_at"))})
+        for candidate in conn.execute("SELECT c.id,c.kind,c.status FROM workflow_import_candidates c").fetchall():
+            members = sorted((m[0], names.get(m[1], m[1])) for m in conn.execute(
+                "SELECT ref_type,ref_id FROM workflow_import_candidate_members WHERE candidate_id=?", (candidate["id"],)))
+            names[candidate["id"]] = "candidate:" + digest([candidate["kind"], candidate["status"], members])
+        for review in conn.execute("SELECT review_id FROM title_duplicate_reviews").fetchall():
+            members = sorted((m[0], m[1]) for m in conn.execute(
+                "SELECT zotero_key,imported_in_batch FROM title_duplicate_members WHERE review_id=?", (review[0],)))
+            names[review[0]] = "review:" + digest(members)
+        for row in conn.execute("SELECT occurrence_id,batch_id,file_index,record_id,row_index FROM workflow_import_occurrences").fetchall():
+            names[row[0]] = "occurrence:" + digest([names.get(row[1]), row[2], names.get(row[3]), row[4]])
+        return names
+
+    def tables(self, conn, names) -> dict:
+        dropped = {"owner_id", "history_id", "file_id", "search_run_id", "signature", "decided_by"}
+        seen = {}
+        for table in TABLES:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                continue
+            rows = []
+            for row in conn.execute(f"SELECT * FROM {table}"):
+                item = {}
+                for column in row.keys():
+                    if column in dropped or column.endswith("_at"):
+                        continue
+                    if table == "workflow_import_identity_events" and column == "id":
+                        continue
+                    value = row[column]
+                    item[column] = names.get(value, value) if isinstance(value, str) else value
+                rows.append(json.dumps(item, sort_keys=True, ensure_ascii=False, default=str))
+            seen[table] = sorted(rows)
+        return seen
+
+    def snapshot(self, task_id) -> dict:
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        database = info.dir / (tasks_mod.slugify_screener(self.users[0]["username"]) + ".db")
+        with closing(sqlite3.connect(database)) as conn:
+            conn.row_factory = sqlite3.Row
+            names = self.labels(conn)
+            tables = self.tables(conn, names)
+        history, _ = import_history.list_imports(self.runtime.history_path(info), task_id=task_id,
+                                                 screener=self.users[0]["username"], limit=50)
+        kept = [{"result": plain(row["result"]), "files": [(f["name"], f["sha256"]) for f in row["files"]]}
+                for row in history]
+        kept.sort(key=canonical)
+        with self.lock:
+            seen = {name: list(items) for name, items in self.seen.items()}
+        return {"inside": seen, "tables": tables, "history": kept}
+
+    def both_ways(self, steps, *, before=None, also=None):
+        """``steps`` 每一步是一次导入：{"items": [...], "background": 是否后台, "during": 比对期间做的事}。
+        先后做进两个新任务：开关全关一份、开关全开一份。``before`` 在第一条导入之前做
+        （同样带着那一边的开关）；``also`` 是每一步导入时一并带上的设置。
+        回 (关, 开) 两条线上每一步的 (快照, 计数)。"""
+        lines = {}
+        for name, switched_on in (("off", False), ("on", True)):
+            task_id = self.task()
+            taken = []
+            if before is not None:
+                with mock.patch.object(runtime_switches, "IMPORT_DEDUP_ONCE", switched_on), (also() if also else nullcontext()):
+                    before(task_id)
+            for step in steps:
+                with self.lock:
+                    self.seen = {"prepare": [], "title_groups": [], "legacy": [], "legacy_find": []}
+                    self.counters = {"covers": 0, "work": 0}
+                during = step["during"](task_id) if step.get("during") else nullcontext()
+                extra = also() if also else nullcontext()
+                with mock.patch.object(runtime_switches, "IMPORT_DEDUP_ONCE", switched_on), extra, during:
+                    if step.get("background"):
+                        answer = self.settled(task_id, self.begin(task_id, step["items"]))["result"]
+                    else:
+                        answer = self.sync(task_id, step["items"])
+                with self.lock:
+                    counters = dict(self.counters)
+                snapshot = self.snapshot(task_id)
+                snapshot["answer"] = plain(answer)
+                taken.append((snapshot, counters))
+            lines[name] = taken
+        return lines["off"], lines["on"]
+
+    def settled(self, task_id, job_id) -> dict:
+        deadline = time.monotonic() + PATIENCE
+        while time.monotonic() < deadline:
+            response = self.client.get(f"/api/tasks/{task_id}/import-jobs/{job_id}", headers=self.auth())
+            self.assertEqual(response.status_code, 200, response.text)
+            state = response.json()
+            if state["status"] not in UNFINISHED:
+                return state
+            time.sleep(0.05)
+        self.fail(f"import {job_id} did not settle")
+
+    def dump(self, part, index, was, now) -> None:
+        """两边对不上时把两份各写一行（环境变量指的目录里），好逐行看。"""
+        folder = Path(os.environ["RF_DEDUP_ONCE_DUMP"])
+        folder.mkdir(parents=True, exist_ok=True)
+        for side, value in (("off", was), ("on", now)):
+            (folder / f"{self.id().rsplit('.', 1)[-1]}-{index}-{part}-{side}.json").write_text(
+                canonical(value), encoding="utf-8")
+
+    def assertSame(self, off, on, *, covers):
+        """两条线上每一步：里面算出来的、写下去的、回给页面的、记进历史的都一样；
+        关着时共用的一份一次没用，开着时用了 ``covers`` 次。"""
+        self.assertEqual(len(off), len(on))
+        for index, ((was, was_counters), (now, now_counters)) in enumerate(zip(off, on)):
+            for part in ("inside", "tables", "answer", "history"):
+                if canonical(was[part]) != canonical(now[part]) and os.environ.get("RF_DEDUP_ONCE_DUMP"):
+                    self.dump(part, index, was[part], now[part])
+                self.assertEqual(canonical(was[part]), canonical(now[part]),
+                                 f"step {index}: {part} differs between the switch off and on")
+            self.assertEqual(was_counters["covers"], 0, f"step {index}: the switch was off")
+            self.assertEqual(now_counters["covers"], covers, f"step {index}: the switch was on")
+            if covers:
+                self.assertGreater(now_counters["work"], 0, f"step {index}: nothing was compared with the switch on")
+
+    @contextmanager
+    def catalogue_moves(self, task_id, changes):
+        """比对的时候，``changes`` 里的几次（同步的）导入依次落进同一个任务。"""
+        waiting = deque(changes)
+        state = {"changing": False}
+        step = self.runtime.legacy_plan
+
+        def moved(*args, **kwargs):
+            if waiting and not state["changing"]:
+                item = waiting.popleft()
+                state["changing"] = True
+                try:
+                    self.sync(task_id, [item])
+                finally:
+                    state["changing"] = False
+            return step(*args, **kwargs)
+
+        with mock.patch.object(self.runtime, "legacy_plan", new=moved):
+            yield
+
+    # ----- 只比算法层 -----
+    def random_references(self, rng, count, start):
+        words = ("effect of exercise on blood pressure in adults with chronic therapy "
+                 "trial review outcome patients surgery meta analysis study").split()
+        out = []
+        for index in range(start, start + count):
+            title = " ".join(rng.choice(words) for _ in range(rng.randint(4, 12)))
+            if out and rng.random() < 0.2:
+                title = rng.choice(out).title
+            authors = rng.choice(["Smith, John", "Smith, J.", "Jones, Amy", "Wu, Li", "", "O'Neil, Kate"])
+            doi = f"10.1/x{index}" if rng.random() < 0.3 else ""
+            out.append(Article(zotero_key=f"K{index}", title=title, authors=authors, year=2020, doi=doi))
+        return out
+
+
+class MatchingLayerCases(MatchingBase):
+    """只比算法层。"""
+
+    @once
+    def test_each_pass_takes_from_the_shared_comparison_what_it_would_have_found_alone(self) -> None:
+        for seed in range(150):
+            rng = random.Random(seed)
+            library = self.random_references(rng, rng.randint(2, 90), 0)
+            marked = [a for a in library if rng.random() < 0.15]
+            marked_ids = {id(a) for a in marked}
+            staged = self.random_references(rng, rng.randint(0, 12), 5000)
+            incoming = self.random_references(rng, rng.randint(0, 25), 1000)
+            reps = [a for a in library if id(a) not in marked_ids] + staged
+            alone = [report_shape(dedup_mod.find_duplicates(list(reps))[1]),
+                     report_shape(dedup_mod.find_duplicates(list(library) + list(incoming))[1])]
+            shared = dedup_mod.TitleComparisons()
+            shared.register(reps[:len(reps) - len(staged)], "active")
+            shared.register(staged, "staged", keys=[("record", index) for index in range(len(staged))])
+            together = [report_shape(dedup_mod.find_duplicates(reps, compared=shared)[1])]
+            shared.register(marked, "shadow")
+            shared.register(library, "active")
+            shared.register(incoming, "batch", keys=[("batch", index) for index in range(len(incoming))])
+            together.append(report_shape(dedup_mod.find_duplicates(library + incoming, compared=shared)[1]))
+            self.assertEqual(together, alone, f"seed {seed}")
+
+    @once
+    def test_an_article_the_shared_comparison_does_not_know_makes_the_pass_compare_by_itself(self) -> None:
+        rng = random.Random(7)
+        known = self.random_references(rng, 12, 0)
+        unknown = self.random_references(rng, 4, 9000)
+        shared = dedup_mod.TitleComparisons()
+        shared.register(known, "active")
+        mixed = known + unknown
+        self.assertEqual(report_shape(dedup_mod.find_duplicates(mixed, compared=shared)[1]),
+                         report_shape(dedup_mod.find_duplicates(list(mixed))[1]))
+
+    @once
+    def test_a_title_is_normalized_once_inside_the_scope(self) -> None:
+        calls = []
+        real = dedup_mod.unicodedata.normalize
+
+        def counted(form, text):
+            calls.append(text)
+            return real(form, text)
+        with mock.patch.object(dedup_mod.unicodedata, "normalize", new=counted):
+            with dedup_mod.titles_normalized_once():
+                first = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+                second = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+                self.assertEqual(first, second)
+                self.assertEqual(len(calls), 1)
+            third = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+        self.assertEqual(third, first)
+        self.assertEqual(len(calls), 2, "outside the scope nothing is remembered")
+
+    @once
+    def test_two_scopes_nested_share_one_memo(self) -> None:
+        with dedup_mod.titles_normalized_once():
+            with dedup_mod.titles_normalized_once():
+                dedup_mod.normalize_title_candidate("One: two")
+            self.assertEqual(dedup_mod.normalize_title_candidate("One: two"), "one two")
+        self.assertIsNone(getattr(dedup_mod._title_memo, "titles", None), "the memo is dropped with the scope")
+
+    @once
+    def test_the_shared_way_compares_each_pair_once_and_no_more(self) -> None:
+        """一次导入里库中文献被两两比较的次数：关着时每次模糊查重各比一遍，开着时只比一遍。"""
+        base = ris(*[ref(f"B{index}", f"Study of topic {index} number {index} in context") for index in range(70)])
+        off, on = self.both_ways([{"items": [("base.ris", base)]}])
+        self.assertSame(off, on, covers=2)
+        (was, was_counters), (now, now_counters) = off[0], on[0]
+        self.assertGreater(was_counters["work"], now_counters["work"] * 1.6,
+                           (was_counters, now_counters))
+
+
+WORDS = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau "
+         "upsilon phi chi psi omega amber cobalt ivory jade lilac ochre sepia teal umber violet indigo mauve").split()
+
+
+def shelf(count, prefix, *, doi=False, seed=1) -> list:
+    """``count`` 条互不相像的文献，每条是 [键, 题名, 作者, DOI]。"""
+    rng = random.Random(seed)
+    out = []
+    for index in range(count):
+        title = " ".join(rng.sample(WORDS, 9))
+        out.append([f"{prefix}{index}", title, f"{prefix}person{index}, Kim",
+                    f"10.7/{prefix.lower()}{index}" if doi else ""])
+    return out
+
+
+def entry(item, key=None, *, authors=None, suffix="", doi=None) -> str:
+    """一条文献；或者照着 ``item`` 换个键、换作者、在题名后面添几个词。"""
+    return ref(item[0] if key is None else key, item[1] + suffix,
+               authors=item[2] if authors is None else authors,
+               doi=item[3] if doi is None else doi)
+
+
+def entries(items) -> list:
+    return [entry(item) for item in items]
+
+
+class ImportOnceCases(MatchingBase):
+    def assertTouched(self, snapshot, *, fuzzy=True, groups=True) -> None:
+        """这个场景确实走到了模糊对、标题组（不是空比一场）。"""
+        inside = snapshot["inside"]
+        legacy = inside["legacy"][0]
+        self.assertEqual(bool(inside["prepare"][0]["report"]["fuzzy"]), fuzzy, "fuzzy pairs of the first matching")
+        self.assertEqual(bool(legacy["fuzzy"]["fuzzy"]), fuzzy, "fuzzy pairs of the second matching")
+        self.assertEqual(bool(legacy["all_title_groups"]), groups, "title groups over the whole task")
+
+    @once
+    def test_one_file_with_duplicates_inside(self) -> None:
+        base = shelf(4, "D", seed=3)
+        inside = ris(
+            entry(base[0]),
+            ref("A2", base[0][1], doi="10.5/a2"),                         # 同题、另一个键、有 DOI
+            entry(base[0], "A3", suffix=": a systematic review"),         # 同作者、标题相似
+            entry(base[1]),
+            entry(base[1], "A5", authors="Jones, Amy"),                    # 同题、作者不同
+            ref("B1", "Retracted paper on vaccines and autism", doi="10.9/b"),
+            ref("B2", "Retracted paper on vaccines and autism", doi="10.9/b"),
+            ref("B3", "Vaccines and autism: a retracted paper", doi="10.9/b"),
+            entry(base[2]), entry(base[3]),
+            ref("D9", "Something altogether different about methodology"),
+        )
+        off, on = self.both_ways([{"items": [("one.ris", inside)]}])
+        self.assertSame(off, on, covers=2)
+        self.assertTouched(off[0][0])
+        self.assertEqual(len(off[0][0]["tables"]["workflow_source_records"]), 11)
+        self.assertGreater(off[0][1]["work"], on[0][1]["work"] * 1.5, "the batch must not be compared twice")
+
+    @once
+    def test_several_files_at_once(self) -> None:
+        first = ris(*entries(shelf(9, "P", seed=4)), ref("PZ", "A paper with a DOI about omega", authors="Two, Bo", doi="10.3/pz"),
+                   ref("PX", "Shared report on the outcome measure", authors="One, Jo"))
+        second = ris(*entries(shelf(6, "Q", seed=5)),
+                     ref("QZ", "A paper with a DOI about omega", authors="Two, Bo", doi="10.3/pz"),
+                     ref("QX", "Shared report on the outcome measure: an update", authors="One, Jo"),
+                     ref("QY", "Shared report on the outcome measure: an overview", authors="One, Jo"))
+        third = ris(ref("RX1", "Shared report on the outcome measure: a second look", authors="One, Jo"),
+                    ref("RX2", "Shared report on the outcome measure", authors="Three, Tri"),
+                    *entries(shelf(4, "R", seed=6)))
+        off, on = self.both_ways([{"items": [("a.ris", first), ("b.ris", second), ("c.ris", third)]}])
+        self.assertSame(off, on, covers=2)
+        self.assertTouched(off[0][0])
+        self.assertEqual(len(off[0][0]["answer"]["cross_file_duplicates"]), 1, off[0][0]["answer"]["cross_file_duplicates"])
+        self.assertEqual(off[0][0]["answer"]["total_parsed"], 26)
+
+    @once
+    def test_against_what_the_task_already_has(self) -> None:
+        """DOI 相同、标题相同、标题相似；也是「第二次导入」和「把同一份再导一次」。"""
+        base = shelf(30, "L", seed=7)
+        base[3][3] = "10.7/old3"
+        more = ris(
+            entry(base[3], "N1"),                                  # DOI 相同
+            entry(base[1], "N2"),                                  # 标题相同、作者相同，另一个键
+            entry(base[5], "N3", suffix=": a review"),             # 标题相似
+            entry(base[7], "N4", authors="Other, Ann"),            # 标题相同、作者不同
+            ref("N5", "Something altogether different about methodology"),
+        )
+        off, on = self.both_ways([{"items": [("base.ris", ris(*entries(base)))]}, {"items": [("more.ris", more)]},
+                                 {"items": [("more.ris", more)]}])
+        self.assertSame(off, on, covers=2)
+        self.assertTouched(off[1][0])
+        self.assertGreaterEqual(len(off[1][0]["tables"]["articles"]), 31)
+        self.assertLessEqual(on[1][1]["work"], off[1][1]["work"] * 0.55, (off[1][1], on[1][1]))
+
+    @once
+    def test_a_task_where_every_reference_has_a_doi(self) -> None:
+        base = shelf(25, "L", doi=True, seed=2)
+        more = ris(*entries(shelf(8, "M", doi=True, seed=15)), entry(base[2], "M0"))
+        off, on = self.both_ways([{"items": [("base.ris", ris(*entries(base)))]}, {"items": [("more.ris", more)]}])
+        self.assertSame(off, on, covers=0)
+        self.assertTouched(off[1][0], fuzzy=False, groups=False)
+        self.assertEqual(off[1][0]["answer"]["exact_match_hits"], 1, "the DOI match is still found")
+        self.assertEqual((off[1][1]["work"], on[1][1]["work"]), (0, 0),
+                         "every reference has an identity DOI, so nothing is compared by title")
+
+    @once
+    def test_candidates_left_over_from_an_earlier_batch_and_staged_rows_in_conflict(self) -> None:
+        base = shelf(12, "L", seed=8)
+        conflict = ris(
+            # 键在库里、题目却不一样：身份待核，留在暂存区，候选挂起。
+            ref("L3", "A completely different paper about statistics", authors=base[3][2]),
+            # 和库里的一条标题相似：进标题复核。
+            entry(base[5], "X2", suffix=": a meta-analysis"),
+            ref("X3", "Something altogether different about methodology"),
+        )
+        again = ris(
+            ref("L6", "A completely different paper about statistics", authors=base[6][2]),
+            ref("L4", "Another completely different paper about statistics"),
+            entry(base[5], "X9", suffix=": an overview of reviews"),
+            *entries(shelf(3, "Z", seed=9)),
+        )
+        off, on = self.both_ways([{"items": [("base.ris", ris(*entries(base)))]}, {"items": [("conflict.ris", conflict)]},
+                                 {"items": [("again.ris", again)]}])
+        self.assertSame(off, on, covers=2)
+        self.assertTrue(off[1][0]["tables"]["workflow_import_candidates"], "the second import must leave a pending candidate")
+        self.assertTouched(off[1][0], groups=False)
+        kept = [row for row in off[2][0]["tables"]["workflow_import_candidates"] if row in off[1][0]["tables"]["workflow_import_candidates"]]
+        self.assertTrue(kept, "the candidate left by the second import is still there after the third")
+
+    @once
+    def test_a_task_that_already_has_research(self) -> None:
+        items = shelf(8, "L", seed=10)
+        base = ("base.ris", ris(*entries(items)))
+        last = ris(entry(items[1], "Y1", suffix=": a review"),
+                   entry(items[3], "Y2", doi="10.7/y2"),
+                   ref("Y3", "Something altogether different about methodology"))
+
+        def researched(task_id):
+            self.sync(task_id, [base])
+            self.vote(task_id, self.keys(task_id)[0])
+        off, on = self.both_ways([{"items": [("last.ris", last)]},
+                                 {"items": [("more.ris", ris(*entries(shelf(3, "W", seed=16))))]}], before=researched)
+        self.assertSame(off, on, covers=1)
+        self.assertTrue(off[0][0]["answer"]["staged"], "with research in the task an import is only staged")
+        self.assertEqual(off[0][0]["inside"]["legacy"], [], "the second matching does not run on that path")
+        self.assertTrue(off[0][0]["inside"]["prepare"][0]["report"]["fuzzy"])
+        self.assertEqual(len(off[0][0]["tables"]["articles"]), 8, "nothing is activated on that path")
+
+    @once
+    def test_background_import_matched_again_because_the_catalogue_changed(self) -> None:
+        held = shelf(6, "A", seed=11)
+        first = ("a.ris", ris(*entries(held)))
+        last = ris(*entries(shelf(5, "B", seed=12)), entry(held[1], "B9", suffix=": a review"))
+
+        def during(task_id):
+            return self.catalogue_moves(task_id, [("c.ris", ris(*entries(shelf(3, "C", seed=13)),
+                                                          entry(held[3], "C9", suffix=": an update")))])
+
+        def started(task_id):
+            self.sync(task_id, [first])
+        off, on = self.both_ways([{"items": [("last.ris", last)], "background": True, "during": during}],
+                                 before=started)
+        self.assertSame(off, on, covers=6)
+        self.assertEqual(len(off[0][0]["inside"]["legacy"]), 3, "matched once more, and the import that came in between")
+        self.assertTrue(off[0][0]["inside"]["legacy"][0]["fuzzy"]["fuzzy"])
+        self.assertEqual(len(off[0][0]["tables"]["articles"]), 16)
+
+    @once
+    def test_importing_the_same_file_again(self) -> None:
+        items = shelf(14, "L", seed=14)
+        same = ris(*entries(items), entry(items[9], "L9b", suffix=": a review"))
+        bigger = same + ris(entry(items[1], "NEW1", suffix=": an update"))
+        off, on = self.both_ways([{"items": [("same.ris", same)]}, {"items": [("same.ris", same)]},
+                                 {"items": [("bigger.ris", bigger)]}])
+        self.assertSame(off, on, covers=2)
+        self.assertTrue(off[0][0]["inside"]["legacy"][0]["fuzzy"]["fuzzy"])
+        self.assertEqual(off[1][0]["tables"]["articles"], off[0][0]["tables"]["articles"], "importing it again adds nothing")
+        self.assertLessEqual(on[1][1]["work"], off[1][1]["work"] * 0.55, (off[1][1], on[1][1]))
+
+    @once
+    def test_when_the_fuzzy_list_is_cut_off_at_its_limit(self) -> None:
+        alike = ris(*[ref(f"T{index}", f"Editorial notes from the board: volume {index}", authors="Boss, Big") for index in range(16)])
+        off, on = self.both_ways([{"items": [("alike.ris", alike)]}],
+                                 also=lambda: mock.patch.object(dedup_mod, "FUZZY_PAIR_LIMIT", 3))
+        self.assertSame(off, on, covers=2)
+        cut = off[0][0]["inside"]
+        self.assertIn("上限", cut["prepare"][0]["report"]["note"], "the first matching must be cut off")
+        self.assertIn("上限", cut["legacy"][0]["fuzzy"]["note"], "the second matching must be cut off")
+        self.assertEqual(len(cut["prepare"][0]["report"]["fuzzy"]), 3)
+        self.assertEqual(off[0][0]["answer"]["note"], cut["prepare"][0]["report"]["note"])
