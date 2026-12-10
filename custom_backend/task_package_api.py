@@ -141,15 +141,15 @@ MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = MAX_PACKAGE_BYTES
 #: 单个解压成员的上限按成员的种类定；在校验与解压两阶段按声明值+实际字节双重
 #: 拦截（终审 #41），恶意/超大会员写盘数 MB 内即结构化 413/400 并清场。
-#: - 任务自己的数据库（各人的文献库 db/*.db、协作库、导入历史）随任务变大，
-#:   上限与整包同为 2GB：一万条文献的任务，属主库就有一百多 MB，按 100MB 卡，
-#:   自己导出的包自己导不进。解压总量仍受 MAX_UNCOMPRESSED_BYTES 约束，
-#:   落盘上限不变；
-#: - 其余成员（PDF、编码图片、检索策略库、各种 JSON）仍是 100MB，与单个
-#:   PDF 上限同口径。
+#: - 任务自己的数据库（各人的文献库 db/*.db、协作库、导入历史、检索策略库）随
+#:   任务变大，上限与整包同为 2GB：一万条文献的任务，属主库就有一百多 MB，
+#:   按 100MB 卡，自己导出的包自己导不进；检索式用得多的任务，检索策略库也会
+#:   超过 100MB，按它卡，这个任务就整包导不出去。解压总量仍受
+#:   MAX_UNCOMPRESSED_BYTES 约束，落盘上限不变；
+#: - 其余成员（PDF、编码图片、各种 JSON）仍是 100MB，与单个 PDF 上限同口径。
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
 MAX_DATABASE_MEMBER_BYTES = MAX_PACKAGE_BYTES
-_DATABASE_MEMBERS = ("collaboration.db", "import-history.sqlite3")
+_DATABASE_MEMBERS = ("collaboration.db", "import-history.sqlite3", search_package.DB_MEMBER)
 #: 成员数上限（正常任务远低于此）。
 MAX_MEMBERS = 20_000
 #: 解压/压缩比上限（沿 research_trace_export 纪律；终审 #41 起逐成员声明值
@@ -928,7 +928,7 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         search_db = Path(info.dir) / "search_strategies.sqlite3"
         if search_db.is_file():
             search_snapshot = _snapshot_sqlite(search_db, workdir, "search_strategies.sqlite3", allowed_roots=task_roots)
-            if search_snapshot.stat().st_size > MAX_MEMBER_BYTES:
+            if search_snapshot.stat().st_size > member_limit(search_package.DB_MEMBER):
                 raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
             try:
                 search_package.validate_database(search_snapshot, _strict_search_json)

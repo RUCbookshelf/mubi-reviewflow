@@ -59,6 +59,7 @@ from coscreen import screening_arbitration  # noqa: E402
 from coscreen import task_collaboration  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
+from coscreen import search_strategy  # noqa: E402
 from coscreen.fulltext_archive import archive_filename  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
@@ -941,14 +942,56 @@ class SecurityLimitsPins(_ApiBase):
 
     def test_which_members_get_which_cap(self):
         limit = task_package_api.member_limit
-        for name in ("db/alice.db", "collaboration.db", "import-history.sqlite3"):
+        for name in ("db/alice.db", "collaboration.db", "import-history.sqlite3",
+                     "search/search_strategies.sqlite3"):
             self.assertEqual(limit(name), task_package_api.MAX_DATABASE_MEMBER_BYTES, name)
         for name in ("task.sanitized.json", "manifest.json",
-                     "search/search_strategies.sqlite3", "search/living_review.json",
-                     "fulltext/abc.pdf", "coding-images/a.png"):
+                     "search/living_review.json", "fulltext/abc.pdf", "coding-images/a.png"):
             self.assertEqual(limit(name), task_package_api.MAX_MEMBER_BYTES, name)
+        # 任务自己的库：上限就是整包上限（不是一个另外的数）。
+        self.assertEqual(task_package_api.MAX_DATABASE_MEMBER_BYTES,
+                         task_package_api.MAX_PACKAGE_BYTES)
         self.assertGreater(task_package_api.MAX_DATABASE_MEMBER_BYTES,
                            task_package_api.MAX_MEMBER_BYTES)
+
+    def _big_search_library(self) -> Path:
+        """任务的检索策略库，里面的检索质检记录多到文件超过其余成员那道上限。"""
+        with closing(search_strategy.ensure_library(self.info.dir)) as conn:
+            conn.executemany(
+                "INSERT INTO search_quality_run_records(run_id, record_ref, doi) VALUES (?, ?, ?)",
+                ((1, f"ref-{index:06d}-" + "x" * 60, "") for index in range(20_000)))
+            conn.commit()
+        return search_strategy.store_path(self.info.dir)
+
+    def test_search_library_is_exported_by_the_package_cap_not_the_ordinary_cap(self):
+        """检索策略库是任务自己的库：检索质检的记录多了会超过 100MB，按它卡，
+        这个任务就整包导不出去。导出时按整包上限。"""
+        self.new_task()
+        library = self._big_search_library()
+        original = task_package_api.MAX_MEMBER_BYTES
+        task_package_api.MAX_MEMBER_BYTES = 256 * 1024
+        try:
+            self.assertGreater(library.stat().st_size, task_package_api.MAX_MEMBER_BYTES)
+            response = self.package()
+        finally:
+            task_package_api.MAX_MEMBER_BYTES = original
+        self.assertEqual(response.status_code, 200, response.text[:400])
+        self.assertIn("search/search_strategies.sqlite3", _zip_names(response.content))
+
+    def test_search_library_over_the_package_cap_is_refused_on_export(self):
+        """过了整包上限照拒，和其余几个库一样。"""
+        self.new_task()
+        self._big_search_library()
+        original = task_package_api.MAX_DATABASE_MEMBER_BYTES
+        task_package_api.MAX_DATABASE_MEMBER_BYTES = 256 * 1024
+        try:
+            response = self.package()
+        finally:
+            task_package_api.MAX_DATABASE_MEMBER_BYTES = original
+        self.assertEqual(response.status_code, 400, response.text[:400])
+        params = response.json()["detail"]["params"]
+        self.assertEqual((params["reason"], params["member"]),
+                         ("member_too_large", "search/search_strategies.sqlite3"))
 
     def test_total_uncompressed_limit_pinned(self):
         self.new_task()
