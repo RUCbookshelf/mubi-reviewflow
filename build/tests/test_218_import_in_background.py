@@ -288,30 +288,27 @@ class BackgroundImportTests(ImportJobCases):
     @background
     def test_progress_goes_from_queue_to_running_to_done_without_going_back(self) -> None:
         task_id = self.task()
-        real = self.runtime.fuzzy_progress
-
-        def slower(*args, **kwargs):
+        # 相似比对的第一步到了先停住：停着的时候查到的一定是「进行中 / 相似比对 / 10%」，
+        # 不靠「查得够勤」碰巧看到（机器忙的时候那一段两次查询之间就过去了）。
+        gate = self.park("fuzzy_progress")
+        job_id = self.start(task_id, [("progress.ris", ris("progress", 40, doi=False))])
+        self.assertTrue(gate.entered.wait(PATIENCE), "matching never began")
+        held = self.state(task_id, job_id).json()
+        gate.release.set()
+        seen = [held]
+        deadline = time.monotonic() + PATIENCE
+        while seen[-1]["status"] in UNFINISHED:
+            self.assertLess(time.monotonic(), deadline, f"import {job_id} did not settle")
+            seen.append(self.state(task_id, job_id).json())
             time.sleep(0.02)
-            return real(*args, **kwargs)
-
-        seen = []
-        with mock.patch.object(self.runtime, "fuzzy_progress", new=slower):
-            job_id = self.start(task_id, [("progress.ris", ris("progress", 40, doi=False))])
-            while True:
-                state = self.state(task_id, job_id).json()
-                seen.append(state)
-                if state["status"] not in UNFINISHED:
-                    break
-                time.sleep(0.02)
+        self.assertEqual((held["status"], held["phase"], held["percent"]), ("running", "fuzzy", 10), held)
         statuses = [state["status"] for state in seen]
-        self.assertIn("running", statuses)
         self.assertEqual(statuses[-1], "done")
-        self.assertNotIn("queued", statuses[statuses.index("running"):], "once it runs it never queues again")
+        self.assertNotIn("queued", statuses, "once it runs it never queues again")
         running = [state for state in seen if state["status"] == "running"]
-        self.assertIn("fuzzy", {state["phase"] for state in running})
         percentages = [state["percent"] for state in running]
         self.assertEqual(percentages, sorted(percentages), percentages)
-        self.assertGreater(percentages[-1], percentages[0])
+        self.assertGreater(seen[-1]["percent"], held["percent"])
         self.assertEqual(seen[-1]["result"]["n_imported"], 40)
         self.assertEqual(seen[-1]["percent"], 100)
 
