@@ -6985,7 +6985,6 @@ async function watchALRank(rankTicket, decisionsAtRank) {
      或者又有一次新的重排，这次等着的结果就不要了。 */
   const ticket = ++alWaitVersion, taskId = S.task?.task_id, screener = S.screener;
   if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
-  if (alRankWaiting) alRankWaiting.abort();       // 上一个还在等的：不要了
   alRankWaiting = new AbortController();
   alRankWaiter = window.RFScreenReason?.ranking(true) || null;
   let d;
