@@ -6323,7 +6323,12 @@ function recoverableTaskCard(t) {
     let registered;
     try {
       registered = await registerAsTaskOwner(t.task_id, button, stillListed);
-    } catch (failure) { toast(failure.message, 'warn'); return; }
+    } catch (failure) {
+      /* 服务器说这个任务已经有负责人了（多半是别人刚点了登记）：先把任务列表换新，
+         卡片自己会消失；列表没取回来也不耽误把这句话告诉用户 */
+      if (failure.status === 409) { try { await loadTasks(); } catch (_) { /* 列表下一次轮询还会换新 */ } }
+      toast(failure.message, 'warn'); return;
+    }
     if (registered) toast(T('已重新登记负责人。'), 'inc');
   });
   return el('div', { class:'hubcard', 'data-owner-record':'owner_missing' },

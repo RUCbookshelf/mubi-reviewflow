@@ -212,6 +212,17 @@ test('a refusal on the card is reported and the button can be used again', async
   assert.equal(button.disabled, false);
 });
 
+test('when the server says the task already has an owner the list is renewed before the message', async () => {
+  // Someone else registered first: the card goes away with the renewed list, and the message says why.
+  const late = Object.assign(new Error('任务已登记协作属主，无需重新登记；如需变更属主请联系当前属主操作。'), {status: 409});
+  const {card, calls} = await home({fail: late});
+  const button = card.children[3].children[0];
+  await button.click();
+  assert.equal(JSON.stringify(calls), JSON.stringify(
+    [REBIND, {refreshed: 'tasks'}, {toast: [late.message, 'warn']}]));
+  assert.equal(button.disabled, false);
+});
+
 test('a list that fails to renew after registering from the card is reported, and the registration still confirmed', async () => {
   const {card, calls} = await home({hooks: {taskListFails: new Error('任务列表暂时读不到。')}});
   await card.children[3].children[0].click();
