@@ -742,8 +742,8 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
     ``layout`` 选版式（:data:`PRISMA_FLOW_LAYOUTS`，其他值抛 ``ValueError``）：
 
     * ``"compact"``（默认）：四框主列 + 右侧排除框，宽 800 px。``lang="en"``
-      时与扩展版式出现之前的图**逐字节相同**（旧快照见
-      ``build/tests/fixtures/prisma-flow/``）。
+      时与存档样图**逐字节相同**（``build/tests/fixtures/prisma-flow/``；
+      底注在最后一个框之下，画布因此比框高出 14 px）。
     * ``"extended"``：主列六框——识别（含逐来源行与双路径拆分）→ 去重后 →
       筛选 → 拟获取 → 评估（下带「全文报告数 = 拟获取 - 未获取」小注）→ 纳入
       （报告数、研究数、映射行）；右侧四框——重复、初筛排除（含逐条理由与筛前
@@ -886,9 +886,10 @@ def _prisma_flow_svg_compact(counts: dict, draft_status: str | None,
     box_w, box_h, gap = 340.0, 52.0, 46.0
     side_x, side_w = 470.0, 300.0
     width = 800
-    draft_rows = 1 if draft_status else 0
+    # The canvas is 14 px taller than the boxes need, which puts the note below
+    # the last box: on its old baseline it crossed the lower border of that box.
     height = int(box_h * len(main_rows) + gap * (len(main_rows) - 1) + 40
-                 + (18 if draft_status else 0))
+                 + (18 if draft_status else 0) + 14)
     svg = _Svg(width, height)
     svg.text(8, 24, labels["summary_title"] if screening_only
              else labels["title"], size=14, bold=True)

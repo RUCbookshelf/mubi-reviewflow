@@ -10,10 +10,12 @@ say (``X-ReviewFlow-Figure-Language``, ``X-ReviewFlow-Figure-Layout``,
 conversions only on a machine that has a font for it; where there is none the
 downloads and the Word figure are English instead of empty boxes.
 
-``fixtures/prisma-flow/`` holds golden files made with the manuscript builder of
-commit a926bd8, before the extended layout existed: ``cases.json`` lists the
-counting inputs and ``<case>.svg`` is the figure that commit drew for them. The
-compact English figure must stay byte-identical to them.
+``fixtures/prisma-flow/`` holds stored figures: ``cases.json`` lists the
+counting inputs (they come from the manuscript builder of commit a926bd8,
+before the extended layout existed) and ``<case>.svg`` is the compact figure
+drawn for them. The stored figures were redrawn when the note moved below the
+last box (canvas 14 px taller). The compact English figure must stay
+byte-identical to them.
 
 All data is synthetic and built through the product API. Run:
 ``pytest build/tests/test_prisma_figure_options.py -q``.
@@ -82,7 +84,7 @@ def case_counts(case: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Builder: default layout and byte-identity with the figures of commit a926bd8
+# Builder: default layout and byte-identity with the stored figures
 # ---------------------------------------------------------------------------
 
 class CompactGoldenTests(unittest.TestCase):
@@ -96,6 +98,33 @@ class CompactGoldenTests(unittest.TestCase):
                 svg = mb.prisma_flow_svg(case_counts(case),
                                          draft_status=case["draft_status"])
                 self.assertEqual(expected, svg.encode("utf-8"))
+
+    def test_the_note_is_below_the_last_box_in_both_languages(self):
+        """The note used to sit on the lower border of the last box."""
+        for lang in ("en", "zh-CN"):
+            for case in GOLDEN_CASES:
+                with self.subTest(lang=lang, case=case["name"]):
+                    root = ET.fromstring(mb.prisma_flow_svg(
+                        case_counts(case), draft_status=case["draft_status"], lang=lang))
+                    tag = "{http://www.w3.org/2000/svg}"
+                    texts = [float(item.get("y")) for item in root.iter(tag + "text")]
+                    bottoms = [float(item.get("y")) + float(item.get("height"))
+                               for item in root.iter(tag + "rect")]
+                    note = texts[-2] if case["draft_status"] else texts[-1]
+                    self.assertGreaterEqual(note - max(bottoms), 11)
+                    # The last line keeps its 8 px above the lower edge.
+                    self.assertEqual(float(root.get("height")) - 8, texts[-1])
+
+    def test_the_canvas_is_14_px_taller_than_the_boxes_need(self):
+        for case in GOLDEN_CASES:
+            with self.subTest(case=case["name"]):
+                stored = ET.fromstring((FIXTURES / (case["name"] + ".svg")).read_bytes())
+                # Main-column boxes only; the side boxes stand between two of them.
+                rows = sum(1 for item in stored.iter("{http://www.w3.org/2000/svg}rect")
+                           if item.get("x") == "80.0")
+                self.assertEqual(52 * rows + 46 * (rows - 1) + 40
+                                 + (18 if case["draft_status"] else 0) + 14,
+                                 int(stored.get("height")))
 
     def test_default_layout_is_compact_for_every_counts_shape(self):
         for case in GOLDEN_CASES:
