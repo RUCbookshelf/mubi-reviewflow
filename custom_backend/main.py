@@ -147,6 +147,7 @@ from custom_backend import auth
 from custom_backend import pilot_screening_api
 from custom_backend import task_writes
 from custom_backend.article_titles import article_titles
+from custom_backend.article_catalog import forget_folder as forget_remembered_catalog
 from custom_backend.events import BUS, notify_tasks_changed
 from custom_backend.ranking_jobs import RankingJobs
 from custom_backend.update_check import check_latest_release, current_version
@@ -5100,6 +5101,7 @@ def delete_task(
         TaskLockMiddleware._end_delete(info.task_id)
         _ranking_files_resume(info)
         import_jobs.resume(info.dir)
+        _remembered_catalog_forget(info)
     background_tasks.add_task(_sweep_trash_logged)
     if purge:
         return {"deleted": True, "purged": True}
@@ -6053,6 +6055,7 @@ def _save_solo_decision(db, body, saver, *, stage, info, user, criterion, reques
     trace = _trace_context(info, user)
     if not body.require_unreviewed and not body.preview_token:
         _save_decision_checked(db, body, saver, criterion=criterion, trace_context=trace)
+        task_writes.note_saved(stage, body.zotero_key)     # 只保存了这一个条目的决定
         return
     from contextlib import closing
     from custom_backend.workspace_undo_api import member_prepare_trace
@@ -6076,12 +6079,14 @@ def _save_solo_decision(db, body, saver, *, stage, info, user, criterion, reques
         if row is not None:
             if tuple(row[:2]) != (stage, digest):
                 raise _bad("该提交编号已用于另一项判定。", 409)
+            task_writes.note_untouched()       # 重放已有的回执：这次什么也没写
             return row[2]
         _check_batch_preview(conn, body, stage, info, user, ctx)
         _check_unreviewed(conn, body, stage)
         entry_id = _guarded_decision_save(conn, db, body, saver, stage=stage, info=info, user=user, criterion=criterion)
         conn.execute("INSERT INTO screening_submission_receipts (task_id,actor_id,request_id,stage,digest,undo_entry_id) VALUES (?,?,?,?,?,?)",
                      (*identity, stage, digest, entry_id))
+        task_writes.note_saved(stage, body.zotero_key)     # 只保存了这一个条目的决定
         return entry_id
 
 
@@ -6569,6 +6574,12 @@ def _ranking_files_resume(info: tasks_mod.TaskInfo) -> None:
         from custom_backend.ranking_jobs import resume
 
         resume(info.dir, ranking_jobs)
+
+
+def _remembered_catalog_forget(info: tasks_mod.TaskInfo) -> None:
+    """任务目录已经不在了（删除成了、彻底删除了）：给它记的文献目录不要了。"""
+    if not os.path.isdir(info.dir):
+        forget_remembered_catalog(info.dir)
 
 
 def _al_profile_of(info: tasks_mod.TaskInfo, screener_name: str, settings: dict) -> str | None:

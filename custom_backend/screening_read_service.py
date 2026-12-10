@@ -72,13 +72,17 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
         ctx = runtime.readonly_context(info.task_id, user)
         def load_scope():
             rows, _ = runtime.eligible(ctx, 'screen')
-            sources = store.sources(ctx.owner_db)
+            # 来源清单和来源关联只跟文献目录有关：记住的能用就用记住的
+            # （custom_backend.article_catalog，用之前核对过版本）。
+            domain = runtime.catalog_domain(ctx)
+            sources = domain.sources if domain is not None else store.sources(ctx.owner_db)
             allowed = set(runtime.allowed_sources(ctx, stage))
             if source_id is not None:
                 if source_id not in {source['id'] for source in sources}:
                     raise HTTPException(400, 'Unknown source ID.')
                 allowed &= {source_id}
-            links = store.source_links(ctx.owner_db)
+            links = (domain.links if domain is not None
+                     else store.source_links(ctx.owner_db))
             return [row for row in rows if set(links.get(row['zotero_key']) or
                                               {store.UNASSIGNED}) & allowed]
 
@@ -223,11 +227,16 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                     # Whether retrieval records may be edited now (permission only).
                     can_edit_retrieval = (retrieval_edit_allowed(ctx, state)
                                           if stage == 'fulltext' else False)
-                    links = store.source_links(ctx.owner_db)
+                    # 来源清单和来源关联只跟文献目录有关：记住的能用就用记住的
+                    # （custom_backend.article_catalog，用之前核对过版本）。
+                    domain = runtime.catalog_domain(ctx)
+                    links = (domain.links if domain is not None
+                             else store.source_links(ctx.owner_db))
                     allowed = set(runtime.allowed_sources(ctx, stage))
                     if source_id is not None:
                         allowed &= {source_id}
-                    names = {s['id']: s['name'] for s in store.sources(ctx.owner_db)}
+                    names = {s['id']: s['name'] for s in (
+                        domain.sources if domain is not None else store.sources(ctx.owner_db))}
                     permit = task_collaboration.screening_allowed(ctx.collaboration_db, int(user['user_id']),
                         task_id=ctx.info.task_id, team=ctx.task_kind == 'team')
                     rows = []

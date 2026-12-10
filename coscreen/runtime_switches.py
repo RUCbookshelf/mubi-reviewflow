@@ -77,3 +77,8 @@ IMPORT_IN_BACKGROUND = _switch("IMPORT_IN_BACKGROUND")
 #: custom_frontend/index.html）。关掉：所有任务都按「至少两个人意见一致才算」，
 #: 接口和页面上没有这一项。
 SETTLED_RULE_SETTING = _switch("SETTLED_RULE_SETTING")
+#: 属主库里只跟文献目录有关的那部分（不是重复、没归档、标题复核没拦住的文献的紧凑行、
+#: 来源关联、带计数的来源清单）按目录版本记住，用之前核对版本、这个任务写过了就重算；
+#: 决定不记，每次从决定表只读文献键和结论两列（custom_backend.article_catalog、
+#: custom_backend.review_workflow_api.WorkflowRuntime.eligible / scoped / allowed_sources）。
+ARTICLE_DOMAIN_REMEMBERED = _switch("ARTICLE_DOMAIN_REMEMBERED")

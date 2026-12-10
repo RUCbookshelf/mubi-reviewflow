@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from coscreen import binary_reset, coding, coding_evidence, review_workflow as store, runtime_switches, task_collaboration, tasks
 from coscreen.models import Article
 from coscreen.team_history_guard import TeamHistoryReadOnlyError
+from custom_backend import article_catalog, task_writes
 from custom_backend.events import BUS
 from custom_backend.fulltext_retrieval import (
     NOT_RETRIEVED,
@@ -1146,23 +1147,40 @@ class WorkflowRuntime:
         except sqlite3.DatabaseError as exc:
             raise WorkflowRuntime._screener_library_503() from exc
 
-    def eligible(self, ctx: WorkflowContext, stage: str, *,
-                 keep_not_retrieved: bool = False) -> tuple[list[dict], dict]:
-        rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
+    def catalog_domain(self, ctx: WorkflowContext) -> article_catalog.Domain | None:
+        """属主库里只跟文献目录有关的那一部分（:mod:`custom_backend.article_catalog`）：
+        不是重复、没归档、标题复核没拦住的文献的紧凑行、来源关联、带计数的来源清单。
+
+        开关关着、在团队写入窗口里（读取要走窗口自带的连接）、库的目录版本靠不住时
+        返回 None，调用方照原来的做法自己读。
+        """
+        if (not runtime_switches.ARTICLE_DOMAIN_REMEMBERED
+                or _team_inputs(ctx) is not None):
+            return None
+        task_id = getattr(getattr(ctx, "info", None), "task_id", None)
+        if not task_id:
+            return None
+        return article_catalog.catalog(ctx.owner_db, task_id,
+                                       lambda: self._read_catalog(ctx.owner_db), ctx)
+
+    def _read_catalog(self, db: Path) -> tuple[list[dict], dict, list[dict]]:
+        """:meth:`eligible`、:meth:`scoped`、:meth:`allowed_sources` 原来读的那几样，
+        照原来的读法和报错读出来。"""
+        rows = [row for row in self.article_rows(db, compact=True) if row.get("is_duplicate_of") is None]
         # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
         # D1-32：读失败 = 未知 → 503（fail-closed），不得放行归档报告。
         from coscreen import review_corrections as corrections
         try:
-            archived = corrections.archived_report_keys_for(ctx.owner_db)
+            archived = corrections.archived_report_keys_for(db)
         except corrections.ArchiveUnavailable as exc:
             raise self._screener_library_503() from exc
         if archived:
             rows = [row for row in rows if row["zotero_key"] not in archived]
         # Owner's per-key title review status is authoritative for every reviewer.
-        if ctx.owner_db.is_file():
+        if db.is_file():
             # 包 I：owner 库坏库/锁忙 → 503（不再 500）。
             try:
-                with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
+                with closing(store.connect(db, read_only=True)) as conn:
                     blocked = set()
                     if store.has_table(conn, "title_duplicate_members"):
                         blocked = {row[0] for row in conn.execute("SELECT m.zotero_key FROM title_duplicate_members m JOIN title_duplicate_reviews r ON r.review_id=m.review_id WHERE m.imported_in_batch=1 AND r.status IN ('pending','undecided')")}
@@ -1171,10 +1189,72 @@ class WorkflowRuntime:
             except sqlite3.DatabaseError as exc:
                 raise self._screener_library_503() from exc
             rows = [row for row in rows if row["zotero_key"] not in blocked]
-        saved = self.saved_rows(ctx.actor_db, stage)
+        return rows, store.source_links(db), store.sources(db)
+
+    @staticmethod
+    def _saved_decisions(db: Path, stage: str) -> dict:
+        """本人已保存的决定，只读文献键和结论两列：{文献键: {"zotero_key", "decision"}}。
+
+        和 :meth:`saved_rows` 是同一批行（哪些文献有行相同），只是不带其余的列：
+        资格判定只看「有没有行」和「结论是什么」。编码阶段只看「有没有值」，每行只带文献键。
+        """
+        table = {"screen": "decisions", "fulltext": "stage2_decisions", "coding": "coding_values"}[stage]
+        if not db.is_file():
+            return {}
+        # 包 I：坏库字节/锁忙 → 503（不再 500）。
+        try:
+            with closing(store.connect(db, read_only=True)) as conn:
+                if not store.has_table(conn, table):
+                    return {}
+                # table 只来自上方固定枚举：各写一条字面量 SQL。
+                if stage == "coding":
+                    return {row[0]: {"zotero_key": row[0]} for row in conn.execute(
+                        "SELECT DISTINCT zotero_key FROM coding_values")}
+                if table == "decisions":
+                    return {row[0]: {"zotero_key": row[0], "decision": row[1]} for row in conn.execute(
+                        "SELECT zotero_key,decision FROM decisions")}
+                return {row[0]: {"zotero_key": row[0], "decision": row[1]} for row in conn.execute(
+                    "SELECT zotero_key,decision FROM stage2_decisions")}
+        except OSError as exc:
+            raise WorkflowRuntime._screener_library_503() from exc
+        except sqlite3.DatabaseError as exc:
+            raise WorkflowRuntime._screener_library_503() from exc
+
+    def eligible(self, ctx: WorkflowContext, stage: str, *,
+                 keep_not_retrieved: bool = False) -> tuple[list[dict], dict]:
+        domain = self.catalog_domain(ctx)
+        reads = self.saved_rows if domain is None else self._saved_decisions
+        if domain is None:
+            rows = [row for row in self.article_rows(ctx.owner_db, compact=True) if row.get("is_duplicate_of") is None]
+            # IRL-1 B2：撤回最后来源后选择归档的报告移出活动队列（契约 §2 / C02）。
+            # D1-32：读失败 = 未知 → 503（fail-closed），不得放行归档报告。
+            from coscreen import review_corrections as corrections
+            try:
+                archived = corrections.archived_report_keys_for(ctx.owner_db)
+            except corrections.ArchiveUnavailable as exc:
+                raise self._screener_library_503() from exc
+            if archived:
+                rows = [row for row in rows if row["zotero_key"] not in archived]
+            # Owner's per-key title review status is authoritative for every reviewer.
+            if ctx.owner_db.is_file():
+                # 包 I：owner 库坏库/锁忙 → 503（不再 500）。
+                try:
+                    with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
+                        blocked = set()
+                        if store.has_table(conn, "title_duplicate_members"):
+                            blocked = {row[0] for row in conn.execute("SELECT m.zotero_key FROM title_duplicate_members m JOIN title_duplicate_reviews r ON r.review_id=m.review_id WHERE m.imported_in_batch=1 AND r.status IN ('pending','undecided')")}
+                except OSError as exc:
+                    raise self._screener_library_503() from exc
+                except sqlite3.DatabaseError as exc:
+                    raise self._screener_library_503() from exc
+                rows = [row for row in rows if row["zotero_key"] not in blocked]
+        else:
+            # 只跟文献目录有关的那部分是记住的（用之前核对过版本）；下面照旧每次从决定表读。
+            rows = domain.row_list()
+        saved = reads(ctx.actor_db, stage)
         if stage == "fulltext":
             # 2.1.5 W1：复筛只接收初筛 include；maybe 不再入队（轮次机制移除）。
-            initial = self.saved_rows(ctx.actor_db, "screen")
+            initial = reads(ctx.actor_db, "screen")
             rows = [row for row in rows
                     if initial.get(row['zotero_key'], {}).get('decision') == 'include']
             if not keep_not_retrieved:
@@ -1183,8 +1263,8 @@ class WorkflowRuntime:
                 unacquired = self._not_retrieved(ctx, [row['zotero_key'] for row in rows])
                 rows = [row for row in rows if row['zotero_key'] not in unacquired]
         elif stage == "coding":
-            initial = self.saved_rows(ctx.actor_db, "screen")
-            second = self.saved_rows(ctx.actor_db, "fulltext")
+            initial = reads(ctx.actor_db, "screen")
+            second = reads(ctx.actor_db, "fulltext")
             included = {key for key, decision in second.items() if decision["decision"] == "include"}
             if not included:
                 included = {key for key, decision in initial.items() if decision["decision"] == "include"
@@ -1229,6 +1309,10 @@ class WorkflowRuntime:
 
     def allowed_sources(self, ctx: WorkflowContext, stage: str) -> list[str]:
         inputs = _team_inputs(ctx)
+        domain = None if inputs is not None else self.catalog_domain(ctx)
+        if domain is not None:
+            # 来源清单是记住的（和这次核对的目录是同一版）；阶段设置照旧每次读。
+            return self._allowed_source_ids(store.settings(ctx.owner_db)["stages"][stage], domain.sources)
         if inputs is None:
             settings, sources = store.settings_and_sources(ctx.owner_db)
         else:
@@ -1259,15 +1343,25 @@ class WorkflowRuntime:
 
     def scoped(self, ctx: WorkflowContext, stage: str, rows: list[dict], source_id: str | None = None) -> list[dict]:
         inputs = _team_inputs(ctx)
-        allowed = set(self.allowed_sources(ctx, stage))
-        if source_id is not None:
-            sources = store.sources(
-                ctx.owner_db, conn=inputs.owner_conn) if inputs is not None else store.sources(ctx.owner_db)
-            if source_id not in {source["id"] for source in sources}:
-                raise HTTPException(400, "Unknown source ID.")
-            allowed &= {source_id}
-        links = (store.source_links(ctx.owner_db, conn=inputs.owner_conn)
-                 if inputs is not None else store.source_links(ctx.owner_db))
+        domain = None if inputs is not None else self.catalog_domain(ctx)
+        if domain is not None:
+            # 来源关联和来源清单是记住的（和这次核对的目录是同一版）；阶段设置照旧每次读。
+            allowed = set(self._allowed_source_ids(store.settings(ctx.owner_db)["stages"][stage], domain.sources))
+            if source_id is not None:
+                if source_id not in {source["id"] for source in domain.sources}:
+                    raise HTTPException(400, "Unknown source ID.")
+                allowed &= {source_id}
+            links = domain.links
+        else:
+            allowed = set(self.allowed_sources(ctx, stage))
+            if source_id is not None:
+                sources = store.sources(
+                    ctx.owner_db, conn=inputs.owner_conn) if inputs is not None else store.sources(ctx.owner_db)
+                if source_id not in {source["id"] for source in sources}:
+                    raise HTTPException(400, "Unknown source ID.")
+                allowed &= {source_id}
+            links = (store.source_links(ctx.owner_db, conn=inputs.owner_conn)
+                     if inputs is not None else store.source_links(ctx.owner_db))
         return [row for row in rows if links.get(row["zotero_key"], {store.UNASSIGNED}) & allowed]
 
     def writable_reason(self, ctx: WorkflowContext, stage: str, key: str, *, canonical_only: bool = False) -> str | None:
@@ -2906,7 +3000,7 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         from custom_backend.screening_read_service import filter_work_queue
         from custom_backend.team_screening_runtime import TeamFlowUnavailableError
         try:
-            return filter_work_queue(runtime, task_id, user, stage,
+            result = filter_work_queue(runtime, task_id, user, stage,
                 source_id=body.source_id, order=body.order,
                 positive=body.query.positive, negative=body.query.negative, text=body.query.text,
                 filters=body.filters, page_size=body.page_size, ranked_keys=body.ranked_keys,
@@ -2920,6 +3014,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
                 'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
                 'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
+        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
+        return result
 
     @app.post('/api/tasks/{task_id}/fulltext-worklist/query')
     def fulltext_worklist(task_id: str, body: ScreeningFilterIn,
@@ -2928,7 +3024,7 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         from custom_backend.screening_read_service import filter_work_queue
         from custom_backend.team_screening_runtime import TeamFlowUnavailableError
         try:
-            return filter_work_queue(runtime, task_id, user, 'fulltext',
+            result = filter_work_queue(runtime, task_id, user, 'fulltext',
                 source_id=body.source_id, order=body.order, positive=body.query.positive,
                 negative=body.query.negative, text=body.query.text, filters=body.filters, page_size=body.page_size,
                 cursor=body.cursor, anchor_key=body.anchor_key, facet_query=body.facet_query, worklist=True)
@@ -2941,6 +3037,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
                 'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
                 'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
+        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
+        return result
 
     @app.post("/api/tasks/{task_id}/work-queue/screen/shuffle")
     def shuffle(task_id: str, source_id: str | None = None, user: dict = Depends(require_user)) -> dict:
@@ -2972,6 +3070,7 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 store.skip_queue_item(ctx.actor_db, str(user["user_id"]),
                                       ctx.info.task_id, stage, body.zotero_key)
             except store.SkipDecisionExistsError as exc:
+                task_writes.note_untouched()      # 什么也没写：不计入写入流水
                 pending, skipped_pending = counts(
                     runtime.skip_order(ctx, ctx.info.task_id, user, stage))
                 raise HTTPException(409, {
@@ -2985,6 +3084,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 }) from exc
             pending, skipped_pending = counts(
                 runtime.skip_order(ctx, ctx.info.task_id, user, stage))
+            # 只给这一个条目记了「暂时跳过」：不改文献目录，也不改任何人的决定。
+            task_writes.note_saved(stage, body.zotero_key)
         return {"pending": pending, "skipped_pending": skipped_pending}
 
     @app.get("/api/tasks/{task_id}/work-items/{stage}/{key}")
@@ -2996,6 +3097,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                          user: dict = Depends(require_user)) -> dict:
         """P23 统一 keyed 读服务（队列/详情/计数同一后端；只读可部分成功：
         A 可用/B 域外或来源坏 → 200 + items_by_key{A} + item_errors{B}）。"""
-        return runtime.keyed_work_items(task_id, user, stage, body.zotero_keys)
+        result = runtime.keyed_work_items(task_id, user, stage, body.zotero_keys)
+        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
+        return result
 
     return runtime
