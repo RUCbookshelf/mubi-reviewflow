@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from coscreen.al import kept_words
-from coscreen.al.features import TOKENIZE_RULES_VERSION, TfidfVectorizer, tokenize
+from coscreen.al.features import ENGLISH_STOPWORDS, TOKENIZE_RULES_VERSION, TfidfVectorizer, tokenize
 from coscreen.al.kept_words import KeptWords, kept_words_path
 from coscreen.al.word_counts import WordCounts
 
@@ -28,6 +28,7 @@ TEXTS = [
 
 # 分词规则钉在一组固定文本上：规则一变这里就红。是有意的改动就更新这里的预期，并给
 # TOKENIZE_RULES_VERSION 加一（任务目录里记着的分词结果靠它区分新旧）。
+# 停用词表本身也钉着：多一个词、少一个词都算规则变了（固定文本里未必正好有那个词）。
 RULES = [
     ("The effect of co-teaching on students",
      ["effect", "coteaching", "effect_coteaching", "students", "coteaching_students"]),
@@ -281,6 +282,12 @@ class KeptWordsTest(unittest.TestCase):
             pairs = TfidfVectorizer(ngram_range=(1, 2))
             self.assertEqual(pairs._ngrams(pairs._tokenize("don't can't")),
                              ["dont", "cant", "dont_cant", "dont cant", "cant dont_cant"])
+        self.assertEqual(sorted(ENGLISH_STOPWORDS), [
+            "a", "about", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+            "can", "for", "from", "he", "her", "his", "if", "in", "into", "is", "it", "its",
+            "no", "not", "of", "on", "or", "our", "she", "that", "the", "their", "these",
+            "they", "this", "those", "to", "was", "we", "were", "will", "with", "you", "your",
+        ])
 
     def test_records_of_other_tokenizer_rules_are_not_used_even_when_the_spot_check_misses(self) -> None:
         """分词规则升级了（版本加一），而抽查的那几段文本正好没变：旧记录也不会被用，

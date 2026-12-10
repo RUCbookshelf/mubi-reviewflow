@@ -80,7 +80,8 @@ MAX_NGRAM_N: int = 10
 #: :func:`_raw_segments`、:data:`ENGLISH_STOPWORDS`、NFC 归一）有任何改动都要把它
 #: 加一：任务目录里记着的分词结果（:mod:`coscreen.al.kept_words`）按它区分新旧，
 #: 不加的话旧规则下的记录会被当成现在的，排序就和现算的不一样了。
-#: ``build/tests/test_218_kept_words.py`` 钉着一组固定文本的分词结果，规则一变它就红。
+#: ``build/tests/test_218_kept_words.py`` 钉着一组固定文本的分词结果和这张停用词表，
+#: 规则一变它就红。
 TOKENIZE_RULES_VERSION: int = 1
 
 
