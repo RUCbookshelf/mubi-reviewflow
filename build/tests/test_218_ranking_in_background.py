@@ -51,7 +51,7 @@ from coscreen import review_workflow  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from coscreen import topic_order  # noqa: E402
 from coscreen.al.features import TfidfVectorizer  # noqa: E402
-from coscreen.al.kept_words import FolderSetAside, kept_words_path  # noqa: E402
+from coscreen.al.kept_words import FolderSetAside, KeptWords, kept_words_path  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
@@ -501,6 +501,57 @@ class RankingInBackgroundTest(unittest.TestCase):
             response = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth)
         self.assertEqual(response.status_code, 200, response.text)
         self.tasks.remove(task_id)
+        self._wait_until_idle()
+
+    def test_the_task_can_be_deleted_while_its_word_counts_file_is_open(self) -> None:
+        """后台正往任务目录里写分词结果（文件开着）的时候删除任务：等它写完关了再挪目录。"""
+        task_id = self._task("rank-jobs-deleting-while-writing-words", _articles(60))
+        info = tasks_mod.find_task(task_id, str(main_mod.DATA_DIR))
+        opened, finish = threading.Event(), threading.Event()
+        answers = []
+
+        def writing():
+            with KeptWords(kept_words_path(info.dir))._open():
+                opened.set()
+                finish.wait(10.0)
+
+        holder = threading.Thread(target=writing)
+        holder.start()
+        self.addCleanup(finish.set)
+        self.assertTrue(opened.wait(10.0))
+        deleting = threading.Thread(target=lambda: answers.append(
+            self.client.delete(f"/api/tasks/{task_id}", headers=self.auth)))
+        deleting.start()
+        time.sleep(0.5)
+        self.assertTrue(deleting.is_alive(), "文件还开着，删除要等一等")
+        finish.set()
+        holder.join(10.0)
+        deleting.join(30.0)
+        self.assertEqual(answers[0].status_code, 200, answers[0].text)
+        self.tasks.remove(task_id)
+        self.assertFalse(info.dir.exists())
+
+    def test_a_waiting_request_ends_at_once_when_the_task_is_being_deleted(self) -> None:
+        """页面等新排序的那个请求最多等 25 秒，算一个在途的读请求。删除任务时它得马上
+        结束——不然删除要等它，等满 5 秒就回绝。"""
+        task_id = self._task("rank-jobs-deleting-while-waiting", _articles(60))
+        answers = []
+
+        def ask():
+            answers.append(self._get(task_id))
+
+        with self._slow_ranking(8.0):
+            asking = threading.Thread(target=ask)
+            asking.start()
+            time.sleep(0.3)                      # 那个请求已经在等新的一版
+            started = time.monotonic()
+            response = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth)
+            self.assertLess(time.monotonic() - started, 3.0, "不用等那个等着的请求")
+            asking.join(30.0)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.tasks.remove(task_id)
+        self.assertEqual(answers[0].status_code, 200, answers[0].text)
+        self.assertTrue(answers[0].json()["pending"])
         self._wait_until_idle()
 
     def test_a_count_stopped_because_the_task_folder_is_being_moved_is_not_an_error(self) -> None:

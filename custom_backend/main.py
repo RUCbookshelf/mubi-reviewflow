@@ -469,6 +469,12 @@ class TaskLockMiddleware:
             cls._deleting.discard(task_id)
             cls._finished_deletes += 1
 
+    @classmethod
+    def deleting(cls, task_id: str) -> bool:
+        """这个任务此刻是不是正在被删除（进程内的标记；``task_id`` 是规范编号）。"""
+        with cls._guard:
+            return task_id in cls._deleting
+
     @staticmethod
     def _bearer_token(scope) -> str | None:  # noqa: ANN001
         """从 ASGI scope 提取 Bearer 令牌；无/形状不符返回 None。"""
@@ -6646,18 +6652,20 @@ async def al_rank(task_id: str, screener: str | None = None, wait: int = 1,
     假的），回答里 ``pending`` 是真的。主题聚类行数多的时候先给前面的那一段
     （``complete`` 是假的：走到的前面按聚类排，其余按导入顺序排在后面），后台
     接着把它走完；带 ``wait`` 的请求等到整个顺序，一次等不到就带着已经走到的那
-    一段回来。
+    一段回来。任务开始被删除时，等着的请求马上结束：它算一个在途的读请求，不结束
+    的话删除要等它。
     """
     if not runtime_switches.RANKING_IN_BACKGROUND:
         return await run_in_threadpool(_al_rank_now, task_id, screener, user)
     payload, key, wanted = await run_in_threadpool(_al_rank_answer, task_id, screener, user)
-    if wait and payload.get("pending"):
+    if wait and payload.get("pending") and key is not None:
         deadline = time.monotonic() + _AL_RANK_WAIT_SECONDS
         while time.monotonic() < deadline:
-            if ranking_jobs.ready(key, wanted):
+            if ranking_jobs.ready(key, wanted) or TaskLockMiddleware.deleting(key[0]):
                 break
             await asyncio.sleep(0.1)
-        payload, _, _ = await run_in_threadpool(_al_rank_answer, task_id, screener, user)
+        if not TaskLockMiddleware.deleting(key[0]):    # 正在删除的任务不再去碰它的目录
+            payload, _, _ = await run_in_threadpool(_al_rank_answer, task_id, screener, user)
     return payload
 
 
