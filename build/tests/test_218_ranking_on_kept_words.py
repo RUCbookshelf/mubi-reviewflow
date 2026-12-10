@@ -212,13 +212,20 @@ class RankingOnKeptWordsTest(unittest.TestCase):
         """有的预设不收太常见的词（出现在 95% 以上的文献里）。每篇都带同一个词，有几篇
         只有这一个词（对这样的预设它们是没有词的文献）。"""
         corpus, decisions = _corpus(29)
-        articles = [Article(zotero_key=article.zotero_key, title="the " + article.title,
-                            abstract="the " + article.abstract, authors="the " + article.authors,
-                            journal="the " + article.journal, raw={}) for article in corpus]
+        articles = [Article(zotero_key=article.zotero_key, title="study " + article.title,
+                            abstract="study " + article.abstract, authors="study " + article.authors,
+                            journal="study " + article.journal, raw={}) for article in corpus]
         for article in articles[:6]:
-            article.title = article.abstract = article.authors = article.journal = "the"
+            article.title = article.abstract = article.authors = article.journal = "study"
         for profile in PROFILES:
             with self.subTest(profile=profile):
+                # 先确认这件事真的发生了：不收常见词的预设，词表里没有这个每篇都有的词
+                # （``study`` 不是停用词，不会被当成虚词去掉）
+                old = ActiveLearningRanker(strategy="max", seed=29, profile=profile)
+                old.rank(articles, decisions)
+                if profile is not None:             # 默认设置不留分词器在排序器手上
+                    self.assertEqual("study" in old._vectorizer.vocab, profile == "legacy",
+                                     f"{profile}: the vocabulary keeps 'study'")
                 expected, actual = _both(articles, decisions, profile, "max", 29, None)
                 _assert_same(self, expected, actual)
 
