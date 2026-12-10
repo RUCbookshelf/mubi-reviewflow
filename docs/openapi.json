@@ -7593,6 +7593,20 @@
         "title": "SetIn",
         "type": "object"
       },
+      "SettledRuleIn": {
+        "description": "「新成员来了，哪些文献算已经定下来」的档位（属主管理门下 PUT）。\n\n不认识的值（空串/空白/超长/别的词）由端点回 400 ``team.settled_rule.invalid``，\n不设 Literal 让 pydantic 提前 422；非字符串/缺失仍是 422（StrictStr）。",
+        "properties": {
+          "settled_rule": {
+            "title": "Settled Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settled_rule"
+        ],
+        "title": "SettledRuleIn",
+        "type": "object"
+      },
       "SingleGroupCountIn": {
         "properties": {
           "append": {
@@ -26352,6 +26366,147 @@
           }
         },
         "summary": "Collaboration Revoke Role"
+      }
+    },
+    "/api/tasks/{task_id}/collaboration/settled-rule": {
+      "get": {
+        "description": "「新成员来了，哪些文献算已经定下来」的当前档位（服务器模式；参与者都能读）。",
+        "operationId": "collaboration_settled_rule_api_tasks__task_id__collaboration_settled_rule_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Collaboration Settled Rule Api Tasks  Task Id  Collaboration Settled Rule Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collaboration Settled Rule"
+      },
+      "put": {
+        "description": "换档（属主管理门；只有服务器模式的团队任务有这一项）。\n\n- 马上生效：之后算不算「定下来」、写不写完成记录都按新档位；\n- 改完按新档位把该有的完成记录补写一遍（照名单变化时的补写）；改松才可能\n  有东西可写。补写没做成也不回滚档位：下一次名单变化时会再补，结果里如实说；\n- 谁、什么时候、从哪档改到哪档记在协作库的回执里；\n- SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``），\n  开着的页面照现有的刷新机制重新取队列；\n- 不认识的值 400 ``team.settled_rule.invalid``（回显截断到 64 个字符）。",
+        "operationId": "collaboration_set_settled_rule_api_tasks__task_id__collaboration_settled_rule_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettledRuleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Collaboration Set Settled Rule Api Tasks  Task Id  Collaboration Settled Rule Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collaboration Set Settled Rule"
       }
     },
     "/api/tasks/{task_id}/criteria-panel": {
