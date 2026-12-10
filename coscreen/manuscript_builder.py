@@ -705,7 +705,7 @@ _PRISMA_FLOW_LABELS = {
         "screened": "筛选的记录",
         "sought": "拟获取的报告",
         "assessed": "评估的报告",
-        "assessed_hint": "全文报告数 = 拟获取 - 未获取",
+        "assessed_hint": "全文报告数 = 拟获取 - 未取得全文",
         "included_reports": "纳入的报告",
         "reports_hint": "纳入研究的报告数",
         "included_studies": "纳入的研究",
@@ -716,7 +716,7 @@ _PRISMA_FLOW_LABELS = {
         "duplicates": "去除的重复记录",
         "removed_other": "筛选前移除的记录（其他原因）",
         "excluded_screening": "初筛排除的记录",
-        "not_retrieved": "未获取的报告",
+        "not_retrieved": "未取得全文的报告",
         "not_applicable": "不适用：没有拟获取的报告",
         "not_recorded": "该快照未记录",
         "excluded_fulltext": "全文阶段排除的报告",
@@ -725,7 +725,7 @@ _PRISMA_FLOW_LABELS = {
         "studies_pending": "归组待确认：{count} 份纳入报告尚未与研究关联。",
         "equation": "存储格不满足等式 {expr}：{left} ≠ {right}；图中按存储格原值显示。",
         "eq_sought": "拟获取 = 筛选的记录 - 初筛排除",
-        "eq_assessed": "评估的报告 = 拟获取 - 未获取",
+        "eq_assessed": "评估的报告 = 拟获取 - 未取得全文",
         "eq_included": "纳入的报告 = 评估的报告 - 全文阶段排除",
         "unconfirmed": "包含 {count} 条来源类型未确认的记录。",
         "note": "数字取自本任务的筛选库；PRISMA 2020（Page 等，2021，BMJ 372:n71）。",
@@ -745,9 +745,9 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
       时与存档样图**逐字节相同**（``build/tests/fixtures/prisma-flow/``；
       底注在最后一个框之下，画布因此比框高出 14 px）。
     * ``"extended"``：主列六框——识别（含逐来源行与双路径拆分）→ 去重后 →
-      筛选 → 拟获取 → 评估（下带「全文报告数 = 拟获取 - 未获取」小注）→ 纳入
+      筛选 → 拟获取 → 评估（下带「全文报告数 = 拟获取 - 未取得全文」小注）→ 纳入
       （报告数、研究数、映射行）；右侧四框——重复、初筛排除（含逐条理由与筛前
-      移除）、未获取、全文阶段排除（含逐条理由）；底部注记。宽 1040 px，高随
+      移除）、未取得全文、全文阶段排除（含逐条理由）；底部注记。宽 1040 px，高随
       内容。
 
     ``counts`` 由 :func:`prisma_counts_from_cells` 从**对账格 cells** 派生
@@ -952,7 +952,7 @@ def _prisma_flow_units(text: str) -> int:
 #: Lines may not end with one of these (it belongs to what follows), nor start
 #: with one of the second set (it belongs to what precedes).
 _OPENING = "（〈《「『【〔［([{'\""
-_CLOSING = "）〉》」』】〕］)]},.;:?!%’”"
+_CLOSING = "）〉》」』】〕］)]},.;:?!%\u2019\u201d"
 
 
 def _prisma_flow_wrap(text: str, max_units: int = 80, max_lines: int = 1) -> list[str]:

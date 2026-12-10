@@ -38,12 +38,12 @@ const DESK = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 const TEXT = {
   'zh-CN': {
-    caption: '已评估 12 / 12，未获取 1，待筛 0', whole: '复筛进度 12 / 13 · 纳入 6',
+    caption: '已评估 12 / 12，未取得全文 1，待筛 0', whole: '复筛进度 12 / 13 · 纳入 6',
     status: '未取得全文', edit: '编辑取得状态', all: '全部文献 · 13', statusOption: '未取得全文 · 1',
     pendingOption: '待筛（含跳过） · 0', noMatch: '无匹配记录', batch: '批量筛选判定',
     retrieval: '全文获取', preview: '预览影响', confirm: '确认更正', close: '关闭', retrieved: '已取得全文',
-    oldCaption: '已评估 2 / 2，未获取 1，待筛 0', notCounted: '有早先的判定，不计入统计',
-    emptyCaption: '已评估 0 / 0，未获取 1，待筛 0',
+    oldCaption: '已评估 2 / 2，未取得全文 1，待筛 0', notCounted: '有早先的判定，不计入统计',
+    emptyCaption: '已评估 0 / 0，未取得全文 1，待筛 0',
     emptyTitle: '当前范围没有待筛的全文报告；1 篇未取得全文，见“全部文献”。',
   },
   en: {

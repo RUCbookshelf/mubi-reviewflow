@@ -93,7 +93,7 @@ test('the status, the note and the editor button of the list have ten-language r
 
 test('the progress caption and the empty-queue sentence exist in every language', () => {
   const rows = dictionaryRows();
-  const caption = rows.get('已评估 {0} / {1}，未获取 {2}，待筛 {3}');
+  const caption = rows.get('已评估 {0} / {1}，未取得全文 {2}，待筛 {3}');
   assert.ok(caption, 'the progress caption has no inline dictionary row');
   const empty = rows.get('当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。');
   assert.ok(empty, 'the empty-queue sentence has no inline dictionary row');
@@ -123,7 +123,7 @@ test('the refusal reason is named by the workflow controls and translated in eve
 test('the arabic table covers the new sentences and the name of the list filter', () => {
   const arabic = arabicRows();
   for (const source of [
-    '已评估 {0} / {1}，未获取 {2}，待筛 {3}',
+    '已评估 {0} / {1}，未取得全文 {2}，待筛 {3}',
     '当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。',
     '有早先的判定，不计入统计',
     '这篇报告未取得全文，不能记录全文决定。请先把取得状态改为已取得。',
@@ -132,7 +132,7 @@ test('the arabic table covers the new sentences and the name of the list filter'
     assert.ok(typeof arabic.get(source) === 'string' && arabic.get(source).trim(),
       'no arabic text for: ' + source);
   }
-  assert.equal(placeholders(arabic.get('已评估 {0} / {1}，未获取 {2}，待筛 {3}')), '{0},{1},{2},{3}');
+  assert.equal(placeholders(arabic.get('已评估 {0} / {1}，未取得全文 {2}，待筛 {3}')), '{0},{1},{2},{3}');
 });
 
 test('the list keeps not-retrieved reports as rows that only open the retrieval editor', () => {
@@ -161,7 +161,7 @@ test('the page script shows the split progress and clears the list with the queu
   assert.ok(html.includes("fulltextCaption(s2)") &&
     (html.match(/fulltextCaption\(s2\)/g) || []).length >= 3,
     'both progress renderings must use the shared caption');
-  assert.ok(html.includes("T('已评估 {0} / {1}，未获取 {2}，待筛 {3}'"), 'the caption must use the dictionary template');
+  assert.ok(html.includes("T('已评估 {0} / {1}，未取得全文 {2}，待筛 {3}'"), 'the caption must use the dictionary template');
   assert.ok(html.includes('S.ftNotRetrieved = d.not_retrieved || null;'), 'the queue load must keep the list payload');
   assert.equal((html.match(/S\.ftNotRetrieved = null; S\.ftCanEditRetrieval = false;/g) || []).length, 2,
     'signing out and starting a new task must both clear the list payload');

@@ -4283,7 +4283,7 @@ function createBackground(canvas) {
   ["保存失败：","Save failed: ","Échec de l'enregistrement : ","Не удалось сохранить: ","Error al guardar: ","保存に失敗：","Falha ao salvar: ","Speichern fehlgeschlagen: ","Чување није успело: ", "저장 실패:"],
   ["初筛进度 {0} / {1} · 纳入 {2}","Screening {0} / {1} · included {2}","Sélection {0} / {1} · incluses {2}","Первичный отбор {0} / {1} · включено {2}","Cribado {0} / {1} · incluidos {2}","スクリーニング {0} / {1} · 採用 {2}","Triagem {0} / {1} · incluídos {2}","Screening {0} / {1} · eingeschlossen {2}","Скрининг {0} / {1} · укључено {2}", "초록 선별 진행률 {0} / {1} · 포함 {2}"],
   ["复筛进度 {0} / {1} · 纳入 {2}","Full-text {0} / {1} · included {2}","Plein texte {0} / {1} · incluses {2}","Полные тексты {0} / {1} · включено {2}","Texto completo {0} / {1} · incluidos {2}","全文 {0} / {1} · 採用 {2}","Texto completo {0} / {1} · incluídos {2}","Volltext {0} / {1} · eingeschlossen {2}","Пун текст {0} / {1} · укључено {2}", "전문 선별 진행률 {0} / {1} · 포함 {2}"],
-  ["已评估 {0} / {1}，未获取 {2}，待筛 {3}","Assessed {0} / {1}, not retrieved {2}, pending {3}","Évalués {0} / {1}, non obtenus {2}, en attente {3}","Оценено {0} / {1}, не получено {2}, ожидают {3}","Evaluados {0} / {1}, no obtenidos {2}, pendientes {3}","評価済み {0} / {1}、未取得 {2}、未判定 {3}","Avaliados {0} / {1}, não obtidos {2}, pendentes {3}","Bewertet {0} / {1}, nicht erhalten {2}, offen {3}","Ocijenjeno {0} / {1}, nije dobijeno {2}, na čekanju {3}","평가 {0} / {1}, 미확보 {2}, 대기 {3}"],
+  ["已评估 {0} / {1}，未取得全文 {2}，待筛 {3}","Assessed {0} / {1}, not retrieved {2}, pending {3}","Évalués {0} / {1}, non obtenus {2}, en attente {3}","Оценено {0} / {1}, не получено {2}, ожидают {3}","Evaluados {0} / {1}, no obtenidos {2}, pendientes {3}","評価済み {0} / {1}、未取得 {2}、未判定 {3}","Avaliados {0} / {1}, não obtidos {2}, pendentes {3}","Bewertet {0} / {1}, nicht erhalten {2}, offen {3}","Ocijenjeno {0} / {1}, nije dobijeno {2}, na čekanju {3}","평가 {0} / {1}, 미확보 {2}, 대기 {3}"],
   ["当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。","No full-text report is pending in this scope; {0} not retrieved. See “All articles”.","Aucun rapport plein texte n’est en attente dans ce périmètre ; {0} n’ont pas été obtenus. Voir « Tous les articles ».","В этой области нет отчётов, ожидающих оценки полного текста; не получено отчётов: {0}. См. «Все статьи».","No hay informes de texto completo pendientes en este ámbito; {0} no se obtuvieron. Consulte «Todos los artículos».","この範囲に判定待ちの全文レポートはありません。{0} 件は全文を入手できませんでした。「すべての文献」を参照してください。","Nenhum relatório de texto integral pendente neste escopo; {0} não foram obtidos. Veja «Todos os artigos».","In diesem Bereich wartet kein Volltextbericht; {0} wurden nicht beschafft. Siehe „Alle Artikel“.","U ovom opsegu nema izveštaja sa punim tekstom na čekanju; {0} nije pribavljeno. Vidi „Svi radovi“.","이 범위에 평가 대기 중인 전문 보고서가 없습니다. {0}건은 전문을 확보하지 못했습니다. «모든 문헌»을 참고하세요."],
   ["编码进度 {0} / {1}","Coding {0} / {1}","Codage {0} / {1}","Кодирование {0} / {1}","Codificación {0} / {1}","コーディング {0} / {1}","Codificação {0} / {1}","Kodierung {0} / {1}","Кодирање {0} / {1}", "코딩 진행률 {0} / {1}"],
   ["已切换任务：《{0}》","Switched to task “{0}”","Tâche changée : « {0} »","Переключено на задачу «{0}»","Tarea cambiada: “{0}”","タスクを切り替え：「{0}」","Tarefa alterada: “{0}”","Zu Aufgabe „{0}“ gewechselt","Прешло се на задатак „{0}“", "작업 전환됨: «{0}»"],
@@ -6872,9 +6872,9 @@ $('#newTaskName').addEventListener('keydown', event => {
 
 /* ---------- 侧栏进度（真实数据） ---------- */
 let progressVersion = 0;
-/* 有明确未获取的全文报告时，复筛进度分开写：已评估（可判范围内）、未获取、待筛。 */
+/* 有明确未取得全文的报告时，复筛进度分开写：已评估（可判范围内）、未取得全文、待筛。 */
 function fulltextCaption(s2) {
-  if (Number(s2?.not_retrieved) > 0) return T('已评估 {0} / {1}，未获取 {2}，待筛 {3}',
+  if (Number(s2?.not_retrieved) > 0) return T('已评估 {0} / {1}，未取得全文 {2}，待筛 {3}',
     s2.screened, s2.total, s2.not_retrieved, Math.max(0, Number(s2.remaining) || 0));
   return s2?.total
     ? T('复筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include)

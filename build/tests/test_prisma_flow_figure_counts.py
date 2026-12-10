@@ -70,7 +70,7 @@ for entry in CELLS_B:
     if entry["cell_id"] == "included_studies.all":
         entry["value"] = 9
 
-#: C：有未获取全文的报告（存储格 13 / 4，等式在已知值之间不闭合）
+#: C：有未取得全文的报告（存储格 13 / 4，等式在已知值之间不闭合）
 CELLS_C = pairs(
     ("records_identified.db_registry", 14),
     ("records_identified.other_sources", 0),
@@ -100,7 +100,7 @@ FIELDS_C = {
                              {"reason": "Full text not retrieved", "n": 1}],
 }
 
-#: D：没有拟获取（未获取格为 null，带 not_retrieved_not_applicable 标记）
+#: D：没有拟获取（未取得全文格为 null，带 not_retrieved_not_applicable 标记）
 CELLS_D = pairs(
     ("records_identified.db_registry", 5),
     ("records_identified.other_sources", 0),
@@ -183,7 +183,7 @@ CELLS_G = pairs(
 FIELDS_G = {"identified_rows_db": [{"name": "PubMed", "n": 2}]}
 ISSUES_G = [{"code": "included_study_pending_confirmation", "params": {"count": 2}}]
 
-#: L：旧快照缺格缺字段（未获取与纳入研究数未知，全文排除无理由记录）
+#: L：旧快照缺格缺字段（未取得全文与纳入研究数未知，全文排除无理由记录）
 CELLS_L = pairs(
     ("records_identified.db_registry", 13),
     ("records_identified.other_sources", 0),
@@ -253,7 +253,7 @@ class BoxValueTests(unittest.TestCase):
                     "Reports included": "9", "Studies included": "8"}),
             ("zh-CN", {"从数据库/注册库识别的记录": "13", "去除重复后的记录": "13",
                        "筛选的记录": "13", "初筛排除的记录": "1",
-                       "拟获取的报告": "12", "未获取的报告": "0",
+                       "拟获取的报告": "12", "未取得全文的报告": "0",
                        "评估的报告": "12", "全文阶段排除的报告": "3",
                        "纳入的报告": "9", "纳入的研究": "8"}),
         ):
@@ -265,7 +265,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertIn(mapping, texts, lang)
             # 评估框下的公式小注（等式语义是减法，不是加法）。
             self.assertIn("full-text reports = sought - not retrieved" if lang == "en"
-                          else "全文报告数 = 拟获取 - 未获取", svg, lang)
+                          else "全文报告数 = 拟获取 - 未取得全文", svg, lang)
             self.assertNotIn("stored cells do not close", svg, lang)
             self.assertNotIn("存储格不满足等式", svg, lang)
             # 逐条理由逐字出现，且求和等于框：初筛 1 = 1；全文 2 + 1 = 3。
@@ -289,7 +289,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertNotIn("9 reports correspond to 9 studies", texts)
 
     def test_case_not_retrieved_draws_stored_cells_with_a_note(self):
-        """C：存储格 13/4 照画；「评估 = 拟获取 − 未获取」不闭合 → 注记说明。"""
+        """C：存储格 13/4 照画；「评估 = 拟获取 − 未取得全文」不闭合 → 注记说明。"""
         for lang, markers in (
             ("en", {"assessed": "13",
                     "note": "stored cells do not close",
@@ -297,7 +297,7 @@ class BoxValueTests(unittest.TestCase):
                     "values": "12 vs 13"}),
             ("zh-CN", {"assessed": "13",
                        "note": "存储格不满足等式",
-                       "expr": "评估的报告 = 拟获取 - 未获取",
+                       "expr": "评估的报告 = 拟获取 - 未取得全文",
                        "values": "12 ≠ 13"}),
         ):
             svg = figure_svg(CELLS_C, FIELDS_C, lang=lang)
@@ -310,7 +310,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertIn(markers["note"], svg, lang)
             self.assertIn(markers["expr"], svg, lang)
             self.assertIn(markers["values"], svg, lang)
-            # 「未获取全文」是否记作排除理由属于待裁定的记账规则；图只画存储
+            # 「未取得全文」是否记作排除理由属于待裁定的记账规则；图只画存储
             # 格与理由字段，所以不预设该行出现与否——出现则逐字等于存储值，
             # 框总数恒为存储格 4（2 + 1 + 1，手算）。
             shown = [item for item in texts
@@ -320,7 +320,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertIn("Wrong population: n = 1", svg, lang)
 
     def test_case_nothing_sought_is_not_applicable(self):
-        """D：没有拟获取 → 未获取框为「—」加「不适用」，绝不画 0 未知。"""
+        """D：没有拟获取 → 未取得全文框为「—」加「不适用」，绝不画 0 未知。"""
         for lang, expected in (
             ("en", {"dash": "n = —", "note": "not applicable: no report was sought",
                     "sought": "0", "reports": "0", "studies": "0"}),
@@ -330,7 +330,7 @@ class BoxValueTests(unittest.TestCase):
             svg = figure_svg(CELLS_D, FIELDS_D, lang=lang)
             texts = figure_texts(svg)
             self.assertEqual(value_for(texts, "Reports not retrieved" if lang == "en"
-                                       else "未获取的报告"), "—", lang)
+                                       else "未取得全文的报告"), "—", lang)
             self.assertIn(expected["note"], svg, lang)
             self.assertEqual(value_for(texts, "Reports sought for retrieval"
                                        if lang == "en" else "拟获取的报告"),
@@ -378,7 +378,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertIn(expected["draft"], svg, lang)
 
     def test_case_legacy_snapshot_draws_dashes_with_notes(self):
-        """L：旧快照缺格 → 未获取/研究数「—」加「未记录」注记；排除无理由注明。"""
+        """L：旧快照缺格 → 未取得全文/研究数「—」加「未记录」注记；排除无理由注明。"""
         for lang, expected in (
             ("en", {"nr_note": "not recorded in this snapshot",
                     "studies_note": "Studies included: not recorded in this snapshot.",
@@ -390,7 +390,7 @@ class BoxValueTests(unittest.TestCase):
             svg = figure_svg(CELLS_L, FIELDS_L, lang=lang)
             texts = figure_texts(svg)
             self.assertEqual(value_for(texts, "Reports not retrieved" if lang == "en"
-                                       else "未获取的报告"), "—", lang)
+                                       else "未取得全文的报告"), "—", lang)
             self.assertEqual(value_for(texts, "Studies included" if lang == "en"
                                        else "纳入的研究"), "—", lang)
             self.assertIn(expected["nr_note"], svg, lang)
