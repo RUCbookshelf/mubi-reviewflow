@@ -91,7 +91,8 @@ server {
 
     # 上传上限：nginx 默认 client_max_body_size 仅 1m，>1MB 的正常上传
     # （PDF 全文等，应用层单文件上限 100MB）会被代理层直接 413。
-    client_max_body_size 100m;
+    # 任务包（整包导出/导入）在应用层按 2GB 封顶，所以这里是 2048m。
+    client_max_body_size 2048m;
 
     # 登录/注册限流（反代场景必须由 nginx 完成，见下方安全说明）：
     # 应用层按直连对端 IP 分桶，反代后所有请求的对端都是 nginx 本机。
@@ -171,8 +172,9 @@ location ^~ /api/ {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 600s;
-    # 上传走 /api/：默认 1m 会把 >1MB 的正常上传拦成 413（应用层单文件上限 100MB）
-    client_max_body_size 100m;
+    # 上传走 /api/：默认 1m 会把 >1MB 的正常上传拦成 413（应用层单文件上限 100MB）；
+    # 任务包按整包 2GB 封顶，所以这里是 2048m
+    client_max_body_size 2048m;
 }
 
 # 登录/注册限流（反代场景必须由 nginx 完成）：应用层按直连对端 IP 分桶，
@@ -218,10 +220,10 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **上传与限流的安全说明（反向代理场景）**：
 
-- **上传大小**：`client_max_body_size 100m` 与应用层单文件上限（100MB）对齐。
-  批量导入端点单请求最多 20 个文件，若确需一次提交总大小超过 100MB 的多文件
-  批量导入，需有意调大该值（例如 `2000m`）——但要注意代理层会先把请求体缓
-  冲到自身临时磁盘，调大即放大临时盘占用面；更稳妥的做法是分多次提交。
+- **上传大小**：示例配置里是 `client_max_body_size 2048m`，与应用层的任务包上限
+  （整包导出/导入 2 GB）对齐：导入一个任务包时，整个包是一个请求。应用层的其余
+  上限不变（单文件 100MB；批量导入一次最多 20 个文件）。上限越大，代理层缓冲
+  请求体可能占用的临时磁盘越多；多文件批量导入更稳妥的做法仍是分多次提交。
   应用层在解析请求体**之前**会按 Content-Length 预检，超限直接 413，
   不落入服务器临时盘；预检上限与各端点真实限制一致（均含余量）：单文件
   文本/PDF 导入 100MB、批量导入 20×100MB、合并/一致性/仲裁多文件端点
@@ -233,8 +235,8 @@ sudo nginx -t && sudo systemctl reload nginx
   20 个）、字段 part 超过 16 个、或单个表单字段超过 1MB 的请求，同样
   在多余内容落盘/进内存前被截断（413）；无法分类的超长 part 头按
   「可能是文件 part」保守计数，宁可误拒畸形请求、不放过漏计。
-  注意：trace 导入包（≤128MB+余量）若经反代提交，需将
-  `client_max_body_size` 相应调大（如 `client_max_body_size 130m`）。
+  注意：贴着 2GB 上限的任务包，请求体比包本身多几百字节的表单开销；这样的包
+  被代理层 413 时，把 `client_max_body_size` 再调大一点（如 `2100m`）。
 - **登录/注册限流（应用层按 peer 分桶，反代后应由反代限流）**：应用层的
   限流按**直连对端 IP**分桶计数，且**完全忽略 `X-Forwarded-For`**（该头
   可被客户端伪造轮换，不可作为分桶依据）。因此经反向代理访问时，所有
@@ -366,7 +368,8 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     # Uploads: nginx defaults to a 1m body limit, which breaks normal >1MB
     # uploads (PDF full text etc.; the app allows 100MB per file).
-    client_max_body_size 100m;
+    # Task packages (whole-package export/import) are capped at 2GB by the app, hence 2048m.
+    client_max_body_size 2048m;
 
     # Login/register rate limiting MUST be done at nginx when proxied (see the
     # notes below): the app rate-limits by direct peer IP, and behind a proxy
@@ -446,8 +449,9 @@ location ^~ /api/ {
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 600s;
     # Uploads go through /api/: the default 1m limit would 413 any >1MB
-    # upload (the app allows 100MB per file).
-    client_max_body_size 100m;
+    # upload (the app allows 100MB per file). Task packages are capped at
+    # 2GB as a whole, hence 2048m.
+    client_max_body_size 2048m;
 }
 
 # Login/register rate limiting must be done at nginx when proxied: the app
@@ -488,7 +492,7 @@ Validate and reload Nginx with `sudo nginx -t && sudo systemctl reload nginx`. O
 
 **Upload and rate-limit notes (reverse-proxy deployments):**
 
-- **Upload size**: `client_max_body_size 100m` matches the app-level per-file cap (100MB). The batch-import endpoint accepts up to 20 files per request; if you really need a single >100MB multi-file batch, raise this value deliberately (e.g. `2000m`) — note that nginx buffers request bodies to its own temp disk first, so a higher limit enlarges that surface. Splitting large batches is safer. The app itself pre-checks Content-Length *before* parsing the body and rejects oversized requests with 413 immediately; the pre-check caps mirror each endpoint's real limit (with slack): 100MB single-file text/PDF imports, 20×100MB batch import, 9×100MB for the multi-file merge/agreement/arbitration endpoints, 128MB trace packages, 10MB coding evidence. Multipart requests without Content-Length (chunked), unauthenticated multipart requests, and requests with duplicate Content-Type/Content-Length headers are rejected with 411/401/400 before parsing; a multipart request whose boundary is missing or unparseable is likewise rejected with 400 immediately (boundary parsing matches Starlette: the last duplicate parameter wins, quoted values are unquoted). Requests whose file-part count exceeds the endpoint's declared maximum (e.g. 20 for batch import), whose field parts exceed 16, or whose single form field exceeds 1MB are cut off before the excess parts touch the disk or memory (413); an unclassifiable oversized part header is conservatively counted as a file part — malformed requests are rejected rather than under-counted. Note: if you submit trace packages (≤128MB+slack) through the proxy, raise `client_max_body_size` accordingly (e.g. `client_max_body_size 130m`).
+- **Upload size**: the example configs set `client_max_body_size 2048m`, which matches the app-level cap on task packages (whole-package export/import: 2 GB — importing a task package sends the whole package as one request). The other app-level caps are unchanged (100MB per file; at most 20 files per batch-import request). The higher the limit, the more temp disk nginx may use to buffer request bodies; splitting large multi-file batches is still the safer practice. The app itself pre-checks Content-Length *before* parsing the body and rejects oversized requests with 413 immediately; the pre-check caps mirror each endpoint's real limit (with slack): 100MB single-file text/PDF imports, 20×100MB batch import, 9×100MB for the multi-file merge/agreement/arbitration endpoints, 128MB trace packages, 10MB coding evidence. Multipart requests without Content-Length (chunked), unauthenticated multipart requests, and requests with duplicate Content-Type/Content-Length headers are rejected with 411/401/400 before parsing; a multipart request whose boundary is missing or unparseable is likewise rejected with 400 immediately (boundary parsing matches Starlette: the last duplicate parameter wins, quoted values are unquoted). Requests whose file-part count exceeds the endpoint's declared maximum (e.g. 20 for batch import), whose field parts exceed 16, or whose single form field exceeds 1MB are cut off before the excess parts touch the disk or memory (413); an unclassifiable oversized part header is conservatively counted as a file part — malformed requests are rejected rather than under-counted. Note: a task package close to the 2 GB cap makes a request body slightly larger than the package (a few hundred bytes of form overhead); if the proxy answers 413 for such a package, raise `client_max_body_size` a little (e.g. `2100m`).
 - **Login/register rate limiting (the app buckets by direct peer IP; behind a proxy the proxy must do the limiting)**: the app rate-limits by *direct peer IP* and **completely ignores `X-Forwarded-For`** (it is client-forgeable and cannot be trusted as a bucketing key). Behind a reverse proxy every request peers with the proxy, so app-level limiting degenerates to one shared bucket — throttling must be done at the proxy by real client IP (`$binary_remote_addr`), exactly the `limit_req` blocks in the two example configs above: the `limit_req_zone` declaration in the `http{}` context plus `limit_req zone=rf_auth burst=5 nodelay;` and `limit_req_status 429;` inside the exact-match `location = /api/auth/login` / `location = /api/auth/register` blocks (429 aligns with the app's own semantics; nginx's 429 carries no Retry-After, clients retry at their default interval). Direct deployments (start.sh / the desktop launcher) are unaffected: they pass `proxy_headers=False` explicitly, so uvicorn never rewrites the peer address from a forgeable XFF, and peer-IP bucketing equals real-client-IP bucketing.
 - **PDF upload checks are a format gate, not a content-security boundary**: the `%PDF-` header and pypdf parseability checks reject malformed files, but a maliciously crafted PDF could still exploit reader bugs. Keep same-origin playback (the default), `X-Content-Type-Options: nosniff` and CSP (enabled by default); do not mix the playback origin with your main site domain.
 - **Password recovery (admin-assisted reset code, no email)**: `POST /api/auth/reset` takes username + one-time reset code + new password (code valid for 15 minutes, single use). An administrator generates the code on the server with `python build/scripts/reset_code.py <username>` (printed to stdout) and hands it to the account owner out-of-band — never through chat or ticket channels; this channel is consistent with the "no email is ever sent" promise. After a successful reset, all of that user's remember-me long-lived tokens are revoked immediately.
