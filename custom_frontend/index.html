@@ -7495,6 +7495,29 @@ async function skipFormalScreening(stage) {
     window.WorkspaceUndo?.endSave(stage);
   }
 }
+/* 保存后刷新队列（「范围：已完成 x / y」那一行）失败了：30 秒内再保存不刷新——连续判定时
+   不至于一条一个失败请求，和排序失败时的做法一样。各「阶段 + 任务 + 筛选员」各记各的，
+   换了一个任务或一位筛选员不受上一个的牵连。到点了页面还停在这个任务的这个阶段，就补刷
+   一次，不让那一行一直停在旧数字上；补刷再失败就不再自动补，等下一次保存。 */
+const queueRefreshHeld = new Map();
+function refreshQueueAfterSave(stage) {
+  const taskId = S.task?.task_id, screener = S.screener, key = JSON.stringify([stage, taskId, screener]);
+  const until = queueRefreshHeld.get(key);
+  if (until !== undefined) {
+    if (Date.now() < until) return;
+    queueRefreshHeld.delete(key);
+  }
+  WorkflowControls.updateProgress(stage).catch(error => {
+    const held = Date.now() + 30000;
+    queueRefreshHeld.set(key, held);
+    WorkflowControls.error(error);
+    setTimeout(() => {
+      if (queueRefreshHeld.get(key) !== held || S.page !== stage || S.task?.task_id !== taskId || S.screener !== screener) return;
+      queueRefreshHeld.delete(key);
+      WorkflowControls.updateProgress(stage).catch(() => queueRefreshHeld.set(key, Date.now() + 30000));
+    }, 30000);
+  });
+}
 async function screenDecide(decision) {
   if (!window.WorkflowControls?.canSave('screen', decision)) return;
   if (!S.task || S.screenLoadedTask !== S.task.task_id) return;
@@ -7585,14 +7608,10 @@ async function screenDecide(decision) {
       } catch (error) { if (animation === screenAnimationVersion) { WorkflowControls.error(error); await renderScreen(); } }
       finally {
         if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out');
-        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明）。刷新失败后 30 秒内
-           不再自动刷新（连续判定时不至于一条一个失败请求），和排序失败时的做法一样。 */
-        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener
-            && Date.now() >= (S.queueRefreshAfter || 0)) {
-          WorkflowControls.updateProgress('screen').catch(error => {
-            S.queueRefreshAfter = Date.now() + 30000;
-            WorkflowControls.error(error);
-          });
+        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明）。刷新失败了的话
+           30 秒内再保存不刷新，见 refreshQueueAfterSave。 */
+        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener) {
+          refreshQueueAfterSave('screen');
         }
       }
     }, 220);
@@ -8315,13 +8334,8 @@ async function fullDecide(decision) {
       if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
       else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
     } finally {
-      /* 刷新失败后 30 秒内不再自动刷新（见初筛保存后的说明） */
-      if (Date.now() >= (S.queueRefreshAfter || 0)) {
-        WorkflowControls.updateProgress('fulltext').catch(error => {
-          S.queueRefreshAfter = Date.now() + 30000;
-          WorkflowControls.error(error);
-        });
-      }
+      /* 刷新失败了的话 30 秒内再保存不刷新（见初筛保存后的说明） */
+      refreshQueueAfterSave('fulltext');
     }
     const s2 = d.progress;
     $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
