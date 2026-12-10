@@ -65,9 +65,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-# The 24 node --test suites of the release gate (release.yml:175-198 before
-# Task 8; moved here verbatim - the entry is now the only place that lists
-# them, the workflow calls this file instead).
+# The node --test suites of the release gate (release.yml:175-198 before Task 8;
+# moved here - the entry is now the only place that lists them, the workflow
+# calls this file instead). How many there must be is pinned by
+# build/tests/test_2_1_6_task8_repair.py.
 NODE_TEST_FILES = (
     "build/tests/import_review_model.test.cjs",
     "build/tests/import_review_updates.test.cjs",
