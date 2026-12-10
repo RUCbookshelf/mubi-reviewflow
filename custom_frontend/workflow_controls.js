@@ -316,14 +316,14 @@
   }
   /* 判定依据（批准单 F13 风险项「需确认零任务与加载中的判定字段可靠」）：
      S.tasks 只在 /api/tasks 成功返回后赋值（loadTasks），因此
-     · S.tasks.length===0 → 确属零任务（空态）；
+     · 能打开的任务一个也没有 → 确属零任务（空态；只等着找回负责人的旧任务卡片不算）；
      · S.task 存在 → 照常显示当前任务；
      · 其余（有任务列表但 S.task 未定）→ 仍显示载入占位。
      不使用「settings===null」判空，因为设置刷新期间它本来就可能为 null。 */
   function renderCurrentTask(){
     const host=document.getElementById('wf-current-task'),first=document.getElementById('wf-first-step');
     if(!host)return;
-    const noTasks=Array.isArray(S.tasks)&&S.tasks.length===0;
+    const noTasks=Array.isArray(S.tasks)&&!(typeof openableTasks==='function'?openableTasks():S.tasks).length;
     const signature=JSON.stringify([scope(),S.task?.name,noTasks,RFLang.get()]);
     if(host.dataset.wfRendered===signature&&host.childNodes.length)return;
     host.dataset.wfRendered=signature;

@@ -17,10 +17,12 @@ It can also be run by hand against an instance started separately:
     node build/tests/test_218_missing_page_entries_browser.cjs
 
 Covered: registering as the owner of a task that has none on record (button,
-question, cancel, confirmation, English interface), renaming a coding dimension
-(button, cancel, unchanged name, refused duplicate name, saved name with its
-coding values, after a reload, English interface) and the notice to a member
-removed from a task while another task of the same name stays listed.
+question, cancel, confirmation, English interface; the card on the home page
+that offers such a task to a past participant of it, who else does not get it,
+and that the task opens once an owner is registered), renaming a coding
+dimension (button, cancel, unchanged name, refused duplicate name, saved name
+with its coding values, after a reload, English interface) and the notice to a
+member removed from a task while another task of the same name stays listed.
 """
 from __future__ import annotations
 
@@ -40,7 +42,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_missing_page_entries_browser.cjs"
 SERVER_PORT = 19751
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 13
+EXPECTED_CHECKS = 19
 
 
 def _node_exe() -> str | None:

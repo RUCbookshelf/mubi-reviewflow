@@ -172,8 +172,12 @@ class TestUnsavedReasonDraftHalfStep:
 class TestHomeEmptyStateAndGuidance:
     def test_zero_task_state_is_rendered_by_one_function(self):
         source = _read("workflow_controls.js")
+        compact = source.replace(" ", "")
         assert "function renderCurrentTask()" in source, "F13：空态与载入态必须由一个函数裁决"
-        assert "S.tasks.length===0" in source.replace(" ", ""), "F13：空态判定必须基于任务列表"
+        # 空态按「能打开的任务」判定：只等着找回负责人的旧任务卡片不算一个任务。
+        assert ("constnoTasks=Array.isArray(S.tasks)&&!"
+                "(typeofopenableTasks==='function'?openableTasks():S.tasks).length;") in compact, \
+            "F13：空态判定必须基于任务列表（能打开的那些）"
         assert "No task yet" in source, "F13：必须渲染空态文案"
         block = re.search(r"function renderCurrentTask\(\)\{(.*?)\n  \}", source, re.S)
         assert block, "F13：renderCurrentTask 结构被改动"

@@ -361,8 +361,9 @@ class StaticGuardTests(unittest.TestCase):
         # 不能改判、暂未生效、合并页票面变化）加入共享词典，令牌上调并重新钉对。
         # 旧任务重新登记负责人的三句话、编码维度改名的三句话加入共享词典，
         # 令牌上调并重新钉对。
-        pinned_token = '20261210-owner-registration'
-        pinned_sha256 = '086d4c18678b469ba85ff2bd92951980a97602afa42b3cd8e80aba05958f00d5'
+        # 任务列表里「待找回」卡片的两句话（标记与说明）加入共享词典，令牌上调并重新钉对。
+        pinned_token = '20261210-recoverable-tasks'
+        pinned_sha256 = '5a1e3d90c91866a0fa9066930502de4ac20b13b855e0e608bfaa88294cd714bd'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

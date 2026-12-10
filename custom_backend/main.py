@@ -2818,17 +2818,20 @@ def list_all_tasks(
         # Protect task-owned files while checking visibility and capturing the row.
         with TaskLockMiddleware.list_task_read(info.dir.name, finished_deletes):
             try:
-                visible = _task_visible_to(info, user, for_listing=True)
+                visible, card = _listing_visibility(info, user)
                 degraded = info.degraded
             except collaboration_mod.OwnerUnavailableError as exc:
                 # In desktop mode, show a repairable entry to likely participants.
                 visible = (isinstance(exc, collaboration_mod.CollaborationStoreCorruptError)
                            and not _server_mode()
                            and _probable_task_participant(info, user))
+                card = None
                 degraded = True
             if not visible:
                 continue
             payload = _task_payload_fields(info, degraded=degraded)
+            if card is not None:
+                payload["owner_record"] = card
             roster = _capture_task_roster_snapshot(info)
         # Resolving display names only opens the account database. At this point
         # deletion can proceed without risking further reads of the moved task.
@@ -3298,26 +3301,48 @@ def _task_visible_to(info: tasks_mod.TaskInfo, user: dict, *, for_listing: bool 
     """任务对当前用户是否可见：属主/协作者可见，legacy 无属主任务保持可见。
 
     desktop 模式下 legacy 任务维持历史可见性（单机安装的向后兼容，有意
-    保留并在 task_collaboration 模块披露）；server 模式下不可见。
+    保留并在 task_collaboration 模块披露）；server 模式下不可见——任务列表
+    除外：参加过它的人在那里看到一张「待找回」卡片（:func:`_listing_visibility`）。
     属主解析失败（OwnerUnavailableError）向上抛出：单任务请求映射 503
     重试语义，任务列表由调用方按不可见降级。
     """
+    if for_listing:
+        return _listing_visibility(info, user)[0]
     try:
         path = _collaboration_store(info)
     except HTTPException:
         return False
-    if for_listing:
-        participation = collaboration_mod.read_task_participation(
-            path, user["user_id"], task_id=info.task_id
-        )
-    else:
-        owner = collaboration_mod.get_owner(path, task_id=info.task_id)
-        participation = None
-        if owner is not None:
-            participation = (owner["owner_user_id"] == user["user_id"]
-                             or collaboration_mod.is_participant(path, user["user_id"],
-                                                                 task_id=info.task_id))
+    owner = collaboration_mod.get_owner(path, task_id=info.task_id)
+    participation = None
+    if owner is not None:
+        participation = (owner["owner_user_id"] == user["user_id"]
+                         or collaboration_mod.is_participant(path, user["user_id"],
+                                                             task_id=info.task_id))
     return not _server_mode() if participation is None else participation
+
+
+def _listing_visibility(info: tasks_mod.TaskInfo, user: dict) -> tuple[bool, str | None]:
+    """任务列表里这一行给不给这个人看，以及它是不是「待找回」卡片。
+
+    没有属主记录（或协作库还没建）的任务在服务器上本来谁也看不到。创建于团队
+    功能上线之前的老任务就这样找不回来，重新登记负责人的入口也就点不到。所以
+    参加过它的人（:func:`_probable_task_participant`）在列表里看到一张「待找回」
+    卡片（第二项是 ``"owner_missing"``），卡片上只有「重新登记负责人」；任务本身
+    照旧打不开（单任务请求的可见性不变），登记了负责人才恢复。其余人照旧看不到。
+    """
+    try:
+        path = _collaboration_store(info)
+    except HTTPException:
+        return False, None
+    participation = collaboration_mod.read_task_participation(
+        path, user["user_id"], task_id=info.task_id)
+    if participation is not None:
+        return participation, None
+    if not _server_mode():
+        return True, None
+    if _probable_task_participant(info, user):
+        return True, "owner_missing"
+    return False, None
 
 
 def _require_task_owner(task_id: str, user: dict) -> tasks_mod.TaskInfo:

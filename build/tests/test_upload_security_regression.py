@@ -602,16 +602,17 @@ class UploadSecurityTests(unittest.TestCase):
         other_id = other.json()["task_id"]
         other_info = tasks_mod.find_task(other_id, backend_main.DATA_DIR)
         self.assertIsNotNone(other_info)
-        original_visible = backend_main._task_visible_to
+        # The task list asks _listing_visibility for every row (one read of the
+        # collaboration store each); it is the point this test holds.
+        original_listing = backend_main._listing_visibility
         checked = []
         entered = threading.Event()
 
-        def observe_visibility(info, user, **kwargs):
-            if kwargs.get("for_listing"):
-                checked.append(info.task_id)
-                if info.task_id == self.task:
-                    entered.set()
-            return original_visible(info, user, **kwargs)
+        def observe_listing(info, user):
+            checked.append(info.task_id)
+            if info.task_id == self.task:
+                entered.set()
+            return original_listing(info, user)
 
         def read_list():
             with TestClient(app) as client:
@@ -623,7 +624,7 @@ class UploadSecurityTests(unittest.TestCase):
         with closing(sqlite3.connect(collab)) as connection:
             connection.execute("BEGIN EXCLUSIVE")
             with (mock.patch.object(tasks_mod, "list_tasks", return_value=infos),
-                  mock.patch.object(backend_main, "_task_visible_to", observe_visibility),
+                  mock.patch.object(backend_main, "_listing_visibility", observe_listing),
                   mock.patch.object(TaskLockMiddleware, "READ_DRAIN_TIMEOUT", 0.25),
                   ThreadPoolExecutor(max_workers=1) as executor):
                 listing = executor.submit(read_list)

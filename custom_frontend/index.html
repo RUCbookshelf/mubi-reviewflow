@@ -246,6 +246,7 @@ html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .hubcard h3{color:var(--primary-dark);font-size:1rem;margin-bottom:4px;word-break:normal;overflow-wrap:anywhere}
 .hubcard .meta{font-size:.75rem;color:var(--muted);margin-bottom:8px}
 .hubcard .archived-mark{color:var(--danger);font-size:.72rem}
+.hubcard .recover-mark{color:var(--accent);font-size:.72rem;font-weight:600}
 .team-list{display:grid;gap:8px;margin-top:12px}
 .team-member{display:grid;grid-template-columns:minmax(120px,1fr) repeat(3,minmax(84px,auto));gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
 .team-member small{display:block;color:var(--muted);font-size:.72rem}
@@ -5349,7 +5350,7 @@ function createBackground(canvas) {
 </script>
 <script src="./arabic_locale.js?v=20261207-page-arbitration-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261210-owner-registration"></script>
+<script src="./interface_locale.js?v=20261210-recoverable-tasks"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6274,31 +6275,65 @@ function renderOwnerRegistration(taskId, error) {
   const button = el('button', {type:'button', class:'btn b-out', text:T('重新登记负责人')});
   button.addEventListener('click', async () => {
     if (teamMutationTaskId || S.task?.task_id !== taskId) return;
-    const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？') });
-    if (!agreed || teamMutationTaskId || S.task?.task_id !== taskId) return;
-    button.disabled = true;
-    let refusal = null;
+    let registered;
     try {
-      await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/rebind', {method:'POST', body:{confirm:true}});
-    } catch (failure) { refusal = failure; }
-    if (refusal) {
-      button.disabled = false;
+      registered = await registerAsTaskOwner(taskId, button, () => !teamMutationTaskId && S.task?.task_id === taskId);
+    } catch (refusal) {
       if (S.task?.task_id === taskId) $('#teamMessage').textContent = refusal.message;
       return;
     }
-    /* The task has an owner again: bring the lists back before saying so (the
+    if (!registered) return;
+    /* The task has an owner again: bring the team panel back before saying so (the
        refreshed panel clears its message line, so the confirmation is a toast).
        The button stays unusable until the lists are back: a second click
        meanwhile would be refused although the registration succeeded. */
     if (S.task?.task_id === taskId) {
-      try {
-        await loadTasks();
-        if (S.task?.task_id === taskId) await refreshTeam();
-      } catch (failure) { toast(failure.message, 'warn'); }
+      try { await refreshTeam(); } catch (failure) { toast(failure.message, 'warn'); }
     }
     toast(T('已重新登记负责人。'), 'inc');
   });
   box.append(button);
+}
+/* 历史参与者把一个没有负责人记录的旧任务登记到自己名下：先问一句，再请服务器登记
+   （谁算历史参与者由服务器判定，它拒绝时把那句拒绝抛出来）。`button` 在登记期间不可点；
+   `stillThere` 说这个入口还在不在页面上，不在就不登记、登记成了也不去动页面上的名单。
+   登记成了先把任务列表换新（首页上它变回普通任务）；列表没取回来不算登记失败。 */
+async function registerAsTaskOwner(taskId, button, stillThere) {
+  const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？') });
+  if (!agreed || teamMutationTaskId || !stillThere()) return false;
+  button.disabled = true;
+  try {
+    await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/rebind', {method:'POST', body:{confirm:true}});
+  } catch (failure) {
+    button.disabled = false;
+    throw failure;
+  }
+  if (stillThere()) {
+    try { await loadTasks(); } catch (failure) { toast(failure.message, 'warn'); }
+  }
+  return true;
+}
+/* 没有负责人记录的旧任务（服务器上只有参加过它的人看得到）：卡片上只有「重新登记负责人」。
+   任务本身要登记了负责人才打得开，所以它不在任务下拉框里，也不会被自动选中。 */
+function recoverableTaskCard(t) {
+  const stillListed = () => S.tasks.some(other => other.task_id === t.task_id && other.owner_record === 'owner_missing');
+  const button = el('button', { type:'button', class:'btn b-out', text: T('重新登记负责人') });
+  button.addEventListener('click', async () => {
+    let registered;
+    try {
+      registered = await registerAsTaskOwner(t.task_id, button, stillListed);
+    } catch (failure) { toast(failure.message, 'warn'); return; }
+    if (registered) toast(T('已重新登记负责人。'), 'inc');
+  });
+  return el('div', { class:'hubcard', 'data-owner-record':'owner_missing' },
+    el('h3', { text: t.name, translate:'no' }),
+    el('div', { class:'meta' },
+      el('span', { class:'recover-mark', text: T('待找回') }), ' ', T('创建于团队功能上线之前，还没有负责人。')),
+    el('div', { class: 'meta' },
+      el('span', { text: T('筛选员：{0}', (t.screeners || []).join('、') || '—') }),
+      el('br'), el('span', { text: T('创建 {0} · 上次使用 {1}', formatTaskDate(t.created_at), formatTaskDate(t.last_used_at)) }),
+      t.archived ? el('span', { class: 'archived-mark', text: ' · 已归档' }) : null),
+    el('div', { class: 'row' }, button));
 }
 async function repairTeamRegistration(taskId, members) {
   const result = await mutateTeamMember(taskId,
@@ -6398,11 +6433,15 @@ setInterval(() => {
     loadTasks().catch(() => { /* Retry on the next poll. */ });
 }, 30000);
 
+/* 没有负责人记录的旧任务在服务器上只以「待找回」卡片出现（owner_record === 'owner_missing'）：
+   能打开、能选的是其余的那些。 */
+const isRecoverableTask = t => t.owner_record === 'owner_missing';
+const openableTasks = () => S.tasks.filter(t => !isRecoverableTask(t));
 async function loadTasks() {
   const token = AUTH_TOKEN, ticket = ++taskListVersion;
   const d = await api('/api/tasks?include_archived=true');
   if (AUTH_TOKEN !== token || !S.user || ticket !== taskListVersion) return;
-  if (JSON.stringify(S.tasks) === JSON.stringify(d.tasks) && $('#taskSel').options.length === d.tasks.length) return;
+  if (JSON.stringify(S.tasks) === JSON.stringify(d.tasks) && $('#taskSel').options.length === d.tasks.filter(t => !isRecoverableTask(t)).length) return;
   S.tasks = d.tasks;
   renderHub();
   /* F13/F14：任务列表到货即通知工作流控制台重算「当前任务」卡与第一步引导卡。
@@ -6411,15 +6450,16 @@ async function loadTasks() {
   document.dispatchEvent(new CustomEvent('reviewflow:task-list-changed'));
   const sel = $('#taskSel');
   sel.textContent = '';
-  for (const t of S.tasks) {
+  const openable = openableTasks();
+  for (const t of openable) {
     sel.append(el('option', { value: t.task_id, translate:'no', text: t.name + (t.archived ? T('（已归档）') : '') }));
   }
-  if (!S.tasks.length) { await pickTask(null, { silent: true }); return; }
+  if (!openable.length) { await pickTask(null, { silent: true }); return; }
   const resume = !S.task ? await window.RFReadingWorkspace?.offlineContext() : null;
   if (AUTH_TOKEN !== token || !S.user || ticket !== taskListVersion) return;
-  const keep = S.tasks.find(t => S.task && t.task_id === S.task.task_id) ||
-    S.tasks.find(t => resume && !t.archived && t.task_id === resume.taskId);
-  await pickTask((keep || S.tasks[0]).task_id, { silent: true });
+  const keep = openable.find(t => S.task && t.task_id === S.task.task_id) ||
+    openable.find(t => resume && !t.archived && t.task_id === resume.taskId);
+  await pickTask((keep || openable[0]).task_id, { silent: true });
 }
 async function pickTask(taskId, opts = {}) {
   const previousTaskId = S.task?.task_id;
@@ -6427,7 +6467,7 @@ async function pickTask(taskId, opts = {}) {
   if (window.WorkflowControls && !await WorkflowControls.guard()) { $('#taskSel').value = previousTaskId || ''; return false; }
   rememberWorkspacePosition();
   clearScreenAnimation();
-  S.task = S.tasks.find(t => t.task_id === taskId) || null;
+  S.task = S.tasks.find(t => t.task_id === taskId && !isRecoverableTask(t)) || null;
   $('#taskSel').value = S.task ? S.task.task_id : '';
   const taskChanged = previousTaskId !== S.task?.task_id;
   if (taskChanged) {
@@ -6505,6 +6545,7 @@ function renderHub() {
     return;
   }
   for (const t of list) {
+    if (t.owner_record === 'owner_missing') { grid.append(recoverableTaskCard(t)); continue; }
     const meta = el('div', { class: 'meta' },
       el('span', { text: T('筛选员：{0}', (t.screeners || []).join('、') || '—') }),
       el('br'), el('span', { text: T('创建 {0} · 上次使用 {1}', formatTaskDate(t.created_at), formatTaskDate(t.last_used_at)) }),

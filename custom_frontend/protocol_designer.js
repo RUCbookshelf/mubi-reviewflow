@@ -382,7 +382,8 @@
 
     /* ---- 目标任务下拉 ---- */
     function refreshTargetOptions() {
-      const tasks = (typeof S !== 'undefined' && Array.isArray(S.tasks)) ? S.tasks : [];
+      const tasks = (typeof S !== 'undefined' && Array.isArray(S.tasks))
+        ? (typeof openableTasks === 'function' ? openableTasks() : S.tasks) : [];
       const prev = targetSel.value || '__new__';
       targetSel.textContent = '';
       targetSel.append(el('option', { value: '__new__', text: T('新任务（保存时创建）') }));

@@ -317,8 +317,9 @@ const panelState = page => page.evaluate(() => {
     assert.ok(listed.tasks.some(task => task.task_id === taskId), 'the task is in the list again');
   });
   await check('owner: the English interface shows the button and the question in English', async () => {
-    // The page must be open before the record is lost: a task without an owner on
-    // record is not listed on a server (recorded below as a note).
+    // The page must be open before the record is lost: this group looks at the
+    // button inside the team panel. That such a task turns up on the home page
+    // as a card to recover is checked in the group after this one.
     const english = await open(browser, owner.token, { language: 'en' });
     try {
       await pick(english, taskId);
@@ -347,6 +348,99 @@ const panelState = page => page.evaluate(() => {
     assert.deepEqual(page.pageErrors, []);
   });
   if (page) await page.context().close();
+
+  /* ===== recover: an old task is offered on the home page to a past participant ===== */
+  const past = await register('past');
+  let oldTask = null, recoverPage = null;
+  const recoverCard = (target, name) => target.locator('#hubGrid .hubcard[data-owner-record="owner_missing"]', { hasText: name });
+  await check('recover: a past participant is offered the old task on the home page, only to recover it', async () => {
+    const name = 'old-task-to-recover-' + hex(2);
+    oldTask = await createTask(past.token, name);
+    await loseOwnerRecord(past.token, oldTask);
+    recoverPage = await open(browser, past.token);
+    await openTasksTab(recoverPage);
+    await waitFor(recoverPage, id => (S.tasks || []).some(task => task.task_id === id && task.owner_record === 'owner_missing'),
+      'the old task is listed as a card to recover', { arg: oldTask });
+    const card = recoverCard(recoverPage, name);
+    await card.waitFor({ state: 'visible', timeout: 6000 });
+    assert.equal(await card.locator('.recover-mark').textContent(), '待找回');
+    assert.ok((await card.textContent()).includes('创建于团队功能上线之前，还没有负责人。'));
+    assert.deepEqual(await card.locator('button').allTextContents(), ['重新登记负责人']);
+    // It cannot be opened before an owner is registered: it is not among the tasks to choose.
+    const offered = await recoverPage.evaluate(id => ({
+      options: Array.from(document.querySelectorAll('#taskSel option')).map(node => node.value),
+      current: S.task && S.task.task_id,
+      openable: openableTasks().map(task => task.task_id),
+    }), oldTask);
+    assert.ok(!offered.options.includes(oldTask), JSON.stringify(offered));
+    assert.equal(offered.current, null);
+    assert.deepEqual(offered.openable, []);
+    await shot(recoverPage, 'recover-1-card');
+  });
+  await check('recover: an account that never took part in the task does not get the card', async () => {
+    const outsider = await open(browser, owner.token);
+    try {
+      const listed = await outsider.evaluate(id => (S.tasks || []).some(task => task.task_id === id), oldTask);
+      assert.equal(listed, false);
+      assert.equal(await outsider.locator('#hubGrid .hubcard[data-owner-record="owner_missing"]').count(), 0);
+    } finally { await outsider.context().close(); }
+  });
+  await check('recover: cancelling the question sends nothing and keeps the card', async () => {
+    await noDialogLeft(recoverPage);
+    const before = recoverPage.writes.length;
+    await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').click();
+    await dialog(recoverPage).waitFor({ state: 'visible', timeout: 6000 });
+    assert.equal(await recoverPage.locator('#rf-confirm-message').textContent(),
+      '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？');
+    await answerDialog(recoverPage, 'cancel');
+    assert.equal(recoverPage.writes.length, before, 'nothing must be sent');
+    assert.equal(await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').isDisabled(), false);
+  });
+  await check('recover: confirming registers the owner: the card becomes an ordinary task that opens', async () => {
+    await noDialogLeft(recoverPage);
+    await recoverPage.evaluate(() => { window.__toasts.length = 0; });
+    await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').click();
+    await dialog(recoverPage).waitFor({ state: 'visible', timeout: 6000 });
+    const [response] = await Promise.all([
+      recoverPage.waitForResponse(item => new URL(item.url()).pathname.endsWith('/collaboration/rebind')
+        && item.request().method() === 'POST', { timeout: 15000 }),
+      confirmButton(recoverPage).click(),
+    ]);
+    assert.equal(response.status(), 200, (await response.text()).slice(0, 300));
+    await waitFor(recoverPage, () => window.__toasts.includes('已重新登记负责人。'), 'the confirmation toast');
+    const state = await recoverPage.evaluate(id => ({
+      recoverable: (S.tasks || []).filter(task => task.owner_record === 'owner_missing').map(task => task.task_id),
+      marked: (S.tasks || []).some(task => task.task_id === id && task.owner_record),
+      options: Array.from(document.querySelectorAll('#taskSel option')).map(node => node.value),
+      cards: document.querySelectorAll('#hubGrid .hubcard[data-owner-record="owner_missing"]').length,
+    }), oldTask);
+    assert.deepEqual(state, { recoverable: [], marked: false, options: [oldTask], cards: 0 });
+    const ordinary = recoverPage.locator('#hubGrid .hubcard', { hasText: 'old-task-to-recover-' });
+    assert.ok((await ordinary.locator('button').allTextContents()).includes('进入'));
+    await ordinary.locator('button', { hasText: '进入' }).click();
+    await waitFor(recoverPage, id => !!S.task && S.task.task_id === id && S.page === 'screen',
+      'the recovered task opens', { arg: oldTask });
+    await shot(recoverPage, 'recover-2-opened');
+  });
+  await check('recover: the English interface shows the card in English', async () => {
+    const name = 'old-task-english-' + hex(2);
+    const task = await createTask(past.token, name);
+    await loseOwnerRecord(past.token, task);
+    const english = await open(browser, past.token, { language: 'en' });
+    try {
+      await openTasksTab(english);
+      const card = recoverCard(english, name);
+      await card.waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await card.locator('.recover-mark').textContent(), 'To be recovered');
+      assert.ok((await card.textContent()).includes('Created before team features existed, this task has no owner.'));
+      assert.deepEqual(await card.locator('button').allTextContents(), ['Register as task owner']);
+      await shot(english, 'recover-3-english');
+    } finally { await english.context().close(); }
+  });
+  await check('recover: no uncaught page error', async () => {
+    assert.deepEqual(recoverPage.pageErrors, []);
+  });
+  if (recoverPage) await recoverPage.context().close();
 
   /* ================= rename: a coding dimension ================= */
   let dimensionTask = null, renamePage = null, dimensionId = null;
