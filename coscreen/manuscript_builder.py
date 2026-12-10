@@ -949,14 +949,59 @@ def _prisma_flow_units(text: str) -> int:
     return total
 
 
-def _prisma_flow_row(text: str, max_units: int = 80) -> dict:
-    """逐理由/逐来源行（10px）。按显示宽度截断加省略号，避免溢出侧框。"""
-    if _prisma_flow_units(text) > max_units:
-        trimmed = text
-        while _prisma_flow_units(trimmed) > max_units - 1:
-            trimmed = trimmed[:-1]
-        text = trimmed + "…"
-    return _prisma_flow_line(text, 10)
+#: Lines may not end with one of these (it belongs to what follows), nor start
+#: with one of the second set (it belongs to what precedes).
+_OPENING = "（〈《「『【〔［([{'\""
+_CLOSING = "）〉》」』】〕］)]},.;:?!%’”"
+
+
+def _prisma_flow_wrap(text: str, max_units: int = 80, max_lines: int = 1) -> list[str]:
+    """把文字折成至多 ``max_lines`` 行，每行不超过 ``max_units`` 个显示宽度单位。
+
+    汉字之间、空格之后可以断行（拉丁单词和数字中间不断），行首不落 closing
+    标点、行尾不留 opening 标点。折完还有剩余的，在最后一行末尾截断加省略号。
+    """
+    lines, rest = [], text.strip()
+    while rest and len(lines) < max_lines:
+        last = len(lines) == max_lines - 1
+        room = max_units - 1 if last else max_units
+        end = 0
+        while end < len(rest) and _prisma_flow_units(rest[:end + 1]) <= room:
+            end += 1
+        if end == len(rest):
+            lines.append(rest)
+            break
+        cut = _prisma_flow_break(rest, end)
+        if last:
+            # The rest does not fit: show as much as the line holds and say so.
+            if " " in rest[:cut][int(cut * 0.6):]:
+                cut = rest.rindex(" ", int(cut * 0.6), cut)
+            lines.append(rest[:cut].rstrip() + "…")
+            break
+        lines.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    return lines or [""]
+
+
+def _prisma_flow_break(text: str, end: int) -> int:
+    """Where the line may end at or before ``end`` (the first character that
+    does not fit): after a space, between two CJK characters, but not inside a
+    Latin word or number and not before closing punctuation."""
+    for index in range(end, 0, -1):
+        before, after = text[index - 1], text[index]
+        if after in _CLOSING or before in _OPENING:
+            continue
+        if before.isascii() and after.isascii() and before.isalnum() and after.isalnum():
+            continue
+        return index
+    return end
+
+
+def _prisma_flow_row(text: str, max_units: int = 80, max_lines: int = 1) -> list[dict]:
+    """逐理由/逐来源行（10px）。超过 ``max_units`` 显示宽度的文字折成至多
+    ``max_lines`` 行，再多就在末尾截断加省略号，避免溢出侧框。"""
+    return [_prisma_flow_line(piece, 10)
+            for piece in _prisma_flow_wrap(text, max_units, max_lines)]
 
 
 def _prisma_flow_draw(main: list, side: dict, notes: list,
@@ -1062,8 +1107,10 @@ def _prisma_flow_svg_extended(counts: dict, draft_status: str | None,
         return [_prisma_flow_line(labels["pathways"].format(db=num(db), other=num(other)), 10)]
 
     def reason_rows(rows):
-        return [_prisma_flow_row(f"{row.get('reason', '')}: n = {num(row.get('n'))}")
-                for row in rows or []]
+        # A long exclusion reason gets two lines; only a longer one is cut.
+        return [line for row in rows or []
+                for line in _prisma_flow_row(f"{row.get('reason', '')}: n = {num(row.get('n'))}",
+                                             max_lines=2)]
 
     # ---- 主列 ------------------------------------------------------------
     identified_rows = counts.get("identified_rows_db") or []
@@ -1071,11 +1118,11 @@ def _prisma_flow_svg_extended(counts: dict, draft_status: str | None,
     first = [_prisma_flow_line(labels["identified_db"] if identified_rows
                                else labels["identified"])]
     for row in identified_rows:
-        first.append(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
+        first.extend(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
     if other_rows:
         first.append(_prisma_flow_line(labels["identified_other"]))
         for row in other_rows:
-            first.append(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
+            first.extend(_prisma_flow_row(f"{row.get('name', '')}: n = {num(row.get('n'))}"))
     if (counts.get("identified_other") or 0) != 0 or other_rows:
         first.append(_prisma_flow_line(labels["pathways"].format(
             db=num(counts.get("identified_db")),

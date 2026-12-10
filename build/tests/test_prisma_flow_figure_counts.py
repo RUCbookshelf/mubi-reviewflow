@@ -411,9 +411,9 @@ class BoxValueTests(unittest.TestCase):
         self.assertNotIn("Irrelevant population", texts)
         self.assertEqual(svg, figure_svg(CELLS_A, FIELDS_A, layout="compact"))
 
-    def test_long_cjk_reason_row_is_truncated_to_the_side_box_width(self):
-        """足够长的中文理由按显示宽度截断（CJK 字形计 2 单位），不溢出侧框。"""
-        long_reason = "纳入后经复核发现主要结局指标无法由原始文献还原" * 6
+    def test_long_cjk_reason_row_is_shown_on_two_lines_and_cut_only_beyond(self):
+        """很长的中文理由折成两行显示（CJK 字形计 2 单位），两行都放不下的才在
+        第二行末尾截断加省略号；每行都不溢出侧框。"""
         cells = pairs(
             ("records_identified.db_registry", 4),
             ("records_identified.other_sources", 0),
@@ -435,23 +435,45 @@ class BoxValueTests(unittest.TestCase):
             ("included_reports.all", 1),
             ("included_studies.all", 1),
         )
-        fields = {"screening_exclusion_reasons": [
-            {"reason": long_reason, "n": 2},
-            {"reason": "Irrelevant population", "n": 1}],
-            "identified_rows_db": [{"name": "PubMed", "n": 4}]}
-        svg = figure_svg(cells, fields)
-        texts = figure_texts(svg)
-        # 理由行求和等于框（2 + 1 = 3，手算）；短理由逐字保留。
-        self.assertEqual(value_for(texts, "Records excluded at screening"), "3")
-        self.assertIn("Irrelevant population: n = 1", texts)
-        rows = [item for item in texts if item.startswith(long_reason[:10])]
-        self.assertEqual(len(rows), 1, rows)
-        self.assertTrue(rows[0].endswith("…"), rows[0])
-        # 每条 10px 行的显示宽度都落在侧框预算内（CJK 计 2 单位，上限 80）。
-        size10 = re.findall(r'<text[^>]*font-size="10"[^>]*>([^<]*)</text>', svg)
-        self.assertTrue(size10)
-        for item in size10:
-            self.assertLessEqual(mb._prisma_flow_units(item), 80, item)
+        phrase = "纳入后经复核发现主要结局指标无法由原始文献还原"
+        for name, reason, count, cut in (
+                ("three lines", phrase * 6, 2, True),
+                ("one and a half lines", phrase * 3, 2, False),
+                ("just over one line", phrase + "：结果", 1, False)):
+            with self.subTest(reason=name):
+                fields = {"screening_exclusion_reasons": [
+                    {"reason": reason, "n": count},
+                    {"reason": "Irrelevant population", "n": 3 - count}],
+                    "identified_rows_db": [{"name": "PubMed", "n": 4}]}
+                svg = figure_svg(cells, fields)
+                texts = figure_texts(svg)
+                # 理由行求和等于框（2 + 1 = 3，手算）；短理由逐字保留。
+                self.assertEqual(value_for(texts, "Records excluded at screening"), "3")
+                self.assertIn("Irrelevant population: n = %d" % (3 - count), texts)
+                # The reason occupies one or two neighbouring lines, then the
+                # next reason follows.
+                expected = 2 if len(reason) > 40 else 1
+                start = next(i for i, item in enumerate(texts)
+                             if item.startswith(phrase[:10]))
+                rows = texts[start:start + expected]
+                self.assertEqual("Irrelevant population: n = %d" % (3 - count),
+                                 texts[start + expected], texts[start:start + 3])
+                self.assertEqual(cut, rows[-1].endswith("…"), rows)
+                shown = "".join(rows)
+                self.assertTrue(shown.startswith(reason[:len(shown) - 1]))
+                if not cut:
+                    self.assertTrue(shown.endswith(": n = %d" % count), rows)
+                # The side box grows by one line (18 px) per extra reason line:
+                # label, count, the reason lines, the short reason,
+                # removed-before-screening, count.
+                side_boxes = re.findall(
+                    r'<rect x="540.0" y="[\d.]+" width="460.0" height="([\d.]+)"', svg)
+                self.assertIn("%.1f" % (18 * (5 + expected) + 14), side_boxes[1])
+                # 每条 10px 行的显示宽度都落在侧框预算内（CJK 计 2 单位，上限 80）。
+                size10 = re.findall(r'<text[^>]*font-size="10"[^>]*>([^<]*)</text>', svg)
+                self.assertTrue(size10)
+                for item in size10:
+                    self.assertLessEqual(mb._prisma_flow_units(item), 80, item)
 
 
 class EquationClosureTests(unittest.TestCase):
