@@ -48,6 +48,9 @@ TASK_FACTS_ONCE_PER_REQUEST = _switch("TASK_FACTS_ONCE_PER_REQUEST")
 #: 团队保存前的归属检查只读被保存的那几条文献自己的规范记录，不再把任务里
 #: 全部文献的键读一遍（custom_backend.team_write_checks._require_canonical）。
 CANONICAL_CHECK_FROM_ARTICLE = _switch("CANONICAL_CHECK_FROM_ARTICLE")
+#: 排序模式的重排在后台算、按版本记住；重排的请求立即返回上一次算好的顺序
+#: （custom_backend.ranking_jobs）。关掉：请求里现算，等算完才返回。
+RANKING_IN_BACKGROUND = _switch("RANKING_IN_BACKGROUND")
 #: 排序用按文本记住的分词结果和整批运算来重排，不再每次把全部文献重新分词
 #: （coscreen.al.rank_from_counts、coscreen.al.kept_words）；结果与现算逐位相同。
 RANKING_FROM_KEPT_WORDS = _switch("RANKING_FROM_KEPT_WORDS")

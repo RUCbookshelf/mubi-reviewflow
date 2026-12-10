@@ -147,6 +147,7 @@ from custom_backend import auth
 from custom_backend import pilot_screening_api
 from custom_backend import task_writes
 from custom_backend.events import BUS, notify_tasks_changed
+from custom_backend.ranking_jobs import RankingJobs
 from custom_backend.update_check import check_latest_release, current_version
 from custom_backend.source_provenance import source_articles
 from custom_backend.security import (
@@ -4799,6 +4800,7 @@ def delete_task(
     # purge=整目录清除不经 .trash（rename 到暂存+rmtree，见 tasks_mod.purge_task）。
     TaskLockMiddleware._begin_delete(info.task_id)
     try:
+        _ranking_files_stand_aside(info)
         inflight = TaskLockMiddleware.inflight(info.task_id)
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
@@ -4860,6 +4862,7 @@ def delete_task(
                 raise _bad(str(exc), 409) from exc
     finally:
         TaskLockMiddleware._end_delete(info.task_id)
+        _ranking_files_resume(info)
     background_tasks.add_task(_sweep_trash_logged)
     if purge:
         return {"deleted": True, "purged": True}
@@ -6223,48 +6226,196 @@ def _cluster_queue_order(ctx, stage, keys):
         return None
 
 
-@app.get("/api/tasks/{task_id}/al/rank")
-def al_rank(task_id: str, screener: str | None = None,
-            user: dict = Depends(require_user)) -> dict:
-    """对当前筛选员的待筛队列做主动学习重排（复用 coscreen.al 全套实现）。
+# ---- 排序：在记住的词数上算（coscreen.al.kept_words），在后台算 ------------------
+# 两个开关（coscreen.runtime_switches）：RANKING_FROM_KEPT_WORDS 管怎么算——每段文本
+# 只分一次词，结果按文本记住，重排用整批运算做，和现算逐位相同；RANKING_IN_BACKGROUND
+# 管在哪算——决定变了以后在后台重算，请求立即返回上一次算好的顺序
+# （custom_backend.ranking_jobs）。都关着就是原来的做法：请求里现算，等算完才返回。
 
-    ``strategy="cluster"``（2.1.5 W6）走独立的近邻聚类分支：**不要求模型
-    配置**、不训练、不查模型预设，标签再少也 ``available=True``；返回载荷
-    键集与模型分支一致，只是 ``score`` 为 ``null``（聚类不产生“纳入概率”，
-    不臆造分数）且 ``order`` 为聚类顺序。
+#: 排序模式的重排在后台算、按版本记住。
+ranking_jobs = RankingJobs()
+
+#: 主题聚类行数多的时候先给前面的这么多条；之后每回最多走这么久（秒），走不完的过一会儿接着走。
+_CLUSTER_HEAD = 60
+_CLUSTER_SECONDS = 20.0
+
+#: 带 ``wait=1`` 的重排请求最多等这么久（秒）。
+_AL_RANK_WAIT_SECONDS = 25.0
+
+#: 每个任务记分词结果的地方（coscreen.al.kept_words.KeptWords），进程里只留最近用过的几个。
+_KEPT_WORDS: dict[str, KeptWords] = {}
+_KEPT_WORDS_LOCK = threading.Lock()
+
+
+def _al_kept_words(info: tasks_mod.TaskInfo) -> KeptWords:
+    from coscreen.al.kept_words import KeptWords, kept_words_path
+
+    path = str(kept_words_path(info.dir))
+    with _KEPT_WORDS_LOCK:
+        kept = _KEPT_WORDS.get(path)
+        if kept is None:
+            if len(_KEPT_WORDS) >= 8:
+                _KEPT_WORDS.pop(next(iter(_KEPT_WORDS)))
+            kept = _KEPT_WORDS[path] = KeptWords(path)
+        return kept
+
+
+def _al_rank_words(info: tasks_mod.TaskInfo) -> KeptWords | None:
+    """记分词结果的地方，给排序器在记住的词数上算。
+
+    开关关着时是 ``None``：照原来的做法现算。记住的词数按文本的内容认，文献库是哪一份、
+    什么版本都不用管。
     """
-    info = _task_or_404(task_id)
-    screener_name = _al_actor(screener, user)
-    db = _screener_db(info, screener_name)
-    settings = _load_al_settings(info, screener_name)
+    if not runtime_switches.RANKING_FROM_KEPT_WORDS:
+        return None
+    return _al_kept_words(info)
+
+
+def _ranking_files_stand_aside(info: tasks_mod.TaskInfo) -> None:
+    """挪走任务目录之前调用（删除任务、彻底删除）。
+
+    算排序的后台线程往任务目录里写两个文件：分词结果 ``word_counts.cache``（写完就
+    关）和上一版排序 ``al_rank_<筛选员>.json``。让它让开：等文件写完关了，之后不再
+    打开这个目录里的文件、不再往里写——不然 Windows 上目录挪不动。挪完了或者没挪成，
+    都要再调 :func:`_ranking_files_resume`。
+    """
+    if runtime_switches.RANKING_FROM_KEPT_WORDS:
+        from coscreen.al import kept_words
+
+        kept_words.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT)
+    if runtime_switches.RANKING_IN_BACKGROUND:
+        from custom_backend.ranking_jobs import stand_aside
+
+        stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT)
+
+
+def _ranking_files_resume(info: tasks_mod.TaskInfo) -> None:
+    """任务目录又可以用了（没删成，或者之后从回收站恢复）。"""
+    if runtime_switches.RANKING_FROM_KEPT_WORDS:
+        from coscreen.al import kept_words
+
+        kept_words.resume(info.dir)
+    if runtime_switches.RANKING_IN_BACKGROUND:
+        from custom_backend.ranking_jobs import resume
+
+        resume(info.dir)
+
+
+def _al_profile_of(info: tasks_mod.TaskInfo, screener_name: str, settings: dict) -> str | None:
+    """这次重排用的模型预设；主题聚类不用模型，是 ``None``。"""
+    if settings["strategy"] == _CLUSTER_STRATEGY:
+        return None
+    return _personal_al_profile(info, screener_name)
+
+
+#: 排序算法的代号：算法改了就加一。记着的顺序是按算法算的，算法换了、数据没换，旧顺序
+#: 不能再当成最新的。
+_AL_RANK_METHOD = 1
+
+
+def _al_rank_version(db: Path, settings: dict, profile: str | None) -> str | None:
+    """排序要认的这一版数据：一串摘要（文献目录的版本、未结的标题复核、全部决定的摘要、
+    排序设置、算法代号）。
+
+    决定存了改了撤了、文献增删改了、标题复核定了、策略种子阈值预设换了，摘要就变。文献
+    目录的版本靠不住、或者库读不了时是 ``None``：说不准是哪一版，只能现算。
+    """
+    try:
+        stamp, digest = db_mod.ranking_version(db)
+    except sqlite3.Error:
+        return None
+    if stamp is None:
+        return None
+    summary = json.dumps([stamp, digest, settings["strategy"], settings["seed"],
+                          settings["min_labeled"], profile, _AL_RANK_METHOD], ensure_ascii=False)
+    return hashlib.sha256(summary.encode("utf-8")).hexdigest()
+
+
+def _al_candidates(articles, db: Path) -> list[str]:
+    """主题聚类要排的那段，按导入顺序：未筛（没有决定）或 maybe。
+
+    候选的口径和排序器一样。已决键由前端按原序冻结在队列前段，所以这里只排候选段——
+    遍历顺序与“已决冻结 + 未决段重排”完全等价（冻结位不改变遍历序列）。
+    """
+    decisions = {r["zotero_key"]: r["decision"] for r in db_mod.list_decisions(db)}
+    return [article.zotero_key for article in articles
+            if decisions.get(article.zotero_key) not in ("include", "exclude")]
+
+
+def _cluster_matrix(kept: KeptWords, articles, candidates):
+    """主题聚类用的相似度矩阵，在记住的词数上建（coscreen.topic_order.matrix_from_counts）。
+
+    每条候选文献一行，行号就是它在 ``candidates`` 里的位置。做不了返回 ``None``，
+    调用方照原来的做法现算。
+    """
+    import numpy as np
+
+    from coscreen import topic_order
+    from coscreen.al.features import TfidfVectorizer
+    from coscreen.al.kept_words import FolderSetAside
+
+    try:
+        by_key = {article.zotero_key: article for article in articles}
+        ordered = list(by_key)
+        counted = kept.counts(
+            [topic_order.topic_text(by_key[key].title, by_key[key].abstract,
+                                    _topic_keywords(by_key[key].raw)) for key in ordered],
+            TfidfVectorizer(), "topic")
+        row_of = {key: row for row, key in enumerate(ordered)}
+        rows = np.array([row_of[key] for key in candidates], dtype=np.int64)
+        return topic_order.matrix_from_counts(counted.take(rows).in_first_appearance_order())
+    except FolderSetAside:
+        raise                           # 任务目录要挪走了：不算了
+    except Exception:  # noqa: BLE001 — 排序失败不得中断队列：退回现算
+        logger.warning("topic cluster ordering on kept words failed; counting again",
+                       exc_info=True)
+        return None
+
+
+def _cluster_keys(candidates, going) -> list[str] | None:
+    """遍历的结果换回文献的键；不是候选键的一个排列就当没做成。"""
+    order = [candidates[row] for row in going.order()]
+    if sorted(order) != sorted(candidates):
+        logger.warning("topic cluster ordering on kept words is not a permutation; "
+                       "counting again")
+        return None
+    return order
+
+
+def _cluster_order_on_words(kept: KeptWords, articles, candidates, seed: int):
+    """主题聚类在记住的词数上整个走一遍，给出顺序；做不了返回 ``None``。"""
+    from coscreen import topic_order
+
+    matrix = _cluster_matrix(kept, articles, candidates)
+    if matrix is None:
+        return None
+    going = topic_order.Walking(matrix, int(seed))
+    going.go(matrix)
+    return _cluster_keys(candidates, going)
+
+
+def _al_rank_order(info: tasks_mod.TaskInfo, db: Path, screener_name: str, settings: dict,
+                   kept: KeptWords | None = None) -> dict:
+    """算一版排序里「顺序」的那部分，整个算完。停止建议每次请求现读，不在这里。
+
+    ``kept`` 是记分词结果的地方（在记住的词数上算），不给就是原来的做法。
+    """
     articles = db_mod.list_articles(db, include_duplicates=False)
     decisions = {
         r["zotero_key"]: r["decision"] for r in db_mod.list_decisions(db)
     }
-    stop_suggestion = _al_stop_payload(db, settings["stop_threshold"])
     if settings["strategy"] == _CLUSTER_STRATEGY:
-        # 候选 = 未筛（无决定）或 maybe（视为尚未筛过），与 ranker 同口径；
-        # 已决键由前端按原序冻结在队列前段，故这里只对候选段聚类——遍历
-        # 顺序与“已决冻结 + 未决段重排”完全等价（冻结位不改变遍历序列）。
-        seen: set[str] = set()
-        base_keys: list[str] = []
-        for article in articles:
-            if article.zotero_key not in seen:
-                seen.add(article.zotero_key)
-                base_keys.append(article.zotero_key)
-        candidates = [
-            key for key in base_keys if decisions.get(key) not in ("include", "exclude")
-        ]
-        order = _topic_cluster_order(articles, (), settings["seed"], candidates)
+        candidates = _al_candidates(articles, db)
+        order = (None if kept is None else
+                 _cluster_order_on_words(kept, articles, candidates, settings["seed"]))
+        if order is None:
+            order = _topic_cluster_order(articles, (), settings["seed"], candidates)
         return {
             "available": True,
             "n_labeled": _al_n_labeled(db),
-            "reorder_interval": settings["reorder_interval"],
-            "min_labeled": int(settings["min_labeled"]),
             "strategy": _CLUSTER_STRATEGY,
             "seed": int(settings["seed"]),
             "order": [{"zotero_key": key, "score": None} for key in order],
-            "stop_suggestion": stop_suggestion,
         }
     profile = _personal_al_profile(info, screener_name)
     if profile is not None:
@@ -6279,7 +6430,7 @@ def al_rank(task_id: str, screener: str | None = None,
         profile=profile,
     )
     try:
-        result = ranker.rank(articles, decisions)
+        result = ranker.rank(articles, decisions, kept_words=kept)
     except ValueError as exc:
         # svm/cjk 预设 + 单类训练标签：用户补齐标签即可恢复 → 400。
         # isinstance 精确匹配（不吞 rank 路径其他 ValueError）；符号缺失
@@ -6292,28 +6443,222 @@ def al_rank(task_id: str, screener: str | None = None,
         return {
             "available": False,
             "reason": "not_enough_labels",
-            "reorder_interval": settings["reorder_interval"],
             "n_labeled": _al_n_labeled(db),
-            "min_labeled": int(settings["min_labeled"]),
             "strategy": settings["strategy"],
             "seed": int(settings["seed"]),
             "order": [],
-            "stop_suggestion": stop_suggestion,
         }
-    order = [
-        {"zotero_key": k, "score": float(result.scores.get(k, 0.0))}
-        for k in result.order
-    ]
     return {
         "available": True,
         "n_labeled": result.n_labeled,
-        "reorder_interval": settings["reorder_interval"],
-        "min_labeled": int(settings["min_labeled"]),
         "strategy": result.strategy,
         "seed": result.seed,
-        "order": order,
-        "stop_suggestion": stop_suggestion,
+        "order": [
+            {"zotero_key": k, "score": float(result.scores.get(k, 0.0))}
+            for k in result.order
+        ],
     }
+
+
+def _al_rank_payload(db: Path, settings: dict, part: dict, *, pending: bool = False) -> dict:
+    """一次重排请求的回答：算好的那部分，加上每次请求都现读的停止建议。"""
+    payload = {
+        "available": part["available"],
+        "n_labeled": part["n_labeled"],
+        "reorder_interval": settings["reorder_interval"],
+        "min_labeled": int(settings["min_labeled"]),
+        "strategy": part["strategy"],
+        "seed": part["seed"],
+        "order": part["order"],
+        "stop_suggestion": _al_stop_payload(db, settings["stop_threshold"]),
+    }
+    if "reason" in part:
+        payload["reason"] = part["reason"]
+    if "complete" in part:
+        payload["complete"] = part["complete"]
+    if pending:
+        payload["pending"] = True
+    return payload
+
+
+def _al_rank_here(info: tasks_mod.TaskInfo, db: Path, screener_name: str,
+                  settings: dict) -> dict:
+    """在请求里现算（开关关着，或者说不准是哪一版数据）。
+
+    算的时候任务目录正好要挪走（删除任务）：按删除中的口径回绝，和任务锁中间件的
+    那句话一样。
+    """
+    from coscreen.al.kept_words import FolderSetAside
+
+    try:
+        return _al_rank_order(info, db, screener_name, settings, _al_rank_words(info))
+    except FolderSetAside:
+        raise _bad("任务正在被删除，请稍后重试。", 409) from None
+
+
+def _al_rank_now(task_id: str, screener: str | None, user: dict) -> dict:
+    """开关关着时的做法，和原来一样：在请求里现算，等算完才返回。"""
+    info = _task_or_404(task_id)
+    screener_name = _al_actor(screener, user)
+    db = _screener_db(info, screener_name)
+    settings = _load_al_settings(info, screener_name)
+    return _al_rank_payload(db, settings, _al_rank_here(info, db, screener_name, settings))
+
+
+def _al_rank_compute(task_id: str, screener: str | None, user: dict, publish) -> tuple:
+    """后台算一版：算的时候把设置和数据重新读一遍。
+
+    返回（算的是哪一版，算出来的那部分）。主题聚类一次走不完时后面再跟一个「接着走」
+    的函数，见 :func:`_cluster_order_in_background`。算的时候任务目录正好要挪走
+    （删除任务）：这一回什么都没算出来，第二项是 ``None``，手里有的照旧留着。
+    """
+    from coscreen.al.kept_words import FolderSetAside
+
+    info = _task_or_404(task_id)
+    screener_name = _al_actor(screener, user)
+    db = _screener_db(info, screener_name)
+    settings = _load_al_settings(info, screener_name)
+    kept = _al_rank_words(info)
+    version = _al_rank_version(db, settings, _al_profile_of(info, screener_name, settings))
+    try:
+        if kept is not None and version is not None and settings["strategy"] == _CLUSTER_STRATEGY:
+            return _cluster_order_in_background(
+                task_id, screener, user, info, db, screener_name, settings, kept, version, publish)
+        return version, _al_rank_order(info, db, screener_name, settings, kept)
+    except FolderSetAside:
+        return version, None
+
+
+def _cluster_order_in_background(task_id: str, screener: str | None, user: dict,
+                                 info: tasks_mod.TaskInfo, db: Path, screener_name: str,
+                                 settings: dict, kept: KeptWords, version: str, publish) -> tuple:
+    """主题聚类在后台算：行数多的时候先给前面的那一段，再把整个顺序走完。
+
+    走到时限还没走完的，返回的最后再跟一个「接着走」的函数：后台空下来再叫它（排在
+    别的请求后面），每次接着走一段，直到走完。分几次走不改变结果，和一遍走完的顺序
+    一样。行数不多的时候一遍就走完了，不用先给。``complete`` 说的是给出去的这一份
+    是不是整个顺序。
+    """
+    from coscreen import topic_order
+
+    articles = db_mod.list_articles(db, include_duplicates=False)
+    candidates = _al_candidates(articles, db)
+    matrix = _cluster_matrix(kept, articles, candidates) if candidates else None
+    if matrix is None:
+        # 做不了：照原来的做法现算（在后台线程里，等它算完）
+        return version, _al_rank_order(info, db, screener_name, settings, kept)
+    going = topic_order.Walking(matrix, int(settings["seed"]))
+    n_labeled = _al_n_labeled(db)
+
+    def part() -> dict:
+        return {
+            "available": True,
+            "n_labeled": n_labeled,
+            "strategy": _CLUSTER_STRATEGY,
+            "seed": int(settings["seed"]),
+            "complete": going.done,
+            "order": [{"zotero_key": key, "score": None}
+                      for key in _cluster_keys(candidates, going) or candidates],
+        }
+
+    if not topic_order.walks_at_once(matrix):
+        going.go(matrix, steps=_CLUSTER_HEAD)      # 先给前面的这么多条
+        publish(version, part())
+    going.go(matrix, seconds=_CLUSTER_SECONDS)
+    if going.done:
+        return version, part()
+
+    def going_on(publish) -> tuple:
+        """接着走一段。数据已经不是这一版了就不走：新的那一版另有请求去算。"""
+        current = _task_or_404(task_id)
+        name = _al_actor(screener, user)
+        base = _screener_db(current, name)
+        now = _load_al_settings(current, name)
+        if (now["strategy"] != _CLUSTER_STRATEGY
+                or _al_rank_version(base, now, None) != version):
+            return version, part()
+        fresh = db_mod.list_articles(base, include_duplicates=False)
+        if _al_candidates(fresh, base) != candidates:
+            return version, part()
+        again = _cluster_matrix(_al_rank_words(current), fresh, candidates)
+        if again is None:
+            return version, part()
+        going.go(again, seconds=_CLUSTER_SECONDS)
+        return (version, part()) if going.done else (version, part(), going_on)
+
+    return version, part(), going_on
+
+
+def _al_rank_answer(task_id: str, screener: str | None, user: dict) -> tuple[dict, tuple, str | None]:
+    """开关开着时的做法：立即给记住的那一版，不是最新的就让后台去算。
+
+    回答里 ``pending`` 是真的表示这一版还在算：给的是上一次的顺序（第一次时是一份
+    空的，页面照导入顺序显示），主题聚类只算出了前面一段的时候也是。另外给出这是哪个
+    「任务 + 筛选员」、在等的是哪一版，请求要等的话拿它们去问 ``ranking_jobs.ready``。
+    说不准是哪一版数据的请求不排给后台，就在这个请求里现算。
+    """
+    info = _task_or_404(task_id)
+    screener_name = _al_actor(screener, user)
+    db = _screener_db(info, screener_name)
+    settings = _load_al_settings(info, screener_name)
+    n_labeled = _al_n_labeled(db)
+    if (settings["strategy"] != _CLUSTER_STRATEGY
+            and n_labeled < int(settings["min_labeled"])):
+        return _al_rank_payload(db, settings, {
+            "available": False, "reason": "not_enough_labels", "n_labeled": n_labeled,
+            "strategy": settings["strategy"], "seed": int(settings["seed"]), "order": [],
+        }), None, None
+    version = _al_rank_version(db, settings, _al_profile_of(info, screener_name, settings))
+    if version is None:
+        # 说不准这是哪一版数据（库读不了、文献目录的版本靠不住）：没法记住、没法比对，
+        # 照原来的做法在这个请求里现算。
+        part = _al_rank_here(info, db, screener_name, settings)
+        return _al_rank_payload(db, settings, part), None, None
+    key = (info.task_id, screener_name)
+    remembered, error, fresh = ranking_jobs.ask(
+        key, version, lambda publish: _al_rank_compute(task_id, screener, user, publish),
+        store=info.dir / f"al_rank_{tasks_mod.slugify_screener(screener_name)}.json")
+    if error is not None:
+        raise error
+    if remembered is None:
+        payload = _al_rank_payload(db, settings, {
+            "available": False, "reason": "pending", "n_labeled": n_labeled,
+            "strategy": settings["strategy"], "seed": int(settings["seed"]), "order": [],
+        }, pending=True)
+    else:
+        payload = _al_rank_payload(db, settings, remembered, pending=not fresh)
+    return payload, key, version if payload.get("pending") else None
+
+
+@app.get("/api/tasks/{task_id}/al/rank")
+async def al_rank(task_id: str, screener: str | None = None, wait: int = 1,
+                  user: dict = Depends(require_user)) -> dict:
+    """对当前筛选员的待筛队列做主动学习重排（复用 coscreen.al 全套实现）。
+
+    ``strategy="cluster"``（2.1.5 W6）走独立的近邻聚类分支：**不要求模型
+    配置**、不训练、不查模型预设，标签再少也 ``available=True``；返回载荷
+    键集与模型分支一致，只是 ``score`` 为 ``null``（聚类不产生“纳入概率”，
+    不臆造分数）且 ``order`` 为聚类顺序。
+
+    排序在后台算（开关 ``RANKING_IN_BACKGROUND``）时：最新的那一版还没有就
+    让后台去算。``wait=1``（默认）等着它，最多 25 秒；``wait=0`` 一律立即返回。
+    没等到时返回的是上一次算好的顺序（第一次时是一份空的，``available`` 是
+    假的），回答里 ``pending`` 是真的。主题聚类行数多的时候先给前面的那一段
+    （``complete`` 是假的：走到的前面按聚类排，其余按导入顺序排在后面），后台
+    接着把它走完；带 ``wait`` 的请求等到整个顺序，一次等不到就带着已经走到的那
+    一段回来。
+    """
+    if not runtime_switches.RANKING_IN_BACKGROUND:
+        return await run_in_threadpool(_al_rank_now, task_id, screener, user)
+    payload, key, wanted = await run_in_threadpool(_al_rank_answer, task_id, screener, user)
+    if wait and payload.get("pending"):
+        deadline = time.monotonic() + _AL_RANK_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if ranking_jobs.ready(key, wanted):
+                break
+            await asyncio.sleep(0.1)
+        payload, _, _ = await run_in_threadpool(_al_rank_answer, task_id, screener, user)
+    return payload
 
 
 @app.get("/api/tasks/{task_id}/al/status")

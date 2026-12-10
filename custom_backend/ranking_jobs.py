@@ -1,0 +1,367 @@
+"""排序模式的重排在后台算、按版本记住：重排的请求立即返回上一次算好的顺序。
+
+原来每次重排的请求都把全部文献重新分词、重新训练，等它算完才返回（1 万条文献
+约 9 秒，10 万条约 100 秒，主题聚类更久）。现在：
+
+- 请求来了先看记住的结果是不是最新的一版（文献目录的版本、全部决定的摘要、
+  排序设置都对得上）：是就直接给。不是就把这一版交给后台线程去算，请求自己
+  立即返回——有上一次的结果就给上一次的（标明还在更新），没有就给一份空的
+  （标明还没算好）。
+- 后台一次只算一个。同一个人在同一个任务上连着要了几次，只算最后那一版；算的
+  时候数据又变了，算出来的那一版如实记着是哪一版，接着按最新的再算一次。
+- 算的时候出了错，也记下是哪一版的错。等着的那个请求照原样拿到这个错；之后
+  svm 只有一类标签那种 400 是数据决定的，同样的一版再来问直接给同样的回答，
+  其余的错（一时的事：库被占着）下一次请求再试一次。
+- 页面可以稍后再来问（接口上带 ``wait=1``）：那个请求挂在那里等，算完就返回。
+  主题聚类行数多的时候先给前面的那一段、再把整个顺序走完（走不完的分几次走）：
+  只给了一段而后台还在走，算是还没好；等到整个顺序为止。
+
+算好的一版同时写进任务目录里的 ``al_rank_{slug}.json``：后端重启后上一次的顺序
+还在，页面一打开就能按它显示。那份文件只认「对得上」的一版，对不上就当没有；
+只走了前面一段的不当数（重新走）。写不进去（任务目录只读）就只放在内存里。
+任务目录要挪走之前（删除任务）先调 :func:`stand_aside`：正在写的那一下写完，
+之后不再往里写。
+
+内存里只留最近用过的若干个「任务 + 筛选员」；线程是守护线程，随进程结束。
+开关 ``RANKING_IN_BACKGROUND``（``coscreen.runtime_switches``）关掉时没人调用
+这里，接口照原来的做法现算。说不准是哪一版数据（库读不了）的请求也不来这里，
+同样现算。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import tempfile
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
+
+#: 最多记住多少个「任务 + 筛选员」；超了先忘掉最久没用、也没在算的。一份顺序在大的
+#: 文献库上有几十万项，所以不多留。
+_KEPT = 16
+
+# 哪些任务目录正往里写排序结果、哪些任务目录被告知要挪走了。删除任务的流程不经过
+# 这里的队列，所以记在模块里让它看。
+_REGISTRY_LOCK = threading.Lock()
+_WRITING: set[str] = set()
+_ASIDE: set[str] = set()
+
+
+def _folder_key(folder: os.PathLike | str) -> str:
+    return os.path.normcase(str(folder))
+
+
+def stand_aside(folder: os.PathLike | str, timeout: float) -> bool:
+    """任务目录要挪走（删除任务、彻底删除）：等它的排序结果写完，之后不再往里写。
+
+    写一份只要一下，所以等不了多久。返回是不是等到了（没等到就是还有文件正写着，
+    这时候挪目录在 Windows 上会失败）。挪完了或者没挪成，调用方都要调
+    :func:`resume`。
+    """
+    key = _folder_key(folder)
+    with _REGISTRY_LOCK:
+        _ASIDE.add(key)
+    deadline = time.monotonic() + timeout
+    while True:
+        with _REGISTRY_LOCK:
+            if key not in _WRITING:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+
+def resume(folder: os.PathLike | str) -> None:
+    """任务目录又可以用了（没删成，或者之后从回收站恢复了）。"""
+    with _REGISTRY_LOCK:
+        _ASIDE.discard(_folder_key(folder))
+
+
+def _again(error: HTTPException) -> HTTPException:
+    """照着记下的那个错再做一个新的：同一个错对象抛的次数多了，会拖着每次的调用记录不放。"""
+    return HTTPException(status_code=error.status_code, detail=error.detail, headers=error.headers)
+
+
+#: 算到一半先给出去一部分（主题聚类先给前面的）。
+Publish = Callable[[str, dict], None]
+#: 现算一版：返回（这是哪一版，算出来的那部分）。哪一版说不准时第一项是 ``None``；
+#: 任务目录要挪走了、这一回什么都没算出来时第二项是 ``None``（不算出错，手里有的照旧）。
+#: 一次算不完的（主题聚类行数很多）再跟第三项「接着算」：也是这样一个函数，后台空下来
+#: 再叫它，直到它不再给第三项。
+More = Callable[[Publish], tuple]
+Compute = Callable[[Publish], tuple]
+
+
+@dataclass
+class _State:
+    """一个「任务 + 筛选员」：记住的那一版、算错的记录、后台手上的那一版。"""
+
+    remembered: dict | None = None          # 算好的那一份（没有就是 None）
+    version: str | None = None              # 它是哪一版
+    whole: bool = True                      # 它是不是整个顺序（主题聚类先给前面的那一段）
+    error: BaseException | None = None      # 最近一次算错的那个错
+    failed: str | None = None               # 算错的是哪一版
+    failures: int = 0                       # 后台一共算错了几次
+    reported: int = 0                       # 其中有几次已经照原样给过请求了
+    wanted: str | None = None               # 最近一次请求要的那一版
+    compute: Compute | None = None
+    store: Path | None = None
+    queued: bool = False                    # 已经排给后台
+    running: bool = False                   # 后台正在算
+    written: str | None = None                 # 最近写进文件的是哪一版
+
+
+def _final(error: BaseException) -> bool:
+    """这个错是不是数据决定的（同样的一版再来还会这样）：接口上明确回绝的 4xx。"""
+    return isinstance(error, HTTPException) and error.status_code < 500
+
+
+class RankingJobs:
+    """见模块说明。用法：:meth:`ask` 要一版排序，:meth:`ready` 问算完没有。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._states: OrderedDict[Hashable, _State] = OrderedDict()
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+
+    # ------------------------------------------------------------------
+    # 请求这一侧
+    # ------------------------------------------------------------------
+
+    def ask(self, key: Hashable, wanted: str, compute: Compute,
+            store: Path | None = None) -> tuple[dict | None, BaseException | None, bool]:
+        """要 ``wanted`` 这一版的排序。
+
+        返回 ``(现在就能给的那一份, 要给的错, 还用不用等)``。不用等：那一份是这一版
+        算好的，或者 ``error`` 是这一版算出来的错（数据决定的错每回都给，一时的错只给
+        等它的那个请求）。要等：把 ``compute`` 排给后台，手里有什么就给什么（上一次的
+        结果，或者第一次时什么都没有），``error`` 是 ``None``。主题聚类只算出了前面的
+        一段、后台还在往后走：那一段先给，照样要等。
+
+        给出的接口错误（:class:`~fastapi.HTTPException`）每一次都是新做的一个，
+        抛它就是了。
+        """
+        with self._lock:
+            state = self._states.get(key)
+            if state is None:
+                state = self._states[key] = _State()
+                state.remembered, state.version = _loaded(store)
+                state.whole = state.remembered is None or bool(state.remembered.get("complete", True))
+            self._states.move_to_end(key)
+            self._forget_the_rest()
+            continuing = (state.version == wanted and not state.whole
+                          and (state.queued or state.running))
+            if not continuing:
+                # 同一版正在后台补全的时候，手上那个「接着算」留着，不换成从头算
+                state.compute = compute
+            state.wanted, state.store = wanted, store
+            if state.failed == wanted:
+                if _final(state.error):     # type: ignore[arg-type]
+                    return state.remembered, _again(state.error), True    # type: ignore[arg-type]
+                if state.reported < state.failures:
+                    state.reported = state.failures    # 这个错是这一回请求等到的：照原样给
+                    error = (state.error if not isinstance(state.error, HTTPException)
+                             else _again(state.error))
+                    return state.remembered, error, True
+                state.failed, state.error = None, None   # 上一回已经给过了：这一次再试
+                self._enqueue(state, key)
+                return state.remembered, None, False
+            if state.version == wanted:
+                if state.whole:
+                    return state.remembered, None, True
+                if state.queued or state.running:
+                    return state.remembered, None, False     # 只走到了前面一段，后台在补全
+                # 补全中断了（后端重启过）：从头把它走完，先把手里这一段给出去
+                self._enqueue(state, key)
+                return state.remembered, None, False
+            self._enqueue(state, key)
+            return state.remembered, None, False
+
+    def ready(self, key: Hashable, wanted: str) -> bool:
+        """``wanted`` 这一版还用不用等（返回真的表示不用再等了，再问一次 :meth:`ask`）。
+
+        主题聚类会先给前面的那一段、再给整个顺序：只给了一段而后台还在走，不算完。
+        后台已经不在为它忙着的时候也不用等：后面又来了新的请求、要的已经是别的版本，
+        或者这一回什么都没算出来（任务目录要挪走了）——再等也不会有新东西，重新问
+        一次，该排再排。
+        """
+        with self._lock:
+            state = self._states.get(key)
+            if state is None:
+                return True
+            if state.failed == wanted or state.wanted != wanted:
+                return True
+            if not (state.queued or state.running):
+                return True
+            return state.version == wanted and state.whole
+
+    def idle(self) -> bool:
+        """后台手上没有要算的。"""
+        with self._lock:
+            return not any(state.queued or state.running for state in self._states.values())
+
+    def forget(self) -> None:
+        """全忘掉（测试用）。"""
+        with self._lock:
+            self._states.clear()
+
+    # ------------------------------------------------------------------
+    # 后台这一侧
+    # ------------------------------------------------------------------
+
+    def _enqueue(self, state: _State, key: Hashable) -> None:
+        # 正在算的那一回收尾时会看想要的那一版到手没有，没到手自己接着算，不用再排。
+        if not state.queued and not state.running:
+            state.queued = True
+            self._queue.put(key)
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._work, name="ranking-jobs", daemon=True)
+            self._thread.start()
+
+    def _forget_the_rest(self) -> None:
+        while len(self._states) > _KEPT:
+            for key, state in list(self._states.items()):    # 最久没用的在前面
+                if not state.running and not state.queued:
+                    del self._states[key]
+                    break
+            else:
+                break
+
+    def _work(self) -> None:
+        while True:
+            key = self._queue.get()
+            try:
+                with self._lock:
+                    state = self._states.get(key)
+                    if state is None:
+                        continue
+                    state.queued, state.running = False, True
+                    compute, requested = state.compute, state.wanted
+                error: BaseException | None = None
+                counted: str | None = None
+                part: dict | None = None
+                more = None
+                try:
+                    if compute is not None:
+                        counted, part, *rest = compute(
+                            lambda version, part: self._publish(state, version, part))
+                        more = rest[0] if rest else None
+                        if part is not None:
+                            # 那一部分是 None：这一回什么都没算出来（任务目录要挪走了），
+                            # 手里有的照旧留着，也不算出错
+                            self._publish(state, counted, part)
+                except BaseException as exc:  # noqa: BLE001 - 记下来，请求那边照原样再抛
+                    error = exc
+                with self._lock:
+                    settled = counted if error is None else requested   # 这一回算出来的（或者算错的）是哪一版
+                    if error is not None:
+                        state.error, state.failed = error, settled
+                        state.failures += 1
+                    state.running = False
+                    if (more is not None and error is None
+                            and settled is not None and state.wanted == settled):
+                        # 这一版还没算完：排到队尾接着算，别的请求先来
+                        state.compute = more
+                        state.queued = True
+                        self._queue.put(key)
+                    # 算的时候数据又变了（想要的那一版不是这一回的）：接着算。哪一版说不准
+                    # （算出来是 None）的不接着算：说不准要到哪一版为止，等下一次请求来要。
+                    elif settled is not None and state.wanted != settled and not state.queued:
+                        state.queued = True
+                        self._queue.put(key)
+            except BaseException:  # noqa: BLE001 - 后台线程不能死
+                logger.exception("ranking job crashed")
+                with self._lock:
+                    state = self._states.get(key)
+                    if state is not None:
+                        state.running, state.queued = False, False
+
+    def _publish(self, state: _State, version: str | None, part: dict) -> None:
+        """一版算好了（或者算到一半先给一部分）：记住它；整个顺序第一回还要写进文件。"""
+        whole = bool(part.get("complete", True))
+        with self._lock:
+            state.remembered, state.version, state.error, state.whole = part, version, None, whole
+            if version == state.failed:
+                state.failed = None
+            first = whole and version != state.written
+            if first:
+                state.written = version
+            store = state.store if first else None
+        if store is not None:
+            _saved(store, version, part)
+
+
+def _saved(store: Path, version: str | None, part: dict) -> None:
+    """把算好的一版写进任务目录（写临时文件再整个替换；写不进去就算了）。
+
+    不建目录：算的时候任务被删了，目录没有了，这一版就不用留了。任务目录要挪走了
+    也不写（:func:`stand_aside`）；正写着的那一下记在 ``_WRITING`` 里，删除任务的
+    流程等它写完。
+    """
+    key = _folder_key(store.parent)
+    with _REGISTRY_LOCK:
+        if key in _ASIDE:
+            return
+        _WRITING.add(key)
+    try:
+        if not store.parent.is_dir():
+            return
+        try:
+            fd, name = tempfile.mkstemp(prefix=store.name + "-", suffix=".tmp", dir=store.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump({"version": version, "order": part}, stream, ensure_ascii=False)
+                os.replace(name, store)
+            finally:
+                if os.path.exists(name):
+                    os.unlink(name)
+        except OSError:
+            logger.warning("could not keep the ranking in %s", store, exc_info=True)
+    finally:
+        with _REGISTRY_LOCK:
+            _WRITING.discard(key)
+
+
+def _whole(part: object) -> bool:
+    """文件里那一份的样子对不对。不对就当没有：一条坏记录不能让这个人的每次排序请求都出错。"""
+    if not isinstance(part, dict) or not part.get("available"):
+        return False
+    labelled, seed = part.get("n_labeled"), part.get("seed")
+    if not isinstance(labelled, int) or isinstance(labelled, bool):
+        return False
+    if not isinstance(part.get("strategy"), str) or not isinstance(seed, int) or isinstance(seed, bool):
+        return False
+    order = part.get("order")
+    if not isinstance(order, list):
+        return False
+    return all(isinstance(item, dict) and isinstance(item.get("zotero_key"), str)
+               and (item.get("score") is None or isinstance(item.get("score"), (int, float))
+                    and not isinstance(item.get("score"), bool))
+               for item in order)
+
+
+def _loaded(store: Path | None) -> tuple[dict | None, str | None]:
+    """上一次写下的那一版（文件坏了、格式不对就当没有）。"""
+    if store is None or not store.is_file():
+        return None, None
+    try:
+        with open(store, encoding="utf-8") as stream:
+            kept = json.load(stream)
+        version, part = kept["version"], kept["order"]
+        if not isinstance(version, str) or not isinstance(part, dict):
+            return None, None
+        if part.get("complete") is False or not _whole(part):
+            return None, None
+        return part, version
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None

@@ -2880,6 +2880,41 @@ def count_trailing_excludes(db_path: StrPath) -> int:
             (last_other[0], last_other[0], last_other[1])).fetchone()[0]
 
 
+def catalogue_stamp_on(conn: sqlite3.Connection) -> tuple[int, int] | None:
+    """文献目录现在是哪一版：目录版本加上库的结构版本；目录版本靠不住时返回 None。
+
+    靠不住（抬版本的触发器没有都装在文献表上）的库，文献被改了版本号也不会动，
+    所以不给出可以记住的版本。
+    """
+    revision = _catalogue_revision_on(conn)
+    if revision is None:
+        return None
+    return (revision, _structure_version_on(conn))
+
+
+def ranking_version_on(conn: sqlite3.Connection) -> tuple[tuple[int, int] | None, str]:
+    """排序要认的那一版数据：文献目录的版本（:func:`catalogue_stamp_on`）、未结的标题复核、
+    全部决定的摘要。
+
+    决定存了、改了、撤了，摘要就变；文献经产品增删改，目录版本就变。未结的标题复核里
+    「本次导入」的成员不参与排序，复核定了也不抬目录版本（:func:`_open_review_members_on`），
+    所以单独算进摘要。摘要按文献键排好了算，和读出来的先后无关。
+    """
+    digest = hashlib.sha256()
+    for key, decision in conn.execute(
+            "SELECT zotero_key, decision FROM decisions ORDER BY zotero_key"):
+        digest.update(f"{len(key)}:{key}{decision}\n".encode("utf-8"))
+    for review, member in sorted(_open_review_members_on(conn)):
+        digest.update(f"{len(review)}:{review}{member}\n".encode("utf-8"))
+    return catalogue_stamp_on(conn), digest.hexdigest()
+
+
+def ranking_version(db_path: StrPath) -> tuple[tuple[int, int] | None, str]:
+    """:func:`ranking_version_on`，自己开一个连接。"""
+    with closing(_connect(db_path)) as conn:
+        return ranking_version_on(conn)
+
+
 # ---------------------------------------------------------------------------
 # rankings（主动学习排序审计，SPEC §12）
 # ---------------------------------------------------------------------------
