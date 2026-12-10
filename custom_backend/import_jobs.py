@@ -398,6 +398,9 @@ class ImportJobs:
     def get(self, task_dir: Path, job_id: str) -> dict | None:
         """一次导入的记录（内存里有就用内存里的，没有再读文件）。没有就是 ``None``。
 
+        导入号是别的任务的（同一个人在两个任务里各导过一次，拿 A 的号到 B 的
+        地址上来查）：内存里有也不算这个任务的，和没有一样。
+
         文件里写着没做完、可这个进程并没有在做它：那是上一个进程留下的（服务器重启
         过），如实当成「已中断」。
         """
@@ -406,13 +409,15 @@ class ImportJobs:
         with self._lock:
             record = self._jobs.get(job_id)
             if record is not None:
+                if record.get("_task_dir") != str(task_dir):
+                    return None
                 self._jobs.move_to_end(job_id)
                 return record
         record = _read(state_path(task_dir, job_id))
         if record is None:
             return None
         with self._lock:
-            self._remember(record)
+            self._remember(record, task_dir)
             live = record["job_id"] in _LIVE
         if record["status"] in UNFINISHED and not live:
             self._save(task_dir, _interrupt(record, SERVER_RESTARTED))
@@ -482,7 +487,8 @@ class ImportJobs:
             time.sleep(0.01)
         return True
 
-    def _remember(self, record: dict) -> None:
+    def _remember(self, record: dict, task_dir: Path) -> None:
+        record["_task_dir"] = str(task_dir)
         with self._lock:
             self._jobs[record["job_id"]] = record
             self._jobs.move_to_end(record["job_id"])

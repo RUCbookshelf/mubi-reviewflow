@@ -562,6 +562,17 @@ class BackgroundImportTests(ImportJobCases):
         other = self.state(task_id, job_id, index=1)
         self.assertIn(other.status_code, (403, 404), other.text)
 
+    @background
+    def test_a_job_of_another_task_is_not_found_under_this_task(self) -> None:
+        """拿任务 A 的导入号到任务 B 的地址上去查：同一个人也不给，那不是这个任务的导入。"""
+        mine, other = self.task(), self.task()
+        job_id = self.start(mine, [("mine.ris", ris("mine", 2))])
+        self.assertEqual(self.settled(mine, job_id)["status"], "done")
+        answer = self.state(other, job_id)
+        self.assertEqual(answer.status_code, 404, answer.text)
+        self.assertEqual(self.listed(other), [])
+        self.assertEqual(self.state(mine, job_id).json()["status"], "done", "自己的那个任务里照旧看得到")
+
 
 class SyncImportStaysTests(ImportJobCases):
     """老页面（不带字段）和关着的开关：还是原来的同步做法，回答和原来一样。"""
