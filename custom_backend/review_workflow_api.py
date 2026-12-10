@@ -1455,14 +1455,17 @@ class WorkflowRuntime:
             actor_conn=inputs.actor_conn, owner_conn=inputs.owner_conn)
 
     def queue(self, task_id: str, user: dict, stage: str, source_id: str | None = None,
-              order: str = "import", *, shuffle: bool = False) -> dict:
+              order: str = "import", *, shuffle: bool = False, view: str = "full") -> dict:
+        """工作队列。``view="counts"`` 是同一条队列的「只取计数」看法：回答里没有 ``queue``
+        这一项（也不去拼队列的条目），其余的同名键和整条队列的完全相同——页面保存后刷新
+        「范围：已完成 x / y」只要这几个数，不必把整条队列取回来。"""
         task_id = self.task_lookup(task_id).task_id  # R6-C3：锁键用规范 id
         # 包 L：team 任务走按键 keyed 口径（与 P23 keyed_work_items/coding_result
         # 同一通道）；solo/legacy 分支保持既有 path 口径字节不变。
         with self.lock(task_id):
             if self.is_team(task_id):
                 return self._team_queue(task_id, user, stage, source_id, order,
-                                        shuffle=shuffle)
+                                        shuffle=shuffle, view=view)
             ctx = self.context(task_id, user)
             self.sync_catalog(ctx)
             rows, saved = self.eligible(ctx, stage)
@@ -1509,13 +1512,13 @@ class WorkflowRuntime:
                         + [key for _, key in sorted((seq, key) for key, seq in skips.items()
                                                     if key in in_queue)])
             skipped_pending = sum(1 for key in keys if key in skips and not complete(key))
-            by_key = {row["zotero_key"]: row for row in scoped}
-            queue = [{"key": key, "zotero_key": key, **{name: by_key[key].get(name) for name in
-                      ("title", "authors", "journal", "year", "doi", "item_type")}} for key in keys]
+            if view != "counts":
+                queue = self._queue_entries(scoped, keys)
             state = store.settings(ctx.owner_db)
             # 2.1.5 W1：轮次机制移除——不再下发 remaining_uncertain /
             # screening_round（表与历史快照保留，供回滚读取）。
-            payload = {"queue": queue, "total": len(queue), "pending": progress(scoped)["pending"],
+            # 只取计数（view="counts"）时没有 queue 一项，其余的同名键算的是同一回事。
+            payload = {"total": len(keys), "pending": progress(scoped)["pending"],
                     "skipped_pending": skipped_pending,
                     "scope_progress": progress(scoped), "overall_progress": overall if stage == "screen" else progress(rows),
                     "policy_version": state["version"], "allowed_sources": self.allowed_sources(ctx, stage),
@@ -1530,11 +1533,21 @@ class WorkflowRuntime:
                 if unacquired:
                     payload.update(not_retrieved=unacquired,
                                    can_edit_retrieval=retrieval_edit_allowed(ctx, state))
-            return payload
+            if view == "counts":
+                return payload
+            return {"queue": queue, **payload}
+
+    @staticmethod
+    def _queue_entries(scoped: list[dict], keys: list[str]) -> list[dict]:
+        """队列的条目：``keys`` 的顺序，每条带上文献的摘要字段。只取计数的看法不走这里。"""
+        by_key = {row["zotero_key"]: row for row in scoped}
+        return [{"key": key, "zotero_key": key, **{name: by_key[key].get(name) for name in
+                 ("title", "authors", "journal", "year", "doi", "item_type")}} for key in keys]
 
     def _team_queue(self, task_id: str, user: dict, stage: str,
                     source_id: str | None, order: str, *,
-                    shuffle: bool = False, assignment_only: bool = False) -> dict:
+                    shuffle: bool = False, assignment_only: bool = False,
+                    view: str = "full") -> dict:
         """包 L：旧 GET /work-queue team 分支换接 keyed 口径（P23 同一通道）。
 
         修复对象：``queue()`` 的 team 路径此前走 path 口径 ``eligible()``——按
@@ -1598,12 +1611,13 @@ class WorkflowRuntime:
                 raise HTTPException(400, "Unknown source ID.")
             policy = state["stages"][stage]
             empty = {"total": 0, "completed": 0, "pending": 0}
-            return {"queue": [], "total": 0, "pending": 0,
-                    "skipped_pending": 0, "scope_progress": dict(empty),
-                    "overall_progress": dict(empty),
-                    "policy_version": state["version"],
-                    "allowed_sources": self._allowed_source_ids(policy, sources),
-                    "paused": policy["mode"] == "paused"}
+            payload = {"total": 0, "pending": 0,
+                       "skipped_pending": 0, "scope_progress": dict(empty),
+                       "overall_progress": dict(empty),
+                       "policy_version": state["version"],
+                       "allowed_sources": self._allowed_source_ids(policy, sources),
+                       "paused": policy["mode"] == "paused"}
+            return {"queue": [], **payload} if view != "counts" else payload
         operation = TeamOperation(name="work_items_read", stage=stage)
         try:
             with protected_keyed_read_scope(
@@ -1617,6 +1631,7 @@ class WorkflowRuntime:
                         ctx, scope, stage, source_id, order, domain,
                         shuffle=shuffle,
                         assignment_only=assignment_only,
+                        view=view,
                         team_chain_view=team_chain_view,
                         team_stage_view=team_stage_view)
                 finally:
@@ -1635,7 +1650,8 @@ class WorkflowRuntime:
                                source_id: str | None, order: str, domain,
                                *, shuffle: bool,
                                team_chain_view, team_stage_view,
-                               assignment_only: bool = False) -> dict:
+                               assignment_only: bool = False,
+                               view: str = "full") -> dict:
         """scope 内构造 keyed 队列（``_team_queue`` 的读取体）。
 
         链/阶段视图的键域＝canonical 域（P08 plan 已覆盖全域）；完成事实
@@ -1722,7 +1738,6 @@ class WorkflowRuntime:
         allowed = set(self.allowed_sources(ctx, stage))
         if source_id is not None:
             allowed &= {source_id}
-        articles = self._compact_articles_on_scope(scope, tuple(keys + not_retrieved))
         scoped = [key for key in keys
                   if set(links.get(key) or {store.UNASSIGNED}) & allowed]
         not_retrieved_scoped = [key for key in not_retrieved
@@ -1736,18 +1751,26 @@ class WorkflowRuntime:
                 if store.has_table(owner_conn, 'work_assignment_events') else set())
             scoped = [key for key in scoped if key in assigned]
             not_retrieved_scoped = [key for key in not_retrieved_scoped if key in assigned]
-        queue = []
-        for key in scoped:
-            article = articles.get(key) or {}
-            queue.append({
-                "key": key, "zotero_key": key,
-                **{name: article.get(name) for name in (
-                    "title", "authors", "journal", "year", "doi",
-                    "item_type")},
-                "writable": reasons.get(key) is None,
-                "reason": reasons.get(key),
-                "completed": bool(completed.get(key)),
-            })
+        counts_only = view == "counts"
+        if counts_only:
+            # 只取计数：不拼队列的条目，摘要只为「全文未获取」那几条取（它们照带）。
+            articles = (self._compact_articles_on_scope(scope, tuple(not_retrieved_scoped))
+                        if stage == "fulltext" and not_retrieved_scoped else {})
+            queue = []
+        else:
+            articles = self._compact_articles_on_scope(scope, tuple(keys + not_retrieved))
+            queue = []
+            for key in scoped:
+                article = articles.get(key) or {}
+                queue.append({
+                    "key": key, "zotero_key": key,
+                    **{name: article.get(name) for name in (
+                        "title", "authors", "journal", "year", "doi",
+                        "item_type")},
+                    "writable": reasons.get(key) is None,
+                    "reason": reasons.get(key),
+                    "completed": bool(completed.get(key)),
+                })
 
         def progress(items) -> dict:
             done = sum(1 for key in items if completed.get(key))
@@ -1757,7 +1780,8 @@ class WorkflowRuntime:
         overall = progress(keys)
         scope_progress = progress(scoped)
         state = store.settings(ctx.owner_db)
-        payload = {"queue": queue, "total": len(queue),
+        # 只取计数（view="counts"）时没有 queue 一项，其余的同名键算的是同一回事。
+        payload = {"total": len(scoped),
                 "pending": scope_progress["pending"],
                 "skipped_pending": sum(
                     1 for key in scoped
@@ -1772,7 +1796,9 @@ class WorkflowRuntime:
             payload.update(not_retrieved=self._not_retrieved_items(
                 {key: articles.get(key) for key in not_retrieved_scoped}, own),
                 can_edit_retrieval=retrieval_edit_allowed(ctx, state))
-        return payload
+        if counts_only:
+            return payload
+        return {"queue": queue, **payload}
 
     def skip_order(self, ctx: WorkflowContext, task_id: str, user: dict, stage: str) -> dict[str, int]:
         """读取「暂时跳过」覆盖层：{zotero_key: skip_seq}（2026-11-18 裁定 #3/#4）。
@@ -2869,8 +2895,9 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         return edit_reason(task_id, user, None, reason_id, None)
 
     @app.get("/api/tasks/{task_id}/work-queue/{stage}")
-    def queue(task_id: str, stage: Stage, source_id: str | None = None, order: Literal["import", "random"] = "import", user: dict = Depends(require_user)) -> dict:
-        return runtime.queue(task_id, user, stage, source_id, order)
+    def queue(task_id: str, stage: Stage, source_id: str | None = None, order: Literal["import", "random"] = "import",
+              view: Literal["full", "counts"] = "full", user: dict = Depends(require_user)) -> dict:
+        return runtime.queue(task_id, user, stage, source_id, order, view=view)
 
     @app.post('/api/tasks/{task_id}/work-queue/{stage}/filter')
     def filter_queue(task_id: str, stage: Literal['screen', 'fulltext'],
