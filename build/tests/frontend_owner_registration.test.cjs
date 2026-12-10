@@ -124,7 +124,7 @@ test('any other failure of the team panel leaves it as it was', async () => {
 
 test('the three sentences of the button are translated in the ten interface languages', () => {
   for (const source of ['重新登记负责人',
-    '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？',
+    '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？',
     '已重新登记负责人。', '待找回', '创建于团队功能上线之前，还没有负责人。']) {
     const row = vocabulary.split('\n').find(line => line.startsWith(`["${source}",`));
     assert.ok(row, `no dictionary row for: ${source}`);

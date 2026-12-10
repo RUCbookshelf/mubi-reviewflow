@@ -282,7 +282,7 @@ const panelState = page => page.evaluate(() => {
     await page.locator('#teamRepair button').click();
     await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
     const asked = await page.locator('#rf-confirm-message').textContent();
-    assert.equal(asked, '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？');
+    assert.equal(asked, '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？');
     await shot(page, 'owner-2-question');
     await answerDialog(page, 'cancel');
     assert.equal(page.writes.length, before, 'nothing must be sent');
@@ -336,7 +336,7 @@ const panelState = page => page.evaluate(() => {
       await english.locator('#teamRepair button').click();
       await dialog(english).waitFor({ state: 'visible', timeout: 6000 });
       const asked = await english.locator('#rf-confirm-message').textContent();
-      assert.equal(asked, 'This task was created before team features existed and has no owner. Once registered, you become its owner and can manage its members and the task. Continue?');
+      assert.equal(asked, 'This task was created before team features existed and has no owner. Once registered, you become its owner and can manage its members and the task; others who took part in it can use it again only after you invite them back. Continue?');
       await shot(english, 'owner-4-english');
       await answerDialog(english, 'cancel');
     } finally { await english.context().close(); }
@@ -391,7 +391,7 @@ const panelState = page => page.evaluate(() => {
     await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').click();
     await dialog(recoverPage).waitFor({ state: 'visible', timeout: 6000 });
     assert.equal(await recoverPage.locator('#rf-confirm-message').textContent(),
-      '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？');
+      '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？');
     await answerDialog(recoverPage, 'cancel');
     assert.equal(recoverPage.writes.length, before, 'nothing must be sent');
     assert.equal(await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').isDisabled(), false);

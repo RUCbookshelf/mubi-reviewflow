@@ -5350,7 +5350,7 @@ function createBackground(canvas) {
 </script>
 <script src="./arabic_locale.js?v=20261207-page-arbitration-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261210-recoverable-tasks"></script>
+<script src="./interface_locale.js?v=20261210-owner-question"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6299,7 +6299,8 @@ function renderOwnerRegistration(taskId, error) {
    `stillThere` 说这个入口还在不在页面上，不在就不登记、登记成了也不去动页面上的名单。
    登记成了先把任务列表换新（首页上它变回普通任务）；列表没取回来不算登记失败。 */
 async function registerAsTaskOwner(taskId, button, stillThere) {
-  const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务。继续吗？') });
+  /* 问的时候把后果说全：登记的人成为负责人，别的人（包括原来参加过的）要等他重新邀请才能再用这个任务。 */
+  const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？') });
   if (!agreed || teamMutationTaskId || !stillThere()) return false;
   button.disabled = true;
   try {
