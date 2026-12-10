@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 fixture = tempfile.TemporaryDirectory(prefix="rf_recoverable_tasks_")
 os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
@@ -125,6 +127,40 @@ class RecoverableTaskListingTests(unittest.TestCase):
         self.assertNotIn("owner_record", row)
         response = self.client.get(f"/api/tasks/{task_id}/articles", headers=self.auth(0))
         self.assertEqual(response.status_code, 200, response.text[:200])
+
+    def test_an_old_task_whose_store_belongs_to_another_task_is_not_offered(self) -> None:
+        """任务目录里的协作库是别的任务的（手工拷贝、恢复来的）：不发卡片——发了也登记不成；
+        直接调登记接口得到一句说清楚的话，不是一句英文内部错误。"""
+        task_id, other = self._old_task(), self._task()
+        folder = tasks_mod.find_task(task_id, DATA_DIR).dir
+        shutil.copyfile(
+            task_collaboration.shared_store_path(tasks_mod.find_task(other, DATA_DIR).dir),
+            task_collaboration.shared_store_path(folder))
+        self.assertNotIn(task_id, self._listed(0))
+        self.assertNotIn(task_id, self._listed(0, include_archived=True))
+        response = self.client.post(f"/api/tasks/{task_id}/collaboration/rebind",
+                                    json={"confirm": True}, headers=self.auth(0))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("登记在别的任务名下", response.json()["detail"])
+        self.assertNotIn("bound", response.json()["detail"])
+
+    def test_when_someone_else_registers_first_the_late_one_is_told_so(self) -> None:
+        """两个人同时点：后到的那个登记时库里已经有属主行，得到和「已登记」同一句话。"""
+        task_id = self._old_task()
+        initialize = task_collaboration.initialize_task_store
+
+        def someone_else_got_there_first(task_dir, *, task_id, owner_user_id, owner_username):
+            # 另一个人（第二个账号）先登记成了；后到的这一位再登记就撞上已有的属主行
+            initialize(task_dir, task_id=task_id, owner_user_id=self.users[1]["user_id"],
+                       owner_username=self.users[1]["username"])
+            raise ValueError("task collaboration store is already bound to another owner or task")
+
+        with mock.patch.object(task_collaboration, "initialize_task_store", someone_else_got_there_first):
+            response = self.client.post(f"/api/tasks/{task_id}/collaboration/rebind",
+                                        json={"confirm": True}, headers=self.auth(0))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"],
+                         "任务已登记协作属主，无需重新登记；如需变更属主请联系当前属主操作。")
 
     def test_an_archived_old_task_is_offered_only_among_the_archived_ones(self) -> None:
         task_id = self._task()

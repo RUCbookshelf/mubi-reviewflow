@@ -918,6 +918,31 @@ def _read_owner(store: Path, task_id: str) -> dict[str, object] | None:
         raise OwnerUnavailableError(f"task owner lookup failed: {exc}") from exc
 
 
+def store_bound_to_another_task(store: str | Path, *, task_id: str) -> bool:
+    """协作库在、里面的属主行却是别的任务的：任务目录是从别的任务拷贝或恢复来的。
+
+    这种库没法在本任务里登记负责人（登记时会撞上已有的属主行）。库里没有属主行
+    （真的没有负责人记录的老任务）返回假。读取失败抛的异常和 :func:`get_owner` 一样。
+    """
+    wanted = _task_id(task_id)
+    try:
+        with closing(_connect(Path(store), read_only=True)) as conn:
+            row = _owner(conn, None)
+    except FileNotFoundError:
+        return False
+    except ValueError:
+        return False
+    except sqlite3.OperationalError as exc:
+        # 锁超时/忙 等**暂时性**失败：可重试语义（503）。
+        raise OwnerUnavailableError(f"task owner lookup failed: {exc}") from exc
+    except sqlite3.DatabaseError as exc:
+        raise CollaborationStoreCorruptError(
+            f"task collaboration store is unreadable: {exc}") from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise OwnerUnavailableError(f"task owner lookup failed: {exc}") from exc
+    return row["task_id"] != wanted
+
+
 def is_owner(
     store: str | Path, user_id: int, *, task_id: str | None = None
 ) -> bool:

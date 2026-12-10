@@ -3329,6 +3329,8 @@ def _listing_visibility(info: tasks_mod.TaskInfo, user: dict) -> tuple[bool, str
     参加过它的人（:func:`_probable_task_participant`）在列表里看到一张「待找回」
     卡片（第二项是 ``"owner_missing"``），卡片上只有「重新登记负责人」；任务本身
     照旧打不开（单任务请求的可见性不变），登记了负责人才恢复。其余人照旧看不到。
+    任务目录里的协作库是别的任务的（手工拷贝、恢复来的）时不发卡片：这种库在本任务
+    里登记不成负责人，不发一张点了也不成的卡片。
     """
     try:
         path = _collaboration_store(info)
@@ -3340,6 +3342,8 @@ def _listing_visibility(info: tasks_mod.TaskInfo, user: dict) -> tuple[bool, str
         return participation, None
     if not _server_mode():
         return True, None
+    if collaboration_mod.store_bound_to_another_task(path, task_id=info.task_id):
+        return False, None
     if _probable_task_participant(info, user):
         return True, "owner_missing"
     return False, None
@@ -3520,7 +3524,14 @@ def collaboration_rebind_owner(task_id: str, body: CollaborationRebindIn,
                 info.dir, task_id=info.task_id, owner_user_id=user["user_id"],
                 owner_username=user["username"])
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            # 库里已经有属主行：两个人同时点、别人先登记成了；或者这个库是从别的任务
+            # 拷贝来的（属主行是别的任务的）——后一种在本任务里登记不成，要说清楚。
+            if collaboration_mod.store_bound_to_another_task(store, task_id=info.task_id):
+                raise HTTPException(
+                    409, "这个任务的协作库登记在别的任务名下，没法在这里登记负责人，需要管理员修复数据。"
+                    ) from exc
+            raise HTTPException(
+                409, "任务已登记协作属主，无需重新登记；如需变更属主请联系当前属主操作。") from exc
         tasks_mod.register_screener(info.task_id, user["username"], DATA_DIR)
         # 重建协作库后既有任务的历史仍待核实。以旧库流程登记可核实来源；
         # 登记暂不可用时保留已恢复的管理权。
