@@ -1627,12 +1627,12 @@ class HistoryStageDomainTests(MutationFootprintTestBase):
                          TAG_HISTORY + ": 具体阶段 op 不能指向控制行")
         self.assertTrue(fp.reason, TAG_HISTORY)
 
-        # --- E. 非 trace 族全拒 'history'（十个已落地/占位名逐一）---
+        # --- E. 非 trace 族全拒 'history'（十一个已落地/占位名逐一）---
         for name in ("member_vote", "member_undo", "member_coding",
                      "member_appraisal", "member_annotation",
                      "member_annotation_note", "member_coding_note",
                      "coding_rater_submit", "coding_consensus_append",
-                     "coding_consensus_freeze"):
+                     "coding_consensus_freeze", "coding_rater_snapshot"):
             with self.subTest(non_trace=name):
                 with self.assertRaises(ValueError, msg=TAG_HISTORY):
                     self._footprint(conn, name, "history",

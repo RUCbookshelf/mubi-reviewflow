@@ -398,6 +398,7 @@ class TeamWriteChecksTests(unittest.TestCase):
             ("coding_rater_submit", "coding", "collab"),
             ("coding_consensus_append", "coding", "collab"),
             ("coding_consensus_freeze", "coding", "collab"),
+            ("coding_rater_snapshot", "coding", "collab"),
         )
         # P12-MAP: the table gained member_coding_note (coding_notes belong
         # to coding; P11 footprint family).  Nine legacy names plus
@@ -407,7 +408,7 @@ class TeamWriteChecksTests(unittest.TestCase):
             "member_vote", "member_undo", "member_coding", "member_coding_note",
             "member_appraisal", "member_annotation", "member_annotation_note",
             "coding_rater_submit", "coding_consensus_append",
-            "coding_consensus_freeze",
+            "coding_consensus_freeze", "coding_rater_snapshot",
         })
         for name, stage, target in table:
             with self.subTest(name=name, stage=stage):

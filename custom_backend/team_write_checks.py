@@ -42,6 +42,7 @@ member_annotation_note  fulltext actor  有效应筛成员                      
 coding_rater_submit     coding  collab  coder（coding:submit）             coding              是
 coding_consensus_append coding  collab  reconciler（consensus:write）    coding              否
 coding_consensus_freeze coding  collab  reconciler（consensus:freeze）  coding          否
+coding_rater_snapshot   coding  collab  reconciler（consensus:write）    coding              否
 ======================  ======  ======  ================================  ==============  ======
 
 「有效应筛成员」＝当前 participant 的 ``required_screener`` 为真（coder，或
@@ -118,6 +119,7 @@ _REQUEST_KEY_FOOTPRINT_OPS = frozenset({
     "member_annotation",  # artifact None＝新增；删除路径由 P13 按行解析
     "coding_rater_submit",
     "coding_consensus_append",
+    "coding_rater_snapshot",
 })
 
 
@@ -217,6 +219,9 @@ _OPERATIONS: Mapping[str, _OperationSpec] = {
     }),
     "coding_consensus_freeze": _OperationSpec(target="collab", policy=False, stages={
         "coding": _rule("reconciler", "consensus:freeze", "coding", None),
+    }),
+    "coding_rater_snapshot": _OperationSpec(target="collab", policy=False, stages={
+        "coding": _rule("reconciler", "consensus:write", "coding", None),
     }),
 }
 

@@ -45,6 +45,7 @@ member_coding_note      coding                 coding_notes 行          可选 
 coding_rater_submit     coding                 无（请求键即主体）       必须为 None
 coding_consensus_append coding                 无（请求键即主体）       必须为 None
 coding_consensus_freeze coding                 coding_consensus_records int（consensus 记录 ID）
+coding_rater_snapshot   coding                 无（请求键即主体）       必须为 None
 team_trace_edit         screen/fulltext/       trace_events 行          str(event_id)|int(seq)
                         coding/history
 team_trace_delete       screen/fulltext/       trace_events 行          str(event_id)|int(seq)
@@ -225,6 +226,8 @@ _OPERATION_ARTIFACTS: Mapping[str, _ArtifactSpec] = {
         "coding_consensus_append"),
     "coding_consensus_freeze": _ArtifactSpec(
         _KIND_FREEZE, _CODING_ITEM_STAGES, True, "coding consensus 记录"),
+    "coding_rater_snapshot": _ArtifactSpec(
+        _KIND_REQUEST_KEYS, _CODING_ITEM_STAGES, False, "coding_rater_snapshot"),
     "team_trace_edit": _ArtifactSpec(
         _KIND_TRACE, _TRACE_OPERATION_STAGES, True, "trace 记录"),
     "team_trace_delete": _ArtifactSpec(

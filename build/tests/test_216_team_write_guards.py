@@ -54,6 +54,7 @@ EXPECTED_PROFILE = {
     "coding_rater_submit": {"coding": ("collab", True, None)},
     "coding_consensus_append": {"coding": ("collab", False, None)},
     "coding_consensus_freeze": {"coding": ("collab", False, None)},
+    "coding_rater_snapshot": {"coding": ("collab", False, None)},
 }
 
 
