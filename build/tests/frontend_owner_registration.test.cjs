@@ -35,6 +35,7 @@ async function open(error, {confirm = true, fail = null, hooks = {}} = {}) {
     },
     loadTasks: async () => {
       calls.push({refreshed: 'tasks'});
+      if (hooks.whileReloading) hooks.whileReloading(context);
       if (hooks.taskListFails) throw hooks.taskListFails;
     },
     refreshTeam: async () => {
@@ -60,7 +61,20 @@ test('a task without an owner on record offers a past participant to register as
   assert.equal(JSON.stringify(calls), JSON.stringify([
     {url: '/api/tasks/task-9/collaboration/rebind', options: {method: 'POST', body: {confirm: true}}},
     {refreshed: 'tasks'}, {refreshed: 'team'}, {toast: ['已重新登记负责人。', 'inc']}]));
-  assert.equal(button.disabled, false);
+  assert.equal(button.disabled, true, 'after a registration the button has nothing left to do');
+});
+
+test('a second registration cannot be sent while the lists are still reloading', async () => {
+  /* The server would refuse it although the first one succeeded, and the refusal
+     would land on the panel next to the confirmation. */
+  let disabledMeanwhile = null;
+  const {box, calls} = await open(NO_OWNER, {hooks: {whileReloading: context => {
+    disabledMeanwhile = context.$('#teamRepair').children[0].disabled;
+  }}});
+  const button = box.children[0];
+  await button.click();
+  assert.equal(disabledMeanwhile, true);
+  assert.equal(calls.filter(call => call.url).length, 1);
 });
 
 test('the confirmation is still announced after the refreshed panel cleared its message line', async () => {

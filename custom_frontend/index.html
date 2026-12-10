@@ -5356,7 +5356,7 @@ function createBackground(canvas) {
 <script src="./import_progress_locale.js?v=20261005-fuzzy-progress1"></script>
 <script src="./update_check_locale.js?v=20261121-dictionary"></script>
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
-<script src="./batch6_locale.js?v=20261126-package-undo"></script>
+<script src="./batch6_locale.js?v=20261210-owner-on-record"></script>
 <script src="./help_locale.js?v=20261113-help-copy"></script>
 <script src="./navigation_locale.js?v=20261206-workspace-account"></script>
 <script src="./workflow-progress-locale.js?v=20261206-progress-templates-v2"></script>
@@ -6279,13 +6279,15 @@ function renderOwnerRegistration(taskId, error) {
     try {
       await api('/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/rebind', {method:'POST', body:{confirm:true}});
     } catch (failure) { refusal = failure; }
-    finally { button.disabled = false; }
     if (refusal) {
+      button.disabled = false;
       if (S.task?.task_id === taskId) $('#teamMessage').textContent = refusal.message;
       return;
     }
     /* The task has an owner again: bring the lists back before saying so (the
-       refreshed panel clears its message line, so the confirmation is a toast). */
+       refreshed panel clears its message line, so the confirmation is a toast).
+       The button stays unusable until the lists are back: a second click
+       meanwhile would be refused although the registration succeeded. */
     if (S.task?.task_id === taskId) {
       try {
         await loadTasks();
@@ -11045,7 +11047,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./task_transfer.js?v=20261126-package-undo"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./task_transfer.js?v=20261210-owner-on-record"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_delete.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./retraction_watch.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=2.1.5"></script>

@@ -44,8 +44,9 @@
   if (taskGrid?.parentElement === taskPanel) taskGrid.before(importCard);
   else taskPanel?.append(importCard);
 
+  /* The page shows what the server said. For a task without an owner on record
+     that is the server's own sentence, which tells who can register as its owner. */
   function describeError(error) {
-    if (error.messageKey === 'coding.collaboration_owner_unset') return t('ownerMigration');
     return error.message;
   }
 
