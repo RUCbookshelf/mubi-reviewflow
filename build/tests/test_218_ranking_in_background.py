@@ -13,7 +13,8 @@
 - 排序设置变了、决定变了、文献变了，都会重算；
 - 算错了照原来的样子回答（svm 只有一类标签的 400、任务不存在的 404、不是本人的 403），
   数据决定的错同样的一版不再重算，一时的错下一次请求再试；
-- 算的时候又来请求不重复排；算的时候数据变了，接着按最新的算；
+- 算的时候又来请求不重复排；算的时候又来了请求、要的是别的版本，接着按新要的算；
+  没有新请求就不接着算（不会停不下来）；设置换了，按原来的设置要的那一回不算；
 - 主题聚类行数多的时候先给前面的那一段，后台把它走完（走不完的分几次走，
   分几次走和一遍走完的顺序一样）；这一段一到，等着的请求先带着它回来；
 - 某一版算错之后另一版算成了，再要失败的那一版时重新算；任务删掉了，给它记的
@@ -170,9 +171,9 @@ class RankingInBackgroundTest(unittest.TestCase):
         """让每一版排序先等这么久再算。"""
         original = main_mod._al_rank_compute
 
-        def slow(task, screener, user, publish):
+        def slow(task, screener, user, publish, identity=None):
             time.sleep(seconds)
-            return original(task, screener, user, publish)
+            return original(task, screener, user, publish, identity=identity)
 
         with mock.patch.object(main_mod, "_al_rank_compute", slow):
             yield
@@ -352,6 +353,87 @@ class RankingInBackgroundTest(unittest.TestCase):
             self.assertEqual(ranking.call_count, 1)
         self.assertEqual(self._answer(changed), self._answer(self._counted_in_the_request(task_id)))
 
+    def _wait_a_little_until_idle(self) -> None:
+        """最多等 5 秒：后台停不下来（一遍遍地算）的时候，不用等满半分钟就知道。"""
+        deadline = time.monotonic() + 5.0
+        while not main_mod.ranking_jobs.idle() and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    def test_settings_changed_before_the_background_counts_do_not_make_it_count_forever(self) -> None:
+        """请求发出之后、后台读设置之前，排序设置换了：按原来的设置要的那一回不算——算出来
+        的是新设置的顺序，记不到原来的设置名下；也不一遍遍重算（原来会停不下来：占满一个
+        处理器核，别的排序全排在它后面，直到重启）。之后按新设置的请求照常。"""
+        task_id = self._task("rank-jobs-settings-midway", _articles(120))
+        self._settings(task_id, strategy="mixed", seed=1)
+        original = main_mod._al_rank_compute
+        asked, go_on = threading.Event(), threading.Event()
+        calls = []
+
+        def pausing(task, screener, user, publish, identity=None):
+            calls.append(1)
+            if len(calls) == 1:
+                asked.set()            # 后台拿到这一回了，还没读设置
+                go_on.wait(10.0)
+            return original(task, screener, user, publish, identity=identity)
+
+        with mock.patch.object(main_mod, "_al_rank_compute", pausing):
+            self._get(task_id, "wait=0")
+            self.assertTrue(asked.wait(10.0))
+            self._settings(task_id, seed=2)        # 设置换了
+            go_on.set()
+            self._wait_a_little_until_idle()
+            self.assertEqual(len(calls), 1, "设置换了：这一回不算，也不一遍遍地重算")
+            changed = self._get(task_id).json()
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("pending", changed)
+            self.assertEqual(self._answer(changed), self._answer(self._counted_in_the_request(task_id)))
+            # 换回原来的设置：先给的也不是按别的设置算的那一份（那一回什么都没算）
+            self._settings(task_id, seed=1)
+            back = self._get(task_id, "wait=0").json()
+            self.assertEqual((back["available"], back["pending"], back["seed"]), (False, True, 1))
+        self.assertEqual(self._answer(self._get(task_id).json()),
+                         self._answer(self._counted_in_the_request(task_id)))
+
+    def test_data_that_changes_before_the_background_reads_it_is_not_counted_again_and_again(self) -> None:
+        """请求发出之后、后台读数据之前存了一条决定：算出来的已经是最新的一版，如实记着；
+        没有人再来要就不用再算（再算一遍还是它）。之后来要，马上给。"""
+        task_id = self._task("rank-jobs-changed-before", _articles(120))
+        original = main_mod._al_rank_compute
+        asked, go_on = threading.Event(), threading.Event()
+        calls = []
+
+        def pausing(task, screener, user, publish, identity=None):
+            calls.append(1)
+            if len(calls) == 1:
+                asked.set()
+                go_on.wait(10.0)
+            return original(task, screener, user, publish, identity=identity)
+
+        with mock.patch.object(main_mod, "_al_rank_compute", pausing):
+            self._get(task_id, "wait=0")
+            self.assertTrue(asked.wait(10.0))
+            db_mod.save_decision(self._db(task_id), "K119", "exclude", "", "", [])
+            go_on.set()
+            self._wait_a_little_until_idle()
+            self.assertEqual(len(calls), 1)
+            latest = self._get(task_id).json()
+        self.assertNotIn("pending", latest)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self._answer(latest), self._answer(self._counted_in_the_request(task_id)))
+
+    def test_after_only_the_seed_changed_the_order_of_the_old_seed_is_not_given_first(self) -> None:
+        """只换了种子：按原来的种子算的那一份不先给页面（它也是另一套排序设置）。"""
+        task_id = self._task("rank-jobs-other-seed", _articles(120))
+        self._settings(task_id, strategy="mixed", seed=1)
+        before = self._get(task_id).json()
+        self.assertNotIn("pending", before)
+        self._settings(task_id, seed=2)
+        with self._slow_ranking(1.5):
+            changed = self._get(task_id, "wait=0").json()
+            self.assertEqual((changed["available"], changed["pending"], changed["seed"]), (False, True, 2))
+        self.assertEqual(self._answer(self._get(task_id).json()),
+                         self._answer(self._counted_in_the_request(task_id)))
+
     def test_new_articles_are_counted_again_and_their_words_are_kept(self) -> None:
         task_id = self._task("rank-jobs-articles", _articles(60))
         before = self._get(task_id).json()
@@ -449,7 +531,7 @@ class RankingInBackgroundTest(unittest.TestCase):
         task_id = self._task("rank-jobs-failure", _articles(60))
         attempts = []
 
-        def failing(task, screener, user, publish):
+        def failing(task, screener, user, publish, identity=None):
             attempts.append(1)
             raise RuntimeError("一时的事")
 
@@ -471,11 +553,11 @@ class RankingInBackgroundTest(unittest.TestCase):
         attempts = []
         original = main_mod._al_rank_compute
 
-        def flaky(task, screener, user, publish):
+        def flaky(task, screener, user, publish, identity=None):
             attempts.append(1)
             if len(attempts) == 1:
                 raise RuntimeError("一时的事")
-            return original(task, screener, user, publish)
+            return original(task, screener, user, publish, identity=identity)
 
         with mock.patch.object(main_mod, "_al_rank_compute", flaky):
             first = self._get(task_id)            # 等着的这个请求：拿到错
@@ -648,9 +730,9 @@ class RankingInBackgroundTest(unittest.TestCase):
         counted, go_on = threading.Event(), threading.Event()
         calls = []
 
-        def pausing(task, screener, user, publish):
+        def pausing(task, screener, user, publish, identity=None):
             calls.append(1)
-            result = original(task, screener, user, publish)
+            result = original(task, screener, user, publish, identity=identity)
             if len(calls) == 1:
                 counted.set()            # 这一版的数据读完了，先不收尾
                 go_on.wait(10.0)
@@ -752,9 +834,9 @@ class RankingInBackgroundTest(unittest.TestCase):
         walking, released, asked = topic_order.Walking.go, threading.Event(), threading.Event()
         compute = main_mod._al_rank_compute
 
-        def delayed(task, screener, user, publish):
+        def delayed(task, screener, user, publish, identity=None):
             asked.wait(10.0)        # 等第一个请求拿到了回答再开始算：前面那一段一定在那之后才到
-            return compute(task, screener, user, publish)
+            return compute(task, screener, user, publish, identity=identity)
 
         def in_steps(walking_object, matrix, steps=None, seconds=None, at_least=0):
             result = walking(walking_object, matrix, steps=steps if steps is not None else 20)
@@ -808,8 +890,8 @@ class RankingInBackgroundTest(unittest.TestCase):
         walking, released = topic_order.Walking.go, threading.Event()
         compute = main_mod._al_rank_compute
 
-        def at_once(task, screener, user, publish):
-            return compute(task, screener, user, publish)
+        def at_once(task, screener, user, publish, identity=None):
+            return compute(task, screener, user, publish, identity=identity)
 
         def in_steps(walking_object, matrix, steps=None, seconds=None, at_least=0):
             result = walking(walking_object, matrix, steps=steps if steps is not None else 20)
@@ -877,6 +959,26 @@ class RankingJobsAloneTest(unittest.TestCase):
         self._wait_until_idle(jobs)
         self.assertEqual(len(calls), 2)
         self.assertEqual(jobs.ask("k", "v2", compute), ({"order": [2]}, None, True))
+
+    def test_a_version_that_nobody_asked_for_is_not_counted_again_and_again(self) -> None:
+        """要的是 v1，开始算的时候数据已经是 v2：算出来的 v2 如实记着，但不再自己接着算。
+        没有人来要的话，想要的那一版（v1）永远不是算出来的那一版（v2），接着算就停不下来：
+        占满一个处理器核，别的排序全排在它后面。"""
+        jobs = RankingJobs()
+        calls = []
+
+        def compute(publish):
+            calls.append(1)
+            if len(calls) > 3:
+                raise AssertionError("没有人再来要，不该一遍遍地算")
+            return "v2", {"order": [2]}
+
+        self.assertEqual(jobs.ask("k", "v1", compute), (None, None, False))
+        self._wait_until_idle(jobs)
+        time.sleep(0.3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(jobs.ask("k", "v2", compute), ({"order": [2]}, None, True))   # 这一份就是 v2 的
+        self.assertEqual(len(calls), 1)
 
     def test_a_count_that_cannot_say_which_version_it_counted_is_not_repeated(self) -> None:
         jobs = RankingJobs()
@@ -1236,8 +1338,8 @@ class RankingJobsAloneTest(unittest.TestCase):
 
     def test_a_request_that_carries_an_older_or_a_newer_copy_number(self) -> None:
         """页面带着的编号比后台给过的旧：马上回（先把页面缺的那一份给它）；和后台给过的一样：
-        等下一份；比后台给过的还新（页面从别处拿到过更大的编号）：也马上回，让它换回后台
-        认得的编号；什么都没带：等整个顺序。"""
+        等下一份；和后台给过的对不上——比它新也好（页面从别处拿到过更大的编号）——也马上回，
+        给它一份、让页面换回后台认得的编号；什么都没带：等整个顺序。"""
         jobs = RankingJobs()
         whole = {"order": [{"zotero_key": "K1", "score": 0.5}], "available": True, "n_labeled": 7,
                  "strategy": "max", "seed": 1}

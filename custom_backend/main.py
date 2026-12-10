@@ -6511,12 +6511,15 @@ def _al_rank_now(task_id: str, screener: str | None, user: dict) -> dict:
     return _al_rank_payload(db, settings, _al_rank_here(info, db, screener_name, settings))
 
 
-def _al_rank_compute(task_id: str, screener: str | None, user: dict, publish) -> tuple:
-    """后台算一版：算的时候把设置和数据重新读一遍。
+def _al_rank_compute(task_id: str, screener: str | None, user: dict, publish,
+                     identity: str | None = None) -> tuple:
+    """后台算一版：算的时候把数据重新读一遍。
 
     返回（算的是哪一版，算出来的那部分）。主题聚类一次走不完时后面再跟一个「接着走」
     的函数，见 :func:`_cluster_order_in_background`。算的时候任务目录正好要挪走
     （删除任务）：这一回什么都没算出来，第二项是 ``None``，手里有的照旧留着。
+    排序设置换过了（和请求时的设置指纹 ``identity`` 对不上）也是这样：这一份是按原来
+    的设置要的，按新设置的请求另算；不把新设置的顺序记到原来的设置名下。
     """
     from coscreen.al.kept_words import FolderSetAside
 
@@ -6524,8 +6527,12 @@ def _al_rank_compute(task_id: str, screener: str | None, user: dict, publish) ->
     screener_name = _al_actor(screener, user)
     db = _screener_db(info, screener_name)
     settings = _load_al_settings(info, screener_name)
+    profile = _al_profile_of(info, screener_name, settings)
+    if (identity is not None
+            and ranking_jobs.settings_identity(settings, profile, _AL_RANK_METHOD) != identity):
+        return None, None
     kept = _al_rank_words(info)
-    version = _al_rank_version(db, settings, _al_profile_of(info, screener_name, settings))
+    version = _al_rank_version(db, settings, profile)
     try:
         if kept is not None and version is not None and settings["strategy"] == _CLUSTER_STRATEGY:
             return _cluster_order_in_background(
@@ -6624,7 +6631,7 @@ def _al_rank_answer(task_id: str, screener: str | None, user: dict) -> tuple[dic
     identity = ranking_jobs.settings_identity(settings, profile, _AL_RANK_METHOD)
     key = (info.task_id, screener_name, identity)
     remembered, error, fresh, sequence = ranking_jobs.ask_noted(
-        key, version, lambda publish: _al_rank_compute(task_id, screener, user, publish),
+        key, version, lambda publish: _al_rank_compute(task_id, screener, user, publish, identity),
         store=info.dir / f"al_rank_{tasks_mod.slugify_screener(screener_name)}.json", identity=identity)
     if error is not None: raise error
     if remembered is None:      # 第一次：什么都没有，页面照导入顺序显示

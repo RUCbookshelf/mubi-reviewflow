@@ -8,7 +8,9 @@
   立即返回——有上一次的结果就给上一次的（标明还在更新），没有就给一份空的
   （标明还没算好）。
 - 后台一次只算一个。同一个人在同一个任务上连着要了几次，只算最后那一版；算的
-  时候数据又变了，算出来的那一版如实记着是哪一版，接着按最新的再算一次。
+  时候又来了请求、要的是别的版本，算出来的那一版如实记着是哪一版，接着按新要的
+  那一版再算一次。算的时候没有新请求就不接着算：算出来的已经是开始算那一刻的
+  数据，再算一遍还是它；还想要更新的，会再来要（不来要的话接着算就停不下来）。
 - 算的时候出了错，也记下是哪一版的错。等着的那个请求照原样拿到这个错；之后
   svm 只有一类标签那种 400 是数据决定的，同样的一版再来问直接给同样的回答，
   其余的错（一时的事：库被占着）下一次请求再试一次。
@@ -20,6 +22,8 @@
 算好的一版同时写进任务目录里的 ``al_rank_{slug}.json``：后端重启后上一次的顺序
 还在，页面一打开就能按它显示。那份文件只认「对得上」的一版，对不上就当没有；
 只走了前面一段的不当数（重新走）。写不进去（任务目录只读）就只放在内存里。
+文件每个筛选员只有一份、只留最后算好的那套排序设置的那一份：换过设置的人，重启
+后只有最后那套设置的顺序还在，别的设置重新算（结果一样，只是要等）。
 任务目录要挪走之前（删除任务）先调 :func:`stand_aside`：正在写的那一下写完，
 之后不再往里写。
 
@@ -129,6 +133,7 @@ class _State:
     running: bool = False                   # 后台正在算
     written: str | None = None                 # 最近写进文件的是哪一版
     published: int = 0                         # 后台一共给出了几份（整个的，或者前面的那一段）
+    asked: int = 0                             # 一共收到过几次请求（每次 :meth:`RankingJobs.ask_noted` 加一）
 
 
 def _final(error: BaseException) -> bool:
@@ -185,6 +190,7 @@ class RankingJobs:
                 state.whole = state.remembered is None or bool(state.remembered.get("complete", True))
                 state.identity = identity
             self._states.move_to_end(key)
+            state.asked += 1
             self._forget_the_rest()
             continuing = (state.version == wanted and not state.whole
                           and (state.queued or state.running))
@@ -313,7 +319,7 @@ class RankingJobs:
                         continue
                     state.queued, state.running = False, True
                     self._active += 1
-                    compute, requested = state.compute, state.wanted
+                    compute, requested, asked = state.compute, state.wanted, state.asked
                 try:
                     error: BaseException | None = None
                     counted: str | None = None
@@ -342,9 +348,12 @@ class RankingJobs:
                             state.compute = more
                             state.queued = True
                             self._queue.put(key)
-                        # 算的时候数据又变了（想要的那一版不是这一回的）：接着算。哪一版说不准
-                        # （算出来是 None）的不接着算：说不准要到哪一版为止，等下一次请求来要。
-                        elif settled is not None and state.wanted != settled and not state.queued:
+                        # 算的时候又来了请求、要的是别的版本：接着算新要的那一版。算的时候没有
+                        # 新请求就不接着算：这一回算的已经是开始算那一刻的数据，再算一遍还是它，
+                        # 而想要的那一版永远对不上，接着算就停不下来。哪一版说不准（算出来是
+                        # None）的也不接着算：说不准要到哪一版为止，等下一次请求来要。
+                        elif (settled is not None and state.wanted != settled
+                              and not state.queued and state.asked != asked):
                             state.queued = True
                             self._queue.put(key)
                 finally:
