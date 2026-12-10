@@ -96,29 +96,39 @@ test('input confirmation submits Enter only from the input; Cancel Enter retains
 });
 
 function animationHarness({stale=false,fail=false}={}) {
-  const classes=new Set(['out']),calls={advance:0,error:0,render:0};let callback;
+  const classes=new Set(['out']),calls={advance:0,error:0,render:0,progress:0},order=[];let callback;
   const card={classList:{remove:value=>classes.delete(value)}};
   const context={screenAnimationVersion:7,animation:7,screenSaving:{},ticket:1,screenRequestVersion:stale?2:1,taskId:'task',screener:'A',focusId:null,
     S:{task:{task_id:'task'},screener:'A',al:{mode:'ai'},page:'screen'},window:{RFModalActive:()=>false},
-    WorkflowControls:{renderAllowed:()=>true,error:()=>calls.error++},advanceALQueue:async()=>{calls.advance++;if(fail)throw Error('synthetic');},renderScreen:()=>calls.render++,nextUndecided:()=>1,
+    WorkflowControls:{renderAllowed:()=>true,error:()=>calls.error++,updateProgress:stage=>{calls.progress++;order.push(stage);return Promise.resolve();}},
+    advanceALQueue:async()=>{calls.advance++;order.push('advance');if(fail)throw Error('synthetic');},renderScreen:()=>{calls.render++;order.push('render');},nextUndecided:()=>1,
     d:{progress:{total:1,screened:1,include:1}},T:value=>value,document:{getElementById:()=>null},$ :selector=>selector==='#scrCard'?card:{style:{}},setTimeout:fn=>callback=fn};
   vm.createContext(context);
   vm.runInContext(between('function clearScreenAnimation()', 'function workspacePositionKey'),context);
   const at=html.indexOf('const animation = ++screenAnimationVersion;',html.indexOf('async function screenDecide'));
   vm.runInContext(between('setTimeout(async () => {','}, 220);',at)+'}, 220);',context);
-  return {context,calls,classes,run:()=>callback()};
+  return {context,calls,classes,order,run:()=>callback()};
 }
 
 test('screen animation removes out on stale scope or failed advancement',async()=>{
   for(const options of [{stale:true},{fail:true}]){
     const x=animationHarness(options);await x.run();assert.equal(x.classes.has('out'),false);assert.equal(x.calls.error,options.fail?1:0);
     assert.equal(x.calls.render,options.fail?1:0,'failed advancement must rebuild disabled controls or expose the render retry state');
+    // The decision was saved: the queue is refreshed afterwards, unless the reader has left this screen.
+    assert.equal(x.calls.progress,options.stale?0:1);
   }
+});
+
+test('after a save the queue is refreshed once the next card is there, not before',async()=>{
+  const x=animationHarness();await x.run();
+  assert.deepEqual(x.order,['advance','screen']);
+  assert.equal(x.calls.error,0);assert.equal(x.classes.has('out'),false);
 });
 
 test('clearing a screen animation invalidates the old callback and cannot clear a newer animation',async()=>{
   const x=animationHarness();x.context.clearScreenAnimation();assert.equal(x.classes.has('out'),false);assert.equal(x.context.screenSaving,null);
   x.classes.add('out');await x.run();assert.equal(x.calls.advance,0);assert.equal(x.classes.has('out'),true);
+  assert.equal(x.calls.progress,1,'the decision was saved: its queue refresh is not dropped with the animation');
 });
 
 test('workspace positions isolate account, task, screener, source, order and coding context',()=>{

@@ -5703,6 +5703,7 @@ const S = {
     available: false, nLabeled: 0, currentLabels: 0, minLabeled: 5,
     strategy: 'max', seed: 42,
     reorderInterval: 20, pendingKeys: new Set(), rankedDecisions: new Map(), rankRetryAfter: 0,
+    pending: false,                          /* 最新的那一版排序还在后台算 */
     orderKeys: [], scores: {},             /* AI 队列（键序）与 P(纳入) 分数 */
     streak: 0, suggestStop: false, dismissStreak: -1
   }
@@ -6915,10 +6916,10 @@ async function refreshALRank() {
   const decisionsAtRequest = new Map(Object.entries(S.decisions).map(([key,value])=>[key,value.decision]));
   /* F59（随版缓解）：重排期间在卡片区给出轻量指示（「排序更新中…」），
      消除「卡死还是重排」的歧义；重排落定（成功/失败/失票）即静默恢复。
-     只动呈现层——排序策略与「先旧序渲染后应用」的时序重构不在本期范围。 */
+     最新的那一版在后台算的时候（回答里 pending 是真的）这条指示留着，见 watchALRank。 */
   const rankPending = window.RFScreenReason?.ranking(true);
   let d;
-  try { d = await api(taskApi() + '/al/rank' + scrQ()); }
+  try { d = await api(taskApi() + '/al/rank' + scrQ() + (scrQ() ? '&' : '?') + 'wait=0'); }
   catch (e) {
     if (typeof rankPending === 'function') rankPending();
     if (ticket !== alRankVersion || screenTicket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || (window.WorkflowControls && !WorkflowControls.renderAllowed())) return false;
@@ -6929,9 +6930,20 @@ async function refreshALRank() {
     return false;
   }
   if (ticket !== alRankVersion || screenTicket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || (window.WorkflowControls && !WorkflowControls.renderAllowed())) { if (typeof rankPending === 'function') rankPending(); return false; }
+  takeALRank(d, decisionsAtRequest);
+  renderALChrome();
+  if (S.al.mode === 'ai') await applyAIOrder();
+  if (typeof rankPending === 'function') rankPending();
+  if (S.al.pending && S.al.mode === 'ai') watchALRank(ticket, decisionsAtRequest);
+  return true;
+}
+function takeALRank(d, decisionsAtRank) {
+  /* 服务器的一次回答记进页面状态：顺序、分数，以及这份顺序是按哪一刻的决定算的。 */
+  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+  if (alRankWaiting) { alRankWaiting.abort(); alRankWaiting = null; }
   S.al.available = !!d.available;
   S.al.reorderInterval = d.reorder_interval || 20;
-  S.al.rankedDecisions = decisionsAtRequest;
+  S.al.rankedDecisions = decisionsAtRank;
   S.al.pendingKeys.clear();
   S.al.rankRetryAfter = 0;
   S.al.nLabeled = d.n_labeled || 0;
@@ -6939,6 +6951,7 @@ async function refreshALRank() {
   S.al.minLabeled = d.min_labeled || S.al.minLabeled;
   S.al.strategy = d.strategy || S.al.strategy;
   S.al.seed = (d.seed === 0 || d.seed) ? d.seed : S.al.seed;
+  S.al.pending = !!d.pending;
   S.al.orderKeys = [];
   S.al.scores = {};
   if (d.available && Array.isArray(d.order)) {
@@ -6951,10 +6964,63 @@ async function refreshALRank() {
     S.al.streak = d.stop_suggestion.streak || 0;
     S.al.suggestStop = !!d.stop_suggestion.suggest;
   }
+}
+let alWaitVersion = 0;
+let alRankWaiter = null;
+let alRankWaiting = null;
+function stopALRankWait() {
+  /* 不等了（换了任务、换回导入顺序，或者已经有更新的回答）：在等的那个请求取消了，
+     回来了也不要，指示也撤掉。浏览器对一个站点同时只开几个连接，等着的请求多了会
+     挤掉别的请求。 */
+  alWaitVersion++;
+  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+  if (alRankWaiting) { alRankWaiting.abort(); alRankWaiting = null; }
+}
+function decisionsNow() {
+  return new Map(Object.entries(S.decisions).map(([key,value])=>[key,value.decision]));
+}
+async function watchALRank(rankTicket, decisionsAtRank) {
+  /* 最新的那一版排序还在后台算：页面先按上一次的顺序（第一次时是导入顺序）用着，这个
+     请求在服务器上等着它，最多等 25 秒；算好了就按新顺序排。换了任务、换了排序方式，
+     或者又有一次新的重排，这次等着的结果就不要了。 */
+  const ticket = ++alWaitVersion, taskId = S.task?.task_id, screener = S.screener;
+  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+  if (alRankWaiting) alRankWaiting.abort();       // 上一个还在等的：不要了
+  alRankWaiting = new AbortController();
+  alRankWaiter = window.RFScreenReason?.ranking(true) || null;
+  let d;
+  try { d = await api(taskApi() + '/al/rank' + scrQ() + (scrQ() ? '&' : '?') + 'wait=1', {signal: alRankWaiting.signal}); }
+  catch (e) {
+    if (e && e.name === 'AbortError') return;     // 取消了的不算失败
+    if (ticket !== alWaitVersion) return;
+    if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+    if (rankTicket === alRankVersion && S.task?.task_id === taskId && S.screener === screener && S.al.mode === 'ai') {
+      S.al.pending = false;
+      if (e.status !== 401) toast(T('机器学习排序获取失败：') + e.message, 'warn');
+      S.al.rankRetryAfter = Date.now() + 30000;
+      renderALChrome();
+    }
+    return;
+  }
+  alRankWaiting = null;
+  if (ticket !== alWaitVersion) return;
+  if (rankTicket !== alRankVersion || S.task?.task_id !== taskId || S.screener !== screener || S.al.mode !== 'ai' || (window.WorkflowControls && !WorkflowControls.renderAllowed())) {
+    if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
+    return;
+  }
+  takeALRank(d, decisionsAtRank);
   renderALChrome();
-  if (S.al.mode === 'ai') await applyAIOrder();
-  if (typeof rankPending === 'function') rankPending();
-  return true;
+  /* 新顺序到了：正在看的那一篇留在画面上，不重新画它。卡片正在做“已保存”的动画时
+     不动它：保存后的那一步会按新顺序取下一条。 */
+  if (!$('#scrCard').classList.contains('out')) await applyAIOrder({keepCurrent:true});
+  if (ticket !== alWaitVersion) return;
+  if (S.al.pending) {
+    /* 算的这一版已经不是最新的了（算的时候数据又变了）：接着等更新的那一版 */
+    const again = decisionsNow();
+    setTimeout(() => { if (ticket === alWaitVersion) watchALRank(rankTicket, again); }, 300);
+    return;
+  }
+  if (alRankWaiter) { alRankWaiter(); alRankWaiter = null; }
 }
 function recordALDecision(key, decision) {
   if (S.al.rankedDecisions.get(key) === decision) S.al.pendingKeys.delete(key);
@@ -6970,9 +7036,17 @@ async function advanceALQueue() {
   renderALChrome();
   await applyAIOrder();
 }
-async function applyAIOrder() {
+async function applyAIOrder({keepCurrent = false} = {}) {
   if (S.al.mode !== 'ai' || (window.WorkflowControls && !WorkflowControls.renderAllowed())) return;
   const base = S.articlesBase || [];
+  const current = S.articles[S.scrIdx];
+  /* keepCurrent：新的顺序是后台算好了才到的。到的时候画面上那一篇（正在看的、还没判定的，
+     或者正在改判的）留在画面上、不重新画——重新画会冲掉刚选的排除理由和正写着的笔记。
+     还没判定的那一篇排到队首：判了它之后，接着就是新顺序里排在最前面的那篇。 */
+  const shown = keepCurrent ? (S.screenEditingKey || (current && !S.decisions[current.zotero_key] ? current.zotero_key : null)) : null;
+  const shownArticle = shown ? S.articles.find(article => article.zotero_key === shown) : null;
+  const skipped = S.screenSkippedKeys || new Set();
+  const kept = shownArticle && !S.decisions[shown] && !skipped.has(shown) ? shownArticle : null;
   const done = base.filter(a => S.decisions[a.zotero_key]);
   const pending = new Map(base.filter(a => !S.decisions[a.zotero_key]).map(a => [a.zotero_key, a]));
   const ranked = [];
@@ -6982,10 +7056,17 @@ async function applyAIOrder() {
   const ordered = ranked.concat([...pending.values()]);
   // Keep the ordering backend's skip overlay after applying the current model rank.
   // Preserve the server's relative skip order, including records reopened by Undo.
-  const skipped = S.screenSkippedKeys || new Set();
-  S.articles = done.concat(ordered.filter(article => !skipped.has(article.zotero_key)),
+  S.articles = done.concat(
+    kept ? [kept] : [],
+    ordered.filter(article => !skipped.has(article.zotero_key) && article.zotero_key !== shown),
     base.filter(article => skipped.has(article.zotero_key) && !S.decisions[article.zotero_key]));
-  S.scrIdx = S.screenEditingKey ? S.articles.findIndex(a => a.zotero_key === S.screenEditingKey) : nextUndecided();
+  S.scrIdx = shown ? S.articles.findIndex(a => a.zotero_key === shown)
+    : S.screenEditingKey ? S.articles.findIndex(a => a.zotero_key === S.screenEditingKey)
+    : nextUndecided();
+  if (shown && S.scrIdx >= 0) {
+    $('#scrPos').textContent = '#' + (S.scrIdx + 1) + ' / ' + S.articles.length;
+    return;
+  }
   await renderScreen();
 }
 function alStrategyLabel(strategy) {
@@ -7003,7 +7084,9 @@ function renderALChrome() {
     badge.style.display = '';
     badge.textContent = cluster ? T('al.strategy.cluster') : T('已训练于 {0} 条标签', S.al.nLabeled);
   } else badge.style.display = 'none';
-  $('#alHint').textContent = ai && !cluster && !S.al.available
+  /* 最新的排序还在后台算的时候这里什么都不写：那时候不是「标签不足」，卡片上方
+     那条「排序更新中…」（等排序的请求挂着的时候一直在）已经说明了。 */
+  $('#alHint').textContent = ai && !cluster && !S.al.available && !S.al.pending
     ? T('可用标签不足（{0} / 最少 {1}），暂按导入顺序展示', S.al.currentLabels, S.al.minLabeled)
     : '';
   const showStop = ai && S.al.suggestStop && S.al.dismissStreak !== S.al.streak;
@@ -7031,7 +7114,9 @@ async function setALMode(mode) {
       if (S.al.strategy === 'cluster') {
         if (S.al.available) toast(T('al.cluster.enabled'), 'inc');
       } else {
+        /* 最新的排序还在后台算的时候别说成「标签不足」：那时候只是还没有算好的顺序。 */
         toast(T(S.al.available ? '机器学习排序已开启：按设定间隔更新排序'
+          : S.al.pending ? '排序更新中…'
           : '已选择机器学习排序，当前标签不足，暂按导入顺序'), 'inc');
       }
     }
@@ -7054,6 +7139,7 @@ async function setALMode(mode) {
       await refreshALRank();
     }
   } else {
+    S.al.pending = false; stopALRankWait();
     S.articles = S.articlesBase ? S.articlesBase.slice() : S.articles;
     S.scrIdx = S.screenEditingKey ? S.articles.findIndex(a => a.zotero_key === S.screenEditingKey) : nextUndecided();
     renderALChrome();
@@ -7252,7 +7338,8 @@ async function renderScreen() {
   try {
     const item = await WorkflowControls.item('screen', itemKey);
     if (!item || screenLoadTicket !== screenRenderVersion || renderTask !== S.taskVersion || renderScreener !== S.screener || S.articles[S.scrIdx]?.zotero_key !== itemKey || !WorkflowControls.renderAllowed()) return;
-    r = {...r, ...item.article}; S.articles[i] = r;
+      /* 按现在的位置放回去：等这一篇的这段时间里，队列可能已经按后台算好的新顺序重排过 */
+      r = {...r, ...item.article}; S.articles[S.scrIdx] = r;
     if (item.saved) {
       const previous = S.decisions[itemKey];
       const same = previous && previous.decision === item.saved.decision &&
@@ -7346,7 +7433,7 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
     if (!keepRank) {
       S.al.available = false; S.al.orderKeys = []; S.al.scores = {};
       S.al.pendingKeys.clear(); S.al.rankedDecisions.clear();
-      S.al.rankRetryAfter = 0;
+      S.al.rankRetryAfter = 0; S.al.pending = false; stopALRankWait();
     }
     S.decisions = {};
     for (const r of dd.decisions) S.decisions[r.zotero_key] = { ...r, reason: r.exclusion_reason };
@@ -7453,7 +7540,8 @@ async function screenDecide(decision) {
     window.RFDailyNudge?.refreshStatus();
     WorkflowControls.markDecisionClean('screen');
     window.PilotScreening?.decisionSaved();
-    WorkflowControls.updateProgress('screen').catch(WorkflowControls.error);
+    /* 保存后先取下一条、再刷新队列：两个请求在服务器上用同一把任务锁，刷新排在前面时
+       下一条要等整条队列刷新完（队列越长等得越久）。刷新放到下一篇显示出来之后再发。 */
     S.screenEditingKey = null;
     /* 保存反馈（F03）：toast 标明题名片段与理由，并延长停留时间，
        使“保存了哪条”在连续筛选时可被感知。理由按「预设词表 / 自由文本」
@@ -7480,7 +7568,11 @@ async function screenDecide(decision) {
       $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
       $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
       } catch (error) { if (animation === screenAnimationVersion) { WorkflowControls.error(error); await renderScreen(); } }
-      finally { if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out'); }
+      finally {
+        if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out');
+        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明） */
+        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener) WorkflowControls.updateProgress('screen').catch(WorkflowControls.error);
+      }
     }, 220);
   } catch (e) {
     if (ticket === screenRequestVersion && S.task?.task_id === taskId && !window.PilotScreening?.intercept(e)) WorkflowControls.error(e);
@@ -8185,7 +8277,6 @@ async function fullDecide(decision) {
       criterion: criterion ? {...criterion, text: criterion.text ?? (S.ftDecisionRows?.[cur.zotero_key]?.criterion?.clause_id === criterion.clause_id ? S.ftDecisionRows[cur.zotero_key].criterion.text : reason)} : null};
     window.RFCriteriaPanel?.saved('fulltext', cur.zotero_key);
     WorkflowControls.markDecisionClean('fulltext');
-    WorkflowControls.updateProgress('fulltext').catch(WorkflowControls.error);
     S.ftUndoSaved = null;
     /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
        并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
@@ -8196,9 +8287,12 @@ async function fullDecide(decision) {
       option.value === reason && !option.hasAttribute('data-library'));
     const reasonText = reasonPresetFt ? T(reason) : reason;
     toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
-    const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
-    if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
-    else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+    /* 和初筛一样：先显示下一篇，再刷新队列（两个请求在服务器上用同一把任务锁） */
+    try {
+      const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
+      if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
+      else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+    } finally { WorkflowControls.updateProgress('fulltext').catch(WorkflowControls.error); }
     const s2 = d.progress;
     $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
     $('#capFull').textContent = fulltextCaption(s2);
