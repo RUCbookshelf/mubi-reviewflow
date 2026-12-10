@@ -1187,49 +1187,53 @@ class KeyedSnapshotDomainTests(KeyedVoteLedgerTestBase):
             corrupt_rows=[
                 ("UPDATE decisions SET notes=? WHERE zotero_key='UX1'",
                  (raw,))])
-        probe = self._kv_open_borrowed(db)
-        try:
-            self._kv_reset_probe(probe)
-            snap = self.ledger.vote_snapshot_keys_on(probe, STAGE1,
-                                                     ("A1", "B1"))
-            self._kv_snapshot_domain_assert(
-                snap, expected_rows={"A1", "B1"}, expected_absent=set(),
-                expected_issues=set())
-            self.assertNotIn("UX1", snap.rows, TAG_KEYED_DOMAIN)
-            self.assertNotIn("UX1", snap.absent_keys, TAG_KEYED_DOMAIN)
-            self.assertNotIn("UX1", snap.issues, TAG_KEYED_DOMAIN)
-            # 语句面：窗口内仅 SELECT（无 txn/DML/DDL/设置性 PRAGMA）。
-            buckets = _kv_classify_statements(
-                probe.statements[probe.statement_offset:])
-            self.assertEqual(buckets["txn"], [], TAG_CONTRACT)
-            self.assertEqual(buckets["dml"], [], TAG_CONTRACT)
-            self.assertEqual(buckets["ddl"], [], TAG_CONTRACT)
-            self.assertEqual(buckets["other_pragma"], [], TAG_CONTRACT)
-            self.assertEqual(buckets["other"], [], TAG_CONTRACT)
-            for statement in probe.statements[probe.statement_offset:]:
-                self.assertNotIn(
-                    "UX1", statement,
-                    TAG_KEYED_DOMAIN + ": 未请求键不得出现在任何语句中")
-            # cursor 面：票表读取全部绑定请求域键、完整物化。开关开启时全部
-            # 请求键由一条语句取回（开关关闭时回到逐键读，见本用例后半段）。
-            window = probe.cursors[probe.cursor_offset:]
-            count, violations = _kv_decisions_reads_bounded(window,
-                                                            ("A1", "B1"))
-            self.assertEqual(violations, [],
-                             TAG_KEYED_DOMAIN + ": 未按键窄读: %r"
-                             % (violations,))
-            self.assertEqual(count, 1,
-                             TAG_KEYED_DOMAIN + ": 全部请求键一条语句取回")
-            for cursor in window:
-                self.assertTrue(
-                    cursor.fetchall_called or cursor.saw_empty
-                    or cursor.fetchone_called,
-                    TAG_CONTRACT + ": cursor 必须完整物化")
-                if "d.zotero_key" in cursor.sql:
-                    self.assertTrue(cursor.closed,
-                                    TAG_CONTRACT + ": 按键 cursor 必须确定关闭")
-        finally:
-            probe.close()
+        # 开关开启：全部请求键由一条语句取回。这里显式把开关打开——用
+        # REVIEWFLOW_FAST_PATHS=off 把全部开关关着跑测试时，两条路径照样都测到
+        # （开关关闭见本用例后半段）。
+        with mock.patch.object(
+                runtime_switches, "VOTES_IN_ONE_STATEMENT", True):
+            probe = self._kv_open_borrowed(db)
+            try:
+                self._kv_reset_probe(probe)
+                snap = self.ledger.vote_snapshot_keys_on(probe, STAGE1,
+                                                         ("A1", "B1"))
+                self._kv_snapshot_domain_assert(
+                    snap, expected_rows={"A1", "B1"}, expected_absent=set(),
+                    expected_issues=set())
+                self.assertNotIn("UX1", snap.rows, TAG_KEYED_DOMAIN)
+                self.assertNotIn("UX1", snap.absent_keys, TAG_KEYED_DOMAIN)
+                self.assertNotIn("UX1", snap.issues, TAG_KEYED_DOMAIN)
+                # 语句面：窗口内仅 SELECT（无 txn/DML/DDL/设置性 PRAGMA）。
+                buckets = _kv_classify_statements(
+                    probe.statements[probe.statement_offset:])
+                self.assertEqual(buckets["txn"], [], TAG_CONTRACT)
+                self.assertEqual(buckets["dml"], [], TAG_CONTRACT)
+                self.assertEqual(buckets["ddl"], [], TAG_CONTRACT)
+                self.assertEqual(buckets["other_pragma"], [], TAG_CONTRACT)
+                self.assertEqual(buckets["other"], [], TAG_CONTRACT)
+                for statement in probe.statements[probe.statement_offset:]:
+                    self.assertNotIn(
+                        "UX1", statement,
+                        TAG_KEYED_DOMAIN + ": 未请求键不得出现在任何语句中")
+                # cursor 面：票表读取全部绑定请求域键、完整物化。
+                window = probe.cursors[probe.cursor_offset:]
+                count, violations = _kv_decisions_reads_bounded(window,
+                                                                ("A1", "B1"))
+                self.assertEqual(violations, [],
+                                 TAG_KEYED_DOMAIN + ": 未按键窄读: %r"
+                                 % (violations,))
+                self.assertEqual(count, 1,
+                                 TAG_KEYED_DOMAIN + ": 全部请求键一条语句取回")
+                for cursor in window:
+                    self.assertTrue(
+                        cursor.fetchall_called or cursor.saw_empty
+                        or cursor.fetchone_called,
+                        TAG_CONTRACT + ": cursor 必须完整物化")
+                    if "d.zotero_key" in cursor.sql:
+                        self.assertTrue(cursor.closed,
+                                        TAG_CONTRACT + ": 按键 cursor 必须确定关闭")
+            finally:
+                probe.close()
         # 开关关闭：同一请求回到逐键读——结果相同，票表读取次数==请求键数。
         with mock.patch.object(
                 runtime_switches, "VOTES_IN_ONE_STATEMENT", False):
