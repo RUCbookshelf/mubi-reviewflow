@@ -7498,7 +7498,8 @@ async function skipFormalScreening(stage) {
 /* 保存后刷新队列（「范围：已完成 x / y」那一行）失败了：30 秒内再保存不刷新——连续判定时
    不至于一条一个失败请求，和排序失败时的做法一样。各「阶段 + 任务 + 筛选员」各记各的，
    换了一个任务或一位筛选员不受上一个的牵连。到点了页面还停在这个任务的这个阶段，就补刷
-   一次，不让那一行一直停在旧数字上；补刷再失败就不再自动补，等下一次保存。 */
+   一次，不让那一行一直停在旧数字上；补刷再失败也不再自动补：从那次失败起 30 秒内的保存
+   照旧不刷新，之后要到下一次保存才再刷新。 */
 const queueRefreshHeld = new Map();
 function refreshQueueAfterSave(stage) {
   const taskId = S.task?.task_id, screener = S.screener, key = JSON.stringify([stage, taskId, screener]);
