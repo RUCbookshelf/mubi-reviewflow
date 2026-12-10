@@ -12616,7 +12616,7 @@
     },
     "/api/tasks/{task_id}/al/rank": {
       "get": {
-        "description": "对当前筛选员的待筛队列做主动学习重排（复用 coscreen.al 全套实现）。\n\n``strategy=\"cluster\"``（2.1.5 W6）走独立的近邻聚类分支：**不要求模型\n配置**、不训练、不查模型预设，标签再少也 ``available=True``；返回载荷\n键集与模型分支一致，只是 ``score`` 为 ``null``（聚类不产生“纳入概率”，\n不臆造分数）且 ``order`` 为聚类顺序。\n\n排序在后台算（开关 ``RANKING_IN_BACKGROUND``）时：最新的那一版还没有就\n让后台去算。``wait=1``（默认）等着它，最多 25 秒；``wait=0`` 一律立即返回。\n没等到时返回的是上一次算好的顺序（第一次时是一份空的，``available`` 是\n假的），回答里 ``pending`` 是真的。主题聚类行数多的时候先给前面的那一段\n（``complete`` 是假的：走到的前面按聚类排，其余按导入顺序排在后面），后台\n接着把它走完；带 ``wait`` 的请求等到整个顺序，一次等不到就带着已经走到的那\n一段回来。",
+        "description": "对当前筛选员的待筛队列做主动学习重排（复用 coscreen.al 全套实现）。\n\n``strategy=\"cluster\"``（2.1.5 W6）走独立的近邻聚类分支：**不要求模型\n配置**、不训练、不查模型预设，标签再少也 ``available=True``；返回载荷\n键集与模型分支一致，只是 ``score`` 为 ``null``（聚类不产生“纳入概率”，\n不臆造分数）且 ``order`` 为聚类顺序。\n\n排序在后台算（开关 ``RANKING_IN_BACKGROUND``）时：最新的那一版还没有就\n让后台去算。``wait=1``（默认）等着它，最多等 25 秒；``wait=0`` 一律立即返回。\n没等到时返回的是上一次算好的顺序（第一次时是一份空的，``available`` 是\n假的），``pending`` 是真的，``sequence`` 是这一份的编号。主题聚类行数多的\n时候先给前面的那一段（``complete`` 是假的），后台接着把它走完。带 ``wait``\n的请求带着页面上那一份的编号来（``seen``）：后台又给出一份就先带着它回来，\n页面接着等；不带 ``seen`` 的等到整个顺序。任务开始被删除时，等着的请求马上\n结束：它算一个在途的读请求，不结束的话删除要等它。",
         "operationId": "al_rank_api_tasks__task_id__al_rank_get",
         "parameters": [
           {
@@ -12652,6 +12652,22 @@
               "default": 1,
               "title": "Wait",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "seen",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seen"
             }
           },
           {

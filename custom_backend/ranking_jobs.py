@@ -14,7 +14,8 @@
   其余的错（一时的事：库被占着）下一次请求再试一次。
 - 页面可以稍后再来问（接口上带 ``wait=1``）：那个请求挂在那里等，算完就返回。
   主题聚类行数多的时候先给前面的那一段、再把整个顺序走完（走不完的分几次走）：
-  只给了一段而后台还在走，算是还没好；等到整个顺序为止。
+  只给了一段而后台还在走，算是还没好；这一段页面还没有，所以等着的请求先带着它
+  回来，页面接着等，直到整个顺序。
 
 算好的一版同时写进任务目录里的 ``al_rank_{slug}.json``：后端重启后上一次的顺序
 还在，页面一打开就能按它显示。那份文件只认「对得上」的一版，对不上就当没有；
@@ -80,10 +81,17 @@ def stand_aside(folder: os.PathLike | str, timeout: float) -> bool:
         time.sleep(0.01)
 
 
-def resume(folder: os.PathLike | str) -> None:
-    """任务目录又可以用了（没删成，或者之后从回收站恢复了）。"""
+def resume(folder: os.PathLike | str, jobs: RankingJobs | None = None) -> None:
+    """任务目录又可以用了（没删成，或者之后从回收站恢复）。
+
+    目录已经不在了（删除成了、彻底删除了）：给这个任务记的排序结果都不要了
+    （``jobs`` 给了的话，见 :meth:`RankingJobs.forget_folder`）。
+    """
+    key = _folder_key(folder)
     with _REGISTRY_LOCK:
-        _ASIDE.discard(_folder_key(folder))
+        _ASIDE.discard(key)
+    if jobs is not None and not os.path.isdir(folder):
+        jobs.forget_folder(key)
 
 
 def _again(error: HTTPException) -> HTTPException:
@@ -118,6 +126,7 @@ class _State:
     queued: bool = False                    # 已经排给后台
     running: bool = False                   # 后台正在算
     written: str | None = None                 # 最近写进文件的是哪一版
+    published: int = 0                         # 后台一共给出了几份（整个的，或者前面的那一段）
 
 
 def _final(error: BaseException) -> bool:
@@ -133,6 +142,7 @@ class RankingJobs:
         self._states: OrderedDict[Hashable, _State] = OrderedDict()
         self._queue: queue.SimpleQueue = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
+        self._active = 0                       # 后台此刻正在算几回（线程只有一条，所以是 0 或 1）
 
     # ------------------------------------------------------------------
     # 请求这一侧
@@ -151,6 +161,16 @@ class RankingJobs:
         给出的接口错误（:class:`~fastapi.HTTPException`）每一次都是新做的一个，
         抛它就是了。
         """
+        return self.ask_noted(key, wanted, compute, store)[:3]
+
+    def ask_noted(self, key: Hashable, wanted: str, compute: Compute,
+                  store: Path | None = None) -> tuple[dict | None, BaseException | None, bool, int]:
+        """和 :meth:`ask` 一样，最后多给一项：到这份回答为止，后台一共给出过几份。
+
+        等着的请求把这一项带回去给页面；页面下一次等着的时候再带着它来
+        （:meth:`ready` 的 ``seen``）：后台又给出了一份页面还没有的，等着的请求就先把
+        新的一份带回去，再接着等。
+        """
         with self._lock:
             state = self._states.get(key)
             if state is None:
@@ -167,30 +187,37 @@ class RankingJobs:
             state.wanted, state.store = wanted, store
             if state.failed == wanted:
                 if _final(state.error):     # type: ignore[arg-type]
-                    return state.remembered, _again(state.error), True    # type: ignore[arg-type]
+                    return state.remembered, _again(state.error), True, state.published    # type: ignore[arg-type]
                 if state.reported < state.failures:
                     state.reported = state.failures    # 这个错是这一回请求等到的：照原样给
                     error = (state.error if not isinstance(state.error, HTTPException)
                              else _again(state.error))
-                    return state.remembered, error, True
+                    return state.remembered, error, True, state.published
                 state.failed, state.error = None, None   # 上一回已经给过了：这一次再试
                 self._enqueue(state, key)
-                return state.remembered, None, False
+                return self._waiting(state)
             if state.version == wanted:
                 if state.whole:
-                    return state.remembered, None, True
+                    return state.remembered, None, True, state.published
                 if state.queued or state.running:
-                    return state.remembered, None, False     # 只走到了前面一段，后台在补全
+                    return self._waiting(state)          # 只走到了前面一段，后台在补全
                 # 补全中断了（后端重启过）：从头把它走完，先把手里这一段给出去
                 self._enqueue(state, key)
-                return state.remembered, None, False
+                return self._waiting(state)
             self._enqueue(state, key)
-            return state.remembered, None, False
+            return self._waiting(state)
 
-    def ready(self, key: Hashable, wanted: str) -> bool:
+    @staticmethod
+    def _waiting(state: _State) -> tuple[dict | None, BaseException | None, bool, int]:
+        """「要等」的回答：手里有的先给出去，连同后台到这一刻给出过几份（见 :meth:`ask_noted`）。"""
+        return state.remembered, None, False, state.published
+
+    def ready(self, key: Hashable, wanted: str, seen: int | None = None) -> bool:
         """``wanted`` 这一版还用不用等（返回真的表示不用再等了，再问一次 :meth:`ask`）。
 
         主题聚类会先给前面的那一段、再给整个顺序：只给了一段而后台还在走，不算完。
+        ``seen`` 是页面手上那一份的编号（:meth:`ask_noted` 给的）：后台又给出了一份，
+        等着的请求就可以先带着新的一份回来；不给 ``seen`` 的请求等到整个顺序。
         后台已经不在为它忙着的时候也不用等：后面又来了新的请求、要的已经是别的版本，
         或者这一回什么都没算出来（任务目录要挪走了）——再等也不会有新东西，重新问
         一次，该排再排。
@@ -203,17 +230,34 @@ class RankingJobs:
                 return True
             if not (state.queued or state.running):
                 return True
+            if seen is not None and state.published != seen:
+                return True        # 后台又给出了一份页面还没有的：先给页面
             return state.version == wanted and state.whole
 
     def idle(self) -> bool:
-        """后台手上没有要算的。"""
+        """后台手上没有要算的。
+
+        正在算的那一回也算上，哪怕它的记录已经删掉了（任务删掉了）：线程只有一条，
+        它忙着的时候别的请求照样要等。
+        """
         with self._lock:
-            return not any(state.queued or state.running for state in self._states.values())
+            return not self._active and not any(state.queued for state in self._states.values())
 
     def forget(self) -> None:
         """全忘掉（测试用）。"""
         with self._lock:
             self._states.clear()
+
+    def forget_folder(self, folder: str) -> None:
+        """这个任务目录删掉了：给它记的都不要了（``folder`` 是 :func:`_folder_key` 算出来的样子）。
+
+        之后从回收站把目录放回来，排序从头来。后台手上还没算完的那一回照旧收尾，
+        它写文件之前会先看目录在不在。
+        """
+        with self._lock:
+            for key in [key for key, state in self._states.items()
+                        if state.store is not None and _folder_key(state.store.parent) == folder]:
+                del self._states[key]
 
     # ------------------------------------------------------------------
     # 后台这一侧
@@ -246,39 +290,44 @@ class RankingJobs:
                     if state is None:
                         continue
                     state.queued, state.running = False, True
+                    self._active += 1
                     compute, requested = state.compute, state.wanted
-                error: BaseException | None = None
-                counted: str | None = None
-                part: dict | None = None
-                more = None
                 try:
-                    if compute is not None:
-                        counted, part, *rest = compute(
-                            lambda version, part: self._publish(state, version, part))
-                        more = rest[0] if rest else None
-                        if part is not None:
-                            # 那一部分是 None：这一回什么都没算出来（任务目录要挪走了），
-                            # 手里有的照旧留着，也不算出错
-                            self._publish(state, counted, part)
-                except BaseException as exc:  # noqa: BLE001 - 记下来，请求那边照原样再抛
-                    error = exc
-                with self._lock:
-                    settled = counted if error is None else requested   # 这一回算出来的（或者算错的）是哪一版
-                    if error is not None:
-                        state.error, state.failed = error, settled
-                        state.failures += 1
-                    state.running = False
-                    if (more is not None and error is None
-                            and settled is not None and state.wanted == settled):
-                        # 这一版还没算完：排到队尾接着算，别的请求先来
-                        state.compute = more
-                        state.queued = True
-                        self._queue.put(key)
-                    # 算的时候数据又变了（想要的那一版不是这一回的）：接着算。哪一版说不准
-                    # （算出来是 None）的不接着算：说不准要到哪一版为止，等下一次请求来要。
-                    elif settled is not None and state.wanted != settled and not state.queued:
-                        state.queued = True
-                        self._queue.put(key)
+                    error: BaseException | None = None
+                    counted: str | None = None
+                    part: dict | None = None
+                    more = None
+                    try:
+                        if compute is not None:
+                            counted, part, *rest = compute(
+                                lambda version, part: self._publish(state, version, part))
+                            more = rest[0] if rest else None
+                            if part is not None:
+                                # 那一部分是 None：这一回什么都没算出来（任务目录要挪走了），
+                                # 手里有的照旧留着，也不算出错
+                                self._publish(state, counted, part)
+                    except BaseException as exc:  # noqa: BLE001 - 记下来，请求那边照原样再抛
+                        error = exc
+                    with self._lock:
+                        settled = counted if error is None else requested   # 这一回算出来的（或者算错的）是哪一版
+                        if error is not None:
+                            state.error, state.failed = error, settled
+                            state.failures += 1
+                        state.running = False
+                        if (more is not None and error is None
+                                and settled is not None and state.wanted == settled):
+                            # 这一版还没算完：排到队尾接着算，别的请求先来
+                            state.compute = more
+                            state.queued = True
+                            self._queue.put(key)
+                        # 算的时候数据又变了（想要的那一版不是这一回的）：接着算。哪一版说不准
+                        # （算出来是 None）的不接着算：说不准要到哪一版为止，等下一次请求来要。
+                        elif settled is not None and state.wanted != settled and not state.queued:
+                            state.queued = True
+                            self._queue.put(key)
+                finally:
+                    with self._lock:
+                        self._active -= 1
             except BaseException:  # noqa: BLE001 - 后台线程不能死
                 logger.exception("ranking job crashed")
                 with self._lock:
@@ -293,6 +342,7 @@ class RankingJobs:
             state.remembered, state.version, state.error, state.whole = part, version, None, whole
             # 算成了一版：之前记下的「哪一版算错了」不再给任何人（再要那一版就重新算）
             state.failed = None
+            state.published += 1
             first = whole and version != state.written
             if first:
                 state.written = version

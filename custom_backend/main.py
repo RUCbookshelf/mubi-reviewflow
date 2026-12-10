@@ -6296,7 +6296,7 @@ def _ranking_files_stand_aside(info: tasks_mod.TaskInfo) -> None:
 
 
 def _ranking_files_resume(info: tasks_mod.TaskInfo) -> None:
-    """任务目录又可以用了（没删成，或者之后从回收站恢复）。"""
+    """任务目录又可以用了（没删成，或者之后从回收站恢复）；删掉了的话，给它记的排序结果都不要了。"""
     if runtime_switches.RANKING_FROM_KEPT_WORDS:
         from coscreen.al import kept_words
 
@@ -6304,7 +6304,7 @@ def _ranking_files_resume(info: tasks_mod.TaskInfo) -> None:
     if runtime_switches.RANKING_IN_BACKGROUND:
         from custom_backend.ranking_jobs import resume
 
-        resume(info.dir)
+        resume(info.dir, ranking_jobs)
 
 
 def _al_profile_of(info: tasks_mod.TaskInfo, screener_name: str, settings: dict) -> str | None:
@@ -6599,9 +6599,8 @@ def _al_rank_answer(task_id: str, screener: str | None, user: dict) -> tuple[dic
     """开关开着时的做法：立即给记住的那一版，不是最新的就让后台去算。
 
     回答里 ``pending`` 是真的表示这一版还在算：给的是上一次的顺序（第一次时是一份
-    空的，页面照导入顺序显示），主题聚类只算出了前面一段的时候也是。另外给出这是哪个
-    「任务 + 筛选员」、在等的是哪一版，请求要等的话拿它们去问 ``ranking_jobs.ready``。
-    说不准是哪一版数据的请求不排给后台，就在这个请求里现算。
+    空的），主题聚类只算出了前面一段时也是；``sequence`` 是这一份的编号，页面下一次
+    等着时带着它来。说不准是哪一版数据的请求不排给后台，就在这个请求里现算。
     """
     info = _task_or_404(task_id)
     screener_name = _al_actor(screener, user)
@@ -6621,23 +6620,24 @@ def _al_rank_answer(task_id: str, screener: str | None, user: dict) -> tuple[dic
         part = _al_rank_here(info, db, screener_name, settings)
         return _al_rank_payload(db, settings, part), None, None
     key = (info.task_id, screener_name)
-    remembered, error, fresh = ranking_jobs.ask(
+    remembered, error, fresh, sequence = ranking_jobs.ask_noted(
         key, version, lambda publish: _al_rank_compute(task_id, screener, user, publish),
         store=info.dir / f"al_rank_{tasks_mod.slugify_screener(screener_name)}.json")
-    if error is not None:
-        raise error
-    if remembered is None:
+    if error is not None: raise error
+    if remembered is None:      # 第一次：什么都没有，页面照导入顺序显示
         payload = _al_rank_payload(db, settings, {
             "available": False, "reason": "pending", "n_labeled": n_labeled,
             "strategy": settings["strategy"], "seed": int(settings["seed"]), "order": [],
         }, pending=True)
     else:
         payload = _al_rank_payload(db, settings, remembered, pending=not fresh)
+    if payload.get("pending"):
+        payload["sequence"] = sequence      # 页面下一次等着的时候带着它来
     return payload, key, version if payload.get("pending") else None
 
 
 @app.get("/api/tasks/{task_id}/al/rank")
-async def al_rank(task_id: str, screener: str | None = None, wait: int = 1,
+async def al_rank(task_id: str, screener: str | None = None, wait: int = 1, seen: int | None = None,
                   user: dict = Depends(require_user)) -> dict:
     """对当前筛选员的待筛队列做主动学习重排（复用 coscreen.al 全套实现）。
 
@@ -6647,13 +6647,13 @@ async def al_rank(task_id: str, screener: str | None = None, wait: int = 1,
     不臆造分数）且 ``order`` 为聚类顺序。
 
     排序在后台算（开关 ``RANKING_IN_BACKGROUND``）时：最新的那一版还没有就
-    让后台去算。``wait=1``（默认）等着它，最多 25 秒；``wait=0`` 一律立即返回。
+    让后台去算。``wait=1``（默认）等着它，最多等 25 秒；``wait=0`` 一律立即返回。
     没等到时返回的是上一次算好的顺序（第一次时是一份空的，``available`` 是
-    假的），回答里 ``pending`` 是真的。主题聚类行数多的时候先给前面的那一段
-    （``complete`` 是假的：走到的前面按聚类排，其余按导入顺序排在后面），后台
-    接着把它走完；带 ``wait`` 的请求等到整个顺序，一次等不到就带着已经走到的那
-    一段回来。任务开始被删除时，等着的请求马上结束：它算一个在途的读请求，不结束
-    的话删除要等它。
+    假的），``pending`` 是真的，``sequence`` 是这一份的编号。主题聚类行数多的
+    时候先给前面的那一段（``complete`` 是假的），后台接着把它走完。带 ``wait``
+    的请求带着页面上那一份的编号来（``seen``）：后台又给出一份就先带着它回来，
+    页面接着等；不带 ``seen`` 的等到整个顺序。任务开始被删除时，等着的请求马上
+    结束：它算一个在途的读请求，不结束的话删除要等它。
     """
     if not runtime_switches.RANKING_IN_BACKGROUND:
         return await run_in_threadpool(_al_rank_now, task_id, screener, user)
@@ -6661,7 +6661,7 @@ async def al_rank(task_id: str, screener: str | None = None, wait: int = 1,
     if wait and payload.get("pending") and key is not None:
         deadline = time.monotonic() + _AL_RANK_WAIT_SECONDS
         while time.monotonic() < deadline:
-            if ranking_jobs.ready(key, wanted) or TaskLockMiddleware.deleting(key[0]):
+            if ranking_jobs.ready(key, wanted, seen) or TaskLockMiddleware.deleting(key[0]):
                 break
             await asyncio.sleep(0.1)
         if not TaskLockMiddleware.deleting(key[0]):    # 正在删除的任务不再去碰它的目录

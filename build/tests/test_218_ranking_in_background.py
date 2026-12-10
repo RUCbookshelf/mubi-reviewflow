@@ -15,7 +15,9 @@
   数据决定的错同样的一版不再重算，一时的错下一次请求再试；
 - 算的时候又来请求不重复排；算的时候数据变了，接着按最新的算；
 - 主题聚类行数多的时候先给前面的那一段，后台把它走完（走不完的分几次走，
-  分几次走和一遍走完的顺序一样）。
+  分几次走和一遍走完的顺序一样）；这一段一到，等着的请求先带着它回来；
+- 某一版算错之后另一版算成了，再要失败的那一版时重新算；任务删掉了，给它记的
+  排序结果不要了（从回收站放回来排序照常）。
 
 排队的规矩本身（:class:`custom_backend.ranking_jobs.RankingJobs`）另用假的「算一版」
 单独钉一遍，不经过接口。
@@ -25,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -64,7 +67,7 @@ WORDS = ("trial", "patients", "effect", "study", "learning", "teaching", "studen
          "教师", "实验", "研究", "效果", "课堂")
 PROFILES = (None, "legacy", "tuned", "svm", "cjk")
 STRATEGIES = ("max", "uncertainty", "mixed")
-NEW_IN_THE_ANSWER = ("pending", "complete")   # 老路的回答里没有这两项
+NEW_IN_THE_ANSWER = ("pending", "complete", "sequence")   # 老路的回答里没有这三项
 
 
 def _articles(size: int, seed: int = 1, first: int = 0) -> list[Article]:
@@ -582,6 +585,26 @@ class RankingInBackgroundTest(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()["detail"], "任务正在被删除，请稍后重试。")
 
+    def test_a_task_brought_back_from_the_trash_is_ranked_as_if_it_was_never_deleted(self) -> None:
+        """删除的那一刻后台还没轮到算它的排序：等轮到时任务已经不在了。之后把任务目录从
+        回收站放回来（删掉的目录可以手工找回），排序照常——不会一直回「任务不存在」。"""
+        queued = self._task("rank-jobs-queued", _articles(80))
+        blocking = self._task("rank-jobs-blocking", _articles(80))
+        folder = tasks_mod.find_task(queued, str(main_mod.DATA_DIR)).dir
+        with self._slow_ranking(0.6):
+            self._get(blocking, "wait=0")           # 后台先忙着算另一个任务
+            self.assertTrue(self._get(queued, "wait=0").json()["pending"])   # 这个任务排在其后
+            removed = self.client.delete(f"/api/tasks/{queued}", headers=self.auth)
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self._wait_until_idle()
+        moved = Path(str(main_mod.DATA_DIR)) / tasks_mod.TRASH_DIRNAME / removed.json()["trash"]
+        shutil.move(str(moved), str(folder))
+        brought_back = self._get(queued)
+        self.assertEqual(brought_back.status_code, 200, brought_back.text)
+        self.assertTrue(brought_back.json()["available"])
+        self.assertEqual(self._answer(brought_back.json()),
+                         self._answer(self._counted_in_the_request(queued)))
+
     # ---- 后台排一次 ----
 
     def test_requests_during_a_count_do_not_count_twice(self) -> None:
@@ -699,14 +722,61 @@ class RankingInBackgroundTest(unittest.TestCase):
             self.assertEqual(_keys(part)[:length], expected[:length])
             self.assertEqual(sorted(_keys(part)), sorted(expected))
 
-    def test_a_waiting_request_for_a_long_cluster_order_waits_for_the_whole_order(self) -> None:
+    def test_a_waiting_request_for_a_long_cluster_order_brings_the_front_first(self) -> None:
+        """行数多的主题聚类：等着的请求不用等到整个顺序——前面的那一段一到就带着它回来
+        （标明还在算、带着这一份的编号），页面带着编号接着等。"""
         task_id = self._task("rank-jobs-cluster-wait", _articles(200), labelled=4)
         self._settings(task_id, strategy="cluster")
-        with self._walking(20):
-            answer = self._get(task_id).json()
-        self.assertIs(answer["complete"], True)
-        self.assertNotIn("pending", answer)
-        self.assertEqual(self._answer(answer), self._answer(self._counted_in_the_request(task_id)))
+        expected = _keys(self._counted_in_the_request(task_id))
+        walking, released, asked = topic_order.Walking.go, threading.Event(), threading.Event()
+        compute = main_mod._al_rank_compute
+
+        def delayed(task, screener, user, publish):
+            asked.wait(10.0)        # 等第一个请求拿到了回答再开始算：前面那一段一定在那之后才到
+            return compute(task, screener, user, publish)
+
+        def in_steps(walking_object, matrix, steps=None, seconds=None, at_least=0):
+            result = walking(walking_object, matrix, steps=steps if steps is not None else 20)
+            if steps is None:
+                released.wait(10.0)        # 前面那一段给出去之后先停住
+            return result
+
+        def waited(query):
+            started = time.perf_counter()
+            return self._get(task_id, query).json(), time.perf_counter() - started
+
+        try:
+            with mock.patch.object(topic_order, "_DENSE_SIMILARITY_LIMIT", 50), \
+                    mock.patch.object(topic_order.Walking, "go", in_steps), \
+                    mock.patch.object(main_mod, "_al_rank_compute", delayed), \
+                    mock.patch.object(main_mod, "_AL_RANK_WAIT_SECONDS", 6.0):
+                nothing, _ = waited("wait=0")
+                self.assertEqual((nothing["pending"], nothing["available"], nothing["sequence"]),
+                                 (True, False, 0))
+                asked.set()
+                front, seconds = waited("wait=1&seen=0")
+                self.assertLess(seconds, 3.0, "前面的那一段到了，等着的请求不该等满时限才回来")
+                # 页面已经有了这一份：带着它的编号再等，后台停着没往下走，等到时限也只拿回这一份
+                again, seconds = waited("wait=1&seen=" + str(front["sequence"]))
+                self.assertGreaterEqual(seconds, 5.5)
+                self.assertEqual(_keys(again), _keys(front))
+                # 页面手上什么都没有（更旧的编号）：这一份已经在，不用等，马上给
+                at_once, seconds = waited("wait=1&seen=0")
+                self.assertLess(seconds, 3.0)
+                self.assertEqual(_keys(at_once), _keys(front))
+        finally:
+            released.set()
+        self.assertIs(front["pending"], True)
+        self.assertIs(front["complete"], False)
+        self.assertEqual(sorted(_keys(front)), sorted(expected))
+        self.assertEqual(_keys(front)[:main_mod._CLUSTER_HEAD + 1],
+                         expected[:main_mod._CLUSTER_HEAD + 1])
+        self._wait_until_idle()
+        whole = self._get(task_id).json()
+        self.assertNotIn("pending", whole)
+        self.assertNotIn("sequence", whole)
+        self.assertIs(whole["complete"], True)
+        self.assertEqual(_keys(whole), expected)
 
 
 class RankingJobsAloneTest(unittest.TestCase):
@@ -861,6 +931,54 @@ class RankingJobsAloneTest(unittest.TestCase):
         self.assertEqual((again[1].status_code, again[2]), (400, True))
         self.assertEqual(len(calls), 3)
 
+    def test_resuming_a_folder_that_is_gone_drops_what_was_remembered_for_it(self) -> None:
+        """任务目录删掉了：给它记的都不要了（之后从回收站放回来，排序从头来）。目录还在
+        （没删成）的话，记着的照旧。"""
+        whole = {"order": [{"zotero_key": "K1", "score": 0.5}], "available": True, "n_labeled": 7,
+                 "strategy": "max", "seed": 1}
+
+        def compute(publish):
+            return "v1", whole
+
+        with tempfile.TemporaryDirectory(prefix="rf_218_ranking_gone_") as parent:
+            gone, kept = Path(parent) / "gone", Path(parent) / "kept"
+            jobs = RankingJobs()
+            for folder in (gone, kept):
+                folder.mkdir()
+                jobs.ask(folder.name, "v1", compute, folder / "al_rank_someone.json")
+            self._wait_until_idle(jobs)
+            (kept / "al_rank_someone.json").unlink()      # 留着的这一份只在内存里：文件删了也还得在
+            ranking_jobs_mod.stand_aside(gone, 1.0)
+            ranking_jobs_mod.stand_aside(kept, 1.0)
+            shutil.rmtree(gone)
+            ranking_jobs_mod.resume(gone, jobs)
+            ranking_jobs_mod.resume(kept, jobs)
+            self.assertEqual(jobs.ask(gone.name, "v1", compute, gone / "al_rank_someone.json"),
+                             (None, None, False))
+            self.assertEqual(jobs.ask(kept.name, "v1", compute, kept / "al_rank_someone.json"),
+                             (whole, None, True))
+            self._wait_until_idle(jobs)
+
+    def test_the_background_is_not_idle_while_it_finishes_a_count_whose_task_is_gone(self) -> None:
+        """任务删掉了、记录也丢了：后台手上那一回还没算完。线程只有一条，这时候不算闲着。"""
+        with tempfile.TemporaryDirectory(prefix="rf_218_ranking_busy_") as folder:
+            jobs = RankingJobs()
+            counted, go_on = threading.Event(), threading.Event()
+
+            def compute(publish):
+                counted.set()
+                go_on.wait(10.0)
+                return "v1", {"order": [1]}
+
+            jobs.ask("k", "v1", compute, Path(folder) / "al_rank_someone.json")
+            self.assertTrue(counted.wait(10.0))
+            ranking_jobs_mod.stand_aside(Path(folder), 1.0)
+            jobs.forget_folder(ranking_jobs_mod._folder_key(Path(folder)))
+            self.assertFalse(jobs.idle())
+            go_on.set()
+            self._wait_until_idle(jobs)
+            self.assertTrue(jobs.idle())
+
     def test_the_front_part_does_not_count_as_the_whole_order(self) -> None:
         jobs = RankingJobs()
         counted, go_on = threading.Event(), threading.Event()
@@ -875,14 +993,15 @@ class RankingJobsAloneTest(unittest.TestCase):
 
         self.assertEqual(jobs.ask("k", "v1", compute), (None, None, False))
         self.assertTrue(counted.wait(10.0))
-        self.assertFalse(jobs.ready("k", "v1"))     # 前面那一段到了，整个顺序还没有
-        remembered, _, fresh = jobs.ask("k", "v1", compute)
-        self.assertEqual((remembered["order"], remembered["complete"], fresh), ([1, 2], False, False))
+        self.assertTrue(jobs.ready("k", "v1", 0))     # 前面那一段到了：拿着旧编号等着的请求可以先把它带回去
+        remembered, _, fresh, seen = jobs.ask_noted("k", "v1", compute)
+        self.assertEqual((remembered["order"], remembered["complete"], fresh, seen), ([1, 2], False, False, 1))
+        self.assertFalse(jobs.ready("k", "v1", seen))  # 这一段页面有了，整个顺序还没有：接着等
+        self.assertFalse(jobs.ready("k", "v1"))        # 不带编号的请求等到整个顺序
         go_on.set()
         self._wait_until_idle(jobs)
-        self.assertTrue(jobs.ready("k", "v1"))
-        remembered, _, fresh = jobs.ask("k", "v1", compute)
-        self.assertEqual((remembered["order"], fresh), ([2, 1], True))
+        self.assertTrue(jobs.ready("k", "v1", seen))
+        self.assertEqual(jobs.ask("k", "v1", compute), ({"order": [2, 1], "complete": True}, None, True))
 
     def test_a_part_that_nobody_is_completing_is_started_again_by_the_next_request(self) -> None:
         jobs = RankingJobs()
