@@ -604,8 +604,8 @@ class RememberedTeamStateTests(_TeamTask):
             self.assertEqual(self._progress("tsqb"), before)              # 表修好了：照常
 
     def test_progress_reports_a_broken_retrieval_table_instead_of_the_remembered_answer(self):
-        """进度接口读不了检索记录时照整个重算时一样报错。团队进度表不在此列：它读不了
-        检索记录时照旧只记日志、照常回答（既有做法），开关打开与关闭相同。"""
+        """进度接口读不了检索记录时照整个重算时一样报错。团队进度表（/team-progress）
+        读不了检索记录时同样报错，开关打开与关闭相同；工作区总览的团队读数读的也是它。"""
         owner_db = self.user_db["tsqowner"]
         with mock.patch.object(runtime_switches, "TEAM_STATE_REMEMBERED", True):
             # 保证这张表在，但库里没有「全文未获取」的报告：记住的结果里未获取是空的，
@@ -630,7 +630,13 @@ class RememberedTeamStateTests(_TeamTask):
                         self.assertEqual(resp.status_code, 503, (name, resp.text[:200]))
                         self.assertEqual(resp.json()["detail"]["error_code"], "storage_unavailable",
                                          name)
-                    self.assertEqual(self._team_table(), self._team_table(remembered=False))
+                    for remembered in (True, False):
+                        status, table = self._team_table(remembered=remembered)
+                        self.assertEqual(status, 503, table)               # 团队进度表同样报错
+                        self.assertEqual(table["detail"]["error_code"], "storage_unavailable")
+                    resp = self.client.get(f"/api/tasks/{self.task_id}/workspace-overview",
+                                           headers=self._auth("tsqowner"))
+                    self.assertEqual(resp.status_code, 503, resp.text[:200])  # 工作区总览读的也是它
                     for name in ("tsqowner", "tsqb"):
                         reads = self._reads(name)
                         self.assertEqual(reads["fulltext"][0], 503, reads["fulltext"])   # 复筛要读它

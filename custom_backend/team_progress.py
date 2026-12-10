@@ -780,7 +780,10 @@ def list_team_progress(
                 with closing(_readonly_connection(Path(owner_db))) as owner_conn:
                     not_retrieved = not_retrieved_keys_on(owner_conn)
             except sqlite3.Error as exc:
-                logger.warning("retrieval records unreadable for task %s: %s", task_id, exc)
+                # 读不了就是读不了（和个人进度 /progress 一样）：不把「读不到」当成
+                # 「没有」，照归档键的契约交给调用端点译成 503。
+                raise review_corrections.ArchiveUnavailable(
+                    "retrieval records unreadable: %s" % exc) from exc
         # 待裁决同名核验组同样只在属主库裁决：成员库是目录副本，没有核验行。
         # 与归档键同一做法——按属主库读一次，属主行与成员行同口径排除；读
         # 失败与归档键同契约（ArchiveUnavailable，调用端点译 503）。
