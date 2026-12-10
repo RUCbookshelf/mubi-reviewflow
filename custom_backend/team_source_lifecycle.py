@@ -81,6 +81,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from coscreen import runtime_switches
 from coscreen import team_terminal_registry
 from coscreen import team_vote_ledger
 
@@ -632,6 +633,8 @@ _MANAGEMENT_SENTINEL_KEY = "__team_management__"
 _ENUM_STAGES = ("stage1", "stage2")
 _MAX_REQUEST_ID = 128
 _HEX64 = set("0123456789abcdef")
+#: 「全员一致」至少这么多个应筛人，才算团队把这条文献定下来：一个人筛完的不算。
+UNANIMITY_NEEDS = 2
 
 
 class TeamManagementError(RuntimeError):
@@ -641,6 +644,31 @@ class TeamManagementError(RuntimeError):
         self.code = code
         self.detail = detail
         super().__init__(f"team management error: {code}: {detail}")
+
+
+def agreement_settles(required_uids) -> bool:
+    """这么多应筛人意见一致，算不算团队把这条文献定下来。
+
+    负责人一个人筛过的文献不算：后来有了别的应筛人，这条文献要进他的待筛队列
+    （投过票的人不用再投）。开关 ``UNANIMOUS_NEEDS_TWO`` 关着时一个人也算。
+    """
+    if not runtime_switches.UNANIMOUS_NEEDS_TWO:
+        return True
+    return len(set(required_uids)) >= UNANIMITY_NEEDS
+
+
+def seal_settles(record) -> bool:
+    """一份完成记录算不算「这条文献这一阶段已经定下来」。
+
+    裁决过的不变。全员一致的那份看当时有几个应筛人：只有一个的不算（旧数据里
+    会有），理由同 :func:`agreement_settles`。
+    """
+    if not runtime_switches.UNANIMOUS_NEEDS_TWO:
+        return True
+    payload = record.get("payload") if isinstance(record, Mapping) else None
+    if not isinstance(payload, Mapping) or payload.get("kind") != "unanimous":
+        return True
+    return agreement_settles(payload.get("required_uids") or ())
 
 
 def _utc_now() -> str:
@@ -848,6 +876,9 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
     2026-11-15 裁定锚）；任一 required 成员 fresh 票面缺席/分歧 → 不是
     一致，不造完成档案（C03 fail-closed）；F2 绑定不完整 → 不伪造。
     """
+    if not agreement_settles(required_uids):
+        # 只有一个人应筛时的一致不算团队把这条文献定下来：后来的应筛人还要筛它
+        return False
     if not any(entry["is_owner"] for entry in roster):
         # Before the owner's first role choice, the partial roster cannot
         # establish completion even when its current votes are unanimous.

@@ -64,6 +64,11 @@ coding/appraisal→(stage1, stage2)（链式，stage1 exclude 剪枝 stage2）�
 来源身份参与发现；本模块不打开任何 owner/accounts 连接（保留集选择与
 reserve 归 P09/P10）。
 
+一个人的一致不算把文献定下来（开关 UNANIMOUS_NEEDS_TWO，判据见
+team_source_lifecycle.seal_settles）：这样的记录——旧数据里才会有——在公共柜和
+成员库里都当作「没有这份记录」：不算见证、不剪枝、也不参与上面的冲突判定。
+逐条读和整段读（下面「少查几次」）对它的结果相同。
+
 少查几次（各有开关，见 coscreen.runtime_switches）：封存记录按「阶段 ×
 键」逐条读是常态；一次读取要查的键达到 ``_BULK_MIN_KEYS`` 时，每个阶段
 一条语句整段读出来再查表（``read_seals_on``），对这次查的键结果与逐条读
@@ -103,6 +108,7 @@ from coscreen.team_terminal_registry import (
 from custom_backend.team_source_lifecycle import (
     SourceIdentityIssue,
     resolve_source_identity,
+    seal_settles,
 )
 
 __all__ = ["KeyedPlanUnavailableError", "build_keyed_read_plan"]
@@ -349,7 +355,7 @@ def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
                     "collab_seals_unreadable",
                     detail=f"collab F1 read failed for stage={stage} "
                            f"key={key!r}: {exc}") from exc
-            if record is not None:
+            if record is not None and seal_settles(record):
                 records[(stage, key)] = record
                 if (chained and stage == "stage1"
                         and record["payload"]["final_decision"] == "exclude"):
@@ -406,7 +412,7 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
                     "collab_seals_unreadable",
                     detail=f"collab F1 read failed for stage={stage} "
                            f"key={key!r}: {exc}") from exc
-            if record is not None:
+            if record is not None and seal_settles(record):
                 records[(stage, key)] = record
                 if (chained and stage == "stage1"
                         and record["payload"]["final_decision"] == "exclude"):
@@ -465,7 +471,7 @@ def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
             if exc.reason == "not_prepared":
                 return {}, None, True
             return {}, f"holder_seals_unreadable:{exc.reason}", False
-        if record is not None:
+        if record is not None and seal_settles(record):
             found[(stage, key)] = record
     return found, None, False
 
@@ -493,7 +499,7 @@ def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
             record = (seals.get(key) if seals is not None else
                       read_seal_on(conn, task_instance_id=task_instance_id,
                                    stage=stage, item_key=key))
-            if record is not None:
+            if record is not None and seal_settles(record):
                 found[(stage, key)] = record
     except TerminalFactsUnavailable as exc:
         if exc.reason == "not_prepared":

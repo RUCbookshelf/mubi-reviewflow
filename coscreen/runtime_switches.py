@@ -1,4 +1,5 @@
-"""让保存和排序不随文献库变慢的几项改动各自的开关。
+"""让保存和排序不随文献库变慢的几项改动各自的开关（末尾两个是团队完成记录的修法，
+放在这里是为了能用同一个总开关一次退回改动之前的做法）。
 
 每个开关在模块首次导入时读一次环境变量 ``REVIEWFLOW_<名称>``，值为 ``off``
 才关闭，其余一律开启。``REVIEWFLOW_FAST_PATHS=off`` 一次关掉全部开关，每个
@@ -54,3 +55,14 @@ RANKING_IN_BACKGROUND = _switch("RANKING_IN_BACKGROUND")
 #: 排序用按文本记住的分词结果和整批运算来重排，不再每次把全部文献重新分词
 #: （coscreen.al.rank_from_counts、coscreen.al.kept_words）；结果与现算逐位相同。
 RANKING_FROM_KEPT_WORDS = _switch("RANKING_FROM_KEPT_WORDS")
+#: 团队任务的完成记录找得到：负责人的库和后来邀请的成员的库都登记进来源清单，
+#: 名单变化时先看各间库里已有的记录再补写，登记一间库之前先看它的记录会不会和
+#: 已经看得见的对不上（custom_backend.team_source_lifecycle、
+#: custom_backend.review_workflow_api、custom_backend.main）。关掉：原来的做法，
+#: 记录落在没登记的库里就找不到，名单一变已完成的文献退回待筛。
+COMPLETION_RECORDS_FINDABLE = _switch("COMPLETION_RECORDS_FINDABLE")
+#: 团队的「全员一致」至少两个人才算把一条文献定下来：应筛人只有一个时不写一致的
+#: 完成记录，这样的记录（旧数据里可能有）也不当完成见证
+#: （custom_backend.team_source_lifecycle.seal_settles、custom_backend.team_flow_commit、
+#: custom_backend.team_keyed_inputs）。关掉：一个人的一致也算定下来。
+UNANIMOUS_NEEDS_TWO = _switch("UNANIMOUS_NEEDS_TWO")

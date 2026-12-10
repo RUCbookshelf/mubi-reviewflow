@@ -398,6 +398,9 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
       信号，调用方按不 ready 处理，绝不猜活票）；
     - 返回 ``None``：全部可读 holder 均无 seal（干净负发现）。
 
+    一个人的一致记录（旧数据里才有，见 team_source_lifecycle.seal_settles）不算数：
+    它不让上游算「已定」，也不和别的记录构成「对不上」——和读取计划同一口径。
+
     单 holder F1 不可读（无表/暂时不可用）＝该 holder 无见证可采，跳过
     ——与票面路径"不可读＝缺席"的既有口径一致；该成员的缺席已由 votes
     路径 fail-closed 表达。
@@ -406,6 +409,7 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
         TerminalFactsUnavailable,
         read_seal_on,
     )
+    from custom_backend.team_source_lifecycle import seal_settles
     holders = [collab_conn]
     holders.extend(member_connections[uid]
                    for uid in sorted(member_connections)
@@ -418,7 +422,7 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
                 stage="stage1", item_key=item_key)
         except TerminalFactsUnavailable:
             continue
-        if record is None:
+        if record is None or not seal_settles(record):
             continue
         if found is None:
             found = dict(record)
@@ -442,6 +446,7 @@ def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
         TerminalFactsUnavailable,
         read_seal_on,
     )
+    from custom_backend.team_source_lifecycle import seal_settles
 
     universe: set = set()
     votes: dict = {}
@@ -544,7 +549,9 @@ def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
                                       stage=stage, item_key=key)
         except TerminalFactsUnavailable:
             final_seal = None
-        if final_seal is not None:
+        if final_seal is not None and seal_settles(final_seal):
+            # 公共柜里一个人的一致记录不算「已定」：这条文献还能再裁，不算 already_final。
+            # 真要裁决时公共柜那张旧记录会让写入被拒（typed 409），由调用方如实上报。
             blocked[key] = "already_final"
             continue
         ready[key] = {
