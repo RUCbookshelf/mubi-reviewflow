@@ -1445,6 +1445,14 @@ class BusinessRoleIn(BaseModel):
     business_role: StrictStr
 
 
+class SettledRuleIn(BaseModel):
+    """「新成员来了，哪些文献算已经定下来」的档位（属主管理门下 PUT）。
+
+    不认识的值（空串/空白/超长/别的词）由端点回 400 ``team.settled_rule.invalid``，
+    不设 Literal 让 pydantic 提前 422；非字符串/缺失仍是 422（StrictStr）。"""
+    settled_rule: StrictStr
+
+
 class CollaborationMemberScreeningIn(BaseModel):
     screening_enabled: StrictBool
 
@@ -4480,7 +4488,20 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     return {"members": members, "team": team, "legacy_registration": repair,
             "can_manage": can_manage, "owner_user_id": owner["owner_user_id"],
             "grants": grants if can_manage else [],
+            # 「新成员来了，哪些文献算已经定下来」的当前档位：团队面板上那一行用它；
+            # 这一项关着（或者不是团队任务）的时候不给，页面上就不出现这一行。
+            "settled_rule": _team_settled_rule_view(info, team),
             **roster_projection}
+
+
+def _team_settled_rule_view(info: tasks_mod.TaskInfo, team: bool) -> dict | None:
+    """团队任务当前的档位（服务器模式、这一项开着才有）；别的时候是 None。"""
+    if not team or not runtime_switches.SETTLED_RULE_SETTING:
+        return None
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    return {"settled_rule": team_lifecycle.settled_rule_of(info),
+            "default_settled_rule": team_lifecycle.DEFAULT_SETTLED_RULE,
+            "settled_rule_options": list(team_lifecycle.SETTLED_RULES)}
 
 
 @app.post("/api/tasks/{task_id}/collaboration/roles", status_code=201)
@@ -4792,6 +4813,109 @@ def collaboration_set_business_role(task_id: str, target_user_id: int,
     target = auth.get_user_by_id(target_user_id)
     return {"role": {**result,
                      "username": target["username"] if target else None}}
+
+
+#: 「新成员来了，哪些文献算已经定下来」的档位：读、改都在这一条路径上。
+_SETTLED_RULE_PATH = "/api/tasks/{task_id}/collaboration/settled-rule"
+_SERVER_ONLY_COLLABORATION_MESSAGE = "团队协作仅在服务器模式下开放。"
+
+
+def _settled_rule_view(task_id: str, user: dict) -> dict:
+    """当前是哪一档、默认是哪一档、有哪几档（服务器模式的团队任务才有这一项）。
+
+    全体参与者都能读：他们要知道自己是按哪条规矩筛的。没设过的任务回默认档。
+    """
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    if not _server_mode() or not runtime_switches.SETTLED_RULE_SETTING:
+        raise HTTPException(404, _SERVER_ONLY_COLLABORATION_MESSAGE)
+    info = _task_or_404(task_id)
+    store = _collaboration_store(info)
+    owner = collaboration_mod.get_owner(store, task_id=info.task_id)
+    if owner is None:
+        raise _legacy_owner_migration_error()
+    try:
+        collaboration_mod.list_participant_ids(
+            store, actor_user_id=user["user_id"], task_id=info.task_id)
+    except PermissionError as exc:
+        raise HTTPException(403, "当前账号不是该任务的参与者。") from exc
+    except collaboration_mod.CollaborationStoreCorruptError:
+        raise  # 全局处理器：desktop 409 修复指引 / server 503 fail-closed
+    except collaboration_mod.OwnerUnavailableError as exc:
+        raise HTTPException(503, "任务属主状态暂时无法确认，请稍后重试。") from exc
+    return {"settled_rule": team_lifecycle.settled_rule_of(info),
+            "default_settled_rule": team_lifecycle.DEFAULT_SETTLED_RULE,
+            "settled_rule_options": list(team_lifecycle.SETTLED_RULES)}
+
+
+@app.get(_SETTLED_RULE_PATH)
+def collaboration_settled_rule(task_id: str,
+                               user: dict = Depends(require_user)) -> dict:
+    """「新成员来了，哪些文献算已经定下来」的当前档位（服务器模式；参与者都能读）。"""
+    return _settled_rule_view(task_id, user)
+
+
+@app.put(_SETTLED_RULE_PATH)
+def collaboration_set_settled_rule(task_id: str, body: SettledRuleIn,
+                                   x_request_id: str | None = Header(default=None, max_length=128),
+                                   user: dict = Depends(require_user)) -> dict:
+    """换档（属主管理门；只有服务器模式的团队任务有这一项）。
+
+    - 马上生效：之后算不算「定下来」、写不写完成记录都按新档位；
+    - 改完按新档位把该有的完成记录补写一遍（照名单变化时的补写）；改松才可能
+      有东西可写。补写没做成也不回滚档位：下一次名单变化时会再补，结果里如实说；
+    - 谁、什么时候、从哪档改到哪档记在协作库的回执里；
+    - SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``），
+      开着的页面照现有的刷新机制重新取队列；
+    - 不认识的值 400 ``team.settled_rule.invalid``（回显截断到 64 个字符）。
+    """
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    info, path = _collaboration_owner_store(task_id, user)
+    if not runtime_switches.SETTLED_RULE_SETTING:
+        raise HTTPException(404, _SERVER_ONLY_COLLABORATION_MESSAGE)
+    if body.settled_rule not in team_lifecycle.SETTLED_RULES:
+        raise HTTPException(400, {
+            "error_code": "team.settled_rule.invalid",
+            "message_key": "team.settled_rule.invalid",
+            "params": {"rule": body.settled_rule[:64]},
+            "details": "settled_rule must be one of " + ", ".join(team_lifecycle.SETTLED_RULES),
+            "message": "请选择这一项的三档之一。"})
+    previous = team_lifecycle.settled_rule_of(info)
+    view = {"previous_settled_rule": previous, "catch_up": None}
+    if previous == body.settled_rule:
+        return {**_settled_rule_view(task_id, user), **view}
+    tasks_mod.update_task_metadata(info.task_id, DATA_DIR, settled_rule=body.settled_rule)
+    fresh = _task_or_404(task_id)
+    if _task_is_team(fresh):
+        payload_id, payload_sha = member_request_fingerprint(
+            x_request_id, {"task_id": info.task_id, "route": "team-management",
+                           "entry": "settled-rule",
+                           "payload": {"settled_rule": body.settled_rule}})
+        try:
+            outcome = team_lifecycle.catch_up_settled_records(
+                app.state.review_workflow, fresh, user, previous_rule=previous,
+                request_id=payload_id, request_sha256=payload_sha)
+        except Exception as exc:  # noqa: BLE001 - 档位已经改了：补写失败如实上报，不回滚
+            logger.warning("settled rule changed but its catch-up failed: task=%s: %s",
+                           info.task_id, exc)
+            outcome = {"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        committed = outcome.get("outcome") == "committed"
+        view["catch_up"] = {
+            "committed": committed,
+            "seals": [dict(item) for item in outcome.get("seals") or ()],
+            "outcome": outcome.get("outcome"),
+            "error": outcome.get("error"),
+        }
+    event = {"type": "team-role-changed", "reason": "settled-rule.changed",
+             "task_id": info.task_id, "task_name": info.display_name}
+    try:
+        participant_ids = collaboration_mod.list_participant_ids(
+            path, actor_user_id=user["user_id"], task_id=info.task_id)
+    except (collaboration_mod.OwnerUnavailableError,
+            collaboration_mod.CollaborationStoreCorruptError, PermissionError, ValueError):
+        participant_ids = [user["user_id"]]  # 广播失败不回滚已经改好的档位
+    for uid in participant_ids:
+        BUS.publish(uid, event)
+    return {**_settled_rule_view(task_id, user), **view}
 
 
 @app.put("/api/tasks/{task_id}")

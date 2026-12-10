@@ -2524,6 +2524,108 @@ def _active_source_member_paths(runtime: object, info: object) -> tuple:
     return tuple(dict.fromkeys(paths))
 
 
+def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
+                             previous_rule: str, request_id: str,
+                             request_sha256: str) -> Mapping:
+    """换了档位之后，按新档位把该有的完成记录补写一遍（照名单变化时的补写）。
+
+    ``info`` 要是换档之后的任务信息：补写按它当前的档位算。只有改松的时候才可能
+    有东西可写——应筛的人现在意见一致、而这条文献在公共柜和清单上的个人库里都
+    还没有算数的记录，才往公共柜写一张观察记录。改严的时候不写（不够数的记录
+    读的时候已经不算数），这一次只留回执。谁、什么时候、从哪档改到哪档、补写了
+    哪些文献都在回执里。返回的形状同 :func:`run_team_management`。
+    """
+    _validated_request_pair(request_id, request_sha256)
+    if previous_rule not in SETTLED_RULES:
+        raise TeamManagementError(
+            "invalid_settled_rule", "previous_rule must name one of the rules")
+    user_id = user.get("user_id") if isinstance(user, Mapping) else None
+    if isinstance(user_id, bool) or type(user_id) is not int or user_id <= 0:
+        raise TeamManagementError("invalid_user", "authenticated user_id missing")
+    from custom_backend.team_screening_write import retained_team_write_inputs
+
+    window_inputs = None
+    body_completed = False
+    result_payload: dict | None = None
+    try:
+        with retained_team_write_inputs(
+                runtime, info, dict(user), target_kind="collab",
+                operation=TeamOperation(
+                    name=_MANAGEMENT_OPERATION_NAME,
+                    stage=_MANAGEMENT_OPERATION_STAGE),
+                item_keys=(_MANAGEMENT_SENTINEL_KEY,),
+                extra_reserve_paths=_active_source_member_paths(runtime, info)) as inputs:
+            window_inputs = inputs
+            instance = inputs.plan.binding.task_instance_id
+            owner_id = _owner_of(inputs)
+            if user_id != owner_id:
+                raise TeamManagementError(
+                    "not_owner", "only the task owner may change the settled rule")
+            protocol, _created = _ensure_protocol(inputs, instance_hint=instance)
+            revision = int(protocol["roster_revision"])
+            usernames = _usernames(inputs)
+            roster, required_uids = _roster_and_required(inputs)
+            candidate_keys = _candidate_keys(inputs, required_uids, usernames)
+            rule = settled_rule_of(info)
+            sealed: list = []
+            if not rule_is_stricter(previous_rule, rule):
+                settled = _settled_targets(inputs, candidate_keys)
+                for key in candidate_keys:
+                    for stage in _ENUM_STAGES:
+                        _append_set_observation(
+                            inputs, instance=instance, stage=stage, key=key,
+                            roster=roster, required_uids=required_uids,
+                            roster_revision=revision,
+                            observer_uid=owner_id, request_id=request_id,
+                            request_sha256=request_sha256,
+                            trigger="current_observation", sealed=sealed,
+                            known=settled)
+            receipt = append_receipt_on(inputs.target_conn, {
+                "schema": "team_flow_receipt.v1",
+                "task_instance_id": instance,
+                "actor_user_id": user_id,
+                "operation": "team_management:settled_rule",
+                "request_id": request_id,
+                "request_sha256": request_sha256,
+                "result": {
+                    "request_id": request_id,
+                    "operation": "team_management:settled_rule",
+                    "from": previous_rule,
+                    "to": rule,
+                    "stricter": rule_is_stricter(previous_rule, rule),
+                    "seals": [dict(item) for item in sealed],
+                },
+                "internal_evidence": {"target_kind": "collab", "change": "settled_rule"},
+                "recorded_at": _utc_now(),
+                "source_registration_id": None,
+                "source_generation": None,
+            })
+            result_payload = {
+                "outcome": "committed", "idempotent": False,
+                "request_id": request_id,
+                "result": receipt["result"], "receipt": receipt,
+                "seals": tuple(dict(item) for item in sealed),
+                "roster_revision": None,
+            }
+            body_completed = True
+    except BaseException as exc:  # noqa: BLE001 - 区分 body 失败与 commit 不可判定
+        if body_completed:
+            unknown_cleanup = (window_inputs.cleanup_errors
+                               if window_inputs is not None else ())
+            return {
+                "outcome": "unknown", "idempotent": False,
+                "request_id": request_id, "result": None, "receipt": None,
+                "seals": (), "roster_revision": None,
+                "cleanup_errors": tuple(unknown_cleanup),
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        raise
+    assert result_payload is not None
+    cleanup = window_inputs.cleanup_errors if window_inputs is not None else ()
+    result_payload["cleanup_errors"] = tuple(cleanup)
+    return result_payload
+
+
 def run_team_seal_conflict_repair(runtime: object, info: object,
                                   user: Mapping, *, stage: str,
                                   item_key: str,
