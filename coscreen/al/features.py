@@ -67,7 +67,7 @@ import math
 import unicodedata
 from collections import Counter
 
-__all__ = ["ENGLISH_STOPWORDS", "MAX_NGRAM_N", "TfidfVectorizer", "tokenize"]
+__all__ = ["ENGLISH_STOPWORDS", "MAX_NGRAM_N", "TOKENIZE_RULES_VERSION", "TfidfVectorizer", "tokenize"]
 
 
 #: n-gram 的最大 n（r9 资源上限，见模块 docstring）。语文题录的 ASReview
@@ -75,6 +75,13 @@ __all__ = ["ENGLISH_STOPWORDS", "MAX_NGRAM_N", "TfidfVectorizer", "tokenize"]
 #: 不增加有效特征。请求超过该值时按上限截断（截断而非拒绝：不新增对
 #: 合法输入的拒绝）。
 MAX_NGRAM_N: int = 10
+
+#: 分词规则的版本。:func:`tokenize` 和它用到的规则（:func:`_is_cjk`、
+#: :func:`_raw_segments`、:data:`ENGLISH_STOPWORDS`、NFC 归一）有任何改动都要把它
+#: 加一：任务目录里记着的分词结果（:mod:`coscreen.al.kept_words`）按它区分新旧，
+#: 不加的话旧规则下的记录会被当成现在的，排序就和现算的不一样了。
+#: ``build/tests/test_218_kept_words.py`` 钉着一组固定文本的分词结果，规则一变它就红。
+TOKENIZE_RULES_VERSION: int = 1
 
 
 #: 内置极小英文停用词表（46 个常见虚词，全部小写；tokenize 已先行小写）。

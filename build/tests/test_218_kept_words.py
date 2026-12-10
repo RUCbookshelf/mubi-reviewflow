@@ -1,4 +1,5 @@
-"""分词结果按文本记住：同一段文本只分一次，文献改了才重新分，文件坏了不耽误排序。"""
+"""分词结果按文本记住：同一段文本只分一次，文献改了才重新分，文件坏了不耽误排序，
+分词规则升级后旧记录不会被当成现在的。"""
 from __future__ import annotations
 
 import os
@@ -12,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from coscreen.al import kept_words
-from coscreen.al.features import TfidfVectorizer
+from coscreen.al.features import TOKENIZE_RULES_VERSION, TfidfVectorizer, tokenize
 from coscreen.al.kept_words import KeptWords, kept_words_path
 from coscreen.al.word_counts import WordCounts
 
@@ -23,6 +24,27 @@ TEXTS = [
     "",
     "Trial of teaching students 语言 学习",      # 和第二段相同：只分一次，只存一份
     "研究 课堂 教学 效果",
+]
+
+# 分词规则钉在一组固定文本上：规则一变这里就红。是有意的改动就更新这里的预期，并给
+# TOKENIZE_RULES_VERSION 加一（任务目录里记着的分词结果靠它区分新旧）。
+RULES = [
+    ("The effect of co-teaching on students",
+     ["effect", "coteaching", "effect_coteaching", "students", "coteaching_students"]),
+    ("café cafe\u0301", ["café", "café", "café_café"]),               # 两种写法归一成同一个
+    ("İstanbul", ["i\u0307stanbul"]),
+    ("covid-19 10.5% p<0.001", ["covid19", "105", "covid19_105", "p0001", "105_p0001"]),
+    ("机器学习 machine learning",
+     ["机器", "器学", "学习", "machine", "learning", "machine_learning"]),
+    ("研究", ["研究"]),
+    ("機械学習 하이드로겐", ["機械", "械学", "学習", "하이드로겐"]),
+    ("don't can't it's", ["dont", "cant", "dont_cant"]),
+    ("ﬁne ① ★emoji★", ["ﬁne", "①", "ﬁne_①", "emoji", "①_emoji"]),
+    ("扩展A: \U00034400\U00034401 兼容:\uf900\uf901 扩展B:\U00020000\U00020001 部首:\u2e80\U000031c0",
+     ["扩展", "兼容", "容豈", "豈更", "扩展", "b", "\U00020000\U00020001", "部首", "首\u2e80",
+      "\u2e80\U000031c0"]),
+    ("Ελληνικά Русский", ["ελληνικά", "русский", "ελληνικά_русский"]),
+    ("COVID-19_Vaccine 2020", ["covid19vaccine", "2020", "covid19vaccine_2020"]),
 ]
 
 
@@ -235,8 +257,49 @@ class KeptWordsTest(unittest.TestCase):
         self.assertGreater(int(both.starts[-1]), int(words.starts[-1]))     # 多了二元组
         self.assertEqual(_as_counted(topic, self._names()), _as_counted(words, self._names()))
         self.assertEqual(self._stored(), 3 * len(set(TEXTS)))
+        rules = TOKENIZE_RULES_VERSION
         self.assertEqual(sorted(self._kinds()),
-                         ["ranking:1:1:1", "ranking:1:2:1", "topic:1:1:1"])
+                         [f"ranking:{rules}:1:1:1", f"ranking:{rules}:1:2:1", f"topic:{rules}:1:1:1"])
+
+    def test_the_tokenizer_rules_are_pinned_to_their_version(self) -> None:
+        """规则变了这里先红：是有意的改动就更新预期，并给 TOKENIZE_RULES_VERSION 加一。"""
+        for text, tokens in RULES:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    tokenize(text), tokens,
+                    "分词规则变了。如果是有意的：更新这里的预期，并给 features.TOKENIZE_RULES_VERSION "
+                    "加一（任务目录里记着的分词结果靠它区分新旧）。")
+        singly = {
+            RULES[4][0]: ["机", "器", "学", "习", "machine", "learning", "machine_learning"],
+            RULES[5][0]: ["研", "究"],
+            RULES[6][0]: ["機", "械", "学", "習", "하이드로겐"],
+        }
+        for text, tokens in singly.items():
+            with self.subTest(text=text, cjk_bigram=False):
+                self.assertEqual(tokenize(text, cjk_bigram=False), tokens)
+        with self.subTest(ngram_range=(1, 2)):
+            pairs = TfidfVectorizer(ngram_range=(1, 2))
+            self.assertEqual(pairs._ngrams(pairs._tokenize("don't can't")),
+                             ["dont", "cant", "dont_cant", "dont cant", "cant dont_cant"])
+
+    def test_records_of_other_tokenizer_rules_are_not_used_even_when_the_spot_check_misses(self) -> None:
+        """分词规则升级了（版本加一），而抽查的那几段文本正好没变：旧记录也不会被用，
+        也就不会留着。"""
+        KeptWords(self.path).counts(TEXTS, TfidfVectorizer(), "ranking")
+        tokenize_with = TfidfVectorizer._tokenize
+
+        def upgraded(self, text):
+            # 升级后的规则只改了第二段文本的分词
+            return [] if text == TEXTS[1] else tokenize_with(self, text)
+
+        with mock.patch.object(kept_words, "TOKENIZE_RULES_VERSION", TOKENIZE_RULES_VERSION + 1), \
+                mock.patch.object(TfidfVectorizer, "_tokenize", upgraded), \
+                mock.patch.object(KeptWords, "_probes_agree", return_value=True):
+            counted = KeptWords(self.path).counts(TEXTS, TfidfVectorizer(), "ranking")
+            expected = _fresh(TEXTS)
+        self.assertEqual(_as_counted(counted, self._names()), _as_counted(expected, expected.words))
+        self.assertEqual(sorted(self._kinds()), [f"ranking:{TOKENIZE_RULES_VERSION + 1}:1:1:1"])
+        self.assertEqual(self._stored(), len(set(TEXTS)))        # 旧版本的记录删掉了
 
 
 if __name__ == "__main__":

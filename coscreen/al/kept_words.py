@@ -13,8 +13,10 @@
 - 文件坏了：挪到一边（``word_counts.cache.broken``）重新建。开不了、写不进去
   （任务目录只读、正被别的进程占着）：这一次直接分词，结果只放在内存里，下一次
   照常来试。
-- 分词规则改了（产品升级）而旧记录还在：每次用的时候抽几段文本重新分词对一遍，
-  对不上就把这种分词设置的记录全部作废、重新建。
+- 分词规则改了（产品升级）而旧记录还在：规则有版本号（``TOKENIZE_RULES_VERSION``，
+  改规则的人加一），记录按版本分开，旧版本的记录不会被用（用到这个文件的时候顺手
+  删掉）；另外每次用的时候抽几段文本重新分词对一遍，对不上就把这种分词设置的
+  记录全部作废、重新建。
 
 文件里两张表：``words``（每个词一个编号，只增不删）和 ``texts``（分词设置、文本
 摘要、这段文本的词和次数）。词数里的编号就是 ``words`` 里的编号。
@@ -35,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from coscreen.al.features import TfidfVectorizer
+from coscreen.al.features import TOKENIZE_RULES_VERSION, TfidfVectorizer
 from coscreen.al.word_counts import WordCounts
 
 __all__ = ["FolderSetAside", "KeptWords", "kept_words_path", "resume", "stand_aside"]
@@ -119,9 +121,10 @@ def _fingerprint(digests: Sequence[bytes]) -> bytes:
 
 
 def _setting(purpose: str, vectorizer: TfidfVectorizer) -> str:
-    """用途（给谁用的文本）加分词设置（n-gram、中文是否按二字组）：不同的互不相干。"""
+    """用途（给谁用的文本）加文本里的分词规则版本加分词设置（n-gram、中文是否按二字组）：
+    不同的互不相干。"""
     low, high = vectorizer.ngram_range
-    return f"{purpose}:{low}:{high}:{int(vectorizer.cjk_bigram)}"
+    return f"{purpose}:{TOKENIZE_RULES_VERSION}:{low}:{high}:{int(vectorizer.cjk_bigram)}"
 
 
 def _base_code(error: sqlite3.DatabaseError) -> int | None:
@@ -266,6 +269,7 @@ class KeptWords:
                 connection.execute("UPDATE meta SET value=? WHERE key='format'",
                                    (_FORMAT,))
                 self._ordered = None    # 词的编号从头再来，字母顺序重查
+            self._drop_other_rules(connection)
             known = self._known(connection, setting)
             if known and not self._probes_agree(connection, setting, known, vectorizer, texts, digests):
                 # 分词规则和记录对不上：这种设置的记录全部作废，重来
@@ -285,6 +289,14 @@ class KeptWords:
         """这种分词设置下，文件里有哪些文本（只取摘要，不取记录）。"""
         return {row[0] for row in connection.execute(
             "SELECT digest FROM texts WHERE kind=?", (setting,))}
+
+    def _drop_other_rules(self, connection: sqlite3.Connection) -> None:
+        """别的分词规则版本留下的记录不会再被用到：删掉，文件不白白变大。
+        记录的名字是「用途:规则版本:n-gram 下限:n-gram 上限:中文是否二字组」。"""
+        connection.execute(
+            "DELETE FROM texts WHERE CAST(substr(kind, instr(kind, ':') + 1, "
+            "instr(substr(kind, instr(kind, ':') + 1), ':') - 1) AS INTEGER) != ?",
+            (TOKENIZE_RULES_VERSION,))
 
     def _probes_agree(self, connection: sqlite3.Connection, setting: str, known: set[bytes],
                       vectorizer: TfidfVectorizer, texts: Sequence[str],
