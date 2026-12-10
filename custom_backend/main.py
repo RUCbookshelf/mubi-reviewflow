@@ -146,6 +146,7 @@ from coscreen.security import sanitize_component
 from custom_backend import auth
 from custom_backend import pilot_screening_api
 from custom_backend import task_writes
+from custom_backend.article_titles import article_titles
 from custom_backend.events import BUS, notify_tasks_changed
 from custom_backend.ranking_jobs import RankingJobs
 from custom_backend.update_check import check_latest_release, current_version
@@ -6089,7 +6090,7 @@ def list_decisions(task_id: str, screener: str | None = None, user: dict = Depen
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
     rows = _decision_references(db, db_mod.list_decisions(db), 'decisions')
-    titles = {a.zotero_key: a.title for a in db_mod.list_articles(db, include_duplicates=True)}
+    titles = article_titles(db)
     return {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
         "total": len(rows),
@@ -6183,7 +6184,7 @@ def list_stage2(task_id: str, screener: str | None = None, user: dict = Depends(
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
     rows = _decision_references(db, list_stage2_decisions(db), 'stage2_decisions')
-    titles = {a.zotero_key: a.title for a in db_mod.list_articles(db, include_duplicates=True)}
+    titles = article_titles(db)
     payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
         "total": len(rows),
