@@ -724,6 +724,11 @@
             "title": "Hold For Replacement",
             "type": "boolean"
           },
+          "in_background": {
+            "default": false,
+            "title": "In Background",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -777,6 +782,11 @@
           "hold_for_replacement": {
             "default": false,
             "title": "Hold For Replacement",
+            "type": "boolean"
+          },
+          "in_background": {
+            "default": false,
+            "title": "In Background",
             "type": "boolean"
           },
           "job_id": {
@@ -29866,6 +29876,143 @@
           }
         },
         "summary": "Download Import File"
+      }
+    },
+    "/api/tasks/{task_id}/import-jobs": {
+      "get": {
+        "description": "最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次。",
+        "operationId": "import_jobs_api_tasks__task_id__import_jobs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Jobs Api Tasks  Task Id  Import Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Jobs"
+      }
+    },
+    "/api/tasks/{task_id}/import-jobs/{job_id}": {
+      "get": {
+        "description": "一次后台导入的状态、进度和结果（只给发起它的那个人看）。",
+        "operationId": "import_job_api_tasks__task_id__import_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Job Api Tasks  Task Id  Import Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Job"
       }
     },
     "/api/tasks/{task_id}/import-progress/{job_id}": {

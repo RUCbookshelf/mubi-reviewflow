@@ -269,6 +269,35 @@ sudo nginx -t && sudo systemctl reload nginx
   `REDACTED` 后再写入 `log_format`，或对该路径使用不含 `$args`/
   `$query_string` 的日志格式；应用日志与错误日志同理。
 
+**必查：反向代理的请求体上限和等待时间（上传导入能不能用，看这两项）**：
+
+- **请求体上限 `client_max_body_size`**：不配的话 Nginx 默认只有 1 MB，超过 1 MB 的文献
+  文件在代理层就被拒（413），根本到不了应用——页面提示「导入失败：请求失败（413）」，
+  任务里什么也没有。按上面的示例配置设成 `2048m`（应用层自己有上限：单个文献文件
+  100 MB、一次最多 20 个文件、任务包 2 GB），改完 `sudo nginx -t && sudo systemctl reload nginx`。
+- **等待时间 `proxy_read_timeout`（和 `proxy_send_timeout`）**：不配的话 Nginx 默认 60 秒，
+  应用超过 60 秒才回话的请求会被掐断。从这一版起，导入文献在文件传完的那一刻就回话
+  （`202` 和一个任务号），解析、查重、写库在服务器后台做，页面隔不到半秒问一次进度
+  （每次都是立刻回话的短请求）——大文件导入不再靠拉长这个上限。但仍然**必须**按示例
+  配到 `600s`：浏览器里还缓存着旧页面的人、以及任务包导入导出这类本来就要等一会儿的
+  请求，还是要等应用做完才回话，60 秒不够就会被掐断（表现为「导入失败」，而服务器上
+  其实做完了）。升级后请让各位用户刷新一次页面（Ctrl+F5）。
+- **导入没成的时候，页面上的那句话说明是哪一种失败**：
+  - 太大：选文件时超过 100 MB 的那一个会标红、不上传（「超过单文件上限 100 MB」）；
+    绕过这道检查的，服务器回「导入失败：文件超过大小上限（100 MB）。」。如果是代理层的
+    上限太小，页面看到的是「导入失败：请求失败（413）」或「无法连接服务」——回头查
+    `client_max_body_size`。
+  - 格式不对：不是 RIS/CSV 文本，或者里面一条记录都认不出来——「导入失败：解析失败
+    （文件名）：……」；里面是二进制内容会在收文件时被拒（415）。
+  - 编码不对：不是 UTF-8 的文件（GBK、UTF-16 导出的）在收文件时就被拒（415），提示让
+    用户另存为 UTF-8 再传。
+  - 排队（不是失败）：服务器一次只做一个导入，后来的先显示「文件已收到，排队等待处理…」。
+  - 目录变了：比对期间这个任务里又导入了别的文献——后台导入会按最新的目录重新比对一遍
+    再写进去；再变才报「Catalogue changed during matching; retry the import.」，重新导入即可。
+  - 服务器重启：导入没做完时服务器重启了——页面提示「服务器重启了，这次导入没有完成，
+    请重新导入。」；写库是最后一步一个事务，不会留下半截文献。
+  - 存储读不了：数据目录或磁盘出了问题——「导入失败：……」（503，可重试），看服务器日志。
+
 ### 6. 开启团队协作
 
 1. 每位成员在服务器页面自行注册账户：用户名 3–64 个字符，密码至少 8 位。系统不会发送邮件邀请或代建账户。
@@ -498,6 +527,19 @@ Validate and reload Nginx with `sudo nginx -t && sudo systemctl reload nginx`. O
 - **Password recovery (admin-assisted reset code, no email)**: `POST /api/auth/reset` takes username + one-time reset code + new password (code valid for 15 minutes, single use). An administrator generates the code on the server with `python build/scripts/reset_code.py <username>` (printed to stdout) and hands it to the account owner out-of-band — never through chat or ticket channels; this channel is consistent with the "no email is ever sent" promise. After a successful reset, all of that user's remember-me long-lived tokens are revoked immediately.
 - **Treat calendar-subscription tokens as passwords (ICS query tokens; sanitize proxy logs)**: the daily-nudge ICS subscription URL (`/api/tasks/{task_id}/screening/daily-status.ics?token=…`) carries the token in plaintext in the URL query, and anyone holding that URL can read the member's daily numeric digest as that member. Treat tokens like passwords: never paste them into public channels, tickets, or chat logs; tokens expire automatically after 365 days by default, and after a leak they can be revoked and regenerated from the task page at any time. Also note that Nginx access logs record the full query by default (`$request` includes `?token=…`), and log files may outlive the token itself: sanitize logs at the proxy — e.g. use a `map $request $request_scrubbed` (or on `$args`) that replaces the `token=…` parameter with `REDACTED` before it reaches your `log_format`, or use a log format for this path that omits `$args`/`$query_string`; the same applies to app and error logs.
 
+**Must check: the request-body limit and the waiting time of the reverse proxy (whether uploads and imports work at all depends on these two)**:
+
+- **Request-body limit `client_max_body_size`**: without it Nginx allows only 1 MB by default, so any reference file above 1 MB is refused by the proxy (413) and never reaches the app — the page says "Import failed: request failed (413)" and the task stays empty. Set it to `2048m` as in the example configs above (the app keeps its own caps: 100 MB per reference file, at most 20 files per request, 2 GB for a task package), then run `sudo nginx -t && sudo systemctl reload nginx`.
+- **Waiting time `proxy_read_timeout` (and `proxy_send_timeout`)**: without it Nginx waits only 60 seconds by default, and any request the app answers later is cut off. From this version on, importing references answers the moment the file has arrived (`202` and a job number); parsing, matching and writing run behind on the server and the page asks for the progress several times a second (each a short request answered at once) — large imports no longer depend on stretching this limit. It is still **mandatory** to set it to `600s` as in the examples: people whose browser still caches the old page, and requests that wait by nature (importing or exporting a task package), only get an answer when the app has finished, and 60 seconds is not enough (it looks like "import failed" while the server did finish the work). After upgrading, ask your users to reload the page once (Ctrl+F5).
+- **When an import does not work, the sentence on the page says which kind of failure it is**:
+  - Too large: a file above 100 MB is marked and not uploaded when it is chosen ("Over the 100 MB single-file limit"); one that slips past that check is answered by the server with "Import failed: 文件超过大小上限（100 MB）。". If the proxy's limit is too small, the page shows "Import failed: request failed (413)" or the "cannot reach the service" notice — check `client_max_body_size`.
+  - Wrong format: not RIS/CSV text, or not one record could be recognised — "Import failed: 解析失败（<file name>）: …"; binary content is refused while the file is taken in (415).
+  - Wrong encoding: a file that is not UTF-8 (exported as GBK or UTF-16) is refused while it is taken in (415), and the notice asks for it to be saved as UTF-8 and uploaded again.
+  - Queued (not a failure): the server runs one import at a time; a later one shows "Files received; waiting in line…" first.
+  - The library changed: other references were imported into the task while matching — a background import matches once more against the latest library and then writes; only if it changes again does it report "Catalogue changed during matching; retry the import."; import again.
+  - Server restarted: the server was restarted before the import had finished — the page says "The server was restarted, so this import did not finish. Please import the file again."; writing is one transaction at the very end, so no half-imported records are left behind.
+  - Storage unreadable: the data directory or the disk is in trouble — "Import failed: …" (503, retryable); see the server log.
+
 ### 6. Enable team collaboration
 
 1. Each member registers on the server (username: 3–64 characters; password: at least 8 characters). The system does not send email invitations or create accounts for members.
@@ -560,6 +602,8 @@ Option recommandée : port indépendant 8443, proxy vers `http://127.0.0.1:8613`
 
 Chaque membre s’inscrit sur le serveur (nom d’utilisateur 3–64 caractères, mot de passe ≥8), puis le propriétaire crée la tâche et invite les membres par nom d’utilisateur. `coder` soumet les codages autorisés ; `reconciler` lit tous les codages, traite et fige le consensus. Les décisions personnelles restent isolées. Pour les sauvegardes, conserver le répertoire entier ; pour les problèmes, vérifier le mode serveur, le proxy `/api/` et l’absence de systemd.
 
+**À vérifier (importation de références) : la limite du corps de requête et le délai d'attente du proxy inverse.** Sans `client_max_body_size`, Nginx n'accepte que 1 Mo par défaut et tout fichier plus volumineux est refusé (413) avant d'atteindre l'application ; mettez `2048m` comme dans les exemples. Sans `proxy_read_timeout` (et `proxy_send_timeout`), Nginx coupe au bout de 60 secondes toute réponse qui tarde. Depuis cette version, l'importation répond dès que le fichier est reçu (`202` et un numéro de tâche) ; l'analyse, la comparaison et l'écriture se font en arrière-plan sur le serveur et la page demande la progression. Le délai de `600s` reste **obligatoire**, pour les anciennes pages encore en cache dans les navigateurs et pour l'import/export de paquets de tâches. Après la mise à niveau, demandez à chacun de recharger la page (Ctrl+F5). Quand un import échoue, la phrase affichée dit de quel genre d'échec il s'agit : fichier trop volumineux, format non reconnu, encodage non UTF-8 (enregistrer en UTF-8 et réessayer), bibliothèque modifiée pendant la comparaison (réessayer l'import), serveur redémarré avant la fin (réimporter ; rien n'est écrit à moitié) ou stockage illisible (voir le journal du serveur). « Fichiers reçus ; en attente… » n'est pas une erreur : le serveur traite un import à la fois.
+
 <a id="ru"></a>
 ## Русский
 
@@ -606,6 +650,8 @@ curl http://127.0.0.1:8613/api/health
 Рекомендуется отдельный порт 8443: настройте TLS-сертификаты и проксирование на `http://127.0.0.1:8613` с HTTP/1.1, заголовками Host, IP, Forwarded, Upgrade и тайм-аутом 600 с. Для общего порта 443 и пути `/reviewflow/` настройте редирект без слеша, прокси страницы на адрес с завершающим `/` и отдельный `/api/` прокси на адрес без завершающего `/`. Это важно: фронтенд вызывает абсолютный `/api/`. Не допускайте конфликтов префиксов других приложений. Проверьте и перезагрузите Nginx командой `sudo nginx -t && sudo systemctl reload nginx`; откройте HTTPS-порт в облачном брандмауэре, но не публикуйте 8613.
 
 Каждый участник регистрируется на сервере (имя 3–64 символа, пароль от 8), владелец создаёт задачу и приглашает по имени пользователя. `coder` отправляет разрешённое кодирование; `reconciler` читает кодирование, ведёт и фиксирует консенсус. Личные решения изолированы. При сбоях проверьте абсолютный каталог данных, `REVIEWFLOW_MODE=server`, прокси `/api/` и systemd; резервируйте весь каталог.
+
+**Обязательно проверьте (импорт литературы): лимит тела запроса и время ожидания обратного прокси.** Без `client_max_body_size` Nginx по умолчанию принимает только 1 МБ, и любой файл больше отклоняется (413), не дойдя до приложения; поставьте `2048m`, как в примерах. Без `proxy_read_timeout` (и `proxy_send_timeout`) Nginx обрывает через 60 секунд любой запаздывающий ответ. Начиная с этой версии импорт отвечает сразу после получения файла (`202` и номер задания); разбор, сравнение и запись идут в фоне на сервере, а страница запрашивает ход выполнения. `600s` всё равно **обязательны** — для старых страниц, оставшихся в кэше браузеров, и для импорта/экспорта пакетов задач. После обновления попросите всех перезагрузить страницу (Ctrl+F5). Если импорт не удался, фраза на странице показывает, какая это неудача: файл слишком велик, формат не распознан, кодировка не UTF-8 (сохраните в UTF-8 и повторите), каталог изменился во время сравнения (повторите импорт), сервер был перезапущен до конца (импортируйте заново; половинчатой записи не остаётся) или хранилище не читается (см. журнал сервера). «Файлы получены; ожидание в очереди…» — не ошибка: сервер выполняет один импорт за раз.
 
 <a id="es"></a>
 ## Español
@@ -654,6 +700,8 @@ Se recomienda un puerto HTTPS independiente, por ejemplo 8443, con certificados 
 
 Cada miembro se registra en el servidor (usuario de 3–64 caracteres y contraseña de al menos 8); el propietario crea la tarea e invita por nombre de usuario. `coder` envía codificación autorizada y `reconciler` revisa toda la codificación, gestiona y congela el consenso. Las decisiones personales están aisladas. En caso de problemas, revise modo servidor, proxy `/api/`, rutas absolutas y systemd; respalde el directorio completo.
 
+**Comprobación obligatoria (importación de referencias): el límite del cuerpo de la petición y el tiempo de espera del proxy inverso.** Sin `client_max_body_size`, Nginx solo admite 1 MB por defecto y cualquier archivo mayor se rechaza (413) antes de llegar a la aplicación; ajústelo a `2048m` como en los ejemplos. Sin `proxy_read_timeout` (y `proxy_send_timeout`), Nginx corta a los 60 segundos cualquier respuesta que tarde. Desde esta versión la importación responde en cuanto recibe el archivo (`202` y un número de tarea); el análisis, la comparación y la escritura se hacen en segundo plano en el servidor y la página consulta el progreso. `600s` sigue siendo **obligatorio**, para las páginas antiguas que queden en la caché de los navegadores y para importar/exportar paquetes de tareas. Tras actualizar, pida a todos que recarguen la página (Ctrl+F5). Si una importación falla, la frase de la página indica de qué fallo se trata: archivo demasiado grande, formato no reconocido, codificación no UTF-8 (guárdelo como UTF-8 y repita), catálogo modificado durante la comparación (repita la importación), servidor reiniciado antes de terminar (vuelva a importar; no quedan registros a medias) o almacenamiento ilegible (vea el registro del servidor). «Archivos recibidos; en espera…» no es un error: el servidor ejecuta una importación cada vez.
+
 <a id="ja"></a>
 ## 日本語
 
@@ -700,6 +748,8 @@ curl http://127.0.0.1:8613/api/health
 独立 HTTPS ポート（例 8443）を推奨し、証明書を設定して `http://127.0.0.1:8613` にプロキシします。共有 443 の `/reviewflow/` 配下に置く場合、ページ用 location（`proxy_pass` の末尾に `/`）と、絶対パス API 用 `/api/` location（末尾の `/` なし）の両方が必要です。ページ側は `/reviewflow/` 接頭辞が除かれ、API 側は `/api/...` が保持されます。他アプリとの API 接頭辞の重複を確認してください。`sudo nginx -t && sudo systemctl reload nginx` で検証・再読込し、クラウド側で HTTPS ポートを許可します。8613 は公開しないでください。
 
 メンバーは同じサーバーに登録します（ユーザー名 3〜64 文字、パスワード 8 文字以上）。所有者がタスクを作成し、ユーザー名で招待します。`coder` は許可されたコーディングを提出し、`reconciler` は全コーディングを読み合意を処理・確定します。個人判定はアカウントごとに分離されます。問題時は `REVIEWFLOW_MODE=server`、`/api/` プロキシ、systemd を確認し、データディレクトリ全体をバックアップしてください。
+
+**必ず確認（文献のインポート）: リバースプロキシのリクエスト本文上限と待ち時間。** `client_max_body_size` がないと Nginx は既定で 1 MB までしか受け付けず、大きいファイルはアプリに届く前に拒否されます (413)。例のとおり `2048m` に設定してください。`proxy_read_timeout` (と `proxy_send_timeout`) がないと Nginx は 60 秒で応答を待つのをやめます。この版からインポートはファイルを受け取った時点で応答し (`202` とタスク番号)、解析・照合・書き込みはサーバーのバックグラウンドで行い、ページが進行状況を問い合わせます。それでも `600s` は**必須**です。ブラウザーに残った古いページとタスクパッケージの読み込み・書き出しのためです。更新後は各ユーザーにページの再読み込み (Ctrl+F5) を依頼してください。インポートが失敗したときは、ページの文章がどの種類の失敗かを示します: ファイルが大きすぎる、形式を認識できない、エンコーディングが UTF-8 でない (UTF-8 で保存してやり直す)、照合の間に文献ライブラリが変わった (もう一度インポートする)、完了前にサーバーが再起動された (やり直す。途中まで書き込まれた記録は残りません)、記憶領域が読めない (サーバーのログを見る)。「ファイルを受け取りました。順番を待っています…」はエラーではなく、サーバーが一度に 1 件ずつ処理しているという意味です。
 
 <a id="pt"></a>
 ## Português
@@ -748,6 +798,8 @@ Prefira uma porta HTTPS dedicada, como 8443, com certificados e proxy para `http
 
 Cada membro registra-se no servidor (usuário 3–64 caracteres, senha com pelo menos 8); o proprietário cria a tarefa e convida pelo nome de usuário. `coder` envia codificação autorizada; `reconciler` lê toda a codificação, trata e congela o consenso. Decisões pessoais ficam isoladas. Em caso de erro, confira o modo servidor, o proxy `/api/`, o caminho absoluto e o systemd; faça backup de todo o diretório de dados.
 
+**Verificação obrigatória (importação de referências): o limite do corpo da solicitação e o tempo de espera do proxy reverso.** Sem `client_max_body_size`, o Nginx aceita apenas 1 MB por padrão e qualquer arquivo maior é recusado (413) antes de chegar ao aplicativo; ajuste para `2048m` como nos exemplos. Sem `proxy_read_timeout` (e `proxy_send_timeout`), o Nginx encerra após 60 segundos qualquer resposta que demore. A partir desta versão a importação responde assim que o arquivo é recebido (`202` e um número de tarefa); a análise, a comparação e a gravação são feitas em segundo plano no servidor e a página consulta o progresso. `600s` continua **obrigatório**, para as páginas antigas que fiquem no cache dos navegadores e para importar/exportar pacotes de tarefas. Depois de atualizar, peça a todos que recarreguem a página (Ctrl+F5). Quando uma importação falha, a frase na página diz de que tipo de falha se trata: arquivo grande demais, formato não reconhecido, codificação diferente de UTF-8 (salve como UTF-8 e repita), biblioteca alterada durante a comparação (repita a importação), servidor reiniciado antes de terminar (importe novamente; não ficam registros pela metade) ou armazenamento ilegível (veja o registro do servidor). «Arquivos recebidos; aguardando na fila…» não é um erro: o servidor executa uma importação por vez.
+
 <a id="de"></a>
 ## Deutsch
 
@@ -794,6 +846,8 @@ Der Dienst lauscht nur auf `127.0.0.1:8613`; Nginx stellt HTTPS bereit. `nohup` 
 Empfohlen wird ein eigener HTTPS-Port, etwa 8443, mit Zertifikat und Proxy auf `http://127.0.0.1:8613`. Für einen Unterpfad `/reviewflow/` auf Port 443 benötigen Sie einen Seiten-Proxy mit abschließendem `/` in `proxy_pass` sowie einen separaten `/api/`-Proxy ohne abschließenden Schrägstrich. Die API-Aufrufe verwenden `/api/` ab der Domainwurzel; prüfen Sie daher Konflikte mit anderen Diensten. Mit `sudo nginx -t && sudo systemctl reload nginx` testen und laden; HTTPS-Port in der Cloud-Firewall freigeben, Port 8613 nicht öffentlich öffnen.
 
 Mitglieder registrieren sich auf demselben Server (Benutzername 3–64 Zeichen, Passwort mindestens 8). Der Eigentümer erstellt die Aufgabe und lädt per Benutzername ein. `coder` übermittelt autorisierte Codierung; `reconciler` liest alle Codierungen, bearbeitet und fixiert den Konsens. Persönliche Entscheidungen bleiben getrennt. Bei Fehlern Servermodus, `/api/`-Proxy, absoluten Datenpfad und systemd prüfen. Vollständiges Datenverzeichnis sichern.
+
+**Pflichtprüfung (Literatur-Import): das Limit für den Anfragekörper und die Wartezeit des Reverse-Proxys.** Ohne `client_max_body_size` nimmt Nginx standardmäßig nur 1 MB an, und jede größere Datei wird abgelehnt (413), bevor sie die Anwendung erreicht; setzen Sie es wie in den Beispielen auf `2048m`. Ohne `proxy_read_timeout` (und `proxy_send_timeout`) bricht Nginx nach 60 Sekunden jede Antwort ab, die länger braucht. Ab dieser Version antwortet der Import, sobald die Datei angekommen ist (`202` und eine Auftragsnummer); Auswerten, Abgleichen und Schreiben laufen im Hintergrund auf dem Server, und die Seite fragt den Fortschritt ab. `600s` bleiben trotzdem **Pflicht**, für alte Seiten aus dem Zwischenspeicher der Browser und für den Import/Export von Aufgabenpaketen. Bitten Sie nach dem Update alle, die Seite einmal neu zu laden (Strg+F5). Scheitert ein Import, sagt der Satz auf der Seite, um welche Art von Fehlschlag es sich handelt: Datei zu groß, Format nicht erkannt, Kodierung nicht UTF-8 (als UTF-8 speichern und wiederholen), Bibliothek während des Abgleichs geändert (Import wiederholen), Server vor Abschluss neu gestartet (erneut importieren; es bleibt nichts halb Geschriebenes) oder Speicher nicht lesbar (siehe Server-Log). «Dateien empfangen; Warten in der Warteschlange…» ist kein Fehler: der Server führt jeweils nur einen Import aus.
 
 <a id="sr"></a>
 ## Српски
@@ -842,6 +896,8 @@ Preporučuje se zaseban HTTPS port, npr. 8443, sa sertifikatima i proxy-jem ka `
 
 Članovi se registruju na istom serveru (korisničko ime 3–64 znaka, lozinka najmanje 8). Vlasnik pravi zadatak i poziva ih po korisničkom imenu. `coder` šalje ovlašćeno kodiranje; `reconciler` čita kodiranja i obrađuje i zaključava konsenzus. Lične odluke su odvojene. Kod problema proverite serverski režim, `/api/` proxy, apsolutnu putanju podataka i systemd; pravite kopiju celog direktorijuma.
 
+**Obavezno proverite (uvoz literature): granica tela zahteva i vreme čekanja obrnutog proksija.** Bez `client_max_body_size` Nginx podrazumevano prima samo 1 MB i svaka datoteka veća od toga se odbija (413) pre nego što stigne do aplikacije; postavite `2048m` kao u primerima. Bez `proxy_read_timeout` (i `proxy_send_timeout`) Nginx prekida nakon 60 sekundi svaki odgovor koji kasni. Od ove verzije uvoz odgovara čim datoteka stigne (`202` i broj posla); raščlanjivanje, poređenje i upis idu u pozadini na serveru, a stranica pita za napredak. `600s` i dalje **obavezno**, za stare stranice iz keša pregledača i za uvoz/izvoz paketa zadataka. Posle nadogradnje zamolite sve da ponovo učitaju stranicu (Ctrl+F5). Kada uvoz ne uspe, rečenica na stranici govori o kojoj vrsti neuspeha je reč: datoteka prevelika, format nije prepoznat, kodiranje nije UTF-8 (sačuvajte kao UTF-8 i ponovite), biblioteka promenjena tokom poređenja (ponovite uvoz), server ponovo pokrenut pre kraja (uvezite ponovo; ništa ne ostaje upisano napola) ili skladište nije čitljivo (vidite dnevnik servera). «Datoteke su primljene; čeka se u redu…» nije greška: server izvršava jedan uvoz odjednom.
+
 <a id="ko"></a>
 ## 한국어
 
@@ -888,3 +944,5 @@ curl http://127.0.0.1:8613/api/health
 인증서를 설정한 별도 HTTPS 포트(예: 8443)를 권장하며 `http://127.0.0.1:8613`으로 프록시합니다. 443 포트에서 `/reviewflow/` 하위 경로를 공유할 경우 페이지 경로를 위한 프록시(`proxy_pass` 끝에 `/`)와 절대 API 경로 `/api/`를 위한 별도 프록시(끝에 `/` 없음)가 모두 필요합니다. 다른 앱의 API 경로와 충돌하지 않는지 확인하세요. `sudo nginx -t && sudo systemctl reload nginx`로 검사·재로드하고 클라우드 방화벽에서 HTTPS를 허용하되 8613은 외부에 열지 마세요.
 
 모든 구성원은 같은 서버에서 가입해야 합니다(사용자명 3~64자, 비밀번호 8자 이상). 소유자가 작업을 만들고 사용자명으로 초대합니다. `coder`는 승인된 코딩을 제출하고 `reconciler`는 전체 코딩을 읽어 합의를 처리·확정합니다. 개인 판정은 계정별로 분리됩니다. 문제가 있으면 서버 모드, `/api/` 프록시, 절대 데이터 경로, systemd를 확인하고 전체 데이터 디렉터리를 백업하세요.
+
+**필수 확인(문헌 가져오기): 역방향 프록시의 요청 본문 한도와 대기 시간.** `client_max_body_size`가 없으면 Nginx는 기본으로 1 MB만 받으며 더 큰 파일은 앱에 닿기 전에 거부됩니다(413). 예시처럼 `2048m`으로 설정하세요. `proxy_read_timeout`(과 `proxy_send_timeout`)이 없으면 Nginx는 60초가 넘는 응답을 기다리지 않고 끊습니다. 이 버전부터 가져오기는 파일을 받는 즉시 응답하고(`202`과 작업 번호) 분석·대조·기록은 서버의 배경에서 진행되며 페이지가 진행 상황을 묻습니다. 그래도 `600s`는**필수**입니다. 브라우저 캐시에 남은 이전 페이지와 작업 패키지 가져오기/내보내기를 위해서입니다. 업그레이드한 뒤 모든 사용자에게 페이지를 한 번 다시 불러오도록(Ctrl+F5) 안내하세요. 가져오기가 실패하면 페이지의 문장이 어떤 종류의 실패인지 말해 줍니다: 파일이 너무 큼, 형식을 인식하지 못함, 인코딩이 UTF-8이 아님(UTF-8로 저장한 뒤 다시 시도), 대조하는 동안 문헌 목록이 바뀜(다시 가져오기), 끝나기 전에 서버가 다시 시작됨(다시 가져오세요. 일부만 기록된 상태로 남지 않습니다), 저장소를 읽을 수 없음(서버 로그 확인). «파일을 받았습니다. 차례를 기다리는 중…»은 오류가 아니라 서버가 한 번에 하나씩 처리하고 있다는 뜻입니다.
