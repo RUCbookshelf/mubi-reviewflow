@@ -7056,7 +7056,8 @@ async function applyAIOrder({keepCurrent = false} = {}) {
   const current = S.articles[S.scrIdx];
   /* keepCurrent：新的顺序是后台算好了才到的。到的时候画面上那一篇（正在看的、还没判定的，
      或者正在改判的）留在画面上、不重新画——重新画会冲掉刚选的排除理由和正写着的笔记。
-     还没判定的那一篇排到队首：判了它之后，接着就是新顺序里排在最前面的那篇。 */
+     还没判定的那一篇排到队首：判了它之后，接着就是新顺序里排在最前面的那篇；正在改判的
+     那一篇已经有决定，留在已判那一段原来的位置上，只更新它的位置。 */
   const shown = keepCurrent ? (S.screenEditingKey || (current && !S.decisions[current.zotero_key] ? current.zotero_key : null)) : null;
   const shownArticle = shown ? S.articles.find(article => article.zotero_key === shown) : null;
   const skipped = S.screenSkippedKeys || new Set();
@@ -7584,8 +7585,15 @@ async function screenDecide(decision) {
       } catch (error) { if (animation === screenAnimationVersion) { WorkflowControls.error(error); await renderScreen(); } }
       finally {
         if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out');
-        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明） */
-        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener) WorkflowControls.updateProgress('screen').catch(WorkflowControls.error);
+        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明）。刷新失败后 30 秒内
+           不再自动刷新（连续判定时不至于一条一个失败请求），和排序失败时的做法一样。 */
+        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener
+            && Date.now() >= (S.queueRefreshAfter || 0)) {
+          WorkflowControls.updateProgress('screen').catch(error => {
+            S.queueRefreshAfter = Date.now() + 30000;
+            WorkflowControls.error(error);
+          });
+        }
       }
     }, 220);
   } catch (e) {
@@ -8306,7 +8314,15 @@ async function fullDecide(decision) {
       const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
       if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
       else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
-    } finally { WorkflowControls.updateProgress('fulltext').catch(WorkflowControls.error); }
+    } finally {
+      /* 刷新失败后 30 秒内不再自动刷新（见初筛保存后的说明） */
+      if (Date.now() >= (S.queueRefreshAfter || 0)) {
+        WorkflowControls.updateProgress('fulltext').catch(error => {
+          S.queueRefreshAfter = Date.now() + 30000;
+          WorkflowControls.error(error);
+        });
+      }
+    }
     const s2 = d.progress;
     $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
     $('#capFull').textContent = fulltextCaption(s2);
