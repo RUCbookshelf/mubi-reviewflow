@@ -50,6 +50,7 @@ C08（mutation service 全节）、C03（F1 观察 v2）、C09（请求回执）
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,6 +87,8 @@ __all__ = [
     "run_team_mutation",
     "receipt_operation_key",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: 产生筛选阶段一致 seal 的 operation（coding 无 F1 阶段投影，不适用）。
 _STAGE_SEAL_OPERATIONS = frozenset({"member_vote"})
@@ -341,6 +344,17 @@ def _append_last_vote_seals(
             continue  # 仍有分歧/缺席＝不是最后一票
         final_decision = next(iter(decisions))
         if final_decision not in ("include", "exclude"):
+            continue
+        if read_seal_on(
+                inputs.target_conn, task_instance_id=binding.task_instance_id,
+                stage=ledger_stage, item_key=key) is not None:
+            # 投票人自己的库里，这条文献这一阶段已经有一份完成记录：多半是旧数据里
+            # 「一个人的一致」的那种（它现在不算数，所以这条文献还会被再投）。一间库
+            # 里一条文献只能有一份记录，再写一张不同的会让这次投票失败；所以不写。
+            logger.info(
+                "completion record not written: the voter's library already holds "
+                "one for this record: task=%s stage=%s key=%s",
+                task_block["task_id"], ledger_stage, key)
             continue
         payload = {
             "schema": "team_terminal_seal.v1",

@@ -631,6 +631,9 @@ _MANAGEMENT_OPERATION_STAGE = "screen"
 _MANAGEMENT_SENTINEL_KEY = "__team_management__"
 #: 旧 required 票键并集的枚举阶段（初筛到复筛）。
 _ENUM_STAGES = ("stage1", "stage2")
+#: 查「哪些文献已经有完成记录」时用的操作：复筛这个操作才连初筛阶段一起读
+#: （初筛那个操作只读初筛阶段）。只用来查，不写任何东西。
+_BOTH_STAGES_OPERATION = TeamOperation(name=_MANAGEMENT_OPERATION_NAME, stage="fulltext")
 _MAX_REQUEST_ID = 128
 _HEX64 = set("0123456789abcdef")
 #: 「全员一致」至少这么多个应筛人，才算团队把这条文献定下来：一个人筛完的不算。
@@ -869,15 +872,21 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
                             roster: list, required_uids: list,
                             roster_revision, observer_uid: int,
                             request_id: str, request_sha256: str,
-                            trigger: str, sealed: list) -> bool:
+                            trigger: str, sealed: list,
+                            known: frozenset = frozenset()) -> bool:
     """为一个 (stage,key) 追加当前一致观察 seal（roster_revision 由调用方给）。
 
     已有持久 seal（完成见证）→ 跳过（完成阶段保留当时名单/意见/结论——
     2026-11-15 裁定锚）；任一 required 成员 fresh 票面缺席/分歧 → 不是
     一致，不造完成档案（C03 fail-closed）；F2 绑定不完整 → 不伪造。
+    ``known`` 是调用方先查出来的「已经有完成记录的 (阶段, 文献)」——公共柜里或者
+    清单上哪间个人库里。完成记录写在投最后一票那个人的个人库里，只看公共柜会看漏，
+    再写一张不同的，这条文献就成了「记录打架」。
     """
     if not agreement_settles(required_uids):
         # 只有一个人应筛时的一致不算团队把这条文献定下来：后来的应筛人还要筛它
+        return False
+    if (stage, key) in known:
         return False
     if not any(entry["is_owner"] for entry in roster):
         # Before the owner's first role choice, the partial roster cannot
@@ -953,6 +962,25 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
         "item_key": key, "seal_id": record["seal_id"],
     })
     return True
+
+
+def _settled_targets(inputs, keys) -> frozenset:
+    """公共柜里和清单上各间个人库里，已经有完成记录的 (阶段, 文献)。
+
+    用读队列时同一个查法，两个阶段都查。查不出来按「一份都没有」处理：那就是
+    原来的做法（只看公共柜），名单管理不因为这一步失败。
+    """
+    if not keys or not runtime_switches.COMPLETION_RECORDS_FINDABLE:
+        return frozenset()
+    try:
+        from custom_backend.team_keyed_inputs import build_keyed_read_plan
+
+        plan = build_keyed_read_plan(
+            inputs.ctx, collab_conn=inputs.collab_conn,
+            operation=_BOTH_STAGES_OPERATION, item_keys=tuple(keys))
+    except Exception:  # noqa: BLE001 - 查不出来：照原来的做法只看公共柜
+        return frozenset()
+    return frozenset(plan.witnesses)
 
 
 def _enumerate_actor_receipts(conn) -> list:
@@ -1701,7 +1729,9 @@ def run_team_management(
                                 registration_id=active["registration_id"],
                                 force=bool(force))
 
-                # 4. 旧集观察：管理事务中用旧 revision（断言锚）
+                # 4. 旧集观察：管理事务中用旧 revision（断言锚）。
+                #    先查哪些文献已经有完成记录了（清单上哪间个人库里），有的不再写第二张。
+                settled = _settled_targets(inputs, candidate_keys)
                 for key in candidate_keys:
                     for stage in _ENUM_STAGES:
                         _append_set_observation(
@@ -1710,7 +1740,8 @@ def run_team_management(
                             roster_revision=previous_revision,
                             observer_uid=owner_id, request_id=request_id,
                             request_sha256=request_sha256,
-                            trigger="current_observation", sealed=sealed)
+                            trigger="current_observation", sealed=sealed,
+                            known=settled)
 
                 # 5. 四 borrowed writer（P01 四 API；conn=collab 屏障连接）
                 store = str(inputs.ctx.collaboration_db)
@@ -1771,8 +1802,10 @@ def run_team_management(
                         inputs.collab_conn, task_instance_id=instance,
                         expected_revision=previous_revision)["roster_revision"])
 
-                # 7. 新集首次一致：变更成功后才为未完成部分用新 revision
+                # 7. 新集首次一致：变更成功后才为未完成部分用新 revision。
+                #    再查一遍：上面第 6 步里可能又登记了一间库。
                 if changed:
+                    settled = _settled_targets(inputs, candidate_keys)
                     for key in candidate_keys:
                         for stage in _ENUM_STAGES:
                             _append_set_observation(
@@ -1782,7 +1815,8 @@ def run_team_management(
                                 roster_revision=new_revision,
                                 observer_uid=owner_id, request_id=request_id,
                                 request_sha256=request_sha256,
-                                trigger="current_observation", sealed=sealed)
+                                trigger="current_observation", sealed=sealed,
+                                known=settled)
 
                 # 8. 管理 receipt（collab 原产；绑定对 None＝已知现状，P22 义务）
                 result_view = {
