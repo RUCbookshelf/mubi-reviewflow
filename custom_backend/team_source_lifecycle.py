@@ -73,12 +73,14 @@ P04 ``*_on`` 公开 API 前置好其连接合同（native 连接、活动事务�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import stat
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from coscreen import runtime_switches
@@ -90,6 +92,8 @@ __all__ = [
     "make_source_identity",
     "resolve_source_identity",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: token 版本（C05：version=1）。
 _TOKEN_VERSION = 1
@@ -983,6 +987,42 @@ def _settled_targets(inputs, keys) -> frozenset:
     return frozenset(plan.witnesses)
 
 
+def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
+    """``path`` 这间库里的完成记录，哪些和已经看得见的对不上。
+
+    已经看得见的＝协作库里的＋来源清单上各间个人库里的。同一条文献、同一阶段、
+    不是同一份记录，就是对不上：两间库都上了清单，这条文献就成了「记录打架」，
+    对所有人既不算完成、也不能操作。一个人的一致记录不算（见 :func:`seal_settles`）。
+    这间库没装完成记录的表：没有记录。读不出来、查不出来：按「没有对不上的」处理
+    （和改动之前一样照常登记）；真要对不上，通常也是后面才发现的那间被拦下。
+    """
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            seals = [record for record in list_seals_on(reader, task_instance_id=instance)
+                     if seal_settles(record)]
+    except (TerminalFactsUnavailable, sqlite3.Error, OSError, ValueError):
+        return []
+    if not seals:
+        return []
+    try:
+        from custom_backend.team_keyed_inputs import build_keyed_read_plan
+
+        plan = build_keyed_read_plan(
+            ctx, collab_conn=collab_conn, operation=_BOTH_STAGES_OPERATION,
+            item_keys=sorted({str(record["payload"]["item_key"]) for record in seals}))
+    except Exception:  # noqa: BLE001 - 查不出来：照常登记（见上）
+        return []
+    found = set()
+    for record in seals:
+        witness = plan.witnesses.get(
+            (record["payload"]["stage"], record["payload"]["item_key"]))
+        if witness is not None and witness.seal_id != record["seal_id"]:
+            found.add(str(record["payload"]["item_key"]))
+    return sorted(found)
+
+
 def _enumerate_actor_receipts(conn) -> list:
     """枚举成员库 actor 原产 receipts（静态列 SQL；只读借用连接）。
 
@@ -1233,7 +1273,7 @@ def _register_owner_source(inputs, *, instance: str, owner_id: int, username: st
 
 
 def _register_member_source(inputs, *, instance: str, uid: int,
-                            username: str) -> dict:
+                            username: str, avoid_clashes: bool = True) -> dict:
     """登记/复登 active 来源（P06 token 为身份；缺失成员库 → pending 如实）。
 
     P2（2026-11-21 R2 裁定 (a)+(c)）：缺失成员库先按身份核对尝试恢复被
@@ -1244,6 +1284,13 @@ def _register_member_source(inputs, *, instance: str, uid: int,
     静默换新库）。返回形状新增可选键 ``restore``（None＝未触发恢复）——
     既有消费方只读 ``status``/``registration_id``/``generation``，
     新增键向后兼容（R7 (a) 同判）。
+
+    ``avoid_clashes``（名单管理的调用方用默认值）：这间库第一次上清单之前，
+    先看它里面的完成记录会不会和已经看得见的对不上，对得上才登记，对不上
+    回 ``issue: "seal_collision"``（见 :func:`_clashing_keys`）。显式的旧任务
+    认领（:func:`adopt_team_protocol_on`）传 False：那里少登记一间库，整个任务
+    的来源覆盖就一直停在「待核」，没完成见证的文献全被挡住，比让那几条文献
+    「记录打架」更糟，也更没法修。
     """
     path = _member_path(inputs.ctx.info, username)
     restore_audit = None
@@ -1282,6 +1329,18 @@ def _register_member_source(inputs, *, instance: str, uid: int,
                 "generation": int(existing["generation"]),
                 "source_library_id": existing["source_library_id"],
                 "restore": restore_audit}
+    if avoid_clashes and runtime_switches.COMPLETION_RECORDS_FINDABLE:
+        # 第一次上清单之前看一眼：这间库里的完成记录会不会和已经看得见的对不上。
+        # 已经中过「记录落在没登记的库里」这个问题的任务，同一条文献会有两份不同的
+        # 记录（名单变化前后各一份）；两边都上了清单这条文献就卡死，所以宁可不登记。
+        clashing = _clashing_keys(inputs.ctx, inputs.collab_conn, instance=instance, path=path)
+        if clashing:
+            logger.warning(
+                "source library not registered: it holds completion records that "
+                "clash with visible ones: task=%s user=%s keys=%s",
+                getattr(inputs.ctx.info, "task_id", ""), uid, clashing)
+            return {"status": "pending", "issue": "seal_collision",
+                    "item_keys": clashing, "restore": restore_audit}
     token = make_source_identity(
         task_dir=Path(inputs.ctx.info.dir), source_path=path,
         source_user_id=uid, source_library_id=library_id)
@@ -1428,7 +1487,8 @@ def adopt_team_protocol_on(inputs, *, request_id: str,
         uid = int(entry["uid"])
         registration = _register_member_source(
             inputs, instance=instance, uid=uid,
-            username=usernames.get(uid, entry.get("username", "")))
+            username=usernames.get(uid, entry.get("username", "")),
+            avoid_clashes=False)
         if registration.get("status") == "active":
             sources.append({
                 "source_user_id": uid,
@@ -2222,6 +2282,20 @@ def _active_registration_of(collab_path: Path, *, task_id: str, user_id: int) ->
         return None
 
 
+def _clashing_keys_outside_the_window(info, collab_path: Path, *, instance: str,
+                                       path: Path) -> list[str]:
+    """:func:`_clashing_keys` 的锁外用法：自己开一条协作库只读连接。"""
+    try:
+        with closing(sqlite3.connect(collab_path.resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=15.0)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            return _clashing_keys(SimpleNamespace(info=info), reader,
+                                  instance=instance, path=path)
+    except (sqlite3.Error, OSError, ValueError):
+        return []
+
+
 def ensure_member_source_registered(runtime: object, info: object,
                                     user: Mapping, target_uid: int) -> dict:
     """P1 对接入口（签名固定）：幂等补登记成员 F2 来源（写路径懒准备后）。
@@ -2278,6 +2352,16 @@ def ensure_member_source_registered(runtime: object, info: object,
         if library_id is None:
             return {"status": "unavailable",
                     "issue": "library_identity_unverifiable"}
+        if runtime_switches.COMPLETION_RECORDS_FINDABLE:
+            clashing = _clashing_keys_outside_the_window(
+                info, collab_path, instance=instance, path=path)
+            if clashing:
+                logger.warning(
+                    "source library not registered: it holds completion records that "
+                    "clash with visible ones: task=%s user=%s keys=%s",
+                    task_id, target_uid, clashing)
+                return {"status": "unavailable", "issue": "seal_collision",
+                        "item_keys": clashing}
         writer = sqlite3.connect(str(collab_path), timeout=15.0)
         writer.row_factory = sqlite3.Row
         committed = False
