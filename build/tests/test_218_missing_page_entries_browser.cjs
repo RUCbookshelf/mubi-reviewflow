@@ -3,7 +3,8 @@
  * Real-browser gate of three page changes of 2.1.8:
  *  - a task that has no owner on record offers a past participant of the task to
  *    register as its owner (team panel);
- *  - a coding dimension can be renamed (coding scheme page);
+ *  - a coding dimension can be renamed (coding scheme page), and a name another
+ *    dimension already has is refused in the language of the interface;
  *  - a member removed from a task is told so, also when another task of the same
  *    name stays listed (membership notice goes by the task id).
  *
@@ -421,12 +422,15 @@ const panelState = page => page.evaluate(() => {
       confirmButton(renamePage).click(),
     ]);
     assert.equal(response.status(), 400, (await response.text()).slice(0, 200));
-    await waitFor(renamePage, () => window.__toasts.length > 0, 'the refusal is shown');
+    assert.deepEqual(Object.keys(response.request().postDataJSON()), ['name']);
+    await waitFor(renamePage, () => window.__toasts.includes('维度名称已存在：干预（请改用其他名称）'), 'the refusal is shown');
     await waitFor(renamePage, () => document.querySelectorAll('#dimBody tr').length === 2
       && Array.from(document.querySelectorAll('#dimBody tr td b')).map(node => node.textContent).join(',') === '人口,干预',
       'both names are unchanged');
-    const refused = await renamePage.evaluate(() => window.__toasts.slice());
-    note('what the refusal says', refused);
+    await shot(renamePage, 'rename-3-refused');
+    const answer = await response.json();
+    assert.equal(answer.detail.message_key, 'coding.dimension_name_taken');
+    assert.deepEqual(answer.detail.params, {name: '干预'});
   });
   await check('rename: a new name is saved, announced, keeps its coding values and is still there after a reload', async () => {
     await renamePage.evaluate(() => { window.__toasts.length = 0; });
@@ -477,6 +481,16 @@ const panelState = page => page.evaluate(() => {
       assert.equal((await english.locator('#rf-confirm-message').textContent()).trim(), 'New dimension name:');
       await shot(english, 'rename-4-english');
       await answerDialog(english, 'cancel');
+      // A name another dimension already has is refused in English as well.
+      await english.evaluate(() => { window.__toasts.length = 0; });
+      await english.locator('#dimBody tr td:last-child button').first().click();
+      await dialog(english).waitFor({ state: 'visible', timeout: 6000 });
+      await dialog(english).locator('input').fill('干预');
+      await confirmButton(english).click();
+      await waitFor(english, () => window.__toasts.includes('This dimension name is already in use: 干预. Choose another name.'),
+        'the refusal is shown in English');
+      await shot(english, 'rename-5-english-refused');
+      await waitFor(english, () => !document.getElementById('rf-confirm-dialog'), 'the dialog is closed');
     } finally { await english.context().close(); }
   });
   if (renamePage) {

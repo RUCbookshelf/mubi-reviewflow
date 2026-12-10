@@ -55,6 +55,7 @@ __all__ = [
     "CODING_QUEUE_MODES",
     "DEFAULT_CODING_QUEUE_MODE",
     "DIMENSION_DTYPES",
+    "DimensionNameTakenError",
     "IMAGE_EXTENSIONS",
     "OCR_STATUSES",
     "QUEUE_MODE_STAGE1",
@@ -269,10 +270,18 @@ def _trace_dimension(conn: sqlite3.Connection, context: TraceContext, dim: dict)
     return definition
 
 
+class DimensionNameTakenError(ValueError):
+    """维度重名。``name`` 是那个已经被占用的名称：接口据此给出各界面语言的提示。"""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"维度名称已存在：{name}（请改用其他名称）")
+        self.name = name
+
+
 def _ensure_name_free(
     conn: sqlite3.Connection, name: str, *, exclude_id: int | None = None
 ) -> None:
-    """维度名称唯一性预检查（同名 -> 中文 ValueError；DB UNIQUE 兜底）。"""
+    """维度名称唯一性预检查（同名 -> DimensionNameTakenError；DB UNIQUE 兜底）。"""
     if exclude_id is None:
         row = conn.execute(
             "SELECT id FROM coding_dimensions WHERE name = ?", (name,)
@@ -283,7 +292,7 @@ def _ensure_name_free(
             (name, int(exclude_id)),
         ).fetchone()
     if row is not None:
-        raise ValueError(f"维度名称已存在: {name!r}（请改用其他名称）")
+        raise DimensionNameTakenError(name)
 
 
 # ---------------------------------------------------------------------------
@@ -345,9 +354,7 @@ def add_dimension(
                 ),
             )
         except sqlite3.IntegrityError as exc:  # UNIQUE(name) 兜底
-            raise ValueError(
-                f"维度名称已存在: {fields['name']!r}（请改用其他名称）"
-            ) from exc
+            raise DimensionNameTakenError(fields["name"]) from exc
         if trace_context is not None:
             from coscreen.research_trace import capture_event, is_recording
 
@@ -525,9 +532,7 @@ def update_dimension(
                 ),
             )
         except sqlite3.IntegrityError as exc:  # UNIQUE(name) 兜底
-            raise ValueError(
-                f"维度名称已存在: {validated['name']!r}（请改用其他名称）"
-            ) from exc
+            raise DimensionNameTakenError(validated["name"]) from exc
         if old_field is not None:
             from coscreen.research_trace import capture_event
 

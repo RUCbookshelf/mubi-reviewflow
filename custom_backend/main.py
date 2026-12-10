@@ -1848,9 +1848,22 @@ def _legacy_rob_save_error(exc: ValueError) -> HTTPException:
     return _bad(exc)
 
 
+def _dimension_name_taken(exc: ValueError) -> HTTPException | None:
+    """维度重名的 400：带消息代码和那个已经被占用的名称（页面按界面语言显示，词典
+    workflow_locale.js）。不是重名返回 ``None``。"""
+    if not isinstance(exc, coding_mod.DimensionNameTakenError):
+        return None
+    return HTTPException(400, {
+        "error_code": "coding_dimension_name_taken",
+        "message_key": "coding.dimension_name_taken",
+        "params": {"name": exc.name},
+        "message": str(exc),
+    })
+
+
 def _dim_error(exc: ValueError) -> HTTPException:
-    """编码维度的业务错误：维度不存在 -> 404，其余（如选项冲突）-> 400。"""
-    return _bad(str(exc), 404 if "不存在" in str(exc) else 400)
+    """编码维度的业务错误：维度不存在 -> 404，重名 -> 带着那个名称的 400，其余（如选项冲突）-> 400。"""
+    return _dimension_name_taken(exc) or _bad(str(exc), 404 if "不存在" in str(exc) else 400)
 
 
 #: server 模式下 legacy（无属主记录）任务管理操作的 409 文案（U4-P1/P6 复审
@@ -6978,7 +6991,7 @@ def add_dimension(task_id: str, body: DimensionIn, screener: str | None = None,
                 trace_context=_trace_context(info, user),
             )
     except ValueError as exc:
-        raise _bad(str(exc)) from exc
+        raise _dimension_name_taken(exc) or _bad(str(exc)) from exc
     return {"id": dim_id, **coding_dimensions(task_id, screener, user)}
 
 
