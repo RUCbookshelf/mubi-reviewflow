@@ -606,7 +606,7 @@ class FigureRouteTests(SyntheticTask):
         self.assertEqual("n = 4", value_after(texts, "Reports sought for retrieval"))
         self.assertEqual("n = 1", value_after(texts, "Reports not retrieved"))
         self.assertEqual("n = 3", value_after(texts, "Reports assessed for eligibility"))
-        self.assertIn("2 reports correspond to 1 studies", texts)
+        self.assertIn("2 reports correspond to 1 study", texts)
         self.assertIn("out of scope: n = 1", texts)
         self.assertIn("wrong population: n = 1", texts)
 

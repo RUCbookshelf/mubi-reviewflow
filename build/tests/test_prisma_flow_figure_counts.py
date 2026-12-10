@@ -255,7 +255,7 @@ class BoxValueTests(unittest.TestCase):
                        "筛选的记录": "13", "初筛排除的记录": "1",
                        "拟获取的报告": "12", "未取得全文的报告": "0",
                        "评估的报告": "12", "全文阶段排除的报告": "3",
-                       "纳入的报告": "9", "纳入的研究": "8"}),
+                       "纳入的报告": "9", "纳入综述的研究": "8"}),
         ):
             self.assert_case(CELLS_A, FIELDS_A, None, expected, lang)
             svg = figure_svg(CELLS_A, FIELDS_A, lang=lang)
@@ -284,7 +284,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertEqual(value_for(texts, "Reports included" if lang == "en"
                                        else "纳入的报告"), "9", lang)
             self.assertEqual(value_for(texts, "Studies included" if lang == "en"
-                                       else "纳入的研究"), "9", lang)
+                                       else "纳入综述的研究"), "9", lang)
             self.assertIn(one, texts, lang)
             self.assertNotIn("9 reports correspond to 9 studies", texts)
 
@@ -338,7 +338,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertEqual(value_for(texts, "Reports included" if lang == "en"
                                        else "纳入的报告"), expected["reports"], lang)
             self.assertEqual(value_for(texts, "Studies included" if lang == "en"
-                                       else "纳入的研究"), expected["studies"], lang)
+                                       else "纳入综述的研究"), expected["studies"], lang)
             self.assertNotIn("存储格不满足等式", svg)
 
     def test_case_two_pathways_show_both_lines(self):
@@ -373,7 +373,7 @@ class BoxValueTests(unittest.TestCase):
                              draft_status="draft")
             texts = figure_texts(svg)
             self.assertEqual(value_for(texts, "Studies included" if lang == "en"
-                                       else "纳入的研究"), "—", lang)
+                                       else "纳入综述的研究"), "—", lang)
             self.assertIn(expected["pending"], svg, lang)
             self.assertIn(expected["draft"], svg, lang)
 
@@ -392,7 +392,7 @@ class BoxValueTests(unittest.TestCase):
             self.assertEqual(value_for(texts, "Reports not retrieved" if lang == "en"
                                        else "未取得全文的报告"), "—", lang)
             self.assertEqual(value_for(texts, "Studies included" if lang == "en"
-                                       else "纳入的研究"), "—", lang)
+                                       else "纳入综述的研究"), "—", lang)
             self.assertIn(expected["nr_note"], svg, lang)
             self.assertIn(expected["studies_note"], svg, lang)
             self.assertIn(expected["reasons"], svg, lang)

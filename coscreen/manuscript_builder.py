@@ -708,13 +708,13 @@ _PRISMA_FLOW_LABELS = {
         "assessed_hint": "全文报告数 = 拟获取 - 未取得全文",
         "included_reports": "纳入的报告",
         "reports_hint": "纳入研究的报告数",
-        "included_studies": "纳入的研究",
-        "studies_hint": "报告所对应的独立研究数",
+        "included_studies": "纳入综述的研究",
+        "studies_hint": "纳入报告归组后对应的研究数",
         "included_stage1": "题录/摘要筛选阶段纳入的记录",
         "map_many": "{reports} 份报告对应 {studies} 项研究",
         "map_one": "每份报告对应一项研究",
         "duplicates": "去除的重复记录",
-        "removed_other": "筛选前移除的记录（其他原因）",
+        "removed_other": "筛选前因其他原因去除的记录",
         "excluded_screening": "初筛排除的记录",
         "not_retrieved": "未取得全文的报告",
         "not_applicable": "不适用：没有拟获取的报告",
@@ -1086,6 +1086,14 @@ def _prisma_flow_svg_stage1(counts: dict, draft_status: str | None,
     return _prisma_flow_draw(main, side, [labels["note"]], draft_status, labels)
 
 
+def _prisma_flow_mapping(labels: dict, reports, studies) -> str:
+    """「2 份报告对应 1 项研究」这一行；英文的名词和动词跟着单复数走。"""
+    text = labels["map_many"].format(reports=int(reports), studies=int(studies))
+    if int(reports) == 1:
+        text = text.replace("1 reports correspond", "1 report corresponds")
+    return text.replace("1 studies", "1 study") if int(studies) == 1 else text
+
+
 def _prisma_flow_svg_extended(counts: dict, draft_status: str | None,
                               lang: str) -> str:
     """扩展版式：主列六框 + 右侧四框 + 底注（存储格数值照画，未知画破折号）。"""
@@ -1160,7 +1168,7 @@ def _prisma_flow_svg_extended(counts: dict, draft_status: str | None,
             _prisma_flow_line(labels["studies_hint"], 9)]
     if reports and studies is not None:
         last.append(_prisma_flow_line(
-            labels["map_many"].format(reports=int(reports), studies=int(studies))
+            _prisma_flow_mapping(labels, reports, studies)
             if int(reports) != int(studies) else labels["map_one"], 10))
     main.append(_prisma_flow_box(last))
 
