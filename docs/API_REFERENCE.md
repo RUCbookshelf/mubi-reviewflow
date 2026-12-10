@@ -62,7 +62,7 @@ python build/scripts/export_openapi.py --check  # CI/maintenance: fail if the co
 
 | Method and path | Contract |
 | --- | --- |
-| `GET /api/tasks` | Lists tasks visible to the caller (owned or collaborated). Query `include_archived=true` to also list archived tasks. Returns `{tasks: [...]}`. During another window's task deletion the list may briefly answer 503; retry. |
+| `GET /api/tasks` | Lists tasks visible to the caller (owned or collaborated). Query `include_archived=true` to also list archived tasks. Returns `{tasks: [...]}`. On a server, a task created before the team feature (no owner on record) is listed only to accounts that took part in it, as a row carrying `owner_record: "owner_missing"`; such a task stays closed until one of them registers as its owner (`POST /api/tasks/{task_id}/collaboration/rebind`). During another window's task deletion the list may briefly answer 503; retry. |
 | `POST /api/tasks` | Body `{name (1–200 chars), description (0–2000 chars)}`. Creates a task owned by the caller, returns 201 with the task payload (including `task_id`). Duplicate names answer 409, as does the reserved collaboration store name (`collaboration`). |
 | `PUT /api/tasks/{task_id}` | Owner only. Body `{name?, description?, archived?}` — only supplied fields change. Rename collisions answer 409. Returns the updated task payload. |
 | `DELETE /api/tasks/{task_id}` | Owner only. Moves the task directory into the store's `.trash` area and returns `{deleted: true, trash}`. Answers 409 while other write requests are running or readers have not drained; the task is left intact in that case. |
