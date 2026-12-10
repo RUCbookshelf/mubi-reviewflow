@@ -22,6 +22,9 @@ DATA_ENV = "COBOOKSHELF_DATA_DIR"
 _MANIFEST_DIR = "migration-manifests"
 _MANIFEST_VERSION = 1
 _MIGRATION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+#: 换数据文件夹时，哪些后缀的文件当成产品数据库打开核对、改写里面的路径。可以随时
+#: 重建的缓存（任务目录里记分词结果的那个文件）不用这样的后缀，只被照抄。
+_DATABASE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
 
 
 def config_path() -> Path:
@@ -606,7 +609,7 @@ def _migrate_from_locked_source(value: dict, pending: dict, source: Path, destin
             raise ValueError("Copied data failed file-hash verification.")
         # Opening and closing a staged database can remove its copied WAL and SHM files.
         databases = [path for _, path in _walk_files(stage)
-                     if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}]
+                     if path.suffix.lower() in _DATABASE_SUFFIXES]
         for path in databases:
             # Paths must reference the final folder; stage is only the copy location.
             _rebase_db_paths(path, source, destination, stage)

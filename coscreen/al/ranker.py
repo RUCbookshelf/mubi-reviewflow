@@ -46,7 +46,9 @@
 sklearn/numpy）。
 
 运行时依赖：``profile=None`` 与 ``legacy`` 只用标准库；``tuned`` 需要
-numpy（平衡器）；``svm``/``cjk`` 另需 scikit-learn（延迟导入）。完整
+numpy（平衡器）；``svm``/``cjk`` 另需 scikit-learn（延迟导入）。在记住的词数上
+重排（:meth:`ActiveLearningRanker.rank` 的 ``kept_words``，开关
+``RANKING_FROM_KEPT_WORDS``）另需 numpy，结果与现算逐位相同。完整
 边界见 :mod:`coscreen.al` 的包级说明（r9 b07·F1-117）。
 """
 
@@ -150,7 +152,8 @@ class ActiveLearningRanker:
         )
 
     def rank(
-        self, articles: list[Article], decisions: dict[str, str]
+        self, articles: list[Article], decisions: dict[str, str],
+        kept_words: "KeptWords | None" = None,
     ) -> RankingResult | None:
         """对未筛文献排序；可用标签不足 ``min_labeled`` 时返回 ``None``。
 
@@ -166,6 +169,11 @@ class ActiveLearningRanker:
             ``zotero_key -> "include" | "exclude" | "maybe"``；``maybe``
             不参与训练，仍留在候选队列；键不在 ``articles`` 中时忽略
             （防御：数据库外键下不应发生）。
+        kept_words:
+            给了就在记住的词数上做（:mod:`coscreen.al.rank_from_counts`）：每段
+            文献的训练文本只在第一次见到时分词，记在 ``kept_words`` 里
+            （:class:`~coscreen.al.kept_words.KeptWords`，按文本的内容认）；结果与
+            现算逐位相同。不给就是原来的做法，每次请求把全部文本重新分词。
 
         返回
         ----
@@ -250,6 +258,18 @@ class ActiveLearningRanker:
                 n_labeled=len(train_keys),
                 model_meta=meta,
             )
+
+        if kept_words is not None:
+            # 在记住的词数上做：每段文本只分一次词，其余照原来的算式
+            from coscreen.al import rank_from_counts
+
+            vectorizer = (self._vectorizer if self._profile_conf is not None
+                          else TfidfVectorizer())
+            counts = kept_words.counts(
+                [self._text(by_key[k]) for k in ordered_keys], vectorizer, "ranking")
+            return rank_from_counts.rank_from_counts(
+                self, counts, ordered_keys, train_keys, cand_keys,
+                [1 if decisions[k] == "include" else 0 for k in train_keys])
 
         train_texts = [self._text(by_key[k]) for k in train_keys]
         cand_texts = [self._text(by_key[k]) for k in cand_keys]

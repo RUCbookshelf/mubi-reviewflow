@@ -1,4 +1,4 @@
-"""让保存不随文献库变慢的几项改动各自的开关。
+"""让保存和排序不随文献库变慢的几项改动各自的开关。
 
 每个开关在模块首次导入时读一次环境变量 ``REVIEWFLOW_<名称>``，值为 ``off``
 才关闭，其余一律开启。``REVIEWFLOW_FAST_PATHS=off`` 一次关掉全部开关，每个
@@ -48,3 +48,6 @@ TASK_FACTS_ONCE_PER_REQUEST = _switch("TASK_FACTS_ONCE_PER_REQUEST")
 #: 团队保存前的归属检查只读被保存的那几条文献自己的规范记录，不再把任务里
 #: 全部文献的键读一遍（custom_backend.team_write_checks._require_canonical）。
 CANONICAL_CHECK_FROM_ARTICLE = _switch("CANONICAL_CHECK_FROM_ARTICLE")
+#: 排序用按文本记住的分词结果和整批运算来重排，不再每次把全部文献重新分词
+#: （coscreen.al.rank_from_counts、coscreen.al.kept_words）；结果与现算逐位相同。
+RANKING_FROM_KEPT_WORDS = _switch("RANKING_FROM_KEPT_WORDS")

@@ -8,7 +8,10 @@
 模块边界（硬约束）：
 
 - **纯函数**：不读数据库、不读文件、不联网、不加载任何模型文件、不做缓存；
-  每次重排现算（避免缓存失效后“同数据不同序”的一致性坑）；
+  每次重排现算（避免缓存失效后“同数据不同序”的一致性坑）。分词的结果可以由
+  调用方按文本记住（:mod:`coscreen.al.kept_words`）：:func:`matrix_from_counts`
+  接收数好的词，给出的矩阵与 :func:`vectorize` 接 :func:`_cosine_matrix` 逐位
+  相同，所以同数据仍然同序；
 - **数值内核 = 既有运行时依赖**：相似度与贪心遍历用 ``numpy`` + ``scipy.sparse``
   （``build/requirements-app.txt`` 已钉版本，统计核心模块同样顶层硬导入）。
   2026-11-08 用户裁决（B'）：只保留这一条路径、不做纯标准库兜底——避免两条
@@ -41,14 +44,20 @@
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.sparse import csr_matrix
 
 from coscreen.al.features import TfidfVectorizer
 
-__all__ = ["cluster_order", "topic_text", "vectorize"]
+if TYPE_CHECKING:
+    from coscreen.al.word_counts import WordCounts
+
+__all__ = ["Walking", "cluster_order", "matrix_from_counts", "topic_text", "vectorize",
+           "walk", "walks_at_once"]
 
 #: 余弦量化小数位。稀疏乘的末位浮点噪声（≈1e-16）远小于该量级，量化后
 #: 相等即视为精确并列，由 base_order 先后稳定打破——这是“同数据同 seed
@@ -132,16 +141,21 @@ def _cosine_matrix(vectors: Sequence[Mapping[str, float]]) -> csr_matrix:
     )
     matrix.sum_duplicates()   # 同一 (行, 列) 的重复项按既定顺序合并
     matrix.sort_indices()     # 行内列号升序 → 累加顺序固定
+    return _unit_rows(matrix)
+
+
+def _unit_rows(matrix: csr_matrix) -> csr_matrix:
+    """CSR 的每一行再按 L2 归一化一遍（全零行留着不动）。"""
     squared = matrix.data * matrix.data
     row_nnz = np.diff(matrix.indptr)
-    norms = np.zeros(len(vectors), dtype=np.float64)
+    norms = np.zeros(matrix.shape[0], dtype=np.float64)
     nonempty = row_nnz > 0
     if nonempty.any():
         norms[nonempty] = np.add.reduceat(squared, matrix.indptr[:-1][nonempty])
     norms = np.sqrt(norms)
     nonzero = norms > 0.0
     if nonzero.any():
-        scale = np.zeros(len(vectors), dtype=np.float64)
+        scale = np.zeros(matrix.shape[0], dtype=np.float64)
         scale[nonzero] = 1.0 / norms[nonzero]
         matrix = csr_matrix(
             (matrix.data * np.repeat(scale, np.diff(matrix.indptr)),
@@ -149,6 +163,117 @@ def _cosine_matrix(vectors: Sequence[Mapping[str, float]]) -> csr_matrix:
             shape=matrix.shape, dtype=np.float64,
         )
     return matrix
+
+
+def matrix_from_counts(counts: WordCounts) -> csr_matrix:
+    """:func:`vectorize` 接 :func:`_cosine_matrix`，在记住的词数上做。
+
+    ``counts`` 是这些文本按默认分词设置（词级、中文二字组）数好的词，第 i 段
+    文本是第 i 行；词的编号按它们在这里第一次出现的先后
+    （:meth:`~coscreen.al.word_counts.WordCounts.in_first_appearance_order`），
+    和 :func:`_cosine_matrix` 给列编号的顺序一样。给出的矩阵逐位相同。
+    """
+    from coscreen.al.rank_from_counts import log_each, unit_values
+
+    frequency = np.bincount(counts.terms, minlength=counts.size)
+    inverse = log_each((1 + counts.n) / (1 + frequency)) + 1.0
+    rows = np.repeat(np.arange(counts.n, dtype=np.int64), np.diff(counts.starts))
+    unit = unit_values(counts, counts.counts * inverse[counts.terms])
+    # 只留值不是 0 的格：一行有没有词，看的就是这里有没有格
+    filled = unit != 0.0
+    matrix = csr_matrix(
+        (unit[filled], (rows[filled], counts.terms[filled])),
+        shape=(counts.n, max(1, counts.size)),
+        dtype=np.float64,
+    )
+    matrix.sum_duplicates()
+    matrix.sort_indices()
+    return _unit_rows(matrix)
+
+
+class Walking:
+    """没有冻结的键时 :func:`cluster_order` 的走法，在已经建好的矩阵上，可以分几次走完。
+
+    走法和 :func:`cluster_order` 一步一样（同样的起点、同样的相似度算式），所以走完的
+    结果与它相同；分几次走、每次走多久，都不改变这个结果。矩阵不留在对象里：接着走的
+    时候由调用方再建一次（行数、内容要和第一次一样）。
+
+    ``order()`` 给出的顺序是 ``matrix`` 全部行号的一个排列——走到过的在前，没走到的按
+    原先后接在后面，零向量的行排在最后。
+    """
+
+    def __init__(self, matrix: csr_matrix, seed: int) -> None:
+        self.with_words = np.diff(matrix.indptr) > 0
+        rows = np.flatnonzero(self.with_words)
+        if not len(rows):
+            # 没有一个带词的行：没有可走的，整段照原先后
+            self.alive = np.zeros(matrix.shape[0], dtype=bool)
+            self.path: list[int] = []
+            self.current = -1
+            return
+        self.alive = self.with_words.copy()
+        self.current = int(rows[random.Random(int(seed)).randrange(len(rows))])
+        self.alive[self.current] = False
+        self.path = [self.current]
+
+    @property
+    def done(self) -> bool:
+        """带词的行是不是都走到了。"""
+        return not (self.alive & self.with_words).any()
+
+    def go(self, matrix: csr_matrix, steps: int | None = None, seconds: float | None = None,
+           at_least: int = 0) -> None:
+        """接着走。
+
+        ``steps``：最多走这么多步（先给前面的）。``seconds``：最多走这么久，走到哪算
+        哪；``at_least``：走了这么多步才开始看时间（先给出去过前面一段的时候，后来给
+        的不会比那一段还短）。两个都不给就是一直走到完。行数不多的时候一次把相似度
+        都算出来（和 :func:`cluster_order` 一样），行数多的时候每一步现算。
+        """
+        if self.done:
+            return
+        left = int(np.count_nonzero(self.with_words)) - len(self.path)
+        dense = None
+        if matrix.shape[0] <= _DENSE_SIMILARITY_LIMIT:
+            dense = np.round((matrix @ matrix.T).toarray(), _COSINE_DECIMALS)
+        started = time.perf_counter()
+        for step in range(left if steps is None else min(steps, left)):
+            if dense is not None:
+                similarities = dense[self.current].copy()
+            else:
+                similarities = np.round(
+                    (matrix @ matrix.getrow(self.current).T).toarray().ravel(),
+                    _COSINE_DECIMALS,
+                )
+            similarities[~self.alive] = -np.inf
+            best = int(np.argmax(similarities))  # 首个最大值 = base_order 靠前者
+            self.path.append(best)
+            self.alive[best] = False
+            self.current = best
+            if (seconds is not None and step + 1 >= at_least
+                    and time.perf_counter() - started > seconds):
+                break
+
+    def order(self) -> list[int]:
+        return (self.path + np.flatnonzero(self.alive & self.with_words).tolist()
+                + np.flatnonzero(~self.with_words).tolist())
+
+
+def walks_at_once(matrix: csr_matrix) -> bool:
+    """行数不多：一遍就走得完（一次把相似度都算出来，和 :func:`cluster_order` 一样）。"""
+    return matrix.shape[0] <= _DENSE_SIMILARITY_LIMIT
+
+
+def walk(matrix: csr_matrix, seed: int, first: int | None = None,
+         seconds: float | None = None, at_least: int = 0) -> tuple[list[int], bool]:
+    """:func:`cluster_order` 的走法，在已经建好的矩阵上走一次。
+
+    返回 ``(顺序, 是不是走完了)``；``first``、``seconds``、``at_least`` 见
+    :meth:`Walking.go`。
+    """
+    going = Walking(matrix, seed)
+    going.go(matrix, steps=first, seconds=seconds, at_least=at_least)
+    return going.order(), going.done
 
 
 def cluster_order(

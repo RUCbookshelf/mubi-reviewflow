@@ -11,12 +11,16 @@
   :mod:`coscreen.al.stop_certificate`——import 与运行都只用标准库，
   sklearn 仅在这些模块的测试里作对照基准；
 - **需要 numpy**：:mod:`coscreen.al.balancer`（模块顶层 ``import numpy``，
-  无守卫）；
+  无守卫）；:mod:`~coscreen.al.word_counts`、:mod:`~coscreen.al.kept_words`、
+  :mod:`~coscreen.al.rank_from_counts`（在记住的词数上重排的那条路：每段文本只
+  分一次词，结果与现算逐位相同；排序请求按 ``RANKING_FROM_KEPT_WORDS`` 开关走
+  这条路，关掉开关就不导入它们，``profile=None`` 仍只用标准库）；
 - **需要 sklearn**：:mod:`coscreen.al.svm`（构造函数内
   ``from sklearn.svm import LinearSVC``，延迟导入）。
 
 因此 ``tuned`` 预设（balanced 权重）需要 numpy，``svm``/``cjk`` 预设
-还需要 scikit-learn；三者都是生产可达的（``PUT
+还需要 scikit-learn；在记住的词数上重排需要 numpy（``svm``/``cjk`` 预设另需
+scipy）；三者都是生产可达的（``PUT
 /api/tasks/{id}/al/profile`` 写入、``GET /al/rank`` 使用）。官方发行包
 把 numpy/scipy/scikit-learn 列为运行时依赖（``build/requirements-app.txt``），
 按「零第三方依赖」裁剪依赖的自定义部署会在选用上述预设时 ImportError。
