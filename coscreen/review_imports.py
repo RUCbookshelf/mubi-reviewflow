@@ -386,8 +386,12 @@ def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: st
 
 def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, history_id: str,
             owner_id: str, import_type: str, protected: bool, title_groups, progress_callback,
-            search_run_id: str | None = None, hold_for_replacement: bool = False) -> dict:
+            search_run_id: str | None = None, hold_for_replacement: bool = False,
+            compared=None) -> dict:
     """Retain every parsed row, assign canonical targets, then reuse legacy fuzzy/title mechanics.
+
+    ``compared`` 是一次导入里共用的那份两两比较（coscreen.dedup.TitleComparisons）；
+    给了就登记进它、模糊查重从它那里取结果，结果和不给时逐条相同。
 
     IRL-1 B1：键/DOI 命中不再隐式等同「同一报告」。每个命中都要过一次显式
     证据门（``review_identity.identity_evidence``）：
@@ -743,6 +747,7 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             reps.append(art)
             ref_by_key[art.zotero_key] = ('active', art.zotero_key)
     staged = conn.execute("SELECT * FROM workflow_source_records WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL").fetchall()
+    active_reps, staged_ids = len(reps), []
     for record in staged:
         # awaiting_identity_review 的行不参与标题/模糊组：它只能经身份候选
         # 或更正命令进入文献表，不得被旧标题复核顺手激活。
@@ -752,8 +757,15 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         # Conflicting external IDs must remain distinct through the exact pass.
         art.raw['_generated_key'] = True
         reps.append(art)
+        staged_ids.append(record['id'])
         ref_by_key[art.zotero_key] = ('record', record['id'])
-    _, report = find_duplicates(reps, progress_callback=progress_callback)
+    if compared is None:
+        _, report = find_duplicates(reps, progress_callback=progress_callback)
+    else:
+        # 活动行和暂存行各成一组：后面「活动文献 + 本批」那一次只要补比新进的部分。
+        compared.register(reps[:active_reps], 'active')
+        compared.register(reps[active_reps:], 'staged', keys=[('record', rid) for rid in staged_ids])
+        _, report = find_duplicates(reps, progress_callback=progress_callback, compared=compared)
     # Feed all independent representatives to title review. DOI conflicts remain
     # explicit candidates even if the legacy exact DOI pass would collapse them.
     groups = title_groups(reps, {r['staged_key'] for r in staged if r['id'] in new_ids and r['id'] not in awaiting}, report.fuzzy_pairs)

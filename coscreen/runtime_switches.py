@@ -89,3 +89,7 @@ ARTICLE_DOMAIN_REMEMBERED = _switch("ARTICLE_DOMAIN_REMEMBERED")
 #: custom_backend.main、custom_backend.team_progress）。关掉：条目还是原来那几个字段，
 #: 保存照旧回整份会话，补签报告没有分组，拒绝还是原来那一句话，团队进度没有这个数。
 ARBITRATION_PAGE_LIST_DATA = _switch("ARBITRATION_PAGE_LIST_DATA")
+#: 一次导入里查重每样只算一遍：同一个标题只规范化一次，标题的两两比较整个只做一遍，
+#: 各次查重从这一份里各取各的；结果和各次各算各的逐条相同（coscreen.dedup.TitleComparisons、
+#: coscreen.review_imports.prepare、custom_backend.review_imports_api.ImportRuntime）。
+IMPORT_DEDUP_ONCE = _switch("IMPORT_DEDUP_ONCE")

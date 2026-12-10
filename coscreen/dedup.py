@@ -39,6 +39,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from collections.abc import Callable, Sequence
 import unicodedata
@@ -130,8 +132,34 @@ def _norm_title(title: str) -> str:
     return normalize_title_candidate(title)
 
 
+#: 「同一个标题只规范化一次」的备忘，只在 :func:`titles_normalized_once` 那一段里有值。
+#: 规范化对标题里每个字符查一次类别，大库导入时同一条标题会被几次查重各算一遍。
+_title_memo = threading.local()
+
+
+@contextmanager
+def titles_normalized_once():
+    """这一段里同一个标题只规范化一次，再来了直接给上一次的结果。
+
+    规范化是纯函数：同一个标题字符串什么时候算都是同一个结果，所以记下来再给
+    和现算逐字相同。备忘按线程各一份（导入在哪个线程做就只在那个线程里有效），
+    出了这一段就丢掉，不跨导入留着。
+    """
+    outer = getattr(_title_memo, "titles", None)
+    _title_memo.titles = {}
+    try:
+        yield
+    finally:
+        _title_memo.titles = outer
+
+
 def normalize_title_candidate(title: str) -> str:
     """Canonical title key for human-review candidates (not an automatic match)."""
+    memo = getattr(_title_memo, "titles", None)
+    if memo is not None:
+        known = memo.get(title)
+        if known is not None:
+            return known
     normalized = unicodedata.normalize("NFKC", title or "").casefold()
     parts: list[str] = []
     for char in normalized:
@@ -140,7 +168,10 @@ def normalize_title_candidate(title: str) -> str:
             parts.append(" ")
         else:
             parts.append(char)
-    return " ".join("".join(parts).split())
+    result = " ".join("".join(parts).split())
+    if memo is not None:
+        memo[title] = result
+    return result
 
 
 def find_title_candidate_groups(articles: list[Article]) -> list[list[Article]]:
@@ -337,12 +368,215 @@ class _UnionFind:
 
 
 # ---------------------------------------------------------------------------
+# 一次导入共用的一份两两比较
+# ---------------------------------------------------------------------------
+
+class _Columns:
+    """find_duplicates 模糊层里的一行：``nonzero()`` 给出这一行里非零的列。"""
+
+    __slots__ = ("_offsets",)
+
+    def __init__(self, offsets) -> None:
+        self._offsets = offsets
+
+    def nonzero(self):
+        return (self._offsets,)
+
+
+#: 没有相似列的行，所有这样的行共用一个。
+_NO_COLUMNS = _Columns(())
+
+
+class TitleComparisons:
+    """一次导入里几次查重共用的一份「标题两两比较」，每一对只比一次。
+
+    一次导入里模糊查重会跑两次，喂进去的清单不一样（全部活动文献加暂存行、活动
+    文献加本批）。模糊层花时间的是两两比较，而两条标题像不像只取决于这两条标题，
+    和别的文献在不在清单里无关，所以可以只比一遍、各次查重各取各的。
+
+    - 文献按身份登记成一个「位置」：活动行按它的键，暂存行按记录编号，本批记录按
+      对象。同一个身份在几份清单里是不同的对象，也只算一个位置。
+    - 每个位置属于一个组（组由调用方定）。一次查重把它这次的候选按顺序交进来
+      （:meth:`cover`），候选里出现的各组之间（含组自己内部）还没比过的对都在这里
+      比掉。之后组里又有位置第一次当候选，只补比新位置和另一组已经比过的位置。
+    - :func:`find_duplicates` 带 ``compared=`` 时，模糊层每一行「和哪些列标题相似」
+      向这里要；作者门、同组冗余边、上限截断还是它自己做，和它自己调 RapidFuzz
+      逐条相同。
+
+    这里只记「标题相似」的对。作者门是两条作者串的纯函数，由 find_duplicates
+    照原样做。有一份清单里的文献没登记过，find_duplicates 就照原来那样自己比。
+    """
+
+    def __init__(self) -> None:
+        # 位置 -> 身份、组，以及第一次登记的那条文献（规范化标题和第一作者用到才算）
+        self._position: dict[tuple, int] = {}
+        self._group: list[str] = []
+        self._first: list[Article] = []
+        self._title: list[str | None] = []
+        self._author: list[str | None] = []
+        # 位置 -> 和它标题相似的位置（两边互相都记）
+        self._near: list[set[int]] = []
+        # 交进来过的文献对象都留着一个引用：这次导入里它们的对象编号不会被别的对象再用
+        self._objects: list[Article] = []
+        self._by_article: dict[int, int] = {}
+        # 组 -> 当过候选的位置（次序就是补比时的先后）
+        self._ever: dict[str, list[int]] = {}
+        self._candidate: set[int] = set()
+        # (组, 组) -> 两组各自主序号比到了哪里
+        self._compared: dict[tuple[str, str], tuple[int, int]] = {}
+        # 最近一次 cover 的候选次序：位置 -> 在那次候选里的下标
+        self._index_of: dict[int, int] = {}
+
+    def register(self, articles: Sequence[Article], group: str,
+                 keys: Sequence[object] | None = None) -> None:
+        """登记一批文献，都属于 ``group``。``keys`` 是各条的身份；不给就按活动行（用它的键）。"""
+        for index, article in enumerate(articles):
+            key = ("active", article.zotero_key) if keys is None else keys[index]
+            position = self._position.get(key)
+            if position is not None and not self._alike(position, article):
+                # 同一个身份、题名或作者却不一样（比如暂存行的题目后来被改过）：
+                # 不能当作同一个位置，这条按它自己的对象另算。
+                key, position = ("object", id(article)), None
+            if position is None:
+                position = len(self._group)
+                self._position[key] = position
+                self._group.append(group)
+                self._first.append(article)
+                self._title.append(None)
+                self._author.append(None)
+                self._near.append(set())
+            self._objects.append(article)
+            self._by_article[id(article)] = position
+
+    def _alike(self, position: int, article: Article) -> bool:
+        """这条文献和这个位置比起来是不是同一对「题名 + 第一作者」。
+
+        模糊层只看这两样：都一样，这条文献在这份比较里就可以用这个位置的结果。
+        """
+        return (self._title_of(position) == _norm_title(article.title)
+                and self._author_of(position) == _first_author_token(article.authors))
+
+    def order_of(self, articles: Sequence[Article]) -> list[int] | None:
+        """这几条文献各自的位置；有一条没登记过就回 None。"""
+        by_article = self._by_article
+        try:
+            return [by_article[id(article)] for article in articles]
+        except KeyError:
+            return None
+
+    def cover(self, order: Sequence[int], progress_callback=None, total: int = 0) -> None:
+        """让 ``order``（一次查重的候选，按这次查重的顺序）里的每一对都比过。
+
+        ``progress_callback`` 照 find_duplicates 的口径报 (阶段, 已完成, ``total``)，
+        只升不降，最后一定报到 ``total``。
+        """
+        self._index_of = {position: index for index, position in enumerate(order)}
+        group_of, ever = self._group, self._ever
+        for position in order:
+            if position not in self._candidate:
+                self._candidate.add(position)
+                ever.setdefault(group_of[position], []).append(position)
+        jobs: list[tuple[list[int], list[int] | None]] = []
+        groups = sorted({group_of[position] for position in order})
+        for low, first in enumerate(groups):
+            for second in groups[low:]:
+                done_first, done_second = self._compared.get((first, second), (0, 0))
+                old_first, new_first = ever[first][:done_first], ever[first][done_first:]
+                if first == second:
+                    # 组内部：老位置之间早比过，只补「新位置对老位置」和「新位置之间」
+                    if old_first and new_first:
+                        jobs.append((new_first, old_first))
+                    if len(new_first) > 1:
+                        jobs.append((new_first, None))
+                else:
+                    # 两组之间：只缺「这次新当候选的位置」对「另一组已经当过候选的位置」
+                    _, new_second = ever[second][:done_second], ever[second][done_second:]
+                    if new_first and ever[second]:
+                        jobs.append((new_first, ever[second]))
+                    if new_second and old_first:
+                        jobs.append((new_second, old_first))
+                self._compared[(first, second)] = (len(ever[first]), len(ever[second]))
+        chunks = sum((len(rows) + FUZZY_CHUNK_SIZE - 1) // FUZZY_CHUNK_SIZE for rows, _ in jobs)
+        done = [0]
+
+        def step() -> None:
+            done[0] += 1
+            if progress_callback and chunks:
+                progress_callback("fuzzy", total * done[0] // chunks, total)
+
+        for rows, columns in jobs:
+            self._compare(rows, columns, step)
+        if progress_callback:
+            progress_callback("fuzzy", total, total)
+
+    def _compare(self, rows: list[int], columns: list[int] | None, step: Callable[[], None]) -> None:
+        """``rows`` 的每一行对 ``columns`` 的每一列；``columns`` 是 None 时列就是行自己，
+        只看排在每一行后面的（分块和 find_duplicates 自己比时一样）。"""
+        near = self._near
+        row_titles = [self._title_of(position) for position in rows]
+        column_titles = row_titles if columns is None else [self._title_of(position) for position in columns]
+        for start in range(0, len(rows), FUZZY_CHUNK_SIZE):
+            end = start + FUZZY_CHUNK_SIZE
+            scores = process.cdist(
+                row_titles[start:end],
+                column_titles if columns is not None else row_titles[start:],
+                scorer=fuzz.token_set_ratio,
+                score_cutoff=config.FUZZY_TITLE_THRESHOLD,
+                workers=-1,
+            )
+            for local_i, row in enumerate(scores):
+                mine = near[rows[start + local_i]]
+                for local_j in row.nonzero()[0]:
+                    if columns is None:
+                        if int(local_j) <= local_i:
+                            continue
+                        other = rows[start + int(local_j)]
+                    else:
+                        other = columns[int(local_j)]
+                    mine.add(other)
+                    near[other].add(rows[start + local_i])
+            step()
+
+    def _title_of(self, position: int) -> str:
+        title = self._title[position]
+        if title is None:
+            title = self._title[position] = _norm_title(self._first[position].title)
+        return title
+
+    def _author_of(self, position: int) -> str:
+        author = self._author[position]
+        if author is None:
+            author = self._author[position] = _first_author_token(self._first[position].authors)
+        return author
+
+    def first_authors(self, order: Sequence[int]) -> list[str]:
+        """这些位置各自的第一作者比较形式（和 find_duplicates 自己算的同一个函数）。"""
+        return [self._author_of(position) for position in order]
+
+    def similar_rows(self, order: Sequence[int], start: int, end: int) -> list[_Columns]:
+        """``order[start:end]`` 每一行：和它标题相似、且在 ``order`` 里排在它后面的各列,
+        给的是相对 ``start`` 的偏移（升序），和 RapidFuzz 那一行里非零的列同一个样子。"""
+        index_of, near = self._index_of, self._near
+        rows = []
+        for i in range(start, end):
+            found = near[order[i]]
+            if not found:
+                rows.append(_NO_COLUMNS)
+                continue
+            later = [j - start for j in (index_of.get(other, -1) for other in found) if j > i]
+            later.sort()
+            rows.append(_NO_COLUMNS if not later else _Columns(later))
+        return rows
+
+
+# ---------------------------------------------------------------------------
 # 主入口
 # ---------------------------------------------------------------------------
 
 def find_duplicates(
     articles: list[Article], *, include_fuzzy: bool = True,
     progress_callback: Callable[[str, int, int], None] | None = None,
+    compared: TitleComparisons | None = None,
 ) -> tuple[list[Article], DedupReport]:
     """返回 (去重后保留的 Article 列表, 报告)。不修改输入。
 
@@ -354,6 +588,9 @@ def find_duplicates(
     - 保留条目按输入顺序排列；每组重复只保留输入顺序靠前的首条。
     - include_fuzzy=False 时跳过模糊扫描，供精确核验流程使用。
     - progress_callback(stage, completed, total) 用于报告分块匹配进度。
+    - compared 给了一次导入里共用的一份两两比较（:class:`TitleComparisons`）且这份
+      清单里的文献都登记过时，模糊层不再自己比对，每一行「和哪些列标题相似」从那份
+      结果里取；其余步骤相同。清单里有一条没登记过，就照原来那样自己比。
     - DuplicatePair.kept_key 始终指向最终保留条目（含传递闭包情形）；
       候选对（fuzzy/exact_key_conflict）指向配对中输入顺序靠前的一方。
     """
@@ -411,8 +648,14 @@ def find_duplicates(
     ] if include_fuzzy else []
     total_candidates = len(fuzzy_candidates)
     if total_candidates >= 2:
-        titles = [_norm_title(articles[i].title) for i in fuzzy_candidates]
-        first_authors = [_first_author_token(articles[i].authors) for i in fuzzy_candidates]
+        order = compared.order_of([articles[i] for i in fuzzy_candidates]) if compared is not None else None
+        if order is None:
+            titles = [_norm_title(articles[i].title) for i in fuzzy_candidates]
+            first_authors = [_first_author_token(articles[i].authors) for i in fuzzy_candidates]
+        else:
+            # 每一对只比一遍：还没比过的在这一步比掉，比过的直接复用。
+            compared.cover(order, progress_callback, total_candidates)
+            first_authors = compared.first_authors(order)
         candidate_uf = _UnionFind(n)  # 候选分组并查集（与精确层 uf 相互独立）
         truncated = False
         stop = False
@@ -420,12 +663,15 @@ def find_duplicates(
             if stop:
                 break
             end = min(start + FUZZY_CHUNK_SIZE, total_candidates)
-            scores = process.cdist(
-                titles[start:end], titles[start:],
-                scorer=fuzz.token_set_ratio,
-                score_cutoff=config.FUZZY_TITLE_THRESHOLD,
-                workers=-1,
-            )
+            if order is None:
+                scores = process.cdist(
+                    titles[start:end], titles[start:],
+                    scorer=fuzz.token_set_ratio,
+                    score_cutoff=config.FUZZY_TITLE_THRESHOLD,
+                    workers=-1,
+                )
+            else:
+                scores = compared.similar_rows(order, start, end)
             for local_i, row in enumerate(scores):
                 if stop:
                     break
@@ -457,7 +703,8 @@ def find_duplicates(
                     candidate_uf.union(i, j)
                     # 候选待确认（不 union 精确层）：写入 fuzzy_events 供人工清单使用
                     fuzzy_events.append((i, j, "fuzzy"))
-            if progress_callback:
+            if progress_callback and order is None:
+                # 走共用的一份时，进度由 cover 报过了
                 progress_callback("fuzzy", end, total_candidates)
         if truncated:
             note = (

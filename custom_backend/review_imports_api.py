@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Literal
 
@@ -22,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from coscreen import db as db_mod, import_history, import_sources, review_imports as store, review_workflow as workflow
 from coscreen import import_review_undo as review_undo
 from coscreen import review_field_provenance as review_field_prov
-from coscreen.dedup import find_duplicates, find_title_candidate_groups
+from coscreen import runtime_switches
+from coscreen.dedup import TitleComparisons, find_duplicates, find_title_candidate_groups, titles_normalized_once
 from coscreen.models import Article
 
 logger = logging.getLogger(__name__)
@@ -323,6 +324,12 @@ class ImportRuntime:
         导入历史接着用第一遍那一行，所以历史里只留一行（同步导入永远是新的一行）。"""
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
+        # 开关开着：这次导入里同一个标题只规范化一次，标题的两两比较放在一份里，
+        # 几次查重共用。关着：这两样都不做，照原来的做法。
+        titles = ExitStack()
+        if runtime_switches.IMPORT_DEDUP_ONCE:
+            titles.enter_context(titles_normalized_once())
+        shared = TitleComparisons() if runtime_switches.IMPORT_DEDUP_ONCE else None
         try:
             # 后台导入从这时起占着任务目录（要读属主库、往导入历史里写原件）；同步导入
             # 和别的入口这里什么都不做。任务正在被删除的话后台导入到这里就停。
@@ -375,7 +382,8 @@ class ImportRuntime:
                 plan = store.prepare(snapshot, files, batch_id=bid, history_id=hid, owner_id=user['user_id'],
                     import_type='batch' if batch else 'single', protected=protected, title_groups=self.title_groups,
                     progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total),
-                    search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
+                    search_run_id=search_run_id, hold_for_replacement=hold_for_replacement,
+                    compared=shared)
                 # r10-U2（批准单 §六 F56 缓解半步）：95% 之后原本三次全库
                 # find_duplicates 与写库事务之间没有任何进度打点，前端长期停在
                 # 95% 且文案仍讲上一步。这里把三次匹配按 95→97 细分打点：
@@ -384,7 +392,7 @@ class ImportRuntime:
                 # 反噬。写库事务本身仍是一个打点（97），不细化事务内部。
                 legacy_progress = self._legacy_progress(job_id, task_id, user['user_id'])
                 legacy = self.legacy_plan(snapshot, bid, existing, incoming, batch, plan['new_record_ids'],
-                                          progress_callback=legacy_progress) if not protected else None
+                                          progress_callback=legacy_progress, compared=shared) if not protected else None
                 self.progress(job_id, task_id, user['user_id'], 'save', 97)
                 # 写库这一段又占上任务目录；删除任务已经在进行的话后台导入到这里就停。
                 self.folder.hold(task_id)
@@ -456,6 +464,7 @@ class ImportRuntime:
                 raise
         finally:
             snapshot.close()
+            titles.close()
 
     @staticmethod
     def copy_prepared(snapshot, conn, bid, new_ids):
@@ -580,7 +589,10 @@ class ImportRuntime:
             return report
         return slot
 
-    def legacy_plan(self, conn, bid, existing, incoming, batch, new_record_ids, progress_callback=None):
+    def legacy_plan(self, conn, bid, existing, incoming, batch, new_record_ids, progress_callback=None,
+                    compared=None):
+        """``compared``：一次导入里共用的那份两两比较（开关开着时传进来）。传了的话
+        「活动文献 + 本批」这一次模糊查重只补比新进的部分，结果和各次各算各的相同。"""
         new_ids = set(new_record_ids)
         batch_rows = conn.execute('''SELECT r.* FROM workflow_import_members m
             JOIN workflow_source_records r ON r.id=m.record_id
@@ -622,6 +634,12 @@ class ImportRuntime:
             if key is None and root not in new_ids:
                 continue
             eligible_ids.add(row['id'])
+        batch_identity = None
+        if compared is not None:
+            # 本批每条记录对应的身份：已经激活的按它并进去的那条活动行，否则按这条暂存记录。
+            batch_identity = {id(article): (('active', row['canonical_key'])
+                                            if row['state'] == 'active' and row['canonical_key'] else ('record', row['id']))
+                              for row, article in zip(batch_rows, incoming)}
         existing_keys = {a.zotero_key for a in existing}
         incoming = [article for row, article in zip(batch_rows, incoming)
                     if row['id'] in eligible_ids or
@@ -632,7 +650,15 @@ class ImportRuntime:
         selected = kept if batch else incoming
         exact, report = find_duplicates(existing + selected, include_fuzzy=False,
             progress_callback=progress_callback(1) if progress_callback else None)
-        _, fuzzy = find_duplicates(existing + selected,
+        if compared is not None:
+            # 被标成重复的活动行前一次没参加，单独成一组。本批记录按各自的暂存记录登记：
+            # 和前一次比过的是同一个位置，这一次不用再比（题名或作者对不上的才另算）。
+            shadow = {row[0] for row in conn.execute('SELECT zotero_key FROM articles WHERE is_duplicate_of IS NOT NULL')}
+            compared.register([a for a in existing if a.zotero_key in shadow], 'shadow')
+            compared.register(existing, 'active')
+            compared.register(selected, 'batch',
+                              keys=[batch_identity.get(id(article), ('object', id(article))) for article in selected])
+        _, fuzzy = find_duplicates(existing + selected, compared=compared,
             progress_callback=progress_callback(2) if progress_callback else None)
         existing_keys = {a.zotero_key for a in existing}
         groups = self.title_groups(exact, {a.zotero_key for a in selected} - existing_keys, fuzzy.fuzzy_pairs)
