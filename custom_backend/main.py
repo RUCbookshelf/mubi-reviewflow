@@ -200,6 +200,8 @@ def _cors_origins() -> list[str]:
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
     with hold_data_directory(DATA_DIR):
+        # 上一个进程没做完的后台导入如实标成「已中断」，页面看得到一句话说明。
+        interrupted_by_restart(tasks_mod.tasks_root(DATA_DIR))
         yield
 
 
@@ -4888,6 +4890,11 @@ def delete_task(
     TaskLockMiddleware._begin_delete(info.task_id)
     try:
         _ranking_files_stand_aside(info)
+        # 后台导入（custom_backend.import_jobs）：比对那几分钟不占任务目录，删除可以
+        # 照常进行，它在写库前发现任务没了就停；正在往任务目录里写的那一段要等它写完，
+        # 等不到就按在途写操作的规矩回 409（任务原样保留）。
+        if not import_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
+            raise _bad("任务有操作进行中（后台导入正在写入），请等待后再删除。", 409)
         inflight = TaskLockMiddleware.inflight(info.task_id)
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
@@ -4947,9 +4954,13 @@ def delete_task(
                                           "detail": message, "message": message}) from exc
             except ValueError as exc:
                 raise _bad(str(exc), 409) from exc
+        # 目录已经挪走：这个任务没做完的后台导入如实标成「已中断」（只记在内存里，
+        # 不再往那个目录写任何东西）。
+        import_jobs.forget_task(info.dir)
     finally:
         TaskLockMiddleware._end_delete(info.task_id)
         _ranking_files_resume(info)
+        import_jobs.resume(info.dir)
     background_tasks.add_task(_sweep_trash_logged)
     if purge:
         return {"deleted": True, "purged": True}
@@ -5007,21 +5018,33 @@ def list_articles(
             "title_review_progress": review}
 
 
-async def _parse_upload_to_articles(upload: UploadFile, tmpdir: Path, idx: int) -> tuple[str, list, Path]:
-    """校验并把一个上传文件解析为 Article 列表（落盘到 tmpdir，调用方负责清理）。
-
-    返回 (清洗后的文件名, 文章列表, 原件临时路径)；调用方负责清理 tmpdir。
-    """
+async def _store_upload(upload: UploadFile, tmpdir: Path, idx: int) -> tuple[str, Path]:
+    """收下一个上传文件：照导入原来的规矩检查（文件名、扩展名、大小、编码），过了才
+    原样写到磁盘。不解析。返回 (清洗后的文件名, 落盘路径)。"""
     name = clean_upload_name(upload.filename or "", "import")
     data = await upload.read()
     check_extension(name, TEXT_EXTENSIONS)
     check_text_bytes(data)
     src = tmpdir / f"{idx}_{name}"  # 序号前缀防同名文件互相覆盖
     src.write_bytes(data)
+    return name, src
+
+
+def _parse_stored_upload(name: str, src: Path) -> list:
+    """解析一个已经落盘的上传文件（后台导入用；同步导入在 _parse_upload_to_articles 里解析）。"""
     try:
-        return name, parse_file(src), src
+        return parse_file(src)
     except ParseError as exc:
         raise _bad(f"解析失败（{name}）：{exc}") from exc
+
+
+async def _parse_upload_to_articles(upload: UploadFile, tmpdir: Path, idx: int) -> tuple[str, list, Path]:
+    """校验并把一个上传文件解析为 Article 列表（落盘到 tmpdir，调用方负责清理）。
+
+    返回 (清洗后的文件名, 文章列表, 原件临时路径)；调用方负责清理 tmpdir。
+    """
+    name, src = await _store_upload(upload, tmpdir, idx)
+    return name, _parse_stored_upload(name, src), src
 
 
 _IMPORT_PROGRESS_DIR = Path(tempfile.gettempdir()) / "reviewflow_import_progress"
@@ -5292,16 +5315,30 @@ def _count_title_groups_with_incoming(groups: list[list], incoming_keys: set) ->
     return len(selected), sum(len(g) - 1 for g in selected)
 
 
+def _background_import_requested(in_background: bool) -> bool:
+    """页面在表单里明说了「用后台的方式」，而且开关开着。老页面不带这个字段、开关
+    关着，都是原来的同步做法。"""
+    return bool(in_background and runtime_switches.IMPORT_IN_BACKGROUND
+                and getattr(app.state, "start_background_import", None) is not None)
+
+
 @app.post("/api/tasks/{task_id}/import")
 async def import_articles(
     task_id: str, file: UploadFile = File(...), job_id: str | None = Form(default=None),
     source_id: str | None = Form(default=None), screener: str | None = None,
     search_run_id: str | None = Form(default=None),
     hold_for_replacement: bool = Form(default=False),
+    in_background: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
+    source_ids = [source_id] if source_id else None
+    if _background_import_requested(in_background):
+        # 只收文件，立刻回 202 和任务号；解析、查重、写库在后台做（custom_backend.import_jobs）。
+        return await app.state.start_background_import(task_id, user, [file], batch=False,
+            source_ids=source_ids, job_id=job_id, screener=screener,
+            search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
     return await app.state.review_imports.upload(task_id, user, [file], batch=False,
-        source_ids=[source_id] if source_id else None, job_id=job_id, screener=screener,
+        source_ids=source_ids, job_id=job_id, screener=screener,
         search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
 
 
@@ -5311,6 +5348,7 @@ async def import_articles_batch(
     source_ids: str | None = Form(default=None), screener: str | None = None,
     search_run_id: str | None = Form(default=None),
     hold_for_replacement: bool = Form(default=False),
+    in_background: bool = Form(default=False),
     user: dict = Depends(require_user),
 ) -> dict:
     try:
@@ -5319,6 +5357,10 @@ async def import_articles_batch(
         raise HTTPException(400, "source_ids must be a JSON array aligned with files.") from exc
     if selected_sources is not None and not isinstance(selected_sources, list):
         raise HTTPException(400, "source_ids must be a JSON array aligned with files.")
+    if _background_import_requested(in_background):
+        return await app.state.start_background_import(task_id, user, files, batch=True,
+            source_ids=selected_sources, job_id=job_id, screener=screener,
+            search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
     return await app.state.review_imports.upload(task_id, user, files, batch=True,
         source_ids=selected_sources, job_id=job_id, screener=screener,
         search_run_id=search_run_id, hold_for_replacement=hold_for_replacement)
@@ -10500,10 +10542,22 @@ register_reproduction_routes(app, require_user, _task_or_404, _screener_db)
 
 from custom_backend.review_imports_api import register_review_import_routes
 
+# 导入在后台做（开关 IMPORT_IN_BACKGROUND）：文件收进任务目录，立刻回 202 和任务号，
+# 解析、查重、写库在后台一次做一个（custom_backend.import_jobs）。管线要碰任务目录的
+# 时候经由 FolderHooks 说一声，删除任务好和它错开。
+from custom_backend.import_jobs import FolderHooks, ImportJobs, interrupted_by_restart, register_import_job_routes
+
+#: 这个应用的后台导入：排队的顺序、每一个的状态（写在该任务目录的 import_jobs 里）。
+import_jobs = ImportJobs()
+
 register_review_import_routes(app, require_user, parse_upload=_parse_upload_to_articles,
     progress=_set_import_progress, fuzzy_progress=_fuzzy_progress, stabilize=_stabilize_generated_import_keys,
     title_groups=_title_review_groups, history_path=_import_history_db,
-    touch=lambda info: tasks_mod.touch_task(info.task_id, DATA_DIR, throttle=0))
+    touch=lambda info: tasks_mod.touch_task(info.task_id, DATA_DIR, throttle=0), folder=FolderHooks())
+
+register_import_job_routes(app, require_user, jobs=import_jobs, runtime=app.state.review_imports,
+    receive_upload=_store_upload, parse_stored=_parse_stored_upload, task_or_404=_task_or_404,
+    progress_path=_import_progress_path)
 
 from custom_backend.review_corrections_api import register_review_corrections_routes
 

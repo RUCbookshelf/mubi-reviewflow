@@ -1,0 +1,633 @@
+"""导入在后台做：请求只收文件，立刻回一个任务号；解析、查重、写库在后台做。
+
+原来一次导入是一个请求从头做到尾，文件大的时候要几十秒到几分钟，服务器前面的
+反向代理等不了这么久就把连接掐了。页面明说「用后台的方式」时现在这样走：
+
+- 请求里只做两件事：照原来的规矩检查并收下文件（放到任务目录里，不放系统临时
+  目录），把这次导入记下来排给后台。然后立刻回 ``202`` 和任务号。
+- 后台一条线程按来的先后一次做一个，整个服务器一次也只做一个。同一个任务里不会
+  有两次后台导入同时在做，后来的排队。
+- 做的还是原来那条管线，结果和同步做法一样；出了错，记下的是同步请求本来会回的
+  状态码和那句话。
+- 每一次的状态写在任务目录的 ``import_jobs/<任务号>.json``：页面关掉再打开、
+  服务器重启之后都看得到。没做完的（排队中、进行中）排前面。
+- 服务器重启：上一个进程没做完的如实标成「已中断」。
+- 删除任务：后台导入只在碰任务目录的那两段里占着它（收原件那一下、写库那一段），
+  比对的那几分钟不占。删除任务先让它让开：正在占着就等一小会儿，等不到就回 409
+  （和原来「任务有操作进行中」是一个规矩）；让开之后它不再碰这个目录，做到写库
+  那一步发现任务没了就停，标成「已中断」。不会把任务目录重新建出来。
+
+开关 ``IMPORT_IN_BACKGROUND``（``coscreen.runtime_switches``）关掉时没人往这里排，
+接口照原来的做法在请求里从头做到尾。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import queue
+import shutil
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from fastapi import Depends, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
+
+QUEUED = "queued"
+RUNNING = "running"
+DONE = "done"
+FAILED = "failed"
+INTERRUPTED = "interrupted"
+UNFINISHED = (QUEUED, RUNNING)
+
+#: 没做完的原因（状态是「已中断」时才有）。
+SERVER_RESTARTED = "server_restarted"
+TASK_DELETED = "task_deleted"
+
+#: 任务目录里放后台导入的子目录：每一次一个状态文件 ``<任务号>.json``，收下的文件
+#: 在同名的子目录里（做完就删：原件已经进了导入历史）。
+FOLDER = "import_jobs"
+#: 每个任务留多少次已经结束的后台导入（页面重新打开时找回结果用），更早的删掉。
+_KEPT_ENDED = 20
+#: 内存里记住多少次（读状态不用每次都读文件）。
+_KEPT_IN_MEMORY = 256
+
+
+class Interrupted(Exception):
+    """这次导入没做完：不是出错，是任务目录要挪走或者已经不在了。"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+# ---------------------------------------------------------------------------
+# 任务目录的占用登记：谁正在任务目录里干活，哪个任务目录被告知要挪走
+# ---------------------------------------------------------------------------
+_REGISTRY_LOCK = threading.Lock()
+_HOLDING: dict[str, int] = {}       # 任务目录 -> 正在占着它的有几处
+_ASIDE: set[str] = set()            # 被告知要挪走的任务目录
+#: 这个进程正在做的（排队中或进行中）。启动时的扫描靠它认出哪些不是上一个进程留下的。
+_LIVE: set[str] = set()
+
+
+def _key(folder: os.PathLike | str) -> str:
+    return os.path.normcase(str(folder))
+
+
+def folder_of(task_dir: os.PathLike | str) -> Path:
+    return Path(task_dir) / FOLDER
+
+
+def state_path(task_dir: os.PathLike | str, job_id: str) -> Path:
+    return folder_of(task_dir) / f"{job_id}.json"
+
+
+def uploads_path(task_dir: os.PathLike | str, job_id: str) -> Path:
+    return folder_of(task_dir) / job_id
+
+
+def _is_job_id(value: object) -> bool:
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except (ValueError, AttributeError):
+        return False
+
+
+def stand_aside(task_dir: os.PathLike | str, timeout: float) -> bool:
+    """任务目录要挪走（删除任务、彻底删除）：后台导入从现在起不再碰这个目录。
+
+    正在占着它的等它放开（写库那一段）。返回是不是等到了；没等到就还有一段没写完，
+    这时候不能挪目录，调用方按「任务有操作进行中」回绝。挪完了或者没挪成，调用方
+    都要调 :func:`resume`。
+    """
+    key = _key(task_dir)
+    with _REGISTRY_LOCK:
+        _ASIDE.add(key)
+    deadline = time.monotonic() + timeout
+    while True:
+        with _REGISTRY_LOCK:
+            if key not in _HOLDING:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+
+def resume(task_dir: os.PathLike | str) -> None:
+    """任务目录又可以用了（没挪成），或者已经挪走了。"""
+    with _REGISTRY_LOCK:
+        _ASIDE.discard(_key(task_dir))
+
+
+def _release(key: str) -> None:
+    with _REGISTRY_LOCK:
+        left = _HOLDING.get(key, 0) - 1
+        if left > 0:
+            _HOLDING[key] = left
+        else:
+            _HOLDING.pop(key, None)
+
+
+def _write(path: Path, record: dict) -> bool:
+    """把一次导入的状态写进任务目录（写临时文件再整个替换）。
+
+    目录被告知要挪走、或者已经不在了就不写；这里也从不建目录。写的那一下记在占用
+    登记里，删除任务会等它写完。
+    """
+    key = _key(path.parent.parent)
+    with _REGISTRY_LOCK:
+        if key in _ASIDE or not path.parent.is_dir():
+            return False
+        _HOLDING[key] = _HOLDING.get(key, 0) + 1
+    temp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        temp.replace(path)
+        return True
+    except (OSError, TypeError, ValueError):
+        logger.warning("could not keep the state of import %s", path.stem, exc_info=True)
+        return False
+    finally:
+        _release(key)
+        if temp.exists():
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+
+
+def _read(path: Path) -> dict | None:
+    """读回一次导入的状态（没有、坏了、样子不对都当没有：一条坏记录不能让接口出错）。"""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("status") not in (QUEUED, RUNNING, DONE, FAILED, INTERRUPTED):
+        return None
+    return record
+
+
+def _interrupt(record: dict, reason: str) -> dict:
+    record.update(status=INTERRUPTED, reason=reason, finished_at=_now())
+    return record
+
+
+def interrupted_by_restart(tasks_root: os.PathLike | str) -> int:
+    """服务器启动时调用一次：上一个进程没做完的后台导入如实标成「已中断」。
+
+    这个进程正在做的不动。收下的文件跟着删掉：这次导入没有完成，要重新导入。
+    返回标了几次。这里出的任何错都只记日志，不能让服务器起不来。
+    """
+    marked = 0
+    try:
+        task_dirs = [entry for entry in Path(tasks_root).iterdir() if entry.is_dir()]
+    except OSError:
+        return 0
+    for task_dir in task_dirs:
+        try:
+            paths = sorted(folder_of(task_dir).glob("*.json"))
+        except OSError:
+            continue
+        for path in paths:
+            try:
+                record = _read(path)
+                if not record or record["status"] not in UNFINISHED or record["job_id"] in _LIVE:
+                    continue
+                if _write(path, _interrupt(record, SERVER_RESTARTED)):
+                    marked += 1
+                    shutil.rmtree(uploads_path(task_dir, record["job_id"]), ignore_errors=True)
+            except Exception:  # noqa: BLE001 - 启动时的清理不能拦住服务器
+                logger.exception("could not mark the interrupted import %s", path)
+    return marked
+
+
+# ---------------------------------------------------------------------------
+# 交给导入管线的那三个钩子
+# ---------------------------------------------------------------------------
+_BINDING = threading.local()
+
+
+class FolderHooks:
+    """``ImportRuntime.process`` 要碰任务目录的时候调用。
+
+    只有后台线程里做的那一次导入才真的做事：哪一次导入正在这个线程里做，记在
+    线程自己那里（:meth:`ImportJobs._run` 干活之前放进去）。同步的导入在别的线程
+    里，这里查不到，三个钩子就什么都不做。
+    """
+
+    def hold(self, _task_id: str) -> None:
+        running = getattr(_BINDING, "job", None)
+        if running is not None:
+            running.hold()
+
+    def release(self, _task_id: str) -> None:
+        running = getattr(_BINDING, "job", None)
+        if running is not None:
+            running.release()
+
+    def available(self, _task_id: str) -> bool:
+        running = getattr(_BINDING, "job", None)
+        return running.available() if running is not None else True
+
+
+class _Running:
+    """后台线程正在做的一次导入：管线通过它知道自己什么时候占着任务目录。"""
+
+    def __init__(self, jobs: "ImportJobs", record: dict, task_dir: Path) -> None:
+        self.jobs, self.record, self.task_dir = jobs, record, Path(task_dir)
+        self._held = False
+
+    def hold(self) -> None:
+        """从现在起要碰任务目录了。目录要挪走、已经不在了，或者这次导入已经停了，就不碰。"""
+        if self._held:
+            return
+        if self.jobs.status_of(self.record["job_id"]) != RUNNING:
+            raise Interrupted(TASK_DELETED)
+        key = _key(self.task_dir)
+        with _REGISTRY_LOCK:
+            if key in _ASIDE or not self.task_dir.is_dir():
+                raise Interrupted(TASK_DELETED)
+            _HOLDING[key] = _HOLDING.get(key, 0) + 1
+        self._held = True
+
+    def release(self) -> None:
+        """这一段做完了，放开任务目录。没有占着就什么都不做。"""
+        if self._held:
+            self._held = False
+            _release(_key(self.task_dir))
+
+    def available(self) -> bool:
+        """任务目录现在能不能碰（没被告知要挪走，也还在）。"""
+        with _REGISTRY_LOCK:
+            return _key(self.task_dir) not in _ASIDE and self.task_dir.is_dir()
+
+
+# ---------------------------------------------------------------------------
+# 记录
+# ---------------------------------------------------------------------------
+def new_record(task_id: str, user: dict, *, progress_id: str | None, batch: bool,
+               hold_for_replacement: bool) -> dict:
+    """一次新的后台导入：已收下文件、排着队。``progress_id`` 是页面带来的那个进度编号。"""
+    return {"job_id": str(uuid.uuid4()), "task_id": task_id, "user_id": str(user["user_id"]),
+            "progress_id": progress_id or None, "status": QUEUED, "phase": QUEUED, "percent": 0,
+            "created_at": _now(), "started_at": None, "finished_at": None,
+            "files": [], "batch": bool(batch), "hold_for_replacement": bool(hold_for_replacement),
+            "attempt": 1, "result": None, "error": None, "reason": None}
+
+
+def _stored(record: dict) -> dict:
+    """写进文件的那一份：不带只在内存里用的东西。是谁的原样留着（重启之后还只给那个人看）。"""
+    return {key: value for key, value in record.items() if not key.startswith("_")}
+
+
+def _dump(record: dict) -> dict:
+    """交给接口的那一份：不带只在内存里用的东西，也不带是谁的。"""
+    return {key: value for key, value in record.items()
+            if not key.startswith("_") and key != "user_id"}
+
+
+def view(record: dict, progress: dict | None = None) -> dict:
+    """接口回给页面的那一份。进行中的那一次带上原来那几个进度打点。
+
+    百分比只升不降：写库前发现目录变了、重算一遍的时候，进度停在原地不退回去。
+    """
+    shown = _dump(record)
+    if shown["status"] != RUNNING:
+        return shown
+    phase, percent = record["phase"], int(record["percent"])
+    if progress and progress.get("task_id") == record["task_id"]:
+        phase = progress.get("phase") or phase
+        percent = max(percent, int(progress.get("percent") or 0))
+        for key in ("completed", "total"):
+            if key in progress:
+                shown[key] = progress[key]
+    if record["attempt"] > 1 and phase != "complete":
+        phase = "recheck"
+    shown["phase"], shown["percent"] = phase, max(0, min(100, percent))
+    return shown
+
+
+def error_of(app, exc: BaseException, path: str) -> tuple[int, object]:
+    """出了错：同步的请求本来会怎么回（状态码和回的那份内容），这里照原样算出来。
+
+    用的是应用自己登记的出错处理函数，和同步请求走的是同一批：接口上回绝的
+    状态码和那句话、上传检查的 413 / 415、其余的错一律 500 和通用文案。
+    """
+    handler = None
+    for cls in type(exc).__mro__:
+        found = app.exception_handlers.get(cls)
+        if found is not None:
+            handler = found
+            break
+    if handler is None:
+        return 500, {"detail": "Internal Server Error"}
+    request = Request({"type": "http", "method": "POST", "path": path, "query_string": b"",
+                       "headers": [], "scheme": "http", "server": ("127.0.0.1", 80),
+                       "client": ("127.0.0.1", 0)})
+    response = asyncio.run(handler(request, exc))
+    try:
+        body = json.loads(response.body)
+    except ValueError:
+        body = {"detail": response.body.decode("utf-8", "replace")}
+    return response.status_code, body
+
+
+class ImportJobs:
+    """见模块说明。用法：:meth:`start` 排一次导入，:meth:`get` / :meth:`recent` 读。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._jobs: OrderedDict[str, dict] = OrderedDict()    # 任务号 -> 记录（最近用过的）
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._busy = 0                                       # 排着队和正在做的合在一起
+        self._app = None                                     # 算出错的话要用（登记接口时给）
+
+    def status_of(self, job_id: str) -> str | None:
+        with self._lock:
+            record = self._jobs.get(job_id)
+            return record["status"] if record is not None else None
+
+    def stand_aside(self, task_dir: os.PathLike | str, timeout: float) -> bool:
+        """:func:`stand_aside`（删除任务的流程调用，见模块里的说明）。"""
+        return stand_aside(task_dir, timeout)
+
+    def resume(self, task_dir: os.PathLike | str) -> None:
+        """:func:`resume`。"""
+        resume(task_dir)
+
+    # ------------------------------------------------------------------
+    # 请求这一侧
+    # ------------------------------------------------------------------
+    def start(self, task_dir: Path, record: dict, work: Callable[[_Running], dict]) -> None:
+        """文件已经收好：记下这次导入，排给后台。``work`` 在后台线程里做解析到写库。
+
+        只有这里会建 ``import_jobs`` 目录（请求还在处理中，删除任务这时候进不来）；
+        之后的写入都不建目录。
+        """
+        job_id = record["job_id"]
+        record["_task_dir"], record["_work"] = str(task_dir), work
+        folder_of(task_dir).mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            self._jobs[job_id] = record
+            self._busy += 1
+            _LIVE.add(job_id)
+            copy = dict(record)
+        self._save(task_dir, copy)
+        self._prune(task_dir, keep=job_id)
+        with self._lock:
+            self._queue.put(job_id)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._work, name="import-jobs", daemon=True)
+                self._thread.start()
+
+    def get(self, task_dir: Path, job_id: str) -> dict | None:
+        """一次导入的记录（内存里有就用内存里的，没有再读文件）。没有就是 ``None``。
+
+        文件里写着没做完、可这个进程并没有在做它：那是上一个进程留下的（服务器重启
+        过），如实当成「已中断」。
+        """
+        if not _is_job_id(job_id):
+            return None
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is not None:
+                self._jobs.move_to_end(job_id)
+                return record
+        record = _read(state_path(task_dir, job_id))
+        if record is None:
+            return None
+        with self._lock:
+            self._remember(record)
+            live = record["job_id"] in _LIVE
+        if record["status"] in UNFINISHED and not live:
+            self._save(task_dir, _interrupt(record, SERVER_RESTARTED))
+        return record
+
+    def recent(self, task_dir: Path, *, user_id: str | None = None, limit: int = 20) -> list[dict]:
+        """这个任务最近的后台导入：没做完的排前面（先来的在前），其余新的在前。
+
+        ``user_id`` 给了就只看这个人的。
+        """
+        try:
+            names = sorted(path.stem for path in folder_of(task_dir).glob("*.json"))
+        except OSError:
+            names = []
+        rows = [record for name in names
+                if (record := self.get(task_dir, name)) is not None
+                and (user_id is None or record.get("user_id") == user_id)]
+        unfinished = sorted((row for row in rows if row["status"] in UNFINISHED),
+                            key=lambda row: row["created_at"])
+        ended = sorted((row for row in rows if row["status"] not in UNFINISHED),
+                       key=lambda row: row["created_at"], reverse=True)
+        return unfinished[:limit] + ended[:max(0, limit - len(unfinished))]
+
+    def retry_started(self, task_dir: Path, record: dict, progress: dict | None) -> None:
+        """写库前发现目录变了，按最新的库重算一遍：记一笔，进度停在原地不退回去。"""
+        with self._lock:
+            record["attempt"] += 1
+            record["phase"] = "recheck"
+            if progress:
+                record["percent"] = max(record["percent"], int(progress.get("percent") or 0))
+            copy = dict(record)
+        self._save(task_dir, copy)
+
+    def forget_task(self, task_dir: Path) -> None:
+        """任务目录挪走了：这个任务没做完的后台导入标成「已中断」，记在内存里的不要了。
+
+        目录已经不在了，所以不写文件。后台手上还没轮到的那一次轮到时直接跳过；正在
+        比对的那一次做到写库之前发现这次导入已经停了，也就停了。
+        """
+        with self._lock:
+            for record in self._jobs.values():
+                if record.get("_task_dir") == str(task_dir) and record["status"] in UNFINISHED:
+                    _interrupt(record, TASK_DELETED)
+
+    def outcome_of(self, job_id: str) -> tuple[str, str | None] | None:
+        """这一次的状态和原因（测试用）。内存里没有就是 ``None``。"""
+        with self._lock:
+            record = self._jobs.get(job_id)
+            return (record["status"], record.get("reason")) if record is not None else None
+
+    def forget(self, job_id: str) -> None:
+        """当作重启过了：内存里不记得这一次，也不算这个进程正在做（测试用；文件里写着的还在）。"""
+        with self._lock:
+            self._jobs.pop(job_id, None)
+            _LIVE.discard(job_id)
+
+    def idle(self) -> bool:
+        """后台手上没有要做的（测试用：等一件事做完）。"""
+        with self._lock:
+            return self._busy == 0
+
+    def wait_until_idle(self, timeout: float = 60.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while not self.idle():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+        return True
+
+    def _remember(self, record: dict) -> None:
+        with self._lock:
+            self._jobs[record["job_id"]] = record
+            self._jobs.move_to_end(record["job_id"])
+            while len(self._jobs) > _KEPT_IN_MEMORY:
+                self._jobs.popitem(last=False)
+
+    def _save(self, task_dir: Path, record: dict) -> None:
+        _write(state_path(task_dir, record["job_id"]), _stored(record))
+
+    def _prune(self, task_dir: Path, *, keep: str) -> None:
+        """已经结束的只留最近那几次，更早的状态文件删掉。"""
+        ended = [row for row in self.recent(task_dir, limit=10 ** 6)
+                 if row["status"] not in UNFINISHED and row["job_id"] != keep]
+        for record in ended[_KEPT_ENDED:]:
+            try:
+                state_path(task_dir, record["job_id"]).unlink()
+            except OSError:
+                logger.warning("could not drop the state of import %s", record["job_id"], exc_info=True)
+            with self._lock:
+                self._jobs.pop(record["job_id"], None)
+
+    # ------------------------------------------------------------------
+    # 后台这一侧
+    # ------------------------------------------------------------------
+    def _work(self) -> None:
+        while True:
+            job_id = self._queue.get()
+            try:
+                self._run(job_id)
+            except BaseException:  # noqa: BLE001 - 后台线程不能死
+                logger.exception("background import crashed")
+
+    def _run(self, job_id: str) -> None:
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None or record["status"] != QUEUED:
+                self._busy = max(0, self._busy - 1)
+                return
+            record.update(status=RUNNING, phase="parse", percent=2, started_at=_now())
+            task_dir, work = Path(record["_task_dir"]), record["_work"]
+            copy = dict(record)
+        try:
+            self._save(task_dir, copy)
+            running = _Running(self, record, task_dir)
+            _BINDING.job = running
+            try:
+                if not running.available():
+                    raise Interrupted(TASK_DELETED)
+                result = jsonable_encoder(work(running))
+                with self._lock:
+                    record.update(status=DONE, phase="complete", percent=100, result=result,
+                                  finished_at=_now())
+            except Interrupted as exc:
+                with self._lock:
+                    _interrupt(record, exc.reason)
+            except BaseException as exc:  # noqa: BLE001 - 记下来，页面照原样看到
+                self._failed(record, exc)
+            finally:
+                _BINDING.job = None
+        finally:
+            with self._lock:
+                copy = dict(record)
+                self._busy = max(0, self._busy - 1)
+                _LIVE.discard(job_id)
+        self._save(task_dir, copy)
+        try:
+            shutil.rmtree(uploads_path(task_dir, job_id), ignore_errors=True)
+        except OSError:
+            logger.warning("could not drop the uploaded files of import %s", job_id, exc_info=True)
+
+    def _failed(self, record: dict, exc: BaseException) -> None:
+        """出错了：记下同步的请求本来会回的状态码和那句话（算不出来就按 500 算）。"""
+        try:
+            status, body = error_of(self._app, exc, f"/api/tasks/{record['task_id']}/import")
+        except Exception:  # noqa: BLE001
+            logger.exception("could not describe the failure of import %s", record["job_id"], exc_info=True)
+            status, body = 500, {"detail": "服务暂时无法完成请求，请稍后重试。"}
+        with self._lock:
+            record.update(status=FAILED, phase="error", percent=100,
+                          error={"status": status, "body": body}, finished_at=_now())
+
+
+# ---------------------------------------------------------------------------
+# 接口
+# ---------------------------------------------------------------------------
+def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, receive_upload,
+                               parse_stored, task_or_404, progress_path) -> None:
+    """后台导入的接口：``POST /import``、``/import-batch`` 带 ``in_background`` 时进来的
+    那个入口（挂在 ``app.state.start_background_import``），查一次和查最近几次的两个路由。
+
+    ``progress_path`` 指到原来那几个进度打点写的文件（``main._import_progress_path``）。
+    """
+    jobs._app = app
+
+    def progress_of(job_id):
+        if not job_id:
+            return None
+        try:
+            return json.loads(progress_path(job_id).read_text(encoding="utf-8"))
+        except (HTTPException, OSError, ValueError, TypeError):
+            return None
+
+    async def start(task_id, user, files, *, batch, source_ids, job_id, screener,
+                    search_run_id=None, hold_for_replacement=False) -> JSONResponse:
+        """后台做法的前一半，在请求里做：检查、收下文件、排队，然后立刻回话。"""
+        info = task_or_404(task_id)
+        record = new_record(info.task_id, user, progress_id=job_id, batch=batch,
+                            hold_for_replacement=hold_for_replacement)
+        uploads = uploads_path(info.dir, record["job_id"])
+        uploads.mkdir(parents=True)
+        try:
+            received = await runtime.receive(info.task_id, user, files, batch=batch, source_ids=source_ids,
+                                             job_id=record["progress_id"], screener=screener, folder=uploads,
+                                             receive_upload=receive_upload)
+        except BaseException:
+            shutil.rmtree(uploads, ignore_errors=True)
+            raise
+        record["files"] = [{"name": item["name"], "size": item["size"]} for item in received]
+
+        def before_retry() -> None:
+            jobs.retry_started(info.dir, record, progress_of(record["progress_id"]))
+
+        jobs.start(info.dir, record, lambda running: runtime.run_stored(
+            info.task_id, user, received, batch=batch, job_id=record["progress_id"], screener=screener,
+            search_run_id=search_run_id, hold_for_replacement=hold_for_replacement,
+            parse_stored=parse_stored, before_retry=before_retry))
+        return JSONResponse(status_code=202, content={
+            "job_id": record["job_id"], "status": record["status"],
+            "status_url": f"/api/tasks/{info.task_id}/import-jobs/{record['job_id']}"})
+
+    app.state.start_background_import = start
+
+    @app.get("/api/tasks/{task_id}/import-jobs")
+    def import_jobs(task_id: str, limit: int = Query(20, ge=1, le=100),
+                    user: dict = Depends(require_user)) -> dict:
+        """最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次。"""
+        info = task_or_404(task_id)
+        return {"jobs": [view(record) for record in
+                         jobs.recent(info.dir, user_id=str(user["user_id"]), limit=limit)]}
+
+    @app.get("/api/tasks/{task_id}/import-jobs/{job_id}")
+    def import_job(task_id: str, job_id: str, user: dict = Depends(require_user)) -> dict:
+        """一次后台导入的状态、进度和结果（只给发起它的那个人看）。"""
+        info = task_or_404(task_id)
+        record = jobs.get(info.dir, job_id)
+        if record is None or record.get("user_id") != str(user["user_id"]):
+            raise HTTPException(404, "找不到这次导入。")
+        return view(record, progress_of(record.get("progress_id")))

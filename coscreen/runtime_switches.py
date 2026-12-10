@@ -66,3 +66,7 @@ COMPLETION_RECORDS_FINDABLE = _switch("COMPLETION_RECORDS_FINDABLE")
 #: （custom_backend.team_source_lifecycle.seal_settles、custom_backend.team_flow_commit、
 #: custom_backend.team_keyed_inputs）。关掉：一个人的一致也算定下来。
 UNANIMOUS_NEEDS_TWO = _switch("UNANIMOUS_NEEDS_TWO")
+#: 导入先收下文件、立刻回一个任务号，解析、查重、写库在后台做，页面按任务号看进度
+#: 和结果（custom_backend.import_jobs）。只有请求里明说「用后台的方式」才走这条路；
+#: 关掉：这样的请求也照原来的做法在请求里从头做到尾。
+IMPORT_IN_BACKGROUND = _switch("IMPORT_IN_BACKGROUND")

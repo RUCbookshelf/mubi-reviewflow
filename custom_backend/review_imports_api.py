@@ -28,6 +28,28 @@ from coscreen.models import Article
 logger = logging.getLogger(__name__)
 
 
+class _NoFolder:
+    """同步导入、别的入口的导入用的：三个钩子都不做事，任务目录随便碰。"""
+
+    def hold(self, _task_id: str) -> None:
+        return None
+
+    def release(self, _task_id: str) -> None:
+        return None
+
+    def available(self, _task_id: str) -> bool:
+        return True
+
+
+#: 写库之前发现这两样在比对期间变了：后台导入按最新的库重算一遍再写（只重来一次）。
+_MOVED_ON = ("import_catalogue_changed", "workflow_version_conflict")
+
+
+def _moved_on(exc: BaseException) -> bool:
+    return (isinstance(exc, HTTPException) and exc.status_code == 409
+            and isinstance(exc.detail, dict) and exc.detail.get("code") in _MOVED_ON)
+
+
 def _storage_unavailable(exc):
     """S1 站点收口（review_imports_api 12 站）：裸 sqlite3.DatabaseError（含
     coscreen.review_imports.StorageUnavailable 标记子类）→ typed 503。
@@ -106,11 +128,15 @@ def _receipt_progress(owner_db) -> tuple[dict, bool]:
 
 
 class ImportRuntime:
-    def __init__(self, app, parse_upload, progress, fuzzy_progress, stabilize, title_groups, history_path, touch):
+    def __init__(self, app, parse_upload, progress, fuzzy_progress, stabilize, title_groups, history_path, touch,
+                 folder=None):
         self.app = app
         self.parse_upload, self.progress, self.fuzzy_progress = parse_upload, progress, fuzzy_progress
         self.stabilize, self.title_groups = stabilize, title_groups
         self.history_path, self.touch = history_path, touch
+        # 后台导入交进来的一组钩子（custom_backend.import_jobs.FolderHooks）：管线要碰
+        # 任务目录的时候说一声，删除任务好和它错开。没交进来（同步导入）就什么都不做。
+        self.folder = folder if folder is not None else _NoFolder()
 
     @property
     def workflow(self):
@@ -124,20 +150,36 @@ class ImportRuntime:
                 raise HTTPException(409, 'Task is read-only.')
             return ctx
 
+    @staticmethod
+    def _checked_sources(files: list, source_ids: list[str] | None) -> list[str]:
+        """收文件之前先查两样（同步做法和后台做法一样）：文件的个数，来源清单和文件对得上。"""
+        if not files or len(files) > 20:
+            raise HTTPException(400, 'Choose between 1 and 20 import files.')
+        source_ids = source_ids if source_ids is not None else ['auto'] * len(files)
+        if len(source_ids) != len(files) or any(not isinstance(s, str) or not s for s in source_ids):
+            raise HTTPException(400, 'source_ids must be a JSON array aligned with uploaded files.')
+        return source_ids
+
+    @staticmethod
+    def _parsed(name: str, articles: list, path: Path, source_id: str) -> dict:
+        """一个解析好的文件：文章、刚解析出来的原样（重算的时候照它重做一遍）、原件、来源。"""
+        originals = [a.to_dict() for a in articles]
+        for article in articles:
+            article.raw['source_file'] = name
+        return {'name': name, 'articles': articles, 'originals': originals, 'raw_path': path,
+                'source_id': None if source_id == 'auto' else source_id,
+                'digest': hashlib.sha256(path.read_bytes()).hexdigest()}
+
     async def upload(self, task_id: str, user: dict, files: list, *, batch: bool,
                      source_ids: list[str] | None, job_id: str | None, screener: str | None,
                      search_run_id: str | None = None,
                      hold_for_replacement: bool = False) -> dict:
-        if not files or len(files) > 20:
-            raise HTTPException(400, 'Choose between 1 and 20 import files.')
+        source_ids = self._checked_sources(files, source_ids)
         # D1-16：显式检索运行号（可空）只由 /import、/import-batch 透传；
         # 其他入口的自动接线不在本阶段。参数逐调用传递（运行时实例是
         # app.state 共享单例，不能把请求态挂在 self 上）。
         search_run_id = search_run_id or None
         hold_for_replacement = bool(hold_for_replacement)
-        source_ids = source_ids if source_ids is not None else ['auto'] * len(files)
-        if len(source_ids) != len(files) or any(not isinstance(s, str) or not s for s in source_ids):
-            raise HTTPException(400, 'source_ids must be a JSON array aligned with uploaded files.')
         # Synchronous worker authorization: never hold a threading.RLock across await.
         await asyncio.to_thread(self.authorize, task_id, user, screener)
         tmpdir = Path(tempfile.mkdtemp(prefix='reviewflow_import_'))
@@ -146,38 +188,116 @@ class ImportRuntime:
             parsed = []
             for i, upload in enumerate(files):
                 name, articles, path = await self.parse_upload(upload, tmpdir, i)
-                originals = [a.to_dict() for a in articles]
-                for article in articles:
-                    article.raw['source_file'] = name
-                parsed.append({'name': name, 'articles': articles, 'originals': originals,
-                               'raw_path': path, 'source_id': None if source_ids[i] == 'auto' else source_ids[i],
-                               'digest': hashlib.sha256(path.read_bytes()).hexdigest()})
+                parsed.append(self._parsed(name, articles, path, source_ids[i]))
                 self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(files)))
-            result = await asyncio.to_thread(self.process, task_id, user, parsed, batch, job_id, screener,
-                                             search_run_id, hold_for_replacement)
-            # 复审 B3：文件级解析告警（截断/嵌合拆分/编码回退）随 API 响应
-            # 返回，Web 端不再只看到「少一条」；逐条去重保持出现顺序。
-            parse_warnings: list[str] = []
-            for entry in parsed:
-                for article in entry['articles']:
-                    for warning in (article.raw.get('_parse_warnings') or []):
-                        if warning not in parse_warnings:
-                            parse_warnings.append(warning)
-            if parse_warnings:
-                result['parse_warnings'] = parse_warnings
-            self.progress(job_id, task_id, user['user_id'], 'complete', 100, staged=result['staged'], batch_id=result['batch_id'])
-            return result
+            return await asyncio.to_thread(self.complete, job_id, task_id, user, parsed, batch, screener,
+                                           search_run_id, hold_for_replacement)
         except Exception as exc:
             self.progress(job_id, task_id, user['user_id'], 'error', 100, error=str(exc))
             raise
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
+    def complete(self, job_id, task_id, user, parsed, batch, screener, search_run_id=None,
+                 hold_for_replacement=False, *, run=None) -> dict:
+        """解析之后的全部：查重、写库、收尾。同步做法和后台做法走的都是这一段，
+        所以两边的结果一样；出错时抛的也是同一个错。"""
+        result = (run or self.process)(task_id, user, parsed, batch, job_id, screener,
+                                       search_run_id, hold_for_replacement)
+        # 复审 B3：文件级解析告警（截断/嵌合拆分/编码回退）随 API 响应
+        # 返回，Web 端不再只看到「少一条」；逐条去重保持出现顺序。
+        parse_warnings: list[str] = []
+        for entry in parsed:
+            for article in entry['articles']:
+                for warning in (article.raw.get('_parse_warnings') or []):
+                    if warning not in parse_warnings:
+                        parse_warnings.append(warning)
+        if parse_warnings:
+            result['parse_warnings'] = parse_warnings
+        self.progress(job_id, task_id, user['user_id'], 'complete', 100, staged=result['staged'], batch_id=result['batch_id'])
+        return result
+
+    async def receive(self, task_id, user, files, *, batch, source_ids, job_id, screener,
+                      folder: Path, receive_upload) -> list[dict]:
+        """后台做法的前一半，在请求里做：检查、收下文件，不解析。
+
+        收文件时的检查（文件数、扩展名、大小、编码）和同步做法是同一个函数
+        （``receive_upload``），拒收时回的还是原来的状态码和那句话。过了才落盘。
+        """
+        source_ids = self._checked_sources(files, source_ids)
+        # Synchronous worker authorization: never hold a threading.RLock across await.
+        await asyncio.to_thread(self.authorize, task_id, user, screener)
+        self.progress(job_id, task_id, user['user_id'], 'parse', 2)
+        received = []
+        for i, upload in enumerate(files):
+            name, path = await receive_upload(upload, folder, i)
+            received.append({'name': name, 'path': path, 'size': path.stat().st_size,
+                             'source_id': None if source_ids[i] == 'auto' else source_ids[i]})
+        return received
+
+    def run_stored(self, task_id, user, received, *, batch, job_id, screener, parse_stored,
+                   search_run_id=None, hold_for_replacement=False, before_retry=None) -> dict:
+        """后台做法的后一半，在后台线程里做：解析收下来的文件，然后走和同步一样的
+        查重、写库（:meth:`complete`）。写库前发现文献目录在比对期间变了，按最新的
+        库重算一遍再写，只重来一次。"""
+        try:
+            parsed = []
+            for i, item in enumerate(received):
+                parsed.append(self._parsed(item['name'], parse_stored(item['name'], item['path']),
+                                           item['path'], item['source_id']))
+                self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(received)))
+            return self.complete(job_id, task_id, user, parsed, batch, screener, search_run_id,
+                                 hold_for_replacement,
+                                 run=lambda *args: self.rechecked(*args, before_retry=before_retry))
+        except Exception as exc:
+            self.progress(job_id, task_id, user['user_id'], 'error', 100, error=str(exc))
+            raise
+
+    def rechecked(self, task_id, user, files, batch, job_id, screener, search_run_id=None,
+                  hold_for_replacement=False, *, before_retry=None) -> dict:
+        """:meth:`process` 跑一遍；写库前发现文献目录（或者设置版本）在比对期间变了，
+        就按最新的库再跑一遍。第二遍用的文章照刚解析出来的原样重做：第一遍里比对和
+        来源归属都改过手里那一份。再变就按原来的错报出去（同步做法就是这样）。"""
+        sources = [entry['source_id'] for entry in files]
+        try:
+            return self._while_held(self.process, task_id, user, files, batch, job_id, screener,
+                                    search_run_id, hold_for_replacement)
+        except HTTPException as exc:
+            if not _moved_on(exc):
+                raise
+        again = [{'name': entry['name'],
+                  'articles': [self._with_source_file(original, entry['name'])
+                               for original in entry['originals']],
+                  'originals': entry['originals'], 'raw_path': entry['raw_path'],
+                  'source_id': source_id, 'digest': entry['digest']}
+                 for entry, source_id in zip(files, sources)]
+        if before_retry is not None:
+            before_retry()
+        return self._while_held(self.process, task_id, user, again, batch, job_id, screener,
+                                search_run_id, hold_for_replacement)
+
+    @staticmethod
+    def _with_source_file(original: dict, name: str) -> Article:
+        article = Article.from_dict(original)
+        article.raw['source_file'] = name
+        return article
+
+    def _while_held(self, process, task_id, user, files, batch, job_id, screener, search_run_id,
+                    hold_for_replacement) -> dict:
+        try:
+            return process(task_id, user, files, batch, job_id, screener, search_run_id, hold_for_replacement)
+        finally:
+            # 比对那一段放开过，写库那一段又占上：不管走到哪一步出的错，这里都放开。
+            self.folder.release(task_id)
+
     def process(self, task_id, user, files, batch, job_id, screener,
                 search_run_id=None, hold_for_replacement=False):
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
         try:
+            # 后台导入从这时起占着任务目录（要读属主库、往导入历史里写原件）；同步导入
+            # 和别的入口这里什么都不做。任务正在被删除的话后台导入到这里就停。
+            self.folder.hold(task_id)
             with self.workflow.write_guard(task_id, user, 'screen') as ctx:
                 if screener and screener != ctx.owner['owner_username']:
                     raise HTTPException(403, 'Only owner catalogue imports are permitted.')
@@ -216,6 +336,9 @@ class ImportRuntime:
                 files=[(f['name'], f['raw_path']) for f in files])
             committed = False
             try:
+                # 从这里到写库之前只算在内存里的那一份快照上，不碰任务目录：后台导入
+                # 在这一段放开任务目录（删除任务可以在这几分钟里进行，写库前它会发现）。
+                self.folder.release(task_id)
                 self.progress(job_id, task_id, user['user_id'], 'fuzzy', 10)
                 plan = store.prepare(snapshot, files, batch_id=bid, history_id=hid, owner_id=user['user_id'],
                     import_type='batch' if batch else 'single', protected=protected, title_groups=self.title_groups,
@@ -231,6 +354,8 @@ class ImportRuntime:
                 legacy = self.legacy_plan(snapshot, bid, existing, incoming, batch, plan['new_record_ids'],
                                           progress_callback=legacy_progress) if not protected else None
                 self.progress(job_id, task_id, user['user_id'], 'save', 97)
+                # 写库这一段又占上任务目录；删除任务已经在进行的话后台导入到这里就停。
+                self.folder.hold(task_id)
                 with self.workflow.write_guard(task_id, user, 'screen', expected_version=version) as fresh:
                     current = workflow.settings(fresh.owner_db)
                     if current['catalog_revision'] != revision:
@@ -285,7 +410,8 @@ class ImportRuntime:
                     logger.exception('Unable to update task timestamp after committed import %s', bid)
                 return result
             except Exception as exc:
-                if not committed:
+                # 任务目录正在被删除（或者已经不在了）就不去改导入历史：那会把目录重新建出来。
+                if not committed and self.folder.available(task_id):
                     try:
                         import_history.update_import_stats(self.history_path(info), hid,
                             {'batch_id': bid, 'staged': True, 'status': 'failed', 'screening_ready': False, 'error': str(exc)})
