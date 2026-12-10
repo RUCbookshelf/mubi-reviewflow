@@ -145,6 +145,11 @@ class TaskInfo:
     #: 字段；进 _json_payload round-trip，保证注册表写回（touch/rename/
     #: archive/register_screener 的 _mutate_task）不静默丢弃用户的显式选择。
     al_profile: str | None = None
+    #: 团队任务里「新成员来了，哪些文献算已经定下来」的档位（服务器模式的团队任务才有，
+    #: 由 PUT /api/tasks/{task_id}/collaboration/settled-rule 写入 task.json 的
+    #: "settled_rule" 字段；None＝没设过＝默认档）。取值的名字在
+    #: custom_backend.team_source_lifecycle.SETTLED_RULES。
+    settled_rule: str | None = None
 
     @property
     def db_files(self) -> list[Path]:
@@ -292,6 +297,7 @@ def _degraded_info(task_dir: Path) -> TaskInfo:
 def _info_from_json(task_dir: Path, raw: dict) -> TaskInfo:
     screeners = raw.get("screeners")
     al_profile = raw.get("al_profile")
+    settled_rule = raw.get("settled_rule")
     return TaskInfo(
         task_id=str(raw.get("task_id") or task_dir.name),
         dir=task_dir,
@@ -303,6 +309,8 @@ def _info_from_json(task_dir: Path, raw: dict) -> TaskInfo:
         archived=bool(raw.get("archived", False)),
         # 非空字符串才视为已设置（非法类型按未设置降级，不抛错）
         al_profile=al_profile if isinstance(al_profile, str) and al_profile else None,
+        settled_rule=(settled_rule if isinstance(settled_rule, str) and settled_rule
+                      else None),
     )
 
 
@@ -475,6 +483,9 @@ def _json_payload(info: TaskInfo) -> dict:
     # al_profile 仅在已设置时写入：未设置任务的 payload 与升级前逐字节一致
     if info.al_profile:
         payload["al_profile"] = info.al_profile
+    # 档位同样只在设过时写入
+    if info.settled_rule:
+        payload["settled_rule"] = info.settled_rule
     return payload
 
 
@@ -520,6 +531,7 @@ def update_task_metadata(
     name: str | None = None,
     description: str | None = None,
     archived: bool | None = None,
+    settled_rule: str | None = None,
 ) -> TaskInfo:
     """Apply the selected metadata fields in one atomic task.json replacement."""
 
@@ -530,6 +542,8 @@ def update_task_metadata(
             info.description = description.strip()
         if archived is not None:
             info.archived = archived
+        if settled_rule is not None:
+            info.settled_rule = settled_rule
 
     if name is None:
         return _mutate_task(task_id, data_dir, apply)

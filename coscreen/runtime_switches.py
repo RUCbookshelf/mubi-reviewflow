@@ -70,3 +70,10 @@ UNANIMOUS_NEEDS_TWO = _switch("UNANIMOUS_NEEDS_TWO")
 #: 和结果（custom_backend.import_jobs）。只有请求里明说「用后台的方式」才走这条路；
 #: 关掉：这样的请求也照原来的做法在请求里从头做到尾。
 IMPORT_IN_BACKGROUND = _switch("IMPORT_IN_BACKGROUND")
+#: 服务器模式的团队任务里，负责人可以选「新成员来了，哪些文献算已经定下来」的三档
+#: 之一（连一个人筛过的也算 / 至少两个人意见一致才算 / 只认裁决过的）；
+#: 设置存在任务文件里，接口和团队面板上的一行都在这里
+#: （custom_backend.team_source_lifecycle.settled_rule_of、custom_backend.main、
+#: custom_frontend/index.html）。关掉：所有任务都按「至少两个人意见一致才算」，
+#: 接口和页面上没有这一项。
+SETTLED_RULE_SETTING = _switch("SETTLED_RULE_SETTING")

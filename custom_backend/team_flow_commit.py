@@ -76,7 +76,7 @@ from custom_backend.team_screening_write import (
     TeamWriteInputs,
     retained_team_write_inputs,
 )
-from custom_backend.team_source_lifecycle import agreement_settles
+from custom_backend.team_source_lifecycle import agreement_settles, settled_rule_of
 from custom_backend.team_write_checks import (
     require_team_write,
     team_operation_target,
@@ -329,8 +329,8 @@ def _append_last_vote_seals(
         return
     ledger_stage = _STAGE_TO_LEDGER[operation.stage]
     roster, required_uids = _roster_and_required(inputs)
-    if not agreement_settles(required_uids):
-        # 只有一个人应筛时的一致不算团队把这条文献定下来：不写完成记录
+    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+        # 按这个任务当前的档位，意见一致不算把这条文献定下来：不写完成记录
         return
     binding = inputs.plan.binding
     task_block = _task_block(inputs, binding, _owner_username(inputs))
@@ -433,8 +433,8 @@ def _append_one_observation(
     origin: str, sealed: list[dict[str, Any]],
 ) -> bool:
     roster, required_uids = _roster_and_required(inputs)
-    if not agreement_settles(required_uids):
-        # 只有一个人应筛时的一致不算团队把这条文献定下来：不写完成记录
+    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+        # 按这个任务当前的档位，意见一致不算把这条文献定下来：不写完成记录
         return False
     opinions, _unconfirmable = _fresh_opinions(
         inputs, ledger_stage=ledger_stage, keys=(key,), required_uids=required_uids)

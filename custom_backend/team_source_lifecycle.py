@@ -642,6 +642,17 @@ _MAX_REQUEST_ID = 128
 _HEX64 = set("0123456789abcdef")
 #: 「全员一致」至少这么多个应筛人，才算团队把这条文献定下来：一个人筛完的不算。
 UNANIMITY_NEEDS = 2
+#: 团队任务「新成员来了，哪些文献算已经定下来」的三档。名字存在任务设置里、也在接口里传。
+#: ① 连一个人筛过的也算
+RULE_ANY_SCREENER = "any_screener"
+#: ② 至少两个人意见一致才算（默认）
+RULE_TWO_IN_AGREEMENT = "two_in_agreement"
+#: ③ 只认裁决过的
+RULE_ADJUDICATED_ONLY = "adjudicated_only"
+SETTLED_RULES = (RULE_ANY_SCREENER, RULE_TWO_IN_AGREEMENT, RULE_ADJUDICATED_ONLY)
+DEFAULT_SETTLED_RULE = RULE_TWO_IN_AGREEMENT
+#: 从松到严：换档时用它分清「改严」还是「改松」。
+RULE_STRICTNESS = {RULE_ANY_SCREENER: 0, RULE_TWO_IN_AGREEMENT: 1, RULE_ADJUDICATED_ONLY: 2}
 
 
 class TeamManagementError(RuntimeError):
@@ -653,29 +664,75 @@ class TeamManagementError(RuntimeError):
         super().__init__(f"team management error: {code}: {detail}")
 
 
-def agreement_settles(required_uids) -> bool:
-    """这么多应筛人意见一致，算不算团队把这条文献定下来。
+def settled_rule_of(info) -> str:
+    """这个团队任务现在按哪一档算「哪些文献算已经定下来」。
 
-    负责人一个人筛过的文献不算：后来有了别的应筛人，这条文献要进他的待筛队列
-    （投过票的人不用再投）。开关 ``UNANIMOUS_NEEDS_TWO`` 关着时一个人也算。
+    只有服务器部署模式的团队任务有这一项（开关 ``SETTLED_RULE_SETTING``）；别的情形、
+    没设过的任务、设置里是不认识的值的任务，都是默认档。
+    """
+    if not runtime_switches.SETTLED_RULE_SETTING:
+        return DEFAULT_SETTLED_RULE
+    if os.environ.get("REVIEWFLOW_MODE") != "server":
+        return DEFAULT_SETTLED_RULE
+    rule = getattr(info, "settled_rule", None)
+    return rule if rule in SETTLED_RULES else DEFAULT_SETTLED_RULE
+
+
+def rule_is_stricter(before: str, after: str) -> bool:
+    """从 ``before`` 换到 ``after`` 是不是改严了（①→②、②→③、①→③）。"""
+    return RULE_STRICTNESS[after] > RULE_STRICTNESS[before]
+
+
+def agreement_settles(required_uids, rule: str = DEFAULT_SETTLED_RULE) -> bool:
+    """这么多应筛人意见一致，按 ``rule`` 这一档算不算团队把这条文献定下来。
+
+    默认那一档（②）里负责人一个人筛过的文献不算：后来有了别的应筛人，这条文献要
+    进他的待筛队列（投过票的人不用再投）。① 一个人投了就算；③ 意见一致不算，
+    只有裁决过才算。开关 ``UNANIMOUS_NEEDS_TWO`` 关着时不看档位，一个人也算
+    （回到「至少两个人」这条规矩之前的样子）。
     """
     if not runtime_switches.UNANIMOUS_NEEDS_TWO:
+        return True
+    if rule == RULE_ADJUDICATED_ONLY:
+        return False
+    if rule == RULE_ANY_SCREENER:
         return True
     return len(set(required_uids)) >= UNANIMITY_NEEDS
 
 
-def seal_settles(record) -> bool:
-    """一份完成记录算不算「这条文献这一阶段已经定下来」。
+def seal_settles(record, rule: str = DEFAULT_SETTLED_RULE) -> bool:
+    """一份完成记录按 ``rule`` 这一档算不算「这条文献这一阶段已经定下来」。
 
-    裁决过的不变。全员一致的那份看当时有几个应筛人：只有一个的不算（旧数据里
-    会有），理由同 :func:`agreement_settles`。
+    裁决过的三档都算。全员一致的那份：① 都算（旧的一人记录也算）；② 看当时有
+    几个应筛人，只有一个的不算；③ 都不算。旧记录怎么对待是读的时候按当时的档位
+    现算的，记录本身不动。
     """
     if not runtime_switches.UNANIMOUS_NEEDS_TWO:
         return True
     payload = record.get("payload") if isinstance(record, Mapping) else None
     if not isinstance(payload, Mapping) or payload.get("kind") != "unanimous":
         return True
+    if rule == RULE_ADJUDICATED_ONLY:
+        return False
+    if rule == RULE_ANY_SCREENER:
+        return True
     return agreement_settles(payload.get("required_uids") or ())
+
+
+def adjudication_supersedes(final_record: Mapping, other_record: Mapping) -> bool:
+    """两条不一样的记录里，``final_record`` 是裁决记录、``other_record`` 是意见一致的记录。
+
+    裁决是最终的。「只认裁决过的」那一档下意见一致不写记录，同一条文献可以被裁；
+    之后换回别的档，个人库里以前写的意见一致记录会重新算数——不能再让它们和
+    这条裁决构成「记录打架」。两条都是意见一致的记录、或者两条都是裁决记录时
+    不适用（那种矛盾照旧不自动处理）。
+    """
+    def kind_of(record: Mapping) -> object:
+        payload = record.get("payload") if isinstance(record, Mapping) else None
+        return payload.get("kind") if isinstance(payload, Mapping) else None
+
+    return (kind_of(final_record) == "adjudicated"
+            and kind_of(other_record) == "unanimous")
 
 
 def _utc_now() -> str:
@@ -885,10 +942,10 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
     一致，不造完成档案（C03 fail-closed）；F2 绑定不完整 → 不伪造。
     ``known`` 是调用方先查出来的「已经有完成记录的 (阶段, 文献)」——公共柜里或者
     清单上哪间个人库里。完成记录写在投最后一票那个人的个人库里，只看公共柜会看漏，
-    再写一张不同的，这条文献就成了「记录打架」。
+    再写一张不同的，这条文献就成了「记录打架」。按这个任务当前的档位算。
     """
-    if not agreement_settles(required_uids):
-        # 只有一个人应筛时的一致不算团队把这条文献定下来：后来的应筛人还要筛它
+    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+        # 这一档下意见一致不算把这条文献定下来（② 只有一个人、③ 任何一致）：后来的应筛人还要筛它
         return False
     if (stage, key) in known:
         return False
@@ -1000,8 +1057,9 @@ def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
             reader.row_factory = sqlite3.Row
             reader.execute("BEGIN")
+            rule = settled_rule_of(getattr(ctx, "info", None))
             seals = [record for record in list_seals_on(reader, task_instance_id=instance)
-                     if seal_settles(record)]
+                     if seal_settles(record, rule)]
     except (TerminalFactsUnavailable, sqlite3.Error, OSError, ValueError):
         return []
     if not seals:
@@ -1016,10 +1074,21 @@ def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
         return []
     found = set()
     for record in seals:
-        witness = plan.witnesses.get(
-            (record["payload"]["stage"], record["payload"]["item_key"]))
-        if witness is not None and witness.seal_id != record["seal_id"]:
-            found.add(str(record["payload"]["item_key"]))
+        target = (record["payload"]["stage"], record["payload"]["item_key"])
+        witness = plan.witnesses.get(target)
+        if witness is None or witness.seal_id == record["seal_id"]:
+            continue
+        if witness.source_path is None and record["payload"].get("kind") == "unanimous":
+            # 已经看得见的那张在公共柜里：要是裁决记录，这间库里旧的意见一致记录
+            # 不算和它对不上（裁决是最终的）。
+            try:
+                final = read_seal_on(collab_conn, task_instance_id=instance,
+                                     stage=target[0], item_key=target[1])
+            except TerminalFactsUnavailable:
+                final = None
+            if final is not None and adjudication_supersedes(final, record):
+                continue
+        found.add(str(record["payload"]["item_key"]))
     return sorted(found)
 
 

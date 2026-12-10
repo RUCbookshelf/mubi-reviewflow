@@ -68,6 +68,8 @@ reserve 归 P09/P10）。
 team_source_lifecycle.seal_settles）：这样的记录——旧数据里才会有——在公共柜和
 成员库里都当作「没有这份记录」：不算见证、不剪枝、也不参与上面的冲突判定。
 逐条读和整段读（下面「少查几次」）对它的结果相同。
+按哪一个档位算（「新成员来了，哪些文献算已经定下来」）读的是这个任务当前的设置
+（team_source_lifecycle.settled_rule_of）；默认那一档就是上面这句。
 
 少查几次（各有开关，见 coscreen.runtime_switches）：封存记录按「阶段 ×
 键」逐条读是常态；一次读取要查的键达到 ``_BULK_MIN_KEYS`` 时，每个阶段
@@ -106,9 +108,12 @@ from coscreen.team_terminal_registry import (
     read_task_discovery_header_on,
 )
 from custom_backend.team_source_lifecycle import (
+    DEFAULT_SETTLED_RULE,
     SourceIdentityIssue,
+    adjudication_supersedes,
     resolve_source_identity,
     seal_settles,
+    settled_rule_of,
 )
 
 __all__ = ["KeyedPlanUnavailableError", "build_keyed_read_plan"]
@@ -292,6 +297,7 @@ def _read_collab_seals(collab_conn: sqlite3.Connection, *,
                        stages: tuple[str, ...],
                        item_keys: tuple[str, ...],
                        chained: bool,
+                       rule: str = DEFAULT_SETTLED_RULE,
                        ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                   list[tuple[str, str]],
                                   frozenset[str], bool]:
@@ -315,9 +321,10 @@ def _read_collab_seals(collab_conn: sqlite3.Connection, *,
     if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
         with layout_checked(collab_conn):
             return read(collab_conn, task_instance_id=task_instance_id,
-                        stages=stages, item_keys=item_keys, chained=chained)
+                        stages=stages, item_keys=item_keys, chained=chained,
+                        rule=rule)
     return read(collab_conn, task_instance_id=task_instance_id,
-                stages=stages, item_keys=item_keys, chained=chained)
+                stages=stages, item_keys=item_keys, chained=chained, rule=rule)
 
 
 def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
@@ -325,6 +332,7 @@ def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
                                   stages: tuple[str, ...],
                                   item_keys: tuple[str, ...],
                                   chained: bool,
+                                  rule: str = DEFAULT_SETTLED_RULE,
                                   ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                              list[tuple[str, str]],
                                              frozenset[str], bool]:
@@ -355,7 +363,7 @@ def _read_collab_seals_one_by_one(collab_conn: sqlite3.Connection, *,
                     "collab_seals_unreadable",
                     detail=f"collab F1 read failed for stage={stage} "
                            f"key={key!r}: {exc}") from exc
-            if record is not None and seal_settles(record):
+            if record is not None and seal_settles(record, rule):
                 records[(stage, key)] = record
                 if (chained and stage == "stage1"
                         and record["payload"]["final_decision"] == "exclude"):
@@ -370,6 +378,7 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
                                stages: tuple[str, ...],
                                item_keys: tuple[str, ...],
                                chained: bool,
+                               rule: str = DEFAULT_SETTLED_RULE,
                                ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                           list[tuple[str, str]],
                                           frozenset[str], bool]:
@@ -412,7 +421,7 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
                     "collab_seals_unreadable",
                     detail=f"collab F1 read failed for stage={stage} "
                            f"key={key!r}: {exc}") from exc
-            if record is not None and seal_settles(record):
+            if record is not None and seal_settles(record, rule):
                 records[(stage, key)] = record
                 if (chained and stage == "stage1"
                         and record["payload"]["final_decision"] == "exclude"):
@@ -425,6 +434,7 @@ def _read_collab_seals_in_bulk(collab_conn: sqlite3.Connection, *,
 def _scan_holder_seals(conn: sqlite3.Connection, *,
                        task_instance_id: str,
                        targets: tuple[tuple[str, str], ...],
+                       rule: str = DEFAULT_SETTLED_RULE,
                        ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                   str | None, bool]:
     """Phase 2 单 holder 扫描：对给定目标逐键读该 holder 的 F1。
@@ -451,13 +461,14 @@ def _scan_holder_seals(conn: sqlite3.Connection, *,
     if runtime_switches.SEAL_LAYOUT_CHECK_ONCE:
         with layout_checked(conn):
             return scan(conn, task_instance_id=task_instance_id,
-                        targets=targets)
-    return scan(conn, task_instance_id=task_instance_id, targets=targets)
+                        targets=targets, rule=rule)
+    return scan(conn, task_instance_id=task_instance_id, targets=targets, rule=rule)
 
 
 def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
                                   task_instance_id: str,
                                   targets: tuple[tuple[str, str], ...],
+                                  rule: str = DEFAULT_SETTLED_RULE,
                                   ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                              str | None, bool]:
     """Phase 2 单 holder 扫描的逐条读法：每个目标各读一次。"""
@@ -471,7 +482,7 @@ def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
             if exc.reason == "not_prepared":
                 return {}, None, True
             return {}, f"holder_seals_unreadable:{exc.reason}", False
-        if record is not None and seal_settles(record):
+        if record is not None and seal_settles(record, rule):
             found[(stage, key)] = record
     return found, None, False
 
@@ -479,6 +490,7 @@ def _scan_holder_seals_one_by_one(conn: sqlite3.Connection, *,
 def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
                                task_instance_id: str,
                                targets: tuple[tuple[str, str], ...],
+                               rule: str = DEFAULT_SETTLED_RULE,
                                ) -> tuple[dict[tuple[str, str], Mapping[str, object]],
                                           str | None, bool]:
     """Phase 2 单 holder 扫描的整段读法：每个阶段一条语句读出来，再按查表回答。
@@ -499,7 +511,7 @@ def _scan_holder_seals_in_bulk(conn: sqlite3.Connection, *,
             record = (seals.get(key) if seals is not None else
                       read_seal_on(conn, task_instance_id=task_instance_id,
                                    stage=stage, item_key=key))
-            if record is not None and seal_settles(record):
+            if record is not None and seal_settles(record, rule):
                 found[(stage, key)] = record
     except TerminalFactsUnavailable as exc:
         if exc.reason == "not_prepared":
@@ -581,10 +593,12 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
             detail=f"no team protocol row is bound to task_id {task_id!r}")
     binding = header.binding
     instance = binding.task_instance_id
+    # 旧记录算不算数，按这个任务当前的档位现算。
+    rule = settled_rule_of(getattr(ctx, "info", None))
 
     records, pending, _pruned, _collab_not_prepared = _read_collab_seals(
         collab_conn, task_instance_id=instance, stages=stages,
-        item_keys=keys, chained=chained)
+        item_keys=keys, chained=chained, rule=rule)
 
     holder_found: dict[tuple[str, str],
                        tuple[Mapping[str, object], Mapping[str, object], Path]] = {}
@@ -699,7 +713,8 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
             open_readers.append(reader)
             try:
                 found, failure, _not_prepared = _scan_holder_seals(
-                    reader, task_instance_id=instance, targets=targets_snapshot)
+                    reader, task_instance_id=instance, targets=targets_snapshot,
+                    rule=rule)
             except BaseException as exc:
                 _release_provisional_reader(reader, primary=exc)
                 raise
@@ -730,7 +745,11 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
                     # 命中——四字段同 seal＝归档副本/幂等双持有，保留
                     # collab 归属（不改为 holder 见证）；异四元组＝数据
                     # 完整性信号，撤销 collab 见证并按键 fail-closed。
-                    if not _same_seal_record(collab_record, record):
+                    # 例外：collab 里是裁决记录、这里是更早的意见一致记录——
+                    # 裁决是最终的，不算「记录打架」（见
+                    # team_source_lifecycle.adjudication_supersedes）。
+                    if (not _same_seal_record(collab_record, record)
+                            and not adjudication_supersedes(collab_record, record)):
                         del records[target]
                         blocked[target] = _key_issue(
                             target[0], target[1], "conflicting_seals",

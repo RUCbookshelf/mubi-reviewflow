@@ -41,6 +41,7 @@ from coscreen.screening_arbitration import (
     decision_arbitration_rows,
 )
 from custom_backend import task_writes
+from custom_backend.team_source_lifecycle import DEFAULT_SETTLED_RULE, settled_rule_of
 
 logger = logging.getLogger(__name__)
 
@@ -385,7 +386,8 @@ _SEAL_IDENTITY_FIELDS = ("seal_id", "content_sha256", "payload_sha256",
 
 
 def _stage1_seal_across_holders(member_connections, collab_conn, *,
-                                task_instance_id: str, item_key: str):
+                                task_instance_id: str, item_key: str,
+                                rule: str = DEFAULT_SETTLED_RULE):
     """stage1 上游 seal 的跨 holder 发现（HIGH#1 B3，2026-11-20 裁定 1）。
 
     last_vote unanimous seal 常态落在**最后投票者成员库**（origin
@@ -400,6 +402,8 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
 
     一个人的一致记录（旧数据里才有，见 team_source_lifecycle.seal_settles）不算数：
     它不让上游算「已定」，也不和别的记录构成「对不上」——和读取计划同一口径。
+    按哪一个档位算（``rule``）由调用方按这个任务当前的设置给；默认那一档就是
+    上面这句。
 
     单 holder F1 不可读（无表/暂时不可用）＝该 holder 无见证可采，跳过
     ——与票面路径"不可读＝缺席"的既有口径一致；该成员的缺席已由 votes
@@ -409,7 +413,10 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
         TerminalFactsUnavailable,
         read_seal_on,
     )
-    from custom_backend.team_source_lifecycle import seal_settles
+    from custom_backend.team_source_lifecycle import (
+        adjudication_supersedes,
+        seal_settles,
+    )
     holders = [collab_conn]
     holders.extend(member_connections[uid]
                    for uid in sorted(member_connections)
@@ -422,24 +429,31 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
                 stage="stage1", item_key=item_key)
         except TerminalFactsUnavailable:
             continue
-        if record is None or not seal_settles(record):
+        if record is None or not seal_settles(record, rule):
             continue
         if found is None:
             found = dict(record)
             continue
         if any(record[field] != found[field]
                for field in _SEAL_IDENTITY_FIELDS):
+            if adjudication_supersedes(found, record):
+                continue  # 裁决是最终的：旧的意见一致记录不算「对不上」
+            if adjudication_supersedes(record, found):
+                found = dict(record)
+                continue
             return "conflict"
     return found
 
 
 def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
-                              stage: str, task_instance_id: str) -> dict:
+                              stage: str, task_instance_id: str,
+                              rule: str = DEFAULT_SETTLED_RULE) -> dict:
     """受保护 ready 快照：required 成员 fresh 票面 -> 冲突键 + 每键 proof。
 
     ready ＝ 全员完成分歧（required 全投且意见不一）＋（stage2 时）上游
     stage1 已定（持久 seal 或当前全员一致）＋ 本阶段尚无 F1 seal。任一
     required 连接不可得＝该成员缺席→键未就绪（fail-closed，绝不伪造 proof）。
+    「已定」「尚无记录」都按 ``rule`` 这一档算（调用方按这个任务当前的设置给）。
     """
     from coscreen.team_vote_ledger import vote_snapshot_keys_on
     from coscreen.team_terminal_facts import (
@@ -536,7 +550,7 @@ def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
                 # 即 settled，互斥 seal 冲突则不 ready。
                 upstream_seal = _stage1_seal_across_holders(
                     member_connections, collab_conn,
-                    task_instance_id=task_instance_id, item_key=key)
+                    task_instance_id=task_instance_id, item_key=key, rule=rule)
                 if upstream_seal == "conflict":
                     blocked[key] = "upstream_conflict"
                     continue
@@ -549,9 +563,9 @@ def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,
                                       stage=stage, item_key=key)
         except TerminalFactsUnavailable:
             final_seal = None
-        if final_seal is not None and seal_settles(final_seal):
-            # 公共柜里一个人的一致记录不算「已定」：这条文献还能再裁，不算 already_final。
-            # 真要裁决时公共柜那张旧记录会让写入被拒（typed 409），由调用方如实上报。
+        if final_seal is not None and seal_settles(final_seal, rule):
+            # 公共柜里按当前档位不够数的记录（默认那一档下是一个人的一致记录）不算「已定」：
+            # 这条文献还能再裁，不算 already_final。
             blocked[key] = "already_final"
             continue
         ready[key] = {
@@ -955,7 +969,8 @@ def run_team_arbitration_decide(
                 conns = _window_member_connections(inputs, required)
                 snapshot = _enumerate_ready_snapshot(
                     conns, required, inputs.collab_conn,
-                    stage=stage, task_instance_id=instance)
+                    stage=stage, task_instance_id=instance,
+                    rule=settled_rule_of(inputs.ctx.info))
                 ready = snapshot["ready"]
                 if item_key not in ready:
                     raise _TeamArbitrationHttp(
@@ -1121,7 +1136,8 @@ def run_team_arbitration_finish(
                 conns = _window_member_connections(inputs, required)
                 snapshot = _enumerate_ready_snapshot(
                     conns, required, inputs.collab_conn,
-                    stage=stage, task_instance_id=instance)
+                    stage=stage, task_instance_id=instance,
+                    rule=settled_rule_of(inputs.ctx.info))
                 ready = snapshot["ready"]
 
                 current_session = session_mod.team_session_overview_on(
@@ -1465,7 +1481,8 @@ def run_team_arbitration_seal(
         instance = inputs.plan.binding.task_instance_id
         snapshot = _enumerate_ready_snapshot(
             _window_member_connections(inputs, required), required, inputs.collab_conn,
-            stage=stage, task_instance_id=instance)
+            stage=stage, task_instance_id=instance,
+            rule=settled_rule_of(inputs.ctx.info))
         ready, blocked = snapshot["ready"], snapshot["blocked"]
         for key in sorted(decisions):
             if key not in ready:
@@ -1851,7 +1868,8 @@ def register_team_arbitration_routes(
             try:
                 snapshot = _enumerate_ready_snapshot(
                     conns, required, collab_ro,
-                    stage=stage, task_instance_id=instance)
+                    stage=stage, task_instance_id=instance,
+                    rule=settled_rule_of(info))
                 overview = session_mod.team_session_overview_on(
                     collab_ro, task_instance_id=instance, stage=stage,
                     actor_user_id=int(user["user_id"]))
@@ -1954,7 +1972,8 @@ def register_team_arbitration_routes(
             try:
                 snapshot = _enumerate_ready_snapshot(
                     conns, required, collab_ro,
-                    stage=stage, task_instance_id=instance)
+                    stage=stage, task_instance_id=instance,
+                    rule=settled_rule_of(info))
                 votes = snapshot["votes"].get(stage + ":" + zotero_key, {})
                 if not session_id:
                     raise session_mod.ArbitrationSessionRevealNotReady(
