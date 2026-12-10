@@ -1,0 +1,332 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+/* On a server, the team panel of a team task has one row: which references
+   count as already settled when a new member joins. The owner picks one of
+   three rules and is told the consequence first; everyone else only reads. */
+const root = path.resolve(__dirname, '../..');
+const html = fs.readFileSync(path.join(root, 'custom_frontend/index.html'), 'utf8');
+const start = html.indexOf('const SETTLED_RULES = [');
+const script = html.slice(start, html.indexOf('\nasync function refreshTeam(', start));
+const panelStart = html.indexOf('async function refreshTeam() {');
+const panelScript = html.slice(panelStart,
+  html.indexOf('\n/* A task created before team features existed', panelStart));
+const vocabulary = fs.readFileSync(path.join(root, 'custom_frontend/interface_locale.js'), 'utf8');
+
+const CAPTION = '新成员来了，哪些文献算已经定下来';
+const RULES = [
+  {value: 'any_screener', name: '连一个人筛过的也算', note: '一个人筛过的文献，新成员不用再筛'},
+  {value: 'two_in_agreement', name: '至少两个人意见一致才算（默认）', note: '两个人意见一致就算定下来'},
+  {value: 'adjudicated_only', name: '只认裁决过的',
+    note: '只有裁决过的才算定下来，成员一致过的文献新成员还得再筛'}];
+const STRICTER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩不够数的文献会回到还没投过票的人的待筛里；投过的人不用重投。';
+const LOOSER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩算数的文献，还没投过票的人就不用再筛了。';
+const SENT = {url: '/api/tasks/task-9/collaboration/settled-rule'};
+
+/* Stands in for the page's own element helper: what the attributes say is what
+   the node answers when it is asked for its value, id or text. */
+function el(tag, attrs = {}, ...children) {
+  const node = {tag, attrs, children: [], listeners: {}, textContent: attrs.text ?? '',
+    hidden: 'hidden' in attrs, disabled: false, checked: false, dataset: {},
+    value: attrs.value ?? '', id: attrs.id ?? '', type: attrs.type ?? '',
+    addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
+    replaceChildren(...items) { this.children = [...items]; },
+    append(...items) { this.children.push(...items); },
+    querySelector() { return null; },
+    async change() { for (const handler of this.listeners.change || []) await handler(); }};
+  for (const child of children.flat(Infinity)) if (child !== null && child !== undefined) node.children.push(child);
+  return node;
+}
+
+/* Draws the row once, the way the panel does, with the team mutation helper
+   standing in for the page's own one (it swallows a refusal, reloads the two
+   lists and reports the outcome). */
+async function open(data, options = {}) {
+  const nodes = {'#teamSettledRule': el('div'), '#teamMessage': el('p')};
+  const calls = [];
+  const confirmations = [];
+  const context = {el, T: (key, ...args) => args.length ? `${key}|${args.join('|')}` : key,
+    $: selector => nodes[selector], S: {task: {task_id: 'task-9'}}, teamMutationTaskId: null,
+    RFConfirm: async box => { confirmations.push(box.message); return options.confirm !== false; },
+    api: async (url, init) => {
+      calls.push({url, init});
+      if (options.fail) throw options.fail;
+      return options.answer || {};
+    },
+    loadTasks: async () => { calls.push({refreshed: 'tasks'}); },
+    refreshTeam: async () => { calls.push({refreshed: 'team'}); },
+    toast: (text, kind) => calls.push({toast: [text, kind]})};
+  context.mutateTeamMember = async (taskId, action, successMessage) => {
+    context.teamMutationTaskId = taskId;
+    let failure = null;
+    try { await action(); } catch (error) { failure = error; }
+    finally { context.teamMutationTaskId = null; }
+    await context.loadTasks();
+    await context.refreshTeam();
+    if (failure) nodes['#teamMessage'].textContent = failure.message;
+    else calls.push({toast: [successMessage, 'inc']});
+  };
+  vm.createContext(context);
+  vm.runInContext(script, context);
+  context.renderSettledRule('task-9', data);
+  return {box: nodes['#teamSettledRule'], message: nodes['#teamMessage'], calls, confirmations, context};
+}
+
+function radios(box) {
+  return box.children.slice(1).map(row => row.children[0]);
+}
+
+function chosen(inputs) {
+  return inputs.map(input => input.checked);
+}
+
+/* What the page hands out was made on its side of the fence; compare the content. */
+const plain = value => JSON.parse(JSON.stringify(value));
+
+async function pick(input) {
+  input.checked = true;
+  await input.change();
+}
+
+const PUT = rule => ({url: SENT.url, init: {method: 'PUT', body: {settled_rule: rule}}});
+const WARN = {toast: ['规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。', 'warn']};
+const DONE = name => ({toast: [`已改为「{0}」|${name}`, 'inc']});
+const RELOADED = [{refreshed: 'tasks'}, {refreshed: 'team'}];
+
+const ownerView = rule => ({can_manage: true, legacy_registration: 'registered',
+  settled_rule: {settled_rule: rule}});
+
+test('the row names the setting and lists the three rules, each with one plain sentence, the current one chosen', async () => {
+  const {box} = await open(ownerView('two_in_agreement'));
+  assert.equal(box.hidden, false);
+  assert.equal(box.children[0].attrs.text, CAPTION);
+  const inputs = radios(box);
+  assert.deepEqual(inputs.map(input => input.value), RULES.map(rule => rule.value));
+  inputs.forEach((input, index) => {
+    assert.equal(input.attrs.type, 'radio');
+    const label = box.children[index + 1].children[1];
+    assert.equal(label.children[0].attrs.text, RULES[index].name);
+    assert.equal(label.children[1].attrs.text, RULES[index].note);
+  });
+});
+
+test('the owner may pick another rule: the current one is chosen, the others are not, and nothing is disabled', async () => {
+  const {box} = await open(ownerView('any_screener'));
+  const inputs = radios(box);
+  assert.deepEqual(chosen(inputs), [true, false, false]);
+  assert.ok(inputs.every(input => input.disabled === false));
+  assert.ok(inputs.every(input => input.listeners.change.length === 1));
+});
+
+test('a member who is not the owner sees the setting read-only, and a change never reaches the server', async () => {
+  const {box, calls, confirmations} = await open({can_manage: false, legacy_registration: 'registered',
+    settled_rule: {settled_rule: 'two_in_agreement'}});
+  const inputs = radios(box);
+  assert.ok(inputs.every(input => input.disabled === true));
+  assert.deepEqual(chosen(inputs), [false, true, false]);
+  await pick(inputs[2]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(confirmations, []);
+  assert.deepEqual(chosen(inputs), [false, true, false], 'the choice stays on the current rule');
+});
+
+test('an owner whose old team libraries are not registered yet cannot change the rule either', async () => {
+  const {box, calls} = await open({can_manage: true, legacy_registration: 'unregistered',
+    settled_rule: {settled_rule: 'two_in_agreement'}});
+  const inputs = radios(box);
+  assert.ok(inputs.every(input => input.disabled === true));
+  await pick(inputs[0]);
+  assert.deepEqual(calls, []);
+});
+
+test('confirming sends the chosen rule and the change is reported', async () => {
+  const {box, calls, confirmations} = await open(ownerView('two_in_agreement'),
+    {answer: {settled_rule: 'adjudicated_only', catch_up: {committed: true}}});
+  await pick(radios(box)[2]);
+  assert.equal(confirmations.length, 1);
+  assert.deepEqual(plain(calls), [PUT('adjudicated_only'), ...RELOADED, DONE('只认裁决过的')]);
+});
+
+test('nothing is sent when the owner cancels, and the choice goes back to the current rule', async () => {
+  const {box, calls, confirmations} = await open(ownerView('two_in_agreement'), {confirm: false});
+  const inputs = radios(box);
+  await pick(inputs[0]);
+  assert.equal(confirmations.length, 1);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(chosen(inputs), [false, true, false]);
+});
+
+test('making the rule stricter and making it looser each get their own account of what happens next', async () => {
+  const stricter = await open(ownerView('any_screener'));
+  await pick(radios(stricter.box)[2]);
+  assert.deepEqual(stricter.confirmations, [`${STRICTER}|连一个人筛过的也算|只认裁决过的`]);
+  const looser = await open(ownerView('adjudicated_only'));
+  await pick(radios(looser.box)[0]);
+  assert.deepEqual(looser.confirmations, [`${LOOSER}|只认裁决过的|连一个人筛过的也算`]);
+  assert.notEqual(STRICTER, LOOSER);
+  assert.ok(stripped(LOOSER).includes('不用再筛'));
+  assert.ok(stripped(STRICTER).includes('不用重投'));
+  assert.ok(stripped(STRICTER).includes('回到还没投过票的人的待筛里'));
+});
+
+function stripped(sentence) {
+  return sentence.slice(sentence.indexOf('？') + 1);
+}
+
+test('a value that is not one of the three rules is not sent', async () => {
+  const {calls, context} = await open(ownerView('two_in_agreement'));
+  let restored = 0;
+  await context.changeSettledRule('task-9', 'loose', 'two_in_agreement', () => { restored += 1; });
+  await context.changeSettledRule('task-9', 'adjudicated_only', 'adjudicated_only', () => { restored += 1; });
+  assert.deepEqual(calls, []);
+  assert.equal(restored, 2);
+});
+
+test('a refused change is shown on the panel and the choice goes back to the current rule', async () => {
+  const refused = Object.assign(new Error('只有负责人可以改这一项。'), {status: 403});
+  const {box, message, calls} = await open(ownerView('two_in_agreement'), {fail: refused});
+  const inputs = radios(box);
+  await pick(inputs[2]);
+  assert.deepEqual(plain(calls.filter(call => call.url)), [PUT('adjudicated_only')]);
+  assert.equal(message.textContent, '只有负责人可以改这一项。');
+  assert.deepEqual(chosen(inputs), [false, true, false]);
+  assert.equal(calls.filter(call => call.toast).length, 0);
+});
+
+test('a change that went through although its follow-up records were not written is reported as a warning', async () => {
+  const {box, calls} = await open(ownerView('two_in_agreement'),
+    {answer: {settled_rule: 'any_screener', catch_up: {committed: false}}});
+  await pick(radios(box)[0]);
+  assert.deepEqual(plain(calls.filter(call => call.toast)), [WARN, DONE('连一个人筛过的也算')]);
+});
+
+test('without the setting in the team data (a desktop, or the setting switched off) the row stays empty and hidden', async () => {
+  for (const data of [{can_manage: true, legacy_registration: 'registered'},
+    {can_manage: true, settled_rule: null}, {can_manage: true, settled_rule: {}}]) {
+    const {box} = await open(data);
+    assert.equal(box.hidden, true, JSON.stringify(data));
+    assert.equal(box.children.length, 0, JSON.stringify(data));
+  }
+});
+
+/* The same two pieces of page code, this time driven through the panel's own
+   refresh, as a browser would. */
+async function openPanel(mode) {
+  let progress = {can_manage: true, legacy_registration: 'registered', owner_user_id: 'owner',
+    active_screeners: [], active_screeners_status: 'ok', members: [],
+    settled_rule: {settled_rule: 'two_in_agreement'}};
+  /* The page ships the row hidden inside the panel. */
+  const nodes = {'#teamPanel': el('section'), '#teamSettledRule': el('div', {hidden: ''}),
+    '#teamMessage': el('p'), '#teamInvite': el('div'), '#teamList': el('div')};
+  const calls = [];
+  const context = {el, T: (key, ...args) => args.length ? `${key}|${args.join('|')}` : key,
+    $: selector => nodes[selector], S: {task: {task_id: 'task-9'}}, teamMutationTaskId: null,
+    teamVersion: 0, runtimeMode: mode, taskApi: () => '/api/tasks/task-9',
+    document: {documentElement: {lang: 'en'}}, renderTeamRepair: () => {}, teamMemberRow: () => el('div'),
+    renderOwnerRegistration: () => {},
+    RFConfirm: async () => true,
+    api: async (url, init = {}) => {
+      calls.push({url, init});
+      if (url.endsWith('/team-progress')) return progress;
+      if (url.endsWith('/business-role')) return {roles: []};
+      assert.equal(url, SENT.url, `unexpected request: ${url}`);
+      progress = {...progress, settled_rule: {settled_rule: init.body.settled_rule}};
+      return {settled_rule: init.body.settled_rule, catch_up: {committed: true}};
+    },
+    loadTasks: async () => { calls.push({refreshed: 'tasks'}); },
+    toast: (text, kind) => calls.push({toast: [text, kind]})};
+  context.mutateTeamMember = async (taskId, action, successMessage) => {
+    context.teamMutationTaskId = taskId;
+    let failure = null;
+    try { await action(); } catch (error) { failure = error; }
+    finally { context.teamMutationTaskId = null; }
+    await context.loadTasks();
+    await context.refreshTeam();
+    if (failure) nodes['#teamMessage'].textContent = failure.message;
+    else calls.push({toast: [successMessage, 'inc']});
+  };
+  vm.createContext(context);
+  vm.runInContext(`${script}\n${panelScript}`, context);
+  return {panel: nodes['#teamPanel'], box: nodes['#teamSettledRule'], calls, context};
+}
+
+test('on a server the panel refresh draws the row, and after a change it is redrawn with the new rule', async () => {
+  const {panel, box, calls, context} = await openPanel('server');
+  await context.refreshTeam();
+  assert.equal(panel.hidden, false);
+  assert.equal(box.hidden, false);
+  const inputs = radios(box);
+  assert.deepEqual(chosen(inputs), [false, true, false]);
+  await pick(inputs[2]);
+  assert.deepEqual(plain(calls.filter(call => call.url === SENT.url)), [PUT('adjudicated_only')]);
+  assert.deepEqual(chosen(radios(box)), [false, false, true], 'the row shows the rule the server now has');
+  assert.deepEqual(plain(calls.filter(call => call.toast)), [DONE('只认裁决过的')]);
+});
+
+test('on a desktop the panel never asks for the team data and the row stays hidden', async () => {
+  const {box, calls, context} = await openPanel('desktop');
+  await context.refreshTeam();
+  assert.deepEqual(calls, []);
+  assert.equal(box.hidden, true);
+  assert.equal(box.children.length, 0);
+});
+
+test('when the team data can no longer be read the row is cleared and hidden', async () => {
+  const {box, context} = await openPanel('server');
+  await context.refreshTeam();
+  assert.equal(box.hidden, false);
+  context.api = async () => { throw new Error('任务数据暂时读不到。'); };
+  await context.refreshTeam();
+  assert.equal(box.hidden, true);
+  assert.equal(box.children.length, 0);
+});
+
+test('the page holds the row inside the team panel, starting hidden', () => {
+  const tag = html.match(/<div class="team-settled-rule" id="teamSettledRule" hidden role="group" aria-label="([^"]+)"><\/div>/);
+  assert.ok(tag, 'the team panel must contain the hidden row');
+  assert.equal(tag[1], CAPTION);
+  assert.ok(html.indexOf('id="teamSettledRule"') > html.indexOf('id="teamPanel"'));
+  assert.ok(html.indexOf('id="teamSettledRule"') < html.indexOf('id="teamMessage"'));
+});
+
+function arabicDictionary() {
+  const window = {RFLang: {register() {}, get: () => 'zh-CN', set() {}}};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'custom_frontend/arabic_locale.js'), 'utf8'),
+    {window}, {filename: 'arabic_locale.js'});
+  return Object.fromEntries(window.RFArabic.entries());
+}
+
+test('every sentence of the row is translated in the ten interface languages and in Arabic', () => {
+  const arabic = arabicDictionary();
+  const sentences = [CAPTION, STRICTER, LOOSER, '已改为「{0}」',
+    '规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。',
+    ...RULES.flatMap(rule => [rule.name, rule.note])];
+  assert.equal(sentences.length, 11);
+  for (const source of sentences) {
+    const row = dictionaryRow(source);
+    assert.ok(row, `no dictionary row for: ${source}`);
+    const cells = vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0];
+    assert.equal(cells.length, 10, source);
+    assert.ok(cells.every(cell => typeof cell === 'string' && cell.trim()), source);
+    assert.ok(typeof arabic[source] === 'string' && arabic[source].trim(), `no Arabic for: ${source}`);
+  }
+  for (const source of [STRICTER, LOOSER]) {
+    const cells = vm.runInNewContext(`[${dictionaryRow(source).trim().replace(/,$/, '')}]`)[0];
+    assert.ok(cells.every(cell => cell.includes('{0}') && cell.includes('{1}')), source);
+  }
+});
+
+/* The one shared row that starts with this Chinese sentence. */
+function dictionaryRow(source) {
+  const rows = vocabulary.split('\n').filter(line => line.trim().startsWith(`["${source}",`));
+  assert.equal(rows.length, 1, `exactly one dictionary row for: ${source}`);
+  return rows[0];
+}
+
+test('every sentence the row shows comes from the shared dictionary, so the page never shows a Chinese fallback', () => {
+  for (const match of script.matchAll(/T\('([^']+)'/g)) dictionaryRow(match[1]);
+  assert.ok(script.includes('T(rule.name)') && script.includes('T(rule.note)'));
+});
