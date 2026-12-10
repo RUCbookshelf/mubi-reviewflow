@@ -1184,6 +1184,26 @@ def _retiring_seal_evidence(seal, *, uid: int) -> dict:
             f"actor seal record shape is unreadable (uid={uid})") from exc
 
 
+def _register_owner_source(inputs, *, instance: str, owner_id: int, username: str,
+                           notes: list) -> None:
+    """负责人的库不在来源清单上就登记；已经在清单上就什么都不做。
+
+    登记不了（库不在、身份核不了）、或者被拦下（见 :func:`_clashing_keys`），
+    都记进 ``notes``：名单管理照常进行，这件事要让人知道。
+    """
+    if active_source_on(inputs.collab_conn, task_instance_id=instance,
+                        source_user_id=owner_id) is not None:
+        return
+    registration = _register_member_source(
+        inputs, instance=instance, uid=owner_id, username=username)
+    if registration.get("status") != "active":
+        notes.append({
+            "user_id": owner_id,
+            "issue": registration.get("issue"),
+            "item_keys": list(registration.get("item_keys") or ()),
+        })
+
+
 def _register_member_source(inputs, *, instance: str, uid: int,
                             username: str) -> dict:
     """登记/复登 active 来源（P06 token 为身份；缺失成员库 → pending 如实）。
@@ -1650,6 +1670,13 @@ def run_team_management(
                     inputs, instance_hint=instance)
                 previous_revision = int(protocol["roster_revision"])
                 usernames = _usernames(inputs)
+                source_notes: list[dict] = []
+                if runtime_switches.COMPLETION_RECORDS_FINDABLE:
+                    # 存量任务：负责人的库原来从不登记，完成记录在他库里就找不到。
+                    # 任何一次名单管理都先把它补上（已登记就什么都不做）。
+                    _register_owner_source(
+                        inputs, instance=instance, owner_id=owner_id,
+                        username=usernames.get(owner_id, ""), notes=source_notes)
                 old_roster, old_required = _roster_and_required(inputs)
                 candidate_keys = _candidate_keys(inputs, old_required, usernames)
 
@@ -1767,6 +1794,9 @@ def run_team_management(
                     "seals": [dict(item) for item in sealed],
                     "roster_changed": changed,
                 }
+                if source_notes:
+                    # 负责人的库这次没能补登记（比如它里面的完成记录和已经看得见的对不上）
+                    result_view["source_notes"] = list(source_notes)
                 if action == "remove" and retirement_audit is not None:
                     # R1 审计（2026-11-21 裁定 (a)）：未决票键域与成员库
                     # 状态如实入账——移除不阻塞，事实可追溯。
@@ -2137,6 +2167,27 @@ def _protocol_instance_id(collab_path: Path, task_id: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _active_registration_of(collab_path: Path, *, task_id: str, user_id: int) -> Mapping | None:
+    """只读点查：这个人的库在来源清单上的那一行（active）。
+
+    没登记、协作库读不出来都给 None（None 时调用方照常走登记那几步）。
+    """
+    try:
+        with closing(sqlite3.connect(collab_path.as_uri() + "?mode=ro", uri=True,
+                                     timeout=15.0)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            row = reader.execute(
+                "SELECT task_instance_id FROM team_task_protocol WHERE task_id = ?",
+                (task_id,)).fetchone()
+            if row is None:
+                return None
+            return active_source_on(
+                reader, task_instance_id=row["task_instance_id"], source_user_id=user_id)
+    except (sqlite3.Error, team_terminal_registry.TerminalRegistryUnavailable):
+        return None
+
+
 def ensure_member_source_registered(runtime: object, info: object,
                                     user: Mapping, target_uid: int) -> dict:
     """P1 对接入口（签名固定）：幂等补登记成员 F2 来源（写路径懒准备后）。
@@ -2175,6 +2226,16 @@ def ensure_member_source_registered(runtime: object, info: object,
                     "recovery": retirement_recovery_payload(
                         "member_library_missing")}
         collab_path = Path(task_collaboration.shared_store_path(task_dir))
+        if runtime_switches.COMPLETION_RECORDS_FINDABLE:
+            # 已经在清单上就到这里为止：下面每一步都要先对协作库加写锁，保存前每次
+            # 都走一遍不合适。
+            already = _active_registration_of(
+                collab_path, task_id=task_id, user_id=target_uid)
+            if already is not None:
+                return {"status": "active", "idempotent": True,
+                        "registration_id": already["registration_id"],
+                        "generation": int(already["generation"]),
+                        "source_library_id": already["source_library_id"]}
         prepare_team_terminal_registry(collab_path)
         instance = _protocol_instance_id(collab_path, task_id)
         if instance is None:

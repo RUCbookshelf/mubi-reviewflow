@@ -4037,6 +4037,8 @@ def _register_fresh_team_protocol(info, user) -> dict:
     借用写连接登记 protocol 行（``creation_path="trusted_new_task"`` →
     coverage_state=new_covered）。owner_library_id 取新任务负责人个人库的
     真实 ledger 身份。幂等：已有同绑定 protocol 行原样保留（不换 instance）。
+    负责人的个人库同时登记成完成记录的来源（开关 ``COMPLETION_RECORDS_FINDABLE``）：
+    完成记录写在投最后一票那个人的库里，负责人投的最后一票也要找得到。
     """
     import sqlite3 as _sqlite3
     from contextlib import closing as _closing
@@ -4083,23 +4085,66 @@ def _register_fresh_team_protocol(info, user) -> dict:
                 "SELECT task_instance_id FROM main.team_task_protocol"
                 " WHERE task_id = ?", (info.task_id,)).fetchone()
             if existing is not None:
+                result = {"registered": False,
+                          "task_instance_id": existing["task_instance_id"],
+                          "reason": "protocol_already_registered"}
+                if runtime_switches.COMPLETION_RECORDS_FINDABLE:
+                    # 协议行早就有（这里再进来）：负责人的库还没登记就补上。
+                    # 和下面一样只记日志：这里进来时协议行本来就成事了。
+                    try:
+                        result["source_registration"] = _register_owner_library_on(
+                            conn, info, existing["task_instance_id"], owner_uid=owner_uid,
+                            owner_db=owner_db, owner_library=owner_library)
+                    except Exception as exc:  # noqa: BLE001 - 已成的协议行不因它回滚
+                        logger.warning("owner library registration deferred: task=%s actor=%s: %s",
+                                       info.task_id, owner_uid, exc)
                 conn.commit()
-                return {"registered": False,
-                        "task_instance_id": existing["task_instance_id"],
-                        "reason": "protocol_already_registered"}
+                return result
             record = _registry.register_protocol_on(
                 conn, task_id=info.task_id, task_instance_id=instance,
                 owner_user_id=owner_uid, owner_library_id=owner_library,
                 creation_path="trusted_new_task")
+            result = {"registered": True,
+                      "task_instance_id": record["task_instance_id"],
+                      "creation_path": "trusted_new_task",
+                      "owner_library_id": owner_library}
+            if runtime_switches.COMPLETION_RECORDS_FINDABLE:
+                # 负责人的库和成员的库一样上来源清单：完成记录写在投最后一票那个人的
+                # 个人库里，负责人投的最后一票要找得到。协议行已经写成了，这一步
+                # 失败只记日志（下一次名单管理时会再补）。
+                try:
+                    result["source_registration"] = _register_owner_library_on(
+                        conn, info, record["task_instance_id"], owner_uid=owner_uid,
+                        owner_db=owner_db, owner_library=owner_library)
+                except Exception as exc:  # noqa: BLE001 - 协议行已成，不因它回滚
+                    logger.warning("owner library registration deferred: task=%s actor=%s: %s",
+                                   info.task_id, owner_uid, exc)
             conn.commit()
-            return {"registered": True,
-                    "task_instance_id": record["task_instance_id"],
-                    "creation_path": "trusted_new_task",
-                    "owner_library_id": owner_library}
+            return result
         finally:
             conn.close()
     except sqlite3.DatabaseError as exc:
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+
+
+def _register_owner_library_on(conn, info, instance: str, *, owner_uid: int,
+                               owner_db, owner_library: str) -> dict:
+    """在借用的协作库连接上把负责人自己的库登记成来源（已经登记就原样返回）。"""
+    from coscreen import team_terminal_registry as registry
+    from custom_backend import team_source_lifecycle as team_lifecycle
+    existing = registry.active_source_on(
+        conn, task_instance_id=instance, source_user_id=owner_uid)
+    if existing is not None:
+        return {"status": "active", "idempotent": True,
+                "registration_id": existing["registration_id"]}
+    record = registry.register_source_on(
+        conn, task_instance_id=instance, source_user_id=owner_uid,
+        source_library_id=owner_library,
+        source_path_identity=team_lifecycle.make_source_identity(
+            task_dir=info.dir, source_path=owner_db, source_user_id=owner_uid,
+            source_library_id=owner_library))
+    return {"status": "active", "idempotent": False,
+            "registration_id": record["registration_id"]}
 
 
 def _member_still_engaged(info, path, user, target_user_id: int) -> bool:

@@ -414,6 +414,16 @@ class WorkflowRuntime:
     _MEMBER_TEAM_FACTS_TABLES = (
         "team_terminal_seals", "team_terminal_facts_meta")
 
+    def _library_complete(self, info, username: str) -> bool:
+        """这个人的库里团队用的两族表是不是都齐（只读）。"""
+        try:
+            present = self._sqlite_tables_present(
+                Path(info.dir) / (tasks.slugify_screener(username) + ".db"))
+        except (sqlite3.Error, OSError):
+            return False
+        return (set(self._MEMBER_TEAM_RECEIPTS_TABLES) <= present
+                and set(self._MEMBER_TEAM_FACTS_TABLES) <= present)
+
     def _ensure_member_team_storage(self, task_id: str, user: dict) -> bool:
         """写前锁外幂等准备：**owner + actor** 两个目标库（C 路线咽喉）。
 
@@ -506,23 +516,31 @@ class WorkflowRuntime:
                 # 映射如实 409，绝不把被破坏的存储悄悄修成健康态。
                 continue
             to_prepare.append((name, path))
-        if not to_prepare:
+        if to_prepare:
+            # 两族整体缺失＝从未准备（E3/E5 首邀 legacy、E9 读路径裸库、
+            # E1/E2 owner 直调 appraisal 等）：锁外两步幂等准备。
+            try:
+                for name, _path in to_prepare:
+                    prepare_appraisal_storage_for(info, name, self.screener_db)
+                team_lifecycle.prepare_team_protocol_storage(
+                    collab_path=collab,
+                    source_paths=tuple(path for _name, path in to_prepare))
+            except Exception as exc:  # noqa: BLE001 - typed 409 如实上报，不吞
+                log.warning(
+                    "team write storage auto-prepare failed: task=%s targets=%s: %s",
+                    task_id, [name for name, _p in to_prepare], exc)
+                raise self._member_storage_http(
+                    f"{type(exc).__name__}: {exc}") from exc
+        elif not runtime_switches.COMPLETION_RECORDS_FINDABLE:
             return False
-        # 两族整体缺失＝从未准备（E3/E5 首邀 legacy、E9 读路径裸库、
-        # E1/E2 owner 直调 appraisal 等）：锁外两步幂等准备。
-        try:
-            for name, _path in to_prepare:
-                prepare_appraisal_storage_for(info, name, self.screener_db)
-            team_lifecycle.prepare_team_protocol_storage(
-                collab_path=collab,
-                source_paths=tuple(path for _name, path in to_prepare))
-        except Exception as exc:  # noqa: BLE001 - typed 409 如实上报，不吞
-            log.warning(
-                "team write storage auto-prepare failed: task=%s targets=%s: %s",
-                task_id, [name for name, _p in to_prepare], exc)
-            raise self._member_storage_http(
-                f"{type(exc).__name__}: {exc}") from exc
-        # F2 补登记（P2 固定签名；未就绪时降级跳过，不阻断写）
+        elif not is_owner_actor and not self._library_complete(info, username):
+            # 这个库半装（只有一族表）：和原来一样不去碰它，留给后面的检查如实拒绝
+            return False
+        # F2 补登记（P2 固定签名；未就绪时降级跳过，不阻断写）。
+        # 原来只有「有东西要准备」时才走到这里：第二个以后受邀的成员，库在邀请那一步
+        # 就建好了，第一次投票时没东西要准备，他的库就从不登记——完成记录落在他的
+        # 库里就找不到。现在只要库是齐备的（刚准备好，或者本来就齐全）就确认它已登记；
+        # 已经在清单上的那次只读查询就结束（开关 COMPLETION_RECORDS_FINDABLE）。
         if not is_owner_actor:
             try:
                 ensure_registered = getattr(
@@ -543,7 +561,7 @@ class WorkflowRuntime:
                 log.warning(
                     "member source registration failed (non-blocking): "
                     "task=%s member=%s: %s", task_id, username, exc)
-        return True
+        return bool(to_prepare)
 
     @staticmethod
     def _member_storage_http(details: str) -> HTTPException:
