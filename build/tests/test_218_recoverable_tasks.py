@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -143,6 +144,16 @@ class RecoverableTaskListingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn("登记在别的任务名下", response.json()["detail"])
         self.assertNotIn("bound", response.json()["detail"])
+
+    def test_a_task_file_with_an_unusable_task_number_does_not_break_the_list(self) -> None:
+        """任务文件里的任务号被手工改坏了（带斜杠的、空的）：任务列表照旧给出来，不因为一处坏字段整份报错。"""
+        task_id = self._old_task()
+        description = tasks_mod.find_task(task_id, DATA_DIR).dir / "task.json"
+        kept = json.loads(description.read_text(encoding="utf-8"))
+        for bad in ("bad/id", ""):
+            description.write_text(json.dumps({**kept, "task_id": bad}, ensure_ascii=False), encoding="utf-8")
+            response = self.client.get("/api/tasks?include_archived=true", headers=self.auth(0))
+            self.assertEqual(response.status_code, 200, response.text)
 
     def test_when_someone_else_registers_first_the_late_one_is_told_so(self) -> None:
         """两个人同时点：后到的那个登记时库里已经有属主行，得到和「已登记」同一句话。"""

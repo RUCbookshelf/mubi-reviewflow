@@ -922,10 +922,12 @@ def store_bound_to_another_task(store: str | Path, *, task_id: str) -> bool:
     """协作库在、里面的属主行却是别的任务的：任务目录是从别的任务拷贝或恢复来的。
 
     这种库没法在本任务里登记负责人（登记时会撞上已有的属主行）。库里没有属主行
-    （真的没有负责人记录的老任务）返回假。读取失败抛的异常和 :func:`get_owner` 一样。
+    （真的没有负责人记录的老任务）返回假；任务号不合用（任务文件被手工改坏）时
+    说不准，也返回假，不让一处坏字段弄坏整个任务列表。读取失败抛的异常和
+    :func:`get_owner` 一样。
     """
-    wanted = _task_id(task_id)
     try:
+        wanted = _task_id(task_id)
         with closing(_connect(Path(store), read_only=True)) as conn:
             row = _owner(conn, None)
     except FileNotFoundError:
