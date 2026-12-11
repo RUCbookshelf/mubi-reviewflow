@@ -305,6 +305,28 @@ sudo nginx -t && sudo systemctl reload nginx
 3. 所有者在任务协作设置中使用成员用户名发出邀请并分配角色：`coder` 提交获授权的编码；`reconciler` 读取全部编码、处理共识并冻结共识。
 4. 成员的个人决定和操作轨迹按账户隔离；参与者可查看团队进度。
 
+### 7. （可选）用显卡加速查重
+
+导入文献时，查重会把每两篇没有 DOI 的文献的标题比一遍。没有 DOI 的文献到 5 万条时，这一步在处理器上要几分钟到二十多分钟；服务器有 NVIDIA 显卡时可以交给显卡算，结果完全相同（哪些是重复、先后顺序都一样），快几十倍。
+
+- **什么时候值得装**：一次导入里没有 DOI 的文献在 5 万条以上才用得上，不到 5 万条自动用处理器。没有显卡的机器、苹果电脑自动用处理器，不用做任何事。
+- **安装**（显卡计算库约 2–3 GB，不随安装包带，需要时才装进上面那个虚拟环境；显卡驱动要够新）：
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **确认它在用**（只读，不动数据）：
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  `card` 是 `True`、`reason` 是 `self check passed` 就能用；不能用时 `reason` 写着原因（库没装、没有可用的显卡、自检没通过）。本该用显卡却退回了处理器时（显存不够、中途出错、标题用词高度雷同），服务器日志里会有一行说明。
+- **暂时不用**：启动命令里加 `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off`。**卸载**：`.venv/bin/pip uninstall torch`。
+- 每次服务器启动后第一次用显卡，会先花约 3 秒加载库并做一次自检（拿一份固定的小样本让显卡和处理器各算一遍，不一样就这次运行里不再用显卡）。
+- 桌面版的安装包不带这个库，大小不变；在桌面上自己装了带 CUDA 的 `torch` 的用户会自动用上。
+
 ### 常见问题
 
 - 找不到 `requirements.txt`：请使用 `build/requirements-app.txt`。
@@ -547,6 +569,28 @@ Validate and reload Nginx with `sudo nginx -t && sudo systemctl reload nginx`. O
 3. In task collaboration settings, the owner invites members by server username and assigns roles: `coder` submits authorized coding; `reconciler` reads all coding, handles consensus, and freezes it.
 4. Personal decisions and activity traces are isolated by account; participants can view team progress.
 
+### 7. (Optional) Speed up the duplicate check with a graphics card
+
+When references are imported, the duplicate check compares the titles of every pair of references without a DOI. From 50,000 such references upwards this step takes minutes to more than twenty minutes on the processor; on a server with an NVIDIA graphics card it can be done on the card instead. The result is exactly the same (the same duplicates, in the same order), usually tens of times faster.
+
+- **When it is worth installing**: only when an import has 50,000 or more references without a DOI; below that the processor is used automatically. Machines without a graphics card and Apple computers always use the processor; there is nothing to do there.
+- **Install** (the graphics library is about 2–3 GB; it does not ship with the installer and goes into the virtual environment above only when wanted; the graphics driver must be recent enough):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Confirm that it is in use** (read-only, touches no data):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  It can be used when `card` is `True` and `reason` is `self check passed`; otherwise `reason` says why (library not installed, no usable card, self check failed). When a pass that could have used the card fell back to the processor (not enough memory on the card, an error, titles built from the same few words), the server log has one line saying so.
+- **Turn it off for a while**: add `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` to the start command. **Uninstall**: `.venv/bin/pip uninstall torch`.
+- The first time the card is used after each server start, about 3 seconds go to loading the library and to a self check (a fixed small sample is computed on the card and on the processor; if the answers differ, the card is not used for the rest of that run).
+- The desktop installer does not include the library and keeps its size; desktop users who install a CUDA build of `torch` themselves use the card automatically.
+
 ### Troubleshooting
 
 - Missing `requirements.txt`: use `build/requirements-app.txt`.
@@ -578,6 +622,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 `libcairo2` sert au rendu SVG sous Linux. Le fichier de dépendances est `build/requirements-app.txt` (pas de `requirements.txt` à la racine). `COBOOKSHELF_DATA_DIR` doit être un chemin absolu ; sauvegardez tout ce répertoire, qui contient comptes, tâches, imports, PDF et décisions.
 
 Pour obtenir le diagramme de flux en chinois dans les exports PNG, PDF et Word, installez aussi une police chinoise (par exemple `sudo apt-get install -y fonts-noto-cjk`) ; à défaut, le diagramme de ces exports repasse en anglais, l'aperçu du diagramme dans la zone de réciliation n'est pas concerné.
+
+### Accélérer la déduplication avec la carte graphique (facultatif)
+
+À l'import, la déduplication compare les titres de chaque paire de références sans DOI. À partir de 50 000 références sans DOI, cette étape prend de quelques minutes à plus de vingt minutes sur le processeur ; sur un serveur équipé d'une carte graphique NVIDIA, elle peut être faite par la carte, avec exactement le même résultat (mêmes doublons, même ordre), des dizaines de fois plus vite.
+
+- **Quand l'installer** : seulement si un import contient 50 000 références ou plus sans DOI ; en dessous, le processeur est utilisé automatiquement. Les machines sans carte graphique et les ordinateurs Apple utilisent toujours le processeur.
+- **Installer** (la bibliothèque pèse environ 2–3 Go ; elle n'est pas livrée avec l'installeur et va dans l'environnement virtuel ci-dessus, seulement si besoin ; le pilote graphique doit être assez récent) :
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Vérifier qu'elle est utilisée** (lecture seule, ne touche à aucune donnée) :
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Utilisable si `card` vaut `True` et `reason` vaut `self check passed` ; sinon `reason` indique pourquoi. Si un passage qui pouvait utiliser la carte est revenu au processeur (mémoire insuffisante, erreur, titres faits des mêmes mots), le journal du serveur contient une ligne qui le dit.
+- **Désactiver temporairement** : ajouter `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` à la commande de démarrage. **Désinstaller** : `.venv/bin/pip uninstall torch`.
+- À la première utilisation après chaque démarrage du serveur, environ 3 secondes servent à charger la bibliothèque et à un autocontrôle (un petit échantillon fixe est calculé sur la carte et sur le processeur ; en cas de différence, la carte n'est plus utilisée pendant cette exécution).
+- L'installeur de bureau n'inclut pas la bibliothèque et garde sa taille ; les utilisateurs qui installent eux-mêmes une version CUDA de `torch` utilisent la carte automatiquement.
 
 ### Démarrer le mode serveur
 
@@ -628,6 +694,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 Чтобы блок-схема на китайском появлялась в экспорте PNG, PDF и Word, установите ещё китайский шрифт (например, `sudo apt-get install -y fonts-noto-cjk`); без него схема в этих экспортах будет на английском, а схема в области выверки не затрагивается.
 
+### Ускорение проверки дубликатов на видеокарте (необязательно)
+
+При импорте литературы проверка дубликатов попарно сравнивает названия всех записей без DOI. Начиная с 50 000 таких записей этот шаг на процессоре занимает от нескольких минут до более чем двадцати; на сервере с видеокартой NVIDIA его можно выполнить на видеокарте с точно тем же результатом (те же дубликаты, в том же порядке), обычно в десятки раз быстрее.
+
+- **Когда стоит устанавливать**: только если в импорте 50 000 записей без DOI или больше; при меньшем числе автоматически используется процессор. Машины без видеокарты и компьютеры Apple всегда работают на процессоре.
+- **Установка** (библиотека весит около 2–3 ГБ; она не входит в установщик и ставится в приведённое выше виртуальное окружение только при необходимости; драйвер видеокарты должен быть достаточно свежим):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Проверить, что она используется** (только чтение, данные не затрагиваются):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Используется, если `card` равно `True`, а `reason` — `self check passed`; иначе `reason` объясняет причину. Если проход, который мог идти на видеокарте, вернулся на процессор (не хватает видеопамяти, ошибка, названия из одних и тех же слов), в журнале сервера будет одна строка об этом.
+- **Временно отключить**: добавьте `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` в команду запуска. **Удалить**: `.venv/bin/pip uninstall torch`.
+- При первом использовании после каждого запуска сервера около 3 секунд уходит на загрузку библиотеки и самопроверку (фиксированный небольшой пример считается на видеокарте и на процессоре; при расхождении видеокарта в этом запуске больше не используется).
+- Установщик настольной версии не содержит эту библиотеку и не увеличивается; пользователи, сами установившие сборку `torch` с CUDA, используют видеокарту автоматически.
+
 ### Запуск сервера команды
 
 Не используйте `build/launcher.py`: он принудительно включает настольный режим без командных приглашений и общего прогресса. Запустите `build_app()` напрямую:
@@ -676,6 +764,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 `libcairo2` permite renderizar SVG en Linux. El archivo de dependencias es `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` debe ser una ruta absoluta. Haga copias periódicas del directorio completo, que contiene cuentas, base de datos, originales, PDF y decisiones.
 
 Para obtener el diagrama de flujo en chino en las exportaciones PNG, PDF y Word, instale también una fuente china (por ejemplo, `sudo apt-get install -y fonts-noto-cjk`); sin ella, el diagrama de esas exportaciones vuelve al inglés, y el diagrama que se muestra en el bloque de conciliación no se ve afectado.
+
+### Acelerar la deduplicación con la tarjeta gráfica (opcional)
+
+Al importar referencias, la deduplicación compara los títulos de cada par de referencias sin DOI. A partir de 50 000 referencias sin DOI, este paso tarda de unos minutos a más de veinte minutos en el procesador; en un servidor con una tarjeta gráfica NVIDIA puede hacerse en la tarjeta con exactamente el mismo resultado (los mismos duplicados, en el mismo orden), decenas de veces más rápido.
+
+- **Cuándo conviene instalarla**: solo si una importación tiene 50 000 referencias sin DOI o más; por debajo se usa el procesador automáticamente. Los equipos sin tarjeta gráfica y los ordenadores Apple siempre usan el procesador.
+- **Instalar** (la biblioteca ocupa unos 2–3 GB; no viene con el instalador y se instala en el entorno virtual anterior solo si hace falta; el controlador gráfico debe ser suficientemente reciente):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Confirmar que se usa** (solo lectura, no toca ningún dato):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Se puede usar si `card` es `True` y `reason` es `self check passed`; si no, `reason` indica el motivo. Si un paso que podía usar la tarjeta volvió al procesador (memoria insuficiente, error, títulos hechos con las mismas palabras), el registro del servidor tiene una línea que lo dice.
+- **Desactivarla temporalmente**: añada `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` al comando de inicio. **Desinstalar**: `.venv/bin/pip uninstall torch`.
+- La primera vez que se usa la tarjeta tras cada arranque del servidor, unos 3 segundos van en cargar la biblioteca y en una autocomprobación (una muestra pequeña fija se calcula en la tarjeta y en el procesador; si difieren, la tarjeta no se usa durante esa ejecución).
+- El instalador de escritorio no incluye la biblioteca y no aumenta de tamaño; quienes instalen por su cuenta una versión de `torch` con CUDA usan la tarjeta automáticamente.
 
 ### Iniciar el modo servidor
 
@@ -726,6 +836,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 PNG・PDF・Word の出力に中国語のフローチャートを入れるには、中国語フォントも追加します（例: `sudo apt-get install -y fonts-noto-cjk`）。なければ、それらの出力のフローチャートは英語に戻り、照合領域に表示されるフローチャートには影響しません。
 
+### グラフィックボードで重複チェックを速くする（任意）
+
+文献を取り込むとき、重複チェックは DOI のない文献のタイトルをすべての組み合わせで比べます。DOI のない文献が 5 万件を超えると、この処理はプロセッサでは数分から二十数分かかります。NVIDIA 製グラフィックボードがあるサーバーでは、代わりにボードで計算できます。結果は完全に同じで（同じ重複、同じ順序）、通常は数十倍速くなります。
+
+- **導入する価値がある場合**：1 回の取り込みに DOI のない文献が 5 万件以上あるときだけです。それ未満では自動的にプロセッサが使われます。グラフィックボードのないマシンと Mac は常にプロセッサを使います。
+- **インストール**（グラフィック計算ライブラリは約 2–3 GB です。インストーラーには同梱されず、上で作った仮想環境に必要なときだけ入れます。グラフィックドライバーは十分新しいものである必要があります）：
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **使われているか確認する**（読み取りのみで、データには触れません）：
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  `card` が `True`、`reason` が `self check passed` なら使えます。使えないときは `reason` に理由が書かれます（ライブラリがない、使えるボードがない、セルフチェックに失敗）。ボードで処理できるはずがプロセッサに戻ったとき（ビデオメモリ不足、エラー、同じ単語だけでできたタイトル）、サーバーのログにその旨が 1 行出ます。
+- **一時的にオフにする**：起動コマンドに `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` を加えます。**アンインストール**：`.venv/bin/pip uninstall torch`。
+- サーバーを起動して初めてボードを使うとき、ライブラリの読み込みとセルフチェック（固定した小さなサンプルをボードとプロセッサでそれぞれ計算し、違えばその実行中はボードを使わない）に約 3 秒かかります。
+- デスクトップ版のインストーラーにこのライブラリは含まれず、サイズは変わりません。デスクトップで CUDA 版の `torch` を自分で入れたユーザーは、自動的にボードが使われます。
+
 ### サーバーモードで起動
 
 チームサーバーで `build/launcher.py` を使わないでください。デスクトップモードを強制し、チーム招待と共有進捗を利用できません。`build_app()` を直接起動します。
@@ -774,6 +906,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 `libcairo2` é usado para renderizar SVG no Linux. O arquivo de dependências é `build/requirements-app.txt`. `COBOOKSHELF_DATA_DIR` deve ser absoluto. Faça backup periódico do diretório completo com contas, banco, originais, PDFs e decisões.
 
 Para ter o diagrama de fluxo em chinês nas exportações PNG, PDF e Word, instale também uma fonte chinesa (por exemplo, `sudo apt-get install -y fonts-noto-cjk`); sem ela, o diagrama nessas exportações volta ao inglês, e o diagrama exibido no bloco de conciliação não é afetado.
+
+### Acelerar a deduplicação com a placa gráfica (opcional)
+
+Ao importar referências, a deduplicação compara os títulos de cada par de referências sem DOI. A partir de 50 000 referências sem DOI, essa etapa leva de alguns minutos a mais de vinte minutos no processador; em um servidor com uma placa gráfica NVIDIA pode ser feita na placa, com exatamente o mesmo resultado (os mesmos duplicados, na mesma ordem), dezenas de vezes mais rápido.
+
+- **Quando vale a pena instalar**: somente quando uma importação tem 50 000 ou mais referências sem DOI; abaixo disso o processador é usado automaticamente. Máquinas sem placa gráfica e computadores Apple sempre usam o processador.
+- **Instalar** (a biblioteca tem cerca de 2–3 GB; não acompanha o instalador e vai para o ambiente virtual acima somente quando necessário; o driver da placa deve ser recente o bastante):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Confirmar que está em uso** (somente leitura, não toca em nenhum dado):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Pode ser usada quando `card` é `True` e `reason` é `self check passed`; caso contrário, `reason` diz o motivo. Quando um passo que poderia usar a placa voltou ao processador (memória insuficiente, erro, títulos feitos das mesmas palavras), o log do servidor tem uma linha informando.
+- **Desligar por um tempo**: acrescente `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` ao comando de inicialização. **Desinstalar**: `.venv/bin/pip uninstall torch`.
+- No primeiro uso da placa após cada início do servidor, cerca de 3 segundos são gastos para carregar a biblioteca e para uma autoverificação (uma amostra pequena e fixa é calculada na placa e no processador; se as respostas diferirem, a placa não é usada no restante dessa execução).
+- O instalador da versão de mesa não inclui a biblioteca e mantém o tamanho; usuários que instalarem por conta própria uma versão do `torch` com CUDA usam a placa automaticamente.
 
 ### Iniciar em modo servidor
 
@@ -824,6 +978,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 Damit das Flussdiagramm auf Chinesisch in PNG-, PDF- und Word-Exporten erscheint, installieren Sie zusätzlich eine chinesische Schrift (zum Beispiel `sudo apt-get install -y fonts-noto-cjk`); ohne eine wird das Diagramm in diesen Exporten auf Englisch zurückfallen, die Diagrammvorschau im Abgleichsbereich bleibt unberührt.
 
+### Dublettenprüfung mit der Grafikkarte beschleunigen (optional)
+
+Beim Import vergleicht die Dublettenprüfung die Titel jedes Paares von Referenzen ohne DOI. Ab 50.000 solchen Referenzen dauert dieser Schritt auf dem Prozessor mehrere Minuten bis über zwanzig; auf einem Server mit NVIDIA-Grafikkarte kann ihn die Karte rechnen, mit genau demselben Ergebnis (dieselben Dubletten, dieselbe Reihenfolge), meist um ein Vielfaches schneller.
+
+- **Wann sich die Installation lohnt**: nur, wenn ein Import 50.000 oder mehr Referenzen ohne DOI enthält; darunter wird automatisch der Prozessor verwendet. Rechner ohne Grafikkarte und Apple-Computer verwenden immer den Prozessor.
+- **Installieren** (die Grafikbibliothek ist etwa 2–3 GB groß; sie wird nicht mit dem Installer ausgeliefert und kommt nur bei Bedarf in das oben genannte virtuelle Umfeld; der Grafiktreiber muss ausreichend aktuell sein):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Prüfen, dass sie verwendet wird** (nur lesend, fasst keine Daten an):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Sie kann verwendet werden, wenn `card` `True` und `reason` `self check passed` ist; sonst sagt `reason` warum. Wenn ein Durchlauf, der die Karte hätte nutzen können, auf den Prozessor zurückfiel (zu wenig Speicher auf der Karte, ein Fehler, Titel aus denselben wenigen Wörtern), steht eine Zeile dazu im Serverlog.
+- **Eine Zeit lang abschalten**: `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` am Startbefehl ergänzen. **Deinstallieren**: `.venv/bin/pip uninstall torch`.
+- Bei der ersten Verwendung nach jedem Serverstart gehen etwa 3 Sekunden für das Laden der Bibliothek und eine Selbstprüfung drauf (eine feste kleine Stichprobe wird auf der Karte und auf dem Prozessor gerechnet; weichen die Antworten ab, wird die Karte in diesem Lauf nicht mehr verwendet).
+- Der Desktop-Installer enthält die Bibliothek nicht und behält seine Größe; Desktop-Nutzer, die selbst ein CUDA-Build von `torch` installieren, verwenden die Karte automatisch.
+
 ### Servermodus starten
 
 `build/launcher.py` nicht für den Teamserver verwenden: Dieser Einstieg erzwingt den Desktopmodus ohne Team-Einladungen und gemeinsamen Fortschritt. Starten Sie `build_app()` direkt:
@@ -873,6 +1049,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 
 Da se diagram poteka v kitajščini pojavi v izvozih PNG, PDF in Word, namestite še kitajsko pisavo (na primer `sudo apt-get install -y fonts-noto-cjk`); brez nje se diagram v teh izvozih povrne v angleščino, diagram v območju uskladitve na strani pa ni prizadet.
 
+### Ubrzanje provere duplikata grafičkom karticom (opciono)
+
+Pri uvozu literature provera duplikata upoređuje naslove svakog para zapisa bez DOI-a. Od 50 000 takvih zapisa ovaj korak na procesoru traje od nekoliko minuta do više od dvadeset; na serveru sa NVIDIA grafičkom karticom može ga izračunati kartica, s potpuno istim rezultatom (isti duplikati, isti redosled), obično više desetina puta brže.
+
+- **Kada se isplati instalirati**: samo ako uvoz sadrži 50 000 ili više zapisa bez DOI-a; ispod toga se automatski koristi procesor. Mašine bez grafičke kartice i Apple računari uvek koriste procesor.
+- **Instalacija** (biblioteka je velika oko 2–3 GB; ne dolazi sa instalaterom i ide u gorenavedeno virtuelno okruženje samo po potrebi; drajver grafičke kartice mora biti dovoljno nov):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **Provera da li se koristi** (samo čitanje, ne dira podatke):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  Može se koristiti ako je `card` `True`, a `reason` `self check passed`; inače `reason` navodi razlog. Ako je prolaz koji je mogao da koristi karticu prešao na procesor (nema dovoljno memorije na kartici, greška, naslovi od istih nekoliko reči), u dnevniku servera stoji jedan red o tome.
+- **Privremeno isključiti**: dodajte `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` u komandu za pokretanje. **Ukloniti**: `.venv/bin/pip uninstall torch`.
+- Pri prvom korišćenju posle svakog pokretanja servera oko 3 sekunde ide na učitavanje biblioteke i samoproveru (mali fiksni uzorak se računa na kartici i na procesoru; ako se rezultati razlikuju, kartica se u tom pokretanju više ne koristi).
+- Instalater verzije za radnu površinu ne sadrži biblioteku i ne povećava se; korisnici koji sami instaliraju CUDA izdanje `torch`-a automatski koriste karticu.
+
 ### Pokretanje serverskog režima
 
 Nemojte koristiti `build/launcher.py` za timski server: on forsira desktop režim bez timskih pozivnica i zajedničkog napretka. Pokrenite `build_app()` direktno:
@@ -921,6 +1119,28 @@ mkdir -p /home/ubuntu/reviewflow-data
 `libcairo2`는 Linux SVG 렌더링에 사용됩니다. 의존성 파일은 루트의 `requirements.txt`가 아니라 `build/requirements-app.txt`입니다. `COBOOKSHELF_DATA_DIR`는 절대 경로여야 합니다. 계정, 작업 DB, 원본, PDF, 판정이 든 데이터 디렉터리 전체를 정기 백업하세요.
 
 PNG, PDF, Word 내보내기에 중국어 흐름도를 넣으려면 중국어 글꼴도 추가로 설치하세요(예: `sudo apt-get install -y fonts-noto-cjk`). 없으면 이 내보내기의 흐름도는 영어로 대체되며, 조정 영역에 표시되는 흐름도는 영향을 받지 않습니다.
+
+### 그래픽 카드로 중복 검사 빠르게 하기(선택)
+
+문헌을 가져올 때 중복 검사는 DOI가 없는 문헌의 제목을 모든 쌍마다 비교합니다. DOI가 없는 문헌이 5만 건부터 이 단계는 프로세서에서 몇 분에서 20분 넘게 걸립니다. NVIDIA 그래픽 카드가 있는 서버에서는 대신 카드에서 계산할 수 있으며, 결과는 완전히 같고(같은 중복, 같은 순서) 보통 수십 배 빠릅니다.
+
+- **설치할 가치가 있는 때**: 한 번의 가져오기에 DOI가 없는 문헌이 5만 건 이상일 때만입니다. 그 미만에서는 자동으로 프로세서를 씁니다. 그래픽 카드가 없는 컴퓨터와 Mac은 항상 프로세서를 씁니다.
+- **설치**(그래픽 계산 라이브러리는 약 2–3 GB입니다. 설치 파일에 들어 있지 않고, 필요할 때만 위의 가상 환경에 설치합니다. 그래픽 드라이버는 충분히 최신이어야 합니다):
+
+```bash
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+- **사용 중인지 확인**(읽기 전용, 데이터를 건드리지 않음):
+
+```bash
+.venv/bin/python -c "from coscreen.dedup_gpu import status; print(status())"
+```
+
+  `card`가 `True`이고 `reason`이 `self check passed`이면 사용할 수 있습니다. 그렇지 않으면 `reason`에 이유가 적혀 있습니다(라이브러리 없음, 사용 가능한 카드 없음, 자체 검사 실패). 카드를 쓸 수 있었던 단계가 프로세서로 돌아갔을 때(비디오 메모리 부족, 오류, 같은 몇 단어로만 이루어진 제목) 서버 로그에 한 줄로 적힙니다.
+- **잠시 끄기**: 시작 명령에 `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off`를 더합니다. **제거**: `.venv/bin/pip uninstall torch`.
+- 서버를 시작한 뒤 처음으로 카드를 쓸 때 라이브러리를 불러오고 자체 검사(고정된 작은 표본을 카드와 프로세서에서 각각 계산하고, 다르면 그 실행 중에는 카드를 쓰지 않음)를 하는 데 약 3초가 듭니다.
+- 데스크톱 설치 파일에는 이 라이브러리가 들어 있지 않아 크기가 변하지 않습니다. 데스크톱에서 CUDA 버전 `torch`를 직접 설치한 사용자는 자동으로 카드를 씁니다.
 
 ### 서버 모드 시작
 
