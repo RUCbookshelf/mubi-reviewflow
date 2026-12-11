@@ -97,3 +97,8 @@ IMPORT_DEDUP_ONCE = _switch("IMPORT_DEDUP_ONCE")
 #: 打的标签放在本人的文献库（custom_backend.article_tags_api）。关掉：标签接口回
 #: 「不可用」，不建表，已有数据不动。
 ARTICLE_TAGS = _switch("ARTICLE_TAGS")
+#: 团队进度里「暂未生效」的条数要读裁决员的归档记录并解析，页面每 15 秒读一次。
+#: 解析出来的结果记住（coscreen.arbitration_session）：这位裁决员在这一阶段的记录
+#: 多了一条才重新解析，同一个库里别的写入不让它作废。关掉：每次都重新读、重新
+#: 解析；数不变。
+ARBITRATION_ARCHIVE_ROWS_REMEMBERED = _switch("ARBITRATION_ARCHIVE_ROWS_REMEMBERED")

@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from contextlib import closing
 from datetime import datetime, timezone
@@ -609,7 +610,9 @@ def session_progress(
     （``in_workflow``）时，每个阶段多一个 ``not_in_effect``：这位裁决员在
     这一阶段**已归档**、但团队流程里还没有同一结论的生效见证的条数，和
     裁决页页脚「暂未生效」同一个口径（没归档的不算）。个人任务没有这个键，
-    原有的数不变。
+    原有的数不变。归档记录解析过的结果按裁决员记住（开关
+    ``ARBITRATION_ARCHIVE_ROWS_REMEMBERED``，见 :func:`_archived_adjudicated_keys`），
+    这位裁决员的归档记录多了一条才重新解析。
     """
     path = Path(store_path)
     if not path.is_file():
@@ -699,6 +702,54 @@ _EFFECTIVE_SEALS_SQL = (
     "WHERE task_instance_id=? AND kind='adjudicated'"
 )
 
+#: 归档记录解析过的结果（``_archived_adjudicated_keys``）：每位裁决员每个阶段归档
+#: 记录里「已裁决」的条目键。团队进度每 15 秒读一次，大任务的记录每次都重新
+#: 解析很贵。键 = 协作库、阶段、裁决员，加上这位裁决员在这一阶段记录表的条数
+#: 和最大编号：记录表只增不改（触发器禁止 UPDATE/DELETE），这两个数不变，记录
+#: 就没变。不看库文件的修改时间：同一个库里别的写入（回执、生效见证）会让它
+#: 变，而记录其实没变。开关 ``ARBITRATION_ARCHIVE_ROWS_REMEMBERED`` 关掉时不用。
+_ARCHIVED_ROWS: dict[tuple[str, str, str, int, int], frozenset[str]] = {}
+_ARCHIVED_ROWS_LOCK = threading.Lock()
+_ARCHIVED_ROWS_LIMIT = 512
+_RECORD_COUNTS_SQL = (
+    "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM screening_arbitrations "
+    "WHERE stage=? AND arbitrator_id=?"
+)
+
+
+def _adjudicated_keys(path: Path, stage: str, actor: str) -> frozenset[str]:
+    """这位裁决员在这一阶段的归档记录里「已裁决」的条目键（与页脚同一个读法）。"""
+    rows = decision_arbitration_rows(path, stage, arbitrator_id=actor)
+    return frozenset(key for key, row in rows.items()
+                     if row.get("arbitration_status") == "adjudicated")
+
+
+def _archived_adjudicated_keys(conn: sqlite3.Connection, path: Path,
+                               stage: str, actor: str) -> frozenset[str]:
+    """同上；开关打开时按记录表的条数和最大编号记住解析过的结果。
+
+    记录表里有记录、却一条都没读出来，不作数（可能只是这一下没读到），不记；
+    记住了的话这个数会一直错到下一次归档。
+    """
+    if not runtime_switches.ARBITRATION_ARCHIVE_ROWS_REMEMBERED:
+        return _adjudicated_keys(path, stage, actor)
+    try:
+        count, newest = conn.execute(_RECORD_COUNTS_SQL, (stage, actor)).fetchone()
+    except sqlite3.Error:
+        return _adjudicated_keys(path, stage, actor)  # 记录表还没建：没有可记的
+    key = (str(path), stage, actor, int(count), int(newest))
+    with _ARCHIVED_ROWS_LOCK:
+        remembered = _ARCHIVED_ROWS.get(key)
+    if remembered is not None:
+        return remembered
+    keys = _adjudicated_keys(path, stage, actor)
+    if keys or not count:
+        with _ARCHIVED_ROWS_LOCK:
+            if key not in _ARCHIVED_ROWS and len(_ARCHIVED_ROWS) >= _ARCHIVED_ROWS_LIMIT:
+                del _ARCHIVED_ROWS[next(iter(_ARCHIVED_ROWS))]  # 记得最久的先忘
+            _ARCHIVED_ROWS[key] = keys
+    return keys
+
 
 def _not_in_effect_on(conn: sqlite3.Connection, path: Path,
                       task: str) -> dict[tuple[str, str], int]:
@@ -728,10 +779,10 @@ def _not_in_effect_on(conn: sqlite3.Connection, path: Path,
             effective = {}
     counts: dict[tuple[str, str], int] = {}
     for (stage, actor), entries in decided.items():
-        archived = decision_arbitration_rows(path, stage, arbitrator_id=actor)
+        archived = _archived_adjudicated_keys(conn, path, stage, actor)
         count = sum(
             1 for key, decision in entries
-            if (archived.get(key) or {}).get("arbitration_status") == "adjudicated"
+            if key in archived
             and effective.get((stage, key)) != decision)
         if count:
             counts[(actor, stage)] = count
