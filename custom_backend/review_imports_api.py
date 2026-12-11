@@ -393,6 +393,9 @@ class ImportRuntime:
                 legacy_progress = self._legacy_progress(job_id, task_id, user['user_id'])
                 legacy = self.legacy_plan(snapshot, bid, existing, incoming, batch, plan['new_record_ids'],
                                           progress_callback=legacy_progress, compared=shared) if not protected else None
+                # 比对都做完了：共用的一份比较不再需要。写库之前就放掉它攥着的那些文献对象，
+                # 不然写库那一段要带着它们做垃圾回收。
+                shared = None
                 self.progress(job_id, task_id, user['user_id'], 'save', 97)
                 # 写库这一段又占上任务目录；删除任务已经在进行的话后台导入到这里就停。
                 self.folder.hold(task_id)
