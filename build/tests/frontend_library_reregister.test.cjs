@@ -92,11 +92,40 @@ test('a member sees the sentence and nothing to click', () => {
   assert.equal(box.children[0].textContent, NOTICE);
 });
 
-test('nothing is said when no library was replaced, or when the file is only missing', () => {
+test('nothing is said when every library file matches its registration', () => {
   assert.equal(open({can_manage: false}).box.hidden, true);
   assert.equal(open({can_manage: true, source_mismatches: []}).box.hidden, true);
-  const missing = {...MISMATCH, issue: 'not_regular_file'};
-  assert.equal(open({can_manage: true, source_mismatches: [missing]}).box.hidden, true);
+  /* Other kinds of mismatch are not named on the panel, as before. */
+  const legacy = {...MISMATCH, issue: 'token_unparsed'};
+  assert.equal(open({can_manage: true, source_mismatches: [legacy]}).box.hidden, true);
+});
+
+/* The team is paused just the same when a library file is missing or cannot be read, but this
+   exit cannot deal with that (the server refuses it): the panel says so and offers no button. */
+const MISSING = '团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。|ada';
+
+test('a library file that is missing or cannot be read is named for everyone, with nothing to click', () => {
+  for (const issue of ['not_regular_file', 'library_unverifiable']) {
+    for (const can_manage of [false, true]) {
+      const missing = {...MISMATCH, issue, current_library_id: null};
+      const {box} = open({can_manage, source_mismatches: [missing]});
+      assert.equal(box.hidden, false, issue);
+      assert.equal(box.children.length, 1, `${issue} ${can_manage}`);
+      const [notice] = box.children;
+      assert.equal([notice.tag, notice.attrs.class, notice.textContent].join(' '), `p hint ${MISSING}`);
+      assert.equal(notice.attrs['data-library-unavailable'], '4');
+      assert.equal(notice.listeners.click, undefined);
+    }
+  }
+});
+
+test('a missing file and a replaced file are both named; only the replaced one gets the button', () => {
+  const missing = {...MISMATCH, user_id: 7, username: 'grace', issue: 'not_regular_file'};
+  const {box} = open({can_manage: true, source_mismatches: [missing, MISMATCH]});
+  assert.deepEqual(box.children.map(child => child.tag), ['p', 'p', 'button']);
+  assert.ok(box.children[0].textContent.endsWith('|grace'));
+  assert.equal(box.children[1].textContent, NOTICE);
+  assert.equal(box.children[2].attrs['data-library-reregister'], '4');
 });
 
 test('everyone with a replaced library is named, each with the owner button', () => {
@@ -165,6 +194,21 @@ test('a stocktake that cannot be read is reported and the button can be used aga
   assert.equal(calls.length, 1);
 });
 
+test('when the clash check could not be done the retryable refusal is reported and nothing is confirmed', async () => {
+  /* The server refuses both steps with a retryable 503 when it could not check whether the
+     library holds clashing completion records; the page only reports it. */
+  const refusal = Object.assign(new Error(
+    'The completion records of this library could not be checked right now. Try again later.'), {status: 503});
+  const {box, message, calls, asked} = await open({can_manage: true, source_mismatches: [MISMATCH]}, {fail: refusal});
+  const button = buttonOf(box);
+  await button.click();
+  assert.equal(message.textContent,
+    'The completion records of this library could not be checked right now. Try again later.');
+  assert.equal(button.disabled, false, 'the owner can try again later');
+  assert.equal(asked.length, 0);
+  assert.deepEqual(calls, [{url: EXIT + '?user_id=4'}], 'nothing is sent to confirm');
+});
+
 test('a file that went missing after the panel was drawn is said so and the panel is renewed', async () => {
   const {box, message, calls, asked} = await open({can_manage: true, source_mismatches: [MISMATCH]},
     {stock: {...READY, status: 'file_missing'}});
@@ -182,13 +226,15 @@ test('a library that matches again is not asked about; the panel is just renewed
   assert.deepEqual(calls, [{url: EXIT + '?user_id=4'}, {refreshed: 'team'}]);
 });
 
-test('the eight sentences of the notice, the question and the refusals are translated in the ten interface languages', () => {
+test('the sentences of the notices, the question and the refusals are translated in the ten interface languages', () => {
   for (const source of [
     '团队流程暂停：{0} 的库文件和登记的对不上（换过文件）。等负责人处理。', '确认并重新登记',
     '先处理这些记录', '这间库里有 {0} 条文献的记录和现有的对不上，先处理这些记录：{1}', '知道了',
     '现在这个文件会当作 {0} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？',
     '已重新登记，团队流程恢复', '{0} 的库文件现在不在了或者读不出来，这个入口处理不了；先把文件恢复好。',
-    '这个库现在不需要重新登记。', '只有任务负责人能重新登记库。']) {
+    '团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。',
+    '这个库现在不需要重新登记。', '只有任务负责人能重新登记库。',
+    '这间库里的完成记录现在核对不了，请稍后再试。']) {
     const row = vocabulary.split('\n').find(line => line.trim().startsWith(`["${source}",`));
     assert.ok(row, `no dictionary row for: ${source}`);
     const cells = vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0];
@@ -206,6 +252,7 @@ test('the server sentences are registered by their English text as well', () => 
     'This library cannot be verified for another reason; this entry cannot deal with it.',
     'The library file changed again. Look at the stocktake once more.',
     'The list of record sources cannot be read right now. Try again later.',
+    'The completion records of this library could not be checked right now. Try again later.',
     'Only the task owner can re-register a library.']) {
     assert.ok(vocabulary.split('\n').some(line => line.includes(`"${english}",`)), `not registered: ${english}`);
   }

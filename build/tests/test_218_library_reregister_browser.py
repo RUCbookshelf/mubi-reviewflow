@@ -22,7 +22,9 @@ scratch data folder, the way a wrong copy does it), the owner's team panel names
 offers the button, cancelling the question sends nothing, confirming re-registers the
 file and the toast says the team workflow resumed; the member's page shows the same
 notice without a button, a vote from that page is refused before the fix and goes
-through after it; the English interface shows the notice, the button and the question.
+through after it; the English interface shows the notice, the button and the question; when
+a library file is missing the owner's panel names it and offers no button (the exit does
+not handle that).
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_library_reregister_browser.cjs"
 SERVER_PORT = 19725
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 8
+EXPECTED_CHECKS = 9
 
 
 def _node_exe() -> str | None:

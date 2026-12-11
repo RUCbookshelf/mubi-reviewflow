@@ -127,10 +127,9 @@ async function vote(token, taskId, key) {
   return http(`/api/tasks/${taskId}/decisions`, { method: 'POST', token,
     body: { zotero_key: key, decision: 'include', reason: '', expected_policy_version: policy } });
 }
-/* A team of two screeners that settled its first three references, the owner casting
-   the last vote each time (the completion records land in the owner's library). */
-async function blockedTeam(owner, member) {
-  const taskId = await createTask(owner.token, 'replaced-library-' + hex(2));
+/* A task with two screeners that both screen: the owner and one invited member. */
+async function teamOfTwo(owner, member, label) {
+  const taskId = await createTask(owner.token, label + hex(2));
   await must(`/api/tasks/${taskId}/collaboration/invite`, { method: 'POST', token: owner.token,
     body: { username: member.username, role: 'coder' } });
   await must(`/api/tasks/${taskId}/collaboration/business-role/${owner.user.id}`, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
@@ -138,6 +137,13 @@ async function blockedTeam(owner, member) {
   await must('/api/tasks', { token: member.token });
   const seen = await http(`/api/tasks/${taskId}/team-progress`, { token: member.token });
   assert.equal(seen.status, 200, seen.text.slice(0, 200));
+  return taskId;
+}
+/* A team of two screeners that settled its first three references, the owner casting
+   the last vote each time (the completion records land in the owner's library); then the
+   owner's library file is replaced by another valid library. */
+async function blockedTeam(owner, member) {
+  const taskId = await teamOfTwo(owner, member, 'replaced-library-');
   const { items } = await queue(owner.token, taskId);
   const keys = items.map(item => item.key).sort();
   for (const key of keys.slice(0, 3)) {
@@ -176,6 +182,25 @@ function snapshotLibrary(file) {
 function installLibrary(file, content) {
   for (const suffix of ['-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
   fs.writeFileSync(file, content);
+}
+/* A team of two screeners whose member's library file has gone missing: the team is
+   paused just the same, and this exit does not handle that. */
+async function missingLibraryTeam(owner, member) {
+  const taskId = await teamOfTwo(owner, member, 'missing-library-');
+  const file = libraryFile(path.join(DATA, 'tasks', taskId), member.username);
+  snapshotLibrary(file);
+  for (const suffix of ['-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
+  // The server may still hold the file for a moment after the request that opened it.
+  for (let attempt = 1; ; attempt += 1) {
+    try { fs.unlinkSync(file); break; } catch (error) {
+      if (attempt >= 10) throw error;
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+  const panel = await must(`/api/tasks/${taskId}/team-progress`, { token: owner.token });
+  assert.deepEqual(panel.source_mismatches.map(entry => [entry.user_id, entry.issue]),
+    [[member.user.id, 'not_regular_file']]);
+  return taskId;
 }
 
 /* ---------- browser helpers ---------- */
@@ -380,11 +405,27 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
     await answerDialog(englishPage, 'cancel');
     assert.equal(confirmations(englishPage).length, 0);
   });
+  let missingPage = null;
+  await check('owner: when a library file is missing the panel names it and offers nothing to confirm', async () => {
+    const missingTask = await missingLibraryTeam(owner, member);
+    missingPage = await open(browser, owner.token);
+    await pick(missingPage, missingTask);
+    await openTasksTab(missingPage);
+    await waitFor(missingPage, () => {
+      const box = document.getElementById('teamRepair');
+      return !box.hidden && !!box.querySelector('p[data-library-unavailable]');
+    }, 'the missing file is named on the owner page');
+    const state = await repairState(missingPage);
+    assert.deepEqual(state.notices, [`团队流程暂停：${member.username} 的库文件现在不在了或者读不出来。先把文件恢复好。`]);
+    assert.deepEqual(state.buttons, []);
+    await shot(missingPage, 'owner-5-missing-file-without-button');
+  });
   await check('owner: no uncaught page error', async () => {
     assert.deepEqual(ownerPage.pageErrors, []);
     assert.deepEqual(englishPage.pageErrors, []);
+    assert.deepEqual(missingPage.pageErrors, []);
   });
-  for (const page of [ownerPage, memberPage, englishPage]) if (page) await page.context().close();
+  for (const page of [ownerPage, memberPage, englishPage, missingPage]) if (page) await page.context().close();
 
   await browser.close();
   const passed = results.filter(item => item.ok === true).length;

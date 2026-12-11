@@ -5361,9 +5361,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261211-library-reregister-arabic"></script>
+<script src="./arabic_locale.js?v=20261211-library-file-missing-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261211-library-reregister"></script>
+<script src="./interface_locale.js?v=20261211-library-file-missing"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6222,11 +6222,14 @@ function teamMemberRow(taskId, member, ownerId, canManage, grants, isTeam) {
 function renderTeamRepair(taskId, data) {
   const repair = $('#teamRepair');
   repair.replaceChildren();
-  /* 谁的库文件换过了：说给所有人听；「确认并重新登记」只给负责人。 */
+  /* 谁的库文件换过了、谁的库文件不在了或者读不出来：说给所有人听；
+     「确认并重新登记」只给负责人，而且只给换过文件的那一种。 */
   const replaced = replacedLibraries(data);
+  const unavailable = unavailableLibraries(data);
   const needsLegacy = data.can_manage && data.legacy_registration;
-  repair.hidden = !needsLegacy && !replaced.length;
+  repair.hidden = !needsLegacy && !replaced.length && !unavailable.length;
   if (repair.hidden) return;
+  for (const entry of unavailable) repair.append(libraryUnavailableEntry(entry));
   for (const entry of replaced) repair.append(...libraryReplacementEntry(taskId, data, entry));
   if (!needsLegacy) return;
   const needsRegistration = data.legacy_registration === 'unregistered';
@@ -6309,6 +6312,18 @@ function libraryReplacementEntry(taskId, data, entry) {
     text:T('确认并重新登记')});
   button.addEventListener('click', () => reregisterTeamLibrary(taskId, entry, button));
   return [notice, button];
+}
+/* 团队流程暂停的另一种原因：有人的库文件不在了，或者读不出里面的编号。团队同样停着，
+   但这个出口处理不了（服务器对这种库是拒绝的，要先恢复文件），所以只说一句、不给按钮。
+   负责人和成员都看得到。 */
+const LIBRARY_UNAVAILABLE_ISSUES = Object.freeze({not_regular_file: true, library_unverifiable: true});
+function unavailableLibraries(data) {
+  return (data.source_mismatches || []).filter(entry => entry && LIBRARY_UNAVAILABLE_ISSUES[entry.issue]);
+}
+function libraryUnavailableEntry(entry) {
+  const name = String(entry.username || entry.user_id);
+  return el('p', {class:'hint', 'data-library-unavailable':String(entry.user_id),
+    text:T('团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。', name)});
 }
 /* 负责人点了「确认并重新登记」：先看清点（只读），再问一句；点「取消」不发请求，确定后才
    请服务器重新登记。看清点说这间库里有矛盾的记录：不问「确定吗」，把那几条文献列出来，
