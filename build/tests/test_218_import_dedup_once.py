@@ -103,6 +103,12 @@ def report_shape(report) -> dict:
             "conflict": pairs(report.key_conflict_pairs)}
 
 
+def wall(count):
+    """``count`` 条成片同模板的标题（复审用的那种）：每两条都标题相似、作者相同、没有 DOI。"""
+    return [Article(zotero_key=f"E{index}", title=f"Editorial notes from the board: volume {index}",
+                    authors="Board, The", year=2021) for index in range(count)]
+
+
 def plain(value):
     """Only what stays the same from one run to the next (generated ids and times are dropped)."""
     private = {"import_id", "batch_id", "id", "owner_id", "history_id", "file_id", "created_at",
@@ -147,7 +153,7 @@ def rewritten(function, old, new):
         target.__code__ = code
 
 
-#: 把共用的一份比较改坏 12 处，每一处对应一条必须变红的检查。
+#: 把共用的一份比较改坏 13 处，每一处对应一条必须变红的检查。
 BREAKAGES = [
     ("the shared rows point one column off", dedup_mod.TitleComparisons, "similar_rows",
      "j - start for j in", "j - start + 1 for j in",
@@ -188,6 +194,9 @@ BREAKAGES = [
      "self._index_of = {position: index for index, position in enumerate(order)}",
      "self._index_of = self._index_of or {position: index for index, position in enumerate(order)}",
      "test_more_into_a_task_that_keeps_rows_marked_as_duplicates"),
+    ("the shared comparison keeps every similar pair", dedup_mod.TitleComparisons, "_compare",
+     "if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:", "if False:",
+     "test_a_wall_of_near_identical_titles_makes_the_shared_comparison_give_up"),
 ]
 
 
@@ -555,6 +564,64 @@ class MatchingLayerCases(MatchingBase):
                          "an article the shared comparison does not know is not mapped to any position")
         self.assertEqual(report_shape(dedup_mod.find_duplicates(mixed, compared=shared)[1]),
                          report_shape(dedup_mod.find_duplicates(list(mixed))[1]))
+
+    @once
+    def test_a_wall_of_near_identical_titles_makes_the_shared_comparison_give_up(self) -> None:
+        """相似对按平方涨。记到上限这份共用的就作废：这一遍照原来那样自己比（结果相同），
+        记下的不超过上限，之后每一遍也都自己比。上限用的是真实的那一个。"""
+        board = wall(1200)
+        limit = dedup_mod.FUZZY_SHARED_PAIR_LIMIT
+        self.assertGreater(len(board) * (len(board) - 1) // 2, limit, "the wall must be able to overflow the limit")
+        shared = dedup_mod.TitleComparisons()
+        shared.register(board, "active")
+        seen = [0]
+        real_compare = dedup_mod.TitleComparisons._compare
+
+        def watching(inner, rows, columns, step):
+            answer = real_compare(inner, rows, columns, step)
+            seen[0] = max(seen[0], inner._pairs)
+            return answer
+        with mock.patch.object(dedup_mod, "FUZZY_PAIR_LIMIT", 300), \
+                mock.patch.object(dedup_mod.TitleComparisons, "_compare", watching):
+            alone = report_shape(dedup_mod.find_duplicates(list(board))[1])
+            together = report_shape(dedup_mod.find_duplicates(board, compared=shared)[1])
+        self.assertEqual(together, alone)
+        self.assertEqual(len(alone["fuzzy"]), 300, "the old way stops at its own limit")
+        self.assertTrue(shared.given_up, "the shared comparison is given up")
+        self.assertLessEqual(seen[0], limit, "never more similar pairs than the limit")
+        self.assertEqual(sum(len(near) for near in shared._near), 0, "nothing stays behind")
+        self.assertIsNone(shared.order_of(board[:2]), "every later pass compares by itself")
+
+    @once
+    def test_a_large_wall_still_stops_at_the_pair_limit_with_the_switch_on(self) -> None:
+        """1 万多条同模板、上限调小：「确认的边到上限就停」在开关打开时也还在——两种走法
+        比较的对数都远少于全比一遍，新法至多多出一块（作废之前比的那一块）。"""
+        board = wall(12000)
+        everything = len(board) * (len(board) - 1) // 2
+        shared = dedup_mod.TitleComparisons()
+        shared.register(board, "active")
+        real, before_giving_up = dedup_mod.process.cdist, 800_000
+
+        def bounded(*args, **kwargs):
+            # 防线要是没了，别让这个用例把内存吃光：共用的一份作废之前，比较的对数有上限。
+            if not shared.given_up and self.counters["work"] + len(args[0]) * len(args[1]) > before_giving_up:
+                raise AssertionError("the shared comparison went on comparing a wall of titles")
+            return real(*args, **kwargs)
+        with mock.patch.object(dedup_mod, "FUZZY_PAIR_LIMIT", 300), \
+                mock.patch.object(dedup_mod, "FUZZY_SHARED_PAIR_LIMIT", 4000), \
+                mock.patch.object(dedup_mod.process, "cdist", new=bounded):
+            self.counters = {"covers": 0, "work": 0}
+            alone = report_shape(dedup_mod.find_duplicates(list(board))[1])
+            alone_work = self.counters["work"]
+            self.counters["work"] = 0
+            together = report_shape(dedup_mod.find_duplicates(board, compared=shared)[1])
+            together_work = self.counters["work"]
+        self.assertEqual(together, alone)
+        self.assertEqual(len(alone["fuzzy"]), 300)
+        self.assertLess(alone_work, everything // 10, "the old way stops at the limit")
+        self.assertLess(together_work, everything // 5, "so does the new way")
+        self.assertLessEqual(together_work, alone_work * 2, "the new way does not do much more than the old way")
+        self.assertTrue(shared.given_up)
 
     @once
     def test_an_identity_whose_title_or_author_changed_is_not_taken_for_the_same_position(self) -> None:
