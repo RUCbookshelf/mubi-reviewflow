@@ -474,14 +474,19 @@ class TitleComparisons:
                 and self._author_of(position) == _first_author_token(article.authors))
 
     def order_of(self, articles: Sequence[Article]) -> list[int] | None:
-        """这几条文献各自的位置；这份比较已经作废、或有一条没登记过，就回 None。"""
+        """这几条文献各自的位置；这份比较已经作废、有一条没登记过、或者同一个位置出现了
+        两次，都回 None（find_duplicates 就照原来那样自己比）。"""
         if self.given_up:
             return None
         by_article = self._by_article
         try:
-            return [by_article[id(article)] for article in articles]
+            order = [by_article[id(article)] for article in articles]
         except KeyError:
             return None
+        # 同一个身份的两个对象共用一个位置。一份清单里它要是出现两次，「排在后面的列」会
+        # 错位（算法层构造得出来：三个对象共用一个位置，模糊对和各次各算的不同）。真实导入
+        # 里精确层先把它并成一个存活条目，走不到这里；这是明摆着的一道保险。
+        return order if len(set(order)) == len(order) else None
 
     def cover(self, order: Sequence[int], progress_callback=None, total: int = 0) -> bool:
         """让 ``order``（一次查重的候选，按这次查重的顺序）里的每一对都比过。
