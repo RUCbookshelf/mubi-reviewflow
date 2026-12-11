@@ -8015,6 +8015,10 @@ async function skippedInPlace(stage, key, result) {
    还是老的（回话里没有这一项）都是 false，页面走改动之前的做法——等服务器存完再换到下一条，
    「暂时跳过」以后重取整条队列。 */
 let saveInBackground = false;
+/* 列表里勾了多篇一起判定时页面能不能一次提交（服务器上的开关 coscreen.runtime_switches.DECISION_BATCH_SUBMIT，
+   总开关 REVIEWFLOW_FAST_PATHS=off 也关它）：页面进来时从 /api/runtime 读一次。关着、读不到、服务器还是老的
+   （回话里没有这一项）都是 false，对话框照原来一篇一个请求地发。两个批量接口本身不受它影响。 */
+let decisionBatchSubmit = false;
 const SAVE_RETRY_DELAYS = [1000, 2000, 4000];
 const decisionSaves = [];   // 按点的先后：没发完的和最终失败的都在这里，发成功的拿走
 let decisionSavePump = null;   // 正在跑的那一轮发送（同一个任务里只有一轮）
@@ -8407,6 +8411,38 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
   renderScreenHist();
   screenGoNext(job);
   queueDecisionSave(job, true);
+}
+/* 列表里批量判定（阅读工作区的「批量筛选判定」对话框）存上了几条、对话框关掉以后：这几条就地记到页面上，
+   不再整页重载（整页重载会把正显示的这一篇和列表的滚动位置都重来）。每一条照单条保存成功的同一个办法记
+   （decisionSaveApply）；进度条和那一行字照最后一个回话里的进度改；「范围」那一行、撤销、正显示的这一篇照单条
+   保存回话之后的办法更新；列表自己再排一遍。换了任务、换了页面以后对话框自己不调用它。 */
+function batchDecisionApply(stage, saved, progress) {
+  for (const item of saved) {
+    const previous = stage === 'screen' ? S.decisions?.[item.key] : S.ftDecisionRows?.[item.key];
+    const local = {...previous, zotero_key:item.key, decision:item.body.decision,
+      exclusion_reason:item.body.reason || '', reason:item.body.reason || '',
+      notes:item.body.notes ?? previous?.notes ?? '', tags:previous?.tags ?? null, criterion:null};
+    decisionSaveApply({stage, key:item.key, body:item.body, local});
+  }
+  if (S.page !== stage) return;
+  const s2 = progress;
+  if (stage === 'screen') {
+    if (s2) {
+      $('#barScreen').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
+      $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include);
+    }
+    refreshALStatus();
+    window.RFDailyNudge?.refreshStatus();
+    window.PilotScreening?.decisionSaved();
+  } else if (s2) {
+    $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
+    $('#capFull').textContent = fulltextCaption(s2);
+  }
+  refreshQueueAfterSave(stage);
+  const showing = stage === 'screen' ? S.articles[S.scrIdx]?.zotero_key : curFt()?.zotero_key;
+  if (saved.some(item => item.key === showing)) { if (stage === 'screen') renderScreen(); else renderFtDoc(); }
+  window.WorkspaceUndo?.refresh(stage);
+  window.RFReadingWorkspace?.sync(stage);
 }
 /* 保存后刷新队列（「范围：已完成 x / y」那一行）失败了：30 秒内再保存不刷新——连续判定时
    不至于一条一个失败请求，和排序失败时的做法一样。各「阶段 + 任务 + 筛选员」各记各的，
@@ -11810,7 +11846,9 @@ async function enterApp() {
     runtimeMode = runtime.mode; restartSupported = runtime.restart_supported === true;
     /* 服务器上的开关只在这里读一次。老服务器的回话里没有这一项：当作关着，走原来的做法。 */
     saveInBackground = runtime.decision_save_in_background === true;
-  } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; }
+    /* 批量判定能不能一次提交：也是只在这里读一次，老服务器的回话里没有这一项时当作不能。 */
+    decisionBatchSubmit = runtime.decision_batch_submit === true;
+  } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   const whoName = $('#whoName'); whoName.textContent = T('当前用户：{0}', S.user.username); whoName.title = whoName.textContent;
   $('#authScreen').style.display = 'none';
@@ -12117,7 +12155,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=arabic-controls"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261207-not-retrieved-status"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261127-workspace-queries"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261212-cursor-refetch"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261212-cursor-batch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./personal_catalog_ui.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>

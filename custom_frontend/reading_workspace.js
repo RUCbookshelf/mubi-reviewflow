@@ -522,6 +522,8 @@
     const save = el('button',{type:'button',class:'btn b-out',text:T('预览待提交判定')});
     const undo = el('button',{type:'button',class:'btn b-out',text:T('撤销本批已保存判定'),hidden:true});
     const undoEntries = [];
+    /* 这一次对话框里存上了的判定：关对话框时就地记到页面上（batchDecisionApply），不再整页重载。 */
+    const staged = [];
     undo.addEventListener('click',async()=>{
       undo.disabled = close.disabled = true;
       let count = 0;
@@ -532,6 +534,8 @@
             body:{entry_id:entry.id,expected_policy_version:entry.version}});
           entry.receipt.textContent = T('已撤销');
           undoEntries.pop();
+          const at = staged.findIndex(one=>one.key === entry.key);
+          if (at >= 0) staged.splice(at,1);
           count++;
         }
         status.textContent = T('已撤销 {0} 条判定。',count);
@@ -573,6 +577,11 @@
     dialog.addEventListener('cancel',event=>{if(close.disabled) event.preventDefault();});
     close.addEventListener('click',()=>dialog.close());
     let prepared = null;
+    /* 最后一个回话里的进度：关对话框时进度条照它更新。 */
+    let progress = null;
+    dialog.addEventListener('close',()=>{
+      if (staged.length && current()) batchDecisionApply(view.stage,staged,progress);
+    });
     const submit = async () => {
       if (!current()) return;
       const selected = prepared?.selected || rows.filter(row=>row.input.checked);
@@ -645,28 +654,78 @@
       save.disabled = close.disabled = reason.disabled = decision.disabled = true;
       dialog.querySelectorAll('input[type="checkbox"]').forEach(input=>{input.disabled = true;});
       let saved = 0;
-      for (const [index, row] of selected.entries()) {
-        if (!current()) {
-          row.receipt.textContent = T('任务已切换，未提交。');
-          continue;
+      const rowOf = item => selected[items.indexOf(item)];
+      /* 被拒的那一条：服务器把单条接口被拒时的状态码和回答原样带回来了。交给 apiRequest 按单条接口
+         被拒时同一个办法变成提示，这一行显示的就是逐条发时那句话。 */
+      const refusal = async result => {
+        try { await apiRequest(route,{method:'POST',answered:{status:result.status,body:result.error}}); }
+        catch (error) { return error.message; }
+        return '';
+      };
+      if (decisionBatchSubmit) {
+        /* 服务器说可以一次提交：50 条一组，一组一个请求。一组没发成（断网，或者整个请求被拒）：组里
+           每一行的说法和逐条发时一样，都留在本机等同步；发成了：逐条照回答更新这一行、撤销和待同步清单。 */
+        for (let start = 0; start < items.length; start += 50) {
+          const group = items.slice(start,start + 50);
+          if (!current()) {
+            group.forEach(item=>{rowOf(item).receipt.textContent = T('任务已切换，未提交。');});
+            continue;
+          }
+          let answer;
+          try {
+            answer = await api(route + '/batch',{method:'POST',
+              body:{items:group.map(item=>({request_id:item.requestId,body:item.body}))}});
+          } catch (error) {
+            group.forEach(item=>{
+              rowOf(item).receipt.textContent = error.status === 0 ? T('结果未知，判定仍在本机等待同步。') : error.message;
+            });
+            continue;
+          }
+          const answered = new Map(answer.results.map(result=>[result.request_id,result]));
+          for (const item of group) {
+            const result = answered.get(item.requestId);
+            if (result?.saved) {
+              const row = rowOf(item);
+              if (result.undo_entry_id != null) undoEntries.push({id:result.undo_entry_id,
+                version:item.body.expected_policy_version,requestId:crypto.randomUUID(),receipt:row.receipt,key:item.body.zotero_key});
+              row.receipt.textContent = T('已保存');
+              staged.push({key:item.body.zotero_key,body:item.body});
+              saved++;
+              remaining.splice(remaining.indexOf(item),1);
+            } else {
+              rowOf(item).receipt.textContent = result ? await refusal(result) : T('结果未知，判定仍在本机等待同步。');
+            }
+          }
+          progress = answer.progress;
+          try { if (!await remember()) break; }
+          catch (error) { rowOf(group.at(-1)).receipt.textContent = error.message; break; }
         }
-        try {
-          const item = items[index];
-          const result = await api(route,{method:'POST',...item});
-          if (result.undo_entry_id != null) undoEntries.push({id:result.undo_entry_id,
-            version:item.body.expected_policy_version,requestId:crypto.randomUUID(),receipt:row.receipt});
-          row.receipt.textContent = T('已保存');
-          saved++;
-          remaining.splice(remaining.indexOf(item),1);
-          if (!await remember()) break;
-        } catch (error) {
-          row.receipt.textContent = error.status === 0 ? T('结果未知，判定仍在本机等待同步。') : error.message;
+      } else {
+        /* 服务器不支持，或者开关关着：照原来逐条发。 */
+        for (const [index, row] of selected.entries()) {
+          if (!current()) {
+            row.receipt.textContent = T('任务已切换，未提交。');
+            continue;
+          }
+          try {
+            const item = items[index];
+            const result = await api(route,{method:'POST',...item});
+            if (result.undo_entry_id != null) undoEntries.push({id:result.undo_entry_id,
+              version:item.body.expected_policy_version,requestId:crypto.randomUUID(),receipt:row.receipt,key:item.body.zotero_key});
+            row.receipt.textContent = T('已保存');
+            staged.push({key:item.body.zotero_key,body:item.body});
+            progress = result.progress;
+            saved++;
+            remaining.splice(remaining.indexOf(item),1);
+            if (!await remember()) break;
+          } catch (error) {
+            row.receipt.textContent = error.status === 0 ? T('结果未知，判定仍在本机等待同步。') : error.message;
+          }
         }
       }
       close.disabled = false;
       undo.hidden = !undoEntries.length;
       status.textContent = T('已保存 {0} / {1} 条判定。',saved,selected.length);
-      if (current()) dialog.addEventListener('close',()=>location.reload(),{once:true});
     };
     save.addEventListener('click',async()=>{
       if (navigator.locks) {
