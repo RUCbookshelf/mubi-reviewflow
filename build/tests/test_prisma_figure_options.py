@@ -409,6 +409,43 @@ class ManuscriptBuilderTests(unittest.TestCase):
         self.assertIn("Grouping pending: 0 included report(s) are not linked to a study yet.",
                       bare)
 
+    def test_results_paragraph_names_the_reports_sought_not_retrieved_and_assessed(self):
+        """PRISMA 2020 counts the reports sought, not retrieved and assessed;
+        the compact figure does not show them, so the prose does."""
+        def paragraph(cells):
+            built = mb.build_manuscript({"prisma_cells": cells}, sections=["results_flow"])
+            return built["sections"][0]["paragraphs"]
+
+        def cells(**values):
+            return [dict(cell, value=values.get(cell["cell_id"], cell["value"])) for cell in self.CELLS]
+
+        opening = "The study flow is summarised below."
+        sought, lost, assessed = ("reports_sought.db_registry", "reports_not_retrieved.db_registry",
+                                  "reports_assessed.db_registry")
+        self.assertEqual([opening,
+                          "28 reports were sought for retrieval, 2 of which were not retrieved, "
+                          "and 26 reports were assessed for eligibility."], paragraph(cells()))
+        self.assertEqual([opening,
+                          "1 report was sought for retrieval, 1 of which was not retrieved, "
+                          "and 1 report was assessed for eligibility."],
+                         paragraph(cells(**{sought: 1, lost: 1, assessed: 1})))
+        # Not recorded (neither known nor inapplicable): the clause is left out, never 0.
+        self.assertEqual([opening, "28 reports were sought for retrieval, "
+                          "and an unknown number of reports were assessed for eligibility."],
+                         paragraph(cells(**{lost: None, assessed: None})))
+        # The table and the figure stay as they were.
+        built = mb.build_manuscript({"prisma_cells": cells()}, sections=["results_flow"])["sections"][0]
+        self.assertNotIn("Reports sought", [row[0] for row in built["table"]["rows"]])
+        self.assertEqual(mb.prisma_flow_svg(mb.prisma_counts_from_cells(self.CELLS)), built["figure"]["svg"])
+
+    def test_counts_without_reports_sought_get_no_sentence(self):
+        built = mb.build_manuscript({"prisma": {"identified": 40, "duplicates_removed": 4,
+                                                "records_screened": 36, "records_excluded": 30,
+                                                "records_included": 6, "stage2_assessed": 0,
+                                                "stage2_included": 6}},
+                                    sections=["results_flow"])
+        self.assertNotIn("sought for retrieval", " ".join(built["sections"][0]["paragraphs"]))
+
 
 # ---------------------------------------------------------------------------
 # Product API: figure route and manuscript

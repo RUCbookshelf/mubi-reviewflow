@@ -1532,6 +1532,37 @@ def _section_methods_synthesis(data: dict) -> dict:
     return _ok(paragraphs)
 
 
+def _count(count, singular: str, plural: str | None = None) -> str:
+    """``"3 reports"`` / ``"1 report"`` / ``"an unknown number of reports"``."""
+    if count is None:
+        return "an unknown number of " + (plural or singular + "s")
+    return f"{int(count)} " + (singular if int(count) == 1 else (plural or singular + "s"))
+
+
+def _retrieval_sentence(counts: dict) -> str | None:
+    """One sentence with the reports sought, not retrieved and assessed.
+
+    PRISMA 2020 names the three counts between screening and the full-text
+    assessment. It is left out for counts that do not come with the number of
+    reports sought (the figure shapes of older manuscripts).
+    """
+    sought = counts.get("reports_sought")
+    if sought is None:
+        return None
+    not_retrieved = counts.get("reports_not_retrieved")
+    assessed = counts.get("reports_assessed")
+    if assessed is None:
+        assessed = counts.get("stage2_assessed")
+    missing = ""
+    if not_retrieved is not None:
+        missing = (f", {int(not_retrieved)} of which "
+                   f"{'was' if int(not_retrieved) == 1 else 'were'} not retrieved")
+    return (f"{_count(sought, 'report').capitalize()} "
+            f"{'was' if int(sought) == 1 else 'were'} sought for retrieval{missing}, "
+            f"and {_count(assessed, 'report')} "
+            f"{'was' if assessed == 1 else 'were'} assessed for eligibility.")
+
+
 def _section_results_flow(data: dict) -> dict:
     counts = _prisma_counts(data)
     if not counts:
@@ -1584,6 +1615,11 @@ def _section_results_flow(data: dict) -> dict:
                   else "PRISMA 2020 study flow diagram"),
                   "svg": svg}
     paragraphs = ["The study flow is summarised below."]
+    sentence = _retrieval_sentence(counts)
+    if sentence:
+        # The reasons for exclusion stay in the figure; the three counts are
+        # named here because the figure omits them in its compact layout.
+        paragraphs.append(sentence)
     if counts.get('personal_decisions'):
         paragraphs.append("Screening counts reflect the current reviewer's decisions.")
     if counts.get('screening_incomplete'):
