@@ -436,8 +436,8 @@ def _run_self_check() -> str | None:
         from coscreen.dedup import normalize_title_candidate
 
         titles = [normalize_title_candidate(title) for title in RAW_TITLES]
-    except Exception as exc:  # pragma: no cover - 产品自己的规范化函数不会坏
-        return f"the fixed sample could not be normalized ({type(exc).__name__})"
+    except Exception as exc:  # 产品自己的模块导入不进来（比如处理器的比较库没装）：这个环境里用不了显卡
+        return f"the processor side of the product could not be imported ({type(exc).__name__})"
     if titles != list(SAMPLE_TITLES):
         return "title normalization changed since the fixed sample was written"
     try:
