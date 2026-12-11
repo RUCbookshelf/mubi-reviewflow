@@ -2100,6 +2100,156 @@ def register_team_arbitration_routes(
             required, votes, item_decided=bool(base.get("decision")))
         return base
 
+    @app.get(_TEAM_BASE + "/correction-inventory")
+    def get_team_arbitration_correction_inventory(
+        task_id: str,
+        stage: Literal["stage1", "stage2"] = "stage1",
+        zotero_key: str = Query(min_length=1, max_length=300),
+        user: dict = Depends(require_user),
+    ) -> dict:
+        """更正已生效裁决的只读清点（第一步，不写任何东西）。
+
+        对一条已生效的裁决回：原来谁、什么时候、怎么裁的；这篇文献在
+        后面的阶段已经留下的数据逐类条数；现在有没有资格更正（没有的话
+        原因代码，与 correction_permission 同一套）；版本号（更正时要带上，
+        清点之后数据变了就更正被拒）。还没生效的条目一律 409 改判拒绝，
+        任何返回不带出它的任何信息。开关关掉＝「不可用」（503，与下一步
+        更正接口同一个错误码）。
+        """
+        from coscreen import runtime_switches as _switches
+        from custom_backend import arbitration_correction as _correction
+        if not _switches.ADJUDICATION_CORRECTION:
+            raise _TeamArbitrationHttp(
+                503, _correction.CORRECTION_SWITCH_ERROR_CODE,
+                _correction.CORRECTION_SWITCH_MESSAGE_KEY,
+                "更正已生效裁决的功能当前不可用。")
+        info = _context(task_id, user)
+        store = collaboration_store(info)
+        from coscreen import task_collaboration as _collab
+        conn = _ro_collab(store)
+        try:
+            state = _collab.read_team_role_state_on(
+                conn, task_id=info.task_id)
+        finally:
+            conn.close()
+        user_id = int(user["user_id"])
+        participants = state.get("participants") or []
+        if not any(isinstance(entry, Mapping)
+                   and entry.get("user_id") == user_id
+                   for entry in participants):
+            raise _TeamArbitrationHttp(
+                403, "team_arbitration_not_participant",
+                "team.arbitration_not_participant",
+                "你不是该任务的参与者，无法执行团队逐条仲裁。")
+        roster = _collab.active_screening_roster(
+            store, task_id=info.task_id) or []
+        by_uid = {int(entry.get("user_id") or 0): entry for entry in roster}
+
+        def _resolve_name(uid: int) -> str:
+            """名字按现有角色显示规则：账号名 -> 名册名 -> 参与者名 -> 号。"""
+            name = ""
+            if username_of is not None:
+                try:
+                    name = str(username_of(uid) or "")
+                except Exception:  # noqa: BLE001 - 账号解析失败＝缺席
+                    name = ""
+            if not name:
+                name = str((by_uid.get(uid) or {}).get("username") or "")
+            if not name:
+                for entry in participants:
+                    if (isinstance(entry, Mapping)
+                            and entry.get("user_id") == uid):
+                        name = str(entry.get("username") or "")
+                        break
+            return name or str(uid)
+
+        instance = _instance_id_ro(store)
+        import sqlite3 as _sqlite3
+        library_connections: dict = {}
+        for path in info.db_files:
+            lib_conn = None
+            try:
+                lib_conn = _sqlite3.connect(
+                    path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
+                # read_seal_on 的借用合同：活动事务 + Row（见 _ro_collab）。
+                lib_conn.row_factory = _sqlite3.Row
+                lib_conn.execute("BEGIN")
+                library_connections[path.name] = lib_conn
+            except Exception:  # noqa: BLE001 - 一间读不出来就整体不可用
+                if lib_conn is not None:
+                    try:
+                        lib_conn.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                library_connections[path.name] = None
+        unreadable = [name for name, opened in library_connections.items()
+                      if opened is None]
+
+        def _close_all() -> None:
+            for opened in library_connections.values():
+                if opened is not None:
+                    try:
+                        opened.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        try:
+            if unreadable:
+                raise _TeamArbitrationHttp(
+                    503, _correction.STORE_UNAVAILABLE_ERROR_CODE,
+                    _correction.STORE_UNAVAILABLE_MESSAGE_KEY,
+                    "任务的个人库暂时读不出来，无法清点，请稍后重试。",
+                    params={"libraries": sorted(unreadable)})
+            collab_ro = _ro_collab(store)
+            try:
+                found = _correction.correction_inventory(
+                    collab_conn=collab_ro,
+                    library_connections=library_connections,
+                    task_instance_id=instance, stage=stage,
+                    item_key=zotero_key)
+            finally:
+                collab_ro.close()
+        except HTTPException:
+            _close_all()
+            raise
+        except Exception as exc:  # noqa: BLE001 - 只读路径统一映射
+            _close_all()
+            raise _team_http_for(exc, unavailable_message, bad) from exc
+        _close_all()
+        if found is None:
+            # 先判后示：没有生效的裁决＝拒绝改用裁决会话，不带任何条目信息。
+            raise _TeamArbitrationHttp(
+                409, _correction.NOT_IN_EFFECT_ERROR_CODE,
+                _correction.NOT_IN_EFFECT_MESSAGE_KEY,
+                "这一条还没有生效的裁决，请在裁决会话里重新裁决。",
+                params={"stage": stage, "zotero_key": zotero_key})
+        seal = found["seal"]
+        payload = seal.get("payload") or {}
+        arbitration = (payload.get("arbitration")
+                       if isinstance(payload, Mapping) else None) or {}
+        origin_id = arbitration.get("arbitrator_user_id")
+        verdict = _correction.correction_permission(
+            seal=seal, user_id=user_id, role_state=state,
+            resolve_name=_resolve_name)
+        return {
+            "task_id": info.task_id,
+            "stage": stage,
+            "zotero_key": zotero_key,
+            "adjudication": {
+                "decision": payload.get("final_decision"),
+                "reason": arbitration.get("rationale") or "",
+                "sealed_at": seal.get("sealed_at"),
+                "arbitrator_user_id": origin_id,
+                "arbitrator": (_resolve_name(int(origin_id))
+                               if origin_id is not None else ""),
+                "record_id": arbitration.get("record_id"),
+                "seal_id": seal.get("seal_id"),
+            },
+            "downstream": found["downstream"],
+            "can_correct": verdict,
+            "version": found["version"],
+        }
+
     @app.post(_TEAM_BASE + "/session/finish")
     def finish_team_arbitration_keys(
         task_id: str,
