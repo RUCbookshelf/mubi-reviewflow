@@ -61,7 +61,8 @@ from fastapi import Body, Depends, HTTPException
 
 from coscreen import runtime_switches
 
-__all__ = ["prepare_article_tag_storage", "read_marks_of_screener",
+__all__ = ["article_tag_export_layout", "prepare_article_tag_storage",
+           "read_mark_tag_ids", "read_marks_of_screener",
            "register_article_tag_routes"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
@@ -77,6 +78,10 @@ MAX_ID_CHARS = 300
 SELECTIONS = ("multiple", "single")
 #: 保存决定的门认这两个阶段；打标签时请求说明自己在哪一页。
 STAGES = ("screen", "fulltext")
+#: 导出 0/1 列的列名前缀（后接组的导出名和标签的显示名），以及最后一列
+#: （合并写法）的列名。
+TAG_EXPORT_COLUMN_PREFIX = "标签_"
+TAG_EXPORT_SUMMARY_COLUMN = "标签"
 
 #: 三张表的建表语句：一个纯常量字符串（相邻的字面量自动拼成一条）。
 _SCHEMA = (
@@ -426,21 +431,7 @@ def register_article_tag_routes(
     # -- 标记的读取（只读本人的库） ----------------------------------------------
     def _mark_rows(ctx, keys: list[str]) -> dict[str, list[str]]:
         """本人库里的标记：{文献键: [标签编号, …]}（按打上的先后）。不建库、不建表。"""
-        marks: dict[str, list[str]] = {key: [] for key in keys}
-        path = Path(ctx.actor_db)
-        if not path.is_file():
-            return marks
-        with closing(store.connect(path, read_only=True)) as conn:
-            if not store.has_table(conn, "article_tag_marks"):
-                return marks
-            rows = conn.execute(
-                "SELECT zotero_key,tag_id FROM article_tag_marks "
-                "WHERE zotero_key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
-                (json.dumps(keys),))
-            for row in rows:
-                if row[0] in marks:
-                    marks[row[0]].append(row[1])
-        return marks
+        return read_mark_tag_ids(ctx.actor_db, keys)
 
     def _marks_payload(ctx, keys: list[str], definitions: list[dict]) -> dict:
         """本人库里的标记：{文献键: [标签, …]}，每个标签带它当时的名字。
@@ -836,6 +827,94 @@ def register_article_tag_routes(
                     # 撤销刚才的修改：把这一段原样放进下一次请求的 add / remove。
                     "undo": {"stage": stage, "add": removed, "remove": added},
                     "tags": known}
+
+
+def read_mark_tag_ids(db_path: str | Path, keys: list[str]) -> dict[str, list[str]]:
+    """本人库里的标记编号：``{文献键: [标签编号, …]}``（按打上的先后）。
+
+    只读：不建库、不建表；库文件不在或没有标记表时全部按空处理。一次读多条
+    是一条 SQL 吃一个 JSON 参数（``json_each``），不给每条文献一个查询。
+    """
+    from coscreen import review_workflow as store
+
+    marks: dict[str, list[str]] = {key: [] for key in keys}
+    path = Path(db_path)
+    if not path.is_file():
+        return marks
+    with closing(store.connect(path, read_only=True)) as conn:
+        if not store.has_table(conn, "article_tag_marks"):
+            return marks
+        rows = conn.execute(
+            "SELECT zotero_key,tag_id FROM article_tag_marks "
+            "WHERE zotero_key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+            (json.dumps(keys),))
+        for row in rows:
+            if row[0] in marks:
+                marks[row[0]].append(row[1])
+    return marks
+
+
+def read_marked_tag_ids(db_path: str | Path) -> set[str]:
+    """本人库里现在至少还有一篇文献带着的标签编号集合。
+
+    停用的标签只要这里还有它，导出列就保留（已有的标记和导出列保留，规格
+    规则 4）。只读；库文件不在或没有标记表时是空集。
+    """
+    from coscreen import review_workflow as store
+
+    path = Path(db_path)
+    if not path.is_file():
+        return set()
+    with closing(store.connect(path, read_only=True)) as conn:
+        if not store.has_table(conn, "article_tag_marks"):
+            return set()
+        return {row[0] for row in conn.execute(
+            "SELECT DISTINCT tag_id FROM article_tag_marks")}
+
+
+def article_tag_export_layout(
+    owner_db: str | Path, screener_db: str | Path, keys: list[str],
+) -> dict:
+    """决定导出带上标签时的列布局和取值（接口层算好，交给导出函数接列）。
+
+    返回 ``{"columns": [0/1 列名…], "cells": {文献键: {列名: 0|1}},
+    "summary_column": "标签", "summary": {文献键: 合并写法}}``：
+
+    - 没停用的标签每个一列（哪怕一篇都没打过，整列是 0）；停用的标签本人还有
+      文献带着的也保留一列，一个标记都没有的停用标签不出列。顺序：组按任务里
+      的排序，组里按标签的排序。
+    - 列名是 ``标签_<组的导出名>_<标签的显示名>``：导出名全任务不重复、标签名
+      组内不重复，拼起来整份文件不会重名，也碰不到既有的列。
+    - 最后一列（列名 ``标签``）是给人看的合并写法：这篇文献的标签按
+      ``组名:标签名`` 写、多个之间用「；」隔开，用页面上显示的名字（所见即
+      所得）；一个都没打是空。组名或标签名里带「:」「；」这类符号时合并写法
+      会分不清——机器上要按标签分组请用前面的 0/1 列，这一列只给人看。
+    - 只读：不建库、不建表；定义在属主库、标记在本人的库，各一次读出。
+    """
+    from coscreen import review_workflow as store
+
+    groups: list[dict] = []
+    if Path(owner_db).is_file():
+        with closing(store.connect(Path(owner_db), read_only=True)) as conn:
+            groups = _definitions_on(conn)
+    marks = read_mark_tag_ids(screener_db, keys)
+    marked = read_marked_tag_ids(screener_db)
+    kept = [(f"{TAG_EXPORT_COLUMN_PREFIX}{group['export_name']}_{tag['name']}", group, tag)
+            for group in groups for tag in group["tags"]
+            if tag["active"] or tag["tag_id"] in marked]
+    cells: dict[str, dict[str, int]] = {}
+    summary: dict[str, str] = {}
+    for key in keys:
+        present = set(marks.get(key, ()))
+        cells[key] = {name: (1 if tag["tag_id"] in present else 0)
+                      for name, _group, tag in kept}
+        summary[key] = "；".join(
+            f"{group['name']}:{tag['name']}"
+            for _name, group, tag in kept if tag["tag_id"] in present)
+    return {"columns": [name for name, _group, _tag in kept],
+            "cells": cells,
+            "summary_column": TAG_EXPORT_SUMMARY_COLUMN,
+            "summary": summary}
 
 
 def read_marks_of_screener(
