@@ -8,7 +8,8 @@
  *    import page, also when the person is in that task already (then nothing else would ask
  *    the import page for the progress or the result);
  *  - a finished or failed line is shown until it was seen (the result was seen, which also
- *    happens when the line was opened) and not again after reloading the page;
+ *    happens when the line was opened) and not again after reloading the page; seen in
+ *    another tab of the same browser, the line goes away here at once;
  *  - while an import runs the page asks again a second and a half later; with nothing going on
  *    it asks nothing more; after signing out it asks nothing;
  *  - an older server without the route changes nothing;
@@ -58,9 +59,11 @@ function page({ storage } = {}) {
   const S = { user: null, task: { task_id: 'task-b' },
     tasks: [{ task_id: 'task-a', name: 'Task A' }, { task_id: 'task-b', name: 'Task B' }] };
   let answer = [];
+  const windowListeners = {};
   const context = { S, T, localStorage: local, runtimeMode: 'server',
     $: selector => selector === '#appMain' ? main : make('div'),
     document: { createElement: make, getElementById: id => find(main, id) || null, addEventListener() {} },
+    window: { addEventListener(type, handler) { (windowListeners[type] ||= []).push(handler); } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => { timers.length = 0; },
     api: async url => { calls.api.push(url); if (answer instanceof Error) throw answer; return { jobs: answer }; },
     apiRequest: async (url, opts = {}) => {
@@ -71,7 +74,9 @@ function page({ storage } = {}) {
     go: where => { calls.go.push(where); }, loadTasks: async () => { calls.load += 1; } };
   vm.createContext(context);
   vm.runInContext(script, context);
-  return { context, S, calls, timers, box: () => main.children[0], lines: () => main.children[0].children,
+  /* What the browser does in the other tabs of the same browser when the stored "seen" list changed. */
+  const storedChange = key => { for (const handler of windowListeners.storage || []) handler({ key }); };
+  return { context, S, calls, timers, storedChange, box: () => main.children[0], lines: () => main.children[0].children,
     answer: rows => { answer = rows; },
     login: async () => { S.user = { user_id: 'u1', username: 'alice' }; await context.refreshImportNotices(); } };
 }
@@ -143,6 +148,24 @@ test('a finished import is announced once: after it was seen it is gone, also af
   second.answer([DONE]);
   await second.login();
   assert.equal(second.box().hidden, true, 'it is not shown a second time');
+});
+
+test('seen in another tab of the same browser: the line goes away here at once, without asking the server', async () => {
+  const storage = { data: {}, getItem(key) { return this.data[key] || null; }, setItem(key, value) { this.data[key] = value; } };
+  const here = page({ storage }), there = page({ storage });      // 两个标签页，同一个账号，同一份浏览器存储
+  for (const tab of [here, there]) { tab.answer([DONE]); await tab.login(); }
+  assert.equal(here.box().hidden, false);
+  assert.equal(there.box().hidden, false);
+  await there.context.rememberImportNotice(DONE);                 // 那边点开、看到了结果
+  assert.equal(there.box().hidden, true);
+  here.storedChange('something-else-changed');                    // 别的存储变了：不管
+  await settle();
+  assert.equal(here.box().hidden, false, 'until the browser tells this tab about the list of what was seen');
+  const asked = here.calls.api.length;
+  here.storedChange('rf_import_notices_seen');                    // 浏览器通知别的标签页：那个清单变了
+  await settle();
+  assert.equal(here.box().hidden, true, 'the line goes away now, not at the next refresh');
+  assert.equal(here.calls.api.length, asked, 'nothing was asked of the server for it');
 });
 
 test('already on that task, clicking the line asks the import page for the progress or the result', async () => {

@@ -9,7 +9,12 @@
   changed while it was matching: one successful row that says so, while the record kept in
   the task folder still has both attempts; when the second attempt is refused too, one
   failed row carrying the reason the synchronous way gives; a plain import is unchanged,
-  also with the switch off.
+  also with the switch off;
+- the history row of an import that is still being done says ``preparing`` and is written
+  over once with the final result: it never says ``failed`` while the import is matched
+  again, and when the server restarts in the middle of it (or the second attempt stops
+  before the row) the row says truthfully that the import did not finish; a row left at
+  ``preparing`` by an import nobody is running still reads ``failed``.
 
 The helpers (a task, a started import, waiting until it settles) and the cases of the
 background way itself live in ``test_218_import_in_background``. The cases here that assert
@@ -32,6 +37,7 @@ import test_218_import_in_background as base  # noqa: E402
 
 from custom_backend import import_jobs as jobs_mod  # noqa: E402
 from custom_backend.main import DATA_DIR  # noqa: E402
+from coscreen import import_history  # noqa: E402
 from coscreen import runtime_switches  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 
@@ -60,6 +66,41 @@ class ImportNoticeTests(base.ImportJobCases):
 
     def broken(self) -> bytes:
         return "this is not a reference manager file\njust some words\n".encode("utf-8")
+
+    def stored_row(self, task_id: str, row_id: str) -> dict:
+        """导入历史库里存的那一份（不经过接口的补全）。"""
+        path = self.folder(task_id) / "import_history.sqlite3"
+        rows, _next = import_history.list_imports(path, task_id=task_id, screener=self.users[0]["username"],
+                                                   limit=50)
+        return next(row["result"] for row in rows if row["id"] == row_id)
+
+    def mine(self, task_id: str, name: str) -> list[dict]:
+        return [row for row in self.history(task_id) if names_of(row) == [name]]
+
+    @contextmanager
+    def parked_in_the_second_attempt(self, task_id):
+        """导入比对的时候目录变了一次（另一个同步导入落进来）；按最新的目录重算的那一遍
+        走到比对这一步时停住，直到放开。这时候它已经接着用导入历史里原来那一行了。"""
+        step, state, gate = self.runtime.legacy_plan, {"calls": 0, "changing": False}, base.Gate()
+
+        def wrapped(*args, **kwargs):
+            if state["changing"]:
+                return step(*args, **kwargs)
+            state["calls"] += 1
+            if state["calls"] == 1:
+                state["changing"] = True
+                try:
+                    self.sync(task_id, [("c.ris", base.ris("c", 3))])
+                finally:
+                    state["changing"] = False
+            elif state["calls"] == 2:
+                gate.entered.set()
+                assert gate.release.wait(base.PATIENCE), "the step was never released"
+            return step(*args, **kwargs)
+
+        with mock.patch.object(self.runtime, "legacy_plan", new=wrapped):
+            self.addCleanup(gate.release.set)
+            yield gate
 
     # ------------------------------------------------------------------
     # the route that lists a person's imports across tasks
@@ -269,6 +310,140 @@ class ImportNoticeTests(base.ImportJobCases):
         self.assertEqual(sorted(name for row in rows for name in names_of(row)), ["a.ris", "b.ris", "c.ris"])
         failed = next(row for row in rows if names_of(row) == ["b.ris"])
         self.assertEqual((failed["result"]["status"], failed["result"].get("rechecked")), ("failed", None))
+
+    # ------------------------------------------------------------------
+    # the history row while the import is still being done
+    # ------------------------------------------------------------------
+    @background
+    def test_while_an_import_is_matched_again_its_history_row_does_not_say_failed(self) -> None:
+        task_id = self.task()
+        self.sync(task_id, [("a.ris", base.ris("a", 4))])
+        writes, real_update = [], import_history.update_import_stats
+
+        def counted(path, import_id, stats, **options):
+            writes.append(import_id)
+            return real_update(path, import_id, stats, **options)
+
+        with mock.patch.object(import_history, "update_import_stats", new=counted), \
+                self.parked_in_the_second_attempt(task_id) as gate:
+            job_id = self.start(task_id, [("b.ris", base.ris("b", 6))])
+            self.assertTrue(gate.entered.wait(base.PATIENCE))
+            running = self.state(task_id, job_id).json()
+            self.assertEqual((running["status"], running["attempt"]), ("running", 2), running)
+            mine = self.mine(task_id, "b.ris")
+            self.assertEqual(len(mine), 1, mine)
+            row_id = mine[0]["id"]
+            self.assertEqual(mine[0]["result"]["status"], "preparing",
+                             "somebody looking at the history now must not read that the import failed")
+            self.assertNotIn("error", mine[0]["result"])
+            self.assertNotIn("rechecked", mine[0]["result"])
+            self.assertNotIn(row_id, writes, "nothing was written over the row while it is still open")
+            self.assertEqual(self.stored_row(task_id, row_id)["status"], "preparing")
+            gate.release.set()
+            done = self.settled(task_id, job_id)
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual([row for row in writes if row == row_id], [row_id],
+                         "the row is written over once, with the final result")
+        final = self.stored_row(task_id, row_id)
+        self.assertEqual((final["status"], final["rechecked"]), (done["result"]["status"], RECHECKED), final)
+        self.assertNotIn("error", final)
+
+    @background
+    def test_a_server_restart_while_an_import_is_matched_again_says_so_in_the_history_row(self) -> None:
+        task_id = self.task()
+        self.sync(task_id, [("a.ris", base.ris("a", 4))])
+        with self.parked_in_the_second_attempt(task_id) as gate:
+            job_id = self.start(task_id, [("b.ris", base.ris("b", 6))])
+            self.assertTrue(gate.entered.wait(base.PATIENCE))
+            kept = self.record_file(task_id, job_id)
+            self.assertEqual((kept["status"], kept["attempt"]), ("running", 2), kept)
+            row_id = self.mine(task_id, "b.ris")[0]["id"]
+            self.assertEqual(kept["history_id"], row_id, "the record kept in the task folder knows its row")
+            # 重启：新进程的内存里什么都没有，启动时把上一个进程没做完的标成「已中断」。
+            self.jobs.forget(job_id)
+            self.assertGreaterEqual(jobs_mod.interrupted_by_restart(tasks_mod.tasks_root(DATA_DIR)), 1)
+            state = self.state(task_id, job_id).json()
+            self.assertEqual((state["status"], state["reason"]), ("interrupted", jobs_mod.SERVER_RESTARTED), state)
+            mine = self.mine(task_id, "b.ris")
+            self.assertEqual(len(mine), 1, f"still one row: {mine}")
+            result = mine[0]["result"]
+            self.assertEqual((result["status"], result.get("interrupted"), result.get("rechecked")),
+                             ("failed", jobs_mod.SERVER_RESTARTED, RECHECKED), result)
+            self.assertIn("服务器重启", result["error"], result)
+            self.assertEqual(self.stored_row(task_id, row_id), result, "what the route answers is what is kept")
+            self.assertFalse(jobs_mod.settle_history(self.folder(task_id), kept), "settled once is settled")
+            gate.release.set()
+            self.assertTrue(self.jobs.wait_until_idle(base.PATIENCE))
+
+    @background
+    def test_when_the_second_attempt_stops_before_the_history_row_the_row_says_the_first_refusal(self) -> None:
+        task_id = self.task()
+        self.sync(task_id, [("a.ris", base.ris("a", 4))])
+        holds, real_hold = [], self.runtime.folder.hold
+
+        def hold(task):
+            if getattr(jobs_mod._BINDING, "job", None) is None:
+                return real_hold(task)        # 收文件那一下（请求线程里）不算
+            holds.append(task)
+            if len(holds) == 3:                # 第一遍占两回（开头、写库前）；第二遍开头这一回停住
+                raise jobs_mod.Interrupted(jobs_mod.TASK_DELETED)
+            return real_hold(task)
+
+        with self.catalogue_moves(task_id, [("c.ris", base.ris("c", 3))]), \
+                mock.patch.object(self.runtime.folder, "hold", new=hold):
+            job_id = self.start(task_id, [("b.ris", base.ris("b", 6))])
+            state = self.settled(task_id, job_id)
+        self.assertEqual((state["status"], state["reason"], state["attempt"]),
+                         ("interrupted", jobs_mod.TASK_DELETED, 2), state)
+        mine = self.mine(task_id, "b.ris")
+        self.assertEqual(len(mine), 1, mine)
+        result = mine[0]["result"]
+        self.assertEqual((result["status"], result["rechecked"]), ("failed", RECHECKED), result)
+        self.assertTrue(result["error"].startswith("409:"), result["error"])
+        self.assertEqual(self.stored_row(task_id, mine[0]["id"]), result)
+
+    @background
+    def test_while_an_import_runs_its_history_row_says_preparing_and_a_restart_leaves_a_note(self) -> None:
+        task_id = self.task()
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("b.ris", base.ris("b", 6))])
+        self.assertTrue(gate.entered.wait(base.PATIENCE))
+        mine = self.mine(task_id, "b.ris")
+        self.assertEqual(mine[0]["result"]["status"], "preparing", mine[0]["result"])
+        self.assertEqual(self.stored_row(task_id, mine[0]["id"])["status"], "preparing")
+        self.jobs.forget(job_id)
+        self.assertGreaterEqual(jobs_mod.interrupted_by_restart(tasks_mod.tasks_root(DATA_DIR)), 1)
+        result = self.mine(task_id, "b.ris")[0]["result"]
+        self.assertEqual((result["status"], result.get("interrupted")), ("failed", jobs_mod.SERVER_RESTARTED), result)
+        self.assertIn("服务器重启", result["error"], result)
+        self.assertNotIn("rechecked", result, "this one was never matched again")
+        gate.release.set()
+        self.assertTrue(self.jobs.wait_until_idle(base.PATIENCE))
+
+    @background
+    def test_an_import_left_by_the_previous_process_gets_its_history_row_settled_when_it_is_first_read(self) -> None:
+        """启动时那一下扫描没轮到的记录（任务后来才从回收站回来之类）：第一次读到它的时候处理。"""
+        task_id = self.task()
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("b.ris", base.ris("b", 6))])
+        self.assertTrue(gate.entered.wait(base.PATIENCE))
+        self.jobs.forget(job_id)                 # 重启过：这个进程的内存里没有它
+        state = self.state(task_id, job_id).json()
+        self.assertEqual((state["status"], state["reason"]), ("interrupted", jobs_mod.SERVER_RESTARTED), state)
+        result = self.mine(task_id, "b.ris")[0]["result"]
+        self.assertEqual((result["status"], result.get("interrupted")), ("failed", jobs_mod.SERVER_RESTARTED), result)
+        gate.release.set()
+        self.assertTrue(self.jobs.wait_until_idle(base.PATIENCE))
+
+    def test_a_row_left_preparing_by_an_import_nobody_is_running_still_reads_failed(self) -> None:
+        task_id = self.task()
+        self.sync(task_id, [("a.ris", base.ris("a", 3))])       # 这个任务的库里有了批次的表
+        path = self.folder(task_id) / "import_history.sqlite3"
+        import_history.save_import(path, task_id=task_id, screener=self.users[0]["username"], import_type="single",
+                                   stats={"batch_id": "never-written", "staged": True, "status": "preparing",
+                                          "screening_ready": False},
+                                   files=[("x.ris", b"x")])
+        self.assertEqual(self.history(task_id)[0]["result"]["status"], "failed")
 
 
 if __name__ == "__main__":
