@@ -41181,6 +41181,89 @@
         "summary": "Tables Sof Judgment"
       }
     },
+    "/api/tasks/{task_id}/team-arbitration/correction-inventory": {
+      "get": {
+        "description": "更正已生效裁决的只读清点（第一步，不写任何东西）。\n\n对一条已生效的裁决回：原来谁、什么时候、怎么裁的；这篇文献在\n后面的阶段已经留下的数据逐类条数；现在有没有资格更正（没有的话\n原因代码，与 correction_permission 同一套）；版本号（更正时要带上，\n清点之后数据变了就更正被拒）。还没生效的条目一律 409 改判拒绝，\n任何返回不带出它的任何信息。开关关掉＝「不可用」（503，与下一步\n更正接口同一个错误码）。",
+        "operationId": "get_team_arbitration_correction_inventory_api_tasks__task_id__team_arbitration_correction_inventory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "stage1",
+              "enum": [
+                "stage1",
+                "stage2"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "zotero_key",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Zotero Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Team Arbitration Correction Inventory Api Tasks  Task Id  Team Arbitration Correction Inventory Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Team Arbitration Correction Inventory"
+      }
+    },
     "/api/tasks/{task_id}/team-arbitration/session": {
       "get": {
         "description": "只读 ready preview：per-key 版本 + finished/pending；不隐式 open。",
