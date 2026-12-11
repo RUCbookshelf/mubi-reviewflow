@@ -6102,16 +6102,89 @@ def _save_solo_decision(db, body, saver, *, stage, info, user, criterion, reques
         return entry_id
 
 
+#: 决定列表的版本号：票版本账本里两张决定表合用的计数牌现在的数（字面量语句）。
+_ADVANCES_OF_LEDGER = "SELECT advances FROM team_vote_revision_meta WHERE singleton=1"
+
+
+def _decisions_version(db, table: str):
+    """这间筛选员库此刻的决定版本和决定行数，同一只读快照里读出。
+
+    版本是票版本账本（coscreen.team_vote_ledger）的 advances 计数牌：两张决定表
+    每被写一次就加一（页面存的、撤销、回导、不经程序直接改库都算）。读它走账本
+    自己的完整校验；没装、装坏或读的时候出错都回 (None, None)，调用方照旧回整份。
+    """
+    from contextlib import closing as _closing
+    from coscreen import review_workflow as store
+    from coscreen import team_vote_ledger
+    try:
+        if not db.is_file():
+            return None, None
+        with _closing(store.connect(db, read_only=True)) as conn:
+            own = not conn.in_transaction
+            if own:
+                conn.execute("BEGIN")
+            try:
+                if team_vote_ledger.ledger_state(conn) != "installed":
+                    return None, None
+                row = conn.execute(_ADVANCES_OF_LEDGER).fetchone()
+                if table == 'decisions':
+                    count = conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
+                else:
+                    count = conn.execute("SELECT COUNT(*) FROM stage2_decisions").fetchone()[0]
+            finally:
+                if own and conn.in_transaction:
+                    conn.execute("ROLLBACK")
+        return (None if row is None else int(row[0])), int(count)
+    except Exception:       # 账本没装、装坏、读取出错：版本给不出，不影响原来的回话
+        return None, None
+
+
+def _versioned_decisions(db, read_rows, table: str, since: int | None):
+    """决定列表的行、版本号和总数；``rows`` 为 None 表示「没变」。
+
+    开关 ``DECISIONS_VERSION`` 关着：照原来的做法回整份，``since`` 不看。开着：
+    版本号是这间库的计数牌；请求带 ``since`` 且等于现在的版本号时连行都不读，
+    回 (None, 版本号, 现在的行数)。行和版本号必须对得上——行读完后再读一遍
+    版本号，变了（中间有人存了一条）就把行和版本号整对重读；重读三遍还在变，
+    就照实把最后一对交出去。版本读不出来：照旧回整份，version 是 null。
+    """
+    if not runtime_switches.DECISIONS_VERSION:
+        rows = read_rows()
+        return rows, None, len(rows)
+    version, total = _decisions_version(db, table)
+    if version is None:
+        rows = read_rows()
+        return rows, None, len(rows)
+    if since is not None and since == version:
+        return None, version, total
+    rows = None
+    for _ in range(3):
+        rows = read_rows()
+        current, _count = _decisions_version(db, table)
+        if current == version:
+            return rows, version, len(rows)
+        version = current
+    return rows, version, len(rows)
+
+
 @app.get("/api/tasks/{task_id}/decisions")
-def list_decisions(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
+def list_decisions(task_id: str, screener: str | None = None, since: int | None = None,
+                   user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    rows = _decision_references(db, db_mod.list_decisions(db), 'decisions')
+    rows, version, total = _versioned_decisions(
+        db, lambda: _decision_references(db, db_mod.list_decisions(db), 'decisions'),
+        'decisions', since)
+    if rows is None:
+        return {"decisions": [], "total": total, "version": version}
     titles = article_titles(db)
-    return {
+    payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
-        "total": len(rows),
+        "total": total,
     }
+    if runtime_switches.DECISIONS_VERSION:
+        payload["version"] = version      # 账本读不出来时是 null，其余照旧
+    return payload
 
 
 @app.post("/api/tasks/{task_id}/decisions")
@@ -6197,19 +6270,26 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
 
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
-def list_stage2(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
+def list_stage2(task_id: str, screener: str | None = None, since: int | None = None,
+                user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    rows = _decision_references(db, list_stage2_decisions(db), 'stage2_decisions')
+    rows, version, total = _versioned_decisions(
+        db, lambda: _decision_references(db, list_stage2_decisions(db), 'stage2_decisions'),
+        'stage2_decisions', since)
+    if rows is None:
+        return {"decisions": [], "total": total, "version": version}
     titles = article_titles(db)
     payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
-        "total": len(rows),
+        "total": total,
     }
     # 历史照实保留；全文记为未获取的报告上留下的决定不计入当前统计，这里点名。
     unacquired = {r["zotero_key"] for r in rows} & _not_retrieved_report_keys_for_view(info, db, user)
     if unacquired:
         payload["not_counted"] = sorted(unacquired)
+    if runtime_switches.DECISIONS_VERSION:
+        payload["version"] = version      # 账本读不出来时是 null，其余照旧
     return payload
 
 

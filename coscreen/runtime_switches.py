@@ -128,3 +128,9 @@ LIST_PROJECTION_REMEMBERED = _switch("LIST_PROJECTION_REMEMBERED")
 #: （custom_backend.team_record_conflicts、coscreen.team_terminal_facts.void_seal_on）。
 #: 关掉：两个接口都回「不可用」（404），已有数据不动。
 RECORD_CONFLICTS_SETTING = _switch("RECORD_CONFLICTS_SETTING")
+#: 决定列表的两条接口（初筛和复筛的「全部决定」）在回话里带上这间筛选员库的决定版本：
+#: 票版本账本（coscreen.team_vote_ledger）里两张决定表合用的计数牌，每被写一次就加一。
+#: 回话多一项 version（账本读不出来时它是 null，其余照旧）；请求带上一次拿到的版本号
+#: （since），和现在相等就不再回决定行，只回总数和版本号（custom_backend.main）。关掉：
+#: 回话没有 version，带了 since 也照旧回整份。
+DECISIONS_VERSION = _switch("DECISIONS_VERSION")
