@@ -394,7 +394,9 @@ def _cross_store_subject_counts(
                 "(action LIKE 'decision_%' OR action LIKE 'coding_value_%' OR action LIKE 'coding_note_%' "
                 "OR action LIKE 'rater_record_%' OR action LIKE 'fulltext_%' OR action LIKE 'imported_decision_%' "
                 "OR action LIKE 'imported_fulltext_%' OR action LIKE 'imported_coding_value_%' "
-                "OR action LIKE 'imported_coding_note_%' OR action LIKE 'imported_rater_record_%')"
+                # 打、去标签也算研究和修改：只打过标签的文献要进上面两个数。
+                "OR action LIKE 'imported_coding_note_%' OR action LIKE 'imported_rater_record_%' "
+                "OR action LIKE 'article_tag_%')"
             )
             params.extend((str(task_id), str(actor_id), int(cutoff)))
         # 跨库 UNION ALL 的分支数取决于 store 数量，且分支里的 schema 是 ATTACH
@@ -403,7 +405,7 @@ def _cross_store_subject_counts(
             "WITH research AS (" + " UNION ALL ".join(branches) + ") "
             "SELECT 'unique' AS metric,'' AS label,COUNT(DISTINCT subject_id) AS n FROM research "
             "UNION ALL SELECT 'modified','',COUNT(DISTINCT subject_id) FROM research "
-            "WHERE action LIKE '%_changed' OR action LIKE '%_cleared' "
+            "WHERE action LIKE '%_changed' OR action LIKE '%_cleared' OR action LIKE 'article_tag_%' "
             "OR action LIKE 'imported_%_changed' OR action LIKE 'imported_%_cleared' "
             "UNION ALL SELECT 'stage',stage,COUNT(DISTINCT subject_id) FROM research GROUP BY stage "
             "UNION ALL SELECT 'daily',day,COUNT(DISTINCT subject_id) FROM research GROUP BY day"

@@ -1371,9 +1371,11 @@ _RESEARCH_ACTION_SQL = (
     "OR action LIKE 'imported_fulltext_%' "
     "OR action LIKE 'imported_coding_value_%' OR action LIKE 'imported_coding_note_%' "
     "OR action LIKE 'imported_coding_image_%' OR action LIKE 'imported_coding_note_image_%' "
-    "OR action LIKE 'imported_rater_record_%')"
+    "OR action LIKE 'imported_rater_record_%' OR action LIKE 'article_tag_%')"
 )
-_MODIFIED_ACTION_SQL = "(action LIKE '%_changed' OR action LIKE '%_cleared' OR action LIKE '%_removed')"
+# 打、去标签都算动过这篇文献：只打过标签、没做过决定的文献也进「已处理」和「发生修改」两个数。
+_MODIFIED_ACTION_SQL = ("(action LIKE '%_changed' OR action LIKE '%_cleared' OR action LIKE '%_removed' "
+                        "OR action LIKE 'article_tag_added')")
 
 
 def subject_ids(
@@ -1394,7 +1396,8 @@ def subject_ids(
         rows = conn.execute(
             "SELECT DISTINCT subject_id FROM trace_events WHERE task_id=? AND actor_id=? "
             "AND stage IN ('screen','fulltext','coding') AND sequence<=? AND "
-            "((action LIKE '%_changed' OR action LIKE '%_cleared' OR action LIKE '%_removed') "
+            "((action LIKE '%_changed' OR action LIKE '%_cleared' OR action LIKE '%_removed' "
+            "OR action LIKE 'article_tag_added') "
             "OR action LIKE 'imported_%_changed' OR action LIKE 'imported_%_cleared' "
             "OR action LIKE 'imported_%_removed') ORDER BY subject_id",
             (task, actor, cutoff),
@@ -1410,7 +1413,7 @@ def subject_ids(
             "OR action LIKE 'imported_decision_%' OR action LIKE 'imported_fulltext_%' "
             "OR action LIKE 'imported_coding_value_%' OR action LIKE 'imported_coding_note_%' "
             "OR action LIKE 'imported_coding_image_%' OR action LIKE 'imported_coding_note_image_%' "
-            "OR action LIKE 'imported_rater_record_%') ORDER BY subject_id",
+            "OR action LIKE 'imported_rater_record_%' OR action LIKE 'article_tag_%') ORDER BY subject_id",
             (task, actor, cutoff),
         )
     return [str(row[0]) for row in rows]

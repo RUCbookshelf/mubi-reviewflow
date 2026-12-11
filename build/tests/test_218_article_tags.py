@@ -444,6 +444,26 @@ class ArticleTagTests(unittest.TestCase):
             self.assertEqual([len(group["tags"]) for group in listed[:3]], [1, 2, 30])
             self.make_tag(self.owner, task_id, first["group_id"], "第一个组的第二个标签")
 
+            # 名额只算没停用的：停用一个组、一个标签之后各能再建一个；名额已经满的时候把停用的
+            # 重新启用被拒；停用的仍占着名字。
+            last = self.definitions(self.owner, task_id)["groups"][-1]["group_id"]
+            self.patch(self.owner, task_id, f"groups/{last}", {"active": False})
+            self.make_group(self.owner, task_id, "第 21 个组")
+            self.assertEqual(len(self.definitions(self.owner, task_id)["groups"]), 21)
+            self.assertEqual(
+                code_of(self.patch(self.owner, task_id, f"groups/{last}", {"active": True}, expect=400)),
+                "article_tags_group_limit", "没停用的组已经 20 个，停用的那个启用不了")
+            gone = self.definitions(self.owner, task_id)["groups"][2]["tags"][-1]["tag_id"]
+            self.patch(self.owner, task_id, f"tags/{gone}", {"active": False})
+            extra = self.make_tag(self.owner, task_id, full["group_id"], "第 31 个标签")
+            self.assertEqual(extra["position"], 30, "新标签排在最后")
+            self.assertEqual(
+                code_of(self.patch(self.owner, task_id, f"tags/{gone}", {"active": True}, expect=400)),
+                "article_tags_tag_limit", "没停用的标签已经 30 个，停用的那个启用不了")
+            self.assertEqual(
+                code_of(self.make_tag(self.owner, task_id, full["group_id"], "第 31 个标签", expect=409)),
+                "article_tags_tag_name_taken")
+
     def test_personal_someone_else_cannot_see_or_change(self):
         with self._mode("desktop"):
             task_id = self.new_task("other-account")
@@ -656,6 +676,11 @@ class ArticleTagTests(unittest.TestCase):
             settings = self.call(self.owner, "GET", f"/api/tasks/{task_id}/trace/settings")
             self.assertEqual(settings.status_code, 200, settings.text[:300])
             self.put_marks(self.owner, task_id, key, add=[rct, cohort])
+            # 轨迹页最上面两个数认打标签：这篇只打了标签、没做过决定，也算「已处理」和「发生修改」。
+            overview = self.call(self.owner, "GET", f"/api/tasks/{task_id}/trace/summary")
+            self.assertEqual(overview.status_code, 200, overview.text[:300])
+            self.assertEqual((overview.json()["unique_subject_count"],
+                              overview.json()["modified_subject_count"]), (1, 1))
             self.put_marks(self.owner, task_id, key, remove=[rct])
             events = self.tag_events(task_id, self.owner)
             self.assertEqual([(event[1], event[2], event[3]) for event in events],
@@ -669,6 +694,13 @@ class ArticleTagTests(unittest.TestCase):
             self.assertIsNone(events[0][4])
             self.assertEqual(json.loads(events[2][4])["tag_id"], rct)
             self.assertIsNone(events[2][5])
+            # 一个库自己算的那份也一样：两条打、一条去都进这一阶段的计数。
+            from coscreen import research_trace
+
+            with read_only(self.library(task_id, self.owner)) as conn:
+                alone = research_trace.summary(conn, task_id, self.owner.user_id)
+            self.assertEqual((alone["unique_subject_count"], alone["modified_subject_count"],
+                              alone["by_stage"]["screen"]["event_count"]), (1, 1, 3))
             # 录制关掉：照常打标签，但不记。
             off = self.call(self.owner, "PUT", f"/api/tasks/{task_id}/trace/settings",
                             json_body={"status": "off", "stages": ["screen", "fulltext", "coding"],

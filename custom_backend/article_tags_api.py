@@ -490,8 +490,9 @@ def register_article_tag_routes(
         with _manage(task_id, user) as ctx:
             try:
                 with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    # 名额只算没停用的：停用的组和标签仍占着名字，不占名额。
                     count = int(conn.execute(
-                        "SELECT COUNT(*) FROM article_tag_groups").fetchone()[0])
+                        "SELECT COUNT(*) FROM article_tag_groups WHERE active=1").fetchone()[0])
                     if count >= MAX_GROUPS:
                         raise _error("article_tags_group_limit", "article_tags.group_limit",
                                      params={"max_groups": MAX_GROUPS},
@@ -577,6 +578,14 @@ def register_article_tag_routes(
                                      "article_tags.export_name_taken",
                                      params={"name": new_export},
                                      message="已经有一个标签组用了这个导出名。")
+                    # 把停用的组重新启用，也受「没停用的组最多多少个」管。
+                    if active and not current["active"]:
+                        count = int(conn.execute(
+                            "SELECT COUNT(*) FROM article_tag_groups WHERE active=1").fetchone()[0])
+                        if count >= MAX_GROUPS:
+                            raise _error("article_tags_group_limit", "article_tags.group_limit",
+                                         params={"max_groups": MAX_GROUPS},
+                                         message=f"一个任务最多建 {MAX_GROUPS} 个标签组。")
                     conn.execute(
                         "UPDATE article_tag_groups SET name=?,normalized_name=?,selection=?,"
                         "export_name=?,normalized_export_name=?,active=?,updated_at=? "
@@ -630,7 +639,7 @@ def register_article_tag_routes(
             try:
                 with closing(store.connect(ctx.owner_db)) as conn, conn:
                     group = _group(conn, group_id)
-                    if len(group["tags"]) >= MAX_TAGS_PER_GROUP:
+                    if sum(1 for tag in group["tags"] if tag["active"]) >= MAX_TAGS_PER_GROUP:
                         raise _tag_limit()
                     normalized = store.normalized(name)
                     if _tag_name_taken(conn, group_id, normalized, ""):
@@ -667,8 +676,13 @@ def register_article_tag_routes(
                     normalized = store.normalized(new_name)
                     if _tag_name_taken(conn, current["group_id"], normalized, tag_id):
                         raise _error("article_tags_tag_name_taken", "article_tags.tag_name_taken",
-                                     params={"name": new_name},
-                                     message="这个组里已经有一个同名的标签。")
+                             params={"name": new_name},
+                             message="这个组里已经有一个同名的标签。")
+                    # 把停用的标签重新启用，也受「没停用的标签最多多少个」管。
+                    if active and not current["active"]:
+                        group = _group(conn, current["group_id"])
+                        if sum(1 for tag in group["tags"] if tag["active"]) >= MAX_TAGS_PER_GROUP:
+                            raise _tag_limit()
                     conn.execute(
                         "UPDATE article_tags SET name=?,normalized_name=?,active=?,updated_at=? "
                         "WHERE tag_id=?",
