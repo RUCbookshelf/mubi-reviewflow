@@ -486,8 +486,8 @@ class TitleComparisons:
         def sides(first: str, second: str) -> tuple[list[int], list[int], list[int], list[int]]:
             """这一组对的账：两边各哪些位置早就互相比过（只算这次出现的），哪些是这次新来的。"""
             old_first, old_second = compared.get((first, second), ((), ()))
-            shown_second = set(present[second])
-            kept_first = [p for p in old_first if p in set(present[first])]
+            shown_first, shown_second = set(present[first]), set(present[second])
+            kept_first = [p for p in old_first if p in shown_first]
             kept_second = [q for q in old_second if q in shown_second]
             known_first, known_second = set(kept_first), set(kept_second)
             fresh_first = [p for p in present[first] if p not in known_first]
