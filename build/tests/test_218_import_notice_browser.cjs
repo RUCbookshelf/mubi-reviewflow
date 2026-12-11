@@ -309,8 +309,8 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     /* The report is drawn at once. The sentence that the earlier import finished comes only
        after the whole review list of the batch was read again, which for so many references
        takes longer than a minute on a busy machine: it is not waited for here. */
-    await waitFor(tab, () => !document.querySelector(`#importNotices button[data-task="${live}"]`),
-      'the line is gone once the result was seen', { timeout: 15000 });
+    await waitFor(tab, id => !document.querySelector(`#importNotices button[data-task="${id}"]`),
+      'the line is gone once the result was seen', { timeout: 15000, arg: live });
     await shot(tab, 'import-notice-3-report');
     await reload(tab, live);
     await tab.waitForTimeout(3000);
@@ -331,8 +331,8 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     const complete = await waitLine(tab, small, /import complete/, 'the English line of the finished import', 240000);
     note('English lines', [running, complete]);
     await pick(tab, small, 'import');                              // entering the task shows the result: that line is gone
-    await waitFor(tab, () => !document.querySelector(`#importNotices button[data-task="${small}"]`),
-      'the finished line is gone once the result was seen');
+    await waitFor(tab, id => !document.querySelector(`#importNotices button[data-task="${id}"]`),
+      'the finished line is gone once the result was seen', { arg: small });
     await pick(tab, elsewhere, 'screen');
     await startImport(user.token, small, 'broken.ris', BROKEN);    // started outside the page: nobody saw it yet
     /* Nothing is running here, so the page hears of it with the next refresh of the task list. */
