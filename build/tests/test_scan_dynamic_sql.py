@@ -179,7 +179,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
     ("custom_backend/main.py", 5939),
-    ("custom_backend/main.py", 11077),
+    ("custom_backend/main.py", 11083),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -246,11 +246,11 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_flow_receipts.py", 736),
     ("coscreen/team_flow_receipts.py", 911),
     # coscreen/team_terminal_facts.py（同上）
-    ("coscreen/team_terminal_facts.py", 1149),
-    ("coscreen/team_terminal_facts.py", 1157),
-    ("coscreen/team_terminal_facts.py", 1171),
-    ("coscreen/team_terminal_facts.py", 1178),
-    ("coscreen/team_terminal_facts.py", 1407),
+    ("coscreen/team_terminal_facts.py", 1150),
+    ("coscreen/team_terminal_facts.py", 1158),
+    ("coscreen/team_terminal_facts.py", 1172),
+    ("coscreen/team_terminal_facts.py", 1179),
+    ("coscreen/team_terminal_facts.py", 1408),
     # coscreen/team_vote_ledger.py（固定 _STAGE_TABLES 映射 + _ALL_OBJECTS 占位符）
     ("coscreen/team_vote_ledger.py", 214),
     ("coscreen/team_vote_ledger.py", 230),
