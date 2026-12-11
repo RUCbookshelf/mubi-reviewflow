@@ -590,6 +590,39 @@ class BackgroundImportTests(ImportJobCases):
         self.assertEqual(len(self.articles(task_id)), 4)
 
     @background
+    def test_an_import_is_not_blamed_on_a_deleted_task_when_a_delete_stays_undecided_for_too_long(self) -> None:
+        """删除迟迟没有结果、超过了后台导入愿意等的时间，任务其实还在：这次导入按「任务正在被删除」
+        报没做成，不说成「任务被删除时这次导入停了」。"""
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("stays.ris", ris("stays", 4))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        at_the_door = threading.Event()
+        real_progress = self.runtime.progress
+
+        def progress(job, task, user_id, phase, percent, **extra):
+            if phase == "save":
+                at_the_door.set()
+            return real_progress(job, task, user_id, phase, percent, **extra)
+
+        with mock.patch.object(self.runtime, "progress", new=progress), \
+                mock.patch.object(jobs_mod, "_ASIDE_PATIENCE", 0.3):
+            # 删除开始了却一直悬着：任务目录被告知要挪走，迟迟没有下文（目录原样在）
+            self.assertTrue(jobs_mod.stand_aside(folder, 0))
+            self.addCleanup(jobs_mod.resume, folder)
+            gate.release.set()
+            self.assertTrue(at_the_door.wait(PATIENCE), "the import never finished matching")
+            self.assertTrue(self.jobs.wait_until_idle(PATIENCE), "the import never gave up waiting")
+        record = self.settled(task_id, job_id)
+        self.assertEqual(record["status"], "failed", record)
+        self.assertEqual(record["error"]["status"], 409, record)
+        self.assertEqual(record["error"]["body"]["detail"], "任务正在被删除，请稍后重试。", record)
+        self.assertNotEqual(record.get("reason"), jobs_mod.TASK_DELETED, "没当成「任务被删」")
+        self.assertTrue(folder.is_dir(), "the task stays where it is")
+        self.assertEqual(len(self.articles(task_id)), 0)
+
+    @background
     def test_the_files_of_an_import_cut_by_a_delete_go_when_the_task_comes_back(self) -> None:
         task_id = self.task()
         folder = self.folder(task_id)
