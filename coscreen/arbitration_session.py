@@ -59,6 +59,7 @@ from coscreen import runtime_switches
 from coscreen.screening_arbitration import (
     SCREENER_READ_TIMEOUT,
     append_decision_arbitration,
+    decision_arbitration_rows,
     get_decision_arbitration,
     load_screener_decision_packages,
     merge_decision_packages,
@@ -586,8 +587,8 @@ def session_progress(
 
     开关 ``ARBITRATION_PAGE_LIST_DATA`` 打开、调用方又说明这是团队任务
     （``in_workflow``）时，每个阶段多一个 ``not_in_effect``：这位裁决员在
-    这一阶段已裁决、但团队流程里还没有同一结论的生效见证的条数（归没
-    归档都算；任务没登记团队流程时已裁决的都算）。个人任务没有这个键，
+    这一阶段**已归档**、但团队流程里还没有同一结论的生效见证的条数，和
+    裁决页页脚「暂未生效」同一个口径（没归档的不算）。个人任务没有这个键，
     原有的数不变。
     """
     path = Path(store_path)
@@ -616,9 +617,11 @@ def session_progress(
                 (task_id,),
             ).fetchall()
             if in_workflow and list_detail_on():
-                counted = True
-                not_in_effect = _not_in_effect_on(
-                    conn, task_id, _team_instance_on(conn))
+                try:
+                    not_in_effect = _not_in_effect_on(conn, path, task_id)
+                    counted = True
+                except (sqlite3.Error, OSError, ValueError):
+                    counted = False  # 这个数读不出来就不给，原有的数照常
     except FileNotFoundError:
         return {}
     except (sqlite3.Error, OSError):
@@ -663,37 +666,56 @@ def _team_instance_on(conn: sqlite3.Connection) -> str:
     return str(row[0]) if row is not None else ""
 
 
-#: 已裁决、但团队流程里还没有「同一结论」的生效见证的条数（按阶段、裁决员）。
-#: 生效见证的口径与接口层读生效条目的口径相同：裁决类（adjudicated）的封存记录。
-_NOT_IN_EFFECT_SQL = (
-    "SELECT d.stage, d.arbitrator_id, COUNT(*) FROM arbitration_decision d "
-    "WHERE d.task_id=? AND d.decision IS NOT NULL AND NOT EXISTS ("
-    "SELECT 1 FROM main.team_terminal_seals s WHERE s.task_instance_id=? "
-    "AND s.stage=d.stage AND s.item_key=d.zotero_key "
-    "AND s.kind='adjudicated' AND s.final_decision=d.decision) "
-    "GROUP BY d.stage, d.arbitrator_id"
+#: 这位裁决员在本任务里裁决过的条目（阶段、裁决员、条目键、本人的结论）。
+_DECIDED_ROWS_SQL = (
+    "SELECT stage, arbitrator_id, zotero_key, decision FROM arbitration_decision "
+    "WHERE task_id=? AND decision IS NOT NULL"
+)
+
+#: 团队流程里的生效见证：裁决类（adjudicated）的封存记录，口径与接口层读生效条目
+#: （``_sealed_items_ro``）相同。
+_EFFECTIVE_SEALS_SQL = (
+    "SELECT stage, item_key, final_decision FROM main.team_terminal_seals "
+    "WHERE task_instance_id=? AND kind='adjudicated'"
 )
 
 
-def _not_in_effect_on(conn: sqlite3.Connection, task: str,
-                      instance: str) -> dict[tuple[str, str], int]:
-    """每个裁决员每个阶段「已裁决但还没生效」的条数。
+def _not_in_effect_on(conn: sqlite3.Connection, path: Path,
+                      task: str) -> dict[tuple[str, str], int]:
+    """每个裁决员每个阶段「已归档、但还没生效」的条数。
 
-    任务没登记团队流程、协作库里还没有生效见证表（或读不出来）时，已裁决的
+    和裁决页页脚的「暂未生效」同一个口径（``seal_archived_items``）：这位裁决员
+    裁决过、在归档记录里是「已裁决」（adjudicated）的条目，团队流程里还没有
+    同一结论的生效见证。没归档的不算。页脚还会隐去已不再是冲突、团队流程不
+    跟踪的条目，那要读每位成员的库，这里不看。
+
+    任务没登记团队流程、协作库里还没有生效见证表（或读不出来）时，已归档的
     都算还没生效。
     """
-    rows = None
+    decided: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for stage, actor, key, decision in conn.execute(_DECIDED_ROWS_SQL, (task,)).fetchall():
+        decided.setdefault((str(stage), str(actor)), []).append((str(key), str(decision)))
+    if not decided:
+        return {}
+    effective: dict[tuple[str, str], str] = {}
+    instance = _team_instance_on(conn)
     if instance:
         try:
-            rows = conn.execute(_NOT_IN_EFFECT_SQL, (task, instance)).fetchall()
+            effective = {(str(stage), str(key)): str(final)
+                         for stage, key, final in conn.execute(
+                             _EFFECTIVE_SEALS_SQL, (instance,)).fetchall()}
         except sqlite3.Error:
-            rows = None
-    if rows is None:
-        rows = conn.execute(
-            "SELECT stage, arbitrator_id, COUNT(*) FROM arbitration_decision "
-            "WHERE task_id=? AND decision IS NOT NULL GROUP BY stage, arbitrator_id",
-            (task,)).fetchall()
-    return {(str(actor), str(stage)): int(count) for stage, actor, count in rows}
+            effective = {}
+    counts: dict[tuple[str, str], int] = {}
+    for (stage, actor), entries in decided.items():
+        archived = decision_arbitration_rows(path, stage, arbitrator_id=actor)
+        count = sum(
+            1 for key, decision in entries
+            if (archived.get(key) or {}).get("arbitration_status") == "adjudicated"
+            and effective.get((stage, key)) != decision)
+        if count:
+            counts[(actor, stage)] = count
+    return counts
 
 
 # ---------------------------------------------------------------------------

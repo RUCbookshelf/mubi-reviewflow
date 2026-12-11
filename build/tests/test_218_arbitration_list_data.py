@@ -730,20 +730,32 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertEqual(before, {"completed": 0, "total": 0, "status": None,
                                   "updated_at": None, "not_in_effect": 0})
 
-        # Decided, not archived: none of the four is in effect.
+        # Decided, not archived: none of the four is in effect, and none is counted —
+        # the footer of the arbitration page counts archived decisions only.
         self._open(label)
         for key in ("R01", "R02", "R03", "R04"):
             self._decide(label, key, "include")
         decided = self._progress(label)[OWNER]["arbitration"]["stage1"]
         self.assertEqual((decided["completed"], decided["total"], decided["not_in_effect"]),
-                         (4, 4, 4))
+                         (4, 4, 0))
 
-        # Archived: two take effect, two wait for the third member.
+        # Archived: two take effect, two wait for the third member — the same two
+        # the footer of the page lists as not in effect.
         finished = self._finish(label).json()
         self.assertEqual(finished["workflow"]["sealed"], ["R01", "R02"])
         archived = self._progress(label)[OWNER]["arbitration"]["stage1"]
         self.assertEqual((archived["completed"], archived["total"], archived["not_in_effect"],
                           archived["status"]), (4, 4, 2, "completed"))
+        self.assertEqual(archived["not_in_effect"], len(finished["workflow"]["pending"]))
+        self.assertEqual(archived["not_in_effect"],
+                         len(self._open(label).json()["workflow"]["pending"]))
+
+        # The archive of the team whose sealing failed (test_04): the footer and the
+        # team progress agree until the next opening seals the items.
+        failed = self._progress("sealerr")[OWNER]["arbitration"]["stage1"]
+        self.assertEqual((failed["not_in_effect"], failed["completed"]), (2, 2))
+        self.assertEqual(len(self._open("sealerr").json()["workflow"]["pending"]), 0)
+        self.assertEqual(self._progress("sealerr")[OWNER]["arbitration"]["stage1"]["not_in_effect"], 0)
 
         # Every other number is the same as with the switch off.
         with self._switch(False):

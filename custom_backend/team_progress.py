@@ -767,9 +767,11 @@ def list_team_progress(
 
     ``arbitration_in_workflow`` (a team task whose arbitration takes effect in
     the team workflow): with the list-data switch on, each arbitration stage
-    also carries ``"not_in_effect"`` — how many of the arbitrator's decisions
-    have no effective seal of the same conclusion in the workflow yet. Left
-    out (default) or switched off, the rows stay on the contract above.
+    also carries ``"not_in_effect"`` — how many of the arbitrator's archived
+    decisions have no effective seal of the same conclusion in the workflow yet
+    (the count the arbitration page's footer shows; decisions that are not
+    archived yet are not counted). Left out (default) or switched off, the rows
+    stay on the contract above.
     """
     task_dir = _safe_task_dir(task_id, data_dir)
     # T1-F/D1-72：属主库归档键整批读一次（属主行与成员行同口径排除——标记
