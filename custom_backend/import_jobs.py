@@ -17,6 +17,11 @@
   （和原来「任务有操作进行中」是一个规矩）；让开之后它不再碰这个目录，等删除那一下
   有了结果：没删成（回 409、任务还在）它接着做；删成了，做到写库那一步发现任务没了
   就停，标成「已中断」。不会把任务目录重新建出来。
+- 写库前发现文献目录在比对期间变了（别的导入改的）：按最新的库重算一遍，只一次。
+  导入历史里只留一行（重算的那一遍接着用原来那一行，注明重算过）；任务目录里的
+  记录把两遍都记全，清点、排查的时候还看得到第一遍。
+- 这个人名下的导入不分任务都能查（:meth:`ImportJobs.notices`）：页面在任何任务上
+  都能在上方显示「某个任务正在导入」。这个查询只看内存，不读任务目录。
 
 开关 ``IMPORT_IN_BACKGROUND``（``coscreen.runtime_switches``）关掉时没人往这里排，
 接口照原来的做法在请求里从头做到尾。
@@ -40,6 +45,8 @@ from typing import Callable
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+
+from coscreen import runtime_switches
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +279,17 @@ class FolderHooks:
         running = getattr(_BINDING, "job", None)
         return running.available() if running is not None else True
 
+    def history_saved(self, history_id: str) -> None:
+        """管线把这次导入的原件记进了导入历史（带来那一行的编号）。"""
+        running = getattr(_BINDING, "job", None)
+        if running is not None:
+            running.history_saved(history_id)
+
+    def history_id(self) -> str | None:
+        """这一遍用的导入历史那一行（同步导入、别的入口都是 ``None``）。"""
+        running = getattr(_BINDING, "job", None)
+        return running.history_id if running is not None else None
+
 
 class _Running:
     """后台线程正在做的一次导入：管线通过它知道自己什么时候占着任务目录。"""
@@ -280,6 +298,7 @@ class _Running:
         self.jobs, self.record, self.task_dir = jobs, record, Path(task_dir)
         self._held = False
         self._lost = False                              # 已经按「任务被删」放弃了
+        self.history_id: str | None = None
 
     def _enter(self, take: bool) -> bool:
         """任务目录能不能碰（``take`` 时顺手占上）。正被告知要挪开，就等那一下有了结果。
@@ -323,18 +342,27 @@ class _Running:
         """任务目录能不能碰：正被告知要挪开，就等那一下有了结果再回答。"""
         return self._enter(take=False)
 
+    def history_saved(self, history_id: str) -> None:
+        """这一遍把原件记进了导入历史的哪一行：重算的那一遍要接着用这一行。"""
+        self.history_id = history_id
+
 
 # ---------------------------------------------------------------------------
 # 记录
 # ---------------------------------------------------------------------------
-def new_record(task_id: str, user: dict, *, progress_id: str | None, batch: bool,
-               hold_for_replacement: bool) -> dict:
-    """一次新的后台导入：已收下文件、排着队。``progress_id`` 是页面带来的那个进度编号。"""
+def new_record(task_id: str, user: dict, *, task_name: str = "", progress_id: str | None,
+               batch: bool, hold_for_replacement: bool) -> dict:
+    """一次新的后台导入：已收下文件、排着队。``progress_id`` 是页面带来的那个进度编号。
+
+    ``attempts`` 一遍一项：第一遍被拒（目录变了）还是照常做完，都在任务目录的记录里
+    留着；``attempt`` 是现在跑到第几遍。
+    """
     return {"job_id": str(uuid.uuid4()), "task_id": task_id, "user_id": str(user["user_id"]),
+            "task_name": task_name or task_id,
             "progress_id": progress_id or None, "status": QUEUED, "phase": QUEUED, "percent": 0,
             "created_at": _now(), "started_at": None, "finished_at": None,
             "files": [], "batch": bool(batch), "hold_for_replacement": bool(hold_for_replacement),
-            "attempt": 1, "result": None, "error": None, "reason": None}
+            "attempt": 1, "attempts": [], "result": None, "error": None, "reason": None}
 
 
 def _stored(record: dict) -> dict:
@@ -366,6 +394,14 @@ def view(record: dict, progress: dict | None = None) -> dict:
     if record["attempt"] > 1 and phase != "complete":
         phase = "recheck"
     shown["phase"], shown["percent"] = phase, max(0, min(100, percent))
+    return shown
+
+
+def notice_view(record: dict) -> dict:
+    """给「这个人名下的导入」那个查询用的：不带导入报告和逐遍的明细，页面只画一行字。"""
+    shown = view(record)
+    shown.pop("result", None)
+    shown.pop("attempts", None)
     return shown
 
 
@@ -496,15 +532,57 @@ class ImportJobs:
                        key=lambda row: row["created_at"], reverse=True)
         return unfinished[:limit] + ended[:max(0, limit - len(unfinished))]
 
-    def retry_started(self, task_dir: Path, record: dict, progress: dict | None) -> None:
-        """写库前发现目录变了，按最新的库重算一遍：记一笔，进度停在原地不退回去。"""
+    def retry_started(self, task_dir: Path, record: dict, progress: dict | None,
+                      error: dict | None = None) -> None:
+        """写库前发现目录变了，按最新的库重算一遍：记一笔，进度停在原地不退回去。
+
+        ``error`` 是第一遍被拒时同步请求本来会回的状态码和那句话：任务目录里的记录
+        把两遍都记全（给人看的导入历史只留一行，见 :mod:`custom_backend.review_imports_api`）。
+        """
+        now = _now()
         with self._lock:
             record["attempt"] += 1
             record["phase"] = "recheck"
             if progress:
                 record["percent"] = max(record["percent"], int(progress.get("percent") or 0))
+            if record["attempts"]:
+                record["attempts"][-1].update(finished_at=now, outcome="catalogue_changed", error=error)
+            record["attempts"].append({"attempt": record["attempt"], "started_at": now,
+                                       "finished_at": None, "outcome": None, "error": None})
             copy = dict(record)
         self._save(task_dir, copy)
+
+    def note(self, job_id: str | None, phase: str, percent: int) -> None:
+        """管线报告进度（进度打点每回都叫一声）。只有后台线程里做的那一次才记：记在
+        内存里，别的任务的页面不读文件也看得到它进行到哪了。百分比只升不降。"""
+        if not job_id:
+            return
+        running = getattr(_BINDING, "job", None)
+        if running is None or running.record.get("progress_id") != job_id:
+            return
+        with self._lock:
+            record = running.record
+            if record["status"] == RUNNING:
+                record["phase"], record["percent"] = phase, max(record["percent"], int(percent))
+
+    def notices(self, user_id: str, *, since: str | None = None, limit: int = 50) -> list[dict]:
+        """这个人名下的后台导入，不分任务：排队中和进行中的；给了 ``since``（一个时刻）
+        再加上那之后做完或失败的。没做完的排前面。
+
+        只看内存里记着的那些（这个进程经手的），不读任务目录：没有导入在进行的时候
+        这个查询很轻。上一个进程留下的这里没有，打开那个任务的导入页时才看得到。
+        """
+        with self._lock:
+            mine = [notice_view(record) for record in self._jobs.values()
+                    if record.get("user_id") == user_id and (
+                        record["status"] in UNFINISHED
+                        or (since is not None and record["status"] in (DONE, FAILED)
+                            and (record.get("finished_at") or "") >= since))]
+        unfinished = sorted((row for row in mine if row["status"] in UNFINISHED),
+                            key=lambda row: row["created_at"])
+        ended = sorted((row for row in mine if row["status"] not in UNFINISHED),
+                       key=lambda row: row.get("finished_at") or "", reverse=True)
+        return unfinished[:limit] + ended[:max(0, limit - len(unfinished))]
 
     def forget_task(self, task_dir: Path) -> None:
         """任务目录挪走了：这个任务没做完的后台导入标成「已中断」，记在内存里的不要了。
@@ -583,6 +661,8 @@ class ImportJobs:
                 self._busy = max(0, self._busy - 1)
                 return
             record.update(status=RUNNING, phase="parse", percent=2, started_at=_now())
+            record["attempts"] = [{"attempt": 1, "started_at": record["started_at"],
+                                   "finished_at": None, "outcome": None, "error": None}]
             task_dir, work = Path(record["_task_dir"]), record["_work"]
             copy = dict(record)
         try:
@@ -605,6 +685,9 @@ class ImportJobs:
                 _BINDING.job = None
         finally:
             with self._lock:
+                if record["attempts"]:
+                    record["attempts"][-1].update(finished_at=record["finished_at"],
+                                                  outcome=record["status"])
                 copy = dict(record)
                 self._busy = max(0, self._busy - 1)
                 _LIVE.discard(job_id)
@@ -647,8 +730,8 @@ def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, 
                     search_run_id=None, hold_for_replacement=False) -> JSONResponse:
         """后台做法的前一半，在请求里做：检查、收下文件、排队，然后立刻回话。"""
         info = task_or_404(task_id)
-        record = new_record(info.task_id, user, progress_id=job_id, batch=batch,
-                            hold_for_replacement=hold_for_replacement)
+        record = new_record(info.task_id, user, task_name=getattr(info, "display_name", "") or info.task_id,
+                            progress_id=job_id, batch=batch, hold_for_replacement=hold_for_replacement)
         uploads = uploads_path(info.dir, record["job_id"])
         uploads.mkdir(parents=True)
         try:
@@ -660,8 +743,14 @@ def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, 
             raise
         record["files"] = [{"name": item["name"], "size": item["size"]} for item in received]
 
-        def before_retry() -> None:
-            jobs.retry_started(info.dir, record, progress_of(record["progress_id"]))
+        def before_retry(refused) -> None:
+            try:
+                status, body = error_of(app, refused, f"/api/tasks/{info.task_id}/import")
+            except Exception:  # noqa: BLE001 - 记不下第一遍的话也不能让重算做不成
+                logger.exception("could not describe the refused attempt of import %s", record["job_id"])
+                status, body = 500, {"detail": "Internal Server Error"}
+            jobs.retry_started(info.dir, record, progress_of(record["progress_id"]),
+                               error={"status": status, "body": body})
 
         jobs.start(info.dir, record, lambda running: runtime.run_stored(
             info.task_id, user, received, batch=batch, job_id=record["progress_id"], screener=screener,
@@ -672,6 +761,18 @@ def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, 
             "status_url": f"/api/tasks/{info.task_id}/import-jobs/{record['job_id']}"})
 
     app.state.start_background_import = start
+
+    @app.get("/api/import-jobs")
+    def import_job_notices(since: str | None = Query(default=None, max_length=40),
+                           user: dict = Depends(require_user)) -> dict:
+        """这个人名下的后台导入，不分任务：排队中和进行中的，加上 ``since``（一个时刻）
+        之后做完或失败的。页面在任何任务上都靠它在上方显示「某个任务正在导入」。
+
+        只看内存，不读任务目录；开关关着时什么都不回。
+        """
+        if not runtime_switches.IMPORT_IN_BACKGROUND:
+            return {"jobs": []}
+        return {"jobs": jobs.notices(str(user["user_id"]), since=since)}
 
     @app.get("/api/tasks/{task_id}/import-jobs")
     def import_jobs(task_id: str, limit: int = Query(20, ge=1, le=100),

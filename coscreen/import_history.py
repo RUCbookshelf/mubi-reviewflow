@@ -99,6 +99,18 @@ def delete_import(
             "DELETE FROM imports WHERE import_id=?", (import_id,)).rowcount > 0
 
 
+def has_import(
+    path: str | Path, *, task_id: str, screener: str, import_id: str,
+) -> bool:
+    """这一行导入历史还在不在。后台导入重算一遍时接着用原来那一行（历史里只留
+    一行），动笔之前先问这一句；不在就照常另起一行。"""
+    with closing(_connect(path)) as conn:
+        return conn.execute(
+            "SELECT 1 FROM imports WHERE import_id=? AND task_id=? AND screener=?",
+            (import_id, task_id, screener),
+        ).fetchone() is not None
+
+
 def _prune_imports(conn: sqlite3.Connection, task_id: str, screener: str) -> int:
     """按保留策略裁剪该作用域最旧的导入行（级联删除原件），返回删除条数。
 
