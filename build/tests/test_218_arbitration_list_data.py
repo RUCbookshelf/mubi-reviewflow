@@ -13,7 +13,9 @@ otherwise:
 6. team progress counts the decisions that are not in effect yet and keeps
    every other number;
 7. with the switch off the answers are what they were: the same request is made
-   under both settings and compared.
+   under both settings and compared;
+8. an archive made while the switch was off gets the list data at its next
+   opening and stays the same archive.
 
 Set RF_ARBITRATION_CAPTURE_DIR to write the raw answers of test_00 to files, so
 that two versions of the server can be compared byte for byte.
@@ -877,6 +879,54 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertEqual(off.status_code, 409, off.text[:300])
         self.assertEqual(off.content, dumps({"detail": PAUSE_TEXT}))
         self.assertEqual(on["message"], PAUSE_TEXT)
+
+    # ------------------------------------------------------------------
+    # 10. an archive from before the list data
+    # ------------------------------------------------------------------
+
+    def test_10_an_archive_from_before_the_list_data_gets_it_at_the_next_opening(self):
+        """A session archived while the switch was off holds no authors and types yet."""
+        label = "oldarchive"
+        self._conflict_team(label, ["O01", "O02", "O03"])
+        with self._switch(False):
+            self._open(label)
+            for key in ("O01", "O02", "O03"):
+                self._decide(label, key, "include")
+            self._finish(label)
+            before = self._open(label).json()
+        self.assertEqual(before["status"], "completed")
+        self.assertNotIn("authors", before["items"][0])
+
+        def stored():
+            with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
+                records = conn.execute("SELECT COUNT(*) FROM screening_arbitrations").fetchone()[0]
+                decisions = conn.execute(
+                    "SELECT zotero_key, decision, reason, decided_at FROM arbitration_decision"
+                    " ORDER BY zotero_key").fetchall()
+            return records, decisions
+
+        records_before = stored()
+
+        # The archive is still an archive: the same record, the same decisions, the same
+        # time; only the list data was added.
+        reopened = self._open(label).json()
+        self.assertEqual(reopened["status"], "completed")
+        self.assertEqual(reopened["snapshot_id"], before["snapshot_id"])
+        self.assertEqual(reopened["updated_at"], before["updated_at"])
+        self.assertEqual(stored(), records_before)
+        for item, old in zip(reopened["items"], before["items"]):
+            self.assertEqual({key: value for key, value in item.items()
+                              if key not in NEW_ITEM_FIELDS}, old)
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
+            self.assertEqual(item["decision"], "include")
+            self.assertTrue(item["decided_at"])
+
+        # After that the archive opens the short way again, as it did before.
+        with mock.patch.object(self.session_mod, "_load_article_metadata",
+                               side_effect=AssertionError("the archive was opened in full again")):
+            again = self._open(label).json()
+        self.assertEqual(again["items"], reopened["items"])
 
 
 if __name__ == "__main__":  # pragma: no cover
