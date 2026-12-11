@@ -880,9 +880,10 @@ def article_tag_export_layout(
     返回 ``{"columns": [0/1 列名…], "cells": {文献键: {列名: 0|1}},
     "summary_column": "标签", "summary": {文献键: 合并写法}}``：
 
-    - 没停用的标签每个一列（哪怕一篇都没打过，整列是 0）；停用的标签本人还有
-      文献带着的也保留一列，一个标记都没有的停用标签不出列。顺序：组按任务里
-      的排序，组里按标签的排序。
+    - 还在用的标签（自己和所在的组都没停用）每个一列（哪怕一篇都没打过，整列
+      是 0）；停用的标签（标签自己停用，或所在的组停用——打标签那道门对这两种
+      都拒，事实上都不能再新打）只要本人还有文献带着就保留一列，一个标记都没
+      有的停用标签不出列。顺序：组按任务里的排序，组里按标签的排序。
     - 列名是 ``标签_<组的导出名>_<标签的显示名>``：导出名全任务不重复、标签名
       组内不重复，拼起来整份文件不会重名，也碰不到既有的列。
     - 最后一列（列名 ``标签``）是给人看的合并写法：这篇文献的标签按
@@ -901,7 +902,7 @@ def article_tag_export_layout(
     marked = read_marked_tag_ids(screener_db)
     kept = [(f"{TAG_EXPORT_COLUMN_PREFIX}{group['export_name']}_{tag['name']}", group, tag)
             for group in groups for tag in group["tags"]
-            if tag["active"] or tag["tag_id"] in marked]
+            if (tag["active"] and group["active"]) or tag["tag_id"] in marked]
     cells: dict[str, dict[str, int]] = {}
     summary: dict[str, str] = {}
     for key in keys:
