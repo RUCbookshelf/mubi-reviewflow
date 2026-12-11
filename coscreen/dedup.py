@@ -63,6 +63,13 @@ from coscreen.normalize import (
 #: 每次交给 RapidFuzz 的标题查询分块行数；分块限制临时矩阵内存，不限制总量。
 FUZZY_CHUNK_SIZE = 64
 
+#: 共用的一份比较（TitleComparisons._compare）每一行块最多交给 RapidFuzz 多少列。只按行分块时
+#: 一块是 64 行 × 全部列，分数矩阵和它的非零下标随清单的长短涨（同模板成片时最明显：10 万条
+#: 约 24 MB + 98 MB，复核实测整个进程峰值 393 MB）。再按列分块，一块最多 64 × 4096：分数约 1 MB、
+#: 下标约 4 MB（10 万条同模板时实测整个进程峰值 216 MB，旧法 155 MB）。比出来的相似对和不分列时
+#: 逐对相同，比较的总对数不变。
+FUZZY_COLUMN_CHUNK = 4096
+
 #: 模糊候选对总量上限（复审 #4/#10：n 条同模板标题曾产生 n(n-1)/2 条
 #: DuplicatePair 全量驻留内存，n=2000 实测 1,999,000 对/386MB，n=10000
 #: 外推约 5 千万对/数 GB 可 OOM）。候选边经并查集生成树去重后至多 n-1 条，
@@ -74,9 +81,10 @@ FUZZY_PAIR_LIMIT = 50000
 #: 各取各的，所以单设一道上限。标题成片同模板时相似对按平方涨：5000 条同模板约 1250 万对，
 #: 不设上限时全记下来峰值 2.7 GB（旧法 44 MB）。按现在的记法（每个位置一个集合）记到
 #: 50 万对，5000 条同模板时整个进程的峰值约 110 MB（实测，每个数字一个独立进程）。库更大时
-#: 峰值还跟着清单的长短涨：一块比较（64 行 × 全部列）的分数矩阵和它的非零下标不归这道上限管，
-#: 10 万条同模板时约 390 MB（复核实测，旧法 148 MB）。到了上限这份共用的就作废，这一遍照原来
-#: 那样自己比：结果相同，耗时和旧法相当。
+#: 一块比较的分数矩阵和它的非零下标另算，不归这道上限管，但按列分块之后有它自己的上限
+#: （FUZZY_COLUMN_CHUNK）：10 万条同模板时整个进程的峰值约 216 MB（旧法 155 MB），比旧法多的是
+#: 作废之前已经记进邻接表的那几十万对。到了上限这份共用的就作废，这一遍照原来那样自己比：
+#: 结果相同，耗时和旧法相当。
 FUZZY_SHARED_PAIR_LIMIT = 500_000
 
 #: DuplicatePair.method 的合法取值
@@ -563,38 +571,43 @@ class TitleComparisons:
 
     def _compare(self, rows: list[int], columns: list[int] | None, step: Callable[[], None]) -> bool:
         """``rows`` 的每一行对 ``columns`` 的每一列；``columns`` 是 None 时列就是行自己，
-        只看排在每一行后面的（分块和 find_duplicates 自己比时一样）。
+        只看排在每一行后面的（分块和 find_duplicates 自己比时一样）。行按 FUZZY_CHUNK_SIZE、列再按
+        FUZZY_COLUMN_CHUNK 分块：一块的分数矩阵和它的非零下标不随清单的长短涨，比出来的相似对和
+        不分列时逐对相同（比较的总对数也不变）。
 
-        回 False：这一块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。写之前先数，所以邻接表
-        不会超；一块都没写，调用方接着作废这份比较。
+        回 False：这一块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。写之前先数，所以邻接表不会超；
+        这一行块里前面几列块已经写进去的，由调用方作废这份比较时一起清掉。
         """
         near = self._near
         row_titles = [self._title_of(position) for position in rows]
         column_titles = row_titles if columns is None else [self._title_of(position) for position in columns]
         for start in range(0, len(rows), FUZZY_CHUNK_SIZE):
             end = start + FUZZY_CHUNK_SIZE
-            scores = process.cdist(
-                row_titles[start:end],
-                column_titles if columns is not None else row_titles[start:],
-                scorer=fuzz.token_set_ratio,
-                score_cutoff=config.FUZZY_TITLE_THRESHOLD,
-                workers=-1,
-            )
-            hit_rows, hit_columns = scores.nonzero()
-            if columns is None:
-                ahead = hit_columns > hit_rows
-                hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
-            if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
-                return False
-            self._pairs += len(hit_rows)
-            for local_i, local_j in zip(hit_rows.tolist(), hit_columns.tolist()):
-                mine = near[rows[start + local_i]]
+            block = row_titles[start:] if columns is None else column_titles
+            for left in range(0, len(block), FUZZY_COLUMN_CHUNK):
+                scores = process.cdist(
+                    row_titles[start:end],
+                    block[left:left + FUZZY_COLUMN_CHUNK],
+                    scorer=fuzz.token_set_ratio,
+                    score_cutoff=config.FUZZY_TITLE_THRESHOLD,
+                    workers=-1,
+                )
+                hit_rows, hit_columns = scores.nonzero()
+                hit_columns += left  # 回到这一块列里的下标（从 start 起）
                 if columns is None:
-                    other = rows[start + local_j]
-                else:
-                    other = columns[local_j]
-                mine.add(other)
-                near[other].add(rows[start + local_i])
+                    ahead = hit_columns > hit_rows
+                    hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
+                if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
+                    return False
+                self._pairs += len(hit_rows)
+                for local_i, local_j in zip(hit_rows.tolist(), hit_columns.tolist()):
+                    mine = near[rows[start + local_i]]
+                    if columns is None:
+                        other = rows[start + local_j]
+                    else:
+                        other = columns[local_j]
+                    mine.add(other)
+                    near[other].add(rows[start + local_i])
             step()
         return True
 
