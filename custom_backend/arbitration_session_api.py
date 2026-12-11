@@ -41,7 +41,12 @@ from coscreen.screening_arbitration import (
     decision_arbitration_rows,
 )
 from custom_backend import task_writes
-from custom_backend.team_source_lifecycle import DEFAULT_SETTLED_RULE, settled_rule_of
+from custom_backend.team_source_lifecycle import (
+    DEFAULT_SETTLED_RULE,
+    settled_rule_of,
+    with_void_evidence,
+    write_settling_record,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1227,6 +1232,7 @@ def run_team_arbitration_finish(
 
                 # 工件 3：F1 adjudicated seal（每键一枚；sealed_at=attested_at）。
                 sealed_summary = []
+                voided_summary: list = []
                 for key in finish_keys:
                     payload_seal = _adjudicated_seal_payload(
                         inputs=inputs, stage=stage, key=key,
@@ -1238,8 +1244,16 @@ def run_team_arbitration_finish(
                         request_sha256=request_sha256,
                         opinion_rows=snapshot["votes"][stage + ":" + key],
                         arbitrator_user_id=user_id)
-                    record = append_seal_on(inputs.target_conn, payload_seal,
-                                            origin="collab")
+                    # 公共柜里这张文献要是只有一张按当前档位不够数的意见一致记录，
+                    # 它挡着裁决记录：作废它，裁决记录顶上（证据进回执）。挡着的
+                    # 是够数的记录或另一张裁决记录时照旧冲突，不在这里处理。
+                    record, voided_here = write_settling_record(
+                        inputs.target_conn, payload_seal, origin="collab",
+                        rule=settled_rule_of(inputs.ctx.info), actor_uid=user_id)
+                    if record is None:
+                        record = append_seal_on(inputs.target_conn, payload_seal,
+                                                origin="collab")
+                    voided_summary.extend(voided_here)
                     sealed_summary.append({
                         "kind": "adjudicated", "trigger": "arbitration",
                         "stage": stage, "item_key": key,
@@ -1279,8 +1293,9 @@ def run_team_arbitration_finish(
                         "writer": result_payload_body,
                         "seals": sealed_summary,
                     },
-                    "internal_evidence": {
+                    "internal_evidence": with_void_evidence({
                         "target_kind": "collab", "idempotent": False},
+                        voided_summary),
                     "recorded_at": _utc_now_iso(),
                     "source_registration_id": None, "source_generation": None,
                 })

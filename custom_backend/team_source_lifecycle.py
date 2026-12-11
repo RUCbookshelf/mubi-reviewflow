@@ -594,6 +594,7 @@ from coscreen.team_terminal_facts import (  # noqa: E402
     list_seals_on,
     read_seal_on,
     sha256 as seal_sha256,
+    supersede_seal_on,
 )
 from coscreen.team_terminal_registry import (  # noqa: E402
     active_source_on,
@@ -733,6 +734,88 @@ def adjudication_supersedes(final_record: Mapping, other_record: Mapping) -> boo
 
     return (kind_of(final_record) == "adjudicated"
             and kind_of(other_record) == "unanimous")
+
+
+def is_under_count_agreement(record, rule: str) -> bool:
+    """这张记录是不是「按 ``rule`` 这一档不够数的意见一致记录」。
+
+    是的话，要给同一条文献写新记录时它挡路：把它作废、让新记录顶替
+    （见 :func:`write_settling_record`）。裁决记录永远够数。这一项只属于服务器
+    模式的团队任务：桌面模式下、开关 ``SETTLED_RULE_SETTING`` 关着时都不作废
+    任何记录，和上一步一样。
+    """
+    if not runtime_switches.SETTLED_RULE_SETTING or os.environ.get("REVIEWFLOW_MODE") != "server":
+        return False
+    payload = record.get("payload") if isinstance(record, Mapping) else None
+    return (isinstance(payload, Mapping)
+            and payload.get("kind") == "unanimous"
+            and not seal_settles(record, rule))
+
+
+def void_evidence(old, *, replaced_by, rule: str, actor_uid) -> dict:
+    """一张被作废的记录留在回执里的证据：它自己的全文，加上谁、什么时候、
+    因为哪一张新记录、按哪一档把它作废的。"""
+    payload = old["payload"]
+    return {
+        "seal_id": old["seal_id"],
+        "kind": "unanimous",
+        "trigger": payload.get("trigger"),
+        "stage": payload["stage"],
+        "item_key": payload["item_key"],
+        "final_decision": payload.get("final_decision"),
+        "required_uids": list(payload.get("required_uids") or []),
+        "sealed_at": old["sealed_at"],
+        "origin": old["origin"],
+        "content_sha256": old["content_sha256"],
+        "payload_sha256": old["payload_sha256"],
+        "payload": payload,
+        "replaced_by": replaced_by["seal_id"],
+        "replaced_by_kind": replaced_by["payload"]["kind"],
+        "rule": rule,
+        "actor_user_id": actor_uid,
+        "voided_at": _utc_now(),
+    }
+
+
+def write_settling_record(conn, payload, *, origin: str, rule: str,
+                          actor_uid) -> tuple[dict | None, list[dict]]:
+    """往 ``conn`` 这间库写一张完成记录，返回 ``(新记录, 作废证据)``。
+
+    同一条文献同一阶段在这间库里已经有一张按 ``rule`` 不够数的意见一致记录
+    （② 下的一人记录；③ 下的任何一致记录）时，这张旧记录挡着新记录：把它作废
+    ——新记录顶替它的位置，旧记录全文进证据（:func:`void_evidence`）。作废只在
+    这种时候发生。
+
+    别的情形照 :func:`append_seal_on`：没有记录就写；内容一样原样返回。挡着的是
+    够数的记录或者裁决记录时什么也不写，返回 ``(None, [])``——两份都够数但互相矛盾
+    的记录不在这里处理，调用方照原来的办法对待（跳过，或者让它冲突）。
+    """
+    stage = payload["stage"]
+    key = payload["item_key"]
+    instance = payload["task"]["task_instance_id"]
+    blocker = None
+    try:
+        stored = read_seal_on(conn, task_instance_id=instance, stage=stage, item_key=key)
+    except TerminalFactsUnavailable:
+        stored = None
+    if stored is not None:
+        if not is_under_count_agreement(stored, rule):
+            return None, []
+        blocker = stored
+    if blocker is None:
+        return append_seal_on(conn, payload, origin=origin), []
+    old = supersede_seal_on(conn, blocker["seal_id"], payload, origin=origin)
+    record = read_seal_on(conn, task_instance_id=instance, stage=stage, item_key=key)
+    assert record is not None  # supersede_seal_on 刚核对过读回的内容
+    return record, [void_evidence(old, replaced_by=record, rule=rule, actor_uid=actor_uid)]
+
+
+def with_void_evidence(evidence: dict, voided: list) -> dict:
+    """作废证据并进回执的 ``internal_evidence``。没有作废时原样返回：没有作废的
+    回执和以前一个样。"""
+    if voided:
+        evidence["voided_seals"] = [dict(item) for item in voided]
+    return evidence
 
 
 def _utc_now() -> str:
@@ -934,7 +1017,8 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
                             roster_revision, observer_uid: int,
                             request_id: str, request_sha256: str,
                             trigger: str, sealed: list,
-                            known: frozenset = frozenset()) -> bool:
+                            known: frozenset = frozenset(),
+                            voided: list | None = None) -> bool:
     """为一个 (stage,key) 追加当前一致观察 seal（roster_revision 由调用方给）。
 
     已有持久 seal（完成见证）→ 跳过（完成阶段保留当时名单/意见/结论——
@@ -943,8 +1027,11 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
     ``known`` 是调用方先查出来的「已经有完成记录的 (阶段, 文献)」——公共柜里或者
     清单上哪间个人库里。完成记录写在投最后一票那个人的个人库里，只看公共柜会看漏，
     再写一张不同的，这条文献就成了「记录打架」。按这个任务当前的档位算。
+    公共柜里那张是按当前档位不够数的意见一致记录时，它挡着这张新的：作废它、新的
+    顶上，证据追加到 ``voided``（没有就不作废，见 :func:`write_settling_record`）。
     """
-    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+    rule = settled_rule_of(inputs.ctx.info)
+    if not agreement_settles(required_uids, rule):
         # 这一档下意见一致不算把这条文献定下来（② 只有一个人、③ 任何一致）：后来的应筛人还要筛它
         return False
     if (stage, key) in known:
@@ -959,7 +1046,7 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
             stage=stage, item_key=key)
     except TerminalFactsUnavailable:
         persisted = None
-    if persisted is not None:
+    if persisted is not None and not is_under_count_agreement(persisted, rule):
         return False
     usernames = _usernames(inputs)
     opinions = {}
@@ -1017,11 +1104,16 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
             for uid in sorted(bindings)
         ],
     }
-    record = append_seal_on(inputs.target_conn, payload, origin="collab")
+    record, voided_here = write_settling_record(
+        inputs.target_conn, payload, origin="collab", rule=rule, actor_uid=observer_uid)
+    if record is None:
+        return False  # 挡着的是够数的记录：不写第二张
     sealed.append({
         "kind": "unanimous", "trigger": trigger, "stage": stage,
         "item_key": key, "seal_id": record["seal_id"],
     })
+    if voided is not None:
+        voided.extend(voided_here)
     return True
 
 
@@ -1838,6 +1930,7 @@ def run_team_management(
                 candidate_keys = _candidate_keys(inputs, old_required, usernames)
 
                 sealed: list = []
+                voided: list = []
                 archive_evidence = None
                 retirement_audit: dict | None = None
                 retire_registration = None
@@ -1870,7 +1963,7 @@ def run_team_management(
                             observer_uid=owner_id, request_id=request_id,
                             request_sha256=request_sha256,
                             trigger="current_observation", sealed=sealed,
-                            known=settled)
+                            known=settled, voided=voided)
 
                 # 5. 四 borrowed writer（P01 四 API；conn=collab 屏障连接）
                 store = str(inputs.ctx.collaboration_db)
@@ -1945,7 +2038,7 @@ def run_team_management(
                                 observer_uid=owner_id, request_id=request_id,
                                 request_sha256=request_sha256,
                                 trigger="current_observation", sealed=sealed,
-                                known=settled)
+                                known=settled, voided=voided)
 
                 # 8. 管理 receipt（collab 原产；绑定对 None＝已知现状，P22 义务）
                 result_view = {
@@ -1974,14 +2067,14 @@ def run_team_management(
                     "request_id": request_id,
                     "request_sha256": request_sha256,
                     "result": result_view,
-                    "internal_evidence": {
+                    "internal_evidence": with_void_evidence({
                         "target_kind": "collab",
                         "idempotent": False,
                         "previous_roster_revision": previous_revision,
                         "new_roster_revision": new_revision,
                         "candidate_keys": list(candidate_keys),
                         "archive_evidence": archive_evidence,
-                    },
+                    }, voided),
                     "recorded_at": _utc_now(),
                     "source_registration_id": None,
                     "source_generation": None,
@@ -2568,6 +2661,7 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
             candidate_keys = _candidate_keys(inputs, required_uids, usernames)
             rule = settled_rule_of(info)
             sealed: list = []
+            voided: list = []
             if not rule_is_stricter(previous_rule, rule):
                 settled = _settled_targets(inputs, candidate_keys)
                 for key in candidate_keys:
@@ -2579,7 +2673,7 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
                             observer_uid=owner_id, request_id=request_id,
                             request_sha256=request_sha256,
                             trigger="current_observation", sealed=sealed,
-                            known=settled)
+                            known=settled, voided=voided)
             receipt = append_receipt_on(inputs.target_conn, {
                 "schema": "team_flow_receipt.v1",
                 "task_instance_id": instance,
@@ -2595,7 +2689,8 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
                     "stricter": rule_is_stricter(previous_rule, rule),
                     "seals": [dict(item) for item in sealed],
                 },
-                "internal_evidence": {"target_kind": "collab", "change": "settled_rule"},
+                "internal_evidence": with_void_evidence(
+                    {"target_kind": "collab", "change": "settled_rule"}, voided),
                 "recorded_at": _utc_now(),
                 "source_registration_id": None,
                 "source_generation": None,

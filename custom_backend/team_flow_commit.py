@@ -66,7 +66,6 @@ from coscreen.team_flow_types import TeamOperation, normalize_item_keys
 from coscreen.team_terminal_facts import (
     OBSERVATION_PAYLOAD_SCHEMA,
     TerminalFactsUnavailable,
-    append_seal_on,
     read_seal_on,
     sha256 as seal_sha256,
 )
@@ -76,7 +75,13 @@ from custom_backend.team_screening_write import (
     TeamWriteInputs,
     retained_team_write_inputs,
 )
-from custom_backend.team_source_lifecycle import agreement_settles, settled_rule_of
+from custom_backend.team_source_lifecycle import (
+    agreement_settles,
+    is_under_count_agreement,
+    settled_rule_of,
+    with_void_evidence,
+    write_settling_record,
+)
 from custom_backend.team_write_checks import (
     require_team_write,
     team_operation_target,
@@ -322,14 +327,15 @@ def _source_bindings(
 
 def _append_last_vote_seals(
     inputs: TeamWriteInputs, *, operation: TeamOperation, keys: tuple[str, ...],
-    request_id: str, request_sha256: str,
-    sealed: list[dict[str, Any]],
+    request_id: str, request_sha256: str, actor_uid: int,
+    sealed: list[dict[str, Any]], voided: list | None = None,
 ) -> None:
     if operation.name not in _STAGE_SEAL_OPERATIONS:
         return
     ledger_stage = _STAGE_TO_LEDGER[operation.stage]
     roster, required_uids = _roster_and_required(inputs)
-    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+    rule = settled_rule_of(inputs.ctx.info)
+    if not agreement_settles(required_uids, rule):
         # 按这个任务当前的档位，意见一致不算把这条文献定下来：不写完成记录
         return
     binding = inputs.plan.binding
@@ -345,12 +351,14 @@ def _append_last_vote_seals(
         final_decision = next(iter(decisions))
         if final_decision not in ("include", "exclude"):
             continue
-        if read_seal_on(
-                inputs.target_conn, task_instance_id=binding.task_instance_id,
-                stage=ledger_stage, item_key=key) is not None:
-            # 投票人自己的库里，这条文献这一阶段已经有一份完成记录：多半是旧数据里
-            # 「一个人的一致」的那种（它现在不算数，所以这条文献还会被再投）。一间库
-            # 里一条文献只能有一份记录，再写一张不同的会让这次投票失败；所以不写。
+        existing = read_seal_on(
+            inputs.target_conn, task_instance_id=binding.task_instance_id,
+            stage=ledger_stage, item_key=key)
+        if existing is not None and not is_under_count_agreement(existing, rule):
+            # 投票人自己的库里，这条文献这一阶段已经有一份够数的完成记录（或者是
+            # 裁决记录）。一间库里一条文献只能有一份记录，再写一张不同的会让这次
+            # 投票失败；所以不写。不够数的旧记录（多半是旧数据里「一个人的一致」
+            # 的那种）不算挡路：下面写新记录时把它作废。
             logger.info(
                 "completion record not written: the voter's library already holds "
                 "one for this record: task=%s stage=%s key=%s",
@@ -377,19 +385,24 @@ def _append_last_vote_seals(
             },
             "sealed_at": _utc_now(),
         }
-        record = append_seal_on(
-            inputs.target_conn, payload, origin=_seal_origin(inputs))
+        record, voided_here = write_settling_record(
+            inputs.target_conn, payload, origin=_seal_origin(inputs), rule=rule,
+            actor_uid=actor_uid)
+        if record is None:
+            continue
         sealed.append({
             "kind": "unanimous", "trigger": "last_vote",
             "stage": ledger_stage, "item_key": key,
             "seal_id": record["seal_id"],
         })
+        if voided is not None:
+            voided.extend(voided_here)
 
 
 def _append_upstream_observation(
     inputs: TeamWriteInputs, *, operation: TeamOperation, keys: tuple[str, ...],
     request_id: str, request_sha256: str, actor_uid: int,
-    sealed: list[dict[str, Any]],
+    sealed: list[dict[str, Any]], voided: list | None = None,
 ) -> None:
     upstream = _UPSTREAM_BY_STAGE.get(operation.stage)
     if upstream is None or operation.name not in _STAGE_SEAL_OPERATIONS | {
@@ -415,14 +428,15 @@ def _append_upstream_observation(
                 stage=ledger_stage, item_key=key)
         except TerminalFactsUnavailable:
             persisted = None  # 目标库未装 F1 表＝无持久 seal 事实（观察仍可构造）
-        if persisted is not None:
-            continue  # 上游已有持久完成见证：观察不必要
+        if persisted is not None and not is_under_count_agreement(
+                persisted, settled_rule_of(inputs.ctx.info)):
+            continue  # 上游已有持久完成见证：观察不必要（不够数的旧记录不算见证，写新记录时作废）
         if _append_one_observation(
                 inputs, binding=binding, instance=instance,
                 ledger_stage=ledger_stage, key=key, keys=keys,
                 operation=operation, actor_uid=actor_uid,
                 request_id=request_id, request_sha256=request_sha256,
-                origin=origin, sealed=sealed):
+                origin=origin, sealed=sealed, voided=voided):
             return  # 一批一条 host seal（host_item_keys 覆盖整批），不逐键重复
 
 
@@ -430,10 +444,11 @@ def _append_one_observation(
     inputs: TeamWriteInputs, *, binding: Any, instance: str, ledger_stage: str,
     key: str, keys: tuple[str, ...], operation: TeamOperation,
     actor_uid: int, request_id: str, request_sha256: str,
-    origin: str, sealed: list[dict[str, Any]],
+    origin: str, sealed: list[dict[str, Any]], voided: list | None = None,
 ) -> bool:
     roster, required_uids = _roster_and_required(inputs)
-    if not agreement_settles(required_uids, settled_rule_of(inputs.ctx.info)):
+    rule = settled_rule_of(inputs.ctx.info)
+    if not agreement_settles(required_uids, rule):
         # 按这个任务当前的档位，意见一致不算把这条文献定下来：不写完成记录
         return False
     opinions, _unconfirmable = _fresh_opinions(
@@ -488,12 +503,17 @@ def _append_one_observation(
             for uid in sorted(bindings)
         ],
     }
-    record = append_seal_on(inputs.target_conn, payload, origin=origin)
+    record, voided_here = write_settling_record(
+        inputs.target_conn, payload, origin=origin, rule=rule, actor_uid=actor_uid)
+    if record is None:
+        return False  # 挡着的是够数的记录：不写第二张
     sealed.append({
         "kind": "unanimous", "trigger": "current_observation",
         "stage": ledger_stage, "item_key": key,
         "seal_id": record["seal_id"],
     })
+    if voided is not None:
+        voided.extend(voided_here)
     return True
 
 
@@ -564,11 +584,12 @@ def run_team_mutation(
                 require_team_write(inputs, operation=operation, item_keys=keys)
 
                 sealed: list[dict[str, Any]] = []
+                voided: list[dict[str, Any]] = []
                 # 3. 必要上游观察 append
                 _append_upstream_observation(
                     inputs, operation=operation, keys=keys,
                     request_id=request_id, request_sha256=request_sha256,
-                    actor_uid=user_id, sealed=sealed)
+                    actor_uid=user_id, sealed=sealed, voided=voided)
                 # 4. borrowed writer（P10 写窗＝唯一业务写通道）
                 writer_result = writer(inputs)
                 if not isinstance(writer_result, Mapping):
@@ -579,7 +600,7 @@ def run_team_mutation(
                 _append_last_vote_seals(
                     inputs, operation=operation, keys=keys,
                     request_id=request_id, request_sha256=request_sha256,
-                    sealed=sealed)
+                    actor_uid=user_id, sealed=sealed, voided=voided)
                 # 6. 原 trace（可选；失败＝同目标回滚）
                 if trace is not None:
                     trace(inputs, writer_result)
@@ -598,10 +619,10 @@ def run_team_mutation(
                         "writer": dict(writer_result),
                         "seals": [dict(item) for item in sealed],
                     },
-                    "internal_evidence": {
+                    "internal_evidence": with_void_evidence({
                         "target_kind": target_kind,
                         "idempotent": False,
-                    },
+                    }, voided),
                     "recorded_at": _utc_now(),
                     "source_registration_id": None,
                     "source_generation": None,

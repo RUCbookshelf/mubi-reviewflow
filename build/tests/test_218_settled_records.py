@@ -740,7 +740,10 @@ class SettledRecordsTests(unittest.TestCase):
         self.assertTrue(self.arbitration_session(self.b, task_id, "stage2")[key]["ready"])
 
     @needs_two_voters
+    @mock.patch.object(runtime_switches, "SETTLED_RULE_SETTING", False)
     def test_an_old_one_person_record_in_the_common_store_is_not_mistaken_for_an_adjudicated_one(self):
+        # 「三档设置」那一步起，这个开关开着的时候，裁决生效会让公共柜里这张旧记录作废、
+        # 不再 409（build/tests/test_218_settled_rule.py 里钉）；这里钉的是开关关着时的老做法。
         task_id = self.new_task("common-store")
         self.assertEqual(self.open(self.owner, task_id).status_code, 200)
         self.invite(task_id, self.b, owner_business="reconciler")     # b 一个人筛，负责人是裁决员

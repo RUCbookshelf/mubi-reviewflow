@@ -10,7 +10,8 @@ an existing database file for the one explicit ``prepare`` step.
 Scope (authoritative: ``terminal-f1-storage-brief-20261116.md``):
 
 * the storage entry points -- ``prepare_team_terminal_facts``, ``append_seal_on``,
-  ``read_seal_on``, ``list_seals_on``, ``archive_seals_on`` -- plus
+  ``supersede_seal_on``, ``read_seal_on``, ``list_seals_on``,
+  ``archive_seals_on`` -- plus
   ``read_seals_on``, the by-stage form of ``read_seal_on`` for callers that
   need many keys of one connection;
 * borrowed ``*_on`` functions never open/close connections, never start or end
@@ -41,6 +42,7 @@ from typing import Any, Literal
 __all__ = [
     "prepare_team_terminal_facts",
     "append_seal_on",
+    "supersede_seal_on",
     "read_seal_on",
     "read_seals_on",
     "list_seals_on",
@@ -1532,6 +1534,106 @@ def append_seal_on(conn: sqlite3.Connection, payload: Any, *,
             "unreadable",
             "terminal facts insert read-back does not match the written seal")
     return stored
+
+
+def supersede_seal_on(conn: sqlite3.Connection, seal_id: str, payload: Any, *,
+                      origin: Literal["actor", "collab"]) -> dict[str, Any]:
+    """Replace the record stored under ``seal_id`` by a new record for the same reference.
+
+    This is the one way a record leaves the table.  A team whose current rule no
+    longer counts a stored agreement record (one screener where two are needed, or
+    any agreement record where only adjudication counts) writes the record that
+    does count for the same reference and stage.  One library holds one record per
+    reference and stage, so the old one gives way.  The old record is returned in
+    full; nothing here remembers it, the caller keeps it as evidence.
+
+    - ``seal_id`` must name a stored ``unanimous`` record.  An adjudicated record
+      is final and never gives way;
+    - the new payload must be valid for ``origin`` and name the same reference and
+      stage as the old record, with different content;
+    - the append-only triggers are left as they are and still refuse plain UPDATE
+      and DELETE.  SQLite's REPLACE takes out the row that owns the unique key
+      without running the delete trigger; a connection with recursive triggers
+      turned on runs it, the statement is aborted and ``TerminalFactsConflict``
+      is raised, leaving the table as it was.
+    """
+    _require_on_conn(conn, api="supersede_seal_on")
+    _require_prepared(conn)
+    if origin not in (ORIGIN_ACTOR, ORIGIN_COLLAB):
+        raise TerminalFactsPayloadInvalid(
+            "origin must be 'actor' or 'collab'")
+    normalized = _validate_payload(payload)
+    _enforce_origin(origin, normalized)
+    seal_id = _hash(seal_id, "seal_id")
+
+    old_row = _select_by_seal_id(conn, seal_id)
+    if old_row is None:
+        raise TerminalFactsPayloadInvalid(
+            f"no terminal seal is stored under seal_id {seal_id}")
+    old = _record_from_row(old_row)
+    if old["payload"]["kind"] != "unanimous":
+        raise TerminalFactsPayloadInvalid(
+            "only an agreement record can be superseded")
+
+    task_instance_id = normalized["task"]["task_instance_id"]
+    stage = normalized["stage"]
+    item_key = normalized["item_key"]
+    old_payload = old["payload"]
+    if (task_instance_id, stage, item_key) != (
+            old_payload["task"]["task_instance_id"],
+            old_payload["stage"], old_payload["item_key"]):
+        raise TerminalFactsPayloadInvalid(
+            "the new record must be for the same reference and stage")
+    content_sha256 = _content_sha256(normalized)
+    new_seal_id = _seal_id(task_instance_id, stage, item_key, content_sha256)
+    if new_seal_id == old["seal_id"]:
+        raise TerminalFactsPayloadInvalid(
+            "the new record has the same content as the old one")
+    key = (task_instance_id, stage, item_key)
+    if _select_by_seal_id(conn, new_seal_id) is not None:
+        raise TerminalFactsUnavailable(
+            "corrupt", "seal_id is already stored under a different semantic key")
+    key_row = _select_by_key(conn, key)
+    if key_row is None or key_row["seal_id"] != seal_id:
+        raise TerminalFactsPayloadInvalid(
+            "seal_id is not the record stored for this reference and stage")
+
+    payload_json = canonical_json(normalized)
+    payload_sha256 = _sha256_text(payload_json)
+    try:
+        _execute_write(
+            conn,
+            "INSERT OR REPLACE INTO main." + TABLE + " ("
+            "seal_id,task_instance_id,stage,item_key,kind,final_decision,"
+            "content_sha256,payload_sha256,sealed_at,archived_at,origin,payload_json"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_seal_id, task_instance_id, stage, item_key, normalized["kind"],
+             normalized["final_decision"], content_sha256, payload_sha256,
+             normalized["sealed_at"], None, origin, payload_json),
+            api="terminal facts supersede",
+        )
+    except sqlite3.IntegrityError as exc:
+        raise TerminalFactsConflict(
+            "the stored terminal seal could not be replaced on this connection") from exc
+
+    if _select_by_seal_id(conn, seal_id) is not None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts supersede left the old record in place")
+    stored_row = _select_by_key(conn, key)
+    if stored_row is None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts supersede did not persist a readable row")
+    stored = _record_from_row(stored_row)
+    expected = _build_record(
+        normalized, seal_id=new_seal_id, content_sha256=content_sha256,
+        payload_sha256=payload_sha256, origin=origin, archived_at=None)
+    if stored != expected:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts supersede read-back does not match the written seal")
+    return old
 
 
 def read_seal_on(conn: sqlite3.Connection, *, task_instance_id: str,
