@@ -358,6 +358,11 @@ REGISTERED_WAIVER_ROUTES = {
      "/api/tasks/{task_id}/collaboration/repair/seal-conflict"):
         "repair_seal_conflict=R6 seal 冲突修复：只作用于既有 collab store"
         "（读 seal/归档/append receipt），不能对不存在的库运行，无准备触发。",
+    ("custom_backend/team_source_reregister.py", "POST",
+     "/api/tasks/{task_id}/collaboration/repair/source-reregister"):
+        "source_reregister_confirm=库文件换过以后负责人确认重新登记：只改既有 collab"
+        " store（来源清单一行退场、一行登记、append receipt），不对任何库做建表准备，"
+        "无准备触发。",
     ("custom_backend/task_package_api.py", "POST",
      "/api/tasks/import-package/preflight"):
         "import_package_preflight=纯校验 dry-run：只解析包体/校验哈希，"

@@ -4485,12 +4485,20 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
             role = business_roles[uid]
             member.update(business_role=role["role"], business_role_config=role["config"],
                           business_screening_enabled=role["screening_enabled"])
+    # 谁的库文件和登记的对不上（换过文件），团队面板要说出来、负责人要有出口。只在这次
+    # 请求里算（每间库一次很小的只读查询），不进保存、取队列那些每次都走的路径。
+    source_mismatches: list = []
+    if team:
+        from custom_backend.team_source_reregister import list_library_mismatches
+
+        source_mismatches = list_library_mismatches(app.state.review_workflow, info)
     return {"members": members, "team": team, "legacy_registration": repair,
             "can_manage": can_manage, "owner_user_id": owner["owner_user_id"],
             "grants": grants if can_manage else [],
             # 「新成员来了，哪些文献算已经定下来」的当前档位：团队面板上那一行用它；
             # 这一项关着（或者不是团队任务）的时候不给，页面上就不出现这一行。
             "settled_rule": _team_settled_rule_view(info, team),
+            "source_mismatches": source_mismatches,
             **roster_projection}
 
 
@@ -10751,6 +10759,12 @@ register_arbitration_session_routes(app, require_user, _task_or_404, _arbitratio
 from custom_backend.team_repair_api import register_team_repair_routes
 
 register_team_repair_routes(app, require_user, _task_or_404)
+
+# 2.1.8：库文件换过以后团队任务会停住；负责人看清点、确认，按现在的文件重新登记。
+# 两步接口在独立模块里（负责人闸门和别的协作管理接口同一道）。
+from custom_backend.team_source_reregister import register_team_source_reregister_routes
+
+register_team_source_reregister_routes(app, require_user, _collaboration_owner_store, _task_is_team)
 
 # P19（C12 作者侧）：team 逐条仲裁会话——独立守卫（不进 _arbitration_store
 # 的全 stage loader/2–9 包门/legacy paused 规则；desktop team 同样可达），
