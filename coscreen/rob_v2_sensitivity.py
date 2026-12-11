@@ -313,8 +313,13 @@ def analyze(db_path: DbPath, *, result_refs: list[dict], framework: str, tool_ve
             all_result = review_analysis._synthesize_rows(effects, measure, model, ci_method)
             excluded_result = review_analysis._synthesize_rows(retained, measure, model, ci_method)
         except (KeyError, ValueError) as exc:
-            raise RobV2SensitivityError("synthesis_failed", str(exc), model=model,
-                                        ci_method=ci_method, measure=measure) from exc
+            # The pooler's compatibility guard computes which studies conflict
+            # and why; hand its verdict on verbatim when there is one.
+            details = {"model": model, "ci_method": ci_method, "measure": measure}
+            reasons = getattr(exc, "reasons", None)
+            if reasons:
+                details["reasons"] = reasons
+            raise RobV2SensitivityError("synthesis_failed", str(exc), **details) from exc
 
         all_ids = [effect["study_id"] for effect in effects]
         retained_ids = [effect["study_id"] for effect in retained]

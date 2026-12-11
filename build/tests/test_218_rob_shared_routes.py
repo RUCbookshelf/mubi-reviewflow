@@ -417,6 +417,9 @@ class SharedRobRoutesTests(unittest.TestCase):
         self.assertEqual(result["exclusion_sensitivity"]["excluded_study_ids"], ["S1", "S5"])
         self.assertEqual(result["exclusion_sensitivity"]["included_study_ids"], ["S2", "S3"])
         self.assertEqual(result["reconciliation"]["status"], "complete")
+        # Pooling reasons exist only on the pooling-failure refusal.
+        self.assertNotIn("reasons", saved)
+        self.assertNotIn("reasons", result)
         self.assertIn(saved["run_id"], self._runs())
         SharedRobRoutesTests.saved_run = saved["run_id"]
 
@@ -486,8 +489,16 @@ class SharedRobRoutesTests(unittest.TestCase):
         resp = self._post("/sensitivity", self.reconciler,
                           _sensitivity(self._refs("S1", "S6"), exclude_judgements=["high"]))
         self._assert_refusal(resp, 400, "analysis.rob.synthesis_failed")
-        self.assertEqual(self._detail(resp)["params"], {"model": "random", "ci_method": "normal",
-                                                        "measure": "MD"})
+        params = self._detail(resp)["params"]
+        self.assertEqual(params["model"], "random")
+        self.assertEqual(params["ci_method"], "normal")
+        self.assertEqual(params["measure"], "MD")
+        # The pooler's own verdict travels with the answer, verbatim: which
+        # studies conflict and why.
+        self.assertEqual(len(params["reasons"]), 1)
+        self.assertEqual(params["reasons"][0]["type"], "direction_conflict")
+        self.assertEqual(params["reasons"][0]["studies"], ["S6"])
+        self.assertTrue(params["reasons"][0]["detail"])
 
     def test_11_sensitivity_rejects_wrong_request_shapes(self):
         unknown = self._post("/sensitivity", self.reconciler,
