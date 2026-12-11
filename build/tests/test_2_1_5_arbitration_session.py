@@ -761,8 +761,9 @@ class ArbitrationSessionTests(unittest.TestCase):
                 response = action(0)  # 属主过角色闸，被双盲 409 拦下
                 self.assertEqual(response.status_code, 409, (name, response.text))
                 detail = response.json()["detail"]
-                self.assertIsInstance(detail, str, (name, detail))
-                self.assertIn("尚未全部暂停", detail)
+                # 开关关着时是一句话；打开时是结构化的拒绝，同一句话在 message 里。
+                message = detail["message"] if isinstance(detail, dict) else str(detail)
+                self.assertIn("尚未全部暂停", message)
                 self.assertNotIn("K1", response.text)
                 self.assertNotIn('"include"', response.text)
                 self.assertNotIn('"exclude"', response.text)

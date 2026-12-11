@@ -7257,13 +7257,13 @@ def _arbitration_double_blind_guard(task_id: str, user: dict) -> None:
     保存路径绕过双盲；异常只含引导文案，不携带任何成员判定。
     """
     ctx = app.state.review_workflow.context(task_id, user)
-    if ctx.task_kind == "team" and any(
-            value["mode"] != "paused"
-            for value in app.state.review_workflow.settings(ctx)["stages"].values()):
-        raise _bad(
+    policies = app.state.review_workflow.settings(ctx)["stages"] if ctx.task_kind == "team" else {}
+    not_paused = [stage for stage, policy in policies.items() if policy["mode"] != "paused"]
+    if not_paused:
+        raise screening_not_paused_error(
             "独立筛选尚未全部暂停，无法加载全员决策。"
             "请先暂停所有筛选阶段，或等待独立筛选完成后再进入合并仲裁。",
-            409,
+            not_paused, ctx.can_manage, _bad,
         )
 
 
@@ -10762,7 +10762,7 @@ from custom_backend.eric_incremental_api import register_eric_incremental_routes
 register_eric_incremental_routes(app, require_user, _task_or_404, _task_visible_to)
 
 # 2.1.5 B1 逐条盲裁决会话：权限/双盲/503 全部复用上方既有守卫函数。
-from custom_backend.arbitration_session_api import register_arbitration_session_routes
+from custom_backend.arbitration_session_api import register_arbitration_session_routes, screening_not_paused_error
 
 register_arbitration_session_routes(app, require_user, _task_or_404, _arbitration_store, _arbitration_double_blind_guard, _coding_owner_db, _server_mode, _bad, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
 

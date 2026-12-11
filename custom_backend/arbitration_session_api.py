@@ -303,6 +303,27 @@ def register_arbitration_session_routes(
     _hoist_session_routes(app)
 
 
+def screening_not_paused_error(message: str, not_paused: list[str],
+                               can_pause: bool, bad) -> HTTPException:
+    """筛选没全部暂停时的拒绝（main 的 ``_arbitration_double_blind_guard`` 用）。
+
+    开关关着：和以前一样只有一句引导文案。打开：同一句话照旧放在 ``message``
+    里（页面按原文翻译），另外说清还差哪些阶段（``params.stages``，阶段名和
+    流程设置里的相同）、谁能暂停（``params.who_can_pause``，固定是任务属主
+    ``owner``：流程设置只有属主能改）、当前账号能不能自己去暂停
+    （``params.can_pause``）。不带任何成员的判定。
+    """
+    if not session_mod.list_detail_on():
+        return bad(message, 409)
+    return HTTPException(409, {
+        "error_code": "arbitration_screening_not_paused",
+        "params": {"stages": list(not_paused), "who_can_pause": "owner",
+                   "can_pause": bool(can_pause)},
+        "details": message,
+        "message": message,
+    })
+
+
 # ===========================================================================
 # P19　team 逐条仲裁（C10 作者侧）：显式协调 helper + 新 team 路由
 # ===========================================================================
