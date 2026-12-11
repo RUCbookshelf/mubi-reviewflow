@@ -106,6 +106,7 @@ NODE_TEST_FILES = (
     "build/tests/frontend_membership_notice.test.cjs",
     "build/tests/frontend_owner_registration.test.cjs",
     "build/tests/test_218_import_in_background.test.cjs",
+    "build/tests/test_218_import_notice.test.cjs",
 )
 
 PY_VALIDATORS = (

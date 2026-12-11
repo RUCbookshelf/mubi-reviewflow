@@ -405,7 +405,10 @@ class BackgroundImportTests(ImportJobCases):
         self.sync(twin_task, [middle])
         expected = self.sync(twin_task, [last])
         self.assertEqual(self.articles(live_task), self.articles(twin_task))
-        self.assertEqual(same_everywhere(state["result"]), same_everywhere(expected))
+        # 重算过的那一次，导入报告里多一项注明；其余和同步导入的结果逐项相同。
+        self.assertEqual(state["result"].get("rechecked"), {"again": 1, "reason": "catalogue_changed"})
+        report = {key: value for key, value in state["result"].items() if key != "rechecked"}
+        self.assertEqual(same_everywhere(report), same_everywhere(expected))
         self.assertEqual(len(self.articles(live_task)), 13)
 
     @background
