@@ -5705,7 +5705,14 @@ def list_import_history(
                             legacy_pending = conn.execute("SELECT 1 FROM title_duplicate_reviews WHERE status IN ('pending','undecided') LIMIT 1").fetchone()
                             item["result"]["screening_ready"] = not summary["staged"] and not summary["pending_candidate_groups"] and not legacy_pending
                         except KeyError:
-                            item["result"].update(status="failed", screening_ready=False)
+                            # 批次还没写进属主库：这个进程正有一次后台导入在做这一行，它就还是
+                            # 「准备中」（比对着、或者按最新的目录重算着）；其余的（导入没做完
+                            # 就停了）照旧当失败。
+                            if (item["result"].get("status") == "preparing"
+                                    and import_jobs.working_on_history(task_id, item["id"])):
+                                item["result"].update(screening_ready=False)
+                            else:
+                                item["result"].update(status="failed", screening_ready=False)
     return {"imports": imports, "next_offset": next_offset, "pending_import_records": pending_import_records}
 
 

@@ -51,7 +51,7 @@ class _NoFolder:
 #: 写库之前发现这两样在比对期间变了：后台导入按最新的库重算一遍再写（只重来一次）。
 _MOVED_ON = ("import_catalogue_changed", "workflow_version_conflict")
 #: 重算过的那次导入：导入历史的那一行和导入报告里都带上这个，如实说明。
-RECHECKED = {"again": 1, "reason": "catalogue_changed"}
+RECHECKED = dict(import_history.MATCHED_AGAIN)
 
 
 def _moved_on(exc: BaseException) -> bool:
@@ -281,13 +281,14 @@ class ImportRuntime:
         就按最新的库再跑一遍。第二遍用的文章照刚解析出来的原样重做：第一遍里比对和
         来源归属都改过手里那一份。再变就按原来的错报出去（同步做法就是这样）。
 
-        导入历史只留一行：第二遍接着用第一遍那一行（注明重算过）。任务目录里的记录
-        两遍都记着，见 ``custom_backend.import_jobs``。
+        导入历史只留一行，而且只落定一次：第一遍被拒的那一下不把这一行写成失败（它还写着
+        「准备中」，中途来看的人不会以为导入失败了），重算那一遍做完才把最终结果写进去。
+        任务目录里的记录两遍都记着，见 ``custom_backend.import_jobs``。
         """
         sources = [entry['source_id'] for entry in files]
         try:
             return self._while_held(self.process, task_id, user, files, batch, job_id, screener,
-                                    search_run_id, hold_for_replacement)
+                                    search_run_id, hold_for_replacement, leave_row_open=True)
         except HTTPException as exc:
             if not _moved_on(exc):
                 raise
@@ -298,10 +299,29 @@ class ImportRuntime:
                   'originals': entry['originals'], 'raw_path': entry['raw_path'],
                   'source_id': source_id, 'digest': entry['digest']}
                  for entry, source_id in zip(files, sources)]
-        if before_retry is not None:
-            before_retry(refused)
-        return self._while_held(self.process, task_id, user, again, batch, job_id, screener,
-                                search_run_id, hold_for_replacement, reuse_history=first)
+        try:
+            if before_retry is not None:
+                before_retry(refused)
+            return self._while_held(self.process, task_id, user, again, batch, job_id, screener,
+                                    search_run_id, hold_for_replacement, reuse_history=first)
+        except BaseException:
+            # 第二遍还没碰到导入历史那一行就停了（任务正被删除、登录过期……）：那一行不能一直
+            # 写着「准备中」，把第一遍被拒这件事落定上去。第二遍自己已经落定的行不动。
+            self._settle_open_row(task_id, user, first,
+                                  {'status': 'failed', 'error': str(refused), 'rechecked': dict(RECHECKED)})
+            raise
+
+    def _settle_open_row(self, task_id, user, history_id, note: dict) -> None:
+        """导入历史里这一行要是还写着「准备中」，照实落定（见 ``import_history.settle_unfinished_import``）。"""
+        if not history_id:
+            return
+        try:
+            if not self.folder.available(task_id):
+                return  # 任务目录正被删除：不去碰它（那会把目录重新建出来）
+            info = self.workflow.context(task_id, user).info
+            import_history.settle_unfinished_import(self.history_path(info), history_id, note)
+        except Exception:  # noqa: BLE001 - 导入本身已经出错了，这里只记下来
+            logger.exception('Unable to settle the history row %s of the matched-again import', history_id)
 
     @staticmethod
     def _with_source_file(original: dict, name: str) -> Article:
@@ -319,9 +339,12 @@ class ImportRuntime:
             self.folder.release(task_id)
 
     def process(self, task_id, user, files, batch, job_id, screener,
-                search_run_id=None, hold_for_replacement=False, *, reuse_history=None):
+                search_run_id=None, hold_for_replacement=False, *, reuse_history=None,
+                leave_row_open=False):
         """解析之后的查重和写库。``reuse_history`` 只有后台导入重算的那一遍才给：
-        导入历史接着用第一遍那一行，所以历史里只留一行（同步导入永远是新的一行）。"""
+        导入历史接着用第一遍那一行，所以历史里只留一行（同步导入永远是新的一行）。
+        ``leave_row_open`` 只有重算之前的那一遍才给：被拒的那一下不把导入历史那一行
+        写成失败，留给重算那一遍落定（见 :meth:`rechecked`）。"""
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
         # 开关开着：这次导入里同一个标题只规范化一次，标题的两两比较放在一份里，
@@ -456,7 +479,9 @@ class ImportRuntime:
                 return result
             except Exception as exc:
                 # 任务目录正在被删除（或者已经不在了）就不去改导入历史：那会把目录重新建出来。
-                if not committed and self.folder.available(task_id):
+                # 第一遍被拒、跟着要重算的那一下也不写：这一行还写着「准备中」，等重算那一遍落定。
+                if (not committed and self.folder.available(task_id)
+                        and not (leave_row_open and _moved_on(exc))):
                     failed = {'batch_id': bid, 'staged': True, 'status': 'failed', 'screening_ready': False, 'error': str(exc)}
                     if reused:
                         failed['rechecked'] = dict(RECHECKED)
