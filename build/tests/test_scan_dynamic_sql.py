@@ -178,15 +178,15 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5924),
-    ("custom_backend/main.py", 11047),
+    ("custom_backend/main.py", 5927),
+    ("custom_backend/main.py", 11059),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
     ("custom_backend/fulltext_read_facts.py", 34),
     ("custom_backend/fulltext_retrieval.py", 51),
-    ("custom_backend/screening_read_service.py", 177),
+    ("custom_backend/screening_read_service.py", 181),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 353),
@@ -202,7 +202,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/review_workflow.py", 298),
     ("coscreen/review_workflow.py", 168),
     # ---- P23 keyed read（1232→1251→1529→1871→2008 五度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 2043),
+    ("custom_backend/review_workflow_api.py", 2163),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
@@ -258,7 +258,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2718),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2720),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
