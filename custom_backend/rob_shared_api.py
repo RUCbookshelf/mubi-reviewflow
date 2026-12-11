@@ -10,13 +10,34 @@ from typing import Any, Callable
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from coscreen import db, review_analysis
+from coscreen import db, review_analysis, review_corrections, task_collaboration
 from coscreen.analysis_storage import load_analysis_run
-from coscreen.risk_of_bias_contract import RobContractError, build_chart_data, from_legacy_row
+from coscreen.risk_of_bias_contract import (
+    RobContractError, build_chart_data, from_legacy_row, mapping_catalog,
+)
 from coscreen.rob_storage import list_records, save_consensus, save_record
 from coscreen.rob_v2_sensitivity import RobV2SensitivityError, analyze
 from custom_backend import auth
 from custom_backend.analysis_audit_report import audit_response
+
+#: A consensus needs independent assessments from at least this many people.
+#: It is the floor the consensus save route and storage already enforce.
+REQUIRED_ASSESSORS = 2
+
+# Reports of every study, with the report title; old and composite report
+# layouts both carry these two columns.
+_CATALOG_REPORTS_SQL = (
+    "SELECT r.study_id,s.label,r.zotero_key,a.title FROM review_reports r "
+    "LEFT JOIN review_studies s ON s.id=r.study_id "
+    "LEFT JOIN articles a ON a.zotero_key=r.zotero_key "
+    "ORDER BY r.study_id,r.zotero_key")
+
+# Every saved version of every result, newest revision last within a result.
+_CATALOG_RESULT_VERSIONS_SQL = (
+    "SELECT v.result_id,v.study_id,v.comparison,v.outcome,v.timepoint,"
+    "v.effect_version_id,v.revision,v.measure,v.selected "
+    "FROM review_effect_versions v "
+    "ORDER BY v.comparison,v.outcome,v.timepoint,v.study_id,v.result_id,v.revision")
 
 
 def register_rob_shared_routes(
@@ -199,3 +220,98 @@ def register_rob_shared_routes(
         run = shared_run(task_id, run_id, user)
         return audit_response(run, format, "Saved RoB exclusion sensitivity run",
                               filename=f"reviewflow_run_{run_id}")
+
+    def state_unavailable() -> HTTPException:
+        return HTTPException(503, {"error_code": "analysis_review_state_unavailable",
+                                   "message_key": "analysis_review_state_unavailable",
+                                   "params": {}, "retryable": True,
+                                   "details": "Analysis source state is unavailable",
+                                   "message": "Analysis source state is unavailable"})
+
+    @app.get("/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/catalog")
+    def shared_catalog(task_id: str, response: Response,
+                       user: dict = Depends(require_user)) -> dict:
+        """List what an assessment may be anchored to, read from the owner library.
+
+        Coders, reconcilers and the task owner may call it. Only a reconciler or
+        the owner receives the names of the assessors; a coder gets the count.
+        One connection reads everything. Nothing is written.
+        """
+        info = task_or_404(task_id)
+        can_reconcile = authorize(info, user, "consensus:read") is True
+        can_submit = authorize(info, user, "coding:submit") is True
+        if not (can_reconcile or can_submit):
+            raise bad(403, "rob_access_denied", "Task RoB access denied.")
+        # A task without a registered owner keeps the host's legacy 409.
+        path = shared_db(info)
+        # The answer depends on who is asking, so no cache may keep it.
+        response.headers["Cache-Control"] = "no-store"
+        store = task_collaboration.shared_store_path(info.dir)
+        owner = task_collaboration.get_owner(store, task_id=info.task_id)
+        if owner is None:
+            raise state_unavailable()
+        try:
+            participants = task_collaboration.list_business_roles(
+                store, actor_user_id=int(owner["owner_user_id"]), task_id=info.task_id)
+            assessors = []
+            for row in participants:
+                account = auth.get_user_by_id(row["user_id"])
+                member = None if account is None else {
+                    "user_id": account["id"], "username": account["username"]}
+                # The same gate that guards assessment saving decides who assesses.
+                if member is not None and authorize(info, member, "coding:submit") is True:
+                    assessors.append(member)
+            with closing(db._connect(path)) as conn:
+                # An unreadable archive state is unknown, not "nothing archived".
+                archived = review_corrections.archived_report_keys(conn)
+                report_rows = conn.execute(_CATALOG_REPORTS_SQL).fetchall()
+                version_rows = conn.execute(_CATALOG_RESULT_VERSIONS_SQL).fetchall()
+        except PermissionError as exc:
+            # The registered owner changed between two reads.
+            raise state_unavailable() from exc
+        except (sqlite3.Error, OSError) as exc:
+            raise state_unavailable() from exc
+
+        # Only a study with at least one saved result is a choice.
+        studies_with_results = {row[1] for row in version_rows}
+        labels, reports = {}, {}
+        for study_id, label, report_id, title in report_rows:
+            if study_id not in studies_with_results:
+                continue
+            labels[study_id] = label or study_id
+            if report_id not in archived:
+                reports.setdefault(study_id, []).append(
+                    {"report_id": report_id, "title": title or ""})
+        studies = [{"study_id": study_id, "label": labels.get(study_id, study_id),
+                    "reports": reports.get(study_id, [])}
+                   for study_id in sorted(studies_with_results)]
+
+        # Rows arrive by comparison, outcome and time point, so each group is contiguous.
+        strata: list[dict] = []
+        current: dict | None = None
+        for (result_id, study_id, comparison, outcome, timepoint,
+             version_id, revision, measure, selected) in version_rows:
+            if current is None or (current["comparison"], current["outcome"],
+                                   current["timepoint"]) != (comparison, outcome, timepoint):
+                current = {"comparison": comparison, "outcome": outcome,
+                           "timepoint": timepoint, "results": []}
+                strata.append(current)
+            current["results"].append({
+                "result_id": result_id, "study_id": study_id,
+                "effect_version_id": version_id, "revision": revision,
+                "measure": measure, "selected": bool(selected), "is_current": False})
+        # Versions are immutable and revisions only grow: the highest one is current.
+        latest: dict[int, dict] = {}
+        for stratum in strata:
+            for item in stratum["results"]:
+                latest[item["result_id"]] = item
+        for item in latest.values():
+            item["is_current"] = True
+
+        return {"me": {"user_id": user["user_id"], "username": user["username"],
+                       "is_owner": int(owner["owner_user_id"]) == user["user_id"],
+                       "can_submit": can_submit, "can_reconcile": can_reconcile},
+                "required_assessors": REQUIRED_ASSESSORS,
+                "assessor_count": len(assessors),
+                "assessors": assessors if can_reconcile else [],
+                "mappings": mapping_catalog(), "studies": studies, "strata": strata}
