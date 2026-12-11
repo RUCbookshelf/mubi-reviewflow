@@ -387,11 +387,13 @@ def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: st
 def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, history_id: str,
             owner_id: str, import_type: str, protected: bool, title_groups, progress_callback,
             search_run_id: str | None = None, hold_for_replacement: bool = False,
-            compared=None) -> dict:
+            compared=None, known=None) -> dict:
     """Retain every parsed row, assign canonical targets, then reuse legacy fuzzy/title mechanics.
 
     ``compared`` 是一次导入里共用的那份两两比较（coscreen.dedup.TitleComparisons）；
     给了就登记进它、模糊查重从它那里取结果，结果和不给时逐条相同。
+    ``known`` 是上一次导入记下的「库里文献行之间哪些标题相似」
+    （coscreen.import_title_pairs.Remembered）；给了就把库里已有的活动行当成早就互相比过。
 
     IRL-1 B1：键/DOI 命中不再隐式等同「同一报告」。每个命中都要过一次显式
     证据门（``review_identity.identity_evidence``）：
@@ -764,6 +766,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
     else:
         # 活动行和暂存行各成一组：后面「活动文献 + 本批」那一次只要补比新进的部分。
         compared.register(reps[:active_reps], 'active')
+        if known is not None:
+            # 库里已有的活动行之间早就比过：这一次只比新进的。
+            known.seed(compared, reps[:active_reps])
         compared.register(reps[active_reps:], 'staged', keys=[('record', rid) for rid in staged_ids])
         _, report = find_duplicates(reps, progress_callback=progress_callback, compared=compared)
     # Feed all independent representatives to title review. DOI conflicts remain

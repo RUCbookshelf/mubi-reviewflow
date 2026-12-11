@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from coscreen import db as db_mod, import_history, import_sources, review_imports as store, review_workflow as workflow
 from coscreen import import_review_undo as review_undo
+from coscreen import import_title_pairs
 from coscreen import review_field_provenance as review_field_prov
 from coscreen import runtime_switches
 from coscreen.dedup import TitleComparisons, find_duplicates, find_title_candidate_groups, titles_normalized_once
@@ -386,6 +387,10 @@ class ImportRuntime:
             existing = [Article.from_dict(r) for r in store.active_rows(snapshot)]
             incoming = [article for f in files for article in f['articles']]
             self.stabilize(existing, incoming)
+            # 再导入时只比新进的：库里的文献行还是上次记的时候那些，就把记着的「哪些标题相似」拿出来；
+            # 对不上（第一次导入、被改过、上次没记成）known 是 None，照旧全量比。
+            known = (import_title_pairs.remembered(snapshot, existing)
+                     if shared is not None and runtime_switches.IMPORT_DEDUP_NEW_ONLY else None)
             bid = uuid.uuid4().hex
             import_sources.prepare_files(snapshot, files)
             # The original bytes commit first. Failed/stale jobs remain explicitly
@@ -406,7 +411,7 @@ class ImportRuntime:
                     import_type='batch' if batch else 'single', protected=protected, title_groups=self.title_groups,
                     progress_callback=lambda stage, done, total: self.fuzzy_progress(job_id, task_id, user['user_id'], stage, done, total),
                     search_run_id=search_run_id, hold_for_replacement=hold_for_replacement,
-                    compared=shared)
+                    compared=shared, known=known)
                 # r10-U2（批准单 §六 F56 缓解半步）：95% 之后原本三次全库
                 # find_duplicates 与写库事务之间没有任何进度打点，前端长期停在
                 # 95% 且文案仍讲上一步。这里把三次匹配按 95→97 细分打点：
@@ -415,10 +420,13 @@ class ImportRuntime:
                 # 反噬。写库事务本身仍是一个打点（97），不细化事务内部。
                 legacy_progress = self._legacy_progress(job_id, task_id, user['user_id'])
                 legacy = self.legacy_plan(snapshot, bid, existing, incoming, batch, plan['new_record_ids'],
-                                          progress_callback=legacy_progress, compared=shared) if not protected else None
-                # 比对都做完了：共用的一份比较不再需要。写库之前就放掉它攥着的那些文献对象，
-                # 不然写库那一段要带着它们做垃圾回收。
-                shared = None
+                                          progress_callback=legacy_progress, compared=shared, known=known) if not protected else None
+                # 比对都做完了：共用的一份比较不再需要，写库之前就放掉它攥着的那些文献对象，不然写库
+                # 那一段要带着它们做垃圾回收。只有写库之后还要用它记「库里文献行之间哪些标题相似」
+                # （会写文献行的时候）才留到那一步。
+                if not (shared is not None and runtime_switches.IMPORT_DEDUP_NEW_ONLY
+                        and not protected and not hold_for_replacement):
+                    shared = None
                 self.progress(job_id, task_id, user['user_id'], 'save', 97)
                 # 写库这一段又占上任务目录；删除任务已经在进行的话后台导入到这里就停。
                 self.folder.hold(task_id)
@@ -457,8 +465,12 @@ class ImportRuntime:
                         result = self.compat_result(conn, bid, files, batch, legacy if not protected else None, plan, activation)
                         result['import_id'] = hid
                         result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
+                        if shared is not None and not protected:
+                            # 和写库同一个事务：记下库里文献行之间哪些标题相似，下一次导入只比新进的。
+                            import_title_pairs.keep(conn, shared, existing, incoming)
                         if reused:
                             result['rechecked'] = dict(RECHECKED)
+                    shared = None
                     committed = True
                     self.workflow.notify(fresh, 'import-staged' if result['staged'] else 'import-activated')
                 # T1-F 小整改/D1-72：回执进度与 /progress 同口径（读失败
@@ -618,9 +630,10 @@ class ImportRuntime:
         return slot
 
     def legacy_plan(self, conn, bid, existing, incoming, batch, new_record_ids, progress_callback=None,
-                    compared=None):
+                    compared=None, known=None):
         """``compared``：一次导入里共用的那份两两比较（开关开着时传进来）。传了的话
-        「活动文献 + 本批」这一次模糊查重只补比新进的部分，结果和各次各算各的相同。"""
+        「活动文献 + 本批」这一次模糊查重只补比新进的部分，结果和各次各算各的相同。
+        ``known``：上一次导入记下的库里文献行之间哪些标题相似，传了的话这一次连已有的之间也不重比。"""
         new_ids = set(new_record_ids)
         batch_rows = conn.execute('''SELECT r.* FROM workflow_import_members m
             JOIN workflow_source_records r ON r.id=m.record_id
@@ -684,6 +697,9 @@ class ImportRuntime:
             shadow = {row[0] for row in conn.execute('SELECT zotero_key FROM articles WHERE is_duplicate_of IS NOT NULL')}
             compared.register([a for a in existing if a.zotero_key in shadow], 'shadow')
             compared.register(existing, 'active')
+            if known is not None:
+                # 库里已有的文献行之间早就比过（被标成重复的也一样）：这一次只比本批的。
+                known.seed(compared, existing)
             compared.register(selected, 'batch',
                               keys=[batch_identity.get(id(article), ('object', id(article))) for article in selected])
         _, fuzzy = find_duplicates(existing + selected, compared=compared,

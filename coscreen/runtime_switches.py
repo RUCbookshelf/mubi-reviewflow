@@ -94,6 +94,11 @@ ARBITRATION_PAGE_LIST_DATA = _switch("ARBITRATION_PAGE_LIST_DATA")
 #: 各次查重从这一份里各取各的；结果和各次各算各的逐条相同（coscreen.dedup.TitleComparisons、
 #: coscreen.review_imports.prepare、custom_backend.review_imports_api.ImportRuntime）。
 IMPORT_DEDUP_ONCE = _switch("IMPORT_DEDUP_ONCE")
+#: 往已有文献的库里再导入时，模糊查重只比「这次新进的 × 库里已有的」：库里已有文献之间
+#: 哪些标题相似是上一次导入写库时记在属主库 meta 表里的，这一次直接拿来用；结果和全量
+#: 重算逐对相同。记录对不上（文献行被改过、删过，上次没记成）就照旧全量比
+#: （coscreen.import_title_pairs）。要 IMPORT_DEDUP_ONCE 也开着才起作用。
+IMPORT_DEDUP_NEW_ONLY = _switch("IMPORT_DEDUP_NEW_ONLY")
 #: 文献标签：按标签组给文献打轻量记号。标签组和标签的定义放在任务属主的文献库，每个人
 #: 打的标签放在本人的文献库（custom_backend.article_tags_api）。关掉：标签接口回
 #: 「不可用」，不建表，已有数据不动。

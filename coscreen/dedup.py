@@ -42,7 +42,7 @@ import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 import unicodedata
 
 from rapidfuzz import fuzz, process
@@ -626,6 +626,38 @@ class TitleComparisons:
             later.sort()
             rows.append(_NO_COLUMNS if not later else _Columns(later))
         return rows
+
+    # ---- 再导入时只比新进的（coscreen.import_title_pairs）----
+    # 下面两个方法不改任何比较：只是把上一次导入记下来的结果交给这份比较，和让调用方读它。
+
+    def remember(self, positions: Sequence[int], pairs: Iterable[tuple[int, int]]) -> bool:
+        """上一次导入记下来的：``positions`` 两两都比过了，其中标题相似的是 ``pairs``。
+
+        灌进邻接表，账上记成「都比过」，这样 :meth:`cover` 只去比这次新来的位置。回放的时候
+        它们和刚刚比出来的对没有任何区别，所以结果和全量重算相同。写进去会超过
+        :data:`FUZZY_SHARED_PAIR_LIMIT` 就什么都不改、回 False（调用方照旧全量比）。
+        """
+        near = self._near
+        fresh = [(first, second) for first, second in pairs if second not in near[first]]
+        if self._pairs + len(fresh) > FUZZY_SHARED_PAIR_LIMIT:
+            return False
+        for first, second in fresh:
+            near[first].add(second)
+            near[second].add(first)
+        self._pairs += len(fresh)
+        members: dict[str, list[int]] = {}
+        for position in positions:
+            members.setdefault(self._group[position], []).append(position)
+        groups = sorted(members)
+        for low, first in enumerate(groups):
+            self._compared[(first, first)] = (members[first], members[first])
+            for second in groups[low + 1:]:
+                self._compared[(first, second)] = (members[first], members[second])
+        return True
+
+    def neighbours(self, position: int) -> Sequence[int]:
+        """和这个位置标题相似的位置（两个方向都有）。"""
+        return self._near[position]
 
 
 # ---------------------------------------------------------------------------
