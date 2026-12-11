@@ -713,6 +713,25 @@ class ArticleTagTests(unittest.TestCase):
             self.put_marks(self.owner, task_id, key, add=[rct])
             self.assertEqual(len(self.tag_events(task_id, self.owner)), 3)
             self.assertEqual(self.marked(self.marks(self.owner, task_id, key)), sorted([rct, cohort]))
+            # 只在录制期间被去过标签、没被打过的文献，也算「发生修改」：去和打一样算。
+            other = self.keys(self.owner, task_id, 2)[1]
+            self.put_marks(self.owner, task_id, other, add=[cohort])
+            self.assertEqual(len(self.tag_events(task_id, self.owner)), 3)
+            current = self.call(self.owner, "GET", f"/api/tasks/{task_id}/trace/settings").json()["version"]
+            resumed = self.call(self.owner, "PUT", f"/api/tasks/{task_id}/trace/settings",
+                                json_body={"status": "recording", "stages": ["screen", "fulltext", "coding"],
+                                           "expected_version": current})
+            self.assertEqual(resumed.status_code, 200, resumed.text)
+            self.put_marks(self.owner, task_id, other, remove=[cohort])
+            self.assertEqual([event[2] for event in self.tag_events(task_id, self.owner)][3:],
+                             ["article_tag_removed"])
+            overview = self.call(self.owner, "GET", f"/api/tasks/{task_id}/trace/summary")
+            self.assertEqual(overview.status_code, 200, overview.text[:300])
+            self.assertEqual(overview.json()["modified_subject_count"],
+                             overview.json()["unique_subject_count"])
+            with read_only(self.library(task_id, self.owner)) as conn:
+                alone = research_trace.summary(conn, task_id, self.owner.user_id)
+            self.assertEqual(alone["modified_subject_count"], alone["unique_subject_count"])
 
     def test_personal_lookup_many_keys(self):
         with self._mode("desktop"):
