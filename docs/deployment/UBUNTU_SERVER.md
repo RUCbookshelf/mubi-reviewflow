@@ -325,7 +325,7 @@ sudo nginx -t && sudo systemctl reload nginx
   `card` 是 `True`、`reason` 是 `self check passed` 就能用；不能用时 `reason` 写着原因（库没装、没有可用的显卡、自检没通过）。本该用显卡却退回了处理器时（显存不够、中途出错、标题用词高度雷同），服务器日志里会有一行说明。
 - **暂时不用**：启动命令里加 `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off`。**卸载**：`.venv/bin/pip uninstall torch`。
 - 每次服务器启动后第一次用显卡，会先花约 3 秒加载库并做一次自检（拿一份固定的小样本让显卡和处理器各算一遍，不一样就这次运行里不再用显卡）。
-- 桌面版的安装包不带这个库，大小不变；在桌面上自己装了带 CUDA 的 `torch` 的用户会自动用上。
+- 桌面版的安装包不带这个库，大小不变。打包好的桌面版用的是自带的运行环境，不会自己用上用户另装的库，所以这一项目前只在按本文部署的服务器上可用。
 
 ### 常见问题
 
@@ -589,7 +589,7 @@ When references are imported, the duplicate check compares the titles of every p
   It can be used when `card` is `True` and `reason` is `self check passed`; otherwise `reason` says why (library not installed, no usable card, self check failed). When a pass that could have used the card fell back to the processor (not enough memory on the card, an error, titles built from the same few words), the server log has one line saying so.
 - **Turn it off for a while**: add `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` to the start command. **Uninstall**: `.venv/bin/pip uninstall torch`.
 - The first time the card is used after each server start, about 3 seconds go to loading the library and to a self check (a fixed small sample is computed on the card and on the processor; if the answers differ, the card is not used for the rest of that run).
-- The desktop installer does not include the library and keeps its size; desktop users who install a CUDA build of `torch` themselves use the card automatically.
+- The desktop installer does not include the library and keeps its size. The packaged desktop app runs on its own bundled environment and does not pick up a library installed beside it, so for now this is available only on a server deployed as described here.
 
 ### Troubleshooting
 
@@ -643,7 +643,7 @@ Pour obtenir le diagramme de flux en chinois dans les exports PNG, PDF et Word, 
   Utilisable si `card` vaut `True` et `reason` vaut `self check passed` ; sinon `reason` indique pourquoi. Si un passage qui pouvait utiliser la carte est revenu au processeur (mémoire insuffisante, erreur, titres faits des mêmes mots), le journal du serveur contient une ligne qui le dit.
 - **Désactiver temporairement** : ajouter `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` à la commande de démarrage. **Désinstaller** : `.venv/bin/pip uninstall torch`.
 - À la première utilisation après chaque démarrage du serveur, environ 3 secondes servent à charger la bibliothèque et à un autocontrôle (un petit échantillon fixe est calculé sur la carte et sur le processeur ; en cas de différence, la carte n'est plus utilisée pendant cette exécution).
-- L'installeur de bureau n'inclut pas la bibliothèque et garde sa taille ; les utilisateurs qui installent eux-mêmes une version CUDA de `torch` utilisent la carte automatiquement.
+- L'installeur de bureau n'inclut pas la bibliothèque et garde sa taille. L'application de bureau empaquetée fonctionne avec son propre environnement et ne reprend pas une bibliothèque installée à côté, donc c'est pour l'instant disponible uniquement sur un serveur déployé comme décrit ici.
 
 ### Démarrer le mode serveur
 
@@ -714,7 +714,7 @@ mkdir -p /home/ubuntu/reviewflow-data
   Используется, если `card` равно `True`, а `reason` — `self check passed`; иначе `reason` объясняет причину. Если проход, который мог идти на видеокарте, вернулся на процессор (не хватает видеопамяти, ошибка, названия из одних и тех же слов), в журнале сервера будет одна строка об этом.
 - **Временно отключить**: добавьте `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` в команду запуска. **Удалить**: `.venv/bin/pip uninstall torch`.
 - При первом использовании после каждого запуска сервера около 3 секунд уходит на загрузку библиотеки и самопроверку (фиксированный небольшой пример считается на видеокарте и на процессоре; при расхождении видеокарта в этом запуске больше не используется).
-- Установщик настольной версии не содержит эту библиотеку и не увеличивается; пользователи, сами установившие сборку `torch` с CUDA, используют видеокарту автоматически.
+- Установщик настольной версии не содержит эту библиотеку и не увеличивается. Упакованное настольное приложение работает в собственном окружении и не подхватывает библиотеку, установленную рядом, поэтому пока это доступно только на сервере, развёрнутом как описано здесь.
 
 ### Запуск сервера команды
 
@@ -785,7 +785,7 @@ Al importar referencias, la deduplicación compara los títulos de cada par de r
   Se puede usar si `card` es `True` y `reason` es `self check passed`; si no, `reason` indica el motivo. Si un paso que podía usar la tarjeta volvió al procesador (memoria insuficiente, error, títulos hechos con las mismas palabras), el registro del servidor tiene una línea que lo dice.
 - **Desactivarla temporalmente**: añada `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` al comando de inicio. **Desinstalar**: `.venv/bin/pip uninstall torch`.
 - La primera vez que se usa la tarjeta tras cada arranque del servidor, unos 3 segundos van en cargar la biblioteca y en una autocomprobación (una muestra pequeña fija se calcula en la tarjeta y en el procesador; si difieren, la tarjeta no se usa durante esa ejecución).
-- El instalador de escritorio no incluye la biblioteca y no aumenta de tamaño; quienes instalen por su cuenta una versión de `torch` con CUDA usan la tarjeta automáticamente.
+- El instalador de escritorio no incluye la biblioteca y no aumenta de tamaño. La aplicación de escritorio empaquetada funciona con su propio entorno y no recoge una biblioteca instalada aparte, así que por ahora solo está disponible en un servidor desplegado como se describe aquí.
 
 ### Iniciar el modo servidor
 
@@ -856,7 +856,7 @@ PNG・PDF・Word の出力に中国語のフローチャートを入れるには
   `card` が `True`、`reason` が `self check passed` なら使えます。使えないときは `reason` に理由が書かれます（ライブラリがない、使えるボードがない、セルフチェックに失敗）。ボードで処理できるはずがプロセッサに戻ったとき（ビデオメモリ不足、エラー、同じ単語だけでできたタイトル）、サーバーのログにその旨が 1 行出ます。
 - **一時的にオフにする**：起動コマンドに `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` を加えます。**アンインストール**：`.venv/bin/pip uninstall torch`。
 - サーバーを起動して初めてボードを使うとき、ライブラリの読み込みとセルフチェック（固定した小さなサンプルをボードとプロセッサでそれぞれ計算し、違えばその実行中はボードを使わない）に約 3 秒かかります。
-- デスクトップ版のインストーラーにこのライブラリは含まれず、サイズは変わりません。デスクトップで CUDA 版の `torch` を自分で入れたユーザーは、自動的にボードが使われます。
+- デスクトップ版のインストーラーにこのライブラリは含まれず、サイズは変わりません。パッケージ済みのデスクトップ版は同梱の実行環境で動くため、別途インストールしたライブラリは使わず、現時点ではこの手順で展開したサーバーでのみ利用できます。
 
 ### サーバーモードで起動
 
@@ -927,7 +927,7 @@ Ao importar referências, a deduplicação compara os títulos de cada par de re
   Pode ser usada quando `card` é `True` e `reason` é `self check passed`; caso contrário, `reason` diz o motivo. Quando um passo que poderia usar a placa voltou ao processador (memória insuficiente, erro, títulos feitos das mesmas palavras), o log do servidor tem uma linha informando.
 - **Desligar por um tempo**: acrescente `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` ao comando de inicialização. **Desinstalar**: `.venv/bin/pip uninstall torch`.
 - No primeiro uso da placa após cada início do servidor, cerca de 3 segundos são gastos para carregar a biblioteca e para uma autoverificação (uma amostra pequena e fixa é calculada na placa e no processador; se as respostas diferirem, a placa não é usada no restante dessa execução).
-- O instalador da versão de mesa não inclui a biblioteca e mantém o tamanho; usuários que instalarem por conta própria uma versão do `torch` com CUDA usam a placa automaticamente.
+- O instalador da versão de mesa não inclui a biblioteca e mantém o tamanho. O aplicativo de mesa empacotado roda no próprio ambiente e não aproveita uma biblioteca instalada à parte, por enquanto isto só está disponível em um servidor implantado conforme descrito aqui.
 
 ### Iniciar em modo servidor
 
@@ -998,7 +998,7 @@ Beim Import vergleicht die Dublettenprüfung die Titel jedes Paares von Referenz
   Sie kann verwendet werden, wenn `card` `True` und `reason` `self check passed` ist; sonst sagt `reason` warum. Wenn ein Durchlauf, der die Karte hätte nutzen können, auf den Prozessor zurückfiel (zu wenig Speicher auf der Karte, ein Fehler, Titel aus denselben wenigen Wörtern), steht eine Zeile dazu im Serverlog.
 - **Eine Zeit lang abschalten**: `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` am Startbefehl ergänzen. **Deinstallieren**: `.venv/bin/pip uninstall torch`.
 - Bei der ersten Verwendung nach jedem Serverstart gehen etwa 3 Sekunden für das Laden der Bibliothek und eine Selbstprüfung drauf (eine feste kleine Stichprobe wird auf der Karte und auf dem Prozessor gerechnet; weichen die Antworten ab, wird die Karte in diesem Lauf nicht mehr verwendet).
-- Der Desktop-Installer enthält die Bibliothek nicht und behält seine Größe; Desktop-Nutzer, die selbst ein CUDA-Build von `torch` installieren, verwenden die Karte automatisch.
+- Der Desktop-Installer enthält die Bibliothek nicht und behält seine Größe. Die verpackte Desktop-Version läuft in ihrer eigenen mitgelieferten Umgebung und greift eine daneben installierte Bibliothek nicht auf, daher ist das bisher nur auf einem wie hier beschrieben bereitgestellten Server verfügbar.
 
 ### Servermodus starten
 
@@ -1069,7 +1069,7 @@ Pri uvozu literature provera duplikata upoređuje naslove svakog para zapisa bez
   Može se koristiti ako je `card` `True`, a `reason` `self check passed`; inače `reason` navodi razlog. Ako je prolaz koji je mogao da koristi karticu prešao na procesor (nema dovoljno memorije na kartici, greška, naslovi od istih nekoliko reči), u dnevniku servera stoji jedan red o tome.
 - **Privremeno isključiti**: dodajte `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off` u komandu za pokretanje. **Ukloniti**: `.venv/bin/pip uninstall torch`.
 - Pri prvom korišćenju posle svakog pokretanja servera oko 3 sekunde ide na učitavanje biblioteke i samoproveru (mali fiksni uzorak se računa na kartici i na procesoru; ako se rezultati razlikuju, kartica se u tom pokretanju više ne koristi).
-- Instalater verzije za radnu površinu ne sadrži biblioteku i ne povećava se; korisnici koji sami instaliraju CUDA izdanje `torch`-a automatski koriste karticu.
+- Instalater verzije za radnu površinu ne sadrži biblioteku i ne povećava se. Pakovana verzija za radnu površinu radi u sopstvenom okruženju i ne preuzima biblioteku instaliranu pored nje, pa je to za sada dostupno samo na serveru postavljenom kao što je ovde opisano.
 
 ### Pokretanje serverskog režima
 
@@ -1140,7 +1140,7 @@ PNG, PDF, Word 내보내기에 중국어 흐름도를 넣으려면 중국어 글
   `card`가 `True`이고 `reason`이 `self check passed`이면 사용할 수 있습니다. 그렇지 않으면 `reason`에 이유가 적혀 있습니다(라이브러리 없음, 사용 가능한 카드 없음, 자체 검사 실패). 카드를 쓸 수 있었던 단계가 프로세서로 돌아갔을 때(비디오 메모리 부족, 오류, 같은 몇 단어로만 이루어진 제목) 서버 로그에 한 줄로 적힙니다.
 - **잠시 끄기**: 시작 명령에 `REVIEWFLOW_FUZZY_SCAN_ON_GPU=off`를 더합니다. **제거**: `.venv/bin/pip uninstall torch`.
 - 서버를 시작한 뒤 처음으로 카드를 쓸 때 라이브러리를 불러오고 자체 검사(고정된 작은 표본을 카드와 프로세서에서 각각 계산하고, 다르면 그 실행 중에는 카드를 쓰지 않음)를 하는 데 약 3초가 듭니다.
-- 데스크톱 설치 파일에는 이 라이브러리가 들어 있지 않아 크기가 변하지 않습니다. 데스크톱에서 CUDA 버전 `torch`를 직접 설치한 사용자는 자동으로 카드를 씁니다.
+- 데스크톱 설치 파일에는 이 라이브러리가 들어 있지 않아 크기가 변하지 않습니다. 패키지된 데스크톱 버전은 함께 제공되는 실행 환경에서 돌아가 사용자가 따로 설치한 라이브러리를 쓰지 않으므로, 지금은 이 문서대로 설치한 서버에서만 쓸 수 있습니다.
 
 ### 서버 모드 시작
 
