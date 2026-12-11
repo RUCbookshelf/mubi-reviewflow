@@ -259,14 +259,22 @@ class RankingInBackgroundTest(unittest.TestCase):
         self.assertEqual(self._answer(after), self._answer(self._counted_in_the_request(task_id)))
 
     def test_waiting_gives_up_after_a_while_and_says_it_is_still_pending(self) -> None:
+        """等了一会儿排序还没好，就先回「还在算」。排序按住不放：请求回来的时候它还没算完，
+        回答里说的是「还在算」。不量墙上时钟（机器忙的时候 0.8 秒也会超）。"""
         task_id = self._task("rank-jobs-give-up", _articles(60))
-        with self._slow_ranking(1.0), \
+        release = threading.Event()
+        original = main_mod._al_rank_compute
+
+        def held_ranking(task, screener, user, publish, identity=None):
+            release.wait(5)             # 测试放开了才真算；一直不放，5 秒后兜底
+            return original(task, screener, user, publish, identity=identity)
+
+        with mock.patch.object(main_mod, "_al_rank_compute", held_ranking), \
                 mock.patch.object(main_mod, "_AL_RANK_WAIT_SECONDS", 0.3):
-            started = time.perf_counter()
             payload = self._get(task_id).json()
-        self.assertLess(time.perf_counter() - started, 0.8)
-        self.assertTrue(payload["pending"])
-        self.assertFalse(payload["available"])
+            # 要是服务器其实等到了排序算完才回话，那只能是上面 5 秒的兜底到点了。
+            self.assertTrue(payload.get("pending") and not payload.get("available"), payload)
+            release.set()
         self._wait_until_idle()
         self.assertNotIn("pending", self._get(task_id, "wait=0").json())
 
