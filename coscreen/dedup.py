@@ -69,6 +69,14 @@ FUZZY_CHUNK_SIZE = 64
 #: 本上限是对极端输入的最终防线：超出即截断并在报告 note 中显式警告。
 FUZZY_PAIR_LIMIT = 50000
 
+#: 一次导入里共用的一份比较（TitleComparisons）最多记下多少对「标题相似」。旧法一条相似对
+#: 都不留，确认的边一到 FUZZY_PAIR_LIMIT 就停；共用的一份要把相似对记下来才够几遍查重
+#: 各取各的，所以单设一道上限。标题成片同模板时相似对按平方涨：5000 条同模板约 1250 万对，
+#: 不设上限时全记下来峰值 2.7 GB（旧法 44 MB）。按现在的记法（每个位置一个集合）记到
+#: 50 万对峰值约 110 MB（实测 5000 条同模板，每个数字一个独立进程）；到了上限这份共用的
+#: 就作废，这一遍照原来那样自己比：结果相同，耗时和旧法相当。
+FUZZY_SHARED_PAIR_LIMIT = 500_000
+
 #: DuplicatePair.method 的合法取值
 METHODS = ("exact_doi", "exact_key", "fuzzy", "exact_key_conflict")
 
@@ -406,6 +414,9 @@ class TitleComparisons:
 
     这里只记「标题相似」的对。作者门是两条作者串的纯函数，由 find_duplicates
     照原样做。有一份清单里的文献没登记过，find_duplicates 就照原来那样自己比。
+
+    记下的相似对到 :data:`FUZZY_SHARED_PAIR_LIMIT` 这份比较就作废（``given_up``）：
+    邻接表整个清掉，之后每一遍 find_duplicates 都照原来那样自己比。
     """
 
     def __init__(self) -> None:
@@ -417,6 +428,10 @@ class TitleComparisons:
         self._author: list[str | None] = []
         # 位置 -> 和它标题相似的位置（两边互相都记）
         self._near: list[set[int]] = []
+        # 已经记下的相似对数（不分方向）
+        self._pairs = 0
+        # 相似对多到记不下：这份比较作废，之后的每一遍都照原来那样自己比
+        self.given_up = False
         # 交进来过的文献对象都留着一个引用：这次导入里它们的对象编号不会被别的对象再用
         self._objects: list[Article] = []
         self._by_article: dict[int, int] = {}
@@ -459,18 +474,23 @@ class TitleComparisons:
                 and self._author_of(position) == _first_author_token(article.authors))
 
     def order_of(self, articles: Sequence[Article]) -> list[int] | None:
-        """这几条文献各自的位置；有一条没登记过就回 None。"""
+        """这几条文献各自的位置；这份比较已经作废、或有一条没登记过，就回 None。"""
+        if self.given_up:
+            return None
         by_article = self._by_article
         try:
             return [by_article[id(article)] for article in articles]
         except KeyError:
             return None
 
-    def cover(self, order: Sequence[int], progress_callback=None, total: int = 0) -> None:
+    def cover(self, order: Sequence[int], progress_callback=None, total: int = 0) -> bool:
         """让 ``order``（一次查重的候选，按这次查重的顺序）里的每一对都比过。
 
         ``progress_callback`` 照 find_duplicates 的口径报 (阶段, 已完成, ``total``)，
-        只升不降，最后一定报到 ``total``。
+        只升不降；比完一定报到 ``total``。
+
+        回 True：``order`` 里的每一对都比过了。回 False：相似对多到记不下，这份比较
+        已经作废（见 :meth:`_give_up`），调用方这一遍要照原来那样自己比。
         """
         self._index_of = {position: index for index, position in enumerate(order)}
         group_of, compared = self._group, self._compared
@@ -517,13 +537,30 @@ class TitleComparisons:
                 progress_callback("fuzzy", total * done[0] // chunks, total)
 
         for rows, columns in jobs:
-            self._compare(rows, columns, step)
+            if not self._compare(rows, columns, step):
+                self._give_up()
+                return False
         if progress_callback:
             progress_callback("fuzzy", total, total)
+        return True
 
-    def _compare(self, rows: list[int], columns: list[int] | None, step: Callable[[], None]) -> None:
+    def _give_up(self) -> None:
+        """相似对多到记不下：这份共用的比较作废。记下的一半不能用来回放（会漏对），
+        所以整个清掉；之后每一遍 find_duplicates 都照原来那样自己比。"""
+        self.given_up = True
+        for near in self._near:
+            near.clear()
+        self._pairs = 0
+        self._compared.clear()
+        self._index_of = {}
+
+    def _compare(self, rows: list[int], columns: list[int] | None, step: Callable[[], None]) -> bool:
         """``rows`` 的每一行对 ``columns`` 的每一列；``columns`` 是 None 时列就是行自己，
-        只看排在每一行后面的（分块和 find_duplicates 自己比时一样）。"""
+        只看排在每一行后面的（分块和 find_duplicates 自己比时一样）。
+
+        回 False：这一块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。写之前先数，所以邻接表
+        不会超；一块都没写，调用方接着作废这份比较。
+        """
         near = self._near
         row_titles = [self._title_of(position) for position in rows]
         column_titles = row_titles if columns is None else [self._title_of(position) for position in columns]
@@ -536,18 +573,23 @@ class TitleComparisons:
                 score_cutoff=config.FUZZY_TITLE_THRESHOLD,
                 workers=-1,
             )
-            for local_i, row in enumerate(scores):
+            hit_rows, hit_columns = scores.nonzero()
+            if columns is None:
+                ahead = hit_columns > hit_rows
+                hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
+            if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
+                return False
+            self._pairs += len(hit_rows)
+            for local_i, local_j in zip(hit_rows.tolist(), hit_columns.tolist()):
                 mine = near[rows[start + local_i]]
-                for local_j in row.nonzero()[0]:
-                    if columns is None:
-                        if int(local_j) <= local_i:
-                            continue
-                        other = rows[start + int(local_j)]
-                    else:
-                        other = columns[int(local_j)]
-                    mine.add(other)
-                    near[other].add(rows[start + local_i])
+                if columns is None:
+                    other = rows[start + local_j]
+                else:
+                    other = columns[local_j]
+                mine.add(other)
+                near[other].add(rows[start + local_i])
             step()
+        return True
 
     def _title_of(self, position: int) -> str:
         title = self._title[position]
@@ -602,7 +644,8 @@ def find_duplicates(
     - progress_callback(stage, completed, total) 用于报告分块匹配进度。
     - compared 给了一次导入里共用的一份两两比较（:class:`TitleComparisons`）且这份
       清单里的文献都登记过时，模糊层不再自己比对，每一行「和哪些列标题相似」从那份
-      结果里取；其余步骤相同。清单里有一条没登记过，就照原来那样自己比。
+      结果里取；其余步骤相同。清单里有一条没登记过，或者相似对多到那份比较记不下
+      （它随即作废），就照原来那样自己比。
     - DuplicatePair.kept_key 始终指向最终保留条目（含传递闭包情形）；
       候选对（fuzzy/exact_key_conflict）指向配对中输入顺序靠前的一方。
     """
@@ -661,13 +704,23 @@ def find_duplicates(
     total_candidates = len(fuzzy_candidates)
     if total_candidates >= 2:
         order = compared.order_of([articles[i] for i in fuzzy_candidates]) if compared is not None else None
+        reached = [0]
+
+        def report(stage: str, done: int, total: int) -> None:
+            # 共用的一份比到一半作废、退回自己比之后，进度从已经报过的地方接着走，不往回退。
+            reached[0] = max(reached[0], done)
+            progress_callback(stage, reached[0], total)
+
+        if order is not None:
+            # 每一对只比一遍：还没比过的在这一步比掉，比过的直接复用。
+            if compared.cover(order, progress_callback and report, total_candidates):
+                first_authors = compared.first_authors(order)
+            else:
+                # 相似对多到记不下：这一遍照原来那样自己比。
+                order = None
         if order is None:
             titles = [_norm_title(articles[i].title) for i in fuzzy_candidates]
             first_authors = [_first_author_token(articles[i].authors) for i in fuzzy_candidates]
-        else:
-            # 每一对只比一遍：还没比过的在这一步比掉，比过的直接复用。
-            compared.cover(order, progress_callback, total_candidates)
-            first_authors = compared.first_authors(order)
         candidate_uf = _UnionFind(n)  # 候选分组并查集（与精确层 uf 相互独立）
         truncated = False
         stop = False
@@ -717,7 +770,7 @@ def find_duplicates(
                     fuzzy_events.append((i, j, "fuzzy"))
             if progress_callback and order is None:
                 # 走共用的一份时，进度由 cover 报过了
-                progress_callback("fuzzy", end, total_candidates)
+                report("fuzzy", end, total_candidates)
         if truncated:
             note = (
                 f"模糊候选对数达到 {FUZZY_PAIR_LIMIT} 上限，已截断：仅保留最先"
