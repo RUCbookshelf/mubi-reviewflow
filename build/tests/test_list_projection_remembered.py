@@ -19,7 +19,7 @@
   请求读到新数据（不只是「开着和关着相同」，另外直接断言看到的就是新数据）；
 - **读的遍数**：同一个视图再看一次，范围内的文献和本人的决定都不读；
 - **内存有上限**：最多记几份列表、多少行，多久没用重算；删除任务后丢掉，库文件能改名；
-- **开关关着**：什么都不记，游标签还是原来的格式；
+- **开关关着**：什么都不记，游标签还是原来的格式；总开关（``REVIEWFLOW_FAST_PATHS=off``）和这个开关自己的环境变量都关得掉它；
 - **一个任务两个账号**：各自的决定版本互不串。
 
 任务由 ``_open_reads_common`` 搭出来；直接读 SQLite 只用来取证和模拟外部改动。
@@ -696,6 +696,29 @@ class ListProjectionTests(unittest.TestCase):
         cursor = json.loads(one[1])["next_cursor"]
         payload = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_"))
         self.assertEqual(payload["v"], 1)
+
+    def test_the_master_switch_and_the_switch_variable_turn_it_off(self):
+        names = ("REVIEWFLOW_FAST_PATHS", "REVIEWFLOW_LIST_PROJECTION_REMEMBERED")
+        saved = {name: os.environ.get(name) for name in names}
+        before = runtime_switches.LIST_PROJECTION_REMEMBERED
+        try:
+            for master, own, expected in (("off", None, False), ("on", "off", False), (None, None, True), ("on", "on", True)):
+                with self.subTest(master=master, own=own):
+                    for name, value in zip(names, (master, own)):
+                        if value is None:
+                            os.environ.pop(name, None)
+                        else:
+                            os.environ[name] = value
+                    importlib.reload(runtime_switches)
+                    self.assertIs(runtime_switches.LIST_PROJECTION_REMEMBERED, expected)
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            importlib.reload(runtime_switches)
+        self.assertIs(runtime_switches.LIST_PROJECTION_REMEMBERED, before)
 
     @needs_new_way
     def test_cursors_of_the_new_format_say_so(self):
