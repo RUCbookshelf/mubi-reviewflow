@@ -705,6 +705,51 @@
          'Formato de exportação da execução salva não compatível.', 'Exportformat des gespeicherten Laufs nicht unterstützt.',
          'Формат извоза сачуваног извршавања није подржан.', '저장된 실행의 내보내기 형식은 지원되지 않습니다.']},
 
+    /* 共评的敏感性分析与出图：码在运行时才定，或是动态 message 的几条。
+       (a) 恒发同一句的照旧登记原句；(b) message 为动态串的只按键登记，
+       文字描述该 raise 点的真实条件。 */
+    {keys: ['analysis.rob.pending_reconciliation'],
+     ev: 'custom_backend/rob_shared_api.py:214（码由 coscreen/rob_v2_sensitivity.py:266-269 选出：有记录对不上结果版本或工具时发出，句子固定）',
+     s: ['需先完成风险偏倚记录的核对，才能运行该敏感性分析。', 'RoB records need reconciliation before this sensitivity analysis can run',
+         'Les dossiers de risque de biais doivent être réconciliés avant cette analyse de sensibilité.', 'Записи риска систематической ошибки требуют согласования перед этим анализом чувствительности.',
+         'Los registros de riesgo de sesgo necesitan conciliación antes de este análisis de sensibilidad.', 'この感度分析を実行するには、まずバイアスリスク記録の照合が必要です。',
+         'Os registros de risco de viés precisam de reconciliação antes desta análise de sensibilidade.', 'Die Verzerrungsrisiko-Datensätze müssen vor dieser Sensitivitätsanalyse abgeglichen werden.',
+         'Записи ризика пристрасности захтевају усаглашавање пре ове анализе осетљивости.', '이 민감도 분석을 실행하려면 먼저 비뚤림 위험 기록의 조정이 필요합니다.']},
+
+    {keys: ['analysis.rob.synthesis_failed'], aliasOnly: true,
+     ev: 'coscreen/rob_v2_sensitivity.py:316（message 是合并器原话 str(exc)：各结果效应方向相反、标准误超出支持范围等）',
+     s: ['合并计算失败，请检查各结果的效应方向、标准误和模型设置。',
+         'Pooling failed. Check the effect direction and standard error of each result, and the model settings.',
+         'La synthèse a échoué. Vérifiez le sens de chaque effet, les erreurs standard et les paramètres du modèle.', 'Объединение не удалось. Проверьте направление эффекта и стандартную ошибку каждого результата и настройки модели.',
+         'La síntesis falló. Compruebe la dirección del efecto y el error estándar de cada resultado, y los ajustes del modelo.', '合成計算に失敗しました。各結果の効果の方向・標準誤差とモデルの設定を確認してください。',
+         'A síntese falhou. Verifique a direção do efeito e o erro padrão de cada resultado, e as configurações do modelo.', 'Die Pooling-Berechnung ist fehlgeschlagen. Prüfen Sie Effektrichtung und Standardfehler jedes Ergebnisses sowie die Modelleinstellungen.',
+         'Обједињавање није успело. Проверите смер ефекта и стандардну грешку сваког резултата и подешавања модела.', '합성 계산에 실패했습니다. 각 결과의 효과 방향과 표준오차, 모델 설정을 확인하세요.']},
+
+    {keys: ['analysis.rob.invalid_chart_request'], aliasOnly: true,
+     ev: 'custom_backend/rob_shared_api.py:195（message 是 str(exc)：请求缺 framework、tool_version、variant、selector、statistical_unit 之一，或取值类型不对）',
+     s: ['图表请求不完整或选项类型不对，请检查后重试。',
+         'The chart request is incomplete or an option has the wrong type. Check it and retry.',
+         'La demande de graphique est incomplète ou une option a un type erroné. Vérifiez-la, puis réessayez.', 'Запрос на график неполон или параметр имеет неверный тип. Проверьте его и повторите попытку.',
+         'La solicitud de gráfico está incompleta o una opción tiene un tipo incorrecto. Revísela y vuelva a intentarlo.', 'グラフのリクエストが不完全か、選択肢の型が正しくありません。確認してから再試行してください。',
+         'A solicitação de gráfico está incompleta ou uma opção tem um tipo incorreto. Verifique e tente novamente.', 'Die Diagrammanfrage ist unvollständig oder eine Option hat den falschen Typ. Prüfen Sie sie und versuchen Sie es erneut.',
+         'Захтев за графикон није потпун или опција има погрешан тип. Проверите га и покушајте поново.', '차트 요청이 불완전하거나 옵션의 형식이 잘못되었습니다. 확인한 후 다시 시도하세요.']},
+
+    {keys: ['analysis_source_changed'],
+     ev: 'custom_backend/rob_shared_api.py:211（经 coscreen/analysis_review_pending.py:57；main.py 的同码 409 发同一句）',
+     s: ['任务数据在分析期间发生了变化，请重新载入后再运行。', 'task facts changed during analysis',
+         'Les données de la tâche ont changé pendant les calculs. Rechargez la page, puis relancez les calculs.', 'Данные задачи изменились во время анализа. Обновите данные и запустите анализ снова.',
+         'Los datos de la tarea cambiaron durante el análisis. Vuelva a cargarlos y repita el análisis.', '解析中にタスクのデータが変わりました。読み込み直してから再実行してください。',
+         'Os dados da tarefa mudaram durante a análise. Recarregue e execute a análise novamente.', 'Die Aufgabendaten haben sich während der Analyse geändert. Laden Sie sie neu und führen Sie die Analyse erneut aus.',
+         'Подаци задатка су се променили током анализе. Учитајте поново и покрените анализу поново.', '분석 중에 작업 데이터가 변경되었습니다. 다시 불러온 후 실행하세요.']},
+
+    {keys: ['analysis_review_state_unavailable'],
+     ev: 'custom_backend/rob_shared_api.py:218、243（main.py 的同码 503 发同一句）',
+     s: ['分析所需的数据状态暂时无法读取，请稍后重试。', 'Analysis source state is unavailable',
+         'Les données nécessaires aux analyses ne peuvent pas être lues pour le moment. Réessayez dans un instant.', 'Состояние данных, нужных для анализа, временно недоступно для чтения. Повторите попытку позже.',
+         'El estado de los datos necesarios para el análisis no se puede leer temporalmente. Inténtelo de nuevo más tarde.', '分析に必要なデータの状態を一時的に読み取れません。しばらくしてから再試行してください。',
+         'O estado dos dados necessários para a análise não pode ser lido no momento. Tente novamente mais tarde.', 'Der Zustand der für die Analyse nötigen Daten ist vorübergehend nicht lesbar. Versuchen Sie es gleich erneut.',
+         'Стање података потребних за анализу се привремено не може прочитати. Покушајте поново касније.', '분석에 필요한 데이터 상태를 일시적으로 읽을 수 없습니다. 잠시 후 다시 시도하세요.']},
+
     {keys: ['team.repair.invalid_request_sha256'],
      ev: 'custom_backend/team_source_lifecycle.py:662',
      s: ['请求校验值不合法（须为 64 位小写十六进制）。', 'request_sha256 must be 64 lowercase hex',

@@ -58,6 +58,19 @@ const robSensitivity = codes('coscreen/rob_v2_sensitivity.py', /RobV2Sensitivity
   .map(code => 'analysis.rob.' + code);
 const robShared = codes('custom_backend/rob_shared_api.py', /bad\(\s*\d+\s*,\s*"([a-z_]+)"/g)
   .map(code => 'analysis.rob.' + code);
+/* 运行时才知道的 analysis.rob.* 键。字面量扫描看不到三元表达式里选出的码，
+   message 为动态串的键也登记不出原句，所以这里按后端 raise 点钉成一张固定清单。
+   名称以 coscreen/rob_v2_sensitivity.py 的 raise 为准：评估缺失、评估歧义时
+   发出的码是 assessment_missing / assessment_ambiguous；missing_assessment /
+   ambiguous_assessment 只是随错误返回的 params.policy 里的策略名，服务器从不
+   把它们当键发出。 */
+const RUNTIME_ROB_KEYS = [
+  'analysis.rob.pending_reconciliation',  // rob_v2_sensitivity.py:266，三元表达式第一支
+  'analysis.rob.assessment_ambiguous',    // 三元表达式第二支
+  'analysis.rob.assessment_missing',      // 三元表达式第三支
+  'analysis.rob.synthesis_failed',        // rob_v2_sensitivity.py:316，message 为合并器原话
+  'analysis.rob.invalid_chart_request',   // rob_shared_api.py:195，message 为 str(exc)
+];
 const taskPackage = codes('custom_backend/task_package_api.py', /TaskPackageError\(\s*"([a-z_]+)"/g)
   .map(code => 'task_package.' + code);
 const searchQuality = codes('custom_backend/search_quality_api.py', /_error\(\s*\d+\s*,\s*"([a-z_]+)"/g)
@@ -127,7 +140,6 @@ const UNTRANSLATED = new Set([
   'analysis.effect_design_incomplete',         // main.py:7694 str(exc)
   'analysis.rob.chart_invalid_request',        // main.py:8914 str(exc)
   'analysis.rob.invalid_request',              // main.py:8980 str(exc)
-  'analysis.rob.synthesis_failed',             // rob_v2_sensitivity str(exc)
   'team.repair_uncommitted',                   // team_repair_api.py:94 str(exc)
   'team.repair.retirement_source_unavailable', // lifecycle f-string（uid）
   'team.repair.retirement_source_unverifiable',// lifecycle f-string（exc）
@@ -136,7 +148,6 @@ const UNTRANSLATED = new Set([
   'team.repair.retirement_copy_mismatch',      // lifecycle f-string（seal_id）
   'team.repair.member_library_missing',        // 后端不作为 message_key 发射（仅 recovery 载荷）
   'team.repair.restore_identity_unconfirmed',  // 同上
-  'analysis.rob.invalid_chart_request',        // main.py:8914 str(exc)
   'team.repair.invalid_action',                // lifecycle f-string（动作枚举）
   'team.repair.seal_conflict_authority_occupied', // lifecycle :2343 f-string（seal 对比）
 ]);
@@ -231,7 +242,7 @@ const NEW_FILE = 'custom_frontend/server_messages_locale.js';
 test('按键注册的键全部解析，且键总数与文件一致', () => {
   const mine = loadNewCorpus(makeHarness()); // 仅本文件：键集合不被其它文件干扰
   const keyed = new Set(mine.aliasRows.flatMap(entry => entry.aliases || []));
-  assert.equal(keyed.size, 93, '按键注册的键总数应为 93');
+  assert.equal(keyed.size, 98, '按键注册的键总数应为 98');
   const harness = loadNewCorpus(loadBaseline(makeHarness()));
   const missing = [];
   for (const key of keyed) {
@@ -376,6 +387,36 @@ test('新语料的中文源串都有阿语条目，且阿语无拉丁字母/中�
     const stripped = stripAllowed(translated);
     assert.doesNotMatch(stripped, /[A-Za-z]/, `阿语含拉丁字母：${entry[0].slice(0, 30)}`);
     assert.doesNotMatch(stripped, /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/, `阿语含中日韩字符：${entry[0].slice(0, 30)}`);
+  }
+});
+
+test('运行时才知道的 RoB 键：固定清单里的每个键都有十种译文和阿语条目', () => {
+  // 三元表达式选出的三个码仍须与清单一致：改名或增删分支都要同步这份清单。
+  const sensitivity = read('coscreen/rob_v2_sensitivity.py');
+  const branch = /code = "([a-z_]+)" if [^\n]*else \\\r?\n\s*"([a-z_]+)" if [^\n]*else "([a-z_]+)"/
+    .exec(sensitivity);
+  assert.ok(branch, 'rob_v2_sensitivity.py 里选出核对码的三元表达式还在');
+  const chosen = [...branch].slice(1).map(code => 'analysis.rob.' + code).sort();
+  assert.deepEqual(
+    RUNTIME_ROB_KEYS.filter(key => !key.endsWith('synthesis_failed')
+      && !key.endsWith('invalid_chart_request')).sort(),
+    chosen);
+  const harness = loadNewCorpus(loadBaseline(makeHarness()));
+  const arabic = harness.window.RFArabic;
+  for (const key of RUNTIME_ROB_KEYS) {
+    assert.equal(UNTRANSLATED.has(key), false, `${key} 已有译文，不该留在未翻译清单`);
+    const row = harness.dict.get(key);
+    assert.ok(row, `${key} 没有按键注册`);
+    for (let slot = 0; slot < 10; slot++)
+      assert.ok(typeof row[slot] === 'string' && row[slot].trim(), `${key} 第 ${slot} 槽为空`);
+    const translated = arabic && arabic.get(row[0]);
+    assert.ok(translated && translated.trim(), `${key} 缺阿语条目`);
+    assert.doesNotMatch(translated, /[A-Za-z]/, `${key} 阿语含拉丁字母`);
+  }
+  // 两个只在 params.policy 里出现的名字不是键：词典不得为它们编造译文。
+  for (const name of ['analysis.rob.missing_assessment', 'analysis.rob.ambiguous_assessment']) {
+    assert.equal(harness.dict.has(name), false, `${name} 服务器从不发出，不应注册`);
+    assert.equal(harness.corpus[name], undefined, `${name} 不应进语料`);
   }
 });
 
