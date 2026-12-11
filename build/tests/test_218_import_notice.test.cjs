@@ -15,6 +15,9 @@
  *  - an older server without the route changes nothing;
  *  - the import report and the import history say when an import was matched again;
  *  - the new sentences are in the dictionary in ten languages and in the Arabic table;
+ *  - while an import goes on in the background the progress card does not cover the page, so
+ *    the task can be changed; while the page waits for the server (the upload, a synchronous
+ *    import) the overlay covers the page as before, also after signing out;
  *  - the import history shows, on the row of an import a server restart cut off, the sentence
  *    the server wrote there.
  *
@@ -329,6 +332,119 @@ test('the new sentences are in the dictionary in ten languages and in the Arabic
   assert.match(html, /<script src="\.\/arabic_locale\.js\?v=(?!20261207-page-arbitration-arabic")[^"]+"><\/script>/);
   assert.match(html, /src="\.\/import_history\.js\?v=20261212-import-history-restart">/,
     'the history script changed too, so the page must fetch it afresh');
+});
+
+/* ---------- 导入进行中，遮罩不拦着换任务 ---------- */
+
+/* The code that shows and hides the overlay, cut out of index.html, and around it a page made
+   of three parts that cannot be used while the overlay covers the page. */
+function busyPage() {
+  const from = html.indexOf('function setImportBusy('), to = html.indexOf('function fmtSize(', from);
+  assert.ok(from > 0 && to > from, 'the code of the overlay must be in index.html');
+  const make = () => {
+    const classes = new Set();
+    return { hidden: false, inert: false, style: {}, textContent: '', attrs: {}, classes, focused: 0,
+      setAttribute(name, value) { this.attrs[name] = value; }, focus() { this.focused += 1; },
+      classList: { contains: name => classes.has(name), toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+        remove: name => classes.delete(name) } };
+  };
+  const shell = make(), main = make(), toasts = make(), overlay = Object.assign(make(), { hidden: true, attrs: { 'aria-modal': 'true' } });
+  const parts = {};
+  const context = { importBusyPreviousInert: new Map(), importBusyTimer: null, importBusyStarted: 0,
+    importProgressKey: '', importProgressChangedAt: 0, importBusyTick() {}, T,
+    performance: { now: () => 0 }, document: { body: { children: [shell, main, toasts, overlay] } },
+    $: selector => selector === '#importBusyOverlay' ? overlay : (parts[selector] ||= make()),
+    setInterval: () => 1, clearInterval() {} };
+  vm.createContext(context);
+  vm.runInContext(html.slice(from, to), context);
+  return { context, overlay, shell, main, toasts };
+}
+
+test('while an import goes on in the background the page stays usable; while the page waits for the server the overlay still covers it', () => {
+  const p = busyPage();
+  p.context.setImportBusy(true, 'parse', 1);            // 上传文件的那一段，或者同步导入：页面确实在等结果
+  assert.equal(p.overlay.hidden, false);
+  assert.equal(p.overlay.attrs['aria-modal'], 'true');
+  assert.deepEqual([p.shell.inert, p.main.inert, p.toasts.inert], [true, true, true], 'nothing else can be used meanwhile');
+  assert.equal(p.overlay.focused, 1, 'the focus is on the overlay');
+  p.context.setImportBusy(true, 'fuzzy', 10, false, true);   // 服务器收下了文件：导入转到后台做
+  assert.equal(p.overlay.hidden, false, 'how far the import is is still shown');
+  assert.deepEqual([p.shell.inert, p.main.inert, p.toasts.inert], [false, false, false],
+    'the task list, the sidebar and the notices can be used: no need to stop watching first');
+  assert.equal(p.overlay.classes.has('free'), true, 'it is a card in a corner, not a sheet over the page');
+  assert.equal(p.overlay.attrs['aria-modal'], 'false', 'the page does not take it for an open dialog: shortcuts work');
+  p.context.setImportBusy(true, 'exact', 12, false, true);
+  assert.deepEqual([p.shell.inert, p.main.inert], [false, false]);
+  p.context.setImportBusy(false);
+  assert.equal(p.overlay.hidden, true);
+  assert.equal(p.overlay.classes.has('free'), false);
+  assert.equal(p.overlay.attrs['aria-modal'], 'true');
+  /* The page was opened again while the import goes on: from the start it is the kind that does
+     not cover, and the focus stays where the page put it. */
+  const again = busyPage();
+  again.toasts.inert = true;                           // something else had made this part unusable
+  again.context.setImportBusy(true, 'queued', 1, false, true);
+  assert.deepEqual([again.shell.inert, again.main.inert, again.toasts.inert], [false, false, true]);
+  assert.equal(again.overlay.focused, 0, 'the focus is not pulled away from the page');
+  again.context.setImportBusy(true, 'parse', 1);      // the page waits for the server after all
+  assert.deepEqual([again.shell.inert, again.main.inert, again.toasts.inert], [true, true, true]);
+  again.context.setImportBusy(false);
+  assert.deepEqual([again.shell.inert, again.main.inert, again.toasts.inert], [false, false, true],
+    'what could not be used before is left as it was');
+});
+
+test('only the steps that follow an import in the background show the overlay without covering the page', () => {
+  assert.match(html, /if \(job\.status === 'running'\) setImportBusy\(true, job\.phase, job\.percent, noteImportProgress\(job\.phase, job\.percent\), true\);\s*else setImportBusy\(true, 'queued', 1, false, true\);/,
+    'while the page follows the job of a background import');
+  assert.match(html, /setImportBusy\(true, job\.status === 'running' \? job\.phase : 'queued', job\.status === 'running' \? job\.percent : 1, false, true\);/,
+    'and when the page was opened again while the import goes on');
+  assert.match(html, /setImportBusy\(true, 'parse', 1\);\s*try \{\s*const request = api\(url, \{ method: 'POST', form: fd/,
+    'while the files are uploaded the page waits for the answer of the server, as before');
+  assert.match(html, /setImportBusy\(true, p\.phase, p\.percent, noteImportProgress\(p\.phase, p\.percent\)\);/,
+    'a synchronous import covers the page until it is done, as before');
+  assert.match(html, /#importBusyOverlay\.free \{[^}]*pointer-events:none/, 'the card in the corner does not catch clicks made next to it');
+  assert.match(html, /#importBusyOverlay\.free #importBusyCard \{[^}]*pointer-events:auto/, 'its cancel button can still be clicked');
+  assert.match(html, /<div id="importBusyOverlay" hidden tabindex="-1" role="dialog" aria-modal="true"/, 'the markup is as before');
+});
+
+test('the overlay of an import the page follows goes away also when the person signs out, and stays while a newer follow goes on', async () => {
+  const from = html.indexOf('let importResumeVersion = 0;');
+  const to = html.indexOf("document.addEventListener('reviewflow:task-context-changed', () => { resumeImportJobs(); });", from);
+  assert.ok(from > 0 && to > from, 'resumeImportJobs must be in index.html');
+  const calls = { busy: [] };
+  const context = { S: { user: { user_id: 'u1' }, task: { task_id: 'task-a' }, screener: 'alice' }, AbortController, importVersion: 3,
+    api: async () => ({ jobs: [{ job_id: 'job-1', status: 'running', phase: 'fuzzy', percent: 40, files: [], batch: false }] }),
+    taskApi: () => '/api/tasks/task-a', scrQ: () => '', importJobsSeen: () => ({}), rememberImportJob() {}, showFileList() {},
+    $: () => ({ style: {} }), toast() {}, T,
+    setImportBusy: active => { calls.busy.push(active); },
+    /* 跟着看：它自己结束时有人来叫 end；遮罩上的「取消导入」让它停（abort）。 */
+    followImportJob: (job, { abort }) => new Promise((resolve, reject) => {
+      context.endFollow = resolve;
+      abort.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped following'), { name: 'AbortError' })));
+    }) };
+  vm.createContext(context);
+  vm.runInContext(html.slice(from, to), context);
+  const first = context.resumeImportJobs();
+  await settle();
+  assert.ok(context.importAbort, 'the cancel button of the overlay can stop this following');
+  context.S.task = null;                              // 退出登录：跟着看的发现不该看了，结束
+  context.endFollow();
+  await first;
+  assert.deepEqual(calls.busy, [true, false], 'the overlay does not stay over the login page');
+  calls.busy.length = 0;
+  context.S.task = { task_id: 'task-b' };             // 这个任务的导入在做：页面跟着看
+  const second = context.resumeImportJobs();
+  await settle();
+  const endSecond = context.endFollow;
+  const third = context.resumeImportJobs();           // 在这个任务上又点了一下上方那一行：再跟着看一次
+  await settle();
+  const endThird = context.endFollow;
+  endSecond();                                        // 先结束的那一次不动后一次的进度卡
+  await second;
+  assert.deepEqual(calls.busy, [true, true], 'the overlay of the newer follow stays');
+  endThird();
+  await third;
+  assert.deepEqual(calls.busy, [true, true, false], 'the last one to end takes the overlay away');
 });
 
 /* ---------- 导入历史的页面上显示「服务器重启，这次导入没有做完」 ---------- */

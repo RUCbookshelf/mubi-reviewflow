@@ -744,6 +744,11 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importBusyActions { display:flex; flex-direction:column; gap:6px; margin-top:14px; }
 #importBusyCancel { width:100%; }
 #importBusyCancelHint { margin:8px 0 0; text-align:center; }
+/* 导入在后台做的时候（脚本给遮罩加上 free）：不盖着页面，只是页脚上方靠右的一张进度卡，
+   任务列表、左栏照常能点，换任务不用先点「取消导入」。上传文件的那一段和同步导入不加 free：
+   那时页面确实在等结果，照旧盖着。 */
+#importBusyOverlay.free { inset:auto; inset-block-end:48px; inset-inline-end:20px; display:block; padding:0; background:none; backdrop-filter:none; pointer-events:none; }
+#importBusyOverlay.free #importBusyCard { width:min(360px,calc(100vw - 40px)); padding:16px 18px; box-shadow:0 12px 40px rgba(0,0,0,.22); pointer-events:auto; }
 /* 别的任务上的导入提示：所有任务页上方固定的一小块，一行一个任务（脚本里「别的任务上看得到正在导入」那一段） */
 #importNotices{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:6px 16px;border-bottom:1px solid var(--border);background:var(--canvas)}
 #importNotices[hidden]{display:none}
@@ -6845,24 +6850,24 @@ function noteImportProgress(phase, percent) {
   if (key !== importProgressKey) { importProgressKey = key; importProgressChangedAt = performance.now(); }
   return performance.now() - importProgressChangedAt > 10000;
 }
-function setImportBusy(active, phase = 'parse', percent = 1, stalled = false) {
+/* free（导入在后台做的时候）：进度卡不盖着页面——页面上别的东西不设成 inert，焦点也不挪过来；
+   遮罩带上 free（样式：角落里的一张卡），aria-modal 改成 false（页面就不会把它当成开着的
+   对话框，快捷键照常能用）。上传文件的那一段和同步导入不传 free：那时页面确实在等结果，照旧盖着。 */
+function setImportBusy(active, phase = 'parse', percent = 1, stalled = false, free = false) {
   const overlay = $('#importBusyOverlay');
   if (!overlay) return;
   if (active) {
-    if (overlay.hidden) {
-      importBusyPreviousInert = new Map();
-      for (const child of document.body.children) {
-        if (child === overlay) continue;
-        importBusyPreviousInert.set(child, child.inert);
-        child.inert = true;
-      }
+    const shown = !overlay.hidden;
+    if (!shown) {
       overlay.hidden = false;
-      overlay.focus();
       importBusyStarted = performance.now(); importProgressKey = ''; importProgressChangedAt = performance.now();
       clearInterval(importBusyTimer);
       importBusyTimer = setInterval(importBusyTick, 1000);
       importBusyTick();
     }
+    /* 刚显示出来，或者盖法变了（服务器收下了文件，导入转到后台做）：照现在的盖法处理页面上别的部分。 */
+    if (!shown || overlay.classList.contains('free') !== free) setImportBusyCovering(overlay, free);
+    if (!shown && !free) overlay.focus();
     /* r10-U2（批准单 §六 F54）：服务端进度文件在请求体收完之后才出现，此前
        GET 返回 phase='starting'/1%。原实现把未识别 phase 一律落进「正在解析
        文件并准备去重…」，大文件慢网下就是长时间「1% 解析中」。上传窗口单独
@@ -6891,7 +6896,22 @@ function setImportBusy(active, phase = 'parse', percent = 1, stalled = false) {
     if (elapsed) elapsed.textContent = '';
     for (const [node, wasInert] of importBusyPreviousInert) node.inert = wasInert;
     importBusyPreviousInert.clear();
+    overlay.classList.remove('free'); overlay.setAttribute('aria-modal', 'true'); /* 下一次照传进来的盖法从头来 */
     overlay.hidden = true;
+  }
+}
+/* 盖法。free：把记下的「哪些部分本来就不能用」还回去，遮罩只是一张卡；不然：页面上除遮罩
+   以外的部分都设成 inert（先记下它们原来能不能用），盖着整页。 */
+function setImportBusyCovering(overlay, free) {
+  for (const [node, wasInert] of importBusyPreviousInert) node.inert = wasInert;
+  importBusyPreviousInert.clear();
+  overlay.classList.toggle('free', free);
+  overlay.setAttribute('aria-modal', String(!free));
+  if (free) return;
+  for (const child of document.body.children) {
+    if (child === overlay) continue;
+    importBusyPreviousInert.set(child, child.inert);
+    child.inert = true;
   }
 }
 function fmtSize(bytes) {
@@ -7082,8 +7102,8 @@ async function followImportJob(job, {ticket, taskId, screener, abort, files, bat
     }
     if (job.status === 'failed') { rememberImportJob(job); return await apiRequest(url, {answered: job.error}); }
     if (job.status === 'interrupted') { rememberImportJob(job); throw importInterrupted(job.reason); }
-    if (job.status === 'running') setImportBusy(true, job.phase, job.percent, noteImportProgress(job.phase, job.percent));
-    else setImportBusy(true, 'queued', 1, false);
+    if (job.status === 'running') setImportBusy(true, job.phase, job.percent, noteImportProgress(job.phase, job.percent), true);
+    else setImportBusy(true, 'queued', 1, false, true);   /* 导入在后台做：进度卡不盖着页面，可以照常换任务 */
     await new Promise(resolve => setTimeout(resolve, 350));
     job = await askImportJob(url, {signal: abort.signal});
   }
@@ -7122,7 +7142,7 @@ async function resumeImportJobs() {
   $('#dzBar').style.display = 'block';
   const abort = new AbortController();
   importAbort = abort; /* 遮罩上的「取消导入」照常能用：只是不看了，导入照旧进行 */
-  setImportBusy(true, job.status === 'running' ? job.phase : 'queued', job.status === 'running' ? job.percent : 1);
+  setImportBusy(true, job.status === 'running' ? job.phase : 'queued', job.status === 'running' ? job.percent : 1, false, true);
   try {
     await followImportJob(job, {ticket: importVersion, taskId, screener, abort, files, batch});
   } catch (e) {
@@ -7130,8 +7150,9 @@ async function resumeImportJobs() {
     else if (e && e.importInterrupted) toast(e.message, 'warn');
     else toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
   } finally {
-    if (importAbort === abort) importAbort = null;
-    if (S.task?.task_id === taskId) setImportBusy(false);
+    /* 这一次看着的进度卡收起来。换了任务、退出了登录的也收，不让它留在别人后来看到的页面上；
+       换过去的任务自己也有导入在做、已经由新的一次接着看的，不动新那一次的进度卡。 */
+    if (importAbort === abort) { importAbort = null; setImportBusy(false); }
   }
 }
 document.addEventListener('reviewflow:task-context-changed', () => { resumeImportJobs(); });
