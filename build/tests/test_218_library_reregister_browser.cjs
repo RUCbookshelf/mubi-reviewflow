@@ -187,6 +187,10 @@ function installLibrary(file, content) {
    paused just the same, and this exit does not handle that. */
 async function missingLibraryTeam(owner, member) {
   const taskId = await teamOfTwo(owner, member, 'missing-library-');
+  // One vote from the member opens the member's library file.
+  const { items } = await queue(member.token, taskId);
+  const saved = await vote(member.token, taskId, items[0].key);
+  assert.equal(saved.status, 200, `the member's first vote: ${saved.text.slice(0, 200)}`);
   const file = libraryFile(path.join(DATA, 'tasks', taskId), member.username);
   snapshotLibrary(file);
   for (const suffix of ['-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
@@ -423,7 +427,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
   await check('owner: no uncaught page error', async () => {
     assert.deepEqual(ownerPage.pageErrors, []);
     assert.deepEqual(englishPage.pageErrors, []);
-    assert.deepEqual(missingPage.pageErrors, []);
+    if (missingPage) assert.deepEqual(missingPage.pageErrors, []);
   });
   for (const page of [ownerPage, memberPage, englishPage, missingPage]) if (page) await page.context().close();
 
