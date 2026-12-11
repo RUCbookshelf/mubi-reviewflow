@@ -20,12 +20,14 @@ need the switch skip under ``REVIEWFLOW_FAST_PATHS=off``.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import random
 import re
 import sqlite3
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -61,6 +63,8 @@ GENERATED_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 TASK_NAME = re.compile(r"import-once-[0-9a-f]{8}(?:-[0-9a-f]{4})*")
 #: 任何地方出现的编号。
 ANY_ID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+#: 导入历史里记的失败原因的开头：「状态码: {'code': '错误码' …」。
+REFUSED = re.compile(r"(\d+): \{'code': '([^']+)'")
 
 #: 导入写到的表（每次导入后整表比一遍）。
 TABLES = (
@@ -107,7 +111,11 @@ def plain(value):
         return {key: plain(item) for key, item in value.items() if key not in private and not key.endswith("_at")}
     if isinstance(value, str):
         value = TASK_NAME.sub("import-once-task", value)
-        return "<id>" if GENERATED_ID.fullmatch(value) else value
+        if GENERATED_ID.fullmatch(value):
+            return "<id>"
+        failed = REFUSED.match(value)
+        # 留在导入历史里的失败原因：只比状态码和错误码（里面带的来源清单次序随编号变）。
+        return f"{failed[1]} {failed[2]}" if failed else value
     if isinstance(value, list):
         return [plain(item) for item in value]
     return value
@@ -117,6 +125,78 @@ def canonical(value) -> str:
     """比之前把两份都写成一行文字：里面不管哪里出现编号和任务名，都换成同一个记号。"""
     text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
     return TASK_NAME.sub("<task>", ANY_ID.sub("<id>", text))
+
+
+@contextmanager
+def rewritten(function, old, new):
+    """把函数 ``function`` 就地换成改过一处的版本：源码里 ``old`` 换成 ``new``。
+
+    换的是同一个函数对象的代码，别处已经拿住它的引用（包着一层记账的包装、别的模块
+    用 import 拿走的名字）也会用到改过的；出了这一段换回来。
+    """
+    target = getattr(function, "__wrapped__", function)
+    source = textwrap.dedent(inspect.getsource(target))
+    assert source.count(old) == 1, (target.__name__, source.count(old))
+    namespace = dict(target.__globals__)
+    exec(compile(source.replace(old, new), f"<rewritten {target.__name__}>", "exec"), namespace)
+    rebuilt = getattr(namespace[target.__name__], "__wrapped__", namespace[target.__name__])
+    code, target.__code__ = target.__code__, rebuilt.__code__
+    try:
+        yield
+    finally:
+        target.__code__ = code
+
+
+#: 把共用的一份比较改坏 12 处，每一处对应一条必须变红的检查。
+BREAKAGES = [
+    ("the shared rows point one column off", dedup_mod.TitleComparisons, "similar_rows",
+     "j - start for j in", "j - start + 1 for j in",
+     "test_one_file_with_duplicates_inside"),
+    ("a group's new positions are not compared among themselves", dedup_mod.TitleComparisons, "cover",
+     "jobs.append((fresh, None))", "pass",
+     "test_one_file_with_duplicates_inside"),
+    ("new positions are not compared with the other group", dedup_mod.TitleComparisons, "cover",
+     "jobs.append((fresh_first, kept_second + fresh_second))", "pass",
+     "test_against_what_the_task_already_has"),
+    ("the switch cannot switch the shared comparison off", api_mod.ImportRuntime, "process",
+     "if runtime_switches.IMPORT_DEDUP_ONCE else None", "if True else None",
+     "test_one_file_with_duplicates_inside"),
+    ("a title is not remembered inside the scope", dedup_mod, "normalize_title_candidate",
+     "memo[title] = result", "pass",
+     "test_a_title_is_normalized_once_inside_the_scope"),
+    ("the remembered titles are kept after the scope has ended", dedup_mod, "titles_normalized_once",
+     "_title_memo.titles = outer", "pass",
+     "test_two_scopes_nested_share_one_memo"),
+    ("the duplicates inside the batch are looked for in the whole task", api_mod.ImportRuntime, "legacy_plan",
+     "find_duplicates(incoming, include_fuzzy=False,", "find_duplicates(existing + incoming, include_fuzzy=False,",
+     "test_a_task_where_every_reference_has_a_doi"),
+    ("the second matching also runs when the task already has research", api_mod.ImportRuntime, "process",
+     "compared=shared) if not protected else None", "compared=shared)",
+     "test_a_task_that_already_has_research"),
+    ("the batch is compared all over again in the second matching", api_mod.ImportRuntime, "legacy_plan",
+     "keys=[batch_identity.get(id(article), ('object', id(article))) for article in selected]",
+     "keys=[('object', id(article)) for article in selected]",
+     "test_the_shared_way_compares_each_pair_once_and_no_more"),
+    ("an identity whose title or author changed is taken for the same position", dedup_mod.TitleComparisons, "register",
+     "if position is not None and not self._alike(position, article):", "if False:",
+     "test_an_identity_whose_title_or_author_changed_is_not_taken_for_the_same_position"),
+    ("an article the shared comparison does not know is silently taken for another one", dedup_mod.TitleComparisons, "order_of",
+     "return [by_article[id(article)] for article in articles]",
+     "return [by_article.get(id(article), 0) for article in articles]",
+     "test_an_article_the_shared_comparison_does_not_know_makes_the_pass_compare_by_itself"),
+    ("the second matching reads the rows by the order of the first", dedup_mod.TitleComparisons, "cover",
+     "self._index_of = {position: index for index, position in enumerate(order)}",
+     "self._index_of = self._index_of or {position: index for index, position in enumerate(order)}",
+     "test_more_into_a_task_that_keeps_rows_marked_as_duplicates"),
+]
+
+
+def check_named(name):
+    """名字对应的那条检查（两个测试类里找）。找不到就当场报错，不算「变红」。"""
+    for cls in (ImportOnceCases, MatchingLayerCases):
+        if hasattr(cls, name):
+            return getattr(cls, name)
+    raise LookupError(name)
 
 
 class MatchingBase(unittest.TestCase):
@@ -192,6 +272,8 @@ class MatchingBase(unittest.TestCase):
     def cdist_calls(self):
         """数 RapidFuzz 被叫去比了多少对（行数 × 列数），以及共用的一份被用了几次。"""
         original, cover = dedup_mod.process.cdist, dedup_mod.TitleComparisons.cover
+        # 包了一层记账之前的原函数：改坏检查要改的是它。
+        self.real = {(dedup_mod.TitleComparisons, "cover"): cover}
 
         def counted(*args, **kwargs):
             with self.lock:
@@ -359,6 +441,11 @@ class MatchingBase(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"import {job_id} did not settle")
 
+    def dump_text(self, name, text) -> None:
+        folder = Path(os.environ["RF_DEDUP_ONCE_DUMP"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+
     def dump(self, part, index, was, now) -> None:
         """两边对不上时把两份各写一行（环境变量指的目录里），好逐行看。"""
         folder = Path(os.environ["RF_DEDUP_ONCE_DUMP"])
@@ -366,6 +453,16 @@ class MatchingBase(unittest.TestCase):
         for side, value in (("off", was), ("on", now)):
             (folder / f"{self.id().rsplit('.', 1)[-1]}-{index}-{part}-{side}.json").write_text(
                 canonical(value), encoding="utf-8")
+
+    def assertTotals(self, snapshot) -> None:
+        """第二次匹配的三份结果各管各的范围（和开关无关）：「本批内部」只看本批进来的那几条，
+        「全部」是任务里已有的加本批，「仅已有」只有任务里已有的那几条。"""
+        legacy = snapshot["inside"]["legacy"][0]
+        existing, incoming = len(legacy["existing_keys"]), len(legacy["incoming"])
+        self.assertEqual(legacy["within"]["total"], incoming, "the duplicates inside the batch")
+        self.assertEqual(legacy["report"]["total"], existing + len(legacy["articles"]), "everything")
+        self.assertEqual(legacy["previous"]["total"], existing, "what the task already had")
+        self.assertEqual(legacy["previous"]["fuzzy"], [], "the exact-only look at the task has no fuzzy pairs")
 
     def assertSame(self, off, on, *, covers):
         """两条线上每一步：里面算出来的、写下去的、回给页面的、记进历史的都一样；
@@ -381,6 +478,9 @@ class MatchingBase(unittest.TestCase):
             self.assertEqual(now_counters["covers"], covers, f"step {index}: the switch was on")
             if covers:
                 self.assertGreater(now_counters["work"], 0, f"step {index}: nothing was compared with the switch on")
+            for snapshot in (was, now):
+                if snapshot["inside"]["legacy"]:
+                    self.assertTotals(snapshot)
 
     @contextmanager
     def catalogue_moves(self, task_id, changes):
@@ -450,8 +550,34 @@ class MatchingLayerCases(MatchingBase):
         shared = dedup_mod.TitleComparisons()
         shared.register(known, "active")
         mixed = known + unknown
+        self.assertEqual(shared.order_of(known), list(range(len(known))))
+        self.assertIsNone(shared.order_of([known[0], unknown[0]]),
+                         "an article the shared comparison does not know is not mapped to any position")
         self.assertEqual(report_shape(dedup_mod.find_duplicates(mixed, compared=shared)[1]),
                          report_shape(dedup_mod.find_duplicates(list(mixed))[1]))
+
+    @once
+    def test_an_identity_whose_title_or_author_changed_is_not_taken_for_the_same_position(self) -> None:
+        """暂存行和本批的那条记录是同一个身份；题名或作者后来不一样了就不能共用位置。"""
+        kept = Article(zotero_key="S1", title="Guidelines for the care of older patients", authors="Chen, Lin", year=2020)
+        same = Article(zotero_key="K9", title="Guidelines for the care of older patients", authors="Chen, Lin", year=2020)
+        retitled = Article(zotero_key="K9", title="Guidelines for the care of older patients: an update", authors="Chen, Lin", year=2020)
+        reauthored = Article(zotero_key="K9", title="Guidelines for the care of older patients", authors="Jones, Amy", year=2020)
+        other = Article(zotero_key="K5", title="Guidelines for the care of older patients: an update", authors="Chen, Lin", year=2020)
+        for changed, label in ((retitled, "title"), (reauthored, "author")):
+            shared = dedup_mod.TitleComparisons()
+            shared.register([kept], "staged", keys=[("record", "S1")])
+            shared.register([other], "active")
+            self.assertEqual(report_shape(dedup_mod.find_duplicates([kept, other], compared=shared)[1]),
+                             report_shape(dedup_mod.find_duplicates([kept, other])[1]), label)
+            shared.register([changed], "batch", keys=[("record", "S1")])
+            self.assertEqual(len(set(shared.order_of([kept, changed, other]))), 3, label)
+            self.assertEqual(report_shape(dedup_mod.find_duplicates([changed, kept, other], compared=shared)[1]),
+                             report_shape(dedup_mod.find_duplicates([changed, kept, other])[1]), label)
+        shared = dedup_mod.TitleComparisons()
+        shared.register([kept], "staged", keys=[("record", "S1")])
+        shared.register([same], "batch", keys=[("record", "S1")])
+        self.assertEqual(shared.order_of([kept, same]), [0, 0], "same title and author: one position")
 
     @once
     def test_a_title_is_normalized_once_inside_the_scope(self) -> None:
@@ -579,7 +705,7 @@ class ImportOnceCases(MatchingBase):
                                  {"items": [("more.ris", more)]}])
         self.assertSame(off, on, covers=2)
         self.assertTouched(off[1][0])
-        self.assertGreaterEqual(len(off[1][0]["tables"]["articles"]), 31)
+        self.assertEqual(len(off[1][0]["tables"]["articles"]), 34, "30 already there and 4 newly activated")
         self.assertLessEqual(on[1][1]["work"], off[1][1]["work"] * 0.55, (off[1][1], on[1][1]))
 
     @once
@@ -678,3 +804,53 @@ class ImportOnceCases(MatchingBase):
         self.assertIn("上限", cut["legacy"][0]["fuzzy"]["note"], "the second matching must be cut off")
         self.assertEqual(len(cut["prepare"][0]["report"]["fuzzy"]), 3)
         self.assertEqual(off[0][0]["answer"]["note"], cut["prepare"][0]["report"]["note"])
+
+    def mark_as_duplicate(self, task_id, duplicate, keeper) -> None:
+        """把一条文献标成另一条的重复（像标题复核判了「重复」之后库里那样）。"""
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        with closing(sqlite3.connect(info.dir / (tasks_mod.slugify_screener(self.users[0]["username"]) + ".db"))) as conn, conn:
+            conn.execute("UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?", (keeper, duplicate))
+
+    @once
+    def test_more_into_a_task_that_keeps_rows_marked_as_duplicates(self) -> None:
+        """任务里有被标成重复的行：第一次比对不带它们，第二次带。两次的候选次序因此不一样。"""
+        items = shelf(10, "L", seed=17)
+        base = ("base.ris", ris(*entries(items)))
+        more = ris(entry(items[2], "M1", suffix=": a review"),
+                   entry(items[5], "M2", suffix=": an update"),
+                   ref("M3", "Something altogether different about methodology"))
+
+        def marked(task_id):
+            self.sync(task_id, [base])
+            self.mark_as_duplicate(task_id, items[2][0], items[0][0])
+            self.mark_as_duplicate(task_id, items[7][0], items[1][0])
+        off, on = self.both_ways([{"items": [("more.ris", more)]}], before=marked)
+        self.assertSame(off, on, covers=2)
+        inside = off[0][0]["inside"]
+        first = {pair[:3] for pair in inside["prepare"][0]["report"]["fuzzy"]}
+        second = {pair[:3] for pair in inside["legacy"][0]["fuzzy"]["fuzzy"]}
+        self.assertIn(("L5", "M2", "fuzzy"), first, "a row that is still active is matched both times")
+        self.assertIn(("L5", "M2", "fuzzy"), second)
+        self.assertNotIn(("L2", "M1", "fuzzy"), first, "the row marked as a duplicate is not in the first matching")
+        self.assertIn(("L2", "M1", "fuzzy"), second, "the row marked as a duplicate is in the second matching")
+
+    @once
+    def test_breaking_the_shared_comparison_makes_its_check_go_red(self) -> None:
+        """把共用的一份比较改坏（见 BREAKAGES），对上来的那条检查必须变红。"""
+        red = {}
+        for label, owner, name, old, new, check in BREAKAGES:
+            with self.subTest(label):
+                check, before = check_named(check), self.real.get((owner, name), getattr(owner, name))
+                try:
+                    with rewritten(before, old, new):
+                        # 要的是那条检查自己断言不成立；别的异常不算（多半是检查没搭对）。
+                        with self.assertRaises(AssertionError, msg=f"nothing noticed: {label}") as caught:
+                            check(self)
+                finally:
+                    # 改坏的那一处可能把「出作用域就丢」弄丢了：别让它连累后面的用例。
+                    dedup_mod._title_memo.titles = None
+                self.assertIs(self.real.get((owner, name), getattr(owner, name)), before,
+                              "the function object must be put back")
+                red[label] = f"AssertionError: {str(caught.exception)[:200]}"
+        if os.environ.get("RF_DEDUP_ONCE_DUMP"):
+            self.dump_text("breakages.json", json.dumps(red, indent=1, ensure_ascii=False))
