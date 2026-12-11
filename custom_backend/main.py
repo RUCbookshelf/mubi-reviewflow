@@ -5129,8 +5129,10 @@ def list_articles(
                                                           sync_shared_articles)
                 try:
                     # 同步会往这个成员的库里写属主的文献目录：这是一次写入。声明出来
-                    # （custom_backend.task_writes），按写入失效的记住结果才知道。
+                    # （custom_backend.task_writes），按写入失效的记住结果才知道。它只动了
+                    # 成员的库、没动属主的：记一笔，只看属主库的记住结果不必为它重算。
                     with task_writes.writing(info.task_id):
+                        task_writes.note_member_library()
                         sync_shared_articles(
                             info.dir, owner_username=owner["owner_username"],
                             member_username=user["username"],

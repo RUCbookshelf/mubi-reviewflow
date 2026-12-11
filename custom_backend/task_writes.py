@@ -10,7 +10,8 @@
 
 - **写请求**（POST/PUT/PATCH/DELETE）：请求进入时中间件开始记一笔，请求结束时
   流水前进一格。保存一个条目的决定的那类请求另外记下“改的是哪个阶段、哪个
-  条目”，这样记住的结果可以只更新这一条，不必整个重算；
+  条目”，这样记住的结果可以只更新这一条，不必整个重算；只写了成员库的那类
+  另外记一笔（:func:`note_member_library`），只看属主库的结果不必重算；
 - **请求和后台任务里顺带做的写入**（比如打开裁决页时补签归档的条目）：做之前
   用 :func:`writing` 声明一段，这一段里调用的产品函数写进任务库的东西都算
   这一段的。
@@ -50,6 +51,7 @@ class _Span:
     unknown: bool = False          # 写了任务数据，但说不清改了哪些条目
     untouched: bool = False        # 看着是写请求，其实什么也没写（比如重放已有的回执）
     applied: bool = False          # 这一次保存已经算进记住的结果里
+    member_library: bool = False   # 只写了成员的库：属主库里的东西没动
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class _Finished:
     index: int                     # 它结束时流水走到的一格
     change: tuple[str, str] | None
     applied: bool
+    member_library: bool = False
 
 
 class _TaskLog:
@@ -112,11 +115,11 @@ def _finish(span: _Span) -> None:
             return
         log = _log_of(span.task_id)
         log.active.pop(span.serial, None)
-        if span.untouched:
-            return
+        if span.untouched and not span.unknown and span.change is None:
+            return      # 记了「什么也没写」，之后也没有再记下写过什么
         log.done += 1
         full = len(log.finished) == KEPT
-        log.finished.append(_Finished(log.done, span.change, span.applied))
+        log.finished.append(_Finished(log.done, span.change, span.applied, span.member_library))
         if full:
             log.kept_from = log.finished[0].index
 
@@ -203,13 +206,30 @@ def note_unknown() -> None:
 
 
 def note_untouched() -> None:
-    """当前这个写请求其实什么也没写（比如重放已有的回执）：流水不为它前进。"""
+    """当前这个写请求其实什么也没写（比如重放已有的回执）：流水不为它前进。
+
+    可以在请求一进来就记（只读的路由中途抛错也算没写）；之后同一个请求里又记下了
+    写入（:func:`note_saved`、:func:`note_unknown`），照算一次写入。
+    """
     span = _CURRENT.get()
     if span is None or span.task_id is None:
         return
     with _LOCK:
         if span.change is None and not span.unknown:
             span.untouched = True
+
+
+def note_member_library() -> None:
+    """当前这一段写入只写了成员的库（比如把属主的文献目录同步进成员的库），属主库没动。
+
+    只看属主库的记住结果（custom_backend.article_catalog）不必为这一次重算；流水照常
+    前进，看各成员库的结果照旧重算。
+    """
+    span = _CURRENT.get()
+    if span is None or span.task_id is None:
+        return
+    with _LOCK:
+        span.member_library = True
 
 
 def mark_applied(span: _Span) -> None:

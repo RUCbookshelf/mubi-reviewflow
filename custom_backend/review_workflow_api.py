@@ -2999,6 +2999,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         from custom_backend.screening_pagination import ExpiredCursor
         from custom_backend.screening_read_service import filter_work_queue
         from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+        # 这条路由只读：一进来就记下（放在最前面，中途抛错也一样），按写入失效的记住结果不必为它重算。
+        task_writes.note_untouched()
         try:
             result = filter_work_queue(runtime, task_id, user, stage,
                 source_id=body.source_id, order=body.order,
@@ -3014,7 +3016,6 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
                 'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
                 'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
-        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
         return result
 
     @app.post('/api/tasks/{task_id}/fulltext-worklist/query')
@@ -3023,6 +3024,8 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
         from custom_backend.screening_pagination import ExpiredCursor
         from custom_backend.screening_read_service import filter_work_queue
         from custom_backend.team_screening_runtime import TeamFlowUnavailableError
+        # 这条路由只读：一进来就记下（放在最前面，中途抛错也一样），按写入失效的记住结果不必为它重算。
+        task_writes.note_untouched()
         try:
             result = filter_work_queue(runtime, task_id, user, 'fulltext',
                 source_id=body.source_id, order=body.order, positive=body.query.positive,
@@ -3037,7 +3040,6 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                 'error_code': getattr(exc, 'code', 'team.flow.unavailable'),
                 'message_key': getattr(exc, 'message_key', 'team.flow.unavailable'),
                 'params': exc.params, 'message': 'Team screening data is unavailable; retry.'}) from exc
-        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
         return result
 
     @app.post("/api/tasks/{task_id}/work-queue/screen/shuffle")
@@ -3097,8 +3099,9 @@ def register_review_workflow_routes(app, require_user, task_lookup, screener_db,
                          user: dict = Depends(require_user)) -> dict:
         """P23 统一 keyed 读服务（队列/详情/计数同一后端；只读可部分成功：
         A 可用/B 域外或来源坏 → 200 + items_by_key{A} + item_errors{B}）。"""
+        # 这条路由只读：一进来就记下，按写入失效的记住结果不必为它重算。
+        task_writes.note_untouched()
         result = runtime.keyed_work_items(task_id, user, stage, body.zotero_keys)
-        task_writes.note_untouched()      # 这条路由只读：按写入失效的记住结果不必为它重算
         return result
 
     return runtime

@@ -274,6 +274,41 @@ class RememberedCatalogTests(unittest.TestCase):
         self.assertEqual(keyed.status_code, 200, keyed.text[:300])
 
     @needs_new_way
+    def test_a_failed_read_only_post_is_not_a_write_either(self):
+        """列表筛选中途被拒（游标过期、来源不认识）：这次请求什么也没写，记住的文献目录不作废。"""
+        owner, base = self.personal.owner, self.personal.base
+        with self.remembered(True):
+            self.answers(owner, base)
+            with self.counting() as counted:
+                refused = []
+                for stage in ("screen", "fulltext"):
+                    response = self.client.post(f"{base}/work-queue/{stage}/filter",
+                                                json=common.filter_body(cursor="not-a-cursor"), headers=owner.headers)
+                    refused.append((response.status_code, response.text[:80]))
+                    path = ("fulltext-worklist/query" if stage == "fulltext"
+                            else f"work-queue/{stage}/filter")
+                    response = self.client.post(f"{base}/{path}", json=common.filter_body(source_id="no-such-source"),
+                                                headers=owner.headers)
+                    refused.append((response.status_code, response.text[:80]))
+                self.answers(owner, base)
+            self.assertEqual(counted, NOTHING_READ)
+        self.assertTrue(all(status in (400, 409, 422) for status, _text in refused), refused)
+
+    @needs_new_way
+    def test_a_member_opening_the_article_list_does_not_read_the_owner_catalogue_again(self):
+        """成员看「全部文献」时，服务器把属主的文献目录同步进他的库：只动了成员的库，属主的没变。"""
+        member, base = self.team.member, self.team.base
+        with self.remembered(True):
+            self.answers(member, base)
+            with self.counting() as counted:
+                for _ in range(3):
+                    listed = self.client.get(f"{base}/articles", headers=member.headers)
+                    self.assertEqual(listed.status_code, 200, listed.text[:300])
+                self.answers(member, base)
+            self.assertEqual(counted, NOTHING_READ)
+        self.assertTrue(json.loads(listed.text)["articles"])
+
+    @needs_new_way
     def test_an_import_reads_the_catalogue_again(self):
         owner, base, _library = self.fresh_task("imported", common.SECOND)
         with self.remembered(True):

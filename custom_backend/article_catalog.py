@@ -167,8 +167,8 @@ def _usable(domain: Domain, state: task_writes.WriteState, own, task_id: str) ->
         if domain.done + 1 < state.kept_from:
             return False    # 中间的记录已经不在了
         for item in state.finished:
-            if item.index > domain.done and (item.change is None or not item.change[0]):
-                return False        # 不是一次「保存了一个条目的决定」：整个重算
+            if item.index > domain.done and not item.member_library and (item.change is None or not item.change[0]):
+                return False        # 不是一次「保存了一个条目的决定」：整个重算（只写了成员库的不算）
     return True
 
 

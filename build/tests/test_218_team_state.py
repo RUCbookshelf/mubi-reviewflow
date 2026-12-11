@@ -206,7 +206,36 @@ class WriteLogTests(unittest.TestCase):
         self.assertEqual([(item.index, item.change) for item in self.state("t").finished],
                          [(1, ("screen", "K1"))])
 
-    def test_a_write_outside_every_task_invalidates_every_task(self):
+    def test_a_write_that_only_touched_a_member_library_is_remembered_as_such(self):
+        with task_writes.writing("t"):
+            task_writes.note_member_library()
+        self.assertEqual([(item.index, item.change, item.member_library) for item in self.state().finished],
+                         [(1, None, True)])
+        with task_writes.writing("t"):                     # 别的写入照旧：没这个标记
+            pass
+        self.assertEqual([item.member_library for item in self.state().finished], [True, False])
+
+    def test_a_read_only_request_that_fails_is_not_a_write(self):
+        span = task_writes.begin()
+        token = task_writes.hold(span)
+        task_writes.bind(span, "t")
+        task_writes.note_untouched()        # 一进来就记下；后面抛错了，没机会再记
+        task_writes.release(token)
+        task_writes.end(span)
+        self.assertEqual((self.state().done, self.state().finished), (0, ()))
+
+    def test_a_request_that_said_it_wrote_nothing_and_then_wrote_still_counts(self):
+        for noted in (task_writes.note_unknown, lambda: task_writes.note_saved("screen", "K1")):
+            span = task_writes.begin()
+            token = task_writes.hold(span)
+            task_writes.bind(span, "t")
+            task_writes.note_untouched()
+            noted()
+            task_writes.release(token)
+            task_writes.end(span)
+        self.assertEqual(self.state().done, 2)
+        self.assertEqual([item.change for item in self.state().finished],
+                         [("", ""), ("screen", "K1")])
         span = task_writes.begin()
         task_writes.outside(span)
         task_writes.end(span)
