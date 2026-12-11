@@ -112,3 +112,9 @@ ARBITRATION_ARCHIVE_ROWS_REMEMBERED = _switch("ARBITRATION_ARCHIVE_ROWS_REMEMBER
 #: 不再重取整条队列（页面进来时从 /api/runtime 读一次，custom_backend.main.runtime）。关掉：页面走
 #: 改动之前的做法，等服务器存完再换到下一条，「暂时跳过」以后重取整条队列。
 DECISION_SAVE_IN_BACKGROUND = _switch("DECISION_SAVE_IN_BACKGROUND")
+#: 更正已生效裁决：第一步是「看清楚」的只读部分——谁能让这条裁决生效的判断、
+#: 这篇文献在后面的阶段已经留下的数据逐类清点（custom_backend.arbitration_correction、
+#: custom_backend.arbitration_session_api）。关掉：清点接口按「不可用」回（503，
+#: 错误码 adjudication_correction_unavailable）；后面的更正接口关掉时回同一个
+#: 状态码和错误码。
+ADJUDICATION_CORRECTION = _switch("ADJUDICATION_CORRECTION")
