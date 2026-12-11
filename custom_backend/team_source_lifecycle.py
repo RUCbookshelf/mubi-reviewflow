@@ -2688,8 +2688,8 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
     """
     _validated_request_pair(request_id, request_sha256)
     if previous_rule not in SETTLED_RULES:
-        raise TeamManagementError(
-            "invalid_settled_rule", "previous_rule must name one of the rules")
+        # 调用方给的是这个任务原来的档位，只可能是编程错误；不做成对外的错误码。
+        raise ValueError("previous_rule must name one of the rules")
     user_id = user.get("user_id") if isinstance(user, Mapping) else None
     if isinstance(user_id, bool) or type(user_id) is not int or user_id <= 0:
         raise TeamManagementError("invalid_user", "authenticated user_id missing")
