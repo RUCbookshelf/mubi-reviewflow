@@ -178,8 +178,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5916),
-    ("custom_backend/main.py", 11033),
+    ("custom_backend/main.py", 5924),
+    ("custom_backend/main.py", 11047),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.

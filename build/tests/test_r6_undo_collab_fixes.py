@@ -365,8 +365,10 @@ class StaticGuardTests(unittest.TestCase):
         # 重新登记负责人前的问句写明后果（其他参加过的人要等重新邀请），令牌上调并重新钉对。
         # 团队面板里「新成员来了，哪些文献算已经定下来」的三档名字、说明、确认话和提示
         # 加入共享词典，令牌上调并重新钉对。
-        pinned_token = '20261211-settled-rule'
-        pinned_sha256 = '2a93bc23cfa20cfdabc26f3001500dc4626d687be4b63f0adc139f41c4950a8f'
+        # 团队面板说出谁的库文件换过、负责人确认重新登记用的两步和服务器拒绝的句子
+        # 加入共享词典，令牌上调并重新钉对。
+        pinned_token = '20261211-settled-rule-library-reregister'
+        pinned_sha256 = '66afb23b7c8a0e9de0afea9c5198485d6cbf6bdef704f574632313ee74ff43d2'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')
