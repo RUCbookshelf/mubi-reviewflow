@@ -1192,7 +1192,8 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(state["result"]["sealed"], [CONFLICT])
         self.assertEqual(finished["status"], "completed")
         self.assertEqual(finished["workflow"],
-                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+                         {"sealed": [CONFLICT], "pending": {}, "pending_groups": [],
+                          "error": None, "unavailable": None})
         self.assertEqual(self._attestations(label), 1, "one sealing, not two")
         self.assertEqual(self._status(label)[CONFLICT], "final_include")
 
@@ -1259,7 +1260,8 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self._decide(label, CONFLICT, "include")
         finished = self._finish(label).json()
         self.assertEqual(finished["workflow"],
-                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+                         {"sealed": [CONFLICT], "pending": {}, "pending_groups": [],
+                          "error": None, "unavailable": None})
         self.assertEqual(self._seals(label), {CONFLICT: "include"})
         self.assertEqual(self._status(label)[CONFLICT], "final_include")
         self.assertEqual(self._open(label).json()["workflow"]["pending"], {})
@@ -1284,7 +1286,8 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self._decide(label, CONFLICT, "include")
         finished = self._finish(label).json()
         self.assertEqual(finished["workflow"],
-                         {"sealed": [CONFLICT], "pending": {}, "error": None, "unavailable": None})
+                         {"sealed": [CONFLICT], "pending": {}, "pending_groups": [],
+                          "error": None, "unavailable": None})
         self.assertEqual(self._seals(label), {CONFLICT: "include"})
         self.assertEqual(self._status(label)[CONFLICT], "final_include")
         self.assertEqual({item["zotero_key"]: item.get("finalized") for item in finished["items"]},
@@ -1305,6 +1308,8 @@ class PageArbitrationEffectTests(unittest.TestCase):
         self.assertEqual(reopened.status_code, 200, reopened.text[:300])
         self.assertEqual(reopened.json()["workflow"],
                          {"sealed": [], "pending": {CONFLICT: "not_sealed"},
+                          "pending_groups": [{"reason": "not_sealed", "code": None,
+                                              "keys": [CONFLICT]}],
                           "error": "seal_failed", "unavailable": None})
         self.assertEqual(self._seals(label), {})
         self.assertEqual(self._open(label).json()["workflow"]["pending"], {},

@@ -290,7 +290,8 @@ def register_arbitration_session_routes(
                 sealed_items=sealed,
                 seal=seal if team is not None else None)
             if team is not None:
-                payload["workflow"] = reports[0] if reports else _workflow_report()
+                payload["workflow"] = (reports[0] if reports
+                                       else _with_pending_groups(_workflow_report()))
                 _mark_finalized(payload,
                                 set(sealed) | set(payload["workflow"]["sealed"]))
         except HTTPException:
@@ -1584,7 +1585,33 @@ def _finalized_conflict(keys) -> _TeamArbitrationHttp:
 _NOT_PENDING = frozenset({"already_final", "no_conflict", "not_conflict", "not_in_workflow"})
 
 
-def seal_page_decisions(runtime, info, user, *, stage: str, store, decided, sealed,
+def _pending_groups(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """暂未生效的条目按原因分组，每组带条目键；原因就是 ``pending`` 里的原因代码。
+
+    ``unavailable`` 这一组另带报告里的 ``unavailable`` 代码（``code``），其余组的
+    ``code`` 为空。组按原因代码排序，组内的条目键也排好序。各组条目数之和等于
+    ``pending`` 的条数。
+    """
+    grouped: dict[str, list[str]] = {}
+    for key, reason in (report.get("pending") or {}).items():
+        grouped.setdefault(str(reason), []).append(str(key))
+    code = report.get("unavailable")
+    return [
+        {"reason": reason,
+         "code": str(code) if reason == "unavailable" and code else None,
+         "keys": sorted(keys)}
+        for reason, keys in sorted(grouped.items())
+    ]
+
+
+def _with_pending_groups(report: dict) -> dict:
+    """开关打开时给补签报告加上 ``pending_groups``；``pending`` 原样保留。"""
+    if session_mod.list_detail_on():
+        report["pending_groups"] = _pending_groups(report)
+    return report
+
+
+def seal_page_decisions(runtime, info, user, *, stage, store, decided, sealed,
                         page_votes=None) -> dict:
     """把页面上已做出的裁决补签进团队流程；只有与已生效结论冲突才抛错。
 
@@ -1598,7 +1625,18 @@ def seal_page_decisions(runtime, info, user, *, stage: str, store, decided, seal
     - 前置条件不满足（团队流程未登记、必需筛选成员不足两人、当前账号不是
       仲裁员）记 ``unavailable``；其它出错记 ``error``。两者都不上抛，调用方
       照常归档，下次打开裁决页时重试。
+
+    开关 ``ARBITRATION_PAGE_LIST_DATA`` 打开时多一个 ``pending_groups``：
+    ``pending`` 按原因分组，每组 ``{"reason", "code", "keys"}``（见
+    :func:`_pending_groups`），页脚的条数仍从 ``pending`` 数出来。
     """
+    return _with_pending_groups(_seal_page_decisions(
+        runtime, info, user, stage=stage, store=store, decided=decided,
+        sealed=sealed, page_votes=page_votes))
+
+
+def _seal_page_decisions(runtime, info, user, *, stage, store, decided, sealed,
+                         page_votes=None) -> dict:
     from custom_backend.workspace_undo_api import member_request_fingerprint
 
     user_id = int(user["user_id"])
@@ -1687,8 +1725,16 @@ def seal_archived_items(runtime, info, user, *, stage, store, sealed, decided,
     ``decided`` 是本裁决员在该阶段已裁决的条目（``decided_items`` 的形状）。
     还没归档的裁决仍然可以改判，这里不签；成员后来投成一致的条目不再需要
     裁决，也不签、不提示。没有待补签的条目时直接返回，不做就绪检查。补签
-    出错同样只写进返回值，不影响页面打开。
+    出错同样只写进返回值，不影响页面打开。返回值与 :func:`seal_page_decisions`
+    同形（开关打开时带 ``pending_groups``）。
     """
+    return _with_pending_groups(_seal_archived_items(
+        runtime, info, user, stage=stage, store=store, sealed=sealed,
+        decided=decided, db_files=db_files))
+
+
+def _seal_archived_items(runtime, info, user, *, stage, store, sealed, decided,
+                         db_files=()) -> dict:
     try:
         archived = decision_arbitration_rows(
             store, stage, arbitrator_id=str(user["user_id"]))
