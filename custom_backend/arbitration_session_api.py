@@ -7,7 +7,8 @@
   或其单篇决定）；
 - ``POST /api/tasks/{task_id}/screening-arbitrations/session/item``
   裁决单条（r18 两道闸：include/exclude 二选一、exclude 必须附理由），
-  返回整份会话和该条的 reveal（各筛选员原决定 + 理由）；请求体带
+  返回整份会话和该条的 reveal（各筛选员原决定 + 理由；开关 ``ARTICLE_TAGS``
+  开着时每位筛选员再带上他自己打的标签，只在已裁决的条目上）；请求体带
   ``item_only: true`` 时只回这一条更新后的样子、reveal 和汇总；
 - ``GET  /api/tasks/{task_id}/screening-arbitrations/session/reveal?stage=&zotero_key=``
   读取已裁决条目的 reveal；未裁决返回结构化 409；
@@ -29,12 +30,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from pathlib import Path
 from typing import Any, Literal, Mapping
 
 from fastapi import Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from coscreen import arbitration_session as session_mod
+from coscreen import runtime_switches
 from coscreen import tasks as tasks_mod
 from coscreen.screening_arbitration import (
     ArbitrationDecisionRejected,
@@ -42,6 +45,7 @@ from coscreen.screening_arbitration import (
     decision_arbitration_rows,
 )
 from custom_backend import task_writes
+from custom_backend.article_tags_api import read_marks_of_screener
 from custom_backend.team_source_lifecycle import (
     DEFAULT_SETTLED_RULE,
     settled_rule_of,
@@ -151,6 +155,43 @@ def register_arbitration_session_routes(
             })
         return bad(str(exc))
 
+    def _with_screener_tags(reveal: dict, info) -> dict:
+        """「原筛选决定」里每一位筛选员带上他自己打的标签。
+
+        reveal 只在裁决员本人已做出结论的条目上出现（未裁决的条目一律 409，
+        队列里只有裁决员本人的结论），所以标签只可能落在这份已有的票面上，
+        和筛选员本人的决定、理由并列；一位筛选员一条标签都没打时是空列表。
+        停用的标签照常返回（已有的标记）。开关 ``ARTICLE_TAGS`` 关着时原样
+        返回，不带标签的键。某位筛选员的库暂时读不了：照这一族对成员库忙的
+        同一个口径回 503。筛选、队列、列表和合并仲裁页的读法不走这里。
+        """
+        if not runtime_switches.ARTICLE_TAGS:
+            return reveal
+        votes = reveal.get("screeners")
+        if not isinstance(votes, list) or not votes:
+            return reveal
+        key = reveal.get("zotero_key")
+        if not key:
+            return reveal
+        paths = {Path(path).stem: Path(path) for path in info.db_files}
+
+        def named(vote: Any) -> str | None:
+            name = vote.get("name") if isinstance(vote, dict) else None
+            return name if isinstance(name, str) and name else None
+
+        try:
+            marks = {name: read_marks_of_screener(
+                         owner_db_for(info),
+                         paths.get(name) or info.dir / f"{name}.db", [key])
+                     for name in {named(vote) for vote in votes} if name}
+        except (sqlite3.Error, OSError) as exc:
+            raise bad(unavailable_message, 503) from exc
+        for vote in votes:
+            name = named(vote)
+            if name:
+                vote["tags"] = marks.get(name, {}).get(key, [])
+        return reveal
+
     @app.get(_SESSION_PATH)
     def get_arbitration_session(
         task_id: str,
@@ -212,7 +253,7 @@ def register_arbitration_session_routes(
             team = _page_team(app, info)
             if team is not None and body.zotero_key in _sealed_items_ro(store, body.stage):
                 raise session_mod.ArbitrationSessionItemFinalized("该条目的仲裁已生效，不能改判。")
-            return session_mod.decide(
+            payload = session_mod.decide(
                 store,
                 task_id=info.task_id,
                 stage=body.stage,
@@ -222,6 +263,9 @@ def register_arbitration_session_routes(
                 reason=body.reason,
                 item_only=session_mod.list_detail_on() and body.item_only,
             )
+            if isinstance(payload.get("reveal"), dict):
+                payload["reveal"] = _with_screener_tags(payload["reveal"], info)
+            return payload
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -237,13 +281,14 @@ def register_arbitration_session_routes(
         """已裁决条目的 reveal；未裁决一律不返回任何筛选员决定。"""
         info, store = _context(task_id, user)
         try:
-            return session_mod.reveal(
+            payload = session_mod.reveal(
                 store,
                 task_id=info.task_id,
                 stage=stage,
                 arbitrator_id=user["user_id"],
                 zotero_key=zotero_key,
             )
+            return _with_screener_tags(payload, info)
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001

@@ -61,7 +61,8 @@ from fastapi import Body, Depends, HTTPException
 
 from coscreen import runtime_switches
 
-__all__ = ["prepare_article_tag_storage", "register_article_tag_routes"]
+__all__ = ["prepare_article_tag_storage", "read_marks_of_screener",
+           "register_article_tag_routes"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
 MAX_GROUPS = 20
@@ -835,3 +836,45 @@ def register_article_tag_routes(
                     # 撤销刚才的修改：把这一段原样放进下一次请求的 add / remove。
                     "undo": {"stage": stage, "add": removed, "remove": added},
                     "tags": known}
+
+
+def read_marks_of_screener(
+    owner_db: str | Path, screener_db: str | Path, keys: list[str],
+) -> dict[str, list[dict]]:
+    """一位筛选员给若干文献打的标签（裁决接口的「原筛选决定」专用读法）。
+
+    标记在那位筛选员自己的库里，定义在属主的库里。这条读法只有一个入口：
+    裁决接口在裁决员本人已做出结论的条目上拼「原筛选决定」时用（reveal 只
+    在已决条目上出现）；筛选、队列、列表等读自己的标签的接口不走这里，
+    盲性的规矩不变。停用的标签照常返回（已有的标记，规格规则 4）。
+
+    只读：不建库、不建表；库文件不在时按没有标记处理，库在但读不了时让
+    数据库错误往上抛（调用方按成员库忙回 503）。一次读多条用 ``json_each``
+    吃一个 JSON 参数，不给每条文献一个查询。
+
+    返回 ``{文献键: [标签, …]}``，每个标签的样子和本人读法的一样（含
+    ``tag_id``、组名、名字、停用状态），按打上的先后排。
+    """
+    from coscreen import review_workflow as store
+
+    marks: dict[str, list[str]] = {key: [] for key in keys}
+    path = Path(screener_db)
+    if path.is_file():
+        with closing(store.connect(path, read_only=True)) as conn:
+            if store.has_table(conn, "article_tag_marks"):
+                rows = conn.execute(
+                    "SELECT zotero_key,tag_id FROM article_tag_marks "
+                    "WHERE zotero_key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+                    (json.dumps(keys),))
+                for row in rows:
+                    if row[0] in marks:
+                        marks[row[0]].append(row[1])
+    known: dict[str, dict] = {}
+    if any(marks.values()) and owner_db is not None and Path(owner_db).is_file():
+        with closing(store.connect(Path(owner_db), read_only=True)) as conn:
+            known = {tag["tag_id"]: {"tag_id": tag["tag_id"], "group_id": group["group_id"],
+                                     "group_name": group["name"], "name": tag["name"],
+                                     "active": tag["active"], "group_active": group["active"]}
+                     for group in _definitions_on(conn) for tag in group["tags"]}
+    return {key: [known.get(tag_id, {"tag_id": tag_id}) for tag_id in tag_ids]
+            for key, tag_ids in marks.items()}
