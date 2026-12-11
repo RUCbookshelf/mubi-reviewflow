@@ -8204,8 +8204,12 @@ function decisionSaveApply(job) {
 function decisionSaveRevert(job) {
   job.rolledBack = true;
   if (job.stage === 'screen') {
-    if (job.previous) S.decisions[job.key] = job.previous; else delete S.decisions[job.key];
-    if (S.al?.pendingKeys) { if (job.wasPending) S.al.pendingKeys.add(job.key); else S.al.pendingKeys.delete(job.key); }
+    /* 页面还拿着点的那一份决定表才撤。换了任务或筛选员以后页面已经换成另一份表（同一条文献在另一位
+       筛选员那里可能有自己的决定），不去动它。 */
+    if (S.decisions === job.decisions) {
+      if (job.previous) S.decisions[job.key] = job.previous; else delete S.decisions[job.key];
+    }
+    if (decisionSaveScopeCurrent(job) && S.al?.pendingKeys) { if (job.wasPending) S.al.pendingKeys.add(job.key); else S.al.pendingKeys.delete(job.key); }
     if (decisionSaveScopeCurrent(job) && S.page === 'screen') renderScreenHist();
   } else if (decisionSaveScopeCurrent(job)) {
     if (job.previous) { S.ftDec[job.key] = job.previous.decision; S.ftDecisionRows[job.key] = job.previous; }
@@ -8328,7 +8332,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
     local:{ ...savedDecision, decision, reason,
       criterion: criterion ? {...criterion, text: criterion.text ?? (before?.criterion?.clause_id === criterion.clause_id ? before.criterion.text : reason)} : null },
     previous:before, wasPending:!!S.al?.pendingKeys?.has(key), editing:S.screenEditingKey,
-    baseline:window.WorkflowControls?.decisionBaseline?.('screen') ?? null, clicked:Date.now(),
+    baseline:window.WorkflowControls?.decisionBaseline?.('screen') ?? null, clicked:Date.now(), decisions:S.decisions,
     state:'queued', attempts:0, advanced:false, savedOk:false, rolledBack:false, inBackground:true };
   S.decisions[key] = job.local;
   /* F22：记住本次所用理由（会话内），下一篇排除时作为「沿用上次」默认值；F08：清掉上一轮的拦截微文案。 */
