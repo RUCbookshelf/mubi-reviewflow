@@ -398,7 +398,8 @@ class TitleComparisons:
       对象。同一个身份在几份清单里是不同的对象，也只算一个位置。
     - 每个位置属于一个组（组由调用方定）。一次查重把它这次的候选按顺序交进来
       （:meth:`cover`），候选里出现的各组之间（含组自己内部）还没比过的对都在这里
-      比掉。之后组里又有位置第一次当候选，只补比新位置和另一组已经比过的位置。
+      比掉。只算这一次清单里出现的位置：比过而这次没出现的先挪出账，以后再出现
+      就当新的从头比，不会漏。
     - :func:`find_duplicates` 带 ``compared=`` 时，模糊层每一行「和哪些列标题相似」
       向这里要；作者门、同组冗余边、上限截断还是它自己做，和它自己调 RapidFuzz
       逐条相同。
@@ -419,11 +420,8 @@ class TitleComparisons:
         # 交进来过的文献对象都留着一个引用：这次导入里它们的对象编号不会被别的对象再用
         self._objects: list[Article] = []
         self._by_article: dict[int, int] = {}
-        # 组 -> 当过候选的位置（次序就是补比时的先后）
-        self._ever: dict[str, list[int]] = {}
-        self._candidate: set[int] = set()
-        # (组, 组) -> 两组各自主序号比到了哪里
-        self._compared: dict[tuple[str, str], tuple[int, int]] = {}
+        # (组, 组) -> 两组里已经互相比过的位置
+        self._compared: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
         # 最近一次 cover 的候选次序：位置 -> 在那次候选里的下标
         self._index_of: dict[int, int] = {}
 
@@ -452,7 +450,11 @@ class TitleComparisons:
         """这条文献和这个位置比起来是不是同一对「题名 + 第一作者」。
 
         模糊层只看这两样：都一样，这条文献在这份比较里就可以用这个位置的结果。
+        字面就一样的（同一份快照里读出来的同一条）不必再规范化。
         """
+        first = self._first[position]
+        if first.title == article.title and first.authors == article.authors:
+            return True
         return (self._title_of(position) == _norm_title(article.title)
                 and self._author_of(position) == _first_author_token(article.authors))
 
@@ -471,31 +473,41 @@ class TitleComparisons:
         只升不降，最后一定报到 ``total``。
         """
         self._index_of = {position: index for index, position in enumerate(order)}
-        group_of, ever = self._group, self._ever
+        group_of, compared = self._group, self._compared
+        present: dict[str, list[int]] = {}
         for position in order:
-            if position not in self._candidate:
-                self._candidate.add(position)
-                ever.setdefault(group_of[position], []).append(position)
+            present.setdefault(group_of[position], []).append(position)
+        # 每一组对各记一本账：两边哪些位置早就互相比过。上一次比过、这一次没出现的
+        # 位置不在这本账里（这一轮它不用和谁比）；以后再出现就当作新的，从头和对面
+        # 比一遍，所以不会漏。
         jobs: list[tuple[list[int], list[int] | None]] = []
-        groups = sorted({group_of[position] for position in order})
+        groups = sorted(present)
+
+        def sides(first: str, second: str) -> tuple[list[int], list[int], list[int], list[int]]:
+            """这一组对的账：两边各哪些位置早就互相比过（只算这次出现的），哪些是这次新来的。"""
+            old_first, old_second = compared.get((first, second), ((), ()))
+            shown_second = set(present[second])
+            kept_first = [p for p in old_first if p in set(present[first])]
+            kept_second = [q for q in old_second if q in shown_second]
+            known_first, known_second = set(kept_first), set(kept_second)
+            fresh_first = [p for p in present[first] if p not in known_first]
+            fresh_second = [q for q in present[second] if q not in known_second]
+            return kept_first, kept_second, fresh_first, fresh_second
+
         for low, first in enumerate(groups):
-            for second in groups[low:]:
-                done_first, done_second = self._compared.get((first, second), (0, 0))
-                old_first, new_first = ever[first][:done_first], ever[first][done_first:]
-                if first == second:
-                    # 组内部：老位置之间早比过，只补「新位置对老位置」和「新位置之间」
-                    if old_first and new_first:
-                        jobs.append((new_first, old_first))
-                    if len(new_first) > 1:
-                        jobs.append((new_first, None))
-                else:
-                    # 两组之间：只缺「这次新当候选的位置」对「另一组已经当过候选的位置」
-                    _, new_second = ever[second][:done_second], ever[second][done_second:]
-                    if new_first and ever[second]:
-                        jobs.append((new_first, ever[second]))
-                    if new_second and old_first:
-                        jobs.append((new_second, old_first))
-                self._compared[(first, second)] = (len(ever[first]), len(ever[second]))
+            kept, _, fresh, _ = sides(first, first)
+            if len(fresh) > 1:
+                jobs.append((fresh, None))
+            if fresh and kept:
+                jobs.append((fresh, kept))
+            compared[(first, first)] = (kept + fresh, kept + fresh)
+            for second in groups[low + 1:]:
+                kept_first, kept_second, fresh_first, fresh_second = sides(first, second)
+                if fresh_first and (kept_second or fresh_second):
+                    jobs.append((fresh_first, kept_second + fresh_second))
+                if fresh_second and kept_first:
+                    jobs.append((fresh_second, kept_first))
+                compared[(first, second)] = (kept_first + fresh_first, kept_second + fresh_second)
         chunks = sum((len(rows) + FUZZY_CHUNK_SIZE - 1) // FUZZY_CHUNK_SIZE for rows, _ in jobs)
         done = [0]
 
