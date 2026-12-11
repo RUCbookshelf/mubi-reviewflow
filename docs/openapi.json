@@ -20210,6 +20210,64 @@
         "summary": "Create Independent"
       }
     },
+    "/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/catalog": {
+      "get": {
+        "description": "List what an assessment may be anchored to, read from the owner library.\n\nCoders, reconcilers and the task owner may call it. Only a reconciler or\nthe owner receives the names of the assessors; a coder gets the count.\nOne connection reads everything. Nothing is written.",
+        "operationId": "shared_catalog_api_tasks__task_id__analysis_risk_of_bias_v2_shared_catalog_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Shared Catalog Api Tasks  Task Id  Analysis Risk Of Bias V2 Shared Catalog Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shared Catalog"
+      }
+    },
     "/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/chart": {
       "post": {
         "operationId": "shared_chart_api_tasks__task_id__analysis_risk_of_bias_v2_shared_chart_post",
@@ -20422,6 +20480,94 @@
           }
         },
         "summary": "Revise Consensus"
+      }
+    },
+    "/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/runs": {
+      "get": {
+        "description": "Page through the shared RoB sensitivity analyses of the owner library.\n\nNewest first. ``next_before`` is the cursor for the next page, or null at\nthe end. Only the specification column is read, never the frozen inputs.",
+        "operationId": "shared_runs_api_tasks__task_id__analysis_risk_of_bias_v2_shared_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9223372036854775807,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Shared Runs Api Tasks  Task Id  Analysis Risk Of Bias V2 Shared Runs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shared Runs"
       }
     },
     "/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/runs/{run_id}": {
