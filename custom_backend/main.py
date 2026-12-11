@@ -6188,10 +6188,17 @@ def list_decisions(task_id: str, screener: str | None = None, since: int | None 
     return payload
 
 
-@app.post("/api/tasks/{task_id}/decisions")
-def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
-                  x_request_id: str | None = Header(default=None, max_length=128),
-                  user: dict = Depends(require_user)) -> dict:
+def _store_decision(task_id: str, body: DecisionIn, screener: str | None, x_request_id: str | None,
+                    user: dict, *, stage: str):
+    """保存一条决定：单条接口（POST /decisions、POST /stage2/decisions）和两个批量接口走的是同一段。
+
+    ``stage`` 是 ``screen`` 或 ``fulltext``；``x_request_id`` 是这一条决定的请求编号（单条接口
+    从 HTTP 头来，批量接口从条目里来）。权限、暂停 / 只读、maybe、训练闸、预览令牌、回执重放、
+    撤销日志、团队任务的协作写入和通知都在这里，和单条接口原来写的一样；被拒时抛的也是原来
+    那个 HTTPException。返回 ``(回执, 团队任务的头, info, db)``：回执是 ``{"saved": True}``，
+    带了预览令牌或要求未判定的另有 ``undo_entry_id``。进度由调用方算。
+    """
+    screen = stage == "screen"
     info = _task_or_404(task_id)
     _screening_gate(info, user)
     if (body.require_unreviewed or body.preview_token) and (not x_request_id or (screener and screener != user["username"])):
@@ -6199,6 +6206,7 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
     criterion = _decision_criterion(info, body.criterion)
     db = _screener_db(info, screener or user["username"])
     runtime = app.state.review_workflow
+    saver = db_mod.save_decision if screen else save_stage2
     if runtime.is_team(info.task_id):
         # P16（C12 作者侧）：真实 team 初筛保存经 P15 mutate——stage/key 由
         # 服务端路由代码导出（member_vote/screen + body.zotero_key），writer
@@ -6206,8 +6214,9 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
         # db_mod.save_decision；maybe/训练闸在窗口内以保留连接读取。
         # screener 伪装在此显式 403（solo 分支沿用既有口径）。
         payload_id, payload_sha = member_request_fingerprint(
-            x_request_id, {"task_id": info.task_id, "stage": "screen",
-                           "route": "decisions", "body": body.model_dump(exclude={'criterion'} if 'criterion' not in body.model_fields_set else set())})
+            x_request_id, {"task_id": info.task_id, "stage": stage,
+                           "route": "decisions" if screen else "stage2-decisions",
+                           "body": body.model_dump(exclude={'criterion'} if 'criterion' not in body.model_fields_set else set())})
         from custom_backend.workspace_undo_api import member_prepare_trace
         member_prepare_trace(_screener_db(info, user["username"]),
                              info.task_id, user["user_id"])
@@ -6216,58 +6225,82 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
             conn = borrowed_target_conn(ctx)
             if ctx.actor_db.resolve() != db.resolve():
                 raise HTTPException(403, "Screening is limited to your own workspace.")
-            runtime.check_maybe(ctx, "screen", body.decision, body.zotero_key)
-            # 2.1.5 W2 筛选训练 enforce_pass 闸（设计 §六）：与 W1 的 maybe 409 闸
-            # 同入口共存（maybe 先拒、文案指训练；include/exclude 再判达标）。
-            # 默认 false 零行为差异；负责人豁免；任何存储故障降级放行。
-            blocked_set = pilot_screening_api.enforce_gate(ctx.info, user)
-            if blocked_set is not None:
-                raise pilot_screening_api.enforce_error(blocked_set)
-            _check_batch_preview(conn, body, "screen", ctx.info, user, ctx)
-            _check_unreviewed(conn, body, "screen")
+            if screen:
+                runtime.check_maybe(ctx, "screen", body.decision, body.zotero_key)
+                # 2.1.5 W2 筛选训练 enforce_pass 闸（设计 §六）：与 W1 的 maybe 409 闸
+                # 同入口共存（maybe 先拒、文案指训练；include/exclude 再判达标）。
+                # 默认 false 零行为差异；负责人豁免；任何存储故障降级放行。
+                blocked_set = pilot_screening_api.enforce_gate(ctx.info, user)
+                if blocked_set is not None:
+                    raise pilot_screening_api.enforce_error(blocked_set)
+            else:
+                runtime.check_maybe(ctx, "fulltext", body.decision)
+            _check_batch_preview(conn, body, stage, ctx.info, user, ctx)
+            _check_unreviewed(conn, body, stage)
             if body.require_unreviewed or body.preview_token:
-                entry_id = _guarded_decision_save(conn, ctx.actor_db, body, db_mod.save_decision,
-                                                  stage="screen", info=ctx.info, user=user, criterion=criterion)
+                entry_id = _guarded_decision_save(conn, ctx.actor_db, body, saver,
+                                                  stage=stage, info=ctx.info, user=user, criterion=criterion)
                 return {"saved": True, "undo_entry_id": entry_id}
-            _save_decision_checked(ctx.actor_db, body, db_mod.save_decision,
+            _save_decision_checked(ctx.actor_db, body, saver,
                                    criterion=criterion,
                                    trace_context=_trace_context(ctx.info, user),
                                    conn=conn)
             return {"saved": True}
         # P24：信封感知接线（unknown→409 惯例、锁外 postcommit SSE、S3 头）。
         member_result, member_headers = _member_mutate_notified(
-            runtime, info, user, op_name="member_vote", stage="screen",
+            runtime, info, user, op_name="member_vote", stage=stage,
             key=body.zotero_key,
             expected_version=body.expected_policy_version,
             request_id=payload_id, request_sha256=payload_sha,
             writer=writer, change_kind="vote")
     else:
         member_headers = {}
-        with runtime.write_guard(task_id, user, "screen", body.zotero_key,
+        with runtime.write_guard(task_id, user, stage, body.zotero_key,
                                                body.expected_policy_version) as workflow:
-            runtime.check_maybe(workflow, "screen", body.decision,
+            if screen:
+                runtime.check_maybe(workflow, "screen", body.decision,
                                               body.zotero_key, db=db)
-            # 2.1.5 W2 筛选训练 enforce_pass 闸（设计 §六）：与 W1 的 maybe 409 闸
-            # 同入口共存（maybe 先拒、文案指训练）；默认
-            # false 零行为差异；负责人豁免；任何存储故障降级放行（可选模块不阻断）。
-            blocked_set = pilot_screening_api.enforce_gate(info, user)
-            if blocked_set is not None:
-                raise pilot_screening_api.enforce_error(blocked_set)
-            undo_entry_id = _save_solo_decision(db, body, db_mod.save_decision, stage="screen", info=info,
+                # 2.1.5 W2 筛选训练 enforce_pass 闸（设计 §六）：与 W1 的 maybe 409 闸
+                # 同入口共存（maybe 先拒、文案指训练）；默认
+                # false 零行为差异；负责人豁免；任何存储故障降级放行（可选模块不阻断）。
+                blocked_set = pilot_screening_api.enforce_gate(info, user)
+                if blocked_set is not None:
+                    raise pilot_screening_api.enforce_error(blocked_set)
+            else:
+                runtime.check_maybe(workflow, "fulltext", body.decision)
+            undo_entry_id = _save_solo_decision(db, body, saver, stage=stage, info=info,
                                 user=user, criterion=criterion, request_id=x_request_id, ctx=workflow)
     tasks_mod.touch_task(info.task_id, DATA_DIR)
-    # T1-F 小整改/D1-72：写回执进度与 /progress 同口径排除已归档报告；归档
-    # 键读失败时写已成功、不得 503——按旧口径快照 + archive_state_unknown。
-    _progress, _arch_unknown = _receipt_progress(info, db, user)
-    _payload = {"saved": True, "progress": _progress}
+    _payload = {"saved": True}
     if body.require_unreviewed or body.preview_token:
         _payload["undo_entry_id"] = member_result.get("undo_entry_id") if runtime.is_team(info.task_id) else undo_entry_id
+    return _payload, member_headers, info, db
+
+
+def _decision_receipt(receipt: dict, member_headers: dict, info: tasks_mod.TaskInfo, db: Path,
+                      user: dict, *, stage2: bool = False) -> dict | JSONResponse:
+    """单条接口的回答：保存成功，带上进度；团队任务另带回执 / 幂等的头。"""
+    # T1-F 小整改/D1-72：写回执进度与 /progress 同口径排除已归档报告；归档
+    # 键读失败时写已成功、不得 503——按旧口径快照 + archive_state_unknown。
+    # （复筛的回执同初筛口径，stage2 版。）
+    _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=stage2)
+    _payload = {"saved": True, "progress": _progress}
+    if "undo_entry_id" in receipt:
+        _payload["undo_entry_id"] = receipt["undo_entry_id"]
     if _arch_unknown:
         _payload["archive_state_unknown"] = True
     if member_headers:
         # S3（P15 信封头透传）：真实 HTTP 响应携带回执/幂等头。
         return JSONResponse(_payload, headers=member_headers)
     return _payload
+
+
+@app.post("/api/tasks/{task_id}/decisions")
+def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
+                  x_request_id: str | None = Header(default=None, max_length=128),
+                  user: dict = Depends(require_user)) -> dict:
+    _receipt, member_headers, info, db = _store_decision(task_id, body, screener, x_request_id, user, stage="screen")
+    return _decision_receipt(_receipt, member_headers, info, db, user)
 
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
@@ -6298,65 +6331,8 @@ def list_stage2(task_id: str, screener: str | None = None, since: int | None = N
 def save_stage2_decision(task_id: str, body: DecisionIn, screener: str | None = None,
                          x_request_id: str | None = Header(default=None, max_length=128),
                          user: dict = Depends(require_user)) -> dict:
-    info = _task_or_404(task_id)
-    _screening_gate(info, user)
-    if (body.require_unreviewed or body.preview_token) and (not x_request_id or (screener and screener != user["username"])):
-        raise _bad("此提交需要请求编号及本人筛选库。", 400)
-    criterion = _decision_criterion(info, body.criterion)
-    db = _screener_db(info, screener or user["username"])
-    runtime = app.state.review_workflow
-    if runtime.is_team(info.task_id):
-        # P16（C12 作者侧）：真实 team 复筛保存经 P15 mutate（member_vote/
-        # fulltext）；writer 使用同一 ctx.write_inputs target 落真实
-        # save_stage2。screener 伪装显式 403；solo 分支字节不变。
-        payload_id, payload_sha = member_request_fingerprint(
-            x_request_id, {"task_id": info.task_id, "stage": "fulltext",
-                           "route": "stage2-decisions", "body": body.model_dump(exclude={'criterion'} if 'criterion' not in body.model_fields_set else set())})
-        from custom_backend.workspace_undo_api import member_prepare_trace
-        member_prepare_trace(_screener_db(info, user["username"]),
-                             info.task_id, user["user_id"])
-
-        def writer(ctx):
-            conn = borrowed_target_conn(ctx)
-            if ctx.actor_db.resolve() != db.resolve():
-                raise HTTPException(403, "Screening is limited to your own workspace.")
-            runtime.check_maybe(ctx, "fulltext", body.decision)
-            _check_batch_preview(conn, body, "fulltext", ctx.info, user, ctx)
-            _check_unreviewed(conn, body, "fulltext")
-            if body.require_unreviewed or body.preview_token:
-                entry_id = _guarded_decision_save(conn, ctx.actor_db, body, save_stage2,
-                                                  stage="fulltext", info=ctx.info, user=user, criterion=criterion)
-                return {"saved": True, "undo_entry_id": entry_id}
-            _save_decision_checked(ctx.actor_db, body, save_stage2,
-                                   criterion=criterion,
-                                   trace_context=_trace_context(ctx.info, user),
-                                   conn=conn)
-            return {"saved": True}
-        # P24：同 screen 路由——信封感知接线（unknown→409、锁外 SSE、S3 头）。
-        member_result, member_headers = _member_mutate_notified(
-            runtime, info, user, op_name="member_vote", stage="fulltext",
-            key=body.zotero_key,
-            expected_version=body.expected_policy_version,
-            request_id=payload_id, request_sha256=payload_sha,
-            writer=writer, change_kind="vote")
-    else:
-        member_headers = {}
-        with runtime.write_guard(task_id, user, "fulltext", body.zotero_key,
-                                               body.expected_policy_version) as workflow:
-            runtime.check_maybe(workflow, "fulltext", body.decision)
-            undo_entry_id = _save_solo_decision(db, body, save_stage2, stage="fulltext", info=info,
-                                user=user, criterion=criterion, request_id=x_request_id, ctx=workflow)
-    tasks_mod.touch_task(info.task_id, DATA_DIR)
-    # T1-F 小整改/D1-72：复筛写回执同初筛口径（stage2 版）。
-    _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=True)
-    _payload = {"saved": True, "progress": _progress}
-    if body.require_unreviewed or body.preview_token:
-        _payload["undo_entry_id"] = member_result.get("undo_entry_id") if runtime.is_team(info.task_id) else undo_entry_id
-    if _arch_unknown:
-        _payload["archive_state_unknown"] = True
-    if member_headers:
-        return JSONResponse(_payload, headers=member_headers)
-    return _payload
+    _receipt, member_headers, info, db = _store_decision(task_id, body, screener, x_request_id, user, stage="fulltext")
+    return _decision_receipt(_receipt, member_headers, info, db, user, stage2=True)
 
 
 @app.get("/api/tasks/{task_id}/stage2/queue")
