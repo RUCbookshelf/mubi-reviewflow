@@ -59,6 +59,12 @@ class DecisionTitlesTests(unittest.TestCase):
     def titles(self, stage="screen"):
         return {row["zotero_key"]: row["title"] for row in self.answer(stage)["decisions"]}
 
+    def payload(self, stage):
+        """回答去掉版本号那一项再比（决定列表现在多带 version，旧算法给不出它）。"""
+        data = self.answer(stage)
+        data.pop("version", None)
+        return data
+
     def the_old_way(self, stage):
         """原来的算法：把全部文献读出来取标题。"""
         db = importlib.import_module("coscreen.db")
@@ -79,7 +85,7 @@ class DecisionTitlesTests(unittest.TestCase):
 
     def test_the_answers_are_what_reading_every_report_gives(self):
         for stage in ROUTES:
-            self.assertEqual(self.answer(stage), self.the_old_way(stage), stage)
+            self.assertEqual(self.payload(stage), self.the_old_way(stage), stage)
 
     def test_a_report_marked_as_duplicate_later_keeps_its_title(self):
         self.assertIn("B1", self.titles())
@@ -88,7 +94,7 @@ class DecisionTitlesTests(unittest.TestCase):
                         ("UPDATE articles SET is_duplicate_of=NULL WHERE zotero_key='B1'",))
         self.assertEqual(self.titles()["B1"], "Peer support for first-episode psychosis: a cohort analysis")
         for stage in ROUTES:
-            self.assertEqual(self.answer(stage), self.the_old_way(stage), stage)
+            self.assertEqual(self.payload(stage), self.the_old_way(stage), stage)
 
     def test_no_report_is_read_whole_to_find_a_title(self):
         db = importlib.import_module("coscreen.db")
