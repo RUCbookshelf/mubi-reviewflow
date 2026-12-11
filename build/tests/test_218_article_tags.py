@@ -448,21 +448,25 @@ class ArticleTagTests(unittest.TestCase):
             # 重新启用被拒；停用的仍占着名字。
             last = self.definitions(self.owner, task_id)["groups"][-1]["group_id"]
             self.patch(self.owner, task_id, f"groups/{last}", {"active": False})
+            self.assertEqual(
+                code_of(self.make_group(self.owner, task_id, "组 19", expect=409)),
+                "article_tags_group_name_taken", "停用的组还占着名字")
             self.make_group(self.owner, task_id, "第 21 个组")
             self.assertEqual(len(self.definitions(self.owner, task_id)["groups"]), 21)
             self.assertEqual(
                 code_of(self.patch(self.owner, task_id, f"groups/{last}", {"active": True}, expect=400)),
                 "article_tags_group_limit", "没停用的组已经 20 个，停用的那个启用不了")
-            gone = self.definitions(self.owner, task_id)["groups"][2]["tags"][-1]["tag_id"]
+            full_tags = self.definitions(self.owner, task_id)["groups"][2]["tags"]
+            gone = full_tags[-1]["tag_id"]
             self.patch(self.owner, task_id, f"tags/{gone}", {"active": False})
+            self.assertEqual(
+                code_of(self.make_tag(self.owner, task_id, full["group_id"], full_tags[-1]["name"], expect=409)),
+                "article_tags_tag_name_taken", "停用的标签还占着名字")
             extra = self.make_tag(self.owner, task_id, full["group_id"], "第 31 个标签")
             self.assertEqual(extra["position"], 30, "新标签排在最后")
             self.assertEqual(
                 code_of(self.patch(self.owner, task_id, f"tags/{gone}", {"active": True}, expect=400)),
                 "article_tags_tag_limit", "没停用的标签已经 30 个，停用的那个启用不了")
-            self.assertEqual(
-                code_of(self.make_tag(self.owner, task_id, full["group_id"], "第 31 个标签", expect=409)),
-                "article_tags_tag_name_taken")
 
     def test_personal_someone_else_cannot_see_or_change(self):
         with self._mode("desktop"):
