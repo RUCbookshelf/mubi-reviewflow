@@ -460,8 +460,9 @@ class TestPlanStability:
         # 35 since the membership notice and the owner registration joined it;
         # 36 since the page side of importing in the background joined it;
         # 37 since the import notices joined it;
-        # 38 since the row for which references count as settled joined it.
-        assert len(set(node_suites)) == len(node_suites) == 38
+        # 38 since the row for which references count as settled joined it;
+        # 39 since the page side of re-registering a replaced library joined it.
+        assert len(set(node_suites)) == len(node_suites) == 39
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites
@@ -476,3 +477,4 @@ class TestPlanStability:
         assert "build/tests/test_218_import_in_background.test.cjs" in node_suites
         assert "build/tests/test_218_import_notice.test.cjs" in node_suites
         assert "build/tests/frontend_settled_rule.test.cjs" in node_suites
+        assert "build/tests/frontend_library_reregister.test.cjs" in node_suites

@@ -6222,8 +6222,13 @@ function teamMemberRow(taskId, member, ownerId, canManage, grants, isTeam) {
 function renderTeamRepair(taskId, data) {
   const repair = $('#teamRepair');
   repair.replaceChildren();
-  repair.hidden = !data.can_manage || !data.legacy_registration;
+  /* 谁的库文件换过了：说给所有人听；「确认并重新登记」只给负责人。 */
+  const replaced = replacedLibraries(data);
+  const needsLegacy = data.can_manage && data.legacy_registration;
+  repair.hidden = !needsLegacy && !replaced.length;
   if (repair.hidden) return;
+  for (const entry of replaced) repair.append(...libraryReplacementEntry(taskId, data, entry));
+  if (!needsLegacy) return;
   const needsRegistration = data.legacy_registration === 'unregistered';
   const button = el('button', {type:'button', class:'btn b-out',
     text:T(needsRegistration ? '登记旧团队库' : '验证旧团队库')});
@@ -6287,6 +6292,66 @@ async function changeSettledRule(taskId, rule, current, showCurrent) {
       toast(T('规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。'), 'warn');
   }, T('已改为「{0}」', settledRuleName(rule)));
   if (!changed) showCurrent();
+}
+
+/* 团队流程暂停的原因之一：有人（尤其是负责人）的库文件被换成了另一间库，文件里的编号和
+   登记的对不上。团队面板说出是谁；负责人看一眼清点结果、点确认，这间库就按它真实的编号
+   重新登记，团队流程恢复。只有「换过文件」这一种走这个出口。 */
+function replacedLibraries(data) {
+  return (data.source_mismatches || []).filter(entry => entry && entry.issue === 'library_mismatch');
+}
+function libraryReplacementEntry(taskId, data, entry) {
+  const name = String(entry.username || entry.user_id);
+  const notice = el('p', {class:'hint', 'data-library-replaced':String(entry.user_id),
+    text:T('团队流程暂停：{0} 的库文件和登记的对不上（换过文件）。等负责人处理。', name)});
+  if (!data.can_manage) return [notice];
+  const button = el('button', {type:'button', class:'btn b-out', 'data-library-reregister':String(entry.user_id),
+    text:T('确认并重新登记')});
+  button.addEventListener('click', () => reregisterTeamLibrary(taskId, entry, button));
+  return [notice, button];
+}
+/* 负责人点了「确认并重新登记」：先看清点（只读），再问一句；点「取消」不发请求，确定后才
+   请服务器重新登记。看清点说这间库里有矛盾的记录：不问「确定吗」，把那几条文献列出来，
+   只留「知道了」，按钮留在那儿但不可点（服务器对这种库也是拒绝的）。 */
+async function reregisterTeamLibrary(taskId, entry, button) {
+  if (teamMutationTaskId || S.task?.task_id !== taskId) return;
+  const name = String(entry.username || entry.user_id);
+  const exit = '/api/tasks/' + encodeURIComponent(taskId) + '/collaboration/repair/source-reregister';
+  button.disabled = true;
+  let stock = null;
+  try {
+    stock = await api(exit + '?user_id=' + encodeURIComponent(entry.user_id));
+  } catch (failure) {
+    if (S.task?.task_id === taskId) $('#teamMessage').textContent = failure.message;
+  }
+  /* 问着问着换了任务：这个入口已经不在页面上了，什么都不做。 */
+  if (S.task?.task_id !== taskId) return;
+  if (!stock) { button.disabled = false; return; }
+  if (stock.status === 'blocked') {
+    const keys = stock.clashing_item_keys || [];
+    const closed = RFConfirm({title:T('先处理这些记录'), danger:false,
+      message:T('这间库里有 {0} 条文献的记录和现有的对不上，先处理这些记录：{1}', keys.length, keys.join('、')),
+      cancelLabel:T('知道了')});
+    /* 确认框是问「确定吗」用的；这里只需要「知道了」，把「确定」那个按钮拿掉。 */
+    document.getElementById('rf-confirm-dialog')?.querySelector('.rf-confirm-actions .btn:last-child')?.remove();
+    await closed;
+    return;
+  }
+  if (stock.status !== 'ready') {
+    /* 已经对上了（多半是另一个窗口刚确认过）：面板换新就好。文件不在了或者读不出来：
+       这个入口处理不了，先恢复文件——面板换新会清掉消息行，所以这句放在换新以后说。 */
+    const unreadable = stock.status === 'file_missing' || stock.status === 'file_unreadable';
+    try { await refreshTeam(); } catch (_) { /* 面板下一次轮询还会换新 */ }
+    if (unreadable && S.task?.task_id === taskId) {
+      $('#teamMessage').textContent = T('{0} 的库文件现在不在了或者读不出来，这个入口处理不了；先把文件恢复好。', name);
+    }
+    return;
+  }
+  const agreed = await RFConfirm({message:T('现在这个文件会当作 {0} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？', name)});
+  if (!agreed || teamMutationTaskId || S.task?.task_id !== taskId) { button.disabled = false; return; }
+  await mutateTeamMember(taskId,
+    () => api(exit, {method:'POST', body:{user_id: entry.user_id}}),
+    T('已重新登记，团队流程恢复'));
 }
 
 async function refreshTeam() {
