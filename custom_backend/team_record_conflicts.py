@@ -82,6 +82,9 @@ SAY_SEALS = "The completion records could not be read right now. Try again later
 
 _REGISTRY_ERRORS = (
     sqlite3.Error, OSError, ValueError,
+    registry.TerminalRegistryStateError,
+    registry.TerminalRegistryUnavailable,
+    registry.TerminalRegistryPayloadInvalid,
 )
 
 #: 清点里一条文献的分类：现在就卡 / 暂时没事。
@@ -377,7 +380,7 @@ def _kept_record(inputs: object, info: object, instance: str,
         if holder["library"] == "collab":
             conn = inputs.target_conn
         else:
-            path = Path(getattr(info, "dir")) / f"{holder['library']}"
+            path = Path(getattr(info, "dir")) / f"{holder['library']}.db"
             conn = _holder_connection(inputs, path) if path.is_file() else None
         if conn is None:
             continue
@@ -457,7 +460,7 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
                 if holder["library"] == "collab":
                     path = collab_path
                 else:
-                    path = Path(getattr(info, "dir")) / f"{holder['library']}"
+                    path = Path(getattr(info, "dir")) / f"{holder['library']}.db"
                 void_targets.setdefault(path, []).append({
                     "seal_id": record["seal_id"],
                     "stage": row["stage"],
@@ -472,7 +475,7 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
         for holder in next(record["holders"] for record in item["row"]["records"]
                            if record["seal_id"] == item["keep"]):
             if holder["library"] != "collab":
-                extra_paths.add(Path(getattr(info, "dir")) / holder["library"])
+                extra_paths.add(Path(getattr(info, "dir")) / f"{holder['library']}.db")
     extra_paths = sorted(extra_paths)
     voided: list[dict] = []
     kept_rows = [{ "stage": item["row"]["stage"], "item_key": item["row"]["item_key"],
@@ -514,6 +517,10 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
                     voided.append(_void_evidence(
                         old, kept_seal_id=target["keep"], holders=[holder_name],
                         reason=reason.strip(), actor_uid=actor_id, request_id=request_id))
+                if path != collab_path:
+                    # 写窗收尾只提交 target（公共柜）、回滚其余预订连接；作废要留在
+                    # 成员库里，所以这里显式提交（窗仍锁着这些库，不与别人交错）。
+                    conn.commit()
             receipt = append_receipt_on(inputs.target_conn, {
                 "schema": "team_flow_receipt.v1",
                 "task_instance_id": instance,
