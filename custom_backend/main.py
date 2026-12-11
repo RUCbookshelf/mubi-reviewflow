@@ -4864,8 +4864,9 @@ def collaboration_set_settled_rule(task_id: str, body: SettledRuleIn,
     - 改完按新档位把该有的完成记录补写一遍（照名单变化时的补写）；改松才可能
       有东西可写。补写没做成也不回滚档位：下一次名单变化时会再补，结果里如实说；
     - 谁、什么时候、从哪档改到哪档记在协作库的回执里；
-    - SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``），
-      开着的页面照现有的刷新机制重新取队列；
+    - SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``，
+      团队面板跟着刷新），团队任务再照工作流变了的现成通知（task-workflow-changed）
+      让开着的筛选页重新取队列；
     - 不认识的值 400 ``team.settled_rule.invalid``（回显截断到 64 个字符）。
     """
     from custom_backend import team_source_lifecycle as team_lifecycle
@@ -4915,6 +4916,11 @@ def collaboration_set_settled_rule(task_id: str, body: SettledRuleIn,
         participant_ids = [user["user_id"]]  # 广播失败不回滚已经改好的档位
     for uid in participant_ids:
         BUS.publish(uid, event)
+    # 开着的筛选页照「工作流变了」的现成通知重新取队列：换档和名单变化一样，
+    # 会改每个人的待筛。只对团队任务发。
+    if _task_is_team(fresh):
+        _notify_team_workflow_changed(fresh, user, stage="screen", item_keys=(),
+                                      change_kind="roster", reason="settled-rule.changed")
     return {**_settled_rule_view(task_id, user), **view}
 
 

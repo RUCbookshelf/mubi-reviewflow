@@ -330,3 +330,69 @@ test('every sentence the row shows comes from the shared dictionary, so the page
   for (const match of script.matchAll(/T\('([^']+)'/g)) dictionaryRow(match[1]);
   assert.ok(script.includes('T(rule.name)') && script.includes('T(rule.note)'));
 });
+
+/* Changing the rule moves references in and out of every queue without touching the
+   stage settings, so the page's own refresh has to fetch the open queue again for it.
+   The refresh policy of workflow_controls.js runs here with everything around it replaced
+   by stands that only record what it asks for. */
+const controls = fs.readFileSync(path.join(root, 'custom_frontend/workflow_controls.js'), 'utf8');
+const policyStart = controls.indexOf('  async function refreshPolicy(reason=');
+assert.ok(policyStart > 0);
+const refreshPolicySource = controls.slice(policyStart,
+  controls.indexOf('  function pollNotice(', policyStart));
+
+function openScreeningPage() {
+  const reloads = [], settingsReads = [];
+  const stage = {mode: 'all', source_ids: []};
+  const answer = version => ({version, stages: {screen: {...stage}, fulltext: {...stage}}, submission_evidence: {}});
+  let reply = answer(1);
+  const S = {task: {task_id: 'task-9'}, user: {user_id: 1}, page: 'screen'};
+  const W = {anyDirty: () => false, settingsDirty: () => false, clearRecovery() {}};
+  const page = {S, W, window: {}, autoReload: false, deferredRefresh: false, refreshTicket: 0, editRevision: 0,
+    settings: null, draft: null, pendingStages: new Set(), pendingPolicyReview: false, pendingPolicyRefresh: false,
+    queues: {}, items: {}, stages: ['screen', 'fulltext'], loadBinaryReset() {}, policyEditor() {},
+    renderCurrentTask() {}, retainDraft() {}, pendingWork: () => false, policyDraftDirty: () => false,
+    T: text => text, $: () => null, loadReasons: async () => {},
+    policySignature: current => JSON.stringify(current.stages),
+    stageSignature: (current, name) => JSON.stringify(current.stages[name]),
+    scope: () => 'task-9|1', taskApi: () => '/api/tasks/task-9',
+    api(url) {
+      if (!url.endsWith('/workflow-settings')) return Promise.resolve([]);
+      settingsReads.push(url);
+      return Promise.resolve(reply);
+    },
+    automaticReload: async (stage, options) => { reloads.push([stage, options.scope]); }};
+  vm.createContext(page);
+  vm.runInContext(refreshPolicySource, page);
+  return {page, S, reloads, settingsReads, answerWith: version => { reply = answer(version); }};
+}
+
+test('an open screening page fetches its queue again when the settled rule changes, though the stage settings did not', async () => {
+  const f = openScreeningPage();
+  await f.page.refreshPolicy('poll');
+  await f.page.refreshPolicy('poll');
+  assert.deepEqual(f.reloads, [], 'nothing changed: no second queue request');
+  await f.page.refreshPolicy('settled-rule.changed');
+  assert.deepEqual(f.reloads, [['screen', 'task-9|1']]);
+  assert.equal(f.settingsReads.length, 3);
+});
+
+test('a settled rule change reloads only the queue that is open and only when a reload is asked for', async () => {
+  const notAsked = openScreeningPage();
+  await notAsked.page.refreshPolicy('poll');
+  await notAsked.page.refreshPolicy('settled-rule.changed', false);
+  assert.deepEqual(notAsked.reloads, []);
+  const elsewhere = openScreeningPage();
+  elsewhere.S.page = 'settings';
+  await elsewhere.page.refreshPolicy('poll');
+  await elsewhere.page.refreshPolicy('settled-rule.changed');
+  assert.deepEqual(elsewhere.reloads, [], 'no queue is open on that page');
+});
+
+test('a settled rule change reloads the full-text queue too when that is the open one', async () => {
+  const f = openScreeningPage();
+  f.S.page = 'fulltext';
+  await f.page.refreshPolicy('poll');
+  await f.page.refreshPolicy('settled-rule.changed');
+  assert.deepEqual(f.reloads, [['fulltext', 'task-9|1']]);
+});

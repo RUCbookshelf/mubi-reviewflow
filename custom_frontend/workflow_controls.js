@@ -840,7 +840,10 @@
     if(current!==scope()||ticket!==refreshTicket)return;
     if(changed&&(W.anyDirty()||pendingWork()||revision!==editRevision))retainDraft();
     const currentStage={bench:'coding'}[page]||page;
-    if(changed&&pendingStages.has(currentStage)&&reload&&page===S.page&&stages.includes(currentStage))await automaticReload(currentStage,{scope:current,page,ticket,revision});
+    // The rule for which references count as already settled moves references in and out of every
+    // queue without touching the stage settings, so the open queue is reloaded for it all the same.
+    const settledRuleChanged=reason==='settled-rule.changed';
+    if(((changed&&pendingStages.has(currentStage))||settledRuleChanged)&&reload&&page===S.page&&stages.includes(currentStage))await automaticReload(currentStage,{scope:current,page,ticket,revision});
     if(reason==='conflict'&&draft&&!settingsDirty)draft.version=result.version;
     if(reason==='reload'&&!W.anyDirty())W.clearRecovery();
   };

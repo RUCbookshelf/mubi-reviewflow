@@ -364,6 +364,12 @@ class SettledRuleTests(records.SettledRecordsTests):
                 and event.get("reason") == "settled-rule.changed"
                 and event.get("task_id") == task_id}
         self.assertEqual(told, {self.owner.user_id, self.b.user_id, self.c.user_id})
+        # 开着的筛选页靠「工作流变了」的现成通知重新取队列：也要发到每个人。
+        refetched = {user_id for user_id, event in published
+                     if event.get("type") == "task-workflow-changed"
+                     and event.get("reason") == "settled-rule.changed"
+                     and event.get("task_id") == task_id}
+        self.assertEqual(refetched, {self.owner.user_id, self.b.user_id, self.c.user_id})
         self.assertEqual(tasks_mod.find_task(task_id, DATA_DIR).settled_rule, ADJUDICATED_ONLY)
         audit = [receipt for receipt in self.management_receipts(task_id)
                  if receipt["operation"] == "team_management:settled_rule"]
