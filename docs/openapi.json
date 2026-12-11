@@ -1907,6 +1907,42 @@
         "title": "DailyTargetIn",
         "type": "object"
       },
+      "DecisionBatchIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionBatchItemIn"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DecisionBatchIn",
+        "type": "object"
+      },
+      "DecisionBatchItemIn": {
+        "properties": {
+          "body": {
+            "$ref": "#/components/schemas/custom_backend__main__DecisionIn"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "body"
+        ],
+        "title": "DecisionBatchItemIn",
+        "type": "object"
+      },
       "DecisionCriterionIn": {
         "properties": {
           "clause_id": {
@@ -27908,6 +27944,90 @@
         "summary": "Save Decision"
       }
     },
+    "/api/tasks/{task_id}/decisions/batch": {
+      "post": {
+        "description": "Save up to 50 decisions of the initial screening in one request; each one takes the path of\nPOST /decisions, and one rejected item does not stop the others.",
+        "operationId": "save_decision_batch_api_tasks__task_id__decisions_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "screener",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Screener"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionBatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Decision Batch Api Tasks  Task Id  Decisions Batch Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Decision Batch"
+      }
+    },
     "/api/tasks/{task_id}/eric/import": {
       "post": {
         "description": "检索并导入：ERIC 题录 → 合成 RIS 虚拟文件 → 受保护导入管线。\n\n写库只经 ``app.state.review_imports.upload()``（去重/待审/激活/溯源\n全部复用）；本模块零数据库写入。联网前先做写入授权，未授权用户不会\n触发任何出站。",
@@ -41071,6 +41191,90 @@
           }
         },
         "summary": "Save Stage2 Decision"
+      }
+    },
+    "/api/tasks/{task_id}/stage2/decisions/batch": {
+      "post": {
+        "description": "Save up to 50 decisions of the full-text screening in one request; each one takes the path\nof POST /stage2/decisions, and one rejected item does not stop the others.",
+        "operationId": "save_stage2_decision_batch_api_tasks__task_id__stage2_decisions_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "screener",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Screener"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionBatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Stage2 Decision Batch Api Tasks  Task Id  Stage2 Decisions Batch Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Stage2 Decision Batch"
       }
     },
     "/api/tasks/{task_id}/stage2/queue": {
