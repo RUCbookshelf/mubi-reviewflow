@@ -75,11 +75,12 @@ zlib/libpng 许可，允许商业使用。构建工具不决定本项目代码�
 轨迹图表随程序提供经过字符子集化、重新命名的 Noto Sans CJK 字体（SIL Open Font License 1.1）；完整许可见 `coscreen/assets/trace-chart-license.txt`。
 图表拉丁字母及西里尔字母使用 DejaVu Sans 子集，许可见 `coscreen/assets/trace-chart-latin-license.txt`。
 
-导出的流程图（PNG、PDF）和稿件里的流程图用下面这款未修改的静态 TrueType 字体画中文，三个平台的安装包都带，不在使用者的机器上找中文字体。它按 SIL Open Font License 1.1 发布，许可原文与字体放在同一个目录。
+导出的流程图（PNG、PDF）和稿件里的流程图用下面两款未修改的静态 TrueType 字体画中文和韩文（中文字体里没有韩文，所以两款并用），三个平台的安装包都带，不在使用者的机器上找中文字体。两款都按 SIL Open Font License 1.1 发布，许可原文与字体放在同一个目录。
 
 | 字体 | 文件（`coscreen/assets/figure-fonts/`） | 上游来源 | 随包许可证 |
 | --- | --- | --- | --- |
 | Noto Sans SC，常规与粗体 | `NotoSansSC-Regular.ttf`、`NotoSansSC-Bold.ttf` | https://github.com/google/fonts/tree/main/ofl/notosanssc | `NotoSansSC-OFL.txt` |
+| Noto Sans KR，常规与粗体 | `NotoSansKR-Regular.ttf`、`NotoSansKR-Bold.ttf` | https://github.com/google/fonts/tree/main/ofl/notosanskr | `NotoSansKR-OFL.txt` |
 
 ## Windows 运行包补充（2026-10-02）
 
