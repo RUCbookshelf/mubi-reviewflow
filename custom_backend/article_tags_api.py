@@ -255,6 +255,31 @@ def register_article_tag_routes(
             prepare_article_tag_storage(ctx.owner_db)
             yield ctx
 
+    def _require_in_team_domain(runtime, task_id: str, user: dict, key: str) -> None:
+        """团队任务：这条文献不在任务的可写范围（未知、重复、待题录）时，保存决定回的是
+        400 ``team_flow_invalid_item_keys``。这里用同一个检查、照同一个回法。"""
+        if not runtime.is_team(task_id):
+            return
+        ctx = runtime.readonly_context(task_id, user)
+        from custom_backend.team_keyed_domain import (
+            OwnerKeyedDomainUnavailableError,
+            canonical_item_rows_on,
+        )
+
+        try:
+            with closing(store.connect(ctx.owner_db, read_only=True)) as conn:
+                conn.execute("BEGIN")
+                in_domain = key in canonical_item_rows_on(conn, item_keys=(key,))
+        except (OwnerKeyedDomainUnavailableError, sqlite3.Error, OSError) as exc:
+            raise _storage_error(exc)
+        if not in_domain:
+            raise HTTPException(400, {
+                "code": "team_flow_invalid_item_keys",
+                "message_key": "team.flow.invalid_item_keys",
+                "params": {"task_id": ctx.info.task_id},
+                "details": "item keys outside the owner canonical writable domain",
+                "message": "请求键域不在本任务的可写域内（未知/重复/待题录键）。"})
+
     # -- 标识、名字的检查 -------------------------------------------------------
     def _id_list(raw: Any, field: str) -> list[str]:
         if raw is None:
@@ -269,6 +294,12 @@ def register_article_tag_routes(
             if item not in ordered:
                 ordered.append(item)
         return ordered
+
+    def _article_key(raw: Any) -> str:
+        if not isinstance(raw, str) or not raw or len(raw) > MAX_ID_CHARS:
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": "zotero_key"})
+        return raw
 
     def _body_dict(body: Any) -> dict:
         if not isinstance(body, dict):
@@ -379,6 +410,36 @@ def register_article_tag_routes(
                              params={"name": name})
             names.append((name, normalized))
         return names
+
+    # -- 标记的读取（只读本人的库） ----------------------------------------------
+    def _mark_rows(ctx, keys: list[str]) -> dict[str, list[str]]:
+        """本人库里的标记：{文献键: [标签编号, …]}（按打上的先后）。不建库、不建表。"""
+        marks: dict[str, list[str]] = {key: [] for key in keys}
+        path = Path(ctx.actor_db)
+        if not path.is_file():
+            return marks
+        with closing(store.connect(path, read_only=True)) as conn:
+            if not store.has_table(conn, "article_tag_marks"):
+                return marks
+            rows = conn.execute(
+                "SELECT zotero_key,tag_id FROM article_tag_marks "
+                "WHERE zotero_key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+                (json.dumps(keys),))
+            for row in rows:
+                if row[0] in marks:
+                    marks[row[0]].append(row[1])
+        return marks
+
+    def _marks_payload(ctx, keys: list[str], definitions: list[dict]) -> dict:
+        """本人库里的标记：{文献键: [标签, …]}，每个标签带它当时的名字。
+        只含本人打过的标签；整份定义另走 ``definitions`` 接口。"""
+        known = {tag["tag_id"]: {"tag_id": tag["tag_id"], "group_id": group["group_id"],
+                                 "group_name": group["name"], "name": tag["name"],
+                                 "active": tag["active"], "group_active": group["active"]}
+                 for group in definitions for tag in group["tags"]}
+        marks = _mark_rows(ctx, keys)
+        return {key: [known.get(tag_id, {"tag_id": tag_id}) for tag_id in tag_ids]
+                for key, tag_ids in marks.items()}
 
     # =========================================================================
     # 定义：读
@@ -608,3 +669,129 @@ def register_article_tag_routes(
                 raise _conflict(exc)
             except (sqlite3.Error, OSError) as exc:
                 raise _storage_error(exc)
+
+    # =========================================================================
+    # 标记：读（只回本人的）
+    # =========================================================================
+    @app.get("/api/tasks/{task_id}/article-tags/marks/{zotero_key}")
+    def article_tag_get_marks(task_id: str, zotero_key: str,
+                              user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        key = _article_key(zotero_key)
+        ctx = _read_context(task_id, user)
+        try:
+            payload = _marks_payload(ctx, [key], _read_definitions(ctx.owner_db))
+        except (sqlite3.Error, OSError) as exc:
+            raise _storage_error(exc)
+        return {"available": True, "article_key": key,
+                "tags": payload.get(key, [])}
+
+    @app.post("/api/tasks/{task_id}/article-tags/marks/keyed")
+    def article_tag_get_marks_keyed(task_id: str, body: Any = Body(...),
+                                    user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("zotero_keys",))
+        keys = _id_list(body.get("zotero_keys"), "zotero_keys")
+        if not keys:
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": "zotero_keys"})
+        ctx = _read_context(task_id, user)
+        try:
+            payload = _marks_payload(ctx, keys, _read_definitions(ctx.owner_db))
+        except (sqlite3.Error, OSError) as exc:
+            raise _storage_error(exc)
+        return {"available": True, "marks": payload}
+
+    # =========================================================================
+    # 标记：写（走和保存决定同一道门）
+    # =========================================================================
+    @app.put("/api/tasks/{task_id}/article-tags/marks/{zotero_key}")
+    def article_tag_put_marks(task_id: str, zotero_key: str, body: Any = Body(...),
+                              user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("stage", "add", "remove"))
+        key = _article_key(zotero_key)
+        stage = body.get("stage", "screen")
+        if stage not in STAGES:
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": "stage"})
+        add_ids = _id_list(body.get("add"), "add")
+        remove_ids = _id_list(body.get("remove"), "remove")
+        if set(add_ids) & set(remove_ids):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         message="同一个标签不能既打上又去掉。")
+        runtime = _runtime()
+        _require_in_team_domain(runtime, task_id, user, key)
+        with runtime.write_guard(task_id, user, stage, key) as ctx:
+            try:
+                definitions = _read_definitions(ctx.owner_db)
+                by_id = {tag["tag_id"]: (group, tag) for group in definitions
+                         for tag in group["tags"]}
+                # 只能打有效的标签：不存在的、停用的、所在的组停用的一律拒绝，什么都不改。
+                unavailable = [tag_id for tag_id in add_ids
+                               if tag_id not in by_id or not by_id[tag_id][1]["active"]
+                               or not by_id[tag_id][0]["active"]]
+                if unavailable:
+                    raise _error("article_tags_tag_unavailable", "article_tags.tag_unavailable",
+                                 params={"tag_ids": unavailable},
+                                 message="有标签现在不能新打：它可能已经停用，或者不属于这个任务。")
+                single: dict[str, list[str]] = {}
+                for tag_id in add_ids:
+                    group = by_id[tag_id][0]
+                    if group["selection"] == "single":
+                        single.setdefault(group["group_id"], []).append(tag_id)
+                if any(len(members) > 1 for members in single.values()):
+                    raise _error("article_tags_single_conflict", "article_tags.single_conflict",
+                                 params={"tag_ids": sorted(tag_id for members in single.values()
+                                                           for tag_id in members[:2])},
+                                 message="单选的标签组一次只能打一个标签。")
+                prepare_article_tag_storage(ctx.actor_db)
+                with closing(store.connect(ctx.actor_db)) as conn, conn:
+                    current = [row[0] for row in conn.execute(
+                        "SELECT tag_id FROM article_tag_marks WHERE zotero_key=? ORDER BY rowid",
+                        (key,))]
+                    current_set, remove_set = set(current), set(remove_ids)
+                    added = [tag_id for tag_id in add_ids if tag_id not in current_set]
+                    # 单选的组：打上新标签，同一组里原来打的自动去掉。
+                    automatic = {other for tag_id in added
+                                 if by_id[tag_id][0]["selection"] == "single"
+                                 for other in current
+                                 if other != tag_id and other in by_id
+                                 and by_id[other][0]["group_id"] == by_id[tag_id][0]["group_id"]}
+                    removed = [tag_id for tag_id in current
+                               if tag_id in automatic or tag_id in remove_set]
+                    changes: list[dict] = []
+                    now = _now()
+
+                    def describe(tag_id: str) -> dict:
+                        group, tag = by_id.get(tag_id, ({"group_id": None, "name": None,
+                                                          "active": False}, {"name": None}))
+                        return {"tag_id": tag_id, "group_id": group["group_id"],
+                                "group_name": group["name"], "name": tag["name"],
+                                "active": tag["active"]}
+
+                    for tag_id in removed:
+                        described = describe(tag_id)
+                        conn.execute(
+                            "DELETE FROM article_tag_marks WHERE zotero_key=? AND tag_id=?",
+                            (key, tag_id))
+                        changes.append({**described, "action": "removed",
+                                        "automatic": tag_id not in remove_set})
+                    for tag_id in added:
+                        described = describe(tag_id)
+                        conn.execute("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
+                                     (key, tag_id, now, now))
+                        changes.append({**described, "action": "added", "automatic": False})
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+            after = [tag_id for tag_id in current if tag_id not in automatic and tag_id not in remove_set] + added
+            known = {tag_id: {k: v for k, v in describe(tag_id).items() if k != "tag_id"}
+                     for tag_id in current + added}
+            return {"available": True, "article_key": key, "stage": stage, "saved": True,
+                    "before": {"tag_ids": current}, "after": {"tag_ids": after},
+                    "changes": changes,
+                    # 撤销刚才的修改：把这一段原样放进下一次请求的 add / remove。
+                    "undo": {"stage": stage, "add": removed, "remove": added},
+                    "tags": known}
