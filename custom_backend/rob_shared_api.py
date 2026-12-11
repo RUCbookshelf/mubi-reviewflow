@@ -24,6 +24,9 @@ from custom_backend.analysis_audit_report import audit_response
 #: It is the floor the consensus save route and storage already enforce.
 REQUIRED_ASSESSORS = 2
 
+#: The one analysis type the shared sensitivity route stores.
+SHARED_SENSITIVITY_ANALYSIS = "rob_v2_exclusion_sensitivity"
+
 # Reports of every study, with the report title; old and composite report
 # layouts both carry these two columns.
 _CATALOG_REPORTS_SQL = (
@@ -38,6 +41,21 @@ _CATALOG_RESULT_VERSIONS_SQL = (
     "v.effect_version_id,v.revision,v.measure,v.selected "
     "FROM review_effect_versions v "
     "ORDER BY v.comparison,v.outcome,v.timepoint,v.study_id,v.result_id,v.revision")
+
+# Pages of one analysis type. The specification is the small column; the frozen
+# inputs and results are never read here. A damaged specification never matches.
+_SHARED_RUNS_SQL = (
+    "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+    "WHERE CASE WHEN json_valid(specification_json) "
+    "THEN json_extract(specification_json,'$.analysis_type') END=? "
+    "ORDER BY rowid DESC LIMIT ?")
+_SHARED_RUNS_BEFORE_SQL = (
+    "SELECT rowid,run_id,created_at,specification_json FROM analysis_runs "
+    "WHERE rowid<? AND CASE WHEN json_valid(specification_json) "
+    "THEN json_extract(specification_json,'$.analysis_type') END=? "
+    "ORDER BY rowid DESC LIMIT ?")
+_SHARED_RUN_FIELDS = ("framework", "tool_version", "variant", "selector",
+                      "judgement_target", "exclude_judgements", "model", "ci_method")
 
 
 def register_rob_shared_routes(
@@ -315,3 +333,48 @@ def register_rob_shared_routes(
                 "assessor_count": len(assessors),
                 "assessors": assessors if can_reconcile else [],
                 "mappings": mapping_catalog(), "studies": studies, "strata": strata}
+
+    @app.get("/api/tasks/{task_id}/analysis/risk-of-bias/v2/shared/runs")
+    def shared_runs(task_id: str, response: Response,
+                    limit: int = Query(default=20, ge=1, le=50),
+                    before: int | None = Query(default=None, gt=0, le=2**63 - 1),
+                    user: dict = Depends(require_user)) -> dict:
+        """Page through the shared RoB sensitivity analyses of the owner library.
+
+        Newest first. ``next_before`` is the cursor for the next page, or null at
+        the end. Only the specification column is read, never the frozen inputs.
+        """
+        _, path = context(task_id, user, "consensus:read")
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            with closing(db._connect(path)) as conn:
+                present = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_runs'"
+                ).fetchone()
+                if present is None:
+                    return {"runs": [], "next_before": None}
+                if before is None:
+                    rows = conn.execute(_SHARED_RUNS_SQL, (SHARED_SENSITIVITY_ANALYSIS,
+                                                           limit + 1)).fetchall()
+                else:
+                    rows = conn.execute(_SHARED_RUNS_BEFORE_SQL,
+                                        (before, SHARED_SENSITIVITY_ANALYSIS,
+                                         limit + 1)).fetchall()
+        except (sqlite3.Error, OSError) as exc:
+            raise state_unavailable() from exc
+        runs = []
+        for _, run_id, created_at, raw in rows[:limit]:
+            try:
+                spec = json.loads(raw)
+            except (TypeError, ValueError, RecursionError):
+                continue
+            if not isinstance(spec, dict) or spec.get("analysis_type") != SHARED_SENSITIVITY_ANALYSIS:
+                continue
+            refs = spec.get("result_refs")
+            runs.append({"run_id": run_id, "created_at": created_at,
+                         "analysis_type": SHARED_SENSITIVITY_ANALYSIS,
+                         **{name: spec[name] for name in _SHARED_RUN_FIELDS if name in spec},
+                         # One result per study is a condition of the analysis itself.
+                         "n_studies": len(refs) if isinstance(refs, list) else None})
+        return {"runs": runs,
+                "next_before": rows[limit - 1][0] if len(rows) > limit else None}

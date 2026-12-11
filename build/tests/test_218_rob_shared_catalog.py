@@ -17,6 +17,8 @@ What is pinned here:
 - a coder gets the number of assessors but never their names;
 - one request does not open the owner library once per row;
 - an unreadable state is a retryable 503, never an empty or partial catalog.
+- the run list carries only the shared RoB sensitivity analyses and pages
+  through them without gaps or repeats.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from coscreen import analysis_storage  # noqa: E402
 from coscreen import db as db_mod  # noqa: E402
 from coscreen import review_analysis  # noqa: E402
 from coscreen import review_corrections  # noqa: E402
@@ -53,7 +56,9 @@ OTHER_STRATUM = ("A vs C", "Pain", "Week 12")
 DOMAINS = ("randomization process", "deviations from intended interventions",
            "missing outcome data", "measurement of outcome",
            "selection of reported result")
+SHARED_TYPE = "rob_v2_exclusion_sensitivity"
 CATALOG = "/analysis/risk-of-bias/v2/shared/catalog"
+RUNS = "/analysis/risk-of-bias/v2/shared/runs"
 
 
 def _assessment(study_id: str, stratum: tuple, report_id: str, link: dict,
@@ -67,6 +72,18 @@ def _assessment(study_id: str, stratum: tuple, report_id: str, link: dict,
                           "effect_version_id": str(link["effect_version_id"])}],
         "domains": {key: {"judgement": "low", "rationale": "r"} for key in DOMAINS},
         "overall": {"judgement": overall, "rationale": "ok"},
+    }
+
+
+def _specification(result_ids: list[int], **extra) -> dict:
+    return {
+        "analysis_type": SHARED_TYPE, "algorithm_version": "legacy_inverse_variance_v1",
+        "result_refs": [{"result_id": result_id, "effect_version_id": 1}
+                        for result_id in result_ids],
+        "framework": "RoB 2", "tool_version": "2019-08-22", "variant": VARIANT,
+        "selector": {"kind": "consensus", "consensus_set_id": "CS-1"},
+        "judgement_target": "overall", "exclude_judgements": ["high"],
+        "model": "random", "ci_method": "normal", **extra,
     }
 
 
@@ -97,6 +114,12 @@ def _user_ids(value, path=()) -> dict:
             found.update(_user_ids(item, path + (index,)))
         return found
     return {}
+
+
+def _save_run(owner_db: Path, specification: dict) -> str:
+    with closing(db_mod._connect(owner_db)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return analysis_storage.save_analysis_run(conn, specification, {}, {}, "test")
 
 
 def _unreadable_library(effect: Exception):
@@ -189,6 +212,7 @@ class SharedRobCatalogTests(unittest.TestCase):
         assert granted.status_code == 201, granted.text
         cls.owner_db = _screener_db(_task_or_404(cls.team), cls.owner["username"])
         cls._seed_library()
+        cls.shared_runs = cls._seed_runs()
 
     @classmethod
     def _seed_library(cls):
@@ -467,6 +491,7 @@ class SharedRobCatalogTests(unittest.TestCase):
     def test_10_the_answer_is_never_cached(self):
         self.assertEqual(self._get(CATALOG, self.coder_a).headers["cache-control"], "no-store")
         self.assertEqual(self._get(CATALOG, self.reconciler).headers["cache-control"], "no-store")
+        self.assertEqual(self._get(RUNS, self.reconciler).headers["cache-control"], "no-store")
 
     # -- 11 cost ------------------------------------------------------------
     @staticmethod
@@ -525,6 +550,107 @@ class SharedRobCatalogTests(unittest.TestCase):
         body = self._catalog(self.reconciler)
         self.assertEqual(len(body["studies"]), 10)
         self.assertEqual(sum(len(stratum["results"]) for stratum in body["strata"]), 11)
+
+    # -- 12 saved-run list --------------------------------------------------
+    @classmethod
+    def _seed_runs(cls) -> list[str]:
+        """Saved analyses of the owner library; returns the shared ones in order."""
+        ids = [cls.result_of["S1"], cls.result_of["S3"]]
+        shared = [
+            _save_run(cls.owner_db, _specification(ids, exclude_judgements=["high"])),
+            _save_run(cls.owner_db, {"analysis_type": "synthesis", "comparison": "A vs B",
+                                      "outcome": "Pain", "timepoint": "Week 12", "model": "random"}),
+            _save_run(cls.owner_db, _specification(ids, judgement_target="missing outcome data",
+                                                    exclude_judgements=["some concerns"])),
+            _save_run(cls.owner_db, {"analysis_type": "rob_v1_exclusion_sensitivity"}),
+            _save_run(cls.owner_db, _specification(ids[:1] + [cls.result_of["S4"]], model="fixed")),
+        ]
+        # A damaged row that merely mentions the type in its text is not a run.
+        with closing(db_mod._connect(cls.owner_db)) as conn, conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO analysis_runs VALUES (?,?,?,?,?,?)",
+                ("broken", "2026-12-11T00:00:00+00:00",
+                 '{"analysis_type": "' + SHARED_TYPE + '", ', "{}", "{}", "test"))
+        return shared
+
+    def test_12_runs_list_only_shared_sensitivity_analyses_newest_first(self):
+        shared = self.shared_runs
+        body = self._get(RUNS, self.reconciler).json()
+        listed = [run["run_id"] for run in body["runs"]]
+        self.assertEqual(listed, [shared[4], shared[2], shared[0]])
+        self.assertEqual({run["analysis_type"] for run in body["runs"]}, {SHARED_TYPE})
+        self.assertEqual(body["runs"][0]["created_at"] <= body["runs"][1]["created_at"], False)
+        first = body["runs"][0]
+        self.assertEqual(first["n_studies"], 2)
+        self.assertEqual((first["judgement_target"], first["exclude_judgements"], first["model"]),
+                         ("overall", ["high"], "fixed"))
+        self.assertEqual(first["selector"], {"kind": "consensus", "consensus_set_id": "CS-1"})
+        middle = body["runs"][1]
+        self.assertEqual(middle["judgement_target"], "missing outcome data")
+        self.assertEqual(middle["exclude_judgements"], ["some concerns"])
+        self.assertEqual({key for key in first}, {
+            "run_id", "created_at", "analysis_type", "framework", "tool_version", "variant",
+            "selector", "judgement_target", "exclude_judgements", "model", "ci_method", "n_studies"})
+        # The list never carries the frozen inputs or the pooled results.
+        self.assertNotIn("input_snapshot", json.dumps(body))
+        self.assertNotIn("all_studies", json.dumps(body))
+
+    def test_13_runs_pages_join_without_gaps_or_repeats(self):
+        shared = self.shared_runs
+        seen, before = [], None
+        for _ in range(10):
+            page = self._get(RUNS, self.reconciler, limit=2, **({"before": before} if before else {}))
+            self.assertEqual(page.status_code, 200, page.text)
+            seen += [run["run_id"] for run in page.json()["runs"]]
+            before = page.json()["next_before"]
+            if before is None:
+                break
+        self.assertEqual(seen, [shared[4], shared[2], shared[0]])
+        first = self._get(RUNS, self.reconciler, limit=1).json()
+        self.assertEqual(len(first["runs"]), 1)
+        self.assertIsInstance(first["next_before"], int)
+        # The cursor skips exactly what was returned, not what was filtered out.
+        second = self._get(RUNS, self.reconciler, limit=5, before=first["next_before"]).json()
+        self.assertEqual([run["run_id"] for run in second["runs"]], [shared[2], shared[0]])
+        self.assertIsNone(second["next_before"])
+        beyond = self._get(RUNS, self.reconciler, before=1).json()
+        self.assertEqual(beyond, {"runs": [], "next_before": None})
+
+    def test_14_runs_reject_impossible_paging(self):
+        for params in ({"limit": 0}, {"limit": 51}, {"before": 0}, {"before": -3},
+                       {"limit": "many"}, {"before": "late"}):
+            resp = self._get(RUNS, self.reconciler, **params)
+            self.assertEqual(resp.status_code, 422, (params, resp.text))
+
+    def test_15_runs_permission_matrix(self):
+        for user, status, code in ((self.reconciler, 200, None), (self.owner, 200, None),
+                                   (self.coder_a, 403, "rob_access_denied"),
+                                   (self.unresolved, 403, "rob_access_denied")):
+            resp = self._get(RUNS, user)
+            self.assertEqual(resp.status_code, status, (user["username"], resp.text))
+            if code:
+                self.assertEqual(self._detail(resp)["message_key"], "analysis.rob." + code)
+        # The sign-in gate stops a non-participant with a plain-text 403.
+        outsider = self._get(RUNS, self.outsider)
+        self.assertEqual(outsider.status_code, 403, outsider.text)
+        self.assertNotIn("run_id", outsider.text)
+        self.assertEqual(self.client.get(f"/api/tasks/{self.team}{RUNS}").status_code, 401)
+        own = self.client.get(f"/api/tasks/{self.personal}{RUNS}", headers=self.owner["headers"])
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json(), {"runs": [], "next_before": None})
+        old = self.client.get(f"/api/tasks/{self.legacy}{RUNS}", headers=self.owner["headers"])
+        self.assertEqual(old.status_code, 409, old.text)
+        self.assertEqual(self._detail(old)["error_code"], "collaboration_owner_unset")
+
+    def test_16_runs_unreadable_library_is_a_retryable_503(self):
+        with _unreadable_library(sqlite3.OperationalError("database is locked")):
+            resp = self._get(RUNS, self.reconciler)
+        self.assertEqual(resp.status_code, 503, resp.text)
+        self.assertEqual({key: self._detail(resp)[key] for key in
+                          ("error_code", "message_key", "retryable")},
+                         {"error_code": "analysis_review_state_unavailable",
+                          "message_key": "analysis_review_state_unavailable",
+                          "retryable": True})
 
 
 if __name__ == "__main__":
