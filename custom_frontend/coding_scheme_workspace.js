@@ -50,6 +50,21 @@
         } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
         finally { end(scope); }
       }});
+      const describe = el('button', {class:'btn b-out sm', style:'margin-right:6px', text:T('描述'), onclick:async () => {
+        if (!begin(scope)) return;
+        try {
+          const description = await RFConfirm({title:T('编辑描述'), message:T('维度的描述：'), input:true, value:dimension.description || '', danger:false});
+          if (typeof description !== 'string' || !scope.current()) return;
+          if (description !== (dimension.description || '')) {
+            await api(scope.base + '/coding/dimensions/' + dimension.id + scope.query, {method:'PUT', body:{description}});
+            if (!scope.current()) return;
+            toast(T('已更新维度「{0}」', dimension.name), 'inc');
+          }
+          end(scope);
+          await loadDims();
+        } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
+        finally { end(scope); }
+      }});
       const remove = el('button', {class:'btn b-out sm', text:T('删除'), onclick:async () => {
         if (!begin(scope)) return;
         try {
@@ -66,7 +81,7 @@
         el('td', {}, el('b', {text:dimension.name}), dimension.description ? el('div', {class:'hint', style:'margin:2px 0 0', text:dimension.description}) : null),
         el('td', {text:T(dimension.multi_select ? '多选' : typeLabel[dimension.dtype] || dimension.dtype) + (dimension.unit ? '（' + dimension.unit + '）' : '')}),
         el('td', {}, dimension.options?.length ? dimension.options.map(option => el('span', {class:'chip', text:option})) : el('span', {class:'hint', text:'—'})),
-        el('td', {}, rename, remove)));
+        el('td', {}, rename, describe, remove)));
     }
   }
   $('#addDimBtn').addEventListener('click', async () => {
