@@ -213,12 +213,14 @@ class RecordConflictsTests(unittest.TestCase):
         return {"policy_version": body["policy_version"],
                 "items": {item["key"]: item for item in body["queue"]}}
 
-    def vote(self, who, task_id, key, stage="screen", decision="include"):
+    def vote(self, who, task_id, key, stage="screen", decision="include", reason=None):
         policy = self.queue(who, task_id, stage)["policy_version"]
         route = "decisions" if stage == "screen" else "stage2/decisions"
+        if reason is None:
+            reason = "Not relevant" if decision == "exclude" else ""
         return self.call(who, "POST", f"/api/tasks/{task_id}/{route}",
                          json_body={"zotero_key": key, "decision": decision,
-                                    "reason": "Not relevant" if decision == "exclude" else "",
+                                    "reason": reason,
                                     "expected_policy_version": policy})
 
     def settle(self, task_id, keys, voters, stage="screen", decisions=None):
@@ -332,32 +334,28 @@ class RecordConflictsTests(unittest.TestCase):
     # 一致对一致（最松档下两份一人记录都算数）：清点、建议、处理、登记回补
     # ======================================================================
     def _agreement_vs_agreement(self, label):
-        """两间已登记的个人库里各有一份不同的一人记录；拨到最松档后都算数。
+        """两间已登记的个人库里各有一份不同的记录；拨到最松档后都算数。
 
-        「应筛人只有他一个」的时候一个人投完就写记录（旧做法）。先关掉
-        「完成记录找得到」，让 b、c 先后成为唯一的应筛人、各写一份不同的记录；
-        开关打开后两人的库先后登记；拨到「连一个人筛过的也算」，
-        两份一人记录都算数 → 现在就卡。
+        「一个人的一致也算定下来」的总闸关着的年代里，负责人一个人（另一位是
+        裁决员、不筛）投了一条文献 → 他库里有一人记录。总闸打开、换了默认档之后
+        新成员 c 受邀，把同一条文献**同意地**补筛一遍 → c 的库里有了应筛人更全的
+        另一份。拨到「连一个人筛过的也算」，两份都算数 → 现在就卡。
         """
         task_id = self.new_task(label)
         self.assertEqual(self.open(self.owner, task_id).status_code, 200)
-        self.invite(task_id, self.b, owner_business="coder")
-        self.assertEqual(self.open(self.b, task_id).status_code, 200)
+        self.invite(task_id, self.b, role="reconciler", business="reconciler",
+                    owner_business="coder")
         keys = self.first_keys(task_id, 4)
-        self.assertEqual(self.vote(self.b, task_id, keys[3]).status_code, 200)  # b 的库这时登记
-        with self.findable(False):
-            self.set_screening(task_id, self.owner, False)     # 应筛人只剩 b
-            self.assertEqual(self.vote(self.b, task_id, keys[0]).status_code, 200)
-            self.invite(task_id, self.c)
-            self.assertEqual(self.open(self.c, task_id).status_code, 200)
-            self.set_screening(task_id, self.b, False)         # 应筛人只剩 c
-            self.assertEqual(self.vote(self.c, task_id, keys[0], decision="exclude").status_code, 200)
-        # 默认档下，一人记录不够数：清点里不出现（归自动作废/待筛那套规矩管）。
+        with mock.patch.object(runtime_switches, "UNANIMOUS_NEEDS_TWO", False):
+            self.assertEqual(self.vote(self.owner, task_id, keys[0]).status_code, 200)
+        self.invite(task_id, self.c, owner_business=None)
+        self.assertEqual(self.open(self.c, task_id).status_code, 200)
+        self.assertEqual(self.vote(self.c, task_id, keys[0]).status_code, 200)  # c 的库这时登记
+        # 默认档下，一人记录不够数：清点里不出现（自动作废/待筛那套规矩管）。
         stock = self.stocktake(self.owner, task_id)
         self.assertEqual(stock.status_code, 200, stock.text)
         self.assertEqual([row["item_key"] for row in stock.json()["items"]], [])
-        self.assertEqual(self.vote(self.c, task_id, keys[3]).status_code, 200)  # c 的库这时登记
-        self.set_rule(task_id, "any_screener")     # 最松档：两份一人记录都算数
+        self.set_rule(task_id, "any_screener")     # 最松档：两份都算数
         return task_id, keys
 
     @unittest.skipUnless(TOOL_ON, "记录打架的开关关着")
@@ -375,9 +373,10 @@ class RecordConflictsTests(unittest.TestCase):
         self.assertEqual(len(row["records"]), 2)
         for record in row["records"]:
             self.assertEqual(record["kind"], "unanimous")
-            self.assertEqual(len(record["required"]), 1)
             self.assertEqual(len(record["holders"]), 1)
             self.assertTrue(record["holders"][0]["registered"])
+        self.assertEqual(sorted(len(record["required"]) for record in row["records"]),
+                         [1, 2])                       # 一份一人记录、一份两人记录
         self.assertNotEqual(row["records"][0]["seal_id"], row["records"][1]["seal_id"])
         self.assertIn("version", body)
 
@@ -386,8 +385,10 @@ class RecordConflictsTests(unittest.TestCase):
         self.assertEqual(self.stocktake(self.owner, task_id).status_code, 200)
         self.assertEqual(file_hashes(self.task_dir(task_id)), before)
 
-        # 队列里的症状：这条文献对谁都是「记录打架」。
-        self.assert_conflicting(task_id, (self.owner, self.b, self.c), keys[:1])
+        # 队列的症状按档位说话：最松档下「同意人多的那份说了算」，这条文献显示成
+        # 已完成（按 c 那份），不是 conflicting_seals——清点仍把它列出来给负责人清。
+        items = self.queue(self.owner, task_id, "screen")["items"]
+        self.assertEqual(items[keys[0]]["reason"], "stage_completed_read_only")
 
         keep = row["records"][0]["seal_id"]
         voided = row["records"][1]["seal_id"]
@@ -443,6 +444,7 @@ class RecordConflictsTests(unittest.TestCase):
         with closing(sqlite3.connect(
                 self.collab(task_id).resolve().as_uri() + "?mode=ro", uri=True)) as reader:
             reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
             protocol = registry.read_protocol_for_task_on(reader, task_id=task_id)
             return protocol["task_instance_id"]
 
@@ -473,8 +475,13 @@ class RecordConflictsTests(unittest.TestCase):
         self.assertEqual(self.open(self.c, task_id).status_code, 200)
         keys = self.first_keys(task_id, 4)
         # 默认档：两个人一致 → 记录落在投最后一票的 c 的库里（已登记）。
-        self.settle(task_id, (keys[0],), self.ordered(self.c, (self.owner, self.c)))
-        self.settle(task_id, (keys[3],), self.ordered(self.c, (self.owner, self.c)))
+        # 负责人的票带一句不同的理由：两个人的决策包不完全相同，裁决合并读得出来。
+        self.assertEqual(self.vote(self.owner, task_id, keys[0],
+                                   reason="Owner finds it relevant").status_code, 200)
+        self.assertEqual(self.vote(self.c, task_id, keys[0]).status_code, 200)
+        self.assertEqual(self.vote(self.owner, task_id, keys[3],
+                                   reason="Owner finds it relevant").status_code, 200)
+        self.assertEqual(self.vote(self.c, task_id, keys[3]).status_code, 200)
         # 只认裁决过的：一致记录不算数，这条文献回到没投过票的人的待筛；d 补一票反对。
         self.set_rule(task_id, "adjudicated_only")
         self.invite(task_id, self.d)
@@ -517,17 +524,22 @@ class RecordConflictsTests(unittest.TestCase):
     # ======================================================================
     @unittest.skipUnless(TOOL_ON, "记录打架的开关关着")
     def test_a_dormant_clash_resolves_and_the_blocked_library_registers_afterwards(self):
-        # 开关关着的年代：负责人投了最后一票，记录在他没登记的库里。
+        # 「完成记录找得到」关着的年代：负责人投了最后一票，记录在他没登记的库里；
+        # 新人受邀后把同几条文献**同意地**重筛一遍 → 新人（已登记）的库里有了
+        # 另一份记录。开关打开后负责人的库登记不上（seal_collision）——暂时没事。
         with self.findable(False):
             task_id = self.new_task("dormant", records=6)
             self.assertEqual(self.open(self.owner, task_id).status_code, 200)
             self.invite(task_id, self.b, owner_business="coder")
             self.assertEqual(self.open(self.b, task_id).status_code, 200)
-            keys = self.first_keys(task_id, 3)
-            self.settle(task_id, keys[:2], (self.b, self.owner))
-        # 开关打开：b 投一条别的文献，他的库登记；名单管理补写公共柜，
-        # 负责人的库和公共柜对不上 → 不登记、如实上报（暂时没事）。
-        self.assertEqual(self.vote(self.b, task_id, keys[2]).status_code, 200)
+            keys = self.first_keys(task_id, 4)
+            self.settle(task_id, keys[:2], (self.b, self.owner))     # 负责人的库（未登记）
+            self.invite(task_id, self.c)
+            self.assertEqual(self.open(self.c, task_id).status_code, 200)
+            self.settle(task_id, keys[:2], (self.c,))                # c 的库（未登记）
+        # 开关打开：c 投一条别的文献，他的库登记（那时清单上还没有和它对不上的）。
+        self.assertEqual(self.vote(self.c, task_id, keys[3]).status_code, 200)
+        self.assertIn(self.c.user_id, self.active_registrations(task_id))
         self.set_business_role(task_id, self.b, "coder")
         self.assertNotIn(self.owner.user_id, self.active_registrations(task_id))
         stock = self.stocktake(self.owner, task_id)
@@ -540,14 +552,14 @@ class RecordConflictsTests(unittest.TestCase):
                    for record in row["records"] for holder in record["holders"]}
         self.assertEqual(holders, {True, False})
         self.assertIsNone(row["advice"])
-        # 处理：两条都保留公共柜里的那份，负责人库里的那两份作废。
+        # 处理：两条都保留看得见的那份（c 的库），负责人库里的那两份作废。
         decisions = []
         for key in sorted(rows):
             item = rows[key]
-            collab_record = next(record for record in item["records"]
-                                 if record["holders"][0]["library"] == "collab")
+            visible = next(record for record in item["records"]
+                           if all(holder["registered"] for holder in record["holders"]))
             decisions.append({"stage": item["stage"], "item_key": key,
-                              "keep": collab_record["seal_id"]})
+                              "keep": visible["seal_id"]})
         response = self.resolve(self.owner, task_id, version=stock.json()["version"],
                                 decisions=decisions)
         self.assertEqual(response.status_code, 200, response.text)
