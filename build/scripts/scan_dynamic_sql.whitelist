@@ -86,11 +86,11 @@ coscreen/team_flow_receipts.py:728#PRAGMA index_info 的索引名取自 index_li
 coscreen/team_flow_receipts.py:736#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
 coscreen/team_flow_receipts.py:911#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
 # ---- coscreen/team_terminal_facts.py：同上（TABLE/META_TABLE + 索引元数据）----
-coscreen/team_terminal_facts.py:1147#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
-coscreen/team_terminal_facts.py:1155#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
-coscreen/team_terminal_facts.py:1169#PRAGMA index_info 的索引名取自 index_list 元数据，且该集合已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
-coscreen/team_terminal_facts.py:1176#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
-coscreen/team_terminal_facts.py:1405#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
+coscreen/team_terminal_facts.py:1149#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
+coscreen/team_terminal_facts.py:1157#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
+coscreen/team_terminal_facts.py:1171#PRAGMA index_info 的索引名取自 index_list 元数据，且该集合已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
+coscreen/team_terminal_facts.py:1178#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
+coscreen/team_terminal_facts.py:1407#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
 # ---- coscreen/team_vote_ledger.py：固定 _STAGE_TABLES 映射 + IN 占位符 ----
 coscreen/team_vote_ledger.py:214#PRAGMA 表名取自模块固定 _STAGE_TABLES 映射（decisions/stage2_decisions 两个字面量），非外部输入
 coscreen/team_vote_ledger.py:230#IN(?) 占位符个数由固定 _ALL_OBJECTS 名称元组决定；拼入内容仅为 '?'，名称经参数绑定
@@ -98,7 +98,7 @@ coscreen/team_vote_ledger.py:420#表名取自固定 _STAGE_TABLES 映射的字�
 coscreen/team_vote_ledger.py:505#表名由 _stage_table 在固定 _STAGE_TABLES 映射内解析（未知 stage 直接 ValueError），其余全为字面量，stage 参数绑定
 coscreen/team_vote_ledger.py:727#表名同上取自固定 _STAGE_TABLES 映射；stage/key 参数绑定
 # ---- custom_backend/main.py：IN(?) 分块占位符 ----
-custom_backend/main.py:2710#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/main.py:2718#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
 # ---- custom_backend/team_keyed_domain.py：固定 required_schema 表名 + IN 占位符 + 固定续页分支 ----
 custom_backend/team_keyed_domain.py:60#IN(?) 占位符个数由固定 required_schema 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 custom_backend/team_keyed_domain.py:77#PRAGMA 表名取自固定 required_schema 的字面量表名，非外部输入
@@ -113,7 +113,7 @@ coscreen/db.py:2173#Criterion table is checked against two fixed internal table 
 coscreen/personal_catalog.py:34#DROP targets only three literal internal tables in a disposable package copy.
 coscreen/personal_catalog.py:72#Only question mark placeholders are generated from chunk length; label and report IDs are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
-custom_backend/main.py:5786#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:10903#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:5916#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
+custom_backend/main.py:11033#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/personal_catalog_api.py:132#Only question mark placeholders are generated from chunk length; report IDs are bound.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.

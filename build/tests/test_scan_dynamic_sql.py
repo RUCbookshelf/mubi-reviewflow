@@ -178,8 +178,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5786),
-    ("custom_backend/main.py", 10903),
+    ("custom_backend/main.py", 5916),
+    ("custom_backend/main.py", 11033),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -246,11 +246,11 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_flow_receipts.py", 736),
     ("coscreen/team_flow_receipts.py", 911),
     # coscreen/team_terminal_facts.py（同上）
-    ("coscreen/team_terminal_facts.py", 1147),
-    ("coscreen/team_terminal_facts.py", 1155),
-    ("coscreen/team_terminal_facts.py", 1169),
-    ("coscreen/team_terminal_facts.py", 1176),
-    ("coscreen/team_terminal_facts.py", 1405),
+    ("coscreen/team_terminal_facts.py", 1149),
+    ("coscreen/team_terminal_facts.py", 1157),
+    ("coscreen/team_terminal_facts.py", 1171),
+    ("coscreen/team_terminal_facts.py", 1178),
+    ("coscreen/team_terminal_facts.py", 1407),
     # coscreen/team_vote_ledger.py（固定 _STAGE_TABLES 映射 + _ALL_OBJECTS 占位符）
     ("coscreen/team_vote_ledger.py", 214),
     ("coscreen/team_vote_ledger.py", 230),
@@ -258,7 +258,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2710),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2718),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

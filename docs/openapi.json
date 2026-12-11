@@ -26426,7 +26426,7 @@
         "summary": "Collaboration Settled Rule"
       },
       "put": {
-        "description": "换档（属主管理门；只有服务器模式的团队任务有这一项）。\n\n- 马上生效：之后算不算「定下来」、写不写完成记录都按新档位；\n- 改完按新档位把该有的完成记录补写一遍（照名单变化时的补写）；改松才可能\n  有东西可写。补写没做成也不回滚档位：下一次名单变化时会再补，结果里如实说；\n- 谁、什么时候、从哪档改到哪档记在协作库的回执里；\n- SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``），\n  开着的页面照现有的刷新机制重新取队列；\n- 不认识的值 400 ``team.settled_rule.invalid``（回显截断到 64 个字符）。",
+        "description": "换档（属主管理门；只有服务器模式的团队任务有这一项）。\n\n- 马上生效：之后算不算「定下来」、写不写完成记录都按新档位；\n- 改完按新档位把该有的完成记录补写一遍（照名单变化时的补写）；改松才可能\n  有东西可写。补写没做成也不回滚档位：下一次名单变化时会再补，结果里如实说；\n- 谁、什么时候、从哪档改到哪档记在协作库的回执里；\n- SSE 向全部参与者广播 team-role-changed（reason ``settled-rule.changed``，\n  团队面板跟着刷新），团队任务再照工作流变了的现成通知（task-workflow-changed）\n  让开着的筛选页重新取队列；\n- 不认识的值 400 ``team.settled_rule.invalid``（回显截断到 64 个字符）。",
         "operationId": "collaboration_set_settled_rule_api_tasks__task_id__collaboration_settled_rule_put",
         "parameters": [
           {
