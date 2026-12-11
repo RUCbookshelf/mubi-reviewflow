@@ -85,7 +85,7 @@ function el(tag, attrs, ...children) {
   item.append(...children);
   return item;
 }
-const doc = { get activeElement() { return active.element; }, body: node('body'), addEventListener() {}, querySelector: () => null };
+const doc = { get activeElement() { return active.element; } };
 
 /* The parts of the page script, cut out when a test first needs them (so that every test is
    red on its own against a page script that does not have them yet). */
@@ -110,8 +110,9 @@ function harness(keys = ['A', 'B', 'C', 'D'], { on = true } = {}) {
   const $ = selector => { if (!elements[selector]) elements[selector] = node('div'); return elements[selector]; };
   for (const selector of ['#scrCard', '#scrBody', '#excReason', '#excCustomReason', '#ftReason', '#ftCustomReason']) $(selector);
   const pageOf = {};
+  /* Every test has a page body of its own: a dialog left open by a test that failed is not found by the next one. */
   const document = {
-    body: doc.body, get activeElement() { return active.element; },
+    body: node('body'), get activeElement() { return active.element; },
     getElementById: id => (id === 'rfPilotGate' ? elements.pilotGate : null),
     querySelector: selector => {
       const match = /^section\.page\[data-p="(\w+)"\]$/.exec(selector);
@@ -713,8 +714,8 @@ test('"Discard" in the leave dialog asks the drafts first and stays open while a
     alIds: [], alBaseline: null, draftBaseline: null, editorRendered: null, registeredDrafts: x.drafts, saveALSettings: async () => true, policyEditor() {},
     literal: (tag, text) => el(tag, { text: String(text ?? '') }), apiPendingWrites: 0,
   });
-  x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false };
-  x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false };
+  x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false, discard() {} };
+  x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false, discard() {} };
   x.controls.settingsDirty = () => false;
   x.controls.clearRecovery = () => {};                  // set by the part of the file that is not cut out here
   x.controls.reasonDraft = () => null;
@@ -1100,8 +1101,8 @@ test('a decision that was not saved counts as unsaved work: the leave guard list
     alIds: [], alBaseline: null, draftBaseline: null, editorRendered: null, registeredDrafts: x.drafts, saveALSettings: async () => true, policyEditor() {},
     literal: (tag, text) => el(tag, { text: String(text ?? '') }), apiPendingWrites: 0,
   });
-  x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false };
-  x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false };
+  x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false, discard() {} };
+  x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false, discard() {} };
   x.controls.settingsDirty = () => false;              // set by the part of the file that is not cut out here
   x.controls.reasonDraft = () => null;                  // no reason is picked on the record on the screen
   x.controls.reasonDraftOnly = () => null;
