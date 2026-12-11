@@ -739,6 +739,13 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importBusyActions { display:flex; flex-direction:column; gap:6px; margin-top:14px; }
 #importBusyCancel { width:100%; }
 #importBusyCancelHint { margin:8px 0 0; text-align:center; }
+/* 别的任务上的导入提示：所有任务页上方固定的一小块，一行一个任务（脚本里「别的任务上看得到正在导入」那一段） */
+#importNotices{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:6px 16px;border-bottom:1px solid var(--border);background:var(--canvas)}
+#importNotices[hidden]{display:none}
+#importNotices button{all:unset;box-sizing:border-box;max-width:100%;cursor:pointer;padding:3px 10px;border:1px solid var(--border);border-radius:999px;font-size:13px;color:var(--ink);background:var(--soft)}
+#importNotices button:hover,#importNotices button:focus-visible{border-color:var(--primary);outline:2px solid var(--accent);outline-offset:1px}
+#importNotices button.done{color:var(--primary)}
+#importNotices button.failed{color:var(--danger)}
 </style>
 <link rel="stylesheet" href="./analysis_workbench.css?v=20261206-who-name-wrap">
 <link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
@@ -5348,7 +5355,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261207-page-arbitration-arabic"></script>
+<script src="./arabic_locale.js?v=20261211-import-notice-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261210-owner-question"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -5356,6 +5363,7 @@ function createBackground(canvas) {
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
 <script src="./import_progress_locale.js?v=20261005-fuzzy-progress1"></script>
 <script src="./import_jobs_locale.js?v=20261211-import-jobs"></script>
+<script src="./import_notice_locale.js?v=20261211-import-notice"></script>
 <script src="./update_check_locale.js?v=20261121-dictionary"></script>
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
 <script src="./batch6_locale.js?v=20261210-owner-on-record"></script>
@@ -6441,6 +6449,8 @@ setInterval(() => {
 setInterval(() => {
   if (runtimeMode === 'server' && S.user && document.visibilityState === 'visible')
     loadTasks().catch(() => { /* Retry on the next poll. */ });
+  /* 别的任务上「正在导入」的那一块平时跟着这里一起问；有导入在做时它自己问得更勤。 */
+  if (typeof refreshImportNotices === 'function') refreshImportNotices().catch(() => {});
 }, 30000);
 
 /* 没有负责人记录的旧任务在服务器上只以「待找回」卡片出现（owner_record === 'owner_missing'）：
@@ -6749,7 +6759,8 @@ function showFileList(files) {
   });
 }
 function renderImportReport(d) {
-  $('#repHint').textContent = d.staged ? T('导入已暂存，等待核验与激活。') : '解析与去重完成：';
+  $('#repHint').textContent = (d.staged ? T('导入已暂存，等待核验与激活。') : '解析与去重完成：')
+    + (d.rechecked ? ' ' + T('中途目录变过，已按最新的目录自动重算。') : '');
   const isBatch = Array.isArray(d.files);
   $('#batchFilesWrap').style.display = isBatch ? '' : 'none';
   const cross = d.cross_file_duplicates || [];
@@ -6834,6 +6845,10 @@ function renderImportReport(d) {
 }
 function resetImportUI() {
   importVersion++;
+  /* 换了任务：上一个任务的导入不再跟着看，它的遮罩收起来（导入照旧在服务器上进行，
+     进度由别的任务上方那一行提示接着显示）。不然遮罩会留在新任务的页面上挡着。 */
+  if (importAbort) { try { importAbort.abort(); } catch (_) {} importAbort = null; }
+  setImportBusy(false);
   $('#fileList').replaceChildren(); $('#fileList').style.display = 'none';
   $('#dzBar').style.display = 'none'; $('#dzBarI').style.width = '0';
   $('#dropZone').classList.remove('done', 'drag');
@@ -6857,6 +6872,8 @@ function rememberImportJob(job) {
     seen[job.task_id] = job.job_id;
     sessionStorage.setItem('rf_import_jobs_seen', JSON.stringify(seen));
   } catch (_) {}
+  /* 结果在这个页面给用户看过一次：别的任务上方那一行提示（如果有）也一起算看过。 */
+  if (typeof rememberImportNotice === 'function') rememberImportNotice(job);
 }
 /* 没做完就丢了（服务器重启、任务被删）：不是导入出错，给一句话说明。 */
 function importInterrupted(reason) {
@@ -7024,6 +7041,7 @@ async function realImport(files, {holdForReplacement = false} = {}) {
        着，这就是同步做完的结果——后面和原来一样。 */
     if (answer.status === 202) {
       accepted.job = true;
+      if (typeof followImportNotices === 'function') followImportNotices(true);   // 别的任务上方很快显示「正在导入」
       await followImportJob(await answer.json(), {ticket, taskId, screener, abort, files, batch});
       return;
     }
@@ -7050,6 +7068,107 @@ async function realImport(files, {holdForReplacement = false} = {}) {
   }
 }
 $('#importBusyCancel').addEventListener('click', () => { importAbort?.abort(); });
+/* ---------- 别的任务上看得到「正在导入」：所有任务页上方固定的一小块 ---------- */
+/* 这个人名下有导入在排队、在做，或者一天之内做完 / 失败了还没看过，任何任务页的上方都
+   一行一个任务。点一下回到那个任务的导入页：进度、导入报告、报错都走原来那一套
+   （resumeImportJobs / importFinished）。做完、失败的那两行看过一次就不再显示：点过，
+   或者回到那个任务的导入页看到了结果（rememberImportJob 里一起记）。记在这个人的
+   浏览器里，刷新页面不重复。
+   数据来自 GET /api/import-jobs：服务器只看内存，不读任务目录。有导入在排队或在做时
+   隔一两秒问一次；平时跟着任务列表刷新（约 30 秒）一起问；没登录、不是服务器模式不问。 */
+const IMPORT_NOTICE_DAY = 24 * 60 * 60 * 1000;   // 做完 / 失败的只提醒一天以内的
+const IMPORT_NOTICE_TICK = 1500;
+const importNoticePhase = {parse: '{0} 正在导入：解析文件（{1}%）', exact: '{0} 正在导入：精确去重（{1}%）',
+  fuzzy: '{0} 正在导入：相似比对（{1}%）', save: '{0} 正在导入：保存结果（{1}%）',
+  complete: '{0} 正在导入：保存结果（{1}%）', recheck: '{0} 正在导入：按最新的目录重新比对（{1}%）'};
+let importNoticeRows = [], importNoticeBusy = false, importNoticeTimer = null, importNoticeVersion = 0;
+const importNoticeWho = () => S.user?.user_id || S.user?.username || '';
+const importNoticeUnfinished = job => job.status === 'queued' || job.status === 'running';
+function importNoticeSeen() {
+  try {
+    const all = JSON.parse(localStorage.getItem('rf_import_notices_seen') || '{}') || {};
+    return new Set(Object.keys(all[importNoticeWho()] || {}));
+  } catch (_) { return new Set(); }
+}
+function rememberImportNotice(job) {
+  if (!job || !job.job_id || importNoticeUnfinished(job) || !importNoticeWho()) return;
+  try {
+    const all = JSON.parse(localStorage.getItem('rf_import_notices_seen') || '{}') || {};
+    const mine = Object.assign({}, all[importNoticeWho()], {[job.job_id]: job.finished_at || new Date().toISOString()});
+    all[importNoticeWho()] = Object.fromEntries(Object.entries(mine).slice(-40));
+    localStorage.setItem('rf_import_notices_seen', JSON.stringify(all));
+  } catch (_) {}
+  importNoticeRows = importNoticeRows.filter(row => row.job_id !== job.job_id);
+  renderImportNotices(importNoticeRows).catch(() => {});
+}
+async function importNoticeText(job) {
+  const name = job.task_name || (S.tasks || []).find(task => task.task_id === job.task_id)?.name || job.task_id;
+  if (job.status === 'queued') return T('{0} 排队等待处理', name);
+  if (job.status === 'running') return T(importNoticePhase[job.phase] || importNoticePhase.parse, name, job.percent);
+  if (job.status !== 'failed') return T('{0} 导入完成', name);
+  let reason = '';
+  try {  /* 和导入页报错是同一句话：把服务器记下的回答交给 apiRequest 原来的出错处理 */
+    await apiRequest(`/api/tasks/${encodeURIComponent(job.task_id)}/import-jobs/${encodeURIComponent(job.job_id)}`,
+      {answered: job.error});
+  } catch (e) { reason = e?.message || ''; }
+  return T('{0} 导入失败：{1}', name, reason);
+}
+async function renderImportNotices(rows) {
+  const box = document.getElementById('importNotices');
+  if (!box) return;
+  const lines = await Promise.all(rows.map(importNoticeText));
+  box.replaceChildren(...rows.map((job, index) => {
+    const line = document.createElement('button');
+    line.type = 'button'; line.className = job.status; line.dataset.job = job.job_id;
+    line.setAttribute('data-task', job.task_id);
+    line.textContent = lines[index];
+    line.addEventListener('click', () => { openImportNotice(job); });
+    return line;
+  }));
+  box.hidden = rows.length === 0;
+}
+async function openImportNotice(job) {
+  if (!(S.tasks || []).some(task => task.task_id === job.task_id)) {
+    try { await loadTasks(); } catch (_) { /* 下一次刷新再试 */ }
+  }
+  const here = S.task?.task_id === job.task_id;
+  /* 手上有没完的保存或上传、换不了任务：那一行留着等会儿再点，点一下不算看过 */
+  if (!await pickTask(job.task_id, {silent: true})) return;
+  go('import');
+  if (here) resumeImportJobs();   /* 本来就在这个任务上，换任务那条路不走：照打开导入页那样把进度或结果给他 */
+}
+async function refreshImportNotices() {
+  if (!importNoticeWho()) {      /* 没登录（或者刚登出）：不问，也不显示 */
+    importNoticeVersion++; importNoticeRows = []; importNoticeBusy = false;
+    await renderImportNotices([]);
+    return;
+  }
+  if (typeof runtimeMode !== 'undefined' && runtimeMode !== 'server') return;
+  const who = importNoticeWho(), ticket = ++importNoticeVersion;
+  const since = new Date(Date.now() - IMPORT_NOTICE_DAY).toISOString();
+  let rows;
+  try { rows = (await api('/api/import-jobs?since=' + encodeURIComponent(since))).jobs || []; }
+  catch (_) { return; }          /* 老服务器没有这个接口，或者一时连不上：什么都不做 */
+  if (ticket !== importNoticeVersion || importNoticeWho() !== who) return;
+  const seen = importNoticeSeen();
+  importNoticeRows = rows.filter(job => !seen.has(job.job_id));
+  importNoticeBusy = rows.some(importNoticeUnfinished);
+  await renderImportNotices(importNoticeRows);
+  followImportNotices(importNoticeBusy);
+}
+function followImportNotices(on) {
+  clearTimeout(importNoticeTimer);
+  if (on) importNoticeTimer = setTimeout(() => { refreshImportNotices().catch(() => {}); }, IMPORT_NOTICE_TICK);
+}
+document.addEventListener('reviewflow:task-context-changed', () => { refreshImportNotices().catch(() => {}); });
+document.addEventListener('reviewflow:language-changed', () => { renderImportNotices(importNoticeRows).catch(() => {}); });
+{
+  const box = document.createElement('div');
+  box.id = 'importNotices'; box.hidden = true; box.setAttribute('role', 'status');
+  $('#appMain')?.prepend(box);
+  refreshImportNotices().catch(() => {});
+}
+/* ---------- （结束）别的任务上的导入提示 ---------- */
 dz.addEventListener('click', () => $('#importFile').click());
 dz.addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFile').click(); }
@@ -11078,6 +11197,7 @@ async function enterApp() {
   connectEvents();
   await refreshProgress();
   await refreshTeam();
+  if (typeof refreshImportNotices === 'function') refreshImportNotices().catch(() => {});
   // Resolve only known local destinations after authentication and task loading.
   let initialPage = 'home';
   /* F18（修复）：坏深链此前静默落首页——用户分不清「链接失效」与「产品就这样」。
@@ -11265,7 +11385,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261205-source-captions"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261126-shared-history-r3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261211-import-notice-history"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261205-restart-move"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>

@@ -115,6 +115,7 @@
     }
     if(r.hold_for_replacement)section.append(text('p',T('import_correction.held_for_replacement')));
     else if(r.staged)section.append(text('p',T('导入已暂存，等待核验与激活。')+' '+String(r.pending_records??0)));
+    if(r.rechecked)section.append(text('p',T('中途目录变过，已按最新的目录自动重算。')));
     const list=document.createElement('ul');for(const file of batch.files||[]){
      const archive=r.source_files?.find(source=>source.file_index===file.id)?.archive_state;
      const available=file.size!=null&&(!archive||archive==='available');
