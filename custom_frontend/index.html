@@ -7307,6 +7307,13 @@ function followImportNotices(on) {
 }
 document.addEventListener('reviewflow:task-context-changed', () => { refreshImportNotices().catch(() => {}); });
 document.addEventListener('reviewflow:language-changed', () => { renderImportNotices(importNoticeRows).catch(() => {}); });
+/* 别的标签页里看过了（「看过」记在这个人的浏览器里）：这边立刻跟着收起，不等下一次刷新。 */
+window.addEventListener('storage', event => {
+  if (event.key !== 'rf_import_notices_seen') return;
+  const seen = importNoticeSeen();
+  importNoticeRows = importNoticeRows.filter(job => !seen.has(job.job_id));
+  renderImportNotices(importNoticeRows).catch(() => {});
+});
 {
   const box = document.createElement('div');
   box.id = 'importNotices'; box.hidden = true; box.setAttribute('role', 'status');
