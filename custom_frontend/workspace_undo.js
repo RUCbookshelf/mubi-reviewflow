@@ -53,6 +53,8 @@
       else b.removeAttribute('aria-label');
       b.setAttribute('aria-keyshortcuts', mac ? 'Meta+Z' : 'Control+Z');
       b.disabled = !S.task || !S.user || !latest[stage] || historyLocked || latest[stage]?.undo_available === false || busy || saving > 0 ||
+        // A decision still on its way to the server cannot be undone yet.
+        window.RFSaveQueue?.busy() === true ||
         window.WorkflowControls?.settings()?.stages?.[b.dataset.undoStage]?.mode === 'paused' ||
         (b.dataset.undoStage === 'screen' && S.screenLoadedTask !== S.task?.task_id) ||
         (b.dataset.undoStage === 'fulltext' && S.fulltextLoadedTask !== S.task?.task_id);

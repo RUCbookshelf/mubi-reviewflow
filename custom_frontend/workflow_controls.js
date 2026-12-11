@@ -92,16 +92,24 @@
   W.activeItem = stage => items[stage];
   W.settingsDirty = () => syncSettingsDirty() || libraryDirty || syncALDirty();
   const decisionBaselines={};
-  const reasonSignature=stage=>{
+  const reasonSignature=(stage,empty=false)=>{
     const article=stage==='screen'?S.articles[S.scrIdx]:curFt();
     const select=$(stage==='screen'?'#excReason':'#ftReason');
     const custom=$(stage==='screen'?'#excCustomReason':'#ftCustomReason');
     // A completed/loading queue has no editable article. Missing controls are
     // not an empty reason draft, even if the preceding save had a reason.
     if(!article||!select)return null;
-    return JSON.stringify([scope(),article.zotero_key,select.value||'',custom?.value||'']);
+    return JSON.stringify([scope(),article.zotero_key,empty?'':(select.value||''),empty?'':(custom?.value||'')]);
   };
   W.markDecisionClean=stage=>{decisionBaselines[stage]=reasonSignature(stage);};
+  /* 先切后存的保存失败、用户还停在原来那一条上时：把「干净」的基线退回点之前的那一个，
+     选了的理由重新算没保存的草稿（和保存失败以前一样）。 */
+  W.decisionBaseline=stage=>decisionBaselines[stage]??null;
+  W.restoreDecisionBaseline=(stage,value)=>{decisionBaselines[stage]=value;};
+  /* 页面跳回没存上的那一篇、把点的时候选的理由放回表单以后：这个理由算没保存的草稿。
+     基线记成「理由为空」的样子，表单里选着的理由就和基线不一样了。流程版本变了（409）的时候
+     页面因此不重画这一篇（重画会把理由冲掉），而是留下草稿、给出「核对当前流程」的那一块。 */
+  W.markReasonDraft=stage=>{const empty=reasonSignature(stage,true);if(empty)decisionBaselines[stage]=empty;};
   W.decisionDirty=()=>['screen','fulltext'].some(stage=>{
     if(S.page!==stage||decisionBaselines[stage]==null)return false;
     const signature=reasonSignature(stage);
@@ -147,7 +155,7 @@
     return true;
   };
   W.anyDirty=()=>W.settingsDirty()||W.decisionDirty()||window.WorkflowEvidence?.dirty()||window.WorkflowExtraction?.dirty()||extraDirty();
-  const pendingWork=()=>apiPendingWrites>0||window.WorkspaceUndo?.isBusy()||window.WorkflowEvidence?.uploading()||window.WorkflowExtraction?.saving()||[...registeredDrafts.values()].some(draft=>draft.saving?.());
+  const pendingWork=()=>apiPendingWrites>0||!!window.RFSaveQueue?.busy()||window.WorkspaceUndo?.isBusy()||window.WorkflowEvidence?.uploading()||window.WorkflowExtraction?.saving()||[...registeredDrafts.values()].some(draft=>draft.saving?.());
   const policyDraftDirty=()=>syncSettingsDirty()||W.decisionDirty()||window.WorkflowEvidence?.dirty()||window.WorkflowExtraction?.dirty()||extraDirty();
   const retainDraft=()=>{if(!pendingPolicyReview||!policyDraftDirty())return;$('#wf-settings-notice').textContent=T('Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.');$('#wf-policy-recovery').hidden=false;};
   for(const event of ['input','change'])document.addEventListener(event,e=>{if(!['taskSel','screenerSel'].includes(e.target.id))editRevision++;},true);
@@ -636,6 +644,8 @@
         $(stage === 'screen' ? '#btnInc' : '#ftInc')?.focus({preventScroll:true});
       })));
   }
+  /* 「暂时跳过」回话之后就地改这一行（不重取整条队列）：数由调用方给。 */
+  W.showSkipCounts=(stage,pending,skipped)=>showSkipPending(stage,tools(stage),{pending,skipped_pending:skipped});
   W.clearRecovery=()=>{if(!policyDraftDirty()){$('#wf-policy-recovery').hidden=true;$('#wf-settings-notice').textContent='';}};
   W.queue=async(stage,{url=null,evidenceOnly=false,attempt=0}={})=>{
     const requested=scope(),source=selected[stage],progressTicket=++progressTickets[stage];
@@ -951,6 +961,10 @@
         fields.append(clearDraft);
         dialog.append(fields);
       }
+      /* 先切后存里没存上的决定：在这里列出来。「保存」把它们再发一次，「放弃」丢掉；
+         要回到那一条重新判定，用页面上一直留着的那条提示。 */
+      const unsavedDecisions=window.RFSaveQueue?.failed?.()||[];
+      if(unsavedDecisions.length)dialog.append(n('p',T('有 {0} 条决定没有存上：{1}',unsavedDecisions.length,unsavedDecisions.join(' ')),{class:'hint'}));
       dialog.append(validationMessage);
       const finish=value=>{dialog.close();dialog.remove();dialogPromise=null;if(!value&&invokingElement?.isConnected)invokingElement.focus({preventScroll:true});resolve(value);};
       const saveButton=button('Save',()=>run(async()=>{
@@ -1021,6 +1035,6 @@
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)run(()=>W.refresh('focus'));});
   window.addEventListener('focus',()=>run(()=>W.refresh('focus')));
   setInterval(()=>{if(!document.hidden&&S.user&&S.task)run(()=>W.refresh());},30000);
-  window.addEventListener('beforeunload',event=>{if(W.anyDirty()||window.WorkflowEvidence?.uploading()||window.WorkflowExtraction?.saving()){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',event=>{if(W.anyDirty()||!!window.RFSaveQueue?.pending()||window.WorkflowEvidence?.uploading()||window.WorkflowExtraction?.saving()){event.preventDefault();event.returnValue='';}});
   window.addEventListener('load',()=>run(async()=>{if(!S.task)return;await W.refresh('bootstrap',false);const stage={bench:'coding'}[S.page]||S.page;if(stages.includes(stage))await automaticReload(stage,{scope:scope(),page:S.page,ticket:refreshTicket,revision:editRevision});}));
 })();

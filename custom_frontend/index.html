@@ -7930,17 +7930,22 @@ async function skipFormalScreening(stage) {
   const current = screen ? S.articles[S.scrIdx] : curFt();
   if (!S.task || !current || (screen ? S.screenLoadedTask : S.fulltextLoadedTask) !== S.task.task_id) return;
   if (screen && (screenSaving || $('#scrBody').getAttribute('aria-busy') === 'true' || $('#scrCard').classList.contains('out'))) return;
+  /* 前面点的决定还在后台保存（排队、正在发、重试中）：这一次跳过不算，和卡片在飞的时候一样。
+     不排进保存的队里（那样一次重试最长要等 7 秒这一条才动），也不和保存同时发
+     （服务器回的「还有几篇未筛选」会把还没落地的那一条算进去）。 */
+  if (decisionSavesBusy()) { toast(T('请等待当前保存或上传完成。'), 'info'); return; }
   if (!WorkflowControls.canSave(stage, 'skip') || WorkflowControls.activeItem(stage)?.saved) return;
   const context = WorkflowControls.scope();
   const isCurrent = () => S.page === stage && WorkflowControls.scope() === context;
   const focus = document.activeElement?.id === (screen ? 'btnSkip' : 'ftSkip');
   window.WorkspaceUndo?.beginSave();
   try {
-    await api(taskApi() + '/work-queue/' + stage + '/skip', {method:'POST', body:{zotero_key:current.zotero_key}});
+    const result = await api(taskApi() + '/work-queue/' + stage + '/skip', {method:'POST', body:{zotero_key:current.zotero_key}});
     if (!isCurrent()) return;
     WorkflowControls.markDecisionClean(stage);
-    if (screen) await loadScreen({startPending:true, keepRank:true});
-    else await loadFulltext({startPending:true});
+    /* 回话到了就就地换到下一条，不重新取整条队列（大任务上那是整条队列重取一遍）。 */
+    await skippedInPlace(stage, current.zotero_key, result);
+    dropFailedDecisionSave(stage, current.zotero_key);
     if (focus && isCurrent()) $(screen ? '#btnSkip' : '#ftSkip')?.focus({preventScroll:true});
   } catch (error) {
     if (!isCurrent()) return;
@@ -7948,6 +7953,394 @@ async function skipFormalScreening(stage) {
   } finally {
     window.WorkspaceUndo?.endSave(stage);
   }
+}
+/* 「暂时跳过」回话之后就地改页面，不重取整条队列。服务器把这一条排到了跳过那一段的最后，页面照着做：
+   把它挪到未判那一段的最后，按回话里的数改「还有几篇暂时跳过」，然后换到下一条未判。 */
+async function skippedInPlace(stage, key, result) {
+  const screen = stage === 'screen', queue = screen ? S.articles : S.ftQueue;
+  const decided = screen ? S.decisions : S.ftDec, skipped = screen ? S.screenSkippedKeys : S.ftSkippedKeys;
+  const index = queue.findIndex(article => article.zotero_key === key);
+  if (index < 0) return;
+  const open = article => !article.completed && !decided[article.zotero_key];
+  const wasSkipped = !!skipped?.has(key);
+  const [article] = queue.splice(index, 1);
+  let last = queue.length - 1;
+  while (last >= 0 && !open(queue[last])) last--;
+  queue.splice(last + 1, 0, article);
+  const openKeys = queue.filter(open).map(item => item.zotero_key);
+  /* 选了来源时队列只是那个来源的，回话里的数是全部来源的：这时用页面上数出来的。 */
+  const counts = WorkflowControls.selectedSource?.(stage)
+    ? {pending:openKeys.length, skipped:(skipped?.size || 0) + (wasSkipped ? 0 : 1)}
+    : {pending:Number(result?.pending) || 0, skipped:Number(result?.skipped_pending) || 0};
+  if (skipped) {
+    skipped.clear();
+    if (counts.skipped > 0) for (const item of openKeys.slice(-counts.skipped)) skipped.add(item);
+  }
+  WorkflowControls.showSkipCounts?.(stage, counts.pending, counts.skipped);
+  const scope = WorkflowControls.scope();
+  const isCurrent = () => S.page === stage && WorkflowControls.scope() === scope && WorkflowControls.renderAllowed();
+  if (screen) {
+    S.screenEditingKey = null;
+    S.scrIdx = nextUndecided();
+    await renderScreen();
+  } else {
+    S.ftIdx = Math.max(0, S.ftQueue.findIndex(open));
+    renderFtDoc();
+    if (isCurrent()) await openFtPdf();
+  }
+}
+/* ---------- 决定先切后存：保存排成一条队，在后台按点的先后一条一条发 ----------
+   点了「纳入 / 排除」、本地检查过了，就先把这一条当作已判、立刻换到下一条，保存请求在后台发。
+   同一个任务里一次只发一个，前一个回话了再发下一个（服务器收到的顺序 = 点的先后）。
+   回话成功：改进度条、刷新「范围」那一行。回话失败：用户还停在这一条上就留在这一条、照旧报错；
+   已经切走了就把本地决定撤掉（它回到未判、还在队列里原来的位置；重判过的退回原来的决定），
+   再自动跳回这一篇、照旧报错，让用户当场重判或者跳过。用户开着对话框、或者当前这一篇有没保存的
+   草稿（笔记、标签、理由）时不硬跳，改留一条一直在的提示，点它再回去。
+   断网、服务器 5xx 这类一时的错自动重试 3 次（隔 1、2、4 秒）；服务器明确拒绝的（4xx）不重试。
+   有没发完、正在发、重试中的保存时：切页面、切任务、登出、撤销都会等它发完；
+   有失败了的保存时：和「有草稿没保存」一个待遇（守卫对话框里可以再发一次或放弃）；
+   这两种情况下刷新、关标签页都会被拦下来。 */
+const SAVE_RETRY_DELAYS = [1000, 2000, 4000];
+const decisionSaves = [];   // 按点的先后：没发完的和最终失败的都在这里，发成功的拿走
+let decisionSavePump = null;   // 正在跑的那一轮发送（同一个任务里只有一轮）
+let decisionSaveDraftRegistered = false;
+let decisionSaveNotice = null;
+function decisionSavesBusy() { return decisionSaves.some(job => job.state !== 'failed'); }
+function decisionSavesFailed() { return decisionSaves.filter(job => job.state === 'failed'); }
+function decisionSaveName(job) { return '《' + String(job.title || job.key).slice(0, 22) + '…》'; }
+/* 回话到了还在点的那一下的任务、筛选员、账号里，才动页面上的东西。 */
+function decisionSaveScopeCurrent(job) { return S.task?.task_id === job.taskId && S.screener === job.screener && S.user === job.user; }
+function temporarySaveError(error) { const status = error?.status; return status === 0 || status >= 500; }
+/* 「范围：已完成 x / y」那一行靠再读一遍队列来更新。两万条的任务上这一读要 0.7 秒上下，服务器又是
+   它和「读下一条」排着队处理的：连着判的时候每存一条就读一次，下一条就得排在它后面。所以连着判
+   （这一条和同一步的上一条隔不到 2 秒）的，最后一次回话 2.3 秒以后读一次；单独一条的照旧存完就读；
+   连着判个不停，也最多隔 30 秒读一次，不让那一行一直停在旧数字上。进度条不等这一读。
+   「等多久」从回话算而不是从点下去算：保存排着队慢慢回话的时候，从点下去算早就过了。 */
+const SCOPE_READ_RUN_GAP = 2000, SCOPE_READ_IDLE = 2300, SCOPE_READ_LONGEST = 30000;
+const scopeReads = { screen: { lastClick: 0, lastRead: 0, timer: null, scope: null }, fulltext: { lastClick: 0, lastRead: 0, timer: null, scope: null } };
+function scopeReadAfterDecision(job) {
+  const entry = scopeReads[job.stage];
+  if (!entry) { refreshQueueAfterSave(job.stage); return; }
+  const inRun = job.clicked - entry.lastClick < SCOPE_READ_RUN_GAP;
+  const tooLong = job.clicked - entry.lastRead > SCOPE_READ_LONGEST;
+  entry.lastClick = job.clicked;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  entry.timer = null;
+  if (!inRun || tooLong) { entry.lastRead = job.clicked; refreshQueueAfterSave(job.stage); return; }
+  entry.scope = [S.task?.task_id, S.screener];
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    if (entry.scope[0] !== S.task?.task_id || entry.scope[1] !== S.screener) return;
+    entry.lastRead = Date.now();
+    refreshQueueAfterSave(job.stage);
+  }, SCOPE_READ_IDLE);
+}
+window.RFSaveQueue = Object.freeze({
+  busy: decisionSavesBusy,                                  // 有排队、正在发、重试中的保存
+  pending: () => decisionSaves.length > 0,                  // 以上几种，加上失败了的
+  failed: () => decisionSavesFailed().map(decisionSaveName),
+  idle: () => (async () => {                             // 等到都没有在发的了：没有失败的是 true
+    while (decisionSavesBusy()) await decisionSavePump || new Promise(resolve => setTimeout(resolve, 50));
+    return !decisionSaves.some(job => job.state === 'failed');
+  })(),
+});
+/* 失败了的保存算「有东西没保存」：守卫对话框里列出来，「保存」再发一次，「放弃」丢掉。 */
+function registerDecisionSaveDraft() {
+  if (decisionSaveDraftRegistered || !window.WorkflowControls?.registerDraft) return;
+  decisionSaveDraftRegistered = true;
+  WorkflowControls.registerDraft('decision-saves', {
+    dirty: () => decisionSavesFailed().length > 0,
+    save: async () => { for (const job of decisionSavesFailed()) job.state = 'queued'; return pumpDecisionSaves(); },
+    discard: () => { for (const job of decisionSavesFailed()) decisionSaves.splice(decisionSaves.indexOf(job), 1); renderDecisionSaveNotice(); },
+  });
+}
+window.addEventListener('load', registerDecisionSaveDraft);
+function renderDecisionSaveNotice() {
+  const retrying = decisionSaves.find(job => job.state === 'retrying'), failed = decisionSavesFailed();
+  if (!retrying && !failed.length) { decisionSaveNotice?.remove(); return; }
+  if (S.page !== 'screen' && S.page !== 'fulltext') { decisionSaveNotice?.remove(); return; }
+  const page = document.querySelector('section.page[data-p="' + S.page + '"]');
+  if (!page) return;
+  if (!decisionSaveNotice) decisionSaveNotice = el('div', {id:'rfSaveQueueNotice', class:'card', role:'status',
+    style:'margin:8px 0;padding:8px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap'});
+  decisionSaveNotice.replaceChildren();
+  if (retrying) decisionSaveNotice.append(el('span', {text:T('{0}还没有存上，正在重试（第 {1} 次）', decisionSaveName(retrying), retrying.retries)}));
+  if (failed.length) decisionSaveNotice.append(
+    el('span', {text:T('有 {0} 条决定没有存上：{1}', failed.length, failed.map(decisionSaveName).join(' '))}),
+    el('button', {type:'button', class:'btn b-out sm', text:T('去处理'), onclick:() => openFailedDecisionSave(failed[0])}));
+  if (decisionSaveNotice.parentElement !== page) page.insertBefore(decisionSaveNotice,
+    page.querySelector('#wf-binary-reset') || page.querySelector('.rf-reading-workspace') || null);
+}
+document.addEventListener('reviewflow:workspace-changed', renderDecisionSaveNotice);
+document.addEventListener('reviewflow:language-changed', renderDecisionSaveNotice);
+/* 点提示里的「去处理」：回到那一条（换了任务、换了页面的也回去）。先把这一笔从「没存上」里拿出来
+   （不然下面的守卫会把它自己拦下来），到了或者没到都放回去，直到重新判定。 */
+async function openFailedDecisionSave(job) {
+  if (decisionSavesBusy()) { toast(T('请等待当前保存或上传完成。'), 'info'); return; }
+  const at = decisionSaves.indexOf(job);
+  if (at < 0) return;
+  decisionSaves.splice(at, 1);
+  try {
+    if (S.task?.task_id !== job.taskId) { if (!await pickTask(job.taskId) || S.task?.task_id !== job.taskId) return; }
+    if (S.page !== job.stage && !await go(job.stage)) return;
+    if (S.page === job.stage) await openReadingArticle(job.stage, job.key);
+  } finally {
+    decisionSaves.splice(Math.min(at, decisionSaves.length), 0, job);
+    renderDecisionSaveNotice();
+  }
+}
+/* 排进保存的队。held = 先不发：等下一条的请求先出去再发（见 screenGoNext 里的 job.release）。
+   下一条和保存在服务器上用同一把任务锁，保存排在前面时，保存慢的话下一条要等它做完。 */
+function queueDecisionSave(job, held = false) {
+  registerDecisionSaveDraft();
+  /* 这一条上一次没存上的那笔，由这次的判定接手 */
+  for (let at = decisionSaves.length - 1; at >= 0; at--) {
+    if (decisionSaves[at].state === 'failed' && decisionSaves[at].stage === job.stage && decisionSaves[at].key === job.key
+        && decisionSaves[at].taskId === job.taskId) decisionSaves.splice(at, 1);
+  }
+  decisionSaves.push(job);
+  job.state = held ? 'held' : 'queued';
+  if (held) {
+    job.release = () => {
+      clearTimeout(job.holdTimer);
+      if (job.state !== 'held') return;
+      job.state = 'queued';
+      pumpDecisionSaves().catch(error => { WorkflowControls.error(error); });
+    };
+    job.holdTimer = setTimeout(job.release, 2000);   // 兜底：换卡那一步没走到，两秒后也照发
+  } else pumpDecisionSaves().catch(error => { WorkflowControls.error(error); });
+  renderDecisionSaveNotice();
+}
+/* 这一篇被「暂时跳过」了：它上一笔没存上的决定到此为止。 */
+function dropFailedDecisionSave(stage, key) {
+  for (let at = decisionSaves.length - 1; at >= 0; at--) {
+    const job = decisionSaves[at];
+    if (job.state === 'failed' && job.stage === stage && job.key === key) decisionSaves.splice(at, 1);
+  }
+  renderDecisionSaveNotice();
+}
+/* 一条一条发：队里最靠前的那条没发完的发完（回话成功或最终失败）才轮到下一条。
+   发送途中又点的排在后面接着发。失败了的留在队里（提示用），不挡后面的。 */
+function pumpDecisionSaves() {
+  if (decisionSavePump) return decisionSavePump;
+  if (!decisionSavesBusy()) return Promise.resolve(true);
+  window.WorkspaceUndo?.sync();
+  decisionSavePump = (async () => {
+    try {
+      for (let job; (job = decisionSaves.find(item => item.state === 'queued'));) {
+        let answer;
+        try { answer = await sendDecisionSave(job); }
+        catch (error) {
+          try { await decisionSaveFailed(job, error); }
+          catch (problem) { job.state = 'failed'; WorkflowControls.error(problem); }
+          continue;
+        }
+        decisionSaves.splice(decisionSaves.indexOf(job), 1);
+        try { decisionSaveAnswered(job, answer); } catch (problem) { WorkflowControls.error(problem); }
+      }
+    } finally { decisionSavePump = null; window.WorkspaceUndo?.sync(); renderDecisionSaveNotice(); }
+    return !decisionSaves.some(job => job.state === 'failed');
+  })();
+  return decisionSavePump;
+}
+async function sendDecisionSave(job) {
+  for (let attempt = 0; ; attempt++) {
+    job.state = 'sending';
+    job.attempts = attempt + 1;
+    renderDecisionSaveNotice();
+    try { return await api(job.path, {method:'POST', body:job.body}); }
+    catch (error) {
+      if (attempt >= SAVE_RETRY_DELAYS.length || !temporarySaveError(error)) throw error;
+      /* 一时的错：隔一下再发一次。等的时候页面上说明这一条在重试。 */
+      job.state = 'retrying';
+      job.retries = attempt + 1;
+      renderDecisionSaveNotice();
+      await new Promise(resolve => { job.retryTimer = setTimeout(resolve, SAVE_RETRY_DELAYS[attempt]); });
+      job.retryTimer = null;
+    }
+  }
+}
+function decisionSaveAnswered(job, answer) {
+  job.savedOk = true;
+  window.RFCriteriaPanel?.saved(job.stage, job.key);
+  if (!decisionSaveScopeCurrent(job)) return;
+  const again = job.rolledBack;   // 守卫对话框里「保存」把没存上的又发了一次，这回成了
+  job.rolledBack = false;
+  if (again) decisionSaveApply(job);
+  const s2 = answer?.progress;
+  if (job.stage === 'screen') {
+    if (s2) {
+      $('#barScreen').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
+      $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s2.screened, s2.total, s2.include);
+    }
+    refreshALStatus(); // Lightweight progress read, never awaited by next-item navigation.
+    window.RFDailyNudge?.refreshStatus();
+    window.PilotScreening?.decisionSaved();
+    /* 「范围」那一行：单独一条现在就读；连着判的等停下来再读（见 scopeReadAfterDecision） */
+    if (job.advanced) scopeReadAfterDecision(job);
+  } else {
+    if (s2) {
+      $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
+      $('#capFull').textContent = fulltextCaption(s2);
+    }
+    scopeReadAfterDecision(job);
+  }
+  if (again && S.page === job.stage) {
+    const showing = job.stage === 'screen' ? S.articles[S.scrIdx]?.zotero_key === job.key : curFt()?.zotero_key === job.key;
+    if (showing) { if (job.stage === 'screen') renderScreen(); else renderFtDoc(); }
+  }
+  window.WorkspaceUndo?.refresh(job.stage);
+}
+function decisionSaveApply(job) {
+  if (job.stage === 'screen') {
+    S.decisions[job.key] = job.local;
+    if (S.al.mode === 'ai') recordALDecision(job.key, job.body.decision);
+    if (S.page === 'screen') renderScreenHist();
+  } else {
+    S.ftDec[job.key] = job.body.decision;
+    S.ftDecisionRows[job.key] = job.local;
+  }
+}
+function decisionSaveRevert(job) {
+  job.rolledBack = true;
+  if (job.stage === 'screen') {
+    if (job.previous) S.decisions[job.key] = job.previous; else delete S.decisions[job.key];
+    if (S.al?.pendingKeys) { if (job.wasPending) S.al.pendingKeys.add(job.key); else S.al.pendingKeys.delete(job.key); }
+    if (decisionSaveScopeCurrent(job) && S.page === 'screen') renderScreenHist();
+  } else if (decisionSaveScopeCurrent(job)) {
+    if (job.previous) { S.ftDec[job.key] = job.previous.decision; S.ftDecisionRows[job.key] = job.previous; }
+    else { delete S.ftDec[job.key]; delete S.ftDecisionRows[job.key]; }
+    S.ftUndoSaved = job.undoSaved;
+  }
+}
+/* 回话失败。一时的错（断网、服务器 5xx）先重试 3 次，还不行才走到这里；服务器明确拒绝的（4xx）直接走到这里。
+   - 用户还停在原来这一条上（卡片还在飞）：取消切换，留在这一条，表单原样留着，照旧报错。
+   - 已经切到别的文献上了：把本地决定撤掉（重新变回未判；重判过的退回原来的决定），然后自动跳回这一篇、
+     把它画出来（点的时候选的理由放回去），照旧报错，让用户当场重判或者跳过。中间已经判过的那几篇不受影响。
+   - 跳回之前先过离开保护：用户正开着一个对话框，或者当前这一篇有没保存的草稿（笔记、标签、理由）时不硬跳，
+     改留一条一直在的提示「有 N 条决定没有存上：… 去处理」，点它再回去；已经不在这一页、这个任务上了也是这样。 */
+async function decisionSaveFailed(job, error) {
+  const screen = job.stage === 'screen';
+  const onPage = () => decisionSaveScopeCurrent(job) && S.page === job.stage;
+  const here = () => onPage() && (screen ? S.articles[S.scrIdx]?.zotero_key : curFt()?.zotero_key) === job.key;
+  const kept = decisionSaves.indexOf(job);
+  if (screen && !job.advanced && here()) {
+    /* 还停在这一条上（卡片还在飞，还没切走）：取消切换，留在这一条，表单原样留着，照旧报错 */
+    clearScreenAnimation();
+    decisionSaveRevert(job);
+    S.screenEditingKey = job.editing;
+    if (job.baseline !== null) window.WorkflowControls?.restoreDecisionBaseline?.('screen', job.baseline);
+  } else if (onPage() && !window.RFModalActive?.() && !window.WorkflowControls?.anyDirty?.() && WorkflowControls.renderAllowed()) {
+    /* 自动跳回这一篇并画出来。点的时候选的排除理由放回表单，并且算没保存的草稿：409 以后页面会把
+       现在的流程再读一遍，读到「这一步的流程变了」时本来要重画这一篇（理由会被冲掉），
+       有草稿它就不重画，改留草稿并给出「核对当前流程」的那一块，和原来保存失败时一样。 */
+    decisionSaveRevert(job);
+    const keepBaseline = () => {
+      if (job.body.reason) window.WorkflowControls?.markReasonDraft?.(job.stage);
+      else if (job.baseline !== null) window.WorkflowControls?.restoreDecisionBaseline?.(job.stage, job.baseline);
+    };
+    if (screen) {
+      clearScreenAnimation();
+      S.screenEditingKey = job.editing;
+      S.scrIdx = S.articles.findIndex(article => article.zotero_key === job.key);
+      await renderScreen();
+      if (job.body.reason) window.WorkspaceUndo?.restoreReason($('#excReason'), $('#excCustomReason'), job.body.reason);
+      keepBaseline();
+    } else {
+      S.ftIdx = Math.max(0, S.ftQueue.findIndex(article => article.zotero_key === job.key));
+      await renderFtDoc();
+      if (job.body.reason) window.WorkspaceUndo?.restoreReason($('#ftReason'), $('#ftCustomReason'), job.body.reason);
+      keepBaseline();
+      if (onPage() && curFt()?.zotero_key === job.key) await openFtPdf();
+    }
+  } else {
+    /* 不能硬跳：本地决定照样撤掉，留提示 */
+    job.state = 'failed';
+    decisionSaveRevert(job);
+  }
+  if (kept >= 0 && job.state !== 'failed') decisionSaves.splice(kept, 1);
+  if (!window.PilotScreening?.intercept(error)) WorkflowControls.error(error);
+  renderDecisionSaveNotice();
+}
+/* 试筛的门挂在页面上的时候（#rfPilotGate 露着）：正式筛选的保存会被服务器挡回，保持原来的同步做法
+   （等回话再切）。试筛自己的作答在它自己的对话框里，不走这里。 */
+function pilotGateShowing() { const gate = document.getElementById('rfPilotGate'); return !!gate && !gate.hidden; }
+/* 换到下一条：卡片飞出（220 毫秒，这期间再点不算）→ 跳到下一条未判 → 画下一条 → 刷新队列。
+   job = {ticket, taskId, screener, focusId, progress?, savedOk, advanced}：下一条画出来以后才刷新队列
+   （见 refreshQueueAfterSave）；这次的保存已经失败了（savedOk === false）就不刷新。 */
+function screenGoNext(job) {
+  const ticket = job.ticket, taskId = job.taskId, screener = job.screener, focusId = job.focusId;
+  const animation = ++screenAnimationVersion;
+  $('#scrCard').classList.add('out');
+  setTimeout(async () => {
+    try {
+      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
+      if (S.al.mode === 'ai') { await advanceALQueue(); job.release?.(); } /* 批次内沿用排序，到间隔才重训 */
+      else S.scrIdx = nextUndecided();
+      job.advanced = true;
+      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
+      $('#scrCard').classList.remove('out');
+      if (S.al.mode !== 'ai') {
+        /* 先问下一条、再发上一条的保存：两个请求在服务器上用同一把任务锁 */
+        const drawing = renderScreen();
+        job.release?.();
+        await drawing;
+      }
+      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId) return;
+      if (focusId && S.page === 'screen' && !window.RFModalActive?.()) document.getElementById(focusId)?.focus({preventScroll:true});
+      const s1 = job.progress?.();
+      if (s1) {
+        $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
+        $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
+      }
+    } catch (error) { if (animation === screenAnimationVersion) { WorkflowControls.error(error); await renderScreen(); } }
+    finally {
+      if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out');
+      job.release?.();
+      /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明）。刷新失败了的话
+         30 秒内再保存不刷新，见 refreshQueueAfterSave。后台存的那一路不在这里读：什么时候读由回话那一处定
+         （见 scopeReadAfterDecision）。 */
+      if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener && job.savedOk !== false && !job.inBackground) {
+        refreshQueueAfterSave('screen');
+      }
+    }
+  }, 220);
+}
+/* 保存反馈（F03）：toast 标明题名片段与理由，并延长停留时间，
+   使“保存了哪条”在连续筛选时可被感知。理由按「预设词表 / 自由文本」
+   分流显示（与研究轨迹图的理由模板同口径）：预设理由随界面语言显示，
+   用户自定义理由原样输出。decision 保存的 reason 值本身不变。 */
+function screenDecisionMessage(r, decision, reason) {
+  const name = (r.title || '').slice(0, 22) + '…';
+  const reasonPreset = reason && [...($('#excReason')?.options || [])].some(option =>
+    option.value === reason && !option.hasAttribute('data-library'));
+  const reasonText = reasonPreset ? T(reason) : reason;
+  return { include: T('✓ 已纳入《{0}》', name), exclude: T('✗ 已排除《{0}》 · 理由：{1}', name, reasonText) }[decision];
+}
+/* 先切后存的那一段（试筛的门没挂着的时候走这里）。 */
+function screenDecideThenSwitch(r, message, decision, reason, savedDecision, criterion, preserved, ticket, taskId, screener, focusId) {
+  const key = r.zotero_key, before = S.decisions[key] || null;
+  const job = { stage:'screen', key, title:r.title || '', taskId, screener, user:S.user, ticket, focusId,
+    path:taskApi() + '/decisions' + scrQ(),
+    /* 点的那一刻的东西都在这里（策略版本、理由、引用、保留的笔记标签），发的时候不再从页面上现取 */
+    body:{ zotero_key:key, decision, reason, expected_policy_version:WorkflowControls.activeItem('screen')?.policy_version,
+      criterion: criterion ? {...criterion} : null, ...preserved },
+    local:{ ...savedDecision, decision, reason,
+      criterion: criterion ? {...criterion, text: criterion.text ?? (before?.criterion?.clause_id === criterion.clause_id ? before.criterion.text : reason)} : null },
+    previous:before, wasPending:!!S.al?.pendingKeys?.has(key), editing:S.screenEditingKey,
+    baseline:window.WorkflowControls?.decisionBaseline?.('screen') ?? null, clicked:Date.now(),
+    state:'queued', attempts:0, advanced:false, savedOk:false, rolledBack:false, inBackground:true };
+  S.decisions[key] = job.local;
+  /* F22：记住本次所用理由（会话内），下一篇排除时作为「沿用上次」默认值；F08：清掉上一轮的拦截微文案。 */
+  if (decision === 'exclude' && reason) window.RFScreenReason?.remember(reason);
+  window.RFScreenReason?.clearMessage();
+  if (S.al.mode === 'ai') recordALDecision(key, decision);
+  WorkflowControls.markDecisionClean('screen');
+  S.screenEditingKey = null;
+  toast(message, DEC_KEY[decision], 4500);
+  renderScreenHist();
+  screenGoNext(job);
+  queueDecisionSave(job, true);
 }
 /* 保存后刷新队列（「范围：已完成 x / y」那一行）失败了：30 秒内再保存不刷新——连续判定时
    不至于一条一个失败请求，和排序失败时的做法一样。各「阶段 + 任务 + 筛选员」各记各的，
@@ -8005,6 +8398,11 @@ async function screenDecide(decision) {
   const savedDecision = WorkflowControls.activeItem('screen')?.saved;
   const criterion = window.RFCriteriaPanel?.reference('screen', r.zotero_key, decision, reason, S.decisions[r.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('screen', reason)) || null;
   const preserved = Object.fromEntries(['notes','tags'].filter(key => savedDecision && Object.hasOwn(savedDecision,key)).map(key => [key,savedDecision[key]]));
+  /* 试筛的门没挂着：先切后存（先把这一条当作已判、立刻换到下一条，保存在后台发）。 */
+  if (!pilotGateShowing()) {
+    screenDecideThenSwitch(r, screenDecisionMessage(r, decision, reason), decision, reason, savedDecision, criterion, preserved, ticket, taskId, screener, focusId);
+    return;
+  }
   const saving = Symbol('screen-save'); screenSaving = saving;
   const controls = [...$('#scrBody').querySelectorAll('button,input,select')].map(control=>[control,control.disabled]);
   controls.forEach(([control])=>control.disabled=true);
@@ -8036,40 +8434,8 @@ async function screenDecide(decision) {
     /* 保存后先取下一条、再刷新队列：两个请求在服务器上用同一把任务锁，刷新排在前面时
        下一条要等整条队列刷新完（队列越长等得越久）。刷新放到下一篇显示出来之后再发。 */
     S.screenEditingKey = null;
-    /* 保存反馈（F03）：toast 标明题名片段与理由，并延长停留时间，
-       使“保存了哪条”在连续筛选时可被感知。理由按「预设词表 / 自由文本」
-       分流显示（与研究轨迹图的理由模板同口径）：预设理由随界面语言显示，
-       用户自定义理由原样输出。decision 保存的 reason 值本身不变。 */
-    const name = (r.title || '').slice(0, 22) + '…';
-    const reasonPreset = reason && [...($('#excReason')?.options || [])].some(option =>
-      option.value === reason && !option.hasAttribute('data-library'));
-    const reasonText = reasonPreset ? T(reason) : reason;
-    toast({ include: T('✓ 已纳入《{0}》', name), exclude: T('✗ 已排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
-    const animation = ++screenAnimationVersion;
-    $('#scrCard').classList.add('out');
-    setTimeout(async () => {
-      try {
-      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
-      if (S.al.mode === 'ai') await advanceALQueue(); /* 批次内沿用排序，到间隔才重训 */
-      else S.scrIdx = nextUndecided();
-      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
-      $('#scrCard').classList.remove('out');
-      if (S.al.mode !== 'ai') await renderScreen();
-      if (animation !== screenAnimationVersion || ticket !== screenRequestVersion || S.task?.task_id !== taskId) return;
-      if (focusId && S.page === 'screen' && !window.RFModalActive?.()) document.getElementById(focusId)?.focus({preventScroll:true});
-      const s1 = d.progress;
-      $('#barScreen').style.width = (s1.total ? s1.screened / s1.total * 100 : 0).toFixed(1) + '%';
-      $('#capScreen').textContent = T('初筛进度 {0} / {1} · 纳入 {2}', s1.screened, s1.total, s1.include);
-      } catch (error) { if (animation === screenAnimationVersion) { WorkflowControls.error(error); await renderScreen(); } }
-      finally {
-        if (animation === screenAnimationVersion) $('#scrCard').classList.remove('out');
-        /* 下一篇已经在画面上了，这时候才刷新队列（见保存成功后的说明）。刷新失败了的话
-           30 秒内再保存不刷新，见 refreshQueueAfterSave。 */
-        if (ticket === screenRequestVersion && S.task?.task_id === taskId && S.screener === screener) {
-          refreshQueueAfterSave('screen');
-        }
-      }
-    }, 220);
+    toast(screenDecisionMessage(r, decision, reason), DEC_KEY[decision], 4500);
+    screenGoNext({ticket, taskId, screener, focusId, progress: () => d.progress, savedOk: true});
   } catch (e) {
     if (ticket === screenRequestVersion && S.task?.task_id === taskId && !window.PilotScreening?.intercept(e)) WorkflowControls.error(e);
   } finally {
@@ -8758,48 +9124,43 @@ async function fullDecide(decision) {
       return;
     }
   }
-  window.WorkspaceUndo?.beginSave();
+  /* 先切后存：先把这一条当作已判、立刻换到下一条，保存在后台发（见「决定先切后存」那一段）。 */
+  const criterion = window.RFCriteriaPanel?.reference('fulltext', cur.zotero_key, decision, reason, S.ftDecisionRows?.[cur.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('fulltext', reason)) || null;
+  const key = cur.zotero_key, before = S.ftDecisionRows?.[cur.zotero_key] || null;
+  const job = { stage:'fulltext', key, title:cur.title || '', taskId:S.task.task_id, screener, user:S.user,
+    path:taskApi() + '/stage2/decisions' + scrQ(),
+    /* 点的那一刻的东西都在这里（策略版本、理由、引用、保留的笔记标签），发的时候不再从页面上现取 */
+    body:{ zotero_key:key, decision, reason, criterion: criterion ? {...criterion} : null,
+      expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
+      ...(S.ftUndoSaved?.key === key && S.ftUndoSaved.decision ?
+        {notes:S.ftUndoSaved.decision.notes || '', tags:S.ftUndoSaved.decision.tags || ''} : {}) },
+    local:{decision, exclusion_reason:reason,
+      criterion: criterion ? {...criterion, text: criterion.text ?? (before?.criterion?.clause_id === criterion.clause_id ? before.criterion.text : reason)} : null},
+    previous:before, undoSaved:S.ftUndoSaved || null, baseline:window.WorkflowControls?.decisionBaseline?.('fulltext') ?? null, clicked:Date.now(),
+    state:'queued', attempts:0, advanced:true, savedOk:false, rolledBack:false };
+  S.ftDec[key] = decision;
+  S.ftDecisionRows[key] = job.local;
+  WorkflowControls.markDecisionClean('fulltext');
+  S.ftUndoSaved = null;
+  /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
+     并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
+     同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
+     显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
+  const name = (cur.title || '').slice(0, 22) + '…';
+  const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
+    option.value === reason && !option.hasAttribute('data-library'));
+  const reasonText = reasonPresetFt ? T(reason) : reason;
+  toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
+  /* 立刻显示下一篇（先问下一条，再发保存：两个请求在服务器上用同一把任务锁）；
+     保存回话以后再刷新队列。换卡这一步出错也不影响保存。 */
   try {
-    const criterion = window.RFCriteriaPanel?.reference('fulltext', cur.zotero_key, decision, reason, S.ftDecisionRows?.[cur.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('fulltext', reason)) || null;
-    const d = await api(taskApi() + '/stage2/decisions' + scrQ(), {
-      method: 'POST',
-      body: { zotero_key: cur.zotero_key, decision, reason, criterion, expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
-        ...(S.ftUndoSaved?.key === cur.zotero_key && S.ftUndoSaved.decision ?
-          {notes:S.ftUndoSaved.decision.notes || '', tags:S.ftUndoSaved.decision.tags || ''} : {}) }
-    });
-    if (version !== S.taskVersion || screener !== S.screener) { toast('Decision saved in the previous task. Switch back to review it.', 'info'); return; }
-    S.ftDec[cur.zotero_key] = decision;
-    S.ftDecisionRows[cur.zotero_key] = {decision, exclusion_reason:reason,
-      criterion: criterion ? {...criterion, text: criterion.text ?? (S.ftDecisionRows?.[cur.zotero_key]?.criterion?.clause_id === criterion.clause_id ? S.ftDecisionRows[cur.zotero_key].criterion.text : reason)} : null};
-    window.RFCriteriaPanel?.saved('fulltext', cur.zotero_key);
-    WorkflowControls.markDecisionClean('fulltext');
-    S.ftUndoSaved = null;
-    /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
-       并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
-       同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
-       显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
-    const name = (cur.title || '').slice(0, 22) + '…';
-    const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
-      option.value === reason && !option.hasAttribute('data-library'));
-    const reasonText = reasonPresetFt ? T(reason) : reason;
-    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
-    /* 和初筛一样：先显示下一篇，再刷新队列（两个请求在服务器上用同一把任务锁） */
-    try {
-      const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
-      if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
-      else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
-    } finally {
-      /* 刷新失败了的话 30 秒内再保存不刷新（见初筛保存后的说明） */
-      refreshQueueAfterSave('fulltext');
-    }
-    const s2 = d.progress;
-    $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
-    $('#capFull').textContent = fulltextCaption(s2);
-  } catch (e) {
-    if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(e);
-  } finally {
-    window.WorkspaceUndo?.endSave('fulltext');
+    const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
+    if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
+    else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+  } catch (error) {
+    if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(error);
   }
+  queueDecisionSave(job);
 }
 $('#ftReason').addEventListener('change', () => {
   $('#ftCustomReason').hidden = $('#ftReason').value !== '__custom__';
@@ -11399,11 +11760,13 @@ restartButton.addEventListener('click', async () => {
   $('#appShell').inert=true;$('#appMain').inert=true;document.body.append(overlay);restartButton.disabled=true;
   const restore=()=>{$('#appShell').inert=false;$('#appMain').inert=false;overlay.remove();restartButton.disabled=false;};
   const deadline=Date.now()+30000;let quietSince=0;
+  /* 后台还在发、还在重试，或者有没存上的决定：都算没完（见「决定先切后存」）。 */
+  const outstanding=()=>apiPendingWrites!==0||!!window.RFSaveQueue?.pending();
   while(Date.now()<deadline){
-    if(apiPendingWrites===0){if(!quietSince)quietSince=Date.now();if(Date.now()-quietSince>=1200)break;}else quietSince=0;
+    if(!outstanding()){if(!quietSince)quietSince=Date.now();if(Date.now()-quietSince>=1200)break;}else quietSince=0;
     await new Promise(resolve=>setTimeout(resolve,100));
   }
-  if(apiPendingWrites!==0){restore();toast(T('保存仍在进行，暂时无法关闭或重启。请稍后再试。'),'warn');return;}
+  if(outstanding()){restore();toast(T('保存仍在进行，暂时无法关闭或重启。请稍后再试。'),'warn');return;}
   try{
     const previous=(await api('/api/runtime')).instance_id;
     await api('/api/app/'+action,{method:'POST',body:{}});
@@ -11559,7 +11922,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261207-figure-options">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261211-settled-rule-loosening"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261211-switch-then-save"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
@@ -11586,7 +11949,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261207-draft-source-task"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261207-figure-options"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261207-figure-options"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261205-undo-realign"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
