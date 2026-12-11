@@ -109,6 +109,11 @@ def wall(count):
                     authors="Board, The", year=2021) for index in range(count)]
 
 
+def positions_of(shared, articles) -> list:
+    """这些对象各自登记在哪个位置（同一个位置出现几次都照实列；order_of 遇到两次会回 None）。"""
+    return [shared._by_article[id(article)] for article in articles]
+
+
 def plain(value):
     """Only what stays the same from one run to the next (generated ids and times are dropped)."""
     private = {"import_id", "batch_id", "id", "owner_id", "history_id", "file_id", "created_at",
@@ -153,7 +158,7 @@ def rewritten(function, old, new):
         target.__code__ = code
 
 
-#: 把共用的一份比较改坏 13 处，每一处对应一条必须变红的检查。
+#: 把共用的一份比较改坏 14 处，每一处对应一条必须变红的检查。
 BREAKAGES = [
     ("the shared rows point one column off", dedup_mod.TitleComparisons, "similar_rows",
      "j - start for j in", "j - start + 1 for j in",
@@ -187,9 +192,12 @@ BREAKAGES = [
      "if position is not None and not self._alike(position, article):", "if False:",
      "test_an_identity_whose_title_or_author_changed_is_not_taken_for_the_same_position"),
     ("an article the shared comparison does not know is silently taken for another one", dedup_mod.TitleComparisons, "order_of",
-     "return [by_article[id(article)] for article in articles]",
-     "return [by_article.get(id(article), 0) for article in articles]",
+     "order = [by_article[id(article)] for article in articles]",
+     "order = [by_article.get(id(article), 0) for article in articles]",
      "test_an_article_the_shared_comparison_does_not_know_makes_the_pass_compare_by_itself"),
+    ("a position that appears twice in one list is taken for the last one", dedup_mod.TitleComparisons, "order_of",
+     "return order if len(set(order)) == len(order) else None", "return order",
+     "test_one_position_twice_in_one_list_makes_the_pass_compare_by_itself"),
     ("the second matching reads the rows by the order of the first", dedup_mod.TitleComparisons, "cover",
      "self._index_of = {position: index for index, position in enumerate(order)}",
      "self._index_of = self._index_of or {position: index for index, position in enumerate(order)}",
@@ -560,8 +568,9 @@ class MatchingLayerCases(MatchingBase):
         shared.register(known, "active")
         mixed = known + unknown
         self.assertEqual(shared.order_of(known), list(range(len(known))))
-        self.assertIsNone(shared.order_of([known[0], unknown[0]]),
-                         "an article the shared comparison does not know is not mapped to any position")
+        # 清单里特意不带 0 号位置：不然「当成 0 号」会撞上「同一位置出现两次」那道保险，也回 None。
+        self.assertIsNone(shared.order_of([known[1], unknown[0]]),
+                          "an article the shared comparison does not know is not mapped to any position")
         self.assertEqual(report_shape(dedup_mod.find_duplicates(mixed, compared=shared)[1]),
                          report_shape(dedup_mod.find_duplicates(list(mixed))[1]))
 
@@ -624,6 +633,21 @@ class MatchingLayerCases(MatchingBase):
         self.assertTrue(shared.given_up)
 
     @once
+    def test_one_position_twice_in_one_list_makes_the_pass_compare_by_itself(self) -> None:
+        """同一个身份的几个对象（题名、作者一样，键不同）共用一个位置。一份清单里它出现两次
+        的话「排在后面的列」会错位，所以不让共用：这一遍照原来那样自己比。"""
+        trio = [Article(zotero_key=key, title="Guidelines for the care of older patients", authors="Chen, Lin", year=2020)
+                for key in ("K0", "A1", "A2")]
+        shared = dedup_mod.TitleComparisons()
+        shared.register(trio, "staged", keys=[("record", 7)] * 3)
+        self.assertEqual(shared.order_of(trio[:1]), [0], "one object of the position is fine")
+        self.assertIsNone(shared.order_of(trio[:2]), "the same position twice is not allowed")
+        self.assertIsNone(shared.order_of(trio))
+        self.assertFalse(shared.given_up, "nothing was given up: the pass just compares by itself")
+        self.assertEqual(report_shape(dedup_mod.find_duplicates(trio, compared=shared)[1]),
+                         report_shape(dedup_mod.find_duplicates(list(trio))[1]))
+
+    @once
     def test_an_identity_whose_title_or_author_changed_is_not_taken_for_the_same_position(self) -> None:
         """暂存行和本批的那条记录是同一个身份；题名或作者后来不一样了就不能共用位置。"""
         kept = Article(zotero_key="S1", title="Guidelines for the care of older patients", authors="Chen, Lin", year=2020)
@@ -638,13 +662,14 @@ class MatchingLayerCases(MatchingBase):
             self.assertEqual(report_shape(dedup_mod.find_duplicates([kept, other], compared=shared)[1]),
                              report_shape(dedup_mod.find_duplicates([kept, other])[1]), label)
             shared.register([changed], "batch", keys=[("record", "S1")])
-            self.assertEqual(len(set(shared.order_of([kept, changed, other]))), 3, label)
+            self.assertEqual(len(set(positions_of(shared, [kept, changed, other]))), 3, label)
             self.assertEqual(report_shape(dedup_mod.find_duplicates([changed, kept, other], compared=shared)[1]),
                              report_shape(dedup_mod.find_duplicates([changed, kept, other])[1]), label)
         shared = dedup_mod.TitleComparisons()
         shared.register([kept], "staged", keys=[("record", "S1")])
         shared.register([same], "batch", keys=[("record", "S1")])
-        self.assertEqual(shared.order_of([kept, same]), [0, 0], "same title and author: one position")
+        self.assertEqual(positions_of(shared, [kept, same]), [0, 0], "same title and author: one position")
+        self.assertIsNone(shared.order_of([kept, same]), "the same position twice in one list: the pass compares by itself")
 
     @once
     def test_a_title_is_normalized_once_inside_the_scope(self) -> None:
