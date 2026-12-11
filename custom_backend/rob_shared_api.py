@@ -211,7 +211,9 @@ def register_rob_shared_routes(
                     raise ValueError('task catalog revision is unavailable')
             return analyze(path, **body, owner_db=path, source_revision=int(revision[0]))
         except StaleSourceRevision as exc:
-            raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
+            raise HTTPException(409, {'error_code': 'analysis_source_changed',
+                                      'message_key': 'analysis_source_changed',
+                                      'message': str(exc)}) from exc
         except RobV2SensitivityError as exc:
             raise HTTPException(400, {"error_code": exc.code,
                                       "message_key": "analysis.rob." + exc.code,
@@ -219,6 +221,7 @@ def register_rob_shared_routes(
                                       "message": str(exc)}) from exc
         except (sqlite3.Error, OSError, ValueError) as exc:
             raise HTTPException(503, {'error_code': 'analysis_review_state_unavailable',
+                                      'message_key': 'analysis_review_state_unavailable',
                                       'message': 'Analysis source state is unavailable'}) from exc
         except TypeError as exc:
             raise bad(400, "invalid_sensitivity_request", "Invalid sensitivity request.") from exc

@@ -531,6 +531,7 @@ class SharedRobRoutesTests(unittest.TestCase):
                               _sensitivity(self._refs("S1", "S2", "S3")))
         self.assertEqual(resp.status_code, 409, resp.text)
         self.assertEqual(self._detail(resp)["error_code"], "analysis_source_changed")
+        self.assertEqual(self._detail(resp)["message_key"], "analysis_source_changed")
         self.assertEqual(self._detail(resp)["message"], "task facts changed during analysis")
         # Nothing was saved for the refused analysis.
         self.assertEqual(len(self._runs()), before)
@@ -551,6 +552,8 @@ class SharedRobRoutesTests(unittest.TestCase):
             resp = self._post("/sensitivity", self.reconciler, body)
         self.assertEqual(resp.status_code, 503, resp.text)
         self.assertEqual(self._detail(resp)["error_code"], "analysis_review_state_unavailable")
+        self.assertEqual(self._detail(resp)["message_key"], "analysis_review_state_unavailable")
+        self.assertEqual(self._detail(resp)["message"], "Analysis source state is unavailable")
         # A library without its workflow state row cannot be fenced either.
         with closing(db_mod._connect(self.owner_db)) as conn, conn:
             state = conn.execute("SELECT * FROM workflow_state WHERE singleton=1").fetchone()
@@ -559,6 +562,7 @@ class SharedRobRoutesTests(unittest.TestCase):
             resp = self._post("/sensitivity", self.reconciler, body)
             self.assertEqual(resp.status_code, 503, resp.text)
             self.assertEqual(self._detail(resp)["error_code"], "analysis_review_state_unavailable")
+            self.assertEqual(self._detail(resp)["message_key"], "analysis_review_state_unavailable")
         finally:
             with closing(db_mod._connect(self.owner_db)) as conn, conn:
                 conn.execute("INSERT INTO workflow_state VALUES (?,?,?,?,?,?)", state)
