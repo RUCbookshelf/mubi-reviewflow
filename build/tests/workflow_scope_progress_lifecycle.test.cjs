@@ -71,3 +71,10 @@ test('evidence queue retains its label when personal progress returns late',asyn
   f.calls[1].resolve(result(2));await queue;f.calls[0].resolve(result(1));await old;
   assert.equal(f.hosts.coding.progress.textContent,'Evidence 2/3');
 });
+test('the progress refresh asks for the counts of the queue only and shows them without the queue',async()=>{
+  const f=fixture(),urls=[];f.c.api=url=>{urls.push(url);return Promise.resolve({scope_progress:{completed:2,total:3},pending:0,skipped_pending:0});};
+  await f.W.updateProgress('screen');f.c.selected.fulltext='src';await f.W.updateProgress('fulltext');
+  const asked=urls.map(url=>Object.fromEntries(new URL(url,'http://localhost').searchParams));
+  assert.deepEqual(asked,[{order:'import',view:'counts'},{source_id:'src',order:'import',view:'counts'}]);
+  assert.equal(f.hosts.screen.progress.textContent,'Scope 2/3');assert.equal(f.hosts.fulltext.progress.textContent,'Scope 2/3');
+});

@@ -705,6 +705,9 @@
   W.updateProgress=async stage=>{
     if(!S.task||!progressModeCurrent(stage,false))return;
     const current=scope(),source=selected[stage],ticket=++progressTickets[stage],query=new URLSearchParams({order:stage==='screen'&&order==='random'?'random':'import'});if(source)query.set('source_id',source);
+    // Only the counts are shown, so the queue itself is not fetched. A server without the
+    // counts view ignores the parameter and answers with the whole queue, which serves as well.
+    query.set('view','counts');
     const result=await api(taskApi()+'/work-queue/'+stage+'?'+query);
     if(current!==scope()||source!==selected[stage]||ticket<progressApplied[stage]||!progressModeCurrent(stage,false))return;
     progressApplied[stage]=ticket;
