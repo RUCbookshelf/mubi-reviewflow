@@ -112,6 +112,7 @@ NODE_TEST_FILES = (
     "build/tests/frontend_library_reregister.test.cjs",
     "build/tests/switch_then_save.test.cjs",
     "build/tests/page_scripts_compile.test.cjs",
+    "build/tests/test_218_decision_batch_submit.test.cjs",
 )
 
 PY_VALIDATORS = (

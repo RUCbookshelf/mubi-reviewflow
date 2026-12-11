@@ -1,0 +1,3570 @@
+[
+ {
+  "name": "own screen: include, no request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":9,\"remaining\":11,\"include\":9,\"exclude\":0,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "100"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: exclude with a request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":10,\"remaining\":10,\"include\":9,\"exclude\":1,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: the same request id and body again",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":10,\"remaining\":10,\"include\":9,\"exclude\":1,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: the same request id, another body",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: maybe",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"maybe_disabled\",\"message_key\":\"workflow.maybe_disabled\",\"version\":5,\"workflow_settings\":{\"version\":5,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1258"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: unreviewed report, no request id",
+  "status": 400,
+  "body": "{\"detail\":\"此提交需要请求编号及本人筛选库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "61"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: unreviewed report",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":11,\"remaining\":9,\"include\":10,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":11}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: unreviewed report that has a decision",
+  "status": 409,
+  "body": "{\"detail\":\"该文献已有判定，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: preview token",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":12,\"remaining\":8,\"include\":10,\"exclude\":2,\"maybe\":0},\"undo_entry_id\":12}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: preview token replayed",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":12,\"remaining\":8,\"include\":10,\"exclude\":2,\"maybe\":0},\"undo_entry_id\":12}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: preview token used again with another request id",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: preview token of a report that changed after the preview",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: expired preview token",
+  "status": 409,
+  "body": "{\"detail\":\"预览已失效，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: preview token with another policy version",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"workflow_version_conflict\",\"version\":5,\"workflow_settings\":{\"version\":5,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1229"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: stage paused",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"stage_paused\",\"version\":6,\"workflow_settings\":{\"version\":6,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"paused\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1219"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: a criterion from the protocol",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":14,\"remaining\":6,\"include\":10,\"exclude\":4,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: naming another workspace",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: naming another workspace with a preview token",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: report that is not in the task",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"article_not_eligible\",\"version\":7,\"workflow_settings\":{\"version\":7,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1224"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: request id that is too long",
+  "status": 400,
+  "body": "{\"detail\":\"X-Request-ID must be a UUID.\"}",
+  "headers": [
+   [
+    "content-length",
+    "41"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: someone outside the task",
+  "status": 403,
+  "body": "{\"detail\":\"当前账号不是该任务的参与者。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own screen: not logged in",
+  "status": 401,
+  "body": "{\"detail\":\"未登录或缺少访问令牌。\"}",
+  "headers": [
+   [
+    "content-length",
+    "46"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "www-authenticate",
+    "Bearer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: include, no request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":10,\"screened\":1,\"remaining\":9,\"include\":1,\"exclude\":0,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "99"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: exclude with a request id",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: the same request id and body again",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: the same request id, another body",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: maybe",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"maybe_disabled\",\"message_key\":\"workflow.maybe_disabled\",\"version\":7,\"workflow_settings\":{\"version\":7,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1258"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: unreviewed report, no request id",
+  "status": 400,
+  "body": "{\"detail\":\"此提交需要请求编号及本人筛选库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "61"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: unreviewed report",
+  "status": 409,
+  "body": "{\"detail\":\"该提交编号已用于另一项判定。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: unreviewed report that has a decision",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":10,\"screened\":2,\"remaining\":8,\"include\":1,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":16}",
+  "headers": [
+   [
+    "content-length",
+    "118"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: preview token",
+  "status": 409,
+  "body": "{\"detail\":\"该提交编号已用于另一项判定。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: preview token replayed",
+  "status": 409,
+  "body": "{\"detail\":\"该提交编号已用于另一项判定。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: preview token used again with another request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":10,\"screened\":3,\"remaining\":7,\"include\":2,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":17}",
+  "headers": [
+   [
+    "content-length",
+    "118"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: preview token of a report that changed after the preview",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: expired preview token",
+  "status": 409,
+  "body": "{\"detail\":\"预览已失效，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: preview token with another policy version",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"workflow_version_conflict\",\"version\":7,\"workflow_settings\":{\"version\":7,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1229"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: stage paused",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"stage_paused\",\"version\":8,\"workflow_settings\":{\"version\":8,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"paused\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1219"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: a criterion from the protocol",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: naming another workspace",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: naming another workspace with a preview token",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: report that is not in the task",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"article_not_eligible\",\"version\":9,\"workflow_settings\":{\"version\":9,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"personal\",\"can_manage\":true,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1224"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: request id that is too long",
+  "status": 400,
+  "body": "{\"detail\":\"X-Request-ID must be a UUID.\"}",
+  "headers": [
+   [
+    "content-length",
+    "41"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: someone outside the task",
+  "status": 403,
+  "body": "{\"detail\":\"当前账号不是该任务的参与者。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "own fulltext: not logged in",
+  "status": 401,
+  "body": "{\"detail\":\"未登录或缺少访问令牌。\"}",
+  "headers": [
+   [
+    "content-length",
+    "46"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "www-authenticate",
+    "Bearer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: include, no request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":9,\"remaining\":11,\"include\":9,\"exclude\":0,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "100"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: exclude with a request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":10,\"remaining\":10,\"include\":9,\"exclude\":1,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: the same request id and body again",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":10,\"remaining\":10,\"include\":9,\"exclude\":1,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "true"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: the same request id, another body",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"request_receipt_conflict\",\"message_key\":\"team.flow.request_receipt_conflict\",\"params\":{\"request_id\":\"<36>\"},\"details\":\"receipt already exists for this scope with different content\",\"message\":\"该请求编号已有内容不同的成功回执，请更换请求编号重试。\"}}",
+  "headers": [
+   [
+    "content-length",
+    "327"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: maybe",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"maybe_disabled\",\"message_key\":\"workflow.maybe_disabled\",\"version\":5,\"workflow_settings\":{\"version\":5,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1255"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: unreviewed report, no request id",
+  "status": 400,
+  "body": "{\"detail\":\"此提交需要请求编号及本人筛选库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "61"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: unreviewed report",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":11,\"remaining\":9,\"include\":10,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":11}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: unreviewed report that has a decision",
+  "status": 409,
+  "body": "{\"detail\":\"该文献已有判定，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: preview token",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":12,\"remaining\":8,\"include\":10,\"exclude\":2,\"maybe\":0},\"undo_entry_id\":12}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: preview token replayed",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":12,\"remaining\":8,\"include\":10,\"exclude\":2,\"maybe\":0},\"undo_entry_id\":12}",
+  "headers": [
+   [
+    "content-length",
+    "120"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "true"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: preview token used again with another request id",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: preview token of a report that changed after the preview",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: expired preview token",
+  "status": 409,
+  "body": "{\"detail\":\"预览已失效，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: preview token with another policy version",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"workflow_version_conflict\",\"stage\":\"screen\",\"item_keys\":[],\"details\":\"team write blocked: workflow_version_conflict\",\"message\":\"team write blocked: workflow_version_conflict\",\"version\":5,\"workflow_settings\":{\"version\":5,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1374"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: stage paused",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"stage_paused\",\"stage\":\"screen\",\"item_keys\":[],\"details\":\"team write blocked: stage_paused\",\"message\":\"team write blocked: stage_paused\",\"version\":6,\"workflow_settings\":{\"version\":6,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"paused\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1338"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: a criterion from the protocol",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":20,\"screened\":14,\"remaining\":6,\"include\":10,\"exclude\":4,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "101"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: naming another workspace",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: naming another workspace with a preview token",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: report that is not in the task",
+  "status": 400,
+  "body": "{\"detail\":{\"code\":\"team_flow_invalid_item_keys\",\"message_key\":\"team.flow.invalid_item_keys\",\"params\":{\"task_id\":\"<30>\"},\"details\":\"item keys outside the owner canonical writable domain (unknown, duplicate or title-pending): ['NOPE']\",\"message\":\"请求键域不在本任务的可写域内（未知/重复/待题录键）。\"}}",
+  "headers": [
+   [
+    "content-length",
+    "351"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: request id that is too long",
+  "status": 400,
+  "body": "{\"detail\":\"X-Request-ID must be a UUID.\"}",
+  "headers": [
+   [
+    "content-length",
+    "41"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: someone outside the task",
+  "status": 403,
+  "body": "{\"detail\":\"当前账号不是该任务的参与者。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team screen: not logged in",
+  "status": 401,
+  "body": "{\"detail\":\"未登录或缺少访问令牌。\"}",
+  "headers": [
+   [
+    "content-length",
+    "46"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "www-authenticate",
+    "Bearer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: include, no request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":8,\"screened\":1,\"remaining\":7,\"include\":1,\"exclude\":0,\"maybe\":0}}",
+  "headers": [
+   [
+    "content-length",
+    "98"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: exclude with a request id",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: the same request id and body again",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: the same request id, another body",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: maybe",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"maybe_disabled\",\"message_key\":\"workflow.maybe_disabled\",\"version\":7,\"workflow_settings\":{\"version\":7,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1255"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: unreviewed report, no request id",
+  "status": 400,
+  "body": "{\"detail\":\"此提交需要请求编号及本人筛选库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "61"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: unreviewed report",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: unreviewed report that has a decision",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":8,\"screened\":2,\"remaining\":6,\"include\":1,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":16}",
+  "headers": [
+   [
+    "content-length",
+    "117"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: preview token",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: preview token replayed",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: preview token used again with another request id",
+  "status": 200,
+  "body": "{\"saved\":true,\"progress\":{\"total\":8,\"screened\":3,\"remaining\":5,\"include\":2,\"exclude\":1,\"maybe\":0},\"undo_entry_id\":17}",
+  "headers": [
+   [
+    "content-length",
+    "117"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-idempotent-replay",
+    "false"
+   ],
+   [
+    "x-receipt-id",
+    "<64>"
+   ],
+   [
+    "x-request-id",
+    "<36>"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: preview token of a report that changed after the preview",
+  "status": 409,
+  "body": "{\"detail\":\"判定已改变，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: expired preview token",
+  "status": 409,
+  "body": "{\"detail\":\"预览已失效，请重新核对。\"}",
+  "headers": [
+   [
+    "content-length",
+    "49"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: preview token with another policy version",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"workflow_version_conflict\",\"stage\":\"fulltext\",\"item_keys\":[],\"details\":\"team write blocked: workflow_version_conflict\",\"message\":\"team write blocked: workflow_version_conflict\",\"version\":7,\"workflow_settings\":{\"version\":7,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"all\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1376"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: stage paused",
+  "status": 409,
+  "body": "{\"detail\":{\"code\":\"stage_paused\",\"stage\":\"fulltext\",\"item_keys\":[],\"details\":\"team write blocked: stage_paused\",\"message\":\"team write blocked: stage_paused\",\"version\":8,\"workflow_settings\":{\"version\":8,\"evidence_required_field_ids\":[],\"stages\":{\"screen\":{\"mode\":\"all\",\"source_ids\":[]},\"fulltext\":{\"mode\":\"paused\",\"source_ids\":[]},\"coding\":{\"mode\":\"all\",\"source_ids\":[]}},\"task_kind\":\"team\",\"can_manage\":false,\"sources\":[{\"id\":\"<36>\",\"name\":\"old.ris\",\"active\":true,\"reserved\":false,\"source_id\":\"<36>\",\"identification\":\"confirmed\",\"source_type\":\"database\",\"provider\":\"\",\"suggestion\":\"\",\"evidence_json\":\"{\\\"filename\\\": \\\"old.ris\\\"}\",\"identity\":\"filename:old.ris\",\"record_count\":20,\"linked_count\":20,\"files\":[\"old.ris\"]}],\"evidence_fields\":[],\"mapping_issues\":[],\"submission_evidence\":{\"available\":true,\"access_context\":\"coding_submission_evidence\",\"queue_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"read_url_template\":\"/api/tasks/<30>/coding/submission-evidence/{zotero_key}\",\"save_url\":\"/api/tasks/<30>/coding/submission-evidence\",\"upload_url\":\"/api/tasks/<30>/coding/submission-evidence/uploads\",\"undo_url\":\"/api/tasks/<30>/undo/coding\"}}}}",
+  "headers": [
+   [
+    "content-length",
+    "1340"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: a criterion from the protocol",
+  "status": 400,
+  "body": "{\"detail\":\"request ID was already used with different content\"}",
+  "headers": [
+   [
+    "content-length",
+    "63"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: naming another workspace",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: naming another workspace with a preview token",
+  "status": 403,
+  "body": "{\"detail\":\"只能访问自己的筛选员数据库。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: report that is not in the task",
+  "status": 400,
+  "body": "{\"detail\":{\"code\":\"team_flow_invalid_item_keys\",\"message_key\":\"team.flow.invalid_item_keys\",\"params\":{\"task_id\":\"<30>\"},\"details\":\"item keys outside the owner canonical writable domain (unknown, duplicate or title-pending): ['NOPE']\",\"message\":\"请求键域不在本任务的可写域内（未知/重复/待题录键）。\"}}",
+  "headers": [
+   [
+    "content-length",
+    "351"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: request id that is too long",
+  "status": 400,
+  "body": "{\"detail\":\"X-Request-ID must be a UUID.\"}",
+  "headers": [
+   [
+    "content-length",
+    "41"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: someone outside the task",
+  "status": 403,
+  "body": "{\"detail\":\"当前账号不是该任务的参与者。\"}",
+  "headers": [
+   [
+    "content-length",
+    "55"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ },
+ {
+  "name": "team fulltext: not logged in",
+  "status": 401,
+  "body": "{\"detail\":\"未登录或缺少访问令牌。\"}",
+  "headers": [
+   [
+    "content-length",
+    "46"
+   ],
+   [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self' '<51>' '<51>' '<51>'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "referrer-policy",
+    "strict-origin-when-cross-origin"
+   ],
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "www-authenticate",
+    "Bearer"
+   ],
+   [
+    "x-content-type-options",
+    "nosniff"
+   ],
+   [
+    "x-frame-options",
+    "DENY"
+   ],
+   [
+    "x-xss-protection",
+    "1; mode=block"
+   ]
+  ]
+ }
+]

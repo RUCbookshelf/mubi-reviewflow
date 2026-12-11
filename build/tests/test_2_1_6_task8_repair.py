@@ -464,8 +464,9 @@ class TestPlanStability:
         # 39 since the page side of re-registering a replaced library joined it;
         # 40 since the switch-then-save page script suite joined it;
         # 41 since the small page entries joined it;
-        # 42 since the check that every page script compiles joined it.
-        assert len(set(node_suites)) == len(node_suites) == 42
+        # 42 since the check that every page script compiles joined it;
+        # 43 since the batch decision page script suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 43
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites

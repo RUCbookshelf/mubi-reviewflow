@@ -568,6 +568,8 @@ class RequestMemoryMiddlewareTests(unittest.TestCase):
             await send({"type": "http.response.body", "body": b""})
 
         for method, path in (("POST", "/api/tasks/t1/decisions"),
+                             ("POST", "/api/tasks/t1/decisions/batch"),
+                             ("POST", "/api/tasks/t1/stage2/decisions/batch"),
                              ("GET", "/api/tasks/t1/progress"),
                              ("GET", "/api/tasks/t1/work-items/screen/k1"),
                              ("PUT", "/api/tasks/t1/workflow-settings"),
