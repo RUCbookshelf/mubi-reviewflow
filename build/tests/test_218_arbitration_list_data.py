@@ -15,7 +15,13 @@ otherwise:
 7. with the switch off the answers are what they were: the same request is made
    under both settings and compared;
 8. an archive made while the switch was off gets the list data at its next
-   opening and stays the same archive.
+   opening and stays the same archive: the list is not rebuilt (an item that is
+   no longer a conflict stays, with its decision and the total), several requests
+   may open it at once, and when the libraries cannot be read at that moment the
+   data is filled in at a later opening;
+9. between two polls of the team progress the parsed archive rows of an arbitrator
+   are remembered; a record archived in between, or one that cannot be read at a
+   poll, is handled.
 
 Set RF_ARBITRATION_CAPTURE_DIR to write the raw answers of test_00 to files, so
 that two versions of the server can be compared byte for byte.
@@ -30,6 +36,8 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 from contextlib import closing, contextmanager
@@ -372,6 +380,18 @@ class ArbitrationListDataTests(unittest.TestCase):
                 self._vote(label, C, key, "include", notes="third member")
         self._set_modes(label, {"screen": "paused", "fulltext": "paused",
                                 "coding": "paused"})
+
+    def _personal_task(self, label, keys):
+        """A personal task: two libraries disagree on every key, nobody else has voted."""
+        if label in self.built:
+            return
+        self.built.add(label)
+        self._build_team(label, keys, libraries=(X, A), team=False)
+        from coscreen import db as db_mod
+        for name, decision in ((X, "include"), (A, "exclude")):
+            for key in keys:
+                db_mod.save_decision(self.user_db[label][name], key, decision,
+                                     exclusion_reason="", notes="")
 
     # ------------------------------------------------------------------
     # 0. the answers of a plain session, for comparing two server versions
@@ -884,49 +904,358 @@ class ArbitrationListDataTests(unittest.TestCase):
     # 10. an archive from before the list data
     # ------------------------------------------------------------------
 
-    def test_10_an_archive_from_before_the_list_data_gets_it_at_the_next_opening(self):
-        """A session archived while the switch was off holds no authors and types yet."""
-        label = "oldarchive"
-        self._conflict_team(label, ["O01", "O02", "O03"])
+    def _stored_archive(self, label):
+        """The archive as it is stored: records, decision rows and session rows."""
+        with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
+            records = conn.execute("SELECT COUNT(*) FROM screening_arbitrations").fetchone()[0]
+            decisions = conn.execute(
+                "SELECT zotero_key, decision, reason, decided_at, revealed, votes_json"
+                " FROM arbitration_decision ORDER BY zotero_key").fetchall()
+            sessions = conn.execute(
+                "SELECT status, summary_json, snapshot_id, created_at, updated_at, completed_at"
+                " FROM arbitration_session ORDER BY stage, arbitrator_id").fetchall()
+        return records, decisions, sessions
+
+    def _stored_metadata(self, label):
+        with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
+            return dict(conn.execute(
+                "SELECT zotero_key, metadata_json FROM arbitration_decision").fetchall())
+
+    def _archived_with_the_switch_off(self, label, decision="include"):
+        """Opens the session, decides every key and archives it with the switch off.
+
+        Returns the last answer, the one the page gets after archiving.
+        """
         with self._switch(False):
             self._open(label)
-            for key in ("O01", "O02", "O03"):
-                self._decide(label, key, "include")
+            for key in self.keys[label]:
+                self._decide(label, key, decision)
             self._finish(label)
-            before = self._open(label).json()
-        self.assertEqual(before["status"], "completed")
-        self.assertNotIn("authors", before["items"][0])
+            return self._open(label).json()
 
-        def stored():
-            with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
-                records = conn.execute("SELECT COUNT(*) FROM screening_arbitrations").fetchone()[0]
-                decisions = conn.execute(
-                    "SELECT zotero_key, decision, reason, decided_at FROM arbitration_decision"
-                    " ORDER BY zotero_key").fetchall()
-            return records, decisions
-
-        records_before = stored()
-
-        # The archive is still an archive: the same record, the same decisions, the same
-        # time; only the list data was added.
-        reopened = self._open(label).json()
+    def _assert_archive_untouched(self, label, before, reopened, stored, decisions):
+        """``reopened`` is the archive ``before`` plus the list data; nothing stored changed."""
         self.assertEqual(reopened["status"], "completed")
-        self.assertEqual(reopened["snapshot_id"], before["snapshot_id"])
-        self.assertEqual(reopened["updated_at"], before["updated_at"])
-        self.assertEqual(stored(), records_before)
+        self.assertEqual({key: value for key, value in reopened.items()
+                          if key not in ("items", "workflow")},
+                         {key: value for key, value in before.items()
+                          if key not in ("items", "workflow")})
+        self.assertEqual([item["zotero_key"] for item in reopened["items"]],
+                         [item["zotero_key"] for item in before["items"]])
         for item, old in zip(reopened["items"], before["items"]):
             self.assertEqual({key: value for key, value in item.items()
                               if key not in NEW_ITEM_FIELDS}, old)
-            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
-            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
-            self.assertEqual(item["decision"], "include")
+            self.assertEqual(item["decision"], decisions[item["zotero_key"]])
             self.assertTrue(item["decided_at"])
+        self.assertEqual(self._stored_archive(label), stored)
 
-        # After that the archive opens the short way again, as it did before.
+    def _assert_no_more_reading_of_the_libraries(self, label, items):
+        """From now on the archive opens the short way again, as it did before."""
         with mock.patch.object(self.session_mod, "_load_article_metadata",
                                side_effect=AssertionError("the archive was opened in full again")):
             again = self._open(label).json()
-        self.assertEqual(again["items"], reopened["items"])
+        self.assertEqual(again["items"], items)
+
+    def test_10_an_archive_from_before_the_list_data_gets_it_at_the_next_opening(self):
+        """A session archived while the switch was off holds no authors and types yet."""
+        label, keys = "oldarchive", ["O01", "O02", "O03"]
+        self._conflict_team(label, keys)
+        before = self._archived_with_the_switch_off(label)
+        self.assertNotIn("authors", before["items"][0])
+        stored = self._stored_archive(label)
+
+        # The archive is still an archive: the same record, the same decisions and
+        # times, the same session row; only the list data was added.
+        reopened = self._open(label).json()
+        self._assert_archive_untouched(label, before, reopened, stored,
+                                       {key: "include" for key in keys})
+        # The sealing report is the same; with the switch on it has its (empty) groups.
+        self.assertEqual({key: value for key, value in reopened["workflow"].items()
+                          if key != "pending_groups"}, before["workflow"])
+        self.assertEqual(reopened["workflow"]["pending_groups"], [])
+        for item in reopened["items"]:
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
+        self._assert_no_more_reading_of_the_libraries(label, reopened["items"])
+
+    # ------------------------------------------------------------------
+    # 11. an archive whose queue would come out differently today
+    # ------------------------------------------------------------------
+
+    def test_11_personal_archive_keeps_an_item_that_is_no_longer_a_conflict(self):
+        """The case found in review: a personal task archived while the switch was
+        off; one of its items stops being a conflict; the first opening with the
+        switch on."""
+        label, keys = "pershrink", ["P01", "P02", "P03"]
+        decided = {"P01": "exclude", "P02": "include", "P03": "include"}
+        self._personal_task(label, keys)
+        with self._switch(False):
+            self._open(label)
+            self._decide(label, "P01", "exclude", reason="OWNER-REASON-P01")
+            self._decide(label, "P02", "include")
+            self._decide(label, "P03", "include")
+            self._finish(label)
+            before = self._open(label).json()
+        self.assertEqual((before["summary"]["total"], before["summary"]["decided"]), (3, 3))
+
+        # After the archive the first library votes the same as the second on P01.
+        from coscreen import db as db_mod
+        db_mod.save_decision(self.user_db[label][X], "P01", "exclude",
+                             exclusion_reason="", notes="")
+        with self._switch(False):
+            control = self._open(label).json()
+        self.assertEqual([item["zotero_key"] for item in control["items"]], keys)
+        stored = self._stored_archive(label)
+
+        # Turning the switch on changes nothing but the columns: P01 is still in
+        # the list, with the arbitrator's decision on it, and the total is still 3.
+        reopened = self._open(label).json()
+        self._assert_archive_untouched(label, before, reopened, stored, decided)
+        self.assertEqual([item["status"] for item in reopened["items"]], ["decided"] * 3)
+        for item in reopened["items"]:
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
+        self.assertNotIn("OWNER-REASON", json.dumps(reopened))
+        self._assert_no_more_reading_of_the_libraries(label, reopened["items"])
+
+    def test_12_team_archive_keeps_an_item_that_is_no_longer_a_conflict(self):
+        """The same for a team task whose archive has not taken effect yet: it waits
+        for a member who has not screened; one item stops being a conflict."""
+        label, keys = "teamshrink", ["U01", "U02", "U03"]
+        decided = {key: "include" for key in keys}
+        self._three_member_team(label, keys, missing=set(keys))
+        with self._switch(False):
+            self._open(label)
+            for key in keys:
+                self._decide(label, key, "include")
+            self._finish(label)
+            before = self._open(label).json()
+        self.assertEqual(before["workflow"]["pending"],
+                         {key: "pending_screening" for key in keys})
+
+        # After the archive the second member votes the same as the first on U02.
+        self._set_modes(label, {"screen": "all", "fulltext": "paused", "coding": "paused"})
+        self._vote(label, B, "U02", a_decides("U02"), reason=f"REASON-{B}-U02")
+        self._set_modes(label, {"screen": "paused", "fulltext": "paused", "coding": "paused"})
+        with self._switch(False):
+            control = self._open(label).json()
+        self.assertEqual([item["zotero_key"] for item in control["items"]], keys)
+        self.assertNotIn("U02", control["workflow"]["pending"])
+        stored = self._stored_archive(label)
+
+        reopened = self._open(label).json()
+        self._assert_archive_untouched(label, before, reopened, stored, decided)
+        self.assertEqual({key: value for key, value in reopened["workflow"].items()
+                          if key != "pending_groups"}, control["workflow"])
+        self.assertEqual(reopened["workflow"]["pending_groups"],
+                         [{"reason": "pending_screening", "code": None,
+                           "keys": sorted(control["workflow"]["pending"])}])
+        self.assertEqual([item["status"] for item in reopened["items"]], ["decided"] * 3)
+        for item in reopened["items"]:
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
+        self._assert_no_more_reading_of_the_libraries(label, reopened["items"])
+
+    def test_13_two_requests_open_the_same_old_archive_at_once(self):
+        """Several requests open the same archive for the first time with the switch
+        on, all at the same moment."""
+        label, keys = "together", ["G01", "G02", "G03", "G04"]
+        decided = {key: "exclude" for key in keys}
+        self._conflict_team(label, keys)
+        with self._switch(False):
+            self._open(label)
+            for key in keys:
+                self._decide(label, key, "exclude", reason=f"OWNER-REASON-{key}")
+            self._finish(label)
+            before = self._open(label).json()
+        stored = self._stored_archive(label)
+
+        # Every request takes the same time over the libraries, so all of them are
+        # inside the step that fills the columns in before the first one has written.
+        real_read = self.session_mod._load_article_metadata
+        reads = []
+
+        def slow_read(*args, **kwargs):
+            reads.append(threading.get_ident())
+            time.sleep(0.3)
+            return real_read(*args, **kwargs)
+
+        together = threading.Barrier(len(keys))
+        answers = {}
+
+        def opener(tag):
+            try:
+                together.wait(timeout=30)
+                answers[tag] = self._open(label)
+            except Exception as exc:  # noqa: BLE001 - asserted below
+                answers[tag] = exc
+
+        with mock.patch.object(self.session_mod, "_load_article_metadata", side_effect=slow_read):
+            threads = [threading.Thread(target=opener, args=(index,)) for index in range(len(keys))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(120)
+        self.assertEqual(len(answers), len(keys))
+        for tag, answer in answers.items():
+            self.assertNotIsInstance(answer, BaseException, (tag, repr(answer)))
+
+        bodies = [answer.json() for answer in answers.values()]
+        for body in bodies:
+            self._assert_archive_untouched(label, before, body, stored, decided)
+        for body in bodies[1:]:
+            self.assertEqual(body, bodies[0])
+        for item in bodies[0]["items"]:
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+        # Each request read the libraries at most once, and the rows are complete.
+        self.assertTrue(0 < len(reads) <= len(keys), reads)
+        metadata = self._stored_metadata(label)
+        self.assertEqual(sorted(metadata), keys)
+        for key, raw in metadata.items():
+            self.assertEqual(json.loads(raw)["authors"], authors_of(key))
+        self._assert_no_more_reading_of_the_libraries(label, bodies[0]["items"])
+
+    # ------------------------------------------------------------------
+    # 12. the libraries cannot be read at that opening
+    # ------------------------------------------------------------------
+
+    def test_14_an_archive_opened_while_the_libraries_are_unreadable_is_filled_in_later(self):
+        """Filling in the columns has more than one chance: a library that cannot be
+        read at that moment is read at a later opening."""
+        label, keys = "unreadable", ["L01", "L02", "L03"]
+        decided = {key: "include" for key in keys}
+        self._conflict_team(label, keys)
+        before = self._archived_with_the_switch_off(label)
+        stored, metadata = self._stored_archive(label), self._stored_metadata(label)
+        libraries = {str(path) for path in self.user_db[label].values()}
+        owner_library = {str(self.user_db[label][OWNER])}
+        real_connect = self.session_mod._read_only_connection
+
+        def unreadable(paths):
+            def connect(path):
+                if str(path) in paths:
+                    raise sqlite3.OperationalError("database is locked")
+                return real_connect(path)
+            return connect
+
+        # No library can be read: the archive is answered as it is, and nothing of
+        # what was found — nothing — is recorded as final.
+        with mock.patch.object(self.session_mod, "_read_only_connection",
+                               side_effect=unreadable(libraries)):
+            first = self._open(label).json()
+        self._assert_archive_untouched(label, before, first, stored, decided)
+        self.assertEqual([item["authors"] for item in first["items"]], [""] * len(keys))
+        self.assertEqual(self._stored_metadata(label), metadata)
+
+        # One library cannot be read: the same, although the others have every article.
+        with mock.patch.object(self.session_mod, "_read_only_connection",
+                               side_effect=unreadable(owner_library)):
+            second = self._open(label).json()
+        self.assertEqual(second["items"], first["items"])
+        self.assertEqual(self._stored_metadata(label), metadata)
+
+        # The libraries can be read again: the next opening fills the columns in.
+        third = self._open(label).json()
+        self._assert_archive_untouched(label, before, third, stored, decided)
+        for item in third["items"]:
+            self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
+            self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
+        for raw in self._stored_metadata(label).values():
+            self.assertEqual(json.loads(raw)[self.session_mod.LIST_DATA_KEY],
+                             self.session_mod.LIST_DATA_VERSION)
+        self._assert_no_more_reading_of_the_libraries(label, third["items"])
+
+    def test_15_an_item_missing_from_the_libraries_is_recorded_as_blank(self):
+        """The libraries can be read and an article is simply not in them: its two
+        columns stay blank for good, and the libraries are not read again for it."""
+        label, keys = "absent", ["M01", "M02"]
+        decided = {key: "include" for key in keys}
+        self._personal_task(label, keys)
+        before = self._archived_with_the_switch_off(label)
+        stored = self._stored_archive(label)
+        for path in self.user_db[label].values():
+            with closing(sqlite3.connect(str(path), timeout=15)) as conn:
+                conn.execute("DELETE FROM articles WHERE zotero_key=?", ("M02",))
+                conn.commit()
+
+        reopened = self._open(label).json()
+        self._assert_archive_untouched(label, before, reopened, stored, decided)
+        self.assertEqual([(item["authors"], item["item_type"]) for item in reopened["items"]],
+                         [(authors_of("M01"), kind_of("M01")), ("", "")])
+        metadata = self._stored_metadata(label)
+        self.assertEqual([json.loads(metadata[key])[self.session_mod.LIST_DATA_KEY] for key in keys],
+                         [self.session_mod.LIST_DATA_VERSION] * len(keys))
+        self._assert_no_more_reading_of_the_libraries(label, reopened["items"])
+
+    # ------------------------------------------------------------------
+    # 13. the count between two polls
+    # ------------------------------------------------------------------
+
+    def test_16_the_count_is_remembered_between_two_polls_and_follows_a_new_record(self):
+        """The page polls the team progress every 15 s. The parsed archive rows of an
+        arbitrator are remembered from one poll to the next; a record archived in
+        between is parsed; a record that cannot be read at one poll is not remembered
+        as "nothing archived"."""
+        label, keys = "remembered", ["N01", "N02", "N03"]
+        self.built.add(label)
+        self._build_team(label, keys, (A, B, C))
+        for key in ("N01", "N02"):
+            self._vote(label, A, key, "include")
+            self._vote(label, B, key, "exclude", reason=f"REASON-{B}-{key}")
+        self._vote(label, C, "N03", "include", notes="third member")
+        self._set_modes(label, {"screen": "paused", "fulltext": "paused", "coding": "paused"})
+        self._open(label)
+        self._decide(label, "N01", "include")
+        self._decide(label, "N02", "include")
+        self._finish(label)
+        store = str(self.collab_path[label])
+        actor = str(self.users[OWNER]["user_id"])
+
+        def counted():
+            return self._progress(label)[OWNER]["arbitration"]["stage1"]["not_in_effect"]
+
+        def records():
+            """How many archive records the owner has in stage1, and the newest one's id."""
+            with closing(sqlite3.connect(store)) as conn:
+                return tuple(conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM screening_arbitrations"
+                    " WHERE stage='stage1' AND arbitrator_id=?", (actor,)).fetchone())
+
+        def remembered():
+            return sorted(key[3:] for key in self.session_mod._ARCHIVED_ROWS if key[0] == store)
+
+        # Two decisions are archived and neither is in effect yet.
+        self.assertEqual(counted(), 2)
+        # The next poll does not parse the archive again: it uses what was remembered.
+        with mock.patch.object(self.session_mod, "decision_arbitration_rows",
+                               side_effect=AssertionError("the archive was parsed again")):
+            self.assertEqual(counted(), 2)
+        self.assertEqual(remembered(), [records()])
+        first = records()
+
+        # A new conflict is decided and archived: another record, parsed again.
+        self._set_modes(label, {"screen": "all", "fulltext": "paused", "coding": "paused"})
+        self._vote(label, A, "N03", "exclude", reason=f"REASON-{A}-N03")
+        self._set_modes(label, {"screen": "paused", "fulltext": "paused", "coding": "paused"})
+        self.assertEqual(self._open(label).json()["status"], "open")
+        self._decide(label, "N03", "include")
+        self._finish(label)
+        self.assertGreater(records(), first)
+        self.assertEqual(counted(), 3)
+        self.assertEqual(remembered(), [records()])
+
+        # A record that cannot be read at one poll is not remembered as final.
+        self.session_mod._ARCHIVED_ROWS.clear()
+        with mock.patch.object(self.session_mod, "decision_arbitration_rows", return_value={}):
+            self.assertEqual(counted(), 0)
+        self.assertEqual(remembered(), [])
+        self.assertEqual(counted(), 3)
+
+        # With the remembering switched off, every poll parses the archive again.
+        self.session_mod._ARCHIVED_ROWS.clear()
+        with mock.patch.object(self.switches, "ARBITRATION_ARCHIVE_ROWS_REMEMBERED", False):
+            self.assertEqual(counted(), 3)
+        self.assertEqual(remembered(), [])
 
 
 if __name__ == "__main__":  # pragma: no cover
