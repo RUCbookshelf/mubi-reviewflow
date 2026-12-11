@@ -521,9 +521,15 @@ class PageArbitrationEffectTests(unittest.TestCase):
 
         reopened = self._open(label).json()
         self.assertEqual(self._shapes(reopened["items"]), [(CONFLICT, "decided", True)])
-        # The new fields carry keys and reason codes only.
+        # The decided item carries the arbitrator's own conclusion and the time of it.
+        # Everything else that is new carries keys and reason codes only.
+        own = {item["zotero_key"]: item.get("decision") for item in reopened["items"]}
+        self.assertEqual(own, {CONFLICT: "include"})
+        without_own = [{key: value for key, value in item.items()
+                        if key not in ("decision", "decided_at")}
+                       for item in reopened["items"]]
         text = json.dumps({"workflow": reopened["workflow"],
-                           "items": reopened["items"]}, ensure_ascii=False)
+                           "items": without_own}, ensure_ascii=False)
         for name in ("p217owner", "p217a", "p217b"):
             self.assertNotIn(name, text)
         for forbidden in ("decision_", "include", "exclude", REASON, "example.test"):

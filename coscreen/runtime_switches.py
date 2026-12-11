@@ -82,3 +82,6 @@ SETTLED_RULE_SETTING = _switch("SETTLED_RULE_SETTING")
 #: 决定不记，每次从决定表只读文献键和结论两列（custom_backend.article_catalog、
 #: custom_backend.review_workflow_api.WorkflowRuntime.eligible / scoped / allowed_sources）。
 ARTICLE_DOMAIN_REMEMBERED = _switch("ARTICLE_DOMAIN_REMEMBERED")
+#: 裁决页的列表要用的数据：裁决会话的每一条带作者、类型，以及裁决员本人的结论和时间
+#: （coscreen.arbitration_session）。关掉：条目还是原来那几个字段。
+ARBITRATION_PAGE_LIST_DATA = _switch("ARBITRATION_PAGE_LIST_DATA")

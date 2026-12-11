@@ -236,7 +236,15 @@ class ArbitrationSessionTests(unittest.TestCase):
             return conn.execute("SELECT COUNT(*) FROM arbitration_session").fetchone()[0]
 
     def _assert_no_leak(self, payload: dict) -> None:
-        text = json.dumps(payload, ensure_ascii=False)
+        # 已裁决的条目带裁决员本人的结论和时间（列表要显示「已裁决·纳入/排除」）。
+        # 查整份文本之前先把本人的结论从这些条目上摘掉：剩下的任何结论、理由
+        # 都只能来自筛选员。
+        queue = [dict(item) for item in payload.get("items") or []]
+        for item in queue:
+            if item.get("status") == "decided" and item.get("decision") in {"include", "exclude"}:
+                item.pop("decision")
+                item.pop("decided_at", None)
+        text = json.dumps({**payload, "items": queue}, ensure_ascii=False)
         for user in self.users[:3]:
             self.assertNotIn(user["username"], text, "队列载荷泄露筛选员账号")
             self.assertNotIn(user["slug"], text, "队列载荷泄露筛选员库名")
@@ -265,9 +273,13 @@ class ArbitrationSessionTests(unittest.TestCase):
         for item in items:
             self.assertEqual(
                 set(item),
-                {"zotero_key", "title", "journal", "year", "doi", "abstract", "status"},
-                "stage1 条目只含阅读卡字段")
+                {"zotero_key", "title", "journal", "year", "doi", "abstract", "status",
+                 "authors", "item_type"},
+                "stage1 条目只含阅读卡字段、作者和类型")
             self.assertEqual(item["status"], "pending")
+            # 还没裁决：没有本人的结论，也没有结论的时间。
+            self.assertNotIn("decision", item)
+            self.assertNotIn("decided_at", item)
         first = items[0]
         self.assertEqual(first["title"], "Study K1")
         self.assertEqual(first["journal"], "Journal One")

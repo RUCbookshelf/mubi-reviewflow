@@ -4,7 +4,9 @@
 
 1. **先判后示** —— :func:`open_session` 重建的队列只含文献元数据与
    ``pending`` / ``decided`` 状态；队列载荷绝不包含任何筛选员姓名或单篇
-   决定。:func:`decide` 之后才通过 reveal 返回该条的原始投票。
+   决定。:func:`decide` 之后才通过 reveal 返回该条的原始投票。开关
+   ``ARBITRATION_PAGE_LIST_DATA`` 打开时条目多带作者、类型（文献自己的
+   题录）和**裁决员本人**的结论与时间，同样不含任何筛选员的内容。
 2. **仲裁不提供「暂不确定」** —— 逐条裁决复用 ``screening_arbitration``
    的 r18 两道闸（:func:`coscreen.screening_arbitration.validate_arbitration_decision`）：
    二选一（include/exclude）+ 排除必须附非空理由；拒绝时不落任何裁决。
@@ -53,6 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+from coscreen import runtime_switches
 from coscreen.screening_arbitration import (
     SCREENER_READ_TIMEOUT,
     append_decision_arbitration,
@@ -110,13 +113,15 @@ CREATE TABLE IF NOT EXISTS arbitration_decision (
 
 #: 文献元数据联查（任务文献目录 = 各筛选员库里的 ``articles`` 表；
 #: 固定字面量 + 绑定键，绝不拼装）。旧库可能没有 ``import_order`` 列，
-#: 用 PRAGMA 探测后走无该列的固定字面量变体。
+#: 用 PRAGMA 探测后走无该列的固定字面量变体。最后两列（作者、类型）是
+#: 文献自己的题录，给裁决页的列表和筛选用。
 _ARTICLE_SQL = (
-    "SELECT title, journal, year, doi, abstract, import_order "
+    "SELECT title, journal, year, doi, abstract, import_order, authors, item_type "
     "FROM articles WHERE zotero_key=?"
 )
 _ARTICLE_SQL_LEGACY = (
-    "SELECT title, journal, year, doi, abstract FROM articles WHERE zotero_key=?"
+    "SELECT title, journal, year, doi, abstract, authors, item_type "
+    "FROM articles WHERE zotero_key=?"
 )
 
 
@@ -267,6 +272,14 @@ def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def list_detail_on() -> bool:
+    """裁决页的列表数据开关（``ARBITRATION_PAGE_LIST_DATA``）；每次用时读。
+
+    关掉时会话的条目、团队进度和改动之前一字不差。
+    """
+    return runtime_switches.ARBITRATION_PAGE_LIST_DATA
+
+
 # ---------------------------------------------------------------------------
 # 连接与表
 # ---------------------------------------------------------------------------
@@ -372,12 +385,12 @@ def _load_article_metadata(
                     row = conn.execute(sql, (key,)).fetchone()
                     if row is None:
                         continue
-                    if len(row) == 6:
-                        title, journal, year, doi, abstract, order = row
+                    if len(row) == 8:
+                        title, journal, year, doi, abstract, order, authors, kind = row
                     else:  # 旧库无 import_order：保持稳定排序（按 zotero_key）
-                        title, journal, year, doi, abstract = row
+                        title, journal, year, doi, abstract, authors, kind = row
                         order = None
-                    found[key] = {
+                    entry = {
                         "title": _text(title),
                         "journal": _text(journal),
                         "year": _year(year),
@@ -385,6 +398,10 @@ def _load_article_metadata(
                         "abstract": _text(abstract),
                         "order": _year(order),
                     }
+                    if list_detail_on():
+                        entry["authors"] = _text(authors)
+                        entry["item_type"] = _text(kind)
+                    found[key] = entry
         except (sqlite3.Error, OSError):
             continue
     return found
@@ -476,6 +493,14 @@ def _queue_items(rows: list[sqlite3.Row], stage: str) -> list[dict[str, Any]]:
         }
         if stage == "stage2":
             item["fulltext_available"] = bool(meta.get("fulltext_available"))
+        if list_detail_on():
+            # 作者、类型是文献自己的题录；结论和时间是这位裁决员本人的（本模块的
+            # 队列行只按本人的会话取，筛选员的选择、理由、笔记、标签不在这里）。
+            item["authors"] = _text(meta.get("authors"))
+            item["item_type"] = _text(meta.get("item_type"))
+            if row["decision"]:
+                item["decision"] = str(row["decision"])
+                item["decided_at"] = row["decided_at"]
         order = meta.get("order")
         missing_order = not isinstance(order, int)
         decorated.append((missing_order, order if isinstance(order, int) else 0,
@@ -668,6 +693,22 @@ def _requeued_keys(keys: Iterable[str], rows: Mapping[str, sqlite3.Row],
             and votes_changed(_json_loads(row["votes_json"], []), live_votes.get(key, []))]
 
 
+def _lacks_list_detail(keys: Iterable[str], rows: Mapping[str, sqlite3.Row]) -> bool:
+    """开关打开后，队列里还有没存作者、类型的条目（开关打开之前或关着时写下的行）。
+
+    只用在已归档会话的冻结判断里：这样的会话不原样返回，照常再打开一次，把
+    这两列补上；裁决、状态和记录都不变，补过一次之后就又冻结了。
+    """
+    if not list_detail_on():
+        return False
+    for key in keys:
+        row = rows.get(key)
+        meta = _json_loads(row["metadata_json"], {}) if row is not None else {}
+        if row is not None and (not isinstance(meta, dict) or "authors" not in meta):
+            return True
+    return False
+
+
 def conflict_keys(db_files: Iterable[StrPath], stage: str) -> set[str]:
     """当前仍是冲突的条目（与 :func:`open_session` 同一加载器和合并器；只读）。"""
     stage_name = _stage(stage)
@@ -773,7 +814,8 @@ def open_session(
             # 已被别的裁决员生效的旧结论（清出队列）。
             taken_by_others = {key for key in stored if key in sealed and key not in keys}
             if (not set(keys) - set(own) and not taken_by_others
-                    and not _requeued_keys(keys, stored, live_votes, sealed)):
+                    and not _requeued_keys(keys, stored, live_votes, sealed)
+                    and not _lacks_list_detail(keys, stored)):
                 return _session_payload(conn, existing)
 
     metadata = _load_article_metadata(db_files, catalog_db, keys)
@@ -833,6 +875,10 @@ def open_session(
                     continue
                 meta = dict(metadata.get(key) or {})
                 meta["fulltext_available"] = key in fulltext
+                if list_detail_on():
+                    # 目录里找不到的文献也记下这两列（留空），归档后的会话才知道补过了。
+                    meta.setdefault("authors", "")
+                    meta.setdefault("item_type", "")
                 conn.execute(
                     "INSERT INTO arbitration_decision "
                     "(task_id,stage,arbitrator_id,zotero_key,metadata_json,votes_json) "
