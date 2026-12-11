@@ -146,3 +146,8 @@ DECISIONS_VERSION = _switch("DECISIONS_VERSION")
 #: 关掉：行里没有这两个键，一模一样的拒绝还是只有 detail 一句话，检查接口回
 #: 「不可用」（404）。
 ARBITRATION_MERGE_PAGE_DATA = _switch("ARBITRATION_MERGE_PAGE_DATA")
+#: 阅读工作区的列表里勾了多篇一起判定时，页面把判定按 50 条一组一次提交
+#: （POST /decisions/batch、POST /stage2/decisions/batch），不再一篇一个请求
+#: （custom_frontend.reading_workspace）。关掉：页面回到逐条发；两个批量接口本身照常能调。
+#: /api/runtime 的回答里报告这个开关（custom_backend.main.runtime）。
+DECISION_BATCH_SUBMIT = _switch("DECISION_BATCH_SUBMIT")

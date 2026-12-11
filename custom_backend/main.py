@@ -750,6 +750,7 @@ class TaskLockMiddleware:
 #: 照旧每个查询各开各的连接。
 _SHARED_CONNECTION_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
     (frozenset({"GET", "POST"}), re.compile(r"^/api/tasks/[^/]+/(stage2/)?decisions$")),
+    (frozenset({"POST"}), re.compile(r"^/api/tasks/[^/]+/(stage2/)?decisions/batch$")),
     (frozenset({"GET"}), re.compile(r"^/api/tasks/[^/]+/progress$")),
     (frozenset({"GET"}), re.compile(r"^/api/tasks/[^/]+/work-items/(screen|fulltext|coding)/[^/]+$")),
     (frozenset({"GET", "POST"}), re.compile(r"^/api/tasks/[^/]+/work-queue/(screen|fulltext|coding)(/(filter|skip))?$")),
@@ -1260,6 +1261,21 @@ class BatchDecisionPreviewIn(BaseModel):
     stage: Literal["screen", "fulltext"]
     keys: list[str] = Field(min_length=1, max_length=50)
     source_id: str | None = Field(default=None, max_length=128)
+
+
+#: 一次批量提交最多几条判定：和预览接口一次给的令牌一样多。超了由接口回 400（和一条判定
+#: 被拒时同一个形式），不是请求体形状不对的 422。
+_DECISION_BATCH_MAX_ITEMS = 50
+
+
+class DecisionBatchItemIn(BaseModel):
+    # The request id of this one decision: what the single routes read from X-Request-ID.
+    request_id: str = Field(min_length=1, max_length=128)
+    body: DecisionIn
+
+
+class DecisionBatchIn(BaseModel):
+    items: list[DecisionBatchItemIn] = Field(min_length=1)
 
 
 class TitleDuplicateDecisionIn(BaseModel):
@@ -2112,7 +2128,10 @@ def runtime() -> dict:
             "restart_supported": not _server_mode() and _desktop_restart_callback is not None,
             "instance_id": _desktop_instance_id,
             # The page reads this once when it enters the app (switch-then-save, skip without reload).
-            "decision_save_in_background": runtime_switches.DECISION_SAVE_IN_BACKGROUND}
+            "decision_save_in_background": runtime_switches.DECISION_SAVE_IN_BACKGROUND,
+            # The page reads this once as well: may it submit the decisions ticked in the list in
+            # batches of 50? The two batch routes work either way.
+            "decision_batch_submit": runtime_switches.DECISION_BATCH_SUBMIT}
 
 
 _desktop_restart_callback = None
@@ -6295,12 +6314,56 @@ def _decision_receipt(receipt: dict, member_headers: dict, info: tasks_mod.TaskI
     return _payload
 
 
+def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, user: dict, *, stage: str) -> dict:
+    """一次提交多条决定：每一条都走单条接口那一段（``_store_decision``），一条被拒不影响别的条。
+
+    请求本身不合法就整个拒、什么都不写：没登录、点名别人的筛选库（``require_user`` 对每条路由
+    一样地回 403）、不是这个任务的人（下面两行）、条数超限、重复的文献键、请求体形状不对（进不了
+    这个函数）。"""
+    keys = [item.body.zotero_key for item in body.items]
+    if len(keys) > _DECISION_BATCH_MAX_ITEMS:
+        raise _bad(f"一次最多提交 {_DECISION_BATCH_MAX_ITEMS} 条判定。", 400)
+    if len(set(keys)) != len(keys):
+        raise _bad("无效或重复的文献键。", 400)
+    info = _task_or_404(task_id)
+    _screening_gate(info, user)
+    results = []
+    stored = None
+    for item in body.items:
+        try:
+            receipt, _member_headers, info, db = _store_decision(
+                task_id, item.body, screener, item.request_id, user, stage=stage)
+        except HTTPException as exc:
+            # 和单条接口被拒时给的一样：状态码，加上那个回答（{"detail": ...}）。
+            results.append({"zotero_key": item.body.zotero_key, "request_id": item.request_id,
+                            "saved": False, "status": exc.status_code, "error": {"detail": exc.detail}})
+            continue
+        results.append({"zotero_key": item.body.zotero_key, "request_id": item.request_id,
+                        "saved": True, **receipt})
+        stored = (info, db)
+    info, db = stored or (info, _screener_db(info, screener or user["username"]))
+    # 进度整批只算一次：和最后一条存完之后单条接口回答里的进度相同。
+    _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=stage == "fulltext")
+    _payload = {"results": results, "progress": _progress}
+    if _arch_unknown:
+        _payload["archive_state_unknown"] = True
+    return _payload
+
+
 @app.post("/api/tasks/{task_id}/decisions")
 def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
                   x_request_id: str | None = Header(default=None, max_length=128),
                   user: dict = Depends(require_user)) -> dict:
     _receipt, member_headers, info, db = _store_decision(task_id, body, screener, x_request_id, user, stage="screen")
     return _decision_receipt(_receipt, member_headers, info, db, user)
+
+
+@app.post("/api/tasks/{task_id}/decisions/batch")
+def save_decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None = None,
+                        user: dict = Depends(require_user)) -> dict:
+    """Save up to 50 decisions of the initial screening in one request; each one takes the path of
+    POST /decisions, and one rejected item does not stop the others."""
+    return _decision_batch(task_id, body, screener, user, stage="screen")
 
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
@@ -6333,6 +6396,14 @@ def save_stage2_decision(task_id: str, body: DecisionIn, screener: str | None = 
                          user: dict = Depends(require_user)) -> dict:
     _receipt, member_headers, info, db = _store_decision(task_id, body, screener, x_request_id, user, stage="fulltext")
     return _decision_receipt(_receipt, member_headers, info, db, user, stage2=True)
+
+
+@app.post("/api/tasks/{task_id}/stage2/decisions/batch")
+def save_stage2_decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None = None,
+                               user: dict = Depends(require_user)) -> dict:
+    """Save up to 50 decisions of the full-text screening in one request; each one takes the path
+    of POST /stage2/decisions, and one rejected item does not stop the others."""
+    return _decision_batch(task_id, body, screener, user, stage="fulltext")
 
 
 @app.get("/api/tasks/{task_id}/stage2/queue")
