@@ -85,6 +85,7 @@ ARTICLE_DOMAIN_REMEMBERED = _switch("ARTICLE_DOMAIN_REMEMBERED")
 #: 裁决页的列表要用的数据：裁决会话的每一条带作者、类型，以及裁决员本人的结论和时间
 #: （coscreen.arbitration_session）；保存一条裁决时页面明说「只回这一条」就只回这一条和
 #: 汇总；「暂未生效」的补签报告按原因分组；筛选没全部暂停的拒绝说清还差哪些阶段、
-#: 谁能暂停（custom_backend.arbitration_session_api、custom_backend.main）。关掉：条目还是
-#: 原来那几个字段，保存照旧回整份会话，补签报告没有分组，拒绝还是原来那一句话。
+#: 谁能暂停；团队进度里带「暂未生效」的条数（custom_backend.arbitration_session_api、
+#: custom_backend.main、custom_backend.team_progress）。关掉：条目还是原来那几个字段，
+#: 保存照旧回整份会话，补签报告没有分组，拒绝还是原来那一句话，团队进度没有这个数。
 ARBITRATION_PAGE_LIST_DATA = _switch("ARBITRATION_PAGE_LIST_DATA")

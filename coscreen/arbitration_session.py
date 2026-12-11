@@ -564,7 +564,7 @@ def _reveal_payload(row: sqlite3.Row) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def session_progress(
-    store_path: StrPath, task_id: str,
+    store_path: StrPath, task_id: str, *, in_workflow: bool = False,
 ) -> dict[str, dict[str, dict]]:
     """按裁决员汇总各阶段会话进度（只读聚合，绝不建库建表）。
 
@@ -583,10 +583,18 @@ def session_progress(
     返回 ``{str(arbitrator_user_id): {"stage1": {...}, "stage2": {...}}}``，
     每个阶段为 ``{"completed": int, "total": int,
     "status": "open" | "completed" | None, "updated_at": str | None}``。
+
+    开关 ``ARBITRATION_PAGE_LIST_DATA`` 打开、调用方又说明这是团队任务
+    （``in_workflow``）时，每个阶段多一个 ``not_in_effect``：这位裁决员在
+    这一阶段已裁决、但团队流程里还没有同一结论的生效见证的条数（归没
+    归档都算；任务没登记团队流程时已裁决的都算）。个人任务没有这个键，
+    原有的数不变。
     """
     path = Path(store_path)
     if not path.is_file():
         return {}
+    not_in_effect: dict[tuple[str, str], int] = {}
+    counted = False
     try:
         with closing(_read_only_connection(path)) as conn:
             tables = conn.execute(
@@ -607,6 +615,10 @@ def session_progress(
                 " GROUP BY stage, arbitrator_id",
                 (task_id,),
             ).fetchall()
+            if in_workflow and list_detail_on():
+                counted = True
+                not_in_effect = _not_in_effect_on(
+                    conn, task_id, _team_instance_on(conn))
     except FileNotFoundError:
         return {}
     except (sqlite3.Error, OSError):
@@ -634,7 +646,54 @@ def session_progress(
                     "status": None,
                     "updated_at": None,
                 }
+    if counted:
+        for actor, stages in progress.items():
+            for stage_name, item in stages.items():
+                item["not_in_effect"] = not_in_effect.get((actor, stage_name), 0)
     return progress
+
+
+def _team_instance_on(conn: sqlite3.Connection) -> str:
+    """协作库里登记的团队流程实例；没登记（或表还没建）返回空串，不抛错。"""
+    try:
+        row = conn.execute(
+            "SELECT task_instance_id FROM main.team_task_protocol LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return ""
+    return str(row[0]) if row is not None else ""
+
+
+#: 已裁决、但团队流程里还没有「同一结论」的生效见证的条数（按阶段、裁决员）。
+#: 生效见证的口径与接口层读生效条目的口径相同：裁决类（adjudicated）的封存记录。
+_NOT_IN_EFFECT_SQL = (
+    "SELECT d.stage, d.arbitrator_id, COUNT(*) FROM arbitration_decision d "
+    "WHERE d.task_id=? AND d.decision IS NOT NULL AND NOT EXISTS ("
+    "SELECT 1 FROM main.team_terminal_seals s WHERE s.task_instance_id=? "
+    "AND s.stage=d.stage AND s.item_key=d.zotero_key "
+    "AND s.kind='adjudicated' AND s.final_decision=d.decision) "
+    "GROUP BY d.stage, d.arbitrator_id"
+)
+
+
+def _not_in_effect_on(conn: sqlite3.Connection, task: str,
+                      instance: str) -> dict[tuple[str, str], int]:
+    """每个裁决员每个阶段「已裁决但还没生效」的条数。
+
+    任务没登记团队流程、协作库里还没有生效见证表（或读不出来）时，已裁决的
+    都算还没生效。
+    """
+    rows = None
+    if instance:
+        try:
+            rows = conn.execute(_NOT_IN_EFFECT_SQL, (task, instance)).fetchall()
+        except sqlite3.Error:
+            rows = None
+    if rows is None:
+        rows = conn.execute(
+            "SELECT stage, arbitrator_id, COUNT(*) FROM arbitration_decision "
+            "WHERE task_id=? AND decision IS NOT NULL GROUP BY stage, arbitrator_id",
+            (task,)).fetchall()
+    return {(str(actor), str(stage)): int(count) for stage, actor, count in rows}
 
 
 # ---------------------------------------------------------------------------

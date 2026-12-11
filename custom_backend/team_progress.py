@@ -734,6 +734,7 @@ def list_team_progress(
     collaboration_store: str | Path | None = None,
     arbitration_user_ids: dict[str, str | int] | None = None,
     queue_domains: dict[str, dict] | None = None,
+    arbitration_in_workflow: bool = False,
 ) -> list[dict[str, object]]:
     """List counts and timestamps for caller-authorized task users.
 
@@ -763,6 +764,12 @@ def list_team_progress(
     counts and session status are ever returned (never queue items, votes, or
     screener names). ``collaboration_store=None`` (default) keeps rows exactly
     on the previous contract: no ``"arbitration"`` key at all.
+
+    ``arbitration_in_workflow`` (a team task whose arbitration takes effect in
+    the team workflow): with the list-data switch on, each arbitration stage
+    also carries ``"not_in_effect"`` — how many of the arbitrator's decisions
+    have no effective seal of the same conclusion in the workflow yet. Left
+    out (default) or switched off, the rows stay on the contract above.
     """
     task_dir = _safe_task_dir(task_id, data_dir)
     # T1-F/D1-72：属主库归档键整批读一次（属主行与成员行同口径排除——标记
@@ -796,8 +803,9 @@ def list_team_progress(
                     "pending title review keys unreadable: %s" % exc) from exc
     arbitration: dict[str, dict[str, dict]] = {}
     if collaboration_store is not None:
-        from coscreen.arbitration_session import session_progress
-        arbitration = session_progress(collaboration_store, task_id)
+        from coscreen import arbitration_session as session
+        arbitration = session.session_progress(collaboration_store, task_id,
+                                               in_workflow=arbitration_in_workflow)
     # 团队任务队列口径：全队工作域已由调用方取得时，各成员按其当前工作角色在
     # 工作域上计数。角色名册不可读 → 整批回落到按成员库计数的既有读数。
     # 名册从调用方给的协作库读；没给（只读总览不附带仲裁汇总）则读任务目录
@@ -827,6 +835,11 @@ def list_team_progress(
             if actor_id is not None:
                 member_arbitration = arbitration.get(
                     str(actor_id), member_arbitration)
+            if (member_arbitration is not None and arbitration_in_workflow
+                    and session.list_detail_on()):
+                # An arbitrator without a session yet gets the count on the zero object too.
+                for stage in member_arbitration.values():
+                    stage.setdefault("not_in_effect", 0)
         slug = tasks.slugify_screener(username)
         path = task_dir / f"{slug}.db"
         try:

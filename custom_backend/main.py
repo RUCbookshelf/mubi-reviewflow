@@ -4443,7 +4443,7 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
         members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
                                      owner_db=_coding_owner_db(info),
                                      collaboration_store=store,
-                                     arbitration_user_ids=user_ids,
+                                     arbitration_user_ids=user_ids, arbitration_in_workflow=team,
                                      queue_domains=_queue_domains)
     except (_corrections.ArchiveUnavailable,
             collaboration_mod.OwnerUnavailableError) as exc:
