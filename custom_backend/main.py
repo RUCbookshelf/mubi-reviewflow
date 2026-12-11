@@ -10841,10 +10841,10 @@ from custom_backend.appraisal_api import register_appraisal_routes
 register_appraisal_routes(app, require_user, _task_or_404, _task_visible_to,
                            _screener_db, team_role_gate=_appraisal_team_role_gate)
 
-# 文献标签：标签组和标签的定义，放在任务属主的文献库（{slug}.db 的新表，可加、幂等、
-# 旧版忽略）；建组、改组走和「存为常用理由」同一道门。
+# 文献标签：标签组和每条文献本人的标签。定义放任务属主的文献库、标记放本人的文献库
+# （{slug}.db 的新表，可加、幂等、旧版忽略）；写入走和保存决定同一道门。
 from custom_backend.article_tags_api import register_article_tag_routes
-register_article_tag_routes(app, require_user, _task_or_404)
+register_article_tag_routes(app, require_user, _task_or_404, trace_context=_trace_context)
 
 # C2 每日打卡与提醒（2.1.5 Wave C）：目标/连击纯计算（decisions 时间戳现算）、
 # ICS 只读订阅（认证外、令牌即能力、摘要只含数字）、通知通道抽象（默认关、

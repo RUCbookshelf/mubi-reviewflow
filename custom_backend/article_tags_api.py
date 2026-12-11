@@ -185,10 +185,13 @@ def register_article_tag_routes(
     require_user: Callable[..., dict],
     task_or_404: Callable[[str], Any],
     workflow_runtime: Any = None,
+    trace_context: Callable[..., Any] | None = None,
 ) -> None:
     """在 ``app`` 上注册文献标签的接口（``main.py`` 注册区一行调用）。
 
     ``workflow_runtime`` 不传时从 ``app.state.review_workflow`` 取（和评价接口一样）。
+    ``trace_context`` 是宿主的轨迹上下文构造器（``(info, user) -> TraceContext | None``）；
+    不传时在这里就地构造。
     """
     from coscreen import review_workflow as store
 
@@ -243,6 +246,14 @@ def register_article_tag_routes(
             return []
         with closing(store.connect(path, read_only=True)) as conn:
             return _definitions_on(conn)
+
+    def _trace(info, user: dict):
+        if trace_context is not None:
+            return trace_context(info, user)
+        from coscreen.research_trace import TraceContext
+
+        return TraceContext(task_id=info.task_id, actor_id=user["user_id"], source="manual",
+                            request_id=str(uuid.uuid4()))
 
     @contextmanager
     def _manage(task_id: str, user: dict):
@@ -748,7 +759,12 @@ def register_article_tag_routes(
                                                            for tag_id in members[:2])},
                                  message="单选的标签组一次只能打一个标签。")
                 prepare_article_tag_storage(ctx.actor_db)
+                trace = _trace(ctx.info, user)
                 with closing(store.connect(ctx.actor_db)) as conn, conn:
+                    if trace is not None:
+                        from coscreen.research_trace import begin_capture_transaction
+
+                        begin_capture_transaction(conn, trace, stage)
                     current = [row[0] for row in conn.execute(
                         "SELECT tag_id FROM article_tag_marks WHERE zotero_key=? ORDER BY rowid",
                         (key,))]
@@ -777,12 +793,22 @@ def register_article_tag_routes(
                         conn.execute(
                             "DELETE FROM article_tag_marks WHERE zotero_key=? AND tag_id=?",
                             (key, tag_id))
+                        if trace is not None:
+                            from coscreen.research_trace import capture_event
+
+                            capture_event(conn, trace, stage=stage, action="article_tag_removed",
+                                          subject_id=key, before=described, after=None)
                         changes.append({**described, "action": "removed",
                                         "automatic": tag_id not in remove_set})
                     for tag_id in added:
                         described = describe(tag_id)
                         conn.execute("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
                                      (key, tag_id, now, now))
+                        if trace is not None:
+                            from coscreen.research_trace import capture_event
+
+                            capture_event(conn, trace, stage=stage, action="article_tag_added",
+                                          subject_id=key, before=None, after=described)
                         changes.append({**described, "action": "added", "automatic": False})
             except (sqlite3.Error, OSError) as exc:
                 raise _storage_error(exc)
