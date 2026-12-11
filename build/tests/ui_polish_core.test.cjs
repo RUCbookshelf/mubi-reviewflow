@@ -20,7 +20,7 @@ test('owner role is rendered from the saved assignment when the screening roster
   let role = 'coder';
   const context = {runtimeMode:'server', S:{task:{task_id:'task'}}, teamVersion:0, teamMutationTaskId:null,
     document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
-    $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {}),
+    $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {replaceChildren(){}, append(){}}),
     api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},
     renderTeamRepair:() => {}, teamMemberRow:(_taskId, member) => member.roles[0]};
   vm.runInNewContext(between('async function refreshTeam()', 'async function removeTeamMember'),context);

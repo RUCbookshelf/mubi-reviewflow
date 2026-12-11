@@ -17,7 +17,9 @@ function element(tag, attrs = {}, ...children) {
 test('team roster shows selection needed for conflicting and stale roles', async () => {
   const list = element('list');
   const panel = {dataset: {}, querySelector: () => null};
-  const nodes = {'#teamPanel': panel, '#teamList': list, '#teamInvite': {}, '#teamMessage': {}, '#teamRepair': {}};
+  /* The row of the settled rule is part of the panel now; it is cleared on every refresh. */
+  const nodes = {'#teamPanel': panel, '#teamList': list, '#teamInvite': {}, '#teamMessage': {}, '#teamRepair': {},
+    '#teamSettledRule': {replaceChildren() {}, append() {}, hidden: false}};
   const members = [2, 3, 4].map(user_id => ({user_id, username: `member${user_id}`}));
   const data = {owner_user_id: 1, can_manage: false, members,
     active_screeners: [{user_id: 2, role: null, config: 'conflict'},
