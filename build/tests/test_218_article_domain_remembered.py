@@ -295,17 +295,23 @@ class RememberedCatalogTests(unittest.TestCase):
         self.assertTrue(all(status in (400, 409, 422) for status, _text in refused), refused)
 
     @needs_new_way
-    def test_a_member_opening_the_article_list_does_not_read_the_owner_catalogue_again(self):
-        """成员看「全部文献」时，服务器把属主的文献目录同步进他的库：只动了成员的库，属主的没变。"""
+    def test_a_member_opening_the_article_list_keeps_the_remembered_owner_catalogue(self):
+        """成员看「全部文献」时，服务器把属主的文献目录同步进他的库：只动了成员的库，属主的没变。
+        记住的属主目录因此不作废：之后的读取用的还是原来那一份（不是丢掉重读、重建出来的）。
+        全队工作范围看的是各成员的库，这一次写入之后照设计整个重算一次，不在这里断言。"""
         member, base = self.team.member, self.team.base
+        catalogue = self.article_catalog
+        key = catalogue._library_key(self.team.library)
         with self.remembered(True):
-            self.answers(member, base)
-            with self.counting() as counted:
-                for _ in range(3):
-                    listed = self.client.get(f"{base}/articles", headers=member.headers)
-                    self.assertEqual(listed.status_code, 200, listed.text[:300])
-                self.answers(member, base)
-            self.assertEqual(counted, NOTHING_READ)
+            before = self.answers(member, base)
+            remembered = catalogue._DOMAINS.get(key)
+            self.assertIsNotNone(remembered, "成员读过任务之后，属主的文献目录应该记住了")
+            for _ in range(3):
+                listed = self.client.get(f"{base}/articles", headers=member.headers)
+                self.assertEqual(listed.status_code, 200, listed.text[:300])
+            after = self.answers(member, base)
+            self.assertIs(catalogue._DOMAINS.get(key), remembered)
+        self.assertEqual(after, before)
         self.assertTrue(json.loads(listed.text)["articles"])
 
     @needs_new_way

@@ -234,8 +234,9 @@ class WriteLogTests(unittest.TestCase):
             task_writes.release(token)
             task_writes.end(span)
         self.assertEqual(self.state().done, 2)
+        # 「说不清改了什么」的那一次照常记下：和别的不是保存单个条目的写入一样，change 是 None。
         self.assertEqual([item.change for item in self.state().finished],
-                         [("", ""), ("screen", "K1")])
+                         [None, ("screen", "K1")])
         span = task_writes.begin()
         task_writes.outside(span)
         task_writes.end(span)
