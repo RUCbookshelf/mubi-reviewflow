@@ -111,6 +111,37 @@ def has_import(
         ).fetchone() is not None
 
 
+#: 导入比到一半目录变了、按最新的库重算过：导入历史那一行和导入报告里都带上这个。
+MATCHED_AGAIN = {"again": 1, "reason": "catalogue_changed"}
+
+
+def task_history_path(task_dir: str | Path) -> Path:
+    """一个任务的导入历史库（和 ``custom_backend.main._import_history_db`` 是同一个文件）。"""
+    return Path(task_dir) / "import_history.sqlite3"
+
+
+def settle_unfinished_import(path: str | Path, import_id: str, note: dict) -> bool:
+    """一次导入没有做完：它的那一行要是还写着「准备中」，照实改成没做完（并进 ``note``）。
+
+    没做完的两种：服务器中途重启；重算的那一遍还没碰到导入历史就停了。已经落定的行
+    （做完了、失败了、或者已经这样写过一次）不动——同一行只落定一次。返回改没改。
+    """
+    if not Path(path).is_file():
+        return False
+    with closing(_connect(path)) as conn, conn:
+        row = conn.execute(
+            "SELECT stats_json FROM imports WHERE import_id=?", (import_id,)).fetchone()
+        if row is None:
+            return False
+        stats = _decode_stats(row[0])
+        if stats.get("status") != "preparing":
+            return False
+        stats.update(note)
+        conn.execute("UPDATE imports SET stats_json=? WHERE import_id=?",
+                     (json.dumps(stats, ensure_ascii=False, allow_nan=False), import_id))
+        return True
+
+
 def _prune_imports(conn: sqlite3.Connection, task_id: str, screener: str) -> int:
     """按保留策略裁剪该作用域最旧的导入行（级联删除原件），返回删除条数。
 
