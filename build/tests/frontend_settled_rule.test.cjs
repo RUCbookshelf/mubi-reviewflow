@@ -23,7 +23,7 @@ const RULES = [
   {value: 'adjudicated_only', name: '只认裁决过的',
     note: '只有裁决过的才算定下来，成员一致过的文献新成员还得再筛'}];
 const STRICTER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩不够数的文献会回到还没投过票的人的待筛里；投过的人不用重投。';
-const LOOSER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩算数的文献，还没投过票的人就不用再筛了。';
+const LOOSER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完马上生效：按新规矩算数的文献（原来不算数的旧记录也算），还没投过票的人就不用再筛了，投过的人不用重投；缺的凭据现在补上。个别文献要是有几份同样算数的记录互相矛盾，会变成既不算完成、也不能操作。';
 const SENT = {url: '/api/tasks/task-9/collaboration/settled-rule'};
 
 /* Stands in for the page's own element helper: what the attributes say is what
@@ -342,7 +342,7 @@ const refreshPolicySource = controls.slice(policyStart,
   controls.indexOf('  function pollNotice(', policyStart));
 
 function openScreeningPage() {
-  const reloads = [], settingsReads = [];
+  const reloads = [], settingsReads = [], toasts = [];
   const stage = {mode: 'all', source_ids: []};
   const answer = version => ({version, stages: {screen: {...stage}, fulltext: {...stage}}, submission_evidence: {}});
   let reply = answer(1);
@@ -352,7 +352,9 @@ function openScreeningPage() {
     settings: null, draft: null, pendingStages: new Set(), pendingPolicyReview: false, pendingPolicyRefresh: false,
     queues: {}, items: {}, stages: ['screen', 'fulltext'], loadBinaryReset() {}, policyEditor() {},
     renderCurrentTask() {}, retainDraft() {}, pendingWork: () => false, policyDraftDirty: () => false,
-    T: text => text, $: () => null, loadReasons: async () => {},
+    T: text => text, loadReasons: async () => {},
+    /* What the page holds for an element it asks for (the settings notice, the recovery box). */
+    $: () => ({textContent: '', hidden: true, disabled: false}),
     policySignature: current => JSON.stringify(current.stages),
     stageSignature: (current, name) => JSON.stringify(current.stages[name]),
     scope: () => 'task-9|1', taskApi: () => '/api/tasks/task-9',
@@ -361,10 +363,11 @@ function openScreeningPage() {
       settingsReads.push(url);
       return Promise.resolve(reply);
     },
-    automaticReload: async (stage, options) => { reloads.push([stage, options.scope]); }};
+    automaticReload: async (stage, options) => { reloads.push([stage, options.scope]); },
+    toast: (text, kind) => { toasts.push([text, kind]); }};
   vm.createContext(page);
   vm.runInContext(refreshPolicySource, page);
-  return {page, S, reloads, settingsReads, answerWith: version => { reply = answer(version); }};
+  return {page, S, W, reloads, settingsReads, toasts, answerWith: version => { reply = answer(version); }};
 }
 
 test('an open screening page fetches its queue again when the settled rule changes, though the stage settings did not', async () => {
@@ -395,4 +398,21 @@ test('a settled rule change reloads the full-text queue too when that is the ope
   await f.page.refreshPolicy('poll');
   await f.page.refreshPolicy('settled-rule.changed');
   assert.deepEqual(f.reloads, [['fulltext', 'task-9|1']]);
+});
+
+test('with unsaved work on the page the person is told that the rule changed', async () => {
+  const f = openScreeningPage();
+  f.W.anyDirty = () => true; // the page holds a decision that was not saved yet
+  await f.page.refreshPolicy('poll');
+  await f.page.refreshPolicy('settled-rule.changed');
+  assert.deepEqual(f.toasts, [
+    ['Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.', 'info']]);
+});
+
+test('a page without unsaved work is not told anything when the rule changes', async () => {
+  const f = openScreeningPage();
+  await f.page.refreshPolicy('poll');
+  await f.page.refreshPolicy('settled-rule.changed');
+  assert.deepEqual(f.toasts, []);
+  assert.deepEqual(f.reloads, [['screen', 'task-9|1']]);
 });
