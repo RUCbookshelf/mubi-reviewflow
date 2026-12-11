@@ -509,9 +509,13 @@
   function renderLibrary(s) {
     panel.replaceChildren();
     if (!s.listing.can_manage) panel.append(hint('search_strategy.readonly'));
-    const actions = row(button('search_strategy.appendix_text', () => download('text')),
-      button('search_strategy.appendix_csv', () => download('csv')),
+    const finalStrategies = s.listing.strategies.some(strategy => strategy.status === 'final');
+    // el() sets attributes verbatim: a present `disabled: false` would still disable.
+    const gate = attribute => (finalStrategies ? {} : attribute);
+    const actions = row(button('search_strategy.appendix_text', () => download('text'), gate({ disabled: true })),
+      button('search_strategy.appendix_csv', () => download('csv'), gate({ disabled: true })),
       button('search_strategy.prisma', prefill));
+    if (!finalStrategies) actions.append(hint('search_strategy.no_final_strategies'));
     if (s.listing.can_manage) actions.prepend(button('search_strategy.create', () => editDraft(s)));
     panel.append(actions);
     for (const strategy of s.listing.strategies) {
@@ -575,10 +579,18 @@
   }
 
   function download(format) {
-    return run(s => ask(s, '/appendix?format=' + format, undefined, undefined, { blob: true }), (s, blob) => {
-      const url = URL.createObjectURL(blob);
-      const link = el('a', { href: url, download: 'search-strategy-' + s.taskId + (format === 'text' ? '.txt' : '.csv') });
+    return run(s => ask(s, '/appendix?format=' + format, undefined, undefined, { response: true }), async (s, response) => {
+      // Name and format come from the server's answer; the appendix name is its own.
+      const header = response.headers.get('Content-Disposition') || '';
+      const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+      const ascii = /filename="?([^";]+)"?/i.exec(header)?.[1];
+      let name = ascii || 'search-strategy-appendix.' + (format === 'csv' ? 'csv' : 'txt');
+      if (utf8) { try { name = decodeURIComponent(utf8); } catch (_) { /* keep the ASCII fallback. */ } }
+      const url = URL.createObjectURL(await response.blob());
+      const link = el('a', { href: url, download: name });
+      document.body.append(link);
       link.click();
+      link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
   }
