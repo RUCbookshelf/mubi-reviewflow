@@ -436,6 +436,11 @@ class SourceReregisterTests(unittest.TestCase):
         self.assertTrue(body["changed"])
         self.assertFalse(body["idempotent"])
         self.assertEqual(body["status"], "consistent")
+        # 返回里说「现在的状态」的那一段，和看清点对得上：现在的文件读得出来、编号就是登记的那个。
+        source = body["source"]
+        self.assertEqual((source["status"], source["file_readable"]), ("consistent", True), source)
+        self.assertEqual(source["current_library_id"], view["current_library_id"], source)
+        self.assertEqual(source["clashing_item_keys"], [], source)
         result = body["receipt"]["result"]
         self.assertEqual(result["operation"], OPERATION)
         self.assertEqual(result["target_user_id"], self.owner.user_id)
@@ -462,6 +467,9 @@ class SourceReregisterTests(unittest.TestCase):
         self.assertEqual(old["archive_watermark"], facts.sha256(evidence))
         self.assertEqual(new["source_library_id"], view["current_library_id"])
         self.assertNotEqual(new["registration_id"], old["registration_id"])
+        self.assertEqual((source["registered_library_id"], source["registered_generation"],
+                          source["registered_registration_id"]),
+                         (new["source_library_id"], 2, new["registration_id"]), source)
         stored = self.receipts(task_id, OPERATION)
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0]["result"]["previous_library_id"],
@@ -493,6 +501,7 @@ class SourceReregisterTests(unittest.TestCase):
         self.assertFalse(again.json()["changed"])
         self.assertTrue(again.json()["idempotent"])
         self.assertEqual(again.json()["status"], "consistent")
+        self.assertEqual(again.json()["source"], source)
         self.assertIsNone(again.json()["receipt"])
         self.assertEqual(self.registrations(task_id, self.owner), rows)
         self.assertEqual(len(self.receipts(task_id, OPERATION)), 1)
@@ -647,9 +656,13 @@ class SourceReregisterTests(unittest.TestCase):
         install_library(member_db, original)
         view = self.stocktake(self.owner, task_id, self.b).json()
         self.assertEqual(view["status"], "consistent")
+        # 「对上了」的时候也说清楚：文件读得出来，编号就是登记的那个。
+        self.assertEqual((view["file_readable"], view["current_library_id"]),
+                         (True, registered[0]["source_library_id"]), view)
         again = self.confirm(self.owner, task_id, self.b)
         self.assertEqual(again.status_code, 200, again.text[:300])
         self.assertFalse(again.json()["changed"])
+        self.assertEqual(again.json()["source"], view)
         self.assertEqual(self.registrations(task_id, self.b), registered)
         self.assertEqual(self.vote(self.b, task_id, keys[2]).status_code, 200)
 
@@ -706,6 +719,167 @@ class SourceReregisterTests(unittest.TestCase):
         self.assertFalse(items[keys[0]]["completed"], items[keys[0]])
         self.assertTrue(items[keys[0]]["writable"], items[keys[0]])
         self.assertEqual(self.vote(self.owner, task_id, keys[0]).status_code, 200)
+
+    @unittest.skipUnless(NEW_WAY, "完成记录找得到这个开关关着：不写完成记录")
+    def test_a_clash_check_that_cannot_be_done_refuses_both_steps_and_changes_nothing(self):
+        """查不出「有没有矛盾的记录」：两步都拒绝（可重试），什么都不改。
+
+        这份文件其实和公共柜里的记录对不上（队形和上一条一样）。检查的三个地方各让它
+        做不成一次：这间库的记录读不出来、读取计划建不起来、读取计划回来说有一间库没能
+        看到。任何一处做不成都不能当成「没有矛盾」放过去——放过去的后果是把一间有矛盾的
+        库登记进去，之后全员「记录打架」，产品里没有恢复入口。
+        """
+        task_id = self.team_of_two("clash-unchecked")
+        keys = self.first_keys(task_id, 6)
+        by_owner = keys[:3]
+        self.settle(task_id, by_owner, (self.b, self.owner))
+        owner_db, member_db = (self.library_of(task_id, self.owner),
+                               self.library_of(task_id, self.b))
+        original = library_snapshot(owner_db)
+        self.replace_library(task_id, self.owner, library_snapshot(member_db))
+        self.assertEqual(self.confirm(self.owner, task_id, self.owner).status_code, 200)
+        self.assertEqual(self.set_business_role(task_id, self.b, "coder").status_code, 200)
+        install_library(owner_db, original)
+        registered = self.registrations(task_id, self.owner)
+        receipts = len(self.receipts(task_id, OPERATION))
+        collab_seals = self.seals_in(self.collab(task_id), task_id)
+
+        def unchecked_plan(*_args, **options):
+            """一份「有一间库没能看到」的读取计划：哪条文献都没有凭据，原因写明。"""
+            return SimpleNamespace(
+                witnesses={},
+                issues={(stage, key): team_keyed_inputs._key_issue(  # noqa: SLF001 - 测试里拼一个
+                    stage, key, "holder_unreadable", "actor", True)
+                    for key in options["item_keys"] for stage in ("stage1", "stage2")})
+
+        broken = {
+            "library records unreadable": mock.patch.object(
+                reregister, "list_seals_on",
+                side_effect=sqlite3.OperationalError("database is locked")),
+            "read plan cannot be built": mock.patch.object(
+                team_keyed_inputs, "build_keyed_read_plan",
+                side_effect=team_keyed_inputs.KeyedPlanUnavailableError("registry_unavailable")),
+            "a library could not be looked at": mock.patch.object(
+                team_keyed_inputs, "build_keyed_read_plan", side_effect=unchecked_plan),
+        }
+        for label, patcher in broken.items():
+            with self.subTest(label), patcher:
+                for step in (self.stocktake, self.confirm):
+                    response = step(self.owner, task_id, self.owner)
+                    self.assertEqual(response.status_code, 503, (label, response.text[:400]))
+                    detail = response.json()["detail"]
+                    self.assertEqual(detail["error_code"], "source_clash_check_unavailable",
+                                     (label, detail))
+                    self.assertEqual(detail["message_key"],
+                                     "team.repair.source_clash_check_unavailable", (label, detail))
+                    self.assertEqual(detail["message"], reregister.SAY_CLASH_CHECK, (label, detail))
+                    self.assertTrue(detail["retryable"], (label, detail))
+            # 什么都不改：登记、回执、公共柜里的记录、这个人的库文件都和拒绝之前一样。
+            self.assertEqual(self.registrations(task_id, self.owner), registered, label)
+            self.assertEqual(len(self.receipts(task_id, OPERATION)), receipts, label)
+            self.assertEqual(self.seals_in(self.collab(task_id), task_id), collab_seals, label)
+            self.assertEqual(library_snapshot(owner_db), original, label)
+
+        # 检查恢复以后看得出真相：这份文件确实和公共柜里的对不上，照旧拒绝，团队还是停着。
+        view = self.stocktake(self.owner, task_id, self.owner).json()
+        self.assertEqual((view["status"], view["clashing_item_keys"]),
+                         ("blocked", sorted(by_owner)), view)
+        refused = self.confirm(self.owner, task_id, self.owner)
+        self.assertEqual((refused.status_code, self.code_of(refused)),
+                         (409, "source_reregister_clash"), refused.text[:300])
+        self.assertEqual(self.registrations(task_id, self.owner), registered)
+        self.assert_blocked(task_id, keys[3], roster_refused=False)
+
+    @unittest.skipUnless(NEW_WAY, "完成记录找得到这个开关关着：不写完成记录")
+    def test_the_strict_clash_check_judges_like_the_existing_one(self):
+        """严格版和名单管理用的那个判断，查得出来的时候结论一样；差别只在查不出来的时候。"""
+        task_id = self.team_of_two("clash-parity")
+        keys = self.first_keys(task_id, 6)
+        by_owner = keys[:3]
+        self.settle(task_id, by_owner, (self.b, self.owner))
+        owner_db, member_db = (self.library_of(task_id, self.owner),
+                               self.library_of(task_id, self.b))
+        original, replaced = library_snapshot(owner_db), library_snapshot(member_db)
+        # 第三间合法的库：负责人在另一个任务里的库，这个任务里一份记录都没有。
+        other_task = self.new_task("clash-parity-other")
+        self.queue(self.owner, other_task)
+        third = library_snapshot(self.library_of(other_task, self.owner))
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        collab = self.collab(task_id)
+        with read_only(collab) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            instance = registry.read_protocol_for_task_on(conn, task_id=task_id)["task_instance_id"]
+
+        def both(content: bytes):
+            install_library(owner_db, content)
+            strict = reregister._clashing_keys_or_refuse(  # noqa: SLF001 - 两个判断并排比
+                info, collab, instance=instance, path=owner_db)
+            existing = lifecycle._clashing_keys_outside_the_window(  # noqa: SLF001
+                info, collab, instance=instance, path=owner_db)
+            return strict, existing
+
+        # 没有记录的库；换进来的成员那间（和公共柜里的记录是同一份）；都算没有矛盾。
+        self.assertEqual(both(third), ([], []))
+        self.assertEqual(both(replaced), ([], []))
+        self.assertEqual(self.confirm(self.owner, task_id, self.owner).status_code, 200)
+        self.assertEqual(self.set_business_role(task_id, self.b, "coder").status_code, 200)
+        # 负责人原来的那份文件放回来：里面的记录和公共柜里的对不上，两个判断都看得出。
+        self.assertEqual(both(original), (sorted(by_owner), sorted(by_owner)))
+
+    @unittest.skipUnless(NEW_WAY, "完成记录找得到这个开关关着：负责人的库不登记、不核对")
+    def test_a_failed_final_stocktake_after_the_commit_still_reports_the_success(self):
+        """提交以后那次收尾清点读不出来：确认已经办成，不能报成失败。"""
+        task_id = self.team_of_two("final-unreadable")
+        keys = self.first_keys(task_id, 4)
+        self.settle(task_id, keys[:1], (self.b, self.owner))
+        owner_db, member_db = (self.library_of(task_id, self.owner),
+                               self.library_of(task_id, self.b))
+        self.replace_library(task_id, self.owner, library_snapshot(member_db))
+        stock = self.stocktake(self.owner, task_id, self.owner).json()
+        self.assertEqual(stock["status"], "ready", stock)
+        real_stocktake = reregister._stocktake
+        calls = []
+
+        def stocktake_then_fail(runtime, info, target_user_id):
+            # 确认这一步里提交以前的那次清点照常；提交以后那一次读不出来。
+            calls.append(1)
+            if len(calls) == 1:
+                return real_stocktake(runtime, info, target_user_id)
+            raise sqlite3.OperationalError("database is locked")
+
+        with mock.patch.object(reregister, "_stocktake", side_effect=stocktake_then_fail):
+            done = self.confirm(self.owner, task_id, self.owner)
+        self.assertEqual(done.status_code, 200, done.text[:600])
+        self.assertEqual(len(calls), 2)
+        body = done.json()
+        self.assertEqual((body["changed"], body["idempotent"], body["status"]),
+                         (True, False, "consistent"), body)
+        rows = self.registrations(task_id, self.owner)
+        self.assertEqual([(r["status"], r["generation"]) for r in rows],
+                         [("retired", 1), ("active", 2)])
+        new = rows[1]
+        self.assertEqual(body["receipt"]["result"]["current_library_id"], stock["current_library_id"])
+        self.assertEqual(body["receipt"]["result"]["registration_id"], new["registration_id"])
+        # 返回里说「现在的状态」的那一段，和真正登记进去的一致。
+        source = body["source"]
+        self.assertEqual((source["registered_library_id"], source["registered_generation"],
+                          source["registered_registration_id"]),
+                         (new["source_library_id"], 2, new["registration_id"]), source)
+        self.assertEqual((source["current_library_id"], source["file_readable"]),
+                         (new["source_library_id"], True), source)
+        self.assertEqual(len(self.receipts(task_id, OPERATION)), 1)
+        # 读得出来以后：确实对上了；再点一次回当前状态，不重复退场。
+        view = self.stocktake(self.owner, task_id, self.owner).json()
+        self.assertEqual((view["status"], view["registered_registration_id"]),
+                         ("consistent", new["registration_id"]), view)
+        again = self.confirm(self.owner, task_id, self.owner)
+        self.assertEqual((again.status_code, again.json()["changed"]), (200, False), again.text[:300])
+        self.assertEqual(self.registrations(task_id, self.owner), rows)
+        self.assertEqual(len(self.receipts(task_id, OPERATION)), 1)
+        self.assertEqual(self.set_business_role(task_id, self.b, "coder").status_code, 200)
+        for who in (self.owner, self.b):
+            self.assertEqual(self.vote(who, task_id, keys[1]).status_code, 200, who.username)
 
     def test_desktop_mode_and_personal_tasks_answer_as_the_other_team_entries_do(self):
         task_id = self.team_of_two("modes")

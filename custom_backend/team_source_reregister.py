@@ -17,6 +17,9 @@
 确认这一步的边界：
 
 - 现在的文件里有矛盾的完成记录：不自动挑，拒绝并回清点结果，什么都不改。
+- 「有没有矛盾的记录」查不出来（这间库的记录读不出来、读取计划建不起来、读取计划回来说
+  有一间库没能看到）：两步都拒绝、回可重试的 503，什么都不改。宁可让负责人待会儿再来，
+  也不把一间其实有矛盾的库登记进去。
 - 现在的文件不在了或者读不出来：拒绝，附仓库里现成的那类恢复提示——不是这个出口管的情况。
 - 重复点是安全的：已经重新登记过再点一次，回当前的状态，不再退场一次。
 - 原来那个库文件已经不在了，它里面的记录没法枚举。退场证据如实记成「零证据、没法核对」，
@@ -33,11 +36,13 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Mapping
 
 from coscreen import task_collaboration as collaboration_mod
 from coscreen import team_terminal_registry as registry
 from coscreen.team_flow_receipts import append_receipt_on
+from coscreen.team_terminal_facts import TerminalFactsUnavailable, list_seals_on
 from coscreen.team_terminal_facts import sha256 as seal_sha256
 from fastapi import Depends, HTTPException
 
@@ -80,6 +85,15 @@ SAY_UNSUPPORTED = ("This library cannot be verified for another reason; "
 SAY_CHANGED = "The library file changed again. Look at the stocktake once more."
 SAY_REGISTRY = "The list of record sources cannot be read right now. Try again later."
 SAY_NOT_OWNER = "Only the task owner can re-register a library."
+#: 「这间库里有没有矛盾的记录」查不出来的时候，拒绝用的那一句。
+SAY_CLASH_CHECK = ("The completion records of this library could not be checked right now. "
+                   "Try again later.")
+#: 查不出矛盾的记录时回的错误码（可重试，和清单读不出来同一类）。
+CLASH_CHECK_CODE = "source_clash_check_unavailable"
+#: 读取计划里表示「有一间库没能看到」的原因。这样的文献查不全，不能当作没有矛盾。
+_UNCHECKED_PLAN_REASONS = frozenset({"holder_unreadable", "discovery_incomplete"})
+#: 这几种拒绝是「这会儿做不了、待会儿再来」：回 503、可重试。
+_RETRYABLE_CODES = frozenset({"source_registry_unavailable", CLASH_CHECK_CODE})
 
 _REGISTRY_ERRORS = (
     sqlite3.Error, OSError, registry.TerminalRegistryStateError,
@@ -150,6 +164,93 @@ def _username(runtime: object, user_id: int) -> str:
     return lifecycle._accounts_username_for(runtime, user_id) or ""  # noqa: SLF001 - 同包的只读点查
 
 
+def _settled_seals_or_refuse(path: Path, instance: str) -> list[dict]:
+    """``path`` 这间库里算数的完成记录；读不出来就拒绝，不当作「没有记录」。
+
+    这间库没装完成记录的表（还没写过记录的库就是这样）：没有记录，照常往下走。
+    """
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            return [record for record in list_seals_on(reader, task_instance_id=instance)
+                    if lifecycle.seal_settles(record)]
+    except TerminalFactsUnavailable as exc:
+        if exc.reason == "not_prepared":
+            return []
+        raise SourceReregisterError(CLASH_CHECK_CODE, SAY_CLASH_CHECK) from exc
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise SourceReregisterError(CLASH_CHECK_CODE, SAY_CLASH_CHECK) from exc
+
+
+def _clashing_keys_or_refuse(info: object, collab_path: Path, *, instance: str,
+                             path: Path) -> list[str]:
+    """这间库里的完成记录，哪些和已经看得见的对不上；查不出来就拒绝。
+
+    判断的办法和名单管理用的那个一样（:func:`lifecycle._clashing_keys`）：同一条文献、
+    同一阶段，公共柜里或来源清单上各间个人库里已经有一份不是同一个编号的记录，就是
+    对不上。不一样的地方在这里。那边查不出来当作「没有对不上的」，因为登记成员库
+    不能因为这一步失败而卡住；这边是负责人亲手确认的一步，把一间其实有矛盾的库
+    登记进去，之后全员「记录打架」、产品里没有恢复入口。所以三处「查不出来」一律
+    拒绝、什么都不改：这间库的记录读不出来、读取计划建不起来、读取计划回来说有一间
+    库没能看到。被换掉的这间库自己的登记核对不过，是这里本来就有的事，不算。
+    """
+    seals = _settled_seals_or_refuse(path, instance)
+    if not seals:
+        return []
+    from custom_backend.team_keyed_inputs import build_keyed_read_plan
+
+    task_id = getattr(info, "task_id", "")
+    try:
+        with closing(_reader(collab_path)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            plan = build_keyed_read_plan(
+                SimpleNamespace(info=info), collab_conn=reader,
+                operation=lifecycle._BOTH_STAGES_OPERATION,  # noqa: SLF001 - 初筛、复筛一起查
+                item_keys=sorted({str(record["payload"]["item_key"]) for record in seals}))
+    except Exception as exc:  # noqa: BLE001 - 查不出来＝拒绝，不照常登记
+        logger.warning("Completion records could not be checked: task=%s library=%s",
+                       task_id, path.name, exc_info=True)
+        raise SourceReregisterError(CLASH_CHECK_CODE, SAY_CLASH_CHECK) from exc
+    found: set[str] = set()
+    for record in seals:
+        target = (record["payload"]["stage"], record["payload"]["item_key"])
+        witness = plan.witnesses.get(target)
+        if witness is not None:
+            if witness.seal_id != record["seal_id"]:
+                found.add(str(target[1]))
+            continue
+        issue = plan.issues.get(target)
+        if issue is not None and issue.reason in _UNCHECKED_PLAN_REASONS:
+            logger.warning(
+                "Completion records could not be checked (%s): task=%s library=%s key=%s",
+                issue.reason, task_id, path.name, target[1])
+            raise SourceReregisterError(CLASH_CHECK_CODE, SAY_CLASH_CHECK)
+    return sorted(found)
+
+
+def _consistent_view(user_id: int, username: str, library_id: str, generation: int,
+                     registration_id: str) -> dict:
+    """登记和文件对得上时的清点结果。
+
+    两处用：读出来的那一处，和提交以后读不出来、按手上的数拼的那一处。文件的编号
+    就是登记的那个，文件刚读过（读得出来）——别回一个「对上了、却又说文件读不出来」
+    的结果。
+    """
+    return {
+        "status": "consistent",
+        "user_id": user_id,
+        "username": username,
+        "registered_library_id": library_id,
+        "registered_generation": generation,
+        "registered_registration_id": registration_id,
+        "current_library_id": library_id,
+        "file_readable": True,
+        "clashing_item_keys": [],
+    }
+
+
 def _stocktake(runtime: object, info: object, target_user_id: int) -> dict:
     """看清点：只读，什么都不改。结果里的 ``status`` 取值见 :data:`STATUSES`。"""
     username = _username(runtime, target_user_id)
@@ -181,7 +282,8 @@ def _stocktake(runtime: object, info: object, target_user_id: int) -> dict:
     except lifecycle.SourceIdentityIssue as exc:
         issue = exc.reason
     else:
-        return {**view, "status": "consistent"}
+        return _consistent_view(target_user_id, username, record["source_library_id"],
+                                int(record["generation"]), record["registration_id"])
     if issue == "not_regular_file" or path is None or not path.is_file():
         return {**view, "status": "file_missing", "issue": issue}
     current_library_id = lifecycle._member_library_identity(path)  # noqa: SLF001 - 只读点查
@@ -190,8 +292,8 @@ def _stocktake(runtime: object, info: object, target_user_id: int) -> dict:
     view.update(current_library_id=current_library_id, file_readable=True)
     if issue != "library_mismatch":
         return {**view, "status": "unsupported", "issue": issue}
-    clashing = lifecycle._clashing_keys_outside_the_window(  # noqa: SLF001 - 现成的判断，不另写一套
-        info, collab_path, instance=instance, path=path)
+    # 查不出来会抛可重试的拒绝（什么都不改），不当作没有矛盾。
+    clashing = _clashing_keys_or_refuse(info, collab_path, instance=instance, path=path)
     return {**view,
             "status": "blocked" if clashing else "ready",
             "clashing_item_keys": [str(key) for key in clashing]}
@@ -383,7 +485,14 @@ def run_source_reregister(runtime: object, info: object, user: Mapping,
             "Source library re-registered: task=%s actor=%s target=%s previous=%s current=%s",
             getattr(info, "task_id", ""), actor_id, target,
             current["source_library_id"], now_library_id)
-        final = _stocktake(runtime, info, target)
+        try:
+            final = _stocktake(runtime, info, target)
+        except Exception:  # noqa: BLE001 - 已经提交了，读不出现在的状态也不能报成失败
+            logger.warning(
+                "Source library re-registered, but the final stocktake could not be read: "
+                "task=%s target=%s", getattr(info, "task_id", ""), target, exc_info=True)
+            final = _consistent_view(target, stock["username"], now_library_id,
+                                     int(record["generation"]), record["registration_id"])
         return _outcome(final, changed=True, receipt=receipt)
 
 
@@ -407,7 +516,7 @@ def register_team_source_reregister_routes(
             return HTTPException(400, {"error_code": exc.code,
                                        "message_key": "team.repair." + exc.code,
                                        "message": str(exc)})
-        retryable = exc.code == "source_registry_unavailable"
+        retryable = exc.code in _RETRYABLE_CODES
         body: dict[str, Any] = {
             "error_code": exc.code,
             "message_key": "team.repair." + exc.code,
