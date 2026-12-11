@@ -51,6 +51,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -612,7 +613,7 @@ def session_progress(
     裁决页页脚「暂未生效」同一个口径（没归档的不算）。个人任务没有这个键，
     原有的数不变。归档记录解析过的结果按裁决员记住（开关
     ``ARBITRATION_ARCHIVE_ROWS_REMEMBERED``，见 :func:`_archived_adjudicated_keys`），
-    这位裁决员的归档记录多了一条才重新解析。
+    这位裁决员的归档记录多了一条、或最新那条的内容变了，才重新解析。
     """
     path = Path(store_path)
     if not path.is_file():
@@ -704,16 +705,20 @@ _EFFECTIVE_SEALS_SQL = (
 
 #: 归档记录解析过的结果（``_archived_adjudicated_keys``）：每位裁决员每个阶段归档
 #: 记录里「已裁决」的条目键。团队进度每 15 秒读一次，大任务的记录每次都重新
-#: 解析很贵。键 = 协作库、阶段、裁决员，加上这位裁决员在这一阶段记录表的条数
-#: 和最大编号：记录表只增不改（触发器禁止 UPDATE/DELETE），这两个数不变，记录
-#: 就没变。不看库文件的修改时间：同一个库里别的写入（回执、生效见证）会让它
-#: 变，而记录其实没变。开关 ``ARBITRATION_ARCHIVE_ROWS_REMEMBERED`` 关掉时不用。
-_ARCHIVED_ROWS: dict[tuple[str, str, str, int, int], frozenset[str]] = {}
+#: 解析很贵。键 = 协作库、阶段、裁决员，加上这位裁决员在这一阶段记录表的条数、
+#: 最大编号和最新那条记录的内容指纹：记录表只增不改（触发器禁止 UPDATE/DELETE），
+#: 这三个数不变，记录就没变——有人绕过触发器手工改了最新那条记录的内容，指纹
+#: 变了，下一次就会重新数。不看库文件的修改时间：同一个库里别的写入（回执、
+#: 生效见证）会让它变，而记录其实没变。开关 ``ARBITRATION_ARCHIVE_ROWS_
+#: REMEMBERED`` 关掉时不用。
+_ARCHIVED_ROWS: dict[tuple[str, str, str, int, int, str], frozenset[str]] = {}
 _ARCHIVED_ROWS_LOCK = threading.Lock()
 _ARCHIVED_ROWS_LIMIT = 512
 _RECORD_COUNTS_SQL = (
-    "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM screening_arbitrations "
-    "WHERE stage=? AND arbitrator_id=?"
+    "SELECT COUNT(*), COALESCE(MAX(id), 0),"
+    " (SELECT records_json FROM screening_arbitrations"
+    " WHERE stage=? AND arbitrator_id=? ORDER BY id DESC LIMIT 1)"
+    " FROM screening_arbitrations WHERE stage=? AND arbitrator_id=?"
 )
 
 
@@ -734,10 +739,15 @@ def _archived_adjudicated_keys(conn: sqlite3.Connection, path: Path,
     if not runtime_switches.ARBITRATION_ARCHIVE_ROWS_REMEMBERED:
         return _adjudicated_keys(path, stage, actor)
     try:
-        count, newest = conn.execute(_RECORD_COUNTS_SQL, (stage, actor)).fetchone()
+        count, newest, payload = conn.execute(
+            _RECORD_COUNTS_SQL, (stage, actor, stage, actor)).fetchone()
     except sqlite3.Error:
         return _adjudicated_keys(path, stage, actor)  # 记录表还没建：没有可记的
-    key = (str(path), stage, actor, int(count), int(newest))
+    digest = ""
+    if isinstance(payload, (bytes, str)):
+        raw = payload.encode("utf-8") if isinstance(payload, str) else payload
+        digest = hashlib.sha256(raw).hexdigest()
+    key = (str(path), stage, actor, int(count), int(newest), digest)
     with _ARCHIVED_ROWS_LOCK:
         remembered = _ARCHIVED_ROWS.get(key)
     if remembered is not None:

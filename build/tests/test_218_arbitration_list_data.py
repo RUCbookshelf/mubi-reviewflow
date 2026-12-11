@@ -20,9 +20,12 @@ otherwise:
    may open it at once, and when the libraries cannot be read at that moment the
    data is filled in at a later opening;
 9. between two polls of the team progress the parsed archive rows of an arbitrator
-   are remembered; a record archived in between, or one that cannot be read at a
+   are remembered (the content of the newest archive record is part of the
+   remember key); a record archived in between, or one that cannot be read at a
    poll, is handled;
-10. the repair entry refuses an unknown stage as a bad request.
+10. the repair entry refuses an unknown stage as a bad request;
+11. a record edited by hand behind the no-update trigger changes the count at
+    the next poll.
 
 Set RF_ARBITRATION_CAPTURE_DIR to write the raw answers of test_00 to files, so
 that two versions of the server can be compared byte for byte.
@@ -31,6 +34,7 @@ Run: pytest build/tests/test_218_arbitration_list_data.py
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -1216,11 +1220,19 @@ class ArbitrationListDataTests(unittest.TestCase):
             return self._progress(label)[OWNER]["arbitration"]["stage1"]["not_in_effect"]
 
         def records():
-            """How many archive records the owner has in stage1, and the newest one's id."""
+            """The remember key of the owner's stage1 archive: the number of
+            records, the newest one's id and the newest one's content."""
             with closing(sqlite3.connect(store)) as conn:
-                return tuple(conn.execute(
+                count, newest = conn.execute(
                     "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM screening_arbitrations"
-                    " WHERE stage='stage1' AND arbitrator_id=?", (actor,)).fetchone())
+                    " WHERE stage='stage1' AND arbitrator_id=?", (actor,)).fetchone()
+                payload = conn.execute(
+                    "SELECT records_json FROM screening_arbitrations"
+                    " WHERE stage='stage1' AND arbitrator_id=?"
+                    " ORDER BY id DESC LIMIT 1", (actor,)).fetchone()
+            digest = "" if payload is None else hashlib.sha256(
+                (payload[0] or "").encode("utf-8")).hexdigest()
+            return (int(count), int(newest), digest)
 
         def remembered():
             return sorted(key[3:] for key in self.session_mod._ARCHIVED_ROWS if key[0] == store)
@@ -1281,6 +1293,51 @@ class ArbitrationListDataTests(unittest.TestCase):
             self.assertEqual(detail["error_code"], "invalid_stage", stage)
             self.assertEqual(detail["message_key"], "team.repair.invalid_stage", stage)
             self.assertIn("stage", detail["message"], stage)
+
+
+    # ------------------------------------------------------------------
+    # 15. a record edited by hand behind the protection
+    # ------------------------------------------------------------------
+
+    def test_18_a_hand_edited_archive_record_changes_the_count_at_once(self):
+        """Somebody bypasses the no-update trigger and edits an existing record's
+        content: the number of records and the newest id stay the same, but the
+        next poll of the team progress still counts anew."""
+        label, keys = "handedit", ["H01", "H02"]
+        self._conflict_team(label, keys)
+        self._open(label)
+        for key in keys:
+            self._decide(label, key, "include")
+        self._finish(label)
+        store = str(self.collab_path[label])
+        actor = str(self.users[OWNER]["user_id"])
+
+        def counted():
+            return self._progress(label)[OWNER]["arbitration"]["stage1"]["not_in_effect"]
+
+        # Two decisions are archived and neither is in effect yet; the next poll
+        # uses what was remembered.
+        self.assertEqual(counted(), 2)
+        with mock.patch.object(self.session_mod, "decision_arbitration_rows",
+                               side_effect=AssertionError("the archive was parsed again")):
+            self.assertEqual(counted(), 2)
+
+        # The same two records and the same newest id, one content changed:
+        # H01 is no longer "adjudicated" in the newest record.
+        with closing(sqlite3.connect(store)) as conn:
+            record_id, payload = conn.execute(
+                "SELECT id, records_json FROM screening_arbitrations"
+                " WHERE stage='stage1' AND arbitrator_id=? ORDER BY id DESC LIMIT 1",
+                (actor,)).fetchone()
+            records = json.loads(payload)
+            for saved in records:
+                if saved.get("zotero_key") == "H01":
+                    saved["arbitration_status"] = "unresolved"
+            conn.execute("DROP TRIGGER screening_arbitrations_no_update")
+            conn.execute("UPDATE screening_arbitrations SET records_json=? WHERE id=?",
+                         (json.dumps(records, ensure_ascii=False), record_id))
+            conn.commit()
+        self.assertEqual(counted(), 1)
 
 
 if __name__ == "__main__":  # pragma: no cover
