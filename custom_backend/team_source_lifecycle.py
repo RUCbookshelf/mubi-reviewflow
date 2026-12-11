@@ -588,6 +588,7 @@ from coscreen.team_flow_receipts import (  # noqa: E402
 from coscreen.team_flow_types import TeamOperation  # noqa: E402
 from coscreen.team_terminal_facts import (  # noqa: E402
     OBSERVATION_PAYLOAD_SCHEMA,
+    STAGES,
     TerminalFactsUnavailable,
     append_seal_on,
     archive_seals_on,
@@ -2801,9 +2802,9 @@ def run_team_seal_conflict_repair(runtime: object, info: object,
     返回映射同 ``run_team_management`` 形状（``outcome``/``receipt``/...）。
     """
     _validated_request_pair(request_id, request_sha256)
-    if not isinstance(stage, str) or not stage or "\x00" in stage \
-            or len(stage) > 64:
-        raise TeamManagementError("invalid_stage", "stage must be a short str")
+    if not isinstance(stage, str) or stage not in STAGES:
+        raise TeamManagementError(
+            "invalid_stage", "stage must be 'stage1' or 'stage2'")
     if not isinstance(item_key, str) or not item_key or "\x00" in item_key \
             or len(item_key) > 512:
         raise TeamManagementError(

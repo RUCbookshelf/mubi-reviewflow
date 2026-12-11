@@ -21,7 +21,8 @@ otherwise:
    data is filled in at a later opening;
 9. between two polls of the team progress the parsed archive rows of an arbitrator
    are remembered; a record archived in between, or one that cannot be read at a
-   poll, is handled.
+   poll, is handled;
+10. the repair entry refuses an unknown stage as a bad request.
 
 Set RF_ARBITRATION_CAPTURE_DIR to write the raw answers of test_00 to files, so
 that two versions of the server can be compared byte for byte.
@@ -1257,6 +1258,29 @@ class ArbitrationListDataTests(unittest.TestCase):
         with mock.patch.object(self.switches, "ARBITRATION_ARCHIVE_ROWS_REMEMBERED", False):
             self.assertEqual(counted(), 3)
         self.assertEqual(remembered(), [])
+
+    # ------------------------------------------------------------------
+    # 14. the repair entry and an unknown stage
+    # ------------------------------------------------------------------
+
+    def test_17_the_repair_entry_rejects_an_unknown_stage_as_a_bad_request(self):
+        """stage must be stage1 or stage2: a missing, empty or foreign stage is
+        refused with the entry's own bad-request envelope (400), never as a
+        server error."""
+        label = "stage400"
+        self._conflict_team(label, ["Z01"])
+        route = f"{self._api(label)}/collaboration/repair/seal-conflict"
+        for stage in (None, "", "screen", "fulltext", "stage1 ", "full"):
+            body = {"confirm": "repair-seal-conflict", "item_key": "Z01",
+                    "authoritative_seal_id": "f" * 64}
+            if stage is not None:
+                body["stage"] = stage
+            resp = self.client.post(route, json=body, headers=self._auth(OWNER))
+            self.assertEqual(resp.status_code, 400, (stage, resp.text[:300]))
+            detail = resp.json()["detail"]
+            self.assertEqual(detail["error_code"], "invalid_stage", stage)
+            self.assertEqual(detail["message_key"], "team.repair.invalid_stage", stage)
+            self.assertIn("stage", detail["message"], stage)
 
 
 if __name__ == "__main__":  # pragma: no cover
