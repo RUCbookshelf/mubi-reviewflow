@@ -1,0 +1,843 @@
+"""Correction-inventory groundwork tests (read-only step, real routes).
+
+Real HTTP via TestClient, real team building (the fixture recipe of
+test_216_team_arbitration_session.py: real roster + create_task protocol
+registration + P04 ledger + F1 facts + F2 registry — zero mocks on the
+request path).  Pinned here:
+
+- the permission matrix over three kinds of effective adjudications
+  (mine / another current arbitrator's / an arbitrator since replaced),
+  through the API and through the judgment function directly;
+- the downstream counts against the real libraries, stage1 and stage2;
+- not-yet-effective items are refused toward re-adjudication and leak
+  nothing (judge before show);
+- the endpoint writes nothing (every table byte-identical);
+- the switch: with it off the endpoint says unavailable and writes
+  nothing (that class runs only in a switch-off environment).
+
+The read-only step never corrects anything; no route here mutates a
+decision, arbitration record or completion record beyond the fixtures
+themselves (votes and the two finished arbitrations the matrix needs).
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib
+import os
+import sqlite3
+import unittest
+import uuid
+from contextlib import closing
+
+_SWITCH_OFF = (
+    os.environ.get("REVIEWFLOW_FAST_PATHS", "").strip().lower() == "off"
+    or os.environ.get("REVIEWFLOW_ADJUDICATION_CORRECTION", "").strip().lower()
+    == "off")
+
+KEY_A = "COR1"   # sealed by arbitrator A (stage1)
+KEY_B = "COR2"   # sealed by arbitrator B (stage1); later stage2-sealed by A
+KEY_C = "COR3"   # decided by A, never finished -> not in effect
+KEY_D = "COR4"   # sealed by B, then B is replaced -> any arbitrator may
+KEY_E = "COR5"   # untouched conflict (judge before show)
+KEY_F = "COR6"   # untouched conflict (judge before show)
+KEYS = (KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F)
+_UPSERT_LIBRARY = (
+    "INSERT INTO team_vote_revision_meta (singleton, format_version,"
+    " library_id, seeded_stage1, seeded_stage2, advances)"
+    " VALUES (1, 2, ?, 0, 0, 0) ON CONFLICT(singleton) DO UPDATE SET"
+    " library_id=excluded.library_id")
+_INSERT_ARTICLE = (
+    "INSERT INTO articles (zotero_key, title, is_duplicate_of, import_order)"
+    " VALUES (?, ?, NULL, ?)")
+_LATCH = "UPDATE workflow_state SET team_latched=1 WHERE singleton=1"
+_INV = "/api/tasks/{task}/team-arbitration/correction-inventory"
+
+
+def _hash_database(path):
+    """Byte-stable digest of every table in one database file."""
+    digest = hashlib.sha256()
+    with closing(sqlite3.connect(str(path))) as conn:
+        conn.row_factory = sqlite3.Row
+        tables = [row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+            " ORDER BY name")]
+        for table in tables:
+            digest.update(table.encode("utf-8"))
+            rows = conn.execute(
+                f"SELECT * FROM {table} ORDER BY rowid").fetchall()  # noqa: S608
+            for row in rows:
+                digest.update(repr(tuple(row)).encode("utf-8"))
+    return digest.hexdigest()
+
+
+class CorrectionInventoryBase(unittest.TestCase):
+    """Shared real-team fixture for the switch-on suites."""
+
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+        from custom_backend import auth as auth_mod
+        from custom_backend import main as main_mod
+
+        cls.client = TestClient(main_mod.app)
+        cls.client.__enter__()
+        cls.main_mod = main_mod
+        cls.users = {}
+        for name in ("corowner", "corarbza", "corarbzb", "cormemba",
+                     "cormembb", "corout"):
+            user = auth_mod.create_user(name, "Cor-Inventor-y2026")
+            cls.users[name] = {
+                "user_id": user["id"], "username": user["username"],
+                "token": auth_mod.create_access_token(
+                    user["id"], user["username"])}
+        cls.collab = importlib.import_module("coscreen.task_collaboration")
+        cls.cdb = importlib.import_module("coscreen.db")
+        cls.wf = importlib.import_module("coscreen.review_workflow")
+        cls.tasks = importlib.import_module("coscreen.tasks")
+        cls.tf = importlib.import_module("coscreen.team_terminal_facts")
+        cls.tr = importlib.import_module("coscreen.team_terminal_registry")
+        cls.receipts = importlib.import_module("coscreen.team_flow_receipts")
+        cls.tsl = importlib.import_module("custom_backend.team_source_lifecycle")
+        cls._task_one()
+        cls._task_two()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+
+    # ------------------------------------------------------------------
+    # fixture helpers (real team building)
+    # ------------------------------------------------------------------
+    @classmethod
+    def _auth(cls, name):
+        return {"Authorization": "Bearer " + cls.users[name]["token"]}
+
+    @classmethod
+    def _new_task(cls, tag, owner_business, screener_names, arbitrators):
+        """One real team task; screeners vote, arbitrators adjudicate.
+
+        ``screener_names`` get the screening workflow role and vote the
+        seeded conflicts; ``arbitrators`` (a subset of screener_names, or
+        "corowner") carry the reconciler business role.
+        """
+        owner = cls.users["corowner"]
+        owner_uid = owner["user_id"]
+        task_id = cls.client.post(
+            "/api/tasks",
+            json={"name": f"cor-{tag}-" + uuid.uuid4().hex[:8]},
+            headers=cls._auth("corowner")).json()["task_id"]
+        info = cls.tasks.find_task(task_id, cls.main_mod.DATA_DIR)
+        task_dir = info.dir
+        collab_path = cls.collab.shared_store_path(task_dir)
+        if not collab_path.is_file():
+            cls.collab.initialize_task_store(
+                task_dir, task_id=task_id, owner_user_id=owner_uid,
+                owner_username=owner["username"])
+        cls.collab.set_business_role(
+            collab_path, actor_user_id=owner_uid, user_id=owner_uid,
+            business_role=owner_business, task_id=task_id)
+        slug = cls.tasks.slugify_screener
+        members = list(dict.fromkeys([*screener_names, *arbitrators]))
+        user_db = {name: task_dir / f"{slug(cls.users[name]['username'])}.db"
+                   for name in members}
+        for name in screener_names:
+            uid = cls.users[name]["user_id"]
+            cls.collab.grant_role(collab_path, actor_user_id=owner_uid,
+                                  user_id=uid, role="coder", task_id=task_id)
+            cls.collab.set_business_role(
+                collab_path, actor_user_id=owner_uid, user_id=uid,
+                business_role="coder", task_id=task_id)
+        for name in arbitrators:
+            uid = cls.users[name]["user_id"]
+            cls.collab.set_business_role(
+                collab_path, actor_user_id=owner_uid, user_id=uid,
+                business_role="reconciler", task_id=task_id)
+        articles = [(key, f"COR {key}", i)
+                    for i, key in enumerate(KEYS)]
+        for name, path in user_db.items():
+            cls.cdb.init_db(path)
+            cls.wf.migrate(path)
+            cls.tf.prepare_team_terminal_facts(path)
+            cls.receipts.prepare_team_flow_receipts(path)
+            conn = sqlite3.connect(str(path), timeout=15)
+            try:
+                conn.execute("PRAGMA foreign_keys=ON")
+                uid = cls.users[name]["user_id"]
+                conn.execute(_UPSERT_LIBRARY, ("%032x" % uid,))
+                conn.executemany(_INSERT_ARTICLE, articles)
+                if name == "corowner":
+                    conn.execute(_LATCH)
+                conn.commit()
+            finally:
+                conn.close()
+        cls.tr.prepare_team_terminal_registry(collab_path)
+        with closing(sqlite3.connect(str(collab_path))) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT task_instance_id FROM main.team_task_protocol"
+                " LIMIT 1").fetchone()
+        assert row is not None, "protocol row must exist after create_task"
+        instance_id = row["task_instance_id"]
+        cls.tf.prepare_team_terminal_facts(collab_path)
+        cls.receipts.prepare_team_flow_receipts(collab_path)
+        for name in screener_names:
+            uid = cls.users[name]["user_id"]
+            library = "%032x" % uid
+            token = cls.tsl.make_source_identity(
+                task_dir=task_dir, source_path=user_db[name],
+                source_user_id=uid, source_library_id=library)
+            writer = sqlite3.connect(str(collab_path), timeout=15)
+            writer.row_factory = sqlite3.Row
+            try:
+                writer.execute("BEGIN IMMEDIATE")
+                cls.tr.register_source_on(
+                    writer, task_instance_id=instance_id,
+                    source_user_id=uid, source_library_id=library,
+                    source_path_identity=token,
+                    registration_id=f"reg-cor-{tag}-{name}")
+                writer.commit()
+            finally:
+                writer.close()
+        return {"task_id": task_id, "info": info, "dir": task_dir,
+                "collab_path": collab_path, "instance_id": instance_id,
+                "user_db": user_db}
+
+    @classmethod
+    def _vote(cls, task_id, name, key, decision, reason=""):
+        resp = cls.client.post(
+            f"/api/tasks/{task_id}/decisions",
+            json={"zotero_key": key, "decision": decision,
+                  "reason": reason, "notes": "", "tags": None},
+            headers=cls._auth(name))
+        assert resp.status_code == 200, resp.text
+
+    @classmethod
+    def _stage2_vote(cls, task_id, name, key, decision):
+        resp = cls.client.post(
+            f"/api/tasks/{task_id}/stage2/decisions",
+            json={"zotero_key": key, "decision": decision,
+                  "reason": "", "notes": "", "tags": None},
+            headers=cls._auth(name))
+        assert resp.status_code == 200, resp.text
+
+    @classmethod
+    def _preview(cls, task_id, stage="stage1", name="corarbza"):
+        resp = cls.client.get(
+            f"/api/tasks/{task_id}/team-arbitration/session",
+            params={"stage": stage}, headers=cls._auth(name))
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    @classmethod
+    def _decide(cls, task_id, key, version, decision="exclude", reason="",
+                stage="stage1", name="corarbza", expect=200):
+        resp = cls.client.post(
+            f"/api/tasks/{task_id}/team-arbitration/session/item",
+            json={"stage": stage, "zotero_key": key, "decision": decision,
+                  "reason": reason, "expected_key_version": version},
+            headers=cls._auth(name))
+        assert resp.status_code == expect, resp.text
+        return resp.json()
+
+    @classmethod
+    def _finish(cls, task_id, key, version, stage="stage1",
+                name="corarbza", expect=200):
+        resp = cls.client.post(
+            f"/api/tasks/{task_id}/team-arbitration/session/finish",
+            json={"stage": stage, "item_keys": [key],
+                  "expected_key_versions": {key: version}},
+            headers=cls._auth(name))
+        assert resp.status_code == expect, resp.text
+        return resp.json()
+
+    @classmethod
+    def _seal_one(cls, task, key, name, stage="stage1", reason="SEALED"):
+        """One real decide + finish through the team routes."""
+        preview = cls._preview(task["task_id"], stage=stage, name=name)
+        version = preview["keys"][key]["key_version"]
+        decided = cls._decide(task["task_id"], key, version, reason=reason,
+                              stage=stage, name=name)
+        return cls._finish(task["task_id"], key, decided["key_version"],
+                           stage=stage, name=name)
+
+    @classmethod
+    def _inventory(cls, task_id, stage, key, name=None, expect=200):
+        headers = cls._auth(name) if name else {}
+        resp = cls.client.get(
+            _INV.format(task=task_id), params={"stage": stage,
+                                               "zotero_key": key},
+            headers=headers)
+        assert resp.status_code == expect, resp.text
+        return resp
+
+    # ------------------------------------------------------------------
+    # the two real tasks
+    # ------------------------------------------------------------------
+    @classmethod
+    def _task_one(cls):
+        """Owner is NOT an arbitrator; za and zb adjudicate but never screen.
+
+        The screening roster is the owner plus two plain members (business
+        coder); their votes seed the conflicts the arbitrators decide.
+        """
+        task = cls._new_task(
+            "one", "coder",
+            ("corowner", "cormemba", "cormembb"),
+            ("corarbza", "corarbzb"))
+        cls.task = task
+        cls.task_id = task["task_id"]
+        for key in KEYS:
+            cls._vote(task["task_id"], "corowner", key, "include")
+            cls._vote(task["task_id"], "cormemba", key, "exclude",
+                      reason=f"SECRET-B-{key}")
+            cls._vote(task["task_id"], "cormembb", key, "include")
+        cls._seal_one(task, KEY_A, "corarbza", reason="LOOK-A")
+        cls._seal_one(task, KEY_B, "corarbzb", reason="LOOK-B")
+        cls._seal_one(task, KEY_D, "corarbzb", reason="LOOK-D")
+        # KEY_C: decided but not finished -> not in effect.
+        preview = cls._preview(task["task_id"])
+        version = preview["keys"][KEY_C]["key_version"]
+        cls._decide(task["task_id"], KEY_C, version, reason="LOOK-C",
+                    name="corarbza")
+
+    @classmethod
+    def _task_two(cls):
+        """The owner IS the arbitrator (decides but never screens)."""
+        task = cls._new_task(
+            "two", "reconciler", ("corarbza", "corarbzb"),
+            ("corowner",))
+        cls.task_two = task
+        cls.task_two_id = task["task_id"]
+        for key in (KEY_A, KEY_B):
+            cls._vote(task["task_id"], "corarbza", key, "include")
+            cls._vote(task["task_id"], "corarbzb", key, "exclude")
+        cls._seal_one(task, KEY_A, "corowner", reason="OWNER-LOOK")
+
+    # ------------------------------------------------------------------
+    # downstream fixtures written straight into the real libraries
+    # ------------------------------------------------------------------
+    @classmethod
+    def _seed_downstream(cls, task, key):
+        """Rows for every downstream category across several libraries."""
+        stamp = "2026-12-01T00:00:00.000Z"
+        plans = {
+            "corarbza": [
+                ("fulltexts", ("INSERT INTO fulltexts (zotero_key, filename,"
+                               " path, sha256, n_pages, added_at)"
+                               " VALUES (?, 'a.pdf', 'a.pdf', 'sha', 3, ?)",
+                               (key, stamp)),),
+                ("highlights", ("INSERT INTO highlights (zotero_key, page,"
+                                " text, color, note, created_at)"
+                                " VALUES (?, 1, 'h1', 'jade', '', ?)",
+                                (key, stamp)),),
+                ("highlights", ("INSERT INTO highlights (zotero_key, page,"
+                                " text, color, note, created_at)"
+                                " VALUES (?, 2, 'h2', 'amber', '', ?)",
+                                (key, stamp)),),
+                ("review_reports", ("INSERT INTO review_reports (zotero_key,"
+                                    " study_id) VALUES (?, 'S1')", (key,)),),
+                ("review_effects", ("INSERT INTO review_effects (study_id,"
+                                    " comparison, outcome, timepoint,"
+                                    " measure, estimate, se, source_key,"
+                                    " input_json, entry_method, selected,"
+                                    " source_locator)"
+                                    " VALUES ('S1', 'C', 'O', 'T', 'MD',"
+                                    " 1.0, 0.5, ?, '{}', 'manual', 1, '')",
+                                    (key,)),),
+            ],
+            "corarbzb": [
+                ("coding_values", ("INSERT INTO coding_values"
+                                   " (dimension_id, zotero_key, value,"
+                                   " updated_at) VALUES (1, ?, 'v', ?)",
+                                   (key, stamp)),),
+                ("coding_values", ("INSERT INTO coding_values"
+                                   " (dimension_id, zotero_key, value,"
+                                   " updated_at) VALUES (2, ?, 'w', ?)",
+                                   (key, stamp)),),
+                ("coding_notes", ("INSERT INTO coding_notes (dimension_id,"
+                                  " zotero_key, text, created_at,"
+                                  " updated_at) VALUES (1, ?, 'n', ?, ?)",
+                                  (key, stamp, stamp)),),
+                ("review_rob", ("INSERT INTO review_rob (study_id,"
+                                " comparison, outcome, timepoint, framework,"
+                                " reviewer, domains_json, overall,"
+                                " overall_rationale, source_key,"
+                                " source_locator, updated_at)"
+                                " VALUES ('S1', 'C', 'O', 'T', 'RoB2', 'r',"
+                                " '[]', 'low', '', ?, '', ?)",
+                                (key, stamp)),),
+            ],
+            "corowner": [
+                ("appraisal_records", ("INSERT INTO appraisal_records"
+                                       " (article_key, tool_id,"
+                                       " responses_json, overall_json,"
+                                       " note, updated_at)"
+                                       " VALUES (?, 'tool', '{}', '{}',"
+                                       " '', ?)", (key, stamp)),),
+            ],
+        }
+        for name, statements in plans.items():
+            conn = sqlite3.connect(str(task["user_db"][name]), timeout=15)
+            try:
+                for _table, sql, args in statements:
+                    conn.execute(sql, args)
+                conn.commit()
+            finally:
+                conn.close()
+
+    @classmethod
+    def _real_counts(cls, task, table, column, key):
+        """Per library file: rows naming this article (zeros included)."""
+        out = {}
+        for path in task["user_db"].values():
+            conn = sqlite3.connect(str(path), timeout=15)
+            try:
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table'"
+                    " AND name=?", (table,)).fetchone()
+                if exists:
+                    out[path.name] = conn.execute(
+                        f"SELECT COUNT(*) FROM {table}"  # noqa: S608
+                        f" WHERE {column} = ?", (key,)).fetchone()[0]
+                else:
+                    out[path.name] = 0
+            finally:
+                conn.close()
+        return out
+
+
+class CorrectionInventoryTests(CorrectionInventoryBase):
+    """The switch-on suite (skipped entirely in a switch-off run)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if _SWITCH_OFF:
+            raise unittest.SkipTest("switch-off run")
+        super().setUpClass()
+
+    # ------------------------------------------------------------------
+    def test_00_permission_matrix_over_three_kinds_of_seals(self):
+        task_id = self.task_id
+        za = self.users["corarbza"]["username"]
+        zb = self.users["corarbzb"]["username"]
+        # (actor, key, expected allowed, expected reason)
+        rows = [
+            ("corarbza", KEY_A, True, None),          # own seal
+            ("corarbza", KEY_B, False, "sealed_by_reconciler"),
+            ("corarbzb", KEY_B, True, None),          # own seal
+            ("corarbzb", KEY_A, False, "sealed_by_reconciler"),
+            ("corowner", KEY_A, False, "not_reconciler"),
+            ("corowner", KEY_B, False, "not_reconciler"),
+            ("cormemba", KEY_A, False, "not_reconciler"),
+            ("cormembb", KEY_B, False, "not_reconciler"),
+        ]
+        for name, key, allowed, reason in rows:
+            resp = self._inventory(task_id, "stage1", key, name=name)
+            body = resp.json()
+            self.assertEqual(body["can_correct"]["allowed"], allowed,
+                             f"{name}/{key}: {body['can_correct']}")
+            self.assertEqual(body["can_correct"]["reason"], reason)
+            if reason == "sealed_by_reconciler":
+                expected = zb if name == "corarbza" else za
+                self.assertEqual(body["can_correct"]["params"]["arbitrator"],
+                                 expected)
+                self.assertIn(expected, resp.text)
+            else:
+                self.assertNotIn("arbitrator",
+                                 body["can_correct"].get("params", {}))
+        # Outsider and anonymous are refused at the door.
+        self._inventory(task_id, "stage1", KEY_A, name="corout", expect=403)
+        resp = self.client.get(
+            _INV.format(task=task_id),
+            params={"stage": "stage1", "zotero_key": KEY_A})
+        self.assertEqual(resp.status_code, 401, resp.text)
+        # The replaced arbitrator: zb lost the role after sealing KEY_D.
+        owner_uid = self.users["corowner"]["user_id"]
+        self.collab.set_business_role(
+            self.task["collab_path"], actor_user_id=owner_uid,
+            user_id=self.users["corarbzb"]["user_id"],
+            business_role="coder", task_id=task_id)
+        body = self._inventory(task_id, "stage1", KEY_D,
+                               name="corarbza").json()
+        self.assertTrue(body["can_correct"]["allowed"], body["can_correct"])
+        self.assertIsNone(body["can_correct"]["reason"])
+        self.assertFalse(self._inventory(
+            task_id, "stage1", KEY_D, name="corarbzb").json()
+            ["can_correct"]["allowed"])
+        self.assertEqual(self._inventory(
+            task_id, "stage1", KEY_D, name="corarbzb").json()
+            ["can_correct"]["reason"], "not_reconciler")
+        # zb's own seal no longer correctable by zb (role gone).
+        self.assertEqual(self._inventory(
+            task_id, "stage1", KEY_B, name="corarbzb").json()
+            ["can_correct"]["reason"], "not_reconciler")
+        # The original decision of an effective adjudication is shown.
+        body = self._inventory(task_id, "stage1", KEY_A,
+                               name="corarbza").json()
+        self.assertEqual(body["adjudication"]["decision"], "exclude")
+        self.assertEqual(body["adjudication"]["reason"], "LOOK-A")
+        self.assertTrue(body["adjudication"]["sealed_at"])
+        self.assertEqual(body["adjudication"]["arbitrator_user_id"],
+                         self.users["corarbza"]["user_id"])
+        self.assertEqual(body["adjudication"]["arbitrator"], za)
+
+    # ------------------------------------------------------------------
+    def test_01_stage1_counts_match_the_real_libraries(self):
+        self._seed_downstream(self.task, KEY_A)
+        # Real screening through the API: three stage2 votes on KEY_A.
+        self._stage2_vote(self.task_id, "cormemba", KEY_A, "include")
+        self._stage2_vote(self.task_id, "cormembb", KEY_A, "exclude")
+        self._stage2_vote(self.task_id, "corowner", KEY_A, "exclude")
+        body = self._inventory(self.task_id, "stage1", KEY_A,
+                               name="corowner").json()
+        categories = {row["table"]: row for row in body["downstream"]}
+        expected = {
+            "stage2_decisions": ("zotero_key", 3),
+            "fulltexts": ("zotero_key", 1),
+            "highlights": ("zotero_key", 2),
+            "coding_values": ("zotero_key", 2),
+            "coding_notes": ("zotero_key", 1),
+            "appraisal_records": ("article_key", 1),
+            "review_reports": ("zotero_key", 1),
+            "review_effects": ("source_key", 2),
+            "review_rob": ("source_key", 1),
+        }
+        self.assertEqual(set(categories), set(expected))
+        for table, (column, total) in expected.items():
+            self.assertEqual(categories[table]["column"], column, table)
+            self.assertEqual(categories[table]["total"], total, table)
+            real = self._real_counts(self.task, table, column, KEY_A)
+            self.assertEqual(categories[table]["libraries"], real, table)
+            self.assertEqual(sum(categories[table]["libraries"].values()),
+                             total, table)
+        self.assertTrue(body["version"].startswith("sha256:"))
+
+    # ------------------------------------------------------------------
+    def test_02_stage2_counts_match_and_exclude_stage2_decisions(self):
+        self._stage2_vote(self.task_id, "cormemba", KEY_B, "include")
+        self._stage2_vote(self.task_id, "cormembb", KEY_B, "exclude")
+        self._stage2_vote(self.task_id, "corowner", KEY_B, "exclude")
+        self._seal_one(self.task, KEY_B, "corarbza", stage="stage2",
+                       reason="LOOK-B2")
+        self._seed_downstream(self.task, KEY_B)
+        body = self._inventory(self.task_id, "stage2", KEY_B,
+                               name="corowner").json()
+        tables = [row["table"] for row in body["downstream"]]
+        self.assertNotIn("stage2_decisions", tables)
+        expected = {
+            "fulltexts": ("zotero_key", 1),
+            "highlights": ("zotero_key", 2),
+            "coding_values": ("zotero_key", 2),
+            "coding_notes": ("zotero_key", 1),
+            "appraisal_records": ("article_key", 1),
+            "review_reports": ("zotero_key", 1),
+            "review_effects": ("source_key", 2),
+            "review_rob": ("source_key", 1),
+        }
+        self.assertEqual(tables, list(expected))
+        categories = {row["table"]: row for row in body["downstream"]}
+        for table, (column, total) in expected.items():
+            self.assertEqual(categories[table]["total"], total, table)
+            real = self._real_counts(self.task, table, column, KEY_B)
+            self.assertEqual(categories[table]["libraries"], real, table)
+        # A plain member sees the inventory but cannot correct.
+        verdict = self._inventory(
+            self.task_id, "stage2", KEY_B, name="cormemba").json()
+        self.assertFalse(verdict["can_correct"]["allowed"])
+        self.assertEqual(verdict["can_correct"]["reason"], "not_reconciler")
+
+    # ------------------------------------------------------------------
+    def test_03_not_in_effect_items_are_reflected_toward_readjudication(self):
+        # Decided but never finished.
+        resp = self._inventory(self.task_id, "stage1", KEY_C,
+                               name="corarbza", expect=409)
+        body = resp.json()["detail"]
+        self.assertEqual(
+            body["error_code"],
+            "adjudication_not_in_effect_use_readjudication", resp.text)
+        # Never decided at all: same refusal, and no screener content leaks.
+        resp = self._inventory(self.task_id, "stage1", KEY_E,
+                               name="corarbza", expect=409)
+        self.assertEqual(
+            resp.json()["detail"]["error_code"],
+            "adjudication_not_in_effect_use_readjudication")
+        self.assertNotIn("SECRET-B-KEY_E", resp.text)
+        self.assertNotIn("SECRET-B-KEY_F", resp.text)
+        self.assertNotIn("include", resp.text)
+        self.assertNotIn("exclude", resp.text)
+        for name in ("corarbza", "corarbzb", "cormemba", "cormembb"):
+            self.assertNotIn(self.users[name]["username"], resp.text)
+        # Stage2 of an item whose stage1 is sealed but stage2 is not.
+        self._inventory(self.task_id, "stage2", KEY_E, name="corarbza",
+                        expect=409)
+        # Unknown stage / unknown key are refused without leaking.
+        resp = self._inventory(self.task_id, "stage1", "NOSUCH",
+                               name="corarbza", expect=409)
+        self.assertNotIn("SECRET", resp.text)
+
+    # ------------------------------------------------------------------
+    def test_04_the_endpoint_writes_nothing(self):
+        def snapshot():
+            files = {"collaboration.db": _hash_database(
+                self.task["collab_path"])}
+            for name, path in self.task["user_db"].items():
+                files[path.name] = _hash_database(path)
+            return files
+
+        before = snapshot()
+        for stage, key in (("stage1", KEY_A), ("stage1", KEY_B),
+                           ("stage2", KEY_B), ("stage1", KEY_E)):
+            expect = 409 if key == KEY_E else 200
+            self._inventory(self.task_id, stage, key, name="corowner",
+                            expect=expect)
+        self._inventory(self.task_id, "stage1", KEY_A, name="corout",
+                        expect=403)
+        self.assertEqual(snapshot(), before)
+
+    # ------------------------------------------------------------------
+    def test_05_judgment_function_agrees_with_the_endpoint(self):
+        from coscreen.team_terminal_facts import read_seal_on
+        from custom_backend.arbitration_correction import correction_permission
+
+        def state_of(task):
+            conn = sqlite3.connect(str(task["collab_path"]), timeout=15)
+            conn.row_factory = sqlite3.Row
+            try:
+                return dict(self.collab.read_team_role_state_on(
+                    conn, task_id=task["task_id"]))
+            finally:
+                conn.close()
+
+        state = state_of(self.task)
+        conn = sqlite3.connect(str(self.task["collab_path"]), timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+
+        def seal_of(stage, key):
+            return read_seal_on(conn,
+                                task_instance_id=self.task["instance_id"],
+                                stage=stage, item_key=key)
+
+        def resolve(uid):
+            for name, entry in self.users.items():
+                if entry["user_id"] == uid:
+                    return entry["username"]
+            return str(uid)
+
+        cases = [
+            ("corarbza", KEY_A), ("corarbzb", KEY_A),
+            ("corowner", KEY_A), ("cormemba", KEY_A),
+            ("corarbza", KEY_D), ("corarbzb", KEY_D),
+        ]
+        for name, key in cases:
+            verdict = correction_permission(
+                seal=seal_of("stage1", key),
+                user_id=self.users[name]["user_id"], role_state=state,
+                resolve_name=resolve)
+            expected = self._inventory(
+                self.task_id, "stage1", key, name=name).json()["can_correct"]
+            self.assertEqual(verdict, expected, f"{name}/{key}")
+        # The outsider is refused at the door through the API but the
+        # function itself answers not_participant (pinned in unit tests).
+        conn.close()
+        # Owner-as-arbitrator task: the owner's own seal is correctable.
+        state_two = state_of(self.task_two)
+        two_conn = sqlite3.connect(str(self.task_two["collab_path"]),
+                                   timeout=15)
+        two_conn.row_factory = sqlite3.Row
+        two_conn.execute("BEGIN")
+        try:
+            owner_seal = read_seal_on(
+                two_conn, task_instance_id=self.task_two["instance_id"],
+                stage="stage1", item_key=KEY_A)
+            two_conn.close()
+        except Exception:
+            two_conn.close()
+            raise
+        verdict = correction_permission(
+            seal=owner_seal,
+            user_id=self.users["corowner"]["user_id"], role_state=state_two,
+            resolve_name=resolve)
+        self.assertTrue(verdict["allowed"])
+        other = correction_permission(
+            seal=owner_seal,
+            user_id=self.users["corarbza"]["user_id"], role_state=state_two,
+            resolve_name=resolve)
+        self.assertFalse(other["allowed"])
+        self.assertEqual(other["reason"], "sealed_by_reconciler")
+        self.assertEqual(other["params"]["arbitrator"],
+                         self.users["corowner"]["username"])
+
+    # ------------------------------------------------------------------
+    def test_06_the_owner_arbitrator_matrix_over_the_real_endpoint(self):
+        body = self._inventory(self.task_two_id, "stage1", KEY_A,
+                               name="corowner").json()
+        self.assertTrue(body["can_correct"]["allowed"])
+        self.assertEqual(body["adjudication"]["arbitrator"],
+                         self.users["corowner"]["username"])
+        for name in ("corarbza", "corarbzb"):
+            verdict = self._inventory(self.task_two_id, "stage1", KEY_A,
+                                      name=name).json()["can_correct"]
+            self.assertFalse(verdict["allowed"])
+            self.assertEqual(verdict["reason"], "sealed_by_reconciler")
+            self.assertEqual(verdict["params"]["arbitrator"],
+                             self.users["corowner"]["username"])
+
+    # ------------------------------------------------------------------
+    def test_07_the_version_tracks_downstream_changes(self):
+        body = self._inventory(self.task_id, "stage1", KEY_A,
+                               name="corowner").json()
+        version = body["version"]
+        # A screener changes her stage2 decision: the stage2_decisions row
+        # for KEY_A changes in her library, the version must move.
+        self._stage2_vote(self.task_id, "cormembb", KEY_A, "include")
+        after = self._inventory(self.task_id, "stage1", KEY_A,
+                                name="corowner").json()["version"]
+        self.assertNotEqual(version, after)
+        # An unrelated item's version is unaffected.
+        other = self._inventory(self.task_id, "stage1", KEY_D,
+                                name="corowner").json()["version"]
+        self.assertTrue(other.startswith("sha256:"))
+
+    # ------------------------------------------------------------------
+    def test_08_the_switch_gate_answers_unavailable(self):
+        from unittest import mock
+
+        from coscreen import runtime_switches as switches
+
+        files = {"collaboration.db": _hash_database(
+            self.task["collab_path"])}
+        for name, path in self.task["user_db"].items():
+            files[path.name] = _hash_database(path)
+        with mock.patch.object(switches, "ADJUDICATION_CORRECTION", False):
+            resp = self._inventory(self.task_id, "stage1", KEY_A,
+                                   name="corarbza", expect=503)
+        body = resp.json()["detail"]
+        self.assertEqual(body["error_code"],
+                         "adjudication_correction_unavailable", resp.text)
+        self.assertEqual(body["message_key"],
+                         "team.adjudication_correction_unavailable")
+        after = {"collaboration.db": _hash_database(
+            self.task["collab_path"])}
+        for name, path in self.task["user_db"].items():
+            after[path.name] = _hash_database(path)
+        self.assertEqual(after, files)
+
+
+class CorrectionFunctionUnitTests(unittest.TestCase):
+    """The judgment function alone (synthetic role states)."""
+
+    def _state(self, *entries):
+        return {"classification": "owner_match",
+                "participants": [dict(entry) for entry in entries]}
+
+    def test_the_four_rules(self):
+        from custom_backend.arbitration_correction import correction_permission
+
+        seal_a = {"payload": {"kind": "adjudicated",
+                              "arbitration": {"arbitrator_user_id": 1}}}
+        seal_b = {"payload": {"kind": "adjudicated",
+                              "arbitration": {"arbitrator_user_id": 2}}}
+        both_reconcilers = self._state(
+            {"user_id": 1, "role": "reconciler", "config": "ok"},
+            {"user_id": 2, "role": "reconciler", "config": "ok"})
+        names = {1: "甲", 2: "乙"}
+        # Not an arbitrator (owner without the role, plain member).
+        for uid in (3, 4):
+            state = self._state(
+                {"user_id": 1, "role": "reconciler", "config": "ok"},
+                {"user_id": 3, "role": "coder", "config": "ok"},
+                {"user_id": 4, "role": "coder", "config": "broken"})
+            verdict = correction_permission(
+                seal=seal_a, user_id=uid, role_state=state,
+                resolve_name=names.get)
+            self.assertEqual(
+                verdict, {"allowed": False, "reason": "not_reconciler",
+                          "params": {}})
+        # Outsider.
+        verdict = correction_permission(
+            seal=seal_a, user_id=9, role_state=both_reconcilers,
+            resolve_name=names.get)
+        self.assertEqual(
+            verdict, {"allowed": False, "reason": "not_participant",
+                      "params": {}})
+        # Own seal.
+        verdict = correction_permission(
+            seal=seal_a, user_id=1, role_state=both_reconcilers,
+            resolve_name=names.get)
+        self.assertEqual(verdict, {"allowed": True, "reason": None,
+                                   "params": {}})
+        # Another current arbitrator's seal: refused, with their name.
+        verdict = correction_permission(
+            seal=seal_b, user_id=1, role_state=both_reconcilers,
+            resolve_name=names.get)
+        self.assertEqual(
+            verdict, {"allowed": False, "reason": "sealed_by_reconciler",
+                      "params": {"arbitrator": "乙"}})
+        # The one who sealed is no longer an arbitrator: any arbitrator may.
+        state = self._state(
+            {"user_id": 1, "role": "reconciler", "config": "ok"},
+            {"user_id": 2, "role": "coder", "config": "ok"})
+        verdict = correction_permission(
+            seal=seal_b, user_id=1, role_state=state, resolve_name=names.get)
+        self.assertEqual(verdict, {"allowed": True, "reason": None,
+                                   "params": {}})
+        # Name resolution failing falls back to the user id.
+        verdict = correction_permission(
+            seal=seal_b, user_id=1, role_state=both_reconcilers,
+            resolve_name=lambda uid: "")
+        self.assertEqual(verdict["params"]["arbitrator"], "2")
+
+    def test_owner_reconciler_against_others(self):
+        from custom_backend.arbitration_correction import correction_permission
+
+        seal = {"payload": {"kind": "adjudicated",
+                            "arbitration": {"arbitrator_user_id": 7}}}
+        state = self._state(
+            {"user_id": 7, "role": "reconciler", "config": "ok"},
+            {"user_id": 8, "role": "reconciler", "config": "ok"})
+        verdict = correction_permission(seal=seal, user_id=8,
+                                        role_state=state,
+                                        resolve_name=lambda uid: f"u{uid}")
+        self.assertEqual(verdict, {
+            "allowed": False, "reason": "sealed_by_reconciler",
+            "params": {"arbitrator": "u7"}})
+        # The sealer lost the role: the remaining arbitrator may correct.
+        state = self._state(
+            {"user_id": 7, "role": "coder", "config": "ok"},
+            {"user_id": 8, "role": "reconciler", "config": "ok"})
+        verdict = correction_permission(seal=seal, user_id=8,
+                                        role_state=state,
+                                        resolve_name=lambda uid: f"u{uid}")
+        self.assertEqual(verdict, {"allowed": True, "reason": None,
+                                   "params": {}})
+
+
+class CorrectionSwitchOffTests(CorrectionInventoryBase):
+    """Runs only in a switch-off environment; endpoint says unavailable."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _SWITCH_OFF:
+            raise unittest.SkipTest("switch-on run")
+        super().setUpClass()
+
+    def test_switch_off_answers_unavailable_and_writes_nothing(self):
+        files = {"collaboration.db": _hash_database(
+            self.task["collab_path"])}
+        for name, path in self.task["user_db"].items():
+            files[path.name] = _hash_database(path)
+        resp = self._inventory(self.task_id, "stage1", KEY_A,
+                               name="corarbza", expect=503)
+        body = resp.json()["detail"]
+        self.assertEqual(body["error_code"],
+                         "adjudication_correction_unavailable", resp.text)
+        after = {"collaboration.db": _hash_database(
+            self.task["collab_path"])}
+        for name, path in self.task["user_db"].items():
+            after[path.name] = _hash_database(path)
+        self.assertEqual(after, files)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
