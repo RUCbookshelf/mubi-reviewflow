@@ -586,8 +586,8 @@ class TitleComparisons:
         不分列时逐对相同（比较的总对数也不变）。
 
         这一份里的候选满五万条、有能用的显卡时（:mod:`coscreen.dedup_gpu`），两两比较先在显卡上一次算完，
-        下面每个行块整块取一次结果、不再按列分块；显卡算出来的和按列分块的处理器路径逐对、按顺序相同，
-        所以记进邻接表的对数和内容、上限的判断、step() 的次数两条路一样。
+        由 :meth:`_write_from_card` 一个行块一个行块地记；下面按列分块的循环一个字不走。显卡算出来的和
+        这条处理器路径逐对、按顺序相同，所以记进邻接表的对数和内容、上限的判断、step() 的次数两条路一样。
 
         回 False：这一块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。写之前先数，所以邻接表不会超；
         这一行块里前面几列块已经写进去的，由调用方作废这份比较时一起清掉。
@@ -600,31 +600,24 @@ class TitleComparisons:
             row_titles, len(rows) if columns is None else len(rows) + len(columns),
             columns=None if columns is None else column_titles,
             pair_limit=max(FUZZY_SHARED_PAIR_LIMIT - self._pairs, 0))
+        if on_card is not None:
+            return self._write_from_card(rows, columns, on_card, step)
         for start in range(0, len(rows), FUZZY_CHUNK_SIZE):
             end = start + FUZZY_CHUNK_SIZE
             block = row_titles[start:] if columns is None else column_titles
-            # 显卡已经比完时，这一行块整块取一次结果，列块的循环只走一轮（列块就是整个行块）
-            column_chunk = max(len(block), 1) if on_card is not None else FUZZY_COLUMN_CHUNK
-            for left in range(0, len(block), column_chunk):
-                if on_card is not None:
-                    # 显卡给的是整份清单里的下标。这里行从这一行块的开头起数；列在自己比自己时也是
-                    # （列块从行块的开头切起），两边不一样比时列从 columns 的开头数、和下面的 left 同一个口径。
-                    hit_rows, hit_columns = on_card.block(start, end)
-                    if columns is None:
-                        hit_columns = hit_columns - start
-                else:
-                    scores = process.cdist(
-                        row_titles[start:end],
-                        block[left:left + FUZZY_COLUMN_CHUNK],
-                        scorer=fuzz.token_set_ratio,
-                        score_cutoff=config.FUZZY_TITLE_THRESHOLD,
-                        workers=-1,
-                    )
-                    hit_rows, hit_columns = scores.nonzero()
-                    hit_columns += left  # 回到这一块列里的下标（从 start 起）
-                    if columns is None:
-                        ahead = hit_columns > hit_rows
-                        hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
+            for left in range(0, len(block), FUZZY_COLUMN_CHUNK):
+                scores = process.cdist(
+                    row_titles[start:end],
+                    block[left:left + FUZZY_COLUMN_CHUNK],
+                    scorer=fuzz.token_set_ratio,
+                    score_cutoff=config.FUZZY_TITLE_THRESHOLD,
+                    workers=-1,
+                )
+                hit_rows, hit_columns = scores.nonzero()
+                hit_columns += left  # 回到这一块列里的下标（从 start 起）
+                if columns is None:
+                    ahead = hit_columns > hit_rows
+                    hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
                 if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
                     return False
                 self._pairs += len(hit_rows)
@@ -636,6 +629,35 @@ class TitleComparisons:
                         other = columns[local_j]
                     mine.add(other)
                     near[other].add(rows[start + local_i])
+            step()
+        return True
+
+    def _write_from_card(self, rows: list[int], columns: list[int] | None, on_card: dedup_gpu.TitleRows,
+                         step: Callable[[], None]) -> bool:
+        """显卡已经比完的这一份记进邻接表：一个行块整块取一次结果，不按列分块。记法、上限的判断和
+        step() 的次数和 :meth:`_compare` 的处理器那一路相同——后半段两边写的是同一件事，改一边要改另一边。
+
+        回 False 的意思同 :meth:`_compare`：这一行块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。
+        """
+        near = self._near
+        for start in range(0, len(rows), FUZZY_CHUNK_SIZE):
+            end = start + FUZZY_CHUNK_SIZE
+            # 显卡给的是整份清单里的下标。这里行从这一行块的开头起数；列在 _compare 那边自己比自己时
+            # 也是（列块从行块的开头切起），两边不一样比时列从 columns 的开头数。
+            hit_rows, hit_columns = on_card.block(start, end)
+            if columns is None:
+                hit_columns = hit_columns - start
+            if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
+                return False
+            self._pairs += len(hit_rows)
+            for local_i, local_j in zip(hit_rows.tolist(), hit_columns.tolist()):
+                mine = near[rows[start + local_i]]
+                if columns is None:
+                    other = rows[start + local_j]
+                else:
+                    other = columns[local_j]
+                mine.add(other)
+                near[other].add(rows[start + local_i])
             step()
         return True
 
