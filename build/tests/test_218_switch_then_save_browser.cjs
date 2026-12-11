@@ -23,7 +23,18 @@
  *    the full-text page: nothing is lost, no page error;
  *  - Skip for now: no request for the whole queue, the next record at once, the count is
  *    right, and after a reload the server agrees;
- *  - the English interface through the 30 decisions and the failed save.
+ *  - the English interface through the 30 decisions and the failed save;
+ *  - an older server (its answer about the runtime has no item for the switch): the page
+ *    keeps to the way it worked before the change;
+ *  - a save that reached the server while every answer was lost: the page reads the
+ *    decision of that record, sees it is saved and does not send the reader back; when
+ *    that read fails too, the decision counts as not saved and "Discard" asks the server
+ *    first, so the decision the server holds is kept;
+ *  - a 403 at once and a 500 after its retries: the page jumps back to the record, also
+ *    while another decision is waiting in the notice.
+ * With the switch on the server off (REVIEWFLOW_FAST_PATHS=off or
+ * REVIEWFLOW_DECISION_SAVE_IN_BACKGROUND=off on the instance) only the "off" checks run:
+ * a decision waits for its answer and Skip for now loads the whole queue again.
  *
  * Real backend + real Chromium. Run through build/tests/test_218_switch_then_save_browser.py
  * (it starts and stops an isolated server-mode instance), or by hand:
@@ -201,6 +212,17 @@ async function open(browser, base, token) {
     };
     new MutationObserver(collect).observe(document, { childList: true, subtree: true, characterData: true });
     document.addEventListener('DOMContentLoaded', collect);
+    /* The page asks the server for the decision of one record only to check a save whose answer was lost. The
+       same request is also made whenever a record is drawn, so the ones made for that check are told apart by
+       the function that makes them. */
+    window.__asked = [];
+    const send = window.fetch;
+    window.fetch = function (input, init) {
+      try {
+        if (String(typeof input === 'string' ? input : input.url).includes('/work-items/') && new Error().stack.includes('serverDecisionOf')) window.__asked.push(String(input));
+      } catch (_) {}
+      return send.apply(this, arguments);
+    };
   });
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   await page.addInitScript(installCardReady);
@@ -297,6 +319,13 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     });
   });
 
+  /* The switch on the server. Off (REVIEWFLOW_FAST_PATHS=off or REVIEWFLOW_DECISION_SAVE_IN_BACKGROUND=off on the
+     instance) means the page works as it did before the change: only the "off" checks run. An answer that cannot
+     be read is taken as "on". */
+  const runtimeAnswer = await http(SERVER, '/api/runtime', { token }).catch(() => null);
+  const switchOn = !(runtimeAnswer && runtimeAnswer.status === 200 && runtimeAnswer.data?.decision_save_in_background === false);
+  note('the switch for saving in the background on the server', { on: switchOn });
+
   const page = await open(browser, SERVER, token);
   currentPage = page;
   await pick(page, taskId);
@@ -307,6 +336,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
   resets.push(async () => {
     saves.hold = 0;
     saves.fail.clear();
+    saves.status = 0;
     // A save that was still on its way is let through now, so that the next check starts with nothing outstanding.
     await waitFor(page, () => !window.RFSaveQueue || !RFSaveQueue.busy(), 'the outstanding saves answered', { timeout: 12000 }).catch(() => {});
   });
@@ -320,7 +350,60 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     if (saves.hold) await sleep(saves.hold);
     return route.continue();
   });
+  await page.route(url => url.pathname.endsWith('/stage2/decisions'), async route => {
+    if (route.request().method() === 'POST' && saves.hold) await sleep(saves.hold);
+    return route.continue();
+  });
   const postsFor = key => page.requests.filter(item => item.method === 'POST' && item.path.includes('/decisions') && item.key === key);
+  /* How often the page asked the server for the decision of a record to check a save (see the fetch wrapper above). */
+  const asksOf = key => page.evaluate(key => window.__asked.filter(url => url.includes('/' + encodeURIComponent(key))).length, key);
+
+  if (!switchOn) {
+    /* ---------- the switch on the server is off: the page works as it did before the change ---------- */
+    await check('off 1. the server says the switch is off; a decision waits for its answer: the record changes only once it is saved', async () => {
+      assert.equal((await must(SERVER, '/api/runtime', { token })).decision_save_in_background, false);
+      assert.equal(await page.evaluate(() => saveInBackground), false, 'the page read it when it entered the app');
+      for (let index = 0; index < 3; index += 1) {
+        const record = await currentKey(page);
+        saves.hold = HOLD;
+        const before = page.requests.length;
+        await page.locator('#btnInc').click();
+        await page.waitForTimeout(Math.max(300, HOLD - 200));
+        assert.equal(await currentKey(page), record, 'the record stays on the screen while its save is unanswered');
+        assert.equal(await page.evaluate(() => !!document.getElementById('scrSaveStatus')), true, 'the reader sees that it is being saved');
+        await movedOn(page, record);
+        saves.hold = 0;
+        assert.equal((await savedDecision(token, record)).decision, 'include');
+        assert.equal(page.requests.slice(before).filter(item => item.method === 'POST' && item.key === record).length, 1);
+      }
+      await shot(page, 'switch-off-1-waits-for-the-answer');
+    });
+    await check('off 2. Skip for now asks for the whole queue again, as before the change', async () => {
+      const record = await currentKey(page);
+      const before = page.requests.length;
+      await page.locator('#btnSkip').click();
+      await movedOn(page, record);
+      const sent = page.requests.slice(before).map(item => item.path);
+      assert.equal(sent.filter(url => url.includes('/skip')).length, 1, 'one skip request');
+      assert.equal(sent.filter(url => url.includes('/work-queue/screen?')).length, 1, `the whole queue is asked for again: ${JSON.stringify(sent)}`);
+      assert.equal((await must(SERVER, `/api/tasks/${taskId}/work-queue/screen`, { token })).skipped_pending, 1);
+    });
+    await check('off 3. a decision on the full-text page waits for its answer too', async () => {
+      await nav(page, 'fulltext');
+      await waitFor(page, () => S.fulltextLoadedTask === S.task?.task_id && !!curFt(), 'a report on the full-text page', { timeout: 25000 });
+      saves.hold = HOLD;
+      const record = await page.evaluate(() => curFt().zotero_key);
+      const before = page.requests.length;
+      await page.locator('#ftInc').click();
+      await page.waitForTimeout(Math.max(300, HOLD - 200));
+      assert.equal(await page.evaluate(() => curFt()?.zotero_key), record, 'the report stays on the screen while its save is unanswered');
+      await waitFor(page, key => !!curFt() && curFt().zotero_key !== key, 'the next report is shown', { arg: record });
+      saves.hold = 0;
+      assert.equal(page.requests.slice(before).filter(item => item.method === 'POST' && item.path.includes('/stage2/decisions') && item.key === record).length, 1);
+      const rows = (await must(SERVER, `/api/tasks/${taskId}/stage2/decisions`, { token })).decisions || [];
+      assert.equal((rows.find(row => row.zotero_key === record) || {}).decision, 'include');
+    });
+  } else {
 
   /* ---------- 1. thirty decisions in a row ---------- */
   let afterRun = null;
@@ -773,7 +856,177 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     await backOn(page, second);
     assert.equal(await page.evaluate(() => window.RFModalActive?.() || document.querySelector('dialog[open]') !== null), false, 'no dialog is left open');
     await page.evaluate(() => RFLang.set('zh-CN'));
+    // The decision that was not saved is made again: nothing is left over for the checks that follow.
+    await decide(page, 'include');
+    await movedOn(page, second);
+    await queueIdle(page);
+    assert.equal(await noticeText(page), '', 'no notice is left');
   });
+
+  /* ---------- 9. an older server: its answer has no item for the switch ---------- */
+  const runtimeMatcher = url => url.pathname.endsWith('/api/runtime');
+  await check('9. an older server (its answer about the runtime has no item for the switch): the page keeps to the way it worked before the change', async () => {
+    await queueIdle(page);
+    await page.route(runtimeMatcher, route => route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ version: 'older', mode: 'server', storage: 'server', restart_supported: false, instance_id: 'older' }) }));
+    resets.push(async () => { await page.unroute(runtimeMatcher).catch(() => {}); });
+    await page.reload();
+    await settled(page);
+    await pick(page, taskId);
+    await screeningReady(page);
+    assert.equal(await page.evaluate(() => saveInBackground), false, 'the page read the runtime facts without any error and took the old way');
+    const record = await currentKey(page);
+    saves.hold = HOLD;
+    await page.locator('#btnInc').click();
+    await page.waitForTimeout(Math.max(300, HOLD - 200));
+    assert.equal(await currentKey(page), record, 'a decision waits for its answer');
+    await movedOn(page, record);
+    saves.hold = 0;
+    assert.equal((await savedDecision(token, record)).decision, 'include');
+    const next = await currentKey(page);
+    const before = page.requests.length;
+    await page.locator('#btnSkip').click();
+    await movedOn(page, next);
+    assert.ok(page.requests.slice(before).some(item => item.path.includes('/work-queue/screen?')), 'Skip for now asks for the whole queue again');
+    // With the server's own answer the page works the new way again.
+    await page.unroute(runtimeMatcher);
+    await page.reload();
+    await settled(page);
+    await pick(page, taskId);
+    await screeningReady(page);
+    assert.equal(await page.evaluate(() => saveInBackground), true);
+  });
+
+  /* ---------- 10. the save reached the server, its answers were lost ---------- */
+  const savesMatcher = url => url.pathname.endsWith('/decisions') && !url.pathname.endsWith('/stage2/decisions');
+  /* Lets the request through to the server (which writes the decision) and loses its answer. */
+  const loseAnswers = keys => async route => {
+    if (route.request().method() !== 'POST' || !keys.has(route.request().postDataJSON().zotero_key)) return route.continue();
+    await route.fetch();
+    await route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"answer lost on the way back"}' });
+  };
+  /* How often the reader was told that this record is included (once at the click). */
+  const toldIncluded = record => page.evaluate(title => window.__toasts.filter(([, text]) => text.includes('已纳入《' + title + '…》')).length,
+    'Study ' + keyOf.indexOf(record));
+  /* The save of a record has been answered; other decisions may still count as not saved. */
+  const answerOf = record => waitFor(page, key => !!S.decisions[key] && !RFSaveQueue.busy(), 'the save has been answered', { arg: record });
+  await check('10. a save that reached the server while every answer was lost: the page sees that it is saved, the reader is not sent back, nothing counts as not saved', async () => {
+    await queueIdle(page);
+    const record = await currentKey(page);
+    const told = await toldIncluded(record);
+    const lost = loseAnswers(new Set([record]));
+    await page.route(savesMatcher, lost);
+    resets.push(async () => { await page.unroute(savesMatcher, lost).catch(() => {}); });
+    await decide(page, 'include');
+    const next = await movedOn(page, record);
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('正在重试'), 'the retry line');
+    assert.equal((await savedDecision(token, record)).decision, 'include', 'the server has written the decision');
+    await queueIdle(page);
+    assert.equal(postsFor(record).length, 4, 'one attempt and three retries');
+    assert.equal(await asksOf(record), 1, 'after the last retry the page read the decision of that record once');
+    assert.equal(await currentKey(page), next, 'the reader is not sent back');
+    assert.equal(await noticeText(page), '', 'no notice: nothing counts as not saved');
+    assert.equal(await page.evaluate(key => S.decisions[key]?.decision, record), 'include', 'the record is decided on the page');
+    assert.equal(await toldIncluded(record), told + 2, 'the reader is told it is included: at the click, and once more when the page sees that it is saved');
+  });
+
+  await check('10b. the same while the page could not ask the server: the decision counts as not saved, and "Discard" asks first: the decision the server holds is kept, not dropped', async () => {
+    await queueIdle(page);
+    const record = await currentKey(page);
+    const lost = loseAnswers(new Set([record]));
+    let askingBlocked = true;
+    const askMatcher = url => url.pathname.includes('/work-items/screen/' + encodeURIComponent(record));
+    const askRoute = route => (askingBlocked ? route.abort() : route.continue());
+    await page.route(savesMatcher, lost);
+    await page.route(askMatcher, askRoute);
+    resets.push(async () => { await page.unroute(savesMatcher, lost).catch(() => {}); await page.unroute(askMatcher, askRoute).catch(() => {}); });
+    await decide(page, 'include');
+    const next = await movedOn(page, record);
+    const told = await toldIncluded(record);
+    // The reader starts a note on the next record, so the page must not jump back.
+    await page.evaluate(() => window.RFReadingWorkspace.openNote('screen'));
+    const note = page.locator('dialog.rf-personal-note-dialog');
+    await waitFor(page, () => document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is open');
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('去处理'), 'the lasting notice', { timeout: 20000 });
+    assert.equal(await currentKey(page), next);
+    assert.equal((await savedDecision(token, record)).decision, 'include', 'the server holds the decision');
+    assert.equal(await page.evaluate(key => S.decisions[key], record), undefined, 'the page could not ask the server: the decision counts as not saved');
+    assert.deepEqual(await page.evaluate(() => RFSaveQueue.failed()), ['《Study ' + keyOf.indexOf(record) + '…》']);
+    await note.locator('button:not([type="submit"])').first().click();     // close the note without saving it
+    await waitFor(page, () => !document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is closed');
+    // The server can be asked from now on. The reader tries to leave the page: the question about unsaved changes opens.
+    askingBlocked = false;
+    await page.evaluate(() => { go('fulltext'); });
+    const question = page.locator('dialog.wf-dirty-dialog');
+    await waitFor(page, () => !!document.querySelector('dialog.wf-dirty-dialog')?.open, 'the question about unsaved changes');
+    const askedBefore = await asksOf(record);
+    await question.locator('button').filter({ hasText: /^放弃更改$|^Discard$/ }).click();
+    await waitFor(page, () => S.page === 'fulltext', 'the reader may leave', { timeout: 20000 });
+    assert.equal(await asksOf(record), askedBefore + 1, 'Discard asked the server about that decision first');
+    assert.equal((await savedDecision(token, record)).decision, 'include', 'the decision on the server is still there');
+    assert.equal(await page.evaluate(key => S.decisions[key]?.decision, record), 'include', 'the page knows it is decided: it was not dropped');
+    assert.equal(await page.evaluate(() => RFSaveQueue.pending()), false);
+    assert.equal(await toldIncluded(record), told + 1, 'the reader is told it is included, not that it was dropped');
+    await shot(page, 'switch-10b-kept-after-discard');
+    await nav(page, 'screen');
+    await screeningReady(page);
+  });
+
+  /* ---------- 11. a refusal at once (403) and a 500 after its retries: the page jumps back, also while another decision waits in the notice ---------- */
+  await check('11. a 403 at once and a 500 after its retries: the page jumps back to the record both times, also while another decision is waiting in the notice', async () => {
+    await queueIdle(page);
+    // A first decision fails while the reader is writing a note: it stays in the notice.
+    const waiting = await currentKey(page);
+    saves.fail.add(waiting);
+    await decide(page, 'include');
+    await movedOn(page, waiting);
+    await page.evaluate(() => window.RFReadingWorkspace.openNote('screen'));
+    const note = page.locator('dialog.rf-personal-note-dialog');
+    await waitFor(page, () => document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is open');
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('去处理'), 'the lasting notice', { timeout: 20000 });
+    saves.fail.delete(waiting);
+    await note.locator('button:not([type="submit"])').first().click();
+    await waitFor(page, () => !document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is closed');
+    const refused = await currentKey(page);
+    assert.notEqual(refused, waiting);
+    // 403 at once, while the notice lists another decision. The card flies out and comes back at once.
+    saves.status = 403; saves.fail.add(refused);
+    await decide(page, 'include');
+    await waitFor(page, () => !RFSaveQueue.busy(), 'the refusal has been handled', { timeout: 20000 });
+    await backOn(page, refused);
+    saves.fail.delete(refused);
+    assert.equal(await page.evaluate(key => S.decisions[key], refused), undefined, 'the refused record is undecided again');
+    assert.equal((await savedDecision(token, refused)), null);
+    assert.equal(postsFor(refused).length, 1, 'a refusal is not retried; the save had been sent, so the page was on its way to the next record');
+    assert.equal(await asksOf(refused), 0, 'and the server is not asked: a refusal means it was not written');
+    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), `the other decision still waits in the notice: ${await noticeText(page)}`);
+    // 500 after its three retries, on the same record, while the notice still lists another decision. (The record
+    // that waits in the notice is the first undecided one: as soon as a record is decided again, the page comes to it.)
+    const record = refused, postsBefore = postsFor(record).length, asksBefore = await asksOf(record);
+    saves.status = 500; saves.fail.add(record);
+    await decide(page, 'include');
+    await movedOn(page, record);
+    await backOn(page, record);
+    saves.fail.delete(record);
+    assert.equal(await page.evaluate(key => S.decisions[key], record), undefined);
+    assert.equal((await savedDecision(token, record)), null);
+    assert.equal(postsFor(record).length, postsBefore + 4, 'one attempt and three retries');
+    assert.equal(await asksOf(record), asksBefore + 1, 'then the server was asked about that record');
+    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), `the other decision still waits in the notice: ${await noticeText(page)}`);
+    await shot(page, 'switch-11-jumped-back-notice-kept');
+    // The waiting decision is dealt with: its notice brings the reader back.
+    await decide(page, 'include');
+    await movedOn(page, record);
+    await answerOf(record);
+    await page.locator('#rfSaveQueueNotice button').click();
+    await backOn(page, waiting);
+    await decide(page, 'include');
+    await movedOn(page, waiting);
+    await queueIdle(page);
+    assert.equal((await savedDecision(token, waiting)).decision, 'include');
+    assert.equal(await noticeText(page), '');
+  });
+  }
 
   await check('no uncaught page error', async () => {
     assert.deepEqual(page.pageErrors, []);
