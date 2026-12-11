@@ -8019,6 +8019,28 @@ function decisionSaveName(job) { return '《' + String(job.title || job.key).sli
 /* 回话到了还在点的那一下的任务、筛选员、账号里，才动页面上的东西。 */
 function decisionSaveScopeCurrent(job) { return S.task?.task_id === job.taskId && S.screener === job.screener && S.user === job.user; }
 function temporarySaveError(error) { const status = error?.status; return status === 0 || status >= 500; }
+/* 服务器明确拒绝的（4xx）：服务器上肯定没有这一条决定。其余的失败（断网、5xx、回话在路上丢了）
+   服务器上可能已经写上了——重试的每一次都可能写上。 */
+function refusedByServer(error) { const status = error?.status; return Number.isInteger(status) && status >= 400 && status < 500; }
+/* 问一次服务器上这一篇现在的决定（读下一条用的那个接口，只读这一篇）：
+   'this' 已经是这一次点的那样（其实存上了）；'other' 没有决定，或者不是这一次点的；null 没问成。 */
+async function serverDecisionOf(job) {
+  try {
+    const item = await api(job.base + '/work-items/' + job.stage + '/' + encodeURIComponent(job.key) + job.query);
+    const saved = item?.saved;
+    if (!saved || saved.decision !== job.body.decision) return 'other';
+    return job.body.decision !== 'exclude' || (saved.exclusion_reason ?? saved.reason ?? '') === (job.body.reason || '') ? 'this' : 'other';
+  } catch (_) { return null; }
+}
+/* 回话丢了、其实已经存上了：按存上了处理。 */
+function decisionSaveWasSaved(job) {
+  const at = decisionSaves.indexOf(job);
+  if (at >= 0) decisionSaves.splice(at, 1);
+  decisionSaveAnswered(job, {});
+  toast(job.message, DEC_KEY[job.body.decision], 4500);
+  if (decisionSaveScopeCurrent(job)) refreshProgress({ resetIndicators:false });
+  renderDecisionSaveNotice();
+}
 /* 「范围：已完成 x / y」那一行靠再读一遍队列来更新。两万条的任务上这一读要 0.7 秒上下，服务器又是
    它和「读下一条」排着队处理的：连着判的时候每存一条就读一次，下一条就得排在它后面。所以连着判
    （这一条和同一步的上一条隔不到 2 秒）的，最后一次回话 2.3 秒以后读一次；单独一条的照旧存完就读；
@@ -8060,6 +8082,21 @@ function registerDecisionSaveDraft() {
     dirty: () => decisionSavesFailed().length > 0,
     save: async () => { for (const job of decisionSavesFailed()) job.state = 'queued'; return pumpDecisionSaves(); },
     discard: () => { for (const job of decisionSavesFailed()) decisionSaves.splice(decisionSaves.indexOf(job), 1); renderDecisionSaveNotice(); },
+    /* 「放弃」以前先看一眼服务器：不是被服务器明确拒绝的那几笔，服务器上可能其实已经存上了。
+       已经是这一次点的那样的，按存上了处理，不丢；还没问成的（网络不通）不放弃，留在那里。 */
+    check: async () => {
+      let kept = 0;
+      for (const job of [...decisionSavesFailed()]) {
+        if (!job.maybeWritten || !job.unverified) continue;
+        const has = await serverDecisionOf(job);
+        if (has === 'this') decisionSaveWasSaved(job);
+        else if (has === null) kept++;
+        else job.unverified = false;
+      }
+      if (kept) toast(T('有 {0} 条决定没有存上：{1}', kept,
+        decisionSavesFailed().filter(job => job.unverified).map(decisionSaveName).join(' ')), 'warn');
+      return kept === 0;
+    },
   });
 }
 window.addEventListener('load', registerDecisionSaveDraft);
@@ -8158,6 +8195,7 @@ async function sendDecisionSave(job) {
     renderDecisionSaveNotice();
     try { return await api(job.path, {method:'POST', body:job.body}); }
     catch (error) {
+      if (!refusedByServer(error)) job.maybeWritten = true;
       if (attempt >= SAVE_RETRY_DELAYS.length || !temporarySaveError(error)) throw error;
       /* 一时的错：隔一下再发一次。等的时候页面上说明这一条在重试。 */
       job.state = 'retrying';
@@ -8236,7 +8274,14 @@ async function decisionSaveFailed(job, error) {
   const screen = job.stage === 'screen';
   const onPage = () => decisionSaveScopeCurrent(job) && S.page === job.stage;
   const here = () => onPage() && (screen ? S.articles[S.scrIdx]?.zotero_key : curFt()?.zotero_key) === job.key;
-  const kept = decisionSaves.indexOf(job);
+  /* 不是服务器明确拒绝的（断网、5xx、回话丢了）：服务器上可能已经写上了，先问一次。
+     已经是这一次点的那样，就当存上了（只是回话丢了）；没问成的记下来，「放弃」以前还要再问。 */
+  if (job.maybeWritten) {
+    const has = await serverDecisionOf(job);
+    if (has === 'this') { decisionSaveWasSaved(job); return; }
+    job.unverified = has === null;
+  }
+  const kept = decisionSaves.indexOf(job);     // 问服务器的那一会儿队里可能变过：现在再找
   if (screen && !job.advanced && here()) {
     /* 还停在这一条上（卡片还在飞，还没切走）：取消切换，留在这一条，表单原样留着，照旧报错 */
     clearScreenAnimation();
@@ -8335,6 +8380,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
   const key = r.zotero_key, before = S.decisions[key] || null;
   const job = { stage:'screen', key, title:r.title || '', taskId, screener, user:S.user, ticket, focusId,
     path:taskApi() + '/decisions' + scrQ(),
+    base:taskApi(), query:scrQ(), message,      // 失败以后问服务器上这一篇的决定用；「其实已经存上了」时照原样再说一遍
     /* 点的那一刻的东西都在这里（策略版本、理由、引用、保留的笔记标签），发的时候不再从页面上现取 */
     body:{ zotero_key:key, decision, reason, expected_policy_version:WorkflowControls.activeItem('screen')?.policy_version,
       criterion: criterion ? {...criterion} : null, ...preserved },
@@ -9190,6 +9236,7 @@ async function fullDecide(decision) {
   const key = cur.zotero_key, before = S.ftDecisionRows?.[cur.zotero_key] || null;
   const job = { stage:'fulltext', key, title:cur.title || '', taskId:S.task.task_id, screener, user:S.user,
     path:taskApi() + '/stage2/decisions' + scrQ(),
+    base:taskApi(), query:scrQ(),
     /* 点的那一刻的东西都在这里（策略版本、理由、引用、保留的笔记标签），发的时候不再从页面上现取 */
     body:{ zotero_key:key, decision, reason, criterion: criterion ? {...criterion} : null,
       expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
@@ -9211,7 +9258,8 @@ async function fullDecide(decision) {
   const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
     option.value === reason && !option.hasAttribute('data-library'));
   const reasonText = reasonPresetFt ? T(reason) : reason;
-  toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
+  job.message = { include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision];
+  toast(job.message, DEC_KEY[decision], 4500);
   /* 立刻显示下一篇（先问下一条，再发保存：两个请求在服务器上用同一把任务锁）；
      保存回话以后再刷新队列。换卡这一步出错也不影响保存。 */
   try {

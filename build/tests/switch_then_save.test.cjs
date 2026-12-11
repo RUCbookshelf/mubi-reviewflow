@@ -106,7 +106,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 /* on: the server's switch for saving in the background is on (the page reads it once when it enters the app). */
 function harness(keys = ['A', 'B', 'C', 'D'], { on = true } = {}) {
   const timers = [], sent = [], toasts = [], handlers = {}, drafts = new Map(), elements = {}, items = {};
-  const calls = { order: [], render: 0, loadScreen: 0, loadFulltext: 0, renderFt: 0, pdf: 0, al: 0, undoSync: 0, opened: [], go: [], pickTask: 0 };
+  const calls = { order: [], render: 0, loadScreen: 0, loadFulltext: 0, renderFt: 0, pdf: 0, al: 0, undoSync: 0, opened: [], go: [], pickTask: 0, progress: 0 };
   const $ = selector => { if (!elements[selector]) elements[selector] = node('div'); return elements[selector]; };
   for (const selector of ['#scrCard', '#scrBody', '#excReason', '#excCustomReason', '#ftReason', '#ftCustomReason']) $(selector);
   const pageOf = {};
@@ -170,6 +170,7 @@ function harness(keys = ['A', 'B', 'C', 'D'], { on = true } = {}) {
     fulltextCaption: progress => 'caption ' + progress.screened,
     pickTask: async () => { calls.pickTask++; return true; }, go: async page => { calls.go.push(page); S.page = page; return true; },
     openReadingArticle: async (stage, key) => { calls.opened.push([stage, key]); return true; },
+    refreshProgress: async () => { calls.progress++; },
     showScreenReasonList() {}, closeScreenReasonList() {},
   };
   context.curFt = () => S.ftQueue[S.ftIdx] || null;
@@ -580,11 +581,167 @@ test('a save that still fails after three retries is treated as failed only then
   assert.equal(x.shown(), 'B', 'while the save is retried the reader is not disturbed');
   assert.equal(x.S.decisions.A.decision, 'include');
   x.sent.at(-1).reject(failure(500)); await flush(); await flush();
-  assert.equal(x.sent.length, 4);
+  assert.equal(x.sent.filter(request => request.options).length, 4, 'four attempts');
+  assert.equal(x.shown(), 'B', 'the page does not move yet: the server is asked whether the decision landed after all');
+  // The server says: no such decision. Only then is the save a failure.
+  const asking = x.asking();
+  assert.equal(asking.route, '/api/tasks/task/work-items/screen/A?screener=u', 'the decision of that one record is read');
+  asking.resolve({ saved: null }); await flush(); await flush();
   assert.equal(x.shown(), 'A', 'then the page is back on the record');
   assert.equal(x.S.decisions.A, undefined);
   assert.equal(errors(x), 1);
   assert.equal(x.notice(), null);
+});
+
+test('a save the server holds although its answer was lost counts as saved: no failure, no jump, nothing left in the queue', async () => {
+  // The request reached the server and was written; every answer was lost on the way back.
+  const x = harness(['A', 'B', 'C']);
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  for (const wait of [1000, 2000, 4000]) { x.sent.at(-1).reject(failure(503)); await flush(); await x.take(wait); }
+  x.sent.at(-1).reject(failure(0)); await flush(); await flush();
+  assert.equal(x.asking().route, '/api/tasks/task/work-items/screen/A?screener=u');
+  x.asking().resolve({ saved: { decision: 'include', exclusion_reason: '' } }); await flush(); await flush();
+  assert.equal(x.shown(), 'B', 'the reader is not sent back');
+  assert.equal(x.S.decisions.A.decision, 'include', 'the record is decided on the page');
+  assert.equal(x.queue().pending(), false, 'nothing counts as not saved');
+  assert.equal(x.queue().busy(), false);
+  assert.equal(x.notice(), null);
+  assert.equal(errors(x), 0, 'nothing went wrong for the reader');
+  assert.deepEqual(x.toasts.at(-1), ['inc', '✓ 已纳入《Study A…》'], 'the reader is told it is included, as after any saved decision');
+  assert.equal(x.calls.progress, 1, 'the progress bars are read again');
+  assert.equal(x.drafts.get('decision-saves').dirty(), false, 'nothing counts as unsaved work');
+});
+
+test('what the server holds must be this very decision: another reason or another decision is a failure', async () => {
+  for (const saved of [{ decision: 'exclude', exclusion_reason: '主题不符合' }, { decision: 'include', exclusion_reason: '' }]) {
+    const x = harness(['A', 'B', 'C']);
+    x.elements['#excReason'].value = '人群不符';
+    await x.context.screenDecide('exclude');
+    await x.take(220); await flush();
+    for (const wait of [1000, 2000, 4000]) { x.sent.at(-1).reject(failure(503)); await flush(); await x.take(wait); }
+    x.sent.at(-1).reject(failure(503)); await flush(); await flush();
+    x.asking().resolve({ saved }); await flush(); await flush();
+    assert.equal(x.shown(), 'A', 'the page is back on the record that was not saved');
+    assert.equal(x.S.decisions.A, undefined);
+    assert.equal(errors(x), 1);
+  }
+});
+
+test('a decision the server refused is dropped without asking the server', async () => {
+  const x = harness(['A', 'B', 'C']);
+  x.openDialog();
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  x.sent[0].reject(failure(409)); await flush(); await flush();
+  assert.equal(x.sent.length, 1, 'no attempt again and no read: a refusal means the server did not write it');
+  assert.deepEqual(plain(x.queue().failed()), ['《Study A…》']);
+  assert.equal(await x.drafts.get('decision-saves').check(), true, 'it can be discarded straight away');
+  assert.equal(x.sent.length, 1);
+});
+
+test('when the server cannot be asked, the decision counts as not saved and "Discard" asks first: it is not dropped while the answer is missing', async () => {
+  const x = harness(['A', 'B', 'C']);
+  x.openDialog();                                     // the page must not jump back under the dialog
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  for (const wait of [1000, 2000, 4000]) { x.sent.at(-1).reject(failure(0)); await flush(); await x.take(wait); }
+  x.sent.at(-1).reject(failure(0)); await flush(); await flush();
+  const asking = x.asking();
+  assert.ok(asking, 'the server is asked whether the decision landed');
+  asking.reject(failure(0)); await flush(); await flush();          // the network is still down
+  assert.deepEqual(plain(x.queue().failed()), ['《Study A…》'], 'so it counts as not saved');
+  const draft = x.drafts.get('decision-saves');
+  // "Discard" asks the server first; while the answer is missing the decision is not dropped.
+  let checked = 'not yet';
+  draft.check().then(value => { checked = value; });
+  await flush();
+  assert.equal(checked, 'not yet', 'the server is asked first');
+  assert.notEqual(x.asking(), asking, 'asked again');
+  x.asking().reject(failure(0)); await flush();
+  assert.equal(checked, false, 'no answer: this one is not discarded');
+  assert.deepEqual(plain(x.queue().failed()), ['《Study A…》'], 'it is still there');
+  assert.equal(x.toasts.at(-1)[0], 'warn');
+  assert.equal(x.toasts.at(-1)[1], '有 1 条决定没有存上：《Study A…》', 'the reader is told it is still not saved');
+  // The server answers: it holds the decision after all. It counts as saved, and is not dropped.
+  checked = 'not yet';
+  draft.check().then(value => { checked = value; });
+  await flush();
+  assert.ok(x.asking() !== asking, 'asked again');
+  x.asking().resolve({ saved: { decision: 'include' } }); await flush();
+  assert.equal(checked, true);
+  assert.equal(x.queue().pending(), false);
+  assert.equal(x.S.decisions.A.decision, 'include', 'decided on the page, as on the server');
+  // The server answers: it does not hold it. Now it may be discarded like any refused decision.
+  const y = harness(['A', 'B', 'C']);
+  y.openDialog();
+  await y.context.screenDecide('include');
+  await y.take(220); await flush();
+  y.sent[0].reject(failure(0)); await flush();
+  for (const wait of [1000, 2000, 4000]) { y.sent.at(-1).reject(failure(0)); await flush(); await y.take(wait); }
+  y.sent.at(-1).reject(failure(0)); await flush(); await flush();
+  y.asking().reject(failure(0)); await flush(); await flush();
+  const askingY = y.asking();
+  let answer = null;
+  y.drafts.get('decision-saves').check().then(value => { answer = value; });
+  await flush();
+  const askedAgain = y.asking();
+  assert.notEqual(askedAgain, askingY, 'asked again before discarding');
+  askedAgain.resolve({ saved: null }); await flush();
+  assert.equal(answer, true, 'the server does not hold it: it may be discarded');
+  y.drafts.get('decision-saves').discard();
+  assert.equal(y.queue().pending(), false);
+});
+
+test('a refusal that came after a lost answer is checked too: the first attempt may have been written', async () => {
+  const x = harness(['A', 'B', 'C']);
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  x.sent[0].reject(failure(0)); await flush(); await x.take(1000);      // written on the server, answer lost
+  x.sent[1].reject(failure(409)); await flush(); await flush();         // the second attempt is refused
+  assert.equal(x.sent.length, 3, 'no retry after the refusal, but the server is asked');
+  x.asking().resolve({ saved: { decision: 'include' } }); await flush(); await flush();
+  assert.equal(x.shown(), 'B');
+  assert.equal(x.queue().pending(), false, 'the first attempt had saved it: it counts as saved');
+});
+
+test('"Discard" in the leave dialog asks the drafts first and stays open while a decision cannot be checked', async () => {
+  const x = harness(['A', 'B', 'C']);
+  const source = read('workflow_controls.js');
+  Object.assign(x.context, {
+    W: x.controls, dialogPromise: null, autoReload: null, settingsDirty: false, alDirty: false, libraryDirty: false, dirtyFields: new Set(),
+    alIds: [], alBaseline: null, draftBaseline: null, editorRendered: null, registeredDrafts: x.drafts, saveALSettings: async () => true, policyEditor() {},
+    literal: (tag, text) => el(tag, { text: String(text ?? '') }), apiPendingWrites: 0,
+  });
+  x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false };
+  x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false };
+  x.controls.settingsDirty = () => false;
+  x.controls.clearRecovery = () => {};                  // set by the part of the file that is not cut out here
+  x.controls.reasonDraft = () => null;
+  x.controls.reasonDraftOnly = () => null;
+  vm.runInContext(between("  const n = (tag, text, attrs={}) =>", "  document.addEventListener('reviewflow:language-changed'", source), x.context);
+  vm.runInContext(between("  const extraDirty = ", "  const stages = ", source), x.context);
+  vm.runInContext(between("  W.anyDirty=", "  for(const event of ['input','change'])", source), x.context);
+  vm.runInContext(between("  W.guard=async()=>{", "  homeTabs();stages.forEach(tools);", source), x.context);
+  x.openDialog();
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  for (const wait of [1000, 2000, 4000]) { x.sent.at(-1).reject(failure(0)); await flush(); await x.take(wait); }
+  x.sent.at(-1).reject(failure(0)); await flush(); await flush();
+  x.asking().reject(failure(0)); await flush(); await flush();
+  let settled = 'not yet';
+  x.controls.guard().then(value => { settled = value; });
+  await flush(); await flush();
+  const dialog = x.context.document.body.children.find(child => child.tag === 'dialog');
+  assert.ok(dialog?.open);
+  const discard = dialog.children.find(child => child.listeners.click && child.textContent === 'Discard');
+  discard.listeners.click[0](); await flush();
+  assert.equal(x.sent.length, 6, 'Discard asks the server about the decision that could not be checked');
+  assert.equal(dialog.open, true, 'the dialog waits for the answer');
+  x.asking().resolve({ saved: { decision: 'include' } }); await flush(); await flush(); await flush();
+  assert.equal(settled, true, 'it was saved after all: the decision is kept and the reader may leave');
+  assert.equal(x.S.decisions.A.decision, 'include', 'and it is decided on the page');
+  assert.equal(x.queue().pending(), false);
 });
 
 test('a refusal by the server (4xx) is not retried', async () => {

@@ -1008,7 +1008,10 @@
         saveButton.title=T('请先保存纳入或排除决定，或清空理由草稿。');
         saveButton.setAttribute('aria-disabled','true');
       }
-      dialog.append(saveButton,button('Discard',()=>{settingsDirty=false;for(const field of dirtyFields)field.wfRestore?.();libraryDirty=false;dirtyFields.clear();if(alBaseline)for(const id of alIds)$('#'+id).value=alBaseline[id];alDirty=false;window.WorkflowEvidence?.discard();window.WorkflowExtraction?.discard();for(const draft of registeredDrafts.values())if(draft.dirty?.())draft.discard?.();for(const stage of ['screen','fulltext'])W.markDecisionClean(stage);draftBaseline=null;editorRendered=null;policyEditor();W.clearRecovery();finish(true);}),button('Stay',()=>finish(false)));
+      dialog.append(saveButton,button('Discard',()=>run(async()=>{
+        /* 先问过每个草稿能不能放弃（有的要先看一眼服务器）；有一份不能放弃的，就留在这个对话框里。 */
+        for(const draft of registeredDrafts.values())if(draft.dirty?.()&&draft.check&&!await draft.check())return;
+        settingsDirty=false;for(const field of dirtyFields)field.wfRestore?.();libraryDirty=false;dirtyFields.clear();if(alBaseline)for(const id of alIds)$('#'+id).value=alBaseline[id];alDirty=false;window.WorkflowEvidence?.discard();window.WorkflowExtraction?.discard();for(const draft of registeredDrafts.values())if(draft.dirty?.())draft.discard?.();for(const stage of ['screen','fulltext'])W.markDecisionClean(stage);draftBaseline=null;editorRendered=null;policyEditor();W.clearRecovery();finish(true);})),button('Stay',()=>finish(false)));
       dialog.addEventListener('cancel',event=>{event.preventDefault();if(pendingWork())return;finish(false);});document.body.append(dialog);dialog.showModal();dialog.lastElementChild?.focus();
     });
     return dialogPromise;
