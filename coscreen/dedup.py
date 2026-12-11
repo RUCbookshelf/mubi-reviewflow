@@ -47,7 +47,7 @@ import unicodedata
 
 from rapidfuzz import fuzz, process
 
-from coscreen import config
+from coscreen import config, dedup_gpu
 from coscreen.models import Article, compute_content_hash
 from coscreen.normalize import (
     _first_author_head,
@@ -405,6 +405,13 @@ class _Columns:
 _NO_COLUMNS = _Columns(())
 
 
+def _card_rows(on_card: dedup_gpu.TitleRows, start: int, end: int) -> list[_Columns]:
+    """显卡已经比完的 ``[start, end)`` 这几行：每一行和哪些列标题相似，和 RapidFuzz 那几行非零的列
+    同一个样子（排在每一行后面的列，相对 ``start`` 的偏移，升序）。"""
+    return [_NO_COLUMNS if len(later) == 0 else _Columns(later.tolist())
+            for later in on_card.later(start, end)]
+
+
 class TitleComparisons:
     """一次导入里几次查重共用的一份「标题两两比较」，每一对只比一次。
 
@@ -427,6 +434,9 @@ class TitleComparisons:
 
     记下的相似对到 :data:`FUZZY_SHARED_PAIR_LIMIT` 这份比较就作废（``given_up``）：
     邻接表整个清掉，之后每一遍 find_duplicates 都照原来那样自己比。
+
+    候选满五万条、有能用的显卡时，:meth:`_compare` 的两两比较在显卡上一次算完（:mod:`coscreen.dedup_gpu`）；
+    结果逐对、按顺序相同，所以记法、上限和进度都和处理器的路一样。
     """
 
     def __init__(self) -> None:
@@ -575,28 +585,46 @@ class TitleComparisons:
         FUZZY_COLUMN_CHUNK 分块：一块的分数矩阵和它的非零下标不随清单的长短涨，比出来的相似对和
         不分列时逐对相同（比较的总对数也不变）。
 
+        这一份里的候选满五万条、有能用的显卡时（:mod:`coscreen.dedup_gpu`），两两比较先在显卡上一次算完，
+        下面每个行块整块取一次结果、不再按列分块；显卡算出来的和按列分块的处理器路径逐对、按顺序相同，
+        所以记进邻接表的对数和内容、上限的判断、step() 的次数两条路一样。
+
         回 False：这一块写进去就会超过 FUZZY_SHARED_PAIR_LIMIT。写之前先数，所以邻接表不会超；
         这一行块里前面几列块已经写进去的，由调用方作废这份比较时一起清掉。
         """
         near = self._near
         row_titles = [self._title_of(position) for position in rows]
         column_titles = row_titles if columns is None else [self._title_of(position) for position in columns]
+        # 显卡上算这一份时相似对一旦会超过剩下的额度就回 None（不会只取半块），这里照原来的列块循环自己比。
+        on_card = dedup_gpu.compare_titles(
+            row_titles, len(rows) if columns is None else len(rows) + len(columns),
+            columns=None if columns is None else column_titles,
+            pair_limit=max(FUZZY_SHARED_PAIR_LIMIT - self._pairs, 0))
         for start in range(0, len(rows), FUZZY_CHUNK_SIZE):
             end = start + FUZZY_CHUNK_SIZE
             block = row_titles[start:] if columns is None else column_titles
-            for left in range(0, len(block), FUZZY_COLUMN_CHUNK):
-                scores = process.cdist(
-                    row_titles[start:end],
-                    block[left:left + FUZZY_COLUMN_CHUNK],
-                    scorer=fuzz.token_set_ratio,
-                    score_cutoff=config.FUZZY_TITLE_THRESHOLD,
-                    workers=-1,
-                )
-                hit_rows, hit_columns = scores.nonzero()
-                hit_columns += left  # 回到这一块列里的下标（从 start 起）
-                if columns is None:
-                    ahead = hit_columns > hit_rows
-                    hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
+            # 显卡已经比完时，这一行块整块取一次结果，列块的循环只走一轮（列块就是整个行块）
+            column_chunk = max(len(block), 1) if on_card is not None else FUZZY_COLUMN_CHUNK
+            for left in range(0, len(block), column_chunk):
+                if on_card is not None:
+                    # 显卡给的是整份清单里的下标。这里行从这一行块的开头起数；列在自己比自己时也是
+                    # （列块从行块的开头切起），两边不一样比时列从 columns 的开头数、和下面的 left 同一个口径。
+                    hit_rows, hit_columns = on_card.block(start, end)
+                    if columns is None:
+                        hit_columns = hit_columns - start
+                else:
+                    scores = process.cdist(
+                        row_titles[start:end],
+                        block[left:left + FUZZY_COLUMN_CHUNK],
+                        scorer=fuzz.token_set_ratio,
+                        score_cutoff=config.FUZZY_TITLE_THRESHOLD,
+                        workers=-1,
+                    )
+                    hit_rows, hit_columns = scores.nonzero()
+                    hit_columns += left  # 回到这一块列里的下标（从 start 起）
+                    if columns is None:
+                        ahead = hit_columns > hit_rows
+                        hit_rows, hit_columns = hit_rows[ahead], hit_columns[ahead]
                 if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:
                     return False
                 self._pairs += len(hit_rows)
@@ -700,6 +728,9 @@ def find_duplicates(
       （它随即作废），就照原来那样自己比。
     - DuplicatePair.kept_key 始终指向最终保留条目（含传递闭包情形）；
       候选对（fuzzy/exact_key_conflict）指向配对中输入顺序靠前的一方。
+    - 自己比的这一遍，候选满五万条且有能用的显卡时，两两比较在显卡上一次算完
+      （:mod:`coscreen.dedup_gpu`）；算出来的「哪两行标题相似」和处理器逐对、按顺序相同，
+      所以下面的作者门、同组冗余边、上限截断原样照用。用不了显卡就是原来的处理器路径。
     """
     n = len(articles)
     uf = _UnionFind(n)
@@ -773,6 +804,11 @@ def find_duplicates(
         if order is None:
             titles = [_norm_title(articles[i].title) for i in fuzzy_candidates]
             first_authors = [_first_author_token(articles[i].authors) for i in fuzzy_candidates]
+            # 候选满五万条、有能用的显卡：这一遍的两两比较先在显卡上一次算完，下面照原样过作者门、
+            # 并查集和上限，只是「这一行和哪些列标题相似」换个来源。没用上（回 None）就是原来的处理器路径。
+            on_card = dedup_gpu.compare_titles(titles, total_candidates)
+        else:
+            on_card = None
         candidate_uf = _UnionFind(n)  # 候选分组并查集（与精确层 uf 相互独立）
         truncated = False
         stop = False
@@ -781,12 +817,12 @@ def find_duplicates(
                 break
             end = min(start + FUZZY_CHUNK_SIZE, total_candidates)
             if order is None:
-                scores = process.cdist(
+                scores = (_card_rows(on_card, start, end) if on_card is not None else process.cdist(
                     titles[start:end], titles[start:],
                     scorer=fuzz.token_set_ratio,
                     score_cutoff=config.FUZZY_TITLE_THRESHOLD,
                     workers=-1,
-                )
+                ))
             else:
                 scores = compared.similar_rows(order, start, end)
             for local_i, row in enumerate(scores):
