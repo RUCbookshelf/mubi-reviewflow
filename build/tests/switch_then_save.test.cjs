@@ -97,12 +97,14 @@ const pageScript = () => [
   between('/* 「暂时跳过」回话之后就地改页面', '/* 保存后刷新队列'),
   between('const queueRefreshHeld', 'async function screenDecide('),
   between('async function screenDecide(', '/* ---------- 文献复筛 ----------'),
+  between('async function fullDecideSync(', 'async function fullDecide('),
   between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),
   KEYS,
 ];
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(keys = ['A', 'B', 'C', 'D']) {
+/* on: the server's switch for saving in the background is on (the page reads it once when it enters the app). */
+function harness(keys = ['A', 'B', 'C', 'D'], { on = true } = {}) {
   const timers = [], sent = [], toasts = [], handlers = {}, drafts = new Map(), elements = {}, items = {};
   const calls = { order: [], render: 0, loadScreen: 0, loadFulltext: 0, renderFt: 0, pdf: 0, al: 0, undoSync: 0, opened: [], go: [], pickTask: 0 };
   const $ = selector => { if (!elements[selector]) elements[selector] = node('div'); return elements[selector]; };
@@ -180,6 +182,7 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
   controls.markReasonDraft = stage => { calls.reasonDraft = stage; putBack(stage); };
   controls.restoreDecisionBaseline = (stage, value) => { calls.restored = value; restore(stage, value); };
   for (const code of pageScript()) vm.runInContext(code, context);
+  vm.runInContext('saveInBackground = ' + on, context);
   return {
     context, S, controls, items, timers, sent, toasts, drafts, elements, calls, handlers, pageOf,
     openDialog() { elements.dialog ||= node('dialog'); elements.dialog.showModal(); },
@@ -673,6 +676,84 @@ test('a save refused because the pilot test must be passed first goes to the pil
   assert.equal(x.S.decisions.A, undefined);
   assert.equal(errors(x), 0, 'the pilot module reports it: nothing is reported twice');
   assert.equal(x.sent.length, 1, 'a refusal is not retried');
+});
+
+/* ---------- the switch on the server ---------- */
+
+test('with the switch off a screening decision waits for the answer, as before the change', async () => {
+  const x = harness(['A', 'B', 'C'], { on: false });
+  const deciding = x.context.screenDecide('include');
+  await flush();
+  assert.equal(x.S.decisions.A, undefined, 'nothing is recorded before the answer');
+  assert.equal(x.elements['#scrCard'].classList.contains('out'), false, 'the card does not fly out');
+  assert.equal(x.waiting(220), 0);
+  assert.ok(x.elements['#scrBody'].children.some(child => child.attrs.id === 'scrSaveStatus'), 'the reader sees that it is being saved');
+  assert.equal(x.sent[0].route, '/api/tasks/task/decisions?screener=u');
+  assert.equal(x.queue().pending(), false, 'the background queue is not used');
+  x.sent[0].resolve(answer()); await deciding;
+  assert.equal(x.S.decisions.A.decision, 'include');
+  assert.equal(x.waiting(220), 1, 'and then the page changes to the next record');
+  await x.take(220); await flush();
+  assert.equal(x.shown(), 'B');
+});
+
+test('with the switch off a full-text decision waits for the answer, as before the change', async () => {
+  const x = harness(['A', 'B', 'C'], { on: false });
+  x.S.page = 'fulltext';
+  const deciding = x.context.fullDecide('include');
+  await flush();
+  assert.equal(x.S.ftDec.A, undefined, 'nothing is recorded before the answer');
+  assert.equal(x.calls.renderFt, 0, 'the next report is not shown yet');
+  assert.equal(x.sent[0].route, '/api/tasks/task/stage2/decisions?screener=u');
+  x.sent[0].resolve(answer({ progress: { total: 40, screened: 10, include: 4 } })); await deciding;
+  assert.equal(x.S.ftDec.A, 'include');
+  assert.equal(x.S.ftIdx, 1, 'then the next report is shown');
+  assert.equal(x.calls.renderFt, 1);
+  assert.equal(x.elements['#barFull'].style.width, '25.0%');
+  assert.deepEqual(x.calls.order, ['save:A', 'refresh:fulltext'], 'and then the queue is refreshed');
+  assert.equal(x.queue().pending(), false);
+});
+
+test('with the switch off "Skip for now" loads the whole queue again, as before the change', async () => {
+  for (const stage of ['screen', 'fulltext']) {
+    const x = harness(['A', 'B', 'C'], { on: false });
+    x.S.page = stage;
+    x.items[stage] = { key: 'A', policy_version: 3 };
+    x.context.skipFormalScreening(stage); await flush();
+    x.sent[0].resolve({ pending: 2, skipped_pending: 1 }); await flush(); await flush();
+    assert.equal(x.calls.loadScreen + x.calls.loadFulltext, 1, stage + ': the queue is loaded again');
+    assert.equal(x.calls.skipCounts, undefined, stage + ': the page does not move the record itself');
+    assert.equal(stage === 'screen' ? x.calls.render : x.calls.renderFt, 0, stage + ': nothing is drawn from the answer');
+  }
+});
+
+test('the page reads the switch once when it enters the app; an old server without the item, or a failed read, means off', async () => {
+  const context = { reads: [], runtimeMode: 'server', restartSupported: true };
+  context.api = route => new Promise((resolve, reject) => { context.reads.push({ route, resolve, reject }); });
+  vm.createContext(context);
+  vm.runInContext('let saveInBackground = false;', context);
+  const enter = () => vm.runInContext('(async () => {' +
+    between("  try {\n    const runtime = await api('/api/runtime');", "  $('#rf-restart-button').hidden") + '})()', context);
+  const state = () => vm.runInContext('saveInBackground', context);
+  assert.equal(state(), false, 'off until the server says otherwise');
+  // A server with the switch on.
+  enter(); await flush();
+  assert.equal(context.reads.at(-1).route, '/api/runtime', 'read together with the other runtime facts: no extra request');
+  context.reads.at(-1).resolve({ mode: 'server', restart_supported: false, decision_save_in_background: true }); await flush();
+  assert.equal(state(), true);
+  // An old server: its answer has no such item.
+  enter(); await flush();
+  context.reads.at(-1).resolve({ mode: 'server', restart_supported: false }); await flush();
+  assert.equal(state(), false, 'the page keeps to the way it worked before the change');
+  // The read fails.
+  enter(); await flush();
+  context.reads.at(-1).resolve({ mode: 'server', restart_supported: true, decision_save_in_background: true }); await flush();
+  assert.equal(state(), true);
+  enter(); await flush();
+  context.reads.at(-1).reject(new Error('offline')); await flush();
+  assert.equal(state(), false, 'off when the switch is not known');
+  assert.equal(context.runtimeMode, 'desktop', 'the other runtime facts fall back as before');
+  assert.equal(context.restartSupported, false);
 });
 
 /* ---------- full-text page ---------- */

@@ -194,6 +194,7 @@ test('after a full-text save the next document is shown first, then the save, th
     context.curFt=()=>context.S.ftQueue[context.S.ftIdx];
     vm.createContext(context);
     vm.runInContext(between('/* 「暂时跳过」回话之后就地改页面','/* 保存后刷新队列'),context);
+    vm.runInContext('saveInBackground = true',context);   // the server's switch is on: the page reads it when it enters the app
     vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
     vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
     await context.fullDecide('include');
@@ -217,12 +218,13 @@ test('a full-text queue refresh that failed is not repeated by the next saves fo
     T:value=>value,toast:()=>{},DEC_KEY:{include:'inc'},$:()=>({style:{}}),Date:{now:()=>clock},setTimeout:fn=>later.push(fn),clearTimeout(){}};
   context.curFt=()=>context.S.ftQueue[context.S.ftIdx];
   vm.createContext(context);
-  vm.runInContext(between('/* 「暂时跳过」回话之后就地改页面','/* 保存后刷新队列'),context);
-  vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
-  vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
-  await context.fullDecide('include');
-  await context.window.RFSaveQueue.idle();
-  assert.deepEqual(order.slice(-2),['refresh:fulltext','error:refresh failed']);
+    vm.runInContext(between('/* 「暂时跳过」回话之后就地改页面','/* 保存后刷新队列'),context);
+    vm.runInContext('saveInBackground = true',context);   // the server's switch is on: the page reads it when it enters the app
+    vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
+    vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
+    await context.fullDecide('include');
+    await context.window.RFSaveQueue.idle();
+    assert.deepEqual(order.slice(-2),['refresh:fulltext','error:refresh failed']);
   assert.equal(later.length,1,'one catch-up is set for when the half minute is over');
   order.length=0;
   await context.fullDecide('include');

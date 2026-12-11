@@ -1,5 +1,6 @@
-"""让保存和排序不随文献库变慢的几项改动各自的开关（末尾两个是团队完成记录的修法，
-放在这里是为了能用同一个总开关一次退回改动之前的做法）。
+"""让保存和排序不随文献库变慢的几项改动各自的开关（末尾三个：前两个是团队完成记录的修法，
+最后一个管页面上决定是先换到下一条再在后台保存、还是等存完再换；放在这里是为了能用同一个
+总开关一次退回改动之前的做法）。
 
 每个开关在模块首次导入时读一次环境变量 ``REVIEWFLOW_<名称>``，值为 ``off``
 才关闭，其余一律开启。``REVIEWFLOW_FAST_PATHS=off`` 一次关掉全部开关，每个
@@ -102,3 +103,7 @@ ARTICLE_TAGS = _switch("ARTICLE_TAGS")
 #: 多了一条才重新解析，同一个库里别的写入不让它作废。关掉：每次都重新读、重新
 #: 解析；数不变。
 ARBITRATION_ARCHIVE_ROWS_REMEMBERED = _switch("ARBITRATION_ARCHIVE_ROWS_REMEMBERED")
+#: 初筛、复筛点了「纳入 / 排除」先换到下一条，决定在后台一条一条保存；「暂时跳过」就地换到下一条，
+#: 不再重取整条队列（页面进来时从 /api/runtime 读一次，custom_backend.main.runtime）。关掉：页面走
+#: 改动之前的做法，等服务器存完再换到下一条，「暂时跳过」以后重取整条队列。
+DECISION_SAVE_IN_BACKGROUND = _switch("DECISION_SAVE_IN_BACKGROUND")

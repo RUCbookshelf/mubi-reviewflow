@@ -7943,9 +7943,12 @@ async function skipFormalScreening(stage) {
     const result = await api(taskApi() + '/work-queue/' + stage + '/skip', {method:'POST', body:{zotero_key:current.zotero_key}});
     if (!isCurrent()) return;
     WorkflowControls.markDecisionClean(stage);
-    /* 回话到了就就地换到下一条，不重新取整条队列（大任务上那是整条队列重取一遍）。 */
-    await skippedInPlace(stage, current.zotero_key, result);
-    dropFailedDecisionSave(stage, current.zotero_key);
+    if (saveInBackground) {
+      /* 回话到了就就地换到下一条，不重新取整条队列（大任务上那是整条队列重取一遍）。 */
+      await skippedInPlace(stage, current.zotero_key, result);
+      dropFailedDecisionSave(stage, current.zotero_key);
+    } else if (screen) await loadScreen({startPending:true, keepRank:true});   /* 开关关着：改动之前的做法 */
+    else await loadFulltext({startPending:true});
     if (focus && isCurrent()) $(screen ? '#btnSkip' : '#ftSkip')?.focus({preventScroll:true});
   } catch (error) {
     if (!isCurrent()) return;
@@ -7999,7 +8002,12 @@ async function skippedInPlace(stage, key, result) {
    断网、服务器 5xx 这类一时的错自动重试 3 次（隔 1、2、4 秒）；服务器明确拒绝的（4xx）不重试。
    有没发完、正在发、重试中的保存时：切页面、切任务、登出、撤销都会等它发完；
    有失败了的保存时：和「有草稿没保存」一个待遇（守卫对话框里可以再发一次或放弃）；
-   这两种情况下刷新、关标签页都会被拦下来。 */
+   这两种情况下刷新、关标签页都会被拦下来。
+   服务器上的运行时开关（coscreen.runtime_switches.DECISION_SAVE_IN_BACKGROUND，总开关
+   REVIEWFLOW_FAST_PATHS=off 也关它）：页面进来时从 /api/runtime 读一次。关着、读不到、或者服务器
+   还是老的（回话里没有这一项）都是 false，页面走改动之前的做法——等服务器存完再换到下一条，
+   「暂时跳过」以后重取整条队列。 */
+let saveInBackground = false;
 const SAVE_RETRY_DELAYS = [1000, 2000, 4000];
 const decisionSaves = [];   // 按点的先后：没发完的和最终失败的都在这里，发成功的拿走
 let decisionSavePump = null;   // 正在跑的那一轮发送（同一个任务里只有一轮）
@@ -8403,8 +8411,9 @@ async function screenDecide(decision) {
   const savedDecision = WorkflowControls.activeItem('screen')?.saved;
   const criterion = window.RFCriteriaPanel?.reference('screen', r.zotero_key, decision, reason, S.decisions[r.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('screen', reason)) || null;
   const preserved = Object.fromEntries(['notes','tags'].filter(key => savedDecision && Object.hasOwn(savedDecision,key)).map(key => [key,savedDecision[key]]));
-  /* 试筛的门没挂着：先切后存（先把这一条当作已判、立刻换到下一条，保存在后台发）。 */
-  if (!pilotGateShowing()) {
+  /* 开关开着、试筛的门没挂着：先切后存（先把这一条当作已判、立刻换到下一条，保存在后台发）。
+     其余情况走下面的同步做法：等服务器存完再换到下一条。 */
+  if (saveInBackground && !pilotGateShowing()) {
     screenDecideThenSwitch(r, screenDecisionMessage(r, decision, reason), decision, reason, savedDecision, criterion, preserved, ticket, taskId, screener, focusId);
     return;
   }
@@ -9109,6 +9118,51 @@ $('#annAdd').addEventListener('click', async () => {
     loadHighlights();
   } catch (e) { toast(T('保存失败：') + e.message, 'warn'); }
 });
+/* 复筛原来的做法（服务器上的开关关着时）：等服务器存完，再换到下一条、刷新队列。和改动之前是同一段。 */
+async function fullDecideSync(cur, decision, reason, version, screener) {
+  window.WorkspaceUndo?.beginSave();
+  try {
+    const criterion = window.RFCriteriaPanel?.reference('fulltext', cur.zotero_key, decision, reason, S.ftDecisionRows?.[cur.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('fulltext', reason)) || null;
+    const d = await api(taskApi() + '/stage2/decisions' + scrQ(), {
+      method: 'POST',
+      body: { zotero_key: cur.zotero_key, decision, reason, criterion, expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
+        ...(S.ftUndoSaved?.key === cur.zotero_key && S.ftUndoSaved.decision ?
+          {notes:S.ftUndoSaved.decision.notes || '', tags:S.ftUndoSaved.decision.tags || ''} : {}) }
+    });
+    if (version !== S.taskVersion || screener !== S.screener) { toast('Decision saved in the previous task. Switch back to review it.', 'info'); return; }
+    S.ftDec[cur.zotero_key] = decision;
+    S.ftDecisionRows[cur.zotero_key] = {decision, exclusion_reason:reason,
+      criterion: criterion ? {...criterion, text: criterion.text ?? (S.ftDecisionRows?.[cur.zotero_key]?.criterion?.clause_id === criterion.clause_id ? S.ftDecisionRows[cur.zotero_key].criterion.text : reason)} : null};
+    window.RFCriteriaPanel?.saved('fulltext', cur.zotero_key);
+    WorkflowControls.markDecisionClean('fulltext');
+    S.ftUndoSaved = null;
+    /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
+       并延长停留时间，使「保存了哪条」在连续筛选时可被感知。理由与初筛回执
+       同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
+       显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
+    const name = (cur.title || '').slice(0, 22) + '…';
+    const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
+      option.value === reason && !option.hasAttribute('data-library'));
+    const reasonText = reasonPresetFt ? T(reason) : reason;
+    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
+    /* 和初筛一样：先显示下一篇，再刷新队列（两个请求在服务器上用同一把任务锁） */
+    try {
+      const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
+      if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
+      else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+    } finally {
+      /* 刷新失败了的话 30 秒内再保存不刷新（见初筛保存后的说明） */
+      refreshQueueAfterSave('fulltext');
+    }
+    const s2 = d.progress;
+    $('#barFull').style.width = (s2.total ? s2.screened / s2.total * 100 : 0).toFixed(1) + '%';
+    $('#capFull').textContent = fulltextCaption(s2);
+  } catch (e) {
+    if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(e);
+  } finally {
+    window.WorkspaceUndo?.endSave('fulltext');
+  }
+}
 async function fullDecide(decision) {
   if (!window.WorkflowControls?.canSave('fulltext', decision)) return;
   if (window.WorkspaceUndo?.isBusy()) return;
@@ -9129,7 +9183,9 @@ async function fullDecide(decision) {
       return;
     }
   }
-  /* 先切后存：先把这一条当作已判、立刻换到下一条，保存在后台发（见「决定先切后存」那一段）。 */
+  /* 开关关着：原来的做法，等服务器存完再换到下一条。开着：先切后存——先把这一条当作已判、
+     立刻换到下一条，保存在后台发（见「决定先切后存」那一段）。 */
+  if (!saveInBackground) { await fullDecideSync(cur, decision, reason, version, screener); return; }
   const criterion = window.RFCriteriaPanel?.reference('fulltext', cur.zotero_key, decision, reason, S.ftDecisionRows?.[cur.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('fulltext', reason)) || null;
   const key = cur.zotero_key, before = S.ftDecisionRows?.[cur.zotero_key] || null;
   const job = { stage:'fulltext', key, title:cur.title || '', taskId:S.task.task_id, screener, user:S.user,
@@ -11697,7 +11753,9 @@ async function enterApp() {
   try {
     const runtime = await api('/api/runtime');
     runtimeMode = runtime.mode; restartSupported = runtime.restart_supported === true;
-  } catch (_) { runtimeMode = 'desktop'; restartSupported = false; }
+    /* 服务器上的开关只在这里读一次。老服务器的回话里没有这一项：当作关着，走原来的做法。 */
+    saveInBackground = runtime.decision_save_in_background === true;
+  } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   const whoName = $('#whoName'); whoName.textContent = T('当前用户：{0}', S.user.username); whoName.title = whoName.textContent;
   $('#authScreen').style.display = 'none';

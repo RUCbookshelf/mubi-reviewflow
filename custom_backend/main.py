@@ -2108,7 +2108,9 @@ def runtime() -> dict:
     return {"version": current_version(), "mode": "server" if _server_mode() else "desktop",
             "storage": "server" if _server_mode() else "local",
             "restart_supported": not _server_mode() and _desktop_restart_callback is not None,
-            "instance_id": _desktop_instance_id}
+            "instance_id": _desktop_instance_id,
+            # The page reads this once when it enters the app (switch-then-save, skip without reload).
+            "decision_save_in_background": runtime_switches.DECISION_SAVE_IN_BACKGROUND}
 
 
 _desktop_restart_callback = None
