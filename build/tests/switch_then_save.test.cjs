@@ -471,8 +471,12 @@ test('a failed save draws nothing for a task the reader has left, and the decisi
   await x.context.screenDecide('include');
   await x.take(220); await flush();
   x.S.task.task_id = 'other';                          // the reader is in another task when the answer comes
+  // The page now holds the decisions of that other task or screener, among them its own decision for the same record.
+  x.S.decisions = { A: { decision: 'exclude', reason: '人群不符' }, B: { decision: 'include' } };
   x.sent[0].reject(failure(409)); await flush(); await flush();
   assert.equal(x.calls.render, 1, 'nothing is drawn for a task the reader has left');
+  assert.deepEqual(plain(x.S.decisions), { A: { decision: 'exclude', reason: '人群不符' }, B: { decision: 'include' } },
+    'the decisions the page holds now are not touched: they belong to another task or screener');
   assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理', 'the reminder stays and names the task it belongs to');
   assert.equal(x.queue().pending(), true, 'the decision still counts as not saved');
 });
@@ -608,6 +612,24 @@ test('while the pilot gate is on the page the screening save waits for the answe
   assert.equal(x.waiting(220), 1, 'and then the page changes to the next record');
   await x.take(220); await flush();
   assert.equal(x.S.scrIdx, -1);
+});
+
+test('a save refused because the pilot test must be passed first goes to the pilot module, and the page is back on the record', async () => {
+  // The pilot gate was not on the page yet (the pilot module shows it with the first refusal), so this decision
+  // was switched to first like any other; the refusal brings the reader back and is left to the pilot module.
+  const x = harness(['A', 'B', 'C']);
+  const handed = [];
+  x.context.window.PilotScreening = { intercept: error => { handed.push(error); return true; }, decisionSaved() {} };
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  assert.equal(x.shown(), 'B');
+  const refusal = Object.assign(new Error('pilot'), { status: 403, messageKey: 'pilot.enforce_blocked' });
+  x.sent[0].reject(refusal); await flush(); await flush();
+  assert.deepEqual(handed, [refusal], 'the refusal is handed to the pilot module, which shows its gate');
+  assert.equal(x.shown(), 'A', 'the page is back on the record that was not saved');
+  assert.equal(x.S.decisions.A, undefined);
+  assert.equal(errors(x), 0, 'the pilot module reports it: nothing is reported twice');
+  assert.equal(x.sent.length, 1, 'a refusal is not retried');
 });
 
 /* ---------- full-text page ---------- */
