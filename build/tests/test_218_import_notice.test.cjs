@@ -14,7 +14,9 @@
  *    it asks nothing more; after signing out it asks nothing;
  *  - an older server without the route changes nothing;
  *  - the import report and the import history say when an import was matched again;
- *  - the new sentences are in the dictionary in ten languages and in the Arabic table.
+ *  - the new sentences are in the dictionary in ten languages and in the Arabic table;
+ *  - the import history shows, on the row of an import a server restart cut off, the sentence
+ *    the server wrote there.
  *
  * The code under test is cut out of index.html and run with a small fake page.
  */
@@ -43,6 +45,8 @@ const FAILED = { ...RUNNING, status: 'failed', finished_at: '2026-12-11T05:00:00
   error: { status: 400, body: { detail: '解析失败（broken.ris）：认不出这是一条记录' } } };
 const T = (text, ...args) => args.length ? text.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) : text;
 const settle = async () => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); };
+/* What the server writes into the history row of an import a restart cut off (custom_backend/import_jobs.py). */
+const SERVER_NOTE = /^RESTART_NOTE = "(.+?)"$/m.exec(fs.readFileSync(path.join(root, 'custom_backend/import_jobs.py'), 'utf8'))[1];
 
 /* A fake page: a main area with the block in it, the storage of the browser, the timers. */
 function page({ storage } = {}) {
@@ -305,7 +309,8 @@ test('the import report and the import history say when an import was matched ag
 test('the new sentences are in the dictionary in ten languages and in the Arabic table, and the page loads both afresh', () => {
   const rows = new Map();
   vm.runInNewContext(read('import_notice_locale.js'), { RFLang: { register: list => list.forEach(row => rows.set(row[0], row)) } });
-  assert.deepEqual([...rows.keys()], KEYS, 'the dictionary of the notices holds the new sentences and nothing else');
+  assert.deepEqual([...rows.keys()], [...KEYS, SERVER_NOTE],
+    'the dictionary of the notices holds the new sentences, then the sentence of a server restart, and nothing else');
   const window = {};
   vm.runInNewContext(read('arabic_locale.js'), { window });
   for (const key of KEYS) {
@@ -314,11 +319,53 @@ test('the new sentences are in the dictionary in ten languages and in the Arabic
     assert.ok(rows.get(key).every(cell => typeof cell === 'string' && cell.trim()), key);
     assert.ok(window.RFArabic.get(key), `not in the Arabic table: ${key}`);
   }
-  assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=20261211-import-jobs"><\/script>\s*<script src="\.\/import_notice_locale\.js\?v=20261211-import-notice"><\/script>/,
-    'the new dictionary is loaded right after the one of the background import');
+  /* 服务器重启的那一句是服务器写的：词典里拿它原样做键。阿拉伯文留给「十种语言的句子」那一批（现在显示英文）。 */
+  assert.equal(rows.get(SERVER_NOTE)?.length, 10, 'the sentence of a server restart is in the dictionary');
+  assert.ok(rows.get(SERVER_NOTE).every(cell => typeof cell === 'string' && cell.trim()));
+  assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=20261211-import-jobs"><\/script>\s*<script src="\.\/import_notice_locale\.js\?v=20261212-import-notice-restart"><\/script>/,
+    'the dictionary is loaded right after the one of the background import');
   // Several steps of one version change the Arabic table: the page must fetch it afresh whoever
   // bumped its token last, so only the token from before the import notices is ruled out.
   assert.match(html, /<script src="\.\/arabic_locale\.js\?v=(?!20261207-page-arbitration-arabic")[^"]+"><\/script>/);
-  assert.match(html, /src="\.\/import_history\.js\?v=20261211-import-notice-history">/,
+  assert.match(html, /src="\.\/import_history\.js\?v=20261212-import-history-restart">/,
     'the history script changed too, so the page must fetch it afresh');
+});
+
+/* ---------- 导入历史的页面上显示「服务器重启，这次导入没有做完」 ---------- */
+
+/* The personal import history, drawn by the code of import_history.js on a small fake page.
+   'zh' shows the Chinese sentences; 'en' goes through the dictionary of the notices. */
+function historyText(rows, language) {
+  const source = read('import_history.js');
+  const from = source.indexOf('for(const batch of result.imports){'), to = source.indexOf('renderPagination(result.next_offset);', from);
+  assert.ok(from > 0 && to > from, 'the personal import history must be drawn in import_history.js');
+  const dictionary = new Map();
+  vm.runInNewContext(read('import_notice_locale.js'), { RFLang: { register: list => list.forEach(row => dictionary.set(row[0], row)) } });
+  const english = key => dictionary.get(key)?.[1] ?? `[en]${key}`;
+  const make = () => ({ children: [], text: '', className: '', style: {},
+    append(...nodes) { this.children.push(...nodes); }, setAttribute() {}, addEventListener() {},
+    get textContent() { return [this.text, ...this.children.map(child => typeof child === 'string' ? child : child.textContent)].join(''); },
+    set textContent(value) { this.text = String(value); this.children = []; } });
+  const text = (tag, value) => { const node = make(); node.text = String(value ?? ''); return node; };
+  const el = (tag, props = {}, ...children) => { const node = Object.assign(make(), props); node.append(...children); return node; };
+  const body = make();
+  const context = { document: { createElement: make }, text, el, dateLabel: value => value, corrections: undefined,
+    T: language === 'en' ? english : T, RFLang: { get: () => 'zh-CN' }, window: {}, URL, body };
+  vm.createContext(context);
+  const draw = vm.runInContext('(function (result) {' + source.slice(from, to) + '})', context);
+  draw({ imports: rows, next_offset: null });
+  return body.textContent;
+}
+const RESTART_ENGLISH = 'The server was restarted, so this import did not finish. Please import the file again.';
+
+test('the import history shows, on the row of an import a server restart cut off, the sentence the server wrote there', () => {
+  const cutOff = { id: 'row-1', created_at: '2026-12-11 10:00', files: [],
+    result: { batch_id: 'batch-1', staged: true, status: 'failed', error: SERVER_NOTE, interrupted: 'server_restarted' } };
+  const shown = historyText([cutOff], 'zh');
+  assert.ok(shown.includes('导入失败：' + SERVER_NOTE), shown);
+  assert.equal(shown.split(SERVER_NOTE).length, 2, 'the sentence is shown once');
+  const english = historyText([cutOff], 'en');        // 这句话在词典里：照「导入失败：」那条路一起翻译
+  assert.ok(english.includes(`[en]导入失败：${RESTART_ENGLISH}`), english);
+  const other = historyText([{ ...cutOff, result: { batch_id: 'batch-2', status: 'failed', error: 'some other reason' } }], 'zh');
+  assert.ok(!other.includes('导入失败：'), 'a row that was not cut off shows no reason, as before: ' + other);
 });

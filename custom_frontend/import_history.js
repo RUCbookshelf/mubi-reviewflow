@@ -116,6 +116,9 @@
     if(r.hold_for_replacement)section.append(text('p',T('import_correction.held_for_replacement')));
     else if(r.staged)section.append(text('p',T('导入已暂存，等待核验与激活。')+' '+String(r.pending_records??0)));
     if(r.rechecked)section.append(text('p',T('中途目录变过，已按最新的目录自动重算。')));
+    /* 被标成「已中断」的那一行（服务器重启，导入没做完）：原因就是服务器写进这一行的那句话，
+       照「导入失败：」那条路显示、过词典，不在页面里另拼一句。 */
+    if(r.interrupted&&r.error)section.append(text('p',T('导入失败：')+T(String(r.error))));
     const list=document.createElement('ul');for(const file of batch.files||[]){
      const archive=r.source_files?.find(source=>source.file_index===file.id)?.archive_state;
      const available=file.size!=null&&(!archive||archive==='available');
