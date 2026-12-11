@@ -1,10 +1,15 @@
 """Figures with Chinese, Japanese or Korean text keep their characters.
 
-svglib (Windows) and Cairo (Linux, macOS) each draw a run of text in one
+svglib (Windows) and Cairo (Linux, macOS) each draw a text element in one
 font and do not fall back per glyph, so such figures lost these characters in
 PNG and PDF downloads and in Word exports: on Windows entirely, on the other
 systems as empty boxes. A font with these characters is named first for these
 figures only; figures without such text are converted exactly as before.
+
+The font is the one shipped with the application (``test_figure_bundled_fonts``
+covers it and Korean text). This file covers the switch that hands the
+figures back to the fonts of the machine, which was the only behaviour
+before, and the conversions themselves.
 """
 from __future__ import annotations
 
@@ -20,6 +25,8 @@ from unittest import mock
 from coscreen import svg_render
 
 FAMILY = 'font-family="DejaVu Sans, Arial, sans-serif"'
+#: The shipped fonts switched off: the machine's fonts, as before they existed.
+MACHINE_FONTS = mock.patch.object(svg_render, "BUNDLED_FIGURE_FONTS", False)
 
 
 def figure(text: str) -> bytes:
@@ -52,6 +59,7 @@ class FigureFontSwitchTests(unittest.TestCase):
     def tearDown(self):
         svg_render._font_source = None
         svg_render._font_lacks_minus = False
+        svg_render._hangul = None
 
     def test_figures_without_such_text_are_returned_unchanged(self):
         with mock.patch.object(svg_render, "figure_font_source", return_value="system"):
@@ -92,16 +100,18 @@ class FakeFace:
 WITHOUT_MINUS = set()
 
 
-@unittest.skipUnless(sys.platform == "win32",
-                     "the font is looked up for the svglib conversion, which exists on Windows only")
 class FigureFontLookupTests(unittest.TestCase):
-    """Where the font comes from, checked with stand-ins for the real fonts."""
+    """Where the font comes from, checked with stand-ins for the real fonts.
+
+    The shipped fonts are switched off here, so this is the lookup on the
+    machine; ``test_figure_bundled_fonts`` has the shipped fonts.
+    """
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="rf_figure_fonts_")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        (self.root / "assets").mkdir()
+        (self.root / "assets" / "figure-fonts").mkdir(parents=True)
         (self.root / "Fonts").mkdir()
         self.registrations = []
         self.unreadable = set()
@@ -125,8 +135,10 @@ class FigureFontLookupTests(unittest.TestCase):
                          list(parameters)[1:])
         for patch in (mock.patch.object(svg_render, "__file__", str(self.root / "svg_render.py")),
                       mock.patch.dict(os.environ, {"WINDIR": str(self.root)}),
+                      MACHINE_FONTS,
                       mock.patch.object(svg_render, "_font_source", None),
                       mock.patch.object(svg_render, "_font_lacks_minus", False),
+                      mock.patch.object(svg_render, "_hangul", False),
                       mock.patch.object(ttfonts, "TTFont", side_effect=load),
                       mock.patch.object(svglib.fonts, "get_global_font_map", return_value=(
                           SimpleNamespace(register_font_family=register)))):
@@ -138,9 +150,12 @@ class FigureFontLookupTests(unittest.TestCase):
             Path(self.root, *name.split("/")).write_bytes(b"stand-in")
 
     def test_a_bundled_font_is_preferred_over_the_system_font(self):
-        self.touch("assets/figure-cjk.ttf", "assets/figure-cjk-bold.ttf", "Fonts/Deng.ttf")
-        self.assertEqual("bundled", svg_render.figure_font_source())
-        self.assertEqual([("ReviewFlowCJK", "figure-cjk.ttf", "figure-cjk-bold.ttf")],
+        """With the shipped fonts switched on they win over the machine."""
+        self.touch("assets/figure-fonts/NotoSansSC-Regular.ttf",
+                   "assets/figure-fonts/NotoSansSC-Bold.ttf", "Fonts/Deng.ttf")
+        with mock.patch.object(svg_render, "BUNDLED_FIGURE_FONTS", True):
+            self.assertEqual("bundled", svg_render.figure_font_source())
+        self.assertEqual([("ReviewFlowCJK", "NotoSansSC-Regular.ttf", "NotoSansSC-Bold.ttf")],
                          self.registrations)
 
     def test_the_system_font_is_used_when_nothing_is_bundled(self):
@@ -154,8 +169,7 @@ class FigureFontLookupTests(unittest.TestCase):
         self.assertEqual([("ReviewFlowCJK", "simhei.ttf", "simhei.ttf")], self.registrations)
 
     def test_an_unreadable_font_is_skipped(self):
-        self.touch("assets/figure-cjk.ttf", "Fonts/Deng.ttf", "Fonts/Dengb.ttf")
-        self.unreadable.add("figure-cjk.ttf")
+        self.touch("Fonts/Deng.ttf", "Fonts/Dengb.ttf")
         self.assertEqual("system", svg_render.figure_font_source())
         self.assertEqual(["Deng.ttf"], [entry[1] for entry in self.registrations])
 
@@ -183,10 +197,12 @@ class FigureFontLookupTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "the svglib conversion path exists on Windows only")
 class FigureFontRenderingTests(unittest.TestCase):
+    """The conversions with the shipped font (the machine's fonts are not asked)."""
+
     def setUp(self):
         svg_render._font_source = None
-        if not svg_render.figure_font_source():
-            self.skipTest("no Chinese TrueType font on this machine")
+        if svg_render.figure_font_source() != "bundled":
+            self.skipTest("the shipped Chinese font is not next to the module")
 
     def test_chinese_text_is_drawn_and_kept_in_the_pdf_text(self):
         from pypdf import PdfReader
@@ -236,10 +252,19 @@ class FigureFontRenderingTests(unittest.TestCase):
 # ---- Linux and macOS: an installed family comes first -----------------------
 
 class InstalledFamilyTests(unittest.TestCase):
-    """Which family comes first, checked with a stand-in for the font engine."""
+    """Which family comes first, checked with a stand-in for the font engine.
+
+    The shipped fonts are switched off: this is the lookup among the families
+    a machine has installed.
+    """
+
+    def setUp(self):
+        MACHINE_FONTS.start()
+        self.addCleanup(MACHINE_FONTS.stop)
 
     def tearDown(self):
         svg_render._family_draws.cache_clear()
+        svg_render._told = False
 
     def test_figures_without_such_text_are_returned_unchanged(self):
         with mock.patch.object(svg_render, "_family_draws", return_value=True):

@@ -298,17 +298,42 @@ def _verify_version(source_root, payload_root, platform, problems, files):
                         'third_party_sources/)')
 
 
+#: Fonts the exported figures are drawn with, shipped in this folder of the
+#: source tree as TrueType files with the licence text next to each family.
+FIGURE_FONT_FOLDER = 'coscreen/assets/figure-fonts'
+
+
+def figure_fonts(source_root) -> dict:
+    """Figure fonts a source tree ships: {path relative to the source root:
+    licence file that has to sit next to them}.
+
+    The list is read from the tree, never demanded from it: a checkout that
+    ships no such fonts (an older tree, a small test tree) gives an empty dict
+    and the payload check stays as it was.
+    """
+    folder = Path(source_root) / FIGURE_FONT_FOLDER
+    fonts = {}
+    if folder.is_dir():
+        licences = sorted(path.name for path in folder.glob('*.txt'))
+        for path in sorted(folder.iterdir()):
+            if path.suffix.lower() in ('.ttf', '.otf'):
+                family = path.stem.split('-')[0]
+                fonts[f'{FIGURE_FONT_FOLDER}/{path.name}'] = next(
+                    (name for name in licences if name.startswith(family + '-')), None)
+    return fonts
+
+
 def verify_payload(source_root, payload_root, platform, require_payload=False):
     """Compare the payload tree against the source tree.
 
-    Returns {'ok', 'mode', 'problems', 'files', 'frozen', 'platform',
-    'payload'}. With payload_root=None (or a missing tree) and
+    Returns {'ok', 'mode', 'problems', 'files', 'frozen', 'figure_fonts',
+    'platform', 'payload'}. With payload_root=None (or a missing tree) and
     require_payload=False this degrades to a self-consistency check over the
     source tree and still returns the complete manifest for auditing. 'files'
     holds exactly what was compared against the payload; 'frozen' holds the
     frozen-platform records (entry-point executable whole digest + source
     digests of the coscreen modules frozen into it) that a per-file comparison
-    cannot reach.
+    cannot reach; 'figure_fonts' lists the figure fonts the tree ships.
     """
     problems, files, frozen = [], {}, {}
     if payload_root is not None and Path(payload_root).is_dir():
@@ -335,8 +360,22 @@ def verify_payload(source_root, payload_root, platform, require_payload=False):
                 files[f'{source_rel}/{rel}'] = digest
         _compare_root_files(source_root, None, platform, problems, files)
         _verify_version(source_root, None, platform, problems, files)
+    # Figure fonts: named here so that a missing font or licence says what it
+    # is. Trees that ship none are not asked for any.
+    fonts = figure_fonts(source_root)
+    for font, licence in fonts.items():
+        licence_path = f'{FIGURE_FONT_FOLDER}/{licence}' if licence else None
+        if licence_path is None or not (Path(source_root) / licence_path).is_file():
+            problems.append(f'source tree ships figure font {font} without a licence text '
+                            'next to it')
+        if payload_root is not None:
+            if font not in files:
+                problems.append(f'payload is missing the shipped figure font: {font}')
+            if licence_path and licence_path not in files:
+                problems.append('payload is missing the licence of a shipped figure font: '
+                                f'{licence_path}')
     return {'ok': not problems, 'mode': mode, 'problems': problems, 'files': files,
-            'frozen': frozen, 'platform': platform,
+            'frozen': frozen, 'figure_fonts': sorted(fonts), 'platform': platform,
             'payload': str(payload_root) if payload_root else None}
 
 

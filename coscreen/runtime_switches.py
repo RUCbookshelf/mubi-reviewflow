@@ -151,3 +151,7 @@ ARBITRATION_MERGE_PAGE_DATA = _switch("ARBITRATION_MERGE_PAGE_DATA")
 #: （custom_frontend.reading_workspace）。关掉：页面回到逐条发；两个批量接口本身照常能调。
 #: /api/runtime 的回答里报告这个开关（custom_backend.main.runtime）。
 DECISION_BATCH_SUBMIT = _switch("DECISION_BATCH_SUBMIT")
+#: 图里的中文、日文、韩文用随包带来的字体画（coscreen.svg_render），每台机器结果一致。
+#: 关掉：2.1.7 的找字体做法，Windows 用机器上装的中文字体，Linux 和 macOS 用装了的
+#: 中日韩字体，都没有时图回退英文。
+BUNDLED_FIGURE_FONTS = _switch("BUNDLED_FIGURE_FONTS")

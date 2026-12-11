@@ -31,8 +31,9 @@ Markdown/LaTeX/docx），验收 P08 却要求「从同一快照导出 SVG/PDF/PN
   指定旧版无权/缺失/不可重现 → 404 / 409 ``snapshot_expired``，绝不回退。
 
 不写库、不联网；PNG/PDF 和稿件共用同一份 SVG。图形转换在 Windows 使用
-svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG（汉字用机器上已安装的
-中日韩字体）。
+svglib 和 ReportLab，在 Linux 和 macOS 使用 CairoSVG；图里的中文、日文、韩文
+用随应用带来的字体画（``coscreen/svg_render.py``），开关
+``BUNDLED_FIGURE_FONTS`` 关掉时才去找机器上装的字体。
 """
 from __future__ import annotations
 

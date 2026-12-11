@@ -786,8 +786,9 @@ def prisma_flow_svg(counts: dict, *, draft_status: str | None = None,
 def figure_language_drawable(language: str) -> bool:
     """这台机器的图形转换能否画出该图形语言的全部文字。
 
-    PNG、PDF 和 Word 里的图由后端转换：Windows 用中文字体文件，Linux 和
-    macOS 用系统里装了的中日韩字体。都没有时汉字会被画成空方框，返回
+    PNG、PDF 和 Word 里的图由后端转换：中文用随应用带来的中文字体（开关
+    ``BUNDLED_FIGURE_FONTS`` 关掉时才找机器上的：Windows 用装了的中文字体文件，
+    Linux 和 macOS 用装了的中日韩字体）。都没有时汉字会被画成空方框，返回
     False，调用方据此回退英文。
 
     这里只看这种语言固定的图文字；转换时 ``svg_render`` 按整张图里实际出现的

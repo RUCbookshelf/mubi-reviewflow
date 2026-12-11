@@ -28,3 +28,8 @@
 # The stored PRISMA figures are compared byte for byte with the figure the
 # builder draws; a checkout that adds carriage returns would fail that comparison.
 /build/tests/fixtures/prisma-flow/*.svg text eol=lf
+
+# Fonts the exported figures are drawn with are TrueType binaries; the licence
+# texts next to them are UTF-8/LF.
+/coscreen/assets/figure-fonts/*.ttf binary
+/coscreen/assets/figure-fonts/*.txt text eol=lf
