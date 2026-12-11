@@ -178,15 +178,15 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5938),
-    ("custom_backend/main.py", 11075),
+    ("custom_backend/main.py", 5939),
+    ("custom_backend/main.py", 11077),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
     ("custom_backend/fulltext_read_facts.py", 34),
     ("custom_backend/fulltext_retrieval.py", 51),
-    ("custom_backend/screening_read_service.py", 181),
+    ("custom_backend/screening_read_service.py", 191),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 353),
@@ -258,7 +258,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2722),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2723),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

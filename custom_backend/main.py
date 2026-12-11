@@ -148,6 +148,7 @@ from custom_backend import pilot_screening_api
 from custom_backend import task_writes
 from custom_backend.article_titles import article_titles
 from custom_backend.article_catalog import forget_folder as forget_remembered_catalog
+from custom_backend.list_projection import forget_folder as forget_remembered_lists
 from custom_backend.events import BUS, notify_tasks_changed
 from custom_backend.ranking_jobs import RankingJobs
 from custom_backend.update_check import check_latest_release, current_version
@@ -6588,9 +6589,10 @@ def _ranking_files_resume(info: tasks_mod.TaskInfo) -> None:
 
 
 def _remembered_catalog_forget(info: tasks_mod.TaskInfo) -> None:
-    """任务目录已经不在了（删除成了、彻底删除了）：给它记的文献目录不要了。"""
+    """任务目录已经不在了（删除成了、彻底删除了）：给它记的文献目录、文献列表都不要了。"""
     if not os.path.isdir(info.dir):
         forget_remembered_catalog(info.dir)
+        forget_remembered_lists(info.dir)
 
 
 def _al_profile_of(info: tasks_mod.TaskInfo, screener_name: str, settings: dict) -> str | None:

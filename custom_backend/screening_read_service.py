@@ -7,6 +7,7 @@ import sqlite3
 
 from fastapi import HTTPException
 from coscreen import review_workflow as store
+from coscreen import runtime_switches
 from coscreen import task_collaboration
 from custom_backend.fulltext_read_facts import project_fulltext_facts
 from custom_backend.fulltext_retrieval import (
@@ -157,6 +158,15 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
     try:
         if worklist and stage != 'fulltext':
             raise ValueError('Fulltext worklist requires fulltext stage')
+        if (runtime_switches.LIST_PROJECTION_REMEMBERED and projection_hook is None):
+            # 开关开着、调用方不要全部的行：按版本记住的做法（custom_backend.list_projection）。
+            # 带 projection_hook 的调用方要原来的行和原来的游标签，照旧走下面的做法。
+            from custom_backend import list_projection
+            return list_projection.filter_work_queue(
+                runtime, task_id, user, stage, source_id=source_id, order=order, positive=positive,
+                negative=negative, filters=filters, page_size=page_size, cursor=cursor,
+                anchor_key=anchor_key, facet_query=facet_query, worklist=worklist, text=text,
+                ranked_keys=ranked_keys)
         # The list of all reports keeps the not-retrieved full-text reports and
         # shows them with their own status; the decidable queue never has them.
         with authorized_queue_projection(runtime, task_id, user, stage, source_id,

@@ -118,3 +118,8 @@ DECISION_SAVE_IN_BACKGROUND = _switch("DECISION_SAVE_IN_BACKGROUND")
 #: 错误码 adjudication_correction_unavailable）；后面的更正接口关掉时回同一个
 #: 状态码和错误码。
 ADJUDICATION_CORRECTION = _switch("ADJUDICATION_CORRECTION")
+#: 文献列表的筛选（初筛 / 复筛的列表、全文获取清单）按版本记住：文献里只跟目录有关的那部分
+#: 按目录版本记住，列表的行和分面的计数按（目录版本、本人的决定版本）记住，游标签改成
+#: 版本签名，不再把全部行拼进去算摘要（custom_backend.list_projection）。关掉：每次请求
+#: 把范围内的全部文献从头过一遍，游标签是原来的格式。
+LIST_PROJECTION_REMEMBERED = _switch("LIST_PROJECTION_REMEMBERED")
