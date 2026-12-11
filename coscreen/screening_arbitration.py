@@ -116,6 +116,23 @@ def _decision_package_sha256(frame: pd.DataFrame) -> str:
     return _sha256(records)
 
 
+class IdenticalDecisionPackages(ValueError):
+    """两份决策包的指纹完全相同（同一份文件被当成两个人的票导入）。
+
+    继承 ``ValueError``：没认出本类的调用方照旧按 ``ValueError`` 处理，行为
+    不变。HTTP 层认出它时把 ``code`` / ``message_key`` / ``params``（先后两位
+    筛选员的标签）放进 400 的回答体；句子本身不动（界面翻译走 ``message_key``）。
+    """
+
+    code = "arbitration_packages_identical"
+    message_key = "team.arbitration_packages_identical"
+
+    def __init__(self, message: str, *, labels: list[str]) -> None:
+        super().__init__(message)
+        self.params = {"labels": list(labels)}
+        self.details = message
+
+
 def merge_decision_packages(named_frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Merge 2–9 reviewer exports, rejecting exact duplicate packages first."""
     if not 2 <= len(named_frames) <= 9:
@@ -130,8 +147,10 @@ def merge_decision_packages(named_frames: dict[str, pd.DataFrame]) -> pd.DataFra
             raise ValueError("筛选员名称必须为 1 到 100 个字符")
         fingerprint = _decision_package_sha256(frame)
         if fingerprint in fingerprints:
-            raise ValueError(
-                f"{label} 与 {fingerprints[fingerprint]} 的决策包内容相同；请检查是否重复导入"
+            first = fingerprints[fingerprint]
+            raise IdenticalDecisionPackages(
+                f"{label} 与 {first} 的决策包内容相同；请检查是否重复导入",
+                labels=[first, label],
             )
         fingerprints[fingerprint] = label
         normalized[label] = frame

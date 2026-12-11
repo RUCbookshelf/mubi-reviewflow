@@ -41,6 +41,7 @@ from coscreen import runtime_switches
 from coscreen import tasks as tasks_mod
 from coscreen.screening_arbitration import (
     ArbitrationDecisionRejected,
+    IdenticalDecisionPackages,
     ScreenerLibraryUnavailableError,
     decision_arbitration_rows,
 )
@@ -130,6 +131,17 @@ def register_arbitration_session_routes(
             return bad(unavailable_message, 503)
         if isinstance(exc, ArbitrationDecisionRejected):
             # r18 两道闸：与 `_arbitration_resolution_error` 同形。
+            return HTTPException(400, {
+                "error_code": exc.code,
+                "message_key": exc.message_key,
+                "params": exc.params,
+                "details": exc.details,
+                "message": str(exc),
+            })
+        if isinstance(exc, IdenticalDecisionPackages) \
+                and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+            # 两份决策包一模一样（同一份文件算两个人的票）：与合并页同一款
+            # 结构化 400；开关关着照旧只有一句话。
             return HTTPException(400, {
                 "error_code": exc.code,
                 "message_key": exc.message_key,

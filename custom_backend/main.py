@@ -7282,6 +7282,27 @@ def _multi_merge_payload(merged: pd.DataFrame, finalized: dict | None = None) ->
     }
 
 
+def _merge_package_error(exc: ValueError) -> HTTPException:
+    """两份决策包一模一样的 400：开关打开时带结构化键，关着只有原来那句话。
+
+    形状与会话层结构化拒绝同款（``error_code`` / ``message_key`` / ``params``
+    / ``details`` / ``message``）；``params.labels`` 是先后两位筛选员的标签。
+    开关 ``ARBITRATION_MERGE_PAGE_DATA`` 关着：和从前一样只有一句中文。
+    """
+    from coscreen.screening_arbitration import IdenticalDecisionPackages
+
+    if isinstance(exc, IdenticalDecisionPackages) \
+            and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+        return HTTPException(400, {
+            "error_code": exc.code,
+            "message_key": exc.message_key,
+            "params": exc.params,
+            "details": exc.details,
+            "message": str(exc),
+        })
+    return _bad(str(exc))
+
+
 def _merge_finalized_rows(store, stage: str) -> dict | None:
     """合并表的行要标「已生效」时的那份数据；开关关着回 None（不加任何键）。
 
@@ -7324,7 +7345,7 @@ async def merge_decisions_ep(
             finalized = _merge_finalized_rows(_arbitration_read_store(task_id, user), stage)
         return _multi_merge_payload(merged, finalized)
     except ValueError as exc:
-        raise _bad(str(exc)) from exc
+        raise _merge_package_error(exc) from exc
 
 
 def _arbitration_resolution_error(exc: ValueError) -> HTTPException:
@@ -7333,9 +7354,16 @@ def _arbitration_resolution_error(exc: ValueError) -> HTTPException:
     r18：裁决值只接受 include/exclude、exclude 必须附理由。两类拒绝携带稳定
     ``error_code`` + ``message_key``（十语言源串在 ``message``），前端 errOf
     经 RFServerMessage 按键渲染引导文案；其余校验错误沿用既有纯字符串 400。
+    两份决策包一模一样的拒绝是另一类（开关打开时同样结构化，见
+    ``_merge_package_error``），两类各认各的、不混在一起。
     """
-    from coscreen.screening_arbitration import ArbitrationDecisionRejected
+    from coscreen.screening_arbitration import (
+        ArbitrationDecisionRejected, IdenticalDecisionPackages,
+    )
 
+    if isinstance(exc, IdenticalDecisionPackages) \
+            and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+        return _merge_package_error(exc)
     if isinstance(exc, ArbitrationDecisionRejected):
         return HTTPException(400, {
             "error_code": exc.code,
@@ -7621,7 +7649,7 @@ def server_merge_screening_arbitration(
         # 成员库被持锁/暂时不可读：503 重试语义，绝不返回缺员合并表。
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
     except ValueError as exc:
-        raise _bad(str(exc)) from exc
+        raise _merge_package_error(exc) from exc
 
 
 @app.get("/api/tasks/{task_id}/screening-arbitrations/{record_id}")
