@@ -128,7 +128,6 @@ def _encode(titles: Sequence[str]) -> dict:
         token_sets.append(words)
     words = list(vocabulary)
     count = len(titles)
-    size_vocabulary = len(words)
     word_len = np.array([len(word) for word in words], dtype=np.int64)
     widest = max(map(len, token_sets))
     tokens = np.full((count, max(widest, 1)), -1, dtype=np.int64)
@@ -136,11 +135,6 @@ def _encode(titles: Sequence[str]) -> dict:
         ids = sorted(vocabulary[word] for word in words_)
         tokens[row, :len(ids)] = ids
     present = tokens >= 0
-    flat_word = tokens[present]
-    flat_row = np.nonzero(present)[0]
-    order = np.lexsort((flat_row, flat_word))
-    postings = flat_row[order]                       # 每个词出现在哪些标题里（升序）
-    posting_ptr = np.concatenate([[0], np.cumsum(np.bincount(flat_word, minlength=max(size_vocabulary, 1)))])
     lengths = np.where(present, word_len[tokens], 0)
     unit = (lengths + present).sum(axis=1)           # 每个标题的 sum(len(word) + 1)
     # 每个词「前后各补一个空格」后的相邻字符对。编号是精确的（不做哈希：并了桶只会让「相差多少」变小，方向就反了）
@@ -159,8 +153,8 @@ def _encode(titles: Sequence[str]) -> dict:
     title_pairs = [np.concatenate([coded[word] for word in row if word >= 0]) if row.max() >= 0 else np.zeros(0, dtype=np.int64)
                    for row in tokens]
     return {"token_sets": token_sets, "tokens": tokens, "word_len": word_len, "unit": unit,
-            "postings": postings, "posting_ptr": posting_ptr, "title_pairs": title_pairs,
-            "width": width, "largest_word": max((len(word) for word in words), default=0)}
+            "title_pairs": title_pairs, "width": width,
+            "largest_word": max((len(word) for word in words), default=0)}
 
 
 def _features(data: dict, count: int) -> np.ndarray:
@@ -198,13 +192,6 @@ def _restore_precision(torch, saved) -> None:
         pass
 
 
-def _ranges(flat: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
-    """把 flat[starts[i]:ends[i]] 这些长短不一的段一次取出来（不写 Python 循环）。"""
-    lengths = ends - starts
-    offsets = np.repeat(starts - np.concatenate([[0], np.cumsum(lengths)[:-1]]), lengths)
-    return flat[np.arange(int(lengths.sum())) + offsets]
-
-
 def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, total: int, ahead_only: bool,
                pair_limit: int, survivors_limit: int) -> tuple[np.ndarray, np.ndarray]:
     """第 1–3 步。回 (相似的配对, 漏网的配对)，都是 (行, 列) 两列的 int64 数组，按 (行, 列) 升序。
@@ -217,10 +204,10 @@ def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, tot
         return torch.from_numpy(array).to(device)
 
     feature_gpu = to_gpu(data["features"])                                    # (2 * width, count)
+    tokens_gpu = to_gpu(tokens)                                               # (count, 每条标题最多的词数)，常驻显卡
     threshold_gpu = to_gpu((27.0 * unit + 6.0).astype(np.float32))            # 33 * V >= 27 * U + 6
     row_gpu = to_gpu((3.0 * unit).astype(np.float32))                         # 3 * ceil((Ua + Ub - 2) / 10) = floor((3Ua + 3Ub + 21) / 10)
     size_gpu = to_gpu((unit * 0.998 - 2.0).astype(np.float32))                # 一共 -4，再给开平方那一步每边 0.2% 的余量
-    postings, posting_ptr = data["postings"], data["posting_ptr"]
     kept, survivors, kept_total, survivor_total = [], [], 0, 0
     column_offset = 0 if ahead_only else column_start    # 给出去的列下标：自己比自己时就是清单里的下标
     for start in range(0, row_count, _ROWS):
@@ -240,29 +227,22 @@ def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, tot
         rows_threshold = threshold_gpu[start:end, None]
         rows_row = row_gpu[start:end, None]
         rows_size = size_gpu[start:end, None]
+        local_gpu = to_gpu(local)                          # 这一块的词（升序）；没有词时是一块空的
         first_column = start if ahead_only else column_start    # 自己比自己：只看排在每一行后面的列
-        # 从第一列起，每一列里有这个块的哪些词：(词在这一块里的序号, 列)，按列排好，整块只搬上显卡一次
-        if len(local):
-            where = _ranges(postings, posting_ptr[local], posting_ptr[local + 1])
-            place = np.repeat(np.arange(len(local)), posting_ptr[local + 1] - posting_ptr[local])
-            shown = where >= first_column
-            column = where[shown] - first_column
-            place = place[shown]
-            order = np.argsort(column, kind="stable")
-            column, place = column[order], place[order]
-        else:
-            column = place = np.zeros(0, dtype=np.int64)
-        place_gpu, column_gpu = to_gpu(place), to_gpu(column)
         # 一块的列数：列的稠密矩阵（词数 × 列数）和这一块的中间结果（行数 × 列数）都不超过 _CELL_LIMIT 个浮点数
         chunk = max(1, min(total - column_start, _CELL_LIMIT // size, _CELL_LIMIT // _ROWS))
         for begin in range(first_column, total, chunk):
             column_end = min(begin + chunk, total)
             tile = column_end - begin
+            # 列的稠密矩阵直接在显卡上拼：每一列的词里，属于这一块的词表的，在 (词, 列) 处填 1
             columns_gpu = torch.zeros((size, tile), dtype=torch.float32, device=device)
-            low, high = np.searchsorted(column, [begin - first_column, column_end - first_column])
-            if high > low:
-                index = place_gpu[low:high] * tile + (column_gpu[low:high] - (begin - first_column))
-                columns_gpu.view(-1).index_fill_(0, index, 1.0)
+            if len(local):
+                words_here = tokens_gpu[begin:column_end]
+                place = torch.searchsorted(local_gpu, words_here)
+                inside = (words_here >= 0) & (place < len(local))
+                inside &= local_gpu[place.clamp(max=len(local) - 1)] == words_here
+                columns_of, slots = inside.nonzero(as_tuple=True)
+                columns_gpu.view(-1)[place[columns_of, slots] * tile + columns_of] = 1.0
             shared = (row_weight @ columns_gpu) * 11.0                          # 33 * V
             common = row_bigram @ feature_gpu[:, begin:column_end]
             accepted = (shared >= rows_threshold) | (shared >= threshold_gpu[begin:column_end][None, :])
@@ -278,7 +258,7 @@ def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, tot
                 raise Unavailable(f"more than {pair_limit} pairs of similar titles in this pass")
             if found.shape[0]:
                 found[:, 0] += start
-                found[:, 1] += first_column - column_offset
+                found[:, 1] += begin - column_offset
                 kept.append(found.cpu().numpy())
             rest = through & ~accepted
             rest_count = int(rest.sum().item())
@@ -289,10 +269,10 @@ def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, tot
                 # 漏网的先按整份清单里的下标记，后面要用它们的词集
                 found = rest.nonzero(as_tuple=False)
                 found[:, 0] += start
-                found[:, 1] += first_column
+                found[:, 1] += begin
                 survivors.append(found.cpu().numpy())
             del columns_gpu, shared, common, accepted, allowance, through, rest
-        del row_weight, row_bigram, place_gpu, column_gpu
+        del row_weight, row_bigram, local_gpu
     def stack(parts):
         if not parts:
             return np.zeros((0, 2), dtype=np.int64)
@@ -375,7 +355,9 @@ def _scan(titles: Sequence[str], columns: Sequence[str] | None = None, *, pair_l
         data = _encode(every)
         width, largest_word = data["width"], data["largest_word"]
         count = len(every)
+        widest = max(int(data["tokens"].shape[1]), 1)
         needed = (2 * width * count * 4 + 9 * _CELL_LIMIT * 4 + 8 * _ROWS * max(width, 1) * 4
+                  + data["tokens"].nbytes + 3 * widest * min(total - column_start, _CELL_LIMIT // widest) * 8
                   + _BATCH * 4096 * 4 * 8 + _MARGIN)
         free_bytes = torch.cuda.mem_get_info(device)[0]
         if needed > free_bytes:
