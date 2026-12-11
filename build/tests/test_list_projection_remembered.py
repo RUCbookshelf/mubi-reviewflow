@@ -334,14 +334,25 @@ class ListProjectionTests(unittest.TestCase):
 
     def test_cursor_of_another_filter_or_an_old_cursor_is_expired(self):
         owner, base = self.personal.owner, self.personal.base
+
+        def several_pages(**extra):
+            """换了的这个视图匹配的行是不是多于一页（有下一页的游标签）。"""
+            return self.client.post(base + SCREEN, json=body(page_size=3, **extra), headers=owner.headers).json().get("next_cursor")
+
         with self.remembered(True):
             page = self.client.post(base + SCREEN, json=body(page_size=3), headers=owner.headers).json()
-            other = self.client.post(base + SCREEN, json=body(page_size=3, filters={"status": ["pending"]},
-                                                               cursor=page["next_cursor"]), headers=owner.headers)
+            # 匹配的行要多于一页：不然游标签里的偏移在这个视图里落在范围之外，409 就不是「签名对不上」造成的。
+            filtered = {"status": ["pending", "processed"]}
+            searched = next((word for word in ("in", "a", "e", "t") if several_pages(
+                query={"positive": [], "negative": [], "text": word})), None)
+            self.assertTrue(several_pages(filters=filtered), "the filtered view has only one page")
+            self.assertIsNotNone(searched, "no search word matches more than one page")
+            other = self.client.post(base + SCREEN, json=body(page_size=3, filters=filtered, cursor=page["next_cursor"]),
+                                     headers=owner.headers)
             other_page = self.client.post(base + SCREEN, json=body(page_size=2, cursor=page["next_cursor"]),
                                           headers=owner.headers)
             other_text = self.client.post(base + SCREEN, json=body(page_size=3, cursor=page["next_cursor"],
-                                                                   query={"positive": [], "negative": [], "text": "aspirin"}),
+                                                                   query={"positive": [], "negative": [], "text": searched}),
                                           headers=owner.headers)
             together = self.client.post(base + SCREEN, json=body(page_size=3, cursor=page["next_cursor"],
                                                                  anchor_key="S1"), headers=owner.headers)
