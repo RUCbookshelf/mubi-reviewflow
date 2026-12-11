@@ -14,8 +14,14 @@ the switch off and once with it on, each into a fresh task. After every import i
 - the answer the page uses to draw the import report, and the numbers kept in the import
   history.
 
-Two cases compare the matching layer alone with random lists of references. The cases that
+Some cases compare the matching layer alone with random lists of references. The cases that
 need the switch skip under ``REVIEWFLOW_FAST_PATHS=off``.
+
+A second switch (``IMPORT_DEDUP_NEW_ONLY``) lets a later import match only the new references
+against the library: the previous import wrote down which library titles are similar, inside
+the transaction that wrote the library. Those cases run a third line with both switches on and
+compare it with the other two the same way, and check that the third line really compared
+fewer pairs and that what it wrote down is every similar pair among the library rows.
 """
 from __future__ import annotations
 
@@ -51,10 +57,14 @@ import custom_backend.main as main_mod  # noqa: E402
 from custom_backend import auth as auth_mod
 from custom_backend import review_imports_api as api_mod
 from custom_backend.main import app, DATA_DIR
-from coscreen import dedup as dedup_mod, import_history, review_imports as store, runtime_switches, tasks as tasks_mod
+from coscreen import (dedup as dedup_mod, import_history, import_title_pairs, review_imports as store,
+                      runtime_switches, tasks as tasks_mod)
 from coscreen.models import Article
 
 once = unittest.skipUnless(runtime_switches.IMPORT_DEDUP_ONCE, "IMPORT_DEDUP_ONCE is off")
+#: 再导入只比新进的：要两个开关都开着。
+incremental = unittest.skipUnless(runtime_switches.IMPORT_DEDUP_ONCE and runtime_switches.IMPORT_DEDUP_NEW_ONLY,
+                                  "IMPORT_DEDUP_NEW_ONLY is off")
 PATIENCE = float(os.environ.get("RF_DEDUP_ONCE_PATIENCE", "120"))
 UNFINISHED = ("queued", "running")
 #: 每次运行都不一样的编号（记录、批次、候选、这次导入自己）。
@@ -158,7 +168,7 @@ def rewritten(function, old, new):
         target.__code__ = code
 
 
-#: 把共用的一份比较改坏 14 处，每一处对应一条必须变红的检查。
+#: 把共用的一份比较（和再导入只比新进的）改坏 24 处，每一处对应一条必须变红的检查。
 BREAKAGES = [
     ("the shared rows point one column off", dedup_mod.TitleComparisons, "similar_rows",
      "j - start for j in", "j - start + 1 for j in",
@@ -182,7 +192,7 @@ BREAKAGES = [
      "find_duplicates(incoming, include_fuzzy=False,", "find_duplicates(existing + incoming, include_fuzzy=False,",
      "test_a_task_where_every_reference_has_a_doi"),
     ("the second matching also runs when the task already has research", api_mod.ImportRuntime, "process",
-     "compared=shared) if not protected else None", "compared=shared)",
+     "compared=shared, known=known) if not protected else None", "compared=shared, known=known)",
      "test_a_task_that_already_has_research"),
     ("the batch is compared all over again in the second matching", api_mod.ImportRuntime, "legacy_plan",
      "keys=[batch_identity.get(id(article), ('object', id(article))) for article in selected]",
@@ -205,6 +215,37 @@ BREAKAGES = [
     ("the shared comparison keeps every similar pair", dedup_mod.TitleComparisons, "_compare",
      "if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:", "if False:",
      "test_a_wall_of_near_identical_titles_makes_the_shared_comparison_give_up"),
+    # ---- 再导入只比新进的 ----
+    ("remembered pairs are used although a library row changed", import_title_pairs, "_usable",
+     "if state is None or not _current(state, rows_digest(articles)):", "if state is None:",
+     "test_importing_more_after_the_library_changed_still_writes_what_a_full_run_writes"),
+    ("the fingerprint of the library rows ignores the titles", import_title_pairs, "rows_digest",
+     "norm, identity = _norm_title(title), _identity_doi(doi)", 'norm, identity = "", _identity_doi(doi)',
+     "test_importing_more_after_the_library_changed_still_writes_what_a_full_run_writes"),
+    ("remembered pairs are marked compared but not kept", dedup_mod.TitleComparisons, "remember",
+     "        near[first].add(second)\n        near[second].add(first)", "        pass",
+     "test_matching_only_the_new_ones_gives_what_matching_everything_gives"),
+    ("remembered positions are left to be compared again", dedup_mod.TitleComparisons, "remember",
+     "        self._compared[(first, first)] = (members[first], members[first])", "        pass",
+     "test_importing_more_compares_only_the_new_ones_and_writes_what_matching_everything_writes"),
+    ("a library row that was never compared is ignored", import_title_pairs, "pairs_among",
+     "        if position is None:\n            return None", "        if position is None:\n            continue",
+     "test_matching_only_the_new_ones_gives_what_matching_everything_gives"),
+    ("more similar pairs than the limit are remembered", import_title_pairs, "pairs_among",
+     "    return pairs if len(pairs) <= MAX_PAIRS else None", "    return pairs",
+     "test_matching_only_the_new_ones_gives_what_matching_everything_gives"),
+    ("the library's similar pairs are never remembered", api_mod.ImportRuntime, "process",
+     "if shared is not None and not protected:", "if False:",
+     "test_importing_more_compares_only_the_new_ones_and_writes_what_matching_everything_writes"),
+    ("the similar pairs are not kept while the task has kept none before", import_title_pairs, "_keep",
+     "if state is not None and _current(state, digest):", "if _current(state, digest):",
+     "test_importing_more_compares_only_the_new_ones_and_writes_what_matching_everything_writes"),
+    ("the first matching compares the library with itself again", store, "prepare",
+     "            known.seed(compared, reps[:active_reps])", "            pass",
+     "test_importing_more_compares_only_the_new_ones_and_writes_what_matching_everything_writes"),
+    ("the second matching compares the new ones with the whole library again", api_mod.ImportRuntime, "legacy_plan",
+     "            known.seed(compared, existing)", "            pass",
+     "test_importing_more_after_the_library_changed_still_writes_what_a_full_run_writes"),
 ]
 
 
@@ -416,25 +457,29 @@ class MatchingBase(unittest.TestCase):
             seen = {name: list(items) for name, items in self.seen.items()}
         return {"inside": seen, "tables": tables, "history": kept}
 
-    def both_ways(self, steps, *, before=None, also=None):
+    def both_ways(self, steps, *, before=None, also=None, incremental=False, after_step=None):
         """``steps`` 每一步是一次导入：{"items": [...], "background": 是否后台, "during": 比对期间做的事}。
-        先后做进两个新任务：开关全关一份、开关全开一份。``before`` 在第一条导入之前做
-        （同样带着那一边的开关）；``also`` 是每一步导入时一并带上的设置。
-        回 (关, 开) 两条线上每一步的 (快照, 计数)。"""
-        lines = {}
-        for name, switched_on in (("off", False), ("on", True)):
-            task_id = self.task()
+        每条线做进一个新的任务：开关全关一条、开关全开一条；``incremental`` 时再加一条「再导入只比
+        新进的」也开着的。``before`` 在第一条导入之前做（同样带着那一边的开关）；``also`` 是每一步
+        导入时一并带上的设置；``after_step(task_id, 序号)`` 在每一步之后做（也带着那一边的开关）。
+        回每条线上每一步的 (快照, 计数)：(关, 开) 或者 (关, 开, 只比新进)。"""
+        ways = [("off", False, False), ("on", True, False)] + ([("new", True, True)] if incremental else [])
+        lines, self.task_ids = {}, {}
+        for name, once_on, new_on in ways:
+            def setting():
+                return mock.patch.multiple(runtime_switches, IMPORT_DEDUP_ONCE=once_on, IMPORT_DEDUP_NEW_ONLY=new_on)
+            task_id = self.task_ids[name] = self.task()
             taken = []
             if before is not None:
-                with mock.patch.object(runtime_switches, "IMPORT_DEDUP_ONCE", switched_on), (also() if also else nullcontext()):
+                with setting(), (also() if also else nullcontext()):
                     before(task_id)
-            for step in steps:
+            for index, step in enumerate(steps):
                 with self.lock:
                     self.seen = {"prepare": [], "title_groups": [], "legacy": [], "legacy_find": []}
                     self.counters = {"covers": 0, "work": 0}
                 during = step["during"](task_id) if step.get("during") else nullcontext()
                 extra = also() if also else nullcontext()
-                with mock.patch.object(runtime_switches, "IMPORT_DEDUP_ONCE", switched_on), extra, during:
+                with setting(), extra, during:
                     if step.get("background"):
                         answer = self.settled(task_id, self.begin(task_id, step["items"]))["result"]
                     else:
@@ -444,8 +489,11 @@ class MatchingBase(unittest.TestCase):
                 snapshot = self.snapshot(task_id)
                 snapshot["answer"] = plain(answer)
                 taken.append((snapshot, counters))
+                if after_step is not None:
+                    with setting():
+                        after_step(task_id, index)
             lines[name] = taken
-        return lines["off"], lines["on"]
+        return tuple(lines[name] for name, _, _ in ways)
 
     def settled(self, task_id, job_id) -> dict:
         deadline = time.monotonic() + PATIENCE
@@ -481,21 +529,31 @@ class MatchingBase(unittest.TestCase):
         self.assertEqual(legacy["previous"]["total"], existing, "what the task already had")
         self.assertEqual(legacy["previous"]["fuzzy"], [], "the exact-only look at the task has no fuzzy pairs")
 
-    def assertSame(self, off, on, *, covers):
-        """两条线上每一步：里面算出来的、写下去的、回给页面的、记进历史的都一样；
-        关着时共用的一份一次没用，开着时用了 ``covers`` 次。"""
-        self.assertEqual(len(off), len(on))
-        for index, ((was, was_counters), (now, now_counters)) in enumerate(zip(off, on)):
-            for part in ("inside", "tables", "answer", "history"):
-                if canonical(was[part]) != canonical(now[part]) and os.environ.get("RF_DEDUP_ONCE_DUMP"):
-                    self.dump(part, index, was[part], now[part])
-                self.assertEqual(canonical(was[part]), canonical(now[part]),
-                                 f"step {index}: {part} differs between the switch off and on")
-            self.assertEqual(was_counters["covers"], 0, f"step {index}: the switch was off")
-            self.assertEqual(now_counters["covers"], covers, f"step {index}: the switch was on")
-            if covers:
-                self.assertGreater(now_counters["work"], 0, f"step {index}: nothing was compared with the switch on")
-            for snapshot in (was, now):
+    def assertSame(self, *lines, covers, storing=0):
+        """每条线和第一条线逐步比：里面算出来的、写下去的、回给页面的、记进历史的都一样。
+        第一条线开关全关（共用的一份一次没用）；其余每条线用了 ``covers`` 次。``storing``：最后一条线
+        （再导入只比新进的）每一步里有几次导入写库时记了相似对——每记一次，就把两遍都没比到的对补齐，
+        多用一次 ``covers``。"""
+        first = lines[0]
+        for line in lines[1:]:
+            self.assertEqual(len(line), len(first))
+            for index, ((was, _), (now, _)) in enumerate(zip(first, line)):
+                for part in ("inside", "tables", "answer", "history"):
+                    if canonical(was[part]) != canonical(now[part]) and os.environ.get("RF_DEDUP_ONCE_DUMP"):
+                        self.dump(part, index, was[part], now[part])
+                    self.assertEqual(canonical(was[part]), canonical(now[part]),
+                                     f"step {index}: {part} differs between the switch off and on")
+        for line in lines:
+            extra = storing if line is lines[-1] and len(lines) > 2 else 0
+            for index, (_, counters) in enumerate(line):
+                if line is first:
+                    self.assertEqual(counters["covers"], 0, f"step {index}: the switch was off")
+                else:
+                    self.assertEqual(counters["covers"], covers + extra, f"step {index}: the switch was on")
+                    if covers:
+                        self.assertGreater(counters["work"], 0, f"step {index}: nothing was compared with the switch on")
+        for line in lines:
+            for snapshot, _ in line:
                 if snapshot["inside"]["legacy"]:
                     self.assertTotals(snapshot)
 
@@ -631,6 +689,114 @@ class MatchingLayerCases(MatchingBase):
         self.assertLess(together_work, everything // 5, "so does the new way")
         self.assertLessEqual(together_work, alone_work * 2, "the new way does not do much more than the old way")
         self.assertTrue(shared.given_up)
+
+    @once
+    def test_matching_only_the_new_ones_gives_what_matching_everything_gives(self) -> None:
+        """再导入只比新进的（算法层）。上一次导入全量比完，把库里文献行之间标题相似的对记下来；
+        这一次灌回去，两遍匹配都只比新进的。100 个随机种子：结果和各次各算逐对相同、比较的对数更少；
+        记下来的正好是库里文献行之间全部相似的对；库里的行变了就不用；记不全、对太多就不记；
+        候选清单被截断的时候也一样。"""
+        rng = random.Random(11)
+        words = ("effect of exercise on blood pressure in adults with chronic therapy trial review outcome "
+                 "patients surgery meta analysis study").split()
+
+        def references(count, start):
+            out = []
+            for index in range(start, start + count):
+                title = " ".join(rng.choice(words) for _ in range(rng.randint(4, 12)))
+                if out and rng.random() < 0.25:
+                    title = rng.choice(out).title + (" an update" if rng.random() < 0.5 else "")
+                out.append(Article(zotero_key=f"K{index}", title=title, year=2020,
+                                   authors=rng.choice(["Smith, John", "Smith, J.", "Jones, Amy", "Wu, Li", "", "O'Neil, Kate"])))
+            return out
+
+        def rows_of(articles):
+            return [{"zotero_key": a.zotero_key, "title": a.title, "doi": a.doi} for a in articles]
+
+        def two_passes(library, marked, staged, incoming, known):
+            """一次导入的两遍匹配，登记次序和真实流程一样。回 (共用的那份, 两遍的结果)。"""
+            canonical = [a for a in library if id(a) not in marked]
+            shared = dedup_mod.TitleComparisons()
+            shared.register(canonical, "active")
+            if known is not None:
+                self.assertTrue(known.seed(shared, canonical), "the first matching takes the remembered pairs")
+            shared.register(staged + incoming, "staged", keys=[("record", 5000 + i) for i in range(len(staged))]
+                            + [("record", 9000 + i) for i in range(len(incoming))])
+            first = report_shape(dedup_mod.find_duplicates(canonical + staged + incoming, compared=shared)[1])
+            shared.register([a for a in library if id(a) in marked], "shadow")
+            shared.register(library, "active")
+            if known is not None:
+                self.assertTrue(known.seed(shared, library), "so does the second matching")
+            shared.register(incoming, "batch", keys=[("record", 9000 + i) for i in range(len(incoming))])
+            second = report_shape(dedup_mod.find_duplicates(library + incoming, compared=shared)[1])
+            return shared, first, second
+
+        everything = new_only = cut = with_pairs = 0
+        for seed in range(100):
+            older, batch = references(rng.randint(0, 25), 0), references(rng.randint(0, 8), 1000)
+            previous, _, _ = two_passes(older, {id(a) for a in older if rng.random() < 0.2}, [], batch, None)
+            rows = rows_of(older + batch)
+            state = {"schema": import_title_pairs.SCHEMA, "threshold": dedup_mod.config.FUZZY_TITLE_THRESHOLD,
+                     "digest": import_title_pairs.rows_digest(rows)}
+            state["pairs"] = import_title_pairs.pairs_among(previous, [older, batch], rows)
+            self.assertIsNotNone(state["pairs"], f"seed {seed}: every library row was compared")
+            # 记下来的正好是库里文献行之间全部相似的对：另起一份、全部登记后全量比一遍来核对。
+            copies = [Article.from_dict(a.to_dict()) for a in older + batch]
+            truth = dedup_mod.TitleComparisons()
+            truth.register(copies, "active")
+            dedup_mod.find_duplicates(copies, compared=truth)
+            keys = [a.zotero_key for a in copies]
+            with_pairs += any(truth.neighbours(index) for index in range(len(keys)))
+            self.assertEqual({tuple(sorted(pair)) for pair in state["pairs"]},
+                             {tuple(sorted((keys[i], keys[j]))) for i in range(len(keys)) for j in truth.neighbours(i) if i < j},
+                             f"seed {seed}: the remembered pairs are exactly the similar pairs among the library rows")
+            library = [Article.from_dict(a.to_dict()) for a in older + batch]
+            staged, incoming = references(rng.randint(0, 5), 5000), references(rng.randint(0, 10), 7000)
+            for article in incoming[: len(incoming) // 3 if library else 0]:
+                article.zotero_key = library[rng.randrange(len(library))].zotero_key
+            marked = {id(a) for a in library if rng.random() < 0.2}
+            known = import_title_pairs._usable(state, library)
+            self.counters = {"covers": 0, "work": 0}
+            new = two_passes(library, marked, staged, incoming, known)
+            new_only += self.counters["work"]
+            self.counters = {"covers": 0, "work": 0}
+            full = two_passes(library, marked, staged, incoming, None)
+            everything += self.counters["work"]
+            self.assertEqual(new[1:], full[1:], f"seed {seed}: matching only the new ones")
+            canonical = [a for a in library if id(a) not in marked]
+            self.assertEqual(full[1], report_shape(dedup_mod.find_duplicates(list(canonical) + list(staged) + list(incoming))[1]),
+                             f"seed {seed}: the first pass on its own")
+            self.assertEqual(full[2], report_shape(dedup_mod.find_duplicates(list(library) + list(incoming))[1]),
+                             f"seed {seed}: the second pass on its own")
+            if seed % 4 == 0 and rows:  # 候选清单被截断的时候：记着的仍是全部相似的对，所以截在同一个地方
+                with mock.patch.object(dedup_mod, "FUZZY_PAIR_LIMIT", 2):
+                    short = two_passes(library, marked, staged, incoming, known)
+                    cut += int("上限" in short[1]["note"] or "上限" in short[2]["note"])
+                    self.assertEqual(short[1:], two_passes(library, marked, staged, incoming, None)[1:],
+                                     f"seed {seed}: cut off at the limit")
+            if rows:  # 库里的行改了（题名、DOI、键、删一行）：记着的对不能再用。
+                first = rows[0]
+                for how, changed in (("title", [dict(first, title="Something altogether different")] + rows[1:]),
+                                     ("doi", [dict(first, doi="10.1/changed")] + rows[1:]),
+                                     ("key", [dict(first, zotero_key="K-changed")] + rows[1:]),
+                                     ("a deleted row", rows[1:])):
+                    self.assertIsNone(import_title_pairs._usable(state, changed), f"seed {seed}: {how}: must start over")
+                self.assertIsNotNone(import_title_pairs._usable(state, rows), f"seed {seed}: unchanged rows still match")
+        self.assertLess(new_only, everything, "matching only the new ones compares fewer pairs")
+        self.assertGreater(with_pairs, 30, "most of the seeds really have similar titles to remember")
+        self.assertGreater(cut, 0, "some of the seeds really were cut off at the limit")
+        # 有一行对不到这次导入比过的位置就不记；相似对超过上限也不记。
+        board = wall(6)                                          # 六条两两相似：15 对
+        seen = dedup_mod.TitleComparisons()
+        seen.register(board, "active")
+        dedup_mod.find_duplicates(board, compared=seen)
+        self.assertEqual(len(import_title_pairs.pairs_among(seen, [board], rows_of(board))), 15)
+        with mock.patch.object(import_title_pairs, "MAX_PAIRS", 14):
+            self.assertIsNone(import_title_pairs.pairs_among(seen, [board], rows_of(board)),
+                              "more similar pairs than the limit: nothing is remembered")
+        self.assertIsNone(import_title_pairs.pairs_among(
+            seen, [board], rows_of(board) + [{"zotero_key": "K-new", "title": "A title never compared here", "doi": ""}]),
+            "a library row that was never compared: nothing is remembered")
 
     @once
     def test_one_position_twice_in_one_list_makes_the_pass_compare_by_itself(self) -> None:
@@ -843,16 +1009,25 @@ class ImportOnceCases(MatchingBase):
                    entry(items[3], "Y2", doi="10.7/y2"),
                    ref("Y3", "Something altogether different about methodology"))
 
+        remembered = {}
+
         def researched(task_id):
             self.sync(task_id, [base])
+            remembered["state"] = self.stored(task_id)[0]
             self.vote(task_id, self.keys(task_id)[0])
-        off, on = self.both_ways([{"items": [("last.ris", last)]},
-                                 {"items": [("more.ris", ris(*entries(shelf(3, "W", seed=16))))]}], before=researched)
-        self.assertSame(off, on, covers=1)
+        off, on, new = self.both_ways([{"items": [("last.ris", last)]},
+                                 {"items": [("more.ris", ris(*entries(shelf(3, "W", seed=16))))]}], before=researched,
+                                      incremental=True)
+        self.assertSame(off, on, new, covers=1)
         self.assertTrue(off[0][0]["answer"]["staged"], "with research in the task an import is only staged")
         self.assertEqual(off[0][0]["inside"]["legacy"], [], "the second matching does not run on that path")
         self.assertTrue(off[0][0]["inside"]["prepare"][0]["report"]["fuzzy"])
         self.assertEqual(len(off[0][0]["tables"]["articles"]), 8, "nothing is activated on that path")
+        # 任务里有研究了，导入只暂存、不写文献行：这一遍照样拿上一次导进来时记下的，只比新进的。
+        self.assertLess(new[0][1]["work"], on[0][1]["work"], "a staged import uses what the earlier import remembered")
+        self.assertIsNotNone(remembered["state"], "the import before the task had research remembered the library")
+        self.assertEqual(self.stored(self.task_ids["new"])[0], remembered["state"],
+                         "a staged import leaves what was remembered as it was")
 
     @once
     def test_background_import_matched_again_because_the_catalogue_changed(self) -> None:
@@ -866,9 +1041,9 @@ class ImportOnceCases(MatchingBase):
 
         def started(task_id):
             self.sync(task_id, [first])
-        off, on = self.both_ways([{"items": [("last.ris", last)], "background": True, "during": during}],
-                                 before=started)
-        self.assertSame(off, on, covers=6)
+        off, on, new = self.both_ways([{"items": [("last.ris", last)], "background": True, "during": during}],
+                                 before=started, incremental=True)
+        self.assertSame(off, on, new, covers=6, storing=2)   # 重算写库一次、插进来的那次导入一次
         self.assertEqual(len(off[0][0]["inside"]["legacy"]), 3, "matched once more, and the import that came in between")
         self.assertTrue(off[0][0]["inside"]["legacy"][0]["fuzzy"]["fuzzy"])
         self.assertEqual(len(off[0][0]["tables"]["articles"]), 16)
@@ -925,6 +1100,172 @@ class ImportOnceCases(MatchingBase):
         self.assertIn(("L5", "M2", "fuzzy"), second)
         self.assertNotIn(("L2", "M1", "fuzzy"), first, "the row marked as a duplicate is not in the first matching")
         self.assertIn(("L2", "M1", "fuzzy"), second, "the row marked as a duplicate is in the second matching")
+
+    def stored(self, task_id):
+        """属主库里记着的「库里文献行之间哪些标题相似」；没记就回 None。"""
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        with closing(sqlite3.connect(self.owner_db(task_id))) as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (import_title_pairs.KEY,)).fetchone()
+            rows = conn.execute("SELECT zotero_key,title,doi FROM articles").fetchall()
+        return (None if row is None else json.loads(row[0])), rows
+
+    def owner_db(self, task_id):
+        return tasks_mod.find_task(task_id, DATA_DIR).dir / (tasks_mod.slugify_screener(self.users[0]["username"]) + ".db")
+
+    def owner_sql(self, task_id, statement, args=()):
+        with closing(sqlite3.connect(self.owner_db(task_id))) as conn, conn:
+            conn.execute(statement, args)
+
+    @incremental
+    def test_importing_more_compares_only_the_new_ones_and_writes_what_matching_everything_writes(self) -> None:
+        """三条线：开关全关、只开第一部分、再导入只比新进的也开着。连着导三次：里面算出来的（连下标）、
+        写下去的 16 张表、回给页面的、导入历史都一样；第三条线比较的对数确实少，库里记着相似对。"""
+        base = shelf(12, "L", seed=21)
+        first = ris(*entries(base), ref("LA", base[3][1], authors="Other, Ann"),     # 标题和 L3 完全一样、作者不同
+                    entry(base[6], "LB", suffix=": a review"))                       # 和 L6 标题相似
+        more = ris(entry(base[2], "N1", suffix=": an update"), entry(base[9], "N2"),  # 和 L9 标题完全一样
+                   entry(base[4], "N3", suffix=": an update"), ref("N4", base[2][1] + ": an update"),
+                   ref("N5", "Something altogether different about methodology"), ref("N6", base[7][1], authors="Other, Ann"))
+        again = ris(entry(base[5], "Z1", suffix=": a meta-analysis"), ref("Z2", base[11][1]), *entries(shelf(2, "Y", seed=22)))
+        off, on, new = self.both_ways([{"items": [("first.ris", first)]}, {"items": [("more.ris", more)]},
+                                      {"items": [("again.ris", again)]}], incremental=True)
+        self.assertSame(off, on, new, covers=2, storing=1)
+        for name in ("off", "on"):
+            self.assertIsNone(self.stored(self.task_ids[name])[0], f"{name}: nothing is remembered")
+        state, rows = self.stored(self.task_ids["new"])
+        self.assertIsNotNone(state, "the first import remembers which library titles are similar")
+        self.assertEqual(state["digest"], import_title_pairs.rows_digest([dict(zip(("zotero_key", "title", "doi"), row)) for row in rows]))
+        # 记下来的正好是库里文献行之间全部相似的对：另起一份全量比一遍来核对。
+        library = [Article(zotero_key=row[0], title=row[1], authors="X, Y", year=2020, doi=row[2]) for row in rows]
+        truth = dedup_mod.TitleComparisons()
+        truth.register(library, "active")
+        dedup_mod.find_duplicates(library, compared=truth)
+        self.assertEqual({tuple(sorted(pair)) for pair in state["pairs"]},
+                         {tuple(sorted((library[i].zotero_key, library[j].zotero_key)))
+                          for i in range(len(library)) for j in truth.neighbours(i) if i < j})
+        # 第二、三步：库里已有的之间不再比，只比新进的。
+        # 第二、三步只比新进的：库里的行一行都不再互相比。比较的对数正好是「新进 × 库里每一行」加「新进 × 新进」。
+        # 第二步新进 6 条里有 1 条（N2）和 L9 题名、作者都一样，被认成同一篇文献的另一次出现，不另算一条新进的。
+        for step, fresh in ((1, 5), (2, 4)):
+            library = len(new[step - 1][0]["tables"]["articles"])
+            self.assertEqual(new[step][1]["work"], fresh * library + fresh * fresh,
+                             f"step {step + 1}: only the new ones are compared, with every library row and with each other")
+            self.assertLess(new[step][1]["work"], on[step][1]["work"])
+            self.assertTrue(new[step][0]["inside"]["legacy"][0]["fuzzy"]["fuzzy"] or new[step][0]["inside"]["prepare"][0]["report"]["fuzzy"],
+                            "the step really has similar titles to find")
+
+    @incremental
+    def test_importing_more_after_the_library_changed_still_writes_what_a_full_run_writes(self) -> None:
+        """第一步之后分别动一下库，再导第二批：把一行标成重复（不影响「像不像」，还是只比新进的）；
+        改一行的题名、改一行的 DOI、删掉一行（记着的对不准了，这一步照旧全量比）；把记着的删掉
+        （相当于上一次没记成）。五种都和开关全关时一样。"""
+        base = shelf(12, "L", seed=23)
+        first = ("first.ris", ris(*entries(base), entry(base[5], "LB", suffix=": a review")))
+        more = ris(entry(base[2], "N1", suffix=": an update"), entry(base[7], "N2"), ref("N3", base[4][1]),
+                   ref("N4", "Something altogether different about methodology"))
+        steps = [{"items": [first]}, {"items": [("more.ris", more)]}]
+        off, on, new = self.both_ways(steps, incremental=True,
+                                      after_step=lambda task_id, index: self.owner_sql(
+                                          task_id, "UPDATE articles SET is_duplicate_of=? WHERE zotero_key=?", (base[0][0], base[9][0])))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        # 库里 13 行：12 行还在筛的、1 行被标成重复的；新进 4 条里有 1 条（N2）和 L7 题名、作者都一样，不另算一条新进的。
+        # 只比了「新进 × 还在筛的 12 行」「新进 × 被标成重复的那行」「新进 × 新进」，库里已有的之间一次都不比——
+        # 第二遍里被标成重复的那一行第一遍没参加，要靠记下的才不用再比。
+        self.assertEqual(new[1][1]["work"], 3 * 12 + 3 * 1 + 3 * 3,
+                         "only the new ones are compared, with every library row and with each other")
+        self.assertLess(new[1][1]["work"], on[1][1]["work"], "rows marked as duplicates do not make it start over")
+        off, on, new = self.both_ways(steps, incremental=True,
+                                      after_step=lambda task_id, index: self.owner_sql(
+                                          task_id, "UPDATE articles SET title=? WHERE zotero_key=?",
+                                          ("Something altogether different about methodology", base[5][0])))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        self.assertEqual(new[1][1]["work"], on[1][1]["work"], "an edited row makes it match everything again")
+        off, on, new = self.both_ways(steps, incremental=True,
+                                      after_step=lambda task_id, index: self.owner_sql(
+                                          task_id, "UPDATE articles SET doi=? WHERE zotero_key=?", ("10.9/edited", base[11][0])))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        self.assertEqual(new[1][1]["work"], on[1][1]["work"], "an edited DOI makes it match everything again")
+        off, on, new = self.both_ways(steps, incremental=True,
+                                      after_step=lambda task_id, index: self.owner_sql(
+                                          task_id, "DELETE FROM articles WHERE zotero_key=?", (base[11][0],)))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        self.assertEqual(new[1][1]["work"], on[1][1]["work"], "a deleted row makes it match everything again")
+        off, on, new = self.both_ways(steps, incremental=True,
+                                      after_step=lambda task_id, index: self.owner_sql(
+                                          task_id, "DELETE FROM meta WHERE key=?", (import_title_pairs.KEY,)))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        self.assertEqual(new[1][1]["work"], on[1][1]["work"], "nothing remembered: it matches everything again")
+
+    @incremental
+    def test_importing_more_after_the_candidate_list_was_cut_off(self) -> None:
+        """上一次导入的候选清单被截断了（相似对到了上限）：记下来的仍是库里文献行之间全部相似的对，
+        所以下一次照旧只比新进的，候选清单截在同一个地方，和开关全关时一样。"""
+        base = shelf(8, "L", seed=24)
+        first = ris(*entries(base), *[entry(base[index], f"P{index}", suffix=": a review") for index in range(4)])
+        more = ris(entry(base[5], "Q1", suffix=": an update"), entry(base[1], "Q2", suffix=": an update"),
+                   ref("Q3", "Something altogether different about methodology"))
+        kept = {}
+
+        def after_first(task_id, index):
+            if index == 0 and task_id == self.task_ids.get("new"):
+                kept["state"] = self.stored(task_id)[0]
+        off, on, new = self.both_ways([{"items": [("first.ris", first)]}, {"items": [("more.ris", more)]}], incremental=True,
+                                      after_step=after_first, also=lambda: mock.patch.object(dedup_mod, "FUZZY_PAIR_LIMIT", 3))
+        self.assertSame(off, on, new, covers=2, storing=1)
+        for step in (0, 1):
+            self.assertIn("上限", off[step][0]["answer"]["note"], f"step {step}: the candidate list is cut off")
+        self.assertEqual(len(off[1][0]["inside"]["prepare"][0]["report"]["fuzzy"]), 3)
+        self.assertEqual(len(kept["state"]["pairs"]), 4,
+                         "what is remembered is every similar pair, not only the ones the cut-off list reports")
+        self.assertLess(new[1][1]["work"], on[1][1]["work"], "the library is still not matched with itself again")
+
+    @incremental
+    def test_an_import_that_died_after_remembering_leaves_the_task_as_it_was(self) -> None:
+        """写库的事务里、相似对刚记完的时候进程断了：文献行和记着的一起回滚（同一个事务）。接着再做一次，
+        用的还是断掉之前记下的那一份，结果和一次做成的、和开关全关时都一样。导入历史里会多一条没做完的，
+        所以历史不比。"""
+        base = shelf(10, "L", seed=25)
+        first = ("first.ris", ris(*entries(base), entry(base[3], "LB", suffix=": a review")))
+        more = [("more.ris", ris(entry(base[5], "N1", suffix=": an update"),
+                                 ref("N2", "Something altogether different about methodology")))]
+        off, on, new = self.both_ways([{"items": [first]}, {"items": more}], incremental=True)
+        self.assertSame(off, on, new, covers=2, storing=1)
+        task_id = self.task()
+        real, seen = import_title_pairs.keep, {}
+
+        def dying(conn, shared, *lists):
+            real(conn, shared, *lists)
+            seen["in the transaction"] = conn.execute("SELECT value FROM meta WHERE key = ?", (import_title_pairs.KEY,)).fetchone()[0]
+            raise RuntimeError("the process died right after remembering")
+
+        def one_step(items):
+            with self.lock:
+                self.seen = {"prepare": [], "title_groups": [], "legacy": [], "legacy_find": []}
+                self.counters = {"covers": 0, "work": 0}
+            answer = self.sync(task_id, items)
+            taken = self.snapshot(task_id)
+            taken["answer"] = plain(answer)
+            return taken, dict(self.counters)
+
+        with mock.patch.multiple(runtime_switches, IMPORT_DEDUP_ONCE=True, IMPORT_DEDUP_NEW_ONLY=True):
+            self.sync(task_id, [first])
+            before = self.snapshot(task_id)["tables"], self.stored(task_id)
+            with mock.patch.object(import_title_pairs, "keep", new=dying):
+                try:
+                    answer = self.upload(task_id, more)
+                except RuntimeError:  # 服务器把异常直接抛给测试客户端的情况
+                    answer = None
+            self.assertTrue(answer is None or answer.status_code != 200, "the interrupted import does not report success")
+            self.assertIsNotNone(seen["in the transaction"], "the similar pairs were written before the process died")
+            self.assertNotEqual(json.loads(seen["in the transaction"]), before[1][0],
+                                "and written afresh: the second import changes the library")
+            self.assertEqual((self.snapshot(task_id)["tables"], self.stored(task_id)), before,
+                             "the rows and what was remembered roll back together")
+            again, work = one_step(more)
+        for part in ("inside", "tables", "answer"):
+            self.assertEqual(canonical(again[part]), canonical(new[1][0][part]), f"{part}: like an import that went through")
+            self.assertEqual(canonical(again[part]), canonical(off[1][0][part]), f"{part}: like the switch off")
+        self.assertEqual(work, new[1][1], "it compares only the new ones, as an import that went through does")
 
     @once
     def test_breaking_the_shared_comparison_makes_its_check_go_red(self) -> None:
