@@ -26926,6 +26926,132 @@
         "summary": "Repair Force Remove"
       }
     },
+    "/api/tasks/{task_id}/collaboration/repair/record-conflicts": {
+      "get": {
+        "description": "第一步「清点」（只读，只有负责人）：哪些文献的记录打架。",
+        "operationId": "record_conflicts_stocktake_api_tasks__task_id__collaboration_repair_record_conflicts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Conflicts Stocktake Api Tasks  Task Id  Collaboration Repair Record Conflicts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Conflicts Stocktake"
+      },
+      "post": {
+        "description": "第二步「确认」（只有负责人）：按清点的版本号把没保留的那些作废。",
+        "operationId": "record_conflicts_resolve_api_tasks__task_id__collaboration_repair_record_conflicts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Conflicts Resolve Api Tasks  Task Id  Collaboration Repair Record Conflicts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Conflicts Resolve"
+      }
+    },
     "/api/tasks/{task_id}/collaboration/repair/seal-conflict": {
       "post": {
         "description": "R6：冲突 seal 修复（选权威 seal 归档另一枚 + receipt 审计）。",
