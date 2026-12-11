@@ -10791,6 +10791,12 @@ from custom_backend.team_source_reregister import register_team_source_reregiste
 
 register_team_source_reregister_routes(app, require_user, _collaboration_owner_store, _task_is_team)
 
+# 2.1.8：「记录打架」（两份都算数、互相矛盾的完成记录）的清点与批量处理——负责人
+# 先看清点、确认之后把没保留的那些作废留痕。两步接口在独立模块里。
+from custom_backend.team_record_conflicts import register_team_record_conflict_routes
+
+register_team_record_conflict_routes(app, require_user, _collaboration_owner_store, _task_is_team)
+
 # P19（C12 作者侧）：team 逐条仲裁会话——独立守卫（不进 _arbitration_store
 # 的全 stage loader/2–9 包门/legacy paused 规则；desktop team 同样可达），
 # 协调器经 P10 写窗做单目标 collab commit（五工件同事务）。

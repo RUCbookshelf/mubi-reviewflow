@@ -123,3 +123,8 @@ ADJUDICATION_CORRECTION = _switch("ADJUDICATION_CORRECTION")
 #: 版本签名，不再把全部行拼进去算摘要（custom_backend.list_projection）。关掉：每次请求
 #: 把范围内的全部文献从头过一遍，游标签是原来的格式。
 LIST_PROJECTION_REMEMBERED = _switch("LIST_PROJECTION_REMEMBERED")
+#: 服务器模式的团队任务里，负责人可以清点「记录打架」（同一条文献有两份都算数、
+#: 互相矛盾的完成记录）并确认以哪份为准，没保留的那些按「作废留痕」退场
+#: （custom_backend.team_record_conflicts、coscreen.team_terminal_facts.void_seal_on）。
+#: 关掉：两个接口都回「不可用」（404），已有数据不动。
+RECORD_CONFLICTS_SETTING = _switch("RECORD_CONFLICTS_SETTING")

@@ -43,6 +43,7 @@ __all__ = [
     "prepare_team_terminal_facts",
     "append_seal_on",
     "supersede_seal_on",
+    "void_seal_on",
     "read_seal_on",
     "read_seals_on",
     "list_seals_on",
@@ -1633,6 +1634,124 @@ def supersede_seal_on(conn: sqlite3.Connection, seal_id: str, payload: Any, *,
         raise TerminalFactsUnavailable(
             "unreadable",
             "terminal facts supersede read-back does not match the written seal")
+    return old
+
+
+def void_seal_on(conn: sqlite3.Connection, seal_id: str,
+                 keep: Mapping[str, Any], *, archived_at: str | None = None) -> dict[str, Any]:
+    """Record-conflict void: replace the record stored under ``seal_id`` by a
+    byte-faithful copy of the record the owner kept for the same reference.
+
+    Two records that both count contradict each other and only the owner may
+    pick which one stands (the record-conflict stocktake).  This is the one way
+    the losing record leaves its table, the same way ``supersede_seal_on``
+    takes a record out: SQLite's REPLACE takes the row that owns the unique
+    key, the append-only triggers stay as they are and still refuse plain
+    UPDATE and DELETE, and the old record is returned in full for the caller
+    to keep as evidence.  Unlike a rule change, an explicit owner ruling may
+    void any kind of record, and the copy that takes the slot keeps the KEPT
+    record's content, so every library ends up holding the very same record.
+
+    - ``seal_id`` must name the record currently stored for its reference and
+      stage; it may be an agreement or an adjudicated record;
+    - ``keep`` is a stored record (payload, seal_id, content_sha256,
+      payload_sha256, sealed_at) for the same reference and stage with
+      different content;
+    - the copy is stored under the origin its payload permits: an
+      actor-written agreement copy keeps ``actor_archive`` with a fresh
+      ``archived_at`` (a struck-through record kept for the record), a
+      collab- or roster-written copy keeps ``collab``.
+    """
+    _require_on_conn(conn, api="void_seal_on")
+    _require_prepared(conn)
+    seal_id = _hash(seal_id, "seal_id")
+
+    old_row = _select_by_seal_id(conn, seal_id)
+    if old_row is None:
+        raise TerminalFactsPayloadInvalid(
+            f"no terminal seal is stored under seal_id {seal_id}")
+    old = _record_from_row(old_row)
+    old_payload = old["payload"]
+    key = (old_payload["task"]["task_instance_id"],
+           old_payload["stage"], old_payload["item_key"])
+    key_row = _select_by_key(conn, key)
+    if key_row is None or key_row["seal_id"] != seal_id:
+        raise TerminalFactsPayloadInvalid(
+            "seal_id is not the record stored for this reference and stage")
+
+    keep_payload = _validate_payload(_value_of(keep, "payload"))
+    keep_seal_id = _seal_id(keep_payload["task"]["task_instance_id"],
+                            keep_payload["stage"], keep_payload["item_key"],
+                            _content_sha256(keep_payload))
+    if _value_of(keep, "seal_id") != keep_seal_id:
+        raise TerminalFactsPayloadInvalid(
+            "the kept record's seal_id does not match its payload")
+    if (keep_payload["task"]["task_instance_id"], keep_payload["stage"],
+            keep_payload["item_key"]) != key:
+        raise TerminalFactsPayloadInvalid(
+            "the kept record must be for the same reference and stage")
+    if keep_seal_id == old["seal_id"]:
+        raise TerminalFactsPayloadInvalid(
+            "the kept record has the same content as the voided one")
+    if not isinstance(keep.get("sealed_at"), str) \
+            or keep["sealed_at"] != keep_payload["sealed_at"]:
+        raise TerminalFactsPayloadInvalid(
+            "the kept record's sealed_at does not match its payload")
+
+    is_observation = (
+        keep_payload["schema"] == OBSERVATION_PAYLOAD_SCHEMA
+        and keep_payload["kind"] == "unanimous"
+        and keep_payload["trigger"] == "current_observation")
+    if keep_payload["kind"] == "unanimous" and (
+            is_observation or keep_payload["trigger"] == "last_vote"):
+        origin = ORIGIN_ARCHIVE
+        stamp = _timestamp(archived_at, "archived_at") if archived_at else _utc_now()
+    elif ((keep_payload["kind"] == "adjudicated"
+           and keep_payload["trigger"] == "arbitration")
+          or (keep_payload["kind"] == "unanimous"
+              and keep_payload["trigger"] == "roster_change")):
+        origin = ORIGIN_COLLAB
+        stamp = None
+    else:
+        raise TerminalFactsPayloadInvalid(
+            "the kept record's kind/trigger cannot be stored as a copy")
+
+    content_sha256 = _content_sha256(keep_payload)
+    payload_json = canonical_json(keep_payload)
+    payload_sha256 = _sha256_text(payload_json)
+    try:
+        _execute_write(
+            conn,
+            "INSERT OR REPLACE INTO main." + TABLE + " ("
+            "seal_id,task_instance_id,stage,item_key,kind,final_decision,"
+            "content_sha256,payload_sha256,sealed_at,archived_at,origin,payload_json"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (keep_seal_id, key[0], key[1], key[2], keep_payload["kind"],
+             keep_payload["final_decision"], content_sha256, payload_sha256,
+             keep_payload["sealed_at"], stamp, origin, payload_json),
+            api="terminal facts void",
+        )
+    except sqlite3.IntegrityError as exc:
+        raise TerminalFactsConflict(
+            "the stored terminal seal could not be replaced on this connection") from exc
+
+    if _select_by_seal_id(conn, seal_id) is not None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts void left the voided record in place")
+    stored_row = _select_by_key(conn, key)
+    if stored_row is None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts void did not persist a readable row")
+    stored = _record_from_row(stored_row)
+    expected = _build_record(
+        keep_payload, seal_id=keep_seal_id, content_sha256=content_sha256,
+        payload_sha256=payload_sha256, origin=origin, archived_at=stamp)
+    if stored != expected:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts void read-back does not match the kept record")
     return old
 
 
