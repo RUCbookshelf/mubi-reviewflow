@@ -618,17 +618,28 @@ class SharedRobRoutesTests(unittest.TestCase):
             self._get(f"/runs/{uuid.uuid4()}/export?format=csv", self.reconciler), 404,
             "analysis.rob.analysis_run_not_found")
 
-    @unittest.expectedFailure
     def test_17_chart_should_refuse_a_fractional_result_reference(self):
-        """A reported gap, pinned rather than fixed.
+        """A result number with a fraction is not a reference.
 
-        The chart route converts a reference with ``int()``, so ``1.9`` silently
-        becomes result 1 (and ``true`` becomes 1 as well). The sensitivity route
-        refuses everything but an integer. Remove the decorator once the chart
-        route checks its references the same way.
+        The chart route used to convert references with ``int()``, so ``1.9``
+        silently became result 1. Only a real integer passes now.
         """
         body = _selection(self._refs("S1", "S2"))
         body["result_refs"][0]["result_id"] = self.result_of["S1"] + 0.9
+        resp = self._post("/chart", self.reconciler, body)
+        self._assert_refusal(resp, 400, "analysis.rob.invalid_result_ref")
+
+    def test_19_chart_should_refuse_a_boolean_result_reference(self):
+        """``true`` is not a result number; it used to chart result 1."""
+        body = _selection(self._refs("S1", "S2"))
+        body["result_refs"][0]["result_id"] = True
+        resp = self._post("/chart", self.reconciler, body)
+        self._assert_refusal(resp, 400, "analysis.rob.invalid_result_ref")
+
+    def test_20_chart_should_refuse_a_string_result_reference(self):
+        """A digit string is not a stored result number either."""
+        body = _selection(self._refs("S1", "S2"))
+        body["result_refs"][0]["result_id"] = str(self.result_of["S1"])
         resp = self._post("/chart", self.reconciler, body)
         self._assert_refusal(resp, 400, "analysis.rob.invalid_result_ref")
 

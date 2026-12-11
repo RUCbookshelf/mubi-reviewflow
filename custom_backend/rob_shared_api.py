@@ -167,10 +167,13 @@ def register_rob_shared_routes(
         effects = []
         with closing(db._connect(path)) as conn:
             for ref in refs:
-                try:
-                    result_id, version_id = int(ref["result_id"]), int(ref["effect_version_id"])
-                except (KeyError, TypeError, ValueError):
-                    raise bad(400, "invalid_result_ref", "Invalid result reference.") from None
+                # A reference is a real integer and nothing else: int() would
+                # silently round 1.9 down to 1 and read True and "1" as 1.
+                values = ref if isinstance(ref, dict) else {}
+                result_id, version_id = values.get("result_id"), values.get("effect_version_id")
+                if not (isinstance(result_id, int) and not isinstance(result_id, bool)
+                        and isinstance(version_id, int) and not isinstance(version_id, bool)):
+                    raise bad(400, "invalid_result_ref", "Invalid result reference.")
                 if not (0 < result_id < 2**63 and 0 < version_id < 2**63):
                     raise bad(400, "invalid_result_ref", "Result reference is out of range.")
                 row = conn.execute(
