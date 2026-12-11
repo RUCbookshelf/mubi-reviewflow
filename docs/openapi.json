@@ -10979,6 +10979,72 @@
         "summary": "Health"
       }
     },
+    "/api/import-jobs": {
+      "get": {
+        "description": "这个人名下的后台导入，不分任务：排队中和进行中的，加上 ``since``（一个时刻）\n之后做完或失败的。页面在任何任务上都靠它在上方显示「某个任务正在导入」。\n\n只看内存，不读任务目录；开关关着时什么都不回。",
+        "operationId": "import_job_notices_api_import_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Job Notices Api Import Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Job Notices"
+      }
+    },
     "/api/local-storage": {
       "get": {
         "operationId": "get_local_storage_api_local_storage_get",
