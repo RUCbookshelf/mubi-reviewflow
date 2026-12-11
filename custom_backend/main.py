@@ -7432,6 +7432,18 @@ def _arbitration_read_store(task_id: str, user: dict) -> Path:
     return store
 
 
+def _screening_pause_state(task_id: str, user: dict) -> tuple[list[str], bool]:
+    """团队任务里还没暂停的筛选阶段和当前账号能不能暂停（只读，不拒绝）。
+
+    非 team 任务没有暂停之说：阶段列表恒为空。``can_manage`` 与双盲守卫里
+    用的是同一个值（只有任务属主能改流程设置）。
+    """
+    ctx = app.state.review_workflow.context(task_id, user)
+    policies = app.state.review_workflow.settings(ctx)["stages"] if ctx.task_kind == "team" else {}
+    not_paused = [stage for stage, policy in policies.items() if policy["mode"] != "paused"]
+    return not_paused, bool(ctx.can_manage)
+
+
 def _arbitration_double_blind_guard(task_id: str, user: dict) -> None:
     """团队任务独立筛选未全部暂停时，禁止读取/落盘全员合并快照。
 
@@ -7439,14 +7451,12 @@ def _arbitration_double_blind_guard(task_id: str, user: dict) -> None:
     stage mode != "paused" -> 409。加载与服务器来源保存共用本守卫，避免
     保存路径绕过双盲；异常只含引导文案，不携带任何成员判定。
     """
-    ctx = app.state.review_workflow.context(task_id, user)
-    policies = app.state.review_workflow.settings(ctx)["stages"] if ctx.task_kind == "team" else {}
-    not_paused = [stage for stage, policy in policies.items() if policy["mode"] != "paused"]
+    not_paused, can_manage = _screening_pause_state(task_id, user)
     if not_paused:
         raise screening_not_paused_error(
             "独立筛选尚未全部暂停，无法加载全员决策。"
             "请先暂停所有筛选阶段，或等待独立筛选完成后再进入合并仲裁。",
-            not_paused, ctx.can_manage, _bad,
+            not_paused, can_manage, _bad,
         )
 
 
@@ -7650,6 +7660,72 @@ def server_merge_screening_arbitration(
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
     except ValueError as exc:
         raise _merge_package_error(exc) from exc
+
+
+@app.get("/api/tasks/{task_id}/screening-arbitrations/readiness")
+def screening_arbitration_readiness(
+    task_id: str,
+    stage: Literal["stage1", "stage2"] = "stage1",
+    user: dict = Depends(require_user),
+) -> dict:
+    """「够不够裁决的前提」的只读检查（合并仲裁那一族，和 server-merge 并排）。
+
+    谁能调：任务属主与仲裁员（与会话、合并读取同一个读门）；不是团队任务
+    照同族接口的口径回答（流程登记为假、没有暂停之说、冲突照数）；桌面模式
+    和 server-merge 一样 404。开关 ``ARBITRATION_MERGE_PAGE_DATA`` 关着按
+    「不可用」回（404，与「记录打架」两个接口关掉时同款）。只读：不打开
+    会话、不写任何东西。
+
+    回答四件是非题和一句「差什么」（``missing``，稳定代码，句子归页面）：
+    流程登记了没有（``registered``）；必需筛选成员够不够两人
+    （``required_screeners``）；哪些阶段还没暂停（``screening``）；现在有几条
+    冲突等着裁（``conflicts``，没有时 ``missing`` 里是 ``no_conflicts``）。
+    """
+    if not runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+        raise HTTPException(404, {
+            "error_code": "arbitration_readiness_off",
+            "message_key": "team.arbitration_readiness_off",
+            "message": "裁决前提检查暂未开放。",
+        })
+    if not _server_mode():
+        raise _bad("团队协作仅在服务器模式下开放。", 404)
+    store = _arbitration_read_store(task_id, user)
+    info = _task_or_404(task_id)
+    from custom_backend.arbitration_session_api import team_flow_readiness_ro
+    from coscreen.arbitration_session import conflict_keys
+    from coscreen.screening_arbitration import ScreenerLibraryUnavailableError
+
+    missing: list[str] = []
+    flow = team_flow_readiness_ro(store, info.task_id)
+    if flow["state_unavailable"]:
+        missing.append("team_arbitration_state_unavailable")
+    elif not flow["registered"]:
+        missing.append("task_not_registered")
+    elif flow["required_ok"] < 2:
+        missing.append("team_arbitration_roster_unavailable")
+    not_paused, can_pause = _screening_pause_state(task_id, user)
+    if not_paused:
+        missing.append("arbitration_screening_not_paused")
+    try:
+        conflicts = len(conflict_keys(info.db_files, stage))
+    except ScreenerLibraryUnavailableError as exc:
+        # 成员库被持锁/暂时不可读：503 重试语义（与同族读取一个口径）。
+        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+    except ValueError as exc:
+        raise _merge_package_error(exc) from exc
+    if conflicts <= 0:
+        missing.append("no_conflicts")
+    return {
+        "stage": stage,
+        "ready": not missing,
+        "registered": bool(flow["registered"]),
+        "required_screeners": {"ok": flow["required_ok"] >= 2,
+                               "count": int(flow["required_ok"])},
+        "screening": {"paused": not not_paused, "not_paused_stages": list(not_paused),
+                      "who_can_pause": "owner", "can_pause": bool(can_pause)},
+        "conflicts": {"count": int(conflicts)},
+        "missing": missing,
+    }
 
 
 @app.get("/api/tasks/{task_id}/screening-arbitrations/{record_id}")

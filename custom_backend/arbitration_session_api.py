@@ -455,14 +455,20 @@ def _require_reconciler_entry(state, user_id: int) -> dict:
         "你不是该任务的参与者，无法执行团队逐条仲裁。")
 
 
-def _required_members(state) -> list[dict]:
-    """required_screener 参与者（config ok）；<2 人不成可仲裁分歧。"""
+def _required_member_entries(state) -> list[dict]:
+    """required_screener 参与者（config ok）——``_required_members`` 的同一份名单。"""
     members = []
     for entry in state.get("participants") or []:
         if not isinstance(entry, Mapping):
             continue
         if entry.get("config") == "ok" and entry.get("required_screener") is True:
             members.append(dict(entry))
+    return members
+
+
+def _required_members(state) -> list[dict]:
+    """required_screener 参与者（config ok）；<2 人不成可仲裁分歧。"""
+    members = _required_member_entries(state)
     if len(members) < 2:
         raise _TeamArbitrationHttp(
             409, "team_arbitration_roster_unavailable",
@@ -1485,6 +1491,25 @@ def _role_state_ro(store, task_id: str):
         return _collab.read_team_role_state_on(conn, task_id=task_id)
     finally:
         conn.close()
+
+
+def team_flow_readiness_ro(store, task_id: str) -> dict:
+    """「够不够裁决的前提」里流程这半边的只读检查。
+
+    「暂未生效」给出 ``task_not_registered`` 等原因用的同一套判断：登记看
+    任务实例绑定（没有 = 未登记），人数看配置完好的必需筛选成员。返回
+    ``{"registered", "required_ok", "state_unavailable"}``；协作库暂时读不得
+    时 ``state_unavailable`` 为真、人数记 0（检查接口只报告，不说「够」）。
+    """
+    if not _instance_id_ro(store):
+        return {"registered": False, "required_ok": 0, "state_unavailable": False}
+    try:
+        state = _role_state_ro(store, task_id)
+    except Exception:  # noqa: BLE001 - 协作库暂不可读，照「暂未生效」的口径
+        return {"registered": True, "required_ok": 0, "state_unavailable": True}
+    return {"registered": True,
+            "required_ok": len(_required_member_entries(state)),
+            "state_unavailable": False}
 
 
 def _page_votes_differ(page_votes, opinions, required) -> bool:
