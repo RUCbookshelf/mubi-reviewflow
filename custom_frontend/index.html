@@ -8221,8 +8221,9 @@ function decisionSaveRevert(job) {
    - 用户还停在原来这一条上（卡片还在飞）：取消切换，留在这一条，表单原样留着，照旧报错。
    - 已经切到别的文献上了：把本地决定撤掉（重新变回未判；重判过的退回原来的决定），然后自动跳回这一篇、
      把它画出来（点的时候选的理由放回去），照旧报错，让用户当场重判或者跳过。中间已经判过的那几篇不受影响。
-   - 跳回之前先过离开保护：用户正开着一个对话框，或者当前这一篇有没保存的草稿（笔记、标签、理由）时不硬跳，
-     改留一条一直在的提示「有 N 条决定没有存上：… 去处理」，点它再回去；已经不在这一页、这个任务上了也是这样。 */
+   - 跳回之前先过离开保护：用户正开着一个对话框，或者当前这一篇的理由表单真的被改过（没保存的理由草稿；
+     笔记在对话框里改）时不硬跳，改留一条一直在的提示「有 N 条决定没有存上：… 去处理」，点它再回去；
+     已经不在这一页、这个任务上了也是这样。别的没保存的东西（任务设置、别的页面的草稿）不挡跳回。 */
 async function decisionSaveFailed(job, error) {
   const screen = job.stage === 'screen';
   const onPage = () => decisionSaveScopeCurrent(job) && S.page === job.stage;
@@ -8234,7 +8235,7 @@ async function decisionSaveFailed(job, error) {
     decisionSaveRevert(job);
     S.screenEditingKey = job.editing;
     if (job.baseline !== null) window.WorkflowControls?.restoreDecisionBaseline?.('screen', job.baseline);
-  } else if (onPage() && !window.RFModalActive?.() && !window.WorkflowControls?.anyDirty?.() && WorkflowControls.renderAllowed()) {
+  } else if (onPage() && !window.RFModalActive?.() && !WorkflowControls.reasonEdited?.() && WorkflowControls.renderAllowed()) {
     /* 自动跳回这一篇并画出来。点的时候选的排除理由放回表单，并且算没保存的草稿：409 以后页面会把
        现在的流程再读一遍，读到「这一步的流程变了」时本来要重画这一篇（理由会被冲掉），
        有草稿它就不重画，改留草稿并给出「核对当前流程」的那一块，和原来保存失败时一样。 */
@@ -11926,7 +11927,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261207-figure-options">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261211-switch-then-save"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261211-switch-then-save-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>

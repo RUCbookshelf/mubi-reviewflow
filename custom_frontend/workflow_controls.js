@@ -115,6 +115,19 @@
     const signature=reasonSignature(stage);
     return signature!=null&&decisionBaselines[stage]!==signature;
   });
+  /* 当前这一篇的理由表单真的被改过：基线是这一篇画好时记下的，并且和现在的表单不一样。刚换了一篇、
+     新的一篇还没画完的那一拍，基线还是上一篇的——那不是用户在改，不算。 */
+  W.reasonEdited=()=>{
+    for(const stage of ['screen','fulltext']){
+      if(S.page!==stage||decisionBaselines[stage]==null)continue;
+      const signature=reasonSignature(stage);
+      if(signature==null||decisionBaselines[stage]===signature)continue;
+      let drawn=null;try{drawn=JSON.parse(decisionBaselines[stage]);}catch(_){return true;}
+      const article=stage==='screen'?S.articles[S.scrIdx]:curFt();
+      return !Array.isArray(drawn)||drawn[1]===article?.zotero_key;
+    }
+    return false;
+  };
   /* ---- F27 半步（r10-u1）：「理由草稿」与「可保存草稿」分开看 ----
      批准单 F27：仅在下拉选了理由（尚未决策）即判 dirty，此后任何导航都弹模态，
      而模态的主按钮 Save 对理由草稿必然失败（Save 只会提示「先做决策」）。

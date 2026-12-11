@@ -1,7 +1,9 @@
 'use strict';
 /*
  * Decisions are switched to first and saved in the background; "Skip for now" no longer
- * reloads the whole queue.
+ * reloads the whole queue. A switch on the server turns both off: the page then works as before.
+ * A decision whose answer was lost is checked against the server before it counts as not saved
+ * or is discarded; a failed save jumps back unless the reader is editing the record on the screen.
  *
  * The page script is cut out of custom_frontend/index.html (and the leave guard out of
  * custom_frontend/workflow_controls.js) between its start and end markers and run on a
@@ -124,15 +126,13 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
     ftSkippedKeys: new Set(), fulltextLoadedTask: 'task', ftIdx: 0,
   };
   const controls = {
-    canSave: () => true, renderAllowed: () => true, anyDirty: () => false,
+    canSave: () => true, renderAllowed: () => true,
     activeItem: stage => items[stage] ||= { key: S.articles[0].zotero_key, policy_version: 3, saved: undefined },
     scope: () => 'scope', selectedSource: () => '',
     error: error => toasts.push(['error', error]), markDecisionClean() {},
     updateProgress: stage => { calls.order.push('refresh:' + stage); return Promise.resolve(); },
     showSkipCounts: (stage, pending, skipped) => { calls.skipCounts = { stage, pending, skipped }; },
     registerDraft: (name, draft) => drafts.set(name, draft),
-    decisionBaseline: () => 'baseline-before-the-click', restoreDecisionBaseline: (stage, value) => { calls.restored = value; },
-    markReasonDraft: stage => { calls.reasonDraft = stage; },
     guard: async () => true,
   };
   const context = {
@@ -142,6 +142,8 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
     screenSaving: null, screenRequestVersion: 1, screenAnimationVersion: 0,
     window: {
       WorkflowControls: controls,
+      /* A dialog is open on the page when the test opened one. */
+      RFModalActive: () => !!elements.dialog?.open,
       WorkspaceUndo: {
         isBusy: () => false, sync() { calls.undoSync++; }, refresh() {}, beginSave() {}, endSave() {},
         restoreReason: (select, custom, reason) => {
@@ -157,7 +159,7 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
     taskApi: () => '/api/tasks/task', scrQ: () => '?screener=u',
     api: (route, options) => new Promise((resolve, reject) => {
       sent.push({ route, options, resolve, reject });
-      calls.order.push((options.method === 'POST' ? 'save:' : 'get:') + (options.body?.zotero_key || ''));
+      calls.order.push(((options?.method === 'POST') ? 'save:' : 'get:') + (options?.body?.zotero_key || ''));
     }),
     recordALDecision: () => {},
     renderScreenHist() {}, renderScreen: async () => { calls.render++; calls.order.push('render'); },
@@ -170,9 +172,20 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
   };
   context.curFt = () => S.ftQueue[S.ftIdx] || null;
   vm.createContext(context);
+  /* "Is something unsaved on the record on the screen?" is answered by the real code, cut out of the shared
+     controls script (not by a stand-in that always says no). The two helpers only count what the page asked for. */
+  context.W = controls; vm.runInContext("scope = () => 'scope';", context);
+  vm.runInContext(between('  const decisionBaselines={};', '  /* ---- F27', read('workflow_controls.js')), context);
+  const putBack = controls.markReasonDraft, restore = controls.restoreDecisionBaseline;
+  controls.markReasonDraft = stage => { calls.reasonDraft = stage; putBack(stage); };
+  controls.restoreDecisionBaseline = (stage, value) => { calls.restored = value; restore(stage, value); };
   for (const code of pageScript()) vm.runInContext(code, context);
   return {
     context, S, controls, items, timers, sent, toasts, drafts, elements, calls, handlers, pageOf,
+    openDialog() { elements.dialog ||= node('dialog'); elements.dialog.showModal(); },
+    closeDialog() { elements.dialog?.close(); },
+    /* The record on the screen has been drawn with nothing picked on it (what drawing a record does at its end). */
+    drawn: () => { controls.markDecisionClean('screen'); controls.markDecisionClean('fulltext'); },
     take: ms => {
       const at = timers.findIndex(timer => timer.ms === ms);
       assert.ok(at >= 0, 'a timer of ' + ms + ' ms is waiting');
@@ -183,6 +196,8 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
     keyOf: request => request.options.body.zotero_key,
     queue: () => context.window.RFSaveQueue,
     shown: () => S.articles[S.scrIdx]?.zotero_key,
+    /* A failed save asks the server for the decision of that record; answering it is a separate step. */
+    asking: () => sent.filter(request => request.route.includes('/work-items/')).at(-1) || null,
   };
 }
 const answer = (extra = {}) => ({ progress: { total: 4, screened: 1, include: 1 }, ...extra });
@@ -397,10 +412,7 @@ test('the reason put back on the record the page jumped to is an unsaved draft, 
   // After a 409 the page reads the current policy again; a record without a draft is drawn again, and the carried
   // default is not applied when a record is reopened, so the reason would be gone.
   const x = harness(['A', 'B']);
-  x.context.W = x.controls;                                   // the shared controls script builds the same object
-  vm.runInContext("scope = () => 'scope';", x.context);
-  vm.runInContext(between('  const decisionBaselines={};', '  /* ---- F27', read('workflow_controls.js')), x.context);
-  const controls = x.context.window.WorkflowControls;
+  const controls = x.controls;                             // the harness loads this part of the shared controls script
   controls.markDecisionClean('screen');                     // the record is drawn, nothing is picked
   assert.equal(controls.decisionDirty(), false);
   x.elements['#excReason'].value = '人群不符';
@@ -418,8 +430,8 @@ test('when the reader is writing something on another record, a failed save does
   const x = harness(['A', 'B', 'C']);
   await x.context.screenDecide('include');
   await x.take(220); await flush();
+  x.drawn();                                                        // the next record is on the screen with nothing picked
   x.elements['#excReason'].value = '人群不符';          // a reason is picked, a note is being written: not saved yet
-  x.controls.anyDirty = () => true;
   x.sent[0].reject(failure(403)); await flush(); await flush();
   assert.equal(x.shown(), 'B', 'the reader stays where they are: what they are writing is not lost');
   assert.equal(x.elements['#excReason'].value, '人群不符');
@@ -457,13 +469,44 @@ test('when the reader is writing something on another record, a failed save does
 
 test('a failed save does not jump back while a dialog is open', async () => {
   const x = harness(['A', 'B', 'C']);
-  x.context.window.RFModalActive = () => true;
+  x.openDialog();
   await x.context.screenDecide('include');
   await x.take(220); await flush();
   x.sent[0].reject(failure(409)); await flush(); await flush();
   assert.equal(x.shown(), 'B', 'the reader stays where they are');
   assert.equal(x.calls.render, 1, 'nothing is drawn again under the dialog');
   assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理');
+});
+
+test('a failed save jumps back although other things are not saved: task settings and drafts of other pages do not hold the page', async () => {
+  const x = harness(['A', 'B', 'C']);
+  x.controls.settingsDirty = () => true;                 // the task workflow settings are changed and not saved
+  x.controls.registerDraft('another-page', { dirty: () => true, save: async () => true });   // a draft of another page
+  await x.context.screenDecide('include');
+  await x.take(220); await flush();
+  assert.equal(x.controls.decisionDirty(), true, 'right after the change of record the baseline still belongs to the record before');
+  assert.equal(x.controls.reasonEdited(), false, 'that is not the reader editing the record on the screen');
+  x.sent[0].reject(failure(403)); await flush(); await flush();
+  assert.equal(x.shown(), 'A', 'the page is back on the record that was not saved');
+  assert.equal(x.notice(), null);
+});
+
+test('the reason of the record on the screen counts as being edited only once the record is drawn and something is picked on it', () => {
+  const x = harness(['A', 'B']);
+  assert.equal(x.controls.reasonEdited(), false, 'nothing is drawn yet');
+  x.drawn();
+  assert.equal(x.controls.reasonEdited(), false, 'drawn, nothing picked');
+  x.elements['#excReason'].value = '人群不符';
+  assert.equal(x.controls.reasonEdited(), true, 'a reason is picked: it is being edited');
+  assert.equal(x.controls.decisionDirty(), true);
+  x.drawn();                                             // the page carried the reason over as the default of this record
+  assert.equal(x.controls.reasonEdited(), false);
+  x.S.scrIdx = 1;                                       // the page changes to the next record; it is not drawn yet
+  assert.equal(x.controls.decisionDirty(), true, 'the form does not match the baseline of the record before');
+  assert.equal(x.controls.reasonEdited(), false, 'but nobody is editing the record on the screen');
+  x.drawn();
+  x.elements['#excReason'].value = '主题不符合';
+  assert.equal(x.controls.reasonEdited(), true);
 });
 
 test('a failed save draws nothing for a task the reader has left, and the decision still counts as not saved', async () => {
@@ -583,12 +626,12 @@ test('a failure on the "everything is screened" page brings the record back', as
 
 test('skipping a record whose earlier decision was not saved ends that reminder', async () => {
   const x = harness(['A', 'B', 'C']);
-  x.controls.anyDirty = () => true;
+  x.openDialog();                                      // the page must not jump back under the dialog
   await x.context.screenDecide('include');
   await x.take(220); await flush();
   x.sent[0].reject(failure(409)); await flush(); await flush();
   assert.ok(x.notice());
-  x.controls.anyDirty = () => false;
+  x.closeDialog();
   x.S.scrIdx = 0;                                       // back on the record
   x.items.screen.key = 'A';
   x.context.skipFormalScreening('screen'); await flush();
@@ -673,9 +716,9 @@ test('a full-text save that fails takes the decision back and jumps to that repo
   assert.equal(errors(x), 1);
   assert.equal(x.notice(), null, 'no lasting notice: the reader is on the report');
   // With something unsaved on another report there is no jump, only the notice.
-  x.controls.anyDirty = () => true;
-  x.elements['#ftReason'].value = '人群不符';
   await x.context.fullDecide('exclude');
+  x.drawn();                                           // the next report is on the screen with nothing picked
+  x.elements['#ftReason'].value = '主题不符合';          // something unsaved is picked on it
   x.sent[1].reject(failure(409)); await flush(); await flush();
   assert.equal(x.S.ftIdx, 1);
   assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理');
@@ -822,7 +865,6 @@ test('a decision that was not saved counts as unsaved work: the leave guard list
   x.context.window.WorkflowEvidence = { dirty: () => false, uploading: () => false };
   x.context.window.WorkflowExtraction = { dirty: () => false, saving: () => false };
   x.controls.settingsDirty = () => false;              // set by the part of the file that is not cut out here
-  x.controls.decisionDirty = () => false;
   x.controls.reasonDraft = () => null;                  // no reason is picked on the record on the screen
   x.controls.reasonDraftOnly = () => null;
   vm.runInContext(between("  const n = (tag, text, attrs={}) =>", "  document.addEventListener('reviewflow:language-changed'", source), x.context);
@@ -832,13 +874,14 @@ test('a decision that was not saved counts as unsaved work: the leave guard list
   assert.equal(await x.controls.guard(), true, 'nothing unsaved: the guard lets the reader through');
   await x.context.screenDecide('include');
   await x.take(220); await flush();
+  x.drawn();                                            // the next record is drawn with nothing picked on it
   assert.equal(vm.runInContext('pendingWork()', x.context), true, 'a save on its way is work in progress');
   assert.equal(await x.controls.guard(), false, 'the guard does not let the reader through while the save is unanswered');
   assert.equal(x.toasts.at(-1)[1], 'Wait for the current save or upload to finish.', 'the same notice the guard gives for any save in progress');
   // The answer is a refusal while a dialog is open: the page does not jump back, the decision stays "not saved".
-  x.context.window.RFModalActive = () => true;
+  x.openDialog();
   x.sent[0].reject(failure(409)); await flush(); await flush();
-  x.context.window.RFModalActive = () => false;
+  x.closeDialog();
   assert.equal(vm.runInContext('pendingWork()', x.context), false);
   assert.equal(x.controls.anyDirty(), true, 'a decision that was not saved is unsaved work');
   let settled = 'not yet';
@@ -860,7 +903,7 @@ test('a decision that was not saved counts as unsaved work: the leave guard list
 
 test('"Discard" in the leave dialog drops a decision that was not saved', async () => {
   const x = harness(['A', 'B', 'C']);
-  x.controls.anyDirty = () => true;
+  x.openDialog();                                      // the page must not jump back under the dialog
   await x.context.screenDecide('include');
   await x.take(220); await flush();
   x.sent[0].reject(failure(409)); await flush(); await flush();
