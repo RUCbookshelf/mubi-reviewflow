@@ -316,7 +316,9 @@ test('the new sentences are in the dictionary in ten languages and in the Arabic
   }
   assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=20261211-import-jobs"><\/script>\s*<script src="\.\/import_notice_locale\.js\?v=20261211-import-notice"><\/script>/,
     'the new dictionary is loaded right after the one of the background import');
-  assert.match(html, /<script src="\.\/arabic_locale\.js\?v=20261211-import-notice-arabic"><\/script>/);
+  // Several steps of one version change the Arabic table: the page must fetch it afresh whoever
+  // bumped its token last, so only the token from before the import notices is ruled out.
+  assert.match(html, /<script src="\.\/arabic_locale\.js\?v=(?!20261207-page-arbitration-arabic")[^"]+"><\/script>/);
   assert.match(html, /src="\.\/import_history\.js\?v=20261211-import-notice-history">/,
     'the history script changed too, so the page must fetch it afresh');
 });
