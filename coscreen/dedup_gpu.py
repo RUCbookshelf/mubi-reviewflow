@@ -253,7 +253,8 @@ def _pair_scan(data: dict, torch, device, row_count: int, column_start: int, tot
         else:
             column = place = np.zeros(0, dtype=np.int64)
         place_gpu, column_gpu = to_gpu(place), to_gpu(column)
-        chunk = max(1, min(total - column_start, _CELL_LIMIT // size))
+        # 一块的列数：列的稠密矩阵（词数 × 列数）和这一块的中间结果（行数 × 列数）都不超过 _CELL_LIMIT 个浮点数
+        chunk = max(1, min(total - column_start, _CELL_LIMIT // size, _CELL_LIMIT // _ROWS))
         for begin in range(first_column, total, chunk):
             column_end = min(begin + chunk, total)
             tile = column_end - begin
@@ -374,7 +375,8 @@ def _scan(titles: Sequence[str], columns: Sequence[str] | None = None, *, pair_l
         data = _encode(every)
         width, largest_word = data["width"], data["largest_word"]
         count = len(every)
-        needed = 2 * width * count * 4 + _CELL_LIMIT * 4 + 8 * _ROWS * max(width, 1) * 4 + _BATCH * 4096 * 4 * 8 + _MARGIN
+        needed = (2 * width * count * 4 + 9 * _CELL_LIMIT * 4 + 8 * _ROWS * max(width, 1) * 4
+                  + _BATCH * 4096 * 4 * 8 + _MARGIN)
         free_bytes = torch.cuda.mem_get_info(device)[0]
         if needed > free_bytes:
             raise Unavailable(f"the card has {free_bytes / 2**30:.1f} GB free and this pass needs about {needed / 2**30:.1f} GB",
