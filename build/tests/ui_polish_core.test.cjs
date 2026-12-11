@@ -22,7 +22,7 @@ test('owner role is rendered from the saved assignment when the screening roster
     document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
     $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {replaceChildren(){}, append(){}}),
     api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},
-    renderTeamRepair:() => {}, teamMemberRow:(_taskId, member) => member.roles[0]};
+    renderTeamRepair:() => {}, renderSettledRule:() => {}, teamMemberRow:(_taskId, member) => member.roles[0]};
   vm.runInNewContext(between('async function refreshTeam()', 'async function removeTeamMember'),context);
   await context.refreshTeam();
   assert.deepEqual(rows,['coder']);

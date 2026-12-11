@@ -17,7 +17,8 @@ function element(tag, attrs = {}, ...children) {
 test('team roster shows selection needed for conflicting and stale roles', async () => {
   const list = element('list');
   const panel = {dataset: {}, querySelector: () => null};
-  /* The row of the settled rule is part of the panel now; it is cleared on every refresh. */
+  /* The team refresh draws the row of the settled rule with a function of its own, which this
+     fixture leaves out; in the failure path it clears the row before it clears the list. */
   const nodes = {'#teamPanel': panel, '#teamList': list, '#teamInvite': {}, '#teamMessage': {}, '#teamRepair': {},
     '#teamSettledRule': {replaceChildren() {}, append() {}, hidden: false}};
   const members = [2, 3, 4].map(user_id => ({user_id, username: `member${user_id}`}));
@@ -29,7 +30,7 @@ test('team roster shows selection needed for conflicting and stale roles', async
     createElementNS: (ns, tag) => ({...element(tag), namespaceURI: ns})},
     el: element, T: key => key, $: selector => nodes[selector],
     runtimeMode: 'server', S: {task: {task_id: 't'}}, teamMutationTaskId: null,
-    teamVersion: 0, renderTeamRepair:()=>{}, taskApi: () => '/api/tasks/t', api: async () => data};
+    teamVersion: 0, renderTeamRepair:()=>{}, renderSettledRule:()=>{}, taskApi: () => '/api/tasks/t', api: async () => data};
   vm.createContext(context);
   vm.runInContext(roleScript, context);
   context.teamMemberRow = (task, member, owner) => context.window.teamMemberIdentity(member, owner);
