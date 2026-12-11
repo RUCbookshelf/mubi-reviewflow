@@ -98,7 +98,7 @@ test('input confirmation submits Enter only from the input; Cancel Enter retains
 function animationHarness({stale=false,fail=false,refreshFails=false}={}) {
   const classes=new Set(['out']),calls={advance:0,error:0,render:0,progress:0},order=[],timers=[];let clock=1700000000000;
   const card={classList:{remove:value=>classes.delete(value)}};
-  const context={screenAnimationVersion:7,animation:7,screenSaving:{},ticket:1,screenRequestVersion:stale?2:1,taskId:'task',screener:'A',focusId:null,
+  const context={screenAnimationVersion:7,animation:7,screenSaving:{},ticket:1,screenRequestVersion:stale?2:1,taskId:'task',screener:'A',focusId:null,job:null,
     S:{task:{task_id:'task'},screener:'A',al:{mode:'ai'},page:'screen'},window:{RFModalActive:()=>false},
     Date:{now:()=>clock},
     WorkflowControls:{renderAllowed:()=>true,error:()=>calls.error++,updateProgress:stage=>{calls.progress++;order.push(stage);return refreshFails?Promise.reject(Error('refresh failed')):Promise.resolve();}},
@@ -109,7 +109,12 @@ function animationHarness({stale=false,fail=false,refreshFails=false}={}) {
   vm.runInContext(between('function clearScreenAnimation()', 'function workspacePositionKey'),context);
   vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
   const arm=()=>{
-    const at=html.indexOf('const animation = ++screenAnimationVersion;',html.indexOf('async function screenDecide'));
+    // The change to the next card is one routine for both ways of saving: a decision whose save is
+    // answered first (the reader is told the progress with the answer), and one that is switched to
+    // first and saved in the background (no answer yet, the queue is refreshed only if the save holds).
+    const at=html.indexOf('const animation = ++screenAnimationVersion;',html.indexOf('function screenGoNext('));
+    assert.ok(at>=0,'the card change after a saved decision');
+    context.job={ticket:1,taskId:'task',screener:'A',focusId:null,progress:()=>context.d.progress,savedOk:true,advanced:false};
     vm.runInContext(between('setTimeout(async () => {','}, 220);',at)+'}, 220);',context);
   };
   arm();
@@ -177,22 +182,27 @@ test('clearing a screen animation invalidates the old callback and cannot clear 
   assert.equal(x.calls.progress,1,'the decision was saved: its queue refresh is not dropped with the animation');
 });
 
-test('after a full-text save the next document is shown before the queue is refreshed, and a failed step still refreshes',async()=>{
+test('after a full-text save the next document is shown first, then the save, then the queue is refreshed; a failed step still saves and refreshes',async()=>{
   for(const failing of [false,true]){
     const order=[],controls={canSave:()=>true,error:error=>order.push('error:'+error.message),markDecisionClean(){},activeItem:()=>({}),updateProgress:stage=>{order.push('refresh:'+stage);return Promise.resolve();}};
     const context={S:{task:{task_id:'task'},taskVersion:1,screener:'A',fulltextLoadedTask:'task',ftQueue:[{zotero_key:'A',title:'Study A'},{zotero_key:'B',title:'Study B'}],ftIdx:0,ftDec:{},ftDecisionRows:{},ftUndoSaved:null},
-      window:{WorkspaceUndo:{beginSave(){},endSave(){},isBusy:()=>false},WorkflowControls:controls},
-      WorkflowControls:controls,
+      window:{WorkspaceUndo:{beginSave(){},endSave(){},isBusy:()=>false,sync(){},refresh(){}},WorkflowControls:controls,addEventListener(){}},
+      WorkflowControls:controls,document:{addEventListener(){}},
       taskApi:()=>'/task',scrQ:()=>'',api:async()=>{order.push('save');return {progress:{total:2,screened:1}};},
       renderFtDoc:()=>{order.push('document');if(failing)throw Error('synthetic');},openFtPdf:()=>{order.push('pdf');},fulltextCaption:()=> 'caption',
       T:value=>value,toast:()=>{},DEC_KEY:{include:'inc'},$:()=>({style:{}})};
     context.curFt=()=>context.S.ftQueue[context.S.ftIdx];
     vm.createContext(context);
+    vm.runInContext(between('/* 「暂时跳过」回话之后就地改页面','/* 保存后刷新队列'),context);
     vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
     vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
     await context.fullDecide('include');
-    assert.deepEqual(order,failing?['save','document','refresh:fulltext','error:synthetic']:['save','document','pdf','refresh:fulltext']);
+    // The next document is asked for before the save is even sent; the queue is refreshed once the save is answered.
+    assert.deepEqual(order.slice(0,3),failing?['document','error:synthetic','save']:['document','pdf','save'],order);
+    await context.window.RFSaveQueue.idle();
+    assert.deepEqual(order,failing?['document','error:synthetic','save','refresh:fulltext']:['document','pdf','save','refresh:fulltext'],order);
     assert.equal(context.S.ftIdx,1,'the next document of the queue is selected');
+    assert.equal(await context.window.RFSaveQueue.pending(),false,'nothing is left to save');
   }
 });
 
@@ -200,27 +210,35 @@ test('a full-text queue refresh that failed is not repeated by the next saves fo
   let clock=1700000000000;const order=[],later=[];
   const controls={canSave:()=>true,error:error=>order.push('error:'+error.message),markDecisionClean(){},activeItem:()=>({}),updateProgress:stage=>{order.push('refresh:'+stage);return Promise.reject(Error('refresh failed'));}};
   const context={S:{task:{task_id:'task'},taskVersion:1,screener:'A',fulltextLoadedTask:'task',page:'fulltext',ftQueue:[{zotero_key:'A',title:'Study A'},{zotero_key:'B',title:'Study B'},{zotero_key:'C',title:'Study C'}],ftIdx:0,ftDec:{},ftDecisionRows:{},ftUndoSaved:null},
-    window:{WorkspaceUndo:{beginSave(){},endSave(){},isBusy:()=>false},WorkflowControls:controls},
-    WorkflowControls:controls,
+    window:{WorkspaceUndo:{beginSave(){},endSave(){},isBusy:()=>false,sync(){},refresh(){}},WorkflowControls:controls,addEventListener(){}},
+    WorkflowControls:controls,document:{addEventListener(){}},
     taskApi:()=>'/task',scrQ:()=>'',api:async()=>{order.push('save');return {progress:{total:3,screened:1}};},
     renderFtDoc:()=>{order.push('document');},openFtPdf:()=>{order.push('pdf');},fulltextCaption:()=> 'caption',
-    T:value=>value,toast:()=>{},DEC_KEY:{include:'inc'},$:()=>({style:{}}),Date:{now:()=>clock},setTimeout:fn=>later.push(fn)};
+    T:value=>value,toast:()=>{},DEC_KEY:{include:'inc'},$:()=>({style:{}}),Date:{now:()=>clock},setTimeout:fn=>later.push(fn),clearTimeout(){}};
   context.curFt=()=>context.S.ftQueue[context.S.ftIdx];
   vm.createContext(context);
+  vm.runInContext(between('/* 「暂时跳过」回话之后就地改页面','/* 保存后刷新队列'),context);
   vm.runInContext(between('const queueRefreshHeld', 'async function screenDecide('),context);
   vm.runInContext(between('async function fullDecide(', "\n\$('#ftReason').addEventListener"),context);
   await context.fullDecide('include');
+  await context.window.RFSaveQueue.idle();
   assert.deepEqual(order.slice(-2),['refresh:fulltext','error:refresh failed']);
   assert.equal(later.length,1,'one catch-up is set for when the half minute is over');
   order.length=0;
   await context.fullDecide('include');
-  assert.deepEqual(order,['save','document','pdf'],'not again within thirty seconds');
+  await context.window.RFSaveQueue.idle();
+  assert.deepEqual(order,['document','pdf','save'],'not again within thirty seconds');
   order.length=0;clock+=29999;
   await context.fullDecide('include');
-  assert.deepEqual(order,['save','document'],'still not one moment before thirty seconds');
+  await context.window.RFSaveQueue.idle();
+  assert.deepEqual(order,['document','save'],'still not one moment before thirty seconds');
   order.length=0;clock+=1;
   await context.fullDecide('include');
-  assert.deepEqual(order,['save','document','refresh:fulltext','error:refresh failed']);   // the last document: no next one to open
+  await context.window.RFSaveQueue.idle();
+  // Clicked right after the one before: that is a run, and the read behind the scope line waits for the pause.
+  assert.deepEqual(order,['document','save']);
+  clock+=2300;later.pop()();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(order,['document','save','refresh:fulltext','error:refresh failed']);   // the last document: no next one to open
 });
 
 test('workspace positions isolate account, task, screener, source, order and coding context',()=>{

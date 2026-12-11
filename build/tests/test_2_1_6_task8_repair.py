@@ -461,8 +461,9 @@ class TestPlanStability:
         # 36 since the page side of importing in the background joined it;
         # 37 since the import notices joined it;
         # 38 since the row for which references count as settled joined it;
-        # 39 since the page side of re-registering a replaced library joined it.
-        assert len(set(node_suites)) == len(node_suites) == 39
+        # 39 since the page side of re-registering a replaced library joined it;
+        # 40 since the switch-then-save page script suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 40
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites
