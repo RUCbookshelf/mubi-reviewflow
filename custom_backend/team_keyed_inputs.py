@@ -70,6 +70,15 @@ team_source_lifecycle.seal_settles）：这样的记录——旧数据里才会�
 逐条读和整段读（下面「少查几次」）对它的结果相同。
 按哪一个档位算（「新成员来了，哪些文献算已经定下来」）读的是这个任务当前的设置
 （team_source_lifecycle.settled_rule_of）；默认那一档就是上面这句。
+最松的那一档（连一个人筛过的也算）下，旧的一人记录和后来更完整的记录同时算数：
+不算「记录打架」，同意的人多的那份说了算（team_source_lifecycle.
+fuller_agreement_beats），和「裁决记录压过更早的意见一致记录」同一类处理；
+同意的人一样多、内容又不同的才是打架。
+
+换档之后补写记录之前要先问一句「这条文献在清单上任何一间个人库里有没有记录」
+（``build_keyed_read_plan(..., any_holder_record=True)``）：那个读法下成员库里的记录
+不管按哪一档算不算数都算找到，也不判「记录打架」（公共柜照旧按当前档位算）。
+只用来查「有没有」，不用来定文献算不算定下来。
 
 少查几次（各有开关，见 coscreen.runtime_switches）：封存记录按「阶段 ×
 键」逐条读是常态；一次读取要查的键达到 ``_BULK_MIN_KEYS`` 时，每个阶段
@@ -109,8 +118,10 @@ from coscreen.team_terminal_registry import (
 )
 from custom_backend.team_source_lifecycle import (
     DEFAULT_SETTLED_RULE,
+    RULE_ANY_SCREENER,
     SourceIdentityIssue,
     adjudication_supersedes,
+    fuller_agreement_beats,
     resolve_source_identity,
     seal_settles,
     settled_rule_of,
@@ -570,11 +581,14 @@ def _finalize_unresolved_keys(*, pending, holder_found, blocked,
 
 def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
                           operation: TeamOperation,
-                          item_keys: Iterable[str]) -> KeyedReadPlan:
+                          item_keys: Iterable[str],
+                          any_holder_record: bool = False) -> KeyedReadPlan:
     """C07 按键读取计划：发现真实完成见证并规划 live 依赖（零持久化）。
 
     调用前提：调用方已持有 canonical 锁并进入 collab 事务（collab_conn 为
     该活动事务的借用连接）。返回的 plan 只用于选保留集，不授写权限。
+    ``any_holder_record`` 只给换档后补写记录之前查「有没有记录」用：成员库里的
+    记录不管按哪一档算不算数都算找到，也不判「记录打架」（见模块说明）。
     """
     keys = normalize_item_keys(item_keys)
     stages, chained = _f1_stages_for_operation(operation)
@@ -604,6 +618,9 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
                        tuple[Mapping[str, object], Mapping[str, object], Path]] = {}
     provisional_failures: dict[tuple[str, str], KeyIssue] = {}
     blocked: dict[tuple[str, str], KeyIssue] = {}
+    # 同样够数、内容又不同的两份记录：先记下，等后面的库里会不会出现更完整的一份
+    # （最松的那一档下同意的人多的那份说了算）；到头来没有，才算「记录打架」。
+    unsettled_clash: set[tuple[str, str]] = set()
     verified_active_sources: list[Mapping[str, object]] = []
     path_owner: dict[Path, int] = {}
     scanned_paths: set[Path] = set()
@@ -714,7 +731,7 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
             try:
                 found, failure, _not_prepared = _scan_holder_seals(
                     reader, task_instance_id=instance, targets=targets_snapshot,
-                    rule=rule)
+                    rule=(RULE_ANY_SCREENER if any_holder_record else rule))
             except BaseException as exc:
                 _release_provisional_reader(reader, primary=exc)
                 raise
@@ -736,8 +753,8 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
                 continue
             for target, record in found.items():
                 if target in blocked:
-                    # 冲突/别名一经判定即终局：后续 holder 的 seal（含第
-                    # 三方再证）不使 blocked 键复活为见证。
+                    # 冲突/别名一经判定即终局：后续 holder 的 seal（含第三
+                    # 方再证）不使 blocked 键复活为见证。
                     continue
                 collab_record = records.get(target)
                 if collab_record is not None:
@@ -745,29 +762,39 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
                     # 命中——四字段同 seal＝归档副本/幂等双持有，保留
                     # collab 归属（不改为 holder 见证）；异四元组＝数据
                     # 完整性信号，撤销 collab 见证并按键 fail-closed。
-                    # 例外：collab 里是裁决记录、这里是更早的意见一致记录——
+                    # 例外一：collab 里是裁决记录、这里是更早的意见一致记录——
                     # 裁决是最终的，不算「记录打架」（见
                     # team_source_lifecycle.adjudication_supersedes）。
-                    if (not _same_seal_record(collab_record, record)
-                            and not adjudication_supersedes(collab_record, record)):
+                    # 例外二（最松的那一档）：collab 里是旧的一人记录、这里是
+                    # 同意的人更多的一份——后者说了算，见证换到这间库
+                    # （team_source_lifecycle.fuller_agreement_beats）。
+                    if _same_seal_record(collab_record, record) or any_holder_record:
+                        continue
+                    if adjudication_supersedes(collab_record, record):
+                        continue
+                    if fuller_agreement_beats(collab_record, record, rule):
+                        continue
+                    if fuller_agreement_beats(record, collab_record, rule):
                         del records[target]
-                        blocked[target] = _key_issue(
-                            target[0], target[1], "conflicting_seals",
-                            "actor", False)
+                        holder_found[target] = (record, strong, path)
+                        unsettled_clash.discard(target)
+                        continue
+                    unsettled_clash.add(target)
                     continue
                 prior = holder_found.get(target)
                 if prior is None:
                     holder_found[target] = (record, strong, path)
                     unresolved.discard(target)
-                elif not _same_seal_record(prior[0], record):
-                    # 互斥 seal＝数据完整性信号：拒绝并复用 blocked 呈报
-                    # 通道（B1），unresolved 不回加。
-                    del holder_found[target]
-                    blocked[target] = _key_issue(
-                        target[0], target[1], "conflicting_seals",
-                        "actor", False)
-                    unresolved.discard(target)
-                # else：四字段同 seal＝幂等重复，保留确定序首个的归属。
+                elif _same_seal_record(prior[0], record) or any_holder_record:
+                    pass  # 四字段同 seal＝幂等重复，保留确定序首个的归属。
+                elif fuller_agreement_beats(prior[0], record, rule):
+                    pass  # 这里是同意的人更少的一份（最松的那一档下）：说了算的不变
+                elif fuller_agreement_beats(record, prior[0], rule):
+                    # 更完整的一份：它说了算，先前记下的「对不上」一笔勾销。
+                    holder_found[target] = (record, strong, path)
+                    unsettled_clash.discard(target)
+                else:
+                    unsettled_clash.add(target)
     except TerminalRegistryUnavailable as exc:
         # 枚举分页/读取失败＝发现不完整，绝不能静默声称完整（C04）；
         # 任务级 fail-closed。
@@ -778,6 +805,14 @@ def build_keyed_read_plan(ctx, *, collab_conn: sqlite3.Connection,
         primary = sys.exc_info()[1]
         for reader in open_readers:
             _release_provisional_reader(reader, primary=primary)
+
+    # 记下的「对不上」到头来没有更完整的一份来说了算：才是「记录打架」。
+    # 对不上的判定在先，后面同一条路径再撞上跨 UID 别名也不改它的原因。
+    for target in unsettled_clash:
+        records.pop(target, None)
+        holder_found.pop(target, None)
+        blocked[target] = _key_issue(
+            target[0], target[1], "conflicting_seals", "actor", False)
 
     witnesses: dict[tuple[str, str], SealWitness] = {}
     for target, record in records.items():

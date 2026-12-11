@@ -736,6 +736,28 @@ def adjudication_supersedes(final_record: Mapping, other_record: Mapping) -> boo
             and kind_of(other_record) == "unanimous")
 
 
+def _agreement_signers(record) -> int:
+    """一份意见一致记录上有几个应筛人同意；不是意见一致记录返回 -1。"""
+    payload = record.get("payload") if isinstance(record, Mapping) else None
+    if not isinstance(payload, Mapping) or payload.get("kind") != "unanimous":
+        return -1
+    return len(set(payload.get("required_uids") or ()))
+
+
+def fuller_agreement_beats(fuller, other_record: Mapping, rule: str) -> bool:
+    """两条不一样的意见一致记录里，``fuller`` 是同意的人更多的那份。
+
+    只在「连一个人筛过的也算」那一档用得上：别的档位下，旧的一人记录本来就不算数，
+    走不到这里。那一档下旧的一人记录和后来更完整的记录（两个人、三个人同意的）
+    同时算数，不让它们构成「记录打架」——同意的人多的那份说了算，和「裁决记录压过
+    更早的意见一致记录」（:func:`adjudication_supersedes`）是同一类处理。
+    同意的人一样多、内容又不同的才是打架（不在这里处理）。裁决记录之间不适用。
+    """
+    if rule != RULE_ANY_SCREENER or not isinstance(fuller, Mapping):
+        return False
+    return _agreement_signers(fuller) > _agreement_signers(other_record) >= 0
+
+
 def is_under_count_agreement(record, rule: str) -> bool:
     """这张记录是不是「按 ``rule`` 这一档不够数的意见一致记录」。
 
@@ -1117,11 +1139,16 @@ def _append_set_observation(inputs, *, instance: str, stage: str, key: str,
     return True
 
 
-def _settled_targets(inputs, keys) -> frozenset:
+def _settled_targets(inputs, keys, *, any_holder_record: bool = False) -> frozenset:
     """公共柜里和清单上各间个人库里，已经有完成记录的 (阶段, 文献)。
 
     用读队列时同一个查法，两个阶段都查。查不出来按「一份都没有」处理：那就是
     原来的做法（只看公共柜），名单管理不因为这一步失败。
+
+    ``any_holder_record``（换档之后补写用）：个人库里的记录不管按当前档位算不算数
+    都算「已经有记录」。补写只往公共柜写，换不掉别的库里那张；清单上哪间库里
+    已经有一张，再写一张只会让这条文献变成「记录打架」，所以不写。公共柜里那张
+    照旧按当前档位算：不够数的会被新记录顶替（见 :func:`write_settling_record`）。
     """
     if not keys or not runtime_switches.COMPLETION_RECORDS_FINDABLE:
         return frozenset()
@@ -1130,10 +1157,31 @@ def _settled_targets(inputs, keys) -> frozenset:
 
         plan = build_keyed_read_plan(
             inputs.ctx, collab_conn=inputs.collab_conn,
-            operation=_BOTH_STAGES_OPERATION, item_keys=tuple(keys))
+            operation=_BOTH_STAGES_OPERATION, item_keys=tuple(keys),
+            any_holder_record=any_holder_record)
     except Exception:  # noqa: BLE001 - 查不出来：照原来的做法只看公共柜
         return frozenset()
     return frozenset(plan.witnesses)
+
+
+def _visible_record_of(collab_conn, witness, instance: str, target: tuple) -> object:
+    """读取计划选出来的那份记录：在公共柜里，或者在某间已登记的个人库里。
+
+    只用来比较两条记录谁更完整；读不出来按「不知道」处理（返回 ``None``），
+    调用方照旧把它算成对不上。
+    """
+    try:
+        if witness.source_path is None:
+            return read_seal_on(collab_conn, task_instance_id=instance,
+                                stage=target[0], item_key=target[1])
+        with closing(sqlite3.connect(
+                witness.source_path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            reader.execute("BEGIN")
+            return read_seal_on(reader, task_instance_id=instance,
+                                stage=target[0], item_key=target[1])
+    except (TerminalFactsUnavailable, sqlite3.Error, OSError, ValueError):
+        return None
 
 
 def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
@@ -1142,6 +1190,8 @@ def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
     已经看得见的＝协作库里的＋来源清单上各间个人库里的。同一条文献、同一阶段、
     不是同一份记录，就是对不上：两间库都上了清单，这条文献就成了「记录打架」，
     对所有人既不算完成、也不能操作。一个人的一致记录不算（见 :func:`seal_settles`）。
+    最松的那一档下旧的一人记录和后来更完整的记录同时算数：不算对不上，同意的人
+    多的那份说了算（见 :func:`fuller_agreement_beats`）。
     这间库没装完成记录的表：没有记录。读不出来、查不出来：按「没有对不上的」处理
     （和改动之前一样照常登记）；真要对不上，通常也是后面才发现的那间被拦下。
     """
@@ -1179,6 +1229,12 @@ def _clashing_keys(ctx, collab_conn, *, instance: str, path: Path) -> list[str]:
             except TerminalFactsUnavailable:
                 final = None
             if final is not None and adjudication_supersedes(final, record):
+                continue
+        if rule == RULE_ANY_SCREENER:
+            visible = _visible_record_of(collab_conn, witness, instance, target)
+            if visible is not None and (
+                    fuller_agreement_beats(visible, record, rule)
+                    or fuller_agreement_beats(record, visible, rule)):
                 continue
         found.add(str(record["payload"]["item_key"]))
     return sorted(found)
@@ -2624,9 +2680,11 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
 
     ``info`` 要是换档之后的任务信息：补写按它当前的档位算。只有改松的时候才可能
     有东西可写——应筛的人现在意见一致、而这条文献在公共柜和清单上的个人库里都
-    还没有算数的记录，才往公共柜写一张观察记录。改严的时候不写（不够数的记录
-    读的时候已经不算数），这一次只留回执。谁、什么时候、从哪档改到哪档、补写了
-    哪些文献都在回执里。返回的形状同 :func:`run_team_management`。
+    还没有算数的记录，才往公共柜写一张观察记录。清单上哪间个人库里已经有这张
+    文献的记录（哪怕按当前档位不够数）也不写：补写换不掉别的库里那张，再写一张
+    只会让它变成「记录打架」。改严的时候不写（不够数的记录读的时候已经不算数），
+    这一次只留回执。谁、什么时候、从哪档改到哪档、补写了哪些文献都在回执里。
+    返回的形状同 :func:`run_team_management`。
     """
     _validated_request_pair(request_id, request_sha256)
     if previous_rule not in SETTLED_RULES:
@@ -2663,7 +2721,7 @@ def catch_up_settled_records(runtime: object, info: object, user: Mapping, *,
             sealed: list = []
             voided: list = []
             if not rule_is_stricter(previous_rule, rule):
-                settled = _settled_targets(inputs, candidate_keys)
+                settled = _settled_targets(inputs, candidate_keys, any_holder_record=True)
                 for key in candidate_keys:
                     for stage in _ENUM_STAGES:
                         _append_set_observation(

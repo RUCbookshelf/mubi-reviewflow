@@ -438,7 +438,8 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
     一个人的一致记录（旧数据里才有，见 team_source_lifecycle.seal_settles）不算数：
     它不让上游算「已定」，也不和别的记录构成「对不上」——和读取计划同一口径。
     按哪一个档位算（``rule``）由调用方按这个任务当前的设置给；默认那一档就是
-    上面这句。
+    上面这句。最松的那一档下旧的一人记录和后来更完整的记录同时算数：也不算
+    「对不上」，同意的人多的那份说了算（team_source_lifecycle.fuller_agreement_beats）。
 
     单 holder F1 不可读（无表/暂时不可用）＝该 holder 无见证可采，跳过
     ——与票面路径"不可读＝缺席"的既有口径一致；该成员的缺席已由 votes
@@ -450,6 +451,7 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
     )
     from custom_backend.team_source_lifecycle import (
         adjudication_supersedes,
+        fuller_agreement_beats,
         seal_settles,
     )
     holders = [collab_conn]
@@ -457,6 +459,7 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
                    for uid in sorted(member_connections)
                    if member_connections.get(uid) is not None)
     found = None
+    clashed = False
     for conn in holders:
         try:
             record = read_seal_on(
@@ -475,9 +478,17 @@ def _stage1_seal_across_holders(member_connections, collab_conn, *,
                 continue  # 裁决是最终的：旧的意见一致记录不算「对不上」
             if adjudication_supersedes(record, found):
                 found = dict(record)
+                clashed = False
                 continue
-            return "conflict"
-    return found
+            if fuller_agreement_beats(found, record, rule):
+                continue  # 最松的那一档：同意的人少的那份不算「对不上」
+            if fuller_agreement_beats(record, found, rule):
+                found = dict(record)  # 同意的人多的那份说了算
+                clashed = False
+                continue
+            # 同样够数、内容不同：后面的库里没有再出现更完整的一份，才是冲突。
+            clashed = True
+    return "conflict" if clashed else found
 
 
 def _enumerate_ready_snapshot(member_connections, required, collab_conn, *,

@@ -669,6 +669,90 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.assertEqual(self.library_seals(task_id, self.owner), [])
         self.assertEqual(self.voided_evidence(task_id, library), [])
 
+    # ------------------------------------------------------------------
+    # 改松到「连一个人筛过的也算」：旧的一人记录和后来更完整的记录同时算数
+    # ------------------------------------------------------------------
+    def _old_lone_record_then_the_owner_agrees(self, label, count=1):
+        """b 一个人筛时留下的一人记录；负责人来筛并同意第一条：两个人的记录写进负责人的库。"""
+        task_id, keys = self._lone_records_of_the_only_screener(label, count)
+        self.assertEqual(self.set_screening(task_id, self.owner, True).status_code, 200)
+        self.assertEqual(self.vote(self.owner, task_id, keys[0]).status_code, 200)
+        return task_id, keys
+
+    def _library_state(self, task_id):
+        return sorted((seal["library"], seal["key"], tuple(seal["required"]))
+                      for seal in self.seals_everywhere(task_id))
+
+    @NEEDS_BOTH
+    def test_loosening_to_one_screener_keeps_a_reference_with_an_old_lone_record_and_a_later_agreement_settled(self):
+        task_id, keys = self._old_lone_record_then_the_owner_agrees("loosen-with-old-lone-record", 2)
+        key = keys[0]
+        # b 的库里两张一人记录；负责人的库里一条两个人的记录（内容不一样）
+        before = sorted([
+            (self.library_file(self.b), keys[0], (self.b.user_id,)),
+            (self.library_file(self.b), keys[1], (self.b.user_id,)),
+            (self.library_file(self.owner), keys[0], tuple(sorted([self.b.user_id, self.owner.user_id])))])
+        self.assertEqual(self._library_state(task_id), before)
+        self.assert_settled(task_id, (self.owner, self.b), (key,))
+        self.no_clash_anywhere(task_id, (self.owner, self.b))
+        # 改到最松的那一档：两张记录现在都算数，同意的人多的那张说了算；
+        # 不新写记录（补写换不掉别人库里的那张，再写一张只会让这条文献变成「记录打架」）
+        outcome = self.change_rule(task_id, ANY_SCREENER)
+        self.assertEqual(outcome["catch_up"]["seals"], [], outcome["catch_up"])
+        self.assertEqual(self._library_state(task_id), before, "没有新写记录，也没有作废")
+        self.assert_settled(task_id, (self.owner, self.b), keys)
+        self.assert_refused(task_id, self.b, (key,))
+        self.no_clash_anywhere(task_id, (self.owner, self.b))
+        self.assertEqual(self.voided_evidence(task_id), [])
+        # 改回默认那一档：照旧正常（第二条只有 b 一个人投过，这一档下不算数）
+        self.change_rule(task_id, TWO_IN_AGREEMENT)
+        self.assertEqual(self._library_state(task_id), before)
+        self.assert_settled(task_id, (self.owner, self.b), (key,))
+        self.assert_open(task_id, self.owner, (keys[1],))
+        self.no_clash_anywhere(task_id, (self.owner, self.b))
+        # 来回再换几轮：还是这几张记录，谁也没有变成「记录打架」
+        for rule in (ANY_SCREENER, ADJUDICATED_ONLY, ANY_SCREENER, TWO_IN_AGREEMENT):
+            self.change_rule(task_id, rule)
+            self.assertEqual(self._library_state(task_id), before, rule)
+            self.no_clash_anywhere(task_id, (self.owner, self.b))
+        self.assert_settled(task_id, (self.owner, self.b), (key,))
+
+    @NEEDS_BOTH
+    def test_under_one_screener_a_library_with_an_old_lone_record_is_still_registered_beside_a_fuller_record(self):
+        with mock.patch.object(runtime_switches, "COMPLETION_RECORDS_FINDABLE", False):
+            task_id = self.owner_with_an_adjudicator("loosen-register")   # 负责人筛，b 是裁决员
+            keys = self.first_keys(task_id, 2)
+            with mock.patch.object(runtime_switches, "UNANIMOUS_NEEDS_TWO", False):
+                self.settle(task_id, (keys[0],), (self.owner,))           # 负责人的库里一张一人记录
+            self.assertEqual(self.set_screening(task_id, self.b, True).status_code, 200)   # b 也来筛
+            self.assertEqual(self.vote(self.b, task_id, keys[0]).status_code, 200)          # b 投最后一票：两个人的记录在 b 的库
+            self.assertNotIn(self.owner.user_id, self.active_registrations(task_id))        # 负责人的库还没上清单
+        self.assertIn(self.b.user_id, self.active_registrations(task_id))
+        self.change_rule(task_id, ANY_SCREENER)                        # 两张记录现在都算数
+        self.set_business_role(task_id, self.b, "coder")               # 一次名单管理：负责人的库这时上清单
+        self.assertIn(self.owner.user_id, self.active_registrations(task_id),
+                      "旧的一人记录不和同意的人更多的那张「对不上」：这间库照常登记")
+        notes = self.management_results(task_id)[-1].get("source_notes") or []
+        self.assertEqual([note for note in notes if note.get("issue") == "seal_collision"], [], notes)
+        self.assert_settled(task_id, (self.owner, self.b), (keys[0],))
+        self.no_clash_anywhere(task_id, (self.owner, self.b))
+
+    @NEEDS_BOTH
+    def test_under_one_screener_an_old_lone_record_does_not_stop_the_stage_above_from_being_adjudicated(self):
+        task_id, keys = self._old_lone_record_then_the_owner_agrees("loosen-stage-above")
+        key = keys[0]
+        self.change_rule(task_id, ANY_SCREENER)                        # 旧的一人记录和两个人的记录现在都算数
+        self.invite(task_id, self.c)                                   # 第三位筛选员：这条文献对他已经定下来，投不了初筛
+        self.assertEqual(self.open(self.c, task_id).status_code, 200)
+        self.assert_refused(task_id, self.c, (key,))
+        # 复筛上三个人意见不一：初筛的「已定」要靠完成记录来认（三个人里有一个没投过初筛）
+        self.assertEqual(self.vote(self.owner, task_id, key, "fulltext", "include").status_code, 200)
+        self.assertEqual(self.vote(self.b, task_id, key, "fulltext", "exclude").status_code, 200)
+        self.assertEqual(self.vote(self.c, task_id, key, "fulltext", "include").status_code, 200)
+        session = self.arbitration_session(self.owner, task_id, "stage2")
+        self.assertTrue(session[key]["ready"], session[key])
+        self.no_clash_anywhere(task_id, (self.owner, self.b, self.c))
+
     @NEEDS_BOTH
     def test_two_records_that_both_count_but_disagree_are_left_alone(self):
         with mock.patch.object(runtime_switches, "COMPLETION_RECORDS_FINDABLE", False):
