@@ -7478,6 +7478,11 @@
             "default": "",
             "title": "Decision"
           },
+          "item_only": {
+            "default": false,
+            "title": "Item Only",
+            "type": "boolean"
+          },
           "reason": {
             "anyOf": [
               {
@@ -36039,7 +36044,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/session/item": {
       "post": {
-        "description": "裁决单条冲突；成功后才返回该条的 reveal（先判后示）。",
+        "description": "裁决单条冲突；成功后才返回该条的 reveal（先判后示）。\n\n请求体带 ``item_only: true``（且开关开着）时只回这一条更新后的样子和\n汇总，不带队列；其余情况回整份会话。",
         "operationId": "decide_arbitration_session_item_api_tasks__task_id__screening_arbitrations_session_item_post",
         "parameters": [
           {
