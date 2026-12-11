@@ -146,6 +146,7 @@ from coscreen.security import sanitize_component
 from custom_backend import auth
 from custom_backend import pilot_screening_api
 from custom_backend import task_writes
+from custom_backend.article_tags_api import article_tag_export_layout
 from custom_backend.article_titles import article_titles
 from custom_backend.article_catalog import forget_folder as forget_remembered_catalog
 from custom_backend.list_projection import forget_folder as forget_remembered_lists
@@ -7095,23 +7096,48 @@ def al_update_settings(task_id: str, body: ALSettingsIn,
 # 导出
 # ---------------------------------------------------------------------------
 
+def _article_tag_export(db, source_db, keys: list[str]) -> dict | None:
+    """导出页「带上标签」的准备数据：0/1 列名、每篇的 0/1、每篇的合并写法。
+
+    导出的是请求人自己的标签（定义在任务属主的库、标记在本人的库），在这里
+    一次读出、一次算好，交给导出函数接列；导出函数本身不读标签库。开关没开、
+    或者任务里还没有能出列的标签（一个组都没建过）时回 None——导出和不带
+    这个参数时逐字节相同。
+    """
+    if not runtime_switches.ARTICLE_TAGS:
+        return None
+    plan = article_tag_export_layout(source_db, db, keys)
+    return plan if plan["columns"] else None
+
+
 @app.get("/api/tasks/{task_id}/export/decisions")
-def export_decisions_ep(task_id: str, screener: str | None = None,
+def export_decisions_ep(task_id: str, screener: str | None = None, with_tags: bool = False,
                         user: dict = Depends(require_user)) -> Response:
+    """导出初筛决定 CSV；``with_tags=true`` 时把本人的标签带上（每个标签一列
+    0/1，最后一列合并写法「组名:标签名；…」）。"""
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
     source_db = app.state.review_workflow.context(task_id, user).owner_db
-    data = _run_export(lambda out: export_decisions(db, out, source_db=source_db), ".csv")
+    tag_export = (_article_tag_export(db, source_db,
+                                      [d["zotero_key"] for d in db_mod.list_decisions(db)])
+                  if with_tags else None)
+    data = _run_export(lambda out: export_decisions(db, out, source_db=source_db,
+                                                    tag_export=tag_export), ".csv")
     return _file_response(data, "text/csv; charset=utf-8", "decisions.csv")
 
 
 @app.get("/api/tasks/{task_id}/export/stage2")
-def export_stage2_ep(task_id: str, screener: str | None = None,
+def export_stage2_ep(task_id: str, screener: str | None = None, with_tags: bool = False,
                      user: dict = Depends(require_user)) -> Response:
+    """导出复筛决定 CSV；``with_tags=true`` 时同初筛导出带上本人的标签。"""
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
     source_db = app.state.review_workflow.context(task_id, user).owner_db
-    data = _run_export(lambda out: export_stage2_decisions(db, out, source_db=source_db), ".csv")
+    tag_export = (_article_tag_export(db, source_db,
+                                      [d["zotero_key"] for d in list_stage2_decisions(db)])
+                  if with_tags else None)
+    data = _run_export(lambda out: export_stage2_decisions(db, out, source_db=source_db,
+                                                           tag_export=tag_export), ".csv")
     return _file_response(data, "text/csv; charset=utf-8", "decisions2.csv")
 
 

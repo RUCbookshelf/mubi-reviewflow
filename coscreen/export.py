@@ -12,6 +12,9 @@
 - 编码扩展（SPEC §15.3，additive）：export_coding_matrix 导出「文献 × 维度」
   矩阵 CSV、export_coding_long 导出长表 CSV、export_coding_notes_markdown
   导出备注/OCR Markdown；三者均为 utf-8-sig、按 import_order 排序、确定性。
+- 标签扩展（additive）：export_decisions / export_stage2_decisions 接受可选的
+  ``tag_export``（接口层读好算好的标签列：每个标签一列 0/1，最后一列合并写法），
+  原样接到既有 11 列后面；默认 None 不加列，旧路径逐字节不变。
 """
 
 from __future__ import annotations
@@ -96,6 +99,28 @@ DECISION_COLUMNS = [
 ]
 
 
+def _tag_export_plan(tag_export: dict | None) -> tuple[list[str], dict, str, dict]:
+    """接口层带来的标签列（可选）：0/1 列名、每行的 0/1、合并列名、每行的合并写法。
+
+    列的次序、名字和取值都由接口层算好（这里不读标签库），只负责把列接到
+    既有 11 列的后面。没带（默认 None）时四项全空：导出与不带标签的旧版
+    逐字节相同。合并写法这类以 ``=``、``+``、``-``、``@`` 开头的数据格照
+    ``_df_csv_safe`` 的既有防公式规矩转义（整张表都会过一遍，新列也在内）。
+    """
+    if not tag_export:
+        return [], {}, "", {}
+    return (list(tag_export.get("columns") or []),
+            tag_export.get("cells") or {},
+            str(tag_export.get("summary_column") or ""),
+            tag_export.get("summary") or {})
+
+
+def _tag_export_columns(tag_export: dict | None) -> list[str]:
+    """整份文件的列清单：既有 11 列原样在前，其后接标签的 0/1 列和合并列。"""
+    tag_columns, _cells, summary_column, _summary = _tag_export_plan(tag_export)
+    return DECISION_COLUMNS + tag_columns + ([summary_column] if summary_column else [])
+
+
 def _article_export_metadata(article: Article | None) -> dict[str, str]:
     """Bibliographic fields are additive; missing metadata stays blank."""
     return {
@@ -150,11 +175,20 @@ def _imported_source_files(db_path: StrPath) -> dict[str, str]:
             for key, values in names.items()}
 
 
-def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath | None = None) -> Path:
-    """把 decisions 表导出为 CSV（按文献导入顺序）；返回写入路径。"""
+def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath | None = None,
+                     tag_export: dict | None = None) -> Path:
+    """把 decisions 表导出为 CSV（按文献导入顺序）；返回写入路径。
+
+    ``tag_export``（可选）是接口层算好的标签数据：``{"columns": [0/1 列名…],
+    "cells": {文献键: {列名: 0|1}}, "summary_column": 合并列名,
+    "summary": {文献键: 合并写法}}``——导出的是文献本人的标签，由接口层读好
+    交进来，这里不读标签库，只把这些列接到既有 11 列的后面。默认 None 时
+    不加任何列，导出与旧版逐字节相同。
+    """
     decisions = db_mod.list_decisions(db_path)  # 已按 import_order 排序
     articles = {a.zotero_key: a for a in db_mod.list_articles(db_path, include_duplicates=True)}
     sources = _imported_source_files(source_db or db_path)
+    tag_columns, tag_cells, summary_column, tag_summary = _tag_export_plan(tag_export)
     df = pd.DataFrame(
         [
             {
@@ -167,10 +201,14 @@ def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath |
                 "screened_at": d["screened_at"],
                 **_article_export_metadata(articles.get(d["zotero_key"])),
                 "Imported source file(s)": sources.get(d["zotero_key"], ""),
+                **{column: tag_cells.get(d["zotero_key"], {}).get(column, 0)
+                   for column in tag_columns},
+                **({summary_column: tag_summary.get(d["zotero_key"], "")}
+                   if summary_column else {}),
             }
             for d in decisions
         ],
-        columns=DECISION_COLUMNS,
+        columns=_tag_export_columns(tag_export),
     )
     out = Path(out_csv)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -179,10 +217,12 @@ def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath |
     return out
 
 
-def export_stage2_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath | None = None) -> Path:
+def export_stage2_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath | None = None,
+                            tag_export: dict | None = None) -> Path:
     """把复筛决策（stage2_decisions，SPEC §14）导出为 CSV；列与初筛完全相同。
 
-    按文献导入顺序排序（确定性）；返回写入路径。
+    按文献导入顺序排序（确定性）；返回写入路径。``tag_export`` 同
+    :func:`export_decisions`（接口层算好的标签列，接到既有列后面；默认不加）。
     """
     decisions = list_stage2_decisions(db_path)  # 已按 import_order 排序
     sources = _imported_source_files(source_db or db_path)
@@ -190,6 +230,7 @@ def export_stage2_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: St
         a.zotero_key: a
         for a in db_mod.list_articles(db_path, include_duplicates=True)
     }
+    tag_columns, tag_cells, summary_column, tag_summary = _tag_export_plan(tag_export)
     df = pd.DataFrame(
         [
             {
@@ -202,10 +243,14 @@ def export_stage2_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: St
                 "screened_at": d["screened_at"],
                 **_article_export_metadata(articles.get(d["zotero_key"])),
                 "Imported source file(s)": sources.get(d["zotero_key"], ""),
+                **{column: tag_cells.get(d["zotero_key"], {}).get(column, 0)
+                   for column in tag_columns},
+                **({summary_column: tag_summary.get(d["zotero_key"], "")}
+                   if summary_column else {}),
             }
             for d in decisions
         ],
-        columns=DECISION_COLUMNS,
+        columns=_tag_export_columns(tag_export),
     )
     out = Path(out_csv)
     out.parent.mkdir(parents=True, exist_ok=True)
