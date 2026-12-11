@@ -5062,6 +5062,8 @@ def _set_import_progress(job_id: str | None, task_id: str, user_id: str,
                          phase: str, percent: int, **extra) -> None:
     if not job_id:
         return
+    # 后台线程里报的进度顺手记进内存：别的任务的页面不读文件也看得到进行到哪了。
+    import_jobs.note(job_id, phase, percent)
     path = _import_progress_path(job_id)
     payload = {"job_id": str(uuid.UUID(job_id)), "task_id": task_id,
                "user_id": user_id, "phase": phase,

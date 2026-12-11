@@ -40,14 +40,35 @@ class _NoFolder:
     def available(self, _task_id: str) -> bool:
         return True
 
+    def history_saved(self, _history_id: str) -> None:
+        return None
+
+    def history_id(self) -> str | None:
+        return None
+
 
 #: 写库之前发现这两样在比对期间变了：后台导入按最新的库重算一遍再写（只重来一次）。
 _MOVED_ON = ("import_catalogue_changed", "workflow_version_conflict")
+#: 重算过的那次导入：导入历史的那一行和导入报告里都带上这个，如实说明。
+RECHECKED = {"again": 1, "reason": "catalogue_changed"}
 
 
 def _moved_on(exc: BaseException) -> bool:
     return (isinstance(exc, HTTPException) and exc.status_code == 409
             and isinstance(exc.detail, dict) and exc.detail.get("code") in _MOVED_ON)
+
+
+def _history_row_exists(history_path, history_id, task_id, owner_name) -> bool:
+    """导入历史里还有没有这一行（重算的那一遍想接着用它，历史里才只留一行）。
+    问不出来就当没有：另起一行，照常做完。"""
+    if not history_id:
+        return False
+    try:
+        return import_history.has_import(history_path, task_id=task_id, screener=owner_name,
+                                         import_id=history_id)
+    except Exception:  # noqa: BLE001 - 历史里多一行也比导入做不成强
+        logger.exception('could not look up the history row %s', history_id)
+        return False
 
 
 def _storage_unavailable(exc):
@@ -257,7 +278,11 @@ class ImportRuntime:
                   hold_for_replacement=False, *, before_retry=None) -> dict:
         """:meth:`process` 跑一遍；写库前发现文献目录（或者设置版本）在比对期间变了，
         就按最新的库再跑一遍。第二遍用的文章照刚解析出来的原样重做：第一遍里比对和
-        来源归属都改过手里那一份。再变就按原来的错报出去（同步做法就是这样）。"""
+        来源归属都改过手里那一份。再变就按原来的错报出去（同步做法就是这样）。
+
+        导入历史只留一行：第二遍接着用第一遍那一行（注明重算过）。任务目录里的记录
+        两遍都记着，见 ``custom_backend.import_jobs``。
+        """
         sources = [entry['source_id'] for entry in files]
         try:
             return self._while_held(self.process, task_id, user, files, batch, job_id, screener,
@@ -265,6 +290,7 @@ class ImportRuntime:
         except HTTPException as exc:
             if not _moved_on(exc):
                 raise
+            first, refused = self.folder.history_id(), exc
         again = [{'name': entry['name'],
                   'articles': [self._with_source_file(original, entry['name'])
                                for original in entry['originals']],
@@ -272,9 +298,9 @@ class ImportRuntime:
                   'source_id': source_id, 'digest': entry['digest']}
                  for entry, source_id in zip(files, sources)]
         if before_retry is not None:
-            before_retry()
+            before_retry(refused)
         return self._while_held(self.process, task_id, user, again, batch, job_id, screener,
-                                search_run_id, hold_for_replacement)
+                                search_run_id, hold_for_replacement, reuse_history=first)
 
     @staticmethod
     def _with_source_file(original: dict, name: str) -> Article:
@@ -283,15 +309,18 @@ class ImportRuntime:
         return article
 
     def _while_held(self, process, task_id, user, files, batch, job_id, screener, search_run_id,
-                    hold_for_replacement) -> dict:
+                    hold_for_replacement, **options) -> dict:
         try:
-            return process(task_id, user, files, batch, job_id, screener, search_run_id, hold_for_replacement)
+            return process(task_id, user, files, batch, job_id, screener, search_run_id,
+                           hold_for_replacement, **options)
         finally:
             # 比对那一段放开过，写库那一段又占上：不管走到哪一步出的错，这里都放开。
             self.folder.release(task_id)
 
     def process(self, task_id, user, files, batch, job_id, screener,
-                search_run_id=None, hold_for_replacement=False):
+                search_run_id=None, hold_for_replacement=False, *, reuse_history=None):
+        """解析之后的查重和写库。``reuse_history`` 只有后台导入重算的那一遍才给：
+        导入历史接着用第一遍那一行，所以历史里只留一行（同步导入永远是新的一行）。"""
         snapshot = sqlite3.connect(':memory:')
         snapshot.row_factory = sqlite3.Row
         try:
@@ -331,9 +360,12 @@ class ImportRuntime:
             import_sources.prepare_files(snapshot, files)
             # The original bytes commit first. Failed/stale jobs remain explicitly
             # failed/prepared in history; no active rows exist before this succeeds.
-            hid = import_history.save_import(self.history_path(info), task_id=task_id, screener=owner_name,
+            history_path = self.history_path(info)
+            reused = reuse_history if _history_row_exists(history_path, reuse_history, task_id, owner_name) else None
+            hid = reused or import_history.save_import(history_path, task_id=task_id, screener=owner_name,
                 import_type='batch' if batch else 'single', stats={'batch_id': bid, 'staged': True, 'status': 'preparing', 'screening_ready': False},
                 files=[(f['name'], f['raw_path']) for f in files])
+            self.folder.history_saved(hid)
             committed = False
             try:
                 # 从这里到写库之前只算在内存里的那一份快照上，不碰任务目录：后台导入
@@ -391,6 +423,8 @@ class ImportRuntime:
                         result = self.compat_result(conn, bid, files, batch, legacy if not protected else None, plan, activation)
                         result['import_id'] = hid
                         result['policy_version'] = conn.execute('SELECT version FROM workflow_state WHERE singleton=1').fetchone()[0]
+                        if reused:
+                            result['rechecked'] = dict(RECHECKED)
                     committed = True
                     self.workflow.notify(fresh, 'import-staged' if result['staged'] else 'import-activated')
                 # T1-F 小整改/D1-72：回执进度与 /progress 同口径（读失败
@@ -412,9 +446,11 @@ class ImportRuntime:
             except Exception as exc:
                 # 任务目录正在被删除（或者已经不在了）就不去改导入历史：那会把目录重新建出来。
                 if not committed and self.folder.available(task_id):
+                    failed = {'batch_id': bid, 'staged': True, 'status': 'failed', 'screening_ready': False, 'error': str(exc)}
+                    if reused:
+                        failed['rechecked'] = dict(RECHECKED)
                     try:
-                        import_history.update_import_stats(self.history_path(info), hid,
-                            {'batch_id': bid, 'staged': True, 'status': 'failed', 'screening_ready': False, 'error': str(exc)})
+                        import_history.update_import_stats(self.history_path(info), hid, failed)
                     except Exception:
                         logger.exception('Unable to record failed import %s', hid)
                 raise
