@@ -438,5 +438,9 @@ class ArticleTagsArbitrationRevealTests(unittest.TestCase):
         with mock.patch.object(wf, "connect", counting_connect):
             body = self._reveal(label, "C01").json()
         self.assertEqual(len({vote["name"] for vote in body["screeners"]}), 2)
-        marks = [sql for sql in statements if "article_tag_marks" in sql]
-        self.assertEqual(len(marks), 2, marks)
+        # Each screener library is asked whether it has the marks table once and
+        # then read once; nothing is asked once per tag or per screener vote.
+        reads = [sql for sql in statements if "FROM article_tag_marks WHERE" in sql]
+        probes = [sql for sql in statements if "name='article_tag_marks'" in sql]
+        self.assertEqual(len(reads), 2, reads)
+        self.assertLessEqual(len(probes), 2, probes)
