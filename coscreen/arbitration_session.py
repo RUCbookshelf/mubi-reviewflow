@@ -921,11 +921,16 @@ def decide(
     zotero_key: str,
     decision: Any,
     reason: Any = "",
+    item_only: bool = False,
 ) -> dict[str, Any]:
     """裁决单条冲突（r18 两道闸先行），返回该条的 reveal 载荷。
 
     拒绝（maybe / 排除无理由）在写库前抛出，会话与条目保持原状；成功后才把
     ``revealed`` 置 1，此后 :func:`reveal` 才可返回筛选员原始决定。
+
+    默认回整份会话（老页面拿它替换自己手里的那份）。``item_only`` 为真时
+    不带队列：其余顶层字段照旧，``item`` 换成这一条更新后的样子（队列里
+    的那一条），``reveal`` 不变。
     """
     task = _task_id(task_id)
     stage = _stage(stage)
@@ -981,6 +986,11 @@ def decide(
         payload = _session_payload(conn, session)  # type: ignore[arg-type]
         payload["item"] = {"zotero_key": key, "status": "decided"}
         payload["reveal"] = _reveal_payload(decided_row)  # type: ignore[arg-type]
+        if item_only:
+            payload["item"] = next(
+                (entry for entry in payload["items"] if entry["zotero_key"] == key),
+                payload["item"])
+            payload.pop("items")
         return payload
 
 

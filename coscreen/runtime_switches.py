@@ -83,5 +83,7 @@ SETTLED_RULE_SETTING = _switch("SETTLED_RULE_SETTING")
 #: custom_backend.review_workflow_api.WorkflowRuntime.eligible / scoped / allowed_sources）。
 ARTICLE_DOMAIN_REMEMBERED = _switch("ARTICLE_DOMAIN_REMEMBERED")
 #: 裁决页的列表要用的数据：裁决会话的每一条带作者、类型，以及裁决员本人的结论和时间
-#: （coscreen.arbitration_session）。关掉：条目还是原来那几个字段。
+#: （coscreen.arbitration_session）；保存一条裁决时页面明说「只回这一条」就只回这一条和
+#: 汇总（custom_backend.arbitration_session_api）。关掉：条目还是原来那几个字段，保存
+#: 照旧回整份会话。
 ARBITRATION_PAGE_LIST_DATA = _switch("ARBITRATION_PAGE_LIST_DATA")

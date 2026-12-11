@@ -7,7 +7,8 @@
   或其单篇决定）；
 - ``POST /api/tasks/{task_id}/screening-arbitrations/session/item``
   裁决单条（r18 两道闸：include/exclude 二选一、exclude 必须附理由），
-  返回该条的 reveal（各筛选员原决定 + 理由）；
+  返回整份会话和该条的 reveal（各筛选员原决定 + 理由）；请求体带
+  ``item_only: true`` 时只回这一条更新后的样子、reveal 和汇总；
 - ``GET  /api/tasks/{task_id}/screening-arbitrations/session/reveal?stage=&zotero_key=``
   读取已裁决条目的 reveal；未裁决返回结构化 409；
 - ``POST /api/tasks/{task_id}/screening-arbitrations/session/finish``
@@ -66,6 +67,8 @@ class SessionDecideIn(BaseModel):
     zotero_key: str = Field(min_length=1, max_length=300)
     decision: str | None = Field(default="")
     reason: str | None = Field(default=None, max_length=100_000)
+    #: 页面明说「只回这一条」时不带队列。老页面不带这个字段，照旧拿到整份会话。
+    item_only: bool = False
 
 
 class SessionStageIn(BaseModel):
@@ -199,7 +202,11 @@ def register_arbitration_session_routes(
         body: SessionDecideIn,
         user: dict = Depends(require_user),
     ) -> dict:
-        """裁决单条冲突；成功后才返回该条的 reveal（先判后示）。"""
+        """裁决单条冲突；成功后才返回该条的 reveal（先判后示）。
+
+        请求体带 ``item_only: true``（且开关开着）时只回这一条更新后的样子和
+        汇总，不带队列；其余情况回整份会话。
+        """
         info, store = _context(task_id, user)
         try:
             team = _page_team(app, info)
@@ -213,6 +220,7 @@ def register_arbitration_session_routes(
                 zotero_key=body.zotero_key,
                 decision=body.decision,
                 reason=body.reason,
+                item_only=session_mod.list_detail_on() and body.item_only,
             )
         except HTTPException:
             raise
