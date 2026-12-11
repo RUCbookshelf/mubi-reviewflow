@@ -11326,9 +11326,39 @@
     },
     "/api/merge/decisions": {
       "post": {
-        "description": "上传 2~9 位筛选员的决策 CSV -> 合并 + 一致率 + 两两 kappa + Light's kappa。",
+        "description": "上传 2~9 位筛选员的决策 CSV -> 合并 + 一致率 + 两两 kappa + Light's kappa。\n\n请求带 ``task_id``（合并仲裁页的上传在任务里发生时）且开关打开时，已生效\n的行带 ``finalized`` / ``finalized_decision``（见 ``_multi_merge_payload``）；\n不带 ``task_id`` 的老调用回答和从前一样。",
         "operationId": "merge_decisions_ep_api_merge_decisions_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "stage1",
+              "enum": [
+                "stage1",
+                "stage2"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -36792,6 +36822,78 @@
           }
         },
         "summary": "Latest Screening Arbitration"
+      }
+    },
+    "/api/tasks/{task_id}/screening-arbitrations/readiness": {
+      "get": {
+        "description": "「够不够裁决的前提」的只读检查（合并仲裁那一族，和 server-merge 并排）。\n\n谁能调：任务属主与仲裁员（与会话、合并读取同一个读门）；不是团队任务\n照同族接口的口径回答（流程登记为假、没有暂停之说、冲突照数）；桌面模式\n和 server-merge 一样 404。开关 ``ARBITRATION_MERGE_PAGE_DATA`` 关着按\n「不可用」回（404，与「记录打架」两个接口关掉时同款）。只读：不打开\n会话、不写任何东西。\n\n回答四件是非题和一句「差什么」（``missing``，稳定代码，句子归页面）：\n流程登记了没有（``registered``）；必需筛选成员够不够两人\n（``required_screeners``）；哪些阶段还没暂停（``screening``）；现在有几条\n冲突等着裁（``conflicts``，没有时 ``missing`` 里是 ``no_conflicts``）。",
+        "operationId": "screening_arbitration_readiness_api_tasks__task_id__screening_arbitrations_readiness_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "default": "stage1",
+              "enum": [
+                "stage1",
+                "stage2"
+              ],
+              "title": "Stage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Screening Arbitration Readiness Api Tasks  Task Id  Screening Arbitrations Readiness Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Screening Arbitration Readiness"
       }
     },
     "/api/tasks/{task_id}/screening-arbitrations/server-merge": {

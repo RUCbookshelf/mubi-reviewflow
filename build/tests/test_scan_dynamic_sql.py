@@ -211,7 +211,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
     ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
-    ("coscreen/screening_arbitration.py", 1182),
+    ("coscreen/screening_arbitration.py", 1201),
     # coscreen/task_collaboration.py（固定表/列名 + 'main.' 字面量二选一 + IN 占位符）
     ("coscreen/task_collaboration.py", 435),
     ("coscreen/task_collaboration.py", 450),
