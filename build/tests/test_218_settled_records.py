@@ -472,7 +472,11 @@ class SettledRecordsTests(unittest.TestCase):
     # 6. 旧的「一个人的一致」记录不算数
     # ------------------------------------------------------------------
     @needs_two_voters
+    @mock.patch.object(runtime_switches, "SETTLED_RULE_SETTING", False)
     def test_an_old_one_person_record_does_not_count_and_the_newcomer_can_still_vote(self):
+        # 「三档设置」那一步起，这个开关开着的时候，两个人投成一致后，投票人自己库里的那张
+        # 旧的一人记录自动作废、由两个人的记录顶替（build/tests/test_218_settled_rule.py 里钉）；
+        # 这里钉的是开关关着时的老做法。
         task_id = self.owner_with_an_adjudicator("old-one-person")
         keys = self.first_keys(task_id, 3)
         with mock.patch.object(runtime_switches, "UNANIMOUS_NEEDS_TWO", False):
