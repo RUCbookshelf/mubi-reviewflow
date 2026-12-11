@@ -168,7 +168,7 @@ def rewritten(function, old, new):
         target.__code__ = code
 
 
-#: 把共用的一份比较（和再导入只比新进的）改坏 24 处，每一处对应一条必须变红的检查。
+#: 把共用的一份比较（和再导入只比新进的）改坏 25 处，每一处对应一条必须变红的检查。
 BREAKAGES = [
     ("the shared rows point one column off", dedup_mod.TitleComparisons, "similar_rows",
      "j - start for j in", "j - start + 1 for j in",
@@ -215,6 +215,10 @@ BREAKAGES = [
     ("the shared comparison keeps every similar pair", dedup_mod.TitleComparisons, "_compare",
      "if self._pairs + len(hit_rows) > FUZZY_SHARED_PAIR_LIMIT:", "if False:",
      "test_a_wall_of_near_identical_titles_makes_the_shared_comparison_give_up"),
+    ("a block compares every column at once", dedup_mod.TitleComparisons, "_compare",
+     "for left in range(0, len(block), FUZZY_COLUMN_CHUNK):\n            scores = process.cdist(\n                row_titles[start:end],\n                block[left:left + FUZZY_COLUMN_CHUNK],",
+     "for left in (0,):\n            scores = process.cdist(\n                row_titles[start:end],\n                block[left:],",
+     "test_titles_are_compared_in_blocks_of_columns"),
     # ---- 再导入只比新进的 ----
     ("remembered pairs are used although a library row changed", import_title_pairs, "_usable",
      "if state is None or not _current(state, rows_digest(articles)):", "if state is None:",
@@ -689,6 +693,41 @@ class MatchingLayerCases(MatchingBase):
         self.assertLess(together_work, everything // 5, "so does the new way")
         self.assertLessEqual(together_work, alone_work * 2, "the new way does not do much more than the old way")
         self.assertTrue(shared.given_up)
+
+    @once
+    def test_titles_are_compared_in_blocks_of_columns(self) -> None:
+        """一块比较的列数有上限：分数矩阵和它的非零下标不随清单的长短涨（同模板成片时最吃内存）。
+        按列分块前后结果逐对相同，比较的总对数不变。"""
+        rng = random.Random(41)
+        articles = wall(150) + [Article(zotero_key=f"K{index}", title=" ".join(rng.sample(WORDS, 9)),
+                                        authors="Kim, Ann", year=2020) for index in range(150)]
+        alone = report_shape(dedup_mod.find_duplicates(list(articles))[1])
+        self.assertEqual(len(alone["fuzzy"]), 149, "the wall really has a hit in every block")
+        shapes, real = [], dedup_mod.process.cdist
+
+        def recording(*args, **kwargs):
+            shapes.append((len(args[0]), len(args[1])))
+            return real(*args, **kwargs)
+
+        def compared(width):
+            """按 ``width`` 列一块比一遍，回 (结果, RapidFuzz 每次被叫去比的行数 × 列数)。"""
+            shared = dedup_mod.TitleComparisons()
+            shared.register(articles, "active")
+            shapes.clear()
+            with mock.patch.object(dedup_mod, "FUZZY_COLUMN_CHUNK", width), \
+                    mock.patch.object(dedup_mod.process, "cdist", new=recording):
+                report = report_shape(dedup_mod.find_duplicates(list(articles), compared=shared)[1])
+            return report, list(shapes)
+
+        whole, whole_shapes = compared(10_000)
+        self.assertEqual(whole, alone, "one block per row block gives what matching on its own gives")
+        self.assertEqual(max(columns for _, columns in whole_shapes), 300, "without the column block a row block takes every column")
+        blocked, blocked_shapes = compared(40)
+        self.assertEqual(max(columns for _, columns in blocked_shapes), 40, "no block is wider than the column block")
+        self.assertGreater(len(blocked_shapes), len(whole_shapes))
+        self.assertEqual((blocked, sum(rows * columns for rows, columns in blocked_shapes)),
+                         (alone, sum(rows * columns for rows, columns in whole_shapes)),
+                         "the same pairs and the same number of comparisons, only in smaller blocks")
 
     @once
     def test_matching_only_the_new_ones_gives_what_matching_everything_gives(self) -> None:
