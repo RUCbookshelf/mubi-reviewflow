@@ -19,10 +19,12 @@
   就停，标成「已中断」。不会把任务目录重新建出来。删除迟迟没有结果（超过一分钟）而
   任务目录还在：这次导入按「任务正在被删除，请稍后重试」报没做成，不说成任务被删。
 - 写库前发现文献目录在比对期间变了（别的导入改的）：按最新的库重算一遍，只一次。
-  导入历史里只留一行（重算的那一遍接着用原来那一行，注明重算过）；任务目录里的
-  记录把两遍都记全，清点、排查的时候还看得到第一遍。
+  导入历史里只留一行，而且只落定一次（被拒的那一下不把它写成失败；重算的那一遍接着
+  用原来那一行，注明重算过）；任务目录里的记录把两遍都记全，清点、排查的时候还看得到第一遍。
 - 这个人名下的导入不分任务都能查（:meth:`ImportJobs.notices`）：页面在任何任务上
   都能在上方显示「某个任务正在导入」。这个查询只看内存，不读任务目录。
+- 服务器重启截断的那一次：它写过的导入历史那一行要是还写着「准备中」，照实写成没做完
+  （:func:`settle_history`）。
 
 开关 ``IMPORT_IN_BACKGROUND``（``coscreen.runtime_switches``）关掉时没人往这里排，
 接口照原来的做法在请求里从头做到尾。
@@ -47,7 +49,7 @@ from fastapi import Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from coscreen import runtime_switches
+from coscreen import import_history, runtime_switches
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +221,28 @@ def _drop_uploads(task_dir: os.PathLike | str, record: dict) -> None:
         logger.warning("could not drop the uploaded files of import %s", record["job_id"], exc_info=True)
 
 
+#: 服务器重启把一次导入拦腰截断时，写进导入历史那一行的话。
+RESTART_NOTE = "服务器重启，这次导入没有做完；请重新导入。"
+
+
+def settle_history(task_dir: Path, record: dict) -> bool:
+    """没做完就停了的后台导入（服务器重启）：导入历史里它的那一行要是还写着「准备中」，
+    照实写成没做完。已经落定的行不动（做完之后、记下来之前重启的那种，行里是做完了的
+    结果）。返回改没改。"""
+    history_id = record.get("history_id")
+    if not history_id:
+        return False
+    note = {"status": "failed", "error": RESTART_NOTE, "interrupted": record.get("reason")}
+    if record.get("attempt", 1) > 1:
+        note["rechecked"] = dict(import_history.MATCHED_AGAIN)
+    try:
+        return import_history.settle_unfinished_import(
+            import_history.task_history_path(task_dir), history_id, note)
+    except Exception:  # noqa: BLE001 - 启动时的清理不能拦住服务器
+        logger.warning("could not settle the history row of import %s", record["job_id"], exc_info=True)
+        return False
+
+
 def interrupted_by_restart(tasks_root: os.PathLike | str) -> int:
     """服务器启动时调用一次：上一个进程没做完的后台导入如实标成「已中断」。
 
@@ -247,6 +271,7 @@ def interrupted_by_restart(tasks_root: os.PathLike | str) -> int:
                     if not _write(path, _interrupt(record, SERVER_RESTARTED)):
                         continue
                     marked += 1
+                    settle_history(task_dir, record)
                 _drop_uploads(task_dir, record)
             except Exception:  # noqa: BLE001 - 启动时的清理不能拦住服务器
                 logger.exception("could not mark the interrupted import %s", path)
@@ -353,8 +378,11 @@ class _Running:
         return self._enter(take=False)
 
     def history_saved(self, history_id: str) -> None:
-        """这一遍把原件记进了导入历史的哪一行：重算的那一遍要接着用这一行。"""
+        """这一遍把原件记进了导入历史的哪一行：重算的那一遍要接着用这一行。也记在这次
+        导入的记录里（马上写下来）：服务器中途重启的话，启动的时候靠它找到那一行。"""
         self.history_id = history_id
+        self.record["history_id"] = history_id
+        self.jobs._save(self.task_dir, dict(self.record))
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +549,7 @@ class ImportJobs:
         if not live:
             if record["status"] in UNFINISHED:
                 self._save(task_dir, _interrupt(record, SERVER_RESTARTED))
+                settle_history(task_dir, record)
             _drop_uploads(task_dir, record)
         return record
 
@@ -593,6 +622,13 @@ class ImportJobs:
         ended = sorted((row for row in mine if row["status"] not in UNFINISHED),
                        key=lambda row: row.get("finished_at") or "", reverse=True)
         return unfinished[:limit] + ended[:max(0, limit - len(unfinished))]
+
+    def working_on_history(self, task_id: str, history_id: str) -> bool:
+        """这个任务的导入历史里这一行，正有一次后台导入在往里写（还没落定）。"""
+        with self._lock:
+            return any(record["status"] == RUNNING and record.get("task_id") == task_id
+                       and record.get("history_id") == history_id
+                       for record in self._jobs.values())
 
     def forget_task(self, task_dir: Path) -> None:
         """任务目录挪走了：这个任务没做完的后台导入标成「已中断」，记在内存里的不要了。
