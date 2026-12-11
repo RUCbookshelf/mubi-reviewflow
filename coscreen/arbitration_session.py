@@ -23,9 +23,12 @@
    可见性一致，前端据该标记决定是否渲染「打开全文」。
 7. **断点续作** —— ``open_session`` 可重复调用：已裁决条目与理由原样保留，
    只按当前冲突集刷新元数据与队列；已完成会话在冲突集里没有新条目时冻结
-   返回，绝不重置。归档后又出现新冲突（例如队长开放了新的来源）时会话
-   重新打开：既有裁决留在队列里，新冲突以待裁决入队，再次完成时归档成
-   新的完整记录。已裁决条目的票面在裁决之后变了（:func:`votes_changed`）
+   返回，绝不重置。开关打开之前（或关着时）归档的会话在冻结返回之前只给
+   条目补作者、类型（:func:`_backfill_list_detail`），不重新打开：归档后
+   已不再是冲突的条目、它的裁决和汇总计数都原样留着。归档后又出现新冲突
+   （例如队长开放了新的来源）时会话重新打开：既有裁决留在队列里，新冲突
+   以待裁决入队，再次完成时归档成新的完整记录。已裁决条目的票面在裁决
+   之后变了（:func:`votes_changed`）
    时同样回到待裁决。团队任务里，已在团队流程里生效的条目
    （``sealed_items``）视同已解决：别人生效的条目不进本裁决员的队列，
    归档时 API 层可在票面核对之后、写记录之前把结论送进团队流程
@@ -38,7 +41,8 @@
   ``status`` / ``summary_json`` / ``snapshot_id`` / 时间戳；
 - ``arbitration_decision``：``(task_id, stage, arbitrator_id, zotero_key)``
   主键，``decision`` / ``reason`` / ``decided_at`` / ``revealed`` 以及仅供
-  队列与 reveal 使用的 ``metadata_json`` / ``votes_json``。
+  队列与 reveal 使用的 ``metadata_json`` / ``votes_json``（``metadata_json``
+  里的 ``list_data`` 是「作者、类型已补全」的版本号）。
 
 铁律：本模块只写任务协作库（``store_path``），对筛选员个人库一律
 ``mode=ro`` 只读；SQL 全部为模块内固定字面量 + ``?`` 参数绑定（无任何
@@ -124,6 +128,12 @@ _ARTICLE_SQL_LEGACY = (
     "SELECT title, journal, year, doi, abstract, authors, item_type "
     "FROM articles WHERE zotero_key=?"
 )
+
+#: 条目元数据里的「列表数据版本」：作者、类型写全了记 1。开关打开之前（或
+#: 关着时）写下的行没有它，写的那次目录没读全的行也不记——下次打开再补
+#: （:func:`_backfill_list_detail`）。看的是这个版本号，不是有没有 authors 键。
+LIST_DATA_KEY = "list_data"
+LIST_DATA_VERSION = 1
 
 
 # ---------------------------------------------------------------------------
@@ -364,18 +374,26 @@ def _has_import_order(conn: sqlite3.Connection) -> bool:
 
 def _load_article_metadata(
     db_files: Iterable[StrPath], catalog_db: StrPath | None, keys: list[str],
+    *, catalog_read: dict[str, bool] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """按编号联查文献元数据；任一目录不可读只降级为该目录无数据。
 
     队列是阅读卡的数据来源（题录 + 摘要），必须绝不因为某个筛选员库被
     持锁而 500：元数据缺失时字段留空，冲突集本身仍由
     :func:`load_screener_decision_packages` 的 503 口径把关。
+
+    传入 ``catalog_read`` 时顺手记下这次目录有没有读全（``"complete"``）：
+    一份目录都没有，或有一份读不出来，都是 False。补作者、类型的那一步
+    据此决定这次查到的空值算不算定论。
     """
     found: dict[str, dict[str, Any]] = {}
     if not keys:
         return found
+    paths = _catalog_paths(catalog_db, db_files)
+    if catalog_read is not None:
+        catalog_read["complete"] = bool(paths)
     wanted = list(dict.fromkeys(keys))
-    for path in _catalog_paths(catalog_db, db_files):
+    for path in paths:
         remaining = [key for key in wanted if key not in found]
         if not remaining:
             break
@@ -404,6 +422,8 @@ def _load_article_metadata(
                         entry["item_type"] = _text(kind)
                     found[key] = entry
         except (sqlite3.Error, OSError):
+            if catalog_read is not None:
+                catalog_read["complete"] = False
             continue
     return found
 
@@ -774,20 +794,70 @@ def _requeued_keys(keys: Iterable[str], rows: Mapping[str, sqlite3.Row],
             and votes_changed(_json_loads(row["votes_json"], []), live_votes.get(key, []))]
 
 
-def _lacks_list_detail(keys: Iterable[str], rows: Mapping[str, sqlite3.Row]) -> bool:
-    """开关打开后，队列里还有没存作者、类型的条目（开关打开之前或关着时写下的行）。
+def _keys_without_list_detail(rows: Mapping[str, sqlite3.Row]) -> list[str]:
+    """开关打开时，还没记列表数据版本的条目。
 
-    只用在已归档会话的冻结判断里：这样的会话不原样返回，照常再打开一次，把
-    这两列补上；裁决、状态和记录都不变，补过一次之后就又冻结了。
+    开关打开之前（或关着时）写下的行，以及写的那次目录没读全的行。开关
+    关着时没有这样的条目。
     """
     if not list_detail_on():
-        return False
-    for key in keys:
-        row = rows.get(key)
-        meta = _json_loads(row["metadata_json"], {}) if row is not None else {}
-        if row is not None and (not isinstance(meta, dict) or "authors" not in meta):
-            return True
-    return False
+        return []
+    keys: list[str] = []
+    for key, row in rows.items():
+        meta = _json_loads(row["metadata_json"], {})
+        if not isinstance(meta, dict) or meta.get(LIST_DATA_KEY) != LIST_DATA_VERSION:
+            keys.append(key)
+    return keys
+
+
+def _backfill_list_detail(conn: sqlite3.Connection, db_files: Iterable[StrPath],
+                          catalog_db: StrPath | None, task: str, stage: str,
+                          actor: str, rows: Mapping[str, sqlite3.Row]) -> None:
+    """给冻结返回的会话补作者、类型，别的一概不动。
+
+    已归档的会话原样返回（:func:`open_session`），所以补这两列不能走完整的
+    打开流程：那条路按现在的冲突集重建队列，归档后不再是冲突的条目会连同
+    它的裁决行一起删掉。这里只读文献目录，按条改 ``metadata_json`` 这一个
+    字段；裁决、理由、时间、揭示状态和会话行（状态、汇总、快照编号）都不
+    碰，条目、顺序和汇总也就不变。
+
+    目录这次没读全就什么都不写，版本号也不记，下次打开再补；目录读全了、
+    只是确实没有这篇文献，才记下空值。两个请求同时打开同一份旧会话时，
+    写入依次进行，内容相同。写不进去也照原样返回，下次再补。
+    """
+    if not _keys_without_list_detail(rows):
+        return
+    catalog_read: dict[str, bool] = {}
+    metadata = _load_article_metadata(
+        db_files, catalog_db, list(rows), catalog_read=catalog_read)
+    if not catalog_read.get("complete"):
+        return
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        session = _session_row(conn, task, stage, actor)
+        if session is None or session["status"] != SESSION_COMPLETED:
+            # 另一个请求刚让会话重新打开了：那次完整打开会自己把条目写全。
+            conn.rollback()
+            return
+        # 事务内重读：并发下别的请求可能刚补过，或者刚改过条目。
+        for row in _decision_rows(conn, task, stage, actor):
+            meta = _json_loads(row["metadata_json"], {})
+            if not isinstance(meta, dict):
+                meta = {}
+            if meta.get(LIST_DATA_KEY) == LIST_DATA_VERSION:
+                continue
+            found = metadata.get(str(row["zotero_key"])) or {}
+            meta["authors"] = _text(found.get("authors"))
+            meta["item_type"] = _text(found.get("item_type"))
+            meta[LIST_DATA_KEY] = LIST_DATA_VERSION
+            conn.execute(
+                "UPDATE arbitration_decision SET metadata_json=? "
+                "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
+                (_canonical_json(meta), task, stage, actor, row["zotero_key"]),
+            )
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
 
 
 def conflict_keys(db_files: Iterable[StrPath], stage: str) -> set[str]:
@@ -895,11 +965,17 @@ def open_session(
             # 已被别的裁决员生效的旧结论（清出队列）。
             taken_by_others = {key for key in stored if key in sealed and key not in keys}
             if (not set(keys) - set(own) and not taken_by_others
-                    and not _requeued_keys(keys, stored, live_votes, sealed)
-                    and not _lacks_list_detail(keys, stored)):
-                return _session_payload(conn, existing)
+                    and not _requeued_keys(keys, stored, live_votes, sealed)):
+                # 开关打开时，开关关着时归档的会话在这里补上作者、类型；不重新
+                # 打开，归档后的条目、裁决和汇总都不变。
+                _backfill_list_detail(conn, db_files, catalog_db, task, stage, actor, stored)
+                return _session_payload(conn, _session_row(conn, task, stage, actor) or existing)
 
-    metadata = _load_article_metadata(db_files, catalog_db, keys)
+    catalog_read: dict[str, bool] = {}
+    metadata = _load_article_metadata(db_files, catalog_db, keys, catalog_read=catalog_read)
+    # 作者、类型连同版本号一起记，归档后才知道这条补过了；目录这次没读全
+    # 的不记（查到的空值不是定论），以后再补。
+    list_data = list_detail_on() and catalog_read.get("complete", False)
     fulltext = _load_fulltext_keys(fulltext_db) if stage == "stage2" else set()
     summary = _aggregate_summary(merged, names)
     now = _now()
@@ -956,10 +1032,11 @@ def open_session(
                     continue
                 meta = dict(metadata.get(key) or {})
                 meta["fulltext_available"] = key in fulltext
-                if list_detail_on():
-                    # 目录里找不到的文献也记下这两列（留空），归档后的会话才知道补过了。
+                if list_data:
+                    # 目录里找不到的文献也记下这两列（留空）：目录是读全了的。
                     meta.setdefault("authors", "")
                     meta.setdefault("item_type", "")
+                    meta[LIST_DATA_KEY] = LIST_DATA_VERSION
                 conn.execute(
                     "INSERT INTO arbitration_decision "
                     "(task_id,stage,arbitrator_id,zotero_key,metadata_json,votes_json) "
