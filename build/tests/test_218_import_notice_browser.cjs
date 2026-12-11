@@ -7,14 +7,23 @@
  *  - back on task B the block says the import is complete;
  *  - clicking that line shows the import report, and reloading does not show it again;
  *  - in English the lines speak English, and a failed import is announced with its reason;
- *  - no uncaught page error.
+ *  - no uncaught page error;
+ * and of the three small fixes for an import that is going on:
+ *  - the progress card of a background import does not keep the person from changing the task
+ *    (the task selector in the sidebar, the task list, the back button of the browser);
+ *  - the notice that the earlier import is finished comes before the review list was read, and
+ *    comes also when the list cannot be read; entering the page asks for the import notices
+ *    before the task list;
+ *  - after a real restart of the server the import history shows, on the row of the import that
+ *    was cut off, the sentence the server wrote there (in Chinese and in English).
  *
  * Real backend + real Chromium. The account and the tasks are prepared through the API;
  * everything under test goes through the pages. The large file holds 60000 references, so
  * "the import is running" is a state the test can work in.
  *
  * Run (the gate file build/tests/test_218_import_notice_browser.py starts and stops an
- * isolated server-mode instance and skips honestly when Playwright is not configured):
+ * isolated server-mode instance, restarts it when this script writes the file RESTART_SERVER
+ * into its data folder, and skips honestly when Playwright is not configured):
  *   REVIEWFLOW_PLAYWRIGHT=<playwright package> \
  *   PLAYWRIGHT_BROWSERS_PATH=<browser cache> \
  *   REVIEWFLOW_IMPORTNOTICE_URL=http://127.0.0.1:<port> \
@@ -43,6 +52,7 @@ fs.mkdirSync(ARTIFACTS, { recursive: true });
 
 const RECORDS = 60000;      // the large import: "running" lasts long enough to walk to another task and back
 const MIDDLE = 30000;       // for the English run
+const TINY = 200;           // for the notice that comes before the review list: the list is held back by the script
 /* References with a DOI of their own and unlike titles: no record waits for a review. */
 const risOf = (tag, count) => Array.from({ length: count }, (_, index) => [
   'TY  - JOUR',
@@ -54,6 +64,9 @@ const risOf = (tag, count) => Array.from({ length: count }, (_, index) => [
   '',
 ].join('\n')).join('\n');
 const BROKEN = 'this is not a reference manager file\njust some words\n';
+/* What the server writes on the row of an import a restart cut off, and how the history shows it. */
+const RESTART_NOTE = '服务器重启，这次导入没有做完；请重新导入。';
+const RESTART_NOTE_ENGLISH = 'The server was restarted, so this import did not finish. Please import the file again.';
 
 const results = [];
 
@@ -111,6 +124,7 @@ async function startImport(token, taskId, name, content) {
   assert.equal(answer.status, 202, answer.text.slice(0, 300));
   return answer.data.job_id;
 }
+const job = (taskId, jobId, token) => must(`/api/tasks/${taskId}/import-jobs/${encodeURIComponent(jobId)}`, { token });
 /* The page may change tasks only once the upload itself is over (the server has the job). */
 const serverHasTheJob = (taskId, token) => waitForServer(async () => {
   const answer = await http(`/api/tasks/${taskId}/import-jobs`, { token });
@@ -124,6 +138,15 @@ async function waitForServer(ask, label, timeout = 60000) {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw new Error(`timed out (${label})`);
+}
+/* Wait for a file the gate file writes (they talk through the data folder of the instance). */
+async function waitForFile(file, timeout = 150000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(file)) return true;
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  throw new Error(`timed out (${path.basename(file)} was not written)`);
 }
 
 /* ---------- browser helpers ---------- */
@@ -214,6 +237,29 @@ const waitOverlay = (page, label, timeout = 30000) => waitFor(page, () => {
   const node = document.getElementById('importBusyOverlay');
   return node && !node.hidden;
 }, label, { timeout }).then(() => overlay(page));
+/* While the page follows an import that goes on in the background, the progress is a card in a
+   corner that does not cover the page. Read as the page shows it: its kind, whether the two big
+   parts of the page can be used, and where the card sits (left, top, right, bottom, window). */
+const card = page => page.evaluate(() => {
+  const node = document.getElementById('importBusyOverlay');
+  if (!node || node.hidden) return null;
+  const rect = node.getBoundingClientRect();
+  return { free: node.classList.contains('free'), ariaModal: node.getAttribute('aria-modal'),
+    shellInert: document.getElementById('appShell').inert, mainInert: document.getElementById('appMain').inert,
+    dialogOpen: !!window.RFModalActive?.(),
+    percent: Number(document.getElementById('importBusyTrack').getAttribute('aria-valuenow') || 0),
+    sits: [rect.left, rect.top, rect.right, rect.bottom].map(Math.round).concat([innerWidth, innerHeight]) };
+});
+const waitCard = (page, label) => waitFor(page, () => {
+  const node = document.getElementById('importBusyOverlay');
+  return node && !node.hidden && node.classList.contains('free') && node.getAttribute('aria-modal') === 'false'
+    && !document.getElementById('appShell').inert && !document.getElementById('appMain').inert;
+}, label, { timeout: 30000 }).then(() => card(page));
+/* Whether a page can be used: nothing covers it, and the page does not take anything for an open dialog. */
+const usable = page => page.evaluate(() => ({
+  overlayShown: !document.getElementById('importBusyOverlay').hidden,
+  shellInert: document.getElementById('appShell').inert, mainInert: document.getElementById('appMain').inert,
+  dialogOpen: !!window.RFModalActive?.() }));
 const toasts = page => page.evaluate(() => window.__toasts);
 /* The line of one task in the block at the top of every task page. */
 const line = (page, taskId) => page.evaluate(id => {
@@ -228,16 +274,6 @@ async function waitLine(page, taskId, pattern, label, timeout = 30000) {
   return text;
 }
 const percent = text => Number(/(\d+)\s*%/.exec(text)[1]);
-/* The overlay is a dialog that blocks the task selector: to change tasks a person first
-   clicks its "cancel", which only stops watching (the import goes on). */
-async function stopWatching(page) {
-  await page.locator('#importBusyCancel').click();
-  await waitFor(page, () => document.getElementById('importBusyOverlay').hidden,
-    'the overlay goes away after cancelling', { timeout: 15000 });
-  await waitFor(page, () => window.__toasts.some(text =>
-    text.startsWith('已停止查看进度。导入在服务器上继续进行') || text.startsWith('Stopped watching the progress.')),
-  'the notice that the import goes on', { timeout: 15000 });
-}
 /* Every distinct text the line of a running import shows (so the percentage is seen moving). */
 async function watchLineMove(page, taskId, timeout = 90000) {
   const seen = [];
@@ -250,6 +286,12 @@ async function watchLineMove(page, taskId, timeout = 90000) {
   }
   return seen;
 }
+/* How the review list of a batch says what it is doing: "initial" (the first records are being
+   read), "background", "complete", "failed". Null while nothing is shown about it. */
+const listState = page => page.evaluate(() =>
+  document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null);
+/* The requests by which the review list of a batch is read. */
+const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-reviews/;
 
 (async () => {
   const browser = await chromium.launch();
@@ -260,6 +302,7 @@ async function watchLineMove(page, taskId, timeout = 90000) {
   const LARGE = risOf('large', RECORDS), MIDDLE_FILE = risOf('middle', MIDDLE);
 
   const tab = await open(browser, user.token);
+  const pages = [tab];
 
   await check('while no import is going on nothing is shown', async () => {
     await pick(tab, elsewhere, 'screen');
@@ -272,8 +315,7 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     await chooseFile(tab, 'large.ris', LARGE);
     await waitOverlay(tab, 'the import overlay');
     await serverHasTheJob(live, user.token);
-    await stopWatching(tab);                                       // what a person does before changing tasks
-    await pick(tab, elsewhere, 'screen');                          // the person goes working in another task
+    await pick(tab, elsewhere, 'screen');                          // the person simply changes the task
     const seen = await watchLineMove(tab, live);
     assert.ok(seen.length >= 2, `the line must be seen moving: ${JSON.stringify(seen)}`);
     assert.equal(await overlay(tab), null, 'no overlay on the other task');
@@ -301,8 +343,50 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     note('line before clicking, then the overlay; line and overlay read together', [before, shown, together]);
   });
 
+  await check('while an import goes on in the background the progress card does not keep the person from changing the task', async () => {
+    /* The page is on the importing task and follows the import. The clicks below are real ones:
+       something covering the page would keep them from arriving. */
+    const shown = await waitCard(tab, 'the progress card that does not cover the page');
+    assert.deepEqual([shown.free, shown.ariaModal, shown.shellInert, shown.mainInert, shown.dialogOpen],
+      [true, 'false', false, false, false]);
+    note('the progress card while the import goes on', shown);
+    await shot(tab, 'import-fixes-1a-the-card-while-importing');
+    /* 左栏的任务选择 */
+    if (await tab.locator('#taskSel').isVisible()) {
+      await tab.locator('#taskSel').selectOption(elsewhere, { timeout: 8000 });
+      await waitFor(tab, id => S.task?.task_id === id, 'the task picked in the sidebar', { timeout: 15000, arg: elsewhere });
+      assert.equal(await overlay(tab), null, 'the card of the other task\'s import does not come along');
+      assert.match(await line(tab, live), /正在导入/, 'the block at the top says the import goes on');
+    } else note('the task selector in the sidebar', 'not visible at this width, so not walked');
+    /* 任务列表：左栏点「首页」，再在另一张任务卡上点「进入」 */
+    await tab.locator(`#importNotices button[data-task="${live}"]`).click({ timeout: 8000 });   // back on the importing task
+    await waitCard(tab, 'the progress card again on the importing task');
+    await tab.locator('#appShell nav button[data-nav="home"]').first().click({ timeout: 8000 });
+    await waitFor(tab, () => S.page === 'home', 'the task list is open');
+    const name = await tab.evaluate(id => S.tasks.find(task => task.task_id === id).name, elsewhere);
+    await tab.locator('.hubcard', { has: tab.locator('h3', { hasText: name }) })
+      .getByRole('button', { name: '进入', exact: true }).click({ timeout: 8000 });
+    await waitFor(tab, id => S.task?.task_id === id && S.page === 'screen', 'the other task is entered from the task list',
+      { timeout: 20000, arg: elsewhere });
+    const afterList = await usable(tab);
+    assert.deepEqual(afterList, { overlayShown: false, shellInert: false, mainInert: false, dialogOpen: false });
+    assert.match(await line(tab, live), /正在导入/, 'the block at the top says the import goes on');
+    await shot(tab, 'import-fixes-1b-from-the-task-list');
+    /* 浏览器的后退键：退回任务列表，再退回上一页（这时在另一个任务里） */
+    await tab.goBack();
+    await waitFor(tab, () => S.page === 'home', 'back: the task list');
+    await tab.goBack();
+    await waitFor(tab, () => S.page === 'import', 'back: the import page, in the other task now');
+    const afterBack = await usable(tab);
+    assert.deepEqual(afterBack, { overlayShown: false, shellInert: false, mainInert: false, dialogOpen: false });
+    const state = await job(live, (await must(`/api/tasks/${live}/import-jobs`, { token: user.token })).jobs[0].job_id, user.token);
+    assert.equal(state.status, 'running', 'the import went on all the time: ' + JSON.stringify(state));
+    note('after the back button', { task: await tab.evaluate(() => S.task?.task_id), page: await tab.evaluate(() => S.page),
+      line: await line(tab, live), job: state.status, percent: state.percent });
+    await shot(tab, 'import-fixes-1c-after-the-back-button');
+  });
+
   await check('back on the other task the block says the import is complete', async () => {
-    await stopWatching(tab);                                       // back to the other task the same way
     await pick(tab, elsewhere, 'screen');
     const done = await waitLine(tab, live, /导入完成/, 'the line of the finished import', 240000);
     note('line when finished', done);
@@ -315,9 +399,11 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     await waitFor(tab, () => document.getElementById('reportBody')?.children.length > 0, 'the import report');
     const report = await tab.evaluate(() => document.getElementById('reportBody').textContent);
     assert.ok(report.includes(String(RECORDS)), report.slice(0, 200));
-    /* The report is drawn at once. The sentence that the earlier import finished comes only
-       after the whole review list of the batch was read again, which for so many references
-       takes longer than a minute on a busy machine: it is not waited for here. */
+    /* The notice that the earlier import finished comes at once now, long before the review list
+       of so many references was read. */
+    await waitFor(tab, () => window.__toasts.some(text => text.includes('上次导入已完成')),
+      'the notice that the earlier import is finished', { timeout: 15000 });
+    note('the notice is there while the review list is still being read', await listState(tab));
     await waitFor(tab, id => !document.querySelector(`#importNotices button[data-task="${id}"]`),
       'the line is gone once the result was seen', { timeout: 15000, arg: live });
     await shot(tab, 'import-notice-3-report');
@@ -328,13 +414,75 @@ async function watchLineMove(page, taskId, timeout = 90000) {
       JSON.stringify(await toasts(tab)));
   });
 
+  await check('the notice that the earlier import is finished comes before the review list was read, also when the list cannot be read', async () => {
+    /* Two small imports started outside the page and finished unseen. Opening their tasks makes
+       the page show the result; the requests by which the review list is read are held back by
+       this script (a slow list), then made to fail. */
+    const quick = await makeTask(user.token, 'import-quick'), noList = await makeTask(user.token, 'import-no-list');
+    const first = await startImport(user.token, quick, 'quick.ris', risOf('quick', TINY));
+    const second = await startImport(user.token, noList, 'nolist.ris', risOf('nolist', TINY));
+    for (const [taskId, jobId] of [[quick, first], [noList, second]]) {
+      await waitForServer(async () => (await job(taskId, jobId, user.token)).status === 'done', 'the small import is done', 120000);
+    }
+    /* 读得慢：请求先被扣住，服务器一个字都还没回 */
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const held = [];
+    const hold = async route => { held.push(route.request().url()); await gate; await route.continue(); };
+    await tab.route(LIST_REQUESTS, hold);
+    await waitLine(tab, quick, /导入完成/, 'the line of the finished small import', 60000);
+    await tab.locator(`#importNotices button[data-task="${quick}"]`).click();
+    const started = Date.now();
+    await waitFor(tab, () => window.__toasts.some(text => text.includes('上次导入已完成')),
+      'the notice that the earlier import is finished', { timeout: 15000 });
+    const noticeAfterMs = Date.now() - started;
+    for (let turn = 0; turn < 100 && held.length === 0; turn += 1) await tab.waitForTimeout(100);
+    const whileHeld = await tab.evaluate(() => ({ toasts: window.__toasts.filter(text => text.includes('上次导入已完成')).length,
+      reportRows: document.getElementById('reportBody').children.length, list: document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null }));
+    note('while the list is still being read', { heldRequests: held, noticeAfterMs, ...whileHeld });
+    assert.ok(held.length > 0, 'the list was asked for');
+    assert.deepEqual([whileHeld.toasts > 0, whileHeld.reportRows > 0, whileHeld.list], [true, true, 'initial'],
+      'the notice and the report are there, the list is still waiting for the server');
+    await shot(tab, 'import-fixes-2a-notice-before-the-list');
+    release();
+    await waitFor(tab, () => document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') === 'complete',
+      'the review list is drawn once it was read', { timeout: 60000 });
+    note('the list after it was read', { drawnAfterMs: Date.now() - started, state: await listState(tab) });
+    await tab.unroute(LIST_REQUESTS, hold);
+    await shot(tab, 'import-fixes-2b-list-after-it-was-read');
+    /* 读失败：请求直接失败，提示照样出来 */
+    const refused = [];
+    const refuse = async route => { refused.push(route.request().url()); await route.abort('failed'); };
+    await tab.route(LIST_REQUESTS, refuse);
+    await waitLine(tab, noList, /导入完成/, 'the line of the second finished small import', 60000);
+    await tab.locator(`#importNotices button[data-task="${noList}"]`).click();
+    await waitFor(tab, () => window.__toasts.filter(text => text.includes('上次导入已完成')).length >= 2,
+      'the notice although the list cannot be read', { timeout: 15000 });
+    await waitFor(tab, () => document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') === 'failed',
+      'the list says that it could not be read', { timeout: 30000 });
+    await tab.unroute(LIST_REQUESTS, refuse);
+    note('when the list cannot be read', { refusedRequests: refused.length, list: await listState(tab),
+      toasts: await tab.evaluate(() => window.__toasts.filter(text => text.includes('上次导入已完成'))) });
+    await shot(tab, 'import-fixes-2c-list-not-read');
+    /* 页面一进来：先问导入提醒，再读任务列表 */
+    const asked = [];
+    const onRequest = request => asked.push(request.url());
+    tab.on('request', onRequest);
+    await reload(tab, quick);
+    tab.off('request', onRequest);
+    const at = pattern => asked.findIndex(url => pattern.test(url));
+    const order = { runtime: at(/\/api\/runtime(\?|$)/), notices: at(/\/api\/import-jobs\?/), tasks: at(/\/api\/tasks(\?|$)/) };
+    note('what the page asks for first when it is entered', order);
+    assert.ok(order.runtime >= 0 && order.notices > order.runtime && (order.tasks < 0 || order.notices < order.tasks),
+      'the import notices are asked for right after the runtime, before the task list: ' + JSON.stringify(asked));
+  });
+
   await check('in English the lines speak English, and a failed import says why', async () => {
     await chooseLanguage(tab, 'en');                                 // the language first, then the task
     await pick(tab, small, 'import');
     await chooseFile(tab, 'middle.ris', MIDDLE_FILE);
     await waitOverlay(tab, 'the overlay of the small import');
     await serverHasTheJob(small, user.token);
-    await stopWatching(tab);
     await pick(tab, elsewhere, 'screen');
     const running = await waitLine(tab, small, /is importing/, 'the English line of the running import', 60000);
     const complete = await waitLine(tab, small, /import complete/, 'the English line of the finished import', 240000);
@@ -368,11 +516,53 @@ async function watchLineMove(page, taskId, timeout = 90000) {
     await chooseLanguage(tab, 'zh-CN');
   });
 
-  await check('no uncaught page error', async () => {
-    assert.deepEqual(tab.pageErrors, []);
-    note('toasts the page showed', await toasts(tab));
+  await check('after a server restart the import history shows, on the row of the import that was cut off, the sentence the server wrote', async () => {
+    /* An import is going on when the server is really restarted (the gate file stops the instance
+       and starts it again on the same data folder). The first tab has done its work by now and is
+       closed, so that only the page opened after the restart is looked at. */
+    const cut = await makeTask(user.token, 'import-cut');
+    const jobId = await startImport(user.token, cut, 'cut.ris', LARGE);
+    /* The row of this import is in the history, and the record of the import knows the row: only
+       then does a restart write the sentence onto the row. */
+    const record = path.join(DATA, 'tasks', cut, 'import_jobs', jobId + '.json');
+    await waitForServer(async () => {
+      if (!fs.existsSync(record)) return false;
+      try { return !!JSON.parse(fs.readFileSync(record, 'utf8')).history_id; } catch { return false; }
+    }, 'the record of the import knows its row', 60000);
+    await tab.context().close();
+    fs.writeFileSync(path.join(DATA, 'RESTART_SERVER'), new Date().toISOString());
+    const restarted = path.join(DATA, 'RESTARTED');
+    await waitForFile(restarted);
+    fs.unlinkSync(restarted);
+    const state = await job(cut, jobId, user.token);
+    assert.equal(state.status, 'interrupted', JSON.stringify(state));
+    const row = (await must(`/api/tasks/${cut}/import-history?limit=5&offset=0`, { token: user.token })).imports[0].result;
+    note('the row after the restart, as the server answers it', row);
+    assert.equal(row.interrupted, state.reason);
+    assert.ok(String(row.error).includes(RESTART_NOTE), JSON.stringify(row));
+    const again = await open(browser, user.token);
+    pages.push(again);
+    await pick(again, cut, 'import');
+    const rowOf = (page, expected) => waitFor(page, sentence => {
+      const hit = Array.from(document.querySelectorAll('.import-history .import-history-batch'))
+        .find(node => node.textContent.includes(sentence));
+      return hit ? hit.textContent : null;
+    }, 'the sentence of the restart on the row of the import history', { timeout: 30000, arg: expected });
+    const chinese = await rowOf(again, '导入失败：' + RESTART_NOTE);
+    note('the row on the page, in Chinese', chinese);
+    await shot(again, 'import-fixes-3a-restart-row-chinese');
+    await chooseLanguage(again, 'en');
+    const english = await rowOf(again, 'Import failed: ' + RESTART_NOTE_ENGLISH);
+    note('the row on the page, in English', english);
+    await shot(again, 'import-fixes-3b-restart-row-english');
+    await chooseLanguage(again, 'zh-CN');
   });
-  await tab.context().close();
+
+  await check('no uncaught page error', async () => {
+    for (const [index, page] of pages.entries()) assert.deepEqual(page.pageErrors, [], `page ${index + 1}`);
+    note('toasts the first page showed', await toasts(tab));
+  });
+  for (const page of pages) await page.context().close().catch(() => {});
   await browser.close();
 
   const passed = results.filter(item => item.ok === true).length;
