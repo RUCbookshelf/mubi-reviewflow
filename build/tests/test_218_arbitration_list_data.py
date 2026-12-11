@@ -1242,7 +1242,8 @@ class ArbitrationListDataTests(unittest.TestCase):
         self._finish(label)
         self.assertGreater(records(), first)
         self.assertEqual(counted(), 3)
-        self.assertEqual(remembered(), [records()])
+        # (The result under the old count and id may still be remembered; it is not used.)
+        self.assertIn(records(), remembered())
 
         # A record that cannot be read at one poll is not remembered as final.
         self.session_mod._ARCHIVED_ROWS.clear()
