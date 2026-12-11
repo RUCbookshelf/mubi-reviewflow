@@ -29946,7 +29946,7 @@
     },
     "/api/tasks/{task_id}/import-jobs": {
       "get": {
-        "description": "最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次。",
+        "description": "最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次，\n进行中的那一次带上它此刻的进度（不然页面先画出开始时的 2%，再跳回去）。",
         "operationId": "import_jobs_api_tasks__task_id__import_jobs_get",
         "parameters": [
           {
@@ -30016,7 +30016,7 @@
     },
     "/api/tasks/{task_id}/import-jobs/{job_id}": {
       "get": {
-        "description": "一次后台导入的状态、进度和结果（只给发起它的那个人看）。",
+        "description": "一次后台导入的状态、进度和结果（只给发起它的那个人看）。\n\n任务删掉以后这里是 404「任务不存在」（登录检查先查任务在不在）：页面跟着看\n的时候拿到它，就说「任务被删除时这次导入停了」。",
         "operationId": "import_job_api_tasks__task_id__import_jobs__job_id__get",
         "parameters": [
           {
