@@ -402,7 +402,7 @@ class ArbitrationListDataTests(unittest.TestCase):
             self._record("12-team-progress", progress)
 
     # ------------------------------------------------------------------
-    # 1. B1: authors, type and the arbitrator's own conclusion
+    # 1. authors, type and the arbitrator's own conclusion
     # ------------------------------------------------------------------
 
     def test_01_items_carry_authors_type_and_the_arbitrators_own_conclusion(self):
@@ -502,7 +502,7 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertNotIn("OWNER-REASON", archived)
 
     # ------------------------------------------------------------------
-    # 3. B2: one-item save answers
+    # 3. one-item save answers
     # ------------------------------------------------------------------
 
     def test_03_saving_answers_with_the_item_and_the_summary_when_asked(self):
@@ -543,7 +543,7 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertLess(sizes[0] * 3, sizes[1])
 
     # ------------------------------------------------------------------
-    # 4. B3: "not yet in effect" by reason
+    # 4. "not yet in effect" by reason
     # ------------------------------------------------------------------
 
     def _assert_groups_match(self, workflow: dict) -> None:
@@ -660,7 +660,7 @@ class ArbitrationListDataTests(unittest.TestCase):
         self._assert_groups_match(unregistered)
 
     # ------------------------------------------------------------------
-    # 6. B4: the pause check
+    # 6. the pause check
     # ------------------------------------------------------------------
 
     def _pause_refusal(self, label, who=OWNER):
@@ -719,7 +719,7 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertEqual(self._open(label).status_code, 200)
 
     # ------------------------------------------------------------------
-    # 7. B5: team progress
+    # 7. team progress
     # ------------------------------------------------------------------
 
     def test_07_team_progress_counts_decisions_not_in_effect_yet(self):
