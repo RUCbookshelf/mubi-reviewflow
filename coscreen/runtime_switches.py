@@ -99,6 +99,10 @@ IMPORT_DEDUP_ONCE = _switch("IMPORT_DEDUP_ONCE")
 #: 重算逐对相同。记录对不上（文献行被改过、删过，上次没记成）就照旧全量比
 #: （coscreen.import_title_pairs）。要 IMPORT_DEDUP_ONCE 也开着才起作用。
 IMPORT_DEDUP_NEW_ONLY = _switch("IMPORT_DEDUP_NEW_ONLY")
+#: 查重的标题两两比较在显卡上算：这一次没有 DOI 的候选满五万条、装着能用的显卡计算库时才用，
+#: 结果和处理器逐对、按顺序相同；显卡库是可选的，没装、用不了都自动走处理器
+#: （coscreen.dedup_gpu、coscreen.dedup）。关掉：一律用处理器。
+FUZZY_SCAN_ON_GPU = _switch("FUZZY_SCAN_ON_GPU")
 #: 文献标签：按标签组给文献打轻量记号。标签组和标签的定义放在任务属主的文献库，每个人
 #: 打的标签放在本人的文献库（custom_backend.article_tags_api）。关掉：标签接口回
 #: 「不可用」，不建表，已有数据不动。
