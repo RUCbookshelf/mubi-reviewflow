@@ -173,6 +173,54 @@ test('an import the server dropped is announced with one sentence, not as a fail
   assert.deepEqual(world.toasts, [{ message: '服务器重启了，这次导入没有完成，请重新导入。', kind: 'warn' }]);
 });
 
+/* While the task is being deleted the server answers 409 to everything asked about it;
+ * once it is deleted the answer is 404 "the task is not there". */
+const DELETING = new ApiError(409, '任务正在被删除，请稍后重试。');
+const GONE = new ApiError(404, '任务不存在。');
+
+test('a deleted task is announced with one sentence, also when the page asked during the delete', async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [RUNNING, DELETING, DELETING, GONE],
+  });
+  await run(world);
+  assert.equal(world.polls.length, 4, 'the two 409s are followed by asking again');
+  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  assert.deepEqual(world.calls.render, []);
+});
+
+test('a deleted task is announced the same way when the delete was over before the page asked again', async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [RUNNING, GONE],
+  });
+  await run(world);
+  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+});
+
+test('a delete that was refused ends nothing: the page goes on following the import', async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [RUNNING, DELETING, RUNNING, DONE],
+  });
+  await run(world);
+  assert.deepEqual(world.calls.render, [RESULT]);
+  assert.deepEqual(world.toasts, [{ message: '导入完成：12 条，精确重复 2 条', kind: 'inc' }]);
+});
+
+test('a 409 that does not go away is reported as before', async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [RUNNING, ...Array(200).fill(DELETING)],
+  });
+  const asking = world.context.realImport(FILES);
+  for (let turn = 0; turn < 6; turn++) await world.settle();
+  await asking.catch(() => {});
+  await world.settle();
+  assert.deepEqual(world.toasts, [{ message: '导入失败：任务正在被删除，请稍后重试。', kind: 'warn' }]);
+  assert.ok(world.polls.length >= 60 && world.polls.length < 70, `asked ${world.polls.length} times`);
+});
+
 test('cancelling after the server took the files stops the polling and says where the result will be', async () => {
   let afterCancel = 0;
   const world = page({

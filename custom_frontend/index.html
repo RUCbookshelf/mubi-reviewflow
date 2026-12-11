@@ -6887,6 +6887,19 @@ async function importFinished(d, {ticket, taskId, screener, files, batch, again 
       ? T('批量导入完成：解析 {0} 条，精确去重 {1} 条，导入 {2} 条', d.total_parsed, d.exact_duplicate_excess, d.imported)
       : T('导入完成：{0} 条，精确重复 {1} 条', d.n_imported, d.exact_duplicate_excess), 'inc');
 }
+/* 问一次后台导入的状态。删除任务的那一下（通常不到一秒，有读请求没做完时要等几秒）服务器对
+   这个任务的一切请求都回 409：这不是导入出了错，等一等再问——删成了，下一次问到的就是
+   404「任务不存在」，没删成，导入接着做。任务不存在就是任务被删了、这次导入停了，按这个
+   说，不叫「导入失败」。409 等了半分钟还是这样，才照原样报错。 */
+async function askImportJob(url, options, waited = 0) {
+  try { return await api(url, options); }
+  catch (e) {
+    if (e && e.status === 404) throw importInterrupted('task_deleted');
+    if (!e || e.status !== 409 || waited >= 60) throw e;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return await askImportJob(url, options, waited + 1);
+  }
+}
 /* 按任务号等一次后台导入结束。做完了走 importFinished（和同步回来一样）；失败时把
    服务器记下的那份回答交给 apiRequest，走它原来的出错处理，提示的是同一句话。
    中途换了任务（或者登录过期）就不再跟着看。 */
@@ -6903,7 +6916,7 @@ async function followImportJob(job, {ticket, taskId, screener, abort, files, bat
     if (job.status === 'running') setImportBusy(true, job.phase, job.percent, noteImportProgress(job.phase, job.percent));
     else setImportBusy(true, 'queued', 1, false);
     await new Promise(resolve => setTimeout(resolve, 350));
-    job = await api(url, {signal: abort.signal});
+    job = await askImportJob(url, {signal: abort.signal});
   }
 }
 /* 页面重新打开（刷新、关掉再开）或者换到别的任务：找到这个任务没做完的那一次后台

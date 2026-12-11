@@ -14,8 +14,9 @@
 - 服务器重启：上一个进程没做完的如实标成「已中断」。
 - 删除任务：后台导入只在碰任务目录的那两段里占着它（收原件那一下、写库那一段），
   比对的那几分钟不占。删除任务先让它让开：正在占着就等一小会儿，等不到就回 409
-  （和原来「任务有操作进行中」是一个规矩）；让开之后它不再碰这个目录，做到写库
-  那一步发现任务没了就停，标成「已中断」。不会把任务目录重新建出来。
+  （和原来「任务有操作进行中」是一个规矩）；让开之后它不再碰这个目录，等删除那一下
+  有了结果：没删成（回 409、任务还在）它接着做；删成了，做到写库那一步发现任务没了
+  就停，标成「已中断」。不会把任务目录重新建出来。
 
 开关 ``IMPORT_IN_BACKGROUND``（``coscreen.runtime_switches``）关掉时没人往这里排，
 接口照原来的做法在请求里从头做到尾。
@@ -57,9 +58,13 @@ TASK_DELETED = "task_deleted"
 #: 在同名的子目录里（做完就删：原件已经进了导入历史）。
 FOLDER = "import_jobs"
 #: 每个任务留多少次已经结束的后台导入（页面重新打开时找回结果用），更早的删掉。
+#: 清理在新的一次开始之前做，所以连刚做完的那一次算上最多 21 条；页面每次只列 20 条。
 _KEPT_ENDED = 20
 #: 内存里记住多少次（读状态不用每次都读文件）。
 _KEPT_IN_MEMORY = 256
+#: 任务目录被告知要挪走（删除任务）时，后台导入最多等它多久出结果。删除那一下通常不到
+#: 一秒；有读请求没做完、或者目录很大，也就几秒到几十秒。
+_ASIDE_PATIENCE = 60.0
 
 
 class Interrupted(Exception):
@@ -186,11 +191,33 @@ def _interrupt(record: dict, reason: str) -> dict:
     return record
 
 
+def _drop_uploads(task_dir: os.PathLike | str, record: dict) -> None:
+    """一次已经结束的后台导入：收下的文件跟着删掉。
+
+    做完了，原件已经进了导入历史；没做完（出错、中断），要重新导入，留下的这份没用。
+    目录已经不在（任务删掉了）、或者正被告知要挪开，就什么都不做：删不掉的那份等这个
+    任务再被读到的时候删（从回收站恢复回来就是这条路）。
+    """
+    if record["status"] in UNFINISHED:
+        return
+    with _REGISTRY_LOCK:
+        told_to_move = _key(task_dir) in _ASIDE
+    if told_to_move:
+        return
+    try:
+        shutil.rmtree(uploads_path(task_dir, record["job_id"]), ignore_errors=True)
+    except OSError:
+        logger.warning("could not drop the uploaded files of import %s", record["job_id"], exc_info=True)
+
+
 def interrupted_by_restart(tasks_root: os.PathLike | str) -> int:
     """服务器启动时调用一次：上一个进程没做完的后台导入如实标成「已中断」。
 
     这个进程正在做的不动。收下的文件跟着删掉：这次导入没有完成，要重新导入。
     返回标了几次。这里出的任何错都只记日志，不能让服务器起不来。
+
+    已经结束的那些也顺手看一眼：收下的文件本该做完就删，个别路子上漏下的（任务删掉
+    以后又从回收站恢复回来）在这里删掉。
     """
     marked = 0
     try:
@@ -205,11 +232,13 @@ def interrupted_by_restart(tasks_root: os.PathLike | str) -> int:
         for path in paths:
             try:
                 record = _read(path)
-                if not record or record["status"] not in UNFINISHED or record["job_id"] in _LIVE:
+                if not record or record["job_id"] in _LIVE:
                     continue
-                if _write(path, _interrupt(record, SERVER_RESTARTED)):
+                if record["status"] in UNFINISHED:
+                    if not _write(path, _interrupt(record, SERVER_RESTARTED)):
+                        continue
                     marked += 1
-                    shutil.rmtree(uploads_path(task_dir, record["job_id"]), ignore_errors=True)
+                _drop_uploads(task_dir, record)
             except Exception:  # noqa: BLE001 - 启动时的清理不能拦住服务器
                 logger.exception("could not mark the interrupted import %s", path)
     return marked
@@ -250,18 +279,38 @@ class _Running:
     def __init__(self, jobs: "ImportJobs", record: dict, task_dir: Path) -> None:
         self.jobs, self.record, self.task_dir = jobs, record, Path(task_dir)
         self._held = False
+        self._lost = False                              # 已经按「任务被删」放弃了
+
+    def _enter(self, take: bool) -> bool:
+        """任务目录能不能碰（``take`` 时顺手占上）。正被告知要挪开，就等那一下有了结果。
+
+        删除任务被回绝（目录挪不动、还有读请求没做完）：任务还在原处，这次导入等一下
+        接着做。目录真的挪走了、这次导入已经被标成停了（删除成功之后就是这么标的）、
+        或者等得太久：不能碰，以后也不再等。
+        """
+        key = _key(self.task_dir)
+        give_up = time.monotonic() + _ASIDE_PATIENCE
+        while True:
+            with _REGISTRY_LOCK:
+                if key not in _ASIDE:
+                    if not self.task_dir.is_dir():
+                        return False
+                    if take:
+                        _HOLDING[key] = _HOLDING.get(key, 0) + 1
+                    return True
+            if self._lost:
+                return False
+            if self.jobs.status_of(self.record["job_id"]) != RUNNING or time.monotonic() >= give_up:
+                self._lost = True
+                return False
+            time.sleep(0.01)
 
     def hold(self) -> None:
-        """从现在起要碰任务目录了。目录要挪走、已经不在了，或者这次导入已经停了，就不碰。"""
+        """从现在起要碰任务目录了。目录挪走了、这次导入已经停了，才不碰。"""
         if self._held:
             return
-        if self.jobs.status_of(self.record["job_id"]) != RUNNING:
+        if not self._enter(take=True):
             raise Interrupted(TASK_DELETED)
-        key = _key(self.task_dir)
-        with _REGISTRY_LOCK:
-            if key in _ASIDE or not self.task_dir.is_dir():
-                raise Interrupted(TASK_DELETED)
-            _HOLDING[key] = _HOLDING.get(key, 0) + 1
         self._held = True
 
     def release(self) -> None:
@@ -271,9 +320,8 @@ class _Running:
             _release(_key(self.task_dir))
 
     def available(self) -> bool:
-        """任务目录现在能不能碰（没被告知要挪走，也还在）。"""
-        with _REGISTRY_LOCK:
-            return _key(self.task_dir) not in _ASIDE and self.task_dir.is_dir()
+        """任务目录能不能碰：正被告知要挪开，就等那一下有了结果再回答。"""
+        return self._enter(take=False)
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +451,9 @@ class ImportJobs:
 
         文件里写着没做完、可这个进程并没有在做它：那是上一个进程留下的（服务器重启
         过），如实当成「已中断」。
+
+        读到一次已经结束的，顺手把它收下的文件删掉（做完就删；个别路子上漏下的，比如
+        任务删掉以后又从回收站恢复回来，在这里补上）。
         """
         if not _is_job_id(job_id):
             return None
@@ -412,15 +463,19 @@ class ImportJobs:
                 if record.get("_task_dir") != str(task_dir):
                     return None
                 self._jobs.move_to_end(job_id)
-                return record
+        if record is not None:
+            _drop_uploads(task_dir, record)
+            return record
         record = _read(state_path(task_dir, job_id))
         if record is None:
             return None
         with self._lock:
             self._remember(record, task_dir)
             live = record["job_id"] in _LIVE
-        if record["status"] in UNFINISHED and not live:
-            self._save(task_dir, _interrupt(record, SERVER_RESTARTED))
+        if not live:
+            if record["status"] in UNFINISHED:
+                self._save(task_dir, _interrupt(record, SERVER_RESTARTED))
+            _drop_uploads(task_dir, record)
         return record
 
     def recent(self, task_dir: Path, *, user_id: str | None = None, limit: int = 20) -> list[dict]:
@@ -554,10 +609,7 @@ class ImportJobs:
                 self._busy = max(0, self._busy - 1)
                 _LIVE.discard(job_id)
         self._save(task_dir, copy)
-        try:
-            shutil.rmtree(uploads_path(task_dir, job_id), ignore_errors=True)
-        except OSError:
-            logger.warning("could not drop the uploaded files of import %s", job_id, exc_info=True)
+        _drop_uploads(task_dir, copy)
 
     def _failed(self, record: dict, exc: BaseException) -> None:
         """出错了：记下同步的请求本来会回的状态码和那句话（算不出来就按 500 算）。"""
@@ -624,14 +676,19 @@ def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, 
     @app.get("/api/tasks/{task_id}/import-jobs")
     def import_jobs(task_id: str, limit: int = Query(20, ge=1, le=100),
                     user: dict = Depends(require_user)) -> dict:
-        """最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次。"""
+        """最近的后台导入：没做完的排前面。页面重新打开时靠它找回进行中的那一次，
+        进行中的那一次带上它此刻的进度（不然页面先画出开始时的 2%，再跳回去）。"""
         info = task_or_404(task_id)
-        return {"jobs": [view(record) for record in
+        return {"jobs": [view(record, progress_of(record.get("progress_id"))) for record in
                          jobs.recent(info.dir, user_id=str(user["user_id"]), limit=limit)]}
 
     @app.get("/api/tasks/{task_id}/import-jobs/{job_id}")
     def import_job(task_id: str, job_id: str, user: dict = Depends(require_user)) -> dict:
-        """一次后台导入的状态、进度和结果（只给发起它的那个人看）。"""
+        """一次后台导入的状态、进度和结果（只给发起它的那个人看）。
+
+        任务删掉以后这里是 404「任务不存在」（登录检查先查任务在不在）：页面跟着看
+        的时候拿到它，就说「任务被删除时这次导入停了」。
+        """
         info = task_or_404(task_id)
         record = jobs.get(info.dir, job_id)
         if record is None or record.get("user_id") != str(user["user_id"]):

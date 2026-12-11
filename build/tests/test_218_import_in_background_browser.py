@@ -21,8 +21,8 @@ behind; reloading the page while it runs shows the progress again without going 
 the finished report is the report of the synchronous import of the same file; reloading
 again does not show the result a second time; a file that cannot be parsed is announced
 with the sentence of the synchronous import; cancelling only stops watching and the import
-is found again after a reload; in English the same import speaks English; no uncaught
-page error.
+is found again after a reload; in English the same import speaks English; deleting the task
+while the import runs is announced with one sentence; no uncaught page error.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_import_in_background_browser.cjs"
 SERVER_PORT = 19782
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 9
+EXPECTED_CHECKS = 10
 
 
 def _node_exe() -> str | None:

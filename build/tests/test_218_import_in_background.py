@@ -9,7 +9,7 @@ What is checked here, all through the real routes with ``TestClient``:
 - the same file gives the same final result in the background and in the old synchronous
   way (the import report and the articles of the task);
 - the status goes queued -> running (stage and percentage never go back) -> done with the
-  result;
+  result; a page that is opened again sees the progress of the running import at once;
 - a parse failure, unreadable storage and a catalogue that changed end with the same
   status and sentence the synchronous request answers;
 - a vote saved while matching, a catalogue changed by another import (matched again once)
@@ -21,8 +21,12 @@ What is checked here, all through the real routes with ``TestClient``:
   extension, not UTF-8) is refused at once and no job is made;
 - the articles are not in the task (nor in the screening queue) until the import has
   finished;
-- deleting the task during matching does not wait and the import stops; deleting it while
-  the import is writing is refused until the writing is over;
+- deleting the task during matching does not wait and the import stops (and asking the job
+  afterwards says the task is not there, which the page turns into one sentence); deleting it
+  while the import is writing is refused until the writing is over; a delete that is refused
+  does not stop the import;
+- the files an ended import received are gone, also when the task comes back from the trash;
+- only the last twenty ended imports of a task are kept;
 - a job the previous process left running is reported as interrupted;
 - only the user who started the import sees it.
 
@@ -78,15 +82,22 @@ def ris(tag: str, count: int, *, start: int = 0, doi: bool = True) -> bytes:
     return "".join(rows).encode("utf-8")
 
 
-def same_everywhere(value):
+#: 导入报告里这几样本来就不保证先后（同一个文件做两次顺序都可能不一样），比的时候排好了再比。
+UNORDERED = {"cross_file_duplicates"}
+
+
+def same_everywhere(value, name=None):
     """Drop what differs from one run to the next: generated ids and times."""
     private = {"import_id", "batch_id", "id", "owner_id", "history_id", "file_id", "created_at",
               "imported_at", "finished_at", "started_at", "completed_at", "updated_at"}
     if isinstance(value, dict):
-        return {key: same_everywhere(item) for key, item in value.items()
+        return {key: same_everywhere(item, key) for key, item in value.items()
                 if key not in private and not key.endswith("_at")}
     if isinstance(value, list):
-        return [same_everywhere(item) for item in value]
+        rows = [same_everywhere(item) for item in value]
+        if name in UNORDERED:
+            return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False))
+        return rows
     return value
 
 
@@ -294,6 +305,9 @@ class BackgroundImportTests(ImportJobCases):
         job_id = self.start(task_id, [("progress.ris", ris("progress", 40, doi=False))])
         self.assertTrue(gate.entered.wait(PATIENCE), "matching never began")
         held = self.state(task_id, job_id).json()
+        # 页面重新打开时先问的是清单：清单里进行中的那一次带着此刻的进度，不是开始时的 2%。
+        listed = self.listed(task_id)[0]
+        self.assertEqual((listed["status"], listed["phase"], listed["percent"]), ("running", "fuzzy", 10), listed)
         gate.release.set()
         seen = [held]
         deadline = time.monotonic() + PATIENCE
@@ -509,6 +523,137 @@ class BackgroundImportTests(ImportJobCases):
         deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertFalse(folder.exists())
+
+    @background
+    def test_after_the_task_is_deleted_asking_the_job_says_the_task_is_not_there(self) -> None:
+        """页面靠这句认出「任务被删了」（不把它说成「导入失败」）：回的是 404「任务不存在」。"""
+        task_id = self.task()
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("gone.ris", ris("gone", 2))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        self.assertEqual(self.client.delete(f"/api/tasks/{task_id}", headers=self.auth()).status_code, 200)
+        gate.release.set()
+        self.assertTrue(self.jobs.wait_until_idle(PATIENCE))
+        self.assertEqual(self.jobs.outcome_of(job_id), ("interrupted", jobs_mod.TASK_DELETED))
+        state = self.state(task_id, job_id)
+        self.assertEqual((state.status_code, state.json()), (404, {"detail": "任务不存在。"}), state.text)
+        self.assertEqual(self.state(task_id, job_id, index=1).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}/import-jobs", headers=self.auth()).status_code,
+                         404, "重新打开这个任务的页面照旧查不到")
+
+    @background
+    def test_an_import_goes_on_when_deleting_the_task_is_refused(self) -> None:
+        """删除被回绝（目录挪不动，回 409，任务还在原处）：正在比对的导入接着做，不算「任务被删」。"""
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("stays.ris", ris("stays", 4))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        at_the_door, inside, let_it_fail = threading.Event(), threading.Event(), threading.Event()
+        real_progress = self.runtime.progress
+
+        def progress(job, task, user_id, phase, percent, **extra):
+            if phase == "save":
+                at_the_door.set()
+            return real_progress(job, task, user_id, phase, percent, **extra)
+
+        def failing_delete(task, data_dir):
+            inside.set()
+            let_it_fail.wait(PATIENCE)
+            raise OSError(13, "the folder cannot be moved")
+
+        answer = {}
+
+        def ask_to_delete():
+            answer["delete"] = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+
+        with mock.patch.object(self.runtime, "progress", new=progress), \
+                mock.patch.object(tasks_mod, "delete_task", new=failing_delete):
+            asking = threading.Thread(target=ask_to_delete, daemon=True)
+            asking.start()
+            self.addCleanup(asking.join, PATIENCE)
+            self.addCleanup(let_it_fail.set)
+            self.assertTrue(inside.wait(PATIENCE), "the delete never reached the folder")
+            gate.release.set()
+            self.assertTrue(at_the_door.wait(PATIENCE), "the import never finished matching")
+            time.sleep(0.5)  # 比对做完了，导入走到写库之前：删除还没回话，它在这儿等着
+            self.assertEqual(self.jobs.outcome_of(job_id), ("running", None), "还没到写库就被停了")
+            let_it_fail.set()
+            asking.join(PATIENCE)
+        self.assertEqual(answer["delete"].status_code, 409, answer["delete"].text)
+        self.assertEqual(answer["delete"].json()["detail"]["error_code"], "trash_move_failed")
+        self.assertTrue(folder.is_dir(), "the task stays where it is")
+        self.assertEqual(self.settled(task_id, job_id)["status"], "done")
+        self.assertEqual(len(self.articles(task_id)), 4)
+
+    @background
+    def test_the_files_of_an_import_cut_by_a_delete_go_when_the_task_comes_back(self) -> None:
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("legacy_plan")
+        job_id = self.start(task_id, [("back.ris", ris("back", 2))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        staged = jobs_mod.uploads_path(folder, job_id)
+        self.assertTrue(any(staged.iterdir()), "the received files are kept while the import runs")
+        deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        gate.release.set()
+        self.assertTrue(self.jobs.wait_until_idle(PATIENCE))
+        trash = tasks_mod.trash_root(DATA_DIR) / deleted.json()["trash"]
+        moved = trash / staged.relative_to(folder)
+        self.assertTrue(any(moved.iterdir()), "the files went to the trash with the task")
+        os.rename(trash, folder)  # 从回收站恢复回来
+        state = self.state(task_id, job_id)
+        self.assertEqual(state.status_code, 200, state.text)
+        self.assertEqual((state.json()["status"], state.json()["reason"]),
+                         ("interrupted", jobs_mod.TASK_DELETED))
+        self.assertFalse(staged.exists(), "再读这一次的时候，收下的文件跟着删")
+
+    @background
+    def test_files_left_by_an_ended_import_are_dropped_when_it_is_read(self) -> None:
+        """文件里写着的一次已经结束的导入，收下的文件还在（恢复回来的，或者当初没删掉的）：
+        启动时扫到、页面读到，都删。"""
+        task_id = self.task()
+        folder = self.folder(task_id)
+        cases = ((jobs_mod.INTERRUPTED, jobs_mod.TASK_DELETED, "the startup scan"),
+                 (jobs_mod.RUNNING, None, "the status request"))
+        for written, reason, where in cases:
+            job_id = str(uuid.uuid4())
+            staged = jobs_mod.uploads_path(folder, job_id)
+            staged.mkdir(parents=True)
+            (staged / "0_left.ris").write_bytes(ris("left", 1))
+            record = {"job_id": job_id, "task_id": task_id, "user_id": str(self.users[0]["user_id"]),
+                      "status": written, "reason": reason, "files": [], "batch": False,
+                      "created_at": "2026-12-11T00:00:00.000+00:00"}
+            self.assertTrue(jobs_mod._write(jobs_mod.state_path(folder, job_id), record))
+            if written == jobs_mod.INTERRUPTED:
+                jobs_mod.interrupted_by_restart(tasks_mod.tasks_root(DATA_DIR))
+            else:
+                answer = self.state(task_id, job_id)
+                self.assertEqual(answer.status_code, 200, answer.text)
+                self.assertEqual((answer.json()["status"], answer.json()["reason"]),
+                                 ("interrupted", jobs_mod.SERVER_RESTARTED))
+            self.assertFalse(staged.exists(), f"dropped by {where}")
+
+    @background
+    def test_only_the_last_twenty_ended_imports_of_a_task_are_kept(self) -> None:
+        task_id = self.task()
+        folder = self.folder(task_id)
+        first = self.start(task_id, [("first.ris", ris("first", 1))])
+        self.assertEqual(self.settled(task_id, first)["status"], "done")
+        (jobs_mod.folder_of(folder) / "keepme.txt").write_text("not ours", encoding="utf-8")
+        later = []
+        for index in range(21):
+            job_id = self.start(task_id, [(f"more{index}.ris", ris(f"more{index}", 1))])
+            self.assertEqual(self.settled(task_id, job_id)["status"], "done")
+            later.append(job_id)
+        self.assertEqual(sorted(path.stem for path in jobs_mod.folder_of(folder).glob("*.json")),
+                         sorted(later), "the newest twenty plus the one that just ended; the first one is dropped")
+        self.assertTrue((jobs_mod.folder_of(folder) / "keepme.txt").is_file(), "a file that is not ours stays")
+        self.assertEqual(self.state(task_id, first).status_code, 404)
+        self.assertEqual(self.state(task_id, later[0]).json()["status"], "done")
+        self.assertEqual(sorted(row["job_id"] for row in self.listed(task_id)), sorted(later[1:]),
+                         "the page is shown the newest twenty")
 
     @background
     def test_a_job_left_running_by_the_previous_process_is_reported_as_interrupted(self) -> None:

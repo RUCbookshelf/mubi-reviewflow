@@ -11,6 +11,7 @@
  *    import answers;
  *  - cancelling only stops watching: the import goes on and is found again after a reload;
  *  - in English the same import speaks English;
+ *  - deleting the task while the import runs is announced with one sentence, not as a failure;
  *  - no uncaught page error.
  *
  * Real backend + real Chromium. The account, the tasks and the references are prepared
@@ -376,6 +377,23 @@ const progressSentences = page => page.evaluate(keys => keys.map(key => T(key)),
     assert.ok((await toasts(tab)).includes(expected), JSON.stringify([expected, await toasts(tab)]));
     await shot(tab, 'import-background-4-english');
     await chooseLanguage(tab, 'zh-CN');
+  });
+
+  await check('deleting the task while the import runs is announced with one sentence, not as a failure', async () => {
+    const doomed = await makeTask(user.token, 'import-deleted');
+    await pick(tab, doomed);
+    await tab.evaluate(() => { window.__toasts.length = 0; });
+    await chooseFile(tab, 'doomed.ris', risOf('doomed', MIDDLE));
+    await waitOverlay(tab, 'the import overlay');
+    await firstJob(doomed, user.token);
+    const deleted = await http(`/api/tasks/${doomed}`, { method: 'DELETE', token: user.token });
+    assert.equal(deleted.status, 200, deleted.text.slice(0, 200));
+    await waitQuiet(tab, 'the overlay goes away', 15000);
+    await waitFor(tab, () => window.__toasts.includes('任务被删除时这次导入停了，没有导入任何文献。'),
+      'the sentence of the deleted task', { timeout: 15000 });
+    assert.ok(!(await toasts(tab)).some(text => text.includes('导入失败')), JSON.stringify(await toasts(tab)));
+    await shot(tab, 'import-background-5-deleted');
+    await pick(tab, live);
   });
 
   await check('no uncaught page error', async () => {
