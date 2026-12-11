@@ -18,6 +18,8 @@
  *  - while an import goes on in the background the progress card does not cover the page, so
  *    the task can be changed; while the page waits for the server (the upload, a synchronous
  *    import) the overlay covers the page as before, also after signing out;
+ *  - the notice that an import is finished comes at once; the review list is read behind it,
+ *    and the import notices are asked for first when the page is entered;
  *  - the import history shows, on the row of an import a server restart cut off, the sentence
  *    the server wrote there.
  *
@@ -445,6 +447,78 @@ test('the overlay of an import the page follows goes away also when the person s
   endThird();
   await third;
   assert.deepEqual(calls.busy, [true, true, false], 'the last one to end takes the overlay away');
+});
+
+/* ---------- 「上次导入已完成」的提示先出来，复核列表在后台读 ---------- */
+
+/* importFinished with the page around it: the progress card, the review list (received), the
+   progress of the task and the notices of the page. */
+function finishedPage(received) {
+  const from = html.indexOf('async function importFinished('), to = html.indexOf('/* 问一次后台导入的状态', from);
+  assert.ok(from > 0 && to > from, 'importFinished must be in index.html');
+  const calls = { toasts: [], events: [], busy: [], progress: 0, list: 0 };
+  const node = () => ({ style: {}, children: [], classList: { add() {} }, append(...nodes) { this.children.push(...nodes); } });
+  const parts = {};
+  const context = { importVersion: 3, S: { task: { task_id: 'task-a' }, screener: 'alice' }, T,
+    $: selector => (parts[selector] ||= node()), el: (tag, props) => ({ tag, text: props.text }), dz: node(), renderImportReport() {},
+    setImportBusy: active => { calls.busy.push(active); },
+    refreshProgress: () => { calls.progress += 1; return Promise.resolve(); },
+    toast: (text, kind) => { calls.toasts.push(text); },
+    document: { dispatchEvent: event => { calls.events.push(event.type); } }, CustomEvent: class { constructor(type) { this.type = type; } },
+    window: { ImportExportWorkspace: { clearQueue() {} }, WorkflowImports: { received: report => { calls.list += 1; return received(report); } } } };
+  vm.createContext(context);
+  vm.runInContext(html.slice(from, to), context);
+  return { context, calls, parts };
+}
+const FINISHED = { ticket: 3, taskId: 'task-a', screener: 'alice', files: [{ name: 'a.ris' }], batch: false };
+
+test('the notice that the import is finished comes at once; the review list is read behind it', async () => {
+  let finishList;
+  const p = finishedPage(() => new Promise(resolve => { finishList = resolve; }));     // 大任务的列表要读很久
+  const done = p.context.importFinished({ n_imported: 5, exact_duplicate_excess: 1 }, { ...FINISHED, again: true });
+  await settle();
+  assert.equal(p.calls.list, 1, 'the review list is still asked for');
+  assert.deepEqual(p.calls.toasts, ['上次导入已完成。'], 'the notice does not wait for the list');
+  assert.deepEqual(p.calls.events, ['reviewflow:import-completed'], 'the import page is told at once too');
+  assert.deepEqual(p.calls.busy, [false], 'the progress card is gone');
+  assert.equal(p.parts['#goScreenBtn'].style.display, '', 'the way to the screening page is open');
+  assert.equal(p.calls.progress, 1, 'the progress of the task is read again');
+  finishList({});
+  await done;
+});
+
+test('a review list that cannot be read does not take the notice away and throws nothing; after a task change nothing is shown', async () => {
+  const p = finishedPage(async () => { throw new Error('the list could not be read'); });
+  await p.context.importFinished({ n_imported: 5, exact_duplicate_excess: 1 }, FINISHED);
+  assert.deepEqual(p.calls.toasts, ['导入完成：5 条，精确重复 1 条']);
+  assert.equal(p.calls.list, 1);
+  const q = finishedPage(() => { throw new Error('must not be asked'); });
+  q.context.importVersion = 4;                        // 中途换了任务
+  await q.context.importFinished({}, FINISHED);
+  assert.deepEqual(q.calls.toasts, []);
+  assert.equal(q.calls.list, 0);
+});
+
+test('entering the page asks for the import notices first, before the task list is read', async () => {
+  const from = html.indexOf('async function enterApp() {'), reading = 'try { await loadTasks(); }';
+  const at = html.indexOf(reading, from);
+  assert.ok(from > 0 && at > from, 'enterApp must be in index.html');
+  const calls = [];
+  const node = () => ({ style: {}, textContent: '', title: '', hidden: false, disabled: false, replaceChildren() {} });
+  const context = { AUTH_TOKEN: 'token-1', S: { user: null }, T,
+    api: async url => { calls.push('asked ' + url); return url === '/api/auth/me' ? { username: 'alice' } : { mode: 'server' }; },
+    $: () => node(), clearAuthMessage() {}, el: () => ({}),
+    window: { RFAppModules: { ready: async () => {} }, RFAuthAtlas: { setHidden() {} } },
+    loadTasks: () => { calls.push('task list'); return new Promise(() => {}); },      // 任务列表还在读
+    refreshImportNotices: () => { calls.push('import notices'); return Promise.resolve(); } };
+  vm.createContext(context);
+  vm.runInContext(html.slice(from, at + reading.length) + ' finally {}\n}', context);
+  const entering = context.enterApp();
+  await settle();
+  assert.deepEqual(calls, ['asked /api/auth/me', 'asked /api/runtime', 'import notices', 'task list'],
+    'the import notices are asked for as soon as the page knows it runs on a server');
+  assert.equal(context.runtimeMode, 'server');
+  assert.equal(typeof entering.then, 'function');
 });
 
 /* ---------- 导入历史的页面上显示「服务器重启，这次导入没有做完」 ---------- */

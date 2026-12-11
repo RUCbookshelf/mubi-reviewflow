@@ -7055,7 +7055,9 @@ function importInterrupted(reason) {
   return error;
 }
 /* 导入做完之后的事。同步回来和后台做完走的是同一段：画导入报告、打开批次核验、提示。
-   again：页面重新打开时补看上一次的结果，只提一句「上次导入已完成」。 */
+   again：页面重新打开时补看上一次的结果，只提一句「上次导入已完成」。
+   提示先给：复核列表在这之后接着读（大任务要读几十秒），读得慢、读失败都不耽误提示；
+   列表那一块自己画「正在加载」或者「加载失败」。 */
 async function importFinished(d, {ticket, taskId, screener, files, batch, again = false}) {
   if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
   $('#dzBarI').style.width = '100%';
@@ -7064,17 +7066,17 @@ async function importFinished(d, {ticket, taskId, screener, files, batch, again 
   $('#dzInner').append(T('✓ 已接收 '), el('b', { text: files.map(f => f.name).join('、') }));
   renderImportReport(d);
   window.ImportExportWorkspace?.clearQueue();
-  await window.WorkflowImports?.received(d);
   if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
   document.dispatchEvent(new CustomEvent('reviewflow:import-completed'));
   $('#goScreenBtn').style.display = ''; // Existing active records remain available while additions are staged.
   setImportBusy(false);
-  await refreshProgress();
   toast(again ? T('上次导入已完成。') : d.staged ? T('导入已暂存，等待核验与激活。') : Number(d.title_review_pending || 0) > 0
     ? T('导入已完成；标题候选待人工核验')
     : batch
       ? T('批量导入完成：解析 {0} 条，精确去重 {1} 条，导入 {2} 条', d.total_parsed, d.exact_duplicate_excess, d.imported)
       : T('导入完成：{0} 条，精确重复 {1} 条', d.n_imported, d.exact_duplicate_excess), 'inc');
+  Promise.resolve().then(refreshProgress).catch(() => {});
+  Promise.resolve().then(() => window.WorkflowImports?.received(d)).catch(() => {});
 }
 /* 问一次后台导入的状态。删除任务的那一下（通常不到一秒，有读请求没做完时要等几秒）服务器对
    这个任务的一切请求都回 409：这不是导入出了错，等一等再问——删成了，下一次问到的就是
@@ -11871,6 +11873,8 @@ async function enterApp() {
     decisionBatchSubmit = runtime.decision_batch_submit === true;
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
+  /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
+  if (typeof refreshImportNotices === 'function') refreshImportNotices().catch(() => {});
   const whoName = $('#whoName'); whoName.textContent = T('当前用户：{0}', S.user.username); whoName.title = whoName.textContent;
   $('#authScreen').style.display = 'none';
   window.RFAuthAtlas?.setHidden(true);
@@ -11887,7 +11891,6 @@ async function enterApp() {
   connectEvents();
   await refreshProgress();
   await refreshTeam();
-  if (typeof refreshImportNotices === 'function') refreshImportNotices().catch(() => {});
   // Resolve only known local destinations after authentication and task loading.
   let initialPage = 'home';
   /* F18（修复）：坏深链此前静默落首页——用户分不清「链接失效」与「产品就这样」。
