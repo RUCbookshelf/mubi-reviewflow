@@ -25,7 +25,9 @@ otherwise:
    poll, is handled;
 10. the repair entry refuses an unknown stage as a bad request;
 11. a record edited by hand behind the no-update trigger changes the count at
-    the next poll.
+    the next poll;
+12. the team progress drops archived items that are no longer conflicts, so its
+    count and the page footer's count agree.
 
 Set RF_ARBITRATION_CAPTURE_DIR to write the raw answers of test_00 to files, so
 that two versions of the server can be compared byte for byte.
@@ -1294,7 +1296,6 @@ class ArbitrationListDataTests(unittest.TestCase):
             self.assertEqual(detail["message_key"], "team.repair.invalid_stage", stage)
             self.assertIn("stage", detail["message"], stage)
 
-
     # ------------------------------------------------------------------
     # 15. a record edited by hand behind the protection
     # ------------------------------------------------------------------
@@ -1338,6 +1339,36 @@ class ArbitrationListDataTests(unittest.TestCase):
                          (json.dumps(records, ensure_ascii=False), record_id))
             conn.commit()
         self.assertEqual(counted(), 1)
+
+    # ------------------------------------------------------------------
+    # 16. the team progress and the footer agree on settled conflicts
+    # ------------------------------------------------------------------
+
+    def test_19_team_progress_drops_items_that_are_no_longer_conflicts(self):
+        """A member later votes the same as the first member on an archived item:
+        the item is no longer a conflict and needs no arbitration, so the footer
+        drops it — and the team progress counts it no more."""
+        label, keys = "shrink2", ["V01", "V02", "V03"]
+        self._three_member_team(label, keys, missing=set(keys))
+        self._open(label)
+        for key in keys:
+            self._decide(label, key, "include")
+        self._finish(label)
+        stage = self._progress(label)[OWNER]["arbitration"]["stage1"]
+        self.assertEqual((stage["completed"], stage["not_in_effect"]), (3, 3))
+
+        # B votes the same as A on V02: no longer a conflict, the footer drops it.
+        self._set_modes(label, {"screen": "all", "fulltext": "paused", "coding": "paused"})
+        self._vote(label, B, "V02", a_decides("V02"), reason=f"REASON-{B}-V02")
+        self._set_modes(label, {"screen": "paused", "fulltext": "paused", "coding": "paused"})
+
+        footer = self._open(label).json()["workflow"]["pending"]
+        stage = self._progress(label)[OWNER]["arbitration"]["stage1"]
+        self.assertEqual(sorted(footer), ["V01", "V03"])
+        self.assertEqual((stage["completed"], stage["not_in_effect"]), (3, 2))
+        # The next poll of the same votes: the same count.
+        stage = self._progress(label)[OWNER]["arbitration"]["stage1"]
+        self.assertEqual(stage["not_in_effect"], 2)
 
 
 if __name__ == "__main__":  # pragma: no cover
