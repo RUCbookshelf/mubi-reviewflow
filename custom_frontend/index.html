@@ -5098,6 +5098,9 @@ function createBackground(canvas) {
   ["编辑描述", "Edit description", "Modifier la description", "Изменить описание", "Editar la descripción", "説明を編集", "Editar a descrição", "Beschreibung bearbeiten", "Измени опис", "설명 편집"],
   ["维度的描述：", "Dimension description: ", "Description de la dimension : ", "Описание измерения: ", "Descripción de la dimensión: ", "次元の説明：", "Descrição da dimensão: ", "Beschreibung der Dimension: ", "Опис димензије: ", "차원 설명: "],
   ["已更新维度「{0}」", "Dimension “{0}” updated", "Dimension « {0} » mise à jour", "Измерение «{0}» обновлено", "Dimensión “{0}” actualizada", "次元「{0}」を更新しました", "Dimensão “{0}” atualizada", "Dimension „{0}“ aktualisiert", "Димензија „{0}“ је ажурирана", "‘{0}’ 차원 업데이트됨"],
+  ["撤销分配", "Revoke", "Révoquer", "Отозвать", "Revocar", "取り消す", "Revogar", "Widerrufen", "Опозови", "철회"],
+  ["分配已撤销。", "Assignment revoked.", "Affectation révoquée.", "Назначение отозвано.", "Asignación revocada.", "割り当てを取り消しました。", "Atribuição revogada.", "Zuweisung widerrufen.", "Додела је опозвана.", "할당이 철회되었습니다."],
+  ["撤回后，这批报告会从对方的分配清单中移除；对方已保存的记录不受影响，权限也不变。需要时可以重新分配。", "Once revoked, these reports leave the recipient’s assignment list. Saved work and access rights are unchanged, and you can assign them again later.", "Une fois retirée, cette série de rapports quitte la liste de la personne assignée. Son travail enregistré et ses droits d’accès ne changent pas ; vous pourrez l’assigner de nouveau.", "После отзыва эти отчёты исчезнут из списка назначений получателя. Сохранённая работа и права доступа не изменятся; назначение можно создать заново.", "Tras revocar, estos informes saldrán de la lista de asignaciones de la persona. Su trabajo guardado y sus permisos no cambian; podrá asignarlos de nuevo.", "取り消すと、この一連の報告は相手の割り当て一覧から外れます。保存済みの作業や権限は変わりません。必要になったら再度割り当てできます。", "Após revogar, estes relatórios saem da lista de atribuições da pessoa. O trabalho salvo e as permissões não mudam; é possível atribuir novamente.", "Nach dem Widerruf verschwinden diese Berichte aus der Zuweisungsliste der Person. Gespeicherte Arbeit und Berechtigungen bleiben unverändert; sie kann neu zugewiesen werden.", "По опозиву ови извештаји излазе са списка додела. Сачувани рад и права приступа остају непромењени; додела се може поново направити.", "철회하면 이 보고들이 상대방의 할당 목록에서 사라집니다. 저장한 작업과 권한은 그대로이며, 나중에 다시 할당할 수 있습니다."],
 ];
   rows.push(...APP_ROWS, ...PRISMA_ROWS);
   const dictionary = new Map(rows.map(row => [row[0], row]));
@@ -5365,7 +5368,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261211-entries1"></script>
+<script src="./arabic_locale.js?v=20261211-entries2-ar"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261211-settled-rule-loosening"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -12038,7 +12041,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261207-figure-options">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261211-progress-counts-only"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=localized"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261211-entries1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261121-216"></script>
