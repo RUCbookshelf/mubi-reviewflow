@@ -138,3 +138,11 @@ RECORD_CONFLICTS_SETTING = _switch("RECORD_CONFLICTS_SETTING")
 #: （since），和现在相等就不再回决定行，只回总数和版本号（custom_backend.main）。关掉：
 #: 回话没有 version，带了 since 也照旧回整份。
 DECISIONS_VERSION = _switch("DECISIONS_VERSION")
+#: 合并仲裁页要用的三样后端数据：合并表的行里标出裁决已经生效的行（server-merge
+#: 与上传合并的回答里，已生效的行多 finalized 和 finalized_decision 两个键）；
+#: 两份决策包一模一样被拒时回答带 error_code / message_key / params（coscreen.
+#: screening_arbitration、custom_backend.main、custom_backend.arbitration_session_api）；
+#: 「够不够裁决的前提」的只读检查接口（GET …/screening-arbitrations/readiness）。
+#: 关掉：行里没有这两个键，一模一样的拒绝还是只有 detail 一句话，检查接口回
+#: 「不可用」（404）。
+ARBITRATION_MERGE_PAGE_DATA = _switch("ARBITRATION_MERGE_PAGE_DATA")

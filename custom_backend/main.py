@@ -7225,11 +7225,17 @@ async def _read_name_frame(upload: UploadFile, *, matrix: bool = False) -> tuple
     return stem_of(name), frame
 
 
-def _multi_merge_payload(merged: pd.DataFrame) -> dict:
+def _multi_merge_payload(merged: pd.DataFrame, finalized: dict | None = None) -> dict:
     """多人合并表 -> /api/merge/decisions 的响应体。
 
     CSV 上传与服务器端「全员决策」加载必须返回完全同形的 JSON（前端零改
     渲染），因此两条路径共用本函数。
+
+    ``finalized``：本阶段已生效的裁决（会话里「已生效」标记读的同一份数据）。
+    开关 ``ARBITRATION_MERGE_PAGE_DATA`` 打开且带了这份数据时，已生效的行多
+    ``finalized``（真）和 ``finalized_decision``（include/exclude）两个键；
+    没生效的行 ``finalized`` 为假、没有结论键。开关关着或不带：行和从前完全
+    一样。
     """
     summary = summarize_multi(merged)
     names = [column[len("decision_"):] for column in merged.columns
@@ -7248,6 +7254,13 @@ def _multi_merge_payload(merged: pd.DataFrame) -> dict:
         }
         for (a, b), res in pair_results.items()
     ]
+    rows = _frame_rows(merged, limit=len(merged))
+    if finalized and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+        for row in rows:
+            sealed = finalized.get(str(row.get("zotero_key")))
+            row["finalized"] = sealed is not None
+            if sealed is not None:
+                row["finalized_decision"] = str(sealed.get("decision") or "")
     return {
         "summary": {
             "n_total": summary.n_total,
@@ -7264,16 +7277,36 @@ def _multi_merge_payload(merged: pd.DataFrame) -> dict:
         "pairwise_kappa": pairs,
         "exclusion_reasons": reasons,
         # ponytail: send the full preview; persist/page server-side if very large reviews outgrow JSON responses.
-        "merged": _frame_rows(merged, limit=len(merged)),
+        "merged": rows,
         "n_rows_returned": len(merged),
     }
 
 
+def _merge_finalized_rows(store, stage: str) -> dict | None:
+    """合并表的行要标「已生效」时的那份数据；开关关着回 None（不加任何键）。
+
+    与逐条裁决会话里「已生效」标记读的是同一份数据（同一个函数），两处对
+    同一批条目给出同一批键。
+    """
+    if not runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+        return None
+    from custom_backend.arbitration_session_api import _sealed_items_ro
+    return _sealed_items_ro(store, stage)
+
+
 @app.post("/api/merge/decisions")
 async def merge_decisions_ep(
-    files: list[UploadFile] = File(...), user: dict = Depends(require_user)
+    files: list[UploadFile] = File(...),
+    task_id: str | None = None,
+    stage: Literal["stage1", "stage2"] = "stage1",
+    user: dict = Depends(require_user),
 ) -> dict:
-    """上传 2~9 位筛选员的决策 CSV -> 合并 + 一致率 + 两两 kappa + Light's kappa。"""
+    """上传 2~9 位筛选员的决策 CSV -> 合并 + 一致率 + 两两 kappa + Light's kappa。
+
+    请求带 ``task_id``（合并仲裁页的上传在任务里发生时）且开关打开时，已生效
+    的行带 ``finalized`` / ``finalized_decision``（见 ``_multi_merge_payload``）；
+    不带 ``task_id`` 的老调用回答和从前一样。
+    """
     if not (2 <= len(files) <= 9):
         raise _bad("请同时上传 2~9 份决策 CSV 文件。")
     named: dict[str, pd.DataFrame] = {}
@@ -7286,7 +7319,10 @@ async def merge_decisions_ep(
     try:
         from coscreen.screening_arbitration import merge_decision_packages
         merged = merge_decision_packages(named)
-        return _multi_merge_payload(merged)
+        finalized = None
+        if task_id:
+            finalized = _merge_finalized_rows(_arbitration_read_store(task_id, user), stage)
+        return _multi_merge_payload(merged, finalized)
     except ValueError as exc:
         raise _bad(str(exc)) from exc
 
@@ -7570,7 +7606,7 @@ def server_merge_screening_arbitration(
     """
     if not _server_mode():
         raise _bad("团队协作仅在服务器模式下开放。", 404)
-    _arbitration_read_store(task_id, user)  # 视图读取闸门（R-1：owner 保留）
+    store = _arbitration_read_store(task_id, user)  # 视图读取闸门（R-1：owner 保留）
     _arbitration_double_blind_guard(task_id, user)
     info = _task_or_404(task_id)
     from coscreen.screening_arbitration import (
@@ -7580,7 +7616,7 @@ def server_merge_screening_arbitration(
     try:
         named = load_screener_decision_packages(info.db_files, stage=stage)
         merged = merge_decision_packages(named)
-        return _multi_merge_payload(merged)
+        return _multi_merge_payload(merged, _merge_finalized_rows(store, stage))
     except ScreenerLibraryUnavailableError as exc:
         # 成员库被持锁/暂时不可读：503 重试语义，绝不返回缺员合并表。
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
