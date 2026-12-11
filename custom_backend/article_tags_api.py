@@ -57,9 +57,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from fastapi import Body, Depends, HTTPException
+
 from coscreen import runtime_switches
 
-__all__ = ["prepare_article_tag_storage"]
+__all__ = ["prepare_article_tag_storage", "register_article_tag_routes"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
 MAX_GROUPS = 20
@@ -176,3 +178,433 @@ def _definitions_on(conn: sqlite3.Connection) -> list[dict]:
             for row in conn.execute(
                 "SELECT group_id,name,selection,export_name,position,active "
                 "FROM article_tag_groups ORDER BY position,rowid")]
+
+
+def register_article_tag_routes(
+    app: Any,
+    require_user: Callable[..., dict],
+    task_or_404: Callable[[str], Any],
+    workflow_runtime: Any = None,
+) -> None:
+    """在 ``app`` 上注册文献标签的接口（``main.py`` 注册区一行调用）。
+
+    ``workflow_runtime`` 不传时从 ``app.state.review_workflow`` 取（和评价接口一样）。
+    """
+    from coscreen import review_workflow as store
+
+    #: 错误码 → 状态码（没列的一律 400）。重名是 409，和来源名、常用理由重名时一样。
+    status_of = {"article_tags_disabled": 404, "article_tags_not_found": 404,
+                 "article_tags_group_name_taken": 409, "article_tags_tag_name_taken": 409,
+                 "article_tags_export_name_taken": 409, "article_tags_unavailable": 503}
+
+    def _error(code: str, message_key: str, *, params: dict | None = None,
+               status: int | None = None, message: str | None = None) -> HTTPException:
+        detail: dict[str, Any] = {"error_code": code, "message_key": message_key,
+                                  "params": params or {}}
+        if message is not None:
+            detail["message"] = message
+        return HTTPException(status or status_of.get(code, 400), detail)
+
+    def _require_on() -> None:
+        if not runtime_switches.ARTICLE_TAGS:
+            raise _error("article_tags_disabled", "article_tags.disabled",
+                         message="文献标签这个功能现在没有开启。")
+
+    def _runtime():
+        runtime = workflow_runtime if workflow_runtime is not None else getattr(
+            app.state, "review_workflow", None)
+        if runtime is None:
+            raise _error("article_tags_unavailable", "article_tags.unavailable",
+                         status=503, message="文献标签暂时不可用，请稍后重试。")
+        return runtime
+
+    def _read_context(task_id: str, user: dict):
+        """只读上下文：核对了这个人能不能打开这个任务，不建库、不迁移。"""
+        info = task_or_404(task_id)
+        return _runtime().readonly_context(info.task_id, user)
+
+    def _storage_error(exc: Exception) -> HTTPException:
+        error = _error("article_tags_unavailable", "article_tags.unavailable", status=503,
+                       message="文献标签暂时不可用，请稍后重试。")
+        return _chained(error, exc)
+
+    def _conflict(exc: Exception) -> HTTPException:
+        error = _error("article_tags_conflict", "article_tags.conflict", status=409,
+                       message="已经有一个同名的标签组或标签，请换一个名字。")
+        return _chained(error, exc)
+
+    def _chained(error: HTTPException, exc: Exception) -> HTTPException:
+        """保留原因链：日志里看得到是哪条数据库错误。"""
+        error.__cause__ = exc
+        return error
+
+    def _read_definitions(path: Path) -> list[dict]:
+        if not Path(path).is_file():
+            return []
+        with closing(store.connect(path, read_only=True)) as conn:
+            return _definitions_on(conn)
+
+    @contextmanager
+    def _manage(task_id: str, user: dict):
+        """建组、改组、停用的门：和「存为常用理由」同一道（任务属主本人）。"""
+        runtime = _runtime()
+        with runtime.write_guard(task_id, user, "screen") as ctx:
+            if ctx.info.degraded:
+                raise HTTPException(409, {"code": "task_read_only",
+                                          "workflow_settings": runtime.settings(ctx)})
+            prepare_article_tag_storage(ctx.owner_db)
+            yield ctx
+
+    # -- 标识、名字的检查 -------------------------------------------------------
+    def _id_list(raw: Any, field: str) -> list[str]:
+        if raw is None:
+            return []
+        if (not isinstance(raw, list) or len(raw) > MAX_CHANGES
+                or any(not isinstance(item, str) or not item or len(item) > MAX_ID_CHARS
+                       for item in raw)):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": field})
+        ordered: list[str] = []
+        for item in raw:
+            if item not in ordered:
+                ordered.append(item)
+        return ordered
+
+    def _body_dict(body: Any) -> dict:
+        if not isinstance(body, dict):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+        return body
+
+    def _only(body: dict, allowed: tuple[str, ...]) -> None:
+        if set(body) - set(allowed):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+
+    def _selection(raw: Any, current: str | None) -> str:
+        value = current if raw is None else raw
+        if value not in SELECTIONS:
+            raise _error("article_tags_selection_invalid", "article_tags.selection_invalid",
+                         message="建组时请选择多选或单选。")
+        return value
+
+    def _flag(raw: Any) -> bool | None:
+        if raw is None:
+            return None
+        if not isinstance(raw, bool):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": "active"})
+        return raw
+
+    def _group_name_invalid() -> HTTPException:
+        return _error("article_tags_group_name_invalid", "article_tags.group_name_invalid",
+                      params={"max_chars": MAX_NAME_CHARS},
+                      message=f"标签组的名字不能为空，也不能超过 {MAX_NAME_CHARS} 个字符。")
+
+    def _tag_name_invalid() -> HTTPException:
+        return _error("article_tags_tag_name_invalid", "article_tags.tag_name_invalid",
+                      params={"max_chars": MAX_NAME_CHARS},
+                      message=f"标签的名字不能为空，也不能超过 {MAX_NAME_CHARS} 个字符。")
+
+    def _tag_limit() -> HTTPException:
+        return _error("article_tags_tag_limit", "article_tags.tag_limit",
+                      params={"max_tags": MAX_TAGS_PER_GROUP},
+                      message=f"一个标签组最多放 {MAX_TAGS_PER_GROUP} 个标签。")
+
+    def _export_name_invalid() -> HTTPException:
+        return _error("article_tags_export_name_invalid", "article_tags.export_name_invalid",
+                      params={"max_chars": MAX_EXPORT_NAME_CHARS},
+                      message="导出名不能为空，不能带空白、引号和分隔符，"
+                              f"也不能超过 {MAX_EXPORT_NAME_CHARS} 个字符。")
+
+    # -- 定义表上的读写 ---------------------------------------------------------
+    def _group(conn: sqlite3.Connection, group_id: str) -> dict:
+        found = next((group for group in _definitions_on(conn)
+                      if group["group_id"] == group_id), None)
+        if found is None:
+            raise _error("article_tags_not_found", "article_tags.not_found", status=404,
+                         message="没有找到这个标签组。")
+        return found
+
+    def _tag(conn: sqlite3.Connection, tag_id: str) -> dict:
+        for group in _definitions_on(conn):
+            for tag in group["tags"]:
+                if tag["tag_id"] == tag_id:
+                    return {"group_id": group["group_id"], "group_name": group["name"],
+                            "selection": group["selection"], "group_active": group["active"],
+                            **tag}
+        raise _error("article_tags_not_found", "article_tags.not_found", status=404,
+                     message="没有找到这个标签。")
+
+    def _group_name_taken(conn: sqlite3.Connection, normalized: str, exclude: str) -> bool:
+        row = conn.execute(
+            "SELECT group_id FROM article_tag_groups WHERE normalized_name=?",
+            (normalized,)).fetchone()
+        return row is not None and row[0] != exclude
+
+    def _export_name_taken(conn: sqlite3.Connection, normalized: str, exclude: str) -> bool:
+        row = conn.execute(
+            "SELECT group_id FROM article_tag_groups WHERE normalized_export_name=?",
+            (normalized,)).fetchone()
+        return row is not None and row[0] != exclude
+
+    def _tag_name_taken(conn: sqlite3.Connection, group_id: str, normalized: str,
+                        exclude: str) -> bool:
+        row = conn.execute(
+            "SELECT tag_id FROM article_tags WHERE group_id=? AND normalized_name=?",
+            (group_id, normalized)).fetchone()
+        return row is not None and row[0] != exclude
+
+    def _reorder(ids: list[str], existing: list[str]) -> None:
+        """排序请求必须是现有条目的一个排列（每个正好一次）。"""
+        if sorted(ids) != sorted(existing):
+            raise _error("article_tags_reorder_invalid", "article_tags.reorder_invalid",
+                         message="排序要包含全部条目，每个正好一次。")
+
+    def _new_tag_names(raw: Any) -> list[tuple[str, str]]:
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                         params={"field": "tags"})
+        if len(raw) > MAX_TAGS_PER_GROUP:
+            raise _tag_limit()
+        names: list[tuple[str, str]] = []
+        for item in raw:
+            name = _clean_name(item)
+            if name is None:
+                raise _tag_name_invalid()
+            normalized = store.normalized(name)
+            if any(seen == normalized for _, seen in names):
+                raise _error("article_tags_tag_name_taken", "article_tags.tag_name_taken",
+                             message="这个组里已经有一个同名的标签。",
+                             params={"name": name})
+            names.append((name, normalized))
+        return names
+
+    # =========================================================================
+    # 定义：读
+    # =========================================================================
+    @app.get("/api/tasks/{task_id}/article-tags/definitions")
+    def article_tag_definitions(task_id: str, include_inactive: bool = True,
+                                user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        ctx = _read_context(task_id, user)
+        try:
+            groups = _read_definitions(ctx.owner_db)
+        except (sqlite3.Error, OSError) as exc:
+            raise _storage_error(exc)
+        if not include_inactive:
+            groups = [dict(group, tags=[tag for tag in group["tags"] if tag["active"]])
+                      for group in groups if group["active"]]
+        return {"available": True, "task_id": ctx.info.task_id,
+                "can_manage": ctx.can_manage, "groups": groups}
+
+    # =========================================================================
+    # 定义：标签组的增、改、排序、停用
+    # =========================================================================
+    @app.post("/api/tasks/{task_id}/article-tags/groups", status_code=201)
+    def article_tag_create_group(task_id: str, body: Any = Body(...),
+                                 user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("name", "selection", "export_name", "tags"))
+        name = _clean_name(body.get("name"))
+        if name is None:
+            raise _group_name_invalid()
+        selection = _selection(body.get("selection"), "multiple")
+        export_name = _clean_export_name(body.get("export_name"), name)
+        if export_name is None:
+            raise _export_name_invalid()
+        tag_names = _new_tag_names(body.get("tags"))
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    count = int(conn.execute(
+                        "SELECT COUNT(*) FROM article_tag_groups").fetchone()[0])
+                    if count >= MAX_GROUPS:
+                        raise _error("article_tags_group_limit", "article_tags.group_limit",
+                                     params={"max_groups": MAX_GROUPS},
+                                     message=f"一个任务最多建 {MAX_GROUPS} 个标签组。")
+                    normalized, normalized_export = (store.normalized(name),
+                                                     store.normalized(export_name))
+                    if _group_name_taken(conn, normalized, ""):
+                        raise _error("article_tags_group_name_taken",
+                                     "article_tags.group_name_taken",
+                                     message="已经有一个同名的标签组。", params={"name": name})
+                    if _export_name_taken(conn, normalized_export, ""):
+                        raise _error("article_tags_export_name_taken",
+                                     "article_tags.export_name_taken", params={"name": export_name},
+                                     message="已经有一个标签组用了这个导出名。")
+                    now, group_id = _now(), uuid.uuid4().hex
+                    conn.execute(
+                        "INSERT INTO article_tag_groups VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (group_id, name, normalized, selection, export_name,
+                         normalized_export, count, 1, now, now))
+                    conn.executemany(
+                        "INSERT INTO article_tags VALUES(?,?,?,?,?,?,?,?)",
+                        [(uuid.uuid4().hex, group_id, tag_name, tag_normalized, position,
+                          1, now, now)
+                         for position, (tag_name, tag_normalized) in enumerate(tag_names)])
+                    return {"group": _group(conn, group_id)}
+            except sqlite3.IntegrityError as exc:
+                raise _conflict(exc)
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+
+    @app.post("/api/tasks/{task_id}/article-tags/groups/reorder")
+    def article_tag_reorder_groups(task_id: str, body: Any = Body(...),
+                                   user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("group_ids",))
+        group_ids = _id_list(body.get("group_ids"), "group_ids")
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    existing = [row[0] for row in conn.execute(
+                        "SELECT group_id FROM article_tag_groups ORDER BY position,rowid")]
+                    _reorder(group_ids, existing)
+                    now = _now()
+                    conn.executemany(
+                        "UPDATE article_tag_groups SET position=?,updated_at=? WHERE group_id=?",
+                        [(position, now, group_id) for position, group_id in enumerate(group_ids)])
+                    return {"groups": [_group(conn, group_id) for group_id in group_ids]}
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+
+    @app.patch("/api/tasks/{task_id}/article-tags/groups/{group_id}")
+    def article_tag_update_group(task_id: str, group_id: str, body: Any = Body(...),
+                                 user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("name", "selection", "export_name", "active"))
+        if not body:
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+        name = None if body.get("name") is None else _clean_name(body["name"])
+        if "name" in body and name is None:
+            raise _group_name_invalid()
+        selection = None if body.get("selection") is None else _selection(body["selection"], None)
+        export_name = (None if body.get("export_name") is None
+                       else _clean_export_name(body["export_name"], ""))
+        if "export_name" in body and export_name is None:
+            raise _export_name_invalid()
+        active = _flag(body.get("active"))
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    current = _group(conn, group_id)
+                    new_name = current["name"] if name is None else name
+                    new_export = current["export_name"] if export_name is None else export_name
+                    normalized, normalized_export = (store.normalized(new_name),
+                                                     store.normalized(new_export))
+                    if _group_name_taken(conn, normalized, group_id):
+                        raise _error("article_tags_group_name_taken",
+                                     "article_tags.group_name_taken",
+                                     message="已经有一个同名的标签组。", params={"name": new_name})
+                    if _export_name_taken(conn, normalized_export, group_id):
+                        raise _error("article_tags_export_name_taken",
+                                     "article_tags.export_name_taken",
+                                     params={"name": new_export},
+                                     message="已经有一个标签组用了这个导出名。")
+                    conn.execute(
+                        "UPDATE article_tag_groups SET name=?,normalized_name=?,selection=?,"
+                        "export_name=?,normalized_export_name=?,active=?,updated_at=? "
+                        "WHERE group_id=?",
+                        (new_name, normalized,
+                         current["selection"] if selection is None else selection,
+                         new_export, normalized_export,
+                         current["active"] if active is None else int(active), _now(), group_id))
+                    return {"group": _group(conn, group_id)}
+            except sqlite3.IntegrityError as exc:
+                raise _conflict(exc)
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+
+    # =========================================================================
+    # 定义：组里的标签增、改、排序、停用
+    # =========================================================================
+    @app.post("/api/tasks/{task_id}/article-tags/groups/{group_id}/tags/reorder")
+    def article_tag_reorder_tags(task_id: str, group_id: str, body: Any = Body(...),
+                                 user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("tag_ids",))
+        tag_ids = _id_list(body.get("tag_ids"), "tag_ids")
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    _group(conn, group_id)
+                    existing = [row[0] for row in conn.execute(
+                        "SELECT tag_id FROM article_tags WHERE group_id=? ORDER BY position,rowid",
+                        (group_id,))]
+                    _reorder(tag_ids, existing)
+                    now = _now()
+                    conn.executemany(
+                        "UPDATE article_tags SET position=?,updated_at=? WHERE tag_id=?",
+                        [(position, now, tag_id) for position, tag_id in enumerate(tag_ids)])
+                    return {"group": _group(conn, group_id)}
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+
+    @app.post("/api/tasks/{task_id}/article-tags/groups/{group_id}/tags", status_code=201)
+    def article_tag_create_tag(task_id: str, group_id: str, body: Any = Body(...),
+                               user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("name",))
+        name = _clean_name(body.get("name"))
+        if name is None:
+            raise _tag_name_invalid()
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    group = _group(conn, group_id)
+                    if len(group["tags"]) >= MAX_TAGS_PER_GROUP:
+                        raise _tag_limit()
+                    normalized = store.normalized(name)
+                    if _tag_name_taken(conn, group_id, normalized, ""):
+                        raise _error("article_tags_tag_name_taken", "article_tags.tag_name_taken",
+                                     params={"name": name},
+                                     message="这个组里已经有一个同名的标签。")
+                    tag_id, now = uuid.uuid4().hex, _now()
+                    conn.execute(
+                        "INSERT INTO article_tags VALUES(?,?,?,?,?,?,?,?)",
+                        (tag_id, group_id, name, normalized, len(group["tags"]), 1, now, now))
+                    return {"group_id": group_id, "tag": _tag(conn, tag_id)}
+            except sqlite3.IntegrityError as exc:
+                raise _conflict(exc)
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
+
+    @app.patch("/api/tasks/{task_id}/article-tags/tags/{tag_id}")
+    def article_tag_update_tag(task_id: str, tag_id: str, body: Any = Body(...),
+                               user: dict = Depends(require_user)) -> dict:
+        _require_on()
+        body = _body_dict(body)
+        _only(body, ("name", "active"))
+        if not body:
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+        name = None if body.get("name") is None else _clean_name(body["name"])
+        if "name" in body and name is None:
+            raise _tag_name_invalid()
+        active = _flag(body.get("active"))
+        with _manage(task_id, user) as ctx:
+            try:
+                with closing(store.connect(ctx.owner_db)) as conn, conn:
+                    current = _tag(conn, tag_id)
+                    new_name = current["name"] if name is None else name
+                    normalized = store.normalized(new_name)
+                    if _tag_name_taken(conn, current["group_id"], normalized, tag_id):
+                        raise _error("article_tags_tag_name_taken", "article_tags.tag_name_taken",
+                                     params={"name": new_name},
+                                     message="这个组里已经有一个同名的标签。")
+                    conn.execute(
+                        "UPDATE article_tags SET name=?,normalized_name=?,active=?,updated_at=? "
+                        "WHERE tag_id=?",
+                        (new_name, normalized,
+                         int(current["active"]) if active is None else int(active),
+                         _now(), tag_id))
+                    return {"tag": _tag(conn, tag_id)}
+            except sqlite3.IntegrityError as exc:
+                raise _conflict(exc)
+            except (sqlite3.Error, OSError) as exc:
+                raise _storage_error(exc)
