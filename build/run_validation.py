@@ -111,6 +111,7 @@ NODE_TEST_FILES = (
     "build/tests/frontend_settled_rule.test.cjs",
     "build/tests/frontend_library_reregister.test.cjs",
     "build/tests/switch_then_save.test.cjs",
+    "build/tests/page_scripts_compile.test.cjs",
 )
 
 PY_VALIDATORS = (
