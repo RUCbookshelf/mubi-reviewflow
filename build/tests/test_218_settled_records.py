@@ -780,8 +780,9 @@ class SettledRecordsTests(unittest.TestCase):
         workflow = finished.json()["workflow"]
         self.assertEqual(workflow["pending"], {key: "upstream_pending"})
         self.assertEqual(workflow["sealed"], [])
-        self.assertEqual([seal["kind"] for seal in self._collab_seals_of(task_id)],
-                         ["unanimous"])
+        # 没有为这次裁决写公章：哪个库里都没有「已裁决」的完成记录。
+        self.assertEqual([seal for seal in self.seals_everywhere(task_id)
+                          if seal["kind"] == "adjudicated"], [])
         self.assertEqual(self.vote(self.c, task_id, key, decision="include").status_code, 200)   # c 补筛初筛，意见一致
         # 初筛定下来了：再打开裁决页，归档过的裁决补签生效。
         self.paused_settings(task_id, "paused")
@@ -790,8 +791,9 @@ class SettledRecordsTests(unittest.TestCase):
         finally:
             self.paused_settings(task_id, "all")
         self.assertEqual(reopened["workflow"]["sealed"], [key])
-        self.assertEqual(sorted(seal["kind"] for seal in self._collab_seals_of(task_id)),
-                         ["adjudicated", "unanimous"])
+        self.assertEqual([(seal["library"], seal["key"]) for seal in self.seals_everywhere(task_id)
+                          if seal["kind"] == "adjudicated"],
+                         [("collaboration.db", key)])
 
     @needs_two_voters
     @mock.patch.object(runtime_switches, "SETTLED_RULE_SETTING", False)
