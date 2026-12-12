@@ -13,7 +13,7 @@
 | 性能钉：遍历段 <2s（真实形态 + 稠密语料），全量在真实形态 <2s、稠密语料设回归上限 | ``PerformanceNails`` |
 | 精确并列由 base_order 稳定打破（裁决 B' 确定性加固） | ``TopicOrderUnitNails`` |
 | 未配模型可选 cluster 且不报错 | ``ClusterHttpNails`` |
-| 初筛/首页（/al/rank）、复筛（/stage2/queue、/work-queue/fulltext）接入 | ``ClusterHttpNails`` |
+| 初筛/首页（/al/rank）、复筛（/work-queue/fulltext）接入 | ``ClusterHttpNails`` |
 
 每条钉子都断言**修复后的行为**（撤掉 2.1.5 W6 的改动即红）：
 - 撤掉 ``_AL_STRATEGIES`` 的 cluster 值 → PUT 设置 422、`/al/rank` 仍走模型分支；
@@ -521,7 +521,6 @@ class ClusterHttpNails(unittest.TestCase):
         self.assertIs(payload["available"], True)
         self.assertEqual(payload["order"], [])
         self.assertIsInstance(payload["stop_suggestion"], dict)
-        self.assertEqual(self._api("/stage2/queue").json(), {"queue": [], "total": 0})
 
     def test_cluster_rank_excludes_decided_and_is_deterministic(self):
         self._new_task("w6-candidates")
@@ -538,24 +537,6 @@ class ClusterHttpNails(unittest.TestCase):
         self.assertEqual(
             sorted(item["zotero_key"] for item in first["order"]),
             ["K1", "K4", "K5"], "已决条目不得回到待筛队列")
-
-    # ---- 复筛队列（/stage2/queue）----
-    def test_stage2_queue_cluster_reorders_but_freezes_decided(self):
-        self._new_task("w6-stage2-queue")
-        topics = ["rct", "qual", "ml"] * 3
-        self._seed([_article(f"S{i}", topic) for i, topic in enumerate(topics)],
-                   decisions={f"S{i}": "include" for i in range(9)},
-                   stage2={"S1": "include", "S7": "exclude"})
-        baseline = [item["zotero_key"] for item in self._api("/stage2/queue").json()["queue"]]
-        self._use_cluster()
-        payload = self._api("/stage2/queue").json()
-        keys = [item["zotero_key"] for item in payload["queue"]]
-        self.assertEqual(payload["total"], len(keys))
-        self.assertEqual(sorted(keys), sorted(baseline))
-        # 已决条目冻结在导入序原位
-        for key in ("S1", "S7"):
-            self.assertEqual(keys.index(key), baseline.index(key), keys)
-        self.assertNotEqual(keys, baseline, "cluster 未生效：复筛队列仍是导入序")
 
     # ---- 初筛/首页（/al/rank）与复筛工作队列（/work-queue/fulltext）----
     def test_work_queue_fulltext_clusters_while_screen_keeps_import_order(self):

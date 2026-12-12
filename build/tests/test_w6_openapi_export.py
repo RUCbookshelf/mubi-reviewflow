@@ -120,7 +120,6 @@ EXPECTED_STABLE_CORE = frozenset({
     "POST /api/tasks/{task_id}/decisions",
     "GET /api/tasks/{task_id}/stage2/decisions",
     "POST /api/tasks/{task_id}/stage2/decisions",
-    "GET /api/tasks/{task_id}/stage2/queue",
     "GET /api/tasks/{task_id}/fulltext/{zotero_key}",
     "POST /api/tasks/{task_id}/fulltext/{zotero_key}/upload",
     "GET /api/tasks/{task_id}/highlights/{zotero_key}",

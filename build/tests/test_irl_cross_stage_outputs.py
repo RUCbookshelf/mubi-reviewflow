@@ -766,11 +766,7 @@ class L02L04L07EffectConflictTests(Helpers):
         self.assertGreaterEqual(len(versions), 2)
         old = [item for item in versions if item["estimate"] == -0.10]
         self.assertTrue(old, "旧版本（-0.10）必须仍在版本历史里")
-        export = self.client.get(
-            base + f"/analysis/runs/1/export", headers=self.headers,
-            params={"format": "csv"})
-        # 运行 1 未必存在：只要求「历史可读」这一条由版本接口保证
-        self.assertIn(export.status_code, (200, 404))
+        # 单条运行的读取和导出两个接口已撤，「历史可读」由上面直接读库证明。
 
         # 独立与共享样本按实际证据梳理：两项研究各挂一份报告 → 无共享样本告警
         summary = self.client.get(base + "/analysis/summary",

@@ -33,6 +33,11 @@ REMOVED_ROUTES = frozenset({
     "GET /api/tasks/{task_id}/analysis/effects/designs",
     "GET /api/prisma/form",
     "POST /api/tasks/{task_id}/living-review/import-update",
+    # Saved analysis runs, the stage 2 queue and the settled rule
+    "GET /api/tasks/{task_id}/analysis/runs/{run_id}",
+    "GET /api/tasks/{task_id}/analysis/runs/{run_id}/export",
+    "GET /api/tasks/{task_id}/stage2/queue",
+    "GET /api/tasks/{task_id}/collaboration/settled-rule",
     # Team repair
     "POST /api/tasks/{task_id}/collaboration/repair/force-remove",
     "POST /api/tasks/{task_id}/collaboration/repair/seal-conflict",
@@ -50,6 +55,10 @@ NEIGHBOR_ROUTES = frozenset({
     "GET /api/tasks/{task_id}/report-evidence",
     "GET /api/tasks/{task_id}/report-evidence/export",
     "GET /api/tasks/{task_id}/living-review/history",
+    "GET /api/tasks/{task_id}/analysis/runs",
+    "GET /api/tasks/{task_id}/analysis/runs/{run_id}/reproduction",
+    "POST /api/tasks/{task_id}/stage2/decisions",
+    "PUT /api/tasks/{task_id}/collaboration/settled-rule",
     "POST /api/tasks/{task_id}/collaboration/repair",
     "POST /api/tasks/{task_id}/collaboration/repair/source-reregister",
 })

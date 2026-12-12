@@ -617,9 +617,11 @@ class GuardHttpTests(_ServerModeClassEnv, UserMixin, unittest.TestCase):
         run_id = valid.json()["run_id"]
         commit(preview("S2", "Cohort B", version=1, independence="partially_overlapping"))
         self.assertEqual(run().json()["detail"]["code"], "same_report_cross_study")
-        saved = self.client.get(base + f"/analysis/runs/{run_id}", headers=headers)
-        self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(saved.json()["review_status"], "requires_review")
+        # 单条读取接口撤掉后，复核状态直接从筛选员库读回。
+        from coscreen.analysis_storage import _run_review_status
+        with closing(sqlite3.connect(str(db))) as conn:
+            saved_status = _run_review_status(conn, run_id)
+        self.assertEqual(saved_status["review_status"], "requires_review")
 
     def test_missing_reason_flags_required_and_selection_gaps(self):
         """不传理由 → required 标记 + 快照 selection_gaps 含该 id；不阻止运行。"""

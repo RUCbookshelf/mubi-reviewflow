@@ -135,9 +135,6 @@ class NotRetrievedPendingTests(unittest.TestCase):
                           entry["decision"], entry["decision_counted"]))
         self.assertTrue(queue["can_edit_retrieval"])
         self.assertEqual("Synthetic report N13", entry["title"])
-        legacy = self._get(base + "/stage2/queue")
-        self.assertEqual(list(keys[:12]), [item["zotero_key"] for item in legacy["queue"]])
-        self.assertEqual((12, 1), (legacy["total"], legacy["not_retrieved"]))
 
     def test_save_receipts_count_the_same_way(self):
         keys = tuple(f"R{index}" for index in range(1, 4))
@@ -328,7 +325,6 @@ class NotRetrievedPendingTests(unittest.TestCase):
         self.assertNotIn("not_retrieved", self._stage2(base))
         self.assertNotIn("not_retrieved", self._get(base + "/work-queue/fulltext"))
         self.assertNotIn("not_counted", self._get(base + "/stage2/decisions"))
-        self.assertNotIn("not_retrieved", self._get(base + "/stage2/queue"))
 
 
 if __name__ == "__main__":

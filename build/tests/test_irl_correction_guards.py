@@ -467,8 +467,11 @@ class CountSemanticsTests(Helpers, unittest.TestCase):
         self.assertEqual(preview["counts"]["analysis_runs"], 2, preview["counts"])
         self.assertEqual(receipt["counts"]["analysis_runs"], 2, receipt["counts"])
         self.assertEqual(receipt["review_marking"]["marked"], {Path(self.owner_db(task)).name: 2}, receipt)
+        # 单条读取接口撤掉后，复核状态直接从属主库读回。
+        from coscreen.analysis_storage import _run_review_status
         for run_id in runs:
-            status = self.client.get(base + f"/analysis/runs/{run_id}", headers=self.headers).json()
+            with closing(sqlite3.connect(str(self.owner_db(task)))) as conn:
+                status = _run_review_status(conn, run_id)
             self.assertEqual(status["review_status"], "requires_review", status)
 
 

@@ -124,24 +124,6 @@ class JointReproductionTests(Base):
         run_id = self._create_run(base)
         self.assertTrue(run_id)
 
-    def test_saved_run_read_does_not_initialize_absent_or_legacy_library(self):
-        _, base, db = self.new_task('uninitialized-run-read')
-        missing = db.parent / 'synthetic-missing.db'
-        with mock.patch.object(main_mod, '_screener_db', return_value=missing):
-            response = self.client.get(base + '/analysis/runs/missing', headers=self.headers)
-        self.assertEqual(response.status_code, 404, response.text)
-        self.assertEqual(response.json()['detail']['error_code'], 'analysis_run_not_found')
-        self.assertFalse(missing.exists())
-        legacy = db.parent / 'synthetic-legacy.db'
-        with sqlite3.connect(str(legacy)) as conn:
-            conn.execute('CREATE TABLE legacy_marker(value TEXT)')
-        with mock.patch.object(main_mod, '_screener_db', return_value=legacy):
-            response = self.client.get(base + '/analysis/runs/missing', headers=self.headers)
-        self.assertEqual(response.status_code, 404, response.text)
-        with sqlite3.connect(str(legacy)) as conn:
-            self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),
-                             [('legacy_marker',)])
-
     def _replay(self, base: str, run_id: str | None):
         params = dict(SPEC)
         if run_id is not None:
@@ -276,8 +258,11 @@ class JointReproductionTests(Base):
         self._confirm_relation(base)
         # 关系登记本身不改运行；报告状态命令命中 R1 的依赖 → 标 requires_review。
         self._touch_run(base)
-        run_record = self.client.get(f"{base}/analysis/runs/{run_id}",
-                                     headers=self.headers).json()
+        # 单条读取接口撤掉后，运行记录直接从筛选员库读回（含复核字段）。
+        from coscreen.analysis_storage import _run_review_status, load_analysis_run
+        with closing(sqlite3.connect(str(db))) as conn:
+            run_record = load_analysis_run(conn, run_id)
+            run_record.update(_run_review_status(conn, run_id))
         self.assertEqual("requires_review", run_record["review_status"])
 
         # 现算：结构化 409，guidance 可读（任务 1 侧守卫）。
@@ -354,8 +339,10 @@ class JointReproductionTests(Base):
         run_id = self._create_run(base)
         self._confirm_relation(base)
         self._touch_run(base, "joint-mark-" + name)
-        record = self.client.get(f"{base}/analysis/runs/{run_id}",
-                                 headers=self.headers).json()
+        from coscreen.analysis_storage import _run_review_status, load_analysis_run
+        with closing(sqlite3.connect(str(db))) as conn:
+            record = load_analysis_run(conn, run_id)
+            record.update(_run_review_status(conn, run_id))
         self.assertEqual("requires_review", record["review_status"], record)
         return task_id, base, db, run_id, record
 
@@ -449,8 +436,9 @@ class JointReproductionTests(Base):
         """保存端排除 selection_gaps/issues（D1-67②）→ 复算端必须同口径。"""
         task_id, base, db = self._task_with_effects("joint-digest")
         run_id = self._create_run(base)
-        record = self.client.get(f"{base}/analysis/runs/{run_id}",
-                                 headers=self.headers).json()
+        from coscreen.analysis_storage import load_analysis_run
+        with closing(sqlite3.connect(str(db))) as conn:
+            record = load_analysis_run(conn, run_id)
         snapshot = record["input_snapshot"]
         # 保存端（任务 1）确实带了这两个提示性键且确实排除了它们。
         self.assertIn("selection_gaps", snapshot)

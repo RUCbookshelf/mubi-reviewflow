@@ -740,8 +740,11 @@ class ReproductionApiTests(unittest.TestCase):
         task = self._new_task(self.owner, "irl2-replay")
         self._seed(task, self.owner)
         run_id = self._create_run(task, self.owner)
-        stored = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
-                                 headers=self.owner["headers"]).json()
+        # 单条读取接口撤掉后，保存值直接从筛选员库读回。
+        from coscreen.analysis_storage import load_analysis_run
+        from coscreen import review_workflow as workflow
+        with closing(workflow.connect(self._screener_path(task), read_only=True)) as conn:
+            stored = load_analysis_run(conn, run_id)
         replay = self.client.get(f"/api/tasks/{task}/analysis/synthesis",
                                  params={**SPEC, "run_id": run_id},
                                  headers=self.owner["headers"])
@@ -813,8 +816,11 @@ class ReproductionApiTests(unittest.TestCase):
         task = self._new_task(self.owner, "irl2-report-frozen")
         self._seed(task, self.owner)
         run_id = self._create_run(task, self.owner)
-        saved = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
-                                headers=self.owner["headers"]).json()["result"]
+        # 单条读取接口撤掉后，保存值直接从筛选员库读回。
+        from coscreen.analysis_storage import load_analysis_run
+        from coscreen import review_workflow as workflow
+        with closing(workflow.connect(self._screener_path(task), read_only=True)) as conn:
+            saved = load_analysis_run(conn, run_id)["result"]
         params = {**SPEC, "format": "tex", "run_id": run_id}
         frozen = self.client.get(f"/api/tasks/{task}/analysis/report",
                                  params=params, headers=self.owner["headers"])
@@ -860,8 +866,11 @@ class ReproductionApiTests(unittest.TestCase):
         task = self._new_task(self.owner, "irl2-handoff-frozen")
         self._seed(task, self.owner)
         run_id = self._create_run(task, self.owner)
-        saved = self.client.get(f"/api/tasks/{task}/analysis/runs/{run_id}",
-                                headers=self.owner["headers"]).json()["result"]
+        # 单条读取接口撤掉后，保存值直接从筛选员库读回。
+        from coscreen.analysis_storage import load_analysis_run
+        from coscreen import review_workflow as workflow
+        with closing(workflow.connect(self._screener_path(task), read_only=True)) as conn:
+            saved = load_analysis_run(conn, run_id)["result"]
         preview_before = self._preview(task, run_id, self.owner)
         bundle_before = self._bundle(task, run_id, self.owner)
         self.assertEqual(200, preview_before.status_code, preview_before.text)

@@ -614,11 +614,13 @@ class L07RetrievalMarkingTests(UserMixin, unittest.TestCase):
                 (run_id,)).fetchone()
         self.assertEqual(status, ("requires_review",),
                          "从 retrieved 改走且运行依赖 → 必须标 requires_review")
-        # 旧运行仍可读（不可变）。
-        loaded = self.client.get(base + f"/analysis/runs/{run_id}",
-                                 headers=self.headers)
-        self.assertEqual(loaded.status_code, 200, loaded.text)
-        self.assertEqual(loaded.json()["review_status"], "requires_review")
+        # 旧运行不可变：标记行仍在，读回不随后续操作漂移（单条读取接口已撤，
+        # 这里直接查库取证）。
+        with closing(sqlite3.connect(db)) as conn:
+            run_row = conn.execute(
+                "SELECT status FROM analysis_run_review_status WHERE run_id=?",
+                (run_id,)).fetchone()
+        self.assertEqual(run_row, ("requires_review",))
 
 
 # ---------------------------------------------------------------------------
@@ -940,18 +942,6 @@ class TeamReviewMarkingTests(unittest.TestCase):
                             "有库不可检查时回执须标 review_required")
             self.assertTrue(receipt["counts"].get("analysis_runs_incomplete"),
                             "跨库合计不完整必须如实标出")
-            latencies = []
-            for _ in range(2):
-                started = time.monotonic()
-                locked_read = self.client.get(
-                    f"/api/tasks/{self.task_id}/analysis/runs/member-run",
-                    headers=self._auth('b3b2member'))
-                latencies.append(time.monotonic() - started)
-                self.assertIn(locked_read.status_code, (200, 503), locked_read.text)
-                if locked_read.status_code == 200:
-                    self.assertEqual(locked_read.json()['review_status'], 'unknown')
-            self.assertLess(max(latencies), 3.0, latencies)
-            print('locked GET seconds:', ', '.join(f'{value:.3f}' for value in latencies))
             # R1 的 marked 为空，但 B3b-2 保留的跨库命中合计仍要计入
             # counts.analysis_runs（不得只数属主库 → 报 0）。
             self.assertGreaterEqual(receipt["counts"].get("analysis_runs", 0), 1,
@@ -959,13 +949,6 @@ class TeamReviewMarkingTests(unittest.TestCase):
         finally:
             holder.rollback()
             holder.close()
-        # Ordinary member reads recover the durable pending invalidation.
-        recovered = self.client.get(
-            f"/api/tasks/{self.task_id}/analysis/runs/member-run",
-            headers=self._auth('b3b2member'))
-        self.assertEqual(recovered.status_code, 200, recovered.text)
-        self.assertEqual(recovered.json()['review_status'], 'requires_review')
-        self.assertFalse(recovered.json().get('review_status_unknown', False))
         replay = self._commit(body, 'marking-locked')
         self.assertEqual(replay.status_code, 200, replay.text)
         self.assertEqual(replay.json()['review_marking'], receipt['review_marking'])
@@ -974,10 +957,6 @@ class TeamReviewMarkingTests(unittest.TestCase):
             headers={**self._auth('b3b2member'), 'Idempotency-Key': 'member-confirm'},
             json={'verdict': 'still_valid'})
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
-        reloaded = self.client.get(
-            f"/api/tasks/{self.task_id}/analysis/runs/member-run",
-            headers=self._auth('b3b2member'))
-        self.assertEqual(reloaded.json()['review_status'], 'current')
         # 解锁后再提交一次同一命令（幂等）→ 成员库运行被补标。
         preview = self._preview(self._command())
         body = preview.json()

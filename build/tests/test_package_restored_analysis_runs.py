@@ -188,10 +188,19 @@ class RestoredAnalysisRunTests(unittest.TestCase):
         return response.json()["task_id"]
 
     def _assert_usable(self, task_id: str, run_id: str) -> None:
-        stored = self.client.get(f"/api/tasks/{task_id}/analysis/runs/{run_id}",
-                                 headers=self.headers)
-        self.assertEqual(200, stored.status_code, stored.text)
-        self.assertEqual(task_id, stored.json()["specification"]["project_id"])
+        # 单条读取接口撤掉后：保存运行直接从恢复任务的筛选员库读回。
+        info = self.tasks_mod.find_task(task_id, self.backend_main.DATA_DIR)
+        stored = None
+        for db_path in info.db_files:
+            try:
+                with closing(sqlite3.connect(str(db_path))) as conn:
+                    stored = analysis_storage.load_analysis_run(conn, run_id)
+            except sqlite3.OperationalError:
+                stored = None
+            if stored is not None:
+                break
+        self.assertIsNotNone(stored, run_id)
+        self.assertEqual(task_id, stored["specification"]["project_id"])
         preview = self.client.get(
             f"/api/tasks/{task_id}/analysis/runs/{run_id}/reproduction",
             params={"language": "r"}, headers=self.headers)
@@ -206,7 +215,7 @@ class RestoredAnalysisRunTests(unittest.TestCase):
         replay = self.client.get(f"/api/tasks/{task_id}/analysis/synthesis",
                                  params={**SPEC, "run_id": run_id}, headers=self.headers)
         self.assertEqual(200, replay.status_code, replay.text)
-        self.assertEqual(stored.json()["result"]["pooled_analysis"],
+        self.assertEqual(stored["result"]["pooled_analysis"],
                          replay.json()["pooled_analysis"])
         report = self.client.get(f"/api/tasks/{task_id}/analysis/report",
                                  params={**SPEC, "format": "docx", "run_id": run_id},

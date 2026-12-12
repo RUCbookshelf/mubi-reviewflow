@@ -11,7 +11,7 @@
 - 换档马上生效：改严了，不够数的文献回到没投过票的人的待筛里；改松了，原来不算数的
   记录重新算数，还把该有的记录补写一遍；
 - 裁决记录三档都算数；换回松的档以后，旧的「意见一致」记录不和它构成「记录打架」；
-- 接口：参与者都能读，只有负责人能改，非法值 400，改完广播给全体参与者、留回执；
+- 接口：只有负责人能改（当前档位随团队进度响应带出），非法值 400，改完广播给全体参与者、留回执；
 - 桌面模式没有这一项，行为和上一步一样；开关关掉时所有任务都是默认那一档；
 - 不够数的旧记录：要写新记录（裁决生效、补写、最后一票）而被它挡住时自动作废，旧记录
   全文和谁、什么时候、因为哪一张、按哪一档都留在那笔操作的回执里；两份都够数但矛盾的
@@ -82,9 +82,12 @@ class SettledRuleTests(records.SettledRecordsTests):
 
     # -- 这一项自己的工具 -----------------------------------------------------
     def rule_view(self, task_id, who=None):
-        response = self.call(who or self.owner, "GET", RULE_PATH.format(task_id=task_id))
-        self.assertEqual(response.status_code, 200, response.text[:300])
-        return response.json()
+        """当前档位视图：读接口撤掉后，面板从团队进度响应里拿这个值；
+        测试直接按任务元数据取证（同一来源 lifecycle.settled_rule_of）。"""
+        info = tasks_mod.find_task(task_id, DATA_DIR)
+        return {"settled_rule": lifecycle.settled_rule_of(info),
+                "default_settled_rule": lifecycle.DEFAULT_SETTLED_RULE,
+                "settled_rule_options": list(lifecycle.SETTLED_RULES)}
 
     def set_rule(self, task_id, rule, who=None):
         return self.call(who or self.owner, "PUT", RULE_PATH.format(task_id=task_id),
@@ -380,17 +383,15 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.assertTrue(audit[0]["recorded_at"])
 
     @NEEDS_SETTING
-    def test_everyone_can_read_it_but_only_the_owner_can_change_it(self):
+    def test_only_the_owner_can_change_it_and_participants_see_the_new_rule(self):
         task_id = self.team_of_two("who-may-change")
-        self.assertEqual(self.rule_view(task_id, self.b), DEFAULT_VIEW)
+        self.assertEqual(self.rule_view(task_id), DEFAULT_VIEW)
         refused = self.set_rule(task_id, ANY_SCREENER, who=self.b)
         self.assertEqual(refused.status_code, 403, refused.text[:300])
         self.assertEqual(self.rule_view(task_id)["settled_rule"], TWO_IN_AGREEMENT)
-        outsider = self.call(self.outsider, "GET", RULE_PATH.format(task_id=task_id))
-        self.assertEqual(outsider.status_code, 403, outsider.text[:300])
         self.assertEqual(self.set_rule(task_id, ANY_SCREENER, who=self.outsider).status_code, 403)
         self.assertEqual(self.change_rule(task_id, ANY_SCREENER)["settled_rule"], ANY_SCREENER)
-        self.assertEqual(self.rule_view(task_id, self.b)["settled_rule"], ANY_SCREENER)
+        self.assertEqual(self.rule_view(task_id)["settled_rule"], ANY_SCREENER)
 
     @NEEDS_SETTING
     def test_a_value_that_is_not_one_of_the_three_is_refused(self):
@@ -409,18 +410,12 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.assertIsNone(tasks_mod.find_task(task_id, DATA_DIR).settled_rule)
 
     @NEEDS_SETTING
-    def test_a_task_that_is_not_a_team_task_answers_the_way_the_other_collaboration_endpoints_do(self):
+    def test_a_personal_task_takes_the_owners_rule_change_like_team_tasks_do(self):
         task_id = self.new_task("personal")                  # 只有负责人自己的任务
         view = self.rule_view(task_id)
         self.assertEqual(view, DEFAULT_VIEW)
-        roles = self.call(self.owner, "GET",
-                          f"/api/tasks/{task_id}/collaboration/business-role")
-        self.assertEqual(roles.status_code, 200, roles.text[:300])
-        self.assertEqual(
-            self.call(self.outsider, "GET", RULE_PATH.format(task_id=task_id)).status_code,
-            self.call(self.outsider, "GET",
-                      f"/api/tasks/{task_id}/collaboration/business-role").status_code)
         self.assertEqual(self.change_rule(task_id, ANY_SCREENER)["settled_rule"], ANY_SCREENER)
+        self.assertEqual(self.rule_view(task_id)["settled_rule"], ANY_SCREENER)
 
     @NEEDS_SETTING
     def test_on_the_desktop_the_setting_is_absent_and_behaviour_is_as_before(self):
@@ -428,8 +423,6 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.change_rule(task_id, ANY_SCREENER)
         keys = self.first_keys(task_id, 2)
         with self._mode("desktop"):
-            hidden = self.call(self.owner, "GET", RULE_PATH.format(task_id=task_id))
-            self.assertEqual(hidden.status_code, 404, hidden.text[:300])
             self.assertEqual(self.set_rule(task_id, ADJUDICATED_ONLY).status_code, 404)
             info = tasks_mod.find_task(task_id, DATA_DIR)
             self.assertEqual(records.lifecycle.settled_rule_of(info), TWO_IN_AGREEMENT)
@@ -445,8 +438,6 @@ class SettledRuleTests(records.SettledRecordsTests):
         task_id = self.lone_team("setting-off")
         keys = self.first_keys(task_id, 2)
         with mock.patch.object(runtime_switches, "SETTLED_RULE_SETTING", False):
-            self.assertEqual(
-                self.call(self.owner, "GET", RULE_PATH.format(task_id=task_id)).status_code, 404)
             self.assertEqual(self.set_rule(task_id, ANY_SCREENER).status_code, 404)
             progress = self.call(self.owner, "GET", f"/api/tasks/{task_id}/team-progress")
             self.assertEqual(progress.status_code, 200, progress.text[:300])

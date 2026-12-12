@@ -8,7 +8,7 @@ main.py 两端点 + 导出端点 = 结构化 ``storage_unavailable``；
 ``coding_result`` = 该模块既有「属主库不可读」503 字符串信封）：
 
   - ``GET /progress`` 的 stage1 / stage2 / coding 三段（总览页两处调用）；
-  - ``GET /stage2/queue``（旧端点，仍是活接口）；
+  - ``GET /work-queue/fulltext`` 的复筛队列排除口径（页面在用的队列入口）；
   - ``coding_result`` 单人分支的进度回显（团队写窗按键口径不在本任务）；
   - ``team-progress`` 的三段（成员视角与属主视角按同一份属主库归档键）；
   - 编码导出四入口（matrix / long / notes-md / counts）与 HTTP
@@ -252,13 +252,13 @@ class Helpers:
 
 
 # ---------------------------------------------------------------------------
-# D1-72：单人 /progress 三段 + /stage2/queue + 编码导出 + restore 回逆
+# D1-72：单人 /progress 三段 + 复筛队列排除 + 编码导出 + restore 回逆
 # ---------------------------------------------------------------------------
 class SoloActiveViewTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
     """两篇报告 A（初筛纳入+复筛纳入+编码值+备注）、B（未筛）：
 
     归档 B → stage1 total/remaining 各减一；归档 A → 三段全零、
-    /stage2/queue 空、三路导出与 counts 不含 A；restore 后逐项回到原值。
+    复筛队列空、三路导出与 counts 不含 A；restore 后逐项回到原值。
     """
 
     def test_progress_and_exports_follow_archive_then_restore(self):
@@ -291,7 +291,7 @@ class SoloActiveViewTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
         self.assertEqual(p["stage2"]["total"], 1, p["stage2"])
         self.assertEqual(p["coding"]["total"], 1, p["coding"])
         self.assertEqual([i["zotero_key"]
-                          for i in self.client.get(base + "/stage2/queue",
+                          for i in self.client.get(base + "/work-queue/fulltext",
                                                    headers=self.headers).json()["queue"]],
                          [key_a])
 
@@ -330,8 +330,9 @@ class SoloActiveViewTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
         self.assertEqual(p["coding"]["coded"], 0, p["coding"])
         self.assertEqual(p["coding"]["remaining"], 0, p["coding"])
         self.assertEqual(p["coding"]["per_dimension"], {"1": 0}, p["coding"])
-        stage2q = self.client.get(base + "/stage2/queue", headers=self.headers).json()
-        self.assertEqual(stage2q, {"queue": [], "total": 0}, stage2q)
+        stage2q = self.client.get(base + "/work-queue/fulltext",
+                                  headers=self.headers).json()
+        self.assertEqual(stage2q["queue"], [], stage2q)
 
         # 导出不含 A：matrix（HTTP + 库级）、long、notes-md、counts
         matrix_resp = self.client.get(base + "/export/matrix", headers=self.headers)
@@ -360,7 +361,7 @@ class SoloActiveViewTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
         self.assertEqual(p["stage2"]["total"], 1, p["stage2"])
         self.assertEqual(p["coding"]["total"], 1, p["coding"])
         self.assertEqual([i["zotero_key"]
-                          for i in self.client.get(base + "/stage2/queue",
+                          for i in self.client.get(base + "/work-queue/fulltext",
                                                    headers=self.headers).json()["queue"]],
                          [key_a])
         matrix = export_mod.coding_matrix_table(str(db))
@@ -386,7 +387,7 @@ class SoloFaultInjectionTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
         key = self.article_keys(task)[0]
         self.decide(base, key, "include", "screen")
         _break_archive_table(self.owner_db(task))
-        for path in ("/progress", "/stage2/queue", "/export/matrix"):
+        for path in ("/progress", "/export/matrix"):
             resp = self.client.get(base + path, headers=self.headers)
             self.assertEqual(resp.status_code, 503, (path, resp.text[:300]))
             self.assertNotIn("T1F-F", resp.text, path)
@@ -732,7 +733,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         return body.json()
 
     def _stage2_queue(self, name):
-        body = self.client.get(f"{self.base}/stage2/queue",
+        body = self.client.get(f"{self.base}/work-queue/fulltext",
                                headers=self._auth(name))
         self.assertEqual(body.status_code, 200, body.text)
         return body.json()
@@ -781,7 +782,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         # 归档前：属主 stage1 total=2/screened=1、成员 stage1 total=2（双盲：成员
         # 库无决定）。团队任务的进度按工作队列资格计数：初筛尚未由全队定论
         # （成员未投），复筛与编码工作域为空——两段对属主和成员都是 0，与
-        # work-queue 同口径（旧 /stage2/queue 端点仍是成员库口径，保留原断言）。
+        # work-queue 同口径。
         for name in (owner, member):
             p = self._progress(name)
             self.assertEqual(p["stage1"]["total"], 2, (name, p["stage1"]))
@@ -789,7 +790,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
                              (name, p["stage1"]))
             self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
             self.assertEqual(p["coding"]["total"], 0, (name, p["coding"]))
-        self.assertEqual(self._stage2_queue(member), {"queue": [], "total": 0})
+        self.assertEqual(self._stage2_queue(member)["queue"], [])
         owner_q = self._stage2_queue(owner)
         self.assertEqual([i["zotero_key"] for i in owner_q["queue"]], ["T1F-A"],
                          owner_q)
@@ -823,7 +824,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
             self.assertEqual(p["stage1"]["screened"], 0, (name, p["stage1"]))
             self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
             self.assertEqual(p["coding"]["total"], 0, (name, p["coding"]))
-        self.assertEqual(self._stage2_queue(owner), {"queue": [], "total": 0})
+        self.assertEqual(self._stage2_queue(owner)["queue"], [])
         rows = rows_by_user(self._team_progress(owner))
         for name in (owner, member):
             self.assertEqual(rows[name]["stage1"]["total"], 0, rows)
@@ -856,7 +857,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         # 属主/成员各端点 503 storage_unavailable，响应体不含归档键
         _break_archive_table(self.user_db[owner])
         for name in (owner, member):
-            for path in ("/progress", "/stage2/queue"):
+            for path in ("/progress",):
                 resp = self.client.get(self.base + path, headers=self._auth(name))
                 self.assertEqual(resp.status_code, 503, (name, path, resp.text[:200]))
                 self.assertNotIn("T1F-A", resp.text, (name, path))

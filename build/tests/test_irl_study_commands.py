@@ -195,10 +195,9 @@ class MigrationTests(UserMixin, unittest.TestCase):
     def test_read_paths_tolerate_missing_tables(self):
         """缺表时读路径不 500：旧库（仅分析域 schema）run 读取给 current。"""
         task_id, base, db = self.new_task("mig-missing")
-        # 只有分析域 schema、无 17 表：直接读 run 列表/单 run 不应 500。
-        response = self.client.get(base + "/analysis/runs/nonexistent-run",
-                                   headers=self.headers)
-        self.assertEqual(response.status_code, 404, response.text)
+        # 只有分析域 schema、无 17 表：直接读 run 列表不应 500。
+        response = self.client.get(base + "/analysis/runs", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
         # report-evidence?catalogue=true 也不应因缺 12/17 表 500。
         cat = self.client.get(base + "/report-evidence?catalogue=true",
                               headers=self.headers)
@@ -576,9 +575,16 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertTrue(any(issue["code"] == "selection_collision"
                             for issue in body["issues"]), body["issues"])
 
+    def _saved(self, db_path, run_id):
+        """单条读取接口撤掉后：保存运行（含复核字段）直接从库读回。"""
+        from coscreen.analysis_storage import _run_review_status, load_analysis_run
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            run = load_analysis_run(conn, run_id)
+            run.update(_run_review_status(conn, run_id))
+        return run
+
     def test_l07_requires_review_then_confirm_then_recompute(self):
-        before = self.client.get(f"{self.base}/analysis/runs/{self.run_id}",
-                                  headers=self.headers).json()
+        before = self._saved(self.db, self.run_id)
         self.assertEqual(before["review_status"], "current")
         # merge S2 -> S1：R3/S2 的运行受影响（显式 review_required 处置，避免选层撞）。
         effect_id = self._effect_id("S2")
@@ -592,13 +598,11 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertEqual(preview["counts"]["analysis_runs"], 1)
         # 依赖不改写（历史事实，D1-47）。
         self.assertEqual({row[1] for row in self._deps()}, {"R1", "R3"})
-        after = self.client.get(f"{self.base}/analysis/runs/{self.run_id}",
-                                headers=self.headers)
-        self.assertEqual(after.status_code, 200, after.text)
-        self.assertEqual(after.json()["review_status"], "requires_review")
-        self.assertTrue(after.json()["review_reason"])
+        after = self._saved(self.db, self.run_id)
+        self.assertEqual(after["review_status"], "requires_review")
+        self.assertTrue(after["review_reason"])
         # 旧运行内容不变（除附加的复核字段）。
-        self.assertEqual(after.json()["result"], before["result"])
+        self.assertEqual(after["result"], before["result"])
         # 确认端点：回到 current。
         confirm = self.client.post(
             f"{self.base}/review-corrections/runs/{self.run_id}/review",
@@ -607,8 +611,7 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertEqual(confirm.status_code, 200, confirm.text)
         self.assertEqual(confirm.json()["review_status"], "current")
         self.assertEqual(confirm.json()["note"], "人工确认（未附说明）")
-        cleared = self.client.get(f"{self.base}/analysis/runs/{self.run_id}",
-                                  headers=self.headers).json()
+        cleared = self._saved(self.db, self.run_id)
         self.assertEqual(cleared["review_status"], "current")
         # 重算（新运行）为 current，旧运行仍不变。
         again = self.client.post(self.base + "/analysis/runs", headers=self.headers,
@@ -618,8 +621,7 @@ class RunReviewTests(UserMixin, unittest.TestCase):
         self.assertEqual(again.status_code, 200, again.text)
         new_id = again.json()["run_id"]
         self.assertNotEqual(new_id, self.run_id)
-        new_run = self.client.get(f"{self.base}/analysis/runs/{new_id}",
-                                   headers=self.headers).json()
+        new_run = self._saved(self.db, new_id)
         self.assertEqual(new_run["review_status"], "current")
 
     def test_l07_archived_report_add_rejected(self):
@@ -1485,11 +1487,6 @@ class MemberRunReviewGateTests(unittest.TestCase):
             headers={**self._auth(name), "Idempotency-Key": key},
             json={"verdict": "still_valid"})
 
-    def _run(self, name, run_id):
-        return self.client.get(
-            f"/api/tasks/{self.task_id}/analysis/runs/{run_id}",
-            headers=self._auth(name))
-
     def _status_row(self, path, run_id):
         with closing(sqlite3.connect(str(path))) as conn:
             return conn.execute(
@@ -1515,9 +1512,8 @@ class MemberRunReviewGateTests(unittest.TestCase):
         self.assertEqual(receipt["review_status"], "current", receipt)
         self.assertEqual(receipt["cleared_by"], str(self.users["rrg-mem"]["user_id"]))
         self.assertTrue(receipt["cleared_at"], receipt)
-        current = self._run("rrg-mem", "rrg-mem-run")
-        self.assertEqual(current.status_code, 200, current.text)
-        self.assertEqual(current.json()["review_status"], "current")
+        current = self._saved(self._member_db(), "rrg-mem-run")
+        self.assertEqual(current["review_status"], "current")
         self.assertEqual(self._owner_ops_count(), before_ops,
                          "成员路径不得往属主库写审计行")
 

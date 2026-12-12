@@ -113,7 +113,6 @@ from coscreen.fulltext import (
     save_pdf,
     save_stage2,
     stage2_progress_without,
-    stage2_queue,
 )
 from coscreen.parsers import ParseError, parse_file
 from coscreen.stats import (
@@ -4852,13 +4851,6 @@ def _settled_rule_view(task_id: str, user: dict) -> dict:
             "settled_rule_options": list(team_lifecycle.SETTLED_RULES)}
 
 
-@app.get(_SETTLED_RULE_PATH)
-def collaboration_settled_rule(task_id: str,
-                               user: dict = Depends(require_user)) -> dict:
-    """「新成员来了，哪些文献算已经定下来」的当前档位（服务器模式；参与者都能读）。"""
-    return _settled_rule_view(task_id, user)
-
-
 @app.put(_SETTLED_RULE_PATH)
 def collaboration_set_settled_rule(task_id: str, body: SettledRuleIn,
                                    x_request_id: str | None = Header(default=None, max_length=128),
@@ -6390,51 +6382,6 @@ def save_stage2_decision_batch(task_id: str, body: DecisionBatchIn, screener: st
     """Save up to 50 decisions of the full-text screening in one request; each one takes the path
     of POST /stage2/decisions, and one rejected item does not stop the others."""
     return _decision_batch(task_id, body, screener, user, stage="fulltext")
-
-
-@app.get("/api/tasks/{task_id}/stage2/queue")
-def stage2_queue_ep(task_id: str, screener: str | None = None,
-                    user: dict = Depends(require_user)) -> dict:
-    """复筛队列（mode=own：本人初筛纳入，双盲）。
-
-    2.1.5 W6：该筛选员的排序策略为 ``cluster`` 时按近邻聚类重排**顺序**
-    （载荷形状不变）；已做复筛决定的条目冻结在原位置，只重排未决段。
-    """
-    info = _task_or_404(task_id)
-    screener_name = screener or user["username"]
-    db = _screener_db(info, screener_name)
-    keys = stage2_queue(db, mode="own")
-    # IRL-1 T1-F/D1-72：旧复筛队列端点同口径——已归档报告移出队列（total 同步
-    # 缩小）；归档键读失败由辅助抛 503 storage_unavailable。
-    _archived = _archived_report_keys_for_view(info, db, user)
-    if _archived:
-        keys = [k for k in keys if k not in _archived]
-    # 全文记为未获取的报告不在可判队列里（total 同步缩小）；篇数另行给出。
-    _unacquired = [k for k in keys if k in _not_retrieved_report_keys_for_view(info, db, user)]
-    keys = [k for k in keys if k not in set(_unacquired)]
-    by_key = {a.zotero_key: a for a in db_mod.list_articles(db, include_duplicates=True)}
-    settings = _load_al_settings(info, screener_name)
-    if settings["strategy"] == _CLUSTER_STRATEGY and len(keys) > 1:
-        decided = {
-            r["zotero_key"] for r in list_stage2_decisions(db)
-            if r["decision"] in ("include", "exclude")
-        }
-        keys = _topic_cluster_order(
-            list(by_key.values()), decided, settings["seed"], keys)
-    items = [
-        {
-            "zotero_key": k,
-            "title": by_key[k].title,
-            "journal": by_key[k].journal,
-            "year": by_key[k].year,
-            "authors": by_key[k].authors,
-        }
-        for k in keys if k in by_key
-    ]
-    payload = {"queue": items, "total": len(items)}
-    if _unacquired:
-        payload["not_retrieved"] = len(_unacquired)
-    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -8662,47 +8609,6 @@ def analysis_create_multilevel_run(task_id: str, body: dict,
         raise HTTPException(400, {"error_code": "multilevel_invalid_spec",
                                   "message_key": "analysis.multilevel_invalid", "params": {},
                                   "details": str(exc), "message": str(exc)}) from exc
-
-
-@app.get("/api/tasks/{task_id}/analysis/runs/{run_id}",
-         responses={404: {"description": "Saved run not found."},
-                    503: {"description": "Saved run storage is unavailable."}})
-def analysis_get_run(task_id: str, run_id: str,
-                     user: dict = Depends(require_user)) -> dict:
-    from contextlib import closing
-    from coscreen.analysis_storage import load_analysis_run
-    from coscreen import review_workflow
-    db = _screener_db(_task_or_404(task_id), user["username"], ensure=False)
-    result = None
-    if db.is_file():
-        try:
-            with closing(review_workflow.connect(db, read_only=True)) as conn:
-                conn.execute('PRAGMA busy_timeout=100')
-                if review_workflow.has_table(conn, 'analysis_runs'):
-                    result = load_analysis_run(conn, run_id)
-        except sqlite3.Error as exc:
-            raise HTTPException(503, {'error_code': 'analysis_run_unavailable',
-                                      'message': 'Analysis run is unavailable'}) from exc
-    if result is None:
-        raise HTTPException(404, {"error_code": "analysis_run_not_found",
-                                  "message_key": "analysis.run_not_found", "params": {},
-                                  "details": None, "message": "analysis run not found"})
-    from custom_backend.analysis_review_guard import apply_review_uncertainty
-    return apply_review_uncertainty(app, task_id, user, db, result)
-
-
-@app.get("/api/tasks/{task_id}/analysis/runs/{run_id}/export")
-def analysis_export_run(task_id: str, run_id: str,
-                        format: Literal["csv", "tex", "docx", "pptx"],
-                        user: dict = Depends(require_user)) -> Response:
-    from custom_backend.analysis_audit_report import audit_response
-    run = analysis_get_run(task_id, run_id, user)
-    title = ({"fixed_gls_with_supplied_total_covariance": "Saved dependent GLS run",
-              "three_level_random_intercept_meta_regression": "Saved multilevel REML run"}
-             .get(run["specification"].get("model_scope"), "Saved synthesis run"))
-    if run["specification"].get("analysis_type") == "rob_v2_exclusion_sensitivity":
-        title = "Saved RoB exclusion sensitivity run"
-    return audit_response(run, format, title, filename=f"reviewflow_run_{run_id}")
 
 
 @app.put("/api/tasks/{task_id}/analysis/effects/{result_id}/design")
