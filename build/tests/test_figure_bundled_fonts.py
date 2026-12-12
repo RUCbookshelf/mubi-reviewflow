@@ -405,11 +405,13 @@ class ShippedFontRenderingTests(unittest.TestCase):
         strip = crop(drawn, 400 - full / 2 + head + run_width / 2, run_width)
         reference = crop(alone, 200, run_width)
         self.assertLessEqual(differing((strip, reference)), 60)
-        # The control: the same line in the Chinese font alone.
-        chinese_only = line(MIXED, width=800, x=400).replace(b'font-family="', b'font-family="ReviewFlowCJK, ')
-        control = svg_render.svg_to_png(chinese_only, 3200)
-        _control_text, control_fonts = pdf_facts(figure_exports._svg_to_pdf(chinese_only.decode("utf-8")))
-        self.assertFalse([name for name in control_fonts if "NotoSansKR" in name])
+        # The control: the same line in the Chinese font alone. The Korean run is not
+        # split off, so its characters are asked of the font that lacks them.
+        chinese_only = line(MIXED, width=800, x=400)
+        with mock.patch.object(svg_render, "split_hangul", lambda svg, _family, _faces: svg):
+            control = svg_render.svg_to_png(chinese_only, 3200)
+            _control_text, control_fonts = pdf_facts(figure_exports._svg_to_pdf(chinese_only.decode("utf-8")))
+        self.assertFalse([name for name in control_fonts if "NotoSansKR" in name], control_fonts)
         self.assertGreater(differing((crop(control, 400, 300), crop(drawn, 400, 300))), 400)
 
     def test_a_mixed_line_reads_as_one_line_at_its_anchor(self):
