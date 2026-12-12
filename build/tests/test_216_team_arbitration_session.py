@@ -358,8 +358,13 @@ class TeamArbitrationSessionTests(unittest.TestCase):
             self.assertEqual(self._error_code(again),
                              "arbitration_item_finalized")
             reopened = self._open_ok()
-        self.assertEqual([item["zotero_key"] for item in reopened["items"]],
-                         [], "生效条目不再出现在队列里")
+        # The page session keeps the items this arbitrator decided, each marked finalized;
+        # an item that another arbitrator brought into effect is left out of the queue.
+        self.assertEqual(sorted(item["zotero_key"] for item in reopened["items"]),
+                         sorted((KEY_A, KEY_B, KEY_C, KEY_D)))
+        for item in reopened["items"]:
+            self.assertEqual(item["status"], "decided", item)
+            self.assertIs(item["finalized"], True, item)
 
     # ------------------------------------------------------------------
     # 2. 票面变化：finish 拒绝且零落盘；重新裁决后照常生效（stage2）
