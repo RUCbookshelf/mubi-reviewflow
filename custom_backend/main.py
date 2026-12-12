@@ -6051,28 +6051,40 @@ def _save_solo_decision(db, body, saver, *, stage, info, user, criterion, reques
 #: 决定列表的版本号：票版本账本里两张决定表合用的计数牌现在的数（字面量语句）。
 _ADVANCES_OF_LEDGER = "SELECT advances FROM team_vote_revision_meta WHERE singleton=1"
 
+#: 文献目录的修订号：workflow_state 单行上的计数牌，articles 表每被改一次（更正、
+#: 重新导入刷新、标重复、不经程序直接改库）触发器就加一。决定行上的标题是回话时
+#: 从 articles 现读的，所以「没变」要看它（字面量语句）。
+_CATALOG_REVISION_OF_STATE = "SELECT catalog_revision FROM workflow_state WHERE singleton=1"
+
 
 def _decisions_version(db, table: str):
-    """这间筛选员库此刻的决定版本和决定行数，同一只读快照里读出。
+    """这间筛选员库此刻的决定版本、决定行数和目录修订，同一只读快照里读出。
 
     版本是票版本账本（coscreen.team_vote_ledger）的 advances 计数牌：两张决定表
     每被写一次就加一（页面存的、撤销、回导、不经程序直接改库都算）。读它走账本
-    自己的完整校验；没装、装坏或读的时候出错都回 (None, None)，调用方照旧回整份。
+    自己的完整校验；没装、装坏或读的时候出错都回 None。目录修订是 workflow_state
+    单行上的计数牌，读不出来（表不在、出错）时是 None——目录读不出错不能把版本
+    号也带成 None，另两个数照常给。
     """
     from contextlib import closing as _closing
     from coscreen import review_workflow as store
     from coscreen import team_vote_ledger
     try:
         if not db.is_file():
-            return None, None
+            return None, None, None
         with _closing(store.connect(db, read_only=True)) as conn:
             own = not conn.in_transaction
             if own:
                 conn.execute("BEGIN")
             try:
+                try:
+                    catalog_row = conn.execute(_CATALOG_REVISION_OF_STATE).fetchone()
+                    catalog = None if catalog_row is None or catalog_row[0] is None else int(catalog_row[0])
+                except Exception:       # 目录读不出：只少这一项，别的不受影响
+                    catalog = None
                 if team_vote_ledger.ledger_state(conn) != "installed":
-                    return None, None
-                row = conn.execute(_ADVANCES_OF_LEDGER).fetchone()
+                    return None, None, catalog
+                advances_row = conn.execute(_ADVANCES_OF_LEDGER).fetchone()
                 if table == 'decisions':
                     count = conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
                 else:
@@ -6080,49 +6092,56 @@ def _decisions_version(db, table: str):
             finally:
                 if own and conn.in_transaction:
                     conn.execute("ROLLBACK")
-        return (None if row is None else int(row[0])), int(count)
+        return (None if advances_row is None else int(advances_row[0])), int(count), catalog
     except Exception:       # 账本没装、装坏、读取出错：版本给不出，不影响原来的回话
-        return None, None
+        return None, None, None
 
 
-def _versioned_decisions(db, read_rows, table: str, since: int | None):
-    """决定列表的行、版本号和总数；``rows`` 为 None 表示「没变」。
+def _versioned_decisions(db, read_rows, table: str, since: int | None,
+                         catalog_since: int | None = None):
+    """决定列表的行、版本号、总数和目录修订；``rows`` 为 None 表示「没变」。
 
-    开关 ``DECISIONS_VERSION`` 关着：照原来的做法回整份，``since`` 不看。开着：
-    版本号是这间库的计数牌；请求带 ``since`` 且等于现在的版本号时连行都不读，
-    回 (None, 版本号, 现在的行数)。行和版本号必须对得上——行读完后再读一遍
-    版本号，变了（中间有人存了一条）就把行和版本号整对重读；重读三遍还在变，
-    就照实把最后一对交出去。版本读不出来：照旧回整份，version 是 null。
+    开关 ``DECISIONS_VERSION`` 关着：照原来的做法回整份，``since`` 和
+    ``catalog_since`` 都不看。开着：版本号是决定表那本账的计数牌，目录修订是
+    文献目录的计数牌；请求带 ``since`` 且等于现在的版本号，并且带了
+    ``catalog_since`` 且等于现在的目录修订时，连行都不读，回 (None, 版本号,
+    现在的行数, 目录修订)。没带 ``catalog_since`` 的请求证明不了手上的标题
+    是哪一版目录读出来的（老页面只比版本号），照旧回整份——目录修订自己都
+    读不出来时例外：只比版本号。行和两个数必须对得上——行读完后再把两个数
+    读一遍，任何一个变了（中间有人存了决定或改了题录）就把行和两个数整对
+    重读；重读三遍还在变，就照实把最后一对交出去。版本读不出来：照旧回整份，
+    version 是 null；目录读不出来：catalog 是 null，version 照常。
     """
     if not runtime_switches.DECISIONS_VERSION:
         rows = read_rows()
-        return rows, None, len(rows)
-    version, total = _decisions_version(db, table)
+        return rows, None, len(rows), None
+    version, total, catalog = _decisions_version(db, table)
     if version is None:
         rows = read_rows()
-        return rows, None, len(rows)
-    if since is not None and since == version:
-        return None, version, total
+        return rows, None, len(rows), catalog
+    if since is not None and since == version and (catalog is None or catalog_since == catalog):
+        return None, version, total, catalog
     rows = None
     for _ in range(3):
         rows = read_rows()
-        current, _count = _decisions_version(db, table)
-        if current == version:
-            return rows, version, len(rows)
-        version = current
-    return rows, version, len(rows)
+        current, _count, current_catalog = _decisions_version(db, table)
+        if current == version and current_catalog == catalog:
+            return rows, version, len(rows), catalog
+        version, catalog = current, current_catalog
+    return rows, version, len(rows), catalog
 
 
 @app.get("/api/tasks/{task_id}/decisions")
 def list_decisions(task_id: str, screener: str | None = None, since: int | None = None,
+                   catalog_revision: int | None = None,
                    user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    rows, version, total = _versioned_decisions(
+    rows, version, total, catalog = _versioned_decisions(
         db, lambda: _decision_references(db, db_mod.list_decisions(db), 'decisions'),
-        'decisions', since)
+        'decisions', since, catalog_revision)
     if rows is None:
-        return {"decisions": [], "total": total, "version": version}
+        return {"decisions": [], "total": total, "version": version, "catalog_revision": catalog}
     titles = article_titles(db)
     payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
@@ -6130,6 +6149,7 @@ def list_decisions(task_id: str, screener: str | None = None, since: int | None 
     }
     if runtime_switches.DECISIONS_VERSION:
         payload["version"] = version      # 账本读不出来时是 null，其余照旧
+        payload["catalog_revision"] = catalog   # 目录读不出来时是 null，其余照旧
     return payload
 
 
@@ -6319,14 +6339,15 @@ def save_decision_batch(task_id: str, body: DecisionBatchIn, screener: str | Non
 
 @app.get("/api/tasks/{task_id}/stage2/decisions")
 def list_stage2(task_id: str, screener: str | None = None, since: int | None = None,
+                catalog_revision: int | None = None,
                 user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
     db = _screener_db(info, screener or user["username"])
-    rows, version, total = _versioned_decisions(
+    rows, version, total, catalog = _versioned_decisions(
         db, lambda: _decision_references(db, list_stage2_decisions(db), 'stage2_decisions'),
-        'stage2_decisions', since)
+        'stage2_decisions', since, catalog_revision)
     if rows is None:
-        return {"decisions": [], "total": total, "version": version}
+        return {"decisions": [], "total": total, "version": version, "catalog_revision": catalog}
     titles = article_titles(db)
     payload = {
         "decisions": [{**r, "title": titles.get(r["zotero_key"], "")} for r in rows],
@@ -6338,6 +6359,7 @@ def list_stage2(task_id: str, screener: str | None = None, since: int | None = N
         payload["not_counted"] = sorted(unacquired)
     if runtime_switches.DECISIONS_VERSION:
         payload["version"] = version      # 账本读不出来时是 null，其余照旧
+        payload["catalog_revision"] = catalog   # 目录读不出来时是 null，其余照旧
     return payload
 
 

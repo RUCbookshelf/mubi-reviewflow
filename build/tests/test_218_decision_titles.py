@@ -60,9 +60,11 @@ class DecisionTitlesTests(unittest.TestCase):
         return {row["zotero_key"]: row["title"] for row in self.answer(stage)["decisions"]}
 
     def payload(self, stage):
-        """回答去掉版本号那一项再比（决定列表现在多带 version，旧算法给不出它）。"""
+        """回答去掉两个计数牌那一项再比（决定列表现在多带 version 和
+        catalog_revision，旧算法给不出它们）。"""
         data = self.answer(stage)
         data.pop("version", None)
+        data.pop("catalog_revision", None)
         return data
 
     def the_old_way(self, stage):
