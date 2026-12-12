@@ -739,10 +739,11 @@
     dialog.showModal();
   }
 
-  function mount(stage, toggleId) {
+  function mount(source, toggleId) {
+    const {stage} = source;
     const page = document.querySelector('section[data-p="' + stage + '"]');
     const workspace = page.querySelector('.rf-reading-workspace');
-    const view = {stage, page:0, ready:false, rows:[], queryTicket:0, toggle:$('#'+toggleId)};
+    const view = {stage, source, page:0, ready:false, rows:[], queryTicket:0, toggle:$('#'+toggleId)};
     const reset = (delay=0) => {
       view.page = 0; view.resetScroll = true;
       refreshList(view,{delay,follow:false});
@@ -864,9 +865,7 @@
     else drawList(view,oldKey!==currentKey(view));
   }
 
-  mount('screen','screenQueueToggle');
-  mount('fulltext','ftQueueToggle');
-  window.RFReadingWorkspace={sync,
+  window.RFReadingWorkspace={sync, mount,
     catalogSnapshot() {
       const view=views.get('screen');
       if (!view?.ready || S.page!=='screen' || !view.open || (wantsQuery(view) && !view.result)) return null;
@@ -920,4 +919,51 @@
   addEventListener('storage', event => {
     for (const view of views.values()) if (event.key === null || event.key === noteKey(view)) updateNotes(view);
   });
+  /* ---- The screening pages: their source, and where the workspace is mounted on them.
+     Everything in this file that reads the page's own variables is here. ---- */
+  function queueSource(stage) {
+    const screen = stage === 'screen';
+    const ready = () => {
+      const taskId = S.task?.task_id;
+      return !!taskId && (screen ? S.screenLoadedTask : S.fulltextLoadedTask) === taskId;
+    };
+    const articles = () => {
+      if (!ready()) return [];
+      const queue = screen ? S.articles : S.ftQueue;
+      // The list of all reports also shows the full-text reports that were not
+      // retrieved, after the queue; they are never the active report.
+      return !screen && S.ftNotRetrieved?.length ? queue.concat(S.ftNotRetrieved) : queue;
+    };
+    return {
+      stage,
+      features: {batch:true, offlinePack:true, serverList:true},
+      showing: () => S.page === stage,
+      ready,
+      items() {
+        const skipped = screen ? S.screenSkippedKeys : S.ftSkippedKeys;
+        return articles().map(article => ({article,
+          state: itemStatus(article, screen ? S.decisions[article.zotero_key]?.decision : S.ftDec[article.zotero_key], skipped)}));
+      },
+      current() {
+        if (!ready()) return undefined;
+        const queue = screen ? S.articles : S.ftQueue;
+        return queue[screen ? S.scrIdx : S.ftIdx];
+      },
+      owner: () => ({userId:S.user?.user_id, username:S.user?.username, taskId:S.task?.task_id}),
+      token: () => AUTH_TOKEN,
+      scope: () => S.user?.user_id && S.task?.task_id ? 'rf.reading-view.v1:' +
+        JSON.stringify([S.user.user_id,S.task.task_id,S.screener,stage,WorkflowControls.selectedSource(stage)]) : '',
+      sourceId: () => WorkflowControls.selectedSource(stage),
+      sourceName: () => WorkflowControls.selectedSource(stage)
+        ? document.getElementById('wf-' + stage + '-source')?.selectedOptions[0]?.textContent : '',
+      order: () => WorkflowControls.order(),
+      ranked: () => screen && S.al.mode === 'ai',
+      shuffled: () => screen && WorkflowControls.order() === 'random',
+      canEditRetrieval: () => S.ftCanEditRetrieval,
+      open: key => openReadingArticle(stage, key),
+      query: body => apiRequest(taskApi() + '/work-queue/' + stage + '/filter',{method:'POST',body}),
+    };
+  }
+  mount(queueSource('screen'),'screenQueueToggle');
+  mount(queueSource('fulltext'),'ftQueueToggle');
 })();
