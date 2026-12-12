@@ -100,13 +100,14 @@ class ArticleTagListRowsTests(unittest.TestCase):
             os.environ["REVIEWFLOW_MODE"] = saved
 
     # -- 页面上的动作 ----------------------------------------------------------
-    def call(self, who, method, path, *, json_body=None, params=None):
+    def call(self, who, method, path, *, json_body=None, files=None, params=None):
         headers = {}
         if who is not None:
             headers["Authorization"] = "Bearer " + who.token
         if method.upper() != "GET":
             headers["X-Request-ID"] = str(uuid.uuid4())
-        return self.client.request(method, path, json=json_body, params=params, headers=headers)
+        return self.client.request(method, path, json=json_body, files=files,
+                                   params=params, headers=headers)
 
     def new_task(self, label, records=6) -> str:
         name = f"list-rows-{label}-{uuid.uuid4().hex[:6]}"
