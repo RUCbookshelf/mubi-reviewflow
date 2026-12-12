@@ -313,9 +313,12 @@ class TeamArbitrationSessionTests(unittest.TestCase):
             records_before = self._collab_count("screening_arbitrations")
             receipts_before = self._collab_count("team_flow_receipts")
             # 判完剩余三条再 finish：补签把已判条目送进团队流程（五工件）。
-            for key, decision in ((KEY_B, "exclude"), (KEY_C, "include"),
-                                  (KEY_D, "exclude")):
-                self.assertEqual(self._decide(key, decision).status_code, 200)
+            # （r18 两道闸在页面协议同样生效：exclude 必须附理由。）
+            for key, decision, reason in ((KEY_B, "exclude", "Not relevant"),
+                                          (KEY_C, "include", ""),
+                                          (KEY_D, "exclude", "Outside scope")):
+                self.assertEqual(
+                    self._decide(key, decision, reason=reason).status_code, 200)
             finished = self._finish()
         self.assertEqual(finished.status_code, 200, finished.text)
         body = finished.json()
