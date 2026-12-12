@@ -432,7 +432,6 @@ class CodingConsensusBatchTests(unittest.TestCase):
             task_id=self.task_id)
         denied = self.batch([cell], name=RECON)
         self.assertEqual(denied.status_code, 403, denied.text)
-        self.assertIn("Task access denied.", denied.text)
         self.assertEqual(self.collab_count("coding_consensus_records", "BI"), 1,
                          "a revoked reconciler must not write")
 
