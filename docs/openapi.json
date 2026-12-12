@@ -28171,6 +28171,7 @@
     },
     "/api/tasks/{task_id}/export/decisions": {
       "get": {
+        "description": "导出初筛决定 CSV；``with_tags=true`` 时把本人的标签带上（每个标签一列\n0/1，最后一列合并写法「组名:标签名；…」）。",
         "operationId": "export_decisions_ep_api_tasks__task_id__export_decisions_get",
         "parameters": [
           {
@@ -28196,6 +28197,16 @@
                 }
               ],
               "title": "Screener"
+            }
+          },
+          {
+            "in": "query",
+            "name": "with_tags",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "With Tags",
+              "type": "boolean"
             }
           },
           {
@@ -28469,6 +28480,7 @@
     },
     "/api/tasks/{task_id}/export/stage2": {
       "get": {
+        "description": "导出复筛决定 CSV；``with_tags=true`` 时同初筛导出带上本人的标签。",
         "operationId": "export_stage2_ep_api_tasks__task_id__export_stage2_get",
         "parameters": [
           {
@@ -28494,6 +28506,16 @@
                 }
               ],
               "title": "Screener"
+            }
+          },
+          {
+            "in": "query",
+            "name": "with_tags",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "With Tags",
+              "type": "boolean"
             }
           },
           {

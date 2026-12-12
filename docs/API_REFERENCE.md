@@ -186,8 +186,8 @@ All exports require authentication and stream a file attachment; CSV cells that 
 
 | Method and path | Contract |
 | --- | --- |
-| `GET /api/tasks/{task_id}/export/decisions` | Stage-1 decision list as `decisions.csv`. |
-| `GET /api/tasks/{task_id}/export/stage2` | Stage-2 decision list as `decisions2.csv`. |
+| `GET /api/tasks/{task_id}/export/decisions` | Stage-1 decision list as `decisions.csv`. Query `with_tags=true` appends the caller's own article tags after the unchanged 11 columns: one 0/1 column per tag named `标签_<group export name>_<tag name>` (every tag still in use — neither it nor its group deactivated — plus a deactivated one only while the caller still has at least one record carrying it; ordered by group position then tag position), followed by a final `标签` column holding the record's tags as `组名:标签名` pairs joined by `；` with display names — meant for reading, not parsing: group or tag names containing `:` or `；` are ambiguous there, machine consumers should use the 0/1 columns. Cells that would start with `=`, `+`, `-` or `@` are escaped like every other export cell. Without the parameter, with the article-tags switch off, or when the task has no tag groups yet, the answer is byte-for-byte the previous export. |
+| `GET /api/tasks/{task_id}/export/stage2` | Stage-2 decision list as `decisions2.csv`; supports the same `with_tags=true` appendix as the stage-1 export. |
 | `GET /api/tasks/{task_id}/export/matrix` | Coding matrix (articles × coding dimensions) as `coding_matrix.csv`. |
 | `GET /api/tasks/{task_id}/export/ris` | Articles as RIS. Query `decision=include\|exclude\|maybe` (default include) and `source=stage1\|stage2` (default stage1). |
 | `GET /api/tasks/{task_id}/export/highlights` | All highlights as Markdown (`highlights.md`). |
