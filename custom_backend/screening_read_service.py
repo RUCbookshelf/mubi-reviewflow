@@ -195,6 +195,9 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
             if not ctx.owner_db.is_file():
                 if projection_hook is not None:
                     raise ValueError('No reports in the screening scope.')
+                if tag_conditions:
+                    # 连文献库都没有：更谈不上标签组，和没建组的请求同一个回法。
+                    article_tags_api.validate_tag_conditions(tag_conditions, [])
                 empty = paginate_projection([], scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                     policy_version=0, positive=positive, negative=negative, filters=filters,
                     page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query, text=text)

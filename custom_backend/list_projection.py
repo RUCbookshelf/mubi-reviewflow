@@ -711,6 +711,11 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         keys = [row['zotero_key'] for row in domain]
         identity = _identity(ctx, user, stage, query)
         if not ctx.owner_db.is_file():
+            if query['tags']:
+                # 连文献库都没有：更谈不上标签组，和没建组的请求同一个回法
+                #（开关关着回 disabled，开着回 body_invalid）。
+                from custom_backend import article_tags_api
+                article_tags_api.validate_tag_conditions(query['tags'], [])
             # 和原来相同：没有文献库时那一页之外什么都不加（连排序的依据也不加）。
             page = _page(_empty_projection(), query, identity, 0)
             if worklist:

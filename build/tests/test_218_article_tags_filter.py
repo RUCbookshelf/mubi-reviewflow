@@ -435,6 +435,21 @@ class ArticleTagFilterTests(unittest.TestCase):
                 switched_off = self.filter_page(self.owner, task_id)
             self.assertNotIn("tag_facets", switched_off)
             self.assertEqual(switched_off["total_scope"], plain_on["total_scope"])
+            # 连文献库都没有（建了任务还没导文献）：带非空条件也是 400——
+            # 开关开着按没建组回，关着回 disabled。
+            barest = self.call(self.owner, "POST", "/api/tasks",
+                               json_body={"name": f"tags-filter-barest-{uuid.uuid4().hex[:6]}",
+                                          "description": "tags filter"}).json()["task_id"]
+            refused = self.call(self.owner, "POST", f"/api/tasks/{barest}{FILTER}",
+                                json_body={"page_size": 60, "tags": one_group("g", ["t"])})
+            self.assertEqual(refused.status_code, 400, refused.text[:300])
+            self.assertEqual(code_of(refused), "article_tags_body_invalid")
+            with mock.patch.object(runtime_switches, "ARTICLE_TAGS", False):
+                refused = self.call(self.owner, "POST", f"/api/tasks/{barest}{FILTER}",
+                                    json_body={"page_size": 60, "tags": one_group("g", ["t"])})
+                self.assertEqual(refused.status_code, 400, refused.text[:300])
+                self.assertEqual(code_of(refused), "article_tags_disabled")
+            self.assertEqual(self.filter_page(self.owner, barest)["total_scope"], 0)
 
     # =====================================================================
     # 不认识、停用、形状不对：结构化的 400，什么都不做
