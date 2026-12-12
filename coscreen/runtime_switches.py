@@ -161,3 +161,12 @@ BUNDLED_FIGURE_FONTS = _switch("BUNDLED_FIGURE_FONTS")
 #: （custom_backend.library_unreadable、team_progress、main、review_workflow_api、
 #: workspace_overview_api）。关掉：原来的做法。文件不在了时本来就是零进度，不变。
 UNREADABLE_LIBRARIES_ANSWERED = _switch("UNREADABLE_LIBRARIES_ANSWERED")
+#: 来源记录激活以后不再把两份大 JSON（工作副本 article_json、原始副本 original_json）
+#: 留在库里：一条记录从「暂存」变成「已激活」的那一刻，同一条事务里先按刚建好的文献行
+#: 现建一份逐字段核对，两列都对得上的才写成空串（coscreen.review_imports.
+#: blank_activated_copies；激活的两个入口：custom_backend.review_imports_api.
+#: ImportRuntime.initial_save 和 coscreen.review_imports.activate）。对不上、或者文献行
+#: 建不出来的照旧把内容留在两列里，并在服务端日志里记一行（只有记录编号）。暂存的记录
+#: 没有文献行，两列照旧存着；读这两列的地方都走取记录入口（record_copies），列空就按
+#: 文献行现建。关掉：激活照旧把两份内容写进库里。
+ACTIVATED_COPIES_NOT_STORED = _switch("ACTIVATED_COPIES_NOT_STORED")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import unicodedata
@@ -18,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from coscreen import db as articles_db, review_workflow as workflow
+from coscreen import runtime_switches
 from coscreen.dedup import (
     _identity_doi, _key_merge_confirmed, _norm_doi, _norm_title, find_duplicates,
     is_journal_pattern_doi,
@@ -1072,6 +1074,52 @@ class HeldForReplacementError(MergeError):
                          params=params, status=409)
 
 
+#: 激活的那一刻清空两列的一条固定字面量语句（数据值走参数绑定）。
+_BLANK_BOTH_COPIES = (
+    "UPDATE workflow_source_records SET article_json='',original_json='' WHERE id=?")
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def blank_activated_copies(conn: sqlite3.Connection, record_ids) -> None:
+    """开关 ACTIVATED_COPIES_NOT_STORED 开着时：激活的那一刻不再留两份副本。
+
+    必须在把记录写成 ``state='active'`` 的同一条事务里、这条记录的文献行已经
+    建好之后调用。逐条拿 ``rebuilt_copies`` 按文献行现建一份，和两列里存着的
+    逐字段核对：两列都对得上（本来就是空串也算对上）才把两列写成空串；有
+    一列对不上、存着的文本解析不开、或者文献行建不出来，就一个字节不动，并
+    在服务端日志里记一行（只有记录编号，不含文献内容）——这样「现建和存着的
+    不一样」的记录在新导入里出现时不会悄悄丢数据。核对路上的解析失败一律按
+    对不上处理，本函数不往外抛错。开关关着什么都不做，行为和从前一字不差。
+    """
+    if not runtime_switches.ACTIVATED_COPIES_NOT_STORED:
+        return
+    wanted = [record_ids] if isinstance(record_ids, str) else [str(rid) for rid in record_ids]
+    if not wanted:
+        return
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    for row in cursor.execute(_LISTED_COPY_ROWS, (dumps(wanted),)):
+        if not row['article_json'] and not row['original_json']:
+            continue
+        blank = False
+        if row['zotero_key'] is not None:
+            try:
+                working, original = rebuilt_copies(row, row)
+                blank = (
+                    (not row['article_json'] or json.loads(row['article_json']) == working)
+                    and (not row['original_json'] or json.loads(row['original_json']) == original))
+            except Exception:
+                # raw_json 读不出来、存着的文本解析不开、行里缺列：都算对不上。
+                blank = False
+        if blank:
+            conn.execute(_BLANK_BOTH_COPIES, (row['id'],))
+        else:
+            _LOGGER.warning(
+                'Source record %s keeps its stored payload copies: they could not '
+                'be verified field by field against its article row.', row['id'])
+
+
 def _held_batches_for_records(conn: sqlite3.Connection, record_ids) -> list[str]:
     """引用这些源记录、且仍处于 hold_for_replacement 的批次。"""
     if not workflow.has_table(conn, 'workflow_import_batch_meta'):
@@ -1136,6 +1184,7 @@ def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
             continue
         workflow.associate_sources(db, [key], [record['source_id']], conn=conn)
         conn.execute("UPDATE workflow_source_records SET state='active',canonical_key=? WHERE id=?", (key, rid))
+        blank_activated_copies(conn, [rid])
         linked += 1
     if added or linked:
         refresh_statuses(conn)

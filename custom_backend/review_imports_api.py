@@ -748,6 +748,7 @@ class ImportRuntime:
                 continue
             workflow.associate_sources(db, [key], [row['source_id']], conn=conn)
             conn.execute("UPDATE workflow_source_records SET state='active' WHERE id=?", (row['id'],))
+            store.blank_activated_copies(conn, [row['id']])
             linked += 1
         # Delete only the self-contained new candidates transferred to legacy
         # title review. Older/blocked groups keep every member and decision.

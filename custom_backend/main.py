@@ -2135,7 +2135,10 @@ def runtime() -> dict:
             "decision_save_in_background": runtime_switches.DECISION_SAVE_IN_BACKGROUND,
             # The page reads this once as well: may it submit the decisions ticked in the list in
             # batches of 50? The two batch routes work either way.
-            "decision_batch_submit": runtime_switches.DECISION_BATCH_SUBMIT}
+            "decision_batch_submit": runtime_switches.DECISION_BATCH_SUBMIT,
+            # Reported for troubleshooting only: activated source records keep no stored
+            # payload copies; the reads rebuild them from the article row.
+            "activated_copies_not_stored": runtime_switches.ACTIVATED_COPIES_NOT_STORED}
 
 
 _desktop_restart_callback = None
