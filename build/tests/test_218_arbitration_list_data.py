@@ -533,7 +533,13 @@ class ArbitrationListDataTests(unittest.TestCase):
         self._finish(label)
         archived = self._open(label).text
         self._assert_no_screener_content(archived)
-        self.assertNotIn("OWNER-REASON", archived)
+        # The one own reason in the archived list is the one the arbitrator gave for
+        # the one item they gave a reason for.
+        archived_items = {item["zotero_key"]: item for item in json.loads(archived)["items"]}
+        self.assertEqual([key for key, item in archived_items.items() if item.get("reason")],
+                         ["C06"])
+        self.assertEqual(archived_items["C06"]["reason"], "OWNER-REASON-C06")
+        self.assertEqual(archived.count("OWNER-REASON-C06"), 1)
 
     # ------------------------------------------------------------------
     # 3. one-item save answers
@@ -1027,7 +1033,13 @@ class ArbitrationListDataTests(unittest.TestCase):
         for item in reopened["items"]:
             self.assertEqual(item["authors"], authors_of(item["zotero_key"]))
             self.assertEqual(item["item_type"], kind_of(item["zotero_key"]))
-        self.assertNotIn("OWNER-REASON", json.dumps(reopened))
+        # The arbitrator's own reason comes with the columns, for the one item they
+        # gave a reason for.
+        reopened_items = {item["zotero_key"]: item for item in reopened["items"]}
+        self.assertEqual([key for key, item in reopened_items.items() if item.get("reason")],
+                         ["P01"])
+        self.assertEqual(reopened_items["P01"]["reason"], "OWNER-REASON-P01")
+        self.assertEqual(json.dumps(reopened).count("OWNER-REASON-P01"), 1)
         self._assert_no_more_reading_of_the_libraries(label, reopened["items"])
 
     def test_12_team_archive_keeps_an_item_that_is_no_longer_a_conflict(self):
