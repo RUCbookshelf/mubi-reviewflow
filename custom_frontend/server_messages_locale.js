@@ -1917,13 +1917,23 @@
          'Corrigir arbitragens em vigor não está disponível no momento.', 'Das Korrigieren in Kraft getretener Entscheidungen ist derzeit nicht verfügbar.',
          'Исправљање одлука које су ступиле на снагу тренутно није доступно.', '확정된 중재를 수정하는 기능은 현재 사용할 수 없습니다.']},
 
-    {keys: ['team.adjudication_correction_store_unavailable'],
-     ev: 'custom_backend/arbitration_session_api.py:2280-2284（常量 arbitration_correction.py:47-48）',
+    /* 这个键清点步和写入步发的话不同（一个说「无法清点」、一个说「无法更正」），
+       按键登记会把写入步的真话盖成清点那句，所以两句都按句登记、键不注册。 */
+    {keys: [],
+     ev: 'custom_backend/arbitration_correction.py 的清点步（常量 :47-48）；同一个键写入步另发一句，见下一行',
      s: ['任务的个人库暂时读不出来，无法清点，请稍后重试。', 'The task’s personal libraries cannot be read right now, so the inventory cannot be taken. Try again shortly.',
          'Les bibliothèques personnelles de la tâche ne peuvent pas être lues pour le moment ; l’inventaire est impossible. Réessayez dans un instant.', 'Личные библиотеки задачи сейчас не читаются, поэтому провести учёт невозможно. Повторите попытку позже.',
          'Las bibliotecas personales de la tarea no se pueden leer ahora, así que no se puede hacer el recuento. Inténtelo de nuevo en breve.', 'タスクの個人ライブラリを今読み出せず、棚卸しができません。しばらくしてから再試行してください。',
          'As bibliotecas pessoais da tarefa não podem ser lidas agora, e o inventário não pode ser feito. Tente novamente em instantes.', 'Die persönlichen Bibliotheken der Aufgabe sind derzeit nicht lesbar; die Bestandsaufnahme ist nicht möglich. Versuchen Sie es gleich erneut.',
          'Личне библиотеке задатка тренутно се не могу читати, па попис није могућ. Покушајте поново мало касније.', '작업의 개인 라이브러리를 지금 읽을 수 없어 점검을 할 수 없습니다. 잠시 후 다시 시도하세요.']},
+
+    {keys: [],
+     ev: 'custom_backend/arbitration_correction.py 的写入步（:652、:704）',
+     s: ['任务的个人库暂时读不出来，无法更正，请稍后重试。', 'The task’s personal libraries cannot be read right now, so the correction cannot be made. Try again shortly.',
+         'Les bibliothèques personnelles de la tâche ne peuvent pas être lues pour le moment ; la correction est impossible. Réessayez dans un instant.', 'Личные библиотеки задачи сейчас не читаются, поэтому внести исправление невозможно. Повторите попытку позже.',
+         'Las bibliotecas personales de la tarea no se pueden leer ahora, así que no se puede hacer la corrección. Inténtelo de nuevo en breve.', 'タスクの個人ライブラリを今読み出せず、訂正できません。しばらくしてから再試行してください。',
+         'As bibliotecas pessoais da tarefa não podem ser lidas agora, e a correção não pode ser feita. Tente novamente em instantes.', 'Die persönlichen Bibliotheken der Aufgabe sind derzeit nicht lesbar; die Korrektur ist nicht möglich. Versuchen Sie es gleich erneut.',
+         'Личне библиотеке задатка тренутно се не могу читати, па исправљање није могуће. Покушајте поново мало касније.', '작업의 개인 라이브러리를 지금 읽을 수 없어 수정을 할 수 없습니다. 잠시 후 다시 시도하세요.']},
 
     {keys: ['team.adjudication_not_in_effect_use_readjudication'],
      ev: 'custom_backend/arbitration_session_api.py:2303-2307（常量 arbitration_correction.py:40-41）',
