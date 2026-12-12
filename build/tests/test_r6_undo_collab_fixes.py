@@ -367,8 +367,9 @@ class StaticGuardTests(unittest.TestCase):
         # 页面四句提示和合并仲裁页锁行两步合在一起之后重新钉（令牌、内容）。
         # 盲裁决改名「冲突裁决」并加页面说明句，令牌上调到 20261212-arb-conflict-rename 并重新钉对。
         # 筛选没全部暂停时冲突裁决页的引导页五句话加入共享词典，令牌上调到 20261212-arb-pause-guide 并重新钉对。
-        pinned_token = '20261212-arb-pause-guide'
-        pinned_sha256 = '6046e78d6ce93bd60a9e0d63306eb5812096f20dfc187f60b424874e192965da'
+        # 团队面板裁决员一行的「其中 m 条暂未生效」括号加入共享词典，令牌上调到 20261212-arb-team-panel 并重新钉对。
+        pinned_token = '20261212-arb-team-panel'
+        pinned_sha256 = '07b0671ca33834d78e766cd1acfda5636b8d92f860b7e96edb9b455250dac081'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

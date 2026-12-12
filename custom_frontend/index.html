@@ -5375,9 +5375,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261212-arb-pause-guide"></script>
+<script src="./arabic_locale.js?v=20261212-arb-team-panel"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261212-arb-pause-guide"></script>
+<script src="./interface_locale.js?v=20261212-arb-team-panel"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6229,9 +6229,18 @@ async function connectEvents() {
   } catch (_) { /* Unsupported/restricted EventSource falls back to polling. */ }
 }
 function teamMemberRow(taskId, member, ownerId, canManage, grants, isTeam) {
-  const count = (stage, label) => el('span', {},
-    el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
-    el('small', {text: label}));
+  /* 裁决员的「已裁决」后面：服务器给了「已归档但还没在流程里生效」的条数
+     （not_in_effect）且大于 0 时加一个括号；0 或没有这个字段（开关关着、
+     老服务器）时和原来一样。 */
+  const count = (stage, label) => {
+    const span = el('span', {},
+      el('b', {text: `${stage?.completed ?? 0} / ${stage?.total ?? 0}`}),
+      el('small', {text: label}));
+    const notInEffect = stage?.not_in_effect;
+    if (Number(notInEffect) > 0)
+      span.append(el('small', {text: T('（其中 {0} 条暂未生效）', String(notInEffect))}));
+    return span;
+  };
   const arbOnly = member.roles.includes('reconciler') && !member.roles.includes('coder');
   const row = el('div', {class:canManage ? 'team-member can-manage' : 'team-member'},
     teamMemberIdentity(member, ownerId),
