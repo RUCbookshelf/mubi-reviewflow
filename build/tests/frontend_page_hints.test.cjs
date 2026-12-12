@@ -353,3 +353,15 @@ test('the page hands that sentence to the line while only the front of the order
   assert.ok(line.includes('el(\'span\',{class:\'rf-screen-ranking-detail\',hidden:\'\'})'), 'and a place for the added sentence');
 });
 
+/* ------------------------------------------------------------------ *
+ * The confirmation asked before the settled rule is made looser: one Russian word is spelled correctly.
+ * ------------------------------------------------------------------ */
+const LOOSER_QUESTION = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完马上生效：按新规矩算数的文献（原来不算数的旧记录也算），还没投过票的人就不用再筛了，投过的人不用重投；缺的凭据现在补上。个别文献要是有几份同样算数的记录互相矛盾，会变成既不算完成、也不能操作。';
+
+test('the Russian confirmation of a looser settled rule spells the verb correctly', () => {
+  const vocabulary = read('interface_locale.js');
+  assert.ok(!vocabulary.includes('отбираять'), 'the misspelling is gone from the dictionary');
+  const cells = dictionaryCells('interface_locale.js', LOOSER_QUESTION);
+  assert.ok(cells[3].includes('больше не нужно отбирать тем'), cells[3]);
+  assert.equal(cells.filter(cell => cell.includes('отбираять')).length, 0);
+});
