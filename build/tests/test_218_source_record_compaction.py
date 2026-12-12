@@ -255,7 +255,9 @@ class SourceRecordCompaction(unittest.TestCase):
                        if order[index - 1] not in self.keepers
                        and order[index - 2] not in self.keepers and order[index] not in self.keepers)
         gated = order[gate_at]
-        first_chunk = set(order[:CHUNK])
+        # 出错那条所在的块之前（不含）的块已经提交；块的边界按取数次序算，
+        # 不假设出错落在第几块（记录编号每次运行都不同）。
+        committed = set(order[:gate_at // CHUNK * CHUNK])
 
         def explode(record_id):
             if record_id == gated:
@@ -263,10 +265,11 @@ class SourceRecordCompaction(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             compact_source_records(rolled_back, chunk_size=CHUNK, record_gate=explode)
-        # 第一块已经提交：核对得上的清空了；出错的那一块一条都不改，后面的也原样。
-        self.assertEqual(first_chunk - self.keepers, blank_both(rolled_back))
+        # 出错那一块之前的块已经提交：核对得上的清空了；出错的那一块一条都不改，
+        # 后面的也原样。
+        self.assertEqual(committed - self.keepers, blank_both(rolled_back))
         assert_kept(self, rolled_back, gated)
-        for rid in order[CHUNK:]:
+        for rid in order[gate_at // CHUNK * CHUNK:]:
             assert_kept(self, rolled_back, rid)
         # 错误往上抛之后重跑：照样跑到和一口气做完的库逐字段相同。
         compact_source_records(rolled_back, chunk_size=CHUNK)
