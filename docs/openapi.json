@@ -430,6 +430,80 @@
         "title": "AssistSettingsIn",
         "type": "object"
       },
+      "BatchConsensusCellIn": {
+        "additionalProperties": false,
+        "description": "One cell of a batch save; unknown keys are refused, as in the other write bodies.",
+        "properties": {
+          "field_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Field Key",
+            "type": "string"
+          },
+          "item_key": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Item Key",
+            "type": "string"
+          },
+          "rater_record_ids": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Rater Record Ids",
+            "type": "array"
+          },
+          "rationale": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "item_key",
+          "field_key",
+          "value"
+        ],
+        "title": "BatchConsensusCellIn",
+        "type": "object"
+      },
+      "BatchConsensusIn": {
+        "additionalProperties": false,
+        "description": "Body of a batch save; ``reason`` fills the cells that lack their own rationale.",
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/BatchConsensusCellIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Cells",
+            "type": "array"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cells"
+        ],
+        "title": "BatchConsensusIn",
+        "type": "object"
+      },
       "BatchDecisionPreviewIn": {
         "properties": {
           "keys": {
@@ -6546,6 +6620,30 @@
           "sd"
         ],
         "title": "ReportedArm",
+        "type": "object"
+      },
+      "ReviewSnapshotIn": {
+        "additionalProperties": false,
+        "description": "Request body of ``POST /api/tasks/{task_id}/coding/review/snapshot``.\n\n``item_keys`` omitted means the whole current coding queue. When given,\none to one hundred entries are accepted; an empty entry is a malformed\nrequest answered by the route (400), the length bounds are answered by\nvalidation (422).",
+        "properties": {
+          "item_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Keys"
+          }
+        },
+        "title": "ReviewSnapshotIn",
         "type": "object"
       },
       "RevokeIn": {
@@ -24041,6 +24139,87 @@
         "summary": "Append Consensus"
       }
     },
+    "/api/tasks/{task_id}/coding/consensus/batch": {
+      "post": {
+        "description": "Record review results for many cells in one all-or-nothing batch.\n\nSame permission and team gate as the single-cell save. Cells are\nchecked one by one before the write window opens, so a malformed\nbatch is refused with the failing cell and nothing is written;\ninside the window any storage refusal rolls the whole batch back.",
+        "operationId": "append_consensus_batch_api_tasks__task_id__coding_consensus_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchConsensusIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Consensus Batch"
+      }
+    },
     "/api/tasks/{task_id}/coding/dimensions": {
       "get": {
         "operationId": "coding_dimensions_api_tasks__task_id__coding_dimensions_get",
@@ -24605,6 +24784,29 @@
             }
           },
           {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -24720,6 +24922,77 @@
           }
         },
         "summary": "Freeze"
+      }
+    },
+    "/api/tasks/{task_id}/coding/freezes/compare": {
+      "get": {
+        "operationId": "compare_freezes_api_tasks__task_id__coding_freezes_compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": true,
+            "schema": {
+              "title": "Base",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "head",
+            "required": true,
+            "schema": {
+              "title": "Head",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Freezes"
       }
     },
     "/api/tasks/{task_id}/coding/freezes/{freeze_id}": {
@@ -25020,6 +25293,366 @@
           }
         },
         "summary": "Append Rater Record"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/access": {
+      "get": {
+        "description": "Entry verdict for the review console, judged fresh on every call.",
+        "operationId": "coding_review_access_api_tasks__task_id__coding_review_access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Coding Review Access"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/agreement": {
+      "get": {
+        "description": "Agreement for every coder pair on every owner field, in one read.\n\nSame read permissions as the shared worklist: both ``coding:read_all``\nand ``consensus:read`` must pass. The computation lives in\n``coscreen.coding_review_agreement``; the single-pair write route above\nkeeps its behaviour untouched.",
+        "operationId": "review_agreement_api_tasks__task_id__coding_review_agreement_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Agreement"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/cells": {
+      "get": {
+        "description": "One page of the per-item cell table for the review console.",
+        "operationId": "coding_review_cells_page_api_tasks__task_id__coding_review_cells_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "revision_mismatch",
+                    "disagreement",
+                    "stale",
+                    "pending_review",
+                    "not_started",
+                    "consensus"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Coding Review Cells Page"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/latest-consensus": {
+      "get": {
+        "description": "Latest consensus id per cell, for the freeze dialog's count.",
+        "operationId": "coding_review_latest_consensus_api_tasks__task_id__coding_review_latest_consensus_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Coding Review Latest Consensus"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/snapshot": {
+      "post": {
+        "description": "Copy each coder's currently saved values into the consensus store.\n\nPick the participants whose effective role is coder, read each\none's own library, and append every filled cell as that coder's\nlatest revision in the shared store. Unchanged cells are never\nwritten again; cells the coder later cleared are only reported.\nItems go into team write windows of at most 100 in queue order; a\nrefused window writes nothing of its own, earlier windows stay,\nand refusals after the first window carry the fetch progress.\nRecords carry the owner library's numeric field IDs: the mapping\nspeaks stable IDs, so it is translated before planning.",
+        "operationId": "review_snapshot_api_tasks__task_id__coding_review_snapshot_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSnapshotIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Snapshot"
       }
     },
     "/api/tasks/{task_id}/coding/scheme": {
