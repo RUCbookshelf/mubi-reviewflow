@@ -508,7 +508,9 @@ class ArticleTagFilterTests(unittest.TestCase):
                 {"group_id": use["group_id"], "tag_ids": [focus]}]}}
             remembered = self.filter_page(self.owner, task_id, body=body)
             self.assertEqual(sorted(self.keys_of(remembered)),
-                             sorted([keys[0], keys[2], keys[4]]))
+                             sorted([keys[0], keys[4]]),
+                             "组间且：设计组（两个标签或未打）里中的，还要有用途组的「重点」；"
+                             "只有队列的那篇没有重点，不剩")
             second = self.filter_page(self.owner, task_id, body=body)
             self.assertEqual(second, remembered, "同一个视图第二次请求没有拿旧的")
             with mock.patch.object(runtime_switches, "LIST_PROJECTION_REMEMBERED", False):
