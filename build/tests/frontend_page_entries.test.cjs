@@ -518,7 +518,7 @@ const USED_MARKERS = {
   'coding_scheme_workspace.js': ['20261211-entries1', '20261210-dimension-rename', '20261121-product-audit'],
   'work_assignments.js': ['20261211-entries1', 'localized'],
   'search_strategy.js': ['20261211-entries3', '20261126-quality6', '20261110-215-polish1', '20261110-215'],
-  'import_export_workspace.js': ['20261206-import-context-gap', '20261126-irl-corrections-r2', '20261101-r10u2',
+  'import_export_workspace.js': ['20261212-entries-followups1', '20261206-import-context-gap', '20261126-irl-corrections-r2', '20261101-r10u2',
     '20261030-r8fl5', '2.1.3', '2.1.2.2', '2.1.2.1', '2.1.1.9', '2.1.1.8'],
   'import_review_ai.js': ['20261126-irl-identity-r2', '20261112-ui-polish', '20261112-aiux',
     '20261110-215-polish2', '20261110-215-polish1', '20261110-215'],
