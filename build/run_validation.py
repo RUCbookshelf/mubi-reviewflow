@@ -117,6 +117,7 @@ NODE_TEST_FILES = (
     "build/tests/frontend_merge_page_locking.test.cjs",
     "build/tests/reading_workspace_source.test.cjs",
     "build/tests/test_218_arbitration_small_page.test.cjs",
+    "build/tests/test_218_decisions_fetch_page.test.cjs",
 )
 
 PY_VALIDATORS = (
