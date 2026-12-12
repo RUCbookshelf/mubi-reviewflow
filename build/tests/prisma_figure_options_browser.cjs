@@ -13,6 +13,9 @@
      follow them;
    - Chinese, English and Arabic, at desk and phone widths. The Arabic interface
      lists the two figure languages and says that it gets the English figure.
+   In the Chinese and in the English interface the downloaded PNG, PDF and Word
+   files are kept next to the SVG of the same figure: the Python wrapper makes
+   the same files directly with the server's own functions and compares.
 
    build/tests/test_prisma_figure_options_browser.py starts the instance and runs
    this file; on its own:
@@ -483,6 +486,9 @@ const clickPanel = (page, label) => page.evaluate(name => {
         }
       }, '.rf-ms-preview img[src^="data:image/svg+xml;base64,"]');
       await shot(page, 'zh-manuscript-preview-figure');
+      /* The figure as the server wrote it into the manuscript, for the comparison
+         the Python wrapper makes with the Word file. */
+      if (FILES) fs.writeFileSync(path.join(FILES, 'manuscript-extended-zh.svg'), svg);
     });
     await check('zh manuscript: the Word file carries the chosen figure', async () => {
       const waiting = page.waitForEvent('download', { timeout: 60000 });
@@ -528,6 +534,41 @@ const clickPanel = (page, label) => page.evaluate(name => {
       await page.evaluate(() => document.querySelector('.rf-prisma-figure-options').scrollIntoView({ block: 'start' }));
       await shot(page, `${language}-desk-compact`);
     });
+    if (language === 'en') {
+      /* The English interface downloads the same three kinds of file; the Python
+         wrapper compares them with what the server makes directly. */
+      await check('en desk: SVG, PNG and PDF downloads are kept next to their figure', async () => {
+        await downloadFigure(page, 'SVG', 'en-ui-compact-en.svg');
+        const png = await downloadFigure(page, 'PNG', 'en-ui-compact-en.png');
+        const pdf = await downloadFigure(page, 'PDF', 'en-ui-compact-en.pdf');
+        if (pngSize(png.bytes).width !== 1560) throw new Error(png.name + ' ' + JSON.stringify(pngSize(png.bytes)));
+        if (!pdf.bytes.subarray(0, 8).toString('latin1').startsWith('%PDF-1.')) throw new Error(pdf.name);
+      });
+      const layoutSelect = `${PANEL} select[aria-label="Flow diagram layout"]`;
+      const languageSelect = `${PANEL} select[aria-label="Flow diagram language"]`;
+      await check('en manuscript: the Word file is kept next to its figure', async () => {
+        await nav(page, 'analysis');
+        await page.evaluate(() => document.querySelector('[data-an-view="rfManuscriptPanel"]').click());
+        await page.waitForSelector(PANEL, { state: 'visible', timeout: 20000 });
+        await page.selectOption(layoutSelect, 'extended');
+        await page.selectOption(languageSelect, 'zh-CN');
+        await clickPanel(page, 'Markdown preview');
+        const svg = await waitFor(page, MANUSCRIPT_FIGURE(1040), 'the extended Chinese figure in the manuscript preview', { timeout: 60000 });
+        if (FILES) fs.writeFileSync(path.join(FILES, 'en-ui-manuscript-extended-zh.svg'), svg);
+        const waiting = page.waitForEvent('download', { timeout: 60000 });
+        await clickPanel(page, 'Generate and download');
+        const file = await waiting;
+        const target = path.join(FILES, 'en-ui-manuscript-extended-zh.docx');
+        await file.saveAs(target);
+        if (!file.suggestedFilename().endsWith('-manuscript.docx')) throw new Error(file.suggestedFilename());
+        const media = [...zipEntries(fs.readFileSync(target))].filter(([name]) => name.startsWith('word/media/'));
+        const figures = media.filter(([, bytes]) => bytes.subarray(0, 8).toString('latin1') === PNG_SIGNATURE)
+          .map(([name, bytes]) => ({ name, ...pngSize(bytes) }));
+        const figure = figures.find(item => item.width === 1560 && item.height > 1100);
+        if (!figure) throw new Error(JSON.stringify(figures));
+        fs.writeFileSync(path.join(FILES, 'en-ui-manuscript-extended-zh.figure.png'), media.find(([name]) => name === figure.name)[1]);
+      });
+    }
     await check(`${language} desk: no script error on the way`, async () => {
       if (page.scriptErrors.length) throw new Error(JSON.stringify(page.scriptErrors));
       /* Nothing may stay open behind the test: not the large figure, and not the

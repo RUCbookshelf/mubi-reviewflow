@@ -288,6 +288,15 @@ class BoxValueTests(unittest.TestCase):
             self.assertIn(one, texts, lang)
             self.assertNotIn("9 reports correspond to 9 studies", texts)
 
+    def test_one_report_is_said_in_the_singular_in_english(self):
+        """1 份报告对应 2 项研究：英文名词用单数（``1 report corresponds``）。"""
+        counts = {**figure_counts(CELLS_B, FIELDS_A), "records_included": 1, "included_studies": 2}
+        texts = figure_texts(mb.prisma_flow_svg(counts, lang="en", layout="extended"))
+        self.assertIn("1 report corresponds to 2 studies", texts)
+        self.assertEqual([], [item for item in texts if "1 reports" in item], texts)
+        self.assertIn("1 份报告对应 2 项研究",
+                      figure_texts(mb.prisma_flow_svg(counts, lang="zh-CN", layout="extended")))
+
     def test_case_not_retrieved_draws_stored_cells_with_a_note(self):
         """C：存储格 13/4 照画；「评估 = 拟获取 − 未取得全文」不闭合 → 注记说明。"""
         for lang, markers in (
