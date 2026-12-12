@@ -53,17 +53,26 @@
       const describe = el('button', {class:'btn b-out sm', style:'margin-right:6px', text:T('描述'), onclick:async () => {
         if (!begin(scope)) return;
         try {
-          const description = await RFConfirm({title:T('编辑描述'), message:T('维度的描述：'), input:true, value:dimension.description || '', danger:false});
-          if (typeof description !== 'string' || !scope.current()) return;
-          if (description !== (dimension.description || '')) {
-            await api(scope.base + '/coding/dimensions/' + dimension.id + scope.query, {method:'PUT', body:{description}});
-            if (!scope.current()) return;
-            toast(T('已更新维度「{0}」', dimension.name), 'inc');
+          /* 服务器拒了就带着原文字重开弹框，原因写进弹框正文（模态框
+             盖住 toast，正文是用户看得见的那一层）；改到能存上为止。 */
+          let value = dimension.description || '', refusal = null;
+          while (true) {
+            const description = await RFConfirm({title:T('编辑描述'),
+              message: refusal ? T('维度的描述：') + '\n' + refusal : T('维度的描述：'),
+              input:true, value, danger:false});
+            if (typeof description !== 'string' || !scope.current()) return;
+            if (description === (dimension.description || '')) break;
+            value = description;
+            try {
+              await api(scope.base + '/coding/dimensions/' + dimension.id + scope.query, {method:'PUT', body:{description}});
+              if (!scope.current()) return;
+              toast(T('已更新维度「{0}」', dimension.name), 'inc');
+              break;
+            } catch (error) { if (!scope.current()) return; refusal = error.message; }
           }
           end(scope);
           await loadDims();
-        } catch (error) { if (scope.current()) toast(error.message, 'warn'); }
-        finally { end(scope); }
+        } finally { end(scope); }
       }});
       const remove = el('button', {class:'btn b-out sm', text:T('删除'), onclick:async () => {
         if (!begin(scope)) return;

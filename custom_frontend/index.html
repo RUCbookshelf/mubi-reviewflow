@@ -5598,6 +5598,10 @@ async function apiRequest(path, opts = {}) {
           greater_than: ['{0} 必须大于 {1}', 'gt'],
           less_than: ['{0} 必须小于 {1}', 'lt']
         };
+        /* 后端字段名 → 页面上用户认识的名字。只收这一版页面真的会提交、
+           且后端会给 422 的字段（编码方案的维度名与描述）；不认识的
+           字段名原样显示。走 T() 让十种语言各显示各的说法。 */
+        const FIELD_LABELS = { name: '名称', description: '描述' };
         detail = payload.map(d => {
           const field = d.loc ? d.loc.filter(x => x !== 'body').join('.') : '';
           if (lengthRules && lengthRules[field] && (d.type === 'string_too_short' || d.type === 'string_too_long'))
@@ -5607,7 +5611,7 @@ async function apiRequest(path, opts = {}) {
             const limit = rule[1] ? d.ctx?.[rule[1]] : null;
             const label = path === '/api/auth/reset'
               ? T({username: '用户名', code: '重置码', new_password: '新密码（重置用）'}[field] || field)
-              : field;
+              : FIELD_LABELS[field] ? T(FIELD_LABELS[field]) : field;
             return limit == null ? T(rule[0], label || '—') : T(rule[0], label || '—', limit);
           }
           return (d.loc ? field + '：' : '') + (d.msg || '');
@@ -12152,7 +12156,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 </script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./title_duplicate_review.js?v=20261028-r7-frontsec1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261211-entries1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261212-entries-followups1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_runner.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_forest.js?v=20261030-r8fl4-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dose_nonlinear.js?v=20261125-216"></script><script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_survival.js?v=20260929-ui3"></script>
