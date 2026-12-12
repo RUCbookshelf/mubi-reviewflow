@@ -213,6 +213,8 @@ class ArticleTagListRowsTests(unittest.TestCase):
         focus = use["tags"][0]["tag_id"]
         self.put_marks(self.owner, task_id, keys[0], add=[rct, focus])
         self.put_marks(self.owner, task_id, keys[2], add=[cohort])
+        # 故意按和定义相反的先后打（用途在前）：行上的顺序仍按定义走。
+        self.put_marks(self.owner, task_id, keys[4], add=[focus, rct])
         self.patch(self.owner, task_id, f"tags/{cohort}", {"active": False})
         return task_id, keys, design, use
 
@@ -238,6 +240,8 @@ class ArticleTagListRowsTests(unittest.TestCase):
             ], "停用的标签照常出现，停用状态如实带着")
             self.assertEqual(self.badges_of(page, keys[1]), [], "没打的行是空清单")
             self.assertEqual(self.badges_of(page, keys[3]), [])
+            self.assertEqual([b["name"] for b in self.badges_of(page, keys[4])],
+                             ["RCT", "重点"], "打的时候反着打，行上仍按定义的顺序")
             # 精确的编号也要对得上（不是随便哪个标签）。
             design = self.make_group(self.owner, task_id, "编号组", tags=["编号一"])
             self.put_marks(self.owner, task_id, keys[1], add=[design["tags"][0]["tag_id"]])
