@@ -6329,18 +6329,32 @@ def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, u
     _screening_gate(info, user)
     results = []
     stored = None
-    for item in body.items:
-        try:
-            receipt, _member_headers, info, db = _store_decision(
-                task_id, item.body, screener, item.request_id, user, stage=stage)
-        except HTTPException as exc:
-            # 和单条接口被拒时给的一样：状态码，加上那个回答（{"detail": ...}）。
+    # 单条接口里，研究轨迹用的请求编号就是 X-Request-ID 请求头（``require_user`` 记在 user 里）。一次
+    # 批量请求只有一个请求头，所以每一条改用它自己的请求编号（没有的照旧一条一个新编号）；不然几条
+    # 决定共用一个编号，轨迹开着记录时从第二条起会被当成「同一个编号、内容不同」拒掉。
+    trace_id_of_request = user.get("_trace_request_id")
+    try:
+        for item in body.items:
+            if item.request_id:
+                user["_trace_request_id"] = item.request_id
+            else:
+                user.pop("_trace_request_id", None)
+            try:
+                receipt, _member_headers, info, db = _store_decision(
+                    task_id, item.body, screener, item.request_id, user, stage=stage)
+            except HTTPException as exc:
+                # 和单条接口被拒时给的一样：状态码，加上那个回答（{"detail": ...}）。
+                results.append({"zotero_key": item.body.zotero_key, "request_id": item.request_id,
+                                "saved": False, "status": exc.status_code, "error": {"detail": exc.detail}})
+                continue
             results.append({"zotero_key": item.body.zotero_key, "request_id": item.request_id,
-                            "saved": False, "status": exc.status_code, "error": {"detail": exc.detail}})
-            continue
-        results.append({"zotero_key": item.body.zotero_key, "request_id": item.request_id,
-                        "saved": True, **receipt})
-        stored = (info, db)
+                            "saved": True, **receipt})
+            stored = (info, db)
+    finally:
+        if trace_id_of_request is None:
+            user.pop("_trace_request_id", None)
+        else:
+            user["_trace_request_id"] = trace_id_of_request
     info, db = stored or (info, _screener_db(info, screener or user["username"]))
     # 进度整批只算一次：和最后一条存完之后单条接口回答里的进度相同。
     _progress, _arch_unknown = _receipt_progress(info, db, user, stage2=stage == "fulltext")
