@@ -749,12 +749,24 @@ def register_coding_consensus_routes(
             raise bad(str(exc)) from exc
 
     @app.get("/api/tasks/{task_id}/coding/freezes")
-    def list_freezes(task_id: str, name: str | None = None, user: dict = Depends(require_user)):
+    def list_freezes(task_id: str, name: str | None = None,
+                     offset: int = Query(default=0, ge=0),
+                     limit: int = Query(default=50, ge=1, le=100),
+                     user: dict = Depends(require_user)):
+        # 列表一次取一页；每行的三个摘要数由分页读模块只解析这一页的快照得出。
+        from coscreen import coding_freeze_summary
+
         info, path, _ = context(task_id, user, "consensus:read")
         try:
-            return {"freezes": coding_consensus.list_freezes(path, name=name)}
+            page = coding_freeze_summary.list_freeze_summaries(
+                path, name=name, offset=offset, limit=limit)
         except ValueError as exc:
             raise bad(str(exc)) from exc
+        freezes = []
+        for row in page["freezes"]:
+            row["frozen_by_display"] = _display_name(username_of, row["frozen_by"])
+            freezes.append(row)
+        return {"freezes": freezes, "total": page["total"]}
 
     @app.get("/api/tasks/{task_id}/coding/freezes/{freeze_id}")
     def get_freeze(task_id: str, freeze_id: int, user: dict = Depends(require_user)):
