@@ -1,4 +1,5 @@
-/* A view of the existing screening queues. Selection only opens a report. */
+/* A view of the existing screening queues. Selection only opens a report.
+   Everything the workspace knows about a page it asks a source for: see "What a page gives the workspace". */
 (() => {
   'use strict';
   const wide = matchMedia('(min-width: 1000px)');
@@ -16,22 +17,18 @@
   const titleOf = article => article.title || article.zotero_key;
   let offlineSnapshotGeneration = 0;
   async function rememberOfflineContext(view) {
-    if (!view.ready || S.page !== view.stage || !view.active || !S.user?.user_id || !S.task?.task_id || !AUTH_TOKEN || !crypto?.subtle) return;
-    const generation = ++offlineSnapshotGeneration, token = AUTH_TOKEN, scope = view.scope;
-    const snapshot = {taskId:S.task.task_id, stage:view.stage,
-      source:WorkflowControls.selectedSource(view.stage), key:currentKey(view),
+    const {source} = view, owner = source.owner();
+    if (!view.ready || !source.showing() || !view.active || !owner.userId || !owner.taskId || !source.token() || !crypto?.subtle) return;
+    const generation = ++offlineSnapshotGeneration, token = source.token(), scope = view.scope;
+    const snapshot = {taskId:owner.taskId, stage:view.stage,
+      source:source.sourceId(), key:currentKey(view),
       status:view.filter.value, time:Date.now()};
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-      if (generation !== offlineSnapshotGeneration || AUTH_TOKEN !== token || view.scope !== scope || S.page !== view.stage) return;
+      if (generation !== offlineSnapshotGeneration || source.token() !== token || view.scope !== scope || !source.showing()) return;
       snapshot.tokenHash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2,'0')).join('');
       sessionStorage.setItem('rf.offline-reading-context.v1',JSON.stringify(snapshot));
     } catch (_) { /* Storage or secure-context support unavailable: no offline context. */ }
-  }
-
-  function viewKey(stage) {
-    return S.user?.user_id && S.task?.task_id ? 'rf.reading-view.v1:' +
-      JSON.stringify([S.user.user_id,S.task.task_id,S.screener,stage,WorkflowControls.selectedSource(stage)]) : '';
   }
 
   function savedView(key) {
@@ -68,9 +65,9 @@
   }
 
   function noteKey(view) {
-    const account = S.user, task = S.task?.task_id, article = currentKey(view);
-    return account?.user_id && task && article
-      ? notePrefix + JSON.stringify([account.user_id, account.username, task, article]) : '';
+    const owner = view.source.owner(), article = currentKey(view);
+    return owner.userId && owner.taskId && article
+      ? notePrefix + JSON.stringify([owner.userId, owner.username, owner.taskId, article]) : '';
   }
 
   function readNote(key) {
@@ -108,7 +105,7 @@
     view.noteLabel.textContent=T('reading.note');
   }
   function openNote(view, opener = view.note) {
-    if (S.page !== view.stage || noteDialog.open) return;
+    if (!view.source.showing() || noteDialog.open) return;
     const key = noteKey(view);
     if (!key) return;
     noteStatus.hidden = true;
@@ -132,7 +129,7 @@
     noteField.focus();
   }
   function saveNote() {
-    if (!noteEdit || noteKey(noteEdit.view) !== noteEdit.key || S.page !== noteEdit.view.stage) return false;
+    if (!noteEdit || noteKey(noteEdit.view) !== noteEdit.key || !noteEdit.view.source.showing()) return false;
     try {
       const {key, saved} = noteEdit;
       const value = noteField.value.trim();
@@ -185,10 +182,10 @@
     record.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}),
       el('small',{class:'rf-reading-record-meta',text:meta}));
     const editable = typeof article.can_edit_retrieval === 'boolean'
-      ? article.can_edit_retrieval : S.ftCanEditRetrieval;
+      ? article.can_edit_retrieval : view.source.canEditRetrieval();
     if (editable) {
       const edit = button('btn b-out sm', event => {
-        if (S.page === view.stage && view.ready) RFImportCorrections.openReport(article.zotero_key,event.currentTarget);
+        if (view.source.showing() && view.ready) RFImportCorrections.openReport(article.zotero_key,event.currentTarget);
       });
       edit.textContent = T('reading.edit_retrieval');
       record.append(edit);
@@ -232,9 +229,7 @@
     }
     const total = result?.total_scope ?? view.rows.length;
     const matched = result?.total_matched ?? matches.length;
-    const source = WorkflowControls.selectedSource(view.stage)
-      ? document.getElementById('wf-' + view.stage + '-source')?.selectedOptions[0]?.textContent : '';
-    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,statusLabel,source,
+    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,statusLabel,view.source.sourceName(),
       remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
     view.retry.hidden = !view.queryError || !remote || !view.open;
     if (!view.open) return;
@@ -255,7 +250,7 @@
         if (view.selecting) return;
         view.selecting = true;
         try {
-          const opened = key === currentKey(view) || await openReadingArticle(view.stage, key);
+          const opened = key === currentKey(view) || await view.source.open(key);
           if (!opened) {
             view.notice.textContent = T('workspace.report_unavailable');
             return;
@@ -299,24 +294,28 @@
     view.resetScroll = false;
   }
 
+  /* Only a page whose lists the server filters goes to the server with a search or a filter; a page
+     without it keeps filtering the rows its source gave. */
   function wantsQuery(view) {
-    return !!(view.conditions.isOpen() || view.conditions.active() || view.search.value.trim() || view.filter.value !== 'all');
+    return !!view.source.features.serverList &&
+      !!(view.conditions.isOpen() || view.conditions.active() || view.search.value.trim() || view.filter.value !== 'all');
   }
 
   function readingListFilter(view) {
+    const {source} = view;
     const body = {...view.conditions.query(view.search.value,view.filter.value),page_size:pageSize,
-      source_id:WorkflowControls.selectedSource(view.stage) || null,
-      order:view.stage === 'screen' && WorkflowControls.order() === 'random' ? 'random' : 'import'};
-    if (view.stage === 'screen' && S.al.mode === 'ai') {
+      source_id:source.sourceId() || null,
+      order:source.shuffled() ? 'random' : 'import'};
+    if (source.ranked()) {
       body.ranked_keys = view.rows.slice(0,20000).map(row=>row.article.zotero_key);
     }
     return body;
   }
 
   async function queryList(view, {cursor, anchor, facetOnly = false} = {}) {
-    if (!view.ready || S.page !== view.stage || !wantsQuery(view)) return;
+    if (!view.ready || !view.source.showing() || !wantsQuery(view)) return;
     const scope = view.scope, ticket = ++view.queryTicket;
-    const current = () => ticket === view.queryTicket && scope === viewKey(view.stage) && S.page === view.stage;
+    const current = () => ticket === view.queryTicket && scope === view.source.scope() && view.source.showing();
     const body = readingListFilter(view);
     if (cursor) body.cursor = cursor;
     if (!cursor && anchor) body.anchor_key = anchor;
@@ -327,14 +326,13 @@
       drawList(view);
     }
     try {
-      const path = taskApi() + '/work-queue/' + view.stage + '/filter';
       let result;
-      try { result = await apiRequest(path,{method:'POST',body}); }
+      try { result = await view.source.query(body); }
       catch (error) {
         /* 游标签过期的回答把代码放在 errorCode 里；只有旧的回答才把它放在 code 里。 */
         if ((error.errorCode || error.code) !== 'screening.cursor_expired' || !cursor || !current()) throw error;
         delete body.cursor;
-        result = await apiRequest(path,{method:'POST',body});
+        result = await view.source.query(body);
         if (current()) view.notice.textContent = T('workspace.results_updated');
       }
       if (!current() || !wantsQuery(view)) return;
@@ -354,7 +352,7 @@
     view.result = null;
     view.notice.textContent = '';
     drawList(view,follow);
-    if (view.ready && S.page === view.stage && wantsQuery(view)) {
+    if (view.ready && view.source.showing() && wantsQuery(view)) {
       view.queryTimer = setTimeout(() => queryList(view,{anchor:currentKey(view)}),delay);
     }
   }
@@ -433,14 +431,16 @@
   }
 
   async function openBatchScreening(view, allMatches = false) {
+    const source = view.source;
     const base = taskApi();
     const position = workspacePositionKey(view.stage);
-    const account = AUTH_TOKEN;
-    const current = () => S.page === view.stage && AUTH_TOKEN === account &&
+    const account = source.token();
+    const current = () => source.showing() && source.token() === account &&
       workspacePositionKey(view.stage) === position;
     const route = base + (view.stage === 'screen' ? '/decisions' : '/stage2/decisions');
     const storageKey = 'rf.pending-screening.v1';
-    const scope = [S.user?.user_id, S.task.task_id, view.stage];
+    const owner = source.owner();
+    const scope = [owner.userId, owner.taskId, view.stage];
     const queue = window.RFPendingScreening;
     const pending = await queue.read();
     if (!current()) return;
@@ -592,7 +592,7 @@
       if (!pending && !prepared) {
         const nextDecision = decision.value;
         const explanation = nextDecision === 'exclude' ? reason.value.trim() : '';
-        const source = WorkflowControls.selectedSource(view.stage) || null;
+        const sourceId = view.source.sourceId() || null;
         const items = [];
         const oldStates = [];
         save.disabled = true;
@@ -600,7 +600,7 @@
           for (let start = 0; start < selected.length; start += 50) {
             const group = selected.slice(start,start + 50);
             const preview = await api(base + '/batch-decision-preview',{method:'POST',
-              body:{stage:view.stage,source_id:source,keys:group.map(row=>row.report.key)}});
+              body:{stage:view.stage,source_id:sourceId,keys:group.map(row=>row.report.key)}});
             if (!current() || !dialog.open) return;
             const byKey = new Map(preview.items.map(item=>[item.zotero_key,item]));
             for (const row of group) {
@@ -781,20 +781,21 @@
     view.next = button('btn b-out sm', () => stepPage(1));
     view.pager = el('div', {class:'rf-reading-pager'}, view.prev, view.pageText, view.next);
     view.panelTitle=el('strong',{class:'rf-reading-panel-title'});
-    const batch = button('btn b-out sm', async () => {
+    /* The tools of the list are the ones this page has; a page without one gets no button for it. */
+    const batch = source.features.batch ? button('btn b-out sm', async () => {
       batch.disabled = true;
       try { await openBatchScreening(view); }
       catch (error) { toast(error.message,'warn'); }
       finally { batch.disabled = false; }
-    });
-    batch.textContent = T('批量筛选判定');
-    const offline = button('btn b-out sm',async()=>{
+    }) : null;
+    if (batch) batch.textContent = T('批量筛选判定');
+    const offline = source.features.offlinePack ? button('btn b-out sm',async()=>{
       offline.disabled = true;
       try { await window.RFOfflineReading.save(view.stage); }
       catch (error) { toast(error.message,'warn'); }
       finally { offline.disabled = false; }
-    });
-    offline.textContent = T('保存离线阅读包');
+    }) : null;
+    if (offline) offline.textContent = T('保存离线阅读包');
     view.toggleLabel=el('span',{class:'rf-reading-toggle-label'});
     view.toggle.append(icon('M3 5h18v14H3zM9 5v14'),view.toggleLabel);
     const panelBody=el('div',{class:'rf-reading-list-body'},
@@ -823,8 +824,8 @@
   function sync(stage) {
     const view = views.get(stage);
     if (!view) return;
-    const screen = stage === 'screen', taskId = S.task?.task_id;
-    const scope = viewKey(stage);
+    const {source} = view;
+    const scope = source.scope();
     const oldKey = currentKey(view);
     const scopeChanged = view.scope !== scope;
     if (scopeChanged) {
@@ -836,28 +837,18 @@
       view.search.value = typeof view.preferences.search==='string' ? view.preferences.search.slice(0,240) : '';
     }
     const wasReady = view.ready;
-    view.ready = !!taskId && (screen ? S.screenLoadedTask : S.fulltextLoadedTask) === taskId;
-    const queue = view.ready ? (screen ? S.articles : S.ftQueue) : [];
-    view.active = queue[screen ? S.scrIdx : S.ftIdx];
-    const skipped = screen ? S.screenSkippedKeys : S.ftSkippedKeys;
-    // The list of all reports also shows the full-text reports that were not
-    // retrieved, after the queue; they are never the active report.
-    const listed = view.ready && !screen && S.ftNotRetrieved?.length
-      ? queue.concat(S.ftNotRetrieved) : queue;
-    view.rows = listed.map(article => ({
-      article,
-      ...RFReadingFilters.metadata(article),
-      state: itemStatus(article, screen ? S.decisions[article.zotero_key]?.decision : S.ftDec[article.zotero_key], skipped)
-    }));
+    view.ready = source.ready();
+    view.active = source.current();
+    view.rows = source.items().map(({article,state}) => ({article, ...RFReadingFilters.metadata(article), state}));
     if (scopeChanged) view.conditions.setRows([],scope,view.preferences?.conditions);
     if (scopeChanged) setOpen(view,preferredDock(view));
-    if (S.page===stage && currentKey(view) && currentKey(view)!==view.preferences?.key) {
+    if (source.showing() && currentKey(view) && currentKey(view)!==view.preferences?.key) {
       saveView(view,{key:currentKey(view)});
     }
     rememberOfflineContext(view);
     if (noteDialog.open && noteEdit?.view === view && noteEdit.key !== noteKey(view)) noteDialog.close();
     updateNotes(view);
-    const signature = JSON.stringify([screen ? S.al.mode : '', WorkflowControls.order(),
+    const signature = JSON.stringify([source.ranked() ? 'ai' : '', source.order(),
       view.rows.map(({article,state})=>[article.zotero_key,state,article.completed])]);
     const changed = scopeChanged || wasReady !== view.ready || view.queueSignature !== signature;
     view.queueSignature = signature;
@@ -865,27 +856,56 @@
     else drawList(view,oldKey!==currentKey(view));
   }
 
+  /* ---- What a page gives the workspace: a source ----
+     The workspace asks one object per page and reads nothing else of the page. What it asks:
+       stage         the name of the page; it also names its section (section[data-p]) and its filter controls
+       showing()     is this the page on screen
+       ready()       has the page loaded the reports of the open task
+       items()       [{article, state}] every row of the list, in order; empty until ready. "article" carries
+                     zotero_key, title, year, authors, journal, doi and item_type (what the search and the
+                     filters read), and on the screening pages completed, writable, decision, retrieval_state
+                     and can_edit_retrieval. "state" is pending, skip, include, exclude, completed or not_retrieved
+       current()     the report on show (undefined when there is none); its row is the one marked as current
+       owner()       {userId, username, taskId}: the account that is signed in and the open task. The personal
+                     note, the remembered position and decisions waiting for a sync belong to them
+       token()       the sign-in token; the offline context belongs to it
+       scope()       a key for the remembered settings of the list and for the last position; '' remembers nothing
+       sourceId()    the id of the source (library) whose reports the page shows, '' for all of them
+       sourceName()  its name as the page shows it, '' for all of them
+       order()       'import', 'ai' or 'random': the order the queue controls of the page hold
+       ranked()      the list is in the order of the ranking model right now
+       shuffled()    the list is in a shuffled order
+       open(key)     what clicking a row does; resolves to whether the report was opened
+       query(body)   the server's answer to a filtered list (the body is the list filter); asked for only when
+                     features.serverList
+       canEditRetrieval()  may the reader change whether the full text of a report was retrieved
+       features      {batch, offlinePack, serverList}: what the page has: batch decisions, offline reading
+                     packs, lists filtered by the server. A page without one gets no button for it
+     The source of the screening pages is at the end of this file. */
+
+  /* The views on screen: those whose page is showing. */
+  const shownViews = () => [...views.values()].filter(view => view.source.showing());
   window.RFReadingWorkspace={sync, mount,
     catalogSnapshot() {
       const view=views.get('screen');
-      if (!view?.ready || S.page!=='screen' || !view.open || (wantsQuery(view) && !view.result)) return null;
+      if (!view?.ready || !view.source.showing() || !view.open || (wantsQuery(view) && !view.result)) return null;
       const filter=readingListFilter(view);
-      return {task:S.task.task_id, filter, visible:view.catalogVisible || []};
+      return {task:view.source.owner().taskId, filter, visible:view.catalogVisible || []};
     },
     async offlineContext() {
       try {
         if (window.opener) return null;
-        const token=AUTH_TOKEN, saved=JSON.parse(sessionStorage.getItem('rf.offline-reading-context.v1') || 'null');
+        const source=views.get('screen')?.source, token=source?.token(), saved=JSON.parse(sessionStorage.getItem('rf.offline-reading-context.v1') || 'null');
         if (!token || !saved || !crypto?.subtle) return null;
         const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
         const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
-        return token===AUTH_TOKEN && hash===saved.tokenHash ? saved : null;
+        return token===source.token() && hash===saved.tokenHash ? saved : null;
       } catch (_) { return null; }
     },
-    lastPosition(stage){const key=savedView(viewKey(stage)).key;return typeof key==='string'?key:null;},
+    lastPosition(stage){const view=views.get(stage);const key=savedView(view ? view.source.scope() : '').key;return typeof key==='string'?key:null;},
     searchFor(stage, term) {
       const view = views.get(stage);
-      if (!view?.ready || stage !== S.page) return false;
+      if (!view?.ready || !view.source.showing()) return false;
       view.search.value = term;
       setOpen(view, true);
       view.search.dispatchEvent(new Event('input'));
@@ -907,18 +927,17 @@
   document.addEventListener('reviewflow:language-changed', () => { for (const view of views.values()) relabel(view); });
   document.addEventListener('reviewflow:task-context-changed', () => { for (const view of views.values()) sync(view.stage); });
   document.addEventListener('reviewflow:workspace-changed', () => {
-    const view = views.get(S.page);
-    if (view) refreshList(view);
+    for (const view of shownViews()) refreshList(view);
   });
   for (const event of ['reviewflow:workflow-changed','reviewflow:correction-committed','reviewflow:import-completed']) {
     document.addEventListener(event, () => {
-      const view = views.get(S.page);
-      if (view) refreshList(view,{delay:80});
+      for (const view of shownViews()) refreshList(view,{delay:80});
     });
   }
   addEventListener('storage', event => {
     for (const view of views.values()) if (event.key === null || event.key === noteKey(view)) updateNotes(view);
   });
+
   /* ---- The screening pages: their source, and where the workspace is mounted on them.
      Everything in this file that reads the page's own variables is here. ---- */
   function queueSource(stage) {
