@@ -444,7 +444,8 @@
         return Array.isArray(data && data.items)
           ? data.items.map(item => ({article:item, state:itemState(view, item)})) : [];
       },
-      current: () => currentItem(view),
+      /* 离开这一页时：会话先清掉，列表再跟着清空——那一下没有会话，也就没有当前条目。 */
+      current: () => (view ? currentItem(view) : null),
       owner: () => ({userId:S.user && S.user.user_id, username:S.user && S.user.username,
         taskId:S.task && S.task.task_id}),
       /* 这页没有用到登录令牌的功能：不给令牌，工作区也不会写离线阅读的上下文。 */

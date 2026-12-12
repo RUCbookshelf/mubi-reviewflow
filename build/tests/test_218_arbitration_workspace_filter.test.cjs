@@ -428,3 +428,15 @@ test('the full-text stage counts the availability group; the first stage has no 
   await flush();
   assert.deepEqual(view.rowKeys(), ['Full conflict two'], 'the row without a full text is the one that stays');
 });
+
+test('leaving the page with a session loaded clears the list and throws nothing', async () => {
+  const view = await openPage();
+  assert.equal(view.rows().length, 5, 'the list follows the session while the page is shown');
+  /* Another page is shown now: the reader lets go of its session first and then
+     tells the list to follow — there is no current item to look up any more. */
+  view.S.page = 'home';
+  assert.doesNotThrow(() => view.page.window.RFArbitrationReader.sync());
+  await flush();
+  const list = view.list();
+  assert.equal(list ? list.children.length : 0, 0, 'no row is left once the page has been left');
+});
