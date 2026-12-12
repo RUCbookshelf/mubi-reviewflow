@@ -110,6 +110,7 @@ class ArticleTagExportTests(unittest.TestCase):
         cls.owner, cls.b, cls.c, cls.outsider = (
             Actor(auth_mod.create_user(name, PASSWORD))
             for name in ("tagexpowner", "tagexpb", "tagexpc", "tagexpoutsider"))
+        cls.judge = Actor(auth_mod.create_user("tagexpjudge", PASSWORD))
 
     @classmethod
     def tearDownClass(cls):
@@ -401,6 +402,48 @@ class ArticleTagExportTests(unittest.TestCase):
             self.assertEqual(rows[0][12], "'=组:=标记",
                              "合并写法以 = 开头时照防公式规矩加撇前缀")
 
+    def test_columns_that_would_share_a_name_are_told_apart(self):
+        """导出名全任务不重复、标签名组内不重复，拼起来仍可能同名：后一列加序号。"""
+        with self._mode("desktop"):
+            task_id = self.new_task("collision")
+            first = self.make_group(self.owner, task_id, "甲", export_name="x",
+                                    tags=["y_z", "y_z (2)"])
+            second = self.make_group(self.owner, task_id, "乙", export_name="x_y", tags=["z"])
+            first_tag, numbered_tag, second_tag = (tag["tag_id"] for tag in
+                                                   first["tags"] + second["tags"])
+            keys = self.keys(self.owner, task_id, 1)
+            self.decide(self.owner, task_id, keys[0])
+            self.put_marks(self.owner, task_id, keys[0], add=[first_tag])
+            header, *rows = csv_rows(self.export(self.owner, task_id, with_tags=True))
+            self.assertEqual(header[11:], ["标签_x_y_z", "标签_x_y_z (2)", "标签_x_y_z (3)", "标签"],
+                             "三个标签拼出来是两个名字：同名的后出现的加序号，序号接着往后数")
+            self.assertEqual(len(header), len(set(header)), "表头里没有重复的列名")
+            self.assertEqual(rows[0][11:], ["1", "0", "0", "甲:y_z"],
+                             "打了「甲:y_z」：是第一列，不是同名的第三列")
+            self.put_marks(self.owner, task_id, keys[0], add=[numbered_tag, second_tag])
+            header_again, *rows_again = csv_rows(self.export(self.owner, task_id, with_tags=True))
+            self.assertEqual(header_again, header, "列名每次导出都一样")
+            self.assertEqual(rows_again[0][11:], ["1", "1", "1", "甲:y_z；甲:y_z (2)；乙:z"])
+
+    def test_a_damaged_mark_table_is_a_503_not_a_server_error(self):
+        """本人库里的标记表结构不对：带上标签时照标签接口的口径回 503，不带参数照常。"""
+        with self._mode("desktop"):
+            task_id, _keys, _columns = self.tagged_task("damaged")
+            with closing(sqlite3.connect(self.library(task_id, self.owner))) as conn, conn:
+                conn.execute("DROP TABLE article_tag_marks")
+                conn.execute("CREATE TABLE article_tag_marks (wrong TEXT)")
+            plain = self.call(self.owner, "GET", f"/api/tasks/{task_id}/export/decisions")
+            self.assertEqual(plain.status_code, 200, plain.text[:300])
+            for route in ("decisions", "stage2"):
+                response = self.call(self.owner, "GET", f"/api/tasks/{task_id}/export/{route}",
+                                     params={"with_tags": "true"})
+                self.assertEqual(response.status_code, 503, response.text[:300])
+                self.assertEqual({key: response.json()["detail"][key] for key in
+                                  ("error_code", "message_key", "message")},
+                                 {"error_code": "article_tags_unavailable",
+                                  "message_key": "article_tags.unavailable",
+                                  "message": "文献标签暂时不可用，请稍后重试。"})
+
     # =====================================================================
     # 团队任务：各人导出各人的
     # =====================================================================
@@ -428,6 +471,30 @@ class ArticleTagExportTests(unittest.TestCase):
         owner_plain = self.export(self.owner, task_id)
         self.assertEqual(csv_rows(owner_plain)[0], list(DECISION_COLUMNS),
                          "负责人不带参数时不变（负责人没做过决定，只有表头）")
+
+    def test_naming_another_screener_is_refused_with_and_without_tags(self):
+        """标签只对自己可见：负责人、裁决员、别的成员都不能指名导出别人的决定。"""
+        task_id = self.team_of_two("team-named")
+        self.invite(task_id, self.judge, role="reconciler", business="reconciler")
+        use = self.make_group(self.owner, task_id, "用途", tags=["重点"])
+        focus = use["tags"][0]["tag_id"]
+        keys = self.keys(self.b, task_id, 1)
+        self.decide(self.b, task_id, keys[0])
+        self.put_marks(self.b, task_id, keys[0], add=[focus])
+        for route in ("decisions", "stage2"):
+            for who in (self.owner, self.judge, self.c):
+                for with_tags in (None, "true"):
+                    params = {"screener": self.b.username}
+                    if with_tags:
+                        params["with_tags"] = with_tags
+                    response = self.call(who, "GET", f"/api/tasks/{task_id}/export/{route}",
+                                         params=params)
+                    self.assertEqual(response.status_code, 403,
+                                     (who.username, route, with_tags, response.text[:300]))
+                    self.assertNotIn("标签", response.text)
+        # 本人指名自己照常，文件里是自己的标签。
+        mine = self.export(self.b, task_id, with_tags=True)
+        self.assertEqual(csv_rows(mine)[1][11:13], ["1", "用途:重点"])
 
     # =====================================================================
     # 导回来：标签列被忽略，决定照常，标记不变
