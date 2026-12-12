@@ -145,7 +145,7 @@ from coscreen.security import sanitize_component
 from custom_backend import auth
 from custom_backend import pilot_screening_api
 from custom_backend import task_writes
-from custom_backend.article_tags_api import article_tag_export_layout
+from custom_backend.article_tags_api import article_tag_export_layout, tags_unavailable_error
 from custom_backend.article_titles import article_titles
 from custom_backend.article_catalog import forget_folder as forget_remembered_catalog
 from custom_backend.list_projection import forget_folder as forget_remembered_lists
@@ -7086,7 +7086,11 @@ def _article_tag_export(db, source_db, keys: list[str]) -> dict | None:
     """
     if not runtime_switches.ARTICLE_TAGS:
         return None
-    plan = article_tag_export_layout(source_db, db, keys)
+    try:
+        plan = article_tag_export_layout(source_db, db, keys)
+    except (sqlite3.Error, OSError) as exc:
+        # 本人的标记表坏了：和不带参数时一样不该回服务器错误，照标签接口的口径回 503。
+        raise tags_unavailable_error(exc) from exc
     return plan if plan["columns"] else None
 
 

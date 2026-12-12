@@ -872,6 +872,19 @@ def read_marked_tag_ids(db_path: str | Path) -> set[str]:
             "SELECT DISTINCT tag_id FROM article_tag_marks")}
 
 
+def tags_unavailable_error(exc: Exception) -> HTTPException:
+    """标签的库读不出来时的回答：503，和标签接口的存储故障同一个错误码、同一句话。
+
+    决定导出「带上标签」时在接口层算列布局，不走 ``register_article_tag_routes``
+    里的那套错误处理，所以这个回答放在模块层给导出用；原因链保留给日志。
+    """
+    error = HTTPException(503, {"error_code": "article_tags_unavailable",
+                                "message_key": "article_tags.unavailable", "params": {},
+                                "message": "文献标签暂时不可用，请稍后重试。"})
+    error.__cause__ = exc
+    return error
+
+
 def article_tag_export_layout(
     owner_db: str | Path, screener_db: str | Path, keys: list[str],
 ) -> dict:
@@ -884,8 +897,10 @@ def article_tag_export_layout(
       是 0）；停用的标签（标签自己停用，或所在的组停用——打标签那道门对这两种
       都拒，事实上都不能再新打）只要本人还有文献带着就保留一列，一个标记都没
       有的停用标签不出列。顺序：组按任务里的排序，组里按标签的排序。
-    - 列名是 ``标签_<组的导出名>_<标签的显示名>``：导出名全任务不重复、标签名
-      组内不重复，拼起来整份文件不会重名，也碰不到既有的列。
+    - 列名是 ``标签_<组的导出名>_<标签的显示名>``：导出名全任务不重复、标签名组内
+      不重复，但拼起来仍可能和另一组的一列同名（组「x」的标签「y_z」和组「x_y」
+      的标签「z」）。同名的后一列加序号（「 (2)」「 (3)」…），所以整份文件的列名
+      不重复；它们也不碰既有的列（既有列没有这个前缀）。
     - 最后一列（列名 ``标签``）是给人看的合并写法：这篇文献的标签按
       ``组名:标签名`` 写、多个之间用「；」隔开，用页面上显示的名字（所见即
       所得）；一个都没打是空。组名或标签名里带「:」「；」这类符号时合并写法
@@ -900,9 +915,20 @@ def article_tag_export_layout(
             groups = _definitions_on(conn)
     marks = read_mark_tag_ids(screener_db, keys)
     marked = read_marked_tag_ids(screener_db)
-    kept = [(f"{TAG_EXPORT_COLUMN_PREFIX}{group['export_name']}_{tag['name']}", group, tag)
-            for group in groups for tag in group["tags"]
-            if (tag["active"] and group["active"]) or tag["tag_id"] in marked]
+    kept: list[tuple[str, dict, dict]] = []
+    used: set[str] = set()
+    for group in groups:
+        for tag in group["tags"]:
+            if not ((tag["active"] and group["active"]) or tag["tag_id"] in marked):
+                continue
+            name = f"{TAG_EXPORT_COLUMN_PREFIX}{group['export_name']}_{tag['name']}"
+            serial = 2
+            while name in used:
+                name = (f"{TAG_EXPORT_COLUMN_PREFIX}{group['export_name']}_"
+                        f"{tag['name']} ({serial})")
+                serial += 1
+            used.add(name)
+            kept.append((name, group, tag))
     cells: dict[str, dict[str, int]] = {}
     summary: dict[str, str] = {}
     for key in keys:
