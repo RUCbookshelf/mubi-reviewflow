@@ -796,3 +796,96 @@ def register_coding_consensus_routes(
         if freeze_record is None:
             raise HTTPException(404, "Coding freeze not found.")
         return freeze_record
+
+    # ---------------------------------------------------------------------------
+    # 编码核对台的三个只读接口（读和算的逻辑在 coscreen.coding_review_cells）
+    # ---------------------------------------------------------------------------
+    from coscreen import coding_review_cells
+
+    def _review_read_context(task_id: str, user: dict):
+        """Shared gate of the review-console reads: both read actions or 403."""
+        info, path, _ = context(task_id, user, "coding:read_all")
+        if authorize_task(info, user, "consensus:read") is not True:
+            raise HTTPException(403, "Task access denied.")
+        return info, path
+
+    @app.get("/api/tasks/{task_id}/coding/review/access")
+    def coding_review_access(task_id: str, user: dict = Depends(require_user)):
+        """Entry verdict for the review console, judged fresh on every call."""
+        from coscreen import task_collaboration as collaboration
+
+        info = task_or_404(task_id)
+        actions = ("coding:read_all", "consensus:read", "coding:submit",
+                   "consensus:write", "consensus:freeze")
+        allowed = {action: authorize_task(info, user, action) is True
+                   for action in actions}
+        if not any(allowed.values()):
+            raise HTTPException(403, "Task access denied.")
+        if "user_id" not in user:
+            raise HTTPException(401, "Authenticated user ID is missing.")
+        path = store_path(info)
+        team = _is_team_task(_team_runtime(app), task_id)
+        resolution = collaboration.resolve_business_role(
+            path, user_id=user["user_id"], task_id=info.task_id)
+        if team:
+            try:
+                can_reference = collaboration.authorize_team_action(
+                    path, user["user_id"], "consensus:read",
+                    task_id=info.task_id) is True
+            except collaboration.TeamRoleGateError:
+                can_reference = False
+            role = resolution.get("role")
+        else:
+            can_reference = allowed["consensus:read"]
+            role = None
+        return {
+            "team": team,
+            "can_open": allowed["coding:read_all"] and allowed["consensus:read"],
+            "can_write": allowed["consensus:write"],
+            "can_freeze": allowed["consensus:freeze"],
+            "can_reference_in_analysis": can_reference,
+            "is_owner": resolution.get("is_owner") is True,
+            "role": role,
+        }
+
+    @app.get("/api/tasks/{task_id}/coding/review/cells")
+    def coding_review_cells_page(
+        task_id: str,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=100),
+        status: Literal[
+            "revision_mismatch", "disagreement", "stale",
+            "pending_review", "not_started", "consensus"] | None = None,
+        source_id: str | None = None,
+        user: dict = Depends(require_user),
+    ):
+        """One page of the per-item cell table for the review console."""
+        info, path = _review_read_context(task_id, user)
+        definitions = coding_review_cells.field_definitions(list_fields(info))
+        runtime = _team_runtime(app)
+        queue = runtime.queue(task_id, user, "coding", source_id=source_id)
+        table = coding_review_cells.read_cell_table(path)
+        items = coding_review_cells.build_items(
+            queue["queue"], definitions, table,
+            lambda actor_id: _display_name(username_of, actor_id))
+        matching = [item for item in items
+                    if status is None or item["status"] == status]
+        total = len(items) if status is None else len(matching)
+        return {"coders": [{"rater_id": coder, "name": _display_name(username_of, coder)}
+                           for coder in table["coders"]],
+                "total": total, "offset": offset, "limit": limit,
+                "paused": queue["paused"], "policy_version": queue["policy_version"],
+                "items": matching[offset:offset + limit]}
+
+    @app.get("/api/tasks/{task_id}/coding/review/latest-consensus")
+    def coding_review_latest_consensus(task_id: str, user: dict = Depends(require_user)):
+        """Latest consensus id per cell, for the freeze dialog's count."""
+        info, path = _review_read_context(task_id, user)
+        runtime = _team_runtime(app)
+        queue = runtime.queue(task_id, user, "coding", source_id=None)
+        table = coding_review_cells.read_cell_table(path)
+        cells = coding_review_cells.latest_consensus_cells(
+            queue["queue"],
+            coding_review_cells.field_definitions(list_fields(info)),
+            table)
+        return {"total_cells": len(cells), "cells": cells}
