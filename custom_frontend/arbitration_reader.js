@@ -435,6 +435,15 @@
     return guide;
   }
 
+  /* 不是裁决员的成员从旧书签 / 深链接进来（服务器打开会话回 403）：
+     一句说明加「返回」，不是报错。 */
+  function renderNotArbiterNote(session) {
+    const note = el('section', {id:'rf-arbitration-not-arbiter'},
+      el('p', {class:'hint', role:'status', text:T('这个任务里你不是裁决员。')}));
+    note.append(button('返回', () => { dispose(); void go('home', {guarded:true}); }, session.busy));
+    return note;
+  }
+
   function render(session) {
     heading.textContent = T('冲突裁决');
     body.replaceChildren();
@@ -459,6 +468,7 @@
     toolbar.hidden = false;
     if (session.error) {
       if (isPauseRefusal(session.error)) body.append(renderPauseGuide(session, session.error));
+      else if (session.error.status === 403) body.append(renderNotArbiterNote(session));
       else body.append(literal('p', errorText(session.error), {role:'alert', class:'mp-error'}),
         button('重新载入裁决会话', () => run(session, () => load(session, session.key))));
     }
