@@ -177,10 +177,19 @@ function snapshotLibrary(file) {
   }
   return fs.readFileSync(file);
 }
-/* Another content is put in place of this library file; the old file's log goes with it. */
+/* Another content is put in place of this library file; the old file's log goes with it.
+   The server may hold a handle on the log for a moment; a short wait is tried first. */
 function installLibrary(file, content) {
-  for (const suffix of ['-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
-  fs.writeFileSync(file, content);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      for (const suffix of ['-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
+      fs.writeFileSync(file, content);
+      return;
+    } catch (error) {
+      if (attempt >= 30 || (error.code !== 'EBUSY' && error.code !== 'EPERM')) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    }
+  }
 }
 
 /* ---------- browser helpers ---------- */
@@ -296,6 +305,10 @@ const SERVER_ERROR_TEXTS = ['服务暂时无法完成请求', 'Service temporari
   const member = await register('mem');
   const taskId = await damagedTeam(owner, member);
   const memberFile = libraryFile(path.join(DATA, 'tasks', taskId), member.username);
+  const ownerFile = libraryFile(path.join(DATA, 'tasks', taskId), owner.username);
+  /* The healthy content of both library files, kept so later checks can put it back. */
+  const memberHealthy = snapshotLibrary(memberFile);
+  const ownerHealthy = snapshotLibrary(ownerFile);
   let healthyRows = null;
   let ownerPage = null, memberPage = null, englishOwnerPage = null, englishMemberPage = null;
 
@@ -410,16 +423,81 @@ const SERVER_ERROR_TEXTS = ['服务暂时无法完成请求', 'Service temporari
     assert.equal(seen.message, DAMAGED_EN, JSON.stringify(seen));
   });
 
+  /* The member's library is put back and then held by an exclusive lock of another
+     connection: the file is fine, it is only busy. The sentence the member gets to
+     see must stay exactly the one the page showed before the answers got their
+     unified error shape (2026-12-12: screening_library_busy). */
+  await check('busy: the page still says to try later, in the same words', async () => {
+    installLibrary(memberFile, memberHealthy);
+    const { DatabaseSync } = require('node:sqlite');
+    const holder = new DatabaseSync(memberFile);
+    holder.exec('PRAGMA locking_mode=EXCLUSIVE');
+    holder.exec('BEGIN EXCLUSIVE');
+    /* The read makes the exclusive lock bite the way the API tests hold it. */
+    holder.exec('SELECT COUNT(*) FROM decisions');
+    try {
+      const base = '/api/tasks/' + encodeURIComponent(taskId);
+      const seen = await readFromPage(memberPage, base + '/work-queue/screen?view=counts');
+      assert.equal(seen.status, 503, JSON.stringify(seen));
+      assert.equal(seen.code, 'screening_library_busy', JSON.stringify(seen));
+      assert.equal(seen.message, TRY_LATER_ZH, JSON.stringify(seen));
+      await shot(memberPage, 'member-4-busy-same-words');
+    } finally {
+      holder.exec('ROLLBACK');
+      holder.close();
+    }
+    // The lock is released: the member reads as before.
+    await memberPage.waitForTimeout(500);
+    const base = '/api/tasks/' + encodeURIComponent(taskId);
+    const after = await readFromPage(memberPage, base + '/work-queue/screen?view=counts');
+    assert.equal(after.status, 200, JSON.stringify(after));
+  });
+
+  /* The owner's library file is emptied (0 bytes): a member opening the task gets the
+     structured sentence about the damaged library file, not a server error. The owner's
+     own pages are closed first so the server holds no handle on the owner's library. */
+  await check('member: an empty owner library names the damaged file, not a server error', async () => {
+    for (const page of [englishOwnerPage, englishMemberPage, ownerPage]) {
+      if (page) await page.context().close();
+    }
+    ownerPage = null; englishOwnerPage = null; englishMemberPage = null;
+    await memberPage.waitForTimeout(800);
+    installLibrary(ownerFile, Buffer.alloc(0));
+    try {
+      await pick(memberPage, taskId);
+      await waitFor(memberPage, texts => {
+        const shown = (window.__toasts || []).join('\n') + '\n' + document.body.innerText;
+        return shown.includes(texts.damaged);
+      }, 'the damaged-library sentence is shown to the member', { arg: { damaged: DAMAGED_ZH }, timeout: 45000 });
+      const shown = await memberPage.evaluate(() => {
+        const joined = (window.__toasts || []).join('\n') + '\n' + document.body.innerText;
+        return joined;
+      });
+      for (const text of SERVER_ERROR_TEXTS) assert.equal(shown.includes(text), false, `the page must not say: ${text}`);
+      const base = '/api/tasks/' + encodeURIComponent(taskId);
+      const seen = await readFromPage(memberPage, base + '/articles');
+      assert.equal(seen.status, 503, JSON.stringify(seen));
+      assert.equal(seen.code, 'screening_library_unreadable', JSON.stringify(seen));
+      assert.equal(seen.message, DAMAGED_ZH, JSON.stringify(seen));
+      await shot(memberPage, 'member-5-owner-empty-library');
+    } finally {
+      installLibrary(ownerFile, ownerHealthy);
+    }
+    await memberPage.waitForTimeout(500);
+    const seen = await readFromPage(memberPage, '/api/tasks/' + encodeURIComponent(taskId) + '/articles');
+    assert.equal(seen.status, 200, JSON.stringify(seen));
+  });
+
   await check('no uncaught page error', async () => {
     for (const page of [ownerPage, memberPage, englishOwnerPage, englishMemberPage]) {
+      if (!page) continue;  // pages closed on purpose before the owner-library checks
       assert.deepEqual(page.pageErrors, [], 'uncaught page errors');
-    }
-    // Nothing was written to the server by any of the pages.
-    for (const page of [ownerPage, memberPage, englishOwnerPage, englishMemberPage]) {
       assert.deepEqual(page.writes, [], 'the pages only read');
     }
   });
-  for (const page of [ownerPage, memberPage, englishOwnerPage, englishMemberPage]) if (page) await page.context().close();
+  for (const page of [ownerPage, memberPage, englishOwnerPage, englishMemberPage]) {
+    if (page && !page.isClosed()) await page.context().close();
+  }
 
   await browser.close();
   const passed = results.filter(item => item.ok === true).length;
