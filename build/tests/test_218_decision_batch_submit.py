@@ -13,8 +13,8 @@
   变了、筛选训练没达标时整批都被拒，每条的回答也和单条一样；
 - **重发**：同一批发两遍，第二遍每条回和第一遍一样，各表不变；没带预览令牌的条目照单条接口的样子
   直接保存；
-- **请求本身不合法就整个拒**：51 条、重复键 → 400；形状不对 → 422；没登录 → 401；不是这个任务的人、
-  任务不存在、团队任务里冒充别人 → 和单条接口一样；什么都不写；
+- **请求本身不合法就整个拒**：51 条、重复键、某一条的请求编号不是 UUID → 400；形状不对 → 422；没登录 → 401；
+  不是这个任务的人、任务不存在、团队任务里冒充别人 → 和单条接口一样；什么都不写；
 - **抽函数没有改动单条接口**：两个单条接口一连串调用的状态码、回答的字节、HTTP 头，和抽函数之前
   相同（金样 ``test_218_decision_batch_single_golden.json``，是在抽函数之前的源码上录的；录的时候设
   ``RF_DECISION_BATCH_RECORD=<文件>`` 只跑那一个用例），新开关开、关各比一遍；
@@ -535,6 +535,17 @@ class DecisionBatchTests(unittest.TestCase):
                 if not team:
                     # 个人任务：轨迹的操作表里正好是这五条，各用自己的请求编号。
                     self.assertEqual(sorted(value for value in recorded if value in ids), sorted(ids), recorded)
+                    # 编号写成了大写：轨迹里记的是规范形式（小写），和单条接口记的一样；回答里照发来的原样带回去。
+                    upper = five(task, KEYS[5:6], first=40)
+                    upper[0]["request_id"] = upper[0]["request_id"].upper()
+                    answer = task.batch(task.actor, "screen", upper)
+                    self.assertEqual(answer.status_code, 200, answer.text)
+                    self.assertEqual(answer.json()["results"][0]["request_id"], upper[0]["request_id"])
+                    recorded = [row[0] for path in sorted(task.dir.glob("*.db"))
+                                for row in (task.read_if_table(path, "trace_write_operations",
+                                                               "SELECT request_id FROM trace_write_operations") or ())]
+                    self.assertEqual([value for value in recorded if value.upper() == upper[0]["request_id"]],
+                                     [upper[0]["request_id"].lower()], recorded)
 
     def check_rejected(self, team, stage, cause):
         a, b = self.two_tasks("rej" + cause, team=team, stage=stage)
@@ -712,6 +723,13 @@ class DecisionBatchTests(unittest.TestCase):
                 self.assertEqual(anonymous.status_code, 401, anonymous.text)
                 self.assertEqual((anonymous.status_code, anonymous.text),
                                  (single_anonymous.status_code, single_anonymous.text))
+                # 某一条的请求编号不是 UUID：单条接口带着同样的编号回 400，批量接口回同一句，整批都不收。
+                odd = item(KEYS[1], "include", request_id="not-a-uuid")
+                single_odd = task.single(who, "screen", odd)
+                whole_odd = task.batch(who, "screen", [good, odd])
+                self.assertEqual(single_odd.status_code, 400, single_odd.text)
+                self.assertEqual((whole_odd.status_code, whole_odd.text), (single_odd.status_code, single_odd.text),
+                                 (single_odd.text, whole_odd.text))
                 self.assertEqual(task.dump(keep_times=True), before, "a refused request must write nothing")
 
     def test_a_member_who_may_not_screen_is_refused_as_a_whole(self):

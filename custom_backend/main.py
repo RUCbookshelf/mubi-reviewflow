@@ -6215,13 +6215,21 @@ def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, u
     """一次提交多条决定：每一条都走单条接口那一段（``_store_decision``），一条被拒不影响别的条。
 
     请求本身不合法就整个拒、什么都不写：没登录、点名别人的筛选库（``require_user`` 对每条路由
-    一样地回 403）、不是这个任务的人（下面两行）、条数超限、重复的文献键、请求体形状不对（进不了
-    这个函数）。"""
+    一样地回 403）、不是这个任务的人（下面两行）、条数超限、重复的文献键、某一条的请求编号不是
+    UUID（和单条接口读 X-Request-ID 时回同一句）、请求体形状不对（进不了这个函数）。"""
     keys = [item.body.zotero_key for item in body.items]
     if len(keys) > _DECISION_BATCH_MAX_ITEMS:
         raise _bad(f"一次最多提交 {_DECISION_BATCH_MAX_ITEMS} 条判定。", 400)
     if len(set(keys)) != len(keys):
         raise _bad("无效或重复的文献键。", 400)
+    # 每一条的请求编号给研究轨迹用，单条接口用的是 X-Request-ID 请求头：那里不是 UUID 就回 400，
+    # 是就写成规范形式再记。这里照它做。
+    trace_ids = []
+    for item in body.items:
+        try:
+            trace_ids.append(str(uuid.UUID(item.request_id)))
+        except ValueError as exc:
+            raise HTTPException(400, "X-Request-ID must be a UUID.") from exc
     info = _task_or_404(task_id)
     _screening_gate(info, user)
     results = []
@@ -6231,9 +6239,9 @@ def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, u
     # 决定共用一个编号，轨迹开着记录时从第二条起会被当成「同一个编号、内容不同」拒掉。
     trace_id_of_request = user.get("_trace_request_id")
     try:
-        for item in body.items:
+        for index, item in enumerate(body.items):
             if item.request_id:
-                user["_trace_request_id"] = item.request_id
+                user["_trace_request_id"] = trace_ids[index]
             else:
                 user.pop("_trace_request_id", None)
             try:
