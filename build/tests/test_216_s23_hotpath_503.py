@@ -97,6 +97,14 @@ class S23HotPath503Tests(unittest.TestCase):
                          self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
                          f"{label}: 词条不符 {resp.text[:400]}")
 
+    def _assert_unreadable_503(self, resp, label=""):
+        """A library file that is not a database has a sentence of its own
+        (2026-12-12): the one that only says to try later is for a busy file."""
+        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNREADABLE_MESSAGE
+        self.assertEqual(resp.status_code, 503, f"{label}: {resp.text[:400]}")
+        self.assertEqual(resp.json()["detail"], SCREENER_LIBRARY_UNREADABLE_MESSAGE,
+                         f"{label}: 词条不符 {resp.text[:400]}")
+
     # ==================================================================
     # S3 链：_screener_db / context 首开升级热路径
     # ==================================================================
@@ -108,8 +116,8 @@ class S23HotPath503Tests(unittest.TestCase):
         with self.assertRaises(self.HTTPException) as caught:
             self.main_mod._screener_db(info, self.user["username"])
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(caught.exception.detail,
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNREADABLE_MESSAGE
+        self.assertEqual(caught.exception.detail, SCREENER_LIBRARY_UNREADABLE_MESSAGE)
 
     def test_s3b_context_corrupt_owner_db_is_503_not_500(self):
         """首开热路径（真实 HTTP）：坏属主库 → 503 而非全局 500。"""
@@ -117,7 +125,7 @@ class S23HotPath503Tests(unittest.TestCase):
         self._corrupt(owner_db)
         resp = self.raw.get(f"/api/tasks/{task_id}/workflow-settings",
                             headers=self._auth())
-        self._assert_typed_503(resp, "workflow-settings/corrupt")
+        self._assert_unreadable_503(resp, "workflow-settings/corrupt")
 
     def test_s3c_legacy_context_migration_failure_is_503(self):
         """legacy 分支：migration_state/migrate 的 DatabaseError → 503。
