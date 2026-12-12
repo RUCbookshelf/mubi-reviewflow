@@ -132,15 +132,11 @@ const INTENTIONALLY_UNREGISTERED = [
 /* message 为动态串（str(exc)/f-string）或后端不发射，无法逐字登记：
    键不注册、句子不编造，逐键原因见 REPORT.md 未翻译清单。 */
 const UNTRANSLATED = new Set([
-  'analysis.effect_version_invalid_selection', // main.py:7099 message=str(exc)
-  'analysis.effect_calculation_invalid',       // main.py:7211 str(exc)
   'analysis.invalid_spec',                     // main.py:7505 str(exc)
   'analysis.dependent_gls_invalid',            // main.py:7528/7532 str(exc)
   'analysis.multilevel_invalid',               // main.py:7555/7559 str(exc)
-  'analysis.effect_design_incomplete',         // main.py:7694 str(exc)
   'analysis.rob.chart_invalid_request',        // main.py:8914 str(exc)
   'analysis.rob.invalid_request',              // main.py:8980 str(exc)
-  'team.repair_uncommitted',                   // team_repair_api.py:94 str(exc)
   'team.repair.retirement_source_unavailable', // lifecycle f-string（uid）
   'team.repair.retirement_source_unverifiable',// lifecycle f-string（exc）
   'team.repair.retirement_source_unreadable',  // lifecycle f-string（uid）
@@ -279,22 +275,17 @@ test('句子行逐字来自后端源码；(b) 按键行必须带 文件:行 依�
       if (verbatim(text.slice(0, i)) && verbatim(text.slice(i))) return true;
     return false;
   };
-  const CONFIRM_TOKEN_ROWS = new Set([
-    '危险操作：body.confirm 必须逐字为 "force-remove"。',
-    '危险操作：body.confirm 必须逐字为 "repair-seal-conflict"。',
-  ]);
   const sentenceFailures = [];
   for (const entry of fresh.registered) {
     const [zh, en] = entry;
     if (verbatim(zh) || (en && verbatim(en))) continue;
     if (verbatimSplit(zh) || (en && verbatimSplit(en))) continue;
-    if (CONFIRM_TOKEN_ROWS.has(zh)) continue;
     sentenceFailures.push(zh.slice(0, 40));
   }
   assert.deepEqual(sentenceFailures, [], '以下句子未在后端源码逐字命中');
   const descriptive = fresh.aliasRows.filter(entry =>
     !verbatim(entry[0]) && !(entry[1] && verbatim(entry[1])) &&
-    !verbatimSplit(entry[0]) && !CONFIRM_TOKEN_ROWS.has(entry[0]));
+    !verbatimSplit(entry[0]));
   assert.equal(descriptive.length, aliasOnlyBlocks.length,
     '(b) 描述行数量与 aliasOnly 块不一致');
 });
