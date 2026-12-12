@@ -45,8 +45,9 @@ const RIS = TITLES.map((title, index) => [
 const CJK = /[\u3400-\u9fff]/;
 const DIALOG = 'dialog.wf-source-dialog[open]';
 const LIST = '#rf-reading-list-screen';
-/* The second button of the dialog's own row: "preview" first, "confirm" once the preview is ready. */
-const SAVE_BUTTON = 1;
+/* The first button of the dialog's own row is "preview", then "confirm" once the preview is ready.
+ * The buttons after it are the batch undo button, "preview all matching reports" and "Close". */
+const SAVE_BUTTON = 0;
 
 const results = [];
 
@@ -264,7 +265,7 @@ async function main() {
       const dialog = page.locator(DIALOG);
       const closeButton = dialog.locator('button.b-out').last();
       await closeButton.click();
-      await waitFor(page, () => !document.querySelector(DIALOG), 'the dialog is gone');
+      await waitFor(page, selector => !document.querySelector(selector), 'the dialog is gone', { arg: DIALOG });
       const after = await page.evaluate(shownOnPage);
       note('after closing', after);
       assert.equal(after.marker, 'kept', 'the page was reloaded');
@@ -324,7 +325,7 @@ async function main() {
       await untilDecided(token, task.base, 3);
       const closeButton = dialog.locator('button.b-out').last();
       await closeButton.click();
-      await waitFor(english, () => !document.querySelector(DIALOG), 'the English dialog is gone');
+      await waitFor(english, selector => !document.querySelector(selector), 'the English dialog is gone', { arg: DIALOG });
       await waitFor(english, () => Object.keys(S.decisions).length === 3, 'the English page holds the three decisions');
       assert.equal(await english.evaluate(() => window.__batchMarker), 'kept', 'the English page was reloaded');
       await shot(english, 'decision-batch-5-english-closed');
