@@ -7,7 +7,9 @@
  *    bar and the page's own table of decisions are up to date;
  *  - one of the three is taken back from the screening page and the list follows;
  *  - no script error on the way;
- *  - the same dialog on an English interface (one report, the same one request).
+ *  - the same dialog on an English interface (one report, the same one request);
+ *  - a decision that is made again with the same decision and the same reason keeps the criterion it
+ *    was given (on the page and on the server); a decision that changes loses it.
  *
  * The account and the task are prepared through the API; everything under test goes through
  * the page.
@@ -163,8 +165,11 @@ async function open(browser, token, { language = null } = {}) {
   page.pageErrors = [];
   page.on('pageerror', error => page.pageErrors.push(error.message));
   page.posts = [];
+  page.bodies = [];
   page.on('request', request => {
-    if (request.method() === 'POST') page.posts.push(new URL(request.url()).pathname);
+    if (request.method() !== 'POST') return;
+    page.posts.push(new URL(request.url()).pathname);
+    page.bodies.push(request.postData());
   });
   page.loads = 0;
   page.on('load', () => { page.loads += 1; });
@@ -202,19 +207,26 @@ async function openDialog(page) {
   await dialog.waitFor({ state: 'visible', timeout: 6000 });
   return dialog;
 }
-/* Tick the first ``count`` reports, decide "exclude" with a reason, preview, confirm. Returns what
- * the dialog said and what the page sent after the preview. */
-async function tickPreviewConfirm(page, dialog, count) {
-  /* Only the checkboxes of the dialog's rows, and only for reports without a decision yet: the
-   * dialog also holds a "show the reports that already have a decision" switch at the top and
-   * keeps a disabled, hidden box for each of those reports. */
+/* Tick the reports at ``indexes`` (the first ``count`` when no indexes are given) or the reports whose
+ * title is in ``titles``, decide "exclude" with a reason, preview, confirm. Returns what the dialog
+ * said and what the page sent after the preview. */
+async function tickPreviewConfirm(page, dialog, count, { indexes = null, titles = null } = {}) {
+  /* Only the checkboxes of the dialog's rows, and only for reports that can be ticked: the dialog also
+   * holds a "show the reports that already have a decision" switch at the top and keeps a disabled,
+   * hidden box for each of those reports until the switch is on. */
   const boxes = dialog.locator(':scope > div > label > input[type="checkbox"]:not([disabled])');
   /* Element handles, not locators: every box of the dialog is disabled while the batch is sent,
    * so a locator that asks for boxes that are not disabled finds nothing from then on. */
+  const picked = indexes || Array.from({ length: count }, (_, index) => index);
   const ticked = [];
-  for (let index = 0; index < count; index += 1) {
-    ticked.push(await boxes.nth(index).elementHandle());
-    await ticked[index].check();
+  /* A row is a label that holds the box and the title; the switch at the top is a label of its own. */
+  const wanted = titles ? titles.map(title => dialog.locator(':scope > div > label', { hasText: title })
+    .locator('input[type="checkbox"]:not([disabled])').first().elementHandle())
+    : picked.map(index => boxes.nth(index).elementHandle());
+  for (const found of wanted) {
+    const box = await found;
+    ticked.push(box);
+    await box.check();
   }
   await dialog.locator('select').selectOption('exclude');
   await dialog.locator('input.input').fill('Not relevant');
@@ -238,7 +250,13 @@ async function tickPreviewConfirm(page, dialog, count) {
     if (receipts.every(text => text && !text.includes('→')) && /^(已保存|Saved) \d+ \/ \d+/.test(status)) break;
     await page.waitForTimeout(120);
   }
-  return { receipts, status, posts: page.posts.slice(sent) };
+  /* ``keys``: which reports each request sent, read from the request bodies. */
+  const keys = page.bodies.slice(sent).map(body => {
+    let items = [];
+    try { items = (JSON.parse(body || '{}').items || []); } catch (_) { /* not JSON: nothing to read */ }
+    return items.map(item => item.body?.zotero_key).filter(Boolean);
+  });
+  return { receipts, status, posts: page.posts.slice(sent), keys };
 }
 const batches = (page, task) => page.posts.filter(url => url === `/api/tasks/${task.taskId}/decisions/batch`);
 const singles = (page, task) => page.posts.filter(url => url === `/api/tasks/${task.taskId}/decisions`);
@@ -360,6 +378,58 @@ async function main() {
     });
     await check('the English page has no script error either', async () => {
       assert.deepEqual(pages[1].pageErrors, [], pages[1].pageErrors.join('\n'));
+    });
+    await check('a decision made again with the same decision and reason keeps its criterion; another decision loses it', async () => {
+      /* Through the API: a protocol with one exclusion criterion; the fourth report is excluded with a
+       * reference to it, the fifth is included with a reference to it. */
+      const protocol = (await must(task.base + '/protocol', { method: 'POST', token, body: {
+        title: 'Protocol of the batch', pico: [{ key: 'population', value: 'adults' }],
+        exclusion_criteria: ['Not about adults'] } })).protocol;
+      const criterion = { version_id: protocol.version_id,
+        clause_id: protocol.criteria_clauses.exclusion[0].id };
+      const listing = await must(task.base + '/articles', { token });
+      const keyOf = Object.fromEntries((listing.articles || []).map(item => [item.title, item.zotero_key]));
+      const same = keyOf[TITLES[3]], changed = keyOf[TITLES[4]];
+      await must(task.base + '/decisions', { method: 'POST', token, body: {
+        zotero_key: same, decision: 'exclude', reason: 'Not relevant', criterion } });
+      await must(task.base + '/decisions', { method: 'POST', token, body: {
+        zotero_key: changed, decision: 'include', reason: '', criterion } });
+      const again = await open(browser, token);
+      pages.push(again);
+      await openList(again, task);
+      const criterionOnThePage = key => again.evaluate(key => JSON.stringify(S.decisions[key]?.criterion ?? null), key);
+      const before = JSON.parse(await criterionOnThePage(same));
+      assert.equal(before?.clause_id, criterion.clause_id, 'the page holds the criterion of the fourth report: ' + JSON.stringify(before));
+      const dialog = await openDialog(again);
+      /* The lines of the reports that already have a decision are shown only after the switch at the top. */
+      await dialog.locator(':scope > label > input[type="checkbox"]').check();
+      /* Ticked by title: the fourth and the fifth report, whatever place the list gives them. */
+      const outcome = await tickPreviewConfirm(again, dialog, 2, { titles: [TITLES[3], TITLES[4]] });
+      note('made again, after confirming', outcome);
+      assert.deepEqual(outcome.receipts, ['已保存', '已保存']);
+      assert.equal(singles(again, task).length, 0, 'nothing is sent one by one');
+      assert.equal(batches(again, task).length, 1, 'exactly one batch request');
+      await dialog.locator('button.b-out').last().click();
+      await waitFor(again, selector => !document.querySelector(selector), 'the dialog is gone', { arg: DIALOG });
+      const onThePage = await again.evaluate(([a, b]) => ({ same: S.decisions[a], changed: S.decisions[b] }),
+        [same, changed]);
+      note('the two decisions on the page after the dialog was closed', onThePage);
+      /* The server first: if it is wrong there, the page can only be wrong too. */
+      const rows = await must(task.base + '/decisions', { token });
+      const byKey = Object.fromEntries(rows.decisions.map(row => [row.zotero_key, row]));
+      note('the two decisions on the server', { same: byKey[same], changed: byKey[changed] });
+      assert.equal(byKey[same].criterion?.clause_id, criterion.clause_id, 'the server keeps the criterion');
+      assert.equal(byKey[changed].criterion, undefined, 'the server drops the criterion of the decision that changed');
+      const kept = JSON.parse(await criterionOnThePage(same));
+      assert.equal(kept?.clause_id, criterion.clause_id,
+        'the same decision and the same reason: the criterion stays on the page: ' + JSON.stringify(kept));
+      assert.equal(await criterionOnThePage(changed), 'null', 'another decision: the criterion is gone from the page');
+      /* What the criteria panel picks when this report is decided again from the screening card. */
+      const picked = await again.evaluate(key => JSON.stringify(window.RFCriteriaPanel.reference(
+        'screen', key, 'exclude', 'Not relevant', S.decisions[key])), same);
+      assert.deepEqual(JSON.parse(picked), criterion, 'the panel finds the criterion again without a reload');
+      assert.deepEqual(again.pageErrors, [], again.pageErrors.join('\n'));
+      await shot(again, 'decision-batch-6-criterion-kept');
     });
   } finally {
     for (const opened of pages) await opened.context().close().catch(() => {});

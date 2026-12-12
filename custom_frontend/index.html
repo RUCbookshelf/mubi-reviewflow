@@ -8524,9 +8524,15 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
 function batchDecisionApply(stage, saved, progress) {
   for (const item of saved) {
     const previous = stage === 'screen' ? S.decisions?.[item.key] : S.ftDecisionRows?.[item.key];
+    /* 对话框提交的不带依据。服务器对覆盖已有判定的那一条：决定和理由都没变，原来的依据留着；变了就清掉
+       （「依据」面板给单条保存挑依据时也是这条规矩）。页面上照这个记，不然重新读一次以前，这一条的依据
+       和服务器对不上。 */
+    const unchanged = previous?.decision === item.body.decision &&
+      (previous.exclusion_reason ?? previous.reason ?? '') === (item.body.reason ?? '');
     const local = {...previous, zotero_key:item.key, decision:item.body.decision,
       exclusion_reason:item.body.reason || '', reason:item.body.reason || '',
-      notes:item.body.notes ?? previous?.notes ?? '', tags:previous?.tags ?? null, criterion:null};
+      notes:item.body.notes ?? previous?.notes ?? '', tags:previous?.tags ?? null,
+      criterion:unchanged ? previous.criterion ?? null : null};
     decisionSaveApply({stage, key:item.key, body:item.body, local});
   }
   if (S.page !== stage) return;

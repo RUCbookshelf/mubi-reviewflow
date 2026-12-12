@@ -19,7 +19,9 @@ Covered: three reports ticked in the screening list, previewed and confirmed go
 out as exactly one batch request, each row says it is saved, closing the dialog
 does not reload the page and the list and the counts are up to date; one of them
 is taken back from the page; no script error; the same dialog on an English
-interface.
+interface; a decision made again with the same decision and the same reason
+keeps its criterion on the page and on the server, a decision that changes
+loses it.
 """
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_decision_batch_browser.cjs"
 SERVER_PORT = 19840
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 6
+EXPECTED_CHECKS = 7
 
 
 def _node_exe() -> str | None:

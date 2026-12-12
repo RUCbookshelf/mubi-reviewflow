@@ -2,7 +2,8 @@
 /*
  * Decisions ticked in the list of the reading workspace go out in one request per 50 of them when the server
  * says it takes them (the item /api/runtime reports); otherwise the dialog sends them one by one as before.
- * Closing the dialog no longer reloads the page: what was saved is put on the page in place.
+ * Closing the dialog no longer reloads the page: what was saved is put on the page in place, and a decision
+ * made again unchanged keeps the criterion it had.
  *
  * The dialog is cut out of custom_frontend/reading_workspace.js; the request helper, the in-place update
  * and the way one saved decision is put on the page are cut out of custom_frontend/index.html. They run on
@@ -112,16 +113,21 @@ function el(tag, attrs, ...children) {
   return item;
 }
 
-/* ---------- the server the test answers with ---------- */
-function serverFor({refuse = () => null, loseBatch = () => false, refuseBatch = () => null} = {}) {
+/* ---------- the server the test answers with ----------
+ * existing: decisions the server already holds (the dialog hides their lines until the reader asks for them). */
+function serverFor({refuse = () => null, loseBatch = () => false, refuseBatch = () => null, existing = []} = {}) {
   let undoIds = 0;
+  const held = key => existing.find(row => row.zotero_key === key);
   return async call => {
     const {path, method, body} = call;
     if (method === 'GET' && path === '/workflow-settings') return {status: 200, body: {version: 7}};
-    if (method === 'GET' && (path === '/decisions' || path === '/stage2/decisions')) return {status: 200, body: {decisions: []}};
+    if (method === 'GET' && (path === '/decisions' || path === '/stage2/decisions')) {
+      return {status: 200, body: {decisions: existing}};
+    }
     if (path === '/batch-decision-preview') return {status: 200, body: {policy_version: 7, items: body.keys.map(key => ({
-      zotero_key: key, decision: null, reason: '', notes: '', tags: '', updated_at: null, criterion: null,
-      preview_token: 'preview-' + key}))}};
+      zotero_key: key, decision: held(key)?.decision ?? null, reason: held(key)?.exclusion_reason || '',
+      notes: held(key)?.notes || '', tags: held(key)?.tags || '', updated_at: null,
+      criterion: held(key)?.criterion ?? null, preview_token: 'preview-' + key}))}};
     if (path === '/decisions/batch' || path === '/stage2/decisions/batch') {
       if (loseBatch(body)) throw new TypeError('Failed to fetch');       // the request never got an answer
       const whole = refuseBatch(body);
@@ -149,9 +155,10 @@ function serverFor({refuse = () => null, loseBatch = () => false, refuseBatch = 
  * takes them, "off": the server's switch is off, "absent": an older server without the item,
  * "unreadable": the answer cannot be read); pending: what the local list of decisions waiting for a
  * sync holds; refuse: which decisions the server refuses and with what answer; loseBatch: which batch
- * requests never get an answer; refuseBatch: which batch requests are refused as a whole. */
+ * requests never get an answer; refuseBatch: which batch requests are refused as a whole; existing: decisions
+ * the server already holds and the page already shows (their lines are shown and can then be ticked). */
 async function harness({count = 3, stage = 'screen', runtimeItem = 'on', pending = null, refuse, loseBatch,
-                        refuseBatch, ticked, showing = 'SHOWING'} = {}) {
+                        refuseBatch, ticked, showing = 'SHOWING', existing = []} = {}) {
   made.length = 0;
   const keys = Array.from({length: count}, (_, index) => 'K' + (index + 1));
   const calls = [];
@@ -172,8 +179,10 @@ async function harness({count = 3, stage = 'screen', runtimeItem = 'on', pending
     bar.setAttribute('id', name);
     return [name, bar];
   }));
+  const loaded = Object.fromEntries(existing.map(row => [row.zotero_key, row]));
   const S = {user: {user_id: 1}, task: {task_id: 't1'}, page: stage, decisions: {}, ftDec: {}, ftDecisionRows: {},
     articles: [{zotero_key: showing}], scrIdx: 0, ftQueue: [{zotero_key: showing}], ftIdx: 0, al: {mode: 'import'}};
+  if (stage === 'screen') S.decisions = loaded; else { S.ftDecisionRows = loaded; S.ftDec = Object.fromEntries(existing.map(row => [row.zotero_key, row.decision])); }
   const sandbox = {
     console, setTimeout, clearTimeout, crypto: {randomUUID: () => 'request-' + (++ids)}, navigator: {},
     document: {body: {append() {}}, createTextNode: text => text},
@@ -198,7 +207,7 @@ async function harness({count = 3, stage = 'screen', runtimeItem = 'on', pending
     RFReadingWorkspace: {sync: which => effects.sync.push(which)},
   };
   sandbox.window = sandbox;
-  const server = serverFor({refuse, loseBatch, refuseBatch});
+  const server = serverFor({refuse, loseBatch, refuseBatch, existing});
   sandbox.fetch = async (url, init = {}) => {
     const call = {path: String(url).slice(BASE.length), method: (init.method || 'GET').toUpperCase(),
       body: init.body ? JSON.parse(init.body) : undefined, requestId: init.headers?.['X-Request-ID']};
@@ -254,6 +263,12 @@ async function harness({count = 3, stage = 'screen', runtimeItem = 'on', pending
     await settle();
   };
   for (const box of boxes().slice(0, ticked ?? count)) box.checked = true;
+  if (existing.length) {
+    // The lines of the decisions already made are shown only after "show the decisions already made" is ticked.
+    const show = made.find(node => node.tag === 'label' && node.textContent === '显示已有判定，可逐条选择覆盖').children[0];
+    show.checked = true;
+    show.dispatchEvent({type: 'change'});
+  }
   return {
     keys, calls, store, dialog, button, effects, reloads, S, bars,
     status: () => made.find(node => node.tag === 'p' && node.attrs.role === 'status').textContent,
@@ -389,6 +404,36 @@ test('closing the dialog no longer reloads the page: what was saved is put on th
   assert.equal(page.bars['#barScreen'].style.width, '60.0%');
   assert.equal(page.bars['#capScreen'].textContent, '初筛进度 120 / 200 · 纳入 40');
   assert.deepEqual(page.effects.render, [], 'the report on the screen was not one of those saved');
+});
+
+test('a decision made again with the same decision and reason keeps its criterion on the page, as the server keeps it', async () => {
+  // The dialog submits without a criterion. For a decision it overwrites, the server keeps the criterion the
+  // decision had when the decision and the reason are both the same, and drops it when either changes.
+  const criterion = {version_id: 3, clause_id: '2b', kind: 'exclusion', text: 'Wrong population'};
+  const page = await harness({count: 3, ticked: 0, existing: [
+    {zotero_key: 'K1', decision: 'exclude', exclusion_reason: 'Not relevant', notes: '', tags: '', criterion},
+    {zotero_key: 'K2', decision: 'exclude', exclusion_reason: 'Wrong design', notes: '', tags: '', criterion},
+    {zotero_key: 'K3', decision: 'include', exclusion_reason: '', notes: 'kept', tags: '', criterion},
+  ]});
+  // The boxes of the reports' lines; the first box of the dialog is "show the decisions already made".
+  const lines = Array.from(page.dialog.querySelectorAll('input[type="checkbox"]'))
+    .filter(box => box.parentElement.textContent !== '显示已有判定，可逐条选择覆盖').slice(0, 3);
+  assert.deepEqual(lines.map(line => [line.disabled, line.parentElement.hidden]),
+    [[false, false], [false, false], [false, false]], 'the lines of the decisions already made can be ticked');
+  lines[0].checked = lines[2].checked = true;
+  await page.preview();
+  await page.confirm();
+  assert.deepEqual(page.batches()[0].body.items.map(entry => entry.body.zotero_key), ['K1', 'K3']);
+  assert.ok(page.batches()[0].body.items.every(entry => !('criterion' in entry.body)), 'the dialog sends no criterion');
+  await page.close();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(page.S.decisions.K1),
+    {zotero_key: 'K1', decision: 'exclude', exclusion_reason: 'Not relevant', reason: 'Not relevant',
+      notes: '', tags: '', criterion},
+    'the same decision and the same reason: the criterion stays');
+  assert.equal(plain(page.S.decisions.K3).criterion, null, 'another decision: the criterion goes');
+  assert.equal(plain(page.S.decisions.K3).notes, 'kept');
+  assert.deepEqual(plain(page.S.decisions.K2).criterion, criterion, 'a line that was not in the batch is not touched');
 });
 
 test('the report on the screen is drawn again when it is one of those saved', async () => {
