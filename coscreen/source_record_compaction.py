@@ -17,8 +17,8 @@
   它们的大文本，也不会再改它们——重跑零改动。
 - 一块里抛了没料到的错（核对、写库任何一步）：整块回滚，前面已提交的块留着，
   错误往上抛，由调用方决定怎么办。
-- 全部块做完以后整理一次碎片（VACUUM）；整理前后各看一次磁盘剩余空间，
-  不够就不做并在结果里写明；整理失败也不丢已经清空的成果。
+- 全部块做完以后整理一次碎片（VACUUM）；开工之前和整理之前各看一次磁盘剩余
+  空间，不够就不做（或不整理）并在结果里写明；整理失败也不丢已经清空的成果。
 
 这一份只是作业本体：什么时候跑、进度怎么给页面看、迁移前的备份、开关，
 都不在这里。
@@ -93,8 +93,7 @@ def _verify(row) -> tuple:
         return False, False, False, UNREADABLE_RAW_JSON
     except Exception:
         return False, False, False, REBUILD_ERROR
-    for name, rebuilt, cleared in (("article_json", working, "working"),
-                                   ("original_json", original, "original")):
+    for name, rebuilt in (("article_json", working), ("original_json", original)):
         stored = row[name]
         if not stored:
             continue
@@ -160,16 +159,16 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
                 if not rows:
                     conn.execute("COMMIT")
                     break
-                updates = []
                 for row in rows:
                     rid = row["id"]
                     if record_gate is not None:
                         record_gate(rid)
                     clear_working, clear_original, mismatched, reason = _verify(row)
-                    if clear_working:
-                        updates.append(("article_json", rid))
-                    if clear_original:
-                        updates.append(("original_json", rid))
+                    for column, clear in (("article_json", clear_working),
+                                          ("original_json", clear_original)):
+                        if clear:
+                            conn.execute(_CLEAR_COLUMN[column], (rid,))
+                            result["cleared_%s" % column] += 1
                     if mismatched:
                         result["mismatched"] += 1
                         if len(result["mismatched_ids"]) < _ID_LIMIT:
@@ -181,18 +180,15 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
                         ids = result["unbuildable_ids"].setdefault(reason, [])
                         if len(ids) < _ID_LIMIT:
                             ids.append(rid)
-                for column, rid in updates:
-                    conn.execute(_CLEAR_COLUMN[column], (rid,))
                 conn.execute("COMMIT")
             except BaseException:
+                # 这一整块一条都不留：前面几条已执行的清空一起回滚，已提交的块不动。
                 try:
                     conn.execute("ROLLBACK")
                 except sqlite3.Error:
                     pass
                 raise
             result["chunks"] += 1
-            for column, _ in updates:
-                result["cleared_%s" % column] += 1
             result["records_examined"] += len(rows)
             last_id = rows[-1]["id"]
             last_chunk_full = len(rows) == chunk_size
