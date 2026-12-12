@@ -209,7 +209,11 @@ async function tickPreviewConfirm(page, dialog, count) {
    * dialog also holds a "show the reports that already have a decision" switch at the top and
    * keeps a disabled, hidden box for each of those reports. */
   const boxes = dialog.locator(':scope > div > label > input[type="checkbox"]:not([disabled])');
-  for (let index = 0; index < count; index += 1) await boxes.nth(index).check();
+  const ticked = [];
+  for (let index = 0; index < count; index += 1) {
+    ticked.push(boxes.nth(index));
+    await ticked[index].check();
+  }
   await dialog.locator('select').selectOption('exclude');
   await dialog.locator('input.input').fill('Not relevant');
   const previewText = await dialog.locator('button.b-out').nth(SAVE_BUTTON).textContent();
@@ -220,17 +224,19 @@ async function tickPreviewConfirm(page, dialog, count) {
   }, 'the preview is ready', { arg: [DIALOG, previewText, SAVE_BUTTON] });
   const sent = page.posts.length;
   await dialog.locator('button.b-out').nth(SAVE_BUTTON).click();
-  await waitFor(page, ([selector, howMany]) => {
-    const receipts = [...document.querySelectorAll(selector + ' span.hint')].map(node => node.textContent);
-    const status = (document.querySelector(selector + ' p[role="status"]') || {}).textContent || '';
-    return receipts.length >= howMany && receipts.slice(0, howMany).every(text => text && !text.includes('→')) &&
-      status.includes(String(howMany)) && !status.includes('→');
-  }, 'the ticked rows are saved', { arg: [DIALOG, count] });
-  return {
-    receipts: (await dialog.locator('span.hint').allTextContents()).slice(0, count),
-    status: await dialog.locator('p[role="status"]').textContent(),
-    posts: page.posts.slice(sent),
-  };
+  /* Only the rows ticked here count: the dialog also keeps a receipt for each report that already
+   * has a decision, and the status line of the preview already names the number of reports. */
+  const receiptsOfTicked = () => Promise.all(ticked.map(box =>
+    box.locator('xpath=ancestor::label[1]/following-sibling::span.hint').textContent()));
+  const deadline = Date.now() + 25000;
+  let receipts, status;
+  while (Date.now() < deadline) {
+    receipts = await receiptsOfTicked();
+    status = await dialog.locator('p[role="status"]').textContent();
+    if (receipts.every(text => text && !text.includes('→')) && /^(已保存|Saved) \d+ \/ \d+/.test(status)) break;
+    await page.waitForTimeout(120);
+  }
+  return { receipts, status, posts: page.posts.slice(sent) };
 }
 const batches = (page, task) => page.posts.filter(url => url === `/api/tasks/${task.taskId}/decisions/batch`);
 const singles = (page, task) => page.posts.filter(url => url === `/api/tasks/${task.taskId}/decisions`);
@@ -283,7 +289,7 @@ async function main() {
           counted && (document.getElementById('capScreen') || {}).textContent === '初筛进度 3 / 6 · 纳入 0' &&
           Object.keys(S.decisions).length === 3;
       }, 'the list and the counts show the saved decisions once the dialog is closed',
-        { arg: ['dialog.wf-source-dialog', TITLES.slice(0, 3)] });
+        { arg: [DIALOG, TITLES.slice(0, 3)] });
       const shownAfterMs = Date.now() - closedAt;
       const after = await page.evaluate(shownOnPage);
       note('after closing', { ...after, msUntilTheListShowedTheSavedDecisions: shownAfterMs });
