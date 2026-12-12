@@ -2216,13 +2216,9 @@ def register_team_arbitration_routes(
             conn.close()
         user_id = int(user["user_id"])
         participants = state.get("participants") or []
-        if not any(isinstance(entry, Mapping)
-                   and entry.get("user_id") == user_id
-                   for entry in participants):
-            raise _TeamArbitrationHttp(
-                403, "team_arbitration_not_participant",
-                "team.arbitration_not_participant",
-                "你不是该任务的参与者，无法执行团队逐条仲裁。")
+        # 只有本任务的现任裁决员能看（与裁决会话入口同一道门：不是裁决员的
+        # 403，负责人不同时是裁决员也一样）。
+        _require_reconciler_entry(state, user_id)
         roster = _collab.active_screening_roster(
             store, task_id=info.task_id) or []
         by_uid = {int(entry.get("user_id") or 0): entry for entry in roster}

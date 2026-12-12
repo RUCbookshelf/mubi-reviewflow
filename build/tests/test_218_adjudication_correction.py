@@ -467,10 +467,6 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             ("corarbza", KEY_B, False, "sealed_by_reconciler"),
             ("corarbzb", KEY_B, True, None),          # own seal
             ("corarbzb", KEY_A, False, "sealed_by_reconciler"),
-            ("corowner", KEY_A, False, "not_reconciler"),
-            ("corowner", KEY_B, False, "not_reconciler"),
-            ("cormemba", KEY_A, False, "not_reconciler"),
-            ("cormembb", KEY_B, False, "not_reconciler"),
         ]
         for name, key, allowed, reason in rows:
             resp = self._inventory(task_id, "stage1", key, name=name)
@@ -486,6 +482,20 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             else:
                 self.assertNotIn("arbitrator",
                                  body["can_correct"].get("params", {}))
+        # The owner (not an arbitrator in this task) and plain members are
+        # refused at the door with the same 403 as the arbitration session
+        # entry, and learn nothing about the adjudication.
+        for name in ("corowner", "cormemba", "cormembb"):
+            for key in (KEY_A, KEY_B):
+                resp = self._inventory(task_id, "stage1", key, name=name,
+                                       expect=403)
+                detail = resp.json()["detail"]
+                self.assertEqual(detail["error_code"],
+                                 "team_arbitration_not_reconciler", resp.text)
+                self.assertEqual(detail["message_key"],
+                                 "team.arbitration_not_reconciler")
+                self.assertNotIn("LOOK-", resp.text)
+                self.assertNotIn("can_correct", resp.text)
         # Outsider and anonymous are refused at the door.
         self._inventory(task_id, "stage1", KEY_A, name="corout", expect=403)
         resp = self.client.get(
@@ -502,16 +512,13 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
                                name="corarbza").json()
         self.assertTrue(body["can_correct"]["allowed"], body["can_correct"])
         self.assertIsNone(body["can_correct"]["reason"])
-        self.assertFalse(self._inventory(
-            task_id, "stage1", KEY_D, name="corarbzb").json()
-            ["can_correct"]["allowed"])
-        self.assertEqual(self._inventory(
-            task_id, "stage1", KEY_D, name="corarbzb").json()
-            ["can_correct"]["reason"], "not_reconciler")
-        # zb's own seal no longer correctable by zb (role gone).
-        self.assertEqual(self._inventory(
-            task_id, "stage1", KEY_B, name="corarbzb").json()
-            ["can_correct"]["reason"], "not_reconciler")
+        # zb is no longer an arbitrator: refused at the door, for KEY_D and
+        # for the seal zb made while zb still was one.
+        for key in (KEY_D, KEY_B):
+            resp = self._inventory(task_id, "stage1", key, name="corarbzb",
+                                   expect=403)
+            self.assertEqual(resp.json()["detail"]["error_code"],
+                             "team_arbitration_not_reconciler")
         # The original decision of an effective adjudication is shown.
         body = self._inventory(task_id, "stage1", KEY_A,
                                name="corarbza").json()
@@ -536,7 +543,7 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         self._stage2_vote(self.task_id, "cormembb", KEY_A, "exclude")
         self._stage2_vote(self.task_id, "corowner", KEY_A, "exclude")
         body = self._inventory(self.task_id, "stage1", KEY_A,
-                               name="corowner").json()
+                               name="corarbza").json()
         categories = {row["table"]: row for row in body["downstream"]}
         expected = {
             "stage2_decisions": ("zotero_key", 3),
@@ -568,7 +575,7 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
                        reason="LOOK-B2")
         self._seed_downstream(self.task, KEY_B)
         body = self._inventory(self.task_id, "stage2", KEY_B,
-                               name="corowner").json()
+                               name="corarbza").json()
         tables = [row["table"] for row in body["downstream"]]
         self.assertNotIn("stage2_decisions", tables)
         expected = {
@@ -587,11 +594,11 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             self.assertEqual(categories[table]["total"], total, table)
             real = self._real_counts(self.task, table, column, KEY_B)
             self.assertEqual(categories[table]["libraries"], real, table)
-        # A plain member sees the inventory but cannot correct.
-        verdict = self._inventory(
-            self.task_id, "stage2", KEY_B, name="cormemba").json()
-        self.assertFalse(verdict["can_correct"]["allowed"])
-        self.assertEqual(verdict["can_correct"]["reason"], "not_reconciler")
+        # A plain member is refused at the door (only arbitrators may look).
+        resp = self._inventory(
+            self.task_id, "stage2", KEY_B, name="cormemba", expect=403)
+        self.assertEqual(resp.json()["detail"]["error_code"],
+                         "team_arbitration_not_reconciler")
 
     # ------------------------------------------------------------------
     def test_03_not_in_effect_items_are_reflected_toward_readjudication(self):
@@ -635,10 +642,11 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         for stage, key in (("stage1", KEY_A), ("stage1", KEY_B),
                            ("stage2", KEY_B), ("stage1", KEY_E)):
             expect = 409 if key == KEY_E else 200
-            self._inventory(self.task_id, stage, key, name="corowner",
+            self._inventory(self.task_id, stage, key, name="corarbza",
                             expect=expect)
-        self._inventory(self.task_id, "stage1", KEY_A, name="corout",
-                        expect=403)
+        for name in ("corowner", "cormemba", "corout"):
+            self._inventory(self.task_id, "stage1", KEY_A, name=name,
+                            expect=403)
         self.assertEqual(snapshot(), before)
 
     # ------------------------------------------------------------------
@@ -671,12 +679,8 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
                     return entry["username"]
             return str(uid)
 
-        cases = [
-            ("corarbza", KEY_A), ("corarbzb", KEY_A),
-            ("corowner", KEY_A), ("cormemba", KEY_A),
-            ("corarbza", KEY_D), ("corarbzb", KEY_D),
-        ]
-        for name, key in cases:
+        for name, key in (("corarbza", KEY_A), ("corarbzb", KEY_A),
+                          ("corarbza", KEY_D), ("corarbzb", KEY_D)):
             verdict = correction_permission(
                 seal=seal_of("stage1", key),
                 user_id=self.users[name]["user_id"], role_state=state,
@@ -684,6 +688,18 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             expected = self._inventory(
                 self.task_id, "stage1", key, name=name).json()["can_correct"]
             self.assertEqual(verdict, expected, f"{name}/{key}")
+        # A non-arbitrator never gets as far as the answer: the function says
+        # "not an arbitrator", the endpoint refuses at the door with 403.
+        for name in ("corowner", "cormemba"):
+            verdict = correction_permission(
+                seal=seal_of("stage1", KEY_A),
+                user_id=self.users[name]["user_id"], role_state=state,
+                resolve_name=resolve)
+            self.assertEqual(
+                verdict, {"allowed": False, "reason": "not_reconciler",
+                          "params": {}}, name)
+            self._inventory(self.task_id, "stage1", KEY_A, name=name,
+                            expect=403)
         # The outsider is refused at the door through the API but the
         # function itself answers not_participant (pinned in unit tests).
         conn.close()
@@ -724,27 +740,27 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         self.assertEqual(body["adjudication"]["arbitrator"],
                          self.users["corowner"]["username"])
         for name in ("corarbza", "corarbzb"):
-            verdict = self._inventory(self.task_two_id, "stage1", KEY_A,
-                                      name=name).json()["can_correct"]
-            self.assertFalse(verdict["allowed"])
-            # They are plain members in this task: "not an arbitrator"
-            # (the owner's own-cell above pins the owner-arbitrator rule).
-            self.assertEqual(verdict["reason"], "not_reconciler")
+            # They are plain members in this task: refused at the door (the
+            # owner's own-cell above pins the owner-arbitrator rule).
+            resp = self._inventory(self.task_two_id, "stage1", KEY_A,
+                                   name=name, expect=403)
+            self.assertEqual(resp.json()["detail"]["error_code"],
+                             "team_arbitration_not_reconciler")
 
     # ------------------------------------------------------------------
     def test_07_the_version_tracks_downstream_changes(self):
         body = self._inventory(self.task_id, "stage1", KEY_A,
-                               name="corowner").json()
+                               name="corarbza").json()
         version = body["version"]
         # A screener changes her stage2 decision: the stage2_decisions row
         # for KEY_A changes in her library, the version must move.
         self._stage2_vote(self.task_id, "cormembb", KEY_A, "include")
         after = self._inventory(self.task_id, "stage1", KEY_A,
-                                name="corowner").json()["version"]
+                                name="corarbza").json()["version"]
         self.assertNotEqual(version, after)
         # An unrelated item's version is unaffected.
         other = self._inventory(self.task_id, "stage1", KEY_D,
-                                name="corowner").json()["version"]
+                                name="corarbza").json()["version"]
         self.assertTrue(other.startswith("sha256:"))
 
     # ------------------------------------------------------------------
