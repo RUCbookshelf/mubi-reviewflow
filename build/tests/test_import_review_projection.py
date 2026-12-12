@@ -9,6 +9,9 @@ class ProjectionTests(unittest.TestCase):
  def setUp(self):
   self.conn=sqlite3.connect(':memory:');self.conn.row_factory=sqlite3.Row
   self.conn.executescript(store._SCHEMA)
+  # The two copies of a record are read through the shared entry, which reads the record's article row in
+  # the same statement: the fixture needs the article table, empty as it is here.
+  self.conn.execute('CREATE TABLE articles (zotero_key TEXT PRIMARY KEY,item_type TEXT,title TEXT,authors TEXT,journal TEXT,year INTEGER,doi TEXT,abstract TEXT,url TEXT,source_format TEXT,raw_json TEXT,content_hash TEXT,is_duplicate_of TEXT,import_order INTEGER)')
  def tearDown(self):self.conn.close()
  def record(self,key,*,batch='b',state='staged',target=None,title='Example'):
   article=json.dumps(Article(zotero_key=key,title=title).to_dict())
