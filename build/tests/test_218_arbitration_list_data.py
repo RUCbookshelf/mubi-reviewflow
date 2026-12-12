@@ -526,6 +526,11 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertNotIn("OWNER-REASON-C05", full)
         self.assertEqual(self._reveal(label, "C06").json()["reason"], "OWNER-REASON-C06")
         self._assert_no_screener_content(self._reveal(label, "C05").text, "C05")
+        # The list carries that own reason for that item alone, and no screener's.
+        listed = {item["zotero_key"]: item for item in self._open(label).json()["items"]}
+        self.assertEqual([key for key, item in listed.items() if item.get("reason")], ["C06"])
+        self.assertEqual(listed["C06"]["reason"], "OWNER-REASON-C06")
+        self._assert_no_screener_content(json.dumps(listed, ensure_ascii=False))
 
         # The same after the session is archived: only conclusions, no votes.
         for key in CONFLICTS:
@@ -533,13 +538,11 @@ class ArbitrationListDataTests(unittest.TestCase):
         self._finish(label)
         archived = self._open(label).text
         self._assert_no_screener_content(archived)
-        # The one own reason in the archived list is the one the arbitrator gave for
-        # the one item they gave a reason for.
+        # Every item was decided again just now, without a reason: the archived list
+        # carries the reason of the arbitrator's latest decision, so it carries none.
         archived_items = {item["zotero_key"]: item for item in json.loads(archived)["items"]}
-        self.assertEqual([key for key, item in archived_items.items() if item.get("reason")],
-                         ["C06"])
-        self.assertEqual(archived_items["C06"]["reason"], "OWNER-REASON-C06")
-        self.assertEqual(archived.count("OWNER-REASON-C06"), 1)
+        self.assertEqual([key for key, item in archived_items.items() if item.get("reason")], [])
+        self.assertNotIn("OWNER-REASON", archived)
 
     # ------------------------------------------------------------------
     # 3. one-item save answers
