@@ -170,6 +170,8 @@ Coding rows report `status`, `missing_dimensions`, `missing_evidence` and `mappi
 For the read-only screening filter, fulltext worklist and task overview, see the
 [workspace query contract and example responses](workspace_read_models_handoff.md).
 
+The paginated screening filter (`POST /api/tasks/{task_id}/work-queue/{stage}/filter`) carries the caller's own article tags on every row while the article-tags switch is on and the task has at least one tag group: each item gains a `tags` list ordered by group position then tag position, with one entry per tag the caller marked on that record — `{tag_id, group_id, group_name, export_name, name, active, group_active}` (an empty list when none; a deactivated tag or group keeps its existing marks and reports the honest flags). Marks are read once per page plus at most one table probe, never per row. Without the switch, without tag groups, or on the fulltext worklist the rows stay byte-for-byte as before.
+
 ## Full text
 
 | Method and path | Contract |
