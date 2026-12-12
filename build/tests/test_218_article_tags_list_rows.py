@@ -45,7 +45,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from coscreen import runtime_switches  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
-from custom_backend.main import app  # noqa: E402
+from custom_backend.main import app, DATA_DIR  # noqa: E402
 
 PASSWORD = "List-Rows-2026"
 FILTER = "/work-queue/screen/filter"
