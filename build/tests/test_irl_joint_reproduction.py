@@ -118,6 +118,8 @@ class JointReproductionTests(Base):
             response = self.client.post(base + '/analysis/runs', headers=self.headers, json=SPEC)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error_code'], 'analysis_source_changed')
+        self.assertEqual(response.json()['detail']['message_key'], 'analysis_source_changed')
+        self.assertEqual(response.json()['detail']['message'], 'task facts changed during analysis')
         with closing(sqlite3.connect(str(db))) as conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM analysis_runs').fetchone()[0], 0)
         run_id = self._create_run(base)

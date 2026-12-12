@@ -8468,6 +8468,7 @@ def _analysis_source_revision(task_id, user):
             return ctx.owner_db, int(row[0])
     except (OSError, ValueError, sqlite3.Error) as exc:
         raise HTTPException(503, {'error_code': 'analysis_review_state_unavailable',
+                                  'message_key': 'analysis_review_state_unavailable',
                                   'message': 'Analysis source state is unavailable'}) from exc
 
 
@@ -8487,7 +8488,9 @@ def analysis_create_run(task_id: str, body: SynthesisRunIn,
                                      relation_index=relations, owner_db=owner_db,
                                      source_revision=source_revision)
     except StaleSourceRevision as exc:
-        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
+        raise HTTPException(409, {'error_code': 'analysis_source_changed',
+                                  'message_key': 'analysis_source_changed',
+                                  'message': str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(400, {"error_code": "analysis_invalid_spec",
                                   "message_key": "analysis.invalid_spec", "params": {},
@@ -8509,7 +8512,9 @@ def analysis_create_dependent_gls_run(task_id: str, body: dict,
         return create_dependent_gls_run(db, task_id, request, freeze,
                                         owner_db=owner_db, source_revision=source_revision)
     except StaleSourceRevision as exc:
-        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
+        raise HTTPException(409, {'error_code': 'analysis_source_changed',
+                                  'message_key': 'analysis_source_changed',
+                                  'message': str(exc)}) from exc
     except KernelError as exc:
         status = 409 if exc.code == "effect_design_conflict" else 400
         raise HTTPException(status, {"error_code": exc.code,
@@ -8536,7 +8541,9 @@ def analysis_create_multilevel_run(task_id: str, body: dict,
         return create_multilevel_run(db, task_id, request, freeze,
                                      owner_db=owner_db, source_revision=source_revision)
     except StaleSourceRevision as exc:
-        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
+        raise HTTPException(409, {'error_code': 'analysis_source_changed',
+                                  'message_key': 'analysis_source_changed',
+                                  'message': str(exc)}) from exc
     except KernelError as exc:
         status = 409 if exc.code == "effect_design_conflict" else 400
         raise HTTPException(status, {"error_code": exc.code,
@@ -9854,7 +9861,9 @@ def analysis_rob_v2_sensitivity(task_id: str, body: dict,
     try:
         return analyze(db, **body, owner_db=owner_db, source_revision=source_revision)
     except StaleSourceRevision as exc:
-        raise HTTPException(409, {'error_code': 'analysis_source_changed', 'message': str(exc)}) from exc
+        raise HTTPException(409, {'error_code': 'analysis_source_changed',
+                                  'message_key': 'analysis_source_changed',
+                                  'message': str(exc)}) from exc
     except RobV2SensitivityError as exc:
         raise HTTPException(400, {"error_code": exc.code,
                                   "message_key": "analysis.rob." + exc.code,
