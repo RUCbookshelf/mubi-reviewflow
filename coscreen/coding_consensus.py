@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 from typing import TYPE_CHECKING
 
 StrPath = str | Path
@@ -635,3 +637,251 @@ def list_freezes(db: StrPath, *, name: str | None = None) -> list[dict[str, Any]
             {key: value for key, value in _freeze_row(row).items() if key != "records"}
             for row in conn.execute(sql, args).fetchall()
         ]
+
+
+# ---------------------------------------------------------------------------
+# 取数的「读与转」：把各编码员当前填的值对到负责人字段上，算出要写的行、
+# 跳过的格和被清空的格。纯函数：不写库、不调接口、不打印，同一份输入
+# 永远得到同一份输出（输出按固定顺序排序）。
+# ---------------------------------------------------------------------------
+
+#: 来源固定成两把钥匙。不放时间、取数人等会变的信息：存储层判断「要不要
+#: 新写一版」是拿新旧两条记录逐字比，来源里只要有一个会变的字段，每次取数
+#: 就全是新版本。
+SNAPSHOT_SOURCE_KIND = "personal_coding_snapshot"
+
+#: ``_reviewflow_field`` 的投影键，与现有写入方（``_coding_field``）完全一致。
+_SNAPSHOT_FIELD_KEYS = ("id", "name", "dtype", "options", "multi_select", "unit")
+
+#: 跳过理由：编码员的维度对不上负责人的字段（选项改过、字段被删、一个
+#: 字段对到多个维度），这一格不抄，核对台显示「字段改过，需重核」。
+SNAPSHOT_SKIP_DEFINITION_CHANGED = "definition_changed"
+
+#: 跳过理由：值不合负责人字段定义（选项不在列表里、数值不是有限数、
+#: 序列化后超出存储层的 1 MB 上限），这一格不抄并报出来。
+SNAPSHOT_SKIP_VALUE_INVALID = "value_invalid"
+
+_INTEGER_TEXT = re.compile(r"[+-]?[0-9]+\Z")
+
+
+def _snapshot_reviewflow_field(field: dict[str, Any]) -> dict[str, Any]:
+    """负责人当时的字段定义快照（6 键投影，键序无关：落库按键名排序）。"""
+    missing = [key for key in _SNAPSHOT_FIELD_KEYS if key not in field]
+    if missing:
+        raise ValueError(f"owner field definition is missing keys: {missing}")
+    return {key: field[key] for key in _SNAPSHOT_FIELD_KEYS}
+
+
+def _snapshot_coder_values(store: sqlite3.Connection | StrPath) -> dict[str, dict[int, str]]:
+    """读一个编码员库的全部编码值：``{item_key: {dimension_id: text}}``。
+
+    借来的连接上只跑 SELECT，不改 row_factory、不开事务、不关连接；
+    路径则走产品现成的批量读取。
+    """
+    from coscreen import coding
+
+    if isinstance(store, sqlite3.Connection):
+        rows = store.execute(
+            "SELECT zotero_key, dimension_id, value FROM coding_values").fetchall()
+        values: dict[str, dict[int, str]] = {}
+        for zotero_key, dimension_id, value in rows:
+            values.setdefault(str(zotero_key), {})[int(dimension_id)] = value or ""
+        return values
+    if not store:
+        raise ValueError("snapshot rater store must be a connection or a database path")
+    return coding.get_coding_values_all(store)
+
+
+def _snapshot_consensus_values(
+    store: sqlite3.Connection | StrPath | None,
+    rater_ids: Sequence[str],
+) -> dict[tuple[str, str], Any]:
+    """共识库里每格每位评分员的最新记录值：``{(item_key, field_key, rater_id): value}``。
+
+    只读：路径用只读连接打开（缺文件/缺表按无记录处理），借来的连接上
+    只跑 SELECT。
+    """
+    if store is None or not rater_ids:
+        return {}
+    placeholders = ",".join("?" for _ in rater_ids)
+    sql = (
+        "SELECT item_key, field_key, rater_id, value_json FROM ("
+        "SELECT item_key, field_key, rater_id, value_json, version, "
+        "ROW_NUMBER() OVER (PARTITION BY item_key, field_key, rater_id "
+        "ORDER BY version DESC) AS latest "
+        f"FROM coding_rater_records WHERE rater_id IN ({placeholders})"
+        ") WHERE latest=1"
+    )
+    args = tuple(rater_ids)
+    if isinstance(store, sqlite3.Connection):
+        if not _table_exists(store, "coding_rater_records"):
+            return {}
+        rows = store.execute(sql, args).fetchall()
+    else:
+        if not Path(store).is_file():
+            return {}
+        with closing(_connect_read(store)) as conn:
+            if not _table_exists(conn, "coding_rater_records"):
+                return {}
+            rows = conn.execute(sql, args).fetchall()
+    result: dict[tuple[str, str, str], Any] = {}
+    for item_key, field_key, rater_id, raw_value in rows:
+        result[(str(item_key), str(field_key), str(rater_id))] = _loads(
+            raw_value, what="coder record value")
+    return result
+
+
+def _snapshot_has_value(value: Any) -> bool:
+    """共识库记录里是否存着值：只把「未填」的标记当空，数值 0 也是值。"""
+    return value is not None and value != "" and value != []
+
+
+def _snapshot_convert_value(field: dict[str, Any], text: str) -> tuple[Any, str | None]:
+    """编码员库里的文字值 -> 共识库要的规范形状；不合负责人定义时返回理由。"""
+    dtype = field["dtype"]
+    if dtype == "choice":
+        options = list(field["options"])
+        if field["multi_select"]:
+            from coscreen import coding
+
+            parts = text.split(coding.VALUE_SEPARATOR)
+            if not parts or any(not part or part not in options for part in parts) \
+                    or len(set(parts)) != len(parts):
+                return None, SNAPSHOT_SKIP_VALUE_INVALID
+            return list(parts), None
+        if text not in options:
+            return None, SNAPSHOT_SKIP_VALUE_INVALID
+        return text, None
+    if dtype == "numeric":
+        try:
+            number = float(text)
+        except (TypeError, ValueError, OverflowError):
+            return None, SNAPSHOT_SKIP_VALUE_INVALID
+        if not math.isfinite(number):
+            return None, SNAPSHOT_SKIP_VALUE_INVALID
+        if _INTEGER_TEXT.match(text):
+            return int(text), None
+        return number, None
+    return text, None
+
+
+def plan_personal_coding_snapshot(
+    item_keys: Sequence[str],
+    raters: Sequence[dict[str, Any]],
+    owner_fields: Sequence[dict[str, Any]],
+    *,
+    consensus_store: sqlite3.Connection | StrPath | None = None,
+) -> dict[str, Any]:
+    """读出各编码员当前填的值，算出抄进共识库要写的行和要跳过/报空的格。
+
+    参数：
+
+    - ``item_keys``：要取的文献键清单（保持一次去重，顺序不影响输出）。
+    - ``raters``：每位编码员一条，``{"rater_id", "store", "dimension_mapping",
+      "mapping_issues"}``。``store`` 是该编码员自己的库（连接或路径）；
+      ``dimension_mapping`` 是「编码员的维度 id -> 负责人的字段编号」的对应
+      关系（现成对应关系算出来的那份）；``mapping_issues`` 是同一来源的
+      问题清单（``{"field_id", "reason"}``）。
+    - ``owner_fields``：负责人的字段定义（``field_rows``/``list_dimensions``
+      的形状；带 ``field_id`` 时以它为字段编号，否则用本地 ``id``）。
+    - ``consensus_store``：共识库（连接或路径），只读——用来发现「编码员
+      后来清空的格」；省略时 ``cleared`` 恒为空。
+
+    输出三份清单（都按 ``(rater_id, item_key, field_key)`` 排序）：
+
+    - ``rows``：要写的行，``{"item_key", "field_key", "rater_id", "value",
+      "source", "rationale"}``，``source`` 固定两把钥匙，``rationale`` 恒空串；
+    - ``skipped``：``{"item_key", "field_key", "rater_id", "reason"}``，
+      理由见 :data:`SNAPSHOT_SKIP_DEFINITION_CHANGED` /
+      :data:`SNAPSHOT_SKIP_VALUE_INVALID`；
+    - ``cleared``：``{"item_key", "field_key", "rater_id"}``——共识库里原来
+      有值、编码员库里现在空了的格。
+
+    对不上优先于被清空：维度对不上的格一律进 ``skipped``，不做清空判定。
+    只抄非空值：编码员没填的格既不进 ``rows``，也不进 ``cleared``（除非
+    共识库里原来有值）。
+    """
+    keys: list[str] = []
+    for raw_key in item_keys:
+        key = str(raw_key)
+        if not key:
+            raise ValueError("item keys must be non-empty strings")
+        if key not in keys:
+            keys.append(key)
+    fields_by_key: dict[str, dict[str, Any]] = {}
+    for field in owner_fields:
+        field_key = str(field.get("field_id") or field["id"])
+        if field_key in fields_by_key:
+            raise ValueError("owner fields must have unique field keys")
+        fields_by_key[field_key] = field
+    ordered_keys = sorted(fields_by_key)
+
+    rater_ids: list[str] = []
+    per_rater: list[tuple[str, dict[str, dict[int, str]], set[str], dict[int, str]]] = []
+    for entry in raters:
+        rater_id = str(entry["rater_id"])
+        if not rater_id:
+            raise ValueError("rater IDs must be non-empty strings")
+        if rater_id in rater_ids:
+            raise ValueError("rater IDs must be unique")
+        rater_ids.append(rater_id)
+        values = _snapshot_coder_values(entry["store"])
+        mapping = entry.get("dimension_mapping") or {}
+        dims_by_field: dict[str, list[int]] = {}
+        for dimension_id, field_key in mapping.items():
+            dims_by_field.setdefault(str(field_key), []).append(int(dimension_id))
+        issue_fields = {str(issue["field_id"]) for issue in (entry.get("mapping_issues") or [])}
+        per_rater.append((rater_id, values, issue_fields, dims_by_field))
+
+    consensus_values = _snapshot_consensus_values(consensus_store, sorted(set(rater_ids)))
+
+    rows: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    cleared: list[dict[str, Any]] = []
+    for rater_id, values, issue_fields, dims_by_field in per_rater:
+        for field_key in ordered_keys:
+            dims = dims_by_field.get(field_key, [])
+            ambiguous = len(dims) > 1
+            unmapped = not dims and field_key in issue_fields
+            reviewflow_field = _snapshot_reviewflow_field(fields_by_key[field_key])
+            source = {"kind": SNAPSHOT_SOURCE_KIND, "_reviewflow_field": reviewflow_field}
+            for item_key in keys:
+                if ambiguous or unmapped:
+                    skipped.append({
+                        "item_key": item_key, "field_key": field_key,
+                        "rater_id": rater_id, "reason": SNAPSHOT_SKIP_DEFINITION_CHANGED,
+                    })
+                    continue
+                if not dims:
+                    # 编码员那边根本没有这个维度、对应关系来源也没报问题：
+                    # 无从判断是没填还是字段缺失，不产任何一格。
+                    continue
+                text = values.get(item_key, {}).get(dims[0], "")
+                if not text:
+                    if _snapshot_has_value(consensus_values.get((item_key, field_key, rater_id))):
+                        cleared.append({
+                            "item_key": item_key, "field_key": field_key, "rater_id": rater_id,
+                        })
+                    continue
+                value, reason = _snapshot_convert_value(fields_by_key[field_key], text)
+                if reason is None:
+                    try:
+                        _json(value)
+                        _json(source)
+                    except ValueError:
+                        reason = SNAPSHOT_SKIP_VALUE_INVALID
+                if reason is not None:
+                    skipped.append({
+                        "item_key": item_key, "field_key": field_key,
+                        "rater_id": rater_id, "reason": reason,
+                    })
+                    continue
+                rows.append({
+                    "item_key": item_key, "field_key": field_key, "rater_id": rater_id,
+                    "value": value, "source": source, "rationale": "",
+                })
+    sort_key = lambda row: (row["rater_id"], row["item_key"], row["field_key"])  # noqa: E731
+    rows.sort(key=sort_key)
+    skipped.sort(key=lambda row: (row["rater_id"], row["item_key"], row["field_key"], row["reason"]))
+    cleared.sort(key=sort_key)
+    return {"rows": rows, "skipped": skipped, "cleared": cleared}
