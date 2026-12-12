@@ -136,12 +136,12 @@ async function prepare() {
 }
 
 /* ---------- browser helpers ---------- */
-async function waitFor(page, predicate, label, { timeout = 20000, interval = 100 } = {}) {
+async function waitFor(page, predicate, label, { timeout = 20000, interval = 100, arg } = {}) {
   const deadline = Date.now() + timeout;
   let last;
   while (Date.now() < deadline) {
     try {
-      last = await page.evaluate(predicate);
+      last = arg === undefined ? await page.evaluate(predicate) : await page.evaluate(predicate, arg);
       if (last) return last;
     } catch (error) { last = 'evaluate: ' + error.message; }
     await page.waitForTimeout(interval);
@@ -161,7 +161,10 @@ async function open(browser, token) {
       const whole = /\/api\/tasks\/[^/]+\/(stage2\/)?decisions$/.test(path);
       if (response.request().method() !== 'GET' || !whole) return;
       const data = await response.json().catch(() => null);
-      page.lookups.push({ path, since: url.searchParams.get('since'), rows: Array.isArray(data?.decisions) ? data.decisions.length : null, version: data?.version ?? null });
+      const entry = { path, since: url.searchParams.get('since'), rows: Array.isArray(data?.decisions) ? data.decisions.length : null, version: data?.version ?? null };
+      page.lookups.push(entry);
+      // the test polls the count from inside the page, where nothing of this file is in scope
+      await page.evaluate(item => { (window.__rfLookups = window.__rfLookups || []).push(item); }, entry).catch(() => {});
     } catch (_) {}
   });
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
@@ -185,10 +188,10 @@ async function nav(page, destination) {
   while (Date.now() < deadline) {
     last = await page.evaluate(target => go(target), destination);
     if (last === true) {
-      const shown = await waitFor(page, () => {
-        const node = document.querySelector(`#appMain section.page[data-p="${destination}"]`);
+      const shown = await waitFor(page, section => {
+        const node = document.querySelector(`#appMain section.page[data-p="${section}"]`);
         return !!(node && node.classList.contains('on'));
-      }, `page shown (${destination})`, { timeout: 5000 }).catch(() => false);
+      }, `page shown (${destination})`, { timeout: 5000, arg: destination }).catch(() => false);
       if (shown) { await page.waitForTimeout(500); return; }
     }
     await page.waitForTimeout(200);
@@ -234,10 +237,10 @@ async function main() {
     });
 
     await check('switching away and back asks with the version and keeps the decided titles', async () => {
-      const before = page.lookups.length;
+      const before = await page.evaluate(() => (window.__rfLookups || []).length);
       await nav(page, 'prisma');
       await screeningReady(page);
-      await waitFor(page, () => page.lookups.length > before && page.lookups.at(-1).since !== null, 'the next look-up went out');
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the next look-up went out', { arg: before });
       const lookup = page.lookups.at(-1);
       assert.ok(lookup.path.endsWith('/decisions'));
       assert.equal(lookup.rows, 0, 'the answer carries no rows: nothing changed');
@@ -258,10 +261,10 @@ async function main() {
         if ((listing.decisions || []).length >= MADE + 1 && listing.version) break;
         await sleep(300);
       }
-      const before = page.lookups.length;
+      const before = await page.evaluate(() => (window.__rfLookups || []).length);
       await nav(page, 'prisma');
       await screeningReady(page);
-      await waitFor(page, () => page.lookups.length > before, 'the look-up after the save went out');
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the look-up after the save went out', { arg: before });
       const lookup = page.lookups.at(-1);
       assert.equal(lookup.rows, MADE + 1, 'the whole answer came back after the version moved');
       assert.notEqual(String(lookup.version), lookup.since, 'the version on the answer is not the one sent');
@@ -273,14 +276,14 @@ async function main() {
 
     await check('an answer in the old shape (no version) fills the table and the asking stops', async () => {
       const rows = (await must(prepared.base + '/decisions', { token: prepared.token })).decisions;
-      const before = page.lookups.length;
+      const before = await page.evaluate(() => (window.__rfLookups || []).length);
       await page.route('**/api/tasks/*/decisions*', route => route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({ decisions: rows, total: rows.length }) }));   // the old shape: no version
       try {
         await nav(page, 'prisma');
         await screeningReady(page);
-        await waitFor(page, () => page.lookups.length > before, 'the look-up under the old-shape answer went out');
+        await waitFor(page, at => (window.__rfLookups || []).length > at, 'the look-up under the old-shape answer went out', { arg: before });
         const lookup = page.lookups.at(-1);
         assert.ok(lookup.since !== null, 'the page still asks with the version it holds');
         const held = await page.evaluate(() => Object.keys(S.decisions).length);
@@ -289,10 +292,10 @@ async function main() {
       } finally {
         await page.unroute('**/api/tasks/*/decisions*');
       }
-      const again = page.lookups.length;
+      const again = await page.evaluate(() => (window.__rfLookups || []).length);
       await nav(page, 'prisma');
       await screeningReady(page);
-      await waitFor(page, () => page.lookups.length > again, 'the last look-up went out');
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the last look-up went out', { arg: again });
       const lookup = page.lookups.at(-1);
       assert.equal(lookup.since, null, 'without a version in the answer the next look-up asks for the whole list');
       assert.equal(lookup.rows, rows.length, 'and the whole list comes back, as before');
