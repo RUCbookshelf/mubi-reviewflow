@@ -125,7 +125,7 @@
   }
 
   function selectItem(session, key) {
-    run(session, async () => {
+    return run(session, async () => {
       session.key = key;
       session.reveal = null;
       session.excluding = false;
@@ -412,6 +412,57 @@
     });
   }
 
+  /* ---- 左侧文献列表（和初筛页同一套工作区）：列表问这个来源要一切。
+     行上的状态只有本人自己的四种（先判后示：做出结论之前，列表里没有两位
+     筛选员的任何选择、理由、笔记、标签）；数据是裁决会话一次给回的全部
+     条目，全在页面内存里：不走队列接口、不分页，所以不开服务器的列表。 ---- */
+  const ARBITRATION_STATUS_LABELS = {
+    pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效'};
+  let workspaceMounted = false;
+  const itemState = (session, item) => {
+    if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) return 'finalized';
+    if (item.status === 'decided') {
+      return item.decision === 'include' || item.decision === 'exclude' ? item.decision : 'completed';
+    }
+    return 'pending';
+  };
+  function workspaceSource() {
+    return {
+      stage: 'arbitration',
+      features: {batch:false, offlinePack:false, serverList:false},
+      showing: () => S.page === 'arbitration',
+      ready: () => !!(view && view.data),
+      items: () => {
+        const data = view && view.data;
+        return Array.isArray(data && data.items)
+          ? data.items.map(item => ({article:item, state:itemState(view, item)})) : [];
+      },
+      current: () => currentItem(view),
+      owner: () => ({userId:S.user && S.user.user_id, username:S.user && S.user.username,
+        taskId:S.task && S.task.task_id}),
+      /* 这页没有用到登录令牌的功能：不给令牌，工作区也不会写离线阅读的上下文。 */
+      token: () => null,
+      /* 列表开合、搜索词这些先都不记（位置记忆是后面小份的事）。 */
+      scope: () => '',
+      sourceId: () => '', sourceName: () => '',
+      order: () => 'import', ranked: () => false, shuffled: () => false,
+      canEditRetrieval: () => false,
+      statusLabels: ARBITRATION_STATUS_LABELS,
+      open: key => {
+        if (!view || !view.data) return Promise.resolve(false);
+        return Promise.resolve(selectItem(view, key)).then(() => !!view && view.key === key);
+      }
+    };
+  }
+  function syncWorkspace() {
+    if (!window.RFReadingWorkspace) return;
+    if (!workspaceMounted) {
+      workspaceMounted = true;
+      window.RFReadingWorkspace.mount(workspaceSource(), 'arbitrationQueueToggle');
+    }
+    window.RFReadingWorkspace.sync('arbitration');
+  }
+
   /* 筛选没全部暂停时的引导页（替代原来的一张报错卡）：还差哪些阶段没暂停、
      只有负责人能暂停、当前账号是不是负责人，加一个「重新检查」按钮（点一下
      重新打开会话，暂停齐了就进裁决页）。老服务器只有一句原来的话时显示那句
@@ -454,7 +505,7 @@
     session.navigate = null;
     const stage = el('select', {class:'input', id:'rf-arbitration-stage', 'aria-label':T('筛选阶段'),
       disabled:session.busy ? '' : null},
-      node('option', '文献初筛', {value:'stage1'}), node('option', '文献复筛', {value:'stage2'}));
+      node('option', '初筛裁决', {value:'stage1'}), node('option', '复筛裁决', {value:'stage2'}));
     stage.value = session.stage;
     stage.addEventListener('change', () => {
       session.stage = stage.value;
@@ -478,12 +529,20 @@
       if (session.busy) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
       return;
     }
+    /* 会话在手：挂上（第一次）并刷新左侧列表——列表、徽标、进度都跟着这一份走。 */
+    syncWorkspace();
     const {decided, total, remaining} = data.summary;
     const progress = T('裁决进度 {0} / {1} · 剩余 {2}', decided, total, remaining);
     toolbar.append(el('div', {class:'rf-reader-progress'},
       el('progress', {max:Math.max(total, 1), value:decided, 'aria-label':progress}),
       el('span', {class:'hint', role:'status', text:progress})));
     const item = currentItem(session);
+    /* 页顶的位置徽标（和初筛页同一套）：第 i / N。 */
+    const badge = document.getElementById('rf-arbitration-position');
+    if (badge) {
+      badge.hidden = !item;
+      badge.textContent = item ? T('第 {0} / {1}', data.items.indexOf(item) + 1, total) : '—';
+    }
     if (item) {
       const index = data.items.indexOf(item);
       session.navigate = offset => {
@@ -519,6 +578,7 @@
       clearPdf(view);
       view = null;
     }
+    if (workspaceMounted) syncWorkspace(); /* 会话没了：列表跟着清空。 */
     body.replaceChildren();
     body.removeAttribute('aria-busy');
     toolbar.replaceChildren();

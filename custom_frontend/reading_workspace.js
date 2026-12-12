@@ -194,6 +194,10 @@
   }
 
   function drawList(view, followSelection = false) {
+    /* A page whose states mean something else names them (the conflict page's
+       own four words); every other page keeps the shared screening words. */
+    const labels = view.source.statusLabels
+      ? Object.assign({}, statusLabel, view.source.statusLabels) : statusLabel;
     const counts = {all:0, pending:0, skip:0, include:0, exclude:0, not_retrieved:0};
     let matches = [];
     let start = 0;
@@ -225,11 +229,11 @@
       matches.push(row);
     }
     for (const option of view.filter.options) {
-      option.textContent = T(statusLabel[option.value]) + (!remote || result ? ' · ' + counts[option.value] : '');
+      option.textContent = T(labels[option.value] ?? option.value) + (!remote || result ? ' · ' + counts[option.value] : '');
     }
     const total = result?.total_scope ?? view.rows.length;
     const matched = result?.total_matched ?? matches.length;
-    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,statusLabel,view.source.sourceName(),
+    view.conditions.summarize(matched,total,view.ready,view.search,view.filter,labels,view.source.sourceName(),
       remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
     view.retry.hidden = !view.queryError || !remote || !view.open;
     if (!view.open) return;
@@ -267,7 +271,7 @@
       item.dataset.status = state;
       if (key === active) item.setAttribute('aria-current', 'true');
       item.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}));
-      const meta = [article.year,T(statusLabel[state]),
+      const meta = [article.year,T(labels[state] ?? state),
         article.writable === false ? T('workspace.read_only') : ''].filter(Boolean).join(' · ');
       item.append(el('small',{class:'rf-reading-record-meta',text:meta}));
       return el('li', {}, item);
@@ -879,6 +883,9 @@
        query(body)   the server's answer to a filtered list (the body is the list filter); asked for only when
                      features.serverList
        canEditRetrieval()  may the reader change whether the full text of a report was retrieved
+       statusLabels  optional: the words the rows and the status options show for the states
+                     (pending, include, exclude, completed, ...), for a page whose states
+                     mean something else; a page without it gets the shared screening words
        features      {batch, offlinePack, serverList}: what the page has: batch decisions, offline reading
                      packs, lists filtered by the server. A page without one gets no button for it
      The source of the screening pages is at the end of this file. */

@@ -120,7 +120,17 @@ body[data-workspace="arbitration"] > .footer {
   display: none;
 }
 
-#rf-arbitration-reader > .rf-reader-bar {
+/* The workspace column of the conflict page: the stage row and the reading card
+   share the space right of the list dock (the same shape as the screening page). */
+#rf-arbitration-reader .rf-reading-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#rf-arbitration-reader .rf-reading-main > .rf-reader-bar {
   flex: none;
 }
 
