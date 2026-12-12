@@ -182,8 +182,8 @@ class _Graph:
         self.symbol_import: dict[str, dict[str, tuple[str, str]]] = {}
         self._trees: dict[str, ast.Module] = {}
         # 两遍吸收：先全量收 defs/节点（符号导入解析依赖目标模块的 defs
-        # 已就位——文件字母序会让 team_repair_api 先于
-        # team_source_lifecycle 被吸收而漏边），再统一处理 import。
+        # 已就位——文件字母序会让使用方模块先于被用模块被吸收而漏边），
+        # 再统一处理 import。
         files = [*_backend_py_files()]
         collab = _COSCREEN / "task_collaboration.py"
         if collab.is_file():
@@ -348,16 +348,10 @@ REGISTERED_ENTRY_ROUTES = frozenset({
     ("custom_backend/main.py", "PUT",
      "/api/tasks/{task_id}/collaboration/members/{target_user_id}/screening"),
     ("custom_backend/task_package_api.py", "POST", "/api/tasks/import-package"),
-    ("custom_backend/team_repair_api.py", "POST",
-     "/api/tasks/{task_id}/collaboration/repair/force-remove"),
 })
 
 #: 已登记豁免路由：设计上不触发准备（理由在案），调用链不可达触发不算红。
 REGISTERED_WAIVER_ROUTES = {
-    ("custom_backend/team_repair_api.py", "POST",
-     "/api/tasks/{task_id}/collaboration/repair/seal-conflict"):
-        "repair_seal_conflict=R6 seal 冲突修复：只作用于既有 collab store"
-        "（读 seal/归档/append receipt），不能对不存在的库运行，无准备触发。",
     ("custom_backend/team_source_reregister.py", "POST",
      "/api/tasks/{task_id}/collaboration/repair/source-reregister"):
         "source_reregister_confirm=库文件换过以后负责人确认重新登记：只改既有 collab"

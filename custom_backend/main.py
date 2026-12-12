@@ -10944,12 +10944,6 @@ from custom_backend.arbitration_session_api import register_arbitration_session_
 
 register_arbitration_session_routes(app, require_user, _task_or_404, _arbitration_store, _arbitration_double_blind_guard, _coding_owner_db, _server_mode, _bad, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
 
-# P2/R3+R6（2026-11-21 裁定落地）：移除侧两个管理修复端点（强制移除/冲突 seal
-# 修复）——独立模块注册，属主门同款（not_owner 403 由 lifecycle 内部强制）。
-from custom_backend.team_repair_api import register_team_repair_routes
-
-register_team_repair_routes(app, require_user, _task_or_404)
-
 # 2.1.8：库文件换过以后团队任务会停住；负责人看清点、确认，按现在的文件重新登记。
 # 两步接口在独立模块里（负责人闸门和别的协作管理接口同一道）。
 from custom_backend.team_source_reregister import register_team_source_reregister_routes

@@ -1274,29 +1274,6 @@ class ArbitrationListDataTests(unittest.TestCase):
         self.assertEqual(remembered(), [])
 
     # ------------------------------------------------------------------
-    # 14. the repair entry and an unknown stage
-    # ------------------------------------------------------------------
-
-    def test_17_the_repair_entry_rejects_an_unknown_stage_as_a_bad_request(self):
-        """stage must be stage1 or stage2: a missing, empty or foreign stage is
-        refused with the entry's own bad-request envelope (400), never as a
-        server error."""
-        label = "stage400"
-        self._conflict_team(label, ["Z01"])
-        route = f"{self._api(label)}/collaboration/repair/seal-conflict"
-        for stage in (None, "", "screen", "fulltext", "stage1 ", "full"):
-            body = {"confirm": "repair-seal-conflict", "item_key": "Z01",
-                    "authoritative_seal_id": "f" * 64}
-            if stage is not None:
-                body["stage"] = stage
-            resp = self.client.post(route, json=body, headers=self._auth(OWNER))
-            self.assertEqual(resp.status_code, 400, (stage, resp.text[:300]))
-            detail = resp.json()["detail"]
-            self.assertEqual(detail["error_code"], "invalid_stage", stage)
-            self.assertEqual(detail["message_key"], "team.repair.invalid_stage", stage)
-            self.assertIn("stage", detail["message"], stage)
-
-    # ------------------------------------------------------------------
     # 15. a record edited by hand behind the protection
     # ------------------------------------------------------------------
 

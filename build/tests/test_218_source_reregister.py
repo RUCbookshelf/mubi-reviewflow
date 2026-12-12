@@ -319,7 +319,7 @@ class SourceReregisterTests(unittest.TestCase):
 
     # -- 断言用的尺子 ---------------------------------------------------------
     def assert_blocked(self, task_id, fresh_key, *, roster_refused=True):
-        """被拦住时的样子，和改动之前一样：三个老入口也修不了。
+        """被拦住时的样子，和改动之前一样：这些入口也修不了。
 
         ``roster_refused``：名单管理这时候是不是也被拒。库刚换过、名单管理正要给几条文献
         补记录时会被拒；要补的记录后来已经在公共柜里了，名单管理就能过（投票照旧被拦）。
@@ -342,11 +342,6 @@ class SourceReregisterTests(unittest.TestCase):
                            json_body={"confirm": True})
         self.assertEqual(rebind.status_code, 409, rebind.text[:200])
         self.assertIn("已登记协作属主", rebind.json()["detail"])
-        conflict = self.call(self.owner, "POST",
-                             f"/api/tasks/{task_id}/collaboration/repair/seal-conflict",
-                             json_body={"confirm": "repair-seal-conflict", "stage": "stage1",
-                                        "item_key": fresh_key, "authoritative_seal_id": "f" * 64})
-        self.assertEqual(conflict.status_code, 400, conflict.text[:200])
 
     def assert_resumed(self, task_id, fresh_key, later_key, settled):
         """出口走通以后：投票 200、名单管理 200、队列可以判、原来定下来的还算定下来。"""
