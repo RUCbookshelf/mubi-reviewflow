@@ -415,12 +415,16 @@ class ArticleTagListRowsTests(unittest.TestCase):
     def wait_rows(self, who, task_id, expected, deadline_seconds=60):
         """等记住的那份列表恢复到预期的条数（重同步窗口，最多等这么多秒）。"""
         deadline = time.monotonic() + deadline_seconds
+        seen = []
         while time.monotonic() < deadline:
             body = self.filter_page(self.owner, task_id)
+            seen.append((body.get("total_scope"), body.get("total_matched"),
+                         len(body.get("items") or [])))
             if body.get("total_scope") == expected:
                 return body
-            time.sleep(0.3)
-        self.fail(f"列表 {deadline_seconds} 秒内没有恢复到 {expected} 行")
+            time.sleep(0.5)
+        self.fail(f"列表 {deadline_seconds} 秒内没有恢复到 {expected} 行；"
+                  f"期间看到（scope, matched, 行数）：{seen[:6]} … {seen[-3:]}")
 
 
 if __name__ == "__main__":
