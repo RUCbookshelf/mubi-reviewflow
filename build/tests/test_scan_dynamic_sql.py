@@ -173,8 +173,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # 2026-12 re-key: the catalogue checks in front of the remembered progress
     # moved the statements of coscreen/db.py down (one import line, then twelve
     # lines of the library structure check); only line numbers changed.
-    ("coscreen/db.py", 2171),
-    ("coscreen/db.py", 2173),
+    ("coscreen/db.py", 2184),
+    ("coscreen/db.py", 2186),
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
@@ -195,7 +195,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行；保存提速的目录检查再后移 1 行 / 13 行 ----
     ("coscreen/db.py", 571),
     ("coscreen/db.py", 980),
-    ("coscreen/db.py", 1574),
+    ("coscreen/db.py", 1580),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 661),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
