@@ -8793,6 +8793,54 @@
         "title": "TaskUpdateIn",
         "type": "object"
       },
+      "TeamCorrectionIn": {
+        "description": "更正一条已生效裁决的请求体。\n\n``decision`` 故意不加 Literal：纳入 / 排除之外的值要回稳定的 400\n（``adjudication_correction_decision_invalid``），不是 FastAPI 的 422\n（与单条裁决请求体同口径）。``reason`` 必填（去掉首尾空白后不能是\n空），长度上限与仲裁说明相同。``version`` 是清点时拿到的版本号。",
+        "properties": {
+          "decision": {
+            "default": "",
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "stage": {
+            "enum": [
+              "stage1",
+              "stage2"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Version",
+            "type": "string"
+          },
+          "zotero_key": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Zotero Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "zotero_key"
+        ],
+        "title": "TeamCorrectionIn",
+        "type": "object"
+      },
       "TeamDecideIn": {
         "properties": {
           "decision": {
@@ -40380,6 +40428,91 @@
           }
         },
         "summary": "Tables Sof Judgment"
+      }
+    },
+    "/api/tasks/{task_id}/team-arbitration/correction": {
+      "post": {
+        "description": "更正一条已生效的裁决：追加一条更正记录，新结论生效。\n\n谁能更正与清点接口同一套（现任裁决员；谁生效的谁才能更正，那位\n已不是裁决员时任一位现任裁决员）。原裁决的完成记录让位、全文留在\n回执里（标成已被更正、指向这条更正记录）；新结论照「生效」现在的\n做法再走一遍。写不进去时整次不做、不留半截。\n\n先判后示：只对「已经生效」的条目；没生效的 409 提示改用裁决会话，\n任何返回不带出它的信息。清点之后数据变了（版本号对不上）409，\n页面重新清点。开关关掉＝「不可用」（503，与清点接口同一个错误码）。",
+        "operationId": "correct_team_arbitration_api_tasks__task_id__team_arbitration_correction_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-request-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Request-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamCorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Correct Team Arbitration Api Tasks  Task Id  Team Arbitration Correction Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Correct Team Arbitration"
       }
     },
     "/api/tasks/{task_id}/team-arbitration/correction-inventory": {
