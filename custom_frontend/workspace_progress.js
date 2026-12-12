@@ -247,7 +247,8 @@
       let result, reset = false;
       try { result = await apiRequest(path,{method:'POST',body}); }
       catch(error) {
-        if (!cursor || error.code !== 'screening.cursor_expired' || !current()) throw error;
+        /* 游标签过期的回答把代码放在 errorCode 里；只有旧的回答才把它放在 code 里。 */
+        if (!cursor || (error.errorCode || error.code) !== 'screening.cursor_expired' || !current()) throw error;
         delete body.cursor;
         result = await apiRequest(path,{method:'POST',body});
         reset = true;

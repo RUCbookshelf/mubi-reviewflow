@@ -331,7 +331,8 @@
       let result;
       try { result = await apiRequest(path,{method:'POST',body}); }
       catch (error) {
-        if (error.code !== 'screening.cursor_expired' || !cursor || !current()) throw error;
+        /* 游标签过期的回答把代码放在 errorCode 里；只有旧的回答才把它放在 code 里。 */
+        if ((error.errorCode || error.code) !== 'screening.cursor_expired' || !cursor || !current()) throw error;
         delete body.cursor;
         result = await apiRequest(path,{method:'POST',body});
         if (current()) view.notice.textContent = T('workspace.results_updated');
