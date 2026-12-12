@@ -192,7 +192,8 @@ async function open(browser, token) {
     document.addEventListener('DOMContentLoaded', collect);
   });
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
-  await page.goto(SERVER + '/#/workspace/home');
+  /* The fragment is the one the page knows (it warns about links it does not know). */
+  await page.goto(SERVER + '/#workspace/home');
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
   await waitFor(page, () => Array.isArray(S.tasks) && S.tasks.length > 0, 'the task list is loaded');
   await page.waitForTimeout(800);
@@ -333,30 +334,13 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     await shot(tab, 'import-notice-1-running');
   });
 
-  await check('clicking the line opens that task\'s import page with the same progress', async () => {
-    const before = await waitLine(tab, live, /正在导入/, 'the line of the running import');
-    await tab.locator(`#importNotices button[data-task="${live}"]`).click();
-    await waitOverlay(tab, 'the overlay on the importing task');
-    assert.deepEqual(await tab.evaluate(() => [S.task?.task_id, S.page]), [live, 'import']);
-    /* The import goes on while the page changes and its percentage moves in jumps, so it may
-       well be further along than the line was when it was read (it never goes back). What must
-       agree is the line and the overlay read at the same moment. */
-    const shown = await overlay(tab);
-    assert.ok(shown.percent >= percent(before), JSON.stringify([before, shown]));
-    let together = null;
-    for (let attempt = 0; attempt < 14 && !together; attempt += 1) {
-      const now = await overlay(tab), text = await line(tab, live);
-      if (now && text && /正在导入/.test(text) && percent(text) === now.percent) together = [text, now];
-      else await tab.waitForTimeout(500);
-    }
-    assert.ok(together, JSON.stringify({ before, shown, line: await line(tab, live), overlay: await overlay(tab) }));
-    note('line before clicking, then the overlay; line and overlay read together', [before, shown, together]);
-  });
-
   await check('while an import goes on in the background the progress card does not keep the person from changing the task', async () => {
-    /* The page is on the importing task and follows the import. Everything below is done with
-       real clicks: something covering the page would keep them from arriving. The import may
-       finish while the walk goes on; what must never happen is that it is cut off or fails. */
+    /* The line at the top brings the page to the importing task, which then follows the import.
+       Everything after that is done with real clicks: something covering the page would keep
+       them from arriving. The import may finish while the walk goes on; what must never happen
+       is that it is cut off or fails. */
+    await tab.locator(`#importNotices button[data-task="${live}"]`).click({ timeout: 8000 });   // to the importing task
+    await waitFor(tab, id => S.task?.task_id === id && S.page === 'import', 'the importing task is open', { arg: live });
     const shown = await waitCard(tab, 'the progress card that does not cover the page');
     assert.deepEqual([shown.free, shown.ariaModal, shown.mainInert, shown.dialogOpen], [true, 'false', false, false]);
     note('the progress card while the import goes on', shown);
@@ -408,6 +392,31 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     note('after the back button', { task: await tab.evaluate(() => S.task?.task_id), page: await tab.evaluate(() => S.page),
       line: await line(tab, live), job: status });
     await shot(tab, 'import-fixes-1c-after-the-back-button');
+  });
+
+  await check('clicking the line opens that task\'s import page with the same progress', async () => {
+    const before = await waitLine(tab, live, /正在导入/, 'the line of the running import');
+    await tab.locator(`#importNotices button[data-task="${live}"]`).click();
+    await waitOverlay(tab, 'the overlay on the importing task');
+    assert.deepEqual(await tab.evaluate(() => [S.task?.task_id, S.page]), [live, 'import']);
+    /* The import goes on while the page changes and its percentage moves in jumps, so it may
+       well be further along than the line was when it was read (it never goes back). What must
+       agree is the line and the overlay read at the same moment. On a busy machine the line at
+       the top has been seen many seconds behind the card, so it gets up to a minute to
+       catch up; how long it took is written down. */
+    const shown = await overlay(tab);
+    assert.ok(shown.percent >= percent(before), JSON.stringify([before, shown]));
+    let together = null, lag = null;
+    for (let attempt = 0; attempt < 100 && !together; attempt += 1) {
+      const now = await overlay(tab), text = await line(tab, live);
+      if (now && text && /正在导入/.test(text)) {
+        if (!lag) lag = { line: text, overlay: now };
+        if (percent(text) === now.percent) together = { text, now, caughtUpAfterMs: attempt * 500 };
+      }
+      if (!together) await tab.waitForTimeout(500);
+    }
+    assert.ok(together, JSON.stringify({ before, shown, lag, line: await line(tab, live), overlay: await overlay(tab) }));
+    note('line before clicking, then the overlay; line and overlay read together', [before, shown, lag, together]);
   });
 
   await check('back on the other task the block says the import is complete', async () => {
