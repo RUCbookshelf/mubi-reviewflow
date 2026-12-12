@@ -549,6 +549,223 @@ def register_coding_consensus_routes(
         except ValueError as exc:
             raise bad(str(exc)) from exc
 
+    # ------------------------------------------------------------------
+    # Review console: fetch every coder's current values (one click).
+    # Selection, ID translation and window batching live in
+    # coscreen.coding_review_snapshot; this section only wires them into
+    # the team write windows and answers the page.
+    # ------------------------------------------------------------------
+    from coscreen.coding_review_snapshot import ReviewSnapshotIn
+    # The route below annotates its body with the model imported above.
+    # Annotations are strings here, and the request parser resolves them
+    # against module globals only — never against this function's locals —
+    # so the name is published into module globals before the registration.
+    globals()["ReviewSnapshotIn"] = ReviewSnapshotIn
+
+    #: 回话里两句专用拒绝的中文句（词典按这一句登记）。
+    REVIEW_TEAM_ONLY_MESSAGE = "编码核对只在团队任务里提供。"
+    REVIEW_NO_CODERS_MESSAGE = "团队里还没有编码员，没有可以取的编码。"
+
+    def _review_team_only_http() -> HTTPException:
+        """Coding review needs a team task; a personal task is refused dry."""
+        return HTTPException(400, {
+            "error_code": "coding_review_team_only",
+            "message_key": "coding.review_team_only",
+            "params": {},
+            "details": "Coding review is only available in team tasks.",
+            "message": REVIEW_TEAM_ONLY_MESSAGE,
+        })
+
+    def _review_no_coders_http() -> HTTPException:
+        """No fetchable coder in the team: nothing to copy, refuse dry."""
+        return HTTPException(400, {
+            "error_code": "coding_review_no_coders",
+            "message_key": "coding.review_no_coders",
+            "params": {},
+            "details": "The team has no coders yet, so there are no coding values to fetch.",
+            "message": REVIEW_NO_CODERS_MESSAGE,
+        })
+
+    @app.post("/api/tasks/{task_id}/coding/review/snapshot",
+              dependencies=[Depends(_body_within_limit)])
+    def review_snapshot(task_id: str, body: ReviewSnapshotIn,
+                        user: dict = Depends(require_user),
+                        response: Response = None,
+                        x_request_id: str | None = Header(default=None, max_length=128)):
+        """Copy each coder's currently saved values into the consensus store.
+
+        Pick the participants whose effective role is coder, read each
+        one's own library, and append every filled cell as that coder's
+        latest revision in the shared store. Unchanged cells are never
+        written again; cells the coder later cleared are only reported.
+        Items go into team write windows of at most 100 in queue order; a
+        refused window writes nothing of its own, earlier windows stay,
+        and refusals after the first window carry the fetch progress.
+        Records carry the owner library's numeric field IDs: the mapping
+        speaks stable IDs, so it is translated before planning.
+        """
+        import time
+
+        from coscreen import task_collaboration
+        from coscreen.coding_review_snapshot import (
+            plan_snapshot, select_coder_ids, split_windows)
+
+        started = time.perf_counter()
+        client_request_id = _client_request_id(x_request_id)
+        info, path, actor_id = context(task_id, user, "consensus:write")
+        runtime = _team_runtime(app)
+        if runtime is None or not _is_team_task(runtime, task_id):
+            raise _review_team_only_http()
+
+        coders, member_skips = select_coder_ids(
+            task_collaboration.list_participant_ids(
+                path, actor_user_id=actor_id, task_id=task_id),
+            task_collaboration.resolve_business_role, store=path, task_id=task_id)
+        if not coders:
+            raise _review_no_coders_http()
+
+        if body.item_keys is not None:
+            keys = list(dict.fromkeys(body.item_keys))
+            if any(not key for key in keys):
+                raise HTTPException(400, "item_keys entries must be non-empty strings.")
+        else:
+            # The same queue source as the worklist; a rejection is passed
+            # through unchanged.
+            queue = runtime.queue(task_id, user, "coding")
+            keys = [str(row["zotero_key"]) for row in queue["queue"]]
+        if not keys:
+            # An empty coding queue: nothing is fetched, no write window at all.
+            return {
+                "coders": [{"rater_id": rater_id,
+                            "name": _display_name(username_of, rater_id)}
+                           for rater_id in coders],
+                "updated": 0, "unchanged": 0, "skipped": [],
+                "skipped_members": member_skips, "cleared": [],
+                "took_ms": int((time.perf_counter() - started) * 1000),
+            }
+
+        # Where each member's own library lives. Paths are only computed,
+        # never created: a member who never opened the task has no file.
+        owner = task_collaboration.get_owner(path, task_id=task_id)
+        owner_username = str(owner.get("owner_username") or "") if owner else ""
+        owner_store = (member_store(info, owner_username)
+                       if owner_username and member_store else None)
+        coder_stores: dict[str, str | None] = {}
+        for rater_id in coders:
+            username = None
+            if username_of is not None:
+                try:
+                    username = username_of(int(rater_id))
+                except Exception:  # noqa: BLE001 — a missing name is not a failed fetch
+                    username = None
+            coder_stores[rater_id] = (
+                member_store(info, str(username))
+                if username and member_store else None)
+
+        planned = plan_snapshot(
+            item_keys=keys, coder_ids=coders, coder_stores=coder_stores,
+            owner_store=owner_store,
+            owner_fields=list_fields(info) if list_fields else [],
+            consensus_store=path)
+        rows = planned["rows"]
+        total_items = len(keys)
+        done_items = 0
+        updated = 0
+        unchanged = 0
+        windows: list[tuple[list[str], list[dict]]] = []
+        for batch in split_windows(keys):
+            batch_set = set(batch)
+            batch_rows = [row for row in rows if row["item_key"] in batch_set]
+            if batch_rows:
+                windows.append((batch, batch_rows))
+        if not windows:
+            return {
+                "coders": [{"rater_id": rater_id,
+                            "name": _display_name(username_of, rater_id)}
+                           for rater_id in planned["coders"]],
+                "updated": 0, "unchanged": 0, "skipped": planned["skipped"],
+                "skipped_members": member_skips + planned["skipped_members"],
+                "cleared": planned["cleared"],
+                "took_ms": int((time.perf_counter() - started) * 1000),
+            }
+
+        from coscreen.team_flow_types import TeamOperation
+
+        operation = TeamOperation(name="coding_rater_snapshot", stage="coding")
+        _prepare_team_coding_storage(path)
+
+        def refuse(exc: HTTPException, index: int) -> HTTPException:
+            """The first window refuses unchanged; later ones add progress."""
+            if index == 0:
+                return exc
+            detail = exc.detail
+            progress = {"snapshot_done_items": done_items,
+                        "snapshot_remaining_items": total_items - done_items}
+            if isinstance(detail, dict):
+                detail = {**detail, **progress}
+            else:
+                detail = {"message": str(detail), **progress}
+            return HTTPException(exc.status_code, detail)
+
+        for index, (batch, batch_rows) in enumerate(windows):
+            # The page's request number marks the first window so a retry
+            # lands on its receipt; later windows are their own requests.
+            window_id = (_request_id(client_request_id, "snapshot") if index == 0
+                         else _team_request_id("snapshot"))
+
+            def writer(ctx, batch_rows=batch_rows):
+                conn = ctx.write_inputs.collab_conn
+                highest = int(conn.execute(
+                    "SELECT COALESCE(MAX(id), 0) FROM coding_rater_records"
+                ).fetchone()[0])
+                fresh = 0
+                for row in batch_rows:
+                    record = coding_consensus.append_rater_record(
+                        path, item_key=row["item_key"], field_key=row["field_key"],
+                        rater_id=row["rater_id"], value=row["value"],
+                        source=row["source"], rationale=row["rationale"],
+                        conn=conn)
+                    if int(record["id"]) > highest:
+                        fresh += 1
+                return {"updated": fresh, "unchanged": len(batch_rows) - fresh}
+
+            try:
+                envelope = runtime.mutate(
+                    task_id, user, operation=operation, item_keys=tuple(batch),
+                    request_id=window_id,
+                    request_sha256=_team_request_sha256({"item_keys": batch}),
+                    writer=writer)
+                counts = _team_writer_result(envelope, response)
+            except HTTPException as exc:
+                raise refuse(exc, index) from exc
+            except ValueError as exc:
+                # Only the two window-drift literals are a retryable mode
+                # change (409); any other ValueError is a deterministic
+                # refusal (400). Both keep earlier windows' progress.
+                if _is_team_drift_signal(exc):
+                    raise refuse(_team_drift_http(task_id, exc), index) from exc
+                raise refuse(bad(str(exc)), index) from exc
+            except Exception as exc:  # noqa: BLE001 — typed deterministic unavailability
+                mapped = _team_typed_unavailable_http(exc)
+                if mapped is None:
+                    raise
+                raise refuse(mapped, index) from exc
+            updated += int(counts["updated"])
+            unchanged += int(counts["unchanged"])
+            done_items += len(batch)
+
+        return {
+            "coders": [{"rater_id": rater_id,
+                        "name": _display_name(username_of, rater_id)}
+                       for rater_id in planned["coders"]],
+            "updated": updated,
+            "unchanged": unchanged,
+            "skipped": planned["skipped"],
+            "skipped_members": member_skips + planned["skipped_members"],
+            "cleared": planned["cleared"],
+            "took_ms": int((time.perf_counter() - started) * 1000),
+        }
+
     @app.post("/api/tasks/{task_id}/coding/agreement", dependencies=[Depends(_body_within_limit)])
     def agreement(task_id: str, body: AgreementIn, user: dict = Depends(require_user)):
         info, path, _ = context(task_id, user, "coding:read_all")
