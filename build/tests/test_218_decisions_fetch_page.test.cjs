@@ -4,10 +4,14 @@
  * "not changed since <version>": the page now sends the version it remembered with the request
  * and, on such an answer (an empty decisions list and the same version back), keeps the table it
  * already holds - no clearing, no rebuilding, not even a new object (the switch-then-save rollback
- * recognises the held table by its reference). An answer without a version (switch off, old
- * server, unreadable ledger) is never remembered, so the next open asks for the whole list again,
- * exactly as before. The two fetches that are out of scope (the batch dialog and the merge
- * review) keep going out without a version.
+ * recognises the held table by its reference). Alongside the version the page remembers the
+ * catalog revision of the answer (the titles are read from the article catalog at answer time)
+ * and sends it back as catalog_revision whenever the answer carried an integer one. An answer
+ * without a version (switch off, old server, unreadable ledger) is never remembered, so the next
+ * open asks for the whole list again, exactly as before; an answer without an integer catalog
+ * revision is asked with the version alone. Whether the pair still matches is the server's call -
+ * the page adds no judgement of its own. The two fetches that are out of scope (the batch dialog
+ * and the merge review) keep going out without a version.
  *
  * The page script is cut out of custom_frontend/index.html between its start and end markers and
  * run on a small fake page: the requests are answered by the test.
@@ -126,11 +130,15 @@ function harness({ screener = 'u', keys = ['A', 'B'] } = {}) {
 }
 
 /* ---------- answers ---------- */
-const full = (version, keys) => ({
+const full = (version, keys, catalog) => ({
   decisions: keys.map(key => ({ zotero_key: key, decision: 'include', exclusion_reason: '', title: 'Study ' + key })),
   total: keys.length, version,
+  ...(catalog === undefined ? {} : { catalog_revision: catalog }),
 });
-const notChanged = (version, total) => ({ decisions: [], total, version });
+const notChanged = (version, total, catalog) => ({
+  decisions: [], total, version,
+  ...(catalog === undefined ? {} : { catalog_revision: catalog }),
+});
 const keysOf = table => Object.keys(table).sort();
 const plain = value => JSON.parse(JSON.stringify(value));
 const SCREEN = '/api/tasks/task/decisions?screener=u';
@@ -271,6 +279,69 @@ test('an empty table from a versioned answer is still a held table', async () =>
   assert.equal(x.sent[1], SCREEN + '&since=4', 'an empty table is asked about with its version all the same');
   assert.deepEqual(keysOf(x.S.decisions), []);
   assert.deepEqual(x.toasts, []);
+});
+
+test('the catalog revision is remembered with the version and both tokens go out together', async () => {
+  const x = harness();
+  x.give(full(7, ['A', 'B'], 3));
+  await x.context.loadScreen();
+  assert.deepEqual(x.sent, [SCREEN]);
+  x.give(notChanged(7, 2, 3));
+  await x.context.loadScreen();
+  assert.equal(x.sent[1], SCREEN + '&since=7&catalog_revision=3', 'both recorded tokens go out');
+  x.give(full(9, ['A', 'B', 'C'], 4));
+  await x.context.loadScreen();
+  assert.equal(x.sent[2], SCREEN + '&since=7&catalog_revision=3', 'the stale question still carries the old pair');
+  x.give(notChanged(9, 3, 4));
+  await x.context.loadScreen();
+  assert.equal(x.sent[3], SCREEN + '&since=9&catalog_revision=4', 'the whole answer refreshed both tokens');
+});
+
+test('an answer without an integer catalog revision is asked with the version alone', async () => {
+  // the shape the very first answers had: a version but no catalog token at all
+  const without = harness();
+  without.give(full(7, ['A', 'B']));
+  await without.context.loadScreen();
+  without.give(full(7, ['A', 'B']));
+  await without.context.loadScreen();
+  assert.equal(without.sent[1], SCREEN + '&since=7', 'no catalog token in the answer, so only since goes out');
+
+  const unreadable = harness();
+  unreadable.give({ decisions: full(8, ['A']).decisions, total: 1, version: 8, catalog_revision: null });
+  await unreadable.context.loadScreen();
+  unreadable.give(notChanged(8, 1));
+  await unreadable.context.loadScreen();
+  assert.equal(unreadable.sent[1], SCREEN + '&since=8', 'a null catalog token is not remembered either');
+});
+
+test('a whole answer with the same version but a moved catalog refill the table', async () => {
+  // the server answers in full whenever the pair does not match; the page only
+  // remembers what the answer carried - judging is the server's job
+  const x = harness();
+  x.give(full(7, ['A', 'B'], 3));
+  await x.context.loadScreen();
+  x.give(full(7, ['A', 'B'], 4));
+  await x.context.loadScreen();
+  assert.equal(x.sent[1], SCREEN + '&since=7&catalog_revision=3', 'the question carried the recorded pair');
+  assert.deepEqual(keysOf(x.S.decisions), ['A', 'B'], 'the whole answer refilled the table');
+  x.give(notChanged(7, 2, 4));
+  await x.context.loadScreen();
+  assert.equal(x.sent[2], SCREEN + '&since=7&catalog_revision=4', 'the fresh pair is the one asked with next');
+});
+
+test('screen and fulltext keep their two tokens apart', async () => {
+  const x = harness({ keys: ['A', 'B'] });
+  x.give(full(7, ['A', 'B'], 3));
+  await x.context.loadScreen();
+  x.give(full(5, ['A'], 30));
+  await x.context.loadFulltext();
+  assert.deepEqual(x.sent, [SCREEN, FULLTEXT]);
+  x.give(notChanged(7, 2, 3));
+  await x.context.loadScreen();
+  assert.equal(x.sent[2], SCREEN + '&since=7&catalog_revision=3', 'the screen pair is intact');
+  x.give(notChanged(5, 1, 30));
+  await x.context.loadFulltext();
+  assert.equal(x.sent[3], FULLTEXT + '&since=5&catalog_revision=30', 'each stage asks with its own pair');
 });
 
 test('screen and fulltext keep their versions apart and the two fetches out of scope stay without since', async () => {

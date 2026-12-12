@@ -9,6 +9,10 @@
  *    moved on the server), the table on the page matches it;
  *  - an answer in the old shape (no version in it) is taken as the whole list and the next
  *    look-up goes out without a version, as before;
+ *  - a decided report's title corrected on the server (re-import of the same report, identity
+ *    confirmed with the held report as keeper, incoming metadata accepted) moves the catalog
+ *    token: switching away and back brings the whole list with the new title on the page, and
+ *    the look-up after that is "not changed" again;
  *  - no script error on the way and the page never reloads itself.
  *
  * A small synthetic task (eight references, six of them decided through the API beforehand) keeps
@@ -161,7 +165,9 @@ async function open(browser, token) {
       const whole = /\/api\/tasks\/[^/]+\/(stage2\/)?decisions$/.test(path);
       if (response.request().method() !== 'GET' || !whole) return;
       const data = await response.json().catch(() => null);
-      const entry = { path, since: url.searchParams.get('since'), rows: Array.isArray(data?.decisions) ? data.decisions.length : null, version: data?.version ?? null };
+      const entry = { path, since: url.searchParams.get('since'), catalogSent: url.searchParams.get('catalog_revision'),
+        rows: Array.isArray(data?.decisions) ? data.decisions.length : null, version: data?.version ?? null,
+        catalog: data?.catalog_revision ?? null };
       page.lookups.push(entry);
       // the test polls the count from inside the page, where nothing of this file is in scope
       await page.evaluate(item => { (window.__rfLookups = window.__rfLookups || []).push(item); }, entry).catch(() => {});
@@ -299,6 +305,76 @@ async function main() {
       const lookup = page.lookups.at(-1);
       assert.equal(lookup.since, null, 'without a version in the answer the next look-up asks for the whole list');
       assert.equal(lookup.rows, rows.length, 'and the whole list comes back, as before');
+      assert.equal(await page.evaluate(() => window.__rfNoReload), 'kept');
+      assert.deepEqual(page.pageErrors, []);
+    });
+    await check('a corrected title comes with the next whole answer and then it settles again', async () => {
+      // after the old-shape answer nothing is remembered: the first look-up is the whole list,
+      // the one after that goes out with the fresh pair and comes back as "not changed"
+      const before = await page.evaluate(() => (window.__rfLookups || []).length);
+      await nav(page, 'prisma');
+      await screeningReady(page);
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the whole look-up went out', { arg: before });
+      const middle = await page.evaluate(() => (window.__rfLookups || []).length);
+      await nav(page, 'prisma');
+      await screeningReady(page);
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the settled look-up went out', { arg: middle });
+      const settled = page.lookups.at(-1);
+      assert.equal(settled.rows, 0, 'before the correction the answer is "not changed"');
+      assert.ok(settled.since !== null && settled.catalogSent !== null, 'both tokens go out with the question');
+
+      // correct a decided report's title on the server, through the import review of a
+      // re-imported copy of the same report (identity confirmed, incoming metadata accepted)
+      const heldRows = (await must(prepared.base + '/decisions', { token: prepared.token })).decisions;
+      const target = heldRows.find(row => row.title === TITLES[0]);
+      assert.ok(target, 'the decided report to correct is on the list');
+      const key = target.zotero_key;
+      const corrected = 'Corrected: ' + TITLES[0];
+      const ris = [
+        'TY  - JOUR', 'TI  - ' + corrected,
+        'AB  - Synthetic record 0 about screening practice; the abstract only gives the card some text to show.',
+        'AU  - Open, Author', 'DO  - 10.9999/decisions-fetch.1', 'PY  - 2021', 'ER  -', '',
+      ].join('\n');
+      const form = new FormData();
+      form.append('file', new Blob([ris], { type: 'text/plain' }), 'title-correction.ris');
+      const uploaded = await must(prepared.base + '/import', { method: 'POST', token: prepared.token, body: form });
+      const batch = uploaded.batch_id;
+      const detail = await must(prepared.base + `/import-batches/${batch}?view=attention`, { token: prepared.token });
+      const pending = (detail.records || []).filter(row => (row.candidate_statuses || []).some(s => s.status === 'pending'));
+      assert.ok(pending.length, 'the re-import staged an identity review');
+      const settings = await must(prepared.base + '/workflow-settings', { token: prepared.token });
+      await must(prepared.base + `/import-batches/${batch}/candidates/${pending[0].candidate_statuses[0].review_id}`, {
+        method: 'POST', token: prepared.token,
+        body: { status: 'duplicate', keeper_key: key, expected_policy_version: settings.version } });
+      const proposal = await must(prepared.base + `/import-batches/${batch}?view=attention`, { token: prepared.token });
+      const metas = (proposal.records || []).filter(row => row.metadata && row.metadata.action === null);
+      assert.ok(metas.length, 'a metadata proposal is pending');
+      const settings2 = await must(prepared.base + '/workflow-settings', { token: prepared.token });
+      await must(prepared.base + `/import-batches/${batch}/metadata/${metas[0].id}`, {
+        method: 'POST', token: prepared.token,
+        body: { action: 'accept_incoming', expected_policy_version: settings2.version } });
+      const listing = await must(prepared.base + '/decisions', { token: prepared.token });
+      const correctedRow = (listing.decisions || []).find(row => row.zotero_key === key);
+      assert.equal(correctedRow.title, corrected, 'the server now holds the corrected title');
+
+      // the pair on the page is stale now: the next look-up brings the whole list with the new title
+      const before2 = await page.evaluate(() => (window.__rfLookups || []).length);
+      await nav(page, 'prisma');
+      await screeningReady(page);
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the look-up after the correction went out', { arg: before2 });
+      const whole = page.lookups.at(-1);
+      assert.ok(whole.rows > 0, 'the stale catalog token brings the whole list back');
+      const bar = await decidedBar(page);
+      assert.ok(bar.titles.some(title => title.includes('Corrected:')), 'the page shows the corrected title');
+      assert.deepEqual(page.pageErrors, []);
+
+      // and with the fresh pair the next look-up is "not changed" again
+      const before3 = await page.evaluate(() => (window.__rfLookups || []).length);
+      await nav(page, 'prisma');
+      await screeningReady(page);
+      await waitFor(page, at => (window.__rfLookups || []).length > at, 'the last look-up went out', { arg: before3 });
+      const last = page.lookups.at(-1);
+      assert.equal(last.rows, 0, 'with the fresh pair the answer is "not changed" again');
       assert.equal(await page.evaluate(() => window.__rfNoReload), 'kept');
       assert.deepEqual(page.pageErrors, []);
     });

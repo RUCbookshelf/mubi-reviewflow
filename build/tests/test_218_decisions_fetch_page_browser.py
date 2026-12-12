@@ -22,8 +22,11 @@ its entry to the full list of decided references is there; switching away and
 back asks with the remembered version, the answer carries no rows and nothing on
 the page is lost and no reload happens; a decision made on the page makes the
 next look-up come back as the whole list; an answer in the old shape (no version
-in it) fills the table and the next look-up goes out without a version; no
-script error on the way.
+in it) fills the table and the next look-up goes out without a version; a
+decided report's title corrected on the server (import review: identity
+confirmed with the held report as keeper, incoming metadata accepted) brings
+the whole list back on the next look-up with the new title on the page and
+settles into "not changed" again after that; no script error on the way.
 """
 from __future__ import annotations
 
@@ -43,7 +46,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_decisions_fetch_page_browser.cjs"
 SERVER_PORT = 19860
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 4
+EXPECTED_CHECKS = 5
 
 
 def _node_exe() -> str | None:

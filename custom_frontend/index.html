@@ -8743,11 +8743,14 @@ async function loadFulltext({startPending = false} = {}) {
     }
   } catch (e) { if (version === S.taskVersion && screener === S.screener && ticket === fulltextLoadVersion) toast(T('载入复筛队列失败：') + e.message, 'warn'); }
 }
-/* 「全部决定」没变就不重取（页面这一半）：整份取回后，把回答里的版本号和这份表本身一起记下来
-   （整份重取会换成新对象，就地保存不会换）。手上还拿着同一张表、账号/任务/筛选员/阶段也对得上时，
-   下一次打开阶段页就带上 since 去问；回答是「没变」（decisions 是空列表、版本号和带上去的原样一样）
-   时不清表、不重建、也不换对象（先切后存的回滚靠 S.decisions 的引用认这份表）。回答里没有版本号
-   （开关关着、老服务器、账读不出）就什么都不记，以后照旧整份取。初筛和复筛各记各的。 */
+/* 「全部决定」没变就不重取（页面这一半）：整份取回后，把回答里的版本号、文献目录的修订号
+   和这份表本身一起记下来（整份重取会换成新对象，就地保存不会换）。手上还拿着同一张表、
+   账号/任务/筛选员/阶段也对得上时，下一次打开阶段页就带上 since（有整数目录修订时再带上
+   catalog_revision）去问；回答是「没变」（decisions 是空列表、版本号和带上去的原样一样）
+   时不清表、不重建、也不换对象（先切后存的回滚靠 S.decisions 的引用认这份表），两个数都
+   照旧留在记忆里。回答里没有版本号（开关关着、老服务器、账读不出）就什么都不记；回答里
+   没有整数的目录修订时下一次只带 since。「没变」由服务器判断，页面不再另加判断。初筛
+   和复筛各记各的。 */
 const decisionsVersionMemo = { screen: null, fulltext: null };
 function decisionsVersionScope(stage) {
   return JSON.stringify([S.user?.username || null, S.task?.task_id || null, S.screener || null, stage]);
@@ -8758,15 +8761,22 @@ function heldDecisionsVersion(stage) {
   return memo && memo.key === decisionsVersionScope(stage) && memo.held === decisionsTableOf(stage) ? memo : null;
 }
 function decisionsRoute(route, memo) {
-  return memo ? route + (route.includes('?') ? '&' : '?') + 'since=' + memo.version : route;
+  if (!memo) return route;
+  let query = 'since=' + memo.version;
+  if (Number.isInteger(memo.catalog)) query += '&catalog_revision=' + memo.catalog;
+  return route + (route.includes('?') ? '&' : '?') + query;
 }
 function decisionsUnchanged(memo, dd) {
   return !!memo && dd.version === memo.version && Array.isArray(dd.decisions) && !dd.decisions.length;
 }
 function rememberDecisionsVersion(stage, memo, dd) {
-  const version = decisionsUnchanged(memo, dd) ? memo.version : dd.version;
+  const hit = decisionsUnchanged(memo, dd);
+  const version = hit ? memo.version : dd.version;
+  const catalog = hit ? memo.catalog : dd.catalog_revision;
   decisionsVersionMemo[stage] = Number.isInteger(version) ? {
-    key: decisionsVersionScope(stage), version, held: decisionsTableOf(stage),
+    key: decisionsVersionScope(stage), version,
+    catalog: Number.isInteger(catalog) ? catalog : null,
+    held: decisionsTableOf(stage),
   } : null;
 }
 S.ftDec = {};
