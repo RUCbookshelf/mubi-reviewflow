@@ -302,6 +302,65 @@ test('a task without background imports changes nothing when it is opened', asyn
   assert.deepEqual(older.toasts, []);
 });
 
+test('a second click while the first import is still running sends only the newly selected file', async () => {
+  // The import page decides what a click sends. Its helper is cut out of the page script and
+  // connected to the real realImport of this file.
+  const pageScript = fs.readFileSync(path.join(root, 'custom_frontend/import_export_workspace.js'), 'utf8');
+  const helperStart = pageScript.indexOf('const inFlight=new Set();');
+  const helperEnd = pageScript.indexOf('function renderQueue(){', helperStart);
+  assert.ok(helperStart > 0 && helperEnd > helperStart, 'the import page must decide which files a click sends');
+  assert.match(pageScript, /'Parse files and import',\(\)=>startImport\(\)/, 'the button goes through that decision');
+  const sent = [], forms = [], releases = [], askings = [];
+  const world = page({
+    upload: (url, opts) => {
+      sent.push(opts.form.fields.filter(([name]) => name === 'file' || name === 'files').map(entry => entry[2]));
+      forms.push(opts.form.fields.map(([name]) => name));
+      // Every upload stays in the air until the test lets it go.
+      return new Promise(resolve => { releases.push(resolve); })
+        .then(() => ({ status: 202, json: async () => ({ job_id: 'job-' + sent.length }) }));
+    },
+    states: [DONE],
+  });
+  const first = { name: 'a.ris', size: 120 }, second = { name: 'b.ris', size: 130 };
+  Object.assign(world.context, { queued: [first], holdLabel: { hidden: true }, hold: { checked: false } });
+  // The real page empties its selection when an import is finished; the fake page does the same here.
+  world.context.window.ImportExportWorkspace.clearQueue = () => { world.context.queued.length = 0; };
+  vm.runInContext(pageScript.slice(helperStart, helperEnd), world.context);
+  const click = () => { askings.push(world.context.startImport()); };
+  try {
+    click();
+    await world.settle();
+    assert.deepEqual(sent, [['a.ris']], 'the first click sends the selected file');
+    world.context.queued.push(second);
+    Object.assign(world.context, { holdLabel: { hidden: false }, hold: { checked: true } });
+    click();
+    await world.settle();
+    assert.deepEqual(sent, [['a.ris'], ['b.ris']],
+      'the second click sends only the file selected after the first import began');
+    assert.ok(forms[1].includes('hold_for_replacement'), 'the replacement option is still passed on');
+    click();
+    await world.settle();
+    assert.equal(sent.length, 2,
+      'nothing new is selected while every selected file is already being imported: nothing is sent');
+    releases[1]();
+    await world.settle();
+    assert.deepEqual(world.calls.render, [RESULT], 'the second import is followed to its end');
+    assert.deepEqual(world.context.queued, [], 'a finished import empties the selection, as before');
+    releases[0]();
+    await Promise.all(askings);
+    world.context.queued.push(first, second);
+    click();
+    await world.settle();
+    assert.deepEqual(sent, [['a.ris'], ['b.ris'], ['a.ris', 'b.ris']],
+      'once nothing is in flight any more, a click sends the whole selection again');
+  } finally {
+    // Let every import end, also when an assertion above failed: a page that waits forever
+    // would keep this process alive.
+    for (const release of releases) release();
+    await Promise.all(askings.map(asking => Promise.resolve(asking).catch(() => {})));
+  }
+});
+
 test('the new sentences are registered in ten languages and the page loads the dictionary', () => {
   const rows = fs.readFileSync(path.join(root, 'custom_frontend/import_jobs_locale.js'), 'utf8')
     .split('\n').filter(line => line.trim().startsWith('[')).map(line => JSON.parse(line.trim().replace(/,$/, '')));
