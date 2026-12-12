@@ -754,7 +754,7 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                         '' if versions is None else _token(versions))
                     if (versions is not None
                             and _stamps(runtime, ctx, task_id, user, stage, source_id, order,
-                                        _tag_recheck(ctx, tag_state)) == stamps):
+                                        lambda: _tag_recheck(ctx, tag_state)) == stamps):
                         _keep(key, found, time.monotonic() + _REMEMBERED_FOR_SECONDS)
                 page = _finish(_page(found, query, identity, state['version']), order, query, found.rows)
                 if not query['worklist']:
