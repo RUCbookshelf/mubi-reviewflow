@@ -1296,6 +1296,9 @@ def apply_keeper_fill(conn: sqlite3.Connection, *, batch_id: str, candidate_id: 
         summary['fields'][write['field']] = summary['fields'].get(write['field'], 0) + 1
     if applied_fields:
         if keeper_kind == 'active':
+            # 改文献行题录之前，先把引用它的记录的两份副本按改之前的值存回空白列。
+            from coscreen import source_record_storeback
+            source_record_storeback.store_back_article_copies(conn, [keeper_ref])
             _write_articles(conn, keeper_ref, written)
             # 终审 #22（用户 2026-11-09 裁定）：补空改写属主库 articles 后必须
             # 同步发布 metadata acceptance（与 decide_metadata 两条写路径同口径，
@@ -1308,6 +1311,9 @@ def apply_keeper_fill(conn: sqlite3.Connection, *, batch_id: str, candidate_id: 
                                 if write['field'] in applied_fields)
             _publish_metadata_acceptance(conn, keeper_ref, first_source, written)
         else:
+            # 改待审保留者的工作副本之前，先把它的原始副本存回（列有内容时不重写）。
+            from coscreen import source_record_storeback
+            source_record_storeback.store_back_original_copies(conn, [keeper_ref])
             conn.execute('UPDATE workflow_source_records SET article_json=? WHERE id=?',
                          (dumps(written), keeper_ref))
         summary['articles'] = 1

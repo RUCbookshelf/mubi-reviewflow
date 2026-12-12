@@ -1562,6 +1562,12 @@ def migrate_overlong_keys(db_path: StrPath) -> int:
         conn.execute("PRAGMA foreign_keys=OFF")  # 键重命名无 ON UPDATE CASCADE
         try:
             conn.execute("BEGIN IMMEDIATE")
+            # Renaming a key changes the row a payload rebuild resolves through
+            # (and the key text the copies carry). Store blank payload copies
+            # back before any rename so they keep their pre-migration values.
+            from coscreen import source_record_storeback
+            source_record_storeback.store_back_article_copies(
+                conn, [old for old, _ in renames])
             for old, new in renames:
                 conn.execute(
                     "UPDATE articles SET zotero_key=? WHERE zotero_key=?",
@@ -1661,6 +1667,13 @@ def upsert_articles(
     # dup_key -> kept_key；并解析链式指向（A->B->C 解析为 A->C），兜底外部传入的配对。
     # 自指配对（dup_key == kept_key，即同 zotero_key 的重复行）不产生标记：
     # 两行在主键 upsert 时自然合并为一条，幸存行是"保留条目"而非重复条目。
+    # Refreshing an existing row rewrites the bibliographic columns a payload
+    # rebuild reads. Store blank payload copies back first so they keep the
+    # pre-refresh values; columns that already hold content are not touched.
+    if not preserve_existing and articles:
+        from coscreen import source_record_storeback
+        source_record_storeback.store_back_article_copies(
+            conn, [art.zotero_key for art in articles])
     raw_map = {p.dup_key: p.kept_key for p in duplicate_pairs}
     resolved: dict[str, str] = {}
     for dup, target in raw_map.items():

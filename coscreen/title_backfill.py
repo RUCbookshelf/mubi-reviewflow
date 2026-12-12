@@ -148,6 +148,11 @@ def backfill(db_path, *, apply: bool = False, log_path=None) -> dict:
                      "restored": len(writes)}, ensure_ascii=False) + "\n")
                 for change in report["changes"]:
                     handle.write(json.dumps(change, ensure_ascii=False) + "\n")
+        # 改题名之前先把引用这一行的记录的两份副本按改之前的值存回空白列
+        # （列里有内容的不重写）；写不回去就抛错回滚，不带空列提交。
+        from coscreen import source_record_storeback
+        source_record_storeback.store_back_article_copies(
+            conn, [key for _target, key in writes])
         conn.executemany(_UPDATE_TITLE, writes)
         conn.commit()
     except BaseException:

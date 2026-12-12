@@ -553,6 +553,10 @@ def set_article_field(conn: sqlite3.Connection, report_id: str, field: str, valu
     statement = _ARTICLE_UPDATE_SQL.get(field)
     if statement is None or not report_id:
         return False
+    # 改题录之前先把引用这一行的记录的两份副本按改之前的值存回空白列
+    # （列里有内容的不重写）；写回失败就让本次改动原地失败。
+    from coscreen import source_record_storeback
+    source_record_storeback.store_back_article_copies(conn, [report_id])
     cursor = conn.execute(statement, (value, report_id))
     return bool(cursor.rowcount and cursor.rowcount > 0)
 

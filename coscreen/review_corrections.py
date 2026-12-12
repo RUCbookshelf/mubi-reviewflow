@@ -5047,6 +5047,10 @@ def _execute_purge_withdrawn(conn, plan_data, command, options, owner_db,
         conn.execute('DELETE FROM review_correction_report_archive WHERE report_id=?', (key,))
         # B3b-2 §3.2：删报告时级联删报告级状态（检索/处置/样本范围），否则成孤儿。
         _purge_report_state(conn, key)
+        # 删文献行之前，先把仍引用这一行的记录（撤回发生记录的来源行）的两份副本
+        # 按改之前的值存回空白列；写不回去就让本次清退原地失败。
+        from coscreen import source_record_storeback
+        source_record_storeback.store_back_article_copies(conn, [key])
         conn.execute('DELETE FROM articles WHERE zotero_key=?', (key,))
         removed_reports.append(key)
         pdf = _attachment_path(conn, key)

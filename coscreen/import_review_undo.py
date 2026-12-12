@@ -248,6 +248,12 @@ def restore(conn, batch: str, actor: str) -> dict:
         raise ValueError(state.get('reason')
                          or 'The last import review changed or was activated. Refresh before correcting it.')
     before, after = json.loads(row['before_json']), json.loads(row['after_json'])
+    # Restoring a record's payload overwrites the working copy; store the
+    # original copy back first so it keeps its pre-restore value. Columns with
+    # content are untouched, so stored copies are never written twice.
+    from coscreen import source_record_storeback
+    source_record_storeback.store_back_original_copies(
+        conn, [record['id'] for record in before['records'] if 'article_json' in record])
     # Restore only the mutable fields of incoming source records.
     for record in before['records']:
         if 'article_json' in record:
@@ -274,9 +280,15 @@ def restore(conn, batch: str, actor: str) -> dict:
             "UPDATE workflow_import_metadata SET canonical_key=?,before_json=?,incoming_json=?,"
             "action=?,accepted_json=?,decided_by=?,decided_at=? WHERE record_id=?",
             [proposal[f] for f in fields]+[proposal['record_id']])
-    for article in before['articles']:
-        if imports.metadata(article) == imports.metadata(next((r for r in after['articles'] if r['zotero_key']==article['zotero_key']), {})):
-            continue
+    changed_articles = [article for article in before['articles']
+                        if imports.metadata(article) != imports.metadata(next(
+                            (r for r in after['articles'] if r['zotero_key']==article['zotero_key']), {}))]
+    # Restoring article fields changes what a payload rebuild returns; store
+    # both copies back for every record that rebuilds from these rows, before
+    # the first field is written.
+    source_record_storeback.store_back_article_copies(
+        conn, [article['zotero_key'] for article in changed_articles])
+    for article in changed_articles:
         conn.execute(
             "UPDATE articles SET item_type=?,title=?,authors=?,journal=?,year=?,doi=?,"
             "abstract=?,url=? WHERE zotero_key=?",

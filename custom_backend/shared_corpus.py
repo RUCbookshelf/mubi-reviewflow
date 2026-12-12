@@ -157,6 +157,14 @@ def sync_shared_articles(
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(articles)")}
                 if set(_ARTICLE_COLUMNS) - columns:
                     raise ValueError("member articles table is missing required columns")
+                # Both writes below (the blank-field-filling upsert and the
+                # acceptance apply) change what a payload rebuild returns in
+                # this member library. Store both copies back for the records
+                # that read these rows, before the first field is written.
+                from coscreen import source_record_storeback
+                source_record_storeback.store_back_article_copies(
+                    conn, [row[0] for row in rows]
+                    + [approval["zotero_key"] for approval in accepted])
                 conn.executemany(
                     "INSERT INTO articles (zotero_key, item_type, title, authors, journal, year, doi, abstract, url, "
                     "source_format, raw_json, content_hash, is_duplicate_of, import_order) VALUES (?, ?, ?, ?, ?, ?, "
