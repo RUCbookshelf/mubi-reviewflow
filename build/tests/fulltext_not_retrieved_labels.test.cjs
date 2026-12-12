@@ -149,8 +149,9 @@ test('the list keeps not-retrieved reports as rows that only open the retrieval 
   assert.ok(source.includes("if (row.retrieval_state !== 'not_retrieved') gathered.set("),
     'the batch preview of all matches must skip the report');
   assert.ok(source.includes("queue.concat(S.ftNotRetrieved)"), 'the list must append the reports of the queue payload');
-  // Only the full-text list offers the status as a filter.
-  const options = /stage==='fulltext' \? \[([^\]]+)\]\s*:\s*\[([^\]]+)\]\)\.map/.exec(source);
+  // Only the full-text list offers the status as a filter (a page whose states
+  // mean something else names its own values ahead of these two).
+  const options = /stage==='fulltext' \? \[([^\]]+)\]\s*:\s*\[([^\]]+)\]\)\)\.map/.exec(source);
   assert.ok(options, 'the status filters of the two lists must stay built in one place');
   assert.ok(options[1].includes("'not_retrieved'"), 'the full-text list must offer the status');
   assert.ok(!options[2].includes("'not_retrieved'"), 'the title list must not offer the status');

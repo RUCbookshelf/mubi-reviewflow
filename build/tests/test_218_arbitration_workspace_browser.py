@@ -16,9 +16,14 @@ pass:
 Covered by the script: the list is open on a desktop and one row per conflict
 is drawn; clicking a row jumps and the highlight follows; the top row's
 position badge and the remaining count follow; the stage switch turns to the
-full-text adjudication stage; on a narrow window the list starts collapsed
-and opens from the toggle; screenshots are kept; no uncaught page error; and
-before the arbitrator decides, nothing of the two screeners is on the page.
+full-text adjudication stage; the status narrowing holds the arbitrator's own
+three views with their counts and moves the list; a DOI search finds its one
+reference; the condition groups combine any value within a group with all
+groups together, each value counted, and clearing brings the whole session
+back, while the full-text stage gains the availability group; on a narrow
+window the list starts collapsed and opens from the toggle; screenshots are
+kept; no uncaught page error; and before the arbitrator decides, nothing of
+the two screeners is on the page.
 """
 from __future__ import annotations
 
@@ -38,7 +43,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
 SERVER_PORT = 19900
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 7
+EXPECTED_CHECKS = 11
 
 
 def _node_exe() -> str | None:

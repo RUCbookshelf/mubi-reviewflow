@@ -472,10 +472,12 @@ class TestPlanStability:
         # 47 since the conflict-adjudication small page suite joined it;
         # 48 since the decisions-fetch page script suite joined it;
         # 49 since the conflict page workspace list suite joined it;
-        # 50 since the page side of a library file that cannot be read joined it.
-        assert len(set(node_suites)) == len(node_suites) == 50
+        # 50 since the page side of a library file that cannot be read joined it;
+        # 51 since the conflict page workspace filter suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 51
         assert "build/tests/test_218_arbitration_small_page.test.cjs" in node_suites
         assert "build/tests/test_218_arbitration_workspace_list.test.cjs" in node_suites
+        assert "build/tests/test_218_arbitration_workspace_filter.test.cjs" in node_suites
         assert "build/tests/frontend_unreadable_library.test.cjs" in node_suites
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites

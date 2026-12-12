@@ -16,6 +16,12 @@
  *    remaining count and the decided row follow;
  *  - the stage switch turns to the full-text adjudication stage (its two
  *    conflicts);
+ *  - the status narrowing holds the own three views, each with its count, and
+ *    moving it moves the list; a DOI search finds its one reference in the
+ *    page's memory;
+ *  - the condition groups: any value within a group is enough (OR), every
+ *    named group must match (AND), each value is counted, and clearing brings
+ *    the whole session back; the full-text stage gains the availability group;
  *  - on a narrow window the list starts collapsed and opens from the toggle
  *    (screenshots of both widths are kept);
  *  - no uncaught page error.
@@ -46,7 +52,8 @@ const ARBITER_EXCLUDE_REASON = '两篇研究设计都不符合综述的纳入标
 
 const ris = [];
 for (let i = 1; i <= CONFLICT_COUNT; i += 1) {
-  ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - Screener One\nDO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
+  const author = i % 2 === 0 ? 'Screener One' : 'Screener Two';
+  ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - ${author}\nDO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
 }
 const RIS = ris.join('\n');
 
@@ -244,6 +251,19 @@ const dockVisible = page => page.evaluate(() => {
   const dock = document.querySelector('#rf-arbitration-reader .rf-reading-dock');
   return !!dock && !dock.hidden && dock.getBoundingClientRect().width > 50;
 });
+/* The page's own list (the screening pages keep their own, out of sight). */
+const statusOptions = page => page.evaluate(() =>
+  Array.from(document.querySelectorAll('#rf-reading-list-arbitration .rf-reading-filters select option'))
+    .map(option => option.textContent));
+const selectStatus = page => page.locator('#rf-reading-list-arbitration .rf-reading-filters select');
+const searchField = page => page.locator('#rf-reading-list-arbitration input[type="search"]');
+const facetSection = (page, name) =>
+  page.locator('#rf-reading-conditions-arbitration details').filter({hasText: name});
+const rowCount = page => page.evaluate(() =>
+  document.querySelectorAll('.rf-reading-records .rf-reading-record').length);
+const rowTitles = page => page.evaluate(() =>
+  Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-title'))
+    .map(node => node.textContent));
 
 (async () => {
   const { arbiter, taskId, keys } = await seed();
@@ -327,6 +347,119 @@ const dockVisible = page => page.evaluate(() => {
       const rows = await listRows(page);
       assert.ok(rows[0].meta.includes('已裁决·纳入'), 'the decided row speaks its new word: ' + rows[0].meta);
       assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge stays with the decided item');
+    });
+
+    await check('the status narrowing holds the own three views with their counts and moves the list', async () => {
+      const page = await openArbitration(browser);
+      const options = await statusOptions(page);
+      assert.equal(options.length, 3, 'the conflict page offers its own three views: ' + JSON.stringify(options));
+      assert.match(options[0], new RegExp(`^全部文献 · ${CONFLICT_COUNT}$`), options[0]);
+      assert.match(options[1], /^待裁决 · 0$/, 'the archived stage has nothing left to adjudicate: ' + options[1]);
+      assert.match(options[2], new RegExp(`^已裁决 · ${CONFLICT_COUNT}$`), options[2]);
+      await selectStatus(page).selectOption('pending');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'narrowing to the waiting ones empties the settled stage', { arg: 0 });
+      await selectStatus(page).selectOption('decided');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'narrowing to the decided ones keeps them all', { arg: CONFLICT_COUNT });
+      await shot(page, 'arbws-status-decided');
+      /* The same words in English: the narrowing, its counts and the page's own
+         condition groups all speak the interface language. */
+      await page.evaluate(() => RFLang.set('en'));
+      await waitFor(page, n =>
+        (document.querySelector('#rf-reading-list-arbitration .rf-reading-filters select option')
+          || {textContent: ''}).textContent === 'All articles · ' + n,
+        'the English words arrive on the status options', { arg: CONFLICT_COUNT });
+      assert.deepEqual(await statusOptions(page),
+        [`All articles · ${CONFLICT_COUNT}`, 'To adjudicate · 0', `Adjudicated · ${CONFLICT_COUNT}`],
+        'the three views speak English with their counts');
+      const groupNames = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('#rf-reading-conditions-arbitration details > summary'))
+          .map(node => node.textContent));
+      assert.ok(groupNames.includes('Publication year') && groupNames.includes('Abstract') &&
+        groupNames.includes('Full-text availability') && groupNames.includes('My arbitration reasons'),
+        'the own condition groups speak English: ' + JSON.stringify(groupNames));
+      await shot(page, 'arbws-english');
+    });
+
+    await check('a DOI search finds its one reference, narrowed in the page memory', async () => {
+      const page = await openArbitration(browser);
+      await searchField(page).fill('10.9999/arbws.7');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the searched DOI keeps its one reference', { arg: 1 });
+      assert.deepEqual(await rowTitles(page), ['Workspace Study 7']);
+      await searchField(page).fill('10.9999/no-such-doi');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'a DOI that matches nothing empties the list', { arg: 0 });
+    });
+
+    await check('the condition groups: any value within a group, all groups together, every value counted', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#arbitrationConditionsToggle').click();
+      await waitFor(page, () => !!document.querySelector('#rf-reading-conditions-arbitration:not([hidden])'),
+        'the conditions panel opens');
+      const years = facetSection(page, '发表年份');
+      await years.locator('summary').click();
+      const counts = await years.locator('label small').allTextContents();
+      assert.ok(counts.includes('3') && counts.filter(count => count === '3').length >= 4,
+        'every year value is counted on the rows: ' + JSON.stringify(counts));
+      await years.locator('label').filter({hasText: '2016'}).click();
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the first year keeps its three references', { arg: 3 });
+      await years.locator('label').filter({hasText: '2017'}).click();
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'within the group either value is enough', { arg: 6 });
+      const authors = facetSection(page, '作者');
+      await authors.locator('summary').click();
+      const screenerOne = await authors.locator('label').filter({hasText: 'Screener One'})
+        .locator('small').textContent();
+      assert.equal(screenerOne, '12', 'the author value carries its count');
+      await authors.locator('label').filter({hasText: 'Screener One'}).click();
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'across groups every named group must match', { arg: 3 });
+      const titles = await rowTitles(page);
+      assert.deepEqual(titles.sort(), ['Workspace Study 12', 'Workspace Study 2', 'Workspace Study 22'],
+        'the survivors meet both groups: ' + JSON.stringify(titles));
+      const resultLine = await page.evaluate(() =>
+        document.querySelector('section[data-p="arbitration"] .rf-reading-result')?.textContent || '');
+      assert.match(resultLine, /显示 3 \/ 24/, 'the result line counts the narrowed scope');
+      await shot(page, 'arbws-combined-groups');
+      await page.locator('section[data-p="arbitration"] button.rf-reading-clear-filters').click();
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'clearing brings the whole session back', { arg: CONFLICT_COUNT });
+      assert.equal(await selectStatus(page).inputValue(), 'all', 'the status returns to all');
+      assert.equal(await searchField(page).inputValue(), '', 'the quick search is emptied too');
+      assert.equal(await facetSection(page, '发表年份').locator('input:checked').count(), 0,
+        'no value stays picked');
+    });
+
+    await check('the full-text stage gains the availability group the first stage does not need', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#arbitrationConditionsToggle').click();
+      await waitFor(page, () => !!document.querySelector('#rf-reading-conditions-arbitration:not([hidden])'),
+        'the conditions panel opens');
+      assert.equal(await facetSection(page, '全文是否可用').isVisible(), false,
+        'the first stage carries no availability, so the group stays out of sight');
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      await waitFor(page, () => {
+        const group = Array.from(document.querySelectorAll('#rf-reading-conditions-arbitration details'))
+          .find(node => (node.querySelector('summary')?.textContent || '') === '全文是否可用');
+        return !!group && !group.hidden;
+      }, 'the availability group shows on the full-text stage');
+      const availability = facetSection(page, '全文是否可用');
+      await availability.locator('summary').click();
+      const unavailable = availability.locator('label').filter({hasText: '全文不可用'});
+      assert.equal(await unavailable.locator('small').textContent(), '2',
+        'both conflicts wait without an uploaded full text');
+      await unavailable.click();
+      /* Neither conflict has an uploaded full text, so the picked value keeps both. */
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the picked value keeps the rows that match it', { arg: STAGE2_CONFLICTS });
+      assert.equal(await facetSection(page, '全文是否可用').locator('label').count(), 1,
+        'the group offers only the value its rows carry');
+      await shot(page, 'arbws-stage2-facets');
     });
 
     await check('on a narrow window the list starts collapsed and opens from the toggle', async () => {
