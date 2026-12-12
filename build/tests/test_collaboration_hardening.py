@@ -123,9 +123,7 @@ class CollaborationHardeningTests(unittest.TestCase):
                 r = getattr(self.client, method)(path, headers=self.auth(actor), **kwargs)
                 self.assertEqual(r.status_code, 409, (method, actor, r.text))
                 self.assertEqual(r.json()["detail"]["error_code"], "collaboration_owner_unset")
-        # 协作管理同样 409（原属主），列表保持隐藏（server）
-        r = self.client.get(f"/api/tasks/{task}/collaboration/roles", headers=self.auth())
-        self.assertEqual(r.status_code, 409)
+        # 列表保持隐藏（server）
         self.assertNotIn(task, self._task_ids(2))
 
     def test_u4p1_desktop_legacy_stays_manageable_and_visible(self):
@@ -240,9 +238,6 @@ class CollaborationHardeningTests(unittest.TestCase):
         member_id = self.users[1]["user_id"]
         with self._mode("desktop"):
             checks = [
-                self.client.get(f"/api/tasks/{self.task}/collaboration/roles", headers=self.auth()),
-                self.client.post(f"/api/tasks/{self.task}/collaboration/roles",
-                                 json={"user_id": member_id, "role": "coder"}, headers=self.auth()),
                 self.client.delete(f"/api/tasks/{self.task}/collaboration/roles/{member_id}/coder",
                                    headers=self.auth()),
                 self.client.post(f"/api/tasks/{self.task}/collaboration/invite",
@@ -251,9 +246,11 @@ class CollaborationHardeningTests(unittest.TestCase):
             ]
             for r in checks:
                 self.assertEqual(r.status_code, 404, (r.request.url, r.text))
-        # server 模式恢复可用
-        r = self.client.get(f"/api/tasks/{self.task}/collaboration/roles", headers=self.auth())
+        # server 模式恢复可用（撤销不存在的授权：200 + revoked:false）
+        r = self.client.delete(f"/api/tasks/{self.task}/collaboration/roles/{member_id}/coder",
+                               headers=self.auth())
         self.assertEqual(r.status_code, 200, r.text)
+        self.assertIs(r.json().get("revoked"), False)
 
     # ------------------------------------------------------------------
     # U4-P5：consensus/freeze 撤销竞态

@@ -382,15 +382,6 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 201, resp.text)
         return resp.json()
 
-    def _grant(self, label, owner_name, name, role="coder"):
-        with self._server_mode():
-            resp = self.client.post(
-                f"/api/tasks/{self.task_id[label]}/collaboration/roles",
-                json={"user_id": self.users[name]["user_id"], "role": role},
-                headers=self._auth(owner_name))
-        self.assertIn(resp.status_code, (200, 201), resp.text)
-        return resp.json()
-
     def _set_business_role(self, label, owner_name, name, role):
         with self._server_mode():
             resp = self.client.put(
@@ -418,8 +409,8 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
                 headers=self._auth(owner_name))
 
     def _readd(self, label, owner_name, name):
-        """Real-API rejoin: grant + business role + fresh source generation."""
-        self._grant(label, owner_name, name)
+        """Real-API rejoin: invite + business role + fresh source generation."""
+        self._invite(label, owner_name, name)
         self._set_business_role(label, owner_name, name, "coder")
         self._register_source(
             label, name, self.collab_path[label],

@@ -252,27 +252,6 @@ class TeamEntryPrepareMatrixTests(unittest.TestCase):
         self._assert_prepared(member_db, "E3 首写后")
 
     # ==================================================================
-    # E5（legacy grant 口，绕过 invite）→ 首个团队写
-    # ==================================================================
-    def test_e5_legacy_grant_first_write_prepares_and_succeeds(self):
-        info, _owner_db = self._new_task()
-        with self._server_mode():
-            granted = self.client.post(
-                f"/api/tasks/{info.task_id}/collaboration/roles",
-                json={"user_id": self.users[MEMBER]["user_id"],
-                      "role": "coder"}, headers=self._auth(OWNER))
-        self.assertEqual(granted.status_code, 201, granted.text)
-        self.assertNotIn("membership_committed", granted.json())
-        member_db = self._member_db(info, MEMBER)
-        self._add_articles(info, (MEMBER,))
-        self.assertNotIn("team_flow_receipts", self._tables(member_db))
-        self._set_business_role_direct(info, OWNER, "reconciler")
-        first = self._decide(info, MEMBER, KEY_B)
-        self._assert_typed_non_500(first, "E5 首写")
-        self.assertEqual(first.status_code, 200, first.text)
-        self._assert_prepared(member_db, "E5 首写后")
-
-    # ==================================================================
     # E4（P18 invite 分支）→ 首个团队写（准备已做，写仍成功；幂等零动作）
     # ==================================================================
     def test_e4_p18_invite_first_write_succeeds(self):
@@ -481,9 +460,9 @@ class TeamEntryPrepareMatrixTests(unittest.TestCase):
         self.assertEqual(ok.status_code, 200, ok.text)
 
     # ==================================================================
-    # R7：legacy invite/grant 两分支响应携带 source_registration（同形）
+    # R7：legacy invite 分支响应携带 source_registration
     # ==================================================================
-    def test_r7_legacy_invite_and_grant_carry_source_registration(self):
+    def test_r7_legacy_invite_carries_source_registration(self):
         info, _owner_db = self._new_task()
         with self._server_mode():
             invited = self.client.post(
@@ -495,26 +474,14 @@ class TeamEntryPrepareMatrixTests(unittest.TestCase):
         self.assertIn("source_registration", invite_body)
         self.assertIn(invite_body["source_registration"]["status"],
                       ("active", "pending"))
-        with self._server_mode():
-            granted = self.client.post(
-                f"/api/tasks/{info.task_id}/collaboration/roles",
-                json={"user_id": self.users[MEMBER2]["user_id"],
-                      "role": "coder"}, headers=self._auth(OWNER))
-        self.assertEqual(granted.status_code, 201, granted.text)
-        grant_body = granted.json()
-        self.assertIn("source_registration", grant_body)
-        self.assertIn(grant_body["source_registration"]["status"],
-                      ("active", "pending"))
-        # 同形：两分支都有的键集合相同（status 必有；active 时三字段齐全）
-        for body in (invite_body, grant_body):
-            registration = body["source_registration"]
-            self.assertIn("status", registration)
-            if registration["status"] == "active":
-                for key in ("registration_id", "generation",
-                            "source_library_id"):
-                    self.assertIn(key, registration)
-            else:
-                self.assertIn("issue", registration)
+        registration = invite_body["source_registration"]
+        self.assertIn("status", registration)
+        if registration["status"] == "active":
+            for key in ("registration_id", "generation",
+                        "source_library_id"):
+                self.assertIn(key, registration)
+        else:
+            self.assertIn("issue", registration)
 
     # ==================================================================
     # E 族合取：任何入口的首个团队操作都不允许裸 500（矩阵扫描）

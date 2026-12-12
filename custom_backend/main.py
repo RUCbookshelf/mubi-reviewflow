@@ -1446,11 +1446,6 @@ class SynthesisRunIn(BaseModel):
     coding_freeze_id: int | None = Field(default=None, gt=0)
 
 
-class CollaborationRoleIn(BaseModel):
-    user_id: int = Field(gt=0)
-    role: Literal["coder", "reconciler"]
-
-
 class BusinessRoleIn(BaseModel):
     """单一有效业务角色配置（2.1.6 FLOW II-A；属主管理门下 PUT）。
 
@@ -3408,13 +3403,6 @@ def _run_coding_freeze(info: tasks_mod.TaskInfo, user: dict,
     return {key: freeze[key] for key in ("id", "name", "version", "content_sha256")}
 
 
-@app.get("/api/tasks/{task_id}/collaboration/roles")
-def collaboration_roles(task_id: str, user: dict = Depends(require_user)) -> dict:
-    info, path = _collaboration_owner_store(task_id, user)
-    return {"roles": collaboration_mod.list_role_grants(
-        path, actor_user_id=user["user_id"], task_id=info.task_id)}
-
-
 def _repair_legacy_team_registration(info, user) -> dict | None:
     from custom_backend.team_screening_write import prepare_legacy_team_registration
     from custom_backend.team_source_lifecycle import verify_repaired_team_protocol
@@ -3620,16 +3608,15 @@ def _reject_reserved_screener_collision(target: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# P18（C12 作者侧）：五管理端点统一管理协调器接线
+# P18（C12 作者侧）：管理端点统一管理协调器接线
 # ---------------------------------------------------------------------------
 
-#: 五入口词 → P14 ``run_team_management`` action 参数的归并映射表（P14 遗留 b
-#: 的 P18 落地）：invite/grant 均归并到 add（授权即进名册）；screening-toggle
+#: 四入口词 → P14 ``run_team_management`` action 参数的归并映射表（P14 遗留 b
+#: 的 P18 落地）：invite 归并到 add（授权即进名册）；screening-toggle
 #: 归并到 toggle；revoke 归并到 remove；business-role 归并到 business_role。
-#: 本表是入口词归并的唯一权威——五端点不得各自硬编码 action 字符串。
+#: 本表是入口词归并的唯一权威——各端点不得各自硬编码 action 字符串。
 TEAM_MANAGEMENT_ACTION_ALIASES = {
     "invite": "add",
-    "grant": "add",
     "screening-toggle": "toggle",
     "toggle": "toggle",
     "revoke": "remove",
@@ -3639,7 +3626,7 @@ TEAM_MANAGEMENT_ACTION_ALIASES = {
 
 
 def _team_management_action(entry_word: str) -> str:
-    """五入口词归并查表（P14 遗留 b）；未知入口词显式拒绝（不静默猜测）。"""
+    """四入口词归并查表（P14 遗留 b）；未知入口词显式拒绝（不静默猜测）。"""
     action = TEAM_MANAGEMENT_ACTION_ALIASES.get(entry_word)
     if action is None:
         raise ValueError(f"unknown team management entry word: {entry_word!r}")
@@ -3707,7 +3694,7 @@ def _team_management_http_error(exc: Exception) -> HTTPException:
 def _run_team_management_entry(entry_word: str, info, user, *, target_user_id: int,
                                payload: dict | None,
                                x_request_id: str | None = None) -> dict:
-    """五管理端点的统一协调器入口（P18 需求 1）。
+    """四管理端点的统一协调器入口（P18 需求 1）。
 
     - 入口词经 :data:`TEAM_MANAGEMENT_ACTION_ALIASES` 归并（遗留 b）；
     - ``workflow_runtime`` 显式注入（``app.state.review_workflow``，P17 遗留 c
@@ -4212,7 +4199,7 @@ def collaboration_invite(task_id: str, body: CollaborationInviteIn,
         raise HTTPException(404, "该账号不存在。请对方先在此服务器注册。")
     _reject_reserved_screener_collision(target)
     if _task_is_team(info):
-        # P18：team 任务五管理入口统一走 P14 协调器——owner 先授权（collab
+        # P18：team 任务四管理入口统一走 P14 协调器——owner 先授权（collab
         # 单目标事务：角色+F1/F2/revision/receipt 同 commit），后账号/源准备
         # （锁外显式 prepare）；返回区分三段事实，不伪跨库原子。
         envelope = _run_team_management_entry(
@@ -4506,60 +4493,6 @@ def _team_settled_rule_view(info: tasks_mod.TaskInfo, team: bool) -> dict | None
     return {"settled_rule": team_lifecycle.settled_rule_of(info),
             "default_settled_rule": team_lifecycle.DEFAULT_SETTLED_RULE,
             "settled_rule_options": list(team_lifecycle.SETTLED_RULES)}
-
-
-@app.post("/api/tasks/{task_id}/collaboration/roles", status_code=201)
-def collaboration_grant_role(task_id: str, body: CollaborationRoleIn,
-                             x_request_id: str | None = Header(default=None, max_length=128),
-                             user: dict = Depends(require_user)) -> dict:
-    info, path = _collaboration_owner_store(task_id, user)
-    target = auth.get_user_by_id(body.user_id)
-    if target is None:
-        raise HTTPException(400, {"error_code": "collaborator_not_found",
-                                  "message_key": "coding.collaborator_not_found", "params": {},
-                                  "details": "Account ID does not exist", "message": "Account ID does not exist"})
-    # U4-P2 复审 #29/#34：按 user_id 授权口对目标用户名做保留名校验（存量
-    # 撞名账号同口径拒绝），否则绕过用户名邀请口把撞名账号拉入协作。
-    _reject_reserved_screener_collision(target)
-    if _task_is_team(info):
-        # P18：统一协调器（invite 同款信封；grant→add 归并见映射表）。
-        envelope = _run_team_management_entry(
-            "grant", info, user, target_user_id=body.user_id,
-            payload={"role": body.role, "username": target["username"]},
-            x_request_id=x_request_id)
-        if not envelope["membership_committed"]:
-            raise HTTPException(503, {"error_code": "team_management_uncommitted",
-                                      "message_key": "team.management_uncommitted",
-                                      "params": {}, "details": "role commit failed",
-                                      "message": "角色提交未完成；已完成的准备不会被回滚。",
-                                      **_management_partial_truth_body(envelope, None)})
-        prepare = _prepare_invited_member_storage(info, target)
-        tasks_mod.register_screener(info.task_id, target["username"], DATA_DIR)
-        notify_tasks_changed(body.user_id, "invited", info.display_name, info.task_id)
-        grant = envelope["outcome"]["result"]["writer"]
-        return {"grant": {**grant, "username": target["username"]},
-                "membership_committed": True,
-                "role_committed": True,
-                "account_created": prepare["account_created"],
-                "library_prepared": prepare["library_prepared"],
-                "prepare_error": prepare["prepare_error"],
-                # R7：两分支同形新增字段（优先协调器 add 分支已给出的登记
-                # 事实；缺失时经 P2 接口补登记，未就绪降级 pending）。
-                "source_registration": _member_source_registration(
-                    info, user, target, prepare,
-                    coordinator=grant.get("source_registration"))}
-    # 旧维护路径保留（角色/latch 字节不变）。
-    with app.state.review_workflow.lock(info.task_id):
-        grant = collaboration_mod.grant_role(
-            path, actor_user_id=user["user_id"], user_id=body.user_id,
-            role=body.role, task_id=info.task_id)
-        app.state.review_workflow.latch_team(info.task_id, user)
-    notify_tasks_changed(body.user_id, "invited", info.display_name, info.task_id)
-    # R7：legacy 分支补齐 ``source_registration``（与 P18 分支同形；如实
-    # pending，成员首写经咽喉 auto-prepare 自愈并补登记 F2）。
-    return {"grant": {**grant, "username": target["username"]},
-            "source_registration": _member_source_registration(
-                info, user, target, None)}
 
 
 @app.put("/api/tasks/{task_id}/collaboration/members/{target_user_id}/screening")

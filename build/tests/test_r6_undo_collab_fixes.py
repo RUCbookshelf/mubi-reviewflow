@@ -526,22 +526,6 @@ class EndpointFixTests(unittest.TestCase):
         self.assertEqual(r.status_code, 409, r.text)
         self.assertIn("冲突", r.json()["detail"]["message"])
 
-    def test_grant_role_by_user_id_rejects_reserved_name_account(self):
-        from custom_backend.main import DATA_DIR
-        task = self._new_task()
-        colliding_id = self._ensure_colliding_account()
-        r = self.client.post(f"/api/tasks/{task}/collaboration/roles",
-                             json={"user_id": colliding_id, "role": "coder"},
-                             headers=self.auth())
-        self.assertEqual(r.status_code, 409, r.text)
-        self.assertEqual(r.json()["detail"]["error_code"], "collaboration_reserved_name")
-        # 未落任何授权行
-        info = tasks_mod.find_task(task, DATA_DIR)
-        grants = task_collaboration.list_role_grants(
-            task_collaboration.shared_store_path(info.dir),
-            actor_user_id=self.users[0]["user_id"], task_id=task)
-        self.assertEqual([g for g in grants if g["user_id"] == colliding_id], [])
-
     # 【collaboration.db 损坏】#30（desktop_corrupt.py 复现）：desktop 模式列表
     # 不剔除 + 管理操作给明确修库指引（修复前 200-列表剔除 / 503"稍后重试"）。
     def test_desktop_corrupt_store_keeps_task_visible_with_repair_guidance(self):
@@ -682,14 +666,11 @@ class EndpointFixTests(unittest.TestCase):
     def test_alias_collaboration_paths_use_canonical_id(self):
         task = self._new_task()
         alias = self._alias(task)
-        # 规范 id 邀请（建成员），别名路径 GET roles（修复前 500）
+        # 规范 id 邀请（建成员）
         r = self.client.post(f"/api/tasks/{task}/collaboration/invite",
                              json={"username": self.users[1]["username"], "role": "coder"},
                              headers=self.auth())
         self.assertEqual(r.status_code, 201, r.text)
-        r = self.client.get(f"/api/tasks/{alias}/collaboration/roles", headers=self.auth())
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(len(r.json()["roles"]), 1)
         # 别名路径邀请（修复前 grant_role 收原始 id -> 500）
         r = self.client.post(f"/api/tasks/{alias}/collaboration/invite",
                              json={"username": self.users[1]["username"], "role": "reconciler"},

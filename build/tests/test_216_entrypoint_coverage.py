@@ -323,7 +323,7 @@ class EntrypointCoverageTests(unittest.TestCase):
                 ("POST", "/api/tasks/{task_id}/coding/values"),
                 ("POST", "/api/tasks/{task_id}/highlights"),
                 ("PUT", "/api/tasks/{task_id}/appraisal/{article_key}"),
-                ("POST", "/api/tasks/{task_id}/collaboration/roles")):
+                ("POST", "/api/tasks/{task_id}/collaboration/invite")):
             self.assertIn(required, matrix, matrix.get(required))
         # 行为证据（真实 HTTP）：TEAM_PROTOCOL 行走 mutate；SOLO_CONFIG 行走
         # write_guard 且不走 mutate（调用账区分）。

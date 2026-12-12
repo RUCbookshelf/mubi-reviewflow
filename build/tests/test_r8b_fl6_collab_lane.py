@@ -263,8 +263,9 @@ class CollabLaneTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn(member_name, screeners(),
                       '成员仍有 reconciler 角色时不得从筛选员名单剔除（#32）')
-        r = self.client.get(f"/api/tasks/{task}/collaboration/roles", headers=self.auth(0))
-        self.assertEqual([g["role"] for g in r.json()["roles"]], ["reconciler"])
+        grants = task_collaboration.list_role_grants(
+            store, actor_user_id=self.users[0]["user_id"], task_id=task)
+        self.assertEqual([g["role"] for g in grants], ["reconciler"])
         # 撤销最后一个角色：回收登记并隔离个人库文件名（#37：不得以乱理 slug
         # 兜底呈现，如 r8fl6c1@example.test -> r8fl6c1example.test）。
         r = self.client.delete(f"/api/tasks/{task}/collaboration/roles/"

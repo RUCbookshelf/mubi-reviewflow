@@ -206,8 +206,8 @@ class SharedRobCatalogTests(unittest.TestCase):
             assert invited.status_code == 201, (member["username"], invited.text)
         # Two grants and no choice: this member holds no single effective role.
         granted = cls.client.post(
-            f"/api/tasks/{cls.team}/collaboration/roles",
-            json={"user_id": cls.unresolved["id"], "role": "reconciler"},
+            f"/api/tasks/{cls.team}/collaboration/invite",
+            json={"username": cls.unresolved["username"], "role": "reconciler"},
             headers=cls.owner["headers"])
         assert granted.status_code == 201, granted.text
         cls.owner_db = _screener_db(_task_or_404(cls.team), cls.owner["username"])

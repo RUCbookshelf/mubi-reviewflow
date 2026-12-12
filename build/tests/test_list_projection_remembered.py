@@ -597,7 +597,7 @@ class ListProjectionTests(unittest.TestCase):
         self.assertEqual(self.item_of(member_kept, key="K6")["writable"], True)
         self.assertEqual(self.item_of(member_kept, key="K6")["status"], ["pending"])
         # 这位成员选定的角色是筛选员；负责人收走筛选员的授权、只留调解员：还能看，但不能筛了。
-        granted = self.client.post(f"{base}/collaboration/roles", json={"user_id": second.user_id, "role": "reconciler"},
+        granted = self.client.post(f"{base}/collaboration/invite", json={"username": second.username, "role": "reconciler"},
                                    headers=owner.headers)
         self.assertLess(granted.status_code, 400, granted.text)
         revoked = self.client.delete(f"{base}/collaboration/roles/{second.user_id}/coder", headers=owner.headers)

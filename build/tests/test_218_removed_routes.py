@@ -41,6 +41,9 @@ REMOVED_ROUTES = frozenset({
     # Team repair
     "POST /api/tasks/{task_id}/collaboration/repair/force-remove",
     "POST /api/tasks/{task_id}/collaboration/repair/seal-conflict",
+    # Team role grants
+    "GET /api/tasks/{task_id}/collaboration/roles",
+    "POST /api/tasks/{task_id}/collaboration/roles",
 })
 
 #: Sibling routes that must keep serving (guards against over-deletion).
@@ -61,6 +64,8 @@ NEIGHBOR_ROUTES = frozenset({
     "PUT /api/tasks/{task_id}/collaboration/settled-rule",
     "POST /api/tasks/{task_id}/collaboration/repair",
     "POST /api/tasks/{task_id}/collaboration/repair/source-reregister",
+    "DELETE /api/tasks/{task_id}/collaboration/roles/{target_user_id}/{role}",
+    "PUT /api/tasks/{task_id}/collaboration/business-role/{target_user_id}",
 })
 
 

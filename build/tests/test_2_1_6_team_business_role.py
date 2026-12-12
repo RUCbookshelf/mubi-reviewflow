@@ -131,8 +131,8 @@ class TeamBusinessRoleStage2ATests(unittest.TestCase):
                 headers=cls.owner["headers"])
             assert resp.status_code == 201, (username, resp.text)
         grant = cls.client.post(
-            f"/api/tasks/{cls.team}/collaboration/roles",
-            json={"user_id": cls.dual_m["id"], "role": "reconciler"},
+            f"/api/tasks/{cls.team}/collaboration/invite",
+            json={"username": cls.dual_m["username"], "role": "reconciler"},
             headers=cls.owner["headers"])
         assert grant.status_code == 201, grant.text
         for task_id in (cls.team, cls.personal):
@@ -521,8 +521,8 @@ class TeamRoleFixR1Tests(unittest.TestCase):
                 headers=cls.fowner["headers"])
             assert resp.status_code == 201, (username, resp.text)
         grant = cls.client.post(
-            f"/api/tasks/{cls.team}/collaboration/roles",
-            json={"user_id": cls.fdual["id"], "role": "reconciler"},
+            f"/api/tasks/{cls.team}/collaboration/invite",
+            json={"username": cls.fdual["username"], "role": "reconciler"},
             headers=cls.fowner["headers"])
         assert grant.status_code == 201, grant.text
         # R4 门（P1/2026-11-21 裁定）：成员写构造 F1 roster 前要求属主已配置
@@ -745,8 +745,8 @@ class TeamRoleFixR1Tests(unittest.TestCase):
     def test_03_r3_prisma_effective_role(self):
         for role in ("coder", "reconciler"):
             resp = self.client.post(
-                f"/api/tasks/{self.team}/collaboration/roles",
-                json={"user_id": self.fdual["id"], "role": role},
+                f"/api/tasks/{self.team}/collaboration/invite",
+                json={"username": self.fdual["username"], "role": role},
                 headers=self.fowner["headers"])
             self.assertEqual(resp.status_code, 201, resp.text)
         put = self._put_role(self.fowner, self.fdual["id"], "coder")
@@ -1326,8 +1326,8 @@ class TeamRoleFixR1Tests(unittest.TestCase):
             headers=self.fowner["headers"])
         self.assertEqual(invite2.status_code, 201, invite2.text)
         grant2 = self.client.post(
-            f"/api/tasks/{self.team}/collaboration/roles",
-            json={"user_id": self.fneo2["id"], "role": "reconciler"},
+            f"/api/tasks/{self.team}/collaboration/invite",
+            json={"username": self.fneo2["username"], "role": "reconciler"},
             headers=self.fowner["headers"])
         self.assertEqual(grant2.status_code, 201, grant2.text)
         put2 = self._put_role(self.fowner, self.fneo2["id"], "coder")

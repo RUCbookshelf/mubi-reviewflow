@@ -155,11 +155,9 @@ class SofJudgmentBase(unittest.TestCase):
         return path
 
     def _grant_reconciler(self):
-        response = self.client.post(
-            f"/api/tasks/{self.task}/collaboration/roles",
-            json={"user_id": self.member["id"], "role": "reconciler"},
-            headers=self.auth)
-        self.assertEqual(response.status_code, 201, response.text)
+        collaboration_mod.grant_role(
+            self.store, actor_user_id=self.owner["id"],
+            user_id=self.member["id"], role="reconciler", task_id=self.task)
         # 2.1.6 语义：成员升级为裁决员=「补 reconciler 访问授权 + 属主显式
         # 单选业务角色为仲裁者」两步。只补授权不改单选时，成员同时持有
         # 编码者与仲裁者授权 → 团队流守卫 409 team.role.conflict（新规则：

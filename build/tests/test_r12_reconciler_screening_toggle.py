@@ -171,11 +171,11 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
                     self.store, self.reconciler_id, action, task_id=self.task),
                 action)
         # 协作角色仍完整可见，开关不改变角色/仲裁授权面。
-        roles = self.client.get(
-            f"/api/tasks/{self.task}/collaboration/roles", headers=self.auth()).json()
+        roles = task_collaboration.list_role_grants(
+            self.store, actor_user_id=self.owner_id, task_id=self.task)
         self.assertIn(
             {"user_id": self.reconciler_id, "role": "reconciler"},
-            [{"user_id": grant["user_id"], "role": grant["role"]} for grant in roles["roles"]])
+            [{"user_id": grant["user_id"], "role": grant["role"]} for grant in roles])
 
     # ---- 2. 迁移钉：升级前已有 reconciler -> 默认开 --------------------
 
@@ -371,10 +371,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
     def test_dual_role_member_is_not_blocked_by_screening_switch(self):
         self.assertFalse(task_collaboration.screening_allowed(
             self.store, self.reconciler_id, task_id=self.task))
-        granted = self.client.post(
-            f"/api/tasks/{self.task}/collaboration/roles",
-            json={"user_id": self.reconciler_id, "role": "coder"}, headers=self.auth())
-        self.assertEqual(granted.status_code, 201, granted.text)
+        task_collaboration.grant_role(
+            self.store, actor_user_id=self.owner_id,
+            user_id=self.reconciler_id, role="coder", task_id=self.task)
         self.assertTrue(task_collaboration.screening_allowed(
             self.store, self.reconciler_id, task_id=self.task))
         self._choose_business_role(1, "coder")
@@ -395,10 +394,9 @@ class ReconcilerScreeningToggleTests(unittest.TestCase):
             f"/api/tasks/{self.task}/collaboration/roles/{self.reconciler_id}/reconciler",
             headers=self.auth())
         self.assertEqual(revoked.status_code, 200, revoked.text)
-        regranted = self.client.post(
-            f"/api/tasks/{self.task}/collaboration/roles",
-            json={"user_id": self.reconciler_id, "role": "reconciler"}, headers=self.auth())
-        self.assertEqual(regranted.status_code, 201, regranted.text)
+        task_collaboration.grant_role(
+            self.store, actor_user_id=self.owner_id,
+            user_id=self.reconciler_id, role="reconciler", task_id=self.task)
         self.assertFalse(task_collaboration.screening_allowed(
             self.store, self.reconciler_id, task_id=self.task))
         self.assertEqual(self._decide(1).status_code, 403)

@@ -207,11 +207,10 @@ class ManagementRoutesTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 1. five management routes + owner-only
     # ------------------------------------------------------------------
-    def test_five_management_routes_and_owner_only(self):
-        # (a) 遗留 b 落地：五入口词归并映射表（唯一权威表）。
+    def test_four_management_routes_and_owner_only(self):
+        # (a) 遗留 b 落地：四入口词归并映射表（唯一权威表）。
         aliases = self.main_mod.TEAM_MANAGEMENT_ACTION_ALIASES
         self.assertEqual(aliases["invite"], "add")
-        self.assertEqual(aliases["grant"], "add")
         self.assertEqual(aliases["screening-toggle"], "toggle")
         self.assertEqual(aliases["revoke"], "remove")
         self.assertEqual(aliases["business-role"], "business_role")
@@ -235,10 +234,11 @@ class ManagementRoutesTests(unittest.TestCase):
         outsider_uid = self.users["p18outsider"]["user_id"]
         self.assertIn(outsider_uid,
                       {g["user_id"] for g in self._grants()})
-        # (c) grant（POST /roles）。
+        # (c) 再 invite 一次补第二授权（add 动作幂等进名册，保持双 grant 供 (f) 逐一撤销）。
         granted = self.client.post(
-            f"/api/tasks/{self.task_id}/collaboration/roles",
-            json={"user_id": outsider_uid, "role": "coder"},
+            f"/api/tasks/{self.task_id}/collaboration/invite",
+            json={"username": self.users["p18outsider"]["username"],
+                  "role": "coder"},
             headers=owner_headers)
         self.assertEqual(granted.status_code, 201, granted.text)
         self.assertTrue(granted.json()["membership_committed"])
@@ -270,13 +270,10 @@ class ManagementRoutesTests(unittest.TestCase):
         self.assertNotIn(outsider_uid,
                          {g["user_id"] for g in self._grants()})
 
-        # (g) owner-only：非属主在五入口全部被拒（403 权限闸）。
+        # (g) owner-only：非属主在四入口全部被拒（403 权限闸）。
         for method, path, kwargs in (
                 ("post", "/collaboration/invite",
                  {"json": {"username": self.users["p18membera"]["username"],
-                           "role": "coder"}}),
-                ("post", "/collaboration/roles",
-                 {"json": {"user_id": self.users["p18membera"]["user_id"],
                            "role": "coder"}}),
                 ("put", f"/collaboration/members/"
                         f"{self.users['p18membera']['user_id']}/screening",
