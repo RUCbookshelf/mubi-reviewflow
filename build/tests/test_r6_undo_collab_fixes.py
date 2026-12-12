@@ -365,12 +365,9 @@ class StaticGuardTests(unittest.TestCase):
         # 重新登记负责人前的问句写明后果（其他参加过的人要等重新邀请），令牌上调并重新钉对。
         # 改松「新成员来了，哪些文献算已经定下来」时的确认话写准后果（个别文献的几份记录互相矛盾时会既不算完成也不能操作），词典内容变更，令牌上调到 20261211-settled-rule-loosening 并重新钉对（令牌, 内容）。
         # 页面四句提示和合并仲裁页锁行两步合在一起之后重新钉（令牌、内容）。
-        # 盲裁决改名「冲突裁决」并加页面说明句，令牌上调到 20261212-arb-conflict-rename 并重新钉对。
-        # 筛选没全部暂停时冲突裁决页的引导页五句话加入共享词典，令牌上调到 20261212-arb-pause-guide 并重新钉对。
-        # 团队面板裁决员一行的「其中 m 条暂未生效」括号加入共享词典，令牌上调到 20261212-arb-team-panel 并重新钉对。
-        # 不是裁决员的成员进冲突裁决页的一句说明和返回按钮加入共享词典，令牌上调到 20261212-arb-entry-note 并重新钉对。
-        pinned_token = '20261212-arb-entry-note'
-        pinned_sha256 = '9d91c35a0a0e72062eb481ce6e059dae8de997ceb7436a67afc82b331eb1f781'
+        # 盲裁决改名、筛选没全暂停的引导页、团队面板括号、不是裁决员的说明四句之后，团队面板那一块塞尔维亚语列由乌克兰文改成塞尔维亚语，令牌上调并重新钉对。
+        pinned_token = '20261212-arb-entry-note-serbian'
+        pinned_sha256 = 'cdb2c9e9284675c04c0325c0a944817bbd67b473a70080cdd5b2053ec8a76265'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')
