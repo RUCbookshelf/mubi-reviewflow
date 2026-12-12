@@ -676,7 +676,9 @@ class ListProjectionTests(unittest.TestCase):
         counting = mock.patch.object(self.list_projection, "_projection",
                                      lambda *a, **k: built.append(1) or real(*a, **k))
         with self.remembered(True), counting:
-            with mock.patch.object(self.list_projection, "_REMEMBERED_FOR_SECONDS", 0.0):
+            # 时限设成负数：记下的那一份一落下就已经过了点。设成 0 的话，「现在」和「到点」可能落在
+            # 时钟的同一个刻度里（到点的判断是「现在 > 到点」），于是碰巧不算过期。
+            with mock.patch.object(self.list_projection, "_REMEMBERED_FOR_SECONDS", -1.0):
                 self.ask(owner, base, item)
                 self.ask(owner, base, item)
             self.assertEqual(len(built), 2)       # 到了点的哪一份都不再用：两次都重算了
