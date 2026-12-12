@@ -38,6 +38,7 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -48,6 +49,7 @@ from custom_backend.review_imports_api import ImportRuntime
 from coscreen import db as db_mod
 from coscreen import review_imports as store
 from coscreen import review_workflow as workflow
+from coscreen import runtime_switches
 from coscreen import tasks as tasks_mod
 
 
@@ -91,10 +93,13 @@ class SourceRecordReadsTests(unittest.TestCase):
             _ris("Calcium signalling in synthetic glial cultures", "jrslim-a5", "10.9999/slim.x1"),
             _ris("Delta-lineage fibroblast atlas of synthetic marrow", "jrslim-d6", "10.9999/slim.x6"),
         ])
-        resp = cls.client.post(
-            "/api/tasks/%s/import-batch" % task_id, headers=cls.headers,
-            files=[("files", ("alpha.ris", file_a, "text/plain")),
-                   ("files", ("beta.ris", file_b, "text/plain"))])
+        # 夹具导入激活的这一步把激活写空开关临时关着：搭出来的是「两列都有内容」
+        # 的老格式库；下面的基线回答、自己清列、再取一遍回答照默认开关跑。
+        with mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False):
+            resp = cls.client.post(
+                "/api/tasks/%s/import-batch" % task_id, headers=cls.headers,
+                files=[("files", ("alpha.ris", file_a, "text/plain")),
+                       ("files", ("beta.ris", file_b, "text/plain"))])
         assert resp.status_code == 200, resp.text
         cls.import_body = resp.json()
         # 题目相同、DOI 不同的两条导入记录现在会进「身份待核」，不进旧标题候选组。

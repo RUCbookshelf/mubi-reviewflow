@@ -32,6 +32,7 @@ from coscreen import review_field_provenance as field_prov
 from coscreen import import_review_undo as review_undo
 from coscreen import review_imports as imports
 from coscreen import review_workflow as workflow
+from coscreen import runtime_switches
 from coscreen.models import Article
 from custom_backend.review_imports_api import ImportRuntime
 
@@ -108,6 +109,9 @@ def _record_id(conn, digest: str, row_index: int) -> str:
                         (digest, row_index)).fetchone()[0]
 
 
+# 老格式的库（升级前导入、还没被压缩过）：搭数据这一步把激活写空开关临时关着，
+# 两列副本照旧留在列里；各测试本体照默认开关跑。
+@mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False)
 def build_library(db: Path, fillers: int = 6) -> dict:
     """造一个「导过三批、补过空、改过题录、撤销过」的任务，返回各类记录的编号。"""
     db = Path(db)

@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,6 +40,7 @@ from coscreen import db as db_mod  # noqa: E402
 from coscreen import import_review_undo as review_undo  # noqa: E402
 from coscreen import review_imports as store  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
+from coscreen import runtime_switches  # noqa: E402
 from coscreen.models import Article  # noqa: E402
 from custom_backend.review_imports_api import ImportRuntime  # noqa: E402
 
@@ -192,7 +194,11 @@ def run_scenario(db: Path, blank: bool, phases: dict | None = None) -> dict:
 
     def step_activate(batch_id):
         def action(conn):
-            summary = store.activate(conn, db, batch_id)
+            # 夹具导入激活的这一步把激活写空开关临时关着：搭出来的是「两列都有
+            # 内容」的老格式库；blank 场景的清列由 blank_step 自己按压缩作业的
+            # 口径做，清空前后比较的断言照默认开关跑。
+            with mock.patch.object(runtime_switches, 'ACTIVATED_COPIES_NOT_STORED', False):
+                summary = store.activate(conn, db, batch_id)
             cap['activate-%s' % batch_id] = canon(
                 {'summary': summary, 'records': records_snapshot(conn)}, *id_maps(conn))
             return summary
@@ -307,7 +313,9 @@ def run_scenario(db: Path, blank: bool, phases: dict | None = None) -> dict:
         runtime = ImportRuntime(None, None, None, None, None, _no_title_groups, None, None)
         new_ids = cap['_plan-b3']['new_record_ids']
         legacy = runtime.legacy_plan(conn, 'b3', existing, third['articles'], True, new_ids)
-        summary = ImportRuntime.initial_save(conn, db, 'b3', legacy)
+        # 导入提交即激活是激活的另一个入口：夹具这一步同样关着激活写空开关。
+        with mock.patch.object(runtime_switches, 'ACTIVATED_COPIES_NOT_STORED', False):
+            summary = ImportRuntime.initial_save(conn, db, 'b3', legacy)
         store.refresh_statuses(conn)
         from coscreen import review_field_provenance as field_prov
         field_prov.refresh_for_batch(conn, 'b3')
@@ -317,7 +325,9 @@ def run_scenario(db: Path, blank: bool, phases: dict | None = None) -> dict:
     mark('activate-b3')
     def activate_b3(conn):
         store.decide_metadata(conn, 'b3', roles_of(conn)['linked_own_row'], 'keep_existing', 'u1')
-        return store.activate(conn, db, 'b3')
+        # 夹具的这一下激活同样照老规矩把两列副本留在列里。
+        with mock.patch.object(runtime_switches, 'ACTIVATED_COPIES_NOT_STORED', False):
+            return store.activate(conn, db, 'b3')
     tx(activate_b3)
     tx(step_activate('b3'))
     blank_step()

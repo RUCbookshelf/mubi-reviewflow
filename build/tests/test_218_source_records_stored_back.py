@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,6 +37,7 @@ from coscreen import review_field_provenance as field_prov
 from coscreen import import_review_undo as review_undo
 from coscreen import review_imports as imports
 from coscreen import review_workflow as workflow
+from coscreen import runtime_switches
 from coscreen import title_backfill
 from coscreen.dedup import KEY_MAX_LEN
 from coscreen.models import Article
@@ -47,6 +49,9 @@ FIFTH_ABSTRACT = "The fifth report as the later batch records it. " * 4
 OVERLONG_KEY = "z" * (KEY_MAX_LEN + 1)
 
 
+# 老格式的库（升级前导入、还没被压缩过）：夹具激活第一批的这一步把激活写空开关
+# 临时关着，两列副本照旧留在列里；各测试本体照默认开关跑。
+@mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False)
 def build_scenario(db: Path) -> dict:
     """造任务：第一批已激活；第二批导入、只做一次改题录采纳并留撤销条目。
 
@@ -413,7 +418,10 @@ class SourceRecordsStoredBack(unittest.TestCase):
             imports.prepare(conn, [third], batch_id="b3", history_id="h3", owner_id="owner-1",
                             import_type="single", protected=False,
                             title_groups=_no_title_groups, progress_callback=None)
-            summary = imports.activate(conn, db, "b3")
+            # 这一步是本用例的夹具：要搭的还是「激活留两列」的老格式库，
+            # 激活写空开关在这里临时关掉；其余步骤照默认开关跑。
+            with mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False):
+                summary = imports.activate(conn, db, "b3")
             self.assertEqual(1, summary["activated_new"], summary)
             texts = stored_texts(conn, [rid, _record_id(conn, "digest-third", 1)])
             self.assertEqual(("", ""), (texts[rid]["article_json"], texts[rid]["original_json"]))

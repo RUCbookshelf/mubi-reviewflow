@@ -38,6 +38,7 @@ from coscreen import import_sources  # noqa: E402
 from coscreen import review_identity as identity  # noqa: E402
 from coscreen import review_imports  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
+from coscreen import runtime_switches  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
@@ -81,8 +82,12 @@ class MetricsReadsTests(unittest.TestCase):
         # （「列空又没有文献行」的回退用 test_05 里把一条记录的键临时改到没有文献行
         # 的地方来验证，不依赖能不能经接口造出待审记录。）
         main_payload = "".join(_entry(number) for number in range(1, COUNT + 1)).encode("utf-8")
-        uploaded = cls.client.post(cls.base + "/import", headers=cls.headers,
-                                   files={"file": ("metrics-main.ris", main_payload, "text/plain")})
+        # 夹具导入激活的这一步把激活写空开关临时关着：两列照旧存着内容；
+        # 后面的清空（_clear_active_copies）与逐字节比较照默认开关跑。
+        with mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False):
+            uploaded = cls.client.post(cls.base + "/import", headers=cls.headers,
+                                       files={"file": ("metrics-main.ris", main_payload,
+                                                       "text/plain")})
         assert uploaded.status_code == 200, uploaded.text
         with closing(workflow.connect(cls.db)) as conn:
             cls.total = conn.execute("SELECT COUNT(*) FROM workflow_source_records").fetchone()[0]

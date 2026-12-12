@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -31,6 +32,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from custom_backend.main import app  # noqa: E402
 from coscreen import review_field_provenance as field_prov  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
+from coscreen import runtime_switches  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend.security import login_limiter, rate_limit_key  # noqa: E402
 
@@ -114,15 +116,20 @@ class Helpers:
         return Path(tasks_mod.find_task(task_id, DATA_DIR).dir)
 
     def upload(self, base: str, name: str, payload: bytes) -> dict:
-        response = self.client.post(base + "/import", headers=self.headers,
-                                    files={"file": (name, payload, "text/plain")})
+        # 夹具导入激活的这一步把激活写空开关临时关着：导出的是「两列都存着内容」
+        # 的老格式库（升级前导入的任务就是这样）；用例其余步骤照默认开关跑。
+        with mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False):
+            response = self.client.post(base + "/import", headers=self.headers,
+                                        files={"file": (name, payload, "text/plain")})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
     def upload_batch(self, base: str, files: list[tuple[str, bytes]]) -> dict:
-        response = self.client.post(
-            base + "/import-batch", headers=self.headers,
-            files=[("files", (name, payload, "text/plain")) for name, payload in files])
+        # 同 upload：夹具导入这一步照老格式搭库。
+        with mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False):
+            response = self.client.post(
+                base + "/import-batch", headers=self.headers,
+                files=[("files", (name, payload, "text/plain")) for name, payload in files])
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
