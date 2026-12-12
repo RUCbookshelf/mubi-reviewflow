@@ -353,6 +353,148 @@ def canonical(conn: sqlite3.Connection, key: str) -> str:
     raise ValueError('Existing duplicate identity cycle requires manual repair.')
 
 
+# ---------------------------------------------------------------------------
+# 取两份副本的入口
+#
+# 来源记录表每条存两份 JSON：``article_json`` 是可以改的工作副本，``original_json`` 是
+# 解析器刚产出的原始副本。记录有了自己的文献行以后，这两份都能由文献行和本行的几列
+# 原样建回来，不必再存。读这两列一律走这里的三个函数：列里有内容就用列里的，是空串
+# 就现建；两种存法都读得了。
+#
+# 现建的根据：
+# - 工作副本就是 ``Article.to_dict()``（prepare 写的，键换成暂存键）。文献行也是同一个
+#   ``to_dict()`` 的结果：导入接口写文献行（review_imports_api 的 initial_save，调
+#   coscreen.db.upsert_articles）用的是同一批刚解析出来的 Article 对象；activate 写文献行
+#   用的是 ``Article.from_dict(工作副本).to_dict()``，对一份 to_dict 的结果它什么都不改。
+#   所以题录八列、source_format、content_hash 和 raw_json 取文献行的。
+# - 取哪一行文献：记录自己有文献行（键等于它的暂存键 staged_key）就取自己那一行；没有
+#   （暂存键被改过的；一批里被并掉的）才取 canonical_key 指的那一行。记录没有指向任何
+#   文献（canonical_key 是空的）就是没有文献行。
+# - 有三样跟着「这一条记录」走、不跟着文献行走，取本行列：zotero_key 是暂存键
+#   staged_key（链到别的记录上的记录，自己的键和所指文献的键不同）；raw 里的
+#   source_file 是本行的 filename，_fallback_id 是「文件摘要:行号」（两个解析器都这么
+#   写）。按别的记录建的文献行，带着的是那个记录的文件名和行号。
+# - 原始副本是解析器产出、还没加 source_file 的那一份（review_imports_api._parsed）：
+#   工作副本去掉 raw 里的 source_file，键换回导入时的 incoming_key。
+#
+# 现建出来的不一定等于存着的，至少这几种不等：文献行的题录后来被改过（补空、更正、
+# 撤销、重导）；记录链到别人的文献上而自己的内容不同；激活之前工作副本被补过空（存着的
+# 原始副本还是没补的那一份）。所以清空这两列之前要先现建一份、和存着的逐字段比较，相同
+# 才清；改文献行题录之前要先把两份副本存回去，不然「导入时的值」会跟着变。
+# ---------------------------------------------------------------------------
+
+#: 一条来源记录连它的文献行。前八列是本行的，其余十二列是文献行的；没有文献行时
+#: 后十二列全是 NULL。两条语句都是固定字面量，数据值一律走参数绑定。
+_ALL_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "r.original_json, r.article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM workflow_source_records r LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+_LISTED_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "r.original_json, r.article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM json_each(?) listed JOIN workflow_source_records r ON r.id=listed.value "
+    "LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+
+
+class CopiesNotStored(ValueError):
+    """这一列没有存着，这条记录又没有文献行可以现建。"""
+
+
+def rebuilt_copies(record, article) -> tuple[dict, dict]:
+    """按文献行现建一条记录的两份副本：（工作副本, 原始副本）。
+
+    不读库，也不看两列里存着什么。``record`` 是本行的几列（digest、row_index、
+    filename、incoming_key、staged_key），``article`` 是这条记录的文献行（articles 表
+    的列）。清空两列之前拿它和存着的逐字段比较。
+    """
+    try:
+        raw = json.loads(article['raw_json'] or '{}')
+    except ValueError as exc:
+        raise ValueError('Article row %r has an unreadable raw_json.' % (article['zotero_key'],)) from exc
+    raw = dict(raw) if isinstance(raw, dict) else {}
+    raw['source_file'] = record['filename']
+    if '_fallback_id' in raw:
+        raw['_fallback_id'] = '%s:%s' % (record['digest'], record['row_index'])
+    working = {
+        'zotero_key': record['staged_key'],
+        'item_type': article['item_type'],
+        'title': article['title'],
+        'authors': article['authors'],
+        'journal': article['journal'],
+        'year': article['year'],
+        'doi': article['doi'],
+        'abstract': article['abstract'],
+        'url': article['url'],
+        'source_format': article['source_format'],
+        'raw_json': json.dumps(raw, ensure_ascii=False, sort_keys=True),
+        'content_hash': article['content_hash'],
+    }
+    del raw['source_file']
+    original = dict(working, zotero_key=record['incoming_key'],
+                    raw_json=json.dumps(raw, ensure_ascii=False, sort_keys=True))
+    return working, original
+
+
+def _stored_copies(row) -> dict:
+    """一行（上面两条语句的形状）的两份副本：列里有就用列里的，空串就现建。"""
+    copies, rebuilt = {}, None
+    for name in ('original_json', 'article_json'):
+        text = row[name]
+        if text:
+            copies[name] = json.loads(text)
+            continue
+        if rebuilt is None:
+            if row['zotero_key'] is None:
+                raise CopiesNotStored(
+                    'Source record %s keeps no copy of its payload and has no article row '
+                    'to rebuild it from.' % (row['id'],))
+            rebuilt = rebuilt_copies(row, row)
+        copies[name] = rebuilt[1 if name == 'original_json' else 0]
+    return copies
+
+
+def record_copies(conn: sqlite3.Connection, record_ids=None) -> dict[str, dict[str, dict]]:
+    """一批来源记录的两份副本：``{记录编号: {'article_json': 工作副本, 'original_json': 原始副本}}``。
+
+    不给 ``record_ids`` 就是全部记录。一条语句连文献表一起读，列里有内容就用列里的，
+    是空串就现建。要的记录里有不存在的报 KeyError；列是空串又没有文献行的报
+    CopiesNotStored，不回空字典。结果里的条数和记录条数相同。
+    """
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    if record_ids is None:
+        wanted = None
+        cursor.execute(_ALL_COPY_ROWS)
+    else:
+        # 一个编号直接给成字符串也算一条，不按字符拆。
+        wanted = [record_ids] if isinstance(record_ids, str) else [str(record_id) for record_id in record_ids]
+        cursor.execute(_LISTED_COPY_ROWS, (dumps(wanted),))
+    result = {row['id']: _stored_copies(row) for row in cursor}
+    if wanted is not None:
+        missing = [record_id for record_id in wanted if record_id not in result]
+        if missing:
+            raise KeyError('Source records not found: %s' % (missing[:5],))
+    return result
+
+
+def working_copy(conn: sqlite3.Connection, record_id: str) -> dict:
+    """一条来源记录的工作副本（``article_json``）：列里有就用列里的，空串就按文献行现建。"""
+    return record_copies(conn, [record_id])[record_id]['article_json']
+
+
+def original_copy(conn: sqlite3.Connection, record_id: str) -> dict:
+    """一条来源记录的原始副本（``original_json``）：列里有就用列里的，空串就现建。"""
+    return record_copies(conn, [record_id])[record_id]['original_json']
+
+
 def proposal(conn: sqlite3.Connection, record_id: str, key: str) -> None:
     current = dict(conn.execute('SELECT * FROM articles WHERE zotero_key=?', (key,)).fetchone())
     incoming = json.loads(conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (record_id,)).fetchone()[0])
