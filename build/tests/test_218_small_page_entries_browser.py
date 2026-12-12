@@ -22,7 +22,12 @@ behind a confirmation that says what a revocation does (cancel sends nothing),
 the search strategy appendix gated on final strategies and downloaded with the
 server's file name, the appraisal team card with the reviewer agreement (too
 few raters, then a real kappa) and the appraisal CSV export, and the notice to
-a member removed from one of two tasks of the same name.
+a member removed from one of two tasks of the same name. Follow-ups: a refused
+description edit reopens the dialog with the typed text and the localized
+reason (Chinese names 描述, English names Description), the Korean interface
+keeps the two description words apart, a 409 on revoke or on the appendix
+refreshes the row / the buttons to the server state, and the export page keeps
+hidden cards hidden while boolean attributes keep their meaning.
 """
 from __future__ import annotations
 
@@ -42,7 +47,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_small_page_entries_browser.cjs"
 SERVER_PORT = 19810
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 9
+EXPECTED_CHECKS = 15
 
 
 def _node_exe() -> str | None:

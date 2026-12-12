@@ -490,6 +490,177 @@ async function main() {
       await shot(page, 'small-10-notice');
     });
 
+    /* ===== follow-ups: refused edits keep text, 409 refreshes, wrappers ===== */
+    await check('scheme: a too-long description is refused without losing the text', async () => {
+      const page = await open(browser, owner.token);
+      openTasks.push(page);
+      await pick(page, schemeTask);
+      await nav(page, 'scheme');
+      await waitFor(page, () => document.querySelectorAll('#dimBody tr').length === 1, 'the dimension row');
+      await page.locator('#dimBody tr button', { hasText: '描述' }).click();
+      await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
+      await dialog(page).locator('input').fill('长'.repeat(2001));
+      await confirmButton(page).click();
+      // The dialog reopens carrying the typed text and the server reason.
+      await waitFor(page, () => {
+        const box = document.getElementById('rf-confirm-dialog');
+        return box && box.open && box.querySelector('input').value.length === 2001
+          && box.querySelector('#rf-confirm-message').textContent.includes('描述 太长：最多 2000 个字符');
+      }, 'the dialog is reopened with the text and the reason');
+      const message = await page.locator('#rf-confirm-message').textContent();
+      assert.ok(message.includes('维度的描述：'), 'the dialog keeps its prompt: ' + JSON.stringify(message));
+      assert.ok(!/description/.test(message), 'no raw field name on the Chinese interface: ' + JSON.stringify(message));
+      await shot(page, 'small-11-refusal-keeps-text');
+      await dialog(page).locator('input').fill('长'.repeat(2000));
+      await confirmButton(page).click();
+      await waitFor(page, () => document.getElementById('rf-confirm-dialog') === null, 'the corrected save closes the dialog');
+      await waitFor(page, value => (document.querySelector('#dimBody tr td .hint') || {}).textContent === value,
+        'the corrected description is saved', { arg: '长'.repeat(2000) });
+    });
+
+    await check('scheme: the refusal names Description on an English interface', async () => {
+      const page = await open(browser, owner.token, { language: 'en' });
+      openTasks.push(page);
+      await pick(page, schemeTask);
+      await nav(page, 'scheme');
+      await waitFor(page, () => document.querySelectorAll('#dimBody tr').length === 1, 'the dimension row');
+      await page.locator('#dimBody tr button', { hasText: 'Description' }).click();
+      await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
+      await dialog(page).locator('input').fill('x'.repeat(2001));
+      await confirmButton(page).click();
+      await waitFor(page, () => (document.querySelector('#rf-confirm-message') || {}).textContent?.includes('too long'),
+        'the English refusal message');
+      const message = await page.locator('#rf-confirm-message').textContent();
+      assert.ok(message.includes('Description is too long: at most 2000 characters'),
+        'the field carries its page name: ' + JSON.stringify(message));
+      assert.equal(await page.locator('#rf-confirm-dialog input').inputValue().then(v => v.length), 2001,
+        'the typed text is kept on the English interface too');
+      await shot(page, 'small-12-refusal-english');
+      await cancelButton(page).click();
+      await waitFor(page, () => document.getElementById('rf-confirm-dialog') === null, 'the dialog is closed');
+    });
+
+    await check('korean: the two description words no longer collide', async () => {
+      const page = await open(browser, owner.token, { language: 'ko' });
+      openTasks.push(page);
+      await pick(page, schemeTask);
+      await nav(page, 'scheme');
+      const words = await page.evaluate(() => ({
+        description: window.RFLang.t('描述'), note: window.RFLang.t('说明') }));
+      assert.notEqual(words.description, words.note, JSON.stringify(words));
+      assert.equal(words.description, '상세 설명', JSON.stringify(words));
+      await waitFor(page, () => !!Array.from(document.querySelectorAll('#dimBody tr button'))
+        .find(node => node.textContent === '상세 설명'), 'the scheme row button in Korean');
+      await page.locator('#dimBody tr button', { hasText: '상세 설명' }).click();
+      await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await page.locator('#rf-confirm-title').textContent(), '설명 편집');
+      await shot(page, 'small-13-korean');
+      await cancelButton(page).click();
+      await waitFor(page, () => document.getElementById('rf-confirm-dialog') === null, 'the dialog is closed');
+    });
+
+    await check('assignment: a 409 refusal refreshes the row to the server state', async () => {
+      const page = await open(browser, owner.token);
+      openTasks.push(page);
+      await pick(page, teamTask);
+      await openTasksTab(page);
+      const shell = page.locator('#rfAssignments');
+      await shell.locator('summary').click();
+      await waitFor(page, () => !!document.querySelector('#rfAssignmentsBody button'), 'the assignment form');
+      await page.locator('#rfAssignmentsBody select').first().selectOption(String(member.user_id));
+      await page.locator('#rfAssignmentsBody select').nth(2).selectOption('sources');
+      await page.locator('#rfAssignmentsBody select').nth(3).selectOption(sources[0].id);
+      await page.locator('#rfAssignmentsBody button', { hasText: '预览分配' }).click();
+      await page.locator('#rfAssignmentsBody button', { hasText: '确认分配' }).waitFor({ timeout: 15000 });
+      await page.locator('#rfAssignmentsBody button', { hasText: '确认分配' }).click();
+      await waitFor(page, () => [...document.querySelectorAll('#rfAssignmentsBody .hint')]
+        .some(node => node.textContent.includes('回执修订号')), 'the assignment receipt');
+      await page.locator('#rfAssignmentsBody button', { hasText: '查看分配记录' }).click();
+      await waitFor(page, () => !!Array.from(document.querySelectorAll('#rfAssignmentsBody button'))
+        .find(node => node.textContent === '撤销分配'), 'the revoke button');
+      // Somebody else revokes the same assignment behind our back.
+      const history = await must(`/api/tasks/${teamTask}/work-assignments?stage=screen&recipient=${member.user_id}`,
+        { token: owner.token });
+      const latest = history.events.at(-1);
+      assert.equal(latest.event, 'assign', 'the fresh assignment is there');
+      await must(`/api/tasks/${teamTask}/work-assignments/${latest.assignment_id}/revoke`, {
+        method: 'POST', token: owner.token, body: { expected_revision: latest.revision } });
+      const revoke = page.locator('#rfAssignmentsBody button', { hasText: '撤销分配' });
+      await revoke.click();
+      await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
+      await confirmButton(page).click();
+      await waitFor(page, () => {
+        const lines = [...document.querySelectorAll('#rfAssignmentsBody p')].map(node => node.textContent);
+        return lines.some(text => text.startsWith('已撤销')) && !lines.some(text => text.startsWith('有效'));
+      }, 'the row follows the server after the 409');
+      console.log('NOTE stale revoke status', JSON.stringify(await page.evaluate(() =>
+        [...document.querySelectorAll('#rfAssignmentsBody .hint')].map(node => node.textContent))));
+      assert.equal(await revoke.count(), 0, 'the stale revoke button is gone');
+      await shot(page, 'small-14-revoke-409');
+    });
+
+    await check('appendix: a 409 after losing the final refreshes buttons and card', async () => {
+      const page = await open(browser, owner.token);
+      openTasks.push(page);
+      await pick(page, strategyTask);
+      await openTasksTab(page);
+      await page.locator('#rfSearchStrategy button', { hasText: '检索式管理' }).first().click();
+      await page.locator('#rfSearchStrategy button', { hasText: '检索式库' }).click();
+      await waitFor(page, () => [...document.querySelectorAll('#rfSearchStrategy button')]
+        .find(node => node.textContent.includes('CSV'))?.disabled === false, 'the CSV button is enabled');
+      // From now on the appendix refuses (the final vanished) and the listing says so.
+      await page.route('**/search-strategy/appendix*', route => route.fulfill({
+        status: 409, contentType: 'application/json',
+        body: JSON.stringify({ error_code: 'no_final_strategies', message_key: 'search_strategy.no_final_strategies', params: {} }) }));
+      await page.route('**/search-strategy/strategies*', route => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify({ strategies: [], can_manage: true }) }));
+      await page.evaluate(() => [...document.querySelectorAll('#rfSearchStrategy button')]
+        .find(node => node.textContent.includes('CSV')).click());
+      await waitFor(page, () => {
+        const csv = [...document.querySelectorAll('#rfSearchStrategy button')]
+          .find(node => node.textContent.includes('CSV'));
+        return csv && csv.disabled === true;
+      }, 'the CSV button is disabled again after the 409');
+      const text = await page.locator('#rfSearchStrategy').textContent();
+      assert.ok(text.includes('请至少定稿一条检索式再导出附录。'), 'the notice stays: ' + JSON.stringify(text.slice(-160)));
+      assert.equal(await page.locator('#rfSearchStrategy .rf-strategy-card').count(), 0,
+        'the strategy card is gone after the refresh');
+      await shot(page, 'small-15-appendix-409');
+    });
+
+    await check('export page: hidden cards stay hidden and booleans keep their meaning', async () => {
+      const page = await open(browser, owner.token);
+      openTasks.push(page);
+      await pick(page, strategyTask);
+      await nav(page, 'export');
+      await waitFor(page, () => document.querySelectorAll('[data-export-group]').length === 7, 'the export cards');
+      const state = await page.evaluate(() => {
+        const wrapper = window.ImportExportWorkspace.node;
+        const unchecked = wrapper('input', null, { type: 'checkbox', checked: false });
+        const checked = wrapper('input', null, { type: 'checkbox', checked: true });
+        const visible = wrapper('div', null, { hidden: false });
+        return {
+          cards: [...document.querySelectorAll('[data-export-group]')].map(card => ({
+            group: card.dataset.exportGroup, hidden: card.hidden })),
+          unchecked: { prop: unchecked.checked, attr: unchecked.hasAttribute('checked') },
+          checkedTrue: { prop: checked.checked, attr: checked.hasAttribute('checked') },
+          hiddenFalse: { prop: visible.hidden, attr: visible.hasAttribute('hidden') },
+        };
+      });
+      const byGroup = Object.fromEntries(state.cards.map(card => [card.group, card.hidden]));
+      assert.equal(byGroup.screen, false, 'the screening cards are visible');
+      assert.equal(byGroup.code, true, 'the coding cards are hidden');
+      assert.equal(byGroup.notes, true, 'the notes cards are hidden');
+      assert.deepEqual(state.unchecked, { prop: false, attr: false }, 'checked:false leaves the box unchecked');
+      assert.deepEqual(state.checkedTrue, { prop: true, attr: true }, 'checked:true leaves the box checked');
+      assert.deepEqual(state.hiddenFalse, { prop: false, attr: false }, 'hidden:false leaves the node visible');
+      await page.locator('#io-export-tab-code').click();
+      await waitFor(page, () => [...document.querySelectorAll('[data-export-group=code]')].every(card => !card.hidden)
+        && [...document.querySelectorAll('[data-export-group=screen]')].every(card => card.hidden),
+        'the tab switch flips exactly the right cards');
+      await shot(page, 'small-16-export-cards');
+    });
+
     await check('no page errors on any opened page', async () => {
       const problems = [];
       for (const page of openTasks) for (const message of page.pageErrors) problems.push(message);
