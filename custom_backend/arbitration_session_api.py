@@ -33,7 +33,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from coscreen import arbitration_session as session_mod
@@ -1932,6 +1932,9 @@ def register_team_arbitration_routes(
         if not is_team_task(info):
             raise bad("团队逐条仲裁仅对 team 任务开放。", 404)
         return info
+
+    def _runtime(info):
+        return (runtime_getter or (lambda _info: app.state.review_workflow))(info)
 
     @app.get(_TEAM_BASE + "/correction-inventory")
     def get_team_arbitration_correction_inventory(
