@@ -39,6 +39,18 @@
     snapshot_requires_review: '请先完成对账。',
     snapshot_expired: '此冻结版本无法还原。',
     stale_cursor: '明细已经变化，请关闭并重新打开。',
+    team_partial_completion: '部分成员还没有完成筛选，团队汇总数字暂时不完整。',
+    library_unavailable: '有成员的个人库暂时读不出来，团队汇总数字暂时不全。',
+    flow_arithmetic_mismatch: '数字对不上：识别数与去重、去向和活动报告数之和不一致。',
+    flow_arithmetic_not_checkable: '识别的来路信息不全，暂时核对不了识别数与各分支是否对得上。',
+    source_type_unknown: '来源类型未确认，识别数无法按分支拆分。',
+    provenance_incomplete: '部分记录缺少导入来源，识别数无法与原始题录对账。',
+    screening_incomplete: '筛选尚未完成，当前数字只能作为草稿。',
+    not_retrieved_not_recorded: '尚未记录任何检索结果，未获取数未知。',
+    parse_failed_unknown: '解析失败数不可计数，保持未知。',
+    manual_value_missing: '该项需要人工填报后才有数字。',
+    title_review_pending: '同名核验尚未完成：重新核验中的记录暂不计入当前筛选数字。',
+    not_derived_by_caliber: '该分支未纳入当前计数口径。',
   };
   const cellText = id => {
     const [name, branch] = id.split('.');

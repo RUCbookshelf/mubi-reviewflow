@@ -1968,6 +1968,86 @@
          'Los datos de respuestas del entrenamiento no son válidos. Revíselos y vuelva a intentarlo.', '練習の解答データが無効です。確認してから再試行してください。',
          'Os dados de respostas do treinamento são inválidos. Verifique-os e tente novamente.', 'Die Daten der Trainingsantworten sind ungültig. Prüfen Sie sie und versuchen Sie es erneut.',
          'Подаци одговора обуке нису важећи. Проверите их и покушајте поново.', '훈련 답안 데이터가 올바르지 않습니다. 확인한 후 다시 시도하세요.']},
+
+    /* ======== 批量判定（一次提交多条决定）的两句：后端 _bad 直发句子、
+       没有 message_key，按句命中。第一句的数字是 f-string 在发送时代入
+       的常量上限，登记渲染后的原话。 ======== */
+    {keys: [],
+     ev: 'custom_backend/main.py:6221-6222（f-string 渲染 _DECISION_BATCH_MAX_ITEMS，:1263 定义为 50；批量提交决定的两个接口共用 _decision_batch）',
+     s: ['一次最多提交 50 条判定。', 'Submit at most 50 decisions at a time.',
+         'Soumettez au plus 50 décisions à la fois.', 'За один раз можно отправить не более 50 решений.',
+         'Envíe como máximo 50 decisiones a la vez.', '一度に送れる判定は 50 件までです。',
+         'Envie no máximo 50 decisões por vez.', 'Reichen Sie höchstens 50 Entscheidungen auf einmal ein.',
+         'Једном пошаљите највише 50 одлука.', '한 번에 최대 50개의 판정만 제출할 수 있습니다.']},
+
+    {keys: [],
+     ev: 'custom_backend/main.py:6223-6224、5931-5932（两处同句：批量提交决定与批量决定预览）',
+     s: ['无效或重复的文献键。', 'Invalid or duplicate article keys.',
+         'Clés d’articles invalides ou en double.', 'Недопустимые или дублирующиеся ключи записей.',
+         'Claves de artículos no válidas o duplicadas.', '文献キーが無効か、重複しています。',
+         'Chaves de artigos inválidas ou duplicadas.', 'Ungültige oder doppelte Artikelschlüssel.',
+         'Неважећи или дуплирани кључеви записа.', '문헌 키가 잘못되었거나 중복됩니다.']},
+
+    /* ======== 更正已生效裁决·写入步：键与固定原句一起发（CorrectionRefused
+       → _TeamArbitrationHttp 载荷带 message_key + message）。五处恒发同一句，
+       按键登记（zh 逐字来自后端）；blocked 两处发的句子不同，不按键登记、
+       按句命中；sealed_by_reconciler 另带 params.arbitrator（生效者的名字，
+       句子本身不带名字）。 ======== */
+    {keys: ['team.adjudication_correction_sealed_by_reconciler'],
+     ev: 'custom_backend/arbitration_correction.py（写入步提交）：permission_refusal 的 _PERMISSION_REFUSAL 表（REASON_SEALED_BY_RECONCILER）、correction_permission :227-228（params.arbitrator）',
+     s: ['这条裁决是另一位现任仲裁员生效的，只能由他本人更正。', 'This adjudication was settled by another sitting reconciler; only that person can correct it.',
+         'Cet arbitrage a été validé par un autre arbitre en exercice ; lui seul peut le corriger.', 'Это решение вступило в силу от другого действующего арбитра; исправить его может только он сам.',
+         'Este arbitraje fue consolidado por otro árbitro en funciones; solo esa persona puede corregirlo.', 'この仲裁は別の現任アービターが確定したもので、本人だけが修正できます。',
+         'Esta arbitragem foi firmada por outro árbitro em exercício; apenas ele mesmo pode corrigi-la.', 'Diese Entscheidung wurde von einem anderen amtierenden Schlichter in Kraft gesetzt; nur er selbst kann sie korrigieren.',
+         'Ову одлуку је учинио важећом други актуелни арбитра; исправити је може само он.', '이 중재는 다른 현임 중재자가 확정한 것이므로 본인만 수정할 수 있습니다.']},
+
+    {keys: ['team.adjudication_correction_decision_invalid'],
+     ev: 'custom_backend/arbitration_correction.py（写入步提交）：validate_correction_request（decision 不在 include/exclude）',
+     s: ['更正后的结论只能是「纳入」或「排除」。', 'The corrected decision must be Include or Exclude.',
+         'La décision corrigée doit être « inclure » ou « exclure ».', 'Исправленное решение должно быть «включить» или «исключить».',
+         'La decisión corregida debe ser «incluir» o «excluir».', '修正後の判定は「採用」または「除外」でなければなりません。',
+         'A decisão corrigida deve ser “incluir” ou “excluir”.', 'Die korrigierte Entscheidung muss „einschließen“ oder „ausschließen“ sein.',
+         'Исправљена одлука мора бити „укључи“ или „искључи“.', '수정된 판정은 “포함” 또는 “제외”여야 합니다.']},
+
+    {keys: ['team.adjudication_correction_reason_required'],
+     ev: 'custom_backend/arbitration_correction.py（写入步提交）：validate_correction_request（理由去空白后为空）',
+     s: ['更正已生效的裁决必须写明理由。', 'Correcting an adjudication that is in effect requires a reason.',
+         'Corriger un arbitrage en vigueur exige un motif.', 'Для исправления вступившего в силу решения необходимо указать причину.',
+         'Corregir un arbitraje en vigor exige indicar el motivo.', '確定済みの仲裁を修正するには理由の記入が必要です。',
+         'Corrigir uma arbitragem em vigor exige indicar o motivo.', 'Das Korrigieren einer in Kraft getretenen Entscheidung erfordert eine Begründung.',
+         'Исправљање одлуке која је ступила на снагу захтева навођење разлога.', '확정된 중재를 수정하려면 사유를 적어야 합니다.']},
+
+    {keys: ['team.adjudication_correction_same_decision'],
+     ev: 'custom_backend/arbitration_correction.py（写入步提交）：run_adjudication_correction（新结论与生效结论相同）',
+     s: ['新结论和现在生效的一样，不用更正。', 'The new decision is the same as the one in effect; there is nothing to correct.',
+         'La nouvelle décision est identique à celle en vigueur ; rien à corriger.', 'Новое решение совпадает с действующим; исправлять не нужно.',
+         'La nueva decisión es igual a la que está en vigor; no hay nada que corregir.', '新しい判定は現在有効なものと同じため、修正は不要です。',
+         'A nova decisão é igual à que está em vigor; não há nada a corrigir.', 'Die neue Entscheidung entspricht der geltenden; es gibt nichts zu korrigieren.',
+         'Нова одлука иста је као важећа; нема шта да се исправља.', '새 판정이 현재 유효한 것과 같으므로 수정할 필요가 없습니다.']},
+
+    {keys: ['team.adjudication_correction_version_stale'],
+     ev: 'custom_backend/arbitration_correction.py（写入步提交）：run_adjudication_correction（清点版本号与请求不一致）',
+     s: ['清点之后这篇文献的数据或裁决记录变了，请重新清点再更正。', 'The data or adjudication records of this reference changed after the inventory. Take the inventory again, then correct.',
+         'Les données ou les enregistrements d’arbitrage de cette référence ont changé après l’inventaire. Refaites l’inventaire, puis corrigez.', 'После инвентаризации данные или записи решений по этой записи изменились. Проведите инвентаризацию заново, затем исправляйте.',
+         'Los datos o los registros de arbitraje de esta referencia cambiaron tras el recuento. Vuelva a hacer el recuento y después corrija.', '棚卸しのあとにこの文献のデータまたは仲裁記録が変わりました。棚卸しをやり直してから修正してください。',
+         'Os dados ou os registros de arbitragem desta referência mudaram após o inventário. Refaça o inventário e depois corrija.', 'Die Daten oder Entscheidungseinträge dieser Referenz haben sich nach der Bestandsaufnahme geändert. Führen Sie sie erneut durch und korrigieren Sie dann.',
+         'Подаци или записи одлука за ову референцу су се променили после пописа. Поновите попис па исправите.', '점검 후에 이 문헌의 데이터나 중재 기록이 바뀌었습니다. 점검을 다시 한 뒤 수정하세요.']},
+
+    {keys: [],
+     ev: 'team.adjudication_correction_blocked 的两句话之一：custom_backend/arbitration_correction.py（写入步提交）公共柜/成员库有挡着的记录（params.libraries）',
+     s: ['公共柜或成员库里有另一份记录挡着这条裁决，这次没有更正。', 'Another record in the shared cabinet or in a member library is blocking this adjudication; nothing was corrected this time.',
+         'Un autre enregistrement dans l’armoire commune ou dans une bibliothèque de membre bloque cet arbitrage ; rien n’a été corrigé cette fois.', 'Другая запись в общем хранилище или в личной библиотеке участника блокирует это решение; в этот раз ничего не исправлено.',
+         'Otro registro en el armario común o en una biblioteca de miembro bloquea este arbitraje; esta vez no se corrigió nada.', '共用キャビネットまたはメンバーのライブラリにある別の記録がこの仲裁を妨げているため、今回は修正しませんでした。',
+         'Outro registro no armário comum ou em uma biblioteca de membro bloqueia esta arbitragem; nada foi corrigido desta vez.', 'Ein anderer Eintrag im gemeinsamen Schrank oder in einer Mitgliederbibliothek blockiert diese Entscheidung; diesmal wurde nichts korrigiert.',
+         'Други запис у заједничком орману или у личној библиотеци учесника блокира ову одлуку; овог пута ништа није исправљено.', '공용 보관함이나 멤버의 라이브러리에 있는 다른 기록이 이 중재를 막고 있어 이번에는 수정하지 않았습니다.']},
+
+    {keys: [],
+     ev: 'team.adjudication_correction_blocked 的两句话之一：custom_backend/arbitration_correction.py（写入步提交）裁决后名册变化、拼不出新裁决记录（params.libraries 为空）',
+     s: ['裁决之后名册变了（更正人当时的应筛身份和现在不同），拼不出新的裁决记录，这次没有更正。', 'The roster changed after the adjudication (the corrector’s required screening role then differs from now), so a new adjudication record cannot be assembled; nothing was corrected this time.',
+         'La liste des participants a changé après l’arbitrage (le rôle de tri requis du correcteur à l’époque diffère de l’actuel), impossible d’assembler un nouvel enregistrement d’arbitrage ; rien n’a été corrigé cette fois.', 'После решения состав участников изменился (требуемая роль корректировщика при тогдашнем отборе отличается от нынешней), собрать новую запись решения нельзя; в этот раз ничего не исправлено.',
+         'La lista de participantes cambió tras el arbitraje (el rol de cribado requerido de quien corrige entonces difiere del actual), no se puede armar un nuevo registro de arbitraje; esta vez no se corrigió nada.', '仲裁の後に名簿が変わり（修正者の当時の必須スクリーニングの役割が現在と違う）、新しい仲裁記録を組み立てられないため、今回は修正しませんでした。',
+         'A lista de participantes mudou após a arbitragem (o papel de triagem exigido de quem corrige na época difere do atual), não é possível montar um novo registro de arbitragem; nada foi corrigido desta vez.', 'Die Liste hat sich nach der Entscheidung geändert (die damals erforderliche Screening-Rolle der korrigierenden Person weicht von der heutigen ab), ein neuer Entscheidungseintrag lässt sich nicht zusammenstellen; diesmal wurde nichts korrigiert.',
+         'Списак је промењен после одлуке (тражена улога пријављивања коректора тада се разликује од садашње), не може се саставити нови запис одлуке; овог пута ништа није исправљено.', '중재 이후 명단이 바뀌어(수정자의 당시 필수 선별 역할이 지금과 다름) 새 중재 기록을 만들 수 없어 이번에는 수정하지 않았습니다.']},
   ];
 
   /* 第一类注册：按服务端原句（中文句按中文、英文句按英文槽）查，无别名。
