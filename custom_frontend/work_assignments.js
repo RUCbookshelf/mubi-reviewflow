@@ -145,7 +145,14 @@
               'Once revoked, these reports leave the recipient’s assignment list. Saved work and access rights are unchanged, and you can assign them again later.')});
             if (!ok || !valid()) return;
             try { await api(base + '/' + encodeURIComponent(event.assignment_id) + '/revoke', {method:'POST', body:{expected_revision:event.revision}}); if (valid()) { status.textContent = tr('分配已撤销。', 'Assignment revoked.'); await audit(); } }
-            catch (error) { if (valid()) status.textContent = error.message; }
+            catch (error) {
+              if (!valid()) return;
+              status.textContent = error.message;
+              /* 409 = the assignment changed elsewhere (or is gone): re-read the
+                 history so the row shows what the server has now. Other failures
+                 (connection, 5xx) leave the row alone. */
+              if (error.status === 409) { try { await audit(); } catch (_) { /* keep the refusal message. */ } }
+            }
           }));
           history.append(line);
         }
