@@ -1062,6 +1062,28 @@ def _is_store_recovery_request(request: Request) -> bool:
     return path.endswith(('/collaboration/repair', '/collaboration/rebind'))
 
 
+#: 两条批量提交决定的接口（初筛、复筛）。
+_DECISION_BATCH_PATH = re.compile(r"^/api/tasks/[^/]+/(stage2/)?decisions/batch$")
+
+
+async def note_decision_batch_ids(request: Request) -> None:
+    """批量提交决定的请求：先把请求体里每一条的请求编号读出来，这里不核对。
+
+    编号在请求体里，而查任务在登录核对（``require_user``）里就做了；要让「编号不是 UUID」
+    排在查任务之前回答，只能在登录核对之前读出来。请求体读不出来、或者形状不对的，
+    留给接口自己的校验。"""
+    if request.method != "POST" or not _DECISION_BATCH_PATH.match(request.url.path):
+        return
+    try:
+        items = json.loads(await request.body())["items"]
+    except (ValueError, KeyError, TypeError):
+        return
+    if isinstance(items, list):
+        request.state.decision_batch_ids = [
+            item["request_id"] for item in items
+            if isinstance(item, dict) and item.get("request_id")]
+
+
 def require_user(
     request: Request,
     authorization: str | None = Header(default=None),
@@ -1141,6 +1163,13 @@ def require_user(
         except (ValueError, AttributeError) as exc:
             raise HTTPException(400, "X-Request-ID must be a UUID.") from exc
         user["_trace_request_id"] = request_id
+    # 批量提交决定：每一条的请求编号（note_decision_batch_ids 先读出来的）也在这里核对，
+    # 同样排在查任务之前。
+    for value in getattr(request.state, "decision_batch_ids", ()):
+        try:
+            uuid.UUID(value)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(400, "X-Request-ID must be a UUID.") from exc
     task_id = request.path_params.get("task_id")
     if task_id:
         info = _task_or_404(task_id)
@@ -6281,6 +6310,7 @@ def save_decision(task_id: str, body: DecisionIn, screener: str | None = None,
 
 @app.post("/api/tasks/{task_id}/decisions/batch")
 def save_decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None = None,
+                        ids: None = Depends(note_decision_batch_ids),
                         user: dict = Depends(require_user)) -> dict:
     """Save up to 50 decisions of the initial screening in one request; each one takes the path of
     POST /decisions, and one rejected item does not stop the others."""
@@ -6321,6 +6351,7 @@ def save_stage2_decision(task_id: str, body: DecisionIn, screener: str | None = 
 
 @app.post("/api/tasks/{task_id}/stage2/decisions/batch")
 def save_stage2_decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None = None,
+                               ids: None = Depends(note_decision_batch_ids),
                                user: dict = Depends(require_user)) -> dict:
     """Save up to 50 decisions of the full-text screening in one request; each one takes the path
     of POST /stage2/decisions, and one rejected item does not stop the others."""
