@@ -286,8 +286,10 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
         self.built.add(label)
         self._build_team(label, keys, coders, arbitrators=arbitrators)
         for key in keys:
-            self._vote(label, A, key, "include")
-            self._vote(label, B, key, "exclude", reason=f"why-{key}")
+            for name in coders[:2]:
+                decision = "include" if name == A else "exclude"
+                reason = "" if decision == "include" else f"why-{key}"
+                self._vote(label, name, key, decision, reason=reason)
         if paused:
             self._set_modes(label, {"screen": "paused", "fulltext": "paused",
                                     "coding": "paused"})
@@ -409,6 +411,9 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
         label = "samekeys"
         self._conflict_team(label)
         base = self._api(label)
+        opened = self.client.get(f"{base}{SESSION}", params={"stage": "stage1"},
+                                 headers=self._auth(OWNER))
+        self.assertEqual(opened.status_code, 200, opened.text[:400])
         for key in self.keys[label]:
             resp = self.client.post(f"{base}{SESSION}/item", json={
                 "stage": "stage1", "zotero_key": key,
@@ -540,7 +545,8 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
             self.assertIn("task_not_registered", data["missing"])
             self.assertFalse(data["ready"])
 
-            # One required screener is not enough.
+            # One required screener is not enough: nothing can even be merged,
+            # so the conflicts count reads zero next to the roster complaint.
             thin = "thin"
             self._conflict_team(thin, KEYS[:2], coders=(A,))
             data = self.client.get(f"{self._api(thin)}{READY}",
@@ -548,6 +554,9 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
             self.assertFalse(data["required_screeners"]["ok"])
             self.assertEqual(data["required_screeners"]["count"], 1)
             self.assertIn("team_arbitration_roster_unavailable", data["missing"])
+            self.assertEqual(data["conflicts"]["count"], 0)
+            self.assertIn("no_conflicts", data["missing"])
+            self.assertFalse(data["ready"])
 
             # Two stages are still running.
             running = "running"
@@ -578,8 +587,11 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
         info = self._info(label)
 
         def snapshot():
+            # The libraries themselves; SQLite's -wal/-shm sidecars move on
+            # every read connection and are not part of the stored data.
             return {str(path): path.read_bytes()
-                    for path in sorted(info.dir.rglob("*")) if path.is_file()}
+                    for path in sorted(info.dir.rglob("*"))
+                    if path.is_file() and path.suffix == ".db"}
 
         before = snapshot()
         with self._switch(True):
@@ -610,4 +622,5 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
         with self._switch(False):
             off = self.client.get(f"{self._api(label)}{READY}", headers=self._auth(OWNER))
             self.assertEqual(off.status_code, 404, off.text[:300])
-            self.assertEqual(off.json()["error_code"], "arbitration_readiness_off")
+            self.assertEqual(off.json()["detail"]["error_code"],
+                             "arbitration_readiness_off")
