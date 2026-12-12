@@ -32,8 +32,11 @@ from typing import Literal
 from fastapi import Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from coscreen import review_workflow as workflow, tasks, task_collaboration
+from coscreen import review_imports, review_workflow as workflow, tasks, task_collaboration
 from coscreen import review_prisma_snapshots as snapshots
+
+#: 记录清单一次批量取多少条的两份副本（整批循环不能一条一条查）。
+_COPY_BATCH = 2000
 
 
 def decisions(path: Path, table: str) -> dict:
@@ -1598,15 +1601,24 @@ def register_prisma_task_metrics(app, require_user):
                 with closing(workflow.connect(ctx.owner_db,read_only=True)) as conn:
                     articles={r[0]:r[1] for r in conn.execute('SELECT zotero_key,is_duplicate_of FROM articles')}
                     rows=conn.execute('SELECT * FROM workflow_source_records ORDER BY filename,row_index,id') if workflow.has_table(conn,'workflow_source_records') else []
+                    # 原始副本走统一入口（review_imports.record_copies）：列里有内容就
+                    # 用列里的，列是空串就按文献行现建。整批记录先把行投影出来（不把
+                    # 两个大 JSON 文本攥在手里），再分批取副本，语句数不随条数增长。
+                    projected=[]
                     for row in rows:
                         key=row['canonical_key'];seen=set()
                         while key in articles and articles[key] and key not in seen:
                             seen.add(key);key=articles[key]
-                        original=json.loads(row['original_json']);source=catalog.get(row['source_id'],{})
-                        values=[row['id'],row['source_id'],source.get('name',''),source.get('source_type',''),row['filename'],row['row_index'],row['state'],key or '',
-                                original.get('title',''),first.get(key,{}).get('decision',''),second.get(key,{}).get('decision',''),mode]
-                        # Treat source-supplied strings as text in spreadsheet applications.
-                        writer.writerow(["'"+value if isinstance(value,str) and value.startswith(('=','+','-','@','\t','\r')) else value for value in values])
+                        projected.append((row['id'],key,row['source_id'],row['filename'],row['row_index'],row['state']))
+                    for start in range(0,len(projected),_COPY_BATCH):
+                        chunk=projected[start:start+_COPY_BATCH]
+                        copies=review_imports.record_copies(conn,[item[0] for item in chunk])
+                        for record_id,key,source_id,filename,row_index,state in chunk:
+                            original=copies[record_id]['original_json'];source=catalog.get(source_id,{})
+                            values=[record_id,source_id,source.get('name',''),source.get('source_type',''),filename,row_index,state,key or '',
+                                    original.get('title',''),first.get(key,{}).get('decision',''),second.get(key,{}).get('decision',''),mode]
+                            # Treat source-supplied strings as text in spreadsheet applications.
+                            writer.writerow(["'"+value if isinstance(value,str) and value.startswith(('=','+','-','@','\t','\r')) else value for value in values])
             except sqlite3.DatabaseError as exc:
                 # S4：records 端点 connect/has_table/只读查询 sqlite 族 → 503。
                 raise _storage_unavailable(exc) from exc

@@ -10,7 +10,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from coscreen import review_workflow as workflow
+from coscreen import review_imports, review_workflow as workflow
 
 VERSION = 4
 #: v5（文件名溯源重构）版本号；context() 热路径判齐用
@@ -146,7 +146,7 @@ def prepare_files(conn: sqlite3.Connection, files: list[dict]) -> None:
         file['source_id'] = sid
 
 
-def _safe_original_json(row: sqlite3.Row) -> dict:
+def _safe_original_json(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> dict:
     """解码 source record 的 original_json；坏行降级为空 dict。
 
     r9 夜扫 b06·F4-84：``json.loads(row['original_json'])`` 无防护，库外改写/
@@ -155,7 +155,18 @@ def _safe_original_json(row: sqlite3.Row) -> dict:
     载荷解不出来时退回 ``article_json``（另一份同源副本），再不行按空 dict
     处理——来源归属只按文件名派生（``detect`` 不读 original 内容），空 dict
     与完整载荷得到同一 identity，因而降级不改变归属结果。
+
+    两列都存着空串（已激活记录的两份副本被清空后的形态）时不能落到空
+    dict：给了 ``conn`` 就先经统一入口按文献行现建；建不出来（暂存记录
+    没有文献行、文献行数据坏、行缺列）再照老回退继续。列里有内容时的
+    解码顺序与降级行为保持原样。
     """
+    if conn is not None:
+        try:
+            if not row['original_json'] and not row['article_json']:
+                return review_imports.original_copy(conn, row['id'])
+        except (review_imports.CopiesNotStored, LookupError, ValueError):
+            pass  # 建不出来：照老回退继续。
     for column in ('original_json', 'article_json'):
         try:
             value = json.loads(row[column] or '{}')
@@ -248,7 +259,7 @@ def _migrate_v4(db: str | Path) -> None:
             for row in conn.execute('SELECT * FROM workflow_source_records WHERE source_id=?', (workflow.UNASSIGNED,)).fetchall():
                 # b06·F4-84：坏 original_json 不再让整条迁移链失败（见
                 # _safe_original_json）；归属只按 filename 派生。
-                sid = ensure(conn, detect(_safe_original_json(row), row['filename'], row['digest']))
+                sid = ensure(conn, detect(_safe_original_json(row, conn), row['filename'], row['digest']))
                 collision = conn.execute('SELECT 1 FROM workflow_source_records WHERE source_id=? AND digest=? AND row_index=?',
                                          (sid, row['digest'], row['row_index'])).fetchone()
                 if collision:

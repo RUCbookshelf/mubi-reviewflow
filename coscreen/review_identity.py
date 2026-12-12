@@ -38,7 +38,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from coscreen import review_workflow as workflow
+from coscreen import review_imports, review_workflow as workflow
 from coscreen.dedup import (
     _first_authors_compatible, _identity_doi, _norm_title, is_journal_pattern_doi,
 )
@@ -814,13 +814,14 @@ def _candidate_id_for(conn: sqlite3.Connection, record_id: str):
 def occurrence_item(conn: sqlite3.Connection, row) -> dict:
     record_id = row['record_id']
     key, _root = _resolve_record_key(conn, record_id)
-    article_json = {}
-    raw = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (record_id,)).fetchone()
-    if raw:
-        try:
-            article_json = json.loads(raw[0])
-        except (TypeError, ValueError):
-            article_json = {}
+    try:
+        article_json = review_imports.working_copy(conn, record_id)
+    except (KeyError, ValueError):
+        # 只对真正的坏行回空（老行为）：列里有内容但不是合法 JSON（入口的
+        # json.loads 抛 ValueError）、编号不存在（KeyError）、列空又没有
+        # 文献行（CopiesNotStored 也是 ValueError）。列是空串而文献行在时，
+        # 入口按文献行现建，不再当空。
+        article_json = {}
     file_row = conn.execute(
         '''SELECT m.file_id, f.filename FROM workflow_import_files f
            LEFT JOIN workflow_import_file_meta m ON m.batch_id=f.batch_id AND m.file_index=f.file_index
