@@ -381,21 +381,11 @@ class ArticleTagListRowsTests(unittest.TestCase):
                                                  "text/plain")})
             self.assertEqual(imported.status_code, 200, imported.text)
             design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT"])
-            # 大批导入是后台完成的：等文献进了任务再打标记（轮询，最多 60 秒）。
-            deadline = time.monotonic() + 60
-            marked = False
-            while time.monotonic() < deadline:
-                response = self.call(self.owner, "PUT",
-                                     f"/api/tasks/{task_id}/article-tags/marks/SR001",
-                                     json_body={"add": [design["tags"][0]["tag_id"]],
-                                                "remove": []})
-                if response.status_code == 200:
-                    marked = True
-                    break
-                time.sleep(0.3)
-            self.assertTrue(marked, "文献进了任务之后标记就能打上")
-            self.put_marks(self.owner, task_id, "SR002", add=[design["tags"][0]["tag_id"]])
-            self.put_marks(self.owner, task_id, "SR003", add=[design["tags"][0]["tag_id"]])
+            # 大批导入的登记是异步完成的：先等列表到 120（最多 60 秒），再打标记。
+            self.wait_rows(self.owner, task_id, 120)
+            for key in ("SR001", "SR002", "SR003"):
+                self.put_marks(self.owner, task_id, key,
+                               add=[design["tags"][0]["tag_id"]])
             # 打标记写库会让记住的文献目录重同步：等列表恢复（最多 60 秒）。
             self.wait_rows(self.owner, task_id, 120)
             first = self.filter_page(self.owner, task_id)
