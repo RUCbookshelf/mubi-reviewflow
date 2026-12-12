@@ -144,7 +144,10 @@
     const reason = session.reason.trim();
     if (decision === 'exclude' && !reason) return;
     run(session, async () => {
-      const body = {stage:session.stage, zotero_key:item.zotero_key, decision};
+      /* 保存时明说「只要这一条」：服务器采纳时只回这一条加汇总（就地更新
+         列表里那一行，不重取整份）；没采纳（开关关着的老服务器）时回整份
+         会话（整份替换）。两种回答页面都照常能用。 */
+      const body = {stage:session.stage, zotero_key:item.zotero_key, decision, item_only:true};
       if (decision === 'exclude') body.reason = reason;
       let result;
       try {
@@ -157,7 +160,21 @@
         return;
       }
       if (!isCurrent(session)) return;
-      session.data = result;
+      if (Array.isArray(result.items)) {
+        session.data = result;
+        rememberFinalized(session, result);
+      } else if (result.item && result.item.zotero_key) {
+        const at = Array.isArray(session.data?.items)
+          ? session.data.items.findIndex(entry => entry.zotero_key === result.item.zotero_key) : -1;
+        if (at >= 0) session.data.items[at] = result.item;
+        if (result.summary) session.data.summary = result.summary;
+        if (result.workflow) session.data.workflow = result.workflow;
+        if (result.item.finalized === true && session.finalized) session.finalized.add(result.item.zotero_key);
+      } else {
+        /* 认不出的回答：重取整份兜底，页面照常能用。 */
+        await load(session, session.key);
+        return;
+      }
       session.reveal = result.reveal;
       session.excluding = false;
       session.editing = false;
