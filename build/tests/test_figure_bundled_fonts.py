@@ -25,9 +25,11 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +105,26 @@ def pdf_facts(pdf: bytes) -> tuple[str, set[str]]:
     page = PdfReader(io.BytesIO(pdf)).pages[0]
     fonts = {str(font.get_object().get("/BaseFont")) for font in page["/Resources"]["/Font"].values()}
     return page.extract_text(), fonts
+
+
+def figure_switch_in_a_fresh_process(value: str | None) -> tuple[bool, bool]:
+    """``(runtime_switches.BUNDLED_FIGURE_FONTS, svg_render.BUNDLED_FIGURE_FONTS)``
+    of a fresh interpreter: the switch is read once at import, so whether the
+    constant itself follows the environment can only be seen in a new process."""
+    environment = dict(os.environ)
+    environment.pop("REVIEWFLOW_BUNDLED_FIGURE_FONTS", None)
+    if value is not None:
+        environment["REVIEWFLOW_BUNDLED_FIGURE_FONTS"] = value
+    environment["PYTHONPATH"] = str(ROOT) + os.pathsep + environment.get("PYTHONPATH", "")
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c",
+         "import json\n"
+         "import coscreen.runtime_switches, coscreen.svg_render\n"
+         "print(json.dumps([bool(coscreen.runtime_switches.BUNDLED_FIGURE_FONTS),"
+         " bool(coscreen.svg_render.BUNDLED_FIGURE_FONTS)]))"],
+        cwd=str(ROOT), env=environment, capture_output=True, text=True,
+        encoding="utf-8", timeout=300, check=True)
+    return tuple(json.loads(done.stdout))
 
 
 class FreshState:
@@ -183,6 +205,10 @@ class ShippedFontFilesTests(unittest.TestCase):
             with self.subTest(value=value), mock.patch.dict(
                     os.environ, {"REVIEWFLOW_BUNDLED_FIGURE_FONTS": value}):
                 self.assertEqual(expected, runtime_switches._switch("BUNDLED_FIGURE_FONTS"))
+        for value, expected in (("off", False), ("on", True), (None, True)):
+            with self.subTest(value=value):
+                self.assertEqual((expected, expected),
+                                 figure_switch_in_a_fresh_process(value))
 
 
 class MachineFontNeverStandsInTests(unittest.TestCase):
