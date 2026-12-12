@@ -152,6 +152,7 @@ const UNTRANSLATED = new Set([
    在这里期间必须还没有译文。 */
 const PENDING_PAGE_SENTENCES = new Set([
   'team.arbitration_packages_identical',       // 合并仲裁页（句子带两位筛选员的名字）
+  'article_tags.unavailable',                  // 文献标签的句子，归「十种语言的句子」那一批登记
 ]);
 
 /* ---------- 前端解析面：内联词典 + SERVER_MESSAGE_SOURCES + *_locale.js ---------- */
