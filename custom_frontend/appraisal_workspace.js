@@ -736,17 +736,26 @@
     const controls = node('div', null, { class: 'row' });
     let busy = false;
     const valid = () => scope() === identity && box.isConnected && id === toolId;
+    /* 这张卡是按画它时候的任务版本画的。页面换到别的版本以后，它的按钮答不了现在这一版的问题：
+       在卡上说出来，不悄悄不做事。 */
+    const reportMoved = () => {
+      if (scope() !== identity) status.textContent = T('任务已更新，请刷新');
+      return valid();
+    };
+    syncTeamCards();
+    teamCards.add(() => { if (!box.isConnected) return false; reportMoved(); return true; });
     async function read(kind, output) {
-      if (busy || !valid()) return;
+      if (busy) return;
+      if (!reportMoved()) return;
       busy = true;
       status.textContent = T('appraisal.loading');
       for (const control of controls.children) control.disabled = true;
       try {
         if (kind === 'export') {
-          await fileResponse(path + '/export' + queryTool(id), {}, 'appraisal-' + S.task.task_id + '-' + id + '.csv', valid);
+          await fileResponse(path + '/export' + queryTool(id), {}, 'appraisal-' + S.task.task_id + '-' + id + '.csv', reportMoved);
         } else {
           const data = await api(path + '/' + kind + queryTool(id));
-          if (!valid()) return;
+          if (!reportMoved()) return;
           if (!data.available) throw Error(resultMessage(data, unavailable));
           body.replaceChildren(output(data));
         }
@@ -764,6 +773,12 @@
       button('appraisal.grade_input', () => read('grade-input', gradeResult)));
     box.append(controls, status, body);
     return box;
+  }
+  /* 画出来的团队评价卡。页面原有的任务刷新（服务器说这个任务有人写过、进入一个工作区）时，
+     还在画面上的每一张卡再比一次任务版本：换了版本的就写出「任务已更新，请刷新」。 */
+  const teamCards = new Set();
+  function syncTeamCards() {
+    for (const card of teamCards) if (!card()) teamCards.delete(card);
   }
 
   function render(retryAction = null) {
@@ -916,7 +931,8 @@
     setArticle(null, 'personal');
     for (const dialog of document.querySelectorAll('dialog.rf-assessment-dialog[open]')) dialog.close();
   });
-  document.addEventListener('reviewflow:workflow-changed', () => { permissionRequest = null; });
+  document.addEventListener('reviewflow:workflow-changed', () => { permissionRequest = null; syncTeamCards(); });
+  document.addEventListener('reviewflow:workspace-changed', syncTeamCards);
   document.addEventListener('reviewflow:language-changed', () => {
     appraisalTab.textContent = T('appraisal.title');
     codingTab.textContent = T('数据提取与编码');
