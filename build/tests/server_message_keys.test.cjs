@@ -242,7 +242,7 @@ const NEW_FILE = 'custom_frontend/server_messages_locale.js';
 test('按键注册的键全部解析，且键总数与文件一致', () => {
   const mine = loadNewCorpus(makeHarness()); // 仅本文件：键集合不被其它文件干扰
   const keyed = new Set(mine.aliasRows.flatMap(entry => entry.aliases || []));
-  assert.equal(keyed.size, 121, '按键注册的键总数应为 121');
+  assert.equal(keyed.size, 122, '按键注册的键总数应为 122');
   const harness = loadNewCorpus(loadBaseline(makeHarness()));
   const missing = [];
   for (const key of keyed) {
