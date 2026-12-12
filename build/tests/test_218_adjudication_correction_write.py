@@ -914,6 +914,9 @@ class CorrectionWriteTests(CorrectionWriteBase):
         first = stored[0]["result"]["correction"]
         seen = self._inventory(label, "stage1", A1, "cwza").json()
         self.assertEqual(seen["adjudication"]["decision"], "include")
+        # The id of a correction is the id of its receipt; the inventory
+        # lists the corrections with their ids.
+        first_id = seen["corrections"][0]["correction_id"]
         resp = self._correct(label, "stage1", A1, "cwza", "exclude",
                              "再核对原文，确认应当排除", seen["version"])
         # Judge before show: only this article is in the answer.
@@ -927,7 +930,7 @@ class CorrectionWriteTests(CorrectionWriteBase):
         self.assertEqual(second["previous"]["seal_id"],
                          first["in_effect"]["seal_id"])
         self.assertEqual(second["previous"]["decision"], "include")
-        self.assertNotEqual(second["correction_id"], first["correction_id"])
+        self.assertNotEqual(second["correction_id"], first_id)
         stored = self._corrections(label)
         self.assertEqual(len(stored), 5, [item["result"]["correction"]["item_key"]
                                           for item in stored])
