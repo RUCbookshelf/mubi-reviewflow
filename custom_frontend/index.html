@@ -5384,9 +5384,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261212-arbws1-figure-ar"></script>
+<script src="./arabic_locale.js?v=20261212-unreadable-arbws1-ar"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261212-arbws1-words"></script>
+<script src="./interface_locale.js?v=20261212-unreadable-library"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -6418,10 +6418,17 @@ function libraryReplacementEntry(taskId, data, entry) {
 }
 /* 团队流程暂停的另一种原因：有人的库文件不在了，或者读不出里面的编号。团队同样停着，
    但这个出口处理不了（服务器对这种库是拒绝的，要先恢复文件），所以只说一句、不给按钮。
-   负责人和成员都看得到。 */
+   负责人和成员都看得到。进度那一行自己带着「库读不出来」的标记时也说这一句（文件在、
+   坏了，不会认错人）；「库不在了」只认矛盾清单里的，刚来、还没有库的成员不被说成库坏了。 */
 const LIBRARY_UNAVAILABLE_ISSUES = Object.freeze({not_regular_file: true, library_unverifiable: true});
 function unavailableLibraries(data) {
-  return (data.source_mismatches || []).filter(entry => entry && LIBRARY_UNAVAILABLE_ISSUES[entry.issue]);
+  const listed = (data.source_mismatches || [])
+    .filter(entry => entry && LIBRARY_UNAVAILABLE_ISSUES[entry.issue]);
+  const named = new Set(listed.map(entry => String(entry.user_id)));
+  const unreadable = (data.members || [])
+    .filter(member => member && member.library_state === 'file_unreadable' && !named.has(String(member.user_id)))
+    .map(member => ({user_id: member.user_id, username: member.username, issue: 'library_unverifiable'}));
+  return listed.concat(unreadable);
 }
 function libraryUnavailableEntry(entry) {
   const name = String(entry.username || entry.user_id);
