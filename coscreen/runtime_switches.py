@@ -155,3 +155,9 @@ DECISION_BATCH_SUBMIT = _switch("DECISION_BATCH_SUBMIT")
 #: 关掉：2.1.7 的找字体做法，Windows 用机器上装的中文字体，Linux 和 macOS 用装了的
 #: 中日韩字体，都没有时图回退英文。
 BUNDLED_FIGURE_FONTS = _switch("BUNDLED_FIGURE_FONTS")
+#: 有人的库文件读不出来（不是有效的库文件、损坏、缺表、空文件）时照常回答：团队进度和
+#: 工作区总览里这个人给一行零进度并带上标记，别人的照常，不再整个报服务器错误；成员
+#: 自己打开自己的库时说「文件坏了，恢复原来的库文件」，不说「可能正被占用，稍后重试」
+#: （custom_backend.library_unreadable、team_progress、main、review_workflow_api、
+#: workspace_overview_api）。关掉：原来的做法。文件不在了时本来就是零进度，不变。
+UNREADABLE_LIBRARIES_ANSWERED = _switch("UNREADABLE_LIBRARIES_ANSWERED")

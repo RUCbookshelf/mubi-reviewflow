@@ -48,6 +48,7 @@ __all__ = [
     "OWNER_BUSINESS_ROLE_UNCONFIGURED_CODE",
     "RETIREMENT_RECOVERY_UNKNOWN_MESSAGE",
     "SCREENER_LIBRARY_UNAVAILABLE_MESSAGE",
+    "SCREENER_LIBRARY_UNREADABLE_MESSAGE",
 ]
 
 #: 借用连接合同违约的 reason 字面量（P15-D1 口径：编程错误，原样上抛，
@@ -60,6 +61,11 @@ COLLABORATION_RESERVED_NAME_MESSAGE = (
     "请对方更换用户名后再试。")
 SCREENER_LIBRARY_UNAVAILABLE_MESSAGE = (
     "筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。")
+#: 库文件本身读不出来（不是有效的库文件、损坏、缺表、空文件）时说的那句：
+#: 等下去没用，要恢复原来的库文件。分不清是哪一种时还是上面那句。
+#: 怎么认见 custom_backend.library_unreadable；十语文案在 interface_locale.js。
+SCREENER_LIBRARY_UNREADABLE_MESSAGE = (
+    "筛选库文件读不出来（不是有效的库文件或者已经损坏），请恢复原来的库文件后重试。")
 
 #: R4 的稳定 error_code。
 OWNER_BUSINESS_ROLE_UNCONFIGURED_CODE = "team_owner_business_role_unconfigured"

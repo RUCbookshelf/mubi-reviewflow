@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from coscreen import binary_reset, coding, coding_evidence, review_workflow as store, runtime_switches, task_collaboration, tasks
 from coscreen.models import Article
 from coscreen.team_history_guard import TeamHistoryReadOnlyError
-from custom_backend import article_catalog, task_writes
+from custom_backend import article_catalog, library_unreadable, task_writes
 from custom_backend.events import BUS
 from custom_backend.fulltext_retrieval import (
     NOT_RETRIEVED,
@@ -1201,6 +1201,11 @@ class WorkflowRuntime:
         table = {"screen": "decisions", "fulltext": "stage2_decisions", "coding": "coding_values"}[stage]
         if not db.is_file():
             return {}
+        # 这间库是请求人自己的：文件是空的、或者读出来是文件坏了，说「文件坏了，恢复原来的
+        # 库文件」，不说「可能正被占用，稍后重试」（custom_backend.library_unreadable）。
+        unreadable = library_unreadable.empty_file_refusal(db)
+        if unreadable is not None:
+            raise unreadable
         # 包 I：坏库字节/锁忙 → 503（不再 500）。
         try:
             with closing(store.connect(db, read_only=True)) as conn:
@@ -1214,10 +1219,13 @@ class WorkflowRuntime:
                     return {row[0]: {"zotero_key": row[0], "decision": row[1]} for row in conn.execute(
                         "SELECT zotero_key,decision FROM decisions")}
                 return {row[0]: {"zotero_key": row[0], "decision": row[1]} for row in conn.execute(
-                    "SELECT zotero_key,decision FROM stage2_decisions")}
+                        "SELECT zotero_key,decision FROM stage2_decisions")}
         except OSError as exc:
             raise WorkflowRuntime._screener_library_503() from exc
         except sqlite3.DatabaseError as exc:
+            unreadable = library_unreadable.member_refusal(exc)
+            if unreadable is not None:
+                raise unreadable from exc
             raise WorkflowRuntime._screener_library_503() from exc
 
     def eligible(self, ctx: WorkflowContext, stage: str, *,

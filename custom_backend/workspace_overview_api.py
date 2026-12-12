@@ -153,12 +153,16 @@ def build_workspace_overview(runtime, task_id: str, user: dict,
                     # work domains are read once and every member is counted on
                     # their own role and decisions. Without queue domains (keyed
                     # channel unavailable) the rows stay library-based; the
-                    # overview never fails for it.
+                    # overview never fails for it. A member whose library file
+                    # cannot be read gets the zero-progress row with its
+                    # ``library_state`` marker, as on /team-progress, so one
+                    # broken file never fails the whole overview.
                     domains = queue_stage_domains(runtime, ctx.info.task_id, user)
                     members = list_team_progress(ctx.info.task_id, list(user_ids),
                                                  runtime.data_dir, owner_db=ctx.owner_db,
                                                  arbitration_user_ids=user_ids,
-                                                 queue_domains=domains)
+                                                 queue_domains=domains,
+                                                 answer_unreadable=True)
                     team_progress = {"count_state": "known", "members": members}
         return {"task": {"task_id": ctx.info.task_id, "name": ctx.info.display_name,
                          "kind": ctx.task_kind, "can_manage": ctx.can_manage,

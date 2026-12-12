@@ -2015,6 +2015,10 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
                       "details": "Username collides with the reserved collaboration database filename",
                       "message": COLLABORATION_RESERVED_NAME_MESSAGE})
     if ensure:
+        # 文件在、可是空的：往下走会把它当成新库补齐表，读出来就是「这个人一条记录都没有」。
+        unreadable = library_unreadable.empty_file_refusal(db)
+        if unreadable is not None:
+            raise unreadable
         try:
             if not db.exists():
                 _guard_missing_screening_library(info, screener, slug)
@@ -2025,6 +2029,11 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
             # 包 S3：init_db 的 IO/读失败 → 标准 503（不再全局 500）。
             raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
         except sqlite3.DatabaseError as exc:
+            # 文件本身坏了（不是数据库、损坏、缺表）：说「文件坏了，恢复原来的库文件」；
+            # 被占用、认不出的还是下面那句「可能正被占用，稍后重试」。
+            unreadable = library_unreadable.member_refusal(exc)
+            if unreadable is not None:
+                raise unreadable from exc
             # 包 S3：坏库字节/锁忙/语句级失败 → 标准 503（I+L 同款口径）。
             raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
     return db
@@ -3586,6 +3595,7 @@ from custom_backend.team_http_errors import (
     COLLABORATION_RESERVED_NAME_MESSAGE,
     SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
 )
+from custom_backend import library_unreadable
 
 
 #: 裁决员「参与筛选」开关关闭时的 403 引导文案（team.screening_not_enabled）。
@@ -4402,6 +4412,42 @@ def _sealed_only(seals, key: str) -> bool:
                for item in (seals or ()))
 
 
+def _unreadable_owner_library(info, store, owner, own_db, exc=None):
+    """负责人自己的库文件读不出来时那句 503；不是这种情况给 ``None``。
+
+    ``exc`` 是下面某一步报上来的 503：这时看这个文件现在是不是真的读不出来。没给
+    ``exc`` 时只认空文件——下面的步骤会把它当成新库补齐表，要赶在那之前认出来。
+    只管团队任务；个人任务照原来的做法。"""
+    if not library_unreadable.member_answer_on():
+        return None
+    unreadable = (library_unreadable.unreadable_file(own_db) if exc is not None
+                  else library_unreadable.empty_file(own_db))
+    if not unreadable:
+        return None
+    try:
+        if not collaboration_mod.has_non_owner_grants(
+                store, task_id=info.task_id, owner_user_id=owner["owner_user_id"]):
+            return None
+    except collaboration_mod.CollaborationStoreCorruptError:
+        raise
+    except collaboration_mod.OwnerUnavailableError:
+        return None
+    return library_unreadable.unreadable_http()
+
+
+def _saying_own_library_unreadable(step, info, store, owner, own_db, *, own: bool):
+    """跑 ``step``；它因为负责人自己的库文件读不出来而报 503 时，换成「文件坏了」那句。
+    ``own`` 是不是负责人本人在问；别人问的时候原样上报。"""
+    try:
+        return step()
+    except HTTPException as exc:
+        refusal = (_unreadable_owner_library(info, store, owner, own_db, exc)
+                   if own and exc.status_code == 503 else None)
+        if refusal is None:
+            raise
+        raise refusal from exc
+
+
 @app.get("/api/tasks/{task_id}/team-progress")
 def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     if not _server_mode():
@@ -4431,17 +4477,27 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     user_ids = {account["username"]: account["id"] for account in accounts}
     from custom_backend.team_progress import list_team_progress
     can_manage = owner["owner_user_id"] == user["user_id"]
+    own_db = info.dir / f"{tasks_mod.slugify_screener(user["username"])}.db"
     if can_manage:
+        # 负责人自己的库文件读不出来（空文件、坏文件）：照实说「文件坏了，恢复原来的库文件」，
+        # 不给一份看上去「这个人一条记录都没有」的进度，也不往坏文件里补表。空文件要赶在
+        # 下面各步之前认出来（它们会把它当成新库补齐表）。
+        unreadable_own = _unreadable_owner_library(info, store, owner, own_db)
+        if unreadable_own is not None:
+            raise unreadable_own
         # 包 A（方案 A）：属主首次团队读触发的自动准备（幂等、无写窗无任务
         # 锁——读路径天然锁外；失败如实 typed 503）。非属主读保持纯读。
-        _ensure_owner_team_storage(info, user)
+        _saying_own_library_unreadable(
+            lambda: _ensure_owner_team_storage(info, user),
+            info, store, owner, own_db, own=True)
     # 冻结裁定（问题①）：只读仲裁会话汇总随行输出（member.arbitration.*；
     # 缺会话/缺映射 = 两阶段零值；绝不带队列条目/votes/筛选员姓名）。
     # IRL-1 T1-F/D1-72：team-progress 与单人 /progress 同口径——属主库归档
     # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
     # 视角与属主视角都按属主库归档键排除，口径一致）。
     from coscreen import review_corrections as _corrections
-    team = _task_is_team(info)
+    team = _saying_own_library_unreadable(
+        lambda: _task_is_team(info), info, store, owner, own_db, own=can_manage)
     # 团队任务：成员三段读数与工作队列、/progress 同一资格口径（全队工作域一次
     # 读取，各成员按工作角色与本人决定计数；成员加入前已封存的报告同样计入）。
     # 按键通道不可用时 queue_domains 为 None，沿用按成员库计数的既有读数。
@@ -4454,7 +4510,7 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
                                      owner_db=_coding_owner_db(info),
                                      collaboration_store=store,
                                      arbitration_user_ids=user_ids, arbitration_in_workflow=team,
-                                     queue_domains=_queue_domains)
+                                     queue_domains=_queue_domains, answer_unreadable=team)
     except (_corrections.ArchiveUnavailable,
             collaboration_mod.OwnerUnavailableError) as exc:
         raise HTTPException(503, {"error_code": "storage_unavailable",
@@ -5073,6 +5129,12 @@ def list_articles(
         owner = collaboration_mod.get_owner(_collaboration_store(info), task_id=info.task_id)
         if owner is not None and owner["owner_user_id"] != user["user_id"]:
             owner_db = info.dir / f"{tasks_mod.slugify_screener(owner['owner_username'])}.db"
+            own_db = info.dir / f"{tasks_mod.slugify_screener(user['username'])}.db"
+            # 这位成员自己的库文件是空的：下面的同步会把它当成新库补齐表，看上去就像这个任务
+            # 一篇文献都没有。先认出来，照实说「文件坏了，恢复原来的库文件」。
+            unreadable_own = library_unreadable.empty_file_refusal(own_db)
+            if unreadable_own is not None:
+                raise unreadable_own
             if owner_db.is_file():
                 from custom_backend.shared_corpus import (ReservedScreenerCollisionError,
                                                           sync_shared_articles)
@@ -5095,6 +5157,13 @@ def list_articles(
                               "message_key": "coding.collaboration_reserved_name", "params": {},
                               "details": "Username collides with the reserved collaboration database filename",
                               "message": COLLABORATION_RESERVED_NAME_MESSAGE})
+                except HTTPException as exc:
+                    # 同步没做成是因为这位成员自己的库文件读不出来：说「文件坏了，恢复原来的
+                    # 库文件」，不说「目录同步暂不可用，稍后重试」。别的原因照旧往上走。
+                    unreadable_own = library_unreadable.own_library_refusal(own_db)
+                    if unreadable_own is None or exc.status_code != 503:
+                        raise
+                    raise unreadable_own from exc
     db = _screener_db(info, screener or user["username"])
     articles = db_mod.list_articles(db, include_duplicates=include_duplicates)
     # IRL-1 B2/D1-32/F-E：撤回最后来源并选择归档的报告移出活动视图（历史读取

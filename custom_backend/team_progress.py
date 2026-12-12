@@ -11,9 +11,22 @@ from pathlib import Path
 from typing import Iterable
 
 from coscreen import config, db as catalogue, runtime_switches, task_collaboration, tasks
+from custom_backend import library_unreadable
 from custom_backend.fulltext_retrieval import not_retrieved_keys, not_retrieved_keys_on
 
 logger = logging.getLogger(__name__)
+
+
+def _complete_coding_keys(actor_db: Path, owner_db: Path, queue: list[str]) -> set[str]:
+    """``coding_evidence.complete_keys`` 会打开两间库（这个人的和属主的）。它读不出来时
+    在异常上记一笔：团队进度据此分清是这个人的库坏了，还是属主库的那部分坏了。"""
+    from coscreen.coding_evidence import complete_keys
+
+    try:
+        return complete_keys(actor_db, owner_db, queue)
+    except sqlite3.DatabaseError as exc:
+        exc.reads_two_libraries = True  # type: ignore[attr-defined]
+        raise
 
 
 def _safe_task_dir(task_id: str, data_dir: str | Path) -> Path:
@@ -206,8 +219,7 @@ def _coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: Path, *
                       if has_values else None)
         return {"completed": 0, "total": total, "updated_at": updated_at}
 
-    from coscreen.coding_evidence import complete_keys
-    completed = len(complete_keys(actor_db, owner_db, queue))
+    completed = len(_complete_coding_keys(actor_db, owner_db, queue))
     updated_at = conn.execute("SELECT MAX(updated_at) FROM coding_values").fetchone()[0]
     return {"completed": completed, "total": total, "updated_at": updated_at}
 
@@ -613,8 +625,6 @@ def _queue_coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: P
                            queue: list[str]) -> dict[str, object]:
     """队列给定时的编码进度，与 ``coding.coding_progress(queue=...)`` 同四键；
     维度与已填值经调用方的只读连接读取（成员库读路径不取写锁）。"""
-    from coscreen.coding_evidence import complete_keys
-
     dimensions = ([int(row[0]) for row in conn.execute("SELECT id FROM coding_dimensions")]
                   if _has_table(conn, "coding_dimensions") else [])
     filled: dict[int, set[str]] = {}
@@ -625,7 +635,7 @@ def _queue_coding_progress(conn: sqlite3.Connection, actor_db: Path, owner_db: P
                 "WHERE TRIM(COALESCE(value, '')) <> ''"):
             if str(key) in wanted:
                 filled.setdefault(int(dim_id), set()).add(str(key))
-        coded = len(complete_keys(actor_db, owner_db, list(queue)))
+        coded = len(_complete_coding_keys(actor_db, owner_db, queue))
     else:
         coded = 0
     return {"total": len(queue), "coded": coded, "remaining": len(queue) - coded,
@@ -735,12 +745,23 @@ def list_team_progress(
     arbitration_user_ids: dict[str, str | int] | None = None,
     queue_domains: dict[str, dict] | None = None,
     arbitration_in_workflow: bool = False,
+    answer_unreadable: bool = False,
 ) -> list[dict[str, object]]:
     """List counts and timestamps for caller-authorized task users.
 
     The caller must resolve these usernames from authenticated task membership.
     Missing participant databases are reported as zero progress and are never
     created.
+
+    With switch ``UNREADABLE_LIBRARIES_ANSWERED`` on and ``answer_unreadable``
+    given (the caller says this is a team task), a participant whose library
+    file exists but cannot be read (not a database, damaged, tables missing, an
+    empty file) gets that same zero-progress row instead of failing the whole
+    answer, and rows for missing or unreadable files carry
+    ``"library_state": "file_missing" | "file_unreadable"``. Readable
+    participants are counted as before. Locked or unrecognised read errors still
+    propagate. Without it, or with the switch off, no row has a
+    ``library_state`` key.
 
     ``queue_domains``（团队任务）：:func:`queue_stage_domains` 给出的全队工作
     域。给定且 ``arbitration_user_ids``（username -> user id）可用时，各行的
@@ -822,6 +843,9 @@ def list_team_progress(
                 for username, user_id in arbitration_user_ids.items()}
         except (task_collaboration.OwnerUnavailableError, sqlite3.Error, OSError) as exc:
             logger.warning("team work roles unavailable for task %s: %s", task_id, exc)
+    # 开关 ``UNREADABLE_LIBRARIES_ANSWERED``：团队任务里库文件读不出来的成员也照常回答
+    # （零进度 + 标记）。个人任务不带这个标记，和原来一样。
+    answered = answer_unreadable and library_unreadable.switched_on()
     result: list[dict[str, object]] = []
     for username in _participant_names(authorized_usernames):
         member_arbitration = None
@@ -844,19 +868,22 @@ def list_team_progress(
                     stage.setdefault("not_in_effect", 0)
         slug = tasks.slugify_screener(username)
         path = task_dir / f"{slug}.db"
+        zero = {
+            "username": username,
+            "stage1": {"completed": 0, "total": 0, "updated_at": None},
+            "stage2": {"completed": 0, "total": 0, "updated_at": None},
+            "coding": {"completed": 0, "total": 0, "updated_at": None},
+        }
+        if member_arbitration is not None:
+            zero["arbitration"] = member_arbitration
         try:
             resolved = path.resolve(strict=True)
             resolved.relative_to(task_dir)
         except FileNotFoundError:
-            row = {
-                "username": username,
-                "stage1": {"completed": 0, "total": 0, "updated_at": None},
-                "stage2": {"completed": 0, "total": 0, "updated_at": None},
-                "coding": {"completed": 0, "total": 0, "updated_at": None},
-            }
-            if member_arbitration is not None:
-                row["arbitration"] = member_arbitration
-            result.append(row)
+            # 文件不在了：零进度，和以前一样；开关打开时多一个标记。
+            if answered:
+                zero["library_state"] = library_unreadable.FILE_MISSING
+            result.append(zero)
             continue
         except (OSError, RuntimeError, ValueError) as exc:
             raise ValueError("participant database path is unavailable") from exc
@@ -864,29 +891,46 @@ def list_team_progress(
             raise ValueError("participant database path is unavailable")
         if resolved.parent != task_dir or resolved.name != path.name:
             raise ValueError("participant database path is unavailable")
-        with closing(_readonly_connection(resolved)) as conn:
-            if username in queue_roles:
-                counts = queue_scoped_counts(conn, resolved, owner_db or resolved,
-                                             queue_domains,
-                                             screener=queue_roles[username][0],
-                                             coder=queue_roles[username][1])
-                stages = {row_stage: {"completed": counts[stage]["completed"],
-                                      "total": counts[stage]["total"],
-                                      "updated_at": counts[stage]["updated_at"]}
-                          for row_stage, stage in (("stage1", "screen"),
-                                                   ("stage2", "fulltext"),
-                                                   ("coding", "coding"))}
-            else:
-                stages = {
-                    "stage1": _screen_progress(conn, "decisions",
-                                               exclude_keys=archived_keys),
-                    "stage2": _screen_progress(conn, "stage2_decisions",
-                                               exclude_keys=archived_keys | not_retrieved),
-                    "coding": _coding_progress(conn, resolved, owner_db or resolved,
-                                               exclude_keys=archived_keys),
-                }
-            row = {"username": username, **stages}
-            if member_arbitration is not None:
-                row["arbitration"] = member_arbitration
-            result.append(row)
+        # 文件在、读不出来（不是数据库、损坏、缺表、空文件）：同样零进度并标记，
+        # 不拖垮整个回答。只认「文件本身坏了」；被占用和认不出的照旧往上抛。
+        unreadable = False
+        try:
+            with closing(_readonly_connection(resolved)) as conn:
+                unreadable = answered and library_unreadable.unreadable_on(conn)
+                if not unreadable:
+                    if username in queue_roles:
+                        counts = queue_scoped_counts(conn, resolved, owner_db or resolved,
+                                                     queue_domains,
+                                                     screener=queue_roles[username][0],
+                                                     coder=queue_roles[username][1])
+                        stages = {row_stage: {"completed": counts[stage]["completed"],
+                                              "total": counts[stage]["total"],
+                                              "updated_at": counts[stage]["updated_at"]}
+                                  for row_stage, stage in (("stage1", "screen"),
+                                                           ("stage2", "fulltext"),
+                                                           ("coding", "coding"))}
+                    else:
+                        stages = {
+                            "stage1": _screen_progress(conn, "decisions",
+                                                       exclude_keys=archived_keys),
+                            "stage2": _screen_progress(conn, "stage2_decisions",
+                                                       exclude_keys=archived_keys | not_retrieved),
+                            "coding": _coding_progress(conn, resolved, owner_db or resolved,
+                                                       exclude_keys=archived_keys),
+                        }
+        except sqlite3.DatabaseError as exc:
+            # 编码那一处会同时读这个人的库和属主库：先看这个人的文件是不是真的读不出来。
+            unreadable = answered and library_unreadable.damaged(exc) and (
+                not getattr(exc, "reads_two_libraries", False)
+                or library_unreadable.unreadable_file(resolved))
+            if not unreadable:
+                raise
+        if unreadable:
+            zero["library_state"] = library_unreadable.FILE_UNREADABLE
+            result.append(zero)
+            continue
+        row = {"username": username, **stages}
+        if member_arbitration is not None:
+            row["arbitration"] = member_arbitration
+        result.append(row)
     return result
