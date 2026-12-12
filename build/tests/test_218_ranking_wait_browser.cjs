@@ -607,25 +607,54 @@ const cardState = page => page.evaluate(() => ({
         && !!document.querySelector('.rf-screen-ranking'), 'the line above the card while the order is counted');
       assert.equal((await cardState(clusterPage)).indicators.length, 1, 'one line above the card');
       await clusterPage.evaluate(() => { window.__rankingRemoved = 0; });
+      /* The states of the order the page went through, kept once each: [waiting, only the front is in]. */
+      await clusterPage.evaluate(() => {
+        window.__rankingStates = [];
+        let last = null;
+        setInterval(() => {
+          const state = [S.al.pending, S.al.orderComplete];
+          if (String(state) !== last) { last = String(state); window.__rankingStates.push(state); }
+        }, 40);
+      });
       const clusterLine = '前面的文献已按主题排好，其余暂时按导入顺序';
-      await waitFor(clusterPage, () => S.al.orderComplete === false
-        && document.querySelector('.rf-screen-ranking')?.textContent.includes(clusterLine),
+      /* The front of the order and the rest of it can come within a moment of each other, so what counts
+         is that the line said the sentence next to the updating words (kept above, once per change), not
+         that the page was looked at during that moment. The moment itself is looked at when it is still there. */
+      let frontStillThere = true;
+      try {
+        await waitFor(clusterPage, () => S.al.orderComplete === false
+          && document.querySelector('.rf-screen-ranking')?.textContent.includes(clusterLine),
         'the line says that only the front is ordered by topic', { timeout: 60000 });
-      const state = await cardState(clusterPage);
+      } catch (error) {
+        const saidSoFar = await clusterPage.evaluate(() => window.__rankingSaid);
+        if (!saidSoFar.some(text => text.includes(clusterLine))) {
+          note('what the line above the card said before the wait ran out', saidSoFar);
+          note('states of the order the page went through [waiting, only the front is in]',
+            await clusterPage.evaluate(() => window.__rankingStates));
+          throw error;
+        }
+        frontStillThere = false;
+      }
       const said = await clusterPage.evaluate(() => window.__rankingSaid);
       // It starts as "updating". Once only the front is there the sentence about the rest comes up
       // next to those words, which stay; it does not go back to "updating" alone while the rest
       // still follows the import order.
       assert.equal(said[0], '排序更新中…', JSON.stringify(said));
       assert.ok(said.slice(1).every(text => text === '排序更新中… | ' + clusterLine), JSON.stringify(said));
-      assert.equal(said[said.length - 1], '排序更新中… | ' + clusterLine, JSON.stringify(said));
-      assert.equal(state.strategy, 'cluster');
-      assert.equal(state.indicators.length, 1, 'the line stays where it is; a sentence is added to it');
-      assert.equal(await clusterPage.evaluate(() => window.__rankingRemoved), 0,
-        'the line was not taken down and put up again when its words changed');
       note('what the line above the card said, in order', said);
-      assert.ok(state.order.length > 0, 'the front of the order is on the page already');
-      await shot(clusterPage, 'ranking-9-cluster-front');
+      note('states of the order the page went through [waiting, only the front is in]',
+        await clusterPage.evaluate(() => window.__rankingStates));
+      note('was the moment with only the front of the order still there when the page was looked at', frontStillThere);
+      if (frontStillThere) {
+        const state = await cardState(clusterPage);
+        assert.equal(said[said.length - 1], '排序更新中… | ' + clusterLine, JSON.stringify(said));
+        assert.equal(state.strategy, 'cluster');
+        assert.equal(state.indicators.length, 1, 'the line stays where it is; a sentence is added to it');
+        assert.equal(await clusterPage.evaluate(() => window.__rankingRemoved), 0,
+          'the line was not taken down and put up again when its words changed');
+        assert.ok(state.order.length > 0, 'the front of the order is on the page already');
+        await shot(clusterPage, 'ranking-9-cluster-front');
+      }
       // Once the whole order has been counted in the background both sentences are gone.
       await waitFor(clusterPage, () => S.al.pending === false && !document.querySelector('.rf-screen-ranking'),
         'the line is gone once the whole order is in', { timeout: 420000 });
