@@ -46,22 +46,26 @@ CODERS = ("cwa", "cwb")
 ARBITRATORS = ("cwza", "cwzb")
 OUTSIDER = "cwout"
 
+# A page session makes every decided item of the stage effective at once (the
+# finish is refused while conflicts of that stage remain), so each sealing
+# arbitrator has a session of their own, and items that must be in effect by
+# different arbitrators live in different tasks.
 A1 = "CWA1"   # stage1 sealed EXCLUDE by za -> corrected to include, later back
 A2 = "CWA2"   # stage1 sealed INCLUDE by za, agreed at full text, has data
-D1 = "CWA3"   # stage1 sealed INCLUDE by zb, waiting at full text
-B1 = "CWB1"   # stage1 sealed by zb, stage2 sealed EXCLUDE by zb -> corrected
-C1 = "CWC1"   # a conflict nobody adjudicated
-C2 = "CWC2"   # decided by zb, never finished
-C3 = "CWC3"   # a conflict nobody touched
+D1 = "CWA3"   # stage1 sealed INCLUDE by za, waiting at full text
+B1 = "CWB1"   # stage1 sealed INCLUDE by za; stage2 sealed EXCLUDE by zb -> corrected
 T1 = "CWT1"   # one key per settled-rule tier
 T2 = "CWT2"
 T3 = "CWT3"
 X1 = "CWX8"   # sealed by za; a copy of the same record is put into a member library
 X2 = "CWX9"   # sealed by za; a different adjudicated record is put into a member library
-KEYS_PLAIN = (A1, A2, D1, B1, C1, C2, C3, T1, T2, T3, X1, X2)
+KEYS_PLAIN = (A1, A2, D1, B1, T1, T2, T3, X1, X2)
+C1 = "CWC1"   # a conflict nobody adjudicated
+C2 = "CWC2"   # decided by zb, never finished
+C3 = "CWC3"   # a conflict nobody touched
+KEYS_PENDING = (C1, C2, C3)
 W1 = "CWB1A"  # owner-is-arbitrator team: sealed by zb
 W2 = "CWB2A"  # owner-is-arbitrator team: sealed by the owner
-KEYS_OWNER = (W1, W2)
 
 _UPSERT_LIBRARY = (
     "INSERT INTO team_vote_revision_meta (singleton, format_version,"
@@ -239,12 +243,13 @@ class CorrectionWriteBase(unittest.TestCase):
         cls.keys[label] = list(keys)
 
     @classmethod
-    def _vote(cls, label, name, key, decision, *, stage="stage1", reason=""):
+    def _vote(cls, label, name, key, decision, *, stage="stage1", reason="",
+              notes=""):
         route = "decisions" if stage == "stage1" else "stage2/decisions"
         resp = cls.client.post(
             f"/api/tasks/{cls.task_id[label]}/{route}",
             json={"zotero_key": key, "decision": decision, "reason": reason,
-                  "notes": "", "tags": None},
+                  "notes": notes, "tags": None},
             headers=cls._auth(name))
         assert resp.status_code == 200, (name, key, stage, resp.text[:400])
 
@@ -264,25 +269,39 @@ class CorrectionWriteBase(unittest.TestCase):
         assert resp.status_code == 200, resp.text
 
     @classmethod
-    def _seal(cls, label, key, who, decision, reason, *, stage="stage1"):
-        """One adjudication made effective by the page's own session."""
+    def _seal_all(cls, label, who, decisions, *, stage="stage1"):
+        """Decisions made effective together by the page's own session.
+
+        ``decisions`` is ``[(key, decision, reason), ...]``: one session, every
+        item decided, then finished.  The finish is what writes the completion
+        records, so all the items of one sealing share the arbitrator.
+        """
         base = f"/api/tasks/{cls.task_id[label]}"
         opened = cls.client.get(f"{base}{SESSION}", params={"stage": stage},
                                 headers=cls._auth(who))
         assert opened.status_code == 200, opened.text[:400]
-        assert key in [item["zotero_key"] for item in opened.json()["items"]], (
-            stage, key, opened.text[:400])
-        decided = cls.client.post(
-            f"{base}{SESSION}/item",
-            json={"stage": stage, "zotero_key": key, "decision": decision,
-                  "reason": reason},
-            headers=cls._auth(who))
-        assert decided.status_code == 200, decided.text[:400]
+        listed = [item["zotero_key"] for item in opened.json()["items"]]
+        for key, _decision, _reason in decisions:
+            assert key in listed, (stage, key, opened.text[:400])
+        for key, decision, reason in decisions:
+            decided = cls.client.post(
+                f"{base}{SESSION}/item",
+                json={"stage": stage, "zotero_key": key, "decision": decision,
+                      "reason": reason},
+                headers=cls._auth(who))
+            assert decided.status_code == 200, decided.text[:400]
         finished = cls.client.post(
             f"{base}{SESSION}/finish", json={"stage": stage},
             headers=cls._auth(who))
-        assert finished.status_code == 200, finished.text[:400]
-        assert finished.json()["workflow"]["sealed"] == [key], finished.text[:600]
+        assert finished.status_code == 200, finished.text[:600]
+        sealed = finished.json()["workflow"]["sealed"]
+        assert sorted(sealed) == sorted(key for key, _d, _r in decisions), (
+            sealed, finished.text[:600])
+
+    @classmethod
+    def _seal(cls, label, key, who, decision, reason, *, stage="stage1"):
+        """One adjudication made effective by the page's own session."""
+        cls._seal_all(label, who, [(key, decision, reason)], stage=stage)
 
     # ------------------------------------------------------------------
     # actions and readers
@@ -465,16 +484,21 @@ class CorrectionWriteTests(CorrectionWriteBase):
         cls._build_team("plain", KEYS_PLAIN, owner_business="coder",
                         arbitrators=ARBITRATORS)
         for key in KEYS_PLAIN:   # a conflict on every article
-            cls._vote("plain", OWNER, key, "include")
+            # The owner's note keeps their package unlike the coder's who
+            # votes the same way: two identical packages are refused as one
+            # file counted twice.
+            cls._vote("plain", OWNER, key, "include", notes="screened twice")
             cls._vote("plain", "cwa", key, "include")
             cls._vote("plain", "cwb", key, "exclude", reason=f"SECRET-{key}")
         cls._modes("plain", "paused")
-        cls._seal("plain", A1, "cwza", "exclude", "WRONG-A1")
-        cls._seal("plain", A2, "cwza", "include", "RIGHT-AT-FIRST-A2")
-        cls._seal("plain", D1, "cwzb", "include", "KEEP-D1")
-        cls._seal("plain", B1, "cwzb", "include", "KEEP-B1")
-        cls._seal("plain", X1, "cwza", "exclude", "COPY-X1")
-        cls._seal("plain", X2, "cwza", "exclude", "OTHER-X2")
+        cls._seal_all("plain", "cwza", [
+            (A1, "exclude", "WRONG-A1"),
+            (A2, "include", "RIGHT-AT-FIRST-A2"),
+            (D1, "include", "KEEP-D1"),
+            (B1, "include", "KEEP-B1"),
+            (T1, "exclude", "TIER-T1"), (T2, "exclude", "TIER-T2"),
+            (T3, "exclude", "TIER-T3"),
+            (X1, "exclude", "COPY-X1"), (X2, "exclude", "OTHER-X2")])
         cls._modes("plain", "all")
         for name in (OWNER, *CODERS):   # agreed at the full-text stage
             cls._vote("plain", name, A2, "include", stage="stage2")
@@ -486,7 +510,14 @@ class CorrectionWriteTests(CorrectionWriteBase):
         cls._seal("plain", B1, "cwzb", "exclude", "WRONG-B1-FULLTEXT",
                   stage="stage2")
         # Decided on the page by zb, never finished: not in effect.
-        base = f"/api/tasks/{cls.task_id['plain']}"
+        cls._build_team("pending", KEYS_PENDING, owner_business="coder",
+                        arbitrators=ARBITRATORS)
+        for key in KEYS_PENDING:
+            cls._vote("pending", OWNER, key, "include", notes="screened twice")
+            cls._vote("pending", "cwa", key, "include")
+            cls._vote("pending", "cwb", key, "exclude", reason=f"SECRET-{key}")
+        cls._modes("pending", "paused")
+        base = f"/api/tasks/{cls.task_id['pending']}"
         opened = cls.client.get(f"{base}{SESSION}", params={"stage": "stage1"},
                                 headers=cls._auth("cwzb"))
         assert opened.status_code == 200, opened.text[:400]
@@ -496,14 +527,18 @@ class CorrectionWriteTests(CorrectionWriteBase):
                   "reason": "UNFINISHED-C2"},
             headers=cls._auth("cwzb"))
         assert decided.status_code == 200, decided.text[:400]
-        cls._build_team("owner", KEYS_OWNER, owner_business="reconciler",
+        # The owner as an arbitrator: one adjudication of another arbitrator's,
+        # one of the owner's own.
+        cls._build_team("owner", (W1,), owner_business="reconciler",
                         arbitrators=ARBITRATORS)
-        for key in KEYS_OWNER:
-            cls._vote("owner", "cwa", key, "include")
-            cls._vote("owner", "cwb", key, "exclude", reason=f"SECRET-{key}")
-        cls._modes("owner", "paused")
+        cls._build_team("owner2", (W2,), owner_business="reconciler",
+                        arbitrators=ARBITRATORS)
+        for label, key in (("owner", W1), ("owner2", W2)):
+            cls._vote(label, "cwa", key, "include")
+            cls._vote(label, "cwb", key, "exclude", reason=f"SECRET-{key}")
+            cls._modes(label, "paused")
         cls._seal("owner", W1, "cwzb", "include", "BY-ZB")
-        cls._seal("owner", W2, OWNER, "exclude", "BY-OWNER")
+        cls._seal("owner2", W2, OWNER, "exclude", "BY-OWNER")
 
     # ------------------------------------------------------------------
     def test_10_stage1_adjudication_is_corrected_and_takes_effect(self):
@@ -642,6 +677,8 @@ class CorrectionWriteTests(CorrectionWriteBase):
         self.assertNotIn((body["flow"]["fulltext"] or {}).get("status"),
                          ("final_include", "awaiting_members",
                           "awaiting_arbitration"), body["flow"])
+        self.assertEqual(body["flow"]["fulltext"],
+                         {"status": None, "blocked": "upstream_not_included"})
 
         # Later-stage data: one row less nowhere, nothing changed.
         after = self._snapshot(label)
@@ -670,19 +707,19 @@ class CorrectionWriteTests(CorrectionWriteBase):
         # An article still waiting at the full-text stage leaves that queue;
         # the vote a member already cast there stays.
         self.assertIn(D1, self._queue(label, "fulltext", "cwa"))
-        waiting = self._inventory(label, "stage1", D1, "cwzb").json()
+        waiting = self._inventory(label, "stage1", D1, "cwza").json()
         self.assertEqual(
             {row["table"]: row["total"] for row in waiting["downstream"]},
             {"stage2_decisions": 1, "fulltexts": 0, "highlights": 0,
              "coding_values": 0, "coding_notes": 0, "appraisal_records": 0,
              "review_reports": 0, "review_effects": 0, "review_rob": 0})
         before = self._libraries_of(self._snapshot(label))
-        body = self._correct(label, "stage1", D1, "cwzb", "exclude",
+        body = self._correct(label, "stage1", D1, "cwza", "exclude",
                              "重复记录，应排除", waiting["version"]).json()
         self.assertNotIn(D1, self._queue(label, "fulltext", "cwa"))
         self.assertEqual(body["flow"]["screen"]["status"], "final_exclude")
         self.assertEqual(self._libraries_of(self._snapshot(label)), before)
-        seen = self._inventory(label, "stage1", D1, "cwzb").json()
+        seen = self._inventory(label, "stage1", D1, "cwza").json()
         rows = {row["table"]: row for row in seen["downstream"]}
         self.assertEqual(rows["stage2_decisions"]["total"], 1)
         self.assertEqual(rows["stage2_decisions"]["before_correction"],
@@ -746,15 +783,15 @@ class CorrectionWriteTests(CorrectionWriteBase):
                         else "adjudication_correction_sealed_by_reconciler")
             self.assertEqual(detail["error_code"], expected, name)
         # The owner's own adjudication: the owner may, another arbitrator may not.
-        own = self._inventory(label, "stage1", W2, OWNER).json()
+        own = self._inventory("owner2", "stage1", W2, OWNER).json()
         self.assertTrue(own["can_correct"]["allowed"])
-        detail = self._correct(label, "stage1", W2, "cwza", "include", "x",
+        detail = self._correct("owner2", "stage1", W2, "cwza", "include", "x",
                                own["version"], expect=403).json()["detail"]
         self.assertEqual(detail["error_code"],
                          "adjudication_correction_sealed_by_reconciler")
         self.assertEqual(detail["params"], {"arbitrator": owner_name})
-        self._correct(label, "stage1", W2, OWNER, "include", "负责人自己更正自己生效的",
-                      own["version"])
+        self._correct("owner2", "stage1", W2, OWNER, "include",
+                      "负责人自己更正自己生效的", own["version"])
         # The one who made it effective corrects it.
         self._correct(label, "stage1", W1, "cwzb", "exclude", "本人更正",
                       seen["version"])
@@ -851,13 +888,12 @@ class CorrectionWriteTests(CorrectionWriteBase):
 
     # ------------------------------------------------------------------
     def test_15_only_adjudications_in_effect_are_corrected(self):
-        label = "plain"
-        version = self._inventory(label, "stage1", A1, "cwza").json()["version"]
-        before = self._snapshot(label)
+        label = "pending"
+        before = {name: self._snapshot(name) for name in ("plain", "pending")}
         for stage, key in (("stage1", C1), ("stage1", C2), ("stage2", C1),
                            ("stage1", "NOSUCH")):
             resp = self._correct(label, stage, key, "cwza", "exclude", "有理由",
-                                 version, expect=409)
+                                 "sha256:" + "9" * 64, expect=409)
             detail = resp.json()["detail"]
             self.assertEqual(
                 detail["error_code"],
@@ -868,7 +904,8 @@ class CorrectionWriteTests(CorrectionWriteBase):
                 self.assertNotIn(hidden, resp.text)
             for name in (OWNER, *CODERS, *ARBITRATORS):
                 self.assertNotIn(self.users[name]["username"], resp.text)
-        self.assertEqual(self._snapshot(label), before)
+        for name, snapshot in before.items():
+            self.assertEqual(self._snapshot(name), snapshot, name)
 
     # ------------------------------------------------------------------
     def test_16_a_correction_can_be_corrected_back(self):
@@ -880,7 +917,8 @@ class CorrectionWriteTests(CorrectionWriteBase):
         resp = self._correct(label, "stage1", A1, "cwza", "exclude",
                              "再核对原文，确认应当排除", seen["version"])
         # Judge before show: only this article is in the answer.
-        for hidden in ("SECRET-", "UNFINISHED-C2", C1, C2, C3, A2, B1, D1, X1, X2):
+        for hidden in ("SECRET-", "UNFINISHED-C2", A2, B1, D1, T1, T2, T3,
+                       X1, X2):
             self.assertNotIn(hidden, resp.text)
         second = resp.json()["correction"]
         self.assertEqual(second["from_decision"], "include")
@@ -942,7 +980,8 @@ class CorrectionWriteTests(CorrectionWriteBase):
             copy_of["seal_id"])
 
         for stage in ("stage2", "stage1"):
-            seen = self._inventory(label, stage, B1, "cwzb").json()
+            who = "cwzb" if stage == "stage2" else "cwza"   # who sealed it
+            seen = self._inventory(label, stage, B1, who).json()
             target = ("include" if seen["adjudication"]["decision"] == "exclude"
                       else "exclude")
             before = self._snapshot(label)
@@ -952,7 +991,7 @@ class CorrectionWriteTests(CorrectionWriteBase):
                     (facts, "correct_seal_on"),
                     (receipts, "append_receipt_on")):
                 with mock.patch.object(module, name, side_effect=refuse):
-                    resp = self._correct(label, stage, B1, "cwzb", target,
+                    resp = self._correct(label, stage, B1, who, target,
                                          "写不进去的那一次", seen["version"],
                                          expect=503)
                 self.assertNotIn("correction_id", resp.text)
@@ -961,7 +1000,7 @@ class CorrectionWriteTests(CorrectionWriteBase):
                              seen["adjudication"]["seal_id"])
             self.assertEqual(len(self._corrections(label)), count)
             # With nothing in the way the same request goes through.
-            body = self._correct(label, stage, B1, "cwzb", target,
+            body = self._correct(label, stage, B1, who, target,
                                  "写进去了的那一次", seen["version"]).json()
             self.assertEqual(body["correction"]["previous"]["seal_id"],
                              seen["adjudication"]["seal_id"])
@@ -972,14 +1011,16 @@ class CorrectionWriteTests(CorrectionWriteBase):
                     body["correction"]["in_effect"]["seal_id"])
 
         # The same request (same request id, same content) sent again is
-        # answered with the same record and writes nothing more.
+        # answered with the same record and writes nothing more.  The request
+        # id has to be a UUID, as for every write of the family.
         seen = self._inventory(label, "stage1", A2, "cwza").json()
+        replay = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5"
         first = self._correct(label, "stage1", A2, "cwza", "include", "重放检验",
-                              seen["version"], request_id="cw-replay-17").json()
+                              seen["version"], request_id=replay).json()
         self.assertFalse(first["idempotent"])
         before = self._snapshot(label)
         again = self._correct(label, "stage1", A2, "cwza", "include", "重放检验",
-                              seen["version"], request_id="cw-replay-17").json()
+                              seen["version"], request_id=replay).json()
         self.assertTrue(again["idempotent"])
         self.assertEqual(again["correction"]["correction_id"],
                          first["correction"]["correction_id"])
@@ -996,7 +1037,8 @@ class CorrectionWriteTests(CorrectionWriteBase):
                 json={"settled_rule": rule}, headers=self._auth(OWNER))
             self.assertEqual(resp.status_code, 200, resp.text[:400])
             self.assertEqual(resp.json()["settled_rule"], rule)
-            self._seal(label, key, "cwza", "exclude", f"TIER-{rule}")
+            # An adjudication made effective under the default rule is
+            # corrected under this rule.
             old = self._seal_record(label, "stage1", key)
             self.assertEqual(old["payload"]["final_decision"], "exclude")
             seen = self._inventory(label, "stage1", key, "cwza").json()
