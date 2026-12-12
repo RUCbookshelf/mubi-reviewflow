@@ -776,6 +776,10 @@ class DecisionBatchTests(unittest.TestCase):
         self.assertEqual(single_missing.status_code, 400, single_missing.text)
         self.assertEqual((missing.status_code, missing.text),
                          (single_missing.status_code, single_missing.text), missing.text)
+        stage2_missing = task.call(who, "POST", f"/api/tasks/{missing_id}/stage2/decisions/batch",
+                                   json_body={"items": [odd]})
+        self.assertEqual((stage2_missing.status_code, stage2_missing.text),
+                         (single_missing.status_code, single_missing.text), stage2_missing.text)
         # 团队任务里的仲裁员，负责人把他的筛选参与关掉了：是任务的人，但没有资格筛选。
         reconciler = task.members[1]
         chosen = task.call(task.owner, "PUT", base + f"/collaboration/business-role/{reconciler.user_id}",
