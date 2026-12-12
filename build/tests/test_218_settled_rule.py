@@ -733,7 +733,9 @@ class SettledRuleTests(records.SettledRecordsTests):
         # 复筛上三个人意见不一：初筛的「已定」要靠完成记录来认（三个人里有一个没投过初筛）
         self.assertEqual(self.vote(self.owner, task_id, key, "fulltext", "include").status_code, 200)
         self.assertEqual(self.vote(self.b, task_id, key, "fulltext", "exclude").status_code, 200)
-        self.assertEqual(self.vote(self.c, task_id, key, "fulltext", "include").status_code, 200)
+        # 同方向的第二位带上备注：不然这两份决策包一模一样，裁决页不打开。
+        self.assertEqual(self.vote_noted(self.c, task_id, key, "fulltext", "include",
+                                         "Third screener").status_code, 200)
         session = self.page_arbitration(task_id, self.owner, "stage2",
                                         {key: ("include", "")})
         self.assertEqual(session.json()["workflow"]["error"], None)

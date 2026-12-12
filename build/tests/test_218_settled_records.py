@@ -229,6 +229,16 @@ class SettledRecordsTests(unittest.TestCase):
                                     "reason": "Not relevant" if decision == "exclude" else "",
                                     "expected_policy_version": policy})
 
+    def vote_noted(self, who, task_id, key, stage, decision, note):
+        """带一句备注的投票。两个人在同一秒里投出一模一样的票，裁决页会当成同一份决策包
+        传了两次、拒绝打开；要三个人意见不一的场景里，给同方向的第二位带上备注。"""
+        policy = self.queue(who, task_id, stage)["policy_version"]
+        route = "decisions" if stage == "screen" else "stage2/decisions"
+        return self.call(who, "POST", f"/api/tasks/{task_id}/{route}",
+                         json_body={"zotero_key": key, "decision": decision,
+                                    "reason": "", "notes": note,
+                                    "expected_policy_version": policy})
+
     def settle(self, task_id, keys, voters, stage="screen", decisions=None):
         """按顺序每人对每条文献投票；排在最后的人投最后一票。"""
         decisions = decisions or {}
