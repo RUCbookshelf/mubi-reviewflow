@@ -189,6 +189,8 @@ class SnapshotPlannerTests(unittest.TestCase):
             row = rows.get((rater, item, self.keys[name]))
             self.assertIsNotNone(row, f"missing row {rater}/{item}/{name}")
             self.assertEqual(row["value"], expected)
+            # 12 和 12.0 相等：整数写法存成整数还是小数，只能看存下来的类型。
+            self.assertIs(type(row["value"]), type(expected), f"stored kind of {name}")
 
     def test_02_source_is_exactly_two_fixed_keys(self):
         owner_rows = {str(row.get("field_id") or row["id"]): row
