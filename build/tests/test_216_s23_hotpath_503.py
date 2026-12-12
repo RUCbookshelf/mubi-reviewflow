@@ -97,12 +97,19 @@ class S23HotPath503Tests(unittest.TestCase):
                          self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
                          f"{label}: 词条不符 {resp.text[:400]}")
 
+    def _unreadable_detail(self):
+        """What a library file that is not a database answers in this run mode:
+        in server mode a reason code with a sentence of its own (2026-12-12),
+        in desktop mode the sentence that only says to try later."""
+        from custom_backend import library_unreadable
+        if not library_unreadable.member_answer_on():
+            return self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        return {"error_code": library_unreadable.LIBRARY_UNREADABLE_CODE,
+                "message": library_unreadable.SCREENER_LIBRARY_UNREADABLE_MESSAGE}
+
     def _assert_unreadable_503(self, resp, label=""):
-        """A library file that is not a database has a sentence of its own
-        (2026-12-12): the one that only says to try later is for a busy file."""
-        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNREADABLE_MESSAGE
         self.assertEqual(resp.status_code, 503, f"{label}: {resp.text[:400]}")
-        self.assertEqual(resp.json()["detail"], SCREENER_LIBRARY_UNREADABLE_MESSAGE,
+        self.assertEqual(resp.json()["detail"], self._unreadable_detail(),
                          f"{label}: 词条不符 {resp.text[:400]}")
 
     # ==================================================================
@@ -116,8 +123,7 @@ class S23HotPath503Tests(unittest.TestCase):
         with self.assertRaises(self.HTTPException) as caught:
             self.main_mod._screener_db(info, self.user["username"])
         self.assertEqual(caught.exception.status_code, 503)
-        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNREADABLE_MESSAGE
-        self.assertEqual(caught.exception.detail, SCREENER_LIBRARY_UNREADABLE_MESSAGE)
+        self.assertEqual(caught.exception.detail, self._unreadable_detail())
 
     def test_s3b_context_corrupt_owner_db_is_503_not_500(self):
         """首开热路径（真实 HTTP）：坏属主库 → 503 而非全局 500。"""
