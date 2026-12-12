@@ -366,7 +366,8 @@ function conflictRow(page, key) {
 
 /* Two copies of one decision file go through the upload of the merge page; wait for what the page
  * says about them (``part`` is a piece of the sentence in the language of the page) and take the
- * screen at once, while the toast that carries the sentence is still up. */
+ * screen once the toast that carries the sentence has finished appearing. The waiting for the
+ * toast is for the picture only: the checks go by the text of the page. */
 async function uploadIdentical(page, keys, part, name) {
   const csv = 'zotero_key,decision,exclusion_reason,notes,tags,screened_at\n'
     + keys.map(key => `${key},include,,note ${key},tag-a,${key}`).join('\n') + '\n';
@@ -381,6 +382,10 @@ async function uploadIdentical(page, keys, part, name) {
     const text = document.getElementById('mergeSaveStatus').textContent;
     return text.includes(wanted) ? text : false;
   }, 'the page reports the identical packages', { arg: part });
+  await waitFor(page, wanted => [...document.querySelectorAll('#toasts > *')]
+    .some(node => node.textContent.includes(wanted) && Number(getComputedStyle(node).opacity) > 0.9),
+  'the toast of the identical packages', { timeout: 5000, arg: part }).catch(() => {});
+  await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOTS, name + '.png') });
   console.log('shot', name);
   return { request, response, status };
