@@ -1718,6 +1718,24 @@
          'A solicitação herdada omite a comparação para registros específicos de resultado', 'Die Legacy-Anfrage lässt die Vergleichsgruppe für ergebnisspezifische Datensätze weg',
          'Застарели захтев изоставља поређење за записе конкретног резултата', '레거시 요청이 결과별 레코드의 비교를 생략합니다']},
 
+    /* 合并仲裁页：「两份决策包一模一样」的后端句子是带两位筛选员名字的拼接句
+       （coscreen/screening_arbitration.py:152），逐字对不上，按描述行登记。
+       占位符 {later} 是后导入的那一位，{earlier} 是先导入的那一位（后端 params.labels
+       的先后次序）；页面取词前把清单拆成这两个名字（index.html 的 RFServerMessage）。
+       开关关着时后端只发那句中文原话，照旧按句查、查不到就显示原话。 */
+    {keys: ['team.arbitration_packages_identical'], aliasOnly: true,
+     ev: 'coscreen/screening_arbitration.py:152',
+     s: ['{later} 与 {earlier} 的决策包内容相同；请检查是否重复导入',
+         '{later} and {earlier} submitted identical decision packages; check whether the same file was imported twice',
+         'Les paquets de décisions de {later} et de {earlier} sont identiques ; vérifiez que le même fichier n’a pas été importé deux fois',
+         'Пакеты решений {later} и {earlier} полностью совпадают; проверьте, не импортирован ли один и тот же файл дважды',
+         'Los paquetes de decisiones de {later} y de {earlier} son idénticos; compruebe si el mismo archivo se importó dos veces',
+         '{later} と {earlier} の判定パッケージの内容が同じです。同じファイルを二度取り込んでいないか確認してください',
+         'Os pacotes de decisões de {later} e de {earlier} são idênticos; verifique se o mesmo arquivo foi importado duas vezes',
+         'Die Entscheidungspakete von {later} und {earlier} sind identisch; prüfen Sie, ob dieselbe Datei zweimal importiert wurde',
+         'Пакети одлука које су {later} и {earlier} послали потпуно се подударају; проверите да није иста датотека увезена двапут',
+         '{later}과(와) {earlier}의 결정 패키지 내용이 같습니다. 같은 파일을 두 번 가져왔는지 확인하세요']},
+
   ];
 
   /* 第一类注册：按服务端原句（中文句按中文、英文句按英文槽）查，无别名。
