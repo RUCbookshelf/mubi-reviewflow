@@ -1202,8 +1202,11 @@ class CorrectSealStorageTests(unittest.TestCase):
 
     def test_21_it_refuses_what_is_not_a_correction_and_changes_nothing(self):
         storage = storage_tests
+        # The stored non-adjudicated record says "exclude", so that correcting it to
+        # "include" can only be refused because of its kind. Every guard below is named by
+        # its own sentence: taking one guard away shows, instead of being covered by the next.
         agreement = self.facts.append_seal_on(
-            self.conn, storage.make_payload(), origin="actor")
+            self.conn, storage.make_payload(final_decision="exclude"), origin="actor")
         adjudicated = self.facts.append_seal_on(
             self.conn,
             storage.make_payload(kind="adjudicated", item_key="K2",
@@ -1211,25 +1214,37 @@ class CorrectSealStorageTests(unittest.TestCase):
             origin="collab")
         cases = [
             ("an agreement record", agreement["seal_id"],
-             storage.make_payload(kind="adjudicated", final_decision="include")),
+             storage.make_payload(kind="adjudicated", final_decision="include"),
+             "only an adjudicated record can be corrected"),
             ("the same decision", adjudicated["seal_id"],
              storage.make_payload(kind="adjudicated", item_key="K2",
                                   final_decision="exclude",
-                                  sealed_at=storage.STAMP2)),
+                                  sealed_at=storage.STAMP2),
+             "a correction must change the decision"),
             ("an agreement as the new record", adjudicated["seal_id"],
              storage.make_payload(item_key="K2", final_decision="include",
-                                  sealed_at=storage.STAMP2)),
+                                  sealed_at=storage.STAMP2),
+             "origin 'collab' only accepts"),
+            # A record kind the collab origin does accept: only the kind guard refuses it.
+            ("a roster-change record as the new record", adjudicated["seal_id"],
+             storage.make_payload(kind="unanimous", trigger="roster_change",
+                                  item_key="K2", sealed_at=storage.STAMP2),
+             "a correction must be an adjudicated record"),
             ("another article", adjudicated["seal_id"],
              storage.make_payload(kind="adjudicated", item_key="K3",
-                                  final_decision="include")),
+                                  final_decision="include"),
+             "the new record must be for the same reference and stage"),
             ("no such record", "f" * 64,
              storage.make_payload(kind="adjudicated", item_key="K2",
-                                  final_decision="include")),
+                                  final_decision="include"),
+             "no terminal seal is stored under seal_id"),
         ]
-        for label, seal_id, payload in cases:
-            with self.assertRaises(self.facts.TerminalFactsPayloadInvalid, msg=label):
+        for label, seal_id, payload, sentence in cases:
+            with self.assertRaises(self.facts.TerminalFactsPayloadInvalid,
+                                   msg=label) as raised:
                 self.facts.correct_seal_on(self.conn, seal_id, payload,
                                            origin="collab")
+            self.assertIn(sentence, str(raised.exception), label)
         self.assertEqual(self._stored(), agreement)
         self.assertEqual(self.facts.read_seal_on(
             self.conn, task_instance_id="instance-1", stage="stage1",
