@@ -39,6 +39,19 @@ if (!SERVER || !TASK || !OWNER || !MEMBER || !PASSWORD) {
 fs.mkdirSync(ARTIFACTS, { recursive: true });
 
 const results = [];
+/* Requests the server refused for who the caller is, and what the page looked like when a step
+   failed: a step that fails before it reaches the arbitration page says nothing about the page. */
+const rejected = [];
+const stateOf = async page => {
+  try {
+    return await page.evaluate(() => ({
+      signedIn: !!S.user, user: S.user ? S.user.username : null, token: !!AUTH_TOKEN,
+      tasks: (S.tasks || []).length, task: S.task ? S.task.task_id : null, page: S.page,
+      hash: location.hash, onLoginPage: !document.querySelector('#appMain') || getComputedStyle(document.querySelector('#appMain')).display === 'none',
+      toasts: Array.from(document.querySelectorAll('#toasts > *')).map(node => node.textContent).filter(Boolean),
+    }));
+  } catch (error) { return { error: String(error && error.message || error) }; }
+};
 async function check(name, fn) {
   try {
     await fn();
@@ -65,11 +78,13 @@ async function http(route, { method = 'GET', token, body } = {}) {
 
 const waitFor = (page, label, fn, options = {}) => new Promise((resolve, reject) => {
   const deadline = Date.now() + (options.timeout || 15000);
+  let lastProblem = null;
   const step = async () => {
     let last = null;
-    try { last = await fn(); } catch (error) { last = 'evaluate: ' + error.message; }
+    // A step that cannot be read yet is "not there yet", not an answer.
+    try { last = await fn(); } catch (error) { last = null; lastProblem = 'evaluate: ' + error.message; }
     if (last) return resolve(last);
-    if (Date.now() > deadline) return reject(new Error(`timed out (${label})`));
+    if (Date.now() > deadline) return reject(new Error(`timed out (${label})${lastProblem ? '; last problem: ' + lastProblem : ''}`));
     setTimeout(step, 250);
   };
   step();
@@ -80,6 +95,11 @@ async function signIn(browser, username) {
   const page = await context.newPage();
   page.pageErrors = [];
   page.on('pageerror', error => page.pageErrors.push(error.message));
+  page.on('response', async response => {
+    if (![401, 403].includes(response.status())) return;
+    const body = await response.text().catch(() => '');
+    rejected.push(`${username}: ${response.request().method()} ${response.url()} -> ${response.status()} ${body.slice(0, 200)}`);
+  });
   const token = (await http('/api/auth/login', { method: 'POST', body: { username, password: PASSWORD } })).token;
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   await page.goto(SERVER + '/#workspace/home');
@@ -90,13 +110,18 @@ async function signIn(browser, username) {
 }
 
 async function openTask(page, where) {
-  await page.evaluate(async id => {
-    for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(task => task.task_id === id); attempt += 1) await loadTasks();
-    await pickTask(id, { silent: true });
-  }, TASK);
-  await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, TASK, { timeout: 25000 });
-  await page.evaluate(place => go(place), where);
-  await page.waitForTimeout(600);
+  try {
+    await page.evaluate(async id => {
+      for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(task => task.task_id === id); attempt += 1) await loadTasks();
+      await pickTask(id, { silent: true });
+    }, TASK);
+    await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, TASK, { timeout: 25000 });
+    await page.evaluate(place => go(place), where);
+    await page.waitForTimeout(600);
+  } catch (error) {
+    error.message += `\npage when opening the task failed: ${JSON.stringify(await stateOf(page))}`;
+    throw error;
+  }
 }
 
 async function chooseLanguage(page, code) {
@@ -193,7 +218,7 @@ async function chooseLanguage(page, code) {
   }
 
   const failed = results.filter(result => !result.ok);
-  console.log(JSON.stringify({ checks: results.length, failed: failed.length, results }, null, 1));
+  console.log(JSON.stringify({ checks: results.length, failed: failed.length, results, rejected }, null, 1));
   process.exit(failed.length ? 1 : 0);
 })().catch(error => {
   console.error('FATAL', error);
