@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from contextlib import contextmanager
@@ -363,9 +364,23 @@ class ArticleTagListRowsTests(unittest.TestCase):
         with self._mode("desktop"):
             task_id = self.new_task("queries", records=120)
             design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT"])
-            # 标记写在前、列表看在后：这一页有行、行上真的带出了标记，语句数才不是空转。
-            for key in ("SR001", "SR002", "SR003"):
-                self.put_marks(self.owner, task_id, key, add=[design["tags"][0]["tag_id"]])
+            # 大批导入是后台完成的：等文献进了任务再打标记（轮询，最多 60 秒）。
+            deadline = time.monotonic() + 60
+            marked = False
+            while time.monotonic() < deadline:
+                response = self.call(self.owner, "PUT",
+                                     f"/api/tasks/{task_id}/article-tags/marks/SR001",
+                                     json_body={"add": [design["tags"][0]["tag_id"]],
+                                                "remove": []})
+                if response.status_code == 200:
+                    marked = True
+                    break
+                time.sleep(0.3)
+            self.assertTrue(marked, "文献进了任务之后标记就能打上")
+            self.put_marks(self.owner, task_id, "SR002", add=[design["tags"][0]["tag_id"]])
+            self.put_marks(self.owner, task_id, "SR003", add=[design["tags"][0]["tag_id"]])
+            # 打标记写库会让记住的文献目录重同步：等列表恢复（最多 60 秒）。
+            self.wait_rows(self.owner, task_id, 120)
             first = self.filter_page(self.owner, task_id)
             self.assertTrue(first["items"], "列表里有行")
             self.assertTrue([item for item in first["items"] if item.get("tags")],
@@ -389,6 +404,16 @@ class ArticleTagListRowsTests(unittest.TestCase):
             self.assertEqual(small, large, "读标记的语句数不随行数增长")
             self.assertGreaterEqual(small, 1, "真的读到了标记（计数不能是空转）")
             self.assertLessEqual(small, 3, (small, large))
+
+    def wait_rows(self, who, task_id, expected, deadline_seconds=60):
+        """等记住的那份列表恢复到预期的条数（重同步窗口，最多等这么多秒）。"""
+        deadline = time.monotonic() + deadline_seconds
+        while time.monotonic() < deadline:
+            body = self.filter_page(self.owner, task_id)
+            if body.get("total_scope") == expected:
+                return body
+            time.sleep(0.3)
+        self.fail(f"列表 {deadline_seconds} 秒内没有恢复到 {expected} 行")
 
 
 if __name__ == "__main__":
