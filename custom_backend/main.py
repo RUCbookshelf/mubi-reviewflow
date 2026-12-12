@@ -10617,6 +10617,11 @@ def _coding_field(info: tasks_mod.TaskInfo, field_key: str) -> dict | None:
             if field is not None else None)
 
 
+def _coding_fields(info: tasks_mod.TaskInfo) -> list[dict]:
+    owner_db = _coding_owner_db(info)
+    return [] if owner_db is None else coding_mod.list_dimensions(owner_db)
+
+
 def _coding_value(info: tasks_mod.TaskInfo, field_key: str, value: object) -> dict | None:
     field = _coding_field(info, field_key)
     if field is None:
@@ -10986,7 +10991,8 @@ for module_name, register_name, dependencies in [
     ("ipd_extended_view", "register_ipd_extended_routes", (app, require_user, _task_or_404, _screener_db, _bad)),
     ("coding_consensus_api", "register_coding_consensus_routes",
      (app, require_user, _task_or_404, _collaboration_store, _coding_authorize,
-      _coding_target, _bad, _coding_value, _coding_field, _trace_context)),
+      _coding_target, _bad, _coding_value, _coding_field, _trace_context,
+      _team_account_username, _coding_fields)),
     ("rob_shared_api", "register_rob_shared_routes",
      (app, require_user, _task_or_404, _shared_rob_db, _coding_authorize,
       _rob_contract_error)),

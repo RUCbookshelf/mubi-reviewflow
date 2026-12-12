@@ -357,6 +357,25 @@ def _resolve_freeze_keys_on_collab(
     return tuple(dict.fromkeys(resolved))
 
 
+def _display_name(username_of: Callable[[int], str] | None, user_id: object) -> str:
+    """Account name for display, or the plain ID when no name can be had.
+
+    Coder, reconciler and freezer are stored as account IDs. The name is a
+    courtesy for the reader, so an account that no longer exists or an account
+    store that cannot be read must never fail the whole answer: the ID is shown
+    instead.
+    """
+    text = str(user_id)
+    if username_of is not None and text.isdecimal():
+        try:
+            name = str(username_of(int(text)) or "").strip()
+        except Exception:  # noqa: BLE001 —— a missing name is not a failed read
+            name = ""
+        if name:
+            return name
+    return text
+
+
 def register_coding_consensus_routes(
     app: Any,
     require_user: Callable[..., dict],
@@ -368,6 +387,8 @@ def register_coding_consensus_routes(
     validate_value: Callable[[Any, str, Any], dict | None] | None = None,
     get_field: Callable[[Any, str], dict | None] | None = None,
     trace_context_factory: Callable[..., Any] | None = None,
+    username_of: Callable[[int], str] | None = None,
+    list_fields: Callable[[Any], list[dict]] | None = None,
 ) -> None:
     """Register routes; `authorize_task` must return True or the request is denied.
 
@@ -375,6 +396,9 @@ def register_coding_consensus_routes(
     `consensus:read`, and `consensus:freeze`. `store_path` must return the
     shared task DB selected by the host. `validate_target` checks that the item
     and stable field key belong to the task. Actor IDs always come from `require_user`.
+    `username_of` resolves an account ID to the name shown beside its records,
+    and `list_fields` returns the task owner's coding field definitions; the
+    review and freeze-list reads use them, the write routes do not.
     """
 
     def context(
