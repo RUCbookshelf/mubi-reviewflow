@@ -47,6 +47,7 @@ SQL 全部是字面量加 ``?`` 绑定（一次读多条用 ``json_each`` 吃一
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -62,8 +63,9 @@ from fastapi import Body, Depends, HTTPException
 from coscreen import runtime_switches
 
 __all__ = ["article_tag_export_layout", "attach_article_tags_to_rows",
-           "prepare_article_tag_storage", "read_mark_tag_ids", "read_marks_of_screener",
-           "register_article_tag_routes"]
+           "attach_tags_from_remembered", "definitions_snapshot", "marks_digest",
+           "marks_snapshot", "prepare_article_tag_storage", "read_mark_tag_ids",
+           "read_marks_of_screener", "register_article_tag_routes", "tag_counts_block"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
 MAX_GROUPS = 20
@@ -184,6 +186,132 @@ def _definitions_on(conn: sqlite3.Connection) -> list[dict]:
             for row in conn.execute(
                 "SELECT group_id,name,selection,export_name,position,active "
                 "FROM article_tag_groups ORDER BY position,rowid")]
+
+
+def _fingerprint(value) -> str:
+    """一段定义内容本身的指纹：规范化 JSON 再取散列，内容和谁写的无关。"""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def definitions_snapshot(owner_db: str | Path) -> tuple[str | None, list[dict], list[tuple]]:
+    """任务此刻的标签定义，一次读出： ``(指纹, 全部定义, 在用组分面)``。
+
+    - 全部定义按任务里的顺序（:func:`_definitions_on` 的形状），停用的组、停用的
+      标签都在——列表行上的标签要用它们如实带停用状态；指纹取这份内容本身，
+      改名、排序、停用、恢复都会让它变。
+    - 在用组分面只留还在用的组（组自己没停用）和还在用的标签（标签自己没停用），
+      形状是 ``(组编号, 显示名, 单选多选, ((标签编号, 显示名), …))``，分面计数
+      和「未打标签」按它列。
+    - 开关关着、库文件不在、定义表还没建、或一个组都没建过：指纹是 ``None``、
+      两份都是空清单——调用方当这个任务没有标签这一段，不多读标记表。
+    """
+    if not runtime_switches.ARTICLE_TAGS:
+        return None, [], []
+    path = Path(owner_db)
+    if not path.is_file():
+        return None, [], []
+    from coscreen import review_workflow as store
+
+    with closing(store.connect(path, read_only=True)) as conn:
+        built = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                             "AND name IN ('article_tag_groups','article_tags')").fetchone()[0]
+        if built < 2:
+            return None, [], []
+        definitions = _definitions_on(conn)
+    if not definitions:
+        return None, [], []
+    facet_groups = [(group["group_id"], group["name"], group["selection"],
+                     tuple((tag["tag_id"], tag["name"])
+                           for tag in group["tags"] if tag["active"]))
+                    for group in definitions if group["active"]]
+    return _fingerprint(definitions), definitions, facet_groups
+
+
+def _marks_pairs(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """标记表的内容（文献键, 标签编号）清单；表还没建当作空表。"""
+    from coscreen import review_workflow as store
+
+    if not store.has_table(conn, "article_tag_marks"):
+        return []
+    return [(row[0], row[1]) for row in
+            conn.execute("SELECT zotero_key,tag_id FROM article_tag_marks")]
+
+
+def _marks_digest_of(pairs) -> str:
+    """标记内容本身的指纹：文献键加标签编号排好序拼起来再取散列。清单的先后、
+    谁改的库都不影响它；多一条、少一条、换一个标签它就变。"""
+    lines = [key + "\x1f" + tag_id for key, tag_id in sorted(pairs)]
+    return hashlib.sha256("\x1e".join(lines).encode("utf-8")).hexdigest()
+
+
+def marks_snapshot(db_path: str | Path | None = None,
+                   conn: sqlite3.Connection | None = None) -> tuple[str, dict[str, list[str]]]:
+    """一个人的整张标记表读一次： ``(指纹, {文献键: [标签编号, …]})``。
+
+    ``conn`` 给了就用调用方开好的只读连接，否则只读地开 ``db_path``（库文件
+    不在也是空映射）。指纹和 :func:`marks_digest` 完全同一个算法，表里有没有
+    标记、多了少了换了都如实跟着变。
+    """
+    if conn is None:
+        path = Path(db_path) if db_path is not None else None
+        if path is None or not path.is_file():
+            return _marks_digest_of(()), {}
+        from coscreen import review_workflow as store
+
+        with closing(store.connect(path, read_only=True)) as owned:
+            return _snapshot_on(owned)
+    return _snapshot_on(conn)
+
+
+def _snapshot_on(conn: sqlite3.Connection) -> tuple[str, dict[str, list[str]]]:
+    pairs = _marks_pairs(conn)
+    marks: dict[str, list[str]] = {}
+    for key, tag_id in pairs:
+        marks.setdefault(key, []).append(tag_id)
+    return _marks_digest_of(pairs), marks
+
+
+def marks_digest(db_path: str | Path) -> str:
+    """标记内容此刻的指纹（只要指纹、不要内容时用，比如算本人的决定版本）。"""
+    from coscreen import review_workflow as store
+
+    path = Path(db_path)
+    if not path.is_file():
+        return _marks_digest_of(())
+    with closing(store.connect(path, read_only=True)) as conn:
+        return _marks_digest_of(_marks_pairs(conn))
+
+
+def tag_counts_block(facet_groups, marks_by_key, keys) -> list[dict]:
+    """分面那一块里的标签计数：按组，数的是 ``keys`` 这批行、这套标记。
+
+    ``facet_groups`` 是 :func:`definitions_snapshot` 给的在用组分面，``marks_by_key``
+    是一个人自己的标记，``keys`` 是当前范围里全部行的文献键（和别的分面同一个
+    基数，跟筛选条件无关）。每组给出还在用的每个标签各有多少条（0 条也列），
+    和这个组里没打在用标签的行数（「未打标签」）；只算这套标记，别人的一个都
+    不进来。打在停用标签上的标记不进任何一栏（那一栏已经不列了）。
+
+    两条列表的做法（按版本记住的和每次从头算的）都用这一个函数数，保证一样。
+    """
+    block = []
+    for group_id, name, selection, tags in facet_groups:
+        tag_ids = frozenset(tag_id for tag_id, _tag_name in tags)
+        hits = dict.fromkeys((tag_id for tag_id, _tag_name in tags), 0)
+        untagged = 0
+        for key in keys:
+            marked = marks_by_key.get(key)
+            present = tag_ids.intersection(marked) if marked else ()
+            if present:
+                for tag_id in present:
+                    hits[tag_id] += 1
+            else:
+                untagged += 1
+        block.append({"group_id": group_id, "name": name, "selection": selection,
+                      "tags": [{"tag_id": tag_id, "name": tag_name, "count": hits[tag_id]}
+                               for tag_id, tag_name in tags],
+                      "untagged": untagged})
+    return block
 
 
 def register_article_tag_routes(
@@ -944,40 +1072,10 @@ def article_tag_export_layout(
             "summary": summary}
 
 
-def attach_article_tags_to_rows(
-    owner_db: str | Path, screener_db: str | Path, items: list,
-) -> None:
-    """给列表接口的这一页行贴上本人的标签（原地改 ``items``，行加 ``tags`` 键）。
-
-    只该由分页列表接口在返回之前、按这一页的行调；标签跟着人走，读的永远是
-    调用方本人的库（定义在属主的库）。每行的 ``tags`` 是本人给这篇文献打过的
-    标签，按组在任务里的顺序、组里按标签的顺序排；每项带标签编号、所在组的
-    编号、组的显示名和导出名、标签的显示名、标签的停用状态和组自己的停用状态
-    （后两样合起来才说得出「为什么徽章是灰的」，形状与裁决页「原筛选决定」
-    的一致，多一个导出名）。本人没打的行是空清单。
-
-    开关关着、或任务里一个标签组都没建过：一行都不加键，回答和没有这个功能
-    时逐字节相同。读的次数不随行数增长：定义一次读出，标记是外加最多一次
-    「表在不在」的探测加一次批量读（一条 SQL 吃一个 JSON 参数）。只读：不建
-    库、不建表。
-    """
-    if not runtime_switches.ARTICLE_TAGS or not items:
-        return
-    from coscreen import review_workflow as store
-
-    if not Path(owner_db).is_file():
-        return
-    with closing(store.connect(Path(owner_db), read_only=True)) as conn:
-        groups = _definitions_on(conn)
-    if not groups:
-        return
-    keys: list[str] = []
-    for item in items:
-        key = item.get("key") if isinstance(item, dict) else None
-        if isinstance(key, str) and key and key not in keys:
-            keys.append(key)
-    marks = read_mark_tag_ids(screener_db, keys) if keys else {}
-    ordered = [(group, tag) for group in groups for tag in group["tags"]]
+def _apply_tags(definitions: list[dict], marks: dict[str, list[str]], items: list) -> None:
+    """按定义的顺序把一个人的标记贴到行上（``attach_article_tags_to_rows`` 和
+    记住列表的贴法共用这一段，保证两种做法行上的形状一模一样）。"""
+    ordered = [(group, tag) for group in definitions for tag in group["tags"]]
     order_of = {tag["tag_id"]: index for index, (_group, tag) in enumerate(ordered)}
     present = {key: set(tag_ids) for key, tag_ids in marks.items()}
     for item in items:
@@ -991,6 +1089,62 @@ def attach_article_tags_to_rows(
                          "name": tag["name"], "active": tag["active"],
                          "group_active": group["active"]}
                         for group, tag in (ordered[order_of[tag_id]] for tag_id in ids)]
+
+
+def attach_tags_from_remembered(
+    definitions: list[dict] | None, marks: dict[str, list[str]] | None, items: list,
+) -> None:
+    """用调用方带来的定义和标记给行贴上本人的标签（记住的列表用）。
+
+    列表按版本记住时，定义和标记已经随那份列表一起读过了，行上贴标签不再读库；
+    定义和标记给不出来（没建过标签组）就一行都不加键。形状和
+    :func:`attach_article_tags_to_rows` 完全相同。
+    """
+    if not runtime_switches.ARTICLE_TAGS or not items:
+        return
+    if not definitions or marks is None:
+        return
+    _apply_tags(definitions, marks, items)
+
+
+def attach_article_tags_to_rows(
+    owner_db: str | Path, screener_db: str | Path, items: list,
+    definitions: list[dict] | None = None, marks_by_key: dict[str, list[str]] | None = None,
+) -> None:
+    """给列表接口的这一页行贴上本人的标签（原地改 ``items``，行加 ``tags`` 键）。
+
+    只该由分页列表接口在返回之前、按这一页的行调；标签跟着人走，读的永远是
+    调用方本人的库（定义在属主的库）。每行的 ``tags`` 是本人给这篇文献打过的
+    标签，按组在任务里的顺序、组里按标签的顺序排；每项带标签编号、所在组的
+    编号、组的显示名和导出名、标签的显示名、标签的停用状态和组自己的停用状态
+    （后两样合起来才说得出「为什么徽章是灰的」，形状与裁决页「原筛选决定」
+    的一致，多一个导出名）。本人没打的行是空清单。
+
+    ``definitions`` 和 ``marks_by_key`` 是调用方已经读好的定义和标记（比如同一
+    个请求里分面计数已经用过它们）：给了就不再读库。开关关着、或任务里一个
+    标签组都没建过：一行都不加键，回答和没有这个功能时逐字节相同。读的次数
+    不随行数增长：定义一次读出，标记是外加最多一次「表在不在」的探测加一次
+    批量读（一条 SQL 吃一个 JSON 参数）。只读：不建库、不建表。
+    """
+    if not runtime_switches.ARTICLE_TAGS or not items:
+        return
+    from coscreen import review_workflow as store
+
+    if definitions is None:
+        if not Path(owner_db).is_file():
+            return
+        with closing(store.connect(Path(owner_db), read_only=True)) as conn:
+            definitions = _definitions_on(conn)
+    if not definitions:
+        return
+    if marks_by_key is None:
+        keys: list[str] = []
+        for item in items:
+            key = item.get("key") if isinstance(item, dict) else None
+            if isinstance(key, str) and key and key not in keys:
+                keys.append(key)
+        marks_by_key = read_mark_tag_ids(screener_db, keys) if keys else {}
+    _apply_tags(definitions, marks_by_key, items)
 
 
 def read_marks_of_screener(

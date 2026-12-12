@@ -298,6 +298,18 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                         rows.append(item)
                     if projection_hook is not None:
                         return projection_hook(ctx, scope, rows, state)
+                    # 这一条是分页的文献列表：标签这一段在分页之前一次读出（定义在
+                    # 属主的库、标记在本人的库），分面里的标签计数和行上的标签共用。
+                    # 没建过标签组、开关关着、或全文工作清单：什么都不加。
+                    tag_view = None
+                    if not worklist:
+                        from custom_backend import article_tags_api
+                        defs_stamp, definitions, facet_groups = (
+                            article_tags_api.definitions_snapshot(ctx.owner_db))
+                        if defs_stamp is not None:
+                            _marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
+                                conn=actor, db_path=None if actor is not None else ctx.actor_db)
+                            tag_view = (definitions, facet_groups, marks_by_key)
                     result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                         policy_version=state['version'], positive=positive, negative=negative, filters=filters,
                         page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query,
@@ -305,11 +317,19 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                     result['order_basis'] = ('client_rank_then_queue' if ranked_keys else
                                              'persisted_random_then_import' if order == 'random' else 'import')
                     if not worklist:
-                        # 这一条是分页的文献列表：返回之前把本人的标签贴到这一页的行上
-                        # （开关关着、或任务里一个标签组都没建过时一行都不加键）。
-                        from custom_backend.article_tags_api import attach_article_tags_to_rows
-
-                        attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, result['items'])
+                        if tag_view is not None:
+                            definitions, facet_groups, marks_by_key = tag_view
+                            block = article_tags_api.tag_counts_block(facet_groups, marks_by_key, keys)
+                            if block:
+                                result['tag_facets'] = block
+                            article_tags_api.attach_article_tags_to_rows(
+                                ctx.owner_db, ctx.actor_db, result['items'],
+                                definitions=definitions, marks_by_key=marks_by_key)
+                        else:
+                            # 没建过标签组：行上的贴法照旧，这里先告诉它不用读定义了
+                            #（它本来也会空手而回）。
+                            article_tags_api.attach_article_tags_to_rows(
+                                ctx.owner_db, ctx.actor_db, result['items'], definitions=[])
                     if worklist:
                         from collections import Counter
                         retrieval = Counter(item['retrieval_state'] or 'unrecorded' for item in rows)

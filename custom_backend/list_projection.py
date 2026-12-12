@@ -28,6 +28,11 @@
 别的进程、直接用 sqlite3），只要内容变了指纹就变。花的时间和已决定的条数有关，和文献
 总数无关；决定表是空的就几乎不花时间。
 
+**文献标签**（``custom_backend.article_tags_api``）跟着同一个道理走：任务里建过标签组
+时，标签定义（属主的库）和本人标记的内容（本人的库）也算进本人的版本，打上或去掉
+标签之后下一次请求自然换掉记住的那份；行的标签和分面里标签的计数随那份列表一起
+记住。没建过标签组的任务这段什么都不做：标记表一次不读，回答也不多东西。
+
 游标签不再把全部行拼进去算摘要，改成「版本签名」：范围、版本、这次的筛选条件、每页
 条数、排序名单。数据变了签名就对不上，照旧回 409；旧格式的游标签也对不上。
 
@@ -114,9 +119,10 @@ class _Catalogue:
 class _Projection:
     """一份列表：范围内的全部行（排好序）、分面的计数、按筛选值建的反查，和各条筛选条件的结果。"""
 
-    __slots__ = ("rows", "keys", "search", "index", "options", "views", "policy", "token", "expires")
+    __slots__ = ("rows", "keys", "search", "index", "options", "views", "policy", "token",
+                 "expires", "tag_block", "marks", "definitions")
 
-    def __init__(self, rows, search, index, options) -> None:
+    def __init__(self, rows, search, index, options, tag_block=(), marks=None, definitions=()) -> None:
         self.rows = rows              # tuple[dict, ...]
         self.keys = frozenset(row['key'] for row in rows)
         self.search = search          # tuple[tuple[str, ...], ...]，和 rows 对齐
@@ -126,6 +132,9 @@ class _Projection:
         self.policy = 0               # 它是按哪一版阶段设置算的
         self.token = ''               # 游标签里带的版本签名
         self.expires = float('inf')   # 到这个时刻重算；记住时才定
+        self.tag_block = tag_block    # 分面里标签的计数（任务里没建组时是 ()）
+        self.marks = marks            # 本人的标记 {文献键: [标签编号, ...]}；没建组时是 None
+        self.definitions = definitions   # 全部标签定义；贴行上的标签用（没建组时是 ()）
 
 
 def _library_key(path) -> str:
@@ -192,12 +201,17 @@ def _catalogue(owner: sqlite3.Connection, owner_db: Path, keys, stamp):
     return {**records, **added}, {**search, **added_search}
 
 
-def _actor_stamp(ctx, task_id: str, user: dict, stage: str, source_id, order: str) -> tuple:
+def _actor_stamp(ctx, task_id: str, user: dict, stage: str, source_id, order: str,
+                 tag_state=None) -> tuple:
     """本人的决定版本：本人文献库里列表要看的那几列此刻的指纹。
 
     两张决定表各一段（文献键、结论、排除理由、更新时间），暂时跳过的顺序一段，随机排序
     时这个范围的随机顺序一段。表还没建、库文件还没有各记成一句话。读不出来时抛出原来
     那种数据库错误，调用方照原来的做法走。
+
+    ``tag_state`` 是标签这一段的两个指纹（定义、本人标记的内容），调用方在别的连接上
+    刚读出来的；任务里建过标签组时接在后面——标记进了本人的版本，打上或去掉标签之后
+    下一次请求自然换掉记住的那份。没建组时是 ``None``，指纹和改动之前完全一样。
     """
     db = ctx.actor_db
     if not db.is_file():
@@ -224,15 +238,23 @@ def _actor_stamp(ctx, task_id: str, user: dict, stage: str, source_id, order: st
                 parts.append(_digest(lines or ''))
             else:
                 parts.append('not built')
+        if tag_state is not None:
+            parts.extend(tag_state)
         return tuple(parts)
 
 
-def _stamps(runtime, ctx, task_id: str, user: dict, stage: str, source_id, order: str):
-    """这一刻的几个版本：(文献目录的版本, 本人的决定版本)。文献目录的版本靠不住时是 None。"""
+def _stamps(runtime, ctx, task_id: str, user: dict, stage: str, source_id, order: str,
+            tag_state_fn=None):
+    """这一刻的几个版本：(文献目录的版本, 本人的决定版本)。文献目录的版本靠不住时是 None。
+
+    ``tag_state_fn`` 是标签这一段指纹的取法（``_tag_parts`` 的返回值第一个）：
+    目录的版本核对过了以后才调——目录靠不住时连标记表都不用碰。
+    """
     owner = article_catalog._stamp(ctx.owner_db)
     if owner is None:
         return None
-    return owner, _actor_stamp(ctx, task_id, user, stage, source_id, order)
+    tag_state = tag_state_fn() if tag_state_fn is not None else None
+    return owner, _actor_stamp(ctx, task_id, user, stage, source_id, order, tag_state)
 
 
 def _plain(value):
@@ -330,9 +352,10 @@ def _index(rows, search_of) -> tuple[dict, dict, tuple]:
     return index, counts, tuple(search)
 
 
-def _projection(rows, search_of) -> _Projection:
+def _projection(rows, search_of, tag_block=(), marks=None, definitions=()) -> _Projection:
     index, options, search = _index(rows, search_of)
-    return _Projection(tuple(rows), search, index, options)
+    return _Projection(tuple(rows), search, index, options,
+                       tag_block=tag_block, marks=marks, definitions=definitions)
 
 
 def _empty_projection() -> _Projection:
@@ -511,13 +534,17 @@ def _page(found: _Projection, query: dict, scope_identity, policy_version: int) 
                          'truncated': len(options) > _FACET_LIMIT}
     page = matched[offset:offset + page_size]
     next_offset = offset + len(page)
-    return {'items': [{k: v for k, v in row.items() if k in _OUTPUT_FIELDS} for row in page],
+    page = {'items': [{k: v for k, v in row.items() if k in _OUTPUT_FIELDS} for row in page],
             'total_scope': len(found.rows), 'total_matched': len(matched),
             'facets': facets, 'facet_basis': 'scope', 'facet_limit': _FACET_LIMIT,
             'facet_search': 'unicode_normalized_casefold_substring',
             'offset': offset, 'previous_cursor': _cursor(signature, max(0, offset - page_size)) if offset else None,
             'next_cursor': _cursor(signature, next_offset) if next_offset < len(matched) else None,
             'anchor_state': anchor_state, 'policy_version': policy_version}
+    if found.tag_block:
+        # 分面那一块里标签的计数：按版本记住的那份算好的，跟着这份列表一起记。
+        page['tag_facets'] = found.tag_block
+    return page
 
 
 def _finish(page: dict, order: str, query: dict, rows) -> dict:
@@ -554,6 +581,32 @@ def _versions(ctx, stamps, state, permit, extra):
     return (owner, state['version'], bool(permit), bool(ctx.info.degraded), actor, extra)
 
 
+def _tag_parts(ctx, actor=None):
+    """标签这一段的版本和内容： ``(指纹对, 本人的标记, 在用组分面, 全部定义)``。
+
+    定义读属主的库，标记读本人的库（``actor`` 是调用方已经开好的只读连接，没有
+    就自己开一个）；各一次。任务里一个标签组都没建过、或者标签开关关着时是
+    ``(None, None, (), ())``：标记表一次都不读，回答也不多这一块。
+    """
+    from custom_backend import article_tags_api
+    defs_stamp, definitions, facet_groups = article_tags_api.definitions_snapshot(ctx.owner_db)
+    if defs_stamp is None:
+        return None, None, (), ()
+    marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
+        conn=actor, db_path=None if actor is not None else ctx.actor_db)
+    return (defs_stamp, marks_stamp), marks_by_key, facet_groups, definitions
+
+
+def _tag_recheck(ctx, tag_state):
+    """建好之后、记下来之前把标签这一段的指纹再取一遍：定义或标记又变了就不记
+    这一份（下一次请求按新的算）。没建组时原样返回 ``None``。"""
+    if tag_state is None:
+        return None
+    from custom_backend import article_tags_api
+    defs_stamp, _definitions, _facet_groups = article_tags_api.definitions_snapshot(ctx.owner_db)
+    return defs_stamp, article_tags_api.marks_digest(ctx.actor_db)
+
+
 def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
     """个人任务的初筛列表：几个版本号都对得上的那一版已经记着，就直接翻出一页；否则 None。
 
@@ -568,7 +621,8 @@ def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         if ctx.task_kind == 'team' or not ctx.owner_db.is_file():
             return None
         try:
-            stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'], query['order'])
+            stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'], query['order'],
+                             lambda: _tag_parts(ctx)[0])
             state = store.settings(ctx.owner_db)
             permit = task_collaboration.screening_allowed(
                 ctx.collaboration_db, int(user['user_id']), task_id=ctx.info.task_id, team=False)
@@ -582,7 +636,7 @@ def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
             return None
         page = _finish(_page(found, query, _identity(ctx, user, stage, query), found.policy),
                        query['order'], query, found.rows)
-        _attach_row_tags(ctx, page)
+        _attach_row_tags(ctx, page, found)
         return page
 
 
@@ -610,7 +664,9 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         with closing(store.connect(ctx.owner_db, read_only=True)) as owner:
             actor = store.connect(ctx.actor_db, read_only=True) if ctx.actor_db.is_file() else None
             try:
-                stamps = _stamps(runtime, ctx, task_id, user, stage, source_id, order)
+                tag_state, marks_by_key, facet_groups, definitions = _tag_parts(ctx, actor)
+                stamps = _stamps(runtime, ctx, task_id, user, stage, source_id, order,
+                                 lambda: tag_state)
                 facts = (project_fulltext_facts(owner, actor, keys, ctx.info.dir)
                          if stage == 'fulltext' else {})
                 saved = runtime.saved_rows(ctx.actor_db, stage)
@@ -687,31 +743,45 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                                  degraded=ctx.info.degraded, links=links, allowed=allowed, names=names,
                                  stage=stage, facts=facts, worklist=worklist,
                                  can_edit_retrieval=can_edit_retrieval)
-                    found = _projection(rows, search.__getitem__)
+                    from custom_backend import article_tags_api
+                    found = _projection(rows, search.__getitem__,
+                                        tag_block=(article_tags_api.tag_counts_block(
+                                            facet_groups, marks_by_key, keys)
+                                            if facet_groups and not worklist else ()),
+                                        marks=None if worklist else marks_by_key,
+                                        definitions=definitions)
                     found.policy, found.token = state['version'], (
                         '' if versions is None else _token(versions))
                     if (versions is not None
-                            and _stamps(runtime, ctx, task_id, user, stage, source_id, order) == stamps):
+                            and _stamps(runtime, ctx, task_id, user, stage, source_id, order,
+                                        _tag_recheck(ctx, tag_state)) == stamps):
                         _keep(key, found, time.monotonic() + _REMEMBERED_FOR_SECONDS)
                 page = _finish(_page(found, query, identity, state['version']), order, query, found.rows)
                 if not query['worklist']:
-                    _attach_row_tags(ctx, page)
+                    _attach_row_tags(ctx, page, found)
                 return page
             finally:
                 if actor is not None:
                     actor.close()
 
 
-def _attach_row_tags(ctx, page: dict) -> None:
+def _attach_row_tags(ctx, page: dict, found: _Projection | None = None) -> None:
     """返回之前把本人的标签贴到这一页的行上（custom_backend.article_tags_api）。
 
-    标签跟着人走：读的是这一页的行、调用方本人的库；不进记住的那份列表，
-    也不进游标签的签名（记住的行和签名都在这一步之前就定型了）。开关关着、
-    或任务里一个标签组都没建过时一行都不加键。
+    标签跟着人走：读的是这一页的行、调用方本人的库。记住的那份列表已经带着
+    标记和定义（``found.marks`` 不是 ``None``）时不再读库，按记住的内容贴，
+    和读库的贴法形状相同；这两条路只有建过标签组、开关也开着才分得出来，
+    开关关着、或任务里一个标签组都没建过时一行都不加键。
     """
+    items = page.get('items') or []
+    if found is not None and found.marks is not None:
+        from custom_backend.article_tags_api import attach_tags_from_remembered
+
+        attach_tags_from_remembered(found.definitions, found.marks, items)
+        return
     from custom_backend.article_tags_api import attach_article_tags_to_rows
 
-    attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, page.get('items') or [])
+    attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, items)
 
 
 def filter_work_queue(runtime, task_id: str, user: dict, stage: str, **kwargs) -> dict:

@@ -201,6 +201,14 @@ class ArticleTagListRowsTests(unittest.TestCase):
         return {**page, "items": [{k: v for k, v in item.items() if k != "tags"}
                                   for item in page["items"]]}
 
+    @staticmethod
+    def own_marks_view(page: dict) -> dict:
+        """只看带着标记的部分：行上的 ``tags`` 和分面计数（计数块里的标签名是全
+        任务共用的定义，人人可见；块里的数只算本人的标记，别人的标记只可能从
+        行上漏出来）。别人的标签名从这里搜不到才算盲性没破。"""
+        bare = {k: v for k, v in page.items() if k != "tag_facets"}
+        return ArticleTagListRowsTests.stripped(bare)
+
     # -- 场景 ------------------------------------------------------------------
     def tagged_task(self, label, records=6):
         """个人任务：两组（一个改过导出名），打标记，一个打过的标签停用。"""
@@ -318,8 +326,8 @@ class ArticleTagListRowsTests(unittest.TestCase):
         theirs = self.filter_page(self.c, task_id)
         self.assertEqual([b["name"] for b in self.badges_of(theirs, keys[0])], ["队列", "重点"],
                          "各人只看到自己的，顺序也各按定义")
-        self.assertNotIn("重点", json.dumps(mine), "回应里搜不到别人的标签名")
-        self.assertNotIn("RCT", json.dumps(theirs))
+        self.assertNotIn("重点", json.dumps(self.own_marks_view(mine)), "回应里搜不到别人的标记")
+        self.assertNotIn("RCT", json.dumps(self.own_marks_view(theirs)))
         owners = self.filter_page(self.owner, task_id)
         self.assertEqual(self.badges_of(owners, keys[0]), [], "负责人看到的也只有自己的")
         self.filter_page(self.outsider, task_id, expect=403)
@@ -335,8 +343,9 @@ class ArticleTagListRowsTests(unittest.TestCase):
             plain = self.filter_page(self.owner, task_id)
             for item in switched_off["items"]:
                 self.assertNotIn("tags", item, "开关关着：行里没有这个键")
-            self.assertEqual(self.stripped(plain), switched_off,
-                             "带上开关的回答去掉这个键之后，和关着的一模一样")
+            self.assertNotIn("tag_facets", switched_off, "开关关着：回答里也没有计数这一块")
+            self.assertEqual(self.own_marks_view(plain), switched_off,
+                             "带上开关的回答去掉标签的键之后，和关着的一模一样")
             # 没建标签组的任务：开关开着也不加键。
             bare = self.new_task("no-groups")
             bare_page = self.filter_page(self.owner, bare)
@@ -344,6 +353,7 @@ class ArticleTagListRowsTests(unittest.TestCase):
                 bare_off = self.filter_page(self.owner, bare)
             for item in bare_page["items"]:
                 self.assertNotIn("tags", item)
+            self.assertNotIn("tag_facets", bare_page)
             self.assertEqual(bare_page, bare_off)
 
     def test_fulltext_worklist_rows_stay_without_tags(self):
