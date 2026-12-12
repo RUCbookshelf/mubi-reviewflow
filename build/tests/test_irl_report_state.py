@@ -28,6 +28,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from contextlib import closing
@@ -911,6 +912,11 @@ class TeamReviewMarkingTests(unittest.TestCase):
         return {"kind": "set_retrieval", "scope": {"report_id": "R1"},
                 "options": {"status": "not_retrieved"}}
 
+    def _member_runs(self, response):
+        """成员自己读已保存分析的列表（页面就是这样读的），按运行编号取各行。"""
+        self.assertEqual(response.status_code, 200, response.text)
+        return {run["run_id"]: run for run in response.json()["runs"]}
+
     def test_member_library_locked_then_unlocked_marks(self):
         # 独占锁住成员库（外部连接持 BEGIN EXCLUSIVE）。
         holder = sqlite3.connect(str(self.user_db["b3b2member"]), timeout=1)
@@ -945,17 +951,44 @@ class TeamReviewMarkingTests(unittest.TestCase):
             # counts.analysis_runs（不得只数属主库 → 报 0）。
             self.assertGreaterEqual(receipt["counts"].get("analysis_runs", 0), 1,
                                     receipt["counts"])
+            # 成员库被独占锁住时，成员自己读列表不能变慢、也不能就此读不出来：
+            # 回 200 且状态记为 unknown，或回 503，三秒以内。
+            latencies = []
+            for _ in range(2):
+                started = time.monotonic()
+                locked_read = self.client.get(
+                    f"/api/tasks/{self.task_id}/analysis/runs",
+                    headers=self._auth('b3b2member'))
+                latencies.append(time.monotonic() - started)
+                self.assertIn(locked_read.status_code, (200, 503), locked_read.text)
+                if locked_read.status_code == 200:
+                    self.assertEqual(
+                        self._member_runs(locked_read)["member-run"]["review_status"],
+                        "unknown")
+            self.assertLess(max(latencies), 3.0, latencies)
         finally:
             holder.rollback()
             holder.close()
         replay = self._commit(body, 'marking-locked')
         self.assertEqual(replay.status_code, 200, replay.text)
         self.assertEqual(replay.json()['review_marking'], receipt['review_marking'])
+        # 解锁以后成员照常读一次（页面读的是列表），没做完的补标就此做完。
+        recovered = self.client.get(
+            f"/api/tasks/{self.task_id}/analysis/runs",
+            headers=self._auth('b3b2member'))
+        member_run = self._member_runs(recovered)["member-run"]
+        self.assertEqual(member_run['review_status'], 'requires_review')
+        self.assertFalse(member_run.get('review_status_unknown', False))
         confirmed = self.client.post(
             f"/api/tasks/{self.task_id}/review-corrections/runs/member-run/review",
             headers={**self._auth('b3b2member'), 'Idempotency-Key': 'member-confirm'},
             json={'verdict': 'still_valid'})
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        reloaded = self.client.get(
+            f"/api/tasks/{self.task_id}/analysis/runs",
+            headers=self._auth('b3b2member'))
+        self.assertEqual(self._member_runs(reloaded)["member-run"]['review_status'],
+                         'current')
         # 解锁后再提交一次同一命令（幂等）→ 成员库运行被补标。
         preview = self._preview(self._command())
         body = preview.json()

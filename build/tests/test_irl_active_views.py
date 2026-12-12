@@ -634,7 +634,7 @@ class GradeAffectedRowTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
 # ---------------------------------------------------------------------------
 class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
     """真实建队（属主 + 一个成员）：属主归档后，成员 /progress、team-progress、
-    /stage2/queue 与属主同口径；归档键读失败 → 三方各端点 503。"""
+    页面取复筛队列的 /work-queue/fulltext 与属主同口径；归档键读失败 → 两个端点 503。"""
 
     @classmethod
     def setUpClass(cls):
@@ -732,7 +732,8 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         self.assertEqual(body.status_code, 200, body.text)
         return body.json()
 
-    def _stage2_queue(self, name):
+    def _fulltext_queue(self, name):
+        """页面取复筛队列的接口：按工作队列资格计数，不看本人的初筛纳入。"""
         body = self.client.get(f"{self.base}/work-queue/fulltext",
                                headers=self._auth(name))
         self.assertEqual(body.status_code, 200, body.text)
@@ -790,10 +791,13 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
                              (name, p["stage1"]))
             self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
             self.assertEqual(p["coding"]["total"], 0, (name, p["coding"]))
-        self.assertEqual(self._stage2_queue(member)["queue"], [])
-        owner_q = self._stage2_queue(owner)
-        self.assertEqual([i["zotero_key"] for i in owner_q["queue"]], ["T1F-A"],
-                         owner_q)
+        # 复筛队列同口径：初筛还没由全队定论（成员没投），属主和成员的队列
+        # 都是空。按本人库口径数「初筛纳入的那几篇」的旧队列接口已经撤了，
+        # 所以属主纳入过的那一篇不单独出现在队列里。
+        for name in (owner, member):
+            queue = self._fulltext_queue(name)
+            self.assertEqual([i["zotero_key"] for i in queue["queue"]], [],
+                             (name, queue))
         rows = rows_by_user(self._team_progress(owner))
         self.assertEqual(rows[owner]["stage1"]["total"], 2, rows)
         self.assertEqual(rows[owner]["stage1"]["completed"], 1, rows)
@@ -816,7 +820,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
         self.assertEqual(rows[owner]["stage1"]["total"], 1, rows)
         self.assertEqual(rows[member]["stage1"]["total"], 1, rows)
 
-        # 归档 A（已筛纳入）：三方三段同时归零；属主 /stage2/queue 空
+        # 归档 A（已筛纳入）：三方三段同时归零；复筛队列空
         op_a = self._archive("T1F-A", "a", disposition="correction_after_screening")
         for name in (owner, member):
             p = self._progress(name)
@@ -824,14 +828,14 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
             self.assertEqual(p["stage1"]["screened"], 0, (name, p["stage1"]))
             self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
             self.assertEqual(p["coding"]["total"], 0, (name, p["coding"]))
-        self.assertEqual(self._stage2_queue(owner)["queue"], [])
+        self.assertEqual(self._fulltext_queue(owner)["queue"], [])
         rows = rows_by_user(self._team_progress(owner))
         for name in (owner, member):
             self.assertEqual(rows[name]["stage1"]["total"], 0, rows)
             self.assertEqual(rows[name]["stage2"]["total"], 0, rows)
             self.assertEqual(rows[name]["coding"]["total"], 0, rows)
 
-        # restore A：三方回到「只剩 B 归档」的口径（stage1 total=1、队列 [A]）
+        # restore A：三方回到「只剩 B 归档」的口径（stage1 total=1、复筛队列仍为空）
         preview = self.client.post(
             self.base + "/review-corrections/preview",
             headers=self._auth(owner),
@@ -851,7 +855,7 @@ class TeamActiveViewTests(_ServerModeClassEnv, unittest.TestCase):
                              (name, p["stage1"]))
             self.assertEqual(p["stage2"]["total"], 0, (name, p["stage2"]))
         self.assertEqual([i["zotero_key"] for i in
-                          self._stage2_queue(owner)["queue"]], ["T1F-A"])
+                          self._fulltext_queue(owner)["queue"]], [])
 
         # 存储级故障（最后做，不留烂摊子）：属主库归档表坏结构 →
         # 属主/成员各端点 503 storage_unavailable，响应体不含归档键
@@ -1346,7 +1350,7 @@ class OwnerUnresolvableTests(_ServerModeClassEnv, Helpers, unittest.TestCase):
                     if flag is not None:
                         flag["fail"] = True
                         flag["thr"] = 0  # 读端点：任一属主解析调用失败即注入  # raise 模式：全程失败（经辅助 → 结构化）
-                    for path in ("/progress", "/stage2/queue", "/team-progress",
+                    for path in ("/progress", "/team-progress",
                                  "/al/stop-certificate/check?comparison=C&outcome=O&timepoint=T",
                                  "/export/matrix"):
                         resp = self.client.get(base + path, headers=self.headers)

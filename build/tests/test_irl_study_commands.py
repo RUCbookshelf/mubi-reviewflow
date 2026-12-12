@@ -1512,7 +1512,11 @@ class MemberRunReviewGateTests(unittest.TestCase):
         self.assertEqual(receipt["review_status"], "current", receipt)
         self.assertEqual(receipt["cleared_by"], str(self.users["rrg-mem"]["user_id"]))
         self.assertTrue(receipt["cleared_at"], receipt)
-        current = self._saved(self._member_db(), "rrg-mem-run")
+        # 读回：成员自己读已保存分析的列表（页面就是这样读的），这一条已是 current。
+        listed = self.client.get(f"/api/tasks/{self.task_id}/analysis/runs",
+                                 headers=self._auth("rrg-mem"))
+        self.assertEqual(listed.status_code, 200, listed.text)
+        current = {run["run_id"]: run for run in listed.json()["runs"]}["rrg-mem-run"]
         self.assertEqual(current["review_status"], "current")
         self.assertEqual(self._owner_ops_count(), before_ops,
                          "成员路径不得往属主库写审计行")
