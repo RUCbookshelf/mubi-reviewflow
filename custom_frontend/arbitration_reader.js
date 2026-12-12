@@ -418,7 +418,8 @@
      话（走词典）加同一个按钮。「先判后示」不变：引导页上不带任何条目。 */
   function renderPauseGuide(session, error) {
     const guide = el('section', {id:'rf-arbitration-guide'});
-    const stages = error.params.stages;
+    /* 老服务器的拒绝只有一句话，没有参数。 */
+    const stages = error.params?.stages;
     if (Array.isArray(stages) && stages.length) {
       guide.append(
         el('p', {class:'hint', role:'status',

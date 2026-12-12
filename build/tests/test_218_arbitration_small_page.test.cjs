@@ -120,6 +120,7 @@ function openReader(failure, options = {}) { /* options.shouldFail: () => boolea
     window: {WorkflowControls: {settings: () => ({task_kind: 'team'})}, RFModalActive: () => false},
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
+    URLSearchParams,
     screenTitle: () => el('h3'), DEC_LABEL: {include: '纳入', exclude: '排除'},
     RFServerMessage: key => (key === 'team.arbitration_seal_pending' ? 'sealed' : null),
     toast: (text, kind) => calls.push({toast: [text, kind]}),
@@ -151,6 +152,13 @@ async function openWithRefusal(failure) {
   return open;
 }
 
+/* The failure the stand answers with is only the page's answer when the session
+   was really asked for: otherwise the page shows some error of its own making. */
+function askedForSession(open) {
+  assert.ok(open.calls.some(call => call.url.includes('/screening-arbitrations/session?')),
+    'the session was asked for before the failure was shown');
+}
+
 function guideParagraphs(open) {
   const guide = open.nodes['rf-arbitration-body'].children.find(node => node.attrs.id === 'rf-arbitration-guide');
   assert.ok(guide, 'the guidance section is on the page');
@@ -159,6 +167,7 @@ function guideParagraphs(open) {
 
 test('with screening not fully paused the page guides instead of alerting: the missing stages are named', async () => {
   const open = await openWithRefusal(refusal());
+  askedForSession(open);
   const guide = guideParagraphs(open);
   assert.ok(guide.children[0].textContent.includes('还差这些筛选阶段没有暂停：'), guide.children[0].textContent);
   assert.ok(guide.children[0].textContent.includes('文献初筛'), 'stage screen is named in words');
@@ -208,7 +217,9 @@ test('an old server that only answers with the original sentence shows that sent
 
 test('another failure is still shown as an error with its reload button', async () => {
   const open = await openWithRefusal(Object.assign(new Error('会话坏了。'), {name: 'ApiError', status: 500}));
-  assert.ok(open.nodes['rf-arbitration-body'].children.some(node => node.attrs.role === 'alert'));
+  askedForSession(open);
+  assert.equal(open.nodes['rf-arbitration-body'].children.find(node => node.attrs.role === 'alert')?.textContent,
+    '会话坏了。', 'the error card carries the failure the server answered with');
   assert.equal(open.nodes['rf-arbitration-body'].children.find(node => node.attrs.id === 'rf-arbitration-guide'),
     undefined);
 });
@@ -225,6 +236,7 @@ async function openWithForbidden() {
 
 test('a member who is not an arbitrator reads one sentence and a back button instead of an error', async () => {
   const open = await openWithForbidden();
+  askedForSession(open);
   const body = open.nodes['rf-arbitration-body'];
   const note = body.children.find(node => node.attrs.id === 'rf-arbitration-not-arbiter');
   assert.ok(note, 'the note section is on the page');
