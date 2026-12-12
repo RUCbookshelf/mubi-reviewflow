@@ -592,16 +592,15 @@ class ImportJobs:
         self._save(task_dir, copy)
 
     def note(self, job_id: str | None, phase: str, percent: int) -> None:
-        """管线报告进度（进度打点每回都叫一声）。只有后台线程里做的那一次才记：记在
-        内存里，别的任务的页面不读文件也看得到它进行到哪了。百分比只升不降。"""
+        """管线报告进度（进度打点每回都叫一声）。哪条线程报的都算数：按导入编号找到内存里
+        进行中的那一条记下（后台线程在做的那次、收文件时请求线程报的那几笔，一样记），
+        别的任务的页面不读文件也看得到它进行到哪了。百分比只升不降。"""
         if not job_id:
             return
-        running = getattr(_BINDING, "job", None)
-        if running is None or running.record.get("progress_id") != job_id:
-            return
         with self._lock:
-            record = running.record
-            if record["status"] == RUNNING:
+            record = next((row for row in self._jobs.values()
+                           if row["status"] == RUNNING and row.get("progress_id") == job_id), None)
+            if record is not None:
                 record["phase"], record["percent"] = phase, max(record["percent"], int(percent))
 
     def notices(self, user_id: str, *, since: str | None = None, limit: int = 50) -> list[dict]:
