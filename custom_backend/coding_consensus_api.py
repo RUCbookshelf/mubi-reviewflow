@@ -22,9 +22,9 @@ import json
 import sqlite3
 import uuid
 from contextlib import closing
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
-from fastapi import Depends, Header, HTTPException, Request, Response
+from fastapi import Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import coding_consensus
