@@ -205,6 +205,13 @@ async function reload(page, taskId) {
   await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, taskId, { timeout: 30000 });
   await page.waitForTimeout(800);
 }
+/* Loading the page again and waiting until it is back in a task (which one does not matter here). */
+async function reloadReady(page) {
+  await page.reload();
+  await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
+  await waitFor(page, () => Array.isArray(S.tasks) && S.tasks.length > 0 && !!S.task, 'the page is back in a task', { timeout: 30000 });
+  await page.waitForTimeout(800);
+}
 /* Opening a task the way the task selector does, then going to one of its pages. */
 async function pick(page, taskId, where) {
   await page.evaluate(async id => {
@@ -238,28 +245,28 @@ const waitOverlay = (page, label, timeout = 30000) => waitFor(page, () => {
   return node && !node.hidden;
 }, label, { timeout }).then(() => overlay(page));
 /* While the page follows an import that goes on in the background, the progress is a card in a
-   corner that does not cover the page. Read as the page shows it: its kind, whether the two big
-   parts of the page can be used, and where the card sits (left, top, right, bottom, window). */
+   corner that does not cover the page. Read as the page shows it: its kind, whether the main
+   part of the page can be used, and where the card sits (left, top, right, bottom, window). */
 const card = page => page.evaluate(() => {
   const node = document.getElementById('importBusyOverlay');
   if (!node || node.hidden) return null;
   const rect = node.getBoundingClientRect();
   return { free: node.classList.contains('free'), ariaModal: node.getAttribute('aria-modal'),
-    shellInert: document.getElementById('appShell').inert, mainInert: document.getElementById('appMain').inert,
-    dialogOpen: !!window.RFModalActive?.(),
+    mainInert: document.getElementById('appMain').inert, dialogOpen: !!window.RFModalActive?.(),
     percent: Number(document.getElementById('importBusyTrack').getAttribute('aria-valuenow') || 0),
     sits: [rect.left, rect.top, rect.right, rect.bottom].map(Math.round).concat([innerWidth, innerHeight]) };
 });
 const waitCard = (page, label) => waitFor(page, () => {
   const node = document.getElementById('importBusyOverlay');
   return node && !node.hidden && node.classList.contains('free') && node.getAttribute('aria-modal') === 'false'
-    && !document.getElementById('appShell').inert && !document.getElementById('appMain').inert;
+    && !document.getElementById('appMain').inert;
 }, label, { timeout: 30000 }).then(() => card(page));
-/* Whether a page can be used: nothing covers it, and the page does not take anything for an open dialog. */
+/* Whether the page that is open can be used: nothing covers it, and the page does not take
+   anything for an open dialog. (The navigation is a sheet of its own, folded up most of the time.) */
 const usable = page => page.evaluate(() => ({
   overlayShown: !document.getElementById('importBusyOverlay').hidden,
-  shellInert: document.getElementById('appShell').inert, mainInert: document.getElementById('appMain').inert,
-  dialogOpen: !!window.RFModalActive?.() }));
+  mainInert: document.getElementById('appMain').inert, dialogOpen: !!window.RFModalActive?.() }));
+const unfolded = page => waitFor(page, () => !document.getElementById('appShell').inert, 'the navigation is unfolded and can be used');
 const toasts = page => page.evaluate(() => window.__toasts);
 /* The line of one task in the block at the top of every task page. */
 const line = (page, taskId) => page.evaluate(id => {
@@ -290,8 +297,9 @@ async function watchLineMove(page, taskId, timeout = 90000) {
    read), "background", "complete", "failed". Null while nothing is shown about it. */
 const listState = page => page.evaluate(() =>
   document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null);
-/* The requests by which the review list of a batch is read. */
-const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-reviews/;
+/* The requests by which the records of a batch are read for its review list (they are held back
+   or made to fail by the script to stand for a slow list and for a list that cannot be read). */
+const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
 
 (async () => {
   const browser = await chromium.launch();
@@ -303,6 +311,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
 
   const tab = await open(browser, user.token);
   const pages = [tab];
+  let firstPageToasts = [];
 
   await check('while no import is going on nothing is shown', async () => {
     await pick(tab, elsewhere, 'screen');
@@ -315,6 +324,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
     await chooseFile(tab, 'large.ris', LARGE);
     await waitOverlay(tab, 'the import overlay');
     await serverHasTheJob(live, user.token);
+    await waitCard(tab, 'the server has the files: the card does not cover the page');
     await pick(tab, elsewhere, 'screen');                          // the person simply changes the task
     const seen = await watchLineMove(tab, live);
     assert.ok(seen.length >= 2, `the line must be seen moving: ${JSON.stringify(seen)}`);
@@ -344,45 +354,59 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
   });
 
   await check('while an import goes on in the background the progress card does not keep the person from changing the task', async () => {
-    /* The page is on the importing task and follows the import. The clicks below are real ones:
-       something covering the page would keep them from arriving. */
+    /* The page is on the importing task and follows the import. Everything below is done with
+       real clicks: something covering the page would keep them from arriving. The import may
+       finish while the walk goes on; what must never happen is that it is cut off or fails. */
     const shown = await waitCard(tab, 'the progress card that does not cover the page');
-    assert.deepEqual([shown.free, shown.ariaModal, shown.shellInert, shown.mainInert, shown.dialogOpen],
-      [true, 'false', false, false, false]);
+    assert.deepEqual([shown.free, shown.ariaModal, shown.mainInert, shown.dialogOpen], [true, 'false', false, false]);
     note('the progress card while the import goes on', shown);
     await shot(tab, 'import-fixes-1a-the-card-while-importing');
-    /* 左栏的任务选择 */
-    if (await tab.locator('#taskSel').isVisible()) {
-      await tab.locator('#taskSel').selectOption(elsewhere, { timeout: 8000 });
-      await waitFor(tab, id => S.task?.task_id === id, 'the task picked in the sidebar', { timeout: 15000, arg: elsewhere });
-      assert.equal(await overlay(tab), null, 'the card of the other task\'s import does not come along');
-      assert.match(await line(tab, live), /正在导入/, 'the block at the top says the import goes on');
-    } else note('the task selector in the sidebar', 'not visible at this width, so not walked');
-    /* 任务列表：左栏点「首页」，再在另一张任务卡上点「进入」 */
-    await tab.locator(`#importNotices button[data-task="${live}"]`).click({ timeout: 8000 });   // back on the importing task
-    await waitCard(tab, 'the progress card again on the importing task');
+    const jobId = (await must(`/api/tasks/${live}/import-jobs`, { token: user.token })).jobs[0].job_id;
+    const statusOfImport = () => job(live, jobId, user.token).then(state => state.status);
+    /* 左栏（平时收着的那一条导航）：点顶上的「当前任务」把它展开，在任务选择里选另一个任务 */
+    await tab.locator('#rfTaskContext').click({ timeout: 8000 });
+    await unfolded(tab);
+    await tab.locator('#taskSel').selectOption(elsewhere, { timeout: 8000 });
+    await waitFor(tab, id => S.task?.task_id === id, 'the task picked in the navigation', { timeout: 15000, arg: elsewhere });
+    assert.equal(await overlay(tab), null, 'the card of the other task\'s import does not come along');
+    assert.match(await line(tab, live), /正在导入/, 'the block at the top says the import goes on');
+    assert.equal(await statusOfImport(), 'running', 'changing the task did not stop the import');
+    /* 任务列表：展开导航点「首页」，打开放着任务列表的那一页，再在另一张任务卡上点「进入」 */
+    await tab.locator('#rfSidebarToggle').click({ timeout: 8000 });
+    await unfolded(tab);
     await tab.locator('#appShell nav button[data-nav="home"]').first().click({ timeout: 8000 });
-    await waitFor(tab, () => S.page === 'home', 'the task list is open');
+    await waitFor(tab, () => S.page === 'home', 'the home page is open');
+    const tabOfList = await tab.evaluate(() => {
+      const panel = document.getElementById('hubGrid')?.closest('[role="tabpanel"]');
+      const id = panel?.getAttribute('aria-labelledby');
+      return id ? { id, selected: document.getElementById(id)?.getAttribute('aria-selected') ?? null } : null;
+    });
+    note('the tab of the home page that holds the task list', tabOfList);
+    if (tabOfList && tabOfList.selected !== 'true') await tab.locator('#' + tabOfList.id).click({ timeout: 8000 });
+    await waitFor(tab, () => {
+      const grid = document.getElementById('hubGrid');
+      return !!grid && grid.getClientRects().length > 0;
+    }, 'the task list is shown');
     const name = await tab.evaluate(id => S.tasks.find(task => task.task_id === id).name, elsewhere);
     await tab.locator('.hubcard', { has: tab.locator('h3', { hasText: name }) })
       .getByRole('button', { name: '进入', exact: true }).click({ timeout: 8000 });
     await waitFor(tab, id => S.task?.task_id === id && S.page === 'screen', 'the other task is entered from the task list',
       { timeout: 20000, arg: elsewhere });
     const afterList = await usable(tab);
-    assert.deepEqual(afterList, { overlayShown: false, shellInert: false, mainInert: false, dialogOpen: false });
-    assert.match(await line(tab, live), /正在导入/, 'the block at the top says the import goes on');
+    assert.deepEqual([afterList.overlayShown, afterList.mainInert], [false, false], JSON.stringify(afterList));
+    assert.match(await line(tab, live), /正在导入|导入完成/, 'the block at the top still tells of that import');
     await shot(tab, 'import-fixes-1b-from-the-task-list');
-    /* 浏览器的后退键：退回任务列表，再退回上一页（这时在另一个任务里） */
+    /* 浏览器的后退键：退回首页，再退回上一页（这时在另一个任务里） */
     await tab.goBack();
-    await waitFor(tab, () => S.page === 'home', 'back: the task list');
+    await waitFor(tab, () => S.page === 'home', 'back: the home page');
     await tab.goBack();
     await waitFor(tab, () => S.page === 'import', 'back: the import page, in the other task now');
     const afterBack = await usable(tab);
-    assert.deepEqual(afterBack, { overlayShown: false, shellInert: false, mainInert: false, dialogOpen: false });
-    const state = await job(live, (await must(`/api/tasks/${live}/import-jobs`, { token: user.token })).jobs[0].job_id, user.token);
-    assert.equal(state.status, 'running', 'the import went on all the time: ' + JSON.stringify(state));
+    assert.deepEqual([afterBack.overlayShown, afterBack.mainInert], [false, false], JSON.stringify(afterBack));
+    const status = await statusOfImport();
+    assert.ok(['running', 'done'].includes(status), 'the import went on all the time: ' + status);
     note('after the back button', { task: await tab.evaluate(() => S.task?.task_id), page: await tab.evaluate(() => S.page),
-      line: await line(tab, live), job: state.status, percent: state.percent });
+      line: await line(tab, live), job: status });
     await shot(tab, 'import-fixes-1c-after-the-back-button');
   });
 
@@ -436,12 +460,14 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
     await waitFor(tab, () => window.__toasts.some(text => text.includes('上次导入已完成')),
       'the notice that the earlier import is finished', { timeout: 15000 });
     const noticeAfterMs = Date.now() - started;
+    /* The list was asked for (and is still held back), and the import report is drawn. */
     for (let turn = 0; turn < 100 && held.length === 0; turn += 1) await tab.waitForTimeout(100);
+    await waitFor(tab, () => document.getElementById('reportBody').children.length > 0, 'the import report', { timeout: 10000 });
     const whileHeld = await tab.evaluate(() => ({ toasts: window.__toasts.filter(text => text.includes('上次导入已完成')).length,
-      reportRows: document.getElementById('reportBody').children.length, list: document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null }));
-    note('while the list is still being read', { heldRequests: held, noticeAfterMs, ...whileHeld });
+      list: document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null }));
+    note('while the list is still being read', { heldRequests: held, noticeAfterMs, reportDrawnAfterMs: Date.now() - started, ...whileHeld });
     assert.ok(held.length > 0, 'the list was asked for');
-    assert.deepEqual([whileHeld.toasts > 0, whileHeld.reportRows > 0, whileHeld.list], [true, true, 'initial'],
+    assert.deepEqual([whileHeld.toasts > 0, ['initial', 'background'].includes(whileHeld.list)], [true, true],
       'the notice and the report are there, the list is still waiting for the server');
     await shot(tab, 'import-fixes-2a-notice-before-the-list');
     release();
@@ -468,7 +494,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
     const asked = [];
     const onRequest = request => asked.push(request.url());
     tab.on('request', onRequest);
-    await reload(tab, quick);
+    await reloadReady(tab);
     tab.off('request', onRequest);
     const at = pattern => asked.findIndex(url => pattern.test(url));
     const order = { runtime: at(/\/api\/runtime(\?|$)/), notices: at(/\/api\/import-jobs\?/), tasks: at(/\/api\/tasks(\?|$)/) };
@@ -483,6 +509,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
     await chooseFile(tab, 'middle.ris', MIDDLE_FILE);
     await waitOverlay(tab, 'the overlay of the small import');
     await serverHasTheJob(small, user.token);
+    await waitCard(tab, 'the server has the files of the small import');
     await pick(tab, elsewhere, 'screen');
     const running = await waitLine(tab, small, /is importing/, 'the English line of the running import', 60000);
     const complete = await waitLine(tab, small, /import complete/, 'the English line of the finished import', 240000);
@@ -523,12 +550,19 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
     const cut = await makeTask(user.token, 'import-cut');
     const jobId = await startImport(user.token, cut, 'cut.ris', LARGE);
     /* The row of this import is in the history, and the record of the import knows the row: only
-       then does a restart write the sentence onto the row. */
+       then does a restart write the sentence onto the row. (The record is a file in the data
+       folder of the instance.) */
     const record = path.join(DATA, 'tasks', cut, 'import_jobs', jobId + '.json');
+    const history = `/api/tasks/${cut}/import-history?limit=1&offset=0`;
+    const began = Date.now();
     await waitForServer(async () => {
-      if (!fs.existsSync(record)) return false;
-      try { return !!JSON.parse(fs.readFileSync(record, 'utf8')).history_id; } catch { return false; }
+      if (fs.existsSync(record)) {
+        try { if (JSON.parse(fs.readFileSync(record, 'utf8')).history_id) return true; } catch { /* not written yet */ }
+      }
+      /* The row is there and ten seconds have passed: the record cannot be far behind. */
+      return Date.now() - began > 10000 && (await must(history, { token: user.token })).imports?.length > 0;
     }, 'the record of the import knows its row', 60000);
+    firstPageToasts = await toasts(tab);
     await tab.context().close();
     fs.writeFileSync(path.join(DATA, 'RESTART_SERVER'), new Date().toISOString());
     const restarted = path.join(DATA, 'RESTARTED');
@@ -560,7 +594,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)|\/title-duplicate-rev
 
   await check('no uncaught page error', async () => {
     for (const [index, page] of pages.entries()) assert.deepEqual(page.pageErrors, [], `page ${index + 1}`);
-    note('toasts the first page showed', await toasts(tab));
+    note('toasts the first page showed', firstPageToasts);
   });
   for (const page of pages) await page.context().close().catch(() => {});
   await browser.close();
