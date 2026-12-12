@@ -361,6 +361,35 @@ class UnreadableLibraryTests(unittest.TestCase):
         finally:
             install_library(path, original)
 
+    def test_readable_members_keep_their_own_counts(self):
+        """能读的成员的读数按人钉死：健康时、别人的库读不出来时都一字不差。
+
+        team_of_three 里三个人初筛投过的数目是 2、3、4；总数是 8 篇目录；
+        复筛的总数是 1（这一条也钉住了读数走的是队列资格口径）。
+        读不出来的那位是零进度行，别的两个人的每一段读数都不许动。"""
+        task_id = self.team_of_three("counts")
+        healthy = self.progress(self.owner, task_id).json()
+
+        def counted(body):
+            return {row["username"]: (row["stage1"]["completed"], row["stage1"]["total"],
+                                      row["stage2"]["completed"], row["stage2"]["total"])
+                    for row in body["members"]}
+        self.assertEqual(counted(healthy), {
+            self.owner.username: (2, 8, 1, 1),
+            self.b.username: (3, 8, 1, 1),
+            self.c.username: (4, 8, 0, 1)}, counted(healthy))
+        original = self.replace_library(task_id, self.b, PLAIN_TEXT)
+        try:
+            broken = self.progress(self.owner, task_id).json()
+            self.assert_zero_progress(self.row_of(broken, self.b), "file_unreadable",
+                                      self.row_of(healthy, self.b))
+            still = {name: counts for name, counts in counted(broken).items()
+                     if name != self.b.username}
+            self.assertEqual(still, {name: counts for name, counts in counted(healthy).items()
+                                     if name != self.b.username}, still)
+        finally:
+            install_library(self.library_of(task_id, self.b), original)
+
     def test_a_missing_library_keeps_its_zero_row_and_says_which_case_it_is(self):
         task_id = self.team_of_three("missing")
         healthy = self.progress(self.owner, task_id).content
