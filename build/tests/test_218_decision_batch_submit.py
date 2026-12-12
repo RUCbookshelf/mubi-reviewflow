@@ -714,6 +714,29 @@ class DecisionBatchTests(unittest.TestCase):
                                  (single_anonymous.status_code, single_anonymous.text))
                 self.assertEqual(task.dump(keep_times=True), before, "a refused request must write nothing")
 
+    def test_a_member_who_may_not_screen_is_refused_as_a_whole(self):
+        # 团队任务里的仲裁员，负责人把他的筛选参与关掉了：是任务的人（登录校验放行），但没有资格筛选。
+        # 单条接口回一句 403；批量接口在动手之前就把整批拒了，回话和单条接口相同——
+        # 不是每一条各回一句，什么都不写。
+        task = prepared(self.world, "noscreen", team=True, stage="screen")
+        reconciler, base = task.members[1], task.base
+        chosen = task.call(task.owner, "PUT", base + f"/collaboration/business-role/{reconciler.user_id}",
+                           json_body={"business_role": "reconciler"})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        switched = task.call(task.owner, "PUT",
+                             base + f"/collaboration/members/{reconciler.user_id}/screening",
+                             json_body={"screening_enabled": False})
+        self.assertEqual(switched.status_code, 200, switched.text)
+        good = item(KEYS[0], "include", request_id=REQUEST_IDS[0])
+        before = task.dump(keep_times=True)
+        single = task.single(reconciler, "screen", good)
+        whole = task.batch(reconciler, "screen",
+                           [good, item(KEYS[1], "include", request_id=REQUEST_IDS[1])])
+        self.assertEqual(single.status_code, 403, single.text)
+        self.assertEqual((whole.status_code, whole.text), (single.status_code, single.text),
+                         (single.text, whole.text))
+        self.assertEqual(task.dump(keep_times=True), before, "a refused batch must write nothing")
+
     def test_the_switch_only_governs_the_page(self):
         switches = importlib.import_module("coscreen.runtime_switches")
         names = ("REVIEWFLOW_FAST_PATHS", "REVIEWFLOW_DECISION_BATCH_SUBMIT")
