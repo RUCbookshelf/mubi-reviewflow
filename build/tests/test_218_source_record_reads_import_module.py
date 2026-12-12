@@ -427,11 +427,11 @@ class ImportModuleReads(unittest.TestCase):
         calls = []
         real = store.record_copies
 
-        def counting(conn, record_ids=None):
+        def counting(conn, record_ids=None, **options):
             wanted = None if record_ids is None else (
                 [record_ids] if isinstance(record_ids, str) else list(record_ids))
             calls.append((phases['current'], len(wanted) if wanted else -1))
-            return real(conn, record_ids)
+            return real(conn, record_ids, **options)
 
         store.record_copies = counting
         self.addCleanup(setattr, store, 'record_copies', real)
