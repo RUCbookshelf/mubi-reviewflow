@@ -331,13 +331,13 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         return _EnvGuard("server", restore)
 
     def _vote(self, label, name, key, decision, stage="screen", expect=200,
-              reason=""):
+              reason="", notes=""):
         route = ("decisions" if stage == "screen"
                  else "stage2/decisions")
         resp = self.client.post(
             f"/api/tasks/{self.task_id[label]}/{route}",
             json={"zotero_key": key, "decision": decision,
-                  "reason": reason, "notes": "", "tags": None},
+                  "reason": reason, "notes": notes, "tags": None},
             headers=self._auth(name))
         self.assertEqual(resp.status_code, expect,
                          (name, key, stage, resp.status_code, resp.text))
@@ -780,9 +780,12 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
     # M03 disagreement/arbitration + completion preservation + raw drift
     # ------------------------------------------------------------------
     def test_m03_arbitration_preservation_and_raw_drift(self):
-        # disagreement on KEY_ARB (D exclude) -> arbitration include.
+        # disagreement on KEY_ARB (D exclude) -> arbitration include. The two
+        # screeners who agree vote within the same second: without a note their
+        # two decision packages read as one package imported twice, and the
+        # arbitration page refuses to open.
         self._vote("main", "p25a", KEY_ARB, "include")
-        self._vote("main", "p25b", KEY_ARB, "include")
+        self._vote("main", "p25b", KEY_ARB, "include", notes="Second screener")
         self._vote("main", "p25d", KEY_ARB, "exclude")
         self.assertEqual(self._seals("main", stage="stage1", key=KEY_ARB), [])
         with self._arb_page_window("main"):
@@ -964,7 +967,9 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
             self.assertEqual(self._arb_pending(opened), [KEY_AY])
             self._arb_decide("arb", KEY_AY, "include")
             finish = self._arb_finish("arb")
-        self.assertEqual(finish.json()["workflow"]["sealed"], [KEY_AY])
+        # The page session reports every decision of this arbitrator that is in
+        # effect, the one sealed in m06 included; it writes nothing twice.
+        self.assertEqual(finish.json()["workflow"]["sealed"], [KEY_AX, KEY_AY])
         seal = self._seals("arb", stage="stage1", key=KEY_AY)[0]
         roster_with_ab = sorted(int(p["uid"]) for p in seal["roster"])
         self.assertIn(self.users["p25ab"]["user_id"], roster_with_ab)
@@ -980,15 +985,17 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         self._vote("arb", "p25aa", KEY_AZ, "include")
         self._vote("arb", "p25ab", KEY_AZ, "exclude")
         seals_before = len(self._seals("arb", stage="stage1"))
-        receipts_before = self._receipt_count("arb")
         with self._arb_page_window("arb"):
             opened = self._arb_open("arb")
             self.assertEqual(self._arb_pending(opened), [KEY_AZ])
             self._arb_decide("arb", KEY_AZ, "include")
             self._set_business_role("arb", "p25ao", "p25ab", "reconciler")
+            # The roster change above keeps a receipt of its own; the sealing
+            # that is deferred below must not add one.
+            receipts_before = self._receipt_count("arb")
             expired = self._arb_finish("arb")
         self.assertEqual(expired.json()["workflow"]["error"], None)
-        self.assertEqual(expired.json()["workflow"]["sealed"], [])
+        self.assertEqual(expired.json()["workflow"]["sealed"], [KEY_AX, KEY_AY])
         self.assertEqual(expired.json()["workflow"]["pending"],
                          {KEY_AZ: "unavailable"})
         self.assertEqual(expired.json()["workflow"]["unavailable"],
