@@ -301,7 +301,8 @@ async function main() {
         ['exclude', 'exclude', 'exclude', 'pending', 'pending', 'pending'], JSON.stringify(after.rows));
       assert.ok(after.options.some(text => /^排除 · 3$/.test(text)), JSON.stringify(after.options));
       assert.equal(after.caption, '初筛进度 3 / 6 · 纳入 0');
-      assert.equal(after.bar, '50.0%');
+      /* The page writes "50.0%"; the browser hands it back as "50%". */
+      assert.equal(parseFloat(after.bar), 50, 'the progress bar shows three of six: ' + after.bar);
       const saved = await decidedTitles(token, task.base);
       assert.deepEqual(saved, TITLES.slice(0, 3).sort(), 'the server holds the three decisions');
       assert.equal(after.decided.length, 3, 'the page holds the three decisions: ' + JSON.stringify(after.decided));
