@@ -1309,7 +1309,14 @@ class ArbitrationListDataTests(unittest.TestCase):
         self._open(label)
         for key in keys:
             self._decide(label, key, "include")
-        self._finish(label)
+        # Both screeners have screened, so the archive would take effect at
+        # once; the sealing is forced to fail so the two items stay archived
+        # and not yet in effect (the shape this test is about).
+        from custom_backend import arbitration_session_api as api
+        with mock.patch.object(api, "run_team_arbitration_seal",
+                               side_effect=sqlite3.OperationalError(
+                                   "database is locked")):
+            self._finish(label)
         store = str(self.collab_path[label])
         actor = str(self.users[OWNER]["user_id"])
 
