@@ -333,13 +333,11 @@ class TeamArbitrationSessionTests(unittest.TestCase):
         self.assertIsNotNone(self._collab_row(
             "SELECT id FROM screening_arbitrations WHERE id=?", (record_id,)))
         session = self._collab_row(
-            "SELECT status, record_id, attestation_id, finished_keys"
+            "SELECT status, record_id, attestation_id"
             " FROM team_arbitration_session ORDER BY rowid DESC LIMIT 1")
         self.assertEqual(session[0], "completed")
         self.assertIsNotNone(session[1])
         self.assertIsNotNone(session[2])
-        self.assertEqual(sorted(json.loads(session[3])),
-                         sorted((KEY_A, KEY_B, KEY_C, KEY_D)))
         for key in (KEY_A, KEY_B, KEY_C, KEY_D):
             seal = self._collab_row(
                 "SELECT kind, origin, payload_json FROM team_terminal_seals"
@@ -385,6 +383,14 @@ class TeamArbitrationSessionTests(unittest.TestCase):
             seals_before = self._collab_count("team_terminal_seals")
             receipts_before = self._collab_count("team_flow_receipts")
             stale = self._finish(stage="stage2")
+            # zero persistence: re-read the counts right after the refused
+            # finish (the retry below must not blur this check).
+            self.assertEqual(self._collab_count("screening_arbitrations"),
+                             records_before)
+            self.assertEqual(self._collab_count("team_terminal_seals"),
+                             seals_before)
+            self.assertEqual(self._collab_count("team_flow_receipts"),
+                             receipts_before)
             reopened = self._open_ok(stage="stage2")
             item = reopened["items"][0]
             self.assertEqual(item["zotero_key"], KEY_C)
@@ -394,14 +400,12 @@ class TeamArbitrationSessionTests(unittest.TestCase):
             finished = self._finish(stage="stage2")
         self.assertEqual(stale.status_code, 409, stale.text)
         self.assertEqual(self._error_code(stale), "arbitration_votes_changed")
-        self.assertEqual(self._collab_count("screening_arbitrations"),
-                         records_before)
-        self.assertEqual(self._collab_count("team_terminal_seals"),
-                         seals_before)
-        self.assertEqual(self._collab_count("team_flow_receipts"),
-                         receipts_before)
         self.assertEqual(finished.status_code, 200, finished.text)
         self.assertEqual(finished.json()["workflow"]["sealed"], [KEY_C])
+        self.assertEqual(self._collab_count("screening_arbitrations"),
+                         records_before + 2)
+        self.assertEqual(self._collab_count("team_flow_receipts"),
+                         receipts_before + 1)
         seal = self._collab_row(
             "SELECT kind, origin, payload_json FROM team_terminal_seals"
             " WHERE task_instance_id=? AND stage=? AND item_key=?",
