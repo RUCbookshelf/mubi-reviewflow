@@ -44,6 +44,11 @@ REMOVED_ROUTES = frozenset({
     # Team role grants
     "GET /api/tasks/{task_id}/collaboration/roles",
     "POST /api/tasks/{task_id}/collaboration/roles",
+    # Team arbitration session (the page only serves screening-arbitrations)
+    "GET /api/tasks/{task_id}/team-arbitration/session",
+    "GET /api/tasks/{task_id}/team-arbitration/session/reveal",
+    "POST /api/tasks/{task_id}/team-arbitration/session/item",
+    "POST /api/tasks/{task_id}/team-arbitration/session/finish",
 })
 
 #: Sibling routes that must keep serving (guards against over-deletion).
@@ -66,6 +71,11 @@ NEIGHBOR_ROUTES = frozenset({
     "POST /api/tasks/{task_id}/collaboration/repair/source-reregister",
     "DELETE /api/tasks/{task_id}/collaboration/roles/{target_user_id}/{role}",
     "PUT /api/tasks/{task_id}/collaboration/business-role/{target_user_id}",
+    "GET /api/tasks/{task_id}/team-arbitration/correction-inventory",
+    "GET /api/tasks/{task_id}/screening-arbitrations/session",
+    "POST /api/tasks/{task_id}/screening-arbitrations/session/item",
+    "GET /api/tasks/{task_id}/screening-arbitrations/session/reveal",
+    "POST /api/tasks/{task_id}/screening-arbitrations/session/finish",
 })
 
 

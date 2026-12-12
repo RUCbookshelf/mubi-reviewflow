@@ -33,7 +33,7 @@ import sqlite3
 import threading
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -67,10 +67,6 @@ KEY_AY = "P25KY"       # m07 order (a): finish before roster change
 KEY_AZ = "P25KZ"       # m07 order (b): roster change before finish
 
 _MAIN_OWNER = {"main": "p25owner", "roles": "p25rco", "arb": "p25ao"}
-_M06_STALE = str(uuid.uuid4())  # real UUID: X-Request-ID is validated
-_M06_REQ = str(uuid.uuid4())  # real UUID: X-Request-ID is validated
-_M07_EXP = str(uuid.uuid4())  # real UUID: X-Request-ID is validated
-_M07_REQ = str(uuid.uuid4())  # real UUID: X-Request-ID is validated
 
 
 def _close_quietly(conn):
@@ -101,6 +97,30 @@ def _borrowed_writer(path):
     conn.row_factory = sqlite3.Row
     conn.execute("BEGIN IMMEDIATE")
     return conn
+
+
+def set_stage_modes(owner_db, mode):
+    """Set every workflow stage mode on the owner library.
+
+    The page session's double-blind gate reads the owner library; member
+    voting refuses writes on paused stages, so the pause window must only
+    span the page-session requests.
+    """
+    conn = sqlite3.connect(str(owner_db), timeout=15)
+    try:
+        row = conn.execute(
+            "SELECT stages_json FROM workflow_state WHERE singleton=1"
+        ).fetchone()
+        assert row is not None, "owner library must carry workflow_state"
+        stages = json.loads(row[0])
+        for value in stages.values():
+            value["mode"] = mode
+        conn.execute(
+            "UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+            (json.dumps(stages),))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 class TeamFlowApiMatrixTests(unittest.TestCase):
@@ -310,13 +330,14 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
                 os.environ["REVIEWFLOW_MODE"] = saved
         return _EnvGuard("server", restore)
 
-    def _vote(self, label, name, key, decision, stage="screen", expect=200):
+    def _vote(self, label, name, key, decision, stage="screen", expect=200,
+              reason=""):
         route = ("decisions" if stage == "screen"
                  else "stage2/decisions")
         resp = self.client.post(
             f"/api/tasks/{self.task_id[label]}/{route}",
             json={"zotero_key": key, "decision": decision,
-                  "reason": "", "notes": "", "tags": None},
+                  "reason": reason, "notes": "", "tags": None},
             headers=self._auth(name))
         self.assertEqual(resp.status_code, expect,
                          (name, key, stage, resp.status_code, resp.text))
@@ -417,43 +438,50 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
             Path(self.collab_path[label]).parent, self.instance_id[label],
             reg_suffix="-re" + uuid.uuid4().hex[:6])
 
-    def _arb_preview(self, label, stage="stage1"):
+    @contextmanager
+    def _arb_page_window(self, label):
+        """The page session's double-blind window (all stages paused)."""
+        owner_db = self.user_db[label][_MAIN_OWNER[label]]
+        set_stage_modes(owner_db, "paused")
+        try:
+            yield
+        finally:
+            set_stage_modes(owner_db, "all")
+
+    def _arb_open(self, label, stage="stage1"):
         resp = self.client.get(
-            f"/api/tasks/{self.task_id[label]}/team-arbitration/session",
+            f"/api/tasks/{self.task_id[label]}"
+            "/screening-arbitrations/session",
             params={"stage": stage},
             headers=self._auth(_MAIN_OWNER[label]))
         self.assertEqual(resp.status_code, 200, resp.text)
         return resp.json()
 
-    def _arb_decide(self, label, key, version, decision="include",
-                    expect=200):
+    def _arb_pending(self, opened):
+        return [item["zotero_key"] for item in opened["items"]
+                if item["status"] == "pending"]
+
+    def _arb_decide(self, label, key, decision="include", reason="",
+                    stage="stage1", expect=200):
         resp = self.client.post(
-            f"/api/tasks/{self.task_id[label]}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": key,
-                  "decision": decision, "reason": "",
-                  "expected_key_version": version},
+            f"/api/tasks/{self.task_id[label]}"
+            "/screening-arbitrations/session/item",
+            json={"stage": stage, "zotero_key": key,
+                  "decision": decision, "reason": reason},
             headers=self._auth(_MAIN_OWNER[label]))
         self.assertEqual(resp.status_code, expect,
                          (key, resp.status_code, resp.text))
         return resp
 
-    def _arb_finish(self, label, keys, versions, request_id=None, expect=200):
-        headers = self._auth(_MAIN_OWNER[label])
-        if request_id:
-            headers = {**headers, "X-Request-Id": request_id}
+    def _arb_finish(self, label, stage="stage1", expect=200):
         resp = self.client.post(
-            f"/api/tasks/{self.task_id[label]}/team-arbitration/session/finish",
-            json={"stage": "stage1", "item_keys": list(keys),
-                  "expected_key_versions": versions},
-            headers=headers)
+            f"/api/tasks/{self.task_id[label]}"
+            "/screening-arbitrations/session/finish",
+            json={"stage": stage},
+            headers=self._auth(_MAIN_OWNER[label]))
         self.assertEqual(resp.status_code, expect,
-                         (keys, resp.status_code, resp.text))
+                         (stage, resp.status_code, resp.text))
         return resp
-
-    def _arb_key_version(self, label, key):
-        preview = self._arb_preview(label)
-        entry = preview["keys"][key]
-        return entry["key_version"]
 
     def _receipt_count(self, label, request_id=None):
         with closing(sqlite3.connect(str(self.collab_path[label]))) as conn:
@@ -757,16 +785,15 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         self._vote("main", "p25b", KEY_ARB, "include")
         self._vote("main", "p25d", KEY_ARB, "exclude")
         self.assertEqual(self._seals("main", stage="stage1", key=KEY_ARB), [])
-        version = self._arb_key_version("main", KEY_ARB)
-        self._arb_decide("main", KEY_ARB, version, "include")
-        # decide advances the key version: finish must use the fresh one.
-        fresh_version = self._arb_key_version("main", KEY_ARB)
-        finish = self._arb_finish(
-            "main", [KEY_ARB], {KEY_ARB: fresh_version},
-            request_id=str(uuid.uuid4()))
+        with self._arb_page_window("main"):
+            opened = self._arb_open("main")
+            self.assertEqual(self._arb_pending(opened), [KEY_ARB])
+            self._arb_decide("main", KEY_ARB, "include")
+            finish = self._arb_finish("main")
         body = finish.json()
-        self.assertEqual(body["finished_keys"], [KEY_ARB])
-        self.assertIn("record_id", body)
+        self.assertEqual(body["workflow"]["error"], None)
+        self.assertEqual(body["workflow"]["sealed"], [KEY_ARB])
+        self.assertIn("record", body)
         seal_before = self._seals("main", stage="stage1", key=KEY_ARB)[0]
         roster_before = sorted(int(p["uid"]) for p in seal_before["roster"])
         self.assertIn(self.users["p25b"]["user_id"], roster_before)
@@ -878,39 +905,48 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
     def test_m06_arbitration_finish_atomic_rollback(self):
         self._vote("arb", "p25aa", KEY_AX, "include")
         self._vote("arb", "p25ab", KEY_AX, "exclude")
-        version = self._arb_key_version("arb", KEY_AX)
-        self._arb_decide("arb", KEY_AX, version, "include")
         records_before = self._arb_records("arb")
         seals_before = len(self._seals("arb", stage="stage1"))
-        stale = self._arb_finish(
-            "arb", [KEY_AX], {KEY_AX: version + "-stale"},
-            request_id=_M06_STALE, expect=409)
-        self.assertIn(self._error_code(stale), (
-            "arbitration_refresh_required", "team_arbitration_key_not_ready",
-            "refresh_required"), stale.text)
-        # zero target persistence after the rollback: no new arbitration
-        # record, no adjudicated seal, no receipt for the failed request.
-        self.assertEqual(self._arb_records("arb"), records_before)
-        self.assertEqual(len(self._seals("arb", stage="stage1")),
-                         seals_before)
-        self.assertEqual(self._receipt_count("arb", _M06_STALE), 0)
-        # the decided session item is still finishable with fresh versions.
-        fresh = self._arb_key_version("arb", KEY_AX)
-        finish = self._arb_finish(
-            "arb", [KEY_AX], {KEY_AX: fresh}, request_id=_M06_REQ)
+        receipts_before = self._receipt_count("arb")
+        with self._arb_page_window("arb"):
+            opened = self._arb_open("arb")
+            self.assertEqual(self._arb_pending(opened), [KEY_AX])
+            self._arb_decide("arb", KEY_AX, "include")
+        # the votes move after the decision (same decisions, new reason):
+        # finish refuses with zero persistence and requeues the item.
+        self._vote("arb", "p25ab", KEY_AX, "exclude", reason="re-voted")
+        with self._arb_page_window("arb"):
+            stale = self._arb_finish("arb", expect=409)
+            self.assertEqual(self._error_code(stale),
+                             "arbitration_votes_changed", stale.text)
+            # zero persistence after the rollback: no new arbitration
+            # record, no adjudicated seal, no receipt for the failed request.
+            self.assertEqual(self._arb_records("arb"), records_before)
+            self.assertEqual(len(self._seals("arb", stage="stage1")),
+                             seals_before)
+            self.assertEqual(self._receipt_count("arb"), receipts_before)
+            # the requeued item is decided again, then seals effectively.
+            reopened = self._arb_open("arb")
+            item = reopened["items"][0]
+            self.assertEqual((item["zotero_key"], item["status"]),
+                             (KEY_AX, "pending"))
+            self._arb_decide("arb", KEY_AX, "include")
+            finish = self._arb_finish("arb")
         body = finish.json()
-        self.assertEqual(body["finished_keys"], [KEY_AX])
-        self.assertEqual(self._receipt_count("arb", _M06_REQ), 1)
+        self.assertEqual(body["workflow"]["error"], None)
+        self.assertEqual(body["workflow"]["sealed"], [KEY_AX])
+        self.assertEqual(self._receipt_count("arb"), receipts_before + 1)
         self.assertEqual(len(self._seals("arb", stage="stage1", key=KEY_AX)),
                          1)
-        # duplicate replay (same X-Request-Id + same content): idempotent,
-        # no second business effect.
-        replay = self._arb_finish(
-            "arb", [KEY_AX], {KEY_AX: fresh}, request_id=_M06_REQ)
+        # repeat finish of the completed session: idempotent (same record,
+        # no second business effect).
+        with self._arb_page_window("arb"):
+            replay = self._arb_finish("arb")
         replay_body = replay.json()
-        self.assertEqual(replay_body, body,
-                         "idempotent replay returns the original result")
-        self.assertEqual(self._receipt_count("arb", _M06_REQ), 1)
+        self.assertTrue(replay_body.get("already_completed"), replay_body)
+        self.assertEqual(int(replay_body["record"]["id"]),
+                         int(body["record"]["id"]))
+        self.assertEqual(self._receipt_count("arb"), receipts_before + 1)
         self.assertEqual(len(self._seals("arb", stage="stage1", key=KEY_AX)),
                          1)
 
@@ -923,12 +959,12 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         # (business-role switch = roster change without member-db removal).
         self._vote("arb", "p25aa", KEY_AY, "include")
         self._vote("arb", "p25ab", KEY_AY, "exclude")
-        version = self._arb_key_version("arb", KEY_AY)
-        self._arb_decide("arb", KEY_AY, version, "include")
-        finish = self._arb_finish(
-            "arb", [KEY_AY], {KEY_AY: self._arb_key_version("arb", KEY_AY)},
-            request_id=_M07_REQ)
-        self.assertEqual(finish.json()["finished_keys"], [KEY_AY])
+        with self._arb_page_window("arb"):
+            opened = self._arb_open("arb")
+            self.assertEqual(self._arb_pending(opened), [KEY_AY])
+            self._arb_decide("arb", KEY_AY, "include")
+            finish = self._arb_finish("arb")
+        self.assertEqual(finish.json()["workflow"]["sealed"], [KEY_AY])
         seal = self._seals("arb", stage="stage1", key=KEY_AY)[0]
         roster_with_ab = sorted(int(p["uid"]) for p in seal["roster"])
         self.assertIn(self.users["p25ab"]["user_id"], roster_with_ab)
@@ -936,23 +972,30 @@ class TeamFlowApiMatrixTests(unittest.TestCase):
         after = self._seals("arb", stage="stage1", key=KEY_AY)[0]
         self.assertEqual(after, seal, "seal must survive later roster change")
         self._set_business_role("arb", "p25ao", "p25ab", "coder")
-        # order (b) roster change BEFORE finish: readiness expires, finish
-        # is rejected, zero artifacts persisted (aa becomes sole required,
-        # unanimous include -> KEY_AZ is no longer a conflict).
+        # order (b) roster change BEFORE finish: readiness expires — with a
+        # single required screener left there is no adjudicable conflict, so
+        # the sealing is deferred as unavailable and zero artifacts persist
+        # (no seal, no receipt; the page's own record still archives the
+        # session work).
         self._vote("arb", "p25aa", KEY_AZ, "include")
         self._vote("arb", "p25ab", KEY_AZ, "exclude")
-        az_version = self._arb_key_version("arb", KEY_AZ)
-        self._arb_decide("arb", KEY_AZ, az_version, "include")
-        az_fresh = self._arb_key_version("arb", KEY_AZ)  # post-decide
-        self._set_business_role("arb", "p25ao", "p25ab", "reconciler")
-        expired = self._arb_finish(
-            "arb", [KEY_AZ], {KEY_AZ: az_fresh},
-            request_id=_M07_EXP, expect=409)
-        self.assertIn(self._error_code(expired), (
-            "team_arbitration_key_not_ready", "arbitration_refresh_required",
-            "team_arbitration_finish_empty"), expired.text)
-        self.assertEqual(self._seals("arb", stage="stage1", key=KEY_AZ), [])
-        self.assertEqual(self._receipt_count("arb", _M07_EXP), 0)
+        seals_before = len(self._seals("arb", stage="stage1"))
+        receipts_before = self._receipt_count("arb")
+        with self._arb_page_window("arb"):
+            opened = self._arb_open("arb")
+            self.assertEqual(self._arb_pending(opened), [KEY_AZ])
+            self._arb_decide("arb", KEY_AZ, "include")
+            self._set_business_role("arb", "p25ao", "p25ab", "reconciler")
+            expired = self._arb_finish("arb")
+        self.assertEqual(expired.json()["workflow"]["error"], None)
+        self.assertEqual(expired.json()["workflow"]["sealed"], [])
+        self.assertEqual(expired.json()["workflow"]["pending"],
+                         {KEY_AZ: "unavailable"})
+        self.assertEqual(expired.json()["workflow"]["unavailable"],
+                         "team_arbitration_roster_unavailable")
+        self.assertEqual(len(self._seals("arb", stage="stage1")),
+                         seals_before)
+        self.assertEqual(self._receipt_count("arb"), receipts_before)
         self._set_business_role("arb", "p25ao", "p25ab", "coder")
 
     # ------------------------------------------------------------------

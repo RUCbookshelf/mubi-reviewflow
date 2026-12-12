@@ -15,9 +15,9 @@
 - generic B1 会话（2.1.5）：open/decide 响应全文不含未决条目的筛选员理由
   文本；``_reveal_payload`` 对未决行剥离（单元级直命中 pending 分支），
   已决行逐字段原样；
-- P19 team 仲裁：preview 全文零理由文本；未决键 reveal 409 且零理由；
-  decide/GET reveal 已决键理由照常；``_team_screeners_payload`` 未决分支
-  剥离 + int/str 两种票面键域兼容（单元级）。
+- 团队任务上的页面会话（screening-arbitrations/session）：open 全文零理由
+  文本；未决键 reveal 409 且零理由；decide/GET reveal 已决键理由照常。
+  （原 team 专有路由的四条会话端点已移除——页面只用这一套。）
 
 夹具说明：与既有两套夹具（test_2_1_5_arbitration_session /
 test_216_team_arbitration_session）**同一配方**但独立建用户/建队（用户名
@@ -53,10 +53,10 @@ from test_216_team_arbitration_session import (
     KEY_D,
     _borrowed_writer,
     _close_quietly,
+    set_stage_modes,
 )
 
 from coscreen import arbitration_session as session_mod
-from custom_backend.arbitration_session_api import _team_screeners_payload
 
 #: generic 夹具里排除票写死的筛选员理由文本。
 GENERIC_REASON = "人群不符"
@@ -228,11 +228,13 @@ class BlindPendingPayloadTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 2. P19 team 仲裁——preview/decide/GET reveal 载荷 + helper 单元级
+# 2. 团队任务上的页面裁决会话——open/decide/GET reveal 载荷
 # ---------------------------------------------------------------------------
 
 class TeamBlindPendingPayloadTests(unittest.TestCase):
-    """团队仲裁进行中载荷零理由；已决 reveal 理由照常。"""
+    """团队任务走页面会话（screening-arbitrations/session）：进行中载荷零
+    理由；已决 reveal 理由照常。原 team 专有路由已移除，规矩在页面协议上
+    复验同一支团队夹具。"""
 
     @classmethod
     def setUpClass(cls):
@@ -359,21 +361,29 @@ class TeamBlindPendingPayloadTests(unittest.TestCase):
             headers=cls._auth(name))
         assert resp.status_code == 200, resp.text
 
-    # ---- HTTP 助手 -----------------------------------------------------
+    # ---- HTTP 助手（页面在用的逐条盲裁决会话；暂停窗口内使用） --------
 
-    def _preview(self, stage="stage1"):
-        resp = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session",
-            params={"stage": stage}, headers=self._auth("pkgEowner"))
+    def _session_url(self, stage_path=""):
+        return (f"/api/tasks/{self.task_id}/screening-arbitrations/session"
+                + stage_path)
+
+    def _open(self, stage="stage1"):
+        resp = self.client.get(self._session_url(), params={"stage": stage},
+                               headers=self._auth("pkgEowner"))
         self.assertEqual(resp.status_code, 200, resp.text)
         return resp.json()
 
-    def _decide(self, key, version, decision="include", reason=""):
+    def _reveal(self, key, stage="stage1"):
+        return self.client.get(
+            self._session_url() + "/reveal",
+            params={"stage": stage, "zotero_key": key},
+            headers=self._auth("pkgEowner"))
+
+    def _decide(self, key, decision="include", reason="", stage="stage1"):
         resp = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": key,
-                  "decision": decision, "reason": reason,
-                  "expected_key_version": version},
+            self._session_url() + "/item",
+            json={"stage": stage, "zotero_key": key,
+                  "decision": decision, "reason": reason},
             headers=self._auth("pkgEowner"))
         self.assertEqual(resp.status_code, 200, resp.text)
         return resp.json()
@@ -381,63 +391,39 @@ class TeamBlindPendingPayloadTests(unittest.TestCase):
     # ---- 用例 -----------------------------------------------------------
 
     def test_pending_payloads_carry_no_screener_reason(self):
-        # 进行中：preview（含 key_version 派生数据）全文零理由文本。
-        preview = self._preview()
-        self.assertNotIn(TEAM_REASON, json.dumps(preview, ensure_ascii=False))
+        set_stage_modes(self.user_db["pkgEowner"], "paused")
+        try:
+            # 进行中：open（队列 + 汇总）全文零理由文本。
+            opened = self._open()
+            self.assertNotIn(TEAM_REASON, json.dumps(opened, ensure_ascii=False))
 
-        # 未决键 reveal：结构化 409，正文零理由文本、无 screeners。
-        not_ready = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/reveal",
-            params={"stage": "stage1", "zotero_key": KEY_B,
-                    "expected_key_version": preview["keys"][KEY_B]["key_version"]},
-            headers=self._auth("pkgEowner"))
-        self.assertEqual(not_ready.status_code, 409, not_ready.text)
-        self.assertNotIn(TEAM_REASON, not_ready.text)
-        self.assertNotIn("screeners", not_ready.json())
+            # 未决键 reveal：结构化 409，正文零理由文本、无 screeners。
+            not_ready = self._reveal(KEY_B)
+            self.assertEqual(not_ready.status_code, 409, not_ready.text)
+            self.assertNotIn(TEAM_REASON, not_ready.text)
+            self.assertNotIn("screeners", not_ready.json())
 
-        # decide KEY_B 后（已决）：decide 响应的 reveal 照常带 B 的理由
-        # （仲裁员自己的 decision/reason 提交不受影响）。
-        decide = self._decide(KEY_B, preview["keys"][KEY_B]["key_version"])
-        screeners = {entry["name"]: entry for entry in decide["reveal"]["screeners"]}
+            # decide KEY_B（已决）：decide 响应的 reveal 照常带 B 的理由
+            # （仲裁员自己的 decision/reason 提交不受影响）。
+            decide = self._decide(KEY_B, "include")
+
+            # GET reveal（已决键）：理由照常在。
+            reveal = self._reveal(KEY_B)
+            self.assertEqual(reveal.status_code, 200, reveal.text)
+            body = reveal.json()
+
+            # 其余键仍未决：open 依旧全文零理由文本。
+            again = self._open()
+            self.assertNotIn(TEAM_REASON, json.dumps(again, ensure_ascii=False))
+        finally:
+            set_stage_modes(self.user_db["pkgEowner"], "all")
+        screeners = {entry["name"]: entry
+                     for entry in decide["reveal"]["screeners"]}
         self.assertEqual(len(screeners), 2)
         self.assertEqual(screeners["pkgEscreenerB"]["decision"], "exclude")
         self.assertEqual(screeners["pkgEscreenerB"]["reason"], TEAM_REASON)
-
-        # GET reveal（已决键 + 匹配版本）：理由照常在。
-        reveal = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/reveal",
-            params={"stage": "stage1", "zotero_key": KEY_B,
-                    "expected_key_version": decide["key_version"],
-                    "session_id": decide["session_id"]},
-            headers=self._auth("pkgEowner"))
-        self.assertEqual(reveal.status_code, 200, reveal.text)
-        body = reveal.json()
         screeners = {entry["name"]: entry for entry in body["screeners"]}
         self.assertEqual(screeners["pkgEscreenerB"]["reason"], TEAM_REASON)
-
-        # 其余键仍未决：preview 依旧全文零理由文本。
-        again = self._preview()
-        self.assertNotIn(TEAM_REASON, json.dumps(again, ensure_ascii=False))
-
-    def test_screeners_payload_helper_blind_until_decided(self):
-        """单元级：helper 未决分支剥离（reason 键缺席）、已决分支原样，
-        且兼容 int(uid)（票面快照）与 str(uid)（ready opinions）键域。"""
-        required = {7: "alice", 3: "bob"}
-        votes_int = {7: {"decision": "include", "exclusion_reason": "RI7"},
-                     3: {"decision": "exclude", "exclusion_reason": "RI3"}}
-        pending = _team_screeners_payload(required, votes_int, item_decided=False)
-        self.assertEqual([entry["name"] for entry in pending], ["bob", "alice"])
-        for entry in pending:
-            self.assertNotIn("reason", entry, "未决条目必须结构性缺席 reason 键")
-            self.assertTrue(entry["decision"])  # 票向照常携带：盲于理由，不盲于票
-        decided = _team_screeners_payload(required, votes_int, item_decided=True)
-        reasons = {entry["name"]: entry["reason"] for entry in decided}
-        self.assertEqual(reasons, {"alice": "RI7", "bob": "RI3"})
-
-        votes_str = {"7": {"decision": "include", "exclusion_reason": "RS7"}}
-        mixed = _team_screeners_payload(required, votes_str, item_decided=True)
-        reasons = {entry["name"]: entry["reason"] for entry in mixed}
-        self.assertEqual(reasons, {"alice": "RS7", "bob": ""})
 
 
 if __name__ == "__main__":  # pragma: no cover

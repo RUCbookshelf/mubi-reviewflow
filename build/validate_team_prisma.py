@@ -160,23 +160,32 @@ team_metrics=call('GET',base+'/prisma-metrics?mode=team')
 assert team_metrics['fields']['reports_sought_db']==0,team_metrics
 assert team_metrics['current_team']['counts']['eligible']==0,team_metrics
 
-# The positive control uses the public blind-session protocol. Finishing commits
-# the generic record, attestation, terminal fact, session and receipt together.
+# The positive control uses the page's blind-session protocol. Finishing
+# seals the adjudication into the team flow and commits the generic record,
+# attestation, terminal fact, session and receipt together. The session
+# gate requires every stage paused (the page pauses before arbitrating);
+# votes are not gated on pause, so the window only spans the session calls.
 reconciler=call('POST','/api/auth/register',json={'username':'preview.reconciler','password':'DisposableValidation2026!'})
 call('POST',base+'/collaboration/invite',json={'username':'preview.reconciler','role':'reconciler'})
 call('PUT',base+'/collaboration/business-role/'+str(reconciler['user']['id']),
      json={'business_role':'reconciler'})
+def stage_modes(mode):
+    policy=call('GET',base+'/workflow-settings')
+    call('PUT',base+'/workflow-settings',json={'stages':{name:{'mode':mode,
+         'source_ids':stage.get('source_ids') or []} for name,stage in policy['stages'].items()},
+         'expected_version':policy['version'],'evidence_required_field_ids':[]})
+stage_modes('paused')
 client.headers['Authorization']='Bearer '+reconciler['token']
-session_base=base+'/team-arbitration/session'
-preview=call('GET',session_base+'?stage=stage1')
-assert 'one' in preview['ready_keys'],preview
-call('POST',session_base+'/item',json={'stage':'stage1','zotero_key':'one',
-     'decision':'include','expected_key_version':preview['keys']['one']['key_version']})
-decided=call('GET',session_base+'?stage=stage1')
-finished=call('POST',session_base+'/finish',json={'stage':'stage1','item_keys':['one'],
-     'expected_key_versions':{'one':decided['keys']['one']['key_version']}})
-assert finished['attestation_id']>0,finished
+session_base=base+'/screening-arbitrations/session'
+opened=call('GET',session_base,params={'stage':'stage1'})
+assert [item['zotero_key'] for item in opened['items'] if item['status']=='pending']==['one'],opened
+call('POST',session_base+'/item',json={'stage':'stage1','zotero_key':'one','decision':'include'})
+finished=call('POST',session_base+'/finish',json={'stage':'stage1'})
+assert finished['workflow']['error'] is None,finished
+assert finished['workflow']['sealed']==['one'],finished
+assert int(finished['record']['id'])>0,finished
 client.headers['Authorization']='Bearer '+owner['token']
+stage_modes('all')
 assert call('GET',base+'/prisma-metrics?mode=team')['fields']['reports_sought_db']==1
 for actor in (owner,member):
     client.headers['Authorization']='Bearer '+actor['token']

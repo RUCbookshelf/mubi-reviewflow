@@ -36,7 +36,7 @@ _SWITCH_OFF = (
 
 KEY_A = "COR1"   # sealed by arbitrator A (stage1)
 KEY_B = "COR2"   # sealed by arbitrator B (stage1); later stage2-sealed by A
-KEY_C = "COR3"   # decided by A, never finished -> not in effect
+KEY_C = "COR3"   # live conflict, never adjudicated -> not in effect
 KEY_D = "COR4"   # sealed by B, then B is replaced -> any arbitrator may
 KEY_E = "COR5"   # untouched conflict (judge before show)
 KEY_F = "COR6"   # untouched conflict (judge before show)
@@ -240,48 +240,59 @@ class CorrectionInventoryBase(unittest.TestCase):
         assert resp.status_code == 200, resp.text
 
     @classmethod
-    def _preview(cls, task_id, stage="stage1", name="corarbza"):
-        resp = cls.client.get(
-            f"/api/tasks/{task_id}/team-arbitration/session",
-            params={"stage": stage}, headers=cls._auth(name))
-        assert resp.status_code == 200, resp.text
-        return resp.json()
-
-    @classmethod
-    def _decide(cls, task_id, key, version, decision="exclude", reason="",
-                stage="stage1", name="corarbza", expect=200):
-        resp = cls.client.post(
-            f"/api/tasks/{task_id}/team-arbitration/session/item",
-            json={"stage": stage, "zotero_key": key, "decision": decision,
-                  "reason": reason, "expected_key_version": version},
-            headers=cls._auth(name))
-        assert resp.status_code == expect, resp.text
-        return resp.json()
-
-    @classmethod
-    def _finish(cls, task_id, key, version, stage="stage1",
-                name="corarbza", expect=200):
-        resp = cls.client.post(
-            f"/api/tasks/{task_id}/team-arbitration/session/finish",
-            json={"stage": stage, "item_keys": [key],
-                  "expected_key_versions": {key: version}},
-            headers=cls._auth(name))
-        assert resp.status_code == expect, resp.text
-        return resp.json()
+    def _stage_modes(cls, task, mode):
+        """All stage modes on the owner library (the merge page's gate)."""
+        import json
+        with closing(sqlite3.connect(
+                str(task["user_db"]["corowner"]))) as conn, conn:
+            row = conn.execute(
+                "SELECT stages_json FROM workflow_state WHERE singleton=1"
+            ).fetchone()
+            assert row is not None, "owner library must carry workflow_state"
+            stages = json.loads(row[0])
+            for value in stages.values():
+                value["mode"] = mode
+            conn.execute(
+                "UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+                (json.dumps(stages),))
 
     @classmethod
     def _seal_one(cls, task, key, name, stage="stage1", reason="SEALED",
                   decision="exclude"):
-        """One real decide + finish through the team routes."""
-        preview = cls._preview(task["task_id"], stage=stage, name=name)
-        entry = preview["keys"].get(key)
-        assert entry is not None and "key_version" in entry, (
-            stage, key, repr(preview.get("keys", {})))
-        version = entry["key_version"]
-        decided = cls._decide(task["task_id"], key, version, reason=reason,
-                              decision=decision, stage=stage, name=name)
-        return cls._finish(task["task_id"], key, decided["key_version"],
-                           stage=stage, name=name)
+        """One real adjudication through the page's merge-save flow.
+
+        The merge page is the page's own exit for sealing specific
+        adjudications (the per-item session finishes a whole queue at
+        once); it seals exactly the listed resolutions into the team
+        workflow and writes the page's arbitration record.
+        """
+        cls._stage_modes(task, "paused")
+        try:
+            merged = cls.client.get(
+                f"/api/tasks/{task['task_id']}"
+                "/screening-arbitrations/server-merge",
+                params={"stage": stage}, headers=cls._auth(name))
+            assert merged.status_code == 200, (stage, key, merged.text[:400])
+            body = merged.json()
+            names = list((body.get("summary") or {}).get("participation") or {})
+            rows = {row["zotero_key"]: row for row in body.get("merged", [])}
+            assert key in rows, (stage, key, sorted(rows))
+            votes_seen = {key: {member: rows[key].get(f"decision_{member}") or ""
+                                for member in names}}
+            saved = cls.client.post(
+                f"/api/tasks/{task['task_id']}"
+                "/screening-arbitrations/server-save",
+                json={"stage": stage, "server_source": True,
+                      "resolutions": [{"zotero_key": key,
+                                       "decision": decision,
+                                       "rationale": reason}],
+                      "votes_seen": votes_seen},
+                headers=cls._auth(name))
+            assert saved.status_code == 201, (
+                key, saved.status_code, saved.text[:400])
+            return saved.json()
+        finally:
+            cls._stage_modes(task, "all")
 
     @classmethod
     def _inventory(cls, task_id, stage, key, name=None, expect=200):
@@ -322,11 +333,7 @@ class CorrectionInventoryBase(unittest.TestCase):
         cls._seal_one(task, KEY_B, "corarbzb", reason="LOOK-B",
                       decision="include")
         cls._seal_one(task, KEY_D, "corarbzb", reason="LOOK-D")
-        # KEY_C: decided but not finished -> not in effect.
-        preview = cls._preview(task["task_id"])
-        version = preview["keys"][KEY_C]["key_version"]
-        cls._decide(task["task_id"], KEY_C, version, reason="LOOK-C",
-                    name="corarbza")
+        # KEY_C stays a live conflict: never adjudicated -> not in effect.
 
     @classmethod
     def _task_two(cls):

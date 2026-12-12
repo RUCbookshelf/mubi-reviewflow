@@ -1,20 +1,19 @@
-"""P19 team arbitration session tests (C12 author side; 2.1.6 contracts C10).
+"""Team arbitration through the page's blind-session protocol (real routes).
 
-Six P19-named tests over the **real** app routes: real HTTP via TestClient,
-real team building (transplanted from test_216_member_write_routes.py=1993c128:
-real roster + create_task auto protocol registration + P04 ledger + F1 facts +
-F2 registry with true source tokens — zero mocks on the request path), real
-P10 window / single-target collab commit, and the real P05 attested append.
-The only wrapping is a **passthrough recorder** around the reservation
-manager's single commit point (``ReservedWriteConnections._commit_target``)
-so the P19 anchor
+The former team-only session routes (GET/POST ``team-arbitration/session*``)
+were removed: the page only ever called ``screening-arbitrations/session``.
+These tests now drive the **page protocol** over the same real team fixture
+(real HTTP via TestClient, real roster + create_task protocol registration +
+P04 ledger + F1 facts + F2 registry with true source tokens — zero mocks on
+the request path). The sealing itself runs through the page exit
+(``seal_page_decisions`` -> ``run_team_arbitration_seal`` ->
+``run_team_arbitration_finish``), so the collab-store artifacts (generic
+record, attestation, adjudicated F1 seal, session row, receipt) are checked
+exactly as before. Product imports are deferred to setUpClass (loadable
+under ``python -I -B``).
 
-    assert committed_targets == ['collab']
-
-is observed on the genuine finish path (five artifacts, one collab commit),
-and around ``_server_mode`` via the live ``REVIEWFLOW_MODE`` env toggle for
-the desktop-reachability test.  Product imports are deferred to setUpClass
-(loadable under ``python -I -B``).
+Module-level fixture constants are shared with
+``test_216_pkg_e_blind_payload.py`` (imported, not subclassed).
 """
 from __future__ import annotations
 
@@ -24,15 +23,12 @@ import os
 import sqlite3
 import unittest
 import uuid
-from contextlib import closing
-from pathlib import Path
-from unittest import mock
+from contextlib import closing, contextmanager
 
-_REQ_ID = "7f19a1b2-3c4d-4e5f-8a90-bcdef01234ff"  # finish retry anchor: UUID
-KEY_A = "KEY1"   # item A: finishes while B waits
-KEY_B = "KEY2"   # item B: waits; decided late; B-vote-change must not stale it
-KEY_C = "KEY3"   # spare: A-change/roster stale + atomic finish
-KEY_D = "KEY4"   # B-vote-change carrier (never finished)
+KEY_A = "KEY1"   # item A: decided first; reveal then finalized checks
+KEY_B = "KEY2"   # item B: sealed together with C and D
+KEY_C = "KEY3"   # item C: votes-changed requeue carrier; stage2 later
+KEY_D = "KEY4"   # item D: sealed together with B and C
 _UPSERT_LIBRARY = (
     "INSERT INTO team_vote_revision_meta (singleton, format_version,"
     " library_id, seeded_stage1, seeded_stage2, advances)"
@@ -56,6 +52,27 @@ def _close_quietly(conn):
         conn.close()
     except Exception:
         pass
+
+
+def set_stage_modes(owner_db, mode):
+    """Set every workflow stage mode on the owner library.
+
+    The page session's double-blind gate reads the owner library's
+    ``workflow_state``; member voting refuses writes on paused stages, so
+    the pause window must only span the page-session requests (open/decide/
+    reveal/finish), exactly like the real page flow.
+    """
+    with closing(sqlite3.connect(str(owner_db))) as conn, conn:
+        row = conn.execute(
+            "SELECT stages_json FROM workflow_state WHERE singleton=1"
+        ).fetchone()
+        assert row is not None, "owner library must carry workflow_state"
+        stages = json.loads(row[0])
+        for value in stages.values():
+            value["mode"] = mode
+        conn.execute(
+            "UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+            (json.dumps(stages),))
 
 
 class TeamArbitrationSessionTests(unittest.TestCase):
@@ -95,6 +112,8 @@ class TeamArbitrationSessionTests(unittest.TestCase):
         tr = importlib.import_module("coscreen.team_terminal_registry")
         receipts = importlib.import_module("coscreen.team_flow_receipts")
         tsl = importlib.import_module("custom_backend.team_source_lifecycle")
+        screening_arbitration = importlib.import_module(
+            "coscreen.screening_arbitration")
 
         owner = cls.users["p19owner"]
         owner_uid = owner["user_id"]
@@ -152,6 +171,12 @@ class TeamArbitrationSessionTests(unittest.TestCase):
         cls.instance_id = row["task_instance_id"]
         tf.prepare_team_terminal_facts(cls.collab_path)
         receipts.prepare_team_flow_receipts(cls.collab_path)
+        # 仲裁载体在 collab 库上预备好，finish 前的计数断言才能读到空表。
+        screening_arbitration.prepare_arbitration_attestation_storage(
+            cls.collab_path)
+        importlib.import_module(
+            "coscreen.arbitration_session").prepare_team_session_storage(
+                str(cls.collab_path))
         for name in ("p19screenerA", "p19screenerB"):
             uid = cls.users[name]["user_id"]
             library = "%032x" % uid
@@ -173,47 +198,52 @@ class TeamArbitrationSessionTests(unittest.TestCase):
             cls._vote("p19screenerB", key, "exclude")
 
     @classmethod
-    def _vote(cls, name, key, decision):
+    def _vote(cls, name, key, decision, reason="", stage="decisions"):
+        route = "decisions" if stage == "decisions" else "stage2/decisions"
         resp = cls.client.post(
-            f"/api/tasks/{cls.task_id}/decisions",
+            f"/api/tasks/{cls.task_id}/{route}",
             json={"zotero_key": key, "decision": decision,
-                  "reason": "", "notes": "", "tags": None},
+                  "reason": reason, "notes": "", "tags": None},
             headers=cls._auth(name))
         assert resp.status_code == 200, resp.text
 
     # ------------------------------------------------------------------
-    # helpers
+    # helpers（页面在用的逐条盲裁决会话）
     # ------------------------------------------------------------------
-    def _preview(self, stage="stage1"):
-        resp = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session",
-            params={"stage": stage}, headers=self._auth("p19owner"))
+    @contextmanager
+    def _paused(self):
+        """The page session's double-blind window (all stages paused)."""
+        set_stage_modes(self.user_db["p19owner"], "paused")
+        try:
+            yield
+        finally:
+            set_stage_modes(self.user_db["p19owner"], "all")
+
+    def _session_url(self, stage_path=""):
+        return (f"/api/tasks/{self.task_id}/screening-arbitrations/session"
+                + stage_path)
+
+    def _open(self, stage="stage1", name="p19owner"):
+        return self.client.get(self._session_url(), params={"stage": stage},
+                               headers=self._auth(name))
+
+    def _open_ok(self, stage="stage1", name="p19owner"):
+        resp = self._open(stage, name)
         self.assertEqual(resp.status_code, 200, resp.text)
         return resp.json()
 
-    def _decide(self, key, version, decision="include", reason="",
-                expect=200, name="p19owner"):
-        resp = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": key,
-                  "decision": decision, "reason": reason,
-                  "expected_key_version": version},
+    def _decide(self, key, decision="include", reason="",
+                stage="stage1", name="p19owner"):
+        return self.client.post(
+            self._session_url() + "/item",
+            json={"stage": stage, "zotero_key": key,
+                  "decision": decision, "reason": reason},
             headers=self._auth(name))
-        self.assertEqual(resp.status_code, expect, resp.text)
-        return resp
 
-    def _finish(self, keys, versions, request_id=None, expect=200,
-                name="p19owner"):
-        headers = self._auth(name)
-        if request_id:
-            headers = {**headers, "X-Request-Id": request_id}
-        resp = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/finish",
-            json={"stage": "stage1", "item_keys": keys,
-                  "expected_key_versions": versions},
-            headers=headers)
-        self.assertEqual(resp.status_code, expect, resp.text)
-        return resp
+    def _finish(self, stage="stage1", name="p19owner"):
+        return self.client.post(self._session_url() + "/finish",
+                                json={"stage": stage},
+                                headers=self._auth(name))
 
     def _collab_row(self, sql, args=()):
         with closing(sqlite3.connect(str(self.collab_path))) as conn:
@@ -222,304 +252,177 @@ class TeamArbitrationSessionTests(unittest.TestCase):
     def _collab_count(self, table):
         return self._collab_row(f"SELECT COUNT(*) FROM {table}")[0]  # noqa: S608
 
-    def _commit_recorder(self):
-        """passthrough recorder：记录唯一提交点的目标标签（不改行为）。"""
-        reservation = importlib.import_module("coscreen.team_write_reservation")
-        real = reservation.ReservedWriteConnections._commit_target
-        seen: dict[str, list] = {"targets": []}
-
-        def spy(self):
-            # 目标身份以保留管理器的 collab 连接判定（标签集实现细节不参与锚）。
-            seen["targets"].append(
-                "collab" if self._target is self._collab_conn else "<other>")
-            return real(self)
-
-        patcher = mock.patch.object(
-            reservation.ReservedWriteConnections, "_commit_target", spy)
-        return seen, patcher
+    def _error_code(self, resp):
+        detail = resp.json().get("detail")
+        if isinstance(detail, dict):
+            return detail.get("error_code") or detail.get("code") or ""
+        return detail or ""
 
     # ------------------------------------------------------------------
-    # A 未完成输入变化 / 名册变化 -> 未完成会话 stale（409 refresh）
+    # 1. 队列零泄露；先判后示；finish 补签五个工件；已生效条目不可再裁
     # ------------------------------------------------------------------
-    def test_a_change_or_roster_change_stales_unfinished_session(self):
-        preview = self._preview()
-        v1 = preview["keys"][KEY_C]["key_version"]
-        self._decide(KEY_C, v1)
-        # A 票重投（同值 include）：revision 前进 -> KEY_C 版本变化。
-        self._vote("p19screenerA", KEY_C, "include")
-        stale = self._finish([KEY_C], {KEY_C: v1}, expect=409)
-        self.assertEqual(
-            stale.json()["detail"]["error_code"],
-            "arbitration_refresh_required", stale.text)
-        refreshed = self._preview()
-        v2 = refreshed["keys"][KEY_C]["key_version"]
-        self.assertNotEqual(v1, v2)
-        self._decide(KEY_C, v2)  # 刷新后可继续（准备中结论可重下）
-        # 名册变化：新增必需筛选人（无票）-> 旧版本不能再 finish。
-        collab = importlib.import_module("coscreen.task_collaboration")
-        owner_uid = self.users["p19owner"]["user_id"]
-        uid_c = self.users["p19screenerC"]["user_id"]
-        collab.grant_role(self.collab_path, actor_user_id=owner_uid,
-                          user_id=uid_c, role="coder", task_id=self.task_id)
-        collab.set_business_role(
-            self.collab_path, actor_user_id=owner_uid, user_id=uid_c,
-            business_role="coder", task_id=self.task_id)
-        try:
-            entry = self._preview()["keys"][KEY_C]
-            v3 = entry.get("key_version", "")  # 名册扩员后可能不再就绪
-            roster_stale = self._finish([KEY_C], {KEY_C: v3}, expect=409)
-            self.assertEqual(roster_stale.status_code, 409, roster_stale.text)
-        finally:
-            collab.revoke_role(self.collab_path, actor_user_id=owner_uid,
-                               user_id=uid_c, role="coder",
-                               task_id=self.task_id)
+    def test_a_open_decide_finish_seals_effectively(self):
+        with self._paused():
+            opened = self._open_ok()
+            self.assertEqual(opened["stage"], "stage1")
+            dumped = json.dumps(opened)
+            self.assertNotIn("screeners", dumped)
+            for name in ("p19screenerA", "p19screenerB"):
+                self.assertNotIn(name, dumped)
+            self.assertNotIn("decision_", dumped)
+            self.assertEqual(
+                sorted(item["zotero_key"] for item in opened["items"]),
+                sorted((KEY_A, KEY_B, KEY_C, KEY_D)))
+            for item in opened["items"]:
+                self.assertEqual(item["status"], "pending")
+                self.assertNotIn("decision", item)
 
-    # ------------------------------------------------------------------
-    # A 键 finish 完成、B 键仍等待（部分结束）
-    # ------------------------------------------------------------------
-    def test_a_finishes_while_b_waits(self):
-        preview = self._preview()
-        va = preview["keys"][KEY_A]["key_version"]
-        decided = self._decide(KEY_A, va).json()
-        done = self._finish([KEY_A], {KEY_A: decided["key_version"]}).json()
-        self.assertEqual(done["finished_keys"], [KEY_A])
-        self.assertEqual(done["pending_keys"], [KEY_B, KEY_C, KEY_D])
-        after = self._preview()
-        self.assertEqual(after["finished_keys"], [KEY_A])
-        self.assertIn(KEY_B, after["ready_keys"])  # 其余键仍可准备
-        self.assertEqual(after["status"], "partial")
-        row = self._collab_row(
-            "SELECT decision FROM team_arbitration_decision"
-            " WHERE session_id=? AND zotero_key=?",
-            (done["session_id"], KEY_A))
-        self.assertEqual(row[0], "include")
-        # F1 已封（D1 正确语义）：finished 键不被重列 ready——preview 标
-        # already_final（缺 BEGIN 的 fail-open 曾把它重新列为 ready）。
-        self.assertFalse(after["keys"][KEY_A]["ready"])
-        self.assertEqual(after["keys"][KEY_A]["reason"], "already_final")
-        self.assertNotIn(KEY_A, after["ready_keys"])
-        # 且不可再裁决（已有 F1 永不作废）：任意版本 -> 409 not_ready。
-        again = self._decide(KEY_A, "0" * 64, expect=409).json()
-        self.assertEqual(again["detail"]["error_code"],
-                         "team_arbitration_key_not_ready")
+            # 先判后示：未裁决键的 reveal 一律结构化 409，不带任何人票。
+            not_ready = self.client.get(
+                self._session_url() + "/reveal",
+                params={"stage": "stage1", "zotero_key": KEY_A},
+                headers=self._auth("p19owner"))
+            self.assertEqual(not_ready.status_code, 409, not_ready.text)
+            self.assertEqual(self._error_code(not_ready),
+                             "arbitration_session_reveal_not_ready")
+            self.assertNotIn("screeners", not_ready.json())
 
-    # ------------------------------------------------------------------
-    # 五工件同一次 collab commit + 客户端重试幂等
-    # ------------------------------------------------------------------
-    def test_atomic_five_artifacts_and_retry(self):
-        # 自洽步骤：先 decide（隔离复跑也稳定），再 finish（五工件）。
-        preview = self._preview()
-        vc0 = preview["keys"][KEY_C]["key_version"]
-        # D2：decide 以固定 X-Request-Id 发起，紧接同 id 同 body 重放——
-        # 回执幂等命中且与首提交逐字段同形（含 reason/decided_at/reveal/
-        # session；revision 不因重放再推进）。
-        replay_headers = {**self._auth("p19owner"), "X-Request-Id": _REQ_ID}
-        first_decide = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": KEY_C,
-                  "decision": "include", "reason": "",
-                  "expected_key_version": vc0},
-            headers=replay_headers)
-        self.assertEqual(first_decide.status_code, 200, first_decide.text)
-        replay = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": KEY_C,
-                  "decision": "include", "reason": "",
-                  "expected_key_version": vc0},
-            headers=replay_headers)
-        self.assertEqual(replay.status_code, 200, replay.text)
-        self.assertEqual(replay.json(), first_decide.json())  # 重放同形
-        decided_c = replay.json()
-        vc = decided_c["key_version"]  # 已决键：decide 后版本（revision 已推进）
-        seen, patcher = self._commit_recorder()
-        patcher.start()
-        try:
-            done = self._finish([KEY_C], {KEY_C: vc},
-                                request_id=_REQ_ID).json()
-        finally:
-            patcher.stop()
-        record_id = done["record_id"]
-        attestation_id = done["attestation_id"]
-        # 锚：唯一提交点只对 collab 目标 commit 一次（不允许 generic 先
-        # 提交后再另开 session 事务）。
-        committed_targets = seen["targets"]
-        self.assertEqual(committed_targets, ["collab"])
-        # 五工件事实核验（同一 collab 库）。
+            decided = self._decide(KEY_A, "include")
+            self.assertEqual(decided.status_code, 200, decided.text)
+            reveal = decided.json()["reveal"]
+            self.assertEqual(reveal["zotero_key"], KEY_A)
+            self.assertEqual(len(reveal["screeners"]), 2)
+            by_name = {entry["name"]: entry for entry in reveal["screeners"]}
+            self.assertEqual(
+                {entry["decision"] for entry in reveal["screeners"]},
+                {"include", "exclude"})
+            self.assertIn("reason", by_name["p19screenerA"])
+            # GET reveal：已裁决键返回本键结论+人票。
+            shown = self.client.get(
+                self._session_url() + "/reveal",
+                params={"stage": "stage1", "zotero_key": KEY_A},
+                headers=self._auth("p19owner"))
+            self.assertEqual(shown.status_code, 200, shown.text)
+            self.assertEqual(len(shown.json()["screeners"]), 2)
+
+            # finish 要求全会话一起：只判一条时明确拒绝（结构化 409）。
+            unfinished = self._finish()
+            self.assertEqual(unfinished.status_code, 409, unfinished.text)
+            self.assertEqual(self._error_code(unfinished),
+                             "arbitration_session_incomplete")
+            records_before = self._collab_count("screening_arbitrations")
+            receipts_before = self._collab_count("team_flow_receipts")
+            # 判完剩余三条再 finish：补签把已判条目送进团队流程（五工件）。
+            for key, decision in ((KEY_B, "exclude"), (KEY_C, "include"),
+                                  (KEY_D, "exclude")):
+                self.assertEqual(self._decide(key, decision).status_code, 200)
+            finished = self._finish()
+        self.assertEqual(finished.status_code, 200, finished.text)
+        body = finished.json()
+        self.assertEqual(sorted(body["workflow"]["sealed"]),
+                         sorted((KEY_A, KEY_B, KEY_C, KEY_D)))
+        self.assertEqual(body["workflow"]["pending"], {})
+        self.assertFalse(body.get("already_completed", False))
+        record_id = int(body["record"]["id"])
+        # 五工件事实核验（同一 collab 库）：generic 记录、attestation、
+        # 每键一枚 adjudicated F1 seal（origin collab、trigger arbitration）、
+        # 会话行 completed 且钉着 record/attestation、补签回执恰好一枚。
         self.assertIsNotNone(self._collab_row(
             "SELECT id FROM screening_arbitrations WHERE id=?", (record_id,)))
-        self.assertIsNotNone(self._collab_row(
-            "SELECT id FROM screening_arbitration_attestations WHERE id=?",
-            (attestation_id,)))
+        session = self._collab_row(
+            "SELECT status, record_id, attestation_id, finished_keys"
+            " FROM team_arbitration_session ORDER BY rowid DESC LIMIT 1")
+        self.assertEqual(session[0], "completed")
+        self.assertIsNotNone(session[1])
+        self.assertIsNotNone(session[2])
+        self.assertEqual(sorted(json.loads(session[3])),
+                         sorted((KEY_A, KEY_B, KEY_C, KEY_D)))
+        for key in (KEY_A, KEY_B, KEY_C, KEY_D):
+            seal = self._collab_row(
+                "SELECT kind, origin, payload_json FROM team_terminal_seals"
+                " WHERE task_instance_id=? AND stage=? AND item_key=?",
+                (self.instance_id, "stage1", key))
+            self.assertIsNotNone(seal, key)
+            self.assertEqual((seal[0], seal[1]), ("adjudicated", "collab"))
+            self.assertEqual(json.loads(seal[2])["trigger"], "arbitration")
+        self.assertEqual(self._collab_count("team_flow_receipts"),
+                         receipts_before + 1)
+        self.assertEqual(self._collab_count("screening_arbitrations"),
+                         records_before + 2)
+
+        with self._paused():
+            # 已生效条目不可再裁（结构化 409），也不再进队列。
+            again = self._decide(KEY_A, "exclude")
+            self.assertEqual(again.status_code, 409, again.text)
+            self.assertEqual(self._error_code(again),
+                             "arbitration_item_finalized")
+            reopened = self._open_ok()
+        self.assertEqual([item["zotero_key"] for item in reopened["items"]],
+                         [], "生效条目不再出现在队列里")
+
+    # ------------------------------------------------------------------
+    # 2. 票面变化：finish 拒绝且零落盘；重新裁决后照常生效（stage2）
+    # ------------------------------------------------------------------
+    def test_b_votes_changed_finish_requeues_without_persisting(self):
+        # 上面已把 stage1 全部生效 → fulltext 链开闸；stage2 另起一场。
+        for name, decision in (("p19screenerA", "include"),
+                               ("p19screenerB", "exclude")):
+            self._vote(name, KEY_C, decision, stage="stage2")
+        with self._paused():
+            opened = self._open_ok(stage="stage2")
+            self.assertEqual([item["zotero_key"] for item in opened["items"]],
+                             [KEY_C])
+            self.assertEqual(self._decide(KEY_C, "include", stage="stage2")
+                             .status_code, 200)
+        # 裁决之后票面变化（同值重投、理由变了）：finish 拒绝、零落盘。
+        self._vote("p19screenerA", KEY_C, "include", reason="changed mind",
+                   stage="stage2")
+        with self._paused():
+            records_before = self._collab_count("screening_arbitrations")
+            seals_before = self._collab_count("team_terminal_seals")
+            receipts_before = self._collab_count("team_flow_receipts")
+            stale = self._finish(stage="stage2")
+            reopened = self._open_ok(stage="stage2")
+            item = reopened["items"][0]
+            self.assertEqual(item["zotero_key"], KEY_C)
+            self.assertEqual(item["status"], "pending")
+            self.assertEqual(self._decide(KEY_C, "include", stage="stage2")
+                             .status_code, 200)
+            finished = self._finish(stage="stage2")
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(self._error_code(stale), "arbitration_votes_changed")
+        self.assertEqual(self._collab_count("screening_arbitrations"),
+                         records_before)
+        self.assertEqual(self._collab_count("team_terminal_seals"),
+                         seals_before)
+        self.assertEqual(self._collab_count("team_flow_receipts"),
+                         receipts_before)
+        self.assertEqual(finished.status_code, 200, finished.text)
+        self.assertEqual(finished.json()["workflow"]["sealed"], [KEY_C])
         seal = self._collab_row(
             "SELECT kind, origin, payload_json FROM team_terminal_seals"
             " WHERE task_instance_id=? AND stage=? AND item_key=?",
-            (self.instance_id, "stage1", KEY_C))
+            (self.instance_id, "stage2", KEY_C))
+        self.assertIsNotNone(seal)
         self.assertEqual((seal[0], seal[1]), ("adjudicated", "collab"))
-        self.assertEqual(
-            json.loads(seal[2])["trigger"], "arbitration")
-        session = self._collab_row(
-            "SELECT status, record_id, attestation_id FROM"
-            " team_arbitration_session WHERE session_id=?",
-            (done["session_id"],))
-        self.assertEqual(session[0], "partial")
-        self.assertEqual((session[1], session[2]), (record_id, attestation_id))
-        receipts_before = self._collab_count("team_flow_receipts")
-        seals_before = self._collab_count("team_terminal_seals")
-        # 同 request_id 同内容重试：C09 幂等重放——回原结果（200），
-        # 不产生第二个 receipt/seal/写（空事务仍走唯一提交点一次）。
-        seen2, patcher2 = self._commit_recorder()
-        patcher2.start()
-        try:
-            retry = self._finish([KEY_C], {KEY_C: vc}, request_id=_REQ_ID)
-        finally:
-            patcher2.stop()
-        retry_body = retry.json()
-        self.assertEqual(retry_body["record_id"], done["record_id"])
-        self.assertEqual(retry_body, done)  # D2：重放与首提交逐字段同形
-        self.assertEqual(retry_body["attestation_id"], done["attestation_id"])
-        self.assertEqual(retry_body["pending_keys"], done["pending_keys"])
-        self.assertEqual(retry_body["finished_keys"], done["finished_keys"])
-        self.assertEqual(self._collab_count("team_flow_receipts"),
-                         receipts_before)
-        self.assertEqual(self._collab_count("team_terminal_seals"),
-                         seals_before)
-        self.assertEqual(seen2["targets"], ["collab"])  # 无第二笔业务提交
 
     # ------------------------------------------------------------------
-    # B 键票变不废 A（逐键 proof/版本，绝不用整批 merge SHA）
+    # 3. 桌面模式：页面会话维持 server-only
     # ------------------------------------------------------------------
-    def test_b_change_does_not_stale_a(self):
-        preview = self._preview()
-        # D1 正确语义：KEY_A 已 finished -> 不再列 ready（already_final），
-        # F1 冻结不随 B 票变化（版本只对 ready 键发布）。
-        self.assertFalse(preview["keys"][KEY_A]["ready"])
-        self.assertEqual(preview["keys"][KEY_A]["reason"], "already_final")
-        vb = preview["keys"][KEY_B]["key_version"]
-        decided_b = self._decide(KEY_B, vb).json()
-        vb_decided = decided_b["key_version"]  # revision 0->1 后的当前版本
-        # B 票重投在**另一个键** KEY_D（同值 exclude，revision 前进）。
-        self._vote("p19screenerB", KEY_D, "exclude")
-        after = self._preview()
-        self.assertEqual(after["keys"][KEY_B]["key_version"], vb_decided)
-        self.assertFalse(after["keys"][KEY_A]["ready"])  # F1 冻结不受 B 票影响
-        self.assertNotEqual(after["keys"][KEY_D]["key_version"],
-                            preview["keys"][KEY_D]["key_version"])
-        # KEY_B 用旧版本仍可 finish（B 键变化不 stale A 键）。
-        done = self._finish([KEY_B], {KEY_B: decided_b["key_version"]}).json()
-        self.assertEqual(done["finished_keys"], [KEY_B])
-        # stage2 seal 分支真实可达（D1 回归钉）：KEY_C 的 stage1 已有持久
-        # adjudicated seal（atomic 落），stage1 当前票仍不一致——上游"当前
-        # 一致"为 False，就绪只能经 read_seal_on 持久 seal 分支成立。成员
-        # 投出 stage2 冲突票（stage1 已完成 -> fulltext 链开闸）。
-        for name, decision in (("p19screenerA", "include"),
-                               ("p19screenerB", "exclude")):
-            seeded = self.client.post(
-                f"/api/tasks/{self.task_id}/stage2/decisions",
-                json={"zotero_key": KEY_C, "decision": decision,
-                      "reason": "", "notes": "", "tags": None},
-                headers=self._auth(name))
-            self.assertEqual(seeded.status_code, 200, seeded.text)
-        stage2_preview = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session",
-            params={"stage": "stage2"}, headers=self._auth("p19owner"))
-        self.assertEqual(stage2_preview.status_code, 200, stage2_preview.text)
-        self.assertTrue(stage2_preview.json()["keys"][KEY_C]["ready"],
-                        stage2_preview.text)  # seal 分支可达＝真 ready
-
-    # ------------------------------------------------------------------
-    # desktop team 可达 + legacy CSV/generic 旧路径行为不变
-    # ------------------------------------------------------------------
-    def test_desktop_team_and_legacy_csv(self):
-        team_resp = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session",
-            params={"stage": "stage1"}, headers=self._auth("p19owner"))
-        self.assertEqual(team_resp.status_code, 200, team_resp.text)
+    def test_c_desktop_mode_returns_404(self):
         previous = os.environ.get("REVIEWFLOW_MODE")
         os.environ["REVIEWFLOW_MODE"] = "desktop"
         try:
-            # legacy 会话端点维持 server-only（desktop 404）——旧路径不删不改。
-            legacy = self.client.get(
-                f"/api/tasks/{self.task_id}/screening-arbitrations/session",
-                params={"stage": "stage1"}, headers=self._auth("p19owner"))
-            self.assertEqual(legacy.status_code, 404, legacy.text)
-            # team 分支 desktop 同样可达（不做 server_mode 门）。
-            desktop_team = self.client.get(
-                f"/api/tasks/{self.task_id}/team-arbitration/session",
-                params={"stage": "stage1"}, headers=self._auth("p19owner"))
-            self.assertEqual(desktop_team.status_code, 200, desktop_team.text)
-            self.assertTrue(desktop_team.json()["ready_keys"])
+            with self._paused():
+                legacy = self._open()
+                self.assertEqual(legacy.status_code, 404, legacy.text)
+                decided = self._decide(KEY_A, "include")
+                self.assertEqual(decided.status_code, 404, decided.text)
         finally:
             if previous is None:
                 os.environ.pop("REVIEWFLOW_MODE", None)
             else:
                 os.environ["REVIEWFLOW_MODE"] = previous
-
-    # ------------------------------------------------------------------
-    # reveal 隐私：先判后示；只含本键人票；未裁决零泄露
-    # ------------------------------------------------------------------
-    def test_reveal_privacy_all_actions(self):
-        preview = self._preview()
-        vd = preview["keys"][KEY_D]["key_version"]
-        # 未裁决：任何 reveal 都不返回人票。
-        not_ready = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/reveal",
-            params={"stage": "stage1", "zotero_key": KEY_D,
-                    "expected_key_version": vd},
-            headers=self._auth("p19owner"))
-        self.assertEqual(not_ready.status_code, 409, not_ready.text)
-        # G7：无已存会话的 reveal 语义＝结构化 reveal_not_ready（零人票泄露）。
-        self.assertEqual(
-            not_ready.json()["detail"]["error_code"],
-            "arbitration_session_reveal_not_ready", not_ready.text)
-        self.assertNotIn("screeners", not_ready.json())
-        decide = self._decide(KEY_D, vd).json()
-        session_id = decide["session_id"]
-        # decide 响应的 reveal 只含 KEY_D 本键人票。
-        self.assertEqual(decide["reveal"]["zotero_key"], KEY_D)
-        self.assertEqual(len(decide["reveal"]["screeners"]), 2)
-        # GET reveal：已裁决键返回本键结论+人票；版本必须匹配。
-        reveal = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/reveal",
-            params={"stage": "stage1", "zotero_key": KEY_D,
-                    "expected_key_version": decide["key_version"],
-                    "session_id": session_id},
-            headers=self._auth("p19owner"))
-        self.assertEqual(reveal.status_code, 200, reveal.text)
-        body = reveal.json()
-        self.assertEqual(body["zotero_key"], KEY_D)
-        self.assertEqual(len(body["screeners"]), 2)
-        # 缺版本 -> 409 refresh_required（不豁免 reveal）。
-        missing = self.client.get(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/reveal",
-            params={"stage": "stage1", "zotero_key": KEY_D,
-                    "expected_key_version": ""},
-            headers=self._auth("p19owner"))
-        self.assertEqual(missing.status_code, 409, missing.text)
-        # 队列 preview（GET session）不含任何人票/筛选员姓名。
-        queue = self._preview()
-        dumped = json.dumps(queue)
-        self.assertNotIn("screeners", dumped)
-        for name in ("p19screenerA", "p19screenerB"):
-            self.assertNotIn(name, dumped)
-        # G5：finish 未传 keys 兼容分支——服务端取「本会话已决定且仍就绪」
-        # 的键（KEY_D 刚 decide 且仍为冲突就绪；版本不豁免由仍就绪判定承载）。
-        compat = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/finish",
-            json={"stage": "stage1", "item_keys": None,
-                  "expected_key_versions": None},
-            headers=self._auth("p19owner"))
-        self.assertEqual(compat.status_code, 200, compat.text)
-        self.assertEqual(compat.json()["finished_keys"], [KEY_D])
-        # 全部键已完成后再传 None：空集拒绝（409 finish_empty）。
-        empty = self.client.post(
-            f"/api/tasks/{self.task_id}/team-arbitration/session/finish",
-            json={"stage": "stage1", "item_keys": None,
-                  "expected_key_versions": None},
-            headers=self._auth("p19owner"))
-        self.assertEqual(empty.status_code, 409, empty.text)
-        self.assertEqual(
-            empty.json()["detail"]["error_code"],
-            "team_arbitration_finish_empty", empty.text)
 
 
 if __name__ == "__main__":  # pragma: no cover

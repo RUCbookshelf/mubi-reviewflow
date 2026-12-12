@@ -93,6 +93,30 @@ def _borrowed_writer(path):
     return conn
 
 
+def set_stage_modes(owner_db, mode):
+    """Set every workflow stage mode on the owner library.
+
+    The page session's double-blind gate reads the owner library; member
+    voting refuses writes on paused stages, so the pause window must only
+    span the page-session requests.
+    """
+    conn = sqlite3.connect(str(owner_db), timeout=15)
+    try:
+        row = conn.execute(
+            "SELECT stages_json FROM workflow_state WHERE singleton=1"
+        ).fetchone()
+        assert row is not None, "owner library must carry workflow_state"
+        stages = json.loads(row[0])
+        for value in stages.values():
+            value["mode"] = mode
+        conn.execute(
+            "UPDATE workflow_state SET stages_json=? WHERE singleton=1",
+            (json.dumps(stages),))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 class _EnvGuard:
     def __init__(self, value, restore):
         self._value = value
@@ -365,12 +389,13 @@ class High1EScenarioTests(unittest.TestCase):
             return detail.get("error_code") or detail.get("code") or ""
         return detail or ""
 
-    def _arb_preview(self, stage="stage1"):
+    def _page_session(self, stage, path="", **kwargs):
+        """Page blind-session request (the page's own protocol)."""
         resp = self.client.get(
-            f"/api/tasks/{self.task_id['main']}/team-arbitration/session",
-            params={"stage": stage}, headers=self._auth("h1owner"))
-        self.assertEqual(resp.status_code, 200, resp.text)
-        return resp.json()
+            f"/api/tasks/{self.task_id['main']}"
+            "/screening-arbitrations/session" + path,
+            params={"stage": stage}, headers=self._auth("h1owner"), **kwargs)
+        return resp
 
     def _list_stage1_records(self, path, key=None):
         """F1 list within a read transaction (C02 borrowed contract).
@@ -503,23 +528,29 @@ class High1EScenarioTests(unittest.TestCase):
         self._vote("h1b", KEY_ADJ, "exclude")
         self._vote("h1d", KEY_ADJ, "include")
         self.assertEqual(self._seals(stage="stage1", key=KEY_ADJ), [])
-        version = self._arb_preview()["keys"][KEY_ADJ]["key_version"]
-        decide = self.client.post(
-            f"/api/tasks/{self.task_id['main']}/team-arbitration/session/item",
-            json={"stage": "stage1", "zotero_key": KEY_ADJ,
-                  "decision": "include", "reason": "",
-                  "expected_key_version": version},
-            headers=self._auth("h1owner"))
-        self.assertEqual(decide.status_code, 200, decide.text)
-        fresh = self._arb_preview()["keys"][KEY_ADJ]["key_version"]
-        finish = self.client.post(
-            f"/api/tasks/{self.task_id['main']}/team-arbitration/session/"
-            "finish",
-            json={"stage": "stage1", "item_keys": [KEY_ADJ],
-                  "expected_key_versions": {KEY_ADJ: fresh}},
-            headers={**self._auth("h1owner"),
-                     "X-Request-Id": str(uuid.uuid4())})
+        # page blind session: pause window around the session requests.
+        set_stage_modes(self.user_db["main"]["h1owner"], "paused")
+        try:
+            opened = self._page_session("stage1")
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertEqual(
+                [item["zotero_key"] for item in opened.json()["items"]],
+                [KEY_ADJ])
+            decide = self.client.post(
+                f"/api/tasks/{self.task_id['main']}"
+                "/screening-arbitrations/session/item",
+                json={"stage": "stage1", "zotero_key": KEY_ADJ,
+                      "decision": "include", "reason": ""},
+                headers=self._auth("h1owner"))
+            self.assertEqual(decide.status_code, 200, decide.text)
+            finish = self.client.post(
+                f"/api/tasks/{self.task_id['main']}"
+                "/screening-arbitrations/session/finish",
+                json={"stage": "stage1"}, headers=self._auth("h1owner"))
+        finally:
+            set_stage_modes(self.user_db["main"]["h1owner"], "all")
         self.assertEqual(finish.status_code, 200, finish.text)
+        self.assertEqual(finish.json()["workflow"]["sealed"], [KEY_ADJ])
         seals = self._seals(stage="stage1", key=KEY_ADJ)
         self.assertEqual(len(seals), 1)
         self.assertEqual(seals[0]["kind"], "adjudicated")
@@ -729,16 +760,43 @@ class High1EScenarioTests(unittest.TestCase):
     def test_e07_p19_ready_prejoin_stage2_holder_scan(self):
         # stage2 conflict among the CURRENT required roster {A, D} on
         # KEY_P19 (B was retired by e04c; its stage1 seal lives on as the
-        # collab retirement archive, which is exactly what B3 must find)
+        # collab retirement archive, which is exactly what B3 must find).
+        # Page-protocol equivalent of the former readiness preview: the
+        # conflict is adjudicable through the page session and actually
+        # seals (pre-B3 it stayed upstream pending and could not seal).
         self._vote("h1a", KEY_P19, "include", "fulltext")
         self._vote("h1d", KEY_P19, "exclude", "fulltext")
-        preview = self._arb_preview(stage="stage2")
-        entry = preview["keys"][KEY_P19]
-        self.assertTrue(entry["ready"], entry)  # pre-B3: upstream_pending
+        set_stage_modes(self.user_db["main"]["h1owner"], "paused")
+        try:
+            opened = self._page_session("stage2")
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertEqual(
+                [item["zotero_key"] for item in opened.json()["items"]],
+                [KEY_P19])
+            decided = self.client.post(
+                f"/api/tasks/{self.task_id['main']}"
+                "/screening-arbitrations/session/item",
+                json={"stage": "stage2", "zotero_key": KEY_P19,
+                      "decision": "include", "reason": ""},
+                headers=self._auth("h1owner"))
+            self.assertEqual(decided.status_code, 200, decided.text)
+            finished = self.client.post(
+                f"/api/tasks/{self.task_id['main']}"
+                "/screening-arbitrations/session/finish",
+                json={"stage": "stage2"}, headers=self._auth("h1owner"))
+        finally:
+            set_stage_modes(self.user_db["main"]["h1owner"], "all")
+        self.assertEqual(finished.status_code, 200, finished.text)
+        self.assertEqual(finished.json()["workflow"]["error"], None)
+        self.assertEqual(finished.json()["workflow"]["sealed"], [KEY_P19])
+        seals = self._seals(stage="stage2", key=KEY_P19)
+        self.assertEqual(len(seals), 1)
+        self.assertEqual(seals[0]["kind"], "adjudicated")
         # control: stage1 in live DISAGREEMENT with no seal anywhere ->
-        # the key cannot even reach stage2 (write gate awaiting members),
-        # so P19 lists it as not ready for a non-upstream reason; this
-        # pins that B3 only widens seal discovery, not readiness semantics.
+        # the key cannot even reach stage2 (write gate awaiting members).
+        # The page session queue is built from raw stage2 conflicts, so the
+        # control never enters the stage2 flow at all: holder-scan widening
+        # cannot conjure readiness (it only finds more seals).
         self._vote("h1a", KEY_P19_CTRL, "include")
         self._vote("h1d", KEY_P19_CTRL, "exclude")
         stage2_attempt = self.client.post(
@@ -751,12 +809,6 @@ class High1EScenarioTests(unittest.TestCase):
             self._error_code(stage2_attempt),
             "team_item_upstream_stage1_awaiting_arbitration",
             stage2_attempt.text)
-        preview = self._arb_preview(stage="stage2")
-        control = preview["keys"].get(KEY_P19_CTRL)
-        if control is not None:
-            self.assertFalse(control["ready"], control)
-            self.assertNotEqual(control["reason"], "upstream_pending",
-                                control)
 
     # ------------------------------------------------------------------
     # fixture introspection helpers

@@ -33,7 +33,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
-from fastapi import Depends, Header, HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from coscreen import arbitration_session as session_mod
@@ -382,21 +382,19 @@ def screening_not_paused_error(message: str, not_paused: list[str],
 
 
 # ===========================================================================
-# P19　team 逐条仲裁（C10 作者侧）：显式协调 helper + 新 team 路由
+# team 逐条仲裁：显式协调 helper + team 路由（correction-inventory）
 # ===========================================================================
 #
-# - 新 team 路由挂 ``/api/tasks/{task_id}/team-arbitration/...``，独立于
-#   legacy ``/screening-arbitrations``；**不经过** ``_arbitration_store``
-#   （全 stage loader/2–9 包门/legacy paused 规则留在 generic 旧路径不删）；
-#   desktop team 同样可达（不做 server_mode 门）；
-# - 每次 session create/decide/reveal/finish 都重验 current access +
-#   reconciler 授权 + 每键全员完成分歧/两阶段上游资格；
-# - GET 只读 preview（不隐式 open/DDL/写入）；首次合法 decide POST 在同一
-#   collab 事务内 open 后 decide；
-# - finish 五工件（generic+attestation+F1+session+receipt）在同一次 B1
-#   collab commit（锚 ``committed_targets == ['collab']``——不允许 generic
-#   先提交后再另开 session 事务）；
-# - 缺/旧 expected_key_version -> 409 arbitration_refresh_required。
+# - 从 2.1.8 起只保留 ``GET /api/tasks/{task_id}/team-arbitration/
+#   correction-inventory``（更正已生效裁决的只读清点）。这一组原本还有
+#   四条逐条会话路由（GET session、GET session/reveal、POST session/item、
+#   POST session/finish），页面从来只调用 ``screening-arbitrations/session``
+#   那一套，四条路由没有任何入口，已随「没人调用的接口清理」移除；发布
+#   说明里会列出这份「不再提供」的清单。团队裁决的生效路径由页面的
+#   补签出口（``seal_page_decisions`` → ``run_team_arbitration_seal`` →
+#   ``run_team_arbitration_finish``）承担，下面的协调 helper 都是为它保留的。
+# - 注册函数同时把团队依赖写进 ``app.state.team_arbitration_page``（页面
+#   会话归档/保存时的补签要用，见 _page_team）。
 
 _TEAM_BASE = "/api/tasks/{task_id}/team-arbitration"
 _TEAM_OPERATION_NAME = "team_arbitration"
@@ -422,10 +420,6 @@ def _utc_now_iso() -> str:
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
-
-
-def _team_decide_receipt_op(stage: str) -> str:
-    return f"team_arbitration:decide:{stage}"
 
 
 def _team_finish_receipt_op(stage: str) -> str:
@@ -790,36 +784,6 @@ def _window_member_connections(inputs, required):
     return out
 
 
-def _ro_member_connections(store_dir, required):
-    """GET preview 的只读成员连接（mode=ro + BEGIN + Row，满足 C02 借用合同）。"""
-    import sqlite3 as _sqlite3
-    from pathlib import Path as _Path
-    from coscreen import tasks as _tasks
-    out: dict = {}
-    for uid, username in required.items():
-        path = _Path(store_dir) / f"{_tasks.slugify_screener(username)}.db"
-        if not path.is_file():
-            out[uid] = None
-            continue
-        try:
-            conn = _sqlite3.connect(
-                path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
-            conn.row_factory = _sqlite3.Row
-            conn.execute("BEGIN")
-            out[uid] = conn
-        except Exception:  # noqa: BLE001
-            out[uid] = None
-
-    def _close():
-        for conn in out.values():
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
-    return out, _close
-
-
 def _ro_collab(store):
     """只读协作库连接（D1）：显式 BEGIN 开活动读事务——read_seal_on 的
     借用合同（team_terminal_facts._require_on_conn）要求活动事务+Row；
@@ -984,21 +948,6 @@ def _correction_flow(runtime, info, user, zotero_key: str) -> dict:
     return out
 
 
-def _stored_revision(store, session_id: str, key: str) -> int:
-    import sqlite3 as _sqlite3
-    from contextlib import closing as _closing
-    try:
-        with _closing(_sqlite3.connect(
-                f"file:{store}?mode=ro", uri=True, timeout=15)) as conn:
-            row = conn.execute(
-                "SELECT decision_revision FROM team_arbitration_decision"
-                " WHERE session_id=? AND zotero_key=?",
-                (session_id, key)).fetchone()
-            return int(row[0]) if row is not None else 0
-    except Exception:  # noqa: BLE001
-        return 0
-
-
 def _store_path_of(info):
     """协作库路径（注册时注入的 collaboration_store 解析器）。"""
     resolver = _STORE_PATH_RESOLVER.get("collaboration_store")
@@ -1039,33 +988,6 @@ def _decided_reason_on(conn, session_id: str, key: str) -> str:
         "SELECT reason FROM team_arbitration_decision"
         " WHERE session_id=? AND zotero_key=?", (session_id, key)).fetchone()
     return str(row[0]) if row is not None and row[0] else ""
-
-
-def _team_screeners_payload(required, votes, *, item_decided: bool) -> list[dict]:
-    """盲到底（包 E，2026-11-20 用户裁定）——载荷层条件剥离筛选员理由。
-
-    仅**已决/揭示**条目的载荷可携带各筛选员的排除理由（``reason``）；
-    裁决未决（pending）条目连 ``reason`` 键都不发（缺席，非空串遮盖）。
-    界面本就未渲染未决条目的理由——本 helper 保证**传输层**结构性缺席，
-    不依赖 ``reveal_team_item_on``/``decide_team_item_on`` 的上游先判后示
-    守卫：即使未来守卫被放宽或新增调用方，未决条目也无法把理由发到浏览器。
-
-    ``votes`` 兼容两种键域：ready 快照 ``opinions`` 的 ``str(uid)`` 与
-    ``_enumerate_ready_snapshot`` 票面的 ``int(uid)``。已决路径逐字段保持
-    原形状（name/decision/reason 三键齐全，值原样）。
-    """
-    screeners: list[dict] = []
-    for uid in sorted(required):
-        entry = votes.get(uid)
-        if entry is None:
-            entry = votes.get(str(uid))
-        entry = entry if isinstance(entry, Mapping) else {}
-        screener = {"name": required[uid],
-                    "decision": str(entry.get("decision") or "")}
-        if item_decided:
-            screener["reason"] = str(entry.get("exclusion_reason") or "")
-        screeners.append(screener)
-    return screeners
 
 
 def _merged_frame(finish_keys, ready, required):
@@ -1154,138 +1076,6 @@ def _adjudicated_seal_payload(*, inputs, stage, key, ready_entry, required,
         },
         "sealed_at": attested_at,
     }
-
-
-def run_team_arbitration_decide(
-    runtime, info, user, *, stage: str, item_key: str, decision, reason,
-    expected_key_version: str, request_id: str, request_sha256: str,
-) -> Mapping:
-    """decide 协调器：同一次 collab commit 内 open（首建/恢复）后 decide。"""
-    from coscreen.team_flow_types import TeamOperation
-    from coscreen.team_flow_receipts import append_receipt_on, read_receipt_on
-    from custom_backend.team_screening_write import retained_team_write_inputs
-    from custom_backend.team_flow_commit import (  # noqa: SLF001 - P13 helper 只读复用
-        _roster_and_required,
-        _usernames,
-    )
-
-    user_id = int(user["user_id"])
-    op_key = _team_decide_receipt_op(stage)
-    session_mod.prepare_team_session_storage(str(_store_path_of(info)))
-    window_inputs = None
-    body_completed = False
-    payload = None
-    try:
-        with retained_team_write_inputs(
-                runtime, info, dict(user), target_kind="collab",
-                operation=TeamOperation(
-                    name=_TEAM_OPERATION_NAME,
-                    stage=_TEAM_OPERATION_STAGE[stage]),
-                item_keys=(item_key,)) as inputs:
-            window_inputs = inputs
-            instance = inputs.plan.binding.task_instance_id
-            existing = read_receipt_on(
-                inputs.target_conn, task_instance_id=instance,
-                actor_user_id=user_id, operation=op_key, request_id=request_id)
-            if existing is not None:
-                if existing["request_sha256"] != request_sha256:
-                    from coscreen.team_flow_receipts import TeamFlowReceiptConflict
-                    raise TeamFlowReceiptConflict(
-                        "receipt already exists for this scope"
-                        " with different content")
-                # 幂等重放与首提交同形状（P16 member_mutate 解信封惯例）：
-                # 回执 result.writer 即原业务载荷。
-                prior = existing["result"]
-                prior_writer = (prior.get("writer")
-                                if isinstance(prior, Mapping) else None)
-                payload = {
-                    "outcome": "committed", "idempotent": True,
-                    "request_id": request_id,
-                    "result": prior_writer if prior_writer is not None
-                    else prior,
-                    "receipt": existing, "seals": (),
-                }
-            else:
-                state = inputs.scope.role_state()
-                _require_reconciler_entry(state, user_id)
-                usernames = _usernames(inputs)
-                roster, required_uids = _roster_and_required(inputs)
-                required = {uid: usernames.get(uid, "")
-                            for uid in required_uids}
-                conns = _window_member_connections(inputs, required)
-                snapshot = _enumerate_ready_snapshot(
-                    conns, required, inputs.collab_conn,
-                    stage=stage, task_instance_id=instance,
-                    rule=settled_rule_of(inputs.ctx.info))
-                ready = snapshot["ready"]
-                if item_key not in ready:
-                    raise _TeamArbitrationHttp(
-                        409, "team_arbitration_key_not_ready",
-                        "team.arbitration_key_not_ready",
-                        "该文献当前不在团队仲裁就绪集"
-                        "（全员完成分歧+上游资格）中。",
-                        params={"zotero_key": item_key,
-                                "reason": snapshot["blocked"].get(
-                                    item_key, "not_conflict")})
-                open_payload = session_mod.open_team_session_on(
-                    inputs.target_conn,
-                    task_id=inputs.plan.binding.task_id,
-                    task_instance_id=instance, stage=stage, round_id=None,
-                    actor_user_id=user_id, item_keys=sorted(ready),
-                    input_proofs=ready)
-                session_id = open_payload["session_id"]
-                decide_payload = session_mod.decide_team_item_on(
-                    inputs.target_conn, task_instance_id=instance, stage=stage,
-                    actor_user_id=user_id, session_id=session_id,
-                    item_key=item_key, decision=decision, reason=reason,
-                    expected_key_version=expected_key_version)
-                entry = ready[item_key]
-                decide_payload["reveal"] = {
-                    "zotero_key": item_key,
-                    "decision": decide_payload["decision"],
-                    "reason": decide_payload["reason"],
-                    "decided_at": decide_payload["decided_at"],
-                    # decide 刚成功＝该键已决；已决路径照常带完整人票理由
-                    # （盲到底剥离只作用于未决条目——见 helper 契约）。
-                    "screeners": _team_screeners_payload(
-                        required, entry["opinions"], item_decided=True),
-                }
-                decide_payload["session"] = open_payload
-                receipt = append_receipt_on(inputs.target_conn, {
-                    "schema": "team_flow_receipt.v1",
-                    "task_instance_id": instance,
-                    "actor_user_id": user_id,
-                    "operation": op_key,
-                    "request_id": request_id,
-                    "request_sha256": request_sha256,
-                    "result": {
-                        "request_id": request_id, "operation": op_key,
-                        "item_keys": [item_key],
-                        # D2：writer=完整业务载荷——幂等重放与首提交
-                        # 逐字段同形（P16 双路径统一惯例）。
-                        "writer": decide_payload,
-                        "seals": [],
-                    },
-                    "internal_evidence": {
-                        "target_kind": "collab", "idempotent": False},
-                    "recorded_at": _utc_now_iso(),
-                    "source_registration_id": None, "source_generation": None,
-                })
-                payload = {
-                    "outcome": "committed", "idempotent": False,
-                    "request_id": request_id, "result": decide_payload,
-                    "receipt": receipt, "seals": (),
-                }
-            body_completed = True
-    except BaseException as exc:  # noqa: BLE001 - body 成功+退出失败=unknown
-        if body_completed:
-            cleanup = (window_inputs.cleanup_errors
-                       if window_inputs is not None else ())
-            return _unknown_outcome(request_id, exc, cleanup)
-        raise
-    cleanup = window_inputs.cleanup_errors if window_inputs is not None else ()
-    payload["cleanup_errors"] = tuple(cleanup)
-    return payload
 
 
 def run_team_arbitration_finish(
@@ -2096,20 +1886,6 @@ def seal_saved_arbitration(app, info, user, *, stage: str, store, merged, resolu
         page_votes=page_votes or None)
 
 
-class TeamDecideIn(BaseModel):
-    stage: Literal["stage1", "stage2"]
-    zotero_key: str = Field(min_length=1, max_length=300)
-    decision: str | None = Field(default="")
-    reason: str | None = Field(default=None, max_length=100_000)
-    expected_key_version: str = Field(min_length=0, max_length=128)
-
-
-class TeamFinishIn(BaseModel):
-    stage: Literal["stage1", "stage2"]
-    item_keys: list[str] | None = Field(default=None)
-    expected_key_versions: dict[str, str] | None = Field(default=None)
-
-
 class TeamCorrectionIn(BaseModel):
     """更正一条已生效裁决的请求体。
 
@@ -2156,184 +1932,6 @@ def register_team_arbitration_routes(
         if not is_team_task(info):
             raise bad("团队逐条仲裁仅对 team 任务开放。", 404)
         return info
-
-    def _runtime(info):
-        return (runtime_getter or (lambda _info: app.state.review_workflow))(info)
-
-    def _authorized_ro(info, user):
-        from coscreen import task_collaboration as _collab
-        store = collaboration_store(info)
-        conn = _ro_collab(store)
-        try:
-            state = _collab.read_team_role_state_on(conn, task_id=info.task_id)
-        finally:
-            conn.close()
-        _require_reconciler_entry(state, int(user["user_id"]))
-        roster = _collab.active_screening_roster(store, task_id=info.task_id) or []
-        by_uid = {int(entry.get("user_id") or 0): entry for entry in roster}
-        required = {}
-        for entry in _required_members(state):
-            uid = int(entry["user_id"])
-            name = ""
-            if username_of is not None:
-                try:
-                    name = str(username_of(uid) or "")
-                except Exception:  # noqa: BLE001 - 账号解析失败＝缺席
-                    name = ""
-            if not name:
-                name = str((by_uid.get(uid) or {}).get("username")
-                           or entry.get("username") or "")
-            required[uid] = name or str(uid)
-        return required
-
-    @app.get(_TEAM_BASE + "/session")
-    def get_team_arbitration_session(
-        task_id: str,
-        stage: Literal["stage1", "stage2"] = "stage1",
-        user: dict = Depends(require_user),
-    ) -> dict:
-        """只读 ready preview：per-key 版本 + finished/pending；不隐式 open。"""
-        from contextlib import closing as _closing
-        info = _context(task_id, user)
-        store = collaboration_store(info)
-        required = _authorized_ro(info, user)
-        instance = _instance_id_ro(store)
-        conns, close_all = _ro_member_connections(info.dir, required)
-        try:
-            collab_ro = _ro_collab(store)
-            try:
-                snapshot = _enumerate_ready_snapshot(
-                    conns, required, collab_ro,
-                    stage=stage, task_instance_id=instance,
-                    rule=settled_rule_of(info))
-                overview = session_mod.team_session_overview_on(
-                    collab_ro, task_instance_id=instance, stage=stage,
-                    actor_user_id=int(user["user_id"]))
-            finally:
-                collab_ro.close()
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 只读路径统一映射
-            close_all()
-            raise _team_http_for(exc, unavailable_message, bad) from exc
-        close_all()
-        ready = snapshot["ready"]
-        blocked = snapshot["blocked"]
-        decided_status = {item["zotero_key"]: item["status"]
-                          for item in (overview or {}).get("items", [])}
-        keys: dict = {}
-        for key in sorted(set(ready) | set(blocked)):
-            if key in ready:
-                revision = 0
-                if overview is not None \
-                        and decided_status.get(key) == "decided":
-                    revision = _stored_revision(
-                        store, overview["session_id"], key)
-                keys[key] = {
-                    "ready": True,
-                    "status": decided_status.get(key, "pending"),
-                    "key_version": session_mod.team_key_version(
-                        task_id=info.task_id, task_instance_id=instance,
-                        stage=stage, item_key=key,
-                        actor_user_id=int(user["user_id"]),
-                        proof_entry=ready[key],
-                        decision_revision=revision, finished=False),
-                }
-            else:
-                keys[key] = {"ready": False, "reason": blocked[key]}
-        return {
-            "task_id": info.task_id,
-            "stage": stage,
-            "session_id": (overview or {}).get("session_id"),
-            "status": (overview or {}).get("status"),
-            "ready_keys": sorted(ready),
-            "blocked": {key: blocked[key] for key in sorted(blocked)},
-            "finished_keys": (overview or {}).get("finished_keys", []),
-            "pending_keys": (overview or {}).get("pending_keys", []),
-            "keys": keys,
-        }
-
-    @app.post(_TEAM_BASE + "/session/item")
-    def decide_team_arbitration_item(
-        task_id: str,
-        body: TeamDecideIn,
-        x_request_id: str | None = Header(default=None, max_length=128),
-        user: dict = Depends(require_user),
-    ) -> dict:
-        """首次合法 decide POST 在同次 collab 事务 open 后 decide。"""
-        info = _context(task_id, user)
-        payload_id, payload_sha = member_request_fingerprint(
-            x_request_id, {"task_id": info.task_id, "stage": body.stage,
-                           "route": "team-arbitration-decide",
-                           "zotero_key": body.zotero_key,
-                           "decision": body.decision, "reason": body.reason,
-                           "expected_key_version": body.expected_key_version})
-        try:
-            outcome = run_team_arbitration_decide(
-                _runtime(info), info, user, stage=body.stage,
-                item_key=body.zotero_key, decision=body.decision,
-                reason=body.reason,
-                expected_key_version=body.expected_key_version,
-                request_id=payload_id, request_sha256=payload_sha)
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 统一结构化映射
-            raise _team_http_for(exc, unavailable_message, bad) from exc
-        if outcome.get("outcome") == "unknown":
-            raise _TeamArbitrationHttp(
-                409, "team_flow_unknown_outcome",
-                "team.flow.unknown_outcome",
-                "提交结果不可判定（commit 阶段故障）；请勿重放写请求，"
-                "刷新会话状态后再继续。",
-                params={"request_id": payload_id})
-        return outcome["result"]
-
-    @app.get(_TEAM_BASE + "/session/reveal")
-    def get_team_arbitration_reveal(
-        task_id: str,
-        stage: Literal["stage1", "stage2"] = "stage1",
-        zotero_key: str = Query(min_length=1, max_length=300),
-        expected_key_version: str = Query(min_length=0, max_length=128),
-        session_id: str | None = Query(default=None),
-        user: dict = Depends(require_user),
-    ) -> dict:
-        """reveal：只读；已裁决才返回该键结论+人票（只含本键，先判后示）。"""
-        info = _context(task_id, user)
-        store = collaboration_store(info)
-        required = _authorized_ro(info, user)
-        instance = _instance_id_ro(store)
-        conns, close_all = _ro_member_connections(info.dir, required)
-        try:
-            collab_ro = _ro_collab(store)
-            try:
-                snapshot = _enumerate_ready_snapshot(
-                    conns, required, collab_ro,
-                    stage=stage, task_instance_id=instance,
-                    rule=settled_rule_of(info))
-                votes = snapshot["votes"].get(stage + ":" + zotero_key, {})
-                if not session_id:
-                    raise session_mod.ArbitrationSessionRevealNotReady(
-                        "该文献尚未裁决，裁决后才能查看各筛选员的原始决定。",
-                        params={"zotero_key": zotero_key})
-                base = session_mod.reveal_team_item_on(
-                    collab_ro, task_instance_id=instance, stage=stage,
-                    actor_user_id=int(user["user_id"]),
-                    session_id=session_id, item_key=zotero_key,
-                    expected_key_version=expected_key_version)
-            finally:
-                collab_ro.close()
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 只读路径同样统一映射
-            close_all()
-            raise _team_http_for(exc, unavailable_message, bad) from exc
-        close_all()
-        # 盲到底（包 E）：screeners 附件本身按条目状态条件携带理由——
-        # reveal_team_item_on 已保证走到这里的键必然已决（item_decided
-        # 恒真），此处再设一道载荷层闸：未决条目结构性缺席 reason。
-        base["screeners"] = _team_screeners_payload(
-            required, votes, item_decided=bool(base.get("decision")))
-        return base
 
     @app.get(_TEAM_BASE + "/correction-inventory")
     def get_team_arbitration_correction_inventory(
@@ -2563,35 +2161,4 @@ def register_team_arbitration_routes(
                 for row in found["downstream"]]
         return response
 
-    @app.post(_TEAM_BASE + "/session/finish")
-    def finish_team_arbitration_keys(
-        task_id: str,
-        body: TeamFinishIn,
-        x_request_id: str | None = Header(default=None, max_length=128),
-        user: dict = Depends(require_user),
-    ) -> dict:
-        """五工件（generic+attestation+F1+session+receipt）一次 collab commit。"""
-        info = _context(task_id, user)
-        payload_id, payload_sha = member_request_fingerprint(
-            x_request_id, {"task_id": info.task_id, "stage": body.stage,
-                           "route": "team-arbitration-finish",
-                           "item_keys": body.item_keys,
-                           "expected_key_versions": body.expected_key_versions})
-        try:
-            outcome = run_team_arbitration_finish(
-                _runtime(info), info, user, stage=body.stage,
-                item_keys=body.item_keys,
-                expected_key_versions=body.expected_key_versions,
-                request_id=payload_id, request_sha256=payload_sha)
-        except HTTPException:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise _team_http_for(exc, unavailable_message, bad) from exc
-        if outcome.get("outcome") == "unknown":
-            raise _TeamArbitrationHttp(
-                409, "team_flow_unknown_outcome",
-                "team.flow.unknown_outcome",
-                "提交结果不可判定（commit 阶段故障）；请勿重放写请求，"
-                "刷新会话状态后再继续。",
-                params={"request_id": payload_id})
-        return outcome["result"]
+

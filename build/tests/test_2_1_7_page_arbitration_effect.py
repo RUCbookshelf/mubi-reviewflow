@@ -1080,6 +1080,7 @@ class PageArbitrationEffectTests(unittest.TestCase):
         label = "ready"
         self._conflict_team(label)
         from coscreen import team_vote_ledger as ledger
+        from coscreen import tasks as tasks_mod
         from custom_backend import arbitration_session_api as api
 
         required = {self.users[name]["user_id"]: name for name in ("p217a", "p217b")}
@@ -1088,8 +1089,26 @@ class PageArbitrationEffectTests(unittest.TestCase):
             counted = []
             with mock.patch.object(ledger, "vote_snapshot_keys_on",
                                    side_effect=lambda *a, **k: (counted.append(1), real(*a, **k))[1]):
-                connections, close_members = api._ro_member_connections(
-                    self._info(label).dir, required)
+                # Read-only member connections (mode=ro + BEGIN + Row, the
+                # borrowed-connection contract); opened inline here.
+                connections = {}
+                for uid, name in required.items():
+                    path = self._info(label).dir / (
+                        tasks_mod.slugify_screener(name) + ".db")
+                    conn = sqlite3.connect(
+                        path.resolve().as_uri() + "?mode=ro", uri=True,
+                        timeout=15)
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("BEGIN")
+                    connections[uid] = conn
+
+                def close_members():
+                    for conn in connections.values():
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
                 collab = api._ro_collab(self.collab_path[label])
                 try:
                     snapshot = api._enumerate_ready_snapshot(

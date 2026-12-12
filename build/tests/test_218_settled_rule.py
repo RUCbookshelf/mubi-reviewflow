@@ -488,18 +488,12 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.assertEqual(self.open(self.d, task_id).status_code, 200)
         self.assertEqual(self.vote(self.d, task_id, key).status_code, 200)   # c 排除、d 纳入：有分歧
         self.assertEqual(self.voided_evidence(task_id), [], "还没有新记录要写：旧记录没被动过")
-        session = self.arbitration_session(self.owner, task_id, "stage1")
-        self.assertTrue(session[key]["ready"], session)
-        decided = self.call(self.owner, "POST", f"/api/tasks/{task_id}/team-arbitration/session/item",
-                            json_body={"stage": "stage1", "zotero_key": key, "decision": "include",
-                                       "reason": "Settled rule test",
-                                       "expected_key_version": session[key]["key_version"]})
-        self.assertEqual(decided.status_code, 200, decided.text[:300])
-        version = self.arbitration_session(self.owner, task_id, "stage1")[key]["key_version"]
-        finished = self.call(self.owner, "POST", f"/api/tasks/{task_id}/team-arbitration/session/finish",
-                             json_body={"stage": "stage1", "item_keys": [key],
-                                        "expected_key_versions": {key: version}})
+        # 裁决员在页面会话里裁决它：作废旧的一人记录、裁决记录顶上。
+        finished = self.page_arbitration(task_id, self.owner, "stage1",
+                                         {key: ("include", "Settled rule test")})
         self.assertEqual(finished.status_code, 200, finished.text[:300])    # 不再是 409
+        self.assertEqual(finished.json()["workflow"]["error"], None)
+        self.assertEqual(finished.json()["workflow"]["sealed"], [key])
         held = self.collab_seals(task_id)
         self.assertEqual(list(held), [key], held)
         self.assertEqual((held[key]["kind"], held[key]["seal_id"] != old["seal_id"]),
@@ -740,8 +734,10 @@ class SettledRuleTests(records.SettledRecordsTests):
         self.assertEqual(self.vote(self.owner, task_id, key, "fulltext", "include").status_code, 200)
         self.assertEqual(self.vote(self.b, task_id, key, "fulltext", "exclude").status_code, 200)
         self.assertEqual(self.vote(self.c, task_id, key, "fulltext", "include").status_code, 200)
-        session = self.arbitration_session(self.owner, task_id, "stage2")
-        self.assertTrue(session[key]["ready"], session[key])
+        session = self.page_arbitration(task_id, self.owner, "stage2",
+                                        {key: ("include", "")})
+        self.assertEqual(session.json()["workflow"]["error"], None)
+        self.assertEqual(session.json()["workflow"]["sealed"], [key])
         self.no_clash_anywhere(task_id, (self.owner, self.b, self.c))
 
     @NEEDS_BOTH

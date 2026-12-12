@@ -721,11 +721,46 @@ class SettledRecordsTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # 旧数据的「一个人的一致」记录在裁决那一侧：不让上游算「已定」，也不冒充「已裁决」
     # ------------------------------------------------------------------
-    def arbitration_session(self, who, task_id, stage) -> dict:
-        response = self.call(who, "GET", f"/api/tasks/{task_id}/team-arbitration/session",
+    def _page_session(self, who, task_id, stage) -> dict:
+        response = self.call(who, "GET",
+                             f"/api/tasks/{task_id}/screening-arbitrations/session",
                              params={"stage": stage})
         self.assertEqual(response.status_code, 200, response.text[:300])
-        return response.json()["keys"]
+        return response.json()
+
+    def page_arbitration(self, task_id, judge, stage, decisions, *, expect=200):
+        """逐条裁决会话（页面在用的那套）：暂停开窗、逐条判、finish。
+
+        ``decisions`` 形状 ``{zotero_key: (decision, reason)}``；返回 finish
+        的回答。finally 恢复阶段模式（投票被暂停闸挡着，窗口只包住会话请求）。
+        """
+        self.paused_settings(task_id, "paused")
+        try:
+            opened = self._page_session(judge, task_id, stage)
+            queue = [item["zotero_key"] for item in opened["items"]
+                     if item["status"] == "pending"]
+            self.assertEqual(sorted(queue), sorted(decisions),
+                             (queue, sorted(decisions)))
+            for key in sorted(decisions):
+                decision, reason = decisions[key]
+                decided = self.call(
+                    judge, "POST",
+                    f"/api/tasks/{task_id}/screening-arbitrations/session/item",
+                    json_body={"stage": stage, "zotero_key": key,
+                               "decision": decision, "reason": reason})
+                self.assertEqual(decided.status_code, 200, decided.text[:300])
+            finished = self.call(
+                judge, "POST",
+                f"/api/tasks/{task_id}/screening-arbitrations/session/finish",
+                json_body={"stage": stage})
+            self.assertEqual(finished.status_code, expect, finished.text[:400])
+            return finished
+        finally:
+            self.paused_settings(task_id, "all")
+
+    def _collab_seals_of(self, task_id) -> list[dict]:
+        return [seal for seal in self.seals_everywhere(task_id)
+                if seal["library"] == "collaboration.db"]
 
     @needs_two_voters
     def test_an_old_one_person_record_does_not_make_the_stage_above_ready_for_adjudication(self):
@@ -737,11 +772,26 @@ class SettledRecordsTests(unittest.TestCase):
             self.assertEqual(self.open(self.c, task_id).status_code, 200)
             self.assertEqual(self.vote(self.owner, task_id, key, "fulltext", "include").status_code, 200)
             self.assertEqual(self.vote(self.c, task_id, key, "fulltext", "exclude").status_code, 200)
-        # 规则打开之后初筛对 c 是要筛的；初筛没定下来之前，复筛的分歧不能裁。
-        session = self.arbitration_session(self.b, task_id, "stage2")
-        self.assertEqual((session[key]["ready"], session[key]["reason"]), (False, "upstream_pending"))
+        # 规则打开之后初筛对 c 是要筛的；初筛没定下来之前，复筛的分歧裁了也
+        # 不生效：逐条会话里判完、finish 把它记进「暂未生效」（upstream_pending），
+        # 不写任何完成公章。
+        finished = self.page_arbitration(task_id, self.b, "stage2",
+                                         {key: ("include", "")})
+        workflow = finished.json()["workflow"]
+        self.assertEqual(workflow["pending"], {key: "upstream_pending"})
+        self.assertEqual(workflow["sealed"], [])
+        self.assertEqual([seal["kind"] for seal in self._collab_seals_of(task_id)],
+                         ["unanimous"])
         self.assertEqual(self.vote(self.c, task_id, key, decision="include").status_code, 200)   # c 补筛初筛，意见一致
-        self.assertTrue(self.arbitration_session(self.b, task_id, "stage2")[key]["ready"])
+        # 初筛定下来了：再打开裁决页，归档过的裁决补签生效。
+        self.paused_settings(task_id, "paused")
+        try:
+            reopened = self._page_session(self.b, task_id, "stage2")
+        finally:
+            self.paused_settings(task_id, "all")
+        self.assertEqual(reopened["workflow"]["sealed"], [key])
+        self.assertEqual(sorted(seal["kind"] for seal in self._collab_seals_of(task_id)),
+                         ["adjudicated", "unanimous"])
 
     @needs_two_voters
     @mock.patch.object(runtime_switches, "SETTLED_RULE_SETTING", False)
@@ -763,21 +813,17 @@ class SettledRecordsTests(unittest.TestCase):
         self.invite(task_id, self.d)
         self.assertEqual(self.open(self.d, task_id).status_code, 200)
         self.assertEqual(self.vote(self.d, task_id, key).status_code, 200)   # c 排除、d 纳入：有分歧
-        # 这条文献没有被当成「已经裁决」：裁决员能裁决它；真要生效时公共柜那张旧记录让写入被拒，
-        # 如实报错（不静默当作已生效）。
-        session = self.arbitration_session(self.owner, task_id, "stage1")
-        self.assertTrue(session[key]["ready"], session)
-        decided = self.call(self.owner, "POST", f"/api/tasks/{task_id}/team-arbitration/session/item",
-                            json_body={"stage": "stage1", "zotero_key": key, "decision": "include",
-                                       "reason": "Settled records test",
-                                       "expected_key_version": session[key]["key_version"]})
-        self.assertEqual(decided.status_code, 200, decided.text[:300])
-        version = self.arbitration_session(self.owner, task_id, "stage1")[key]["key_version"]
-        finished = self.call(self.owner, "POST", f"/api/tasks/{task_id}/team-arbitration/session/finish",
-                             json_body={"stage": "stage1", "item_keys": [key],
-                                        "expected_key_versions": {key: version}})
-        self.assertEqual(finished.status_code, 409, finished.text[:300])
-        self.assertEqual(finished.json()["detail"]["error_code"], "team_terminal_seal_conflict")
+        # 这条文献没有被当成「已经裁决」：裁决员能裁决它；真要生效时公共柜那张
+        # 旧记录让写入被拒，如实报在补签报告里（不静默当作已生效），不写公章。
+        finished = self.page_arbitration(task_id, self.owner, "stage1",
+                                         {key: ("include", "Settled records test")})
+        workflow = finished.json()["workflow"]
+        self.assertEqual(workflow["error"], "team_terminal_seal_conflict")
+        self.assertEqual(workflow["pending"], {key: "not_sealed"})
+        self.assertEqual(workflow["sealed"], [])
+        self.assertEqual([(seal["key"], seal["kind"])
+                          for seal in self._collab_seals_of(task_id)],
+                         [(key, "unanimous")])
 
     # ------------------------------------------------------------------
     # 14. 桌面模式：靠「裁决员参与开关」改名单
