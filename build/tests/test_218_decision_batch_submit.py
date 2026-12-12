@@ -513,6 +513,29 @@ class DecisionBatchTests(unittest.TestCase):
                 with self.subTest(team=team, stage=stage):
                     self.check_five(team, stage)
 
+    def test_with_the_request_header_of_the_page_each_item_is_its_own_request_in_the_research_trace(self):
+        """页面给每个请求都带 X-Request-ID 请求头。一批里的每一条在研究轨迹里是它自己的一次请求：轨迹的
+        请求编号是这一条的请求编号（和单条接口一样），不是整个批量请求的那一个；不然从第二条起会被
+        当成「同一个编号、内容不同」拒掉。"""
+        for team in (False, True):
+            with self.subTest(team=team):
+                task = prepared(self.world, "traceheader", team=team, stage="screen")
+                items = five(task, KEYS[:5])
+                header = str(uuid.uuid4())
+                answer = task.call(task.actor, "POST", task.base + ROUTE["screen"] + "/batch",
+                                   json_body={"items": items}, extra={"X-Request-ID": header})
+                self.assertEqual(answer.status_code, 200, answer.text)
+                self.assertEqual([result["saved"] for result in answer.json()["results"]], [True] * 5,
+                                 answer.text)
+                ids = [entry["request_id"] for entry in items]
+                recorded = [row[0] for path in sorted(task.dir.glob("*.db"))
+                            for row in (task.read_if_table(path, "trace_write_operations",
+                                                           "SELECT request_id FROM trace_write_operations") or ())]
+                self.assertNotIn(header, recorded)
+                if not team:
+                    # 个人任务：轨迹的操作表里正好是这五条，各用自己的请求编号。
+                    self.assertEqual(sorted(value for value in recorded if value in ids), sorted(ids), recorded)
+
     def check_rejected(self, team, stage, cause):
         a, b = self.two_tasks("rej" + cause, team=team, stage=stage)
         keys = KEYS[:5]
