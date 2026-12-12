@@ -417,7 +417,7 @@
      筛选员的任何选择、理由、笔记、标签）；数据是裁决会话一次给回的全部
      条目，全在页面内存里：不走队列接口、不分页，所以不开服务器的列表。 ---- */
   const ARBITRATION_STATUS_LABELS = {
-    pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效'};
+    pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决'};
   let workspaceMounted = false;
   const itemState = (session, item) => {
     if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) return 'finalized';
@@ -430,6 +430,13 @@
     return {
       stage: 'arbitration',
       features: {batch:false, offlinePack:false, serverList:false},
+      /* The status narrowing holds the arbitrator's own three views (all / to
+         adjudicate / decided); the condition groups are the ones this page works
+         out from its own rows. The reasons group reads only the arbitrator's own
+         arbitration reason of each row — never a screener's exclusion reason
+         (judge first, show later). */
+      statusOptions: ['all', 'pending', 'decided'],
+      facetFields: ['abstract_state', 'fulltext_availability', 'arbitration_reason'],
       showing: () => S.page === 'arbitration',
       ready: () => !!(view && view.data),
       items: () => {

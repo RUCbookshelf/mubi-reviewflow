@@ -1564,6 +1564,14 @@
     '已裁决·排除': 'مُحكَّم · استبعاد',
     '已生效': 'نافذ'
   })) window.RFArabic.set(k, v);
+  /* 冲突裁决页的筛选：状态筛选的第三个取值、全文是否可用和本人仲裁理由这两组条件的名字与取值。 */
+  for (const [k, v] of Object.entries({
+    '已裁决': 'محسوم',
+    'reading.filter_fulltext_availability': 'توفر النص الكامل',
+    'reading.filter_fulltext_available': 'النص الكامل متوفر',
+    'reading.filter_fulltext_unavailable': 'النص الكامل غير متوفر',
+    'reading.filter_arbitration_reason': 'أسباب التحكيم الخاصة بي'
+  })) window.RFArabic.set(k, v);
   /* 别的任务上看得到「正在导入」（所有任务页上方的那一块），和重算过的注明。 */
   for (const [k, v] of Object.entries({
     '{0} 正在导入：解析文件（{1}%）': '{0} جارٍ الاستيراد: قراءة الملف ({1}%)',

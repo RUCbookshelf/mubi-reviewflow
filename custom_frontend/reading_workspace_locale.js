@@ -63,7 +63,14 @@
     // Full-text reports whose full text was not retrieved stay in the article list.
     ['not_retrieved','未取得全文','Full text not retrieved','Texte intégral non obtenu','Полный текст не получен','Texto completo no obtenido','全文未入手','Texto integral não obtido','Volltext nicht beschafft','Pun tekst nije pribavljen','전문 미확보'],
     ['not_counted','有早先的判定，不计入统计','Has an earlier decision, not counted','Décision antérieure conservée, non comptée','Есть более раннее решение; не учитывается','Tiene una decisión anterior; no se cuenta','以前の判定あり（集計外）','Tem decisão anterior; não contada','Frühere Entscheidung vorhanden, wird nicht gezählt','Има ранију одлуку; није урачуната','이전 판정 있음(집계에서 제외)'],
-    ['edit_retrieval','编辑取得状态','Edit retrieval status','Modifier le statut d’obtention','Изменить статус получения','Editar el estado de obtención','入手状態を編集','Editar o estado de obtenção','Beschaffungsstatus bearbeiten','Измени статус прибављања','확보 상태 편집']
+    ['edit_retrieval','编辑取得状态','Edit retrieval status','Modifier le statut d’obtention','Изменить статус получения','Editar el estado de obtención','入手状態を編集','Editar o estado de obtenção','Beschaffungsstatus bearbeiten','Измени статус прибављања','확보 상태 편집'],
+    // The conflict page's own condition groups, worked out from its own rows:
+    // whether the full text is available (full-text adjudication) and the
+    // arbitrator's own arbitration reasons — never a screener's exclusion reason.
+    ['filter_fulltext_availability','全文是否可用','Full-text availability','Disponibilité du texte intégral','Доступность полного текста','Disponibilidad del texto completo','全文の入手可否','Disponibilidade do texto integral','Verfügbarkeit des Volltextes','Доступност пуног текста','전문 이용 가능 여부'],
+    ['filter_fulltext_available','全文可用','Full text available','Texte intégral disponible','Полный текст доступен','Texto completo disponible','全文あり','Texto completo disponível','Volltext verfügbar','Pun tekst dostupan','전문 이용 가능'],
+    ['filter_fulltext_unavailable','全文不可用','Full text unavailable','Texte intégral indisponible','Полный текст недоступен','Texto completo no disponible','全文なし','Texto completo indisponível','Volltext nicht verfügbar','Pun tekst nedostupan','전문 이용 불가'],
+    ['filter_arbitration_reason','仲裁理由','My arbitration reasons','Mes motifs d’arbitrage','Мои причины решения','Mis motivos de arbitraje','自分の仲裁理由','Meus motivos de arbitragem','Meine Entscheidungsbegründungen','Мои разлози одлучивања','나의 중재 사유']
   ];
   // These filter labels have a local meaning and must not replace global labels.
   const localOnly = new Set(['filter_item_type', 'filter_missing']);

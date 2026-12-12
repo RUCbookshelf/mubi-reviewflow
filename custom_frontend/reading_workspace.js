@@ -198,7 +198,7 @@
        own four words); every other page keeps the shared screening words. */
     const labels = view.source.statusLabels
       ? Object.assign({}, statusLabel, view.source.statusLabels) : statusLabel;
-    const counts = {all:0, pending:0, skip:0, include:0, exclude:0, not_retrieved:0};
+    const counts = {all:0, pending:0, skip:0, include:0, exclude:0, not_retrieved:0, decided:0};
     let matches = [];
     let start = 0;
     const term = view.search.value.trim().toLocaleLowerCase();
@@ -222,12 +222,15 @@
       const {article, state} = row;
       if (!view.conditions.matches(row, term)) continue;
       counts.all++;
-      if (state !== 'completed') counts[state]++;
+      counts[state] = (counts[state] || 0) + 1;
       if (state === 'skip') counts.pending++;
       if (!RFReadingFilters.statusMatches(view.filter.value, state)) continue;
       if (article.zotero_key === active) activeIndex = matches.length;
       matches.push(row);
     }
+    /* A page whose states can also mean "settled" (the conflict page) counts one
+       option for everything of the current scope that is no longer waiting. */
+    if ('decided' in counts) counts.decided = counts.all - counts.pending;
     for (const option of view.filter.options) {
       option.textContent = T(labels[option.value] ?? option.value) + (!remote || result ? ' · ' + counts[option.value] : '');
     }
@@ -759,9 +762,11 @@
     const searchField = stage==='screen'
       ? el('label',{class:'rf-reading-search-field'},view.search,icon('M15.5 15.5 21 21M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z'))
       : view.search;
+    /* The states the list can be narrowed to are the page's own when it names
+       them (the conflict page narrows to all / to adjudicate / decided). */
     view.filter = el('select', {class:'input'},
-      ...(stage==='fulltext' ? ['all','pending','skip','include','exclude','not_retrieved']
-        : ['all','pending','skip','include','exclude']).map(value => el('option',{value})));
+      ...(source.statusOptions || (stage==='fulltext' ? ['all','pending','skip','include','exclude','not_retrieved']
+        : ['all','pending','skip','include','exclude'])).map(value => el('option',{value})));
     view.filter.addEventListener('change', () => reset());
     view.list = el('ol', {class:'rf-reading-records'});
     view.empty = el('p', {class:'rf-reading-empty',role:'status'});
@@ -814,7 +819,8 @@
       setOpen(view,!view.open,true);
       saveView(view,{[dockKey()]:view.open});
     });
-    view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(), glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
+    view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(),
+      facetFields:source.facetFields, glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
       reveal:()=>setOpen(view,true), opened:()=>refreshList(view), searchFacet:()=>queryList(view,{facetOnly:true})});
     view.note=button('btn b-out sm rf-note-trigger',()=>openNote(view));
     view.noteLabel=el('span',{class:'rf-note-label'});
@@ -844,7 +850,11 @@
     view.ready = source.ready();
     view.active = source.current();
     view.rows = source.items().map(({article,state}) => ({article, ...RFReadingFilters.metadata(article), state}));
-    if (scopeChanged) view.conditions.setRows([],scope,view.preferences?.conditions);
+    /* A page whose lists the server filters gets its facet values from the
+       server; a page that keeps its rows in memory hands them over here so the
+       panel can count its groups from what the source gave. */
+    if (scopeChanged || !source.features.serverList)
+      view.conditions.setRows(source.features.serverList ? [] : view.rows, scope, view.preferences?.conditions);
     if (scopeChanged) setOpen(view,preferredDock(view));
     if (source.showing() && currentKey(view) && currentKey(view)!==view.preferences?.key) {
       saveView(view,{key:currentKey(view)});
@@ -886,6 +896,12 @@
        statusLabels  optional: the words the rows and the status options show for the states
                      (pending, include, exclude, completed, ...), for a page whose states
                      mean something else; a page without it gets the shared screening words
+       statusOptions optional: the values the status narrowing holds (a page whose states
+                     mean something else offers its own three); a page without it keeps
+                     the shared screening states
+       facetFields   optional: the extra condition groups the page works out from its own
+                     rows (a page without a server list); the groups stay out of sight
+                     while no row carries a value for them
        features      {batch, offlinePack, serverList}: what the page has: batch decisions, offline reading
                      packs, lists filtered by the server. A page without one gets no button for it
      The source of the screening pages is at the end of this file. */

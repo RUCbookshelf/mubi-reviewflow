@@ -3,6 +3,30 @@
   'use strict';
   const normalize = value => String(value ?? '').trim().normalize('NFKC').toLowerCase();
   const facets = ['year', 'journal', 'authors', 'item_type', 'doi'];
+  /* The groups a page without a server list also works out from the rows its
+     source gave: whether the abstract is there, whether the full text is
+     available, and the reader's own arbitration reasons. */
+  const localFacets = ['abstract_state', 'fulltext_availability', 'arbitration_reason'];
+  const filterFields = [...facets, ...localFacets];
+  const facetValue = {
+    year: article => [article.year],
+    journal: article => [article.journal],
+    authors: article => String(article.authors ?? '').split(/\s*;\s*/),
+    item_type: article => [article.item_type],
+    doi: article => [article.doi ? 'present' : 'missing'],
+    abstract_state: article => [article.abstract ? 'present' : 'missing'],
+    fulltext_availability: article => article.fulltext_available == null ? []
+      : [article.fulltext_available ? 'available' : 'unavailable'],
+    arbitration_reason: article => {
+      const reason = String(article.reason ?? '').trim();
+      return reason ? [reason] : [];
+    }
+  };
+  /* A row without a value counts under the missing option of its group — unless
+     the group means something the page does not record for every row (whether
+     the full text is available, the reader's own reason): those carry no
+     missing option at all. */
+  const withoutMissing = new Set(['fulltext_availability', 'arbitration_reason']);
   const missing = '';
   const backendField = field => field === 'doi' ? 'doi_presence' : field;
   const fulltextFacets = ['retrieval_state','attachment_state'];
@@ -11,14 +35,8 @@
     el('button', {type:'button', class:className, text:label, onclick:onClick});
 
   function metadata(article) {
-    const values = {
-      year: [article.year],
-      journal: [article.journal],
-      authors: String(article.authors ?? '').split(/\s*;\s*/),
-      item_type: [article.item_type],
-      doi: [article.doi ? 'present' : 'missing']
-    };
-    for (const field of facets) values[field] = [...new Set(values[field].map(normalize))].filter(Boolean);
+    const values = Object.fromEntries(filterFields.map(field =>
+      [field, [...new Set(facetValue[field](article).map(normalize))].filter(Boolean)]));
     return {
       values,
       fields: [article.title, article.authors, article.year, article.journal, article.doi, article.item_type]
@@ -27,7 +45,8 @@
   }
 
   function statusMatches(filter, state) {
-    return filter === 'all' || filter === state || (filter === 'pending' && state === 'skip');
+    return filter === 'all' || filter === state || (filter === 'pending' && state === 'skip') ||
+      (filter === 'decided' && state !== 'pending');
   }
 
   function matches(row, chosen, term = '') {
@@ -35,9 +54,10 @@
     if (term && !hasText(normalize(term))) return false;
     if (chosen.contains.size && ![...chosen.contains.keys()].some(hasText)) return false;
     if ([...chosen.omits.keys()].some(hasText)) return false;
-    return facets.every(field => {
+    return filterFields.every(field => {
       const picked = chosen[field];
-      if (!picked.size) return true;
+      /* A group the page does not carry narrows nothing. */
+      if (!picked || !picked.size) return true;
       return row.values[field].length
         ? row.values[field].some(value => picked.has(value))
         : picked.has(missing);
@@ -45,36 +65,39 @@
   }
 
   function optionsByField(rows) {
-    const options = Object.fromEntries(facets.map(field => [field, new Map()]));
+    const options = Object.fromEntries(filterFields.map(field => [field, new Map()]));
     for (const {article, values} of rows) {
-      const names = {
-        year:[article.year], journal:[article.journal], authors:String(article.authors ?? '').split(/\s*;\s*/),
-        item_type:[article.item_type], doi:values.doi
-      };
-      for (const field of facets) {
-        const labels = new Map(names[field].map(name => [normalize(name), String(name ?? '').trim()]));
-        for (const value of values[field].length ? values[field] : [missing]) {
+      for (const field of filterFields) {
+        const names = field === 'doi' ? values[field] : facetValue[field](article);
+        const labels = new Map(names.map(name => [normalize(name), String(name ?? '').trim()]));
+        const buckets = values[field].length ? values[field]
+          : withoutMissing.has(field) ? [] : [missing];
+        for (const value of buckets) {
           const entry = options[field].get(value);
           if (entry) entry.count++;
           else options[field].set(value, {label:labels.get(value), count:1});
         }
       }
     }
-    return Object.fromEntries(facets.map(field => [field, [...options[field]].sort((a,b) =>
+    return Object.fromEntries(filterFields.map(field => [field, [...options[field]].sort((a,b) =>
       field === 'year' ? b[0].localeCompare(a[0], undefined, {numeric:true})
         : b[1].count - a[1].count || a[0].localeCompare(b[0]))]));
   }
 
   function optionLabel(field, value, label) {
     if (field === 'doi') return title(value);
+    if (field === 'fulltext_availability') return title('fulltext_' + value);
     if (field === 'attachment_state') return T('workspace.attachment_' + (value || 'unavailable'));
     if (field === 'retrieval_state') return T('workspace.' + (value || 'unrecorded'));
     if (field === 'abstract_state') return title('abstract_' + value);
     return value === missing ? title('missing') : label;
   }
 
-  function mount({stage, workspace, change, reveal, glyph, opened, searchFacet}) {
-    const fields = [...facets,'source','abstract_state','exclusion_reason',...(stage==='fulltext'?fulltextFacets:[])];
+  function mount({stage, workspace, change, reveal, glyph, opened, searchFacet, facetFields}) {
+    /* A page may name the extra groups its panel computes on its own rows (the
+       conflict page's local ones); a page without it keeps the screening panel. */
+    const fields = Array.isArray(facetFields) ? [...facets, ...facetFields]
+      : [...facets,'source','abstract_state','exclusion_reason',...(stage==='fulltext'?fulltextFacets:[])];
     const groups = ['contains','omits',...fields];
     const fresh = () => Object.fromEntries(groups.map(field => [field, new Map()]));
     let chosen = fresh();
@@ -156,7 +179,7 @@
     const guidance = el('p',{class:'hint rf-reading-filter-hint'});
     panel.append(guidance);
 
-    function redrawSection({field, search, list}) {
+    function redrawSection({field, details, search, list}) {
       const focused = list.contains(document.activeElement) ? document.activeElement.dataset.filterValue : null;
       const available = new Map(options[field]);
       const selected = [...chosen[field]].filter(([value]) => !available.has(value))
@@ -180,6 +203,9 @@
       });
       if (visible.length > rows.length) rows.push(el('p',{class:'hint',text:title('narrow')}));
       if (!rows.length) rows.push(el('p',{class:'hint',text:T('无匹配记录')}));
+      /* A page that named its own groups has no use for an empty one: a group
+         with no value on any row and nothing picked stays out of sight. */
+      if (facetFields) details.hidden = !chosen[field].size && !options[field].length;
       list.replaceChildren(...rows);
       if (focused != null) [...list.querySelectorAll('input')].find(input=>input.dataset.filterValue===focused)
         ?.focus({preventScroll:true});
