@@ -363,9 +363,13 @@ class ArticleTagListRowsTests(unittest.TestCase):
         with self._mode("desktop"):
             task_id = self.new_task("queries", records=120)
             design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT"])
-            keys = [item["key"] for item in self.filter_page(self.owner, task_id)["items"]]
-            for key in keys[:3]:
+            # 标记写在前、列表看在后：这一页有行、行上真的带出了标记，语句数才不是空转。
+            for key in ("SR001", "SR002", "SR003"):
                 self.put_marks(self.owner, task_id, key, add=[design["tags"][0]["tag_id"]])
+            first = self.filter_page(self.owner, task_id)
+            self.assertTrue(first["items"], "列表里有行")
+            self.assertTrue([item for item in first["items"] if item.get("tags")],
+                            "标记过的行真的带出了标签")
             wf = importlib.import_module("coscreen.review_workflow")
             original_connect = wf.connect
             statements: list[str] = []
@@ -383,6 +387,7 @@ class ArticleTagListRowsTests(unittest.TestCase):
 
             small, large = count_for(60), count_for(100)
             self.assertEqual(small, large, "读标记的语句数不随行数增长")
+            self.assertGreaterEqual(small, 1, "真的读到了标记（计数不能是空转）")
             self.assertLessEqual(small, 3, (small, large))
 
 
