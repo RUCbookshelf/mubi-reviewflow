@@ -219,16 +219,22 @@ async function harness({count = 3, stage = 'screen', runtimeItem = 'on', pending
   const entering = runtimeItem === 'unreadable'
     ? /decisionBatchSubmit = [^;]+;/.exec(line('} catch (_) { runtimeMode'))[0]
     : line('decisionBatchSubmit = runtime.decision_batch_submit');
+  // The dialog asks the view's source for the page on screen, the account and the source; the page answers
+  // through the same state as the rest of this fake page.
+  const pageSource = {
+    showing: () => S.page === stage, token: () => sandbox.AUTH_TOKEN,
+    owner: () => ({userId: S.user.user_id, taskId: S.task.task_id}), sourceId: () => null,
+  };
   vm.runInContext([
     line('let decisionBatchSubmit = '),
     entering,
     between('class ApiError extends Error {', 'function clearStoredToken()', html),
     between('function batchDecisionApply(', '/* 保存后刷新队列', html),
     between('function decisionSaveApply(job) {', 'function decisionSaveRevert(job) {', html),
-    between('async function openBatchScreening(view, allMatches = false) {', '  function mount(stage, toggleId) {',
+    between('async function openBatchScreening(view, allMatches = false) {', '  function mount(source, toggleId) {',
       workspace),
   ].join('\n'), context, {filename: 'batch-dialog.js'});
-  await sandbox.openBatchScreening({stage, catalogVisible: keys.map(key => ({key, title: 'Report ' + key}))}, false);
+  await sandbox.openBatchScreening({stage, source: pageSource, catalogVisible: keys.map(key => ({key, title: 'Report ' + key}))}, false);
   await settle();
   const dialog = made.find(node => node.tag === 'dialog');
   const button = text => made.find(node => node.tag === 'button' && node.textContent === text);

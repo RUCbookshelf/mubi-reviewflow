@@ -247,11 +247,17 @@ function dom(tag, attrs = {}, ...children) {
 
 function noteHarness() {
   const store = new Map();
-  const view = { stage: 'screen', active: null };
+  const pageState = { page: 'screen', user: { user_id: 7, username: 'ada' }, task: { task_id: 'task-1' } };
+  // The note asks the view's source whose it is and whether the page is still on screen; this page answers
+  // through the state below, as the source of the screening page does.
+  const view = { stage: 'screen', active: null, source: {
+    showing: () => pageState.page === 'screen',
+    owner: () => ({userId: pageState.user?.user_id, username: pageState.user?.username, taskId: pageState.task?.task_id}),
+  } };
   const page = {
     el: dom, document: { body: { append() {} } },
     T: (key, ...args) => args.length ? key.replace(/\{(\d+)\}/g, (_, index) => args[index]) : key,
-    S: { page: 'screen', user: { user_id: 7, username: 'ada' }, task: { task_id: 'task-1' } },
+    S: pageState,
     localStorage: { getItem: key => store.has(key) ? store.get(key) : null,
       setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) },
     views: new Map([['screen', view]]),

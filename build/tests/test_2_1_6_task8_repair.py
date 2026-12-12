@@ -467,8 +467,9 @@ class TestPlanStability:
         # 42 since the check that every page script compiles joined it;
         # 43 since the batch decision page script suite joined it;
         # 44 since the page hints suite joined it;
-        # 45 since the locked rows, the identical packages and the readiness line joined it.
-        assert len(set(node_suites)) == len(node_suites) == 45
+        # 45 since the locked rows, the identical packages and the readiness line joined it;
+        # 46 since the reading workspace source suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 46
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites
