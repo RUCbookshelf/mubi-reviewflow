@@ -22,8 +22,9 @@
   待核的 a5、候选组没裁决完时的 s1/s2）两列照旧存着；
 - 入口（record_copies）读回的和激活前存着的逐字段、逐字节相同；
 - 对这样的任务跑压缩作业：清空条数是 0（没有可清的），对不上的一条原样留着；
-- 激活以后改文献行（字段更正、撤销恢复各一）：改之前副本先被存回去，入口
-  读回的和激活前存着的一致。
+- 激活以后走会改文献行（或工作副本）的每条写路径：改之前副本先被存回去，
+  入口读回的和激活前存着的一致（字段更正、撤销恢复、入库刷新、补空两处、
+  题名回填、共享库目录同步、超长键迁移、清退删文献行）。
 
 开关关着（第二个任务，同样的请求）：所有记录两列都有内容，和改动之前一样。
 
@@ -55,15 +56,20 @@ from fastapi.testclient import TestClient
 
 from custom_backend import auth as auth_mod
 from custom_backend import main as main_mod
+from custom_backend import shared_corpus
 from custom_backend.review_imports_api import ImportRuntime
 from coscreen import db as db_mod
 from coscreen import import_review_undo as review_undo
+from coscreen import review_corrections as corrections
 from coscreen import review_field_provenance as field_prov
 from coscreen import review_imports as store
 from coscreen import review_workflow as workflow
 from coscreen import runtime_switches
 from coscreen import source_record_compaction as compaction
 from coscreen import tasks as tasks_mod
+from coscreen import title_backfill
+from coscreen.dedup import KEY_MAX_LEN
+from coscreen.models import Article
 
 
 def _ris(title: str, key: str, doi: str, abstract: str | None = None) -> bytes:
@@ -79,6 +85,7 @@ def _canonical(value) -> str:
 
 
 A1_ABSTRACT = "Calcium signals answered by synthetic glial cultures under load. " * 3
+OVERLONG_KEY = "z" * (KEY_MAX_LEN + 1)
 
 
 def _files() -> list[tuple[str, bytes, str]]:
@@ -548,6 +555,237 @@ class ActivatedCopiesNotStoredTests(unittest.TestCase):
                                  copies[rid]["article_json"], rid)
                 self.assertEqual(json.loads(on["pre"][rid]["original_json"]),
                                  copies[rid]["original_json"], rid)
+
+
+    # -- 其余写路径的对照：开关开着（两列空串）走路径，副本先存回、入口读回一致 --
+
+    def test_upsert_refresh_stores_copies_back_and_entry_reads_import_values(self):
+        """入库刷新（重导覆盖文献行）之前，两列副本先被存回去：入口读回的仍是激活前那份。"""
+        on = self.on
+        rid = on["records"]["a1"]
+        db = self.writable()
+        with closing(workflow.connect(db)) as conn:
+            key = conn.execute("SELECT canonical_key FROM workflow_source_records WHERE id=?",
+                               (rid,)).fetchone()[0]
+            conn.execute("BEGIN IMMEDIATE")
+            data = dict(json.loads(on["pre"][rid]["article_json"]),
+                        abstract="Refreshed abstract of the first report. " * 5)
+            db_mod.upsert_articles(db, [Article.from_dict(data)], [], conn=conn)
+            conn.execute("COMMIT")
+            row = conn.execute("SELECT abstract FROM articles WHERE zotero_key=?", (key,)).fetchone()
+            self.assertEqual("Refreshed abstract of the first report. " * 5, row[0])
+            columns = self._snapshot(conn)
+            self.assertEqual(on["pre"][rid],
+                             {"article_json": columns[rid]["article_json"],
+                              "original_json": columns[rid]["original_json"]}, rid)
+            copies = store.record_copies(conn, [rid])[rid]
+            self.assertEqual(json.loads(on["pre"][rid]["article_json"]), copies["article_json"], rid)
+            self.assertEqual(json.loads(on["pre"][rid]["original_json"]), copies["original_json"], rid)
+
+    def test_keeper_fill_on_active_article_stores_copies_back_and_entry_reads_import_values(self):
+        """给已入任务的文献补空之前，两列副本先被存回去：入口读回的仍是激活前那份。"""
+        on = self.on
+        rid, merged_rid = on["records"]["d6"], on["records"]["e7"]
+        with closing(workflow.connect(self.writable())) as conn:
+            key = conn.execute("SELECT canonical_key FROM workflow_source_records WHERE id=?",
+                               (rid,)).fetchone()[0]
+            conn.execute("BEGIN IMMEDIATE")
+            cid = store.add_candidate(conn, {("active", key), ("record", merged_rid)}, "title")
+            keeper = dict(conn.execute("SELECT * FROM articles WHERE zotero_key=?",
+                                       (key,)).fetchone())
+            filled = store.apply_keeper_fill(
+                conn, batch_id=on["batch_id"], candidate_id=cid, actor="u1", keeper_kind="active",
+                keeper_ref=key, keeper_meta=store.metadata(keeper),
+                merged=[{"record_id": merged_rid, "article": store.working_copy(conn, merged_rid)}])
+            self.assertEqual({"abstract": 1}, filled["fields"], filled)
+            conn.execute("COMMIT")
+            row = conn.execute("SELECT abstract FROM articles WHERE zotero_key=?", (key,)).fetchone()
+            self.assertEqual(json.loads(on["pre"][merged_rid]["article_json"])["abstract"], row[0])
+            columns = self._snapshot(conn)
+            self.assertEqual(on["pre"][rid],
+                             {"article_json": columns[rid]["article_json"],
+                              "original_json": columns[rid]["original_json"]}, rid)
+            copies = store.record_copies(conn, [rid])[rid]
+            self.assertEqual(json.loads(on["pre"][rid]["article_json"]), copies["article_json"], rid)
+            self.assertEqual(json.loads(on["pre"][rid]["original_json"]), copies["original_json"], rid)
+
+    def test_keeper_fill_on_staged_keeper_keeps_original_copy_and_entry_reads_import_values(self):
+        """给待审保留者补空：工作副本按规矩补上缺的字段，原始副本一个字节不变。
+
+        夹具里现成的暂存记录都链着别人的文献（当不了「独立规范代表」的保留者，
+        a5 的规范键已设、e7 链着 d6），所以照夹具自己的配方在副本里落两条干净的
+        暂存记录来走这条路径：保留者缺摘要，被合并的那条带着摘要。
+        """
+        on = self.on
+        keeper_rid, merged_rid = "jrslim-fill-k", "jrslim-fill-m"
+        with closing(workflow.connect(self.writable())) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            base = conn.execute(
+                "SELECT article_json, original_json, source_id, digest, filename "
+                "FROM workflow_source_records WHERE id=?",
+                (on["records"]["a5"],)).fetchone()
+            assert base is not None, "fixture needs the staged record"
+            keeper_payload = dict(json.loads(base[0]), zotero_key=keeper_rid)
+            merged_payload = dict(keeper_payload,
+                                  abstract="A filled abstract from the merged record. " * 3)
+            for rid, payload, row_index in ((keeper_rid, keeper_payload, 200),
+                                            (merged_rid, merged_payload, 201)):
+                conn.execute(
+                    "INSERT INTO workflow_source_records(id,source_id,digest,row_index,filename,"
+                    "original_json,article_json,incoming_key,staged_key,canonical_key,"
+                    "target_record_id,outcome,state,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (rid, base[2], base[3], row_index, base[4],
+                     store.dumps(payload), store.dumps(payload), rid, rid, None, None,
+                     "new", "staged", store.now()))
+                conn.execute("INSERT INTO workflow_import_members VALUES(?,?,0)",
+                             (on["batch_id"], rid))
+            cid = store.add_candidate(conn, {("record", keeper_rid), ("record", merged_rid)}, "title")
+            store.decide_candidate(conn, on["batch_id"], cid, "duplicate", "u1", keeper_key=None,
+                                   keeper_record_id=keeper_rid)
+            conn.execute("COMMIT")
+            columns = self._snapshot(conn)
+            expected = dict(keeper_payload, abstract=merged_payload["abstract"])
+            self.assertEqual(expected, json.loads(columns[keeper_rid]["article_json"]), keeper_rid)
+            self.assertEqual(store.dumps(keeper_payload), columns[keeper_rid]["original_json"],
+                             keeper_rid)
+            copies = store.record_copies(conn, [keeper_rid])[keeper_rid]
+            self.assertEqual(expected, copies["article_json"], keeper_rid)
+            self.assertEqual(keeper_payload, copies["original_json"], keeper_rid)
+
+    def test_title_backfill_stores_copies_back_and_entry_reads_import_values(self):
+        """题名回填之前，两列副本先被存回去：入口读回的是回填前那一刻入口现建的原文。
+
+        这里模拟旧解析器留下的库（行上题名剥了标点、raw 里带着标点）；回填本来
+        就要改文献行，所以标准答案取「回填之前」入口的现建——正是存回要保住的值。
+        """
+        on = self.on
+        rid = on["records"]["a1"]
+        db = self.writable()
+        new_source = json.loads(on["pre"][rid]["article_json"])["title"] + "?"
+        legacy = title_backfill.normalize_title(new_source)
+        shown = title_backfill.display_title(new_source)
+        self.assertNotEqual(legacy, shown)
+        with closing(workflow.connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            key = conn.execute("SELECT canonical_key FROM workflow_source_records WHERE id=?",
+                               (rid,)).fetchone()[0]
+            raw = json.loads(json.loads(on["pre"][rid]["article_json"])["raw_json"])
+            # 真实解析器把来源题名存在 rispy 映射出的 title 键下；
+            # 行上题名改成旧解析器剥掉标点的形态，来源里带着标点。
+            raw["title"] = new_source
+            conn.execute("UPDATE articles SET title=?, raw_json=? WHERE zotero_key=?",
+                         (legacy, store.dumps(raw), key))
+            golden = store.record_copies(conn, [rid])[rid]
+        report = title_backfill.backfill(db, apply=True)
+        self.assertEqual(1, report["counts"][title_backfill.RESTORED], report["counts"])
+        with closing(workflow.connect(db)) as conn:
+            self.assertEqual(shown, conn.execute("SELECT title FROM articles WHERE zotero_key=?",
+                                                 (key,)).fetchone()[0])
+            columns = self._snapshot(conn)
+            self.assertEqual(store.dumps(golden["article_json"]), columns[rid]["article_json"], rid)
+            self.assertEqual(store.dumps(golden["original_json"]), columns[rid]["original_json"], rid)
+            copies = store.record_copies(conn, [rid])[rid]
+            self.assertEqual(golden["article_json"], copies["article_json"], rid)
+            self.assertEqual(golden["original_json"], copies["original_json"], rid)
+
+    def test_shared_corpus_sync_stores_copies_back_and_entry_reads_import_values(self):
+        """目录同步进成员库之前，空白的两列先按现建值存回去：入口读回的仍是激活前那份。"""
+        on = self.on
+        task_dir = Path(self._tmp.name) / ("task-shared-" + self.id().rsplit(".", 1)[-1])
+        task_dir.mkdir()
+        shutil.copyfile(on["owner_db"], task_dir / "owner.db")
+        shutil.copyfile(on["owner_db"], task_dir / "member.db")
+        synced = shared_corpus.sync_shared_articles(task_dir, owner_username="owner",
+                                                    member_username="member")
+        self.assertGreater(synced, 0)
+        with closing(workflow.connect(task_dir / "member.db")) as conn:
+            columns = self._snapshot(conn)
+            for other_rid, pre in on["pre"].items():
+                self.assertEqual(pre, {"article_json": columns[other_rid]["article_json"],
+                                       "original_json": columns[other_rid]["original_json"]},
+                                 other_rid)
+            copies = store.record_copies(conn)
+            for other_rid, pre in on["pre"].items():
+                self.assertEqual(json.loads(pre["article_json"]), copies[other_rid]["article_json"],
+                                 other_rid)
+                self.assertEqual(json.loads(pre["original_json"]),
+                                 copies[other_rid]["original_json"], other_rid)
+
+    def test_key_migration_stores_copies_back_and_entry_reads_import_values(self):
+        """超长键迁移改键之前，空白的两列先按现建值存回去。
+
+        合成的超长键记录按新格式的样子落库（两列是空串），标准答案取迁移之前
+        入口的现建；迁移自己的键同步随后把工作副本里的键换成新键，原始副本
+        一个字节不变。
+        """
+        on = self.on
+        record = {"digest": "digest-overlong", "row_index": 1, "filename": "overlong.ris",
+                  "incoming_key": OVERLONG_KEY, "staged_key": OVERLONG_KEY}
+        db = self.writable()
+        with closing(workflow.connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO articles (zotero_key, item_type, title, authors, journal, year, doi, "
+                "abstract, url, source_format, raw_json, content_hash, is_duplicate_of, import_order) "
+                "SELECT ?, item_type, title, authors, journal, year, doi, abstract, url, source_format, "
+                "raw_json, content_hash, is_duplicate_of, import_order FROM articles WHERE zotero_key=?",
+                (OVERLONG_KEY, conn.execute(
+                    "SELECT canonical_key FROM workflow_source_records WHERE id=?",
+                    (on["records"]["a1"],)).fetchone()[0]))
+            source_id = conn.execute("SELECT source_id FROM workflow_source_records WHERE id=?",
+                                     (on["records"]["a1"],)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO workflow_source_records (id, source_id, digest, row_index, filename, "
+                "original_json, article_json, incoming_key, staged_key, canonical_key, "
+                "target_record_id, outcome, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("rec-overlong", source_id, record["digest"], 1, record["filename"],
+                 "", "", OVERLONG_KEY, OVERLONG_KEY, OVERLONG_KEY, None, "new", store.now()))
+            golden = store.record_copies(conn, ["rec-overlong"])["rec-overlong"]
+        self.assertEqual(1, db_mod.migrate_overlong_keys(db))
+        with closing(workflow.connect(db)) as conn:
+            columns = self._snapshot(conn)["rec-overlong"]
+            self.assertEqual(store.dumps(golden["original_json"]), columns["original_json"])
+            new_key = conn.execute("SELECT staged_key FROM workflow_source_records "
+                                   "WHERE id='rec-overlong'").fetchone()[0]
+            self.assertNotEqual(OVERLONG_KEY, new_key)
+            expected_working = dict(golden["article_json"], zotero_key=new_key)
+            self.assertEqual(store.dumps(expected_working), columns["article_json"])
+            copies = store.record_copies(conn, ["rec-overlong"])["rec-overlong"]
+            self.assertEqual(expected_working, copies["article_json"])
+            self.assertEqual(golden["original_json"], copies["original_json"])
+            self.assertIsNone(conn.execute("SELECT zotero_key FROM articles WHERE zotero_key=?",
+                                           (OVERLONG_KEY,)).fetchone())
+
+    def test_purge_delete_stores_copies_back_and_entry_reads_import_values(self):
+        """清退删文献行之前，两列副本先被存回去：入口读回的仍是激活前那份。"""
+        on = self.on
+        rid = on["records"]["a1"]
+        db = self.writable()
+        with closing(workflow.connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            key = conn.execute("SELECT canonical_key FROM workflow_source_records WHERE id=?",
+                               (rid,)).fetchone()[0]
+            # 只留撤回的发生记录，清退才不被引用判据拦下（链到同一篇的 a5 的
+            # 规范键也指着这一行，它的发生记录一并撤掉）。
+            conn.execute("UPDATE workflow_import_occurrences SET disposition='withdrawn' "
+                         "WHERE record_id IN (SELECT id FROM workflow_source_records "
+                         "WHERE canonical_key=?)", (key,))
+            result = corrections._execute_purge_withdrawn(
+                conn, {"scope_occurrences": [], "scope_reports": [key]},
+                {"kind": "purge_withdrawn", "scope": {}, "options": {}}, {}, db, db,
+                "op-storeback-check", "u1")
+            self.assertEqual([key], result["removed_report_ids"], result["counts"])
+            columns = self._snapshot(conn)
+            self.assertEqual(on["pre"][rid],
+                             {"article_json": columns[rid]["article_json"],
+                              "original_json": columns[rid]["original_json"]}, rid)
+            copies = store.record_copies(conn, [rid])[rid]
+            self.assertEqual(json.loads(on["pre"][rid]["article_json"]), copies["article_json"], rid)
+            self.assertEqual(json.loads(on["pre"][rid]["original_json"]), copies["original_json"], rid)
+        with closing(workflow.connect(db)) as conn:
+            self.assertIsNone(conn.execute("SELECT zotero_key FROM articles WHERE zotero_key=?",
+                                           (key,)).fetchone())
 
 
 if __name__ == "__main__":
