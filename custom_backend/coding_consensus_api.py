@@ -768,6 +768,24 @@ def register_coding_consensus_routes(
             freezes.append(row)
         return {"freezes": freezes, "total": page["total"]}
 
+    # 必须登记在单版详情之前，否则路径里的 compare 会被当成版本编号吞掉。
+    @app.get("/api/tasks/{task_id}/coding/freezes/compare")
+    def compare_freezes(task_id: str, base: int, head: int, user: dict = Depends(require_user)):
+        info, path, _ = context(task_id, user, "consensus:read")
+        from coscreen import coding_freeze_compare
+
+        try:
+            base_record = coding_consensus.get_freeze(path, base)
+            head_record = coding_consensus.get_freeze(path, head)
+        except ValueError as exc:
+            raise bad(str(exc)) from exc
+        if base_record is None or head_record is None:
+            raise HTTPException(404, "Coding freeze not found.")
+        payload = coding_freeze_compare.compare_freeze_snapshots(base_record, head_record)
+        for side in (payload["base"], payload["head"]):
+            side["frozen_by_display"] = _display_name(username_of, side["frozen_by"])
+        return payload
+
     @app.get("/api/tasks/{task_id}/coding/freezes/{freeze_id}")
     def get_freeze(task_id: str, freeze_id: int, user: dict = Depends(require_user)):
         info, path, _ = context(task_id, user, "consensus:read")
