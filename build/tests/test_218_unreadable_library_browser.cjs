@@ -207,7 +207,9 @@ async function open(browser, token, { language = null } = {}) {
   page.pageErrors = [];
   page.on('pageerror', error => page.pageErrors.push(error.message));
   page.on('request', request => {
-    if (request.method() !== 'GET') page.writes.push([request.method(), new URL(request.url()).pathname, request.postData()]);
+    // Signing in makes the page ask for a ticket to listen to server events; that writes nothing.
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== 'GET' && path !== '/api/events/ticket') page.writes.push([request.method(), path, request.postData()]);
   });
   await page.addInitScript(() => {
     window.__toasts = [];
