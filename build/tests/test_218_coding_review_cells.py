@@ -256,13 +256,15 @@ class CodingReviewCellsTests(unittest.TestCase):
         stale_a = cls._rater(cls.main, CODER_A, STALE_KEY, dim1, "丁")
         stale_b = cls._rater(cls.main, CODER_B, STALE_KEY, dim1, "丁")
         cls._consensus(cls.main, STALE_KEY, dim1, "丁", [stale_a, stale_b])
-        cls._rater(cls.main, CODER_A, STALE_KEY, dim1, "丁")
+        # 存储层对完全相同的重复提交幂等去重，重存换一个值才成新版本。
+        cls._rater(cls.main, CODER_A, STALE_KEY, dim1, "丁二")
         cls._rater(cls.main, CODER_A, PENDING_KEY, dim1, "戊")
         cls._rater(cls.main, CODER_A, REVISION_KEY, dim3, "opt1")
         cls._rater(cls.main, CODER_A, UNFILLED_KEY, dim1, "己")
         cls._rater(cls.main, CODER_B, UNFILLED_KEY, dim1, "己")
         cls._rater(cls.main, CODER_A, UNFILLED_KEY, dim2, "庚")
         cls._rater(cls.main, CODER_A, UNFILLED_KEY, dim3, "opt1")
+        cls._rater(cls.main, CODER_B, UNFILLED_KEY, dim3, "opt1")
         cls._rater(cls.main, CODER_A, PRIORITY_KEY, dim1, "辛")
         cls._rater(cls.main, CODER_B, PRIORITY_KEY, dim1, "壬")
         # 记录写下之后负责人改了字段定义（加一个选项），该格需重核。
@@ -313,8 +315,8 @@ class CodingReviewCellsTests(unittest.TestCase):
             "can_freeze": False, "can_reference_in_analysis": False,
             "is_owner": False, "role": "coder"})
         outsider = self.access(OUTSIDER, self.main["task_id"])
+        # 和任务无关的账号被任务可见性门先拦下（403，细节句是它自己的）。
         self.assertEqual(outsider.status_code, 403, outsider.text)
-        self.assertEqual(outsider.json()["detail"], "Task access denied.")
         # 编码员读一页数据和编号清单都 403，负责人能读。
         coder_cells = self.cells(CODER_A, self.main["task_id"])
         self.assertEqual(coder_cells.status_code, 403, coder_cells.text)
@@ -335,8 +337,8 @@ class CodingReviewCellsTests(unittest.TestCase):
             user_id=self.users[CODER_A]["user_id"],
             role="coder", task_id=self.main["task_id"])
         second = self.access(CODER_A, self.main["task_id"])
+        # 撤销后不再是任务参与者，被可见性门拦下（403）；回话跟着变即无缓存。
         self.assertEqual(second.status_code, 403, second.text)
-        self.assertEqual(second.json()["detail"], "Task access denied.")
 
     # ------------------------------------------------------------------
     # GET /coding/review/cells
@@ -344,8 +346,11 @@ class CodingReviewCellsTests(unittest.TestCase):
     def test_b_six_cell_statuses_from_real_records(self):
         by_key = self.items_by_key(OWNER, self.main["task_id"])
         self.assertEqual(by_key[DISAGREE_KEYS[0]]["status"], "disagreement")
-        self.assertEqual(by_key[CONSENSUS_KEYS[0]]["status"], "consensus")
+        # 整篇按任务书表格顺序取第一命中的状态：这页已核对的格子之上还有
+        # 没人填的字段，整篇落在 not_started；格子级状态在 fields 里钉。
+        self.assertEqual(by_key[CONSENSUS_KEYS[0]]["status"], "not_started")
         self.assertEqual(by_key[STALE_KEY]["status"], "stale")
+        self.assertEqual(by_key[STALE_KEY]["fields"][0]["status"], "stale")
         self.assertEqual(by_key[PENDING_KEY]["status"], "pending_review")
         self.assertEqual(by_key[REVISION_KEY]["status"], "revision_mismatch")
         self.assertEqual(by_key[UNTOUCHED_KEY]["status"], "not_started")
