@@ -150,6 +150,12 @@ const UNTRANSLATED = new Set([
   'team.repair.restore_identity_unconfirmed',  // 同上
   'team.repair.invalid_action',                // lifecycle f-string（动作枚举）
   'team.repair.seal_conflict_authority_occupied', // lifecycle :2343 f-string（seal 对比）
+  'team.arbitration_readiness_off',            // 开关关着时的 404；页面不显示这一句
+]);
+/* 后端已经会发、句子还没登记的键：每句由对应的页面任务登记，登记时从这里拿掉。
+   在这里期间必须还没有译文。 */
+const PENDING_PAGE_SENTENCES = new Set([
+  'team.arbitration_packages_identical',       // 合并仲裁页（句子带两位筛选员的名字）
 ]);
 
 /* ---------- 前端解析面：内联词典 + SERVER_MESSAGE_SOURCES + *_locale.js ---------- */
@@ -303,6 +309,11 @@ test('后端键全景闭包：注册/句子覆盖/基线已解析/契约排除/�
     .flatMap(entry => entry.aliases || []));
   const problems = [];
   for (const key of allBackendKeys()) {
+    if (PENDING_PAGE_SENTENCES.has(key)) {
+      assert.equal(baseline.dict.has(key) || keyed.has(key), false,
+        `${key} 已有译文，该从 PENDING_PAGE_SENTENCES 里拿掉`);
+      continue;
+    }
     if (keyed.has(key)) continue;
     if (ALREADY_LOCALIZED.has(key) || baselineResolved(key)) continue;
     if (UNTRANSLATED.has(key)) {
