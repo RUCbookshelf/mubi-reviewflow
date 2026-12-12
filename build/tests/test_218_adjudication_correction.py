@@ -63,10 +63,11 @@ def _hash_database(path):
             " ORDER BY name")]
         for table in tables:
             digest.update(table.encode("utf-8"))
-            rows = conn.execute(
-                f"SELECT * FROM {table} ORDER BY rowid").fetchall()  # noqa: S608
-            for row in rows:
-                digest.update(repr(tuple(row)).encode("utf-8"))
+            # Sort in Python: some tables have no rowid to order by.
+            # repr(tuple(row)): value-only repr (Row's own repr is not stable).
+            rows = conn.execute(f"SELECT * FROM {table}").fetchall()  # noqa: S608
+            for line in sorted(repr(tuple(row)) for row in rows):
+                digest.update(line.encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -149,6 +150,13 @@ class CorrectionInventoryBase(unittest.TestCase):
                 business_role="coder", task_id=task_id)
         for name in arbitrators:
             uid = cls.users[name]["user_id"]
+            if name != "corowner":
+                # A role choice cannot grant membership: arbitrators need a
+                # workflow grant first (the reconciler switch then turns
+                # their screening participation off, like the real page).
+                cls.collab.grant_role(collab_path, actor_user_id=owner_uid,
+                                      user_id=uid, role="coder",
+                                      task_id=task_id)
             cls.collab.set_business_role(
                 collab_path, actor_user_id=owner_uid, user_id=uid,
                 business_role="reconciler", task_id=task_id)
@@ -181,6 +189,10 @@ class CorrectionInventoryBase(unittest.TestCase):
         cls.tf.prepare_team_terminal_facts(collab_path)
         cls.receipts.prepare_team_flow_receipts(collab_path)
         for name in screener_names:
+            if name == "corowner":
+                # create_task already registered the owner's library as a
+                # source; re-registering with a fresh identity conflicts.
+                continue
             uid = cls.users[name]["user_id"]
             library = "%032x" % uid
             token = cls.tsl.make_source_identity(
@@ -198,6 +210,13 @@ class CorrectionInventoryBase(unittest.TestCase):
                 writer.commit()
             finally:
                 writer.close()
+        # The create-task flow registered the owner's library before the
+        # file existed, so its identity is stale and owner writes are
+        # blocked; the owner-only repair re-registers the current file.
+        repair = cls.client.post(
+            f"/api/tasks/{task_id}/collaboration/repair/source-reregister",
+            json={"user_id": owner_uid}, headers=cls._auth("corowner"))
+        assert repair.status_code == 200, repair.text
         return {"task_id": task_id, "info": info, "dir": task_dir,
                 "collab_path": collab_path, "instance_id": instance_id,
                 "user_db": user_db}
@@ -251,12 +270,16 @@ class CorrectionInventoryBase(unittest.TestCase):
         return resp.json()
 
     @classmethod
-    def _seal_one(cls, task, key, name, stage="stage1", reason="SEALED"):
+    def _seal_one(cls, task, key, name, stage="stage1", reason="SEALED",
+                  decision="exclude"):
         """One real decide + finish through the team routes."""
         preview = cls._preview(task["task_id"], stage=stage, name=name)
-        version = preview["keys"][key]["key_version"]
+        entry = preview["keys"].get(key)
+        assert entry is not None and "key_version" in entry, (
+            stage, key, repr(preview.get("keys", {})))
+        version = entry["key_version"]
         decided = cls._decide(task["task_id"], key, version, reason=reason,
-                              stage=stage, name=name)
+                              decision=decision, stage=stage, name=name)
         return cls._finish(task["task_id"], key, decided["key_version"],
                            stage=stage, name=name)
 
@@ -291,8 +314,13 @@ class CorrectionInventoryBase(unittest.TestCase):
             cls._vote(task["task_id"], "cormemba", key, "exclude",
                       reason=f"SECRET-B-{key}")
             cls._vote(task["task_id"], "cormembb", key, "include")
-        cls._seal_one(task, KEY_A, "corarbza", reason="LOOK-A")
-        cls._seal_one(task, KEY_B, "corarbzb", reason="LOOK-B")
+        # KEY_A and KEY_B are adjudicated INCLUDE so the items go on to the
+        # fulltext stage (an upstream final EXCLUDE blocks stage2 writes);
+        # KEY_D stays EXCLUDE for variety in the matrix.
+        cls._seal_one(task, KEY_A, "corarbza", reason="LOOK-A",
+                      decision="include")
+        cls._seal_one(task, KEY_B, "corarbzb", reason="LOOK-B",
+                      decision="include")
         cls._seal_one(task, KEY_D, "corarbzb", reason="LOOK-D")
         # KEY_C: decided but not finished -> not in effect.
         preview = cls._preview(task["task_id"])
@@ -344,6 +372,14 @@ class CorrectionInventoryBase(unittest.TestCase):
                                     " VALUES ('S1', 'C', 'O', 'T', 'MD',"
                                     " 1.0, 0.5, ?, '{}', 'manual', 1, '')",
                                     (key,)),),
+                ("review_effects", ("INSERT INTO review_effects (study_id,"
+                                    " comparison, outcome, timepoint,"
+                                    " measure, estimate, se, source_key,"
+                                    " input_json, entry_method, selected,"
+                                    " source_locator)"
+                                    " VALUES ('S1', 'C2', 'O2', 'T', 'SMD',"
+                                    " 2.0, 0.5, ?, '{}', 'manual', 1, '')",
+                                    (key,)),),
             ],
             "corarbzb": [
                 ("coding_values", ("INSERT INTO coding_values"
@@ -379,7 +415,7 @@ class CorrectionInventoryBase(unittest.TestCase):
         for name, statements in plans.items():
             conn = sqlite3.connect(str(task["user_db"][name]), timeout=15)
             try:
-                for _table, sql, args in statements:
+                for _table, (sql, args) in statements:
                     conn.execute(sql, args)
                 conn.commit()
             finally:
@@ -474,7 +510,7 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         # The original decision of an effective adjudication is shown.
         body = self._inventory(task_id, "stage1", KEY_A,
                                name="corarbza").json()
-        self.assertEqual(body["adjudication"]["decision"], "exclude")
+        self.assertEqual(body["adjudication"]["decision"], "include")
         self.assertEqual(body["adjudication"]["reason"], "LOOK-A")
         self.assertTrue(body["adjudication"]["sealed_at"])
         self.assertEqual(body["adjudication"]["arbitrator_user_id"],
@@ -663,10 +699,11 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             seal=owner_seal,
             user_id=self.users["corarbza"]["user_id"], role_state=state_two,
             resolve_name=resolve)
+        # In task two za holds no reconciler role, so the answer is
+        # "not an arbitrator" (the sealed_by_reconciler branch for an
+        # owner-arbitrator is pinned in CorrectionFunctionUnitTests).
         self.assertFalse(other["allowed"])
-        self.assertEqual(other["reason"], "sealed_by_reconciler")
-        self.assertEqual(other["params"]["arbitrator"],
-                         self.users["corowner"]["username"])
+        self.assertEqual(other["reason"], "not_reconciler")
 
     # ------------------------------------------------------------------
     def test_06_the_owner_arbitrator_matrix_over_the_real_endpoint(self):
@@ -679,9 +716,9 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             verdict = self._inventory(self.task_two_id, "stage1", KEY_A,
                                       name=name).json()["can_correct"]
             self.assertFalse(verdict["allowed"])
-            self.assertEqual(verdict["reason"], "sealed_by_reconciler")
-            self.assertEqual(verdict["params"]["arbitrator"],
-                             self.users["corowner"]["username"])
+            # They are plain members in this task: "not an arbitrator"
+            # (the owner's own-cell above pins the owner-arbitrator rule).
+            self.assertEqual(verdict["reason"], "not_reconciler")
 
     # ------------------------------------------------------------------
     def test_07_the_version_tracks_downstream_changes(self):
