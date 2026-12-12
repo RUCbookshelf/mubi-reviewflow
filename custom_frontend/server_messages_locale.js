@@ -767,12 +767,12 @@
          'Недостаје идентификатор пријављеног корисника.', '로그인한 사용자 ID가 없습니다.']},
 
     {keys: ['team.repair.invalid_stage'],
-     ev: 'custom_backend/team_source_lifecycle.py:2240',
-     s: ['阶段参数不合法。', 'stage must be a short str',
-         'Le paramètre d’étape est invalide.', 'Параметр этапа недопустим.',
-         'El parámetro de etapa no es válido.', '段階パラメータが無効です。',
-         'O parâmetro de etapa é inválido.', 'Der Phasenparameter ist ungültig.',
-         'Параметар фазе није важећи.', '단계 매개변수가 유효하지 않습니다.']},
+     ev: 'custom_backend/team_source_lifecycle.py:2807',
+     s: ['阶段必须是 stage1 或 stage2。', "stage must be 'stage1' or 'stage2'",
+         'L’étape doit être « stage1 » ou « stage2 ».', 'Этап должен быть «stage1» или «stage2».',
+         'La etapa debe ser «stage1» o «stage2».', '段階は stage1 か stage2 でなければなりません。',
+         'A etapa deve ser «stage1» ou «stage2».', 'Die Phase muss „stage1“ oder „stage2“ sein.',
+         'Фаза мора бити „stage1“ или „stage2“.', '단계는 stage1 또는 stage2여야 합니다.']},
 
     {keys: ['team.repair.invalid_item_key'],
      ev: 'custom_backend/team_source_lifecycle.py:2244',
