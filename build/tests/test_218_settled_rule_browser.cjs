@@ -478,9 +478,15 @@ async function confirmChange(page) {
     await memberPage.evaluate(() => { window.__toasts.length = 0; });
     await must(`/api/tasks/${taskId}/collaboration/settled-rule`,
       { method: 'PUT', token: owner.token, body: { settled_rule: VALUES[1] } });
-    const told = 'Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.';
+    // The toast says what happened on this page: the team changed the rule, the unsaved choice is
+    // kept, and references that are already settled can no longer be voted on. The screening page
+    // has no entry called "refresh the policy", so the toast does not send the member there.
+    const told = 'The team changed the rule on which references count as already settled. '
+      + 'Your draft is kept; references that are already settled can no longer be voted on.';
     await waitUntil(async () => (await memberPage.evaluate(() => window.__toasts)).includes(told),
       'the member is told that the rule changed');
+    const shown = await memberPage.evaluate(() => window.__toasts);
+    assert.ok(!shown.some(text => text.includes('Refresh the policy')), JSON.stringify(shown));
     await memberPage.waitForTimeout(1500);
     assert.equal(memberPage.queueReads.length, reads, 'the queue is not fetched again while the choice is unsaved');
     const kept = await memberPage.evaluate(() => document.querySelector('#excReason').value);
