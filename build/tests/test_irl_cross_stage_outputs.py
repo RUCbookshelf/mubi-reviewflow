@@ -758,10 +758,11 @@ class L02L04L07EffectConflictTests(Helpers):
         self.assertNotEqual(revised["pooled"], original_pooled)
         self.assertGreater(revised["pooled"], original_pooled)
 
-        # 先前版本仍可重新下载（按 result_id 取版本历史并导出 CSV）
-        versions = self.client.get(
-            base + "/analysis/effects/versions", headers=self.headers,
-            params={"result_ids": [second]}).json()["versions"]
+        # 先前版本仍可重新下载（版本读取接口已随无人调用的接口清理移除，
+        # 这里直接读库内版本历史，语义不变：旧版本必须仍在历史里）
+        from coscreen.analysis_storage import effect_history
+        with closing(sqlite3.connect(str(db))) as conn:
+            versions = effect_history(conn, [second])
         self.assertGreaterEqual(len(versions), 2)
         old = [item for item in versions if item["estimate"] == -0.10]
         self.assertTrue(old, "旧版本（-0.10）必须仍在版本历史里")

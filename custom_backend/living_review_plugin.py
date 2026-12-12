@@ -5,9 +5,7 @@
   自动监控后由前端页面会话内定时器触发 check-now）时，check-now 端点才延迟
   导入并调用它（产品哲学 §0.1：网络功能仅作为可选插件，默认关闭，显式开启；
   后端自身绝不起后台线程/定时任务，应用关闭即停）。
-  与遗留上传路由的分工：`POST /living-review/import-update` 仍只鉴权后固定返回
-  409 ``protected_import_required``（引导用户把检索结果文件走受保护的导入复核）；
-  check-now 拉取的文献同样**不直接入库**——合成虚拟 RIS 文件后走
+  check-now 拉取的文献**不直接入库**——合成虚拟 RIS 文件后走
   ``review_imports.upload()`` 同一条受保护导入管线。
 - **可捕获失败（MM10-14 契约）**：入参类型不符、url_opener 返回非 bytes、
   opener 抛任意异常、网络不可达/超时/HTTP 错误/重定向被拒、响应不可解析——

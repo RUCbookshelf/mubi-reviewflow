@@ -226,49 +226,6 @@ class L04DirectionStatusByStateTests(_ApiBase):
         self.assertEqual(r.status_code, 400, r.text[:300])
 
 
-class L04ModeratorRevisionConflictTests(_ApiBase):
-
-    def setUp(self):
-        super().setUp()
-        self.task, info = self.new_task()
-        db = self.screener_db(info)
-        db_mod.upsert_articles(db, [Article(zotero_key="R1", title="Report 1")], [])
-        review_analysis.save_study(db, "S1", "Study 1", ["R1"])
-        self.result_id = review_analysis.save_effect(db, "S1", "cmp", "out", "tp", "MD", 0.5, 0.1, "R1")
-        self.url = f"/api/tasks/{self.task}/analysis/effects/{self.result_id}/moderators"
-
-    def _put(self, **overrides):
-        body = {"name": "age", "value": 1, "value_type": "continuous",
-                "source_key": "R1", "source_locator": "p1", "expected_revision": 0}
-        body.update(overrides)
-        return self.client.put(self.url, json=body, headers=self.auth)
-
-    def test_revision_conflict_409_then_contract_error_400(self):
-        r = self._put()
-        self.assertEqual(r.status_code, 200, r.text[:300])
-        self.assertEqual(r.json()["revision"], 1)
-        r = self._put()  # 修订号过期（库内已是 1）
-        self.assertEqual(r.status_code, 409, r.text[:300])
-        self.assertEqual(r.json()["detail"]["error_code"], "result_moderator_conflict")
-        r = self._put(expected_revision=1, source_key="R9")  # 契约错误：来源未链接
-        self.assertEqual(r.status_code, 400, r.text[:300])
-        self.assertEqual(r.json()["detail"]["error_code"], "result_moderator_invalid")
-
-    def test_conflict_409_fires_without_core_text(self):
-        """撤修复必红：core 不抛（stub 直接成功）且修订号过期时，旧代码无异常
-        可判 → 200；状态预检在调用前给出 409。"""
-        with mock.patch("coscreen.analysis_storage.save_result_moderator",
-                        return_value={"stub": True}) as stub:
-            r = self._put(expected_revision=7)  # 库内当前 0 ≠ 7
-            self.assertEqual(r.status_code, 409, r.text[:300])
-            self.assertEqual(r.json()["detail"]["error_code"], "result_moderator_conflict")
-            stub.assert_not_called()  # 预检先行，未写入
-            r = self._put()  # 修订号新鲜 → 正常走 core
-            self.assertEqual(r.status_code, 200, r.text[:300])
-            self.assertEqual(r.json(), {"stub": True})
-            stub.assert_called_once()
-
-
 class L04DesignRevisionConflictTests(_ApiBase):
 
     def setUp(self):

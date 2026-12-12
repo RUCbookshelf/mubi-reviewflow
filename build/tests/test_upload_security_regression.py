@@ -1484,8 +1484,6 @@ class UploadSecurityTests(unittest.TestCase):
         single, single_files = limits[r"^/api/tasks/[^/]+/import$"]
         self.assertEqual(single, 100 * 1024 * 1024 + 1024 * 1024)
         self.assertEqual(single_files, 1)
-        living = limits[r"^/api/tasks/[^/]+/living-review/import-update$"][0]
-        self.assertLessEqual(living, 11 * 1024 * 1024)              # 不读文件的小上限
 
     # ------------------------------------------------------------------
     # U5-P5/R6-S1：限流按直连 peer IP 分桶（回退修复前语义），XFF 一律忽略

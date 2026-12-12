@@ -797,8 +797,6 @@ class SharedConnectionsMiddleware:
 #: - trace 导入包：端点守卫 MAX_TRACE_BODY_BYTES = MAX_PACKAGE_BYTES(128MB)+1MB，
 #:   预检取同值（129MB）——再大的包会在解析后才 413（评审三轮对齐）；
 #: - 编码证据：coscreen/coding_evidence.MAX_UPLOAD_BYTES=10MB；
-#: - living-review/import-update：端点从不读文件（固定 409 引导到受保护
-#:   导入），出货前端无调用，给 10MB 小上限封住无效落盘面。
 #: 文件 part 数（第三列）= 各端点声明的文件数上限；超出者其内容不再进入
 #: 解析器（security._MultipartPartCounter 在 receive 层流式拦截）。字段
 #: part 的数量（16）与单字段大小（1MB+余量）上限为全局常量，见
@@ -841,8 +839,6 @@ _UPLOAD_SIZE_RULES: list[tuple[re.Pattern[str], int, int]
      MAX_UPLOAD_BYTES + _UPLOAD_SLACK_BYTES, 1),
     (re.compile(r"^/api/tasks/[^/]+/fulltext/[^/]+/upload$"),
      MAX_UPLOAD_BYTES + _UPLOAD_SLACK_BYTES, 1),
-    (re.compile(r"^/api/tasks/[^/]+/living-review/import-update$"),
-     10 * 1024 * 1024 + _UPLOAD_SLACK_BYTES, 1),
     (re.compile(r"^/api/tasks/[^/]+/coding/(submission-)?evidence/uploads$"),
      _CODING_EVIDENCE_MAX_BYTES + _UPLOAD_SLACK_BYTES, 1),
     (re.compile(r"^/api/tasks/[^/]+/trace/imports/(preview|commit)$"),
@@ -1487,30 +1483,6 @@ class EffectDesignIn(BaseModel):
     sample_id: str = Field(min_length=1, max_length=200)
     structure_note: str = Field(min_length=1, max_length=1000)
     expected_revision: int = Field(ge=0)
-
-
-class ResultModeratorIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    value: object
-    value_type: Literal["continuous", "categorical"]
-    source_key: str = Field(min_length=1, max_length=300)
-    source_locator: str = Field(min_length=1, max_length=500)
-    expected_revision: int = Field(ge=0)
-
-
-class HedgesGIn(BaseModel):
-    study_id: str = Field(min_length=1, max_length=200)
-    comparison: str = Field(min_length=1, max_length=300)
-    outcome: str = Field(min_length=1, max_length=300)
-    timepoint: str = Field(min_length=1, max_length=100)
-    source_key: str = Field(min_length=1, max_length=300)
-    source_locator: str = Field(min_length=1, max_length=500)
-    format_name: Literal["independent_summary_stats", "independent_t_n",
-                         "independent_d_n", "independent_p_n", "independent_f_n",
-                         "independent_g_n"]
-    values: dict[str, object]
-    effect_direction: Literal["first_vs_second", "second_vs_first"]
-    append: bool = False
 
 
 class FormatEffectIn(BaseModel):
@@ -7844,20 +7816,6 @@ async def coding_agreement_ep(
 # PRISMA
 # ---------------------------------------------------------------------------
 
-@app.get("/api/prisma/form")
-def prisma_form(user: dict = Depends(require_user)) -> dict:
-    """官方结构 PRISMA 表单：空表单契约 + 受控词表。"""
-    return {
-        "form": form_to_dict(PrismaFormData()),
-        "review_modes": list(REVIEW_MODES),
-        "sources_scopes": list(SOURCES_SCOPES),
-        "db_source_types": list(DB_SOURCE_TYPES),
-        "other_source_types": list(OTHER_SOURCE_TYPES),
-        "dta_reason_vocabulary": DTA_REASON_VOCABULARY,
-        "attribution": ATTRIBUTION,
-    }
-
-
 @app.post("/api/prisma/generate")
 def prisma_generate(body: PrismaGenerateIn, user: dict = Depends(require_user)) -> dict:
     """表单 -> 校验结果 + 官方结构 DOT + 数字 JSON（引擎口径 = coscreen.stats.prisma_form）。"""
@@ -8180,13 +8138,6 @@ def analysis_measure_registry(user: dict = Depends(require_user)) -> dict:
     return {"measures": registry_snapshot(), "cautions": CAUTIONS}
 
 
-@app.get("/api/analysis/effect-estimators")
-def analysis_effect_estimators(user: dict = Depends(require_user)) -> dict:
-    from coscreen.smd_contract import CONTRACT_VERSION, estimator_registry_snapshot
-    return {"contract_version": CONTRACT_VERSION,
-            "estimators": estimator_registry_snapshot()}
-
-
 @app.get("/api/tasks/{task_id}/analysis/studies")
 def analysis_studies(task_id: str,
                      scope: Literal["personal", "shared"] = Query(default="personal"),
@@ -8273,21 +8224,6 @@ def analysis_cross_tab(task_id: str, dimension_a: int, dimension_b: int,
 def analysis_effects(task_id: str, user: dict = Depends(require_user)) -> dict:
     db = _screener_db(_task_or_404(task_id), user["username"])
     return {"effects": analysis_mod.list_effects(db)}
-
-
-@app.get("/api/tasks/{task_id}/analysis/effects/versions")
-def analysis_effect_versions(task_id: str, result_ids: list[int] = Query(),
-                             user: dict = Depends(require_user)) -> dict:
-    from contextlib import closing
-    from coscreen.analysis_storage import effect_history
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    with closing(db_mod._connect(db)) as conn:
-        try:
-            return {"versions": effect_history(conn, result_ids)}
-        except ValueError as exc:
-            raise HTTPException(400, {"error_code": "effect_version_invalid_selection",
-                                      "message_key": "analysis.effect_version_invalid_selection",
-                                      "params": {}, "details": str(exc), "message": str(exc)}) from exc
 
 
 @app.post("/api/tasks/{task_id}/analysis/effects/{result_id}/select")
@@ -8379,28 +8315,6 @@ def analysis_save_effect(task_id: str, body: EffectIn, user: dict = Depends(requ
     except ValueError as exc:
         raise _bad(exc) from exc
     return {"effects": analysis_mod.list_effects(db)}
-
-
-@app.post("/api/tasks/{task_id}/analysis/effects/hedges-g")
-def analysis_save_hedges_g(task_id: str, body: HedgesGIn,
-                           user: dict = Depends(require_user)) -> dict:
-    from coscreen.smd_contract import calculate_hedges_g
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    try:
-        effect = calculate_hedges_g(body.format_name, body.values,
-                                    effect_direction=body.effect_direction,
-                                    source_locator=body.source_locator)
-        result_id = analysis_mod.save_effect(
-            db, body.study_id, body.comparison, body.outcome, body.timepoint,
-            effect["measure"], effect["estimate"], effect["se"], body.source_key,
-            effect["input_data"], effect["entry_method"], append=body.append,
-            source_locator=body.source_locator,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, {"error_code": "effect_calculation_invalid",
-                                  "message_key": "analysis.effect_calculation_invalid", "params": {},
-                                  "details": str(exc), "message": str(exc)}) from exc
-    return {"result_id": result_id, "effect": effect}
 
 
 @app.post("/api/tasks/{task_id}/analysis/format-effects")
@@ -8791,53 +8705,6 @@ def analysis_export_run(task_id: str, run_id: str,
     return audit_response(run, format, title, filename=f"reviewflow_run_{run_id}")
 
 
-@app.put("/api/tasks/{task_id}/analysis/effects/{result_id}/moderators")
-def analysis_save_result_moderator(task_id: str, result_id: int, body: ResultModeratorIn,
-                                   user: dict = Depends(require_user)) -> dict:
-    from contextlib import closing
-    from coscreen.analysis_storage import save_result_moderator
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    with closing(db_mod._connect(db)) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
-        # review67 L-04：409 判定不再依赖 core 异常文案子串（"revision conflict"
-        # 一旦改写即静默降级 400，客户端刷新修订号的重试语义失真）。同一
-        # BEGIN IMMEDIATE 事务内按库内状态预检：效应存在且该 (result_id, name)
-        # 当前最大修订号（无记录视为 0）与请求 expected_revision 不一致 →
-        # 结构化 409；随后 core 的 ValueError 一律是入参/契约错误 → 400。
-        # 修订号过期与其他错误并存时 409 优先（客户端本就需要先重载）。
-        effect_exists = conn.execute(
-            "SELECT 1 FROM review_effects WHERE result_id=?", (result_id,)).fetchone()
-        current = conn.execute(
-            "SELECT MAX(revision) FROM review_result_moderators WHERE result_id=? AND name=?",
-            (result_id, body.name.strip())).fetchone()
-        if effect_exists is not None and (current[0] or 0) != body.expected_revision:
-            raise HTTPException(409, {"error_code": "result_moderator_conflict",
-                                      "message_key": "analysis.result_moderator_invalid", "params": {},
-                                      "details": "result moderator revision conflict",
-                                      "message": "result moderator revision conflict"})
-        try:
-            return save_result_moderator(conn, result_id, **body.model_dump())
-        except ValueError as exc:
-            raise HTTPException(400, {"error_code": "result_moderator_invalid",
-                                      "message_key": "analysis.result_moderator_invalid", "params": {},
-                                      "details": str(exc), "message": str(exc)}) from exc
-
-
-@app.get("/api/tasks/{task_id}/analysis/effects/moderators")
-def analysis_get_result_moderators(task_id: str, result_ids: list[int] = Query(),
-                                   user: dict = Depends(require_user)) -> dict:
-    from contextlib import closing
-    from coscreen.analysis_storage import result_moderators
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    with closing(db_mod._connect(db)) as conn:
-        try:
-            return {"moderators": result_moderators(conn, result_ids)}
-        except ValueError as exc:
-            raise HTTPException(400, {"error_code": "result_moderator_invalid",
-                                      "message_key": "analysis.result_moderator_invalid", "params": {},
-                                      "details": str(exc), "message": str(exc)}) from exc
-
-
 @app.put("/api/tasks/{task_id}/analysis/effects/{result_id}/design")
 def analysis_set_effect_design(task_id: str, result_id: int, body: EffectDesignIn,
                                user: dict = Depends(require_user)) -> dict:
@@ -8846,8 +8713,8 @@ def analysis_set_effect_design(task_id: str, result_id: int, body: EffectDesignI
     db = _screener_db(_task_or_404(task_id), user["username"])
     with closing(db_mod._connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        # review67 L-04：同 result-moderator 端点——409 不再以 "revision conflict"
-        # 子串判 core 文案，改按库内状态预检（同一事务，参数绑定）：效应存在且
+        # review67 L-04：409 不再以 "revision conflict" 子串判 core 文案，
+        # 改按库内状态预检（同一事务，参数绑定）：效应存在且
         # 其设计行当前修订号（无设计行视为 0）与 expected_revision 不一致 →
         # 结构化 409；core 的 ValueError 一律 → 400。效应不存在时不抢答 409，
         # 交给 core 报 unknown result ID（与原口径一致）。
@@ -8868,21 +8735,6 @@ def analysis_set_effect_design(task_id: str, result_id: int, body: EffectDesignI
                                       "message_key": "analysis.effect_design_invalid",
                                       "params": {}, "details": str(exc),
                                       "message": str(exc)}) from exc
-
-
-@app.get("/api/tasks/{task_id}/analysis/effects/designs")
-def analysis_get_effect_designs(task_id: str, result_ids: list[int] = Query(),
-                                user: dict = Depends(require_user)) -> dict:
-    from contextlib import closing
-    from coscreen.analysis_storage import effect_designs
-    db = _screener_db(_task_or_404(task_id), user["username"])
-    with closing(db_mod._connect(db)) as conn:
-        try:
-            return {"designs": effect_designs(conn, result_ids)}
-        except ValueError as exc:
-            raise HTTPException(400, {"error_code": "effect_design_incomplete",
-                                      "message_key": "analysis.effect_design_incomplete", "params": {},
-                                      "details": str(exc), "message": str(exc)}) from exc
 
 
 @app.get("/api/tasks/{task_id}/analysis/report")
@@ -10029,12 +9881,6 @@ def analysis_rob(task_id: str, study_id: str | None = None, outcome: str | None 
     db = _screener_db(_task_or_404(task_id), user["username"])
     return {"assessments": analysis_mod.list_rob(db, study_id, outcome),
             "frameworks": {k: sorted(v[0]) for k, v in analysis_mod.ROB.items()}}
-
-
-@app.get("/api/analysis/risk-of-bias/mappings")
-def analysis_rob_mappings(user: dict = Depends(require_user)) -> dict:
-    from coscreen.risk_of_bias_contract import CONTRACT_VERSION, mapping_catalog
-    return {"contract_version": CONTRACT_VERSION, "mappings": mapping_catalog()}
 
 
 @app.get("/api/tasks/{task_id}/analysis/risk-of-bias/v2")
@@ -12366,8 +12212,6 @@ def get_shared_ranking(
 #   失败统一 PubMedPluginError → 409 降级提示（不 500、不中断离线功能）；
 #   enable-auto 只把开关写入 task.json 的 "living_review_auto" 字段，绝不
 #   启动后台线程——「自动」由前端页面会话内定时器实现，应用关闭即停。
-#   （另一条遗留上传路由 import-update 不受复活影响：仍只鉴权后固定 409
-#   protected_import_required，见下方 living_review_import_update。）
 # 检索式与更新历史存 {task_dir}/living_review.json（读-改-写 + 原子写，与
 # task.json 同一把路径级互斥锁）。本段为纯追加，不修改上方任何既有行。
 
@@ -12629,27 +12473,6 @@ def living_review_save_search(task_id: str, body: LivingReviewSearchIn,
     finally:
         conn.close()
     return {"search_record": record, "search_records": records}
-
-
-@app.post("/api/tasks/{task_id}/living-review/import-update")
-async def living_review_import_update(
-    task_id: str,
-    file: UploadFile = File(...),
-    comparison: str = Form(min_length=1, max_length=300),
-    outcome: str = Form(min_length=1, max_length=300),
-    timepoint: str = Form(min_length=1, max_length=100),
-    measure: str = Form(min_length=1, max_length=30),
-    screener: str | None = Query(default=None),
-    user: dict = Depends(require_user),
-) -> dict:
-    """Route legacy incremental imports to the protected owner import workflow."""
-    app.state.review_imports.authorize(task_id, user, screener)
-    raise HTTPException(409, {
-        "code": "protected_import_required",
-        "message": "Use protected Import review. Select the original source file there; review metadata and candidates before activation. Living Review history is retained.",
-        "import_url": f"/api/tasks/{task_id}/import",
-        "review_url": f"/api/tasks/{task_id}/import-batches",
-    })
 
 
 @app.get("/api/tasks/{task_id}/living-review/history")
