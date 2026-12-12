@@ -661,12 +661,11 @@ def _resolve_keeper(conn: sqlite3.Connection, members: list[dict],
         if active:
             raise _keeper_invalid("组内已有入任务文献，保留者必须是它。",
                                   "active_member_required")
-        row = conn.execute("SELECT article_json FROM workflow_source_records WHERE id=?",
-                           (keeper_record_id,)).fetchone()
-        if row is None:
+        try:  # 工作副本走统一入口：列里有内容用列里的，空串按文献行现建。
+            meta = store.working_copy(conn, keeper_record_id)
+        except KeyError:
             raise _item_unavailable("保留条目已不存在，请刷新导入复核后重试。",
-                                    reason="keeper_missing")
-        meta = _parse_json_object(row[0]) or {}
+                                    reason="keeper_missing") from None
         keeper = {"keeper_key": None, "keeper_record_id": keeper_record_id,
                   "reasons": store.completeness_reasons(meta),
                   "kind": "record", "ref": keeper_record_id}
@@ -697,9 +696,10 @@ def _resolve_keeper(conn: sqlite3.Connection, members: list[dict],
                                (canonical_key,)).fetchone()
             meta = dict(row) if row is not None else None
         else:
-            row = conn.execute("SELECT article_json FROM workflow_source_records WHERE id=?",
-                               (keeper["keeper_record_id"],)).fetchone()
-            meta = _parse_json_object(row[0]) if row is not None else None
+            try:  # 工作副本走统一入口；条目不存在时按 keeper_missing 报。
+                meta = store.working_copy(conn, keeper["keeper_record_id"])
+            except KeyError:
+                meta = None
         if meta is None:
             raise _item_unavailable("保留条目已不存在，请刷新导入复核后重试。",
                                     reason="keeper_missing")

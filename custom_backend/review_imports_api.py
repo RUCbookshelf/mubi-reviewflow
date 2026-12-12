@@ -822,12 +822,14 @@ class ImportRuntime:
             within = legacy['within'] if legacy else None
             cross = []
             within_counts = {i: 0 for i in range(len(files))}
+            # 跨文件重复的标题走统一入口，一次批量取（列空串时按文献行现建）。
+            cross_copies = store.record_copies(conn, [r['id'] for r in exact_rows if r['target_record_id']])
             for row in exact_rows:
                 if row['target_record_id']:
                     target = conn.execute('SELECT filename FROM workflow_source_records WHERE id=?', (row['target_record_id'],)).fetchone()
                     if target and target[0] != row['filename']:
                         cross.append({'kept_from': target[0], 'dup_from': row['filename'], 'method': 'exact',
-                                      'title': json.loads(row['article_json']).get('title','')})
+                                      'title': cross_copies[row['id']]['article_json'].get('title','')})
                     elif target:
                         index = next((i for i,f in enumerate(files) if f['name']==row['filename']), 0)
                         within_counts[index] += 1
@@ -1088,7 +1090,15 @@ def register_review_import_routes(app, require_user, **dependencies):
                 writer=csv.DictWriter(output,fieldnames=fields)
                 writer.writeheader()
                 for row in rows:
-                    public=store.public_record(conn,dict(row))
+                    # 列里有内容时原样用列里的文本（导出逐字节不变）；空串时按
+                    # 文献行现建、再按导入写列所用的同一序列化函数写成文本。
+                    # 两列都补齐后交给 public_record，读路径不再直接 json.loads 列。
+                    row=dict(row)
+                    if not row['article_json']:
+                        row['article_json']=store.dumps(store.working_copy(conn,row['id']))
+                    if not row['original_json']:
+                        row['original_json']=store.dumps(store.original_copy(conn,row['id']))
+                    public=store.public_record(conn,row)
                     data={field:row[field] for field in fields if field in row.keys()}
                     data.update(batch_id=batch_id,record_id=row['id'],filename=row['batch_filename'],
                                 candidate_statuses=store.dumps(public['candidate_statuses']),

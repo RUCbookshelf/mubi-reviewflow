@@ -1,7 +1,6 @@
 """Read-only prioritization for import review; no migrations or write operations."""
 from __future__ import annotations
 
-import json
 from coscreen import review_imports as store
 
 
@@ -53,8 +52,11 @@ def review_projection(conn, batch_id: str) -> dict:
             while related[root_id]['target_record_id']:
                 root_id = related[root_id]['target_record_id']
             root = related[root_id]
-            if root['canonical_key'] is None and store.metadata(json.loads(record['article_json'])) != store.metadata(json.loads(root['article_json'])):
-                waiting = True
+            if root['canonical_key'] is None:
+                # 两条记录的副本一次批量取：列里有内容用列里的，空串按文献行现建。
+                copies = store.record_copies(conn, [record['id'], root_id])
+                if store.metadata(copies[record['id']]['article_json']) != store.metadata(copies[root_id]['article_json']):
+                    waiting = True
         reason = ('duplicate' if duplicate else 'metadata' if metadata else
                   'dependency' if waiting else 'ready' if record['state'] == 'staged'
                   else 'completed' if record['state'] == 'active' else 'waiting')
