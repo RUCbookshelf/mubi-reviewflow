@@ -186,7 +186,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/included_reports.py", 62),
     ("custom_backend/fulltext_read_facts.py", 34),
     ("custom_backend/fulltext_retrieval.py", 51),
-    ("custom_backend/screening_read_service.py", 191),
+    ("custom_backend/screening_read_service.py", 210),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
     ("custom_backend/import_review_actions.py", 143),
     ("custom_backend/research_trace_api.py", 353),
