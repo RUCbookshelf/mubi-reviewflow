@@ -231,11 +231,11 @@ class CorrectionInventoryBase(unittest.TestCase):
         assert resp.status_code == 200, resp.text
 
     @classmethod
-    def _stage2_vote(cls, task_id, name, key, decision):
+    def _stage2_vote(cls, task_id, name, key, decision, notes=""):
         resp = cls.client.post(
             f"/api/tasks/{task_id}/stage2/decisions",
             json={"zotero_key": key, "decision": decision,
-                  "reason": "", "notes": "", "tags": None},
+                  "reason": "", "notes": notes, "tags": None},
             headers=cls._auth(name))
         assert resp.status_code == 200, resp.text
 
@@ -548,7 +548,9 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         # Real screening through the API: three stage2 votes on KEY_A.
         self._stage2_vote(self.task_id, "cormemba", KEY_A, "include")
         self._stage2_vote(self.task_id, "cormembb", KEY_A, "exclude")
-        self._stage2_vote(self.task_id, "corowner", KEY_A, "exclude")
+        # Two members voting the same way within the same second read as one
+        # decision package imported twice; a note tells them apart.
+        self._stage2_vote(self.task_id, "corowner", KEY_A, "exclude", notes="Third screener")
         body = self._inventory(self.task_id, "stage1", KEY_A,
                                name="corarbza").json()
         categories = {row["table"]: row for row in body["downstream"]}
@@ -577,7 +579,7 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
     def test_02_stage2_counts_match_and_exclude_stage2_decisions(self):
         self._stage2_vote(self.task_id, "cormemba", KEY_B, "include")
         self._stage2_vote(self.task_id, "cormembb", KEY_B, "exclude")
-        self._stage2_vote(self.task_id, "corowner", KEY_B, "exclude")
+        self._stage2_vote(self.task_id, "corowner", KEY_B, "exclude", notes="Third screener")
         self._seal_one(self.task, KEY_B, "corarbza", stage="stage2",
                        reason="LOOK-B2")
         self._seed_downstream(self.task, KEY_B)
