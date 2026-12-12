@@ -894,7 +894,14 @@
       return true;
     },
     openNote(stage,opener){const view=views.get(stage);if(view)openNote(view,opener);},
-    mountScreenNote(row){if(row)row.append(views.get('screen').note);}
+    /* 画下一篇卡片的那一会儿，页面把卡片上的按钮全置灰（renderScreen）。笔记按钮是同一个元素每张卡接着用的，
+       新卡片画好了要把它恢复成能点的：不然从第二张卡起它一直是灰的。 */
+    mountScreenNote(row){
+      if(!row)return;
+      const note=views.get('screen').note;
+      note.disabled=false;
+      row.append(note);
+    }
   };
   wide.addEventListener('change', () => { for (const view of views.values()) setOpen(view, preferredDock(view)); });
   reducedMotion.addEventListener('change', () => { for (const view of views.values()) setOpen(view, view.open); });

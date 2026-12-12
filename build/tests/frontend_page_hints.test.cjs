@@ -4,7 +4,11 @@
    - The team appraisal card answers for the task version it was drawn under. Once the page is on
      another version its buttons send nothing; the card then says that the task was updated, by itself
      when the page looks at the task again and on a click.
-   - A change of the rule for which references count as already settled gets a toast of its own. */
+   - A change of the rule for which references count as already settled gets a toast of its own.
+   - The personal note button of the screening card is not left grey after the second card.
+   - While only the front of a topic order is ready, the waiting line above the card says so next
+     to its updating words.
+   - The Russian confirmation of a looser settled rule spells one verb correctly. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -206,3 +210,123 @@ test('the toast for a change of the settled rule is one sentence in the ten inte
     assert.ok(!/刷新策略|Refresh the policy|Actualisez la politique|Обновите политику|Actualice la política|方針を更新|Atualize a política|Richtlinie|Освежите политику|정책을 새로 고치고|السياسة/.test(text), text);
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * The personal note button of the screening card.
+ * ------------------------------------------------------------------ */
+const workspace = read('reading_workspace.js');
+const html = fs.readFileSync(path.join(repo, 'custom_frontend/index.html'), 'utf8');
+/* The one line of the screening page that greys out every control of the card while the next article loads. */
+const greyLine = /\n[ \t]*(body\.querySelectorAll\('button,input,select'\)\.forEach\(control=>control\.disabled=true\);)/.exec(html);
+assert.ok(greyLine, 'the screening page still greys out the card while the next article loads');
+const lineStarting = prefix => {
+  const rows = workspace.split('\n').filter(row => row.trimStart().startsWith(prefix));
+  assert.equal(rows.length, 1, prefix);
+  return rows[0];
+};
+/* The note button's helpers and dialog as the page has them, and the one that hands the button to a card. */
+const noteScript = [lineStarting('const notePrefix = '), lineStarting('const currentKey = '),
+  lineStarting('const titleOf = '), lineStarting('const button = '),
+  between(workspace, '  function noteKey(view) {', '  window.WorkflowControls?.registerDraft(')].join('\n');
+const mountLine = between(workspace, 'mountScreenNote(row){', '\n  };');
+
+/* What the note needs of an element: it opens and closes, listens, and a click reaches its handler. */
+function dom(tag, attrs = {}, ...children) {
+  const node = { tag, attrs, children: [], listeners: {}, open: false, hidden: 'hidden' in attrs, disabled: false,
+    classList: { names: new Set(), toggle(name, on) { if (on) this.names.add(name); else this.names.delete(name); } } };
+  node.append = (...added) => { for (const child of added) if (child) node.children.push(child); };
+  node.setAttribute = (name, value) => { node[name] = value; };
+  node.addEventListener = (type, handler) => { (node.listeners[type] ||= []).push(handler); };
+  node.showModal = () => { node.open = true; };
+  node.close = () => { node.open = false; for (const handler of node.listeners.close || []) handler(); };
+  node.focus = () => {};
+  node.click = () => { if (!node.disabled && node.attrs.onclick) node.attrs.onclick(); };
+  node.append(...children);
+  return node;
+}
+
+function noteHarness() {
+  const store = new Map();
+  const view = { stage: 'screen', active: null };
+  const page = {
+    el: dom, document: { body: { append() {} } },
+    T: (key, ...args) => args.length ? key.replace(/\{(\d+)\}/g, (_, index) => args[index]) : key,
+    S: { page: 'screen', user: { user_id: 7, username: 'ada' }, task: { task_id: 'task-1' } },
+    localStorage: { getItem: key => store.has(key) ? store.get(key) : null,
+      setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) },
+    views: new Map([['screen', view]]),
+  };
+  vm.createContext(page);
+  vm.runInContext(noteScript, page);
+  // The button of the screening card, made the way the reading workspace makes it.
+  const note = vm.runInContext("button('btn b-out sm rf-note-trigger', () => openNote(views.get('screen')))", page);
+  view.note = note;
+  view.noteLabel = dom('span', { class: 'rf-note-label' });
+  return { page, view, note, store,
+    ...vm.runInContext('({noteDialog, noteArticle, noteField, updateNotes, saveNote})', page) };
+}
+
+/* Cards the way the screening page draws them one after another: while an article loads every control
+   on the card is greyed out (the page's own line), then the new card is drawn and the note button is
+   handed to it. */
+function screeningCards() {
+  const h = noteHarness();
+  const body = { controls: [], querySelectorAll() { return this.controls; },
+    replaceChildren() { this.controls = []; } };
+  const mount = vm.runInContext('({' + mountLine + '}).mountScreenNote', h.page);
+  h.nextCard = key => {
+    vm.runInNewContext(greyLine[1], { body });
+    body.replaceChildren();
+    const row = dom('div', { class: 'row scr-decisions' }, dom('button', { id: 'btnInc' }), dom('button', { id: 'btnExc' }));
+    body.controls = [...row.children];
+    h.view.active = { zotero_key: key, title: 'Study ' + key };
+    h.updateNotes(h.view);
+    mount(row);
+    body.controls.push(h.note);
+    return row;
+  };
+  return { ...h, body, mount };
+}
+
+test('the screening page greys out the note button together with the rest of the card while the next article loads', () => {
+  const h = screeningCards();
+  h.nextCard('K1');
+  assert.equal(h.note.disabled, false, 'the first card is drawn into an empty card: nothing greys the button out');
+  vm.runInNewContext(greyLine[1], { body: h.body });
+  assert.equal(h.note.disabled, true, 'from then on the button sits on the card and is greyed out with it');
+});
+
+test('the note button can be clicked on every card one after another: it opens the note of the article on that card and saves it', async () => {
+  const h = screeningCards();
+  for (const key of ['K1', 'K2', 'K3', 'K4']) {
+    h.nextCard(key);
+    assert.equal(h.note.disabled, false, `card ${key}: the button is not grey`);
+    assert.equal(h.note.hidden, false, `card ${key}: the button is shown`);
+    h.note.click();
+    assert.equal(h.noteDialog.open, true, `card ${key}: the note dialog opens`);
+    assert.equal(h.noteArticle.textContent, 'Study ' + key, `card ${key}: the dialog names the article on the card`);
+    h.noteField.value = 'note on ' + key;
+    assert.equal(h.saveNote(), true, `card ${key}: the note is saved`);
+    assert.equal(h.noteDialog.open, false, `card ${key}: the dialog closes`);
+    assert.equal(h.store.size, Number(key.slice(1)), `card ${key}: one stored note per card so far`);
+  }
+});
+
+test('the button says that a note is saved for an article that has one, and not for the others', () => {
+  const h = screeningCards();
+  h.nextCard('K1');
+  h.note.click();
+  h.noteField.value = 'keep this';
+  h.saveNote();
+  assert.equal(h.note.title, 'reading.note_saved');
+  assert.ok(h.note.classList.names.has('has-note'));
+  h.nextCard('K2');
+  assert.equal(h.note.title, 'reading.note', 'another article has no note yet');
+  h.nextCard('K1');
+  assert.equal(h.note.disabled, false);
+  assert.equal(h.note.title, 'reading.note_saved', 'back on the first article the button says the note is there');
+  h.note.click();
+  assert.equal(h.noteDialog.open, true);
+  assert.equal(h.noteField.value, 'keep this', 'the saved note is in the dialog');
+});
+
