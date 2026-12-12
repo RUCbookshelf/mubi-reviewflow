@@ -1,0 +1,369 @@
+'use strict';
+/*
+ * Real-browser gate of the conflict adjudication page wearing the reading
+ * workspace (the harness build/tests/test_218_arbitration_workspace_browser.py
+ * starts and stops the isolated server-mode instance and skips honestly when
+ * Playwright is not configured). Everything is prepared over the product's
+ * own HTTP API: an arbiter owns a team task with two screener members; both
+ * screen every reference of the first stage with opposite verdicts (two dozen
+ * conflicts) and both screen the second stage, which keeps two conflicts;
+ * then every screening stage is paused and the arbitrator opens the page:
+ *  - the list stands open on a desktop, one row per conflict, titled with its
+ *    year and the arbitrator's own four status words;
+ *  - before the arbitrator decides, no screener name appears on the page;
+ *  - clicking a row jumps (the card follows) and the highlight moves;
+ *  - the top row shows the position (item i of N) and, after a decision, the
+ *    remaining count and the decided row follow;
+ *  - the stage switch turns to the full-text adjudication stage (its two
+ *    conflicts);
+ *  - on a narrow window the list starts collapsed and opens from the toggle
+ *    (screenshots of both widths are kept);
+ *  - no uncaught page error.
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
+
+const SERVER = (process.env.REVIEWFLOW_ARBWS_URL || '').replace(/\/$/, '');
+const ARTIFACTS = process.env.REVIEWFLOW_ARBWS_ARTIFACTS
+  || path.join(process.env.RF_R9_TMP_ROOT || os.tmpdir(), 'arbws', 'artifacts');
+/* A fresh random password per run; no usable credential is ever written down. */
+const PASSWORD = crypto.randomBytes(18).toString('base64url');
+
+if (!SERVER) {
+  console.error('REVIEWFLOW_ARBWS_URL (isolated server-mode instance) is missing');
+  process.exit(2);
+}
+fs.mkdirSync(ARTIFACTS, { recursive: true });
+
+const CONFLICT_COUNT = 24;
+const STAGE2_CONFLICTS = 2;
+const EXCLUDE_REASON = '研究设计与综述问题不符';
+const ARBITER_EXCLUDE_REASON = '两篇研究设计都不符合综述的纳入标准';
+
+const ris = [];
+for (let i = 1; i <= CONFLICT_COUNT; i += 1) {
+  ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - Screener One\nDO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
+}
+const RIS = ris.join('\n');
+
+const results = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log('PASS', name);
+  } catch (error) {
+    results.push({ name, ok: false, message: String((error && error.stack) || error) });
+    console.log('FAIL', name);
+    console.log(String((error && error.stack) || error).split('\n').slice(0, 12).join('\n'));
+  }
+}
+
+async function http(route, { method = 'GET', token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  let payload;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  const response = await fetch(SERVER + route, { method, headers, body: payload });
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: response.status, data, text };
+}
+async function must(route, options) {
+  const result = await http(route, options);
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`${options?.method || 'GET'} ${route} -> ${result.status}: ${result.text.slice(0, 400)}`);
+  }
+  return result.data;
+}
+const hex = size => crypto.randomBytes(size).toString('hex');
+async function register(prefix) {
+  const username = prefix + hex(4);
+  const account = await must('/api/auth/register', { method: 'POST', body: { username, password: PASSWORD } });
+  return { username, token: account.token, user_id: (account.user || {}).id ?? account.user_id };
+}
+async function businessRole(token, taskId, userId, role) {
+  await must(`/api/tasks/${taskId}/collaboration/business-role/${userId}`, {
+    method: 'PUT', token, body: { business_role: role },
+  });
+}
+async function decideAll(token, taskId, keys, route, decision, reason) {
+  for (const key of keys) {
+    await must(`/api/tasks/${taskId}${route}`, {
+      method: 'POST', token, body: { zotero_key: key, decision, reason: reason || '', notes: '' },
+    });
+  }
+}
+
+/* ---------- seed: team task, two screeners, dozens of conflicts, all paused ---------- */
+async function seed() {
+  const arbiter = await register('arbwsarb');
+  const screenerA = await register('arbwssca');
+  const screenerB = await register('arbwsscb');
+  const task = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name: 'arbws-workspace-gate' } });
+  const taskId = task.task_id;
+  const form = new FormData();
+  form.append('file', new Blob([RIS], { type: 'text/plain' }), 'arbws-workspace.ris');
+  await must(`/api/tasks/${taskId}/import`, { method: 'POST', token: arbiter.token, body: form });
+  let keys = [];
+  const deadline = Date.now() + 40000;
+  while (Date.now() < deadline) {
+    const listing = await must(`/api/tasks/${taskId}/articles`, { token: arbiter.token });
+    keys = (listing.articles || []).map(item => item.zotero_key).sort();
+    if (keys.length >= CONFLICT_COUNT) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(keys.length, CONFLICT_COUNT, 'the task must hold the synthetic references');
+  await businessRole(arbiter.token, taskId, arbiter.user_id, 'reconciler');
+  for (const screener of [screenerA, screenerB]) {
+    await must(`/api/tasks/${taskId}/collaboration/invite`, {
+      method: 'POST', token: arbiter.token, body: { username: screener.username, role: 'coder' },
+    });
+    await businessRole(arbiter.token, taskId, screener.user_id, 'coder');
+  }
+  /* First stage: screener A includes everything, screener B excludes everything:
+     every reference becomes a conflict for the arbitrator. */
+  await decideAll(screenerA.token, taskId, keys, '/decisions', 'include');
+  await decideAll(screenerB.token, taskId, keys, '/decisions', 'exclude', EXCLUDE_REASON);
+  const setStages = async mode => {
+    const settings = await must(`/api/tasks/${taskId}/workflow-settings`, { token: arbiter.token });
+    for (const stage of Object.keys(settings.stages)) settings.stages[stage].mode = mode;
+    await must(`/api/tasks/${taskId}/workflow-settings`, { method: 'PUT', token: arbiter.token,
+      body: { expected_version: settings.version, stages: settings.stages, evidence_required_field_ids: [] } });
+  };
+  /* While first-stage conflicts await arbitration the team blocks second-stage
+     writes; the arbitration session itself only opens while every screening
+     stage is paused. So: pause, settle and archive the first stage, reopen the
+     second stage for the two screeners, pause again. The arbitrator excludes
+     two references in the middle — a reference they excluded is closed for the
+     second stage, so the two second-stage conflicts stay on included ones. */
+  await setStages('paused');
+  await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage1`, { token: arbiter.token });
+  for (const [index, key] of keys.entries()) {
+    const decision = index === 10 || index === 11 ? 'exclude' : 'include';
+    const body = { stage: 'stage1', zotero_key: key, decision };
+    if (decision === 'exclude') body.reason = ARBITER_EXCLUDE_REASON;
+    await must(`/api/tasks/${taskId}/screening-arbitrations/session/item`, {
+      method: 'POST', token: arbiter.token, body,
+    });
+  }
+  await must(`/api/tasks/${taskId}/screening-arbitrations/session/finish`, {
+    method: 'POST', token: arbiter.token, body: { stage: 'stage1' },
+  });
+  const settings = await must(`/api/tasks/${taskId}/workflow-settings`, { token: arbiter.token });
+  settings.stages.fulltext.mode = 'all';
+  await must(`/api/tasks/${taskId}/workflow-settings`, { method: 'PUT', token: arbiter.token,
+    body: { expected_version: settings.version, stages: settings.stages, evidence_required_field_ids: [] } });
+  /* Second stage now runs over the references the arbitrator left open; the
+     first two keep disagreeing (A includes, B excludes with a reason). */
+  const stage2Keys = keys.filter((_, index) => index !== 10 && index !== 11);
+  await decideAll(screenerA.token, taskId, stage2Keys, '/stage2/decisions', 'include');
+  await decideAll(screenerB.token, taskId, stage2Keys.slice(0, STAGE2_CONFLICTS), '/stage2/decisions', 'exclude', EXCLUDE_REASON);
+  await decideAll(screenerB.token, taskId, stage2Keys.slice(STAGE2_CONFLICTS), '/stage2/decisions', 'include');
+  await setStages('paused');
+  const session = await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage2`, { token: arbiter.token });
+  assert.equal(session.items.length, STAGE2_CONFLICTS, 'the second stage keeps its two conflicts');
+  return { arbiter, taskId, keys };
+}
+
+/* ---------- browser helpers ---------- */
+async function waitFor(page, predicate, label, { timeout = 25000, interval = 150, arg } = {}) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await page.evaluate(predicate, arg);
+      if (last) return last;
+    } catch (error) { last = 'evaluate: ' + error.message; }
+    await page.waitForTimeout(interval);
+  }
+  throw new Error(`timed out (${label}): ${JSON.stringify(last)}`);
+}
+async function shot(page, name) {
+  await page.screenshot({ path: path.join(ARTIFACTS, name + '.png') });
+  console.log('shot', name);
+}
+const pageErrors = [];
+async function openAs(browser, token, { viewport = { width: 1440, height: 1000 } } = {}) {
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  page.pageErrors = pageErrors;
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
+  await page.goto(SERVER + '/#workspace/home');
+  await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
+  await waitFor(page, () => !!S.user && Array.isArray(S.tasks) && S.tasks.length > 0,
+    'the session and the task list are loaded');
+  await page.waitForTimeout(800);
+  return page;
+}
+async function pickTask(page, taskId) {
+  await page.evaluate(async id => {
+    for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(task => task.task_id === id); attempt += 1) await loadTasks();
+    await pickTask(id, { silent: true });
+  }, taskId);
+  await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, taskId, { timeout: 25000 });
+  await page.waitForTimeout(600);
+}
+async function nav(page, destination) {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const ok = await page.evaluate(target => go(target), destination);
+    if (ok === true) {
+      const shown = await waitFor(page, section => {
+        const node = document.querySelector(`#appMain section.page[data-p="${section}"]`);
+        return !!(node && node.classList.contains('on'));
+      }, `target page visible (${destination})`, { timeout: 5000, arg: destination }).catch(() => false);
+      if (shown) return;
+    }
+    await page.waitForTimeout(200);
+  }
+  throw new Error(`navigation failed: ${destination}`);
+}
+const cardTitle = page => page.evaluate(() =>
+  document.querySelector('#rf-arbitration-card .scr-title')?.textContent || '');
+const badge = page => page.evaluate(() => ({
+  text: document.getElementById('rf-arbitration-position')?.textContent || '',
+  hidden: !!document.getElementById('rf-arbitration-position')?.hidden,
+}));
+const progressText = page => page.evaluate(() =>
+  document.querySelector('#rf-arbitration-reader .rf-reader-progress span')?.textContent || '');
+const listRows = page => page.evaluate(() =>
+  Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record')).map(row => ({
+    title: row.querySelector('.rf-reading-record-title')?.textContent || '',
+    meta: row.querySelector('.rf-reading-record-meta')?.textContent || '',
+    current: row.getAttribute('aria-current') === 'true',
+  })));
+const dockVisible = page => page.evaluate(() => {
+  const dock = document.querySelector('#rf-arbitration-reader .rf-reading-dock');
+  return !!dock && !dock.hidden && dock.getBoundingClientRect().width > 50;
+});
+
+(async () => {
+  const { arbiter, taskId, keys } = await seed();
+  const browser = await chromium.launch();
+  /* The arbitrator has already settled and archived the first stage (22
+     includes, 2 excludes of their own), so the desktop list shows decided
+     rows; the undecided conflicts to decide live in the second stage. */
+  const openArbitration = async (browser, options) => {
+    const page = await openAs(browser, arbiter.token, options);
+    await pickTask(page, taskId);
+    await nav(page, 'arbitration');
+    await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
+      'the reader card is shown', { timeout: 30000 });
+    return page;
+  };
+  try {
+    await check('the list stands open on a desktop: one row per reference, the own status words only', async () => {
+      const page = await openArbitration(browser);
+      assert.equal(await dockVisible(page), true, 'the list is open on a desktop without a click');
+      const rows = await listRows(page);
+      assert.equal(rows.length, CONFLICT_COUNT, 'one row per reference of the session');
+      assert.ok(rows.every(row => /· (待裁决|已裁决·纳入|已裁决·排除|已生效)$/.test(row.meta)),
+        'every row speaks one of the four own status words: ' + JSON.stringify(rows.slice(0, 3)));
+      assert.equal(rows.filter(row => row.meta.includes('待裁决')).length, 0,
+        'the archived stage has nothing left to decide');
+      assert.ok(rows.every(row => /已生效$/.test(row.meta) || /已裁决·(纳入|排除)$/.test(row.meta)),
+        'the decided rows read as decided or as taken into effect');
+      const pos = await badge(page);
+      assert.equal(pos.text, `第 1 / ${CONFLICT_COUNT}`, 'the badge names the position in the session');
+      await shot(page, 'arbws-desktop');
+    });
+
+    await check('the stage switch turns to the full-text adjudication stage, where the pending conflicts wait in silence', async () => {
+      const page = await openArbitration(browser);
+      const labels = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('#rf-arbitration-stage option')).map(option => option.textContent));
+      assert.deepEqual(labels, ['初筛裁决', '复筛裁决']);
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      const rows = await listRows(page);
+      assert.ok(rows.every(row => row.meta.includes('待裁决')), 'the pending conflicts read as such: ' + JSON.stringify(rows));
+      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge restarts with the stage');
+      assert.ok((await progressText(page)).includes(`剩余 ${STAGE2_CONFLICTS}`), await progressText(page));
+      /* Judge first, show later: the two conflicts are undecided, so nothing of
+         the two screeners may be anywhere on the page. */
+      const pageText = await page.evaluate(() =>
+        document.querySelector('#rf-arbitration-reader').textContent);
+      assert.ok(!pageText.includes('arbwssca'), 'the first screener is not on the page');
+      assert.ok(!pageText.includes('arbwsscb'), 'the second screener is not on the page');
+      assert.ok(!pageText.includes(EXCLUDE_REASON), 'the screener reason is not on the page');
+      await shot(page, 'arbws-stage2');
+    });
+
+    await check('clicking a row jumps: the card, the highlight and the badge follow', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      const target = await page.evaluate(() =>
+        document.querySelectorAll('.rf-reading-records .rf-reading-record-title')[1]?.textContent || '');
+      assert.ok(target, 'the second row carries a title');
+      await page.locator('.rf-reading-records .rf-reading-record').nth(1).click();
+      await waitFor(page, title => document.querySelector('#rf-arbitration-card .scr-title')?.textContent === title,
+        'the card shows the clicked conflict', { arg: target });
+      const rows = await listRows(page);
+      assert.equal(rows.filter(row => row.current).length, 1, 'exactly one row is marked');
+      assert.equal(rows[1].current, true, 'the clicked row is the marked one');
+      assert.equal((await badge(page)).text, `第 2 / ${STAGE2_CONFLICTS}`, 'the badge follows');
+    });
+
+    await check('after the arbitrator decides, the row, the remaining count and the summary follow', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      assert.ok((await progressText(page)).includes(`剩余 ${STAGE2_CONFLICTS}`), await progressText(page));
+      await page.locator('#rf-arbitration-include').click();
+      await waitFor(page, left => (document.querySelector('.rf-reader-progress span')?.textContent || '').includes(`剩余 ${left}`),
+        'the remaining count drops', { arg: STAGE2_CONFLICTS - 1 });
+      const rows = await listRows(page);
+      assert.ok(rows[0].meta.includes('已裁决·纳入'), 'the decided row speaks its new word: ' + rows[0].meta);
+      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge stays with the decided item');
+    });
+
+    await check('on a narrow window the list starts collapsed and opens from the toggle', async () => {
+      const page = await openArbitration(browser, { viewport: { width: 390, height: 844 } });
+      assert.equal(await dockVisible(page), false, 'the list starts collapsed on a narrow window');
+      assert.equal(await page.locator('#arbitrationQueueToggle').isVisible(), true, 'the toggle is there');
+      await shot(page, 'arbws-narrow-closed');
+      await page.locator('#arbitrationQueueToggle').click();
+      await waitFor(page, () => {
+        const dock = document.querySelector('#rf-arbitration-reader .rf-reading-dock');
+        return !!dock && !dock.hidden && dock.getBoundingClientRect().width > 50;
+      }, 'the toggle opens the list');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the narrow list carries every reference', { arg: CONFLICT_COUNT });
+      await shot(page, 'arbws-narrow-open');
+    });
+
+    await check('the toggles and the conditions trigger are on the top row', async () => {
+      const page = await openArbitration(browser);
+      assert.equal(await page.locator('#arbitrationQueueToggle').isVisible(), true);
+      assert.equal(await page.locator('#arbitrationConditionsToggle').isVisible(), true);
+      assert.equal(await page.locator('#rf-arbitration-position').isVisible(), true);
+    });
+
+    await check('no uncaught page error', async () => {
+      assert.deepEqual(pageErrors, []);
+    });
+  } finally {
+    await browser.close();
+  }
+
+  const failed = results.filter(result => !result.ok);
+  /* The harness reads the compact line; the detailed one is for people. */
+  console.log(JSON.stringify({ checks: results.length, failed: failed.length }));
+  console.log(JSON.stringify({ checks: results.length, failed: failed.length, results }, null, 1));
+  process.exit(failed.length ? 1 : 0);
+})().catch(error => {
+  console.error('FATAL', error);
+  process.exit(2);
+});

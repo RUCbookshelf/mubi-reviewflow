@@ -470,9 +470,11 @@ class TestPlanStability:
         # 45 since the locked rows, the identical packages and the readiness line joined it;
         # 46 since the reading workspace source suite joined it;
         # 47 since the conflict-adjudication small page suite joined it;
-        # 48 since the decisions-fetch page script suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 48
+        # 48 since the decisions-fetch page script suite joined it;
+        # 49 since the conflict page workspace list suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 49
         assert "build/tests/test_218_arbitration_small_page.test.cjs" in node_suites
+        assert "build/tests/test_218_arbitration_workspace_list.test.cjs" in node_suites
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites

@@ -118,6 +118,7 @@ NODE_TEST_FILES = (
     "build/tests/reading_workspace_source.test.cjs",
     "build/tests/test_218_arbitration_small_page.test.cjs",
     "build/tests/test_218_decisions_fetch_page.test.cjs",
+    "build/tests/test_218_arbitration_workspace_list.test.cjs",
 )
 
 PY_VALIDATORS = (
