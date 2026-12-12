@@ -16,7 +16,9 @@
 - 停用标签组之后，已有的标记照常出现在行上（组的停用状态如实带着）；
 - 「全文工作清单」那个接口不在范围内：行上没有这个键。
 
-直接读 SQLite 只用来取证，从不写。
+直接读 SQLite 只用来取证（决定表、标记表），从不写；唯一的例外是语句数那条
+测试：它在任何筛选请求之前把合成的文献和标记直接写进任务自己的库（大批导入
+的登记和第一次列表构建之间有既有的竞态，见报告）。
 """
 from __future__ import annotations
 
@@ -360,36 +362,47 @@ class ArticleTagListRowsTests(unittest.TestCase):
     # =====================================================================
     # 一页读几次
     # =====================================================================
-    def unique_ris(self, count: int) -> bytes:
-        """计数测试用：120 个互不相同的标题（重复标题会被当成题录重复候选扣下）。"""
-        lines = []
-        for index in range(1, count + 1):
-            lines += ["TY  - JOUR", f"ID  - SR{index:03d}",
-                      f"TI  - Count test article {index:03d} on a synthetic topic",
-                      "AU  - Author, Counted", "PY  - 2024", "JO  - J", "ER  - ", ""]
-        return ("\n".join(lines)).encode("utf-8")
-
     def test_marks_are_read_once_per_page_not_per_row(self):
+        """一页 60 行和一页 100 行，读标记表的语句数相同（不随行数增长）。
+
+        大批导入的登记和第一次列表构建之间存在既有的竞态（起点上同样如此，
+        见报告），所以这里的十万级取数不用接口导入：任务壳走接口，文献和标记
+        在任何筛选请求之前直接写进它自己的库（本文件里唯一一处直接写）。
+        """
         with self._mode("desktop"):
             name = f"list-rows-count-{uuid.uuid4().hex[:6]}"
             response = self.call(self.owner, "POST", "/api/tasks",
                                  json_body={"name": name, "description": "list rows"})
             self.assertEqual(response.status_code, 201, response.text)
             task_id = response.json()["task_id"]
-            imported = self.call(self.owner, "POST", f"/api/tasks/{task_id}/import",
-                                 files={"file": (name + ".ris", self.unique_ris(120),
-                                                 "text/plain")})
-            self.assertEqual(imported.status_code, 200, imported.text)
-            design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT"])
-            # 大批导入的登记是异步完成的：先等列表到 120（最多 60 秒），再打标记。
-            self.wait_rows(self.owner, task_id, 120)
-            for key in ("SR001", "SR002", "SR003"):
-                self.put_marks(self.owner, task_id, key,
-                               add=[design["tags"][0]["tag_id"]])
-            # 打标记写库会让记住的文献目录重同步：等列表恢复（最多 60 秒）。
-            self.wait_rows(self.owner, task_id, 120)
+            import sqlite3  # noqa: F401  # 只为下面 with closing 的连接
+
+            from coscreen import db as db_mod
+            from coscreen import tasks as tasks_mod
+            from coscreen.models import Article
+            from custom_backend.article_tags_api import prepare_article_tag_storage
+
+            info = tasks_mod.find_task(task_id, DATA_DIR)
+            db = info.dir / f"{tasks_mod.slugify_screener(self.owner.username)}.db"
+            db_mod.init_db(db)
+            db_mod.upsert_articles(db, [
+                Article(zotero_key=f"SR{index:03d}", item_type="journalArticle",
+                        title=f"Count test article {index:03d} on a synthetic topic",
+                        authors="Author, Counted", journal="J", year=2024,
+                        source_format="ris")
+                for index in range(1, 121)], [])
+            prepare_article_tag_storage(db)
+            now = "2026-12-11T00:00:00Z"
+            with db_mod._connect(db) as conn:
+                conn.execute("INSERT INTO article_tag_groups VALUES('g0','研究设计',"
+                             "'研究设计','multiple','design','design',0,1,?,?)", (now, now))
+                conn.execute("INSERT INTO article_tags VALUES('t_rct','g0','RCT','rct',"
+                             "0,1,?,?)", (now, now))
+                conn.executemany("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
+                                 [(f"SR{index:03d}", "t_rct", now, now)
+                                  for index in (1, 2, 3)])
             first = self.filter_page(self.owner, task_id)
-            self.assertTrue(first["items"], "列表里有行")
+            self.assertEqual(len(first["items"]), 60, "第一页 60 行")
             self.assertTrue([item for item in first["items"] if item.get("tags")],
                             "标记过的行真的带出了标签")
             wf = importlib.import_module("coscreen.review_workflow")
@@ -411,20 +424,6 @@ class ArticleTagListRowsTests(unittest.TestCase):
             self.assertEqual(small, large, "读标记的语句数不随行数增长")
             self.assertGreaterEqual(small, 1, "真的读到了标记（计数不能是空转）")
             self.assertLessEqual(small, 3, (small, large))
-
-    def wait_rows(self, who, task_id, expected, deadline_seconds=60):
-        """等记住的那份列表恢复到预期的条数（重同步窗口，最多等这么多秒）。"""
-        deadline = time.monotonic() + deadline_seconds
-        seen = []
-        while time.monotonic() < deadline:
-            body = self.filter_page(self.owner, task_id)
-            seen.append((body.get("total_scope"), body.get("total_matched"),
-                         len(body.get("items") or [])))
-            if body.get("total_scope") == expected:
-                return body
-            time.sleep(0.5)
-        self.fail(f"列表 {deadline_seconds} 秒内没有恢复到 {expected} 行；"
-                  f"期间看到（scope, matched, 行数）：{seen[:6]} … {seen[-3:]}")
 
 
 if __name__ == "__main__":
