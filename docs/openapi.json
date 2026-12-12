@@ -7205,6 +7205,9 @@
               }
             ],
             "title": "Source Id"
+          },
+          "tags": {
+            "title": "Tags"
           }
         },
         "title": "ScreeningFilterIn",
