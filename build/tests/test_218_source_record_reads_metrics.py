@@ -24,6 +24,7 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -137,6 +138,37 @@ class MetricsReadsTests(unittest.TestCase):
                                            active_row["article_json"])
         return snap
 
+    # -- 明细导出只要原始副本：另一份不解析 ----------------------------------
+
+    def test_00_metric_records_parses_one_copy_per_record(self):
+        """CSV 导出走 ``record_copies(..., only='original_json')``：两列都有内容时
+        每条记录只解析原始副本一份，不是两份都解析（CSV 逐字节不变）。"""
+        real = review_imports.record_copies
+        counts = []
+        real_loads = json.loads
+
+        def counting(conn, record_ids=None, **kwargs):
+            loads = {"n": 0}
+
+            def counting_loads(text, *args, **kwargs_):
+                loads["n"] += 1
+                return real_loads(text, *args, **kwargs_)
+
+            with mock.patch("json.loads", counting_loads):
+                copies = real(conn, record_ids, **kwargs)
+            counts.append(loads["n"])
+            return copies
+
+        review_imports.record_copies = counting
+        self.addCleanup(setattr, review_imports, "record_copies", real)
+        body = self.client.get(self.base + "/prisma-metrics/records", headers=self.headers)
+        self.assertEqual(body.status_code, 200, body.text)
+        self.assertEqual(body.content, self.before["csv"])
+        # 跑在最前面，两列都还存着内容：只要原始副本时每条记录恰好解析一次。
+        self.assertEqual([self.total], counts,
+                         "expected exactly one parsed copy per record, got %s for %d records"
+                         % (counts, self.total))
+
     # -- 已激活记录的两列清空前后，输出逐字节相同 ---------------------------
 
     def test_01_prisma_records_csv_byte_identical(self):
@@ -167,11 +199,11 @@ class MetricsReadsTests(unittest.TestCase):
         calls, sizes = [], []
         real = review_imports.record_copies
 
-        def counting(conn, record_ids=None):
+        def counting(conn, record_ids=None, **kwargs):
             wanted = [record_ids] if isinstance(record_ids, str) else list(record_ids or [])
             calls.append(len(wanted))
             sizes.extend(wanted)
-            return real(conn, wanted)
+            return real(conn, wanted, **kwargs)
 
         review_imports.record_copies = counting
         self.addCleanup(setattr, review_imports, "record_copies", real)

@@ -1612,7 +1612,8 @@ def register_prisma_task_metrics(app, require_user):
                         projected.append((row['id'],key,row['source_id'],row['filename'],row['row_index'],row['state']))
                     for start in range(0,len(projected),_COPY_BATCH):
                         chunk=projected[start:start+_COPY_BATCH]
-                        copies=review_imports.record_copies(conn,[item[0] for item in chunk])
+                        # 只要原始副本：另一份不读出库、不解析（结果逐字节不变）。
+                        copies=review_imports.record_copies(conn,[item[0] for item in chunk],only='original_json')
                         for record_id,key,source_id,filename,row_index,state in chunk:
                             original=copies[record_id]['original_json'];source=catalog.get(source_id,{})
                             values=[record_id,source_id,source.get('name',''),source.get('source_type',''),filename,row_index,state,key or '',

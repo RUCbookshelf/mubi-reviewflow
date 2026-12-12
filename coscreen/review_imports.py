@@ -413,6 +413,42 @@ _LISTED_COPY_ROWS = (
     "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
     "r.canonical_key)")
 
+#: 只要一份时的四条语句：不要的那一列在查询里换成空串，那一列的大文本不从库里读出来。
+_ALL_ORIGINAL_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "r.original_json, '' AS article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM workflow_source_records r LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+_LISTED_ORIGINAL_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "r.original_json, '' AS article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM json_each(?) listed JOIN workflow_source_records r ON r.id=listed.value "
+    "LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+_ALL_WORKING_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "'' AS original_json, r.article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM workflow_source_records r LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+_LISTED_WORKING_COPY_ROWS = (
+    "SELECT r.id, r.digest, r.row_index, r.filename, r.incoming_key, r.staged_key, "
+    "'' AS original_json, r.article_json, "
+    "a.zotero_key, a.item_type, a.title, a.authors, a.journal, a.year, a.doi, a.abstract, "
+    "a.url, a.source_format, a.raw_json, a.content_hash "
+    "FROM json_each(?) listed JOIN workflow_source_records r ON r.id=listed.value "
+    "LEFT JOIN articles a ON r.canonical_key IS NOT NULL "
+    "AND a.zotero_key=COALESCE((SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key)")
+
 
 class CopiesNotStored(ValueError):
     """这一列没有存着，这条记录又没有文献行可以现建。"""
@@ -453,10 +489,14 @@ def rebuilt_copies(record, article) -> tuple[dict, dict]:
     return working, original
 
 
-def _stored_copies(row) -> dict:
-    """一行（上面两条语句的形状）的两份副本：列里有就用列里的，空串就现建。"""
+def _stored_copies(row, only: str | None = None) -> dict:
+    """一行（上面这些语句的形状）的副本：列里有就用列里的，空串就现建。
+
+    ``only`` 是只要一份时的那份名字：另一份不解析也不现建（查询里那一列已经是空串）。
+    """
+    names = ('original_json', 'article_json') if only is None else (only,)
     copies, rebuilt = {}, None
-    for name in ('original_json', 'article_json'):
+    for name in names:
         text = row[name]
         if text:
             copies[name] = json.loads(text)
@@ -471,23 +511,35 @@ def _stored_copies(row) -> dict:
     return copies
 
 
-def record_copies(conn: sqlite3.Connection, record_ids=None) -> dict[str, dict[str, dict]]:
+def record_copies(conn: sqlite3.Connection, record_ids=None, *,
+                  only: str | None = None) -> dict[str, dict[str, dict]]:
     """一批来源记录的两份副本：``{记录编号: {'article_json': 工作副本, 'original_json': 原始副本}}``。
 
-    不给 ``record_ids`` 就是全部记录。一条语句连文献表一起读，列里有内容就用列里的，
-    是空串就现建。要的记录里有不存在的报 KeyError；列是空串又没有文献行的报
-    CopiesNotStored，不回空字典。结果里的条数和记录条数相同。
+    不给 ``record_ids`` 就是全部记录。``only`` 给成 ``'article_json'``（工作副本）或
+    ``'original_json'``（原始副本）就只要这一份：结果里每条只有这一个键，另一份不解析、
+    不现建，那一列的大文本也不从库里读出来；其他值报 ValueError。一条语句连文献表
+    一起读，列里有内容就用列里的，是空串就现建。要的记录里有不存在的报 KeyError；
+    要的那一份列是空串又没有文献行的报 CopiesNotStored，不回空字典。结果里的条数和
+    记录条数相同。
     """
+    if only not in (None, 'article_json', 'original_json'):
+        raise ValueError("only must be None, 'article_json' or 'original_json', not %r" % (only,))
+    if only is None:
+        all_rows, listed_rows = _ALL_COPY_ROWS, _LISTED_COPY_ROWS
+    elif only == 'article_json':
+        all_rows, listed_rows = _ALL_WORKING_COPY_ROWS, _LISTED_WORKING_COPY_ROWS
+    else:
+        all_rows, listed_rows = _ALL_ORIGINAL_COPY_ROWS, _LISTED_ORIGINAL_COPY_ROWS
     cursor = conn.cursor()
     cursor.row_factory = sqlite3.Row
     if record_ids is None:
         wanted = None
-        cursor.execute(_ALL_COPY_ROWS)
+        cursor.execute(all_rows)
     else:
         # 一个编号直接给成字符串也算一条，不按字符拆。
         wanted = [record_ids] if isinstance(record_ids, str) else [str(record_id) for record_id in record_ids]
-        cursor.execute(_LISTED_COPY_ROWS, (dumps(wanted),))
-    result = {row['id']: _stored_copies(row) for row in cursor}
+        cursor.execute(listed_rows, (dumps(wanted),))
+    result = {row['id']: _stored_copies(row, only) for row in cursor}
     if wanted is not None:
         missing = [record_id for record_id in wanted if record_id not in result]
         if missing:
@@ -497,12 +549,12 @@ def record_copies(conn: sqlite3.Connection, record_ids=None) -> dict[str, dict[s
 
 def working_copy(conn: sqlite3.Connection, record_id: str) -> dict:
     """一条来源记录的工作副本（``article_json``）：列里有就用列里的，空串就按文献行现建。"""
-    return record_copies(conn, [record_id])[record_id]['article_json']
+    return record_copies(conn, [record_id], only='article_json')[record_id]['article_json']
 
 
 def original_copy(conn: sqlite3.Connection, record_id: str) -> dict:
     """一条来源记录的原始副本（``original_json``）：列里有就用列里的，空串就现建。"""
-    return record_copies(conn, [record_id])[record_id]['original_json']
+    return record_copies(conn, [record_id], only='original_json')[record_id]['original_json']
 
 
 def proposal(conn: sqlite3.Connection, record_id: str, key: str) -> None:

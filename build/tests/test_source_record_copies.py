@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -414,6 +415,81 @@ class SourceRecordCopies(unittest.TestCase):
             with self.assertRaises(imports.CopiesNotStored):
                 imports.record_copies(conn)
             self.assertIsInstance(caught.exception, ValueError)
+
+    def test_only_parameter_returns_just_the_requested_copy(self):
+        with closing(workflow.connect(self.golden, read_only=True)) as conn:
+            batch = imports.record_copies(conn)
+            ids = list(batch)
+            for name in ("article_json", "original_json"):
+                only = imports.record_copies(conn, ids, only=name)
+                self.assertEqual(sorted(ids), sorted(only))
+                for rid, copies in only.items():
+                    self.assertEqual([name], sorted(copies), rid)
+                    self.assertEqual(batch[rid][name], copies[name], rid)
+                    self.assertEqual(self.stored[rid][name], imports.dumps(copies[name]), rid)
+            # 一个编号给成字符串也算一条；空清单回空字典。
+            self.assertEqual({ids[0]: {"original_json": batch[ids[0]]["original_json"]}},
+                             imports.record_copies(conn, ids[0], only="original_json"))
+            self.assertEqual({}, imports.record_copies(conn, [], only="article_json"))
+
+    def test_only_rebuilds_the_wanted_copy_and_skips_the_other(self):
+        with closing(workflow.connect(self.writable())) as conn:
+            rows = joined_rows(conn)
+            rebuildable = [rid for rid, row in rows.items()
+                           if row["zotero_key"] is not None
+                           and dict(zip(("article_json", "original_json"),
+                                        imports.rebuilt_copies(rows[rid], rows[rid]))) == self.parsed[rid]]
+            blank(conn, rebuildable)
+            # 要的那一份列是空串：照旧按文献行现建，逐字节和存着的相同。
+            only = imports.record_copies(conn, rebuildable, only="article_json")
+            self.assertEqual(sorted(rebuildable), sorted(only))
+            for rid, copies in only.items():
+                self.assertEqual(["article_json"], sorted(copies), rid)
+                self.assertEqual(self.stored[rid]["article_json"], imports.dumps(copies["article_json"]), rid)
+            # 不要的那一份列是空串、又没有文献行：根本没去取它，所以不报错。
+            rid = self.roles["conflict_without_row"]
+            with conn:
+                conn.execute("UPDATE workflow_source_records SET original_json='' WHERE id=?", (rid,))
+            self.assertEqual({rid: {"article_json": json.loads(self.working("conflict_without_row"))}},
+                             imports.record_copies(conn, [rid], only="article_json"))
+            # 只要的那一份列空又没有文献行：照旧报 CopiesNotStored。
+            with conn:
+                conn.execute("UPDATE workflow_source_records SET article_json='' WHERE id=?", (rid,))
+            for name in ("article_json", "original_json"):
+                with self.assertRaises(imports.CopiesNotStored):
+                    imports.record_copies(conn, [rid], only=name)
+
+    def test_only_does_not_parse_the_other_copy(self):
+        with closing(workflow.connect(self.golden, read_only=True)) as conn:
+            ids = [rid for rid, columns in self.stored.items()
+                   if columns["article_json"] and columns["original_json"]]
+        self.assertGreater(len(ids), 4)
+        counter = {"loads": 0}
+        real_loads = json.loads
+
+        def counting_loads(text, *args, **kwargs):
+            counter["loads"] += 1
+            return real_loads(text, *args, **kwargs)
+
+        with closing(workflow.connect(self.golden, read_only=True)) as conn:
+            with mock.patch("json.loads", counting_loads):
+                imports.record_copies(conn, ids)
+                both = counter["loads"]
+                counter["loads"] = 0
+                imports.record_copies(conn, ids, only="original_json")
+                single = counter["loads"]
+        # 两列都有内容的记录：不带 only 每条解析两份，只要一份时每条解析一份。
+        self.assertEqual(2 * len(ids), both)
+        self.assertEqual(len(ids), single)
+
+    def test_only_rejects_other_values(self):
+        with closing(workflow.connect(self.golden, read_only=True)) as conn:
+            rid = next(iter(self.stored))
+            for value in ("", "both", "copies", "article_json ", 0):
+                with self.assertRaises(ValueError):
+                    imports.record_copies(conn, [rid], only=value)
+            # 合法的三个值里 None 照旧回两份（其余两个在上面测过）。
+            self.assertEqual(sorted(self.stored), sorted(imports.record_copies(conn)))
 
     def test_rebuilt_copies_take_the_record_own_key_file_and_row(self):
         with closing(workflow.connect(self.golden, read_only=True)) as conn:
