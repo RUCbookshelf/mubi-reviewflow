@@ -7693,7 +7693,9 @@ def screening_arbitration_readiness(
     info = _task_or_404(task_id)
     from custom_backend.arbitration_session_api import team_flow_readiness_ro
     from coscreen.arbitration_session import conflict_keys
-    from coscreen.screening_arbitration import ScreenerLibraryUnavailableError
+    from coscreen.screening_arbitration import (
+        IdenticalDecisionPackages, ScreenerLibraryUnavailableError,
+    )
 
     missing: list[str] = []
     flow = team_flow_readiness_ro(store, info.task_id)
@@ -7711,8 +7713,12 @@ def screening_arbitration_readiness(
     except ScreenerLibraryUnavailableError as exc:
         # 成员库被持锁/暂时不可读：503 重试语义（与同族读取一个口径）。
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
-    except ValueError as exc:
+    except IdenticalDecisionPackages as exc:
         raise _merge_package_error(exc) from exc
+    except ValueError:
+        # 连两份有票的决策包都凑不齐（正是这个接口要报告的那件事）：冲突按
+        # 没有计，缺什么照常列出，不把「人不够」当成请求错误回给页面。
+        conflicts = 0
     if conflicts <= 0:
         missing.append("no_conflicts")
     return {
