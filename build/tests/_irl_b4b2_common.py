@@ -301,8 +301,9 @@ class Base(unittest.TestCase):
 
         造数分工（复审 R1 建议 1 要求写明，避免后来者误读）：
         * ``_TEAM_UPSERT_LIBRARY`` / ``_TEAM_LATCH`` 是**预置团队元数据**
-          （库身份行、属主锁存），与 ``test_irl_prisma_reconcile.py``、
-          ``test_irl_corrections_team.py`` 既有夹具同款，不是业务数据；
+          （成员库的身份行、属主锁存），不是业务数据。负责人库的身份不改：
+          产品在新建任务时按真实身份把它登记成完成记录的来源，这里再改成
+          账号编号就对不上，团队写入一律被拒；
         * **不预置成员库的 articles 键**：产品的键控写窗口（``sync_catalog``
           → ``sync_shared_articles``）会在成员第一次写/读时按属主目录同步键。
           整改 R1 曾手写一份同样的 INSERT，差额复审 MUT-9 实测为死代码
@@ -354,7 +355,8 @@ class Base(unittest.TestCase):
         receipts.prepare_team_flow_receipts(owner_db)
         with closing(sqlite3.connect(str(owner_db), timeout=15)) as conn, conn:
             conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute(_TEAM_UPSERT_LIBRARY, ("%032x" % owner["user_id"],))
+            # 负责人库的身份保持产品给的那个：新建任务时它按真实身份登记进来源
+            # 清单，这里改成账号编号就再也对不上，团队写入一律被拒。
             conn.execute(_TEAM_LATCH)
         coding_evidence.ensure_fields(owner_db)
         db_mod.init_db(member_db)
