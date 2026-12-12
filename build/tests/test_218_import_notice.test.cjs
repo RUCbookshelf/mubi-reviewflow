@@ -20,10 +20,15 @@
  *    import) the overlay covers the page as before, also after signing out;
  *  - the notice that an import is finished comes at once; the review list is read behind it,
  *    and the import notices are asked for first when the page is entered;
+ *  - the report the page drew when an import finished stays while the import history is read
+ *    again, also when that read is slow or fails;
  *  - the import history shows, on the row of an import a server restart cut off, the sentence
  *    the server wrote there.
  *
  * The code under test is cut out of index.html and run with a small fake page.
+ *
+ * Run the same file against the code before the change with RF_CORE_REPO=<that tree>: the tests
+ * of what was changed are red there.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,7 +36,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-const root = path.resolve(__dirname, '../..');
+const root = process.env.RF_CORE_REPO || path.resolve(__dirname, '../..');
 const frontend = path.join(root, 'custom_frontend');
 const html = fs.readFileSync(path.join(frontend, 'index.html'), 'utf8');
 const read = name => fs.readFileSync(path.join(frontend, name), 'utf8');
@@ -332,7 +337,7 @@ test('the new sentences are in the dictionary in ten languages and in the Arabic
   // Several steps of one version change the Arabic table: the page must fetch it afresh whoever
   // bumped its token last, so only the token from before the import notices is ruled out.
   assert.match(html, /<script src="\.\/arabic_locale\.js\?v=(?!20261207-page-arbitration-arabic")[^"]+"><\/script>/);
-  assert.match(html, /src="\.\/import_history\.js\?v=20261212-import-history-restart">/,
+  assert.match(html, /src="\.\/import_history\.js\?v=(?!20261212-import-history-restart")[^"]+">/,
     'the history script changed too, so the page must fetch it afresh');
 });
 
@@ -456,7 +461,7 @@ test('the overlay of an import the page follows goes away also when the person s
 function finishedPage(received) {
   const from = html.indexOf('async function importFinished('), to = html.indexOf('/* 问一次后台导入的状态', from);
   assert.ok(from > 0 && to > from, 'importFinished must be in index.html');
-  const calls = { toasts: [], events: [], busy: [], progress: 0, list: 0 };
+  const calls = { toasts: [], events: [], details: [], busy: [], progress: 0, list: 0 };
   const node = () => ({ style: {}, children: [], classList: { add() {} }, append(...nodes) { this.children.push(...nodes); } });
   const parts = {};
   const context = { importVersion: 3, S: { task: { task_id: 'task-a' }, screener: 'alice' }, T,
@@ -464,7 +469,8 @@ function finishedPage(received) {
     setImportBusy: active => { calls.busy.push(active); },
     refreshProgress: () => { calls.progress += 1; return Promise.resolve(); },
     toast: (text, kind) => { calls.toasts.push(text); },
-    document: { dispatchEvent: event => { calls.events.push(event.type); } }, CustomEvent: class { constructor(type) { this.type = type; } },
+    document: { dispatchEvent: event => { calls.events.push(event.type); calls.details.push(event.detail); } },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     window: { ImportExportWorkspace: { clearQueue() {} }, WorkflowImports: { received: report => { calls.list += 1; return received(report); } } } };
   vm.createContext(context);
   vm.runInContext(html.slice(from, to), context);
@@ -480,6 +486,8 @@ test('the notice that the import is finished comes at once; the review list is r
   assert.equal(p.calls.list, 1, 'the review list is still asked for');
   assert.deepEqual(p.calls.toasts, ['上次导入已完成。'], 'the notice does not wait for the list');
   assert.deepEqual(p.calls.events, ['reviewflow:import-completed'], 'the import page is told at once too');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.details)), [{ report: 'drawn' }],
+    'it is told that the report is drawn: the import history must leave it alone');
   assert.deepEqual(p.calls.busy, [false], 'the progress card is gone');
   assert.equal(p.parts['#goScreenBtn'].style.display, '', 'the way to the screening page is open');
   assert.equal(p.calls.progress, 1, 'the progress of the task is read again');
@@ -519,6 +527,97 @@ test('entering the page asks for the import notices first, before the task list 
     'the import notices are asked for as soon as the page knows it runs on a server');
   assert.equal(context.runtimeMode, 'server');
   assert.equal(typeof entering.then, 'function');
+});
+
+/* ---------- 一次导入刚做完：报告留着，导入历史只重读列表 ---------- */
+
+/* The reading of the import history (import_history.js) on a small fake page, with the report
+   area as an import that has just finished leaves it. 'answer' says how the request for the
+   history ends: 'hold' keeps it waiting until endHistory() is called, 'fail' makes it fail. */
+function historyPage(answer, { active = false } = {}) {
+  const source = read('import_history.js');
+  const from = source.indexOf(' async function load('), to = source.indexOf("document.addEventListener('reviewflow:workspace-changed'", from);
+  assert.ok(from > 0 && to > from, 'load must be in import_history.js');
+  const nodes = {};
+  const node = () => ({ style: {}, children: [], textContent: '', hidden: false, className: '',
+    replaceChildren(...items) { this.children = items; }, setAttribute() {}, addEventListener() {} });
+  const $ = selector => (nodes[selector] ||= node());
+  $('#reportBody').children = ['the report of the finished import'];
+  $('#repHint').textContent = '解析与去重完成：';
+  $('#goScreenBtn').style.display = '';
+  const asked = [];
+  const listeners = {};
+  let end;
+  const context = {
+    version: 0, offset: 0, historyScope: 'personal', sharedView: false,
+    body: node(), scopeControls: node(), originals: node(), teamTab: node(), personalTab: node(), refresh: node(),
+    S: { task: { task_id: 'task-a' }, screener: 'alice', user: { user_id: 1 } },
+    taskApi: () => '/api/tasks/task-a', scrQ: () => '?screener=alice',
+    api: url => {
+      asked.push(url);
+      if (!url.includes('/import-history?')) return Promise.resolve({});
+      return new Promise((resolve, reject) => {
+        end = () => (answer === 'fail' ? reject(new Error('no answer')) : resolve({ imports: [] }));
+      });
+    },
+    window: { WorkflowControls: { settings: () => ({ task_kind: 'personal' }) },
+      WorkflowImports: { active: () => active, remember() {} } },
+    renderImportReport() { asked.push('the report drawn again from the history'); }, renderPagination() {}, renderShared() {},
+    T: text => text, RFLang: { get: () => 'zh-CN' }, $,
+    document: { addEventListener(type, handler) { listeners[type] = handler; } },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(from, to), context);
+  return { nodes, asked, context, body: context.body,
+    announce: detail => listeners['reviewflow:import-completed']({ detail }),
+    endHistory: () => end() };
+}
+
+test('when an import has just finished the history is read again but the report that was drawn stays, also while that read is slow or fails', async () => {
+  const drawn = { report: 'drawn' };
+  /* 读得慢：列表还没回来 */
+  const slow = historyPage('hold');
+  slow.announce(drawn);
+  await settle();
+  assert.ok(slow.asked.some(url => url.includes('/import-history?')), 'the history is read again');
+  assert.deepEqual(slow.nodes['#reportBody'].children, ['the report of the finished import'], 'the report is not cleared');
+  assert.equal(slow.nodes['#repHint'].textContent, '解析与去重完成：', 'the line of the report does not say that something is loading');
+  assert.equal(slow.nodes['#goScreenBtn'].style.display, '', 'the way to the screening page stays open');
+  slow.endHistory();
+  await settle();
+  assert.ok(!slow.asked.includes('the report drawn again from the history'),
+    'the history does not draw its newest row over the report of the import');
+  /* 读失败：列表那一块说读不了；报告和它那一行不动 */
+  const failing = historyPage('fail');
+  failing.announce(drawn);
+  await settle();
+  failing.endHistory();
+  await settle(); await settle();
+  assert.equal(failing.body.textContent, '历史加载失败，请重试。', 'the list itself says that it could not be read');
+  assert.deepEqual(failing.nodes['#reportBody'].children, ['the report of the finished import'], 'the report is still there');
+  assert.equal(failing.nodes['#repHint'].textContent, '解析与去重完成：', 'a history that cannot be read is not written over the report');
+  /* 同一件事从别处发来（一条更正改了导入的东西）、或者点了「刷新历史」：照旧把报告区换成最新的一次导入 */
+  const elsewhere = historyPage('hold');
+  elsewhere.announce(undefined);
+  await settle();
+  assert.deepEqual(elsewhere.nodes['#reportBody'].children, [], 'without the mark the history takes over the report, as before');
+  assert.equal(elsewhere.nodes['#repHint'].textContent, '正在加载…');
+  assert.equal(elsewhere.nodes['#goScreenBtn'].style.display, 'none');
+  const refreshed = historyPage('hold');
+  refreshed.context.load({ type: 'click' });
+  await settle();
+  assert.deepEqual(refreshed.nodes['#reportBody'].children, [], 'refreshing the history takes over the report, as before');
+  /* 一次导入刚做完时发这件事的三处都带着记号 */
+  for (const [file, where] of [['index.html', 'importFinished'], ['eric_search.js', 'the ERIC search import'],
+    ['zotero_import.js', 'the Zotero import']]) {
+    assert.match(read(file), /dispatchEvent\(new CustomEvent\('reviewflow:import-completed', ?\{detail: ?\{report: 'drawn'\}\}\)\)/, where);
+  }
+  for (const [file, before] of [['import_history', '20261212-import-history-restart'], ['zotero_import', '20261121-dictionary'],
+    ['eric_search', '20261102-r11eric1-polish1']]) {
+    const loaded = new RegExp(`${file}\\.js\\?v=([^"]+)">`).exec(html);
+    assert.ok(loaded, file + ' is loaded by the page');
+    assert.notEqual(loaded[1], before, `${file}.js changed, so the page must fetch it afresh`);
+  }
 });
 
 /* ---------- 导入历史的页面上显示「服务器重启，这次导入没有做完」 ---------- */

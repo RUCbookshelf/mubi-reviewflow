@@ -51,7 +51,10 @@
   if(result.batches.length||offset)renderPagination(result.next_offset);
  }
 
- async function load(){
+ /* keepReport：这次只读列表，不动报告区。一次导入刚做完时页面已经按这次导入的结果把报告画好了
+    （index.html 的 importFinished），报告以它为准；别的时候（刷新、翻页、更正之后）列表的第一行就是
+    最新的导入，读列表时照旧把报告区换成它。 */
+ async function load({keepReport=false}={}){
   const ticket=++version;
   body.textContent=T('正在加载…');
   if(!S.task){body.replaceChildren();scopeControls.hidden=true;$('#repHint').textContent=T('请先选择任务');return;}
@@ -72,7 +75,7 @@
    personalTab.setAttribute('aria-pressed',String(!shared));
    teamTab.className='btn sm '+(shared?'b-inc':'b-out');
    personalTab.className='btn sm '+(shared?'b-out':'b-inc');
-   updateReport=offset===0&&!window.WorkflowImports?.active()&&(!teamMember||shared);
+   updateReport=!keepReport&&offset===0&&!window.WorkflowImports?.active()&&(!teamMember||shared);
    if(updateReport){
     $('#reportBody').replaceChildren();$('#batchFilesBody').replaceChildren();$('#crossDupBody').replaceChildren();
     $('#batchFilesWrap').style.display='none';$('#crossDupWrap').style.display='none';$('#goScreenBtn').style.display='none';
@@ -137,7 +140,9 @@
   }
  }
  refresh.addEventListener('click',load);
- document.addEventListener('reviewflow:import-completed',()=>{offset=0;load();});
+ /* 一次导入刚做完（importFinished 发的，带着 report: 'drawn'）：报告已经画好，只重读列表。
+    别处发的同一件事（更正命令、批次核验里激活之后）不带这个记号：照旧读列表、报告区换成最新的一次。 */
+ document.addEventListener('reviewflow:import-completed',event=>{offset=0;load({keepReport:event.detail?.report==='drawn'});});
  document.addEventListener('reviewflow:workspace-changed',e=>{if(e.detail==='import')load();});
  document.addEventListener('reviewflow:task-context-changed',()=>{version++;offset=0;historyScope='team';sharedView=false;scopeControls.hidden=true;body.replaceChildren();if(S.page==='import')load();});
  document.addEventListener('reviewflow:language-changed',()=>{title.textContent=T('导入历史');refresh.textContent=T('刷新历史');scopeControls.setAttribute('aria-label',T('导入历史'));teamTab.textContent=T('Team import history');personalTab.textContent=T('Personal original files');correctionHistory.textContent=T('import_correction.history');if(S.page==='import')load();});

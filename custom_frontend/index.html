@@ -7149,7 +7149,9 @@ async function importFinished(d, {ticket, taskId, screener, files, batch, again 
   renderImportReport(d);
   window.ImportExportWorkspace?.clearQueue();
   if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
-  document.dispatchEvent(new CustomEvent('reviewflow:import-completed'));
+  /* 导入历史那段听到这件事会重读列表。报告这里已经按这次导入的结果画好了：告诉它只读列表、
+     不要动报告——它自己的重读会先把报告清空，列表读得慢或读失败时报告就空着，还会写「历史加载失败」。 */
+  document.dispatchEvent(new CustomEvent('reviewflow:import-completed', {detail: {report: 'drawn'}}));
   $('#goScreenBtn').style.display = ''; // Existing active records remain available while additions are staged.
   setImportBusy(false);
   toast(again ? T('上次导入已完成。') : d.staged ? T('导入已暂存，等待核验与激活。') : Number(d.title_review_pending || 0) > 0
@@ -12227,7 +12229,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261205-source-captions"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261126-irl-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261212-import-history-restart"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261212-import-history-keeps-report"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261205-restart-move"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>
@@ -12316,9 +12318,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_suggest.js?v=20261121-dictionary"></script>
 <!-- W1 Zotero 直连（2.1.4-r8）：导入页「从本机 Zotero 导入」入口+集合选择对话框（回环 127.0.0.1:23119，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./zotero_import.js?v=20261121-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./zotero_import.js?v=20261212-keeps-report"></script>
 <!-- R11 ERIC 教育检索（2.1.4-r11）：导入页「从 ERIC 检索文献」入口+命中预览+检索并导入（api.ies.ed.gov 官方 API，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./eric_search.js?v=20261102-r11eric1-polish1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./eric_search.js?v=20261102-r11eric1-keeps-report"></script>
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->

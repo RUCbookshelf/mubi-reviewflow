@@ -15,7 +15,9 @@
  *    comes also when the list cannot be read; entering the page asks for the import notices
  *    before the task list;
  *  - after a real restart of the server the import history shows, on the row of the import that
- *    was cut off, the sentence the server wrote there (in Chinese and in English).
+ *    was cut off, the sentence the server wrote there (in Chinese and in English);
+ *  - the report of an import that has just finished stays while the import history is read slowly
+ *    or cannot be read.
  *
  * Real backend + real Chromium. The account and the tasks are prepared through the API;
  * everything under test goes through the pages. The large file holds 60000 references, so
@@ -29,6 +31,7 @@
  *   REVIEWFLOW_IMPORTNOTICE_URL=http://127.0.0.1:<port> \
  *   REVIEWFLOW_IMPORTNOTICE_DATA=<scratch data folder of that instance> \
  *   node build/tests/test_218_import_notice_browser.cjs
+ * By hand REVIEWFLOW_IMPORTNOTICE_CHECKS=11 (a list of numbers) runs only those checks.
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -69,8 +72,14 @@ const RESTART_NOTE = '服务器重启，这次导入没有做完；请重新导�
 const RESTART_NOTE_ENGLISH = 'The server was restarted, so this import did not finish. Please import the file again.';
 
 const results = [];
+/* By hand, REVIEWFLOW_IMPORTNOTICE_CHECKS=11 runs only the checks named there (to see one check
+   fail on an older copy of the page). The gate file never sets it: the gate always runs all. */
+const CHOSEN = (process.env.REVIEWFLOW_IMPORTNOTICE_CHECKS || '').split(',').filter(Boolean).map(Number);
+let number = 0;
 
 async function check(name, fn) {
+  number += 1;
+  if (CHOSEN.length && !CHOSEN.includes(number)) return;
   try {
     await fn();
     results.push({ name, ok: true });
@@ -599,6 +608,65 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     note('the row on the page, in English', english);
     await shot(again, 'import-fixes-3b-restart-row-english');
     await chooseLanguage(again, 'zh-CN');
+  });
+
+  await check('the report of an import that has just finished stays while the import history is read slowly or cannot be read', async () => {
+    /* The page itself imports a small file. Its report is drawn from the answer of the import, and
+       then the import history is read again (the list of imports sits beside the report). The
+       requests by which the history is read are held back by this script (a slow history), then
+       made to fail. The report that was just drawn must stay: it is not cleared for a moment, and
+       its line does not say that the history is loading or could not be read. */
+    const HISTORY_REQUESTS = /\/import-history(\?|$)/;
+    const FINISHED = /导入完成|导入已暂存|批量导入完成|导入已完成/;
+    const slow = await makeTask(user.token, 'import-slow-history');
+    const noHistory = await makeTask(user.token, 'import-no-history');
+    const page = await open(browser, user.token);
+    pages.push(page);
+    const state = () => page.evaluate(() => ({
+      rows: document.getElementById('reportBody').children.length,
+      hint: document.getElementById('repHint').textContent,
+      goScreen: document.getElementById('goScreenBtn').style.display,
+      historyFailed: (document.querySelector('.import-history')?.textContent || '').includes('历史加载失败') }));
+    for (const [taskId, kind] of [[slow, 'slow'], [noHistory, 'fail']]) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const held = [];
+      const hold = async route => {
+        held.push(route.request().url());
+        if (kind === 'fail') { await route.abort('failed'); return; }
+        await gate;
+        await route.continue();
+      };
+      await pick(page, taskId, 'import');
+      await page.route(HISTORY_REQUESTS, hold);
+      await page.evaluate(() => { window.__toastMark = window.__toasts.length; });
+      await chooseFile(page, `${kind}.ris`, risOf(kind, TINY));
+      await waitFor(page, source => window.__toasts.slice(window.__toastMark).some(text => new RegExp(source).test(text)),
+        'the notice that the import is finished', { timeout: 90000, arg: FINISHED.source });
+      /* From the notice on, the report is looked at for about three seconds; with the slow history
+         the requests are still held back for half of that time. */
+      const samples = [await state()];
+      for (let turn = 0; turn < 20; turn += 1) { await page.waitForTimeout(150); samples.push(await state()); }
+      if (kind === 'slow') {
+        release();
+        for (let turn = 0; turn < 20; turn += 1) { await page.waitForTimeout(150); samples.push(await state()); }
+      }
+      await page.unroute(HISTORY_REQUESTS, hold);
+      note(`a ${kind} history`, { heldRequests: held.length, samples: samples.length,
+        first: samples[0], last: samples.at(-1),
+        cleared: samples.filter(item => !(item.rows > 0)).length,
+        loadingOrFailed: samples.filter(item => /正在加载|历史加载失败/.test(item.hint)).length });
+      await shot(page, `import-fixes-4-${kind}-history`);
+      assert.ok(held.length > 0, 'the history was asked for');
+      assert.ok(samples[0].rows > 0, 'the report is drawn when the import is finished: ' + JSON.stringify(samples[0]));
+      assert.ok(samples.every(item => item.rows > 0),
+        'the report is never cleared: ' + JSON.stringify(samples.find(item => !(item.rows > 0)) || null));
+      assert.ok(samples.every(item => !/正在加载|历史加载失败/.test(item.hint)),
+        'the line of the report never says that the history is loading or could not be read: '
+        + JSON.stringify(samples.find(item => /正在加载|历史加载失败/.test(item.hint)) || null));
+      assert.ok(samples.every(item => item.goScreen !== 'none'), 'the way on to the screening page stays open');
+      if (kind === 'fail') assert.ok(samples.at(-1).historyFailed, 'the list of imports itself says that it could not be read');
+    }
   });
 
   await check('no uncaught page error', async () => {

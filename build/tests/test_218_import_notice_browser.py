@@ -27,7 +27,9 @@ not keep the person from changing the task (task selector in the sidebar, task l
 button of the browser); the notice that the earlier import is finished comes before the
 review list was read and comes also when the list cannot be read; entering the page asks for
 the import notices before the task list; after a real restart of the server the import
-history shows the sentence the server wrote on the row of the import that was cut off.
+history shows the sentence the server wrote on the row of the import that was cut off;
+the report of an import that has just finished stays while the import history is read
+slowly or cannot be read.
 
 The script can ask for a real restart: it writes the file RESTART_SERVER into the data
 folder of the instance. This file then stops the instance (the import it was working on is
@@ -57,7 +59,7 @@ CJS = REPO / "build" / "tests" / "test_218_import_notice_browser.cjs"
 SERVER_PORT = 19784
 READY_TIMEOUT = 90.0
 SCRIPT_TIMEOUT = 1500.0
-EXPECTED_CHECKS = 10
+EXPECTED_CHECKS = 11
 #: Two files in the data folder: the script asks for a restart with the first, this file says with
 #: the second that the instance was started again.
 RESTART_REQUEST = "RESTART_SERVER"

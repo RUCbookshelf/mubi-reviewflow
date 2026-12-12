@@ -385,7 +385,8 @@
         try {
           if (typeof renderImportReport === 'function') renderImportReport(result);
         } catch (error) { /* 报告渲染失败不影响导入结果展示 */ }
-        try { document.dispatchEvent(new CustomEvent('reviewflow:import-completed')); } catch (error) {}
+        /* 报告上面刚按这次导入的结果画好：告诉导入历史只重读列表、不要动报告（同 importFinished）。 */
+        try { document.dispatchEvent(new CustomEvent('reviewflow:import-completed', {detail: {report: 'drawn'}})); } catch (error) {}
         try {
           if (typeof refreshProgress === 'function') refreshProgress();
         } catch (error) {}
