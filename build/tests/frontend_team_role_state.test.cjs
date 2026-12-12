@@ -26,11 +26,14 @@ test('team roster shows selection needed for conflicting and stale roles', async
     active_screeners: [{user_id: 2, role: null, config: 'conflict'},
       {user_id: 3, role: null, config: 'unconfigured', source: 'stale_choice'},
       {user_id: 4, role: 'coder', config: 'ok'}]};
+  /* The team refresh also asks for the arbitration readiness of its own line, which this
+     fixture leaves out; in the failure path it hides that line before it clears the list. */
   const context = {window: {}, document: {documentElement: {lang: 'en'},
     createElementNS: (ns, tag) => ({...element(tag), namespaceURI: ns})},
     el: element, T: key => key, $: selector => nodes[selector],
     runtimeMode: 'server', S: {task: {task_id: 't'}}, teamMutationTaskId: null,
-    teamVersion: 0, renderTeamRepair:()=>{}, renderSettledRule:()=>{}, taskApi: () => '/api/tasks/t', api: async () => data};
+    teamVersion: 0, renderTeamRepair:()=>{}, renderSettledRule:()=>{}, refreshArbitrationReadiness:()=>{},
+    taskApi: () => '/api/tasks/t', api: async () => data};
   vm.createContext(context);
   vm.runInContext(roleScript, context);
   context.teamMemberRow = (task, member, owner) => context.window.teamMemberIdentity(member, owner);

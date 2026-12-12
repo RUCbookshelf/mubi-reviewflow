@@ -1055,6 +1055,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <p class="hint">这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。</p>
     <div class="team-repair" id="teamRepair" hidden></div>
     <div class="team-settled-rule" id="teamSettledRule" hidden role="group" aria-label="新成员来了，哪些文献算已经定下来"></div>
+    <p class="hint" id="teamArbitrationReadiness" role="status" hidden></p>
     <p class="hint" id="teamMessage" role="status"></p>
     <div class="team-list" id="teamList" aria-live="polite"></div>
     <details id="rfAssignments"><summary>筛选与编码任务分配</summary><div id="rfAssignmentsBody"></div></details>
@@ -6317,6 +6318,65 @@ async function changeSettledRule(taskId, rule, current, showCurrent) {
   if (!changed) showCurrent();
 }
 
+/* 团队面板里「够不够裁决的前提」那一行（给负责人看）：团队面板每次换新时问一次只读的
+   检查接口，都够了就说现在可以开始裁决，不够就逐条说差什么（missing 里的每个代码一句）。
+   检查接口不给（开关关着、老服务器回 404、没权限）或者读不出来：这一行不显示，不报错。 */
+const ARBITRATION_READINESS_SENTENCES = Object.freeze({
+  task_not_registered: '任务还没完成团队设置。',
+  team_arbitration_roster_unavailable: '能筛选的成员不到两位。',
+  arbitration_screening_not_paused: '筛选还没全部暂停，要先暂停才能裁决。',
+  no_conflicts: '筛选员现在没有意见不一致的文献，不需要裁决。',
+  team_arbitration_state_unavailable: '团队的数据现在读不出来，稍后再看。'});
+function arbitrationReadinessNodes(answer) {
+  /* 每条句子各占一个 span，中间隔一个空格（不另加样式）。 */
+  if (answer.ready) return [el('span', {text:T('现在可以开始裁决。')})];
+  const nodes = [el('span', {text:T('现在还不能开始裁决，还差这些：')})];
+  for (const code of answer.missing) {
+    const sentence = ARBITRATION_READINESS_SENTENCES[code];
+    if (!sentence) continue;
+    nodes.push(' ', el('span', {'data-missing':code, text:T(sentence)}));
+    /* 能暂停的人（负责人）旁边给一个去暂停的入口；不能暂停的人只看到这句话。 */
+    if (code === 'arbitration_screening_not_paused' && answer.screening?.can_pause) {
+      const button = el('button', {type:'button', class:'btn b-out sm', text:T('去暂停筛选')});
+      button.addEventListener('click', goToScreeningPause);
+      nodes.push(' ', button);
+    }
+  }
+  /* 一条差法都对不上代码：不显示半句话。 */
+  return nodes.length > 1 ? nodes : [];
+}
+/* 「去暂停筛选」：阶段的选择框就在团队面板下面那一张卡（同一个标签页）。把它滚到眼前、
+   焦点放到第一个阶段的选择框上；选了「暂停」要用页底的保存按钮保存才生效。 */
+function goToScreeningPause() {
+  const select = $('#wf-policy select');
+  if (!select) return;
+  select.scrollIntoView?.({block:'center'});
+  select.focus?.();
+}
+let arbitrationReadinessSeq = 0, arbitrationReadinessTask = null;
+async function refreshArbitrationReadiness(taskId, data) {
+  const line = $('#teamArbitrationReadiness');
+  if (!line) return;
+  const ticket = ++arbitrationReadinessSeq;
+  /* 换了任务：先把上一个任务的那一行收起来；同一个任务换新时先留着，等新的回答到了再换。 */
+  if (arbitrationReadinessTask !== taskId) {
+    arbitrationReadinessTask = taskId;
+    line.replaceChildren();
+    line.hidden = true;
+  }
+  if (!data?.team || !data.can_manage) { line.hidden = true; return; }
+  try {
+    const answer = await api(taskApi() + '/screening-arbitrations/readiness?stage=stage1');
+    if (ticket !== arbitrationReadinessSeq || S.task?.task_id !== taskId) return;
+    const nodes = answer && typeof answer.ready === 'boolean' && Array.isArray(answer.missing)
+      ? arbitrationReadinessNodes(answer) : [];
+    line.replaceChildren(...nodes);
+    line.hidden = !nodes.length;
+  } catch (_) {
+    if (ticket === arbitrationReadinessSeq) line.hidden = true;
+  }
+}
+
 /* 团队流程暂停的原因之一：有人（尤其是负责人）的库文件被换成了另一间库，文件里的编号和
    登记的对不上。团队面板说出是谁；负责人看一眼清点结果、点确认，这间库就按它真实的编号
    重新登记，团队流程恢复。只有「换过文件」这一种走这个出口。 */
@@ -6399,6 +6459,9 @@ async function refreshTeam() {
   try {
     const data = await api(taskApi() + '/team-progress');
     if (ticket !== teamVersion || S.task?.task_id !== taskId) return;
+    /* 「够不够裁决的前提」那一行每次都重新问：暂停筛选、改角色这类变化不会改动
+       team-progress 的回答，不能等下面的签名变了才换。 */
+    refreshArbitrationReadiness(taskId, data);
     const roster = new Map((data.active_screeners || []).map(entry => [entry.user_id, entry]));
     let rolesUnavailable = ['unknown','unavailable'].includes(data.active_screeners_status);
     // Membership grants and the active-screening roster can omit the owner's saved role.
@@ -6435,6 +6498,7 @@ async function refreshTeam() {
     $('#teamInvite').hidden = true;
     $('#teamSettledRule').replaceChildren();
     $('#teamSettledRule').hidden = true;
+    refreshArbitrationReadiness(taskId);
     $('#teamList').replaceChildren();
     $('#teamMessage').textContent = error.message;
     renderOwnerRegistration(taskId, error);
@@ -9505,7 +9569,7 @@ $('#mergeServerLoad').addEventListener('click', async () => {
     S.mergeServerSource = true;
     renderMergeResult(d);
     const count = Object.keys(d.summary.participation || {}).length;
-    $('#mergeSaveStatus').textContent = T('已从服务器加载 {0} 位筛选员的决策。', count);
+    $('#mergeSaveStatus').textContent = T('已从服务器加载 {0} 位筛选员的决策。', count) + mergeAllLockedHint();
   } catch (err) {
     if (seq !== mergeLoadSeq || S.task?.task_id !== taskId) return;
     S.merge = null;
@@ -9552,10 +9616,14 @@ $('#mergeFiles').addEventListener('change', async e => {
   for (const f of files) { fd.append('files', f, f.name); wrap.append(el('div', { class: 'slot ok' }, el('b', { text: f.name.replace(/\.csv$/i, '') }), el('span', { class: 'st', text: T('✓ 已选择（{0} 字节）', f.size) }))); }
   setMergeBusy(true);
   try {
-    const d = await api('/api/merge/decisions', { method: 'POST', form: fd });
+    /* 选了任务时把任务和阶段一起带上：服务器据此在合并表里标出裁决已生效的行
+       （不带任务的老调用没有这个标记，页面就什么都不锁）。 */
+    const uploadQuery = new URLSearchParams({stage: S.mergeStage});
+    if (S.mergeTaskId) uploadQuery.set('task_id', S.mergeTaskId);
+    const d = await api('/api/merge/decisions' + (S.mergeTaskId ? '?' + uploadQuery : ''), { method: 'POST', form: fd });
     S.merge = d;
     renderMergeResult(d);
-    $('#mergeSaveStatus').textContent = T('已合并 {0} 份决策 CSV。', files.length);
+    $('#mergeSaveStatus').textContent = T('已合并 {0} 份决策 CSV。', files.length) + mergeAllLockedHint();
   } catch (err) {
     S.merge = null;
     S.mergeFiles = null;
@@ -9587,12 +9655,30 @@ function renderMergeResult(d) {
   $('#mergeCard').style.display = '';
 }
 const mergeReasonHint = '请先为所有「排除」裁决填写理由，再保存。';
+const mergeAllLockedHintText = '没有可保存的行：有冲突的文献都已有生效的裁决。';
 let mergeSavePending = false;
+/* 裁决已生效的行：服务器在合并表的行上标了 finalized（开关关着、老服务器不带这个键，
+   那就什么都不锁，和从前一样）。这些行的结论改不了，保存时也不带它们。 */
+const mergeRowFinalized = row => row?.finalized === true;
+/* 合并表里还能裁决的行：是冲突，而且裁决还没生效。 */
+const mergeOpenConflicts = () => (S.merge?.merged || [])
+  .filter(row => row.status === 'conflict' && !mergeRowFinalized(row));
+/* 有冲突的行全都已生效：保存按钮旁说一句没有可保存的行。表里没有已生效的行时照旧不说。 */
+const mergeAllLocked = () => (S.merge?.merged || []).some(mergeRowFinalized) && !mergeOpenConflicts().length;
+const mergeAllLockedHint = () => mergeAllLocked() ? ' ' + T(mergeAllLockedHintText) : '';
 function syncMergeSave() {
   const missingReason = Object.values(S.mergeChoices || {}).some(choice =>
     choice.decision === 'exclude' && !choice.rationale?.trim());
-  $('#mergeSave').disabled = mergeSavePending || missingReason;
+  const allLocked = mergeAllLocked();
+  $('#mergeSave').disabled = mergeSavePending || missingReason || allLocked;
   const status = $('#mergeSaveStatus');
+  if (allLocked) {
+    status.dataset.allLocked = '';
+    status.textContent = T(mergeAllLockedHintText);
+  } else if (Object.hasOwn(status.dataset, 'allLocked')) {
+    delete status.dataset.allLocked;
+    status.textContent = '';
+  }
   if (missingReason) {
     status.dataset.reasonRequired = '';
     status.textContent = T(mergeReasonHint);
@@ -9600,7 +9686,7 @@ function syncMergeSave() {
     delete status.dataset.reasonRequired;
     status.textContent = '';
   }
-  return !missingReason;
+  return !missingReason && !allLocked;
 }
 function renderConf() {
   const body = $('#confBody');
@@ -9625,7 +9711,20 @@ function renderConf() {
     else stCell.append(el('span', { class: 'chip', text: '单人已筛' }));
     tr.append(stCell);
     const arb = el('td');
-    if (r.status === 'conflict') {
+    if (mergeRowFinalized(r)) {
+      /* 裁决已生效：结论照生效的那一个显示，选择框和理由框置灰、不可再改，行上说一句为什么。 */
+      const value = String(r.finalized_decision || '');
+      const decision = el('select', {class:'input', 'aria-label':T('待仲裁'), disabled:''},
+        el('option', {value:'', text:T('待仲裁')}),
+        ...['include','exclude'].map(option => el('option', {value:option, text:T(DEC_LABEL[option])})));
+      if (value && !['include','exclude'].includes(value)) decision.append(el('option', {value, text:value}));
+      decision.value = value;
+      const note = T('这篇的裁决已生效，改不了；要改请走「更正已生效裁决」。');
+      arb.append(el('div', {class:'row', style:'margin:0', 'data-finalized':''}, decision,
+          el('input', {class:'input', disabled:'', placeholder:'—', 'aria-label':note})),
+        el('div', {class:'hint', style:'margin:0', 'data-finalized-note':'', text:note}));
+      tr.dataset.finalized = 'true';
+    } else if (r.status === 'conflict') {
       const selected = S.mergeChoices?.[r.zotero_key] || {};
       const decision = el('select', {class:'input', 'aria-label':T('待仲裁')},
         el('option', {value:'', text:T('待仲裁')}),
@@ -9669,6 +9768,20 @@ function mergeWorkflowHint(workflow) {
   if (reasons.length > changed) hints.push(RFServerMessage('team.arbitration_seal_pending', {n: reasons.length - changed}));
   return hints.filter(Boolean).map(hint => ' ' + hint).join('');
 }
+/* 保存还是被拒了，原因是「已生效不能改判」（409）：服务器在 params.zotero_keys 里说是哪几篇，
+   那句话后面把它们列出来——合并表里找得到的写「键（标题）」，找不到的写键。
+   别的拒绝照旧只显示服务器那句话。 */
+function mergeSaveRefusal(error, merged) {
+  const keys = error?.status === 409 && error?.errorCode === 'arbitration_item_finalized'
+    && Array.isArray(error.params?.zotero_keys) ? error.params.zotero_keys.map(String).filter(Boolean) : [];
+  if (!keys.length) return error.message;
+  const rows = merged?.merged || [];
+  const named = key => {
+    const row = rows.find(item => item.zotero_key === key);
+    return row?.title ? key + '（' + row.title + '）' : key;
+  };
+  return error.message + ' ' + T('已生效、改不了的是：{0}', keys.map(named).join('、'));
+}
 $('#mergeStage').addEventListener('change', () => {
   S.merge = null;
   S.mergeFiles = null;
@@ -9698,8 +9811,10 @@ $('#mergeSave').addEventListener('click', async () => {
   mergeSavePending = true;
   syncMergeSave();
   try {
-    const resolutions = Object.entries(S.mergeChoices || {}).map(
-      ([zotero_key, value]) => ({zotero_key, ...value}));
+    const resolutions = Object.entries(S.mergeChoices || {})
+      /* 裁决已生效的行不带去保存（它们在表里本来就改不了）。 */
+      .filter(([zotero_key]) => !(saveMerge.merged || []).some(row => row.zotero_key === zotero_key && mergeRowFinalized(row)))
+      .map(([zotero_key, value]) => ({zotero_key, ...value}));
     let saved;
     if (S.mergeServerSource) {
       /* R1：服务器来源保存不重传文件，后端按 stage 现取合并表。
@@ -9729,7 +9844,9 @@ $('#mergeSave').addEventListener('click', async () => {
     $('#mergeSaveStatus').textContent = T('仲裁记录 #{0} 已保存；{1} 条仍待仲裁。个人原始决策未改动。', saved.id, remaining)
       + mergeWorkflowHint(saved.workflow);
   } catch (error) {
-    if (S.task?.task_id === saveTask && S.merge === saveMerge) $('#mergeSaveStatus').textContent = error.message;
+    if (S.task?.task_id === saveTask && S.merge === saveMerge) {
+      $('#mergeSaveStatus').textContent = mergeSaveRefusal(error, saveMerge);
+    }
   } finally {
     mergeSavePending = false;
     syncMergeSave();
