@@ -463,16 +463,86 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     const quick = await makeTask(user.token, 'import-quick'), noList = await makeTask(user.token, 'import-no-list');
     const first = await startImport(user.token, quick, 'quick.ris', risOf('quick', TINY));
     const second = await startImport(user.token, noList, 'nolist.ris', risOf('nolist', TINY));
+    const importsBegan = Date.now();
     for (const [taskId, jobId] of [[quick, first], [noList, second]]) {
       await waitForServer(async () => (await job(taskId, jobId, user.token)).status === 'done', 'the small import is done', 120000);
     }
+    const smallImportsMs = Date.now() - importsBegan;
     /* 读得慢：请求先被扣住，服务器一个字都还没回 */
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const held = [];
     const hold = async route => { held.push(route.request().url()); await gate; await route.continue(); };
     await tab.route(LIST_REQUESTS, hold);
-    await waitLine(tab, quick, /导入完成/, 'the line of the finished small import', 60000);
+    /* What the page's own asking did while the line was waited for. When nothing is running the
+       page asks about every thirty seconds, so one answer that fails or comes late used to show
+       only as a timeout. Every answer is written down with what it carried; the same question is
+       asked from outside the browser every two seconds (when the server itself is slow both are
+       slow; when only the page's request is slow, the browser kept it waiting); and the page's
+       requests that took long are written down too. The line must follow the last answer that
+       carries both finished imports (the page drops an answer when a newer question was asked
+       before it came). */
+    const lineWaitBegan = Date.now();
+    const sent = [], polls = [], outside = [], slowPage = [], inflight = new Map();
+    let probing = true;
+    const probeLoop = (async () => {
+      while (probing) {
+        const began = Date.now();
+        try {
+          const response = await fetch(`${SERVER}/api/import-jobs?since=${encodeURIComponent(new Date().toISOString())}`,
+            { headers: { Authorization: 'Bearer ' + user.token } });
+          await response.text();
+          outside.push({ at: began - lineWaitBegan, ms: Date.now() - began, status: response.status });
+        } catch (error) { outside.push({ at: began - lineWaitBegan, failed: String(error.message).slice(0, 60) }); }
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    })();
+    const pagePath = url => url.replace(SERVER, '').split('?')[0].slice(0, 90);
+    const onPageRequest = request => { inflight.set(request, Date.now()); };
+    const onPageDone = request => {
+      const beganAt = inflight.get(request);
+      if (beganAt === undefined) return;
+      inflight.delete(request);
+      const tookMs = Date.now() - beganAt;
+      if (tookMs >= 3000) slowPage.push({ path: pagePath(request.url()), at: beganAt - lineWaitBegan, tookMs });
+    };
+    const onNoticeRequest = request => { if (/\/api\/import-jobs\?/.test(request.url())) sent.push(Date.now()); };
+    const onNoticeResponse = async response => {
+      if (!/\/api\/import-jobs\?/.test(response.url())) return;
+      const now = Date.now(), sentAt = sent.length ? sent.shift() : lineWaitBegan;
+      let jobs = null;
+      try { jobs = (await response.json()).jobs || []; } catch (_) { /* an answer of another kind */ }
+      polls.push({ sentAfterMs: sentAt - lineWaitBegan, answeredAfterMs: now - lineWaitBegan, status: response.status(),
+        unfinished: jobs ? jobs.filter(job => ['queued', 'running'].includes(job.status)).length : null,
+        small: jobs ? [first, second].map(id => jobs.find(job => job.job_id === id)?.status || null) : null });
+    };
+    const onNoticeFailed = request => {
+      if (!/\/api\/import-jobs\?/.test(request.url())) return;
+      const now = Date.now(), sentAt = sent.length ? sent.shift() : lineWaitBegan;
+      polls.push({ sentAfterMs: sentAt - lineWaitBegan, failedAfterMs: now - lineWaitBegan, failure: request.failure()?.errorText });
+    };
+    tab.on('request', onPageRequest); tab.on('requestfinished', onPageDone); tab.on('requestfailed', onPageDone);
+    tab.on('request', onNoticeRequest); tab.on('response', onNoticeResponse); tab.on('requestfailed', onNoticeFailed);
+    let lineAfterMs = null, late = null;
+    try {
+      await waitLine(tab, quick, /导入完成/, 'the line of the finished small import', 120000);
+      lineAfterMs = Date.now() - lineWaitBegan;
+    } catch (error) { late = error; }
+    probing = false;
+    tab.off('request', onPageRequest); tab.off('requestfinished', onPageDone); tab.off('requestfailed', onPageDone);
+    tab.off('request', onNoticeRequest); tab.off('response', onNoticeResponse); tab.off('requestfailed', onNoticeFailed);
+    const answered = outside.filter(probe => typeof probe.ms === 'number');
+    note('how the line of the finished small import came', { smallImportsMs, lineAfterMs, polls,
+      outside: { asked: outside.length, slowestMs: Math.max(0, ...answered.map(probe => probe.ms)),
+        slow: outside.filter(probe => (probe.ms || 0) >= 2000 || probe.failed).slice(0, 12) },
+      slowPage, stillOpen: [...inflight.keys()].map(request => pagePath(request.url())) });
+    if (late) throw late;
+    const carrying = polls.filter(poll => poll.status === 200 && poll.small?.every(status => status === 'done')
+      && poll.answeredAfterMs <= lineAfterMs);
+    const carried = carrying[carrying.length - 1];
+    assert.ok(carried, 'an answer of the page carried both finished imports: ' + JSON.stringify(polls));
+    assert.ok(lineAfterMs - carried.answeredAfterMs <= 5000,
+      'the line follows the last answer that carries the finished imports: ' + JSON.stringify({ lineAfterMs, carried }));
     await tab.locator(`#importNotices button[data-task="${quick}"]`).click();
     const started = Date.now();
     await waitFor(tab, () => window.__toasts.some(text => text.includes('上次导入已完成')),
