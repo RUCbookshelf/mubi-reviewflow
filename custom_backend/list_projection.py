@@ -522,7 +522,7 @@ def _page(found: _Projection, query: dict, scope_identity, policy_version: int) 
             raise ValueError('Invalid filter value.')
     text = normalized(query['text'])
     ranked_keys = list(query['ranked_keys'] or ())
-    tags = query.get('tags')
+    tags = query.get('tag_conditions')
     keep_by_tags = None
     if tags:
         # 带了标签条件：按记住的那份里的标记判行（定义或标记给不出来时，这一条
@@ -593,11 +593,11 @@ def _finish(page: dict, order: str, query: dict, rows) -> dict:
 
 
 def _query(source_id, order, positive, negative, filters, page_size, cursor, anchor_key,
-           facet_query, worklist, text, ranked_keys, tags=None) -> dict:
+           facet_query, worklist, text, ranked_keys, tags=None, tag_conditions=None) -> dict:
     return {'source_id': source_id, 'order': order, 'positive': positive, 'negative': negative,
             'filters': filters, 'page_size': page_size, 'cursor': cursor, 'anchor_key': anchor_key,
             'facet_query': facet_query, 'worklist': worklist, 'text': text, 'ranked_keys': ranked_keys,
-            'tags': tags}
+            'tags': tags, 'tag_conditions': tag_conditions}
 
 
 def _identity(ctx, user: dict, stage: str, query: dict) -> tuple:
@@ -666,11 +666,13 @@ def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         try:
             if query.get('tags'):
                 # 带了标签条件：先对着定义核对编号（不认识的、停用的、开关关着、
-                # 没建组、或标签这一段读不出来 → 结构化的 400）；这一份里的标记
-                # 稍后在 _page 里判行。没带条件时一个字节都不多动。
+                # 没建组、或标签这一段读不出来 → 结构化的 400）；核对好的条件放
+                # 进 tag_conditions（_page 用它判行、进游标签签名），tags 留着
+                # 原样——这页不在这里出（比如份没记着）时，_built_page 还要
+                # 按它自己的那份定义重新核对。没带条件时一个字节都不多动。
                 from custom_backend import article_tags_api
                 tag_state, _marks, _facets, definitions, _degraded = _tag_parts(ctx)
-                query['tags'] = article_tags_api.validate_tag_conditions(
+                query['tag_conditions'] = article_tags_api.validate_tag_conditions(
                     query['tags'], definitions)
                 stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'],
                                  query['order'], lambda: tag_state)
@@ -724,10 +726,10 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                     _tag_parts(ctx, actor))
                 if query['tags']:
                     # 带了标签条件：先对着定义核对编号（不认识的、停用的、开关关着、
-                    # 没建组、或标签这一段读不出来 → 结构化的 400）；这一份里的标记
-                    # 稍后在 _page 里判行。
+                    # 没建组、或标签这一段读不出来 → 结构化的 400）；核对好的条件
+                    # 放进 tag_conditions，这一份里的标记稍后在 _page 里判行。
                     from custom_backend import article_tags_api
-                    query['tags'] = article_tags_api.validate_tag_conditions(
+                    query['tag_conditions'] = article_tags_api.validate_tag_conditions(
                         query['tags'], definitions)
                 stamps = _stamps(runtime, ctx, task_id, user, stage, source_id, order,
                                  lambda: tag_state)
@@ -867,7 +869,7 @@ def filter_work_queue(runtime, task_id: str, user: dict, stage: str, **kwargs) -
     query = _query(kwargs['source_id'], kwargs['order'], kwargs['positive'], kwargs['negative'],
                    kwargs['filters'], kwargs['page_size'], kwargs['cursor'], kwargs['anchor_key'],
                    kwargs['facet_query'], kwargs['worklist'], kwargs['text'], kwargs['ranked_keys'],
-                   kwargs.get('tags'))
+                   kwargs.get('tags'), kwargs.get('tag_conditions'))
     try:
         page = _personal_page(runtime, task_id, user, stage, query)
         return page if page is not None else _built_page(runtime, task_id, user, stage, query)

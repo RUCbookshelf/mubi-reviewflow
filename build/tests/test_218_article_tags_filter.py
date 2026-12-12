@@ -574,11 +574,12 @@ class ArticleTagFilterTests(unittest.TestCase):
                 for item in plain["items"]:
                     self.assertNotIn("tags", item)
                 self.assertNotIn("tag_facets", plain)
-            # 别的地方出错照旧报：文献表读不出来时不是 200（开关当场切到从头算，
-            # 避开记住的那份照常回答）。
+            # 别的地方出错照旧报：决定表读不出来时不是 200（开关当场切到从头算，
+            # 避开标签这一段的宽容；错误发生在标签段之前）。
             with mock.patch.object(runtime_switches, "LIST_PROJECTION_REMEMBERED", False):
                 with closing(sqlite3.connect(self.library(task_id, self.owner))) as conn, conn:
-                    conn.execute("DROP TABLE articles")
+                    conn.execute("DROP TABLE decisions")
+                    conn.execute("CREATE TABLE decisions (zotero_key TEXT)")
                 self.filter_page(self.owner, task_id, expect=503)
 
     # =====================================================================
