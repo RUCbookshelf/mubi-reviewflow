@@ -4436,14 +4436,14 @@ def _execute_restore(conn, plan_data, actor_id: str) -> dict:
 
 
 def _split_payload(conn, occurrence: dict) -> dict:
-    row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?',
-                       (occurrence['record_id'],)).fetchone()
-    if row is None:
-        raise CommandError(409, 'dependencies_changed',
-                           {'occurrence_id': occurrence['occurrence_id']})
     try:
-        return json.loads(row[0])
+        return store.working_copy(conn, occurrence['record_id'])
+    except KeyError as exc:
+        # 记录已经不在（并发改动）→ 与旧实现同样按依赖变更处理。
+        raise CommandError(409, 'dependencies_changed',
+                           {'occurrence_id': occurrence['occurrence_id']}) from exc
     except (TypeError, ValueError) as exc:
+        # 列是空串又没有文献行（CopiesNotStored）或列里存的内容解不开 → 同上。
         raise CommandError(409, 'dependencies_changed',
                            {'occurrence_id': occurrence['occurrence_id']}) from exc
 

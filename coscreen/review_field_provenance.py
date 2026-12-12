@@ -110,12 +110,18 @@ def field_value(article, field: str):
 
 
 def record_values(record: dict) -> dict:
-    """来源行 ``article_json`` 的八列原值（键缺失按空）。"""
+    """来源行 ``article_json`` 的八列原值（键缺失按空）。
+
+    这里的 ``article_json`` 文本由投影负责备好（``build_projection`` 把空串
+    的列换成按文献行现建的文本），所以空串或解不开的文本一律报错，不悄悄
+    当成「八个字段都是空」。
+    """
     import json
-    try:
-        payload = json.loads(record.get('article_json') or '{}')
-    except (TypeError, ValueError):
-        payload = {}
+    text = record.get('article_json')
+    if not text:
+        raise ValueError('Source record %r carries no stored article_json '
+                         'payload.' % (record.get('id'),))
+    payload = json.loads(text)
     if not isinstance(payload, dict):
         payload = {}
     return {field: payload.get(field) for field in FIELDS}
@@ -288,10 +294,32 @@ _PROJECTION_OCCURRENCES_SQL = (
     'SELECT occurrence_id,disposition,record_id FROM workflow_import_occurrences')
 
 
+#: 现建空串副本时一批取的记录编号数（入口一条语句取一批）。
+_COPY_FILL_BATCH = 1000
+
+
+def _fill_blank_payloads(conn: sqlite3.Connection, records: dict) -> None:
+    """把投影里空串的 ``article_json`` 换成入口按文献行现建的文本。
+
+    已激活的记录在两列清空以后（压缩过、或新导入按新写法落盘）列里不再存
+    内容；投影照旧存文本，下游的读法不变。列里有内容的原样保留，一个字节
+    不动；列是空串又没有文献行的记录让入口报 ``CopiesNotStored``，不悄悄
+    当成空内容。投影是每条命令现装配的只读快照，不跨命令留存，文献行改了
+    下一条命令自然取到新值。
+    """
+    blank = [record_id for record_id, row in records.items()
+             if not row['article_json']]
+    for start in range(0, len(blank), _COPY_FILL_BATCH):
+        chunk = blank[start:start + _COPY_FILL_BATCH]
+        for record_id, copies in store.record_copies(conn, chunk).items():
+            records[record_id]['article_json'] = store.dumps(copies['article_json'])
+
+
 def build_projection(conn: sqlite3.Connection) -> Projection:
     """装配一次投影：来源记录 / 重复指向 / occurrence / 文章各读一条 SELECT。"""
     records = {row[0]: _as_dict(row, _RECORD_COLUMNS)
                for row in conn.execute(_PROJECTION_RECORDS_SQL)}
+    _fill_blank_payloads(conn, records)
     dups = {row[0]: row[1] for row in conn.execute(_PROJECTION_DUPS_SQL)}
     articles = {row[0]: _as_dict(row, _ARTICLE_ROW_COLUMNS)
                 for row in conn.execute(_PROJECTION_ARTICLES_SQL)}
