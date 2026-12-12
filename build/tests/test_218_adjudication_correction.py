@@ -346,7 +346,12 @@ class CorrectionInventoryBase(unittest.TestCase):
     # ------------------------------------------------------------------
     @classmethod
     def _seed_downstream(cls, task, key):
-        """Rows for every downstream category across several libraries."""
+        """Rows for every downstream category across several libraries.
+
+        The study of each row carries the article key: effects are unique per
+        study, comparison, outcome and time point inside one library, and two
+        tests seed the same libraries for two different articles.
+        """
         stamp = "2026-12-01T00:00:00.000Z"
         plans = {
             "corarbza": [
@@ -363,23 +368,23 @@ class CorrectionInventoryBase(unittest.TestCase):
                                 " VALUES (?, 2, 'h2', 'amber', '', ?)",
                                 (key, stamp)),),
                 ("review_reports", ("INSERT INTO review_reports (zotero_key,"
-                                    " study_id) VALUES (?, 'S1')", (key,)),),
+                                    " study_id) VALUES (?, ?)", (key, key)),),
                 ("review_effects", ("INSERT INTO review_effects (study_id,"
                                     " comparison, outcome, timepoint,"
                                     " measure, estimate, se, source_key,"
                                     " input_json, entry_method, selected,"
                                     " source_locator)"
-                                    " VALUES ('S1', 'C', 'O', 'T', 'MD',"
+                                    " VALUES (?, 'C', 'O', 'T', 'MD',"
                                     " 1.0, 0.5, ?, '{}', 'manual', 1, '')",
-                                    (key,)),),
+                                    (key, key)),),
                 ("review_effects", ("INSERT INTO review_effects (study_id,"
                                     " comparison, outcome, timepoint,"
                                     " measure, estimate, se, source_key,"
                                     " input_json, entry_method, selected,"
                                     " source_locator)"
-                                    " VALUES ('S1', 'C2', 'O2', 'T', 'SMD',"
+                                    " VALUES (?, 'C2', 'O2', 'T', 'SMD',"
                                     " 2.0, 0.5, ?, '{}', 'manual', 1, '')",
-                                    (key,)),),
+                                    (key, key)),),
             ],
             "corarbzb": [
                 ("coding_values", ("INSERT INTO coding_values"
@@ -399,9 +404,9 @@ class CorrectionInventoryBase(unittest.TestCase):
                                 " reviewer, domains_json, overall,"
                                 " overall_rationale, source_key,"
                                 " source_locator, updated_at)"
-                                " VALUES ('S1', 'C', 'O', 'T', 'RoB2', 'r',"
+                                " VALUES (?, 'C', 'O', 'T', 'RoB2', 'r',"
                                 " '[]', 'low', '', ?, '', ?)",
-                                (key, stamp)),),
+                                (key, key, stamp)),),
             ],
             "corowner": [
                 ("appraisal_records", ("INSERT INTO appraisal_records"
@@ -516,6 +521,12 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
         self.assertEqual(body["adjudication"]["arbitrator_user_id"],
                          self.users["corarbza"]["user_id"])
         self.assertEqual(body["adjudication"]["arbitrator"], za)
+        # Put zb's role back: a coder has to screen, and the stage-two arbitration of the
+        # later tests is only ready once every coder has voted.
+        self.collab.set_business_role(
+            self.task["collab_path"], actor_user_id=owner_uid,
+            user_id=self.users["corarbzb"]["user_id"],
+            business_role="reconciler", task_id=task_id)
 
     # ------------------------------------------------------------------
     def test_01_stage1_counts_match_the_real_libraries(self):
