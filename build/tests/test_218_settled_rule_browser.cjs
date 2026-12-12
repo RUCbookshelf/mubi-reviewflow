@@ -151,6 +151,11 @@ async function openTask(token, taskId) {
   const progress = await must(`/api/tasks/${taskId}/team-progress`, { token });
   assert.ok(progress && typeof progress === 'object', 'the team data of the task can be read');
 }
+/* The rule as the pages read it: it travels with the team panel data. */
+async function settledRule(token, taskId) {
+  const progress = await must(`/api/tasks/${taskId}/team-progress`, { token });
+  return progress.settled_rule.settled_rule;
+}
 async function setBusinessRole(token, taskId, userId, role) {
   await must(`/api/tasks/${taskId}/collaboration/business-role/${userId}`,
     { method: 'PUT', token, body: { business_role: role } });
@@ -360,8 +365,7 @@ async function confirmChange(page) {
     assert.deepEqual(items.map(item => item.key), keys);
     assert.ok(items.every(item => item.completed && item.reason === 'stage_completed_read_only'),
       JSON.stringify(items));
-    const view = await must(`/api/tasks/${taskId}/collaboration/settled-rule`, { token: member.token });
-    assert.equal(view.settled_rule, VALUES[1]);
+    assert.equal(await settledRule(member.token, taskId), VALUES[1]);
   });
 
   /* ---------- owner: the row, the question, cancelling ---------- */
@@ -497,10 +501,8 @@ async function confirmChange(page) {
   await check('no page throws, and the server has the rule the pages show', async () => {
     assert.deepEqual(ownerPage.pageErrors, []);
     assert.deepEqual(memberPage.pageErrors, []);
-    const view = await must(`/api/tasks/${taskId}/collaboration/settled-rule`, { token: owner.token });
-    assert.equal(view.settled_rule, VALUES[1]);
-    const progress = await must(`/api/tasks/${taskId}/team-progress`, { token: member.token });
-    assert.equal(progress.settled_rule.settled_rule, VALUES[1]);
+    assert.equal(await settledRule(owner.token, taskId), VALUES[1]);
+    assert.equal(await settledRule(member.token, taskId), VALUES[1]);
   });
 
   if (memberPage) await memberPage.context().close();
