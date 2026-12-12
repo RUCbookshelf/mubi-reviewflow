@@ -104,7 +104,10 @@ async function signIn(browser, username) {
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   await page.goto(SERVER + '/#workspace/home');
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
-  await waitFor(page, 'the task list is loaded', () => Array.isArray(S.tasks) && S.tasks.length > 0);
+  /* The question is asked inside the page: a function read in the script's own world never
+     sees the page's state, and a wait that cannot be read is a wait that never ends. */
+  await waitFor(page, 'the task list is loaded',
+    () => page.evaluate(() => Array.isArray(S.tasks) && S.tasks.length > 0));
   await page.waitForTimeout(500);
   return { context, page, token };
 }
