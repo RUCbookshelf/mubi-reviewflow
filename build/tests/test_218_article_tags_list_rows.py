@@ -360,9 +360,26 @@ class ArticleTagListRowsTests(unittest.TestCase):
     # =====================================================================
     # 一页读几次
     # =====================================================================
+    def unique_ris(self, count: int) -> bytes:
+        """计数测试用：120 个互不相同的标题（重复标题会被当成题录重复候选扣下）。"""
+        lines = []
+        for index in range(1, count + 1):
+            lines += ["TY  - JOUR", f"ID  - SR{index:03d}",
+                      f"TI  - Count test article {index:03d} on a synthetic topic",
+                      "AU  - Author, Counted", "PY  - 2024", "JO  - J", "ER  - ", ""]
+        return ("\n".join(lines)).encode("utf-8")
+
     def test_marks_are_read_once_per_page_not_per_row(self):
         with self._mode("desktop"):
-            task_id = self.new_task("queries", records=120)
+            name = f"list-rows-count-{uuid.uuid4().hex[:6]}"
+            response = self.call(self.owner, "POST", "/api/tasks",
+                                 json_body={"name": name, "description": "list rows"})
+            self.assertEqual(response.status_code, 201, response.text)
+            task_id = response.json()["task_id"]
+            imported = self.call(self.owner, "POST", f"/api/tasks/{task_id}/import",
+                                 files={"file": (name + ".ris", self.unique_ris(120),
+                                                 "text/plain")})
+            self.assertEqual(imported.status_code, 200, imported.text)
             design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT"])
             # 大批导入是后台完成的：等文献进了任务再打标记（轮询，最多 60 秒）。
             deadline = time.monotonic() + 60
