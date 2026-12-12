@@ -246,11 +246,11 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_flow_receipts.py", 736),
     ("coscreen/team_flow_receipts.py", 911),
     # coscreen/team_terminal_facts.py（同上）
-    ("coscreen/team_terminal_facts.py", 1150),
-    ("coscreen/team_terminal_facts.py", 1158),
-    ("coscreen/team_terminal_facts.py", 1172),
-    ("coscreen/team_terminal_facts.py", 1179),
-    ("coscreen/team_terminal_facts.py", 1408),
+    ("coscreen/team_terminal_facts.py", 1151),
+    ("coscreen/team_terminal_facts.py", 1159),
+    ("coscreen/team_terminal_facts.py", 1173),
+    ("coscreen/team_terminal_facts.py", 1180),
+    ("coscreen/team_terminal_facts.py", 1409),
     # coscreen/team_vote_ledger.py（固定 _STAGE_TABLES 映射 + _ALL_OBJECTS 占位符）
     ("coscreen/team_vote_ledger.py", 214),
     ("coscreen/team_vote_ledger.py", 230),

@@ -44,6 +44,7 @@ __all__ = [
     "append_seal_on",
     "supersede_seal_on",
     "void_seal_on",
+    "correct_seal_on",
     "read_seal_on",
     "read_seals_on",
     "list_seals_on",
@@ -1634,6 +1635,110 @@ def supersede_seal_on(conn: sqlite3.Connection, seal_id: str, payload: Any, *,
         raise TerminalFactsUnavailable(
             "unreadable",
             "terminal facts supersede read-back does not match the written seal")
+    return old
+
+
+def correct_seal_on(conn: sqlite3.Connection, seal_id: str, payload: Any, *,
+                    origin: Literal["actor", "collab"]) -> dict[str, Any]:
+    """Replace the record stored under ``seal_id`` by a corrected adjudication.
+
+    This is how a correction of an adjudication that is already in effect
+    takes effect: the adjudicated record stored under ``seal_id`` gives way to
+    the new adjudicated record written for the same reference and stage, the
+    same way ``supersede_seal_on`` and ``void_seal_on`` take a record out.
+    The old record is returned in full; nothing here remembers it, the caller
+    keeps it as evidence.
+
+    - ``seal_id`` must name the stored ``adjudicated`` record for its reference
+      and stage;
+    - the new payload must be a valid ``adjudicated`` record for ``origin`` and
+      name the same reference and stage as the old record, with a different
+      ``final_decision``;
+    - the append-only triggers are left as they are and still refuse plain UPDATE
+      and DELETE.  SQLite's REPLACE takes out the row that owns the unique key
+      without running the delete trigger; a connection with recursive triggers
+      turned on runs it, the statement is aborted and ``TerminalFactsConflict``
+      is raised, leaving the table as it was.
+    """
+    _require_on_conn(conn, api="correct_seal_on")
+    _require_prepared(conn)
+    if origin not in (ORIGIN_ACTOR, ORIGIN_COLLAB):
+        raise TerminalFactsPayloadInvalid(
+            "origin must be 'actor' or 'collab'")
+    normalized = _validate_payload(payload)
+    _enforce_origin(origin, normalized)
+    if normalized["kind"] != "adjudicated":
+        raise TerminalFactsPayloadInvalid(
+            "a correction must be an adjudicated record")
+    seal_id = _hash(seal_id, "seal_id")
+
+    old_row = _select_by_seal_id(conn, seal_id)
+    if old_row is None:
+        raise TerminalFactsPayloadInvalid(
+            f"no terminal seal is stored under seal_id {seal_id}")
+    old = _record_from_row(old_row)
+    if old["payload"]["kind"] != "adjudicated":
+        raise TerminalFactsPayloadInvalid(
+            "only an adjudicated record can be corrected")
+
+    task_instance_id = normalized["task"]["task_instance_id"]
+    stage = normalized["stage"]
+    item_key = normalized["item_key"]
+    old_payload = old["payload"]
+    if (task_instance_id, stage, item_key) != (
+            old_payload["task"]["task_instance_id"],
+            old_payload["stage"], old_payload["item_key"]):
+        raise TerminalFactsPayloadInvalid(
+            "the new record must be for the same reference and stage")
+    if normalized["final_decision"] == old_payload["final_decision"]:
+        raise TerminalFactsPayloadInvalid(
+            "a correction must change the decision")
+    content_sha256 = _content_sha256(normalized)
+    new_seal_id = _seal_id(task_instance_id, stage, item_key, content_sha256)
+    key = (task_instance_id, stage, item_key)
+    if _select_by_seal_id(conn, new_seal_id) is not None:
+        raise TerminalFactsUnavailable(
+            "corrupt", "seal_id is already stored under a different semantic key")
+    key_row = _select_by_key(conn, key)
+    if key_row is None or key_row["seal_id"] != seal_id:
+        raise TerminalFactsPayloadInvalid(
+            "seal_id is not the record stored for this reference and stage")
+
+    payload_json = canonical_json(normalized)
+    payload_sha256 = _sha256_text(payload_json)
+    try:
+        _execute_write(
+            conn,
+            "INSERT OR REPLACE INTO main." + TABLE + " ("
+            "seal_id,task_instance_id,stage,item_key,kind,final_decision,"
+            "content_sha256,payload_sha256,sealed_at,archived_at,origin,payload_json"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_seal_id, task_instance_id, stage, item_key, normalized["kind"],
+             normalized["final_decision"], content_sha256, payload_sha256,
+             normalized["sealed_at"], None, origin, payload_json),
+            api="terminal facts correct",
+        )
+    except sqlite3.IntegrityError as exc:
+        raise TerminalFactsConflict(
+            "the stored terminal seal could not be replaced on this connection") from exc
+
+    if _select_by_seal_id(conn, seal_id) is not None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts correction left the corrected record in place")
+    stored_row = _select_by_key(conn, key)
+    if stored_row is None:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts correction did not persist a readable row")
+    stored = _record_from_row(stored_row)
+    expected = _build_record(
+        normalized, seal_id=new_seal_id, content_sha256=content_sha256,
+        payload_sha256=payload_sha256, origin=origin, archived_at=None)
+    if stored != expected:
+        raise TerminalFactsUnavailable(
+            "unreadable",
+            "terminal facts correction read-back does not match the written seal")
     return old
 
 

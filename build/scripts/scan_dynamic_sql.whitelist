@@ -86,11 +86,11 @@ coscreen/team_flow_receipts.py:728#PRAGMA index_info 的索引名取自 index_li
 coscreen/team_flow_receipts.py:736#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
 coscreen/team_flow_receipts.py:911#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
 # ---- coscreen/team_terminal_facts.py：同上（TABLE/META_TABLE + 索引元数据）----
-coscreen/team_terminal_facts.py:1150#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
-coscreen/team_terminal_facts.py:1158#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
-coscreen/team_terminal_facts.py:1172#PRAGMA index_info 的索引名取自 index_list 元数据，且该集合已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
-coscreen/team_terminal_facts.py:1179#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
-coscreen/team_terminal_facts.py:1408#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
+coscreen/team_terminal_facts.py:1151#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
+coscreen/team_terminal_facts.py:1159#PRAGMA 表名 TABLE 为模块字面量常量；SQLite 标识符不能绑定，非外部输入
+coscreen/team_terminal_facts.py:1173#PRAGMA index_info 的索引名取自 index_list 元数据，且该集合已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
+coscreen/team_terminal_facts.py:1180#PRAGMA index_info 的索引名同上，已先与模块固定 _EXPECTED_SEAL_AUTOINDEXES 全等校验（sqlite 自动索引名，内部元数据）
+coscreen/team_terminal_facts.py:1409#META_TABLE 为模块字面量常量，拼入为固定标识符；schema_version 值参数绑定
 # ---- coscreen/team_vote_ledger.py：固定 _STAGE_TABLES 映射 + IN 占位符 ----
 coscreen/team_vote_ledger.py:214#PRAGMA 表名取自模块固定 _STAGE_TABLES 映射（decisions/stage2_decisions 两个字面量），非外部输入
 coscreen/team_vote_ledger.py:230#IN(?) 占位符个数由固定 _ALL_OBJECTS 名称元组决定；拼入内容仅为 '?'，名称经参数绑定
