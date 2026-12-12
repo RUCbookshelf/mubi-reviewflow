@@ -105,13 +105,21 @@
       if (state === s && done) await done(s, result);
     } catch (error) {
       if (state === s) {
-        const messages = [window.RFServerMessage?.(error.messageKey, error.params) || error.message];
-        const guidance = error.params?.guidance;
-        if (error.messageKey?.startsWith('search_quality.') && typeof guidance === 'string') {
-          const localized = window.RFServerMessage('search_quality.guidance.' + guidance);
-          if (localized) messages.push(localized);
+        /* A 409 no_final_strategies means a final strategy disappeared under
+           us: re-read the listing so the appendix buttons and the finals view
+           follow the server again. The notice below is kept. */
+        if (error.status === 409 && error.messageKey === 'search_strategy.no_final_strategies') {
+          try { await load(s); if (state === s) show(s.tab); } catch (_) { /* keep the notice below. */ }
         }
-        notice.textContent = messages.join(' ');
+        if (state === s) {
+          const messages = [window.RFServerMessage?.(error.messageKey, error.params) || error.message];
+          const guidance = error.params?.guidance;
+          if (error.messageKey?.startsWith('search_quality.') && typeof guidance === 'string') {
+            const localized = window.RFServerMessage('search_quality.guidance.' + guidance);
+            if (localized) messages.push(localized);
+          }
+          notice.textContent = messages.join(' ');
+        }
       }
     } finally {
       if (state === s) {
