@@ -48,7 +48,8 @@ def _offset(cursor, signature, total):
 
 def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
                         negative=None, filters=None, page_size=60,
-                        cursor=None, anchor_key=None, facet_query=None, text='', ranked_keys=()):
+                        cursor=None, anchor_key=None, facet_query=None, text='', ranked_keys=(),
+                        tag_conditions=None, tag_marks=None):
     if not isinstance(page_size, int) or isinstance(page_size, bool) or not 1 <= page_size <= 100:
         raise ValueError('page_size must be between 1 and 100')
     if cursor and anchor_key:
@@ -71,13 +72,24 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
     if len(set(keys)) != len(keys):
         raise ValueError('Projection contains duplicate keys.')
     text = normalized(text)
-    matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters, text=text)]
+    keep_by_tags = None
+    if tag_conditions:
+        # 标签条件和别的筛选条件并列再取「且」；不带的请求一根手指都不多动。
+        from custom_backend.article_tags_api import tag_filter_matches
+        keep_by_tags = tag_filter_matches(tag_conditions, tag_marks)
+    matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters, text=text)
+               and (keep_by_tags is None or keep_by_tags(row['key']))]
     if ranked_keys:
         ranks = {key: rank for rank, key in enumerate(ranked_keys)}
         matched.sort(key=lambda row: ranks.get(row['key'], len(ranked_keys)))
-    signature = hashlib.sha256(_canonical({'scope': scope_identity, 'policy': policy_version,
+    signature_source = {'scope': scope_identity, 'policy': policy_version,
         'positive': positive, 'negative': negative, 'filters': filters, 'page_size': page_size,
-        'text': text, 'ranked_keys': ranked_keys, 'rows': rows}).encode()).hexdigest()
+        'text': text, 'ranked_keys': ranked_keys, 'rows': rows}
+    if tag_conditions:
+        # 游标签的签名里带上标签条件：翻页时换了条件签名就对不上，照旧 409。
+        # 不带的请求签名和改动前一字不差（旧游标签照通用）。
+        signature_source['tags'] = tag_conditions
+    signature = hashlib.sha256(_canonical(signature_source).encode()).hexdigest()
     offset = _offset(cursor, signature, len(matched)) if cursor else 0
     anchor_state = None
     if anchor_key is not None:

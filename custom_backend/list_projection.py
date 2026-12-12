@@ -49,6 +49,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -67,6 +68,15 @@ from custom_backend.screening_filter_logic import (
     FILTER_FIELDS, _contains, facet_value, normalized, validate_terms)
 from custom_backend.screening_pagination import (
     ExpiredCursor, _FACET_LIMIT, _OUTPUT_FIELDS, _canonical)
+
+logger = logging.getLogger(__name__)
+
+
+def _tags_section_unreadable(exc: Exception) -> None:
+    """标签这一段读不出来：记进日志，列表照常回答（行上没有标签、分面里没有
+    标签计数那一块，和没建过标签组时一样）。别的地方出错照旧报。"""
+    logger.warning("article tag section unreadable; serving the list without tags: %r",
+                   exc)
 
 #: 最多记住几份列表（一个任务、一个账号、一个阶段、一种来源范围、一种排序一份）。
 _LISTS_LIMIT = 6
@@ -442,7 +452,8 @@ def _searches(fields, text: str, positive, negative) -> bool:
     return True
 
 
-def _matched(found: _Projection, view, filters, text, positive, negative, ranked_keys) -> list:
+def _matched(found: _Projection, view, filters, text, positive, negative, ranked_keys,
+             keep_by_tags=None) -> list:
     with _LOCK:
         matched = found.views.get(view)
         if matched is not None:
@@ -457,6 +468,9 @@ def _matched(found: _Projection, view, filters, text, positive, negative, ranked
                        if _searches(search[position], text, positive, negative)]
         else:
             matched = [rows[position] for position in positions]
+        if keep_by_tags is not None:
+            # 标签条件和别的筛选条件并列再取「且」；按记住的那份里的标记判行。
+            matched = [row for row in matched if keep_by_tags(row['key'])]
         if ranked_keys:
             ranks = {key: rank for rank, key in enumerate(ranked_keys)}
             matched.sort(key=lambda row: ranks.get(row['key'], len(ranked_keys)))
@@ -508,13 +522,28 @@ def _page(found: _Projection, query: dict, scope_identity, policy_version: int) 
             raise ValueError('Invalid filter value.')
     text = normalized(query['text'])
     ranked_keys = list(query['ranked_keys'] or ())
+    tags = query.get('tags')
+    keep_by_tags = None
+    if tags:
+        # 带了标签条件：按记住的那份里的标记判行（定义或标记给不出来时，这一条
+        # 和没建过标签组的请求同一个回法）。
+        from custom_backend import article_tags_api
+        if found.marks is None:
+            raise article_tags_api.tag_filter_error("body")
+        keep_by_tags = article_tags_api.tag_filter_matches(tags, found.marks)
     view = (tuple(positive), tuple(negative),
-            tuple((field, tuple(values)) for field, values in filters.items()), text, tuple(ranked_keys))
-    matched = _matched(found, view, filters, text, positive, negative, ranked_keys)
-    signature = hashlib.sha256(_canonical({
+            tuple((field, tuple(values)) for field, values in filters.items()), text,
+            tuple(ranked_keys), _canonical(tags) if tags else None)
+    matched = _matched(found, view, filters, text, positive, negative, ranked_keys, keep_by_tags)
+    signature_source = {
         'scope': scope_identity, 'versions': found.token, 'policy': policy_version,
         'positive': positive, 'negative': negative, 'filters': filters, 'page_size': page_size,
-        'text': text, 'ranked_keys': ranked_keys}).encode()).hexdigest()
+        'text': text, 'ranked_keys': ranked_keys}
+    if tags:
+        # 游标签的签名里带上标签条件：翻页时换了条件签名就对不上，照旧 409。
+        # 不带的请求签名和改动前一字不差（发出去的游标签照旧能用）。
+        signature_source['tags'] = tags
+    signature = hashlib.sha256(_canonical(signature_source).encode()).hexdigest()
     offset = _offset(cursor, signature, len(matched)) if cursor else 0
     anchor_state = None
     if anchor_key is not None:
@@ -564,10 +593,11 @@ def _finish(page: dict, order: str, query: dict, rows) -> dict:
 
 
 def _query(source_id, order, positive, negative, filters, page_size, cursor, anchor_key,
-           facet_query, worklist, text, ranked_keys) -> dict:
+           facet_query, worklist, text, ranked_keys, tags=None) -> dict:
     return {'source_id': source_id, 'order': order, 'positive': positive, 'negative': negative,
             'filters': filters, 'page_size': page_size, 'cursor': cursor, 'anchor_key': anchor_key,
-            'facet_query': facet_query, 'worklist': worklist, 'text': text, 'ranked_keys': ranked_keys}
+            'facet_query': facet_query, 'worklist': worklist, 'text': text, 'ranked_keys': ranked_keys,
+            'tags': tags}
 
 
 def _identity(ctx, user: dict, stage: str, query: dict) -> tuple:
@@ -582,19 +612,32 @@ def _versions(ctx, stamps, state, permit, extra):
 
 
 def _tag_parts(ctx, actor=None):
-    """标签这一段的版本和内容： ``(指纹对, 本人的标记, 在用组分面, 全部定义)``。
+    """标签这一段的版本和内容： ``(指纹对, 本人的标记, 在用组分面, 全部定义, 读取不完整)``。
 
     定义读属主的库，标记读本人的库（``actor`` 是调用方已经开好的只读连接，没有
     就自己开一个）；各一次。任务里一个标签组都没建过、或者标签开关关着时是
-    ``(None, None, (), ())``：标记表一次都不读，回答也不多这一块。
+    ``(None, None, (), (), False)``：标记表一次都不读，回答也不多这一块。
+
+    标签这一段读不出来（表坏了、库读不了）时不拖累列表：错误记进日志，按
+    「没有标签这一段」回答——返回值的 ``读取不完整`` 是 ``True``，这一份不按
+    版本记住（表好了之后下一次请求自然读得到）；带标签条件的请求回结构化的
+    400，和没建过组时同一个回法。别的地方出错照旧报。
     """
     from custom_backend import article_tags_api
-    defs_stamp, definitions, facet_groups = article_tags_api.definitions_snapshot(ctx.owner_db)
+    try:
+        defs_stamp, definitions, facet_groups = article_tags_api.definitions_snapshot(ctx.owner_db)
+    except (sqlite3.Error, OSError) as exc:
+        _tags_section_unreadable(exc)
+        return None, None, (), (), True
     if defs_stamp is None:
-        return None, None, (), ()
-    marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
-        conn=actor, db_path=None if actor is not None else ctx.actor_db)
-    return (defs_stamp, marks_stamp), marks_by_key, facet_groups, definitions
+        return None, None, (), (), False
+    try:
+        marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
+            conn=actor, db_path=None if actor is not None else ctx.actor_db)
+    except (sqlite3.Error, OSError) as exc:
+        _tags_section_unreadable(exc)
+        return None, definitions, (), (), True
+    return (defs_stamp, marks_stamp), marks_by_key, facet_groups, definitions, False
 
 
 def _tag_recheck(ctx, tag_state):
@@ -621,11 +664,24 @@ def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         if ctx.task_kind == 'team' or not ctx.owner_db.is_file():
             return None
         try:
-            stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'], query['order'],
-                             lambda: _tag_parts(ctx)[0])
+            if query.get('tags'):
+                # 带了标签条件：先对着定义核对编号（不认识的、停用的、开关关着、
+                # 没建组、或标签这一段读不出来 → 结构化的 400）；这一份里的标记
+                # 稍后在 _page 里判行。没带条件时一个字节都不多动。
+                from custom_backend import article_tags_api
+                tag_state, _marks, _facets, definitions, _degraded = _tag_parts(ctx)
+                query['tags'] = article_tags_api.validate_tag_conditions(
+                    query['tags'], definitions)
+                stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'],
+                                 query['order'], lambda: tag_state)
+            else:
+                stamps = _stamps(runtime, ctx, task_id, user, stage, query['source_id'],
+                                 query['order'], lambda: _tag_parts(ctx)[0])
             state = store.settings(ctx.owner_db)
             permit = task_collaboration.screening_allowed(
                 ctx.collaboration_db, int(user['user_id']), task_id=ctx.info.task_id, team=False)
+        except HTTPException:
+            raise
         except Exception:
             return None       # 版本读不出来：照原来的办法走，由它照原来那样报错
         if stamps is None:
@@ -664,7 +720,15 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
         with closing(store.connect(ctx.owner_db, read_only=True)) as owner:
             actor = store.connect(ctx.actor_db, read_only=True) if ctx.actor_db.is_file() else None
             try:
-                tag_state, marks_by_key, facet_groups, definitions = _tag_parts(ctx, actor)
+                tag_state, marks_by_key, facet_groups, definitions, tag_degraded = (
+                    _tag_parts(ctx, actor))
+                if query['tags']:
+                    # 带了标签条件：先对着定义核对编号（不认识的、停用的、开关关着、
+                    # 没建组、或标签这一段读不出来 → 结构化的 400）；这一份里的标记
+                    # 稍后在 _page 里判行。
+                    from custom_backend import article_tags_api
+                    query['tags'] = article_tags_api.validate_tag_conditions(
+                        query['tags'], definitions)
                 stamps = _stamps(runtime, ctx, task_id, user, stage, source_id, order,
                                  lambda: tag_state)
                 facts = (project_fulltext_facts(owner, actor, keys, ctx.info.dir)
@@ -752,10 +816,19 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                                         definitions=definitions)
                     found.policy, found.token = state['version'], (
                         '' if versions is None else _token(versions))
-                    if (versions is not None
-                            and _stamps(runtime, ctx, task_id, user, stage, source_id, order,
-                                        lambda: _tag_recheck(ctx, tag_state)) == stamps):
-                        _keep(key, found, time.monotonic() + _REMEMBERED_FOR_SECONDS)
+                    if versions is not None and not tag_degraded:
+                        # 记下来之前把版本再取一遍复核；标签这一段的复核读不出来时
+                        # 不记这一份（表好了之后下一次请求自然读得到），错误记日志。
+                        # 没建组时复核没有标签这一段可读，照旧不花那一次读。
+                        try:
+                            rechecked = _tag_recheck(ctx, tag_state)
+                        except (sqlite3.Error, OSError) as exc:
+                            _tags_section_unreadable(exc)
+                            rechecked = None
+                        if ((tag_state is None or rechecked is not None)
+                                and _stamps(runtime, ctx, task_id, user, stage, source_id,
+                                            order, lambda: rechecked) == stamps):
+                            _keep(key, found, time.monotonic() + _REMEMBERED_FOR_SECONDS)
                 page = _finish(_page(found, query, identity, state['version']), order, query, found.rows)
                 if not query['worklist']:
                     _attach_row_tags(ctx, page, found)
@@ -781,7 +854,11 @@ def _attach_row_tags(ctx, page: dict, found: _Projection | None = None) -> None:
         return
     from custom_backend.article_tags_api import attach_article_tags_to_rows
 
-    attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, items)
+    try:
+        attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, items)
+    except (sqlite3.Error, OSError) as exc:
+        # 标签这一段读不出来：行上不加键，列表照常回答；错误记进日志。
+        _tags_section_unreadable(exc)
 
 
 def filter_work_queue(runtime, task_id: str, user: dict, stage: str, **kwargs) -> dict:
@@ -789,7 +866,8 @@ def filter_work_queue(runtime, task_id: str, user: dict, stage: str, **kwargs) -
     相同（那里只在没有 ``projection_hook`` 时才转到这里）。"""
     query = _query(kwargs['source_id'], kwargs['order'], kwargs['positive'], kwargs['negative'],
                    kwargs['filters'], kwargs['page_size'], kwargs['cursor'], kwargs['anchor_key'],
-                   kwargs['facet_query'], kwargs['worklist'], kwargs['text'], kwargs['ranked_keys'])
+                   kwargs['facet_query'], kwargs['worklist'], kwargs['text'], kwargs['ranked_keys'],
+                   kwargs.get('tags'))
     try:
         page = _personal_page(runtime, task_id, user, stage, query)
         return page if page is not None else _built_page(runtime, task_id, user, stage, query)

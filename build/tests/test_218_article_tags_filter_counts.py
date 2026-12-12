@@ -255,11 +255,15 @@ class ArticleTagFilterCountsTests(unittest.TestCase):
                              "基数是范围：打了标签但已判定的那条照样计进它的标签")
             plain = self.filter_page(self.owner, task_id)
             self.assertEqual(plain["tag_facets"], page["tag_facets"])
-            # 请求里带了标签条件：这一步还没做，处理和没有这个字段时完全一样
-            # （请求模型不认识它，整个忽略）。
-            with_tags = self.filter_page(self.owner, task_id, body={
-                "page_size": 60, "tags": [rct]})
-            self.assertEqual(self.without_cursors(with_tags), self.without_cursors(plain))
+            # 请求里带了标签条件：第二小份起按条件筛，形状不对回结构化的 400
+            # （build/tests/test_218_article_tags_filter.py 钉住全部形状）；空条件
+            # 照旧和不带这个字段一字不差。
+            with_tags = self.call(self.owner, "POST", f"/api/tasks/{task_id}{FILTER}",
+                                  json_body={"page_size": 60, "tags": [rct]})
+            self.assertEqual(with_tags.status_code, 400, with_tags.text[:300])
+            self.assertEqual(with_tags.json()["detail"]["error_code"], "article_tags_body_invalid")
+            self.assertEqual(self.filter_page(self.owner, task_id, body={
+                "page_size": 60, "tags": {"groups": []}}), plain)
             # 建了组的任务，「全文工作清单」也不加这一块。
             worklist = self.call(self.owner, "POST",
                                  f"/api/tasks/{task_id}/fulltext-worklist/query",

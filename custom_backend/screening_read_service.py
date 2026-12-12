@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 import json
+import logging
 import sqlite3
 
 from fastapi import HTTPException
@@ -18,6 +19,15 @@ from custom_backend.fulltext_retrieval import (
     retrieval_edit_allowed,
 )
 from custom_backend.screening_pagination import paginate_projection
+
+logger = logging.getLogger(__name__)
+
+
+def _tags_section_unreadable(exc: Exception) -> None:
+    """标签这一段读不出来：记进日志，列表照常回答（行上没有标签、分面里没有
+    标签计数那一块，和没建过标签组时一样）。别的地方出错照旧报。"""
+    logger.warning("article tag section unreadable; serving the list without tags: %r",
+                   exc)
 
 
 def screening_write_blocks(ctx, scope, stage, keys, state):
@@ -146,13 +156,22 @@ def authorized_queue_projection(runtime, task_id, user, stage, source_id=None, *
 def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                       order='import', positive=None, negative=None, filters=None,
                       page_size=60, cursor=None, anchor_key=None, facet_query=None, worklist=False, text='',
-                      ranked_keys=(), projection_hook=None):
+                      ranked_keys=(), projection_hook=None, tags=None):
     """Read a page of the personal queue, without initializing or ranking it.
 
     Import order is deterministic. Random order reuses persisted positions;
     newly eligible keys are appended in import order without writing positions.
     The initial-screen ML rank remains the existing client-side overlay.
+
+    ``tags`` 是请求里的标签条件（形状见 custom_backend.article_tags_api.parse_tag_conditions）：
+    同一个组里点名的标签是「或」，组与组之间是「且」，和别的筛选条件并列再取「且」。
+    不带或带了空条件时和没有这个字段完全一样；「全文工作清单」不按标签筛，
+    带了非空条件直接回结构化的 400。
     """
+    from custom_backend import article_tags_api
+    tag_conditions = article_tags_api.parse_tag_conditions(tags)
+    if tag_conditions and worklist:
+        raise article_tags_api.tag_filter_error("body")
     if order not in ('import', 'random'):
         raise ValueError('Unsupported queue order')
     try:
@@ -166,7 +185,7 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                 runtime, task_id, user, stage, source_id=source_id, order=order, positive=positive,
                 negative=negative, filters=filters, page_size=page_size, cursor=cursor,
                 anchor_key=anchor_key, facet_query=facet_query, worklist=worklist, text=text,
-                ranked_keys=ranked_keys)
+                ranked_keys=ranked_keys, tags=tag_conditions)
         # The list of all reports keeps the not-retrieved full-text reports and
         # shows them with their own status; the decidable queue never has them.
         with authorized_queue_projection(runtime, task_id, user, stage, source_id,
@@ -299,21 +318,44 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                     if projection_hook is not None:
                         return projection_hook(ctx, scope, rows, state)
                     # 这一条是分页的文献列表：标签这一段在分页之前一次读出（定义在
-                    # 属主的库、标记在本人的库），分面里的标签计数和行上的标签共用。
-                    # 没建过标签组、开关关着、或全文工作清单：什么都不加。
+                    # 属主的库、标记在本人的库），分面里的标签计数、行上的标签和
+                    # 按标签筛共用这一份。没建过标签组、开关关着、或全文工作清单：
+                    # 什么都不加。标签这一段读不出来（表坏了、库读不了）不拖累
+                    # 列表：当没建过组，错误记进日志；别的地方出错照旧报。
+                    from custom_backend import article_tags_api
                     tag_view = None
+                    definitions, facet_groups = [], []
                     if not worklist:
-                        from custom_backend import article_tags_api
-                        defs_stamp, definitions, facet_groups = (
-                            article_tags_api.definitions_snapshot(ctx.owner_db))
+                        try:
+                            defs_stamp, definitions, facet_groups = (
+                                article_tags_api.definitions_snapshot(ctx.owner_db))
+                        except (sqlite3.Error, OSError) as exc:
+                            _tags_section_unreadable(exc)
+                            defs_stamp, definitions, facet_groups = None, [], []
                         if defs_stamp is not None:
-                            _marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
-                                conn=actor, db_path=None if actor is not None else ctx.actor_db)
-                            tag_view = (definitions, facet_groups, marks_by_key)
+                            try:
+                                _marks_stamp, marks_by_key = article_tags_api.marks_snapshot(
+                                    conn=actor, db_path=None if actor is not None else ctx.actor_db)
+                            except (sqlite3.Error, OSError) as exc:
+                                _tags_section_unreadable(exc)
+                                marks_by_key = None
+                            if marks_by_key is not None:
+                                tag_view = (definitions, facet_groups, marks_by_key)
+                    if tag_conditions:
+                        # 带了标签条件：对着定义核对编号。开关关着、没建组、不认识的
+                        # 或停用的组或标签、或标签这一段读不出来 → 结构化的 400，
+                        # 和别的非法筛选条件同一个回法（状态码、错误码、词典键）。
+                        validated = article_tags_api.validate_tag_conditions(
+                            tag_conditions, definitions)
+                        if tag_view is None:
+                            raise article_tags_api.tag_filter_error("body")
+                    else:
+                        validated = None
                     result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                         policy_version=state['version'], positive=positive, negative=negative, filters=filters,
                         page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query,
-                        text=text, ranked_keys=ranked_keys)
+                        text=text, ranked_keys=ranked_keys, tag_conditions=validated,
+                        tag_marks=tag_view[2] if validated else None)
                     result['order_basis'] = ('client_rank_then_queue' if ranked_keys else
                                              'persisted_random_then_import' if order == 'random' else 'import')
                     if not worklist:

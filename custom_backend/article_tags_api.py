@@ -64,8 +64,10 @@ from coscreen import runtime_switches
 
 __all__ = ["article_tag_export_layout", "attach_article_tags_to_rows",
            "attach_tags_from_remembered", "definitions_snapshot", "marks_digest",
-           "marks_snapshot", "prepare_article_tag_storage", "read_mark_tag_ids",
-           "read_marks_of_screener", "register_article_tag_routes", "tag_counts_block"]
+           "marks_snapshot", "parse_tag_conditions", "prepare_article_tag_storage",
+           "read_mark_tag_ids", "read_marks_of_screener", "register_article_tag_routes",
+           "tag_counts_block", "tag_filter_error", "tag_filter_matches",
+           "validate_tag_conditions"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
 MAX_GROUPS = 20
@@ -312,6 +314,134 @@ def tag_counts_block(facet_groups, marks_by_key, keys) -> list[dict]:
                                for tag_id, tag_name in tags],
                       "untagged": untagged})
     return block
+
+
+# -- 列表按标签筛：条件的形状、核对和判行 -------------------------------------
+#
+# 请求里 ``tags`` 的形状（和 ``tag_facets`` 里的 group_id / tag_id 对得上）::
+#
+#     "tags": {"groups": [
+#         {"group_id": "g0", "tag_ids": ["t0", "t1"]},
+#         {"group_id": "g1", "untagged": true},
+#     ]}
+#
+# 同一个组里点名的标签是「或」，组与组之间是「且」，和别的筛选条件并列再取「且」。
+# ``untagged`` 是「这个组里一个（还在用的）标签都没打」的文献；和 ``tag_ids``
+# 同给一个组时两者取或。
+
+
+def tag_filter_error(kind: str, *, tag_ids: list[str] | None = None) -> HTTPException:
+    """筛选请求里的标签条件不合法时的回答：结构化的 400，错误码和词典键都是
+    标签接口已有的（``body_invalid`` / ``disabled`` / ``tag_unavailable``）。"""
+    if kind == "disabled":
+        detail: dict[str, Any] = {"error_code": "article_tags_disabled",
+                                  "message_key": "article_tags.disabled", "params": {},
+                                  "message": "文献标签这个功能现在没有开启。"}
+    elif kind == "unavailable":
+        detail = {"error_code": "article_tags_tag_unavailable",
+                  "message_key": "article_tags.tag_unavailable",
+                  "params": {"tag_ids": tag_ids or []},
+                  "message": "有标签现在不能拿来筛：它可能已经停用，或者不属于这个任务。"}
+    else:
+        detail = {"error_code": "article_tags_body_invalid",
+                  "message_key": "article_tags.body_invalid", "params": {"field": "tags"}}
+    return HTTPException(400, detail)
+
+
+def parse_tag_conditions(tags: Any) -> list[tuple[str, tuple[str, ...], bool]] | None:
+    """形状检查（不读库）：把 ``tags`` 整成每组的 ``(组编号, 标签编号去重, 未打标签)``。
+
+    不带 ``tags``、空对象、或 ``groups`` 是空清单：返回 ``None``（等于没提标签条件）。
+    形状不对——``tags`` 不是对象、``groups`` 不是清单、每项不是对象、缺组编号、
+    ``tag_ids`` 不是字符串清单、一个组既没点名标签也没点名「未打标签」——抛
+    :func:`tag_filter_error` 的 400。组编号或标签编号是不是真的存在，这里不管。
+    """
+    if tags is None:
+        return None
+    if not isinstance(tags, dict):
+        raise tag_filter_error("body")
+    groups = tags.get("groups")
+    if groups is None:
+        return None
+    if not isinstance(groups, list):
+        raise tag_filter_error("body")
+    if not groups:
+        return None
+    conditions: list[tuple[str, tuple[str, ...], bool]] = []
+    for entry in groups:
+        if not isinstance(entry, dict):
+            raise tag_filter_error("body")
+        group_id = entry.get("group_id")
+        if not isinstance(group_id, str) or not group_id:
+            raise tag_filter_error("body")
+        raw_ids = entry.get("tag_ids")
+        if raw_ids is not None and (not isinstance(raw_ids, list)
+                                    or any(not isinstance(item, str) or not item
+                                           for item in raw_ids)):
+            raise tag_filter_error("body")
+        untagged = entry.get("untagged")
+        if untagged is not None and not isinstance(untagged, bool):
+            raise tag_filter_error("body")
+        ordered: list[str] = []
+        for item in raw_ids or ():
+            if item not in ordered:
+                ordered.append(item)
+        if not ordered and not untagged:
+            raise tag_filter_error("body")
+        conditions.append((group_id, tuple(ordered), bool(untagged)))
+    return conditions
+
+
+def validate_tag_conditions(conditions, definitions: list[dict]) -> list[list]:
+    """对着定义核对编号：不认识的或停用的组、不认识的或停用的标签 → 结构化的 400。
+
+    标签开关关着 → ``disabled``；一个组都没建过（或定义给不出来）→ ``body_invalid``。
+    返回每组 ``[组编号, [标签编号…], 未打标签, [这个组还在用的全部标签编号…]]``，
+    最后一项给「未打标签」判行用（打在停用标签上的行按这个组没打算，和分面计数的
+    「未打标签」同一个口径）。已经排好序，能原样写进游标签的签名。
+    """
+    if not runtime_switches.ARTICLE_TAGS:
+        raise tag_filter_error("disabled")
+    if not definitions:
+        raise tag_filter_error("body")
+    by_group = {group["group_id"]: group for group in definitions}
+    checked: list[list] = []
+    for group_id, tag_ids, untagged in conditions:
+        group = by_group.get(group_id)
+        if group is None or not group["active"]:
+            raise tag_filter_error("body")
+        known = {tag["tag_id"]: tag for tag in group["tags"]}
+        bad = [tag_id for tag_id in tag_ids
+               if tag_id not in known or not known[tag_id]["active"]]
+        if bad:
+            raise tag_filter_error("unavailable", tag_ids=bad)
+        active_ids = sorted(tag["tag_id"] for tag in group["tags"] if tag["active"])
+        checked.append([group_id, sorted(tag_ids), untagged, active_ids])
+    return checked
+
+
+def tag_filter_matches(conditions, marks_by_key: dict | None):
+    """给「这一行要不要」的判定：每组的条件取或、组与组取且（``key -> 是否留下``）。
+
+    ``conditions`` 是 :func:`validate_tag_conditions` 的返回；``marks_by_key`` 是
+    请求者本人的标记。判法和分面计数的口径一致：点名的标签打上了就算命中；
+    「未打标签」按这个组还在用的标签算，打在停用标签上的不算打。
+    """
+    parsed = [(group_id, frozenset(tag_ids), bool(untagged), frozenset(active_ids))
+              for group_id, tag_ids, untagged, active_ids in conditions]
+
+    def keep(key: str) -> bool:
+        marked = marks_by_key.get(key) if marks_by_key else None
+        present = frozenset(marked) if marked else frozenset()
+        for _group_id, tag_ids, untagged, active_ids in parsed:
+            if present & tag_ids:
+                continue
+            if untagged and not (present & active_ids):
+                continue
+            return False
+        return True
+
+    return keep
 
 
 def register_article_tag_routes(
