@@ -255,6 +255,26 @@ class UnreadableLibraryTests(unittest.TestCase):
         self.assertEqual(len(found), 1, body["source_mismatches"])
         self.assertEqual((found[0]["username"], found[0]["issue"]), (member.username, issue), found[0])
 
+    def assert_rest_as_healthy(self, body: dict, healthy: dict):
+        """工作区总览除了团队进度以外的部分。只有一处和健康时不同：团队里「自己还剩多少」
+        那几项计数要读全队的票，有人读不出来就说「暂时数不出来」——不猜一个数，也不报错。"""
+        self.assertEqual({key: value for key, value in body.items() if key not in ("team_progress", "items")},
+                         {key: value for key, value in healthy.items() if key not in ("team_progress", "items")})
+        self.assertEqual([item["id"] for item in body["items"]], [item["id"] for item in healthy["items"]])
+        changed = 0
+        for item, was in zip(body["items"], healthy["items"]):
+            if item == was:
+                continue
+            changed += 1
+            self.assertEqual({key: value for key, value in item.items()
+                              if key not in ("count", "count_state", "reason_code")},
+                             {key: value for key, value in was.items()
+                              if key not in ("count", "count_state", "reason_code")}, item)
+            self.assertEqual(was["count_state"], "known", item)
+            self.assertEqual((item["count"], item["count_state"], item["reason_code"]),
+                             (None, "unavailable", "overview.count_unavailable"), item)
+        self.assertGreater(changed, 0, body["items"])
+
     def overview(self, who, task_id):
         """工作区总览（去掉回答的时刻，比较时用）。"""
         response = self.call(who, "GET", f"/api/tasks/{task_id}/workspace-overview")
@@ -450,9 +470,7 @@ class UnreadableLibraryTests(unittest.TestCase):
             for other_member in (self.owner, self.c):
                 self.assertEqual(self.row_of(seen["team_progress"], other_member),
                                  self.row_of(healthy[(broken, self.owner)]["team_progress"], other_member))
-            self.assertEqual({key: value for key, value in seen.items() if key != "team_progress"},
-                             {key: value for key, value in healthy[(broken, self.owner)].items()
-                              if key != "team_progress"})
+            self.assert_rest_as_healthy(seen, healthy[(broken, self.owner)])
             # 这个人自己看：也是 200，自己那一行被标出来。
             own = self.overview(self.b, broken)
             self.assert_zero_progress(self.row_of(own["team_progress"], self.b), "file_unreadable",
