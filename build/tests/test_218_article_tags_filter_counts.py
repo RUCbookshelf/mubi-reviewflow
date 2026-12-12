@@ -362,10 +362,11 @@ class ArticleTagFilterCountsTests(unittest.TestCase):
             self.assertEqual(statements, 2, "内容回到原样：直接翻原来那份，一遍读")
             self.assertEqual(self.counts_of(back, "研究设计")["tags"][0]["count"], 2, "打回去又回来")
             self.assertEqual(self.counts_of(back, "研究设计")["untagged"], 3)
-            # 全新的标记内容：第一次现算（指纹加复核，两遍读），下一次只取一遍指纹。
+            # 全新的标记内容：第一次现算，下一次只取一遍指纹。第一次读三遍标签这一段：记下的那份对不上
+            # （读一遍指纹，定义和标记各一条），现算时读出标记本身（又两条），记下来之前复核一遍（再两条）。
             self.put_marks(self.owner, task_id, keys[1], add=[cohort])
             statements, fresh = self.request_with_statement_count(self.owner, task_id)
-            self.assertEqual(statements, 4, "刚变过之后的第一次：指纹加复核")
+            self.assertEqual(statements, 6, "刚变过之后的第一次：指纹、现算、复核各读一遍")
             self.assertEqual(self.counts_of(fresh, "研究设计")["tags"],
                              [{"tag_id": rct, "name": "RCT", "count": 2},
                               {"tag_id": cohort, "name": "队列", "count": 2}])
