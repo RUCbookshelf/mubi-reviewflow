@@ -259,13 +259,13 @@ class WorkflowRuntime:
     def _screener_library_503() -> HTTPException:
         """属主筛选库不可读的统一 503（包 G）。
 
-        属主库暂时不可读时，各工作流读写入口使用同一条错误提示。
-        该提示与表格接口共用，等待中的客户端可以按 503 重试。
-        响应保留字符串 detail，前端由 interface_locale.js 翻译，
-        也供从已有客户端直接调用这些接口时显示。
+        属主库暂时不可读时，各工作流读写入口使用同一出口函数给出的同一
+        结构化回答（原因代码 + 那句原话 + 词典键 + 可重试），等待中的
+        客户端可以按 503 重试；那句话逐字不变，前端按句命中的旧取词
+        路径照常，也供从已有客户端直接调用这些接口时显示。
         """
-        from custom_backend.team_http_errors import SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
-        return HTTPException(503, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        from custom_backend.team_http_errors import screener_library_busy_http
+        return screener_library_busy_http()
 
     @staticmethod
     def _coding_evidence_read(fn, *args, **kwargs):

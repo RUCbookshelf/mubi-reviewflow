@@ -47,6 +47,7 @@ from coscreen.screening_arbitration import (
 )
 from custom_backend import task_writes
 from custom_backend.article_tags_api import read_marks_of_screener
+from custom_backend.team_http_errors import screener_library_busy_http
 from custom_backend.team_source_lifecycle import (
     DEFAULT_SETTLED_RULE,
     settled_rule_of,
@@ -128,7 +129,7 @@ def register_arbitration_session_routes(
     def _session_error(exc: Exception) -> HTTPException:
         """会话层异常 -> 结构化 HTTP（拒绝不落盘、503 不 500）。"""
         if isinstance(exc, ScreenerLibraryUnavailableError):
-            return bad(unavailable_message, 503)
+            return screener_library_busy_http()
         if isinstance(exc, ArbitrationDecisionRejected):
             # r18 两道闸：与 `_arbitration_resolution_error` 同形。
             return HTTPException(400, {
@@ -197,7 +198,7 @@ def register_arbitration_session_routes(
                          paths.get(name) or info.dir / f"{name}.db", [key])
                      for name in {named(vote) for vote in votes} if name}
         except (sqlite3.Error, OSError) as exc:
-            raise bad(unavailable_message, 503) from exc
+            raise screener_library_busy_http() from exc
         for vote in votes:
             name = named(vote)
             if name:
@@ -702,8 +703,8 @@ def _team_http_for(exc: Exception, unavailable_message: str, bad) -> HTTPExcepti
     if isinstance(exc, HTTPException):
         return exc
     if isinstance(exc, ScreenerLibraryUnavailableError):
-        # 不在本包范围（个人库不可读的标准 503 词条，响应形状保持原样）。
-        return bad(unavailable_message, 503)
+        # 不在本包范围（个人库不可读的标准 503 词条，统一出口给出同一形状）。
+        return screener_library_busy_http()
     if isinstance(exc, ArbitrationDecisionRejected):
         return HTTPException(400, {
             "error_code": exc.code, "message_key": exc.message_key,

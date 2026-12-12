@@ -34,6 +34,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from coscreen import review_imports, review_workflow as workflow, tasks, task_collaboration
 from coscreen import review_prisma_snapshots as snapshots
+from custom_backend.team_http_errors import screener_library_busy_http
 
 #: 记录清单一次批量取多少条的两份副本（整批循环不能一条一条查）。
 _COPY_BATCH = 2000
@@ -60,8 +61,7 @@ def decisions(path: Path, table: str) -> dict:
             return {r['zotero_key']: dict(r) for r in rows}
     except sqlite3.OperationalError as exc:
         if 'locked' in str(exc).lower() or 'busy' in str(exc).lower():
-            raise HTTPException(
-                503, '筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。') from exc
+            raise screener_library_busy_http() from exc
         # review67 round2（deepseek 复审 L-47）：现存文件打不开/disk I/O
         # error 同样是「暂时不可读」→503（对齐 screening_arbitration 的
         # M-08 口径）——此前静默 return {} 会把该成员当「无决策」少算。
@@ -71,8 +71,7 @@ def decisions(path: Path, table: str) -> dict:
         return {}
     except OSError as exc:
         # IO 故障（磁盘/权限/网络盘抖动）同样是暂时不可读（同仲裁先例口径）。
-        raise HTTPException(
-            503, '筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。') from exc
+        raise screener_library_busy_http() from exc
     except sqlite3.DatabaseError:
         # 永久损坏/无法解析：跳过该成员（不阻塞其余筛选员）。
         return {}

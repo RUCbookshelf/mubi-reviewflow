@@ -1136,7 +1136,9 @@ class LibraryLockDegradationPins(W7TablesBase):
 
         self._seed()
         self._seed_effects()
-        message = main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        message = {"error_code": "screening_library_busy",
+                   "message": main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                   "message_key": "screening_library_busy", "retryable": True}
         locked = sqlite3.OperationalError("database is locked")
 
         with mock.patch.object(tables_api, "_table1_payload", side_effect=locked):
@@ -1189,7 +1191,9 @@ class LibraryLockDegradationPins(W7TablesBase):
 
         self._seed()
         self._seed_effects()
-        message = main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        message = {"error_code": "screening_library_busy",
+                   "message": main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                   "message_key": "screening_library_busy", "retryable": True}
         defect = sqlite3.ProgrammingError("Cannot operate on a closed database")
         with mock.patch.object(tables_api, "_table1_payload", side_effect=defect):
             table1 = self._table1()

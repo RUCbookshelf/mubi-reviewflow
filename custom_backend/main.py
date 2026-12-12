@@ -2027,7 +2027,7 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
             raise  # 调用写法缺陷不伪装成库不可用（tables_api 复审 #05 先例）
         except OSError as exc:
             # 包 S3：init_db 的 IO/读失败 → 标准 503（不再全局 500）。
-            raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+            raise screener_library_busy_http() from exc
         except sqlite3.DatabaseError as exc:
             # 文件本身坏了（不是数据库、损坏、缺表）：说「文件坏了，恢复原来的库文件」；
             # 被占用、认不出的还是下面那句「可能正被占用，稍后重试」。
@@ -2035,7 +2035,7 @@ def _screener_db(info: tasks_mod.TaskInfo, screener: str, *, ensure: bool = True
             if unreadable is not None:
                 raise unreadable from exc
             # 包 S3：坏库字节/锁忙/语句级失败 → 标准 503（I+L 同款口径）。
-            raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+            raise screener_library_busy_http() from exc
     return db
 
 
@@ -3061,7 +3061,7 @@ def _frozen_snapshot_or_error(info: tasks_mod.TaskInfo, user: dict,
             frozen = _snapshots.load_snapshot(conn, snapshot_id)
     except sqlite3.DatabaseError as exc:
         logger.warning("冻结快照读取失败（降级 503）：%r", exc)
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     if frozen is None or frozen.get("mode") != mode:
         raise HTTPException(404, {"error_code": "not_found",
                                   "message_key": "prisma_metrics.not_found",
@@ -3597,6 +3597,7 @@ def collaboration_rebind_owner(task_id: str, body: CollaborationRebindIn,
 from custom_backend.team_http_errors import (
     COLLABORATION_RESERVED_NAME_MESSAGE,
     SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+    screener_library_busy_http,
 )
 from custom_backend import library_unreadable
 
@@ -3624,9 +3625,9 @@ def _coding_evidence_read(fn, *args, **kwargs):
     except (sqlite3.ProgrammingError, sqlite3.IntegrityError):
         raise
     except OSError as exc:
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except sqlite3.DatabaseError as exc:
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
 
 
 def _screening_disabled_error() -> HTTPException:
@@ -4159,7 +4160,7 @@ def _register_fresh_team_protocol(info, user) -> dict:
         finally:
             conn.close()
     except sqlite3.DatabaseError as exc:
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
 
 
 def _register_owner_library_on(conn, info, instance: str, *, owner_uid: int,
@@ -5138,6 +5139,12 @@ def list_articles(
             unreadable_own = library_unreadable.empty_file_refusal(own_db)
             if unreadable_own is not None:
                 raise unreadable_own
+            # 负责人的库文件是空的：下面的目录同步一读它就落成服务器错误（500）。
+            # 先认出来，照实说「文件坏了，恢复原来的库文件」——成员看到这句会去找
+            # 负责人恢复库文件；这次读取不往坏文件里写一个字节。
+            owner_refusal = library_unreadable.empty_file_refusal(owner_db)
+            if owner_refusal is not None:
+                raise owner_refusal
             if owner_db.is_file():
                 from custom_backend.shared_corpus import (ReservedScreenerCollisionError,
                                                           sync_shared_articles)
@@ -7215,7 +7222,7 @@ def export_matrix_ep(task_id: str, screener: str | None = None,
         raise
     except sqlite3.DatabaseError as exc:
         logger.warning("编码矩阵导出读库失败（降级 503）：%r", exc)
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     return _file_response(data, "text/csv; charset=utf-8", "coding_matrix.csv")
 
 
@@ -7554,7 +7561,7 @@ async def _save_server_sourced_arbitration(
         )
     except ScreenerLibraryUnavailableError as exc:
         # 暂时不可读（锁忙/IO）：503 稍后重试，绝不落盘缺员合并表。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except sqlite3.OperationalError as exc:
         # review67 L-13：append_decision_arbitration 对协作库 BEGIN IMMEDIATE
         # 15s 锁忙超时原样抛 OperationalError，此前只捕 ValueError 落全局 500；
@@ -7709,7 +7716,7 @@ def server_merge_screening_arbitration(
         return _multi_merge_payload(merged, _merge_finalized_rows(store, stage))
     except ScreenerLibraryUnavailableError as exc:
         # 成员库被持锁/暂时不可读：503 重试语义，绝不返回缺员合并表。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except ValueError as exc:
         raise _merge_package_error(exc) from exc
 
@@ -7766,7 +7773,7 @@ def screening_arbitration_readiness(
         conflict_set = conflict_keys(info.db_files, stage)
     except ScreenerLibraryUnavailableError as exc:
         # 成员库被持锁/暂时不可读：503 重试语义（与同族读取一个口径）。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except IdenticalDecisionPackages as exc:
         raise _merge_package_error(exc) from exc
     except ValueError:
@@ -8151,9 +8158,9 @@ def import_scheme_ep(task_id: str, body: SchemeImportIn, screener: str | None = 
         # ——方案导入体 ``evidence.migrate(db)`` 无局部兜底）：
         # coding_evidence 公共入口抛 StorageUnavailable（DatabaseError 子类），
         # 此端点此前只捕 ValueError → 全局 500；现 503 可重试。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except sqlite3.DatabaseError as exc:
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     return {"imported": n, **coding_dimensions(task_id, screener, user)}
 
 
@@ -8198,7 +8205,7 @@ def analysis_studies(task_id: str,
     except corrections.ArchiveUnavailable as exc:
         # D1-32「失败即关闭」：归档键读失败是**未知**，不是「没有归档」——
         # 必须译成可重试 503，绝不把归档报告当成在用报告返回。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     return {"context_version": token, "scope": scope, "studies": studies}
 
 
@@ -8224,7 +8231,7 @@ def analysis_save_study(task_id: str, body: StudyIn, user: dict = Depends(requir
     except corrections.ArchiveUnavailable as exc:
         # 保存已成功；读回态失败同样是「未知」——503 可重试，不让调用方
         # 误以为研究图为空（D1-32 同一口径）。
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
 
 
 @app.get("/api/tasks/{task_id}/analysis/summary")
@@ -13310,11 +13317,11 @@ def _collect_manuscript_data(info: tasks_mod.TaskInfo, user: dict,
             grade = {"n_assessments": len(assessments), "sof": sof}
     except OSError as exc:
         logger.warning("稿件数据汇总读库 I/O 失败（降级 503）：%r", exc)
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
     except sqlite3.DatabaseError as exc:
         # 包 main503-r2：坏库字节/锁忙/读失败与 W7/导出同口径 503（G 线同款）。
         logger.warning("稿件数据汇总读库失败（降级 503）：%r", exc)
-        raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+        raise screener_library_busy_http() from exc
 
     return {
         "task": {"task_id": info.task_id, "display_name": info.display_name},

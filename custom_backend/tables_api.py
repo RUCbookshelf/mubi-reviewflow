@@ -72,6 +72,8 @@ from coscreen import review_corrections as corrections_mod
 from coscreen import sof_judgments as sof_judgments_core
 from coscreen import task_collaboration as collaboration_mod
 from coscreen.export import coding_matrix_table
+from custom_backend import library_unreadable
+from custom_backend.team_http_errors import screener_library_busy_http
 from custom_backend.synthesis_report import _analysis_estimate, _display_value, _number
 
 #: Table 1 CSV 的固定前两列（与编码矩阵一致，见 export.CODING_MATRIX_HEAD_COLUMNS）。
@@ -1105,9 +1107,10 @@ def register_tables_routes(
     """在 ``app`` 上注册 W7 两个表生成端点 + 判定写回端点（main.py 一行调用）。
 
     ``library_unavailable_message`` = ``main.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE``
-    （终审 #05）：个人库被外部进程持锁/暂时不可读时各端点 503 复用该既有
-    十语言词条，与仲裁/一致性端点同一口径，不另造文案（判定库的读写失败
-    也走同一 503 词条）。
+    （终审 #05，注册参数保留兼容）：个人库被外部进程持锁/暂时不可读时各
+    端点 503 的形状由 ``team_http_errors`` 的统一出口给出，那句话就是该
+    既有十语言词条、逐字不变，与仲裁/一致性端点同一口径（判定库的读写
+    失败也走同一 503）。
 
     ``arbitration_store`` = ``main._arbitration_store``（收尾清债 C1）：带
     ``rob_tool`` 的 SoF 与判定写回共用权限闸的宿主判定函数，注册期注入
@@ -1123,11 +1126,12 @@ def register_tables_routes(
     def _library_unavailable() -> HTTPException:
         """库被占用/损坏（sqlite 异常）→ 503 稍后重试（终审 #05）。
 
-        读路径绝不落全局 500 兜底；文案沿用既有词条（前端 T() 直渲染）。
+        读路径绝不落全局 500 兜底；形状由统一出口函数给出（原因代码 +
+        那句原话 + 词典键 + 可重试），那句话逐字不变（前端 T() 直渲染）。
         复审 r2：仅覆盖 OperationalError（locked/busy）与损坏类 DatabaseError；
         ``sqlite3.ProgrammingError``（调用写法缺陷）由调用点显式上抛，不吞。
         """
-        return HTTPException(503, library_unavailable_message)
+        return screener_library_busy_http()
 
     def _map_library_db_error(scope: str, exc: sqlite3.DatabaseError) -> HTTPException:
         """sqlite 异常 → 503（带日志）；ProgrammingError（缺陷）原样上抛。
@@ -1251,6 +1255,23 @@ def register_tables_routes(
             # 被静默上调为「高」。规范 id 与 grade-input 侧同一取值。
             body.rob_tool = _rob_tool_or_error(body.rob_tool)["id"]
         db_path = screener_db(info, screener or user["username"], ensure=False)
+        # 库文件读不出来（空文件、坏文件、缺表）：照实说「文件坏了，恢复原库」，
+        # 不把它当成「这个人一条记录都没有」导出一张少内容的表，也不再落服务器
+        # 错误；这次导出不往坏文件里写一个字节。文件不在了、被占用、开关关着、
+        # 桌面模式都不在这里拦，按下面的原路走。
+        refusal = library_unreadable.own_library_refusal(Path(db_path))
+        if refusal is not None:
+            raise refusal
+        if guard_relations is not None:
+            # 团队任务里成员视角的关系来源固定是属主库（guard_relations 读它）：
+            # 属主库读不出来时同样照实拒绝，不让它的坏文件落成服务器错误。
+            owner = collaboration_mod.get_owner(
+                collaboration_mod.shared_store_path(info.dir), task_id=info.task_id)
+            if owner is not None:
+                owner_refusal = library_unreadable.own_library_refusal(
+                    Path(screener_db(info, str(owner["owner_username"]), ensure=False)))
+                if owner_refusal is not None:
+                    raise owner_refusal
         judgments = _load_judgments(info)
         if judgments and any(
                 block.get("adopted_snapshot") is not None

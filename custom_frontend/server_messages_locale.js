@@ -356,6 +356,19 @@
          'Регистрација извора овог учесника није могла бити архивирана са потврдом, па је уклањање одбијено (понављање истог захтева неће успети). Пратите упутства за опоравак: најпре поправите или вратите недостајућу или оштећену библиотеку учесника; код сукоба улоге или подешавања селекције најпре изаберите једну пословну улогу и омогућите учешће у селекцији.',
          '이 구성원의 소스 등록을 확인과 함께 보관하지 못해 제거가 거부되었습니다(같은 요청을 다시 시도해도 성공하지 않습니다). 복구 안내를 따르세요. 구성원 라이브러리가 누락되었거나 손상된 경우 먼저 복구 또는 복원하고, 역할이나 선별 구성 충돌은 먼저 단일 업무 역할을 선택하고 선별 참여를 활성화하세요.']},
 
+    {keys: ['screening_library_busy'],
+     ev: 'custom_backend/team_http_errors.py:65（常量）、:79（唯一出口 screener_library_busy_http，全部「可能正被占用」503 都经它）',
+     s: ['筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。',
+         'Screener decision libraries are temporarily unreadable (they may be in use by another operation). Please try again later.',
+         'Les bases de décisions des évaluateurs sont momentanément illisibles (peut-être utilisées par une autre opération). Réessayez plus tard.',
+         'Базы решений членов команды временно недоступны для чтения (возможно, заняты другой операцией). Повторите попытку позже.',
+         'Las bases de decisiones de los revisores no se pueden leer temporalmente (pueden estar en uso por otra operación). Inténtelo de nuevo más tarde.',
+         'スクリーナーの判定データベースを一時的に読み取れません（別の操作で使用中の可能性があります）。しばらくしてから再試行してください。',
+         'As bases de decisões dos triadores estão temporariamente ilegíveis (podem estar em uso por outra operação). Tente novamente mais tarde.',
+         'Die Entscheidungsdatenbanken der Screener sind vorübergehend nicht lesbar (möglicherweise durch einen anderen Vorgang belegt). Versuchen Sie es später erneut.',
+         'Базе одлука чланова тима су привремено нечитљиве (можда их користи друга операција). Покушајте поново касније.',
+         '검토자 결정 데이터베이스를 일시적으로 읽을 수 없습니다(다른 작업에서 사용 중일 수 있음). 잠시 후 다시 시도하세요.']},
+
     /* ======== (d) 服务端固定英文句（zh 列为译文，en 列逐字原文） ======== */
     {keys: ['analysis.run_not_found'],
      ev: 'custom_backend/main.py:7358、reproduction_api.py:61（两处同句）',

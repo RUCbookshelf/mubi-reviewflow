@@ -43,6 +43,10 @@ PASSWORD = "Unreadable-Library-2026"
 TREE = Path(__file__).resolve().parents[2]
 PLAIN_TEXT = b"this is not a library file\n" * 100
 UNREADABLE = {"error_code": "screening_library_unreadable", "message": SCREENER_LIBRARY_UNREADABLE_MESSAGE}
+#: 「可能正被占用」那句 503 的统一形状（所有回这句的地方同形，句子逐字不变）。
+BUSY = {"error_code": "screening_library_busy",
+        "message": SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+        "message_key": "screening_library_busy", "retryable": True}
 
 _TITLES = (
     "Telerehabilitation after knee replacement improves mobility",
@@ -559,7 +563,7 @@ class UnreadableLibraryTests(unittest.TestCase):
             # 等锁要好几秒才回，所以只读回得快的这几条；文献列表也读的话要多等几十秒。
             for name, response in self.own_reads(task_id, self.b, slow_articles=False).items():
                 with self.subTest(read=name):
-                    self.assert_refused(response, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+                    self.assert_refused(response, BUSY)
         finally:
             holder.execute("ROLLBACK")
             holder.close()
@@ -567,6 +571,108 @@ class UnreadableLibraryTests(unittest.TestCase):
         # 锁放开了就恢复。
         self.assertEqual(self.call(self.b, "GET", f"/api/tasks/{task_id}/work-queue/screen?view=counts").content,
                          healthy)
+
+    def test_busy_503s_carry_the_unified_shape_everywhere(self):
+        """「可能正被占用」那句 503：不同文件出口的 detail 形状一致（错误码 +
+        那句原话 + 词典键 + 可重试），句子逐字不变。"""
+        task_id = self.team_of_three("busy-shape")
+        path = self.library_of(task_id, self.b)
+        original = library_snapshot(path)
+        healthy = self.call(self.b, "GET", f"/api/tasks/{task_id}/work-queue/screen?view=counts").content
+        holder = sqlite3.connect(path, timeout=30.0, isolation_level=None)
+        try:
+            holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+            holder.execute("BEGIN EXCLUSIVE")
+            holder.execute("SELECT COUNT(*) FROM decisions").fetchone()
+            # 两处不同文件的出口：工作流热路径（队列计数）与表格接口（SoF 导出）。
+            queued = self.call(self.b, "GET", f"/api/tasks/{task_id}/work-queue/screen?view=counts")
+            self.assert_refused(queued, BUSY)
+            exported = self.call(self.b, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={})
+            self.assert_refused(exported, BUSY)
+            self.assertEqual(queued.json()["detail"], exported.json()["detail"])
+            # 仲裁适配器（另一个文件）走的是同一个出口。
+            from coscreen.screening_arbitration import ScreenerLibraryUnavailableError
+            from custom_backend.arbitration_session_api import _team_http_for
+            adapted = _team_http_for(ScreenerLibraryUnavailableError("busy"), "unused", None)
+            self.assertEqual(adapted.status_code, 503)
+            self.assertEqual(adapted.detail, queued.json()["detail"])
+        finally:
+            holder.execute("ROLLBACK")
+            holder.close()
+        self.assertEqual(library_snapshot(path), original, "被占着的时候库文件没被改动")
+        self.assertEqual(self.call(self.b, "GET", f"/api/tasks/{task_id}/work-queue/screen?view=counts").content,
+                         healthy)
+
+    # -- 4. 文献列表：负责人自己的库是 0 字节 --------------------------------
+    def test_articles_refuse_plainly_when_the_owner_s_library_file_is_empty(self):
+        task_id = self.team_of_three("articles-empty")
+        path = self.library_of(task_id, self.owner)
+        healthy_member = self.call(self.b, "GET", f"/api/tasks/{task_id}/articles").content
+        original = library_snapshot(path)
+        self.addCleanup(install_library, path, original)
+        install_library(path, b"")
+        # 负责人自己问：第一部分已经照实拒绝；成员、裁决员来问：同样的话，不再 500。
+        for who in (self.owner, self.b, self.c):
+            with self.subTest(asked_by=who.username):
+                self.assert_refused(self.call(who, "GET", f"/api/tasks/{task_id}/articles"), UNREADABLE)
+        # 这次读取没有把 0 字节的坏文件补成空库。
+        self.assertEqual(path.read_bytes(), b"")
+        # 开关关着：回到起点的行为——别人来问是服务器错误。
+        with switched_off():
+            for who in (self.b, self.c):
+                answered = self.call(who, "GET", f"/api/tasks/{task_id}/articles")
+                self.assertEqual(answered.status_code, 500, (who.username, answered.text[:200]))
+                self.assertEqual(answered.json(), {"detail": "服务暂时无法完成请求，请稍后重试。"})
+        self.assertEqual(path.read_bytes(), b"")
+        # 文件恢复以后和从来没坏过一样。
+        install_library(path, original)
+        self.assertEqual(self.call(self.b, "GET", f"/api/tasks/{task_id}/articles").content, healthy_member)
+
+    # -- 5. 研究特征表（SoF）：库读不出来照实拒绝 ----------------------------
+    def test_the_sof_export_names_unreadable_libraries(self):
+        task_id = self.team_of_three("sof")
+        owner_path = self.library_of(task_id, self.owner)
+        member_path = self.library_of(task_id, self.b)
+        owner_original = library_snapshot(owner_path)
+        member_original = library_snapshot(member_path)
+        self.addCleanup(install_library, owner_path, owner_original)
+        self.addCleanup(install_library, member_path, member_original)
+        healthy = self.call(self.owner, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={}).content
+        # 负责人的库是普通文字：谁来问都是 503（不再 500），文件不变。
+        install_library(owner_path, PLAIN_TEXT)
+        for who in (self.owner, self.b, self.c):
+            answered = self.call(who, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={})
+            self.assert_refused(answered, UNREADABLE)
+        self.assertEqual(owner_path.read_bytes(), PLAIN_TEXT)
+        # 负责人的库是 0 字节：同样照实拒绝；不把它补成空库，也不当成「一条记录都没有」。
+        install_library(owner_path, b"")
+        for who in (self.owner, self.b):
+            answered = self.call(who, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={})
+            self.assert_refused(answered, UNREADABLE)
+        self.assertEqual(owner_path.read_bytes(), b"")
+        # 成员自己的库 0 字节：自己问自己的导出同样拒绝、文件不变。
+        install_library(owner_path, owner_original)
+        install_library(member_path, b"")
+        self.assert_refused(self.call(self.b, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={}),
+                            UNREADABLE)
+        self.assertEqual(member_path.read_bytes(), b"")
+        install_library(member_path, member_original)
+        # 开关关着：回到起点的行为——普通文字 500；0 字节 200，而且那次导出把坏文件
+        # 补成了一间空库（起点就是这样把读不出来的库当成「没有记录」的，见报告）。
+        with switched_off():
+            install_library(owner_path, PLAIN_TEXT)
+            for who in (self.owner, self.b):
+                answered = self.call(who, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={})
+                self.assertEqual(answered.status_code, 500, (who.username, answered.text[:200]))
+                self.assertEqual(answered.json(), {"detail": "服务暂时无法完成请求，请稍后重试。"})
+            install_library(owner_path, b"")
+            emptied = self.call(self.owner, "POST", f"/api/tasks/{task_id}/tables/sof", json_body={})
+            self.assertEqual(emptied.status_code, 200, emptied.text[:200])
+            self.assertGreater(owner_path.stat().st_size, 0, "起点的导出把 0 字节库补成了空库")
+        # 文件恢复以后和从来没坏过一样。
+        install_library(owner_path, owner_original)
+        self.assertEqual(self.call(self.owner, "POST", f"/api/tasks/{task_id}/tables/sof",
+                                   json_body={}).content, healthy)
 
     def test_a_missing_library_keeps_its_own_answer(self):
         task_id = self.team_of_three("own-missing")
@@ -587,10 +693,10 @@ class UnreadableLibraryTests(unittest.TestCase):
         original = self.replace_library(task_id, self.b, PLAIN_TEXT)
         try:
             with self._mode("desktop"):
-                # 桌面模式：还是原来那句「可能正被占用，稍后重试」，503。
+                # 桌面模式：还是原来那句「可能正被占用，稍后重试」，503（形状已是统一的）。
                 for name, response in self.own_reads(task_id, self.b).items():
                     with self.subTest(read=name):
-                        self.assert_refused(response, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+                        self.assert_refused(response, BUSY)
                 self.assertEqual(self.library_of(task_id, self.b).read_bytes(), PLAIN_TEXT)
         finally:
             install_library(self.library_of(task_id, self.b), original)

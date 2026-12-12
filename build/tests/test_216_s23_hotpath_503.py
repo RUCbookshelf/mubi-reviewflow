@@ -91,19 +91,27 @@ class S23HotPath503Tests(unittest.TestCase):
                 pass
         path.write_bytes(_CORRUPT)
 
+    @staticmethod
+    def _busy_detail():
+        """「可能正被占用」那句 503 的统一形状（所有回这句的地方同形）。"""
+        from custom_backend import team_http_errors
+        return {"error_code": team_http_errors.SCREENER_LIBRARY_BUSY_CODE,
+                "message": team_http_errors.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                "message_key": team_http_errors.SCREENER_LIBRARY_BUSY_MESSAGE_KEY,
+                "retryable": True}
+
     def _assert_typed_503(self, resp, label=""):
         self.assertEqual(resp.status_code, 503, f"{label}: {resp.text[:400]}")
-        self.assertEqual(resp.json()["detail"],
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+        self.assertEqual(resp.json()["detail"], self._busy_detail(),
                          f"{label}: 词条不符 {resp.text[:400]}")
 
     def _unreadable_detail(self):
         """What a library file that is not a database answers in this run mode:
         in server mode a reason code with a sentence of its own (2026-12-12),
-        in desktop mode the sentence that only says to try later."""
+        in desktop mode the unified shape of the sentence that says to try later."""
         from custom_backend import library_unreadable
         if not library_unreadable.member_answer_on():
-            return self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+            return self._busy_detail()
         return {"error_code": library_unreadable.LIBRARY_UNREADABLE_CODE,
                 "message": library_unreadable.SCREENER_LIBRARY_UNREADABLE_MESSAGE}
 
@@ -160,8 +168,7 @@ class S23HotPath503Tests(unittest.TestCase):
         with self.assertRaises(self.HTTPException) as caught:
             runtime.context("legacy-task", self.user)
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(caught.exception.detail,
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(caught.exception.detail, self._busy_detail())
 
     def test_s3d_context_import_sources_migration_failure_is_503(self):
         """owner 分支：import_sources.migrate 的 DatabaseError → 503。
@@ -291,8 +298,7 @@ class S23HotPath503Tests(unittest.TestCase):
             with self.assertRaises(self.HTTPException) as caught:
                 runtime.coding_result(ctx, "KEY-S2F")
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(caught.exception.detail,
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(caught.exception.detail, self._busy_detail())
 
     def test_s2g_import_scheme_migrate_failure_is_503(self):
         """coding.py:908（唯一生产调用）经 coding/scheme POST → 503。"""

@@ -49,6 +49,9 @@ __all__ = [
     "RETIREMENT_RECOVERY_UNKNOWN_MESSAGE",
     "SCREENER_LIBRARY_UNAVAILABLE_MESSAGE",
     "SCREENER_LIBRARY_UNREADABLE_MESSAGE",
+    "SCREENER_LIBRARY_BUSY_CODE",
+    "SCREENER_LIBRARY_BUSY_MESSAGE_KEY",
+    "screener_library_busy_http",
 ]
 
 #: 借用连接合同违约的 reason 字面量（P15-D1 口径：编程错误，原样上抛，
@@ -66,6 +69,26 @@ SCREENER_LIBRARY_UNAVAILABLE_MESSAGE = (
 #: 怎么认见 custom_backend.library_unreadable；十语文案在 interface_locale.js。
 SCREENER_LIBRARY_UNREADABLE_MESSAGE = (
     "筛选库文件读不出来（不是有效的库文件或者已经损坏），请恢复原来的库文件后重试。")
+
+#: 「可能正被占用」那句 503 的稳定 error_code 与词典键（``server_messages_locale.js``
+#: 按键登记）。句子本身已有十语言词条，不另起新句。
+SCREENER_LIBRARY_BUSY_CODE = "screening_library_busy"
+SCREENER_LIBRARY_BUSY_MESSAGE_KEY = "screening_library_busy"
+
+
+def screener_library_busy_http():
+    """「筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。」那句
+    503 的唯一出口：所有回这句的地方都经过这里，``detail`` 一律是
+    ``{error_code, message, message_key, retryable}``，那句话逐字不变（页面
+    按句命中的旧取词路径照常），不在调用点各写一遍字典。"""
+    from fastapi import HTTPException
+
+    return HTTPException(503, {
+        "error_code": SCREENER_LIBRARY_BUSY_CODE,
+        "message": SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+        "message_key": SCREENER_LIBRARY_BUSY_MESSAGE_KEY,
+        "retryable": True,
+    })
 
 #: R4 的稳定 error_code。
 OWNER_BUSINESS_ROLE_UNCONFIGURED_CODE = "team_owner_business_role_unconfigured"

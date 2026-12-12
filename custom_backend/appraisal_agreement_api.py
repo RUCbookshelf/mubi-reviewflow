@@ -53,6 +53,7 @@ from coscreen.screening_arbitration import (
 # 终审 #02：CSV 公式注入防护复用 tables_api._csv_cell（MM-05 同一实现），
 # 不在评价导出里复制第三份口径——带符号纯数值豁免等语义随源函数演进。
 from custom_backend.tables_api import _csv_cell  # noqa: E402
+from custom_backend.team_http_errors import screener_library_busy_http  # noqa: E402
 
 
 __all__ = ["register_appraisal_agreement_routes"]
@@ -350,7 +351,7 @@ def register_appraisal_agreement_routes(
             return _agreement_payload(tool_def, loaded)
         except ScreenerLibraryUnavailableError as exc:
             # 成员库暂时不可读：503 稍后重试，绝不输出缺员 κ。
-            raise bad(unavailable_message, 503) from exc
+            raise screener_library_busy_http() from exc
         except Exception:  # noqa: BLE001 —— 只读统计失败：降级，绝不 500
             return {"available": False, "tool_id": tool_def["id"],
                     "tool_title": tool_def["title"],
@@ -420,7 +421,7 @@ def register_appraisal_agreement_routes(
             loaded = _load_all(info, tool_def["id"])
             titles = _load_titles(info)
         except ScreenerLibraryUnavailableError as exc:
-            raise bad(unavailable_message, 503) from exc
+            raise screener_library_busy_http() from exc
         except Exception as exc:  # noqa: BLE001 —— 结构化 409，绝不 500
             raise _error("appraisal_export_unavailable",
                          "appraisal.export_unavailable", status=409) from exc
@@ -446,7 +447,7 @@ def register_appraisal_agreement_routes(
             loaded = _load_all(info, tool_def["id"])
             titles = _load_titles(info)
         except ScreenerLibraryUnavailableError as exc:
-            raise bad(unavailable_message, 503) from exc
+            raise screener_library_busy_http() from exc
         except Exception:  # noqa: BLE001 —— 只读派生失败：降级，绝不 500
             return {"available": False, "tool_id": tool_def["id"],
                     "tool_title": tool_def["title"],

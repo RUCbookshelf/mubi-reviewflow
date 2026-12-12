@@ -36,6 +36,22 @@ OWNER = "m503owner"
 _CORRUPT = b"this is not a sqlite database\x00\x01\x02" * 4
 
 
+def _busy_detail():
+    """「可能正被占用」那句 503 的统一形状（所有回这句的地方同形）。"""
+    from custom_backend import team_http_errors
+    return {"error_code": team_http_errors.SCREENER_LIBRARY_BUSY_CODE,
+            "message": team_http_errors.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+            "message_key": team_http_errors.SCREENER_LIBRARY_BUSY_MESSAGE_KEY,
+            "retryable": True}
+
+
+def _unreadable_detail():
+    """库文件本身坏了（不是有效的库文件、损坏）时那句 503（服务器模式）。"""
+    from custom_backend import library_unreadable
+    return {"error_code": library_unreadable.LIBRARY_UNREADABLE_CODE,
+            "message": library_unreadable.SCREENER_LIBRARY_UNREADABLE_MESSAGE}
+
+
 class Main503Round2Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -89,8 +105,8 @@ class Main503Round2Tests(unittest.TestCase):
             f"/api/tasks/{info.task_id}/analysis/manuscript/preview",
             headers=self._auth())
         self.assertEqual(resp.status_code, 503, resp.text)
-        self.assertEqual(resp.json()["detail"],
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        # 坏库字节经 _screener_db 认得出「文件坏了」：照实说那句（不是「可能正被占用」）。
+        self.assertEqual(resp.json()["detail"], _unreadable_detail())
 
     def test_s1_manuscript_generate_corrupt_db_is_503(self):
         info, owner_db = self._new_task()
@@ -101,8 +117,7 @@ class Main503Round2Tests(unittest.TestCase):
                   "include_figures": False, "reference_style": "ama"},
             headers=self._auth())
         self.assertEqual(resp.status_code, 503, resp.text)
-        self.assertEqual(resp.json()["detail"],
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(resp.json()["detail"], _unreadable_detail())
 
     # ------------------------------------------------------------------
     # 站 2：_read_task_roster_snapshot（协作库连接）
@@ -174,8 +189,7 @@ class Main503Round2Tests(unittest.TestCase):
         with self.assertRaises(self.main_mod.HTTPException) as caught:
             self.main_mod._register_fresh_team_protocol(info, self.user)
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(caught.exception.detail,
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(caught.exception.detail, _busy_detail())
 
     # ------------------------------------------------------------------
     # 站 6：_register_fresh_team_protocol（协作库登记连接）
@@ -192,8 +206,7 @@ class Main503Round2Tests(unittest.TestCase):
             with self.assertRaises(self.main_mod.HTTPException) as caught:
                 self.main_mod._register_fresh_team_protocol(info, self.user)
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertEqual(caught.exception.detail,
-                         self.main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(caught.exception.detail, _busy_detail())
 
     # ------------------------------------------------------------------
     # 语义保持：登记失败不阻塞创建（调用点 except Exception 继续）

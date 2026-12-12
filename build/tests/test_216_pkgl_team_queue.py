@@ -56,6 +56,15 @@ _INSERT_ARTICLE = (
 _LATCH = "UPDATE workflow_state SET team_latched=1 WHERE singleton=1"
 
 
+def _busy_detail():
+    """「可能正被占用」那句 503 的统一形状（所有回这句的地方同形）。"""
+    from custom_backend import team_http_errors
+    return {"error_code": team_http_errors.SCREENER_LIBRARY_BUSY_CODE,
+            "message": team_http_errors.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+            "message_key": team_http_errors.SCREENER_LIBRARY_BUSY_MESSAGE_KEY,
+            "retryable": True}
+
+
 def _close_quietly(conn):
     try:
         conn.close()
@@ -553,8 +562,7 @@ class PkgITeamQueueTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             self.rwa.WorkflowRuntime.article_rows(bad)
         self.assertEqual(raised.exception.status_code, 503)
-        self.assertEqual(raised.exception.detail,
-                         main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(raised.exception.detail, _busy_detail())
 
     # ------------------------------------------------------------------
     # I2 站点抽验：reason-library GET 坏库 → 503
@@ -570,8 +578,7 @@ class PkgITeamQueueTests(unittest.TestCase):
         reason_db.write_bytes(b"this is not a sqlite database at all........")
         resp = self._get(task, "/reason-library?stage=screen", "pkgscolo")
         self.assertEqual(resp.status_code, 503, resp.text)
-        self.assertEqual(resp.json()["detail"],
-                         main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(resp.json()["detail"], _busy_detail())
 
     # ------------------------------------------------------------------
     # I3 站点抽验：workflow-settings PUT 方案读坏库 → 503
@@ -593,8 +600,7 @@ class PkgITeamQueueTests(unittest.TestCase):
                 f"/api/tasks/{task}/workflow-settings", json=body,
                 headers=self._auth_setup("pkgscolo"))
         self.assertEqual(resp.status_code, 503, resp.text)
-        self.assertEqual(resp.json()["detail"],
-                         main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(resp.json()["detail"], _busy_detail())
 
     # ------------------------------------------------------------------
     # I4 站点抽验：skip_order actor 库坏字节 → 503（直调内核）
@@ -614,8 +620,7 @@ class PkgITeamQueueTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             runtime.skip_order(ctx, ctx.info.task_id, ctx.user, "screen")
         self.assertEqual(raised.exception.status_code, 503)
-        self.assertEqual(raised.exception.detail,
-                         main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(raised.exception.detail, _busy_detail())
 
     # ------------------------------------------------------------------
     # F1（复审）：schema_guard 的 notify 必须仍在 if changed: 内

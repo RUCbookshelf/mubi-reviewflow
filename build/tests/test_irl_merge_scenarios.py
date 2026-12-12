@@ -51,6 +51,15 @@ from coscreen.models import Article  # noqa: E402
 CSV_HEADER = '"KEY","Title","Authors","Year","Journal","Type","DOI"\n'
 
 
+def _busy_detail():
+    """「可能正被占用」那句 503 的统一形状（所有回这句的地方同形）。"""
+    from custom_backend import team_http_errors
+    return {"error_code": team_http_errors.SCREENER_LIBRARY_BUSY_CODE,
+            "message": team_http_errors.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+            "message_key": team_http_errors.SCREENER_LIBRARY_BUSY_MESSAGE_KEY,
+            "retryable": True}
+
+
 def ris(kind: str, title: str, journal: str, *, doi: str = "",
         authors: str = "Tanner, Mei", year: str = "2024",
         source_key: str | None = None) -> bytes:
@@ -550,8 +559,7 @@ class SaveStudyArchiveTests(_Base):
             conn.execute("CREATE TABLE review_correction_report_archive(wrong TEXT)")
         broken = self.client.get(base + "/analysis/studies", headers=self.headers)
         self.assertEqual(broken.status_code, 503, broken.text)
-        self.assertEqual(broken.json()["detail"],
-                         main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
+        self.assertEqual(broken.json()["detail"], _busy_detail())
 
 
 class LegacyContextVersionTests(_Base):

@@ -439,7 +439,10 @@ class AppraisalAgreementTests(unittest.TestCase):
             response = self._agreement()
         assert response.status_code == 503, response.text
         body = response.json()["detail"]
-        assert body == SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, body
+        assert body == {"error_code": "screening_library_busy",
+                        "message": SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                        "message_key": "screening_library_busy",
+                        "retryable": True}, body
         assert "K1" not in response.text and "Yes" not in response.text
 
     # ---- 4. 导出 CSV ---------------------------------------------------

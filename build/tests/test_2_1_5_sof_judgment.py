@@ -662,7 +662,9 @@ class JudgmentLibraryDegradationPins(SofJudgmentBase):
         from custom_backend import main as main_mod
         self._seed_effects()
         self.db.write_bytes(b"this is not a sqlite database at all........")
-        message = main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        message = {"error_code": "screening_library_busy",
+                   "message": main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                   "message_key": "screening_library_busy", "retryable": True}
         manual = self._put(
             comparison="干预 vs 对照", outcome="疼痛", timepoint="12 周", measure="MD",
             components={"rob": "none", "inconsistency": "none",
@@ -683,7 +685,9 @@ class JudgmentLibraryDegradationPins(SofJudgmentBase):
         from custom_backend import main as main_mod
         from custom_backend import tables_api
         self._seed_effects()
-        message = main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE
+        message = {"error_code": "screening_library_busy",
+                   "message": main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,
+                   "message_key": "screening_library_busy", "retryable": True}
         with mock.patch.object(
                 tables_api, "_effect_strata",
                 side_effect=sqlite3.OperationalError("database is locked")):

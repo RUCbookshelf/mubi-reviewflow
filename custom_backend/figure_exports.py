@@ -151,8 +151,8 @@ def register_figure_routes(app, require_user, task_or_404, screener_db):
                     frozen = snapshots.load_snapshot(conn, snapshot_id)
             except sqlite3.DatabaseError as exc:
                 logger.warning("图出口读快照失败（降级 503）：%r", exc)
-                raise main_mod._bad(  # noqa: SLF001
-                    main_mod.SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
+                from custom_backend.team_http_errors import screener_library_busy_http
+                raise screener_library_busy_http() from exc
             if frozen is None or frozen.get("mode") != mode:
                 raise HTTPException(404, {"error_code": "not_found",
                                           "message_key": "prisma_metrics.not_found",
