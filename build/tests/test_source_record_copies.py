@@ -1,14 +1,14 @@
 """来源记录两份副本的取数入口：列里有内容就用列里的，是空串就按文献行现建。
 
 走真实库。真实 prepare / activate / decide_candidate / apply_keeper_fill / decide_metadata 和
-import_review_undo 的 snapshot / remember / restore 建一个「导过两批、补过空、改过题录、撤销过」
-的任务，然后：
+import_review_undo 的 snapshot / remember / restore 建一个「导过三批、补过空、改过题录、撤销过」
+的任务（第三批照导入接口的写法落盘），然后：
 
 - 入口（批量、单条、指定编号）返回的和库里存着的两列逐字段、逐字节相同，条数不多不少；
   连接的行是普通元组还是 sqlite3.Row 结果一样；
-- 把能现建的记录的两列改成空串以后，入口返回的和改之前相同。文献行后来被改过的记录、
-  链到别人的文献上而自己内容不同的记录，现建出来和存着的不同——所以清空这两列之前要先比，
-  相同才清；
+- 把能现建的记录的两列改成空串以后，入口返回的和改之前相同，单条版和批量版还是每条相同。
+  文献行后来被改过的记录、链到别人的文献上而自己内容不同的记录，现建出来和存着的不同——
+  所以清空这两列之前要先比，相同才清；
 - 没有文献行的暂存记录照旧从列里读；列空又没有文献行报 CopiesNotStored，不回空字典；
 - 不存在的记录编号报 KeyError。
 """
@@ -108,7 +108,7 @@ def _record_id(conn, digest: str, row_index: int) -> str:
 
 
 def build_library(db: Path, fillers: int = 6) -> dict:
-    """造一个「导过两批、补过空、改过题录、撤销过」的任务，返回各类记录的编号。"""
+    """造一个「导过三批、补过空、改过题录、撤销过」的任务，返回各类记录的编号。"""
     db = Path(db)
     db_mod.init_db(str(db))
     imports.migrate(db)
@@ -367,7 +367,13 @@ class SourceRecordCopies(unittest.TestCase):
             self.assertEqual(sorted(self.roles[role] for role in NOT_REBUILDABLE), sorted(unequal))
             self.assertEqual([self.roles["conflict_without_row"]], sorted(set(rows) - set(with_article_row)))
             blank(conn, [rid for rid in with_article_row if rid not in unequal])
-            self.assertEqual([], differences(imports.record_copies(conn), self.stored))
+            rebuilt = imports.record_copies(conn)
+            self.assertEqual([], differences(rebuilt, self.stored))
+            # 清空以后单条版、指定编号版和批量版还是每条相同。
+            for rid, copies in rebuilt.items():
+                self.assertEqual((copies["article_json"], copies["original_json"]),
+                                 (imports.working_copy(conn, rid), imports.original_copy(conn, rid)), rid)
+            self.assertEqual(rebuilt, imports.record_copies(conn, list(rebuilt)[::-1]))
             for role in ("linked_new_member", "linked_same_key", "filled_staged_keeper", "decision_incoming", "plain",
                          "linked_own_row"):
                 self.assertEqual((self.working(role), self.original(role)),
