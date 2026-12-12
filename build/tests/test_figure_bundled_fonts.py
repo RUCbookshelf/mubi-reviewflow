@@ -267,6 +267,16 @@ class MachineFontNeverStandsInTests(unittest.TestCase):
             self.assertEqual("system", svg_render.figure_font_source())
             self.assertIsNone(svg_render.hangul_font())
         self.assertNotIn("ReviewFlowHangul", [entry[0] for entry in self.registrations])
+        # With the switch on, the Korean font belongs to the shipped Chinese
+        # one: while the shipped Chinese files are missing, a machine's
+        # Deng.ttf must not stand in for them, and the shipped Korean files
+        # alone must not bring the Korean font back.
+        for name in CHINESE.values():
+            (self.root / "assets" / "figure-fonts" / name).unlink()
+        svg_render._font_source = svg_render._hangul = None
+        self.assertIsNone(svg_render.figure_font_source())
+        self.assertIsNone(svg_render.hangul_font())
+        self.assertNotIn("ReviewFlowHangul", [entry[0] for entry in self.registrations])
 
 
 # ---------------------------------------------------------------------------
