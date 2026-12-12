@@ -76,7 +76,7 @@ FIXED_TIME = "2026-12-01T00:00:00.000Z"
 PAUSE_TEXT = ("独立筛选尚未全部暂停，无法加载全员决策。"
               "请先暂停所有筛选阶段，或等待独立筛选完成后再进入合并仲裁。")
 ITEM_FIELDS_BEFORE = {"zotero_key", "title", "journal", "year", "doi", "abstract", "status"}
-NEW_ITEM_FIELDS = {"authors", "item_type", "decision", "decided_at"}
+NEW_ITEM_FIELDS = {"authors", "item_type", "decision", "decided_at", "reason"}
 CAPTURE_DIR = os.environ.get("RF_ARBITRATION_CAPTURE_DIR")
 
 
@@ -460,8 +460,13 @@ class ArbitrationListDataTests(unittest.TestCase):
             self.assertEqual(items[key]["status"], "pending")
             self.assertNotIn("decision", items[key])
             self.assertNotIn("decided_at", items[key])
-        # The arbitrator's own reason is shown with the reveal only, never in the list.
-        self.assertNotIn("OWNER-REASON", json.dumps(reopened))
+            self.assertNotIn("reason", items[key])
+        # The arbitrator's own reason travels with their own conclusion, so the page
+        # can filter by it; it is empty when they gave none. Nothing of the screeners'
+        # reasons is in the list.
+        self.assertEqual(items["C01"]["reason"], "OWNER-REASON-C01")
+        self.assertEqual(items["C02"]["reason"], "")
+        self.assertEqual(json.dumps(reopened).count("OWNER-REASON-C01"), 1)
         # A one-item save answer carries the same fields for that item.
         saved = self._decide(label, "C03", "include", item_only=True).json()
         self.assertEqual(saved["item"]["decision"], "include")

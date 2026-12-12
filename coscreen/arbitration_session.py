@@ -518,13 +518,14 @@ def _queue_items(rows: list[sqlite3.Row], stage: str) -> list[dict[str, Any]]:
         if stage == "stage2":
             item["fulltext_available"] = bool(meta.get("fulltext_available"))
         if list_detail_on():
-            # 作者、类型是文献自己的题录；结论和时间是这位裁决员本人的（本模块的
-            # 队列行只按本人的会话取，筛选员的选择、理由、笔记、标签不在这里）。
+            # 作者、类型是文献自己的题录；结论、时间和理由是这位裁决员本人的（本模块
+            # 的队列行只按本人的会话取，筛选员的选择、理由、笔记、标签不在这里）。
             item["authors"] = _text(meta.get("authors"))
             item["item_type"] = _text(meta.get("item_type"))
             if row["decision"]:
                 item["decision"] = str(row["decision"])
                 item["decided_at"] = row["decided_at"]
+                item["reason"] = _text(row["reason"])
         order = meta.get("order")
         missing_order = not isinstance(order, int)
         decorated.append((missing_order, order if isinstance(order, int) else 0,
