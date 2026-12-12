@@ -570,6 +570,26 @@ def register_coding_consensus_routes(
         except ValueError as exc:
             raise bad(str(exc)) from exc
 
+    @app.get("/api/tasks/{task_id}/coding/review/agreement")
+    def review_agreement(task_id: str, user: dict = Depends(require_user)):
+        """Agreement for every coder pair on every owner field, in one read.
+
+        Same read permissions as the shared worklist: both ``coding:read_all``
+        and ``consensus:read`` must pass. The computation lives in
+        ``coscreen.coding_review_agreement``; the single-pair write route above
+        keeps its behaviour untouched.
+        """
+        from coscreen.coding_review_agreement import build_pairs
+
+        info, path, _ = context(task_id, user, "coding:read_all")
+        if authorize_task(info, user, "consensus:read") is not True:
+            raise HTTPException(403, "Task access denied.")
+        fields = list_fields(info) if list_fields else []
+        try:
+            return {"pairs": build_pairs(path, fields)}
+        except ValueError as exc:
+            raise bad(str(exc)) from exc
+
     @app.post("/api/tasks/{task_id}/coding/consensus", status_code=201, dependencies=[Depends(_body_within_limit)])
     def append_consensus(task_id: str, body: ConsensusRecordIn,
                       user: dict = Depends(require_user),
