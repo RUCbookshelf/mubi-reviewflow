@@ -485,17 +485,24 @@ const rowTitles = page => page.evaluate(() =>
       await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
       const saveReason = '研究设计与本综述的入选标准不符';
-      /* The user excludes the first pending conflict, typing a custom reason. */
+      /* Earlier checks may have settled the first conflict; the one on the card
+         is whatever still waits, and that is the row this save must move. */
+      const savedTitle = await cardTitle(page);
+      const remainingBefore = Number((((await progressText(page)) || '').match(/剩余 (\d+)/) || [])[1]);
+      const badgeBefore = (await badge(page)).text;
+      /* The user excludes the conflict on show, typing a custom reason. */
       await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
       await page.locator('#rf-arbitration-reason').waitFor({state: 'visible'});
       await page.locator('#rf-arbitration-reason').selectOption('__custom__');
       await page.locator('#rf-arbitration-custom').fill(saveReason);
       await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
       await waitFor(page, left => (document.querySelector('.rf-reader-progress span')?.textContent || '')
-        .includes(`剩余 ${left}`), 'the remaining count drops', { arg: STAGE2_CONFLICTS - 1 });
+        .includes(`剩余 ${left}`), 'the remaining count drops', { arg: remainingBefore - 1 });
       const rows = await listRows(page);
-      assert.ok(rows[0].meta.includes('已裁决·排除'), 'the saved row speaks its new word: ' + rows[0].meta);
-      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge stays with the saved item');
+      const savedRow = rows.find(row => row.title === savedTitle);
+      assert.ok(savedRow, 'the saved row is still listed');
+      assert.ok(savedRow.meta.includes('已裁决·排除'), 'the saved row speaks its new word: ' + savedRow.meta);
+      assert.equal((await badge(page)).text, badgeBefore, 'the badge stays with the saved item');
       /* The save asked for only this one, and no whole session was fetched again. */
       const requests = await page.evaluate(() => window.__rfRequests);
       const postIndex = requests.findIndex(request =>
@@ -519,7 +526,7 @@ const rowTitles = page => page.evaluate(() =>
       await fresh.click();
       await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'the fresh reason filters to its own row', { arg: 1 });
-      assert.equal((await rowTitles(page))[0], 'Workspace Study 1', 'the kept row is the excluded one');
+      assert.equal((await rowTitles(page))[0], savedTitle, 'the kept row is the excluded one');
       await shot(page, 'arbws-save-reason');
     });
 
