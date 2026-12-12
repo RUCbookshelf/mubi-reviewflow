@@ -73,16 +73,11 @@ class TeamR1Helpers(base_mod.Helpers):
         workflow.migrate(db)
         tf.prepare_team_terminal_facts(db)
         receipts.prepare_team_flow_receipts(db)
-        with closing(sqlite3.connect(str(db), timeout=15)) as conn:
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute(
-                "INSERT INTO team_vote_revision_meta (singleton, format_version,"
-                " library_id, seeded_stage1, seeded_stage2, advances)"
-                " VALUES (1, 2, ?, 0, 0, 0) ON CONFLICT(singleton) DO UPDATE SET"
-                " library_id=excluded.library_id",
-                ("%032x" % self.user["user_id"],))
+        # The library keeps the identity the product gave it: the team's source
+        # registry below is filled from it, and every vote is refused while the
+        # two disagree.
+        with closing(sqlite3.connect(str(db), timeout=15)) as conn, conn:
             conn.execute("UPDATE workflow_state SET team_latched=1 WHERE singleton=1")
-            conn.commit()
         coding_evidence.ensure_fields(db)
         tr.prepare_team_terminal_registry(collab_path)
         with closing(sqlite3.connect(str(collab_path))) as conn:
@@ -121,12 +116,24 @@ class TeamR1Helpers(base_mod.Helpers):
         团队结论需要至少两名一致投票者（P22 口径）：邀请一名 coder，两个人
         都通过真实的保存接口投一样的初筛/全文决定。直接往库文件里写决定不行：
         团队一侧对不上票账本，会把这个库当成读不出来，结论就定不下来。
-        暂停着的阶段不能投票，所以先放开阶段，投完再暂停（冻结快照要暂停）。
+        暂停着的阶段不能投票，所以投票时阶段放开；记「全文已取得」是一条更正
+        命令，要阶段全暂停才收——所以初筛投完先暂停、记完再放开投全文，最后
+        暂停（冻结快照要暂停）。
         """
         from coscreen import review_analysis as analysis
 
         task_id, base, db = self.team_task(name)
         member = self.user_member()
+
+        def vote(route: str) -> None:
+            for headers in (self.headers, self.member_headers):
+                for key in ("T1", "T2"):
+                    voted = self.client.post(
+                        f"{base}/{route}", headers=headers,
+                        json={"zotero_key": key, "decision": "include",
+                              "reason": "", "notes": "", "tags": None})
+                    self.assertEqual(voted.status_code, 200, voted.text[:300])
+
         self.set_stage_modes(base, "all")
         screening = self.client.put(
             f"{base}/collaboration/members/{self.user['user_id']}/screening",
@@ -146,17 +153,12 @@ class TeamR1Helpers(base_mod.Helpers):
         self.assertEqual(listed.status_code, 200, listed.text[:300])
         progress = self.client.get(base + "/team-progress", headers=self.member_headers)
         self.assertEqual(progress.status_code, 200, progress.text[:300])
-        for route in ("decisions", "stage2/decisions"):
-            if route == "stage2/decisions":
-                for key in ("T1", "T2"):
-                    self.set_retrieval(base, key, "retrieved", "retr-" + key + name)
-            for headers in (self.headers, self.member_headers):
-                for key in ("T1", "T2"):
-                    voted = self.client.post(
-                        f"{base}/{route}", headers=headers,
-                        json={"zotero_key": key, "decision": "include",
-                              "reason": "", "notes": "", "tags": None})
-                    self.assertEqual(voted.status_code, 200, voted.text[:300])
+        vote("decisions")
+        self.set_stage_modes(base, "paused")
+        for key in ("T1", "T2"):
+            self.set_retrieval(base, key, "retrieved", "retr-" + key + name)
+        self.set_stage_modes(base, "all")
+        vote("stage2/decisions")
         self.set_stage_modes(base, "paused")
         analysis.save_study(db, "S1", "Team study", ["T1", "T2"])
         return task_id, base, db
