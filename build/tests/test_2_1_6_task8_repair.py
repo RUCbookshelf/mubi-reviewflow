@@ -466,8 +466,9 @@ class TestPlanStability:
         # 41 since the small page entries joined it;
         # 42 since the check that every page script compiles joined it;
         # 43 since the batch decision page script suite joined it;
-        # 44 since the page hints suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 44
+        # 44 since the page hints suite joined it;
+        # 45 since the locked rows, the identical packages and the readiness line joined it.
+        assert len(set(node_suites)) == len(node_suites) == 45
         assert "build/tests/preview_arabic_tables.test.cjs" in node_suites
         assert "build/tests/keyword_layout_labels.test.cjs" in node_suites
         assert "build/tests/fulltext_not_retrieved_labels.test.cjs" in node_suites
@@ -485,3 +486,4 @@ class TestPlanStability:
         assert "build/tests/frontend_library_reregister.test.cjs" in node_suites
         assert "build/tests/switch_then_save.test.cjs" in node_suites
         assert "build/tests/page_scripts_compile.test.cjs" in node_suites
+        assert "build/tests/frontend_merge_page_locking.test.cjs" in node_suites

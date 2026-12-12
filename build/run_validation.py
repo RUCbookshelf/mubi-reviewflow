@@ -114,6 +114,7 @@ NODE_TEST_FILES = (
     "build/tests/page_scripts_compile.test.cjs",
     "build/tests/test_218_decision_batch_submit.test.cjs",
     "build/tests/frontend_page_hints.test.cjs",
+    "build/tests/frontend_merge_page_locking.test.cjs",
 )
 
 PY_VALIDATORS = (
