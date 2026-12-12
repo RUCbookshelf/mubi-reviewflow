@@ -306,15 +306,19 @@ def register_rob_shared_routes(
             if report_id not in archived:
                 reports.setdefault(study_id, []).append(
                     {"report_id": report_id, "title": title or ""})
+        # An assessment has to cite a live report. A study whose reports are all
+        # archived is therefore no choice, and neither are its results.
         studies = [{"study_id": study_id, "label": labels.get(study_id, study_id),
-                    "reports": reports.get(study_id, [])}
-                   for study_id in sorted(studies_with_results)]
+                    "reports": reports[study_id]}
+                   for study_id in sorted(reports)]
 
         # Rows arrive by comparison, outcome and time point, so each group is contiguous.
         strata: list[dict] = []
         current: dict | None = None
         for (result_id, study_id, comparison, outcome, timepoint,
              version_id, revision, measure, selected) in version_rows:
+            if study_id not in reports:
+                continue
             if current is None or (current["comparison"], current["outcome"],
                                    current["timepoint"]) != (comparison, outcome, timepoint):
                 current = {"comparison": comparison, "outcome": outcome,
