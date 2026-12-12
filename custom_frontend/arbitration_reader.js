@@ -38,6 +38,12 @@
      条目已被别的裁决员生效。 */
   const RELOAD_ON_FINISH = new Set(['arbitration_session_incomplete',
     'arbitration_votes_changed', 'arbitration_item_finalized']);
+  /* 流程设置里筛选阶段的显示名（服务器拒绝里给的是阶段 id）。 */
+  const STAGE_LABEL = {screen:'文献初筛', fulltext:'文献复筛', coding:'数据提取与编码'};
+  /* 筛选没全部暂停的拒绝：新服务器带结构化说明（error_code + params），
+     老服务器只有一句原来的话（409、没有 error_code）。两种都按引导显示，不当报错。 */
+  const isPauseRefusal = error => error.errorCode === 'arbitration_screening_not_paused' ||
+    (error.status === 409 && !error.errorCode);
   /* 已生效的标记只在打开与归档的返回值里带；单条裁决的返回值不带，沿用上一次的。 */
   const rememberFinalized = (session, data) => {
     if (data.workflow)
@@ -406,6 +412,29 @@
     });
   }
 
+  /* 筛选没全部暂停时的引导页（替代原来的一张报错卡）：还差哪些阶段没暂停、
+     只有负责人能暂停、当前账号是不是负责人，加一个「重新检查」按钮（点一下
+     重新打开会话，暂停齐了就进裁决页）。老服务器只有一句原来的话时显示那句
+     话（走词典）加同一个按钮。「先判后示」不变：引导页上不带任何条目。 */
+  function renderPauseGuide(session, error) {
+    const guide = el('section', {id:'rf-arbitration-guide'});
+    const stages = error.params.stages;
+    if (Array.isArray(stages) && stages.length) {
+      guide.append(
+        el('p', {class:'hint', role:'status',
+          text:T('还差这些筛选阶段没有暂停：{0}',
+            stages.map(stage => T(STAGE_LABEL[stage] || stage)).join('、'))}),
+        el('p', {class:'hint', text:T('只有任务负责人能暂停筛选阶段。')}),
+        el('p', {class:'hint', text:error.params.can_pause
+          ? T('你是负责人：去任务流程设置里暂停这些阶段。')
+          : T('你不是负责人：请负责人暂停后回来。')}));
+    } else {
+      guide.append(el('p', {class:'hint', role:'status', text:errorText(error)}));
+    }
+    guide.append(button('重新检查', () => run(session, () => load(session, session.key)), session.busy, true));
+    return guide;
+  }
+
   function render(session) {
     heading.textContent = T('冲突裁决');
     body.replaceChildren();
@@ -429,7 +458,8 @@
     toolbar.replaceChildren(stage);
     toolbar.hidden = false;
     if (session.error) {
-      body.append(literal('p', errorText(session.error), {role:'alert', class:'mp-error'}),
+      if (isPauseRefusal(session.error)) body.append(renderPauseGuide(session, session.error));
+      else body.append(literal('p', errorText(session.error), {role:'alert', class:'mp-error'}),
         button('重新载入裁决会话', () => run(session, () => load(session, session.key))));
     }
     const data = session.data;
