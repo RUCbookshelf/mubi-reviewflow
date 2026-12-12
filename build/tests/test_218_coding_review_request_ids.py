@@ -235,6 +235,12 @@ class CodingReviewRequestIdsTests(unittest.TestCase):
 
     def collab_count(self, table: str, key: str | None = None) -> int:
         with closing(sqlite3.connect(str(self.collab_path))) as conn:
+            # The tables are created by the first write. Before that there is nothing to
+            # count, and asking would only raise "no such table".
+            known = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+            if known is None:
+                return 0
             if key is None:
                 return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             return conn.execute(
