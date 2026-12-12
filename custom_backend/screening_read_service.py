@@ -304,6 +304,12 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                         text=text, ranked_keys=ranked_keys)
                     result['order_basis'] = ('client_rank_then_queue' if ranked_keys else
                                              'persisted_random_then_import' if order == 'random' else 'import')
+                    if not worklist:
+                        # 这一条是分页的文献列表：返回之前把本人的标签贴到这一页的行上
+                        # （开关关着、或任务里一个标签组都没建过时一行都不加键）。
+                        from custom_backend.article_tags_api import attach_article_tags_to_rows
+
+                        attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, result['items'])
                     if worklist:
                         from collections import Counter
                         retrieval = Counter(item['retrieval_state'] or 'unrecorded' for item in rows)

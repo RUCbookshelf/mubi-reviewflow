@@ -61,8 +61,8 @@ from fastapi import Body, Depends, HTTPException
 
 from coscreen import runtime_switches
 
-__all__ = ["article_tag_export_layout", "prepare_article_tag_storage",
-           "read_mark_tag_ids", "read_marks_of_screener",
+__all__ = ["article_tag_export_layout", "attach_article_tags_to_rows",
+           "prepare_article_tag_storage", "read_mark_tag_ids", "read_marks_of_screener",
            "register_article_tag_routes"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
@@ -942,6 +942,55 @@ def article_tag_export_layout(
             "cells": cells,
             "summary_column": TAG_EXPORT_SUMMARY_COLUMN,
             "summary": summary}
+
+
+def attach_article_tags_to_rows(
+    owner_db: str | Path, screener_db: str | Path, items: list,
+) -> None:
+    """给列表接口的这一页行贴上本人的标签（原地改 ``items``，行加 ``tags`` 键）。
+
+    只该由分页列表接口在返回之前、按这一页的行调；标签跟着人走，读的永远是
+    调用方本人的库（定义在属主的库）。每行的 ``tags`` 是本人给这篇文献打过的
+    标签，按组在任务里的顺序、组里按标签的顺序排；每项带标签编号、所在组的
+    编号、组的显示名和导出名、标签的显示名、标签的停用状态和组自己的停用状态
+    （后两样合起来才说得出「为什么徽章是灰的」，形状与裁决页「原筛选决定」
+    的一致，多一个导出名）。本人没打的行是空清单。
+
+    开关关着、或任务里一个标签组都没建过：一行都不加键，回答和没有这个功能
+    时逐字节相同。读的次数不随行数增长：定义一次读出，标记是外加最多一次
+    「表在不在」的探测加一次批量读（一条 SQL 吃一个 JSON 参数）。只读：不建
+    库、不建表。
+    """
+    if not runtime_switches.ARTICLE_TAGS or not items:
+        return
+    from coscreen import review_workflow as store
+
+    if not Path(owner_db).is_file():
+        return
+    with closing(store.connect(Path(owner_db), read_only=True)) as conn:
+        groups = _definitions_on(conn)
+    if not groups:
+        return
+    keys: list[str] = []
+    for item in items:
+        key = item.get("key") if isinstance(item, dict) else None
+        if isinstance(key, str) and key and key not in keys:
+            keys.append(key)
+    marks = read_mark_tag_ids(screener_db, keys) if keys else {}
+    ordered = [(group, tag) for group in groups for tag in group["tags"]]
+    order_of = {tag["tag_id"]: index for index, (_group, tag) in enumerate(ordered)}
+    present = {key: set(tag_ids) for key, tag_ids in marks.items()}
+    for item in items:
+        key = item.get("key") if isinstance(item, dict) else None
+        if not isinstance(key, str):
+            continue
+        ids = sorted((tag_id for tag_id in present.get(key, ()) if tag_id in order_of),
+                     key=order_of.__getitem__)
+        item["tags"] = [{"tag_id": tag["tag_id"], "group_id": group["group_id"],
+                         "group_name": group["name"], "export_name": group["export_name"],
+                         "name": tag["name"], "active": tag["active"],
+                         "group_active": group["active"]}
+                        for group, tag in (ordered[order_of[tag_id]] for tag_id in ids)]
 
 
 def read_marks_of_screener(

@@ -580,8 +580,10 @@ def _personal_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                        _versions(ctx, stamps, state, permit, None)))
         if found is None:
             return None
-        return _finish(_page(found, query, _identity(ctx, user, stage, query), found.policy),
+        page = _finish(_page(found, query, _identity(ctx, user, stage, query), found.policy),
                        query['order'], query, found.rows)
+        _attach_row_tags(ctx, page)
+        return page
 
 
 def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
@@ -691,10 +693,25 @@ def _built_page(runtime, task_id: str, user: dict, stage: str, query: dict):
                     if (versions is not None
                             and _stamps(runtime, ctx, task_id, user, stage, source_id, order) == stamps):
                         _keep(key, found, time.monotonic() + _REMEMBERED_FOR_SECONDS)
-                return _finish(_page(found, query, identity, state['version']), order, query, found.rows)
+                page = _finish(_page(found, query, identity, state['version']), order, query, found.rows)
+                if not query['worklist']:
+                    _attach_row_tags(ctx, page)
+                return page
             finally:
                 if actor is not None:
                     actor.close()
+
+
+def _attach_row_tags(ctx, page: dict) -> None:
+    """返回之前把本人的标签贴到这一页的行上（custom_backend.article_tags_api）。
+
+    标签跟着人走：读的是这一页的行、调用方本人的库；不进记住的那份列表，
+    也不进游标签的签名（记住的行和签名都在这一步之前就定型了）。开关关着、
+    或任务里一个标签组都没建过时一行都不加键。
+    """
+    from custom_backend.article_tags_api import attach_article_tags_to_rows
+
+    attach_article_tags_to_rows(ctx.owner_db, ctx.actor_db, page.get('items') or [])
 
 
 def filter_work_queue(runtime, task_id: str, user: dict, stage: str, **kwargs) -> dict:
