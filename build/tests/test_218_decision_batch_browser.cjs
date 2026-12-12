@@ -209,9 +209,11 @@ async function tickPreviewConfirm(page, dialog, count) {
    * dialog also holds a "show the reports that already have a decision" switch at the top and
    * keeps a disabled, hidden box for each of those reports. */
   const boxes = dialog.locator(':scope > div > label > input[type="checkbox"]:not([disabled])');
+  /* Element handles, not locators: every box of the dialog is disabled while the batch is sent,
+   * so a locator that asks for boxes that are not disabled finds nothing from then on. */
   const ticked = [];
   for (let index = 0; index < count; index += 1) {
-    ticked.push(boxes.nth(index));
+    ticked.push(await boxes.nth(index).elementHandle());
     await ticked[index].check();
   }
   await dialog.locator('select').selectOption('exclude');
@@ -226,8 +228,8 @@ async function tickPreviewConfirm(page, dialog, count) {
   await dialog.locator('button.b-out').nth(SAVE_BUTTON).click();
   /* Only the rows ticked here count: the dialog also keeps a receipt for each report that already
    * has a decision, and the status line of the preview already names the number of reports. */
-  const receiptsOfTicked = () => Promise.all(ticked.map(box =>
-    box.locator('xpath=ancestor::label[1]/following-sibling::span.hint').textContent()));
+  const receiptsOfTicked = () => Promise.all(ticked.map(box => box.evaluate(
+    input => (input.closest('label')?.nextElementSibling || {}).textContent || '')));
   const deadline = Date.now() + 25000;
   let receipts, status;
   while (Date.now() < deadline) {
