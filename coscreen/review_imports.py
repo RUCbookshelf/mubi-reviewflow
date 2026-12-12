@@ -557,9 +557,25 @@ def original_copy(conn: sqlite3.Connection, record_id: str) -> dict:
     return record_copies(conn, [record_id], only='original_json')[record_id]['original_json']
 
 
+def _fill_blank_payloads(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    """把行上空串的 ``article_json`` 按文献行现建出来写回文本，其余行一个字节不动。
+
+    ``rows`` 是本模块各查询取出的字典行（要有 ``id`` 和 ``article_json`` 两键）。
+    整批经 ``record_copies`` 一条语句取回；没有空串的行就一条语句都不发。
+    列里存着的行原样保留，后面 ``json.loads(行['article_json'])`` 拿到的内容不变。
+    """
+    blank = [row['id'] for row in rows if not row['article_json']]
+    if not blank:
+        return
+    copies = record_copies(conn, blank)
+    for row in rows:
+        if not row['article_json']:
+            row['article_json'] = dumps(copies[row['id']]['article_json'])
+
+
 def proposal(conn: sqlite3.Connection, record_id: str, key: str) -> None:
     current = dict(conn.execute('SELECT * FROM articles WHERE zotero_key=?', (key,)).fetchone())
-    incoming = json.loads(conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (record_id,)).fetchone()[0])
+    incoming = working_copy(conn, record_id)
     if metadata(current) != metadata(incoming):
         conn.execute('INSERT OR IGNORE INTO workflow_import_metadata(record_id,canonical_key,before_json,incoming_json) VALUES(?,?,?,?)',
                      (record_id, key, dumps(current), dumps(incoming)))
@@ -631,6 +647,7 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
     pending = [dict(r) for r in conn.execute(
         "SELECT * FROM workflow_source_records WHERE state!='withdrawn' "
         "ORDER BY created_at,id")]
+    _fill_blank_payloads(conn, pending)
     pending_keys, pending_dois, by_staged_key = {}, {}, {}
     for r in pending:
         pending_keys.setdefault(r['incoming_key'], []).append(r)
@@ -679,8 +696,10 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
     for row in rows:
         if row['is_duplicate_of'] is None:
             _index_peer(('active', row['zotero_key']), Article.from_dict(row))
-    for record in conn.execute('''SELECT * FROM workflow_source_records
-            WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL'''):
+    staged_peers = [dict(record) for record in conn.execute('''SELECT * FROM workflow_source_records
+            WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL''')]
+    _fill_blank_payloads(conn, staged_peers)
+    for record in staged_peers:
         _index_peer(('record', record['id']),
                     Article.from_dict(json.loads(record['article_json'])))
     used = set(by_key) | {r['staged_key'] for r in pending}
@@ -952,7 +971,8 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             art = Article.from_dict(row)
             reps.append(art)
             ref_by_key[art.zotero_key] = ('active', art.zotero_key)
-    staged = conn.execute("SELECT * FROM workflow_source_records WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL").fetchall()
+    staged = [dict(record) for record in conn.execute("SELECT * FROM workflow_source_records WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL")]
+    _fill_blank_payloads(conn, staged)
     active_reps, staged_ids = len(reps), []
     for record in staged:
         # awaiting_identity_review 的行不参与标题/模糊组：它只能经身份候选
@@ -1101,8 +1121,7 @@ def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
         if key is None:
             if root not in batch_ids:
                 continue
-            root_row = conn.execute('SELECT * FROM workflow_source_records WHERE id=?', (root,)).fetchone()
-            data = json.loads(root_row['article_json'])
+            data = working_copy(conn, root)
             if conn.execute('SELECT 1 FROM articles WHERE zotero_key=?', (data['zotero_key'],)).fetchone():
                 raise ValueError('Staged article key now exists. Refresh and review before activation.')
             article = Article.from_dict(data)
@@ -1259,11 +1278,10 @@ def apply_keeper_fill(conn: sqlite3.Connection, *, batch_id: str, candidate_id: 
             raise KeyError('Keeper article not found.')
         current = dict(row)
     else:
-        row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?',
-                           (keeper_ref,)).fetchone()
-        if row is None:
-            raise KeyError('Keeper source record not found.')
-        current = json.loads(row[0])
+        try:
+            current = working_copy(conn, keeper_ref)
+        except KeyError:
+            raise KeyError('Keeper source record not found.') from None
     written = dict(current)
     applied_fields = set()
     for write in writes:
@@ -1320,18 +1338,26 @@ def apply_keeper_fill(conn: sqlite3.Connection, *, batch_id: str, candidate_id: 
 def _candidate_merged_members(conn: sqlite3.Connection, members: list[dict],
                               keeper_record_id: str | None) -> list[dict]:
     """被合并成员（保留者之外的 record 成员），按导入顺序（原顺序）排列。"""
+    wanted = [member['ref_id'] for member in members
+              if member['ref_type'] == 'record' and member['ref_id'] != keeper_record_id]
+    rows = {}
+    for ref_id in wanted:
+        row = conn.execute(
+            'SELECT created_at,row_index FROM workflow_source_records WHERE id=?',
+            (ref_id,)).fetchone()
+        if row is not None:
+            rows[ref_id] = row
+    copies = record_copies(conn, list(rows)) if rows else {}
     merged = []
     for member in members:
         if member['ref_type'] != 'record' or member['ref_id'] == keeper_record_id:
             continue
-        row = conn.execute(
-            'SELECT article_json,created_at,row_index FROM workflow_source_records WHERE id=?',
-            (member['ref_id'],)).fetchone()
+        row = rows.get(member['ref_id'])
         if row is None:
             continue
         merged.append({'record_id': member['ref_id'],
-                       'article': json.loads(row['article_json']),
-                       '_order': (str(row['created_at'] or ''), int(row['row_index'] or 0),
+                       'article': copies[member['ref_id']]['article_json'],
+                       '_order': (str(row[0] or ''), int(row[1] or 0),
                                   member['ref_id'])})
     merged.sort(key=lambda item: item['_order'])
     for item in merged:
@@ -1403,11 +1429,11 @@ def decide_candidate(conn: sqlite3.Connection, batch_id: str, cid: str, status: 
                 raise KeyError('Keeper article not found.')
             keeper_meta, keeper_kind = dict(keeper_row), 'active'
         else:
-            keeper_row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?',
-                                      (keeper_record_id,)).fetchone()
-            if keeper_row is None:
-                raise KeyError('Keeper source record not found.')
-            keeper_meta, keeper_kind, keeper_ref = json.loads(keeper_row[0]), 'record', keeper_record_id
+            try:
+                keeper_meta = working_copy(conn, keeper_record_id)
+            except KeyError:
+                raise KeyError('Keeper source record not found.') from None
+            keeper_kind, keeper_ref = 'record', keeper_record_id
         fill = apply_keeper_fill(
             conn, batch_id=batch_id, candidate_id=cid, actor=actor,
             keeper_kind=keeper_kind, keeper_ref=keeper_ref, keeper_meta=keeper_meta,
@@ -1462,14 +1488,35 @@ def _record_identity_decision(conn, batch_id, cid, status, actor, record_ids, ke
     if keeper_ref:
         reason_codes.append('keeper_report:%s' % keeper_ref)
     basis_text = (basis or '').strip() or 'human_identity_confirmation'
-    for rid in sorted(record_ids):
-        row = conn.execute('SELECT article_json FROM workflow_source_records WHERE id=?', (rid,)).fetchone()
-        if row is None:
-            continue
+    wanted = sorted(record_ids)
+    stored = {}
+    if wanted:
+        stored = {row[0]: row[1] for row in conn.execute(
+            'SELECT id,article_json FROM workflow_source_records '
+            'WHERE id IN (SELECT value FROM json_each(?))', (dumps(wanted),))}
+    copies = {}
+    blank = [rid for rid in wanted if rid in stored and not stored[rid]]
+    if blank:
         try:
-            data = json.loads(row[0])
-        except (TypeError, ValueError):
-            data = {}
+            copies = record_copies(conn, blank)
+        except CopiesNotStored:
+            # 空列又没有文献行可现建的记录：逐条再试，建不出的照原来的退路当空。
+            for rid in blank:
+                try:
+                    copies[rid] = {'article_json': working_copy(conn, rid)}
+                except CopiesNotStored:
+                    pass
+    for rid in wanted:
+        if rid not in stored:
+            continue
+        text = stored[rid]
+        if text:
+            try:
+                data = json.loads(text)
+            except (TypeError, ValueError):
+                data = {}
+        else:
+            data = copies.get(rid, {}).get('article_json', {})
         tokens = identity.record_identity_tokens(data)
         occurrence = conn.execute('''SELECT occurrence_id FROM workflow_import_occurrences
             WHERE record_id=? ORDER BY created_at,occurrence_id LIMIT 1''', (rid,)).fetchone()
@@ -1753,9 +1800,21 @@ def public_record(conn: sqlite3.Connection, row: dict) -> dict:
     key, root = record_target(conn, row['id'])
     result['resolved_canonical_key'] = key
     result['resolved_target_record_id'] = root
-    result['row_locator'] = ('csv-row:' + str(row['row_index'] + 1) if json.loads(row['article_json']).get('source_format') == 'csv' else 'record:' + str(row['row_index']))
+    payloads, copies = {}, None
     for field in ('original_json', 'article_json'):
-        result[field.removesuffix('_json')] = json.loads(result.pop(field))
+        text = row.get(field)
+        if text:
+            payloads[field] = json.loads(text)
+            continue
+        # 列是空串（已压缩的已激活记录）：按文献行现建，再按写列所用的同一个
+        # 序列化函数定稿；确实建不出来（没有文献行）不在这里吞，让入口报错。
+        if copies is None:
+            copies = record_copies(conn, row['id'])
+        payloads[field] = json.loads(dumps(copies[row['id']][field]))
+    result['row_locator'] = ('csv-row:' + str(row['row_index'] + 1) if payloads['article_json'].get('source_format') == 'csv' else 'record:' + str(row['row_index']))
+    for field in ('original_json', 'article_json'):
+        result.pop(field)
+        result[field.removesuffix('_json')] = payloads[field]
     proposal_row = conn.execute('SELECT * FROM workflow_import_metadata WHERE record_id=?', (row['id'],)).fetchone()
     result['metadata'] = dict(proposal_row) if proposal_row else None
     if result['metadata']:
