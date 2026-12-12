@@ -422,7 +422,7 @@ class CodingConsensusBatchTests(unittest.TestCase):
         field_key = str(self.dim_id)
         ids = sorted((self.rater(CODER_A, "BI", "A1"), self.rater(CODER_B, "BI", "B1")))
         cell = {"item_key": "BI", "field_key": field_key, "value": "A1",
-                "rater_record_ids": ids}
+                "rater_record_ids": ids, "rationale": "复核后定"}
         allowed = self.batch([cell], name=RECON)
         self.assertEqual(allowed.status_code, 201, allowed.text)
         self.assertEqual(self.collab_count("coding_consensus_records", "BI"), 1)
