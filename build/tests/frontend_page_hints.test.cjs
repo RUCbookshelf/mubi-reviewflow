@@ -4,7 +4,7 @@
    - The team appraisal card answers for the task version it was drawn under. Once the page is on
      another version its buttons send nothing; the card then says that the task was updated, by itself
      when the page looks at the task again and on a click.
-   (The other sentences have their own sections further down.) */
+   - A change of the rule for which references count as already settled gets a toast of its own. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -174,4 +174,35 @@ test('the sentence of the updated task is translated in the ten interface langua
   assert.ok(cells.every(cell => cell.trim()), 'ten languages, none empty');
   const arabic = translatedEverywhere(UPDATED);
   assert.notEqual(arabic[UPDATED], cells[1], 'Arabic has its own sentence');
+});
+
+/* ------------------------------------------------------------------ *
+ * A change of the rule for which references count as already settled, on a page that holds unsaved work.
+ * The toast itself is exercised in frontend_settled_rule.test.cjs; here it is the sentence.
+ * ------------------------------------------------------------------ */
+const RULE_TOAST = '团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。';
+
+/* One dictionary row that starts with a Chinese sentence, the way the interface dictionaries write them. */
+function dictionaryCells(fileName, sentence) {
+  const rows = read(fileName).split('\n').filter(line => line.trim().startsWith(`["${sentence}",`));
+  assert.equal(rows.length, 1, `exactly one dictionary row for: ${sentence}`);
+  const cells = vm.runInNewContext(`[${rows[0].trim().replace(/,$/, '')}]`)[0];
+  assert.equal(cells.length, 10, sentence);
+  return cells;
+}
+
+test('the toast for a change of the settled rule is one sentence in the ten interface languages and in Arabic, and says the three things', () => {
+  const cells = dictionaryCells('workflow_locale.js', RULE_TOAST);
+  assert.ok(cells.every(cell => typeof cell === 'string' && cell.trim()), 'ten languages, none empty');
+  const arabic = translatedEverywhere(RULE_TOAST);
+  // The team changed the rule, the draft is kept, and references that are already settled can no longer be voted on.
+  for (const [text, words] of [[cells[0], ['团队改了', '草稿留着', '不能再投']],
+    [cells[1], ['The team changed', 'Your draft is kept', 'no longer be voted on']],
+    [arabic[RULE_TOAST], ['الفريق', 'مسودتك', 'التصويت']]]) {
+    for (const word of words) assert.ok(text.includes(word), `${word} is missing from: ${text}`);
+  }
+  // The screening page has no entry called "refresh the policy"; the toast does not send anyone there.
+  for (const text of [...cells, arabic[RULE_TOAST]]) {
+    assert.ok(!/刷新策略|Refresh the policy|Actualisez la politique|Обновите политику|Actualice la política|方針を更新|Atualize a política|Richtlinie|Освежите политику|정책을 새로 고치고|السياسة/.test(text), text);
+  }
 });

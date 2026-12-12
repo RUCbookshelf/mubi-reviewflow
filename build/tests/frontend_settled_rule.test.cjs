@@ -400,13 +400,25 @@ test('a settled rule change reloads the full-text queue too when that is the ope
   assert.deepEqual(f.reloads, [['fulltext', 'task-9|1']]);
 });
 
-test('with unsaved work on the page the person is told that the rule changed', async () => {
+/* What the person is told: the team changed which references count as already settled, the draft is
+   kept, and references that are already settled can no longer be voted on. */
+const RULE_TOAST = '团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。';
+
+test('with unsaved work on the page the person is told, in plain words, that the team changed the rule and the draft is kept', async () => {
   const f = openScreeningPage();
   f.W.anyDirty = () => true; // the page holds a decision that was not saved yet
   await f.page.refreshPolicy('poll');
   await f.page.refreshPolicy('settled-rule.changed');
-  assert.deepEqual(f.toasts, [
-    ['Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.', 'info']]);
+  assert.deepEqual(f.toasts, [[RULE_TOAST, 'info']]);
+});
+
+test('the sentence about reviewing the workflow settings stays with the workflow settings', () => {
+  const aboutSettings = 'Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.';
+  // Inside the refresh policy it is left in one place: the notice of the settings page. It is no toast.
+  assert.equal(refreshPolicySource.split(aboutSettings).length - 1, 1);
+  assert.ok(!refreshPolicySource.includes(`toast(T('${aboutSettings}')`));
+  // The rest of the page keeps it for a change of the workflow settings and for a refused save.
+  assert.ok(controls.split(aboutSettings).length - 1 >= 3);
 });
 
 test('a page without unsaved work is not told anything when the rule changes', async () => {

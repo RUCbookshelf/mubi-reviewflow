@@ -872,7 +872,8 @@
     if(((changed&&pendingStages.has(currentStage))||settledRuleChanged)&&reload&&page===S.page&&stages.includes(currentStage)){
       // With unsaved work on the page the queue stays as it is (the reload below keeps the draft).
       // The rule for which references count as already settled changed all the same, so the person is told.
-      if(settledRuleChanged&&(W.anyDirty()||pendingWork()||revision!==editRevision))toast(T('Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.'),'info');
+      // Only the queue moved, so the sentence says that, not that the workflow settings need a review.
+      if(settledRuleChanged&&(W.anyDirty()||pendingWork()||revision!==editRevision))toast(T('团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。'),'info');
       await automaticReload(currentStage,{scope:current,page,ticket,revision});
     }
     if(reason==='conflict'&&draft&&!settingsDirty)draft.version=result.version;
