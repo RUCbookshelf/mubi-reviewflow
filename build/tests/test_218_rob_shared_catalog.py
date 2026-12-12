@@ -370,23 +370,31 @@ class SharedRobCatalogTests(unittest.TestCase):
             {"report_id": "Z2B", "title": "Report Two B"}])
         self.assertEqual(by_id["S1"]["reports"], [{"report_id": "Z1", "title": "Report One"}])
         # A report archived by a correction is no longer a source to choose from.
-        # The archive table is part of the corrections schema; install that one
-        # table the way the schema itself spells it.
+        self._archive("Z2B")
+        by_id = {study["study_id"]: study for study in self._catalog(self.reconciler)["studies"]}
+        self.assertEqual([report["report_id"] for report in by_id["S2"]["reports"]], ["Z2"])
+
+    def _archive(self, *report_ids: str):
+        """Archive reports the way a correction does.
+
+        The archive table belongs to the corrections schema; install that one
+        table the way the schema itself spells it.
+        """
         statement = next(part for part in review_corrections._SCHEMA.split(";\n")
                          if "CREATE TABLE IF NOT EXISTS review_correction_report_archive("
                          in part) + ";"
         with closing(db_mod._connect(self.owner_db)) as conn, conn:
             conn.executescript(statement)
-            conn.execute("INSERT INTO review_correction_report_archive"
-                         "(report_id,operation_id,archived_at) VALUES ('Z2B','op-1','2026-12-11')")
-        self.addCleanup(self._unarchive, "Z2B")
-        by_id = {study["study_id"]: study for study in self._catalog(self.reconciler)["studies"]}
-        self.assertEqual([report["report_id"] for report in by_id["S2"]["reports"]], ["Z2"])
+            conn.executemany(
+                "INSERT INTO review_correction_report_archive(report_id,operation_id,archived_at)"
+                " VALUES (?,'op-1','2026-12-11')", [(report_id,) for report_id in report_ids])
+        self.addCleanup(self._unarchive, *report_ids)
 
-    def _unarchive(self, report_id: str):
+    def _unarchive(self, *report_ids: str):
         with closing(db_mod._connect(self.owner_db)) as conn, conn:
-            conn.execute("DELETE FROM review_correction_report_archive WHERE report_id=?",
-                         (report_id,))
+            conn.executemany(
+                "DELETE FROM review_correction_report_archive WHERE report_id=?",
+                [(report_id,) for report_id in report_ids])
 
     def test_06_mappings_equal_the_public_mapping_catalog(self):
         body = self._catalog(self.coder_a)
@@ -556,6 +564,15 @@ class SharedRobCatalogTests(unittest.TestCase):
     def _seed_runs(cls) -> list[str]:
         """Saved analyses of the owner library; returns the shared ones in order."""
         ids = [cls.result_of["S1"], cls.result_of["S3"]]
+        # A stored specification that names its type twice: the page query reads the
+        # first of the two keys, the list the last one. It is stored first, so it is
+        # the oldest row and comes last in the walk.
+        with closing(db_mod._connect(cls.owner_db)) as conn, conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO analysis_runs VALUES (?,?,?,?,?,?)",
+                ("written-twice", "2026-12-10T00:00:00+00:00",
+                 '{"analysis_type": "rob_v2_exclusion_sensitivity", '
+                 '"analysis_type": "synthesis"}', "{}", "{}", "test"))
         shared = [
             _save_run(cls.owner_db, _specification(ids, exclude_judgements=["high"])),
             _save_run(cls.owner_db, {"analysis_type": "synthesis", "comparison": "A vs B",
@@ -651,6 +668,50 @@ class SharedRobCatalogTests(unittest.TestCase):
                          {"error_code": "analysis_review_state_unavailable",
                           "message_key": "analysis_review_state_unavailable",
                           "retryable": True})
+
+    def test_17_a_specification_that_names_its_type_twice_is_not_a_run(self):
+        # SQLite reads the first of two equal keys, Python the last one. The page
+        # query lets the row through; the list must still leave it out, page by page.
+        with closing(db_mod._connect(self.owner_db)) as conn:
+            stored = conn.execute("SELECT COUNT(*) FROM analysis_runs WHERE run_id='written-twice'").fetchone()[0]
+        self.assertEqual(stored, 1)
+        shared = self.shared_runs
+        seen, before = [], None
+        for _ in range(10):
+            page = self._get(RUNS, self.reconciler, limit=1, **({"before": before} if before else {}))
+            self.assertEqual(page.status_code, 200, page.text)
+            seen += [run["run_id"] for run in page.json()["runs"]]
+            before = page.json()["next_before"]
+            if before is None:
+                break
+        self.assertEqual(seen, [shared[4], shared[2], shared[0]])
+
+    def test_18_a_study_whose_reports_are_all_archived_is_no_choice(self):
+        # Other tests of this class have added studies to the shared library
+        # before this one runs, so everything is compared with the answer taken
+        # just before the report is archived.
+        before = self._catalog(self.reconciler)
+        keys = ("comparison", "outcome", "timepoint")
+        self.assertIn("S3", {study["study_id"] for study in before["studies"]})
+
+        def groups(body: dict) -> dict:
+            return {tuple(stratum[key] for key in keys):
+                    [(item["result_id"], item["effect_version_id"], item["study_id"])
+                     for item in stratum["results"]] for stratum in body["strata"]}
+
+        self.assertIn("S3", {item[2] for rows in groups(before).values() for item in rows})
+        self._archive("Z3")
+        after = self._catalog(self.reconciler)
+        self.assertEqual([study["study_id"] for study in after["studies"]],
+                         [study["study_id"] for study in before["studies"] if study["study_id"] != "S3"])
+        # Its results leave with it; no group is dropped, reordered or otherwise changed.
+        self.assertEqual(groups(after), {name: [item for item in rows if item[2] != "S3"]
+                                         for name, rows in groups(before).items()})
+        # Nothing else in the answer moved.
+        self.assertEqual({key: value for key, value in after.items() if key not in ("studies", "strata")},
+                         {key: value for key, value in before.items() if key not in ("studies", "strata")})
+        self._unarchive("Z3")
+        self.assertEqual(self._catalog(self.reconciler), before)
 
 
 if __name__ == "__main__":
