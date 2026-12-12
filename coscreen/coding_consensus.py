@@ -703,31 +703,33 @@ def _snapshot_consensus_values(
     """
     if store is None or not rater_ids:
         return {}
-    placeholders = ",".join("?" for _ in rater_ids)
+    # One fixed statement: the coders are filtered here rather than in an
+    # IN list, so no part of the SQL is ever built at run time.
     sql = (
         "SELECT item_key, field_key, rater_id, value_json FROM ("
         "SELECT item_key, field_key, rater_id, value_json, version, "
         "ROW_NUMBER() OVER (PARTITION BY item_key, field_key, rater_id "
         "ORDER BY version DESC) AS latest "
-        f"FROM coding_rater_records WHERE rater_id IN ({placeholders})"
+        "FROM coding_rater_records"
         ") WHERE latest=1"
     )
-    args = tuple(rater_ids)
     if isinstance(store, sqlite3.Connection):
         if not _table_exists(store, "coding_rater_records"):
             return {}
-        rows = store.execute(sql, args).fetchall()
+        rows = store.execute(sql).fetchall()
     else:
         if not Path(store).is_file():
             return {}
         with closing(_connect_read(store)) as conn:
             if not _table_exists(conn, "coding_rater_records"):
                 return {}
-            rows = conn.execute(sql, args).fetchall()
+            rows = conn.execute(sql).fetchall()
+    wanted = {str(rater_id) for rater_id in rater_ids}
     result: dict[tuple[str, str, str], Any] = {}
     for item_key, field_key, rater_id, raw_value in rows:
-        result[(str(item_key), str(field_key), str(rater_id))] = _loads(
-            raw_value, what="coder record value")
+        if str(rater_id) in wanted:
+            result[(str(item_key), str(field_key), str(rater_id))] = _loads(
+                raw_value, what="coder record value")
     return result
 
 
