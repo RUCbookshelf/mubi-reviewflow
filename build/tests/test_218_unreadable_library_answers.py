@@ -256,8 +256,10 @@ class UnreadableLibraryTests(unittest.TestCase):
         self.assertEqual((found[0]["username"], found[0]["issue"]), (member.username, issue), found[0])
 
     def assert_rest_as_healthy(self, body: dict, healthy: dict):
-        """工作区总览除了团队进度以外的部分。只有一处和健康时不同：团队里「自己还剩多少」
-        那几项计数要读全队的票，有人读不出来就说「暂时数不出来」——不猜一个数，也不报错。"""
+        """工作区总览除了团队进度以外的部分。和健康时不同的只有变成「暂时数不出来」
+        的那几项：计数、状态、原因换掉，数得出来时才带的范围和版本号跟着没有；
+        其余每一项、每一处都和健康时一样——不猜一个数，也不报错。"""
+        counted = ("count", "count_state", "reason_code", "scope", "policy_version")
         self.assertEqual({key: value for key, value in body.items() if key not in ("team_progress", "items")},
                          {key: value for key, value in healthy.items() if key not in ("team_progress", "items")})
         self.assertEqual([item["id"] for item in body["items"]], [item["id"] for item in healthy["items"]])
@@ -266,13 +268,14 @@ class UnreadableLibraryTests(unittest.TestCase):
             if item == was:
                 continue
             changed += 1
-            self.assertEqual({key: value for key, value in item.items()
-                              if key not in ("count", "count_state", "reason_code")},
-                             {key: value for key, value in was.items()
-                              if key not in ("count", "count_state", "reason_code")}, item)
+            self.assertEqual({key: value for key, value in item.items() if key not in counted},
+                             {key: value for key, value in was.items() if key not in counted}, item)
+            self.assertFalse(set(item) - set(was), item)
             self.assertEqual(was["count_state"], "known", item)
-            self.assertEqual((item["count"], item["count_state"], item["reason_code"]),
-                             (None, "unavailable", "overview.count_unavailable"), item)
+            self.assertEqual((item["count"], item["count_state"]),
+                             (None, "unavailable"), item)
+            self.assertIn(item["reason_code"],
+                          ("overview.count_unavailable", "overview.fulltext_unavailable"), item)
         self.assertGreater(changed, 0, body["items"])
 
     def overview(self, who, task_id):
