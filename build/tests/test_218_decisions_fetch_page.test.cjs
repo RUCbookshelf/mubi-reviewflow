@@ -214,11 +214,11 @@ test('a smaller version is taken as it comes: whole list, no complaint', async (
 });
 
 test('without the table in hand there is no since', async () => {
-  // another task picked: pickTask replaces S.decisions with a fresh empty object
+  // the table left the page's hands while task, screener and stage all still match (the account
+  // signed out and back in: logout replaces S.decisions with a fresh empty object)
   const picked = harness();
   picked.give(full(7, ['A', 'B']));
   await picked.context.loadScreen();
-  picked.S.task = { task_id: 'task2' };
   picked.S.decisions = {};
   picked.give(full(2, []));
   await picked.context.loadScreen();
