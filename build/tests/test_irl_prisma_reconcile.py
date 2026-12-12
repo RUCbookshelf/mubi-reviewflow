@@ -1078,7 +1078,8 @@ class TeamFixtureMixin:
             collab_path, actor_user_id=owner["user_id"], user_id=owner["user_id"],
             business_role="reconciler", task_id=task_id)
         member = None
-        if with_member:
+        base = f"/api/tasks/{task_id}"
+        if with_member and not with_member_votes:
             # 只授 coder：冻结需要 consensus:write（裁决角色）。
             account = auth_mod.create_user("b4a-r1m-" + uuid.uuid4().hex[:6],
                                            "B4a-R1-Member-2026")
@@ -1097,15 +1098,9 @@ class TeamFixtureMixin:
         workflow.migrate(db)
         self.tf.prepare_team_terminal_facts(db)
         self.receipts.prepare_team_flow_receipts(db)
-        with closing(sqlite3.connect(str(db), timeout=15)) as conn:
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute(
-                "INSERT INTO team_vote_revision_meta (singleton, format_version,"
-                " library_id, seeded_stage1, seeded_stage2, advances)"
-                " VALUES (1, 2, ?, 0, 0, 0) ON CONFLICT(singleton) DO UPDATE SET"
-                " library_id=excluded.library_id", ("%032x" % owner["user_id"],))
+        # 库的身份用产品给的那个：下面的来源清单按它登记，两者对不上时投票一律被拒。
+        with closing(sqlite3.connect(str(db), timeout=15)) as conn, conn:
             conn.execute("UPDATE workflow_state SET team_latched=1 WHERE singleton=1")
-            conn.commit()
         self.coding_evidence.ensure_fields(db)
         self.tr.prepare_team_terminal_registry(collab_path)
         with closing(sqlite3.connect(str(collab_path))) as conn:
@@ -1114,7 +1109,6 @@ class TeamFixtureMixin:
                                " LIMIT 1").fetchone()
         self.assertIsNotNone(row)
         self.tf.prepare_team_terminal_facts(collab_path)
-        base = f"/api/tasks/{task_id}"
         # 冻结/更正命令要求独立阶段全暂停；成员投票必须在阶段开启时进行，
         # 所以先投票、再按需暂停。
         self.import_ris(base, "team.ris",
@@ -1126,7 +1120,22 @@ class TeamFixtureMixin:
         if with_member_votes:
             # 成员（唯一 coder）两阶段都投票 → 团队投影有结论，而属主个人
             # （reconciler）decisions 为空：两种口径必然不同。
-            self.assertIsNotNone(member, "投票需要 with_member=True")
+            # 投票只能来自团队登记过的库：成员走真实的邀请接口进队，再打开一次
+            # 任务（库文件建出来、登记进来源清单）。直接往协作库里写角色不算进队。
+            account = auth_mod.create_user("b4a-r1m-" + uuid.uuid4().hex[:6],
+                                           "B4a-R1-Member-2026")
+            member = {"user_id": account["id"], "username": account["username"],
+                      "headers": {"Authorization": "Bearer "
+                                  + auth_mod.create_access_token(
+                                      account["id"], account["username"])}}
+            invited = self.client.post(base + "/collaboration/invite", headers=self.headers,
+                                       json={"username": member["username"], "role": "coder"})
+            self.assertEqual(invited.status_code, 201, invited.text)
+            listed = self.client.get("/api/tasks", headers=member["headers"],
+                                     params={"include_archived": "true"})
+            self.assertEqual(listed.status_code, 200, listed.text[:300])
+            progress = self.client.get(base + "/team-progress", headers=member["headers"])
+            self.assertEqual(progress.status_code, 200, progress.text[:300])
             for key in reports:
                 self._cast_vote(base, member["headers"], key, "/decisions")
                 self._cast_vote(base, member["headers"], key, "/stage2/decisions")
