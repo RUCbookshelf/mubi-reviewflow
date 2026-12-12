@@ -6215,17 +6215,15 @@ def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, u
     """一次提交多条决定：每一条都走单条接口那一段（``_store_decision``），一条被拒不影响别的条。
 
     请求本身不合法就整个拒、什么都不写：没登录、点名别人的筛选库（``require_user`` 对每条路由
-    一样地回 403）、不是这个任务的人（下面两行）、条数超限、重复的文献键、某一条的请求编号不是
-    UUID（和单条接口读 X-Request-ID 时回同一句）、请求体形状不对（进不了这个函数）。
-    先后和单条接口一样：先看任务在不在、这个人能不能筛，最后才看请求编号——任务不存在回 404、
-    没有资格回 403，不会被「编号不对」的 400 盖住。"""
+    一样地回 403）、条数超限、重复的文献键、某一条的请求编号不是 UUID（和单条接口读 X-Request-ID
+    时回同一句）、请求体形状不对（进不了这个函数）、不是这个任务的人。编号不对的 400 排在任务
+    不存在的 404 和没有资格的 403 前面——单条接口也是这样：它的请求头在 ``require_user`` 里、
+    查任务之前就核对了。"""
     keys = [item.body.zotero_key for item in body.items]
     if len(keys) > _DECISION_BATCH_MAX_ITEMS:
         raise _bad(f"一次最多提交 {_DECISION_BATCH_MAX_ITEMS} 条判定。", 400)
     if len(set(keys)) != len(keys):
         raise _bad("无效或重复的文献键。", 400)
-    info = _task_or_404(task_id)
-    _screening_gate(info, user)
     # 每一条的请求编号给研究轨迹用，单条接口用的是 X-Request-ID 请求头：那里不是 UUID 就回 400，
     # 是就写成规范形式再记。这里照它做。
     trace_ids = []
@@ -6234,6 +6232,8 @@ def _decision_batch(task_id: str, body: DecisionBatchIn, screener: str | None, u
             trace_ids.append(str(uuid.UUID(item.request_id)))
         except ValueError as exc:
             raise HTTPException(400, "X-Request-ID must be a UUID.") from exc
+    info = _task_or_404(task_id)
+    _screening_gate(info, user)
     results = []
     stored = None
     # 单条接口里，研究轨迹用的请求编号就是 X-Request-ID 请求头（``require_user`` 记在 user 里）。一次
