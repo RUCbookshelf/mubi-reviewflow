@@ -205,7 +205,10 @@ async function openDialog(page) {
 /* Tick the first ``count`` reports, decide "exclude" with a reason, preview, confirm. Returns what
  * the dialog said and what the page sent after the preview. */
 async function tickPreviewConfirm(page, dialog, count) {
-  const boxes = dialog.locator('input[type="checkbox"]');
+  /* Only the checkboxes of the dialog's rows, and only for reports without a decision yet: the
+   * dialog also holds a "show the reports that already have a decision" switch at the top and
+   * keeps a disabled, hidden box for each of those reports. */
+  const boxes = dialog.locator(':scope > div > label > input[type="checkbox"]:not([disabled])');
   for (let index = 0; index < count; index += 1) await boxes.nth(index).check();
   await dialog.locator('select').selectOption('exclude');
   await dialog.locator('input.input').fill('Not relevant');
@@ -265,9 +268,25 @@ async function main() {
       const dialog = page.locator(DIALOG);
       const closeButton = dialog.locator('button.b-out').last();
       await closeButton.click();
-      await waitFor(page, selector => !document.querySelector(selector), 'the dialog is gone', { arg: DIALOG });
+      const closedAt = Date.now();
+      /* Closing takes the "open" mark off the dialog at once; the page applies what the dialog
+       * saved, and fetches the new counts, in the steps after that. Wait for the list to show
+       * the saved decisions and keep how long that took. */
+      await waitFor(page, ([selector, savedTitles]) => {
+        if (document.querySelector(selector)) return false;
+        const rows = [...document.querySelectorAll('#rf-reading-list-screen .rf-reading-record')];
+        const statuses = rows.map(node => (savedTitles.includes(
+          node.querySelector('.rf-reading-record-title').textContent) ? 'exclude' : 'pending'));
+        const counted = [...document.querySelectorAll('#rf-reading-list-screen select option')]
+          .some(option => /^排除 · 3$/.test(option.textContent));
+        return rows.length === 6 && statuses.every((status, at) => rows[at].dataset.status === status) &&
+          counted && (document.getElementById('capScreen') || {}).textContent === '初筛进度 3 / 6 · 纳入 0' &&
+          Object.keys(S.decisions).length === 3;
+      }, 'the list and the counts show the saved decisions once the dialog is closed',
+        { arg: ['dialog.wf-source-dialog', TITLES.slice(0, 3)] });
+      const shownAfterMs = Date.now() - closedAt;
       const after = await page.evaluate(shownOnPage);
-      note('after closing', after);
+      note('after closing', { ...after, msUntilTheListShowedTheSavedDecisions: shownAfterMs });
       assert.equal(after.marker, 'kept', 'the page was reloaded');
       assert.equal(page.loads, 1, 'the page was loaded again: ' + page.loads);
       assert.deepEqual(after.rows.map(([title, status]) => status),
