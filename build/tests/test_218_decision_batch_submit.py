@@ -755,6 +755,45 @@ class DecisionBatchTests(unittest.TestCase):
                          (single.text, whole.text))
         self.assertEqual(task.dump(keep_times=True), before, "a refused batch must write nothing")
 
+    def test_an_odd_request_id_does_not_hide_what_the_single_route_answers(self):
+        # 某一条的请求编号不是 UUID，同时任务不存在、或者这个人没有资格筛选：单条接口带着同样的
+        # 编号回的是 404 / 403（先看任务、再看资格，最后才读编号）。批量接口按同样的先后回答，
+        # 不让「编号不对」把「任务不存在」「没有资格」盖成 400。
+        odd = item(KEYS[0], "include", request_id="not-a-uuid")
+        missing_id = "00000000-0000-4000-8000-000000000000"
+        missing = self.world.builder.client.post(f"/api/tasks/{missing_id}/decisions/batch",
+                                                 json={"items": [odd]})
+        single_missing = self.world.builder.client.post(f"/api/tasks/{missing_id}/decisions",
+                                                        json=odd["body"],
+                                                        headers={"X-Request-ID": odd["request_id"]})
+        self.assertEqual(single_missing.status_code, 401, single_missing.text)
+        self.assertEqual((missing.status_code, missing.text),
+                         (single_missing.status_code, single_missing.text), missing.text)
+        task = prepared(self.world, "oddorder", team=True, stage="screen")
+        base, who = task.base, task.actor
+        missing = task.call(who, "POST", f"/api/tasks/{missing_id}/decisions/batch", json_body={"items": [odd]})
+        single_missing = task.call(who, "POST", f"/api/tasks/{missing_id}/decisions", json_body=odd["body"],
+                                   extra={"X-Request-ID": odd["request_id"]})
+        self.assertEqual(single_missing.status_code, 404, single_missing.text)
+        self.assertEqual((missing.status_code, missing.text),
+                         (single_missing.status_code, single_missing.text), missing.text)
+        # 团队任务里的仲裁员，负责人把他的筛选参与关掉了：是任务的人，但没有资格筛选。
+        reconciler = task.members[1]
+        chosen = task.call(task.owner, "PUT", base + f"/collaboration/business-role/{reconciler.user_id}",
+                           json_body={"business_role": "reconciler"})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        switched = task.call(task.owner, "PUT",
+                             base + f"/collaboration/members/{reconciler.user_id}/screening",
+                             json_body={"screening_enabled": False})
+        self.assertEqual(switched.status_code, 200, switched.text)
+        before = task.dump(keep_times=True)
+        single = task.single(reconciler, "screen", odd)
+        whole = task.batch(reconciler, "screen",
+                           [item(KEYS[0], "include", request_id=REQUEST_IDS[0]), odd])
+        self.assertEqual(single.status_code, 403, single.text)
+        self.assertEqual((whole.status_code, whole.text), (single.status_code, single.text), whole.text)
+        self.assertEqual(task.dump(keep_times=True), before, "a refused batch must write nothing")
+
     def test_the_switch_only_governs_the_page(self):
         switches = importlib.import_module("coscreen.runtime_switches")
         names = ("REVIEWFLOW_FAST_PATHS", "REVIEWFLOW_DECISION_BATCH_SUBMIT")
