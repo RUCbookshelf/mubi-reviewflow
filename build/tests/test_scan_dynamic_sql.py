@@ -179,7 +179,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
     ("custom_backend/main.py", 5856),
-    ("custom_backend/main.py", 11112),
+    ("custom_backend/main.py", 11118),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -207,7 +207,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
     # coscreen/coding_consensus.py（固定 _SCHEMA 常量）
-    ("coscreen/coding_consensus.py", 174),
+    ("coscreen/coding_consensus.py", 176),
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
     ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
