@@ -200,15 +200,22 @@ class UnreadableLibraryTests(unittest.TestCase):
         self.assertEqual(self.set_business_role(task_id, self.owner, "coder").status_code, 200)
         self.invite(task_id, self.b)
         self.invite(task_id, self.c)
-        # K1、K2：负责人和 b 都投了（定下来）；K3、K4：只有 c 投；K5：只有 b 投。
+        # K1：负责人和 b 投；K2：三个人都投——全员一致才算定下来、才进得了全文；
+        # K3、K4、K6：只有 c 投；K5：只有 b 投。三个人初筛的数目是 2、3、4，各不相同。
         for key in ("K1", "K2"):
             for who in (self.owner, self.b):
-                self.assertEqual(self.vote(who, task_id, key).status_code, 200)
-        for key in ("K3", "K4"):
-            self.assertEqual(self.vote(self.c, task_id, key).status_code, 200)
-        self.assertEqual(self.vote(self.b, task_id, "K5").status_code, 200)
+                voted = self.vote(who, task_id, key)
+                self.assertEqual(voted.status_code, 200, voted.text)
+        voted = self.vote(self.c, task_id, "K2")
+        self.assertEqual(voted.status_code, 200, voted.text)
+        for key in ("K3", "K4", "K6"):
+            voted = self.vote(self.c, task_id, key)
+            self.assertEqual(voted.status_code, 200, voted.text)
+        voted = self.vote(self.b, task_id, "K5")
+        self.assertEqual(voted.status_code, 200, voted.text)
         for who in (self.owner, self.b):
-            self.assertEqual(self.vote(who, task_id, "K2", stage="fulltext").status_code, 200)
+            voted = self.vote(who, task_id, "K2", stage="fulltext")
+            self.assertEqual(voted.status_code, 200, voted.text)
         return task_id
 
     # -- 换文件、取证 ---------------------------------------------------------
