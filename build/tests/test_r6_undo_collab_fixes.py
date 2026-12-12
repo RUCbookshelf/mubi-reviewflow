@@ -365,8 +365,9 @@ class StaticGuardTests(unittest.TestCase):
         # 重新登记负责人前的问句写明后果（其他参加过的人要等重新邀请），令牌上调并重新钉对。
         # 改松「新成员来了，哪些文献算已经定下来」时的确认话写准后果（个别文献的几份记录互相矛盾时会既不算完成也不能操作），词典内容变更，令牌上调到 20261211-settled-rule-loosening 并重新钉对（令牌, 内容）。
         # 页面四句提示和合并仲裁页锁行两步合在一起之后重新钉（令牌、内容）。
-        pinned_token = '20261212-hints-and-merge-locking'
-        pinned_sha256 = '7e0184bedc65a3e16d4bfa93e9034da1fd827b68684f1a4126d732a1d1f5e305'
+        # 盲裁决改名「冲突裁决」并加页面说明句，令牌上调到 20261212-arb-conflict-rename 并重新钉对。
+        pinned_token = '20261212-arb-conflict-rename'
+        pinned_sha256 = 'db492b3d0907b18971e0a61eeb66330e219c8b2133c62259fa15db9b980accb5'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

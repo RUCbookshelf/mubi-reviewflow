@@ -914,7 +914,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <button type="button" data-nav="import"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0"><path d="M12 3v8m0 0-3-3m3 3 3-3M5 15v4h14v-4" fill="none" stroke="currentColor" stroke-width="2"/></svg> 导入文献</button>
     <button type="button" data-nav="screen"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0"><circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 5 5" stroke="currentColor" stroke-width="2"/></svg> 文献初筛</button>
     <button type="button" data-nav="fulltext"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0"><path d="M4 5c2.5-1.2 5-1.2 8 0v13c-3-1.2-5.5-1.2-8 0V5zm8 0c2.5-1.2 5-1.2 8 0v13c-3-1.2-5.5-1.2-8 0V5z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> 文献复筛</button>
-    <button type="button" data-nav="arbitration" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v17M5 7h14M8 21h8M5 7l-3 6h6L5 7Zm14 0-3 6h6l-3-6Z"/></svg> 盲裁决</button>
+    <button type="button" data-nav="arbitration" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v17M5 7h14M8 21h8M5 7l-3 6h6L5 7Zm14 0-3 6h6l-3-6Z"/></svg> 冲突裁决</button>
     <button type="button" data-nav="export"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0"><path d="M12 15V4m0 0 3 3m-3-3-3 3M5 15v4h14v-4" fill="none" stroke="currentColor" stroke-width="2"/></svg> 导出结果</button>
     <button type="button" data-nav="merge"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0"><path d="M12 3v18M5 6h4l7 7M19 6h-4l-2 2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg> 合并仲裁</button>
     <button type="button" data-nav="prisma"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="flex-shrink:0"><rect x="4" y="3.5" width="7.5" height="6" rx="1.5"/><rect x="12.5" y="14.5" width="7.5" height="6" rx="1.5"/><path d="M7.75 9.5v5h8.5"/></svg> PRISMA</button>
@@ -1297,7 +1297,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 
 <!-- ============ 合并仲裁 ============ -->
 <section class="page rf-review-reader-page" data-p="arbitration" id="rf-arbitration-reader" aria-labelledby="rf-arbitration-title">
-  <h2 id="rf-arbitration-title" tabindex="-1">盲裁决</h2>
+  <h2 id="rf-arbitration-title" tabindex="-1">冲突裁决</h2>
+  <p class="hint" id="rf-arbitration-note">裁决前不显示两位筛选员的选择和理由。</p>
   <div id="rf-arbitration-body"></div>
   <footer class="rf-reader-footer" id="rf-arbitration-footer" hidden></footer>
 </section>
@@ -1310,7 +1311,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <select class="input" id="mergeStage" style="width:240px;max-width:100%"><option value="stage1">文献初筛</option><option value="stage2">文献复筛</option></select>
       <button class="btn b-inc" id="mergePick">⇧ 选择 2–9 份决策 CSV</button>
       <button class="btn b-out" id="mergeServerLoad" type="button">⇣ 从服务器加载全员决策</button>
-      <button class="btn b-out" id="mergeSession" type="button" hidden>盲裁决阅读卡</button>
+      <button class="btn b-out" id="mergeSession" type="button" hidden>冲突裁决阅读卡</button>
       <button class="btn b-out" id="mergeLatest" type="button">最近的仲裁记录</button>
       <button class="btn b-out" id="mergeDownload" type="button" hidden>导出仲裁记录</button>
       <span class="hint" style="margin:0" id="mergeFilesHint">未选择文件</span>
@@ -5374,9 +5375,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261212-hints-and-merge-locking"></script>
+<script src="./arabic_locale.js?v=20261212-arb-conflict-rename"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261212-hints-and-merge-locking"></script>
+<script src="./interface_locale.js?v=20261212-arb-conflict-rename"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -5389,7 +5390,7 @@ function createBackground(canvas) {
 <script src="./help_locale.js?v=20261113-help-copy"></script>
 <script src="./navigation_locale.js?v=20261206-workspace-account"></script>
 <script src="./workflow-progress-locale.js?v=20261206-progress-templates-v2"></script>
-<script src="./navigation_registry.js?v=20261121-216"></script>
+<script src="./navigation_registry.js?v=20261212-arb-conflict-rename"></script>
 <script src="./app_module_loader.js?v=20261112-ui-polish"></script>
 
 <script>
@@ -12234,7 +12235,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261212-settled-rule-toast"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261211-entries1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261207-page-arbitration-2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261212-arb-conflict-rename"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>

@@ -1,4 +1,4 @@
-/* Blind arbitration keeps the merge-table workflow separate from the reading session. */
+/* Conflict adjudication keeps the merge-table workflow separate from the reading session. */
 (function () {
   'use strict';
 
@@ -407,7 +407,7 @@
   }
 
   function render(session) {
-    heading.textContent = T('盲裁决');
+    heading.textContent = T('冲突裁决');
     body.replaceChildren();
     body.setAttribute('aria-busy', String(session.busy));
     footer.replaceChildren();
