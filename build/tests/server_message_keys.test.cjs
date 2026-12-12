@@ -149,10 +149,8 @@ const UNTRANSLATED = new Set([
   'team.arbitration_readiness_off',            // 开关关着时的 404；页面不显示这一句
 ]);
 /* 后端已经会发、句子还没登记的键：每句由对应的页面任务登记，登记时从这里拿掉。
-   在这里期间必须还没有译文。 */
-const PENDING_PAGE_SENTENCES = new Set([
-  'article_tags.unavailable',                  // 文献标签的句子，归「十种语言的句子」那一批登记
-]);
+   在这里期间必须还没有译文。当前为空。 */
+const PENDING_PAGE_SENTENCES = new Set([]);
 
 /* ---------- 前端解析面：内联词典 + SERVER_MESSAGE_SOURCES + *_locale.js ---------- */
 const LANG_CODES = ['zh-CN', 'en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko', 'ar'];
@@ -244,7 +242,7 @@ const NEW_FILE = 'custom_frontend/server_messages_locale.js';
 test('按键注册的键全部解析，且键总数与文件一致', () => {
   const mine = loadNewCorpus(makeHarness()); // 仅本文件：键集合不被其它文件干扰
   const keyed = new Set(mine.aliasRows.flatMap(entry => entry.aliases || []));
-  assert.equal(keyed.size, 99, '按键注册的键总数应为 99');
+  assert.equal(keyed.size, 121, '按键注册的键总数应为 121');
   const harness = loadNewCorpus(loadBaseline(makeHarness()));
   const missing = [];
   for (const key of keyed) {
