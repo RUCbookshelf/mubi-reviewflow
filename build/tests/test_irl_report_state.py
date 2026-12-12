@@ -28,7 +28,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import time
 import unittest
 import uuid
 from contextlib import closing

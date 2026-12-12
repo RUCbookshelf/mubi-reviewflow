@@ -51,7 +51,6 @@ os.environ["COBOOKSHELF_DATA_DIR"] = _FIXTURE.name
 from fastapi.testclient import TestClient  # noqa: E402
 
 from _irl_b4b2_common import Base  # noqa: E402
-from custom_backend import main as main_mod  # noqa: E402
 from custom_backend.report_evidence_api import DEFAULT  # noqa: E402
 from coscreen import db as db_mod  # noqa: E402
 from coscreen import reproduction  # noqa: E402
