@@ -368,15 +368,32 @@ def verify_payload(source_root, payload_root, platform, require_payload=False):
         if licence_path is None or not (Path(source_root) / licence_path).is_file():
             problems.append(f'source tree ships figure font {font} without a licence text '
                             'next to it')
-        if payload_root is not None:
-            if font not in files:
-                problems.append(f'payload is missing the shipped figure font: {font}')
-            if licence_path and licence_path not in files:
-                problems.append('payload is missing the licence of a shipped figure font: '
-                                f'{licence_path}')
+    if mode == 'payload-compare' and Path(payload_root).is_dir():
+        # 'files' lists what was compared, missing copies included, so the
+        # payload is asked directly. One licence text may serve two fonts
+        # and is then named once.
+        asked = []
+        for font, licence in fonts.items():
+            asked.append((font, 'the shipped figure font'))
+            if licence:
+                asked.append((f'{FIGURE_FONT_FOLDER}/{licence}', 'the licence of a shipped figure font'))
+        problems.extend(dict.fromkeys(
+            f'payload is missing {what}: {relative}'
+            for relative, what in asked if not _payload_has(payload_root, relative)))
     return {'ok': not problems, 'mode': mode, 'problems': problems, 'files': files,
             'frozen': frozen, 'figure_fonts': sorted(fonts), 'platform': platform,
             'payload': str(payload_root) if payload_root else None}
+
+
+def _payload_has(payload_root, relative: str) -> bool:
+    """Whether a payload carries the file ``relative`` of the source tree.
+
+    A payload may hold the application tree more than once or lower down
+    (PyInstaller keeps it under ``_internal``), so every copy is looked at.
+    """
+    folder, name = relative.split('/', 1)
+    return any((directory / name).is_file()
+               for directory in find_payload_dirs(Path(payload_root), folder))
 
 
 def resolve_commit(environ=None):
@@ -425,6 +442,8 @@ def main():
         # platforms - the PyInstaller entry point's whole digest and the source
         # digests of the modules frozen inside it ('files' stays compared-only).
         'frozen': result['frozen'],
+        # Figure fonts the tree ships with their digests among 'files'.
+        'figure_fonts': result['figure_fonts'],
     }, indent=2) + '\n', encoding='utf-8')
     if result['problems']:
         for problem in result['problems']:
