@@ -291,7 +291,8 @@ class EntrypointCoverageTests(unittest.TestCase):
                 ("/highlights", "/highlights" in path),
                 ("/appraisal/{article_key}", path.endswith("/appraisal/{article_key}")),
                 ("/coding/records", path.endswith("/coding/records")),
-                ("/coding/consensus", path.endswith("/coding/consensus")),
+                ("/coding/consensus", path.endswith("/coding/consensus")
+                 or path.endswith("/coding/consensus/batch")),
                 ("/coding/freezes", path.endswith("/coding/freezes")),
             )
             if any(hit and path.startswith("/api/tasks/{task_id}") for _, hit in team_business):
