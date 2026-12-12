@@ -24,7 +24,7 @@ import uuid
 from contextlib import closing
 from typing import Any, Callable
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import coding_consensus
@@ -102,6 +102,67 @@ def _is_team_task(runtime: Any, task_id: str) -> bool:
 
 def _team_request_id(prefix: str) -> str:
     return f"{prefix}:{uuid.uuid4().hex}"
+
+
+def _client_request_id(x_request_id: str | None) -> str | None:
+    """Canonicalize the request number the page sent, or pass absence through.
+
+    The page numbers every write with a UUID and repeats that number when it
+    retries. A malformed number is refused before anything else is examined,
+    with the same sentence the single-decision routes use: a number the
+    server can never recognize would silently lose the receipt guarantee
+    that makes a retry safe.
+    """
+    if not isinstance(x_request_id, str):
+        # Over HTTP the value is always a string or None; tests that call the
+        # captured route handlers directly see the Header default marker
+        # object instead, which counts as "no header sent".
+        return None
+    try:
+        return str(uuid.UUID(x_request_id))
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(400, "X-Request-ID must be a UUID.") from exc
+
+
+def _request_id(x_request_id: str | None, prefix: str) -> str:
+    """Use the page's request number when present, else mint one as before.
+
+    Repeating a number on a retry lands on the receipt of the first attempt:
+    the team write path replays the original result instead of adding another
+    version or consensus record, and the same number with different content
+    is refused by that same receipt check. A caller that sends no number
+    keeps the old behaviour: every request is a new one.
+    """
+    return x_request_id if x_request_id is not None else _team_request_id(prefix)
+
+
+#: ``coscreen.coding_consensus.append_consensus_record`` refuses a consensus
+#: save whose cited coder records are no longer each coder's latest revision;
+#: this exact sentence is the stable signal the storage layer raises.
+CONSENSUS_INPUTS_STALE_SIGNAL = (
+    "consensus inputs must be each coder's latest revision")
+
+#: The sentence the route itself answers with; the page dictionary registers
+#: it verbatim under the ``coding.consensus_inputs_stale`` key.
+CONSENSUS_INPUTS_STALE_MESSAGE = (
+    "编码员的值已更新，请刷新这一格后再保存核对结果。")
+
+
+def _stale_inputs_http(item_key: str, field_key: str) -> HTTPException:
+    """A consensus save cites a coder record that is no longer the latest one.
+
+    Nothing was written. The coder's value moved under the review, so the
+    retry that can succeed is "refresh the cell, then save again": the route
+    answers 409 with a dedicated code so the page can tell this state
+    conflict apart from a malformed request (400).
+    """
+    return HTTPException(409, {
+        "error_code": "coding_consensus_inputs_stale",
+        "message_key": "coding.consensus_inputs_stale",
+        "params": {"item_key": item_key, "field_key": field_key},
+        "details": CONSENSUS_INPUTS_STALE_SIGNAL,
+        "message": CONSENSUS_INPUTS_STALE_MESSAGE,
+    })
 
 
 def _team_request_sha256(payload: dict) -> str:
@@ -350,7 +411,9 @@ def register_coding_consensus_routes(
     @app.post("/api/tasks/{task_id}/coding/records", status_code=201, dependencies=[Depends(_body_within_limit)])
     def append_rater_record(task_id: str, body: RaterRecordIn,
                           user: dict = Depends(require_user),
-                          response: Response = None):
+                          response: Response = None,
+                          x_request_id: str | None = Header(default=None, max_length=128)):
+        client_request_id = _client_request_id(x_request_id)
         info, path, actor_id = context(task_id, user, "coding:submit", body.item_key, body.field_key)
         # 2.1.6 P17：team 任务经 P15 mutate 真实 team 门（coder 业务，
         # coding_rater_submit=collab 目标，policy 门与旧 write_guard 同源）。
@@ -358,7 +421,7 @@ def register_coding_consensus_routes(
         if runtime is not None and _is_team_task(runtime, task_id):
             try:
                 return _rater_via_team(runtime, task_id, user, info, path,
-                                       actor_id, body, response)
+                                       actor_id, body, response, client_request_id)
             except ValueError as exc:
                 raise bad(str(exc)) from exc
         try:
@@ -384,7 +447,7 @@ def register_coding_consensus_routes(
             raise bad(str(exc)) from exc
 
     def _rater_via_team(runtime, task_id: str, user: dict, info, path, actor_id, body,
-                        response=None):
+                        response=None, client_request_id=None):
         """team rater 写：单窗口（member 检查→writer→receipt）+ 保留 collab 连接。"""
         from coscreen.team_flow_types import TeamOperation
 
@@ -423,7 +486,7 @@ def register_coding_consensus_routes(
         try:
             envelope = runtime.mutate(
                 task_id, user, operation=operation, item_keys=(body.item_key,),
-                request_id=_team_request_id("rater"),
+                request_id=_request_id(client_request_id, "rater"),
                 request_sha256=_team_request_sha256(
                     {"item_key": body.item_key, "field_key": body.field_key,
                      "value": body.value, "source": body.source,
@@ -486,7 +549,9 @@ def register_coding_consensus_routes(
     @app.post("/api/tasks/{task_id}/coding/consensus", status_code=201, dependencies=[Depends(_body_within_limit)])
     def append_consensus(task_id: str, body: ConsensusRecordIn,
                       user: dict = Depends(require_user),
-                      response: Response = None):
+                      response: Response = None,
+                      x_request_id: str | None = Header(default=None, max_length=128)):
+        client_request_id = _client_request_id(x_request_id)
         info, path, actor_id = context(task_id, user, "consensus:write", body.item_key, body.field_key)
         field = validate_value(info, body.field_key, body.value) if validate_value else None
         if validate_value and not isinstance(field, dict):
@@ -515,7 +580,7 @@ def register_coding_consensus_routes(
             try:
                 envelope = runtime.mutate(
                     task_id, user, operation=operation, item_keys=(body.item_key,),
-                    request_id=_team_request_id("consensus"),
+                    request_id=_request_id(client_request_id, "consensus"),
                     request_sha256=_team_request_sha256(
                         {"item_key": body.item_key, "field_key": body.field_key,
                          "value": body.value, "source": body.source,
@@ -528,8 +593,12 @@ def register_coding_consensus_routes(
             except ValueError as exc:
                 # P15-D1 收窄（包 M）：漂移字面信号 → 409 可重试；
                 # writer/存储业务拒绝保持 400（同请求重试永不成功）。
+                # 来源过期例外：编码员的新版本让已决定的格子作废，
+                # 属状态冲突而非请求写错，映射 409 专用码（零写入）。
                 if _is_team_drift_signal(exc):
                     raise _team_drift_http(task_id, exc) from exc
+                if str(exc) == CONSENSUS_INPUTS_STALE_SIGNAL:
+                    raise _stale_inputs_http(body.item_key, body.field_key) from exc
                 raise bad(str(exc)) from exc
             except Exception as exc:  # noqa: BLE001 —— typed 确定性 503；其余不兜底
                 mapped = _team_typed_unavailable_http(exc)
@@ -547,6 +616,8 @@ def register_coding_consensus_routes(
                     rationale=body.rationale, rater_record_ids=body.rater_record_ids,
                 ))
         except ValueError as exc:
+            if str(exc) == CONSENSUS_INPUTS_STALE_SIGNAL:
+                raise _stale_inputs_http(body.item_key, body.field_key) from exc
             raise bad(str(exc)) from exc
 
     @app.get("/api/tasks/{task_id}/coding/consensus")
@@ -562,7 +633,9 @@ def register_coding_consensus_routes(
     @app.post("/api/tasks/{task_id}/coding/freezes", status_code=201, dependencies=[Depends(_body_within_limit)])
     def freeze(task_id: str, body: FreezeIn,
               user: dict = Depends(require_user),
-              response: Response = None):
+              response: Response = None,
+              x_request_id: str | None = Header(default=None, max_length=128)):
+        client_request_id = _client_request_id(x_request_id)
         info, path, actor_id = context(task_id, user, "consensus:freeze")
         # 2.1.6 P17：team 任务经 P15 mutate 真实 team 门（reconciler 业务，
         # coding_consensus_freeze=collab 目标）。freeze 的全部 consensus ID
@@ -599,7 +672,7 @@ def register_coding_consensus_routes(
                 keys = _freeze_item_keys_prewindow(path, body.consensus_ids)
                 envelope = runtime.mutate(
                     task_id, user, operation=operation, item_keys=keys,
-                    request_id=_team_request_id("freeze"),
+                    request_id=_request_id(client_request_id, "freeze"),
                     request_sha256=_team_request_sha256(
                         {"name": body.name,
                          "consensus_ids": list(body.consensus_ids)}),
