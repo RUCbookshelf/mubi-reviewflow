@@ -105,34 +105,59 @@ class TeamR1Helpers(base_mod.Helpers):
                                     for key in reports], [])
         return task_id, base, db
 
+    def set_stage_modes(self, base: str, mode: str) -> None:
+        current = self.client.get(base + "/workflow-settings",
+                                  headers=self.headers).json()
+        stages = {name: {"mode": mode, "source_ids": []} for name in current["stages"]}
+        response = self.client.put(
+            base + "/workflow-settings", headers=self.headers,
+            json={"expected_version": current["version"], "stages": stages,
+                  "evidence_required_field_ids": []})
+        self.assertEqual(response.status_code, 200, response.text)
+
     def ready_team(self, name: str):
         """团队任务补到「能冻结 team 快照」：两名一致投票者 + 检索 + 研究图。
 
-        团队结论需要至少两名一致投票者（P22 口径）：邀请一名 coder，再直接
-        在各自库里写入相同的初筛/全文决定（等价于两人都筛完，不绕写门）。
+        团队结论需要至少两名一致投票者（P22 口径）：邀请一名 coder，两个人
+        都通过真实的保存接口投一样的初筛/全文决定。直接往库文件里写决定不行：
+        团队一侧对不上票账本，会把这个库当成读不出来，结论就定不下来。
+        暂停着的阶段不能投票，所以先放开阶段，投完再暂停（冻结快照要暂停）。
         """
-        from coscreen import fulltext as fulltext_mod
         from coscreen import review_analysis as analysis
 
         task_id, base, db = self.team_task(name)
         member = self.user_member()
+        self.set_stage_modes(base, "all")
+        screening = self.client.put(
+            f"{base}/collaboration/members/{self.user['user_id']}/screening",
+            headers=self.headers, json={"screening_enabled": True})
+        self.assertEqual(screening.status_code, 200, screening.text)
         invite = self.client.post(
             f"{base}/collaboration/invite", headers=self.headers,
             json={"username": member["username"], "role": "coder"})
         self.assertEqual(invite.status_code, 201, invite.text)
-        info = tasks_mod.find_task(task_id, base_mod.main_mod.DATA_DIR)
-        member_db = Path(info.dir) / (
-            tasks_mod.slugify_screener(member["username"]) + ".db")
-        db_mod.init_db(member_db)
-        db_mod.upsert_articles(member_db,
-                               [Article(zotero_key=key, title="Team " + key)
-                                for key in ("T1", "T2")], [])
-        for target_db in (db, member_db):
-            for key in ("T1", "T2"):
-                db_mod.save_decision(target_db, key, "include")
-                fulltext_mod.save_stage2(target_db, key, "include")
-        for key in ("T1", "T2"):
-            self.set_retrieval(base, key, "retrieved", "retr-" + key + name)
+        business = self.client.put(
+            f"{base}/collaboration/business-role/{member['user_id']}",
+            headers=self.headers, json={"business_role": "coder"})
+        self.assertEqual(business.status_code, 200, business.text)
+        # 成员先打开任务（刷新任务列表、看团队面板）：库里才有这个任务的文献，之后的投票才有地方落。
+        listed = self.client.get("/api/tasks", headers=self.member_headers,
+                                 params={"include_archived": "true"})
+        self.assertEqual(listed.status_code, 200, listed.text[:300])
+        progress = self.client.get(base + "/team-progress", headers=self.member_headers)
+        self.assertEqual(progress.status_code, 200, progress.text[:300])
+        for route in ("decisions", "stage2/decisions"):
+            if route == "stage2/decisions":
+                for key in ("T1", "T2"):
+                    self.set_retrieval(base, key, "retrieved", "retr-" + key + name)
+            for headers in (self.headers, self.member_headers):
+                for key in ("T1", "T2"):
+                    voted = self.client.post(
+                        f"{base}/{route}", headers=headers,
+                        json={"zotero_key": key, "decision": "include",
+                              "reason": "", "notes": "", "tags": None})
+                    self.assertEqual(voted.status_code, 200, voted.text[:300])
+        self.set_stage_modes(base, "paused")
         analysis.save_study(db, "S1", "Team study", ["T1", "T2"])
         return task_id, base, db
 
