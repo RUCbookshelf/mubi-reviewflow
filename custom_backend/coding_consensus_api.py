@@ -389,6 +389,7 @@ def register_coding_consensus_routes(
     trace_context_factory: Callable[..., Any] | None = None,
     username_of: Callable[[int], str] | None = None,
     list_fields: Callable[[Any], list[dict]] | None = None,
+    member_store: Callable[[Any, str], str] | None = None,
 ) -> None:
     """Register routes; `authorize_task` must return True or the request is denied.
 
@@ -399,6 +400,8 @@ def register_coding_consensus_routes(
     `username_of` resolves an account ID to the name shown beside its records,
     and `list_fields` returns the task owner's coding field definitions; the
     review and freeze-list reads use them, the write routes do not.
+    `member_store` gives the path of one member's own library for the task;
+    the coder snapshot read uses it and creates nothing.
     """
 
     def context(
