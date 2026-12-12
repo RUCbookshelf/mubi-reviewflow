@@ -400,7 +400,8 @@ class ShippedFontRenderingTests(unittest.TestCase):
         full = sum(svg_render.text_width(piece, faces["korean" if korean else "chinese"]["regular"], 12)
                    for piece, korean in svg_render._runs(MIXED))
         drawn = svg_render.svg_to_png(line(MIXED, width=800, x=400), 3200)
-        alone = svg_render.svg_to_png(line("연구 대상이 맞지 않음"), 3200)
+        # Four times an 800 wide figure, the same scale as the line it is compared with.
+        alone = svg_render.svg_to_png(line("연구 대상이 맞지 않음", width=800), 3200)
         strip = crop(drawn, 400 - full / 2 + head + run_width / 2, run_width)
         reference = crop(alone, 200, run_width)
         self.assertLessEqual(differing((strip, reference)), 60)
