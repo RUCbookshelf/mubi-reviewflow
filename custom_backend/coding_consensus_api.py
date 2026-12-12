@@ -884,6 +884,112 @@ def register_coding_consensus_routes(
                 raise _stale_inputs_http(body.item_key, body.field_key) from exc
             raise bad(str(exc)) from exc
 
+    # 批量写核对结果（一键采纳）：请求体模型与回话句子在自己的小模块里。
+    # 本文件注解按 PEP 563 存成字符串，FastAPI 解析时只看本模块的全局
+    # 命名空间；上面的 import 只绑了局部名，对解析不可见，须发布进 globals()，
+    # 否则 body 会被当成必需的 query 参数（批量接口一律 422）。
+    from coscreen import coding_review_batch
+    globals()["coding_review_batch"] = coding_review_batch
+
+    @app.post("/api/tasks/{task_id}/coding/consensus/batch", status_code=201,
+              dependencies=[Depends(_body_within_limit)])
+    def append_consensus_batch(task_id: str, body: coding_review_batch.BatchConsensusIn,
+                              user: dict = Depends(require_user),
+                              response: Response = None,
+                              x_request_id: str | None = Header(default=None, max_length=128)):
+        """Record review results for many cells in one all-or-nothing batch.
+
+        Same permission and team gate as the single-cell save. Cells are
+        checked one by one before the write window opens, so a malformed
+        batch is refused with the failing cell and nothing is written;
+        inside the window any storage refusal rolls the whole batch back.
+        """
+        from coscreen.team_flow_types import TeamOperation
+
+        client_request_id = _client_request_id(x_request_id)
+        info, path, actor_id = context(task_id, user, "consensus:write")
+        runtime = _team_runtime(app)
+        if runtime is None or not _is_team_task(runtime, task_id):
+            raise coding_review_batch.team_only_http(task_id)
+        # 开窗前逐格检查：查到第一格不对就回，回话带上那一格，共享库零写入。
+        rationales: list[str] = []
+        fields: list[dict | None] = []
+        seen: set[tuple[str, str]] = set()
+        for index, cell in enumerate(body.cells):
+            payload = coding_review_batch.cell_payload(index, cell)
+            if (cell.item_key, cell.field_key) in seen:
+                raise HTTPException(400, {"error": coding_review_batch.DUPLICATE_CELL_MESSAGE,
+                                          "cell": payload})
+            seen.add((cell.item_key, cell.field_key))
+            if validate_target(info, cell.item_key, cell.field_key) is not True:
+                raise HTTPException(400, {"error": coding_review_batch.TARGET_MESSAGE,
+                                          "cell": payload})
+            field = validate_value(info, cell.field_key, cell.value) if validate_value else None
+            if validate_value and not isinstance(field, dict):
+                raise HTTPException(400, {"error": coding_review_batch.VALUE_MESSAGE,
+                                          "cell": payload})
+            rationale = coding_review_batch.cell_rationale(cell, body.reason)
+            if not rationale.strip():
+                raise HTTPException(400, {"error": coding_review_batch.RATIONALE_MESSAGE,
+                                          "cell": payload})
+            rationales.append(rationale)
+            fields.append(field)
+        operation = TeamOperation(name="coding_consensus_append",
+                                  stage="coding")
+        _prepare_team_coding_storage(path)
+        current = {"index": 0}
+
+        def writer(ctx):
+            inputs = ctx.write_inputs
+            written = []
+            # 请求顺序逐格写；任何一格被拒，异常冲出写窗口整批回滚。
+            for index, cell in enumerate(body.cells):
+                current["index"] = index
+                written.append(coding_consensus.append_consensus_record(
+                    path, item_key=cell.item_key, field_key=cell.field_key,
+                    reconciler_id=actor_id, value=cell.value,
+                    source={**cell.source, "_reviewflow_field": fields[index]} if fields[index] else cell.source,
+                    rationale=rationales[index], rater_record_ids=cell.rater_record_ids,
+                    conn=inputs.collab_conn,  # 与检查/提交目标同一保留连接
+                ))
+            # 写窗口要求回 Mapping；回执按原结果重放。
+            return {"cells": written}
+
+        try:
+            envelope = runtime.mutate(
+                task_id, user, operation=operation,
+                item_keys=tuple(dict.fromkeys(cell.item_key for cell in body.cells)),
+                request_id=_request_id(client_request_id, "consensus-batch"),
+                request_sha256=_team_request_sha256(
+                    coding_review_batch.batch_receipt_payload(body)),
+                writer=writer)
+        except HTTPException:
+            raise  # P12/P15/S2 结构化拒绝原样透传
+        except ValueError as exc:
+            # 与单格写核对结果同口径：漂移字面信号 → 409 可重试；引用过期
+            # → 409 专用码并带上出错的那一格（整批已回滚，零写入）；其余
+            # ValueError 是存储层对某一格的拒绝 → 400 带那一格。
+            if _is_team_drift_signal(exc):
+                raise _team_drift_http(task_id, exc) from exc
+            failed = body.cells[current["index"]]
+            payload = coding_review_batch.cell_payload(current["index"], failed)
+            if str(exc) == CONSENSUS_INPUTS_STALE_SIGNAL:
+                stale = _stale_inputs_http(failed.item_key, failed.field_key)
+                raise HTTPException(409, {**stale.detail, "cell": payload}) from exc
+            raise HTTPException(400, {"error": str(exc), "cell": payload}) from exc
+        except Exception as exc:  # noqa: BLE001 —— typed 确定性 503；其余不兜底
+            mapped = _team_typed_unavailable_http(exc)
+            if mapped is None:
+                raise
+            raise mapped from exc
+        writer_result = _team_writer_result(envelope, response)
+        records = writer_result.get("cells", []) if isinstance(writer_result, dict) else []
+        return {
+            "written": len(records),
+            "cells": [{"item_key": record["item_key"], "field_key": record["field_key"],
+                       "consensus_id": record["id"]} for record in records],
+        }
+
     @app.get("/api/tasks/{task_id}/coding/consensus")
     def list_consensus(task_id: str, item_key: str, field_key: str, user: dict = Depends(require_user)):
         info, path, _ = context(task_id, user, "consensus:read", item_key, field_key)
