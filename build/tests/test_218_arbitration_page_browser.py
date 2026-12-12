@@ -183,8 +183,11 @@ class ArbitrationPageBrowserTests(unittest.TestCase):
             output = log_path.read_text(encoding="utf-8", errors="replace")
             self.assertEqual(script.returncode, 0,
                              "arbitration page browser acceptance failed:\n" + output[-8000:])
-            self.assertIn('"checks":6', output,
-                          "all 6 browser checks must run:\n" + output[-4000:])
+            # The script prints its report one key per line, so the number is read rather than pinned
+            # together with its spacing.
+            report = output[output.rfind('"checks": '):]
+            self.assertEqual(report.split(",", 1)[0], '"checks": 7',
+                             "all 7 browser checks must run:\n" + output[-4000:])
         finally:
             if script is not None and script.poll() is None:
                 script.kill()
