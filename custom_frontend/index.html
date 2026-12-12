@@ -9645,7 +9645,7 @@ function renderMergeResult(d) {
       el('span', { text: "Cohen's κ（两两）" })),
     el('span', { class: 'metric' }, el('b', { text: d.light_kappa === null ? '—' : String(d.light_kappa) }),
       el('span', { text: "Light's 平均 κ" })),
-    el('span', { class: 'metric' }, el('b', { text: String(d.summary.n_conflict) }), el('span', { text: '冲突待仲裁' }))
+    el('span', { class: 'metric' }, el('b', { text: String(mergeConflictsToResolve(d)) }), el('span', { text: '冲突待仲裁' }))
   );
   const head = $('#confHead');
   head.textContent = '';
@@ -9666,6 +9666,11 @@ const mergeOpenConflicts = () => (S.merge?.merged || [])
 /* 有冲突的行全都已生效：保存按钮旁说一句没有可保存的行。表里没有已生效的行时照旧不说。 */
 const mergeAllLocked = () => (S.merge?.merged || []).some(mergeRowFinalized) && !mergeOpenConflicts().length;
 const mergeAllLockedHint = () => mergeAllLocked() ? ' ' + T(mergeAllLockedHintText) : '';
+/* 顶部「冲突待仲裁」的数：行上带了「已生效」的标记时，数的是还能裁决的行；没带标记
+   （开关关着、老服务器）照旧用服务器给的总数。 */
+const mergeConflictsToResolve = payload => (payload?.merged || []).some(row => Object.hasOwn(row, 'finalized'))
+  ? (payload.merged || []).filter(row => row.status === 'conflict' && !mergeRowFinalized(row)).length
+  : payload.summary.n_conflict;
 function syncMergeSave() {
   const missingReason = Object.values(S.mergeChoices || {}).some(choice =>
     choice.decision === 'exclude' && !choice.rationale?.trim());

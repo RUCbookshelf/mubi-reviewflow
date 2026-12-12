@@ -324,6 +324,30 @@ test('the save leaves out the references in effect, from the server table and fr
   assert.equal(form.body.get('stage'), 'stage1');
 });
 
+test('the count of conflicts to resolve at the top leaves out the references in effect', async () => {
+  const count = page => page.nodes['#mergeMetrics'].children.at(-1).children[0].textContent;
+  /* The server counts every reference the screeners disagree about, in effect or not. */
+  const twoConflicts = rows => {
+    const base = mergeAnswer(rows);
+    return { ...base, summary: { ...base.summary, n_conflict: 2 } };
+  };
+  const rows = [inEffect('K1'), inEffect('K2', 'exclude'), agreed('K3')];
+  const fromServer = harness({ answers: { '/server-merge': () => answer(200, twoConflicts(rows)) } });
+  await fromServer.load();
+  assert.equal(count(fromServer), '0', 'nothing is left to adjudicate');
+
+  /* Without the marks (the switch is off, an old server) the count is the server's own. */
+  const unmarked = rows.map(({ finalized, finalized_decision, ...row }) => row);
+  const bare = harness({ answers: { '/server-merge': () => answer(200, twoConflicts(unmarked)) } });
+  await bare.load();
+  assert.equal(count(bare), '2');
+
+  const partly = harness({ answers: { '/server-merge': () => answer(200,
+    twoConflicts([inEffect('K1'), open('K2'), agreed('K3')])) } });
+  await partly.load();
+  assert.equal(count(partly), '1', 'one conflict is still open');
+});
+
 test('when every conflicting reference is in effect the save button is disabled and the line beside it says so', async () => {
   const rows = [inEffect('K1'), inEffect('K2', 'exclude'), agreed('K3')];
   const fromServer = harness({ answers: { '/server-merge': () => answer(200, mergeAnswer(rows)) } });
