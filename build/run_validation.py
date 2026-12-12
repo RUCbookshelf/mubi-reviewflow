@@ -120,6 +120,7 @@ NODE_TEST_FILES = (
     "build/tests/test_218_decisions_fetch_page.test.cjs",
     "build/tests/test_218_arbitration_workspace_list.test.cjs",
     "build/tests/test_218_arbitration_workspace_filter.test.cjs",
+    "build/tests/test_218_arbitration_workspace_save.test.cjs",
     "build/tests/frontend_unreadable_library.test.cjs",
 )
 

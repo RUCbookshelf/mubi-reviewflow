@@ -22,6 +22,10 @@
  *  - the condition groups: any value within a group is enough (OR), every
  *    named group must match (AND), each value is counted, and clearing brings
  *    the whole session back; the full-text stage gains the availability group;
+ *  - saving one reference with a typed reason updates its row in place (the
+ *    save asks for only this one and no whole session is fetched again), and
+ *    the own reason shows up in the reasons group and filters to its row;
+ *  - leaving the page with a loaded session and coming back raises nothing;
  *  - on a narrow window the list starts collapsed and opens from the toggle
  *    (screenshots of both widths are kept);
  *  - no uncaught page error.
@@ -203,6 +207,19 @@ async function openAs(browser, token, { viewport = { width: 1440, height: 1000 }
   page.pageErrors = pageErrors;
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
+  /* Record every request the page makes, so a scenario can assert what went out. */
+  await page.addInitScript(() => {
+    window.__rfRequests = [];
+    const send = window.fetch;
+    window.fetch = function (input, init) {
+      try {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        window.__rfRequests.push({url: String(url), method: (init && init.method) || 'GET',
+          body: init && typeof init.body === 'string' ? init.body : null});
+      } catch (_) { /* recording must never break the page */ }
+      return send.apply(this, arguments);
+    };
+  });
   await page.goto(SERVER + '/#workspace/home');
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
   await waitFor(page, () => !!S.user && Array.isArray(S.tasks) && S.tasks.length > 0,
@@ -460,6 +477,69 @@ const rowTitles = page => page.evaluate(() =>
       assert.equal(await facetSection(page, '全文是否可用').locator('label').count(), 1,
         'the group offers only the value its rows carry');
       await shot(page, 'arbws-stage2-facets');
+    });
+
+    await check('saving one reference updates its row in place, its own reason and all, without a refetch', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      const saveReason = '研究设计与本综述的入选标准不符';
+      /* The user excludes the first pending conflict, typing a custom reason. */
+      await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
+      await page.locator('#rf-arbitration-reason').waitFor({state: 'visible'});
+      await page.locator('#rf-arbitration-reason').selectOption('__custom__');
+      await page.locator('#rf-arbitration-custom').fill(saveReason);
+      await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
+      await waitFor(page, left => (document.querySelector('.rf-reader-progress span')?.textContent || '')
+        .includes(`剩余 ${left}`), 'the remaining count drops', { arg: STAGE2_CONFLICTS - 1 });
+      const rows = await listRows(page);
+      assert.ok(rows[0].meta.includes('已裁决·排除'), 'the saved row speaks its new word: ' + rows[0].meta);
+      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge stays with the saved item');
+      /* The save asked for only this one, and no whole session was fetched again. */
+      const requests = await page.evaluate(() => window.__rfRequests);
+      const postIndex = requests.findIndex(request =>
+        request.method === 'POST' && request.url.includes('/screening-arbitrations/session/item'));
+      assert.ok(postIndex >= 0, 'the save went out');
+      const body = JSON.parse(requests[postIndex].body || '{}');
+      assert.equal(body.item_only, true, 'the save says it wants only this one');
+      assert.equal(body.reason, saveReason, 'the typed reason travels with the save');
+      const refetch = requests.slice(postIndex + 1).find(request =>
+        request.method === 'GET' && request.url.includes('/screening-arbitrations/session?'));
+      assert.ok(!refetch, 'no whole session was fetched again after the save');
+      /* The own reason shows up in the reasons group and filters to its row. */
+      await page.locator('#arbitrationConditionsToggle').click();
+      await waitFor(page, () => !!document.querySelector('#rf-reading-conditions-arbitration:not([hidden])'),
+        'the conditions panel opens');
+      const reasons = facetSection(page, '仲裁理由');
+      await reasons.locator('summary').click();
+      const fresh = reasons.locator('label').filter({hasText: saveReason});
+      assert.equal(await fresh.locator('small').textContent(), '1',
+        'the fresh reason is in the group with its count');
+      await fresh.click();
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the fresh reason filters to its own row', { arg: 1 });
+      assert.equal((await rowTitles(page))[0], 'Workspace Study 1', 'the kept row is the excluded one');
+      await shot(page, 'arbws-save-reason');
+    });
+
+    await check('leaving the page with a loaded session and coming back raises nothing and the list is fine', async () => {
+      const page = await openArbitration(browser);
+      await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length > 0,
+        'the first stage list is drawn');
+      await nav(page, 'home');
+      await nav(page, 'arbitration');
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
+        'the reader card is shown again', { timeout: 30000 });
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the list is drawn again', { arg: CONFLICT_COUNT });
+      const errorsBefore = pageErrors.length;
+      await nav(page, 'home');
+      await nav(page, 'arbitration');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the list is drawn again after the second round trip', { arg: CONFLICT_COUNT });
+      assert.equal(pageErrors.length, errorsBefore, 'no uncaught page error on leaving or coming back');
+      await shot(page, 'arbws-leave-page');
     });
 
     await check('on a narrow window the list starts collapsed and opens from the toggle', async () => {
