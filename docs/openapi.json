@@ -35735,7 +35735,7 @@
     },
     "/api/tasks/{task_id}/screening-arbitrations/readiness": {
       "get": {
-        "description": "「够不够裁决的前提」的只读检查（合并仲裁那一族，和 server-merge 并排）。\n\n谁能调：任务属主与仲裁员（与会话、合并读取同一个读门）；不是团队任务\n照同族接口的口径回答（流程登记为假、没有暂停之说、冲突照数）；桌面模式\n和 server-merge 一样 404。开关 ``ARBITRATION_MERGE_PAGE_DATA`` 关着按\n「不可用」回（404，与「记录打架」两个接口关掉时同款）。只读：不打开\n会话、不写任何东西。\n\n回答四件是非题和一句「差什么」（``missing``，稳定代码，句子归页面）：\n流程登记了没有（``registered``）；必需筛选成员够不够两人\n（``required_screeners``）；哪些阶段还没暂停（``screening``）；现在有几条\n冲突等着裁（``conflicts``，没有时 ``missing`` 里是 ``no_conflicts``）。",
+        "description": "「够不够裁决的前提」的只读检查（合并仲裁那一族，和 server-merge 并排）。\n\n谁能调：任务属主与仲裁员（与会话、合并读取同一个读门）；不是团队任务\n照同族接口的口径回答（流程登记为假、没有暂停之说、冲突照数）；桌面模式\n和 server-merge 一样 404。开关 ``ARBITRATION_MERGE_PAGE_DATA`` 关着按\n「不可用」回（404，与「记录打架」两个接口关掉时同款）。只读：不打开\n会话、不写任何东西。\n\n回答四件是非题和一句「差什么」（``missing``，稳定代码，句子归页面）：\n流程登记了没有（``registered``）；必需筛选成员够不够两人\n（``required_screeners``）；哪些阶段还没暂停（``screening``）；还有几条\n冲突等着裁（``conflicts``：``count`` 是还没生效的，``vote_conflicts`` 是\n冲突总数，``in_effect`` 是其中裁决已生效的条数；一条不剩时 ``missing``\n里是 ``no_conflicts``，和本来就没有冲突时同一句）。",
         "operationId": "screening_arbitration_readiness_api_tasks__task_id__screening_arbitrations_readiness_get",
         "parameters": [
           {
