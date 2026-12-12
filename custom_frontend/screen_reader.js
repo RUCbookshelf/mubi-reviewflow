@@ -320,6 +320,8 @@
      画面数秒。这里在卡片区上方挂一条「排序更新中…」状态行；返回的结束函数
      幂等（失票、失败、成功都调用），重排落定后静默恢复。指示条只存在有重排
      的时段，避免常驻噪音。 */
+  /* 主题聚类行数多的时候服务器先只送前面的那一段：那时在「排序更新中…」旁边多一句，写明后面的还是导入顺序。 */
+  const CLUSTER_LINE='前面的文献已按主题排好，其余暂时按导入顺序';
   let rankingRow=null,rankingTickets=0;
   function ranking(on){
     if(on){
@@ -327,7 +329,8 @@
       if(!rankingRow){
         rankingRow=el('div',{class:'rf-screen-ranking',role:'status','aria-live':'polite'},
           el('i',{class:'rf-screen-ranking-dot','aria-hidden':'true'}),
-          el('span',{text:T('排序更新中…')}));
+          el('span',{text:T('排序更新中…')}),
+          el('span',{class:'rf-screen-ranking-detail',hidden:''}));
         mlStatus.after(rankingRow);
       }
       return ()=>{
@@ -339,11 +342,15 @@
     rankingTickets=0;rankingRow?.remove();rankingRow=null;
     return null;
   }
-  /* 这条状态行挂着的时候换它说的话（主题聚类只到了前面那一段时写明后面的还是导入顺序）；
-     没挂着就什么都不做。 */
+  /* 这条状态行挂着的时候按页面上现在这一份说话：「排序更新中…」照旧；主题聚类只到了前面那一段时，
+     在它旁边多一句（后面的还是导入顺序），整份顺序到了就把那一句收起来（文字也清掉，这一行读出来
+     还是只有看得到的话）。没挂着就什么都不做。 */
   function rankingText(text){
     if(!rankingRow)return;
-    rankingRow.lastElementChild.textContent=T(text);
+    const detail=rankingRow.lastElementChild;
+    const partial=text===CLUSTER_LINE;
+    detail.textContent=partial?T(text):'';
+    detail.hidden=!partial;
   }
 
   /* ---- F28：被省略的「…」可点开完整已决列表（只读；多步撤销不在本期范围）---- */

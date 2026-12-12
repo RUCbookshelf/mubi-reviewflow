@@ -589,13 +589,15 @@ const cardState = page => page.evaluate(() => ({
       await waitFor(clusterPage, () => Array.isArray(S.articles) && S.articles.length > 0 && document.querySelector('#btnInc')
         && document.getElementById('scrBody').getAttribute('aria-busy') !== 'true', 'the screening queue in import order');
       await chooseOrder(clusterPage, '#alModeAI');
-      /* What the line above the card said from now on, in order (a change is kept once). */
+      /* What the line above the card said from now on, in order (a change is kept once): its
+         sentences that are on show, one after another. */
       await clusterPage.evaluate(() => {
         window.__rankingSaid = [];
         let last = null;
         new MutationObserver(() => {
           const node = document.querySelector('.rf-screen-ranking');
-          const text = node ? ((node.lastElementChild || node).textContent || '').trim() : null;
+          const text = node ? Array.from(node.children)
+            .filter(child => !child.hidden && child.textContent.trim()).map(child => child.textContent.trim()).join(' | ') : null;
           if (text === null || text === last) return;
           last = text;
           window.__rankingSaid.push(text);
@@ -605,24 +607,31 @@ const cardState = page => page.evaluate(() => ({
         && !!document.querySelector('.rf-screen-ranking'), 'the line above the card while the order is counted');
       assert.equal((await cardState(clusterPage)).indicators.length, 1, 'one line above the card');
       await clusterPage.evaluate(() => { window.__rankingRemoved = 0; });
+      const clusterLine = '前面的文献已按主题排好，其余暂时按导入顺序';
       await waitFor(clusterPage, () => S.al.orderComplete === false
-        && document.querySelector('.rf-screen-ranking')?.textContent.includes('前面的文献已按主题排好，其余暂时按导入顺序'),
+        && document.querySelector('.rf-screen-ranking')?.textContent.includes(clusterLine),
         'the line says that only the front is ordered by topic', { timeout: 60000 });
       const state = await cardState(clusterPage);
-      const clusterLine = '前面的文献已按主题排好，其余暂时按导入顺序';
       const said = await clusterPage.evaluate(() => window.__rankingSaid);
-      // It starts as "updating"; once only the front is there it says so and does not go back to
-      // "updating" while the rest still follows the import order.
+      // It starts as "updating". Once only the front is there the sentence about the rest comes up
+      // next to those words, which stay; it does not go back to "updating" alone while the rest
+      // still follows the import order.
       assert.equal(said[0], '排序更新中…', JSON.stringify(said));
-      assert.ok(said.every(text => text === '排序更新中…' || text === clusterLine), JSON.stringify(said));
-      assert.equal(said[said.length - 1], clusterLine, JSON.stringify(said));
+      assert.ok(said.slice(1).every(text => text === '排序更新中… | ' + clusterLine), JSON.stringify(said));
+      assert.equal(said[said.length - 1], '排序更新中… | ' + clusterLine, JSON.stringify(said));
       assert.equal(state.strategy, 'cluster');
-      assert.equal(state.indicators.length, 1, 'the line stays where it is; its words change');
+      assert.equal(state.indicators.length, 1, 'the line stays where it is; a sentence is added to it');
       assert.equal(await clusterPage.evaluate(() => window.__rankingRemoved), 0,
         'the line was not taken down and put up again when its words changed');
       note('what the line above the card said, in order', said);
       assert.ok(state.order.length > 0, 'the front of the order is on the page already');
       await shot(clusterPage, 'ranking-9-cluster-front');
+      // Once the whole order has been counted in the background both sentences are gone.
+      await waitFor(clusterPage, () => S.al.pending === false && !document.querySelector('.rf-screen-ranking'),
+        'the line is gone once the whole order is in', { timeout: 420000 });
+      note('the line above the card after the whole order is in', await clusterPage.evaluate(() => ({
+        pending: S.al.pending, complete: S.al.orderComplete, line: document.querySelector('.rf-screen-ranking')?.textContent || null })));
+      await shot(clusterPage, 'ranking-10-cluster-whole');
     } finally { await clusterPage.context().close(); }
   });
 

@@ -330,3 +330,26 @@ test('the button says that a note is saved for an article that has one, and not 
   assert.equal(h.noteField.value, 'keep this', 'the saved note is in the dialog');
 });
 
+/* ------------------------------------------------------------------ *
+ * While only the front of a large topic order is ready, the waiting line above the screening card
+ * keeps "updating the ranking" and says next to it that the rest follows the import order.
+ * The line itself is exercised in screen_reader_e10.test.cjs; here it is the sentence and the page.
+ * ------------------------------------------------------------------ */
+const CLUSTER_LINE = '前面的文献已按主题排好，其余暂时按导入顺序';
+
+test('the sentence about the rest of a topic order is translated in the ten interface languages and in Arabic', () => {
+  const cells = dictionaryCells('workflow_locale.js', CLUSTER_LINE);
+  assert.ok(cells.every(cell => typeof cell === 'string' && cell.trim()), 'ten languages, none empty');
+  translatedEverywhere(CLUSTER_LINE);
+});
+
+test('the page hands that sentence to the line while only the front of the order is in, and the updating words otherwise', () => {
+  const notice = between(html, 'function alRankNotice() {', 'async function watchALRank(');
+  assert.ok(notice.includes(`'${CLUSTER_LINE}'`), 'the sentence is named where the line is told what to say');
+  assert.ok(notice.includes("'排序更新中…'"), 'and so are the updating words');
+  const reader = read('screen_reader.js');
+  const line = between(reader, '  function ranking(on){', '  /* ---- F28');
+  assert.ok(line.includes("el('span',{text:T('排序更新中…')})"), 'the line always carries the updating words');
+  assert.ok(line.includes('el(\'span\',{class:\'rf-screen-ranking-detail\',hidden:\'\'})'), 'and a place for the added sentence');
+});
+
