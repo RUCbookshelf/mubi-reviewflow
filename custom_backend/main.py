@@ -9883,6 +9883,12 @@ def analysis_rob(task_id: str, study_id: str | None = None, outcome: str | None 
             "frameworks": {k: sorted(v[0]) for k, v in analysis_mod.ROB.items()}}
 
 
+@app.get("/api/analysis/risk-of-bias/mappings")
+def analysis_rob_mappings(user: dict = Depends(require_user)) -> dict:
+    from coscreen.risk_of_bias_contract import CONTRACT_VERSION, mapping_catalog
+    return {"contract_version": CONTRACT_VERSION, "mappings": mapping_catalog()}
+
+
 @app.get("/api/tasks/{task_id}/analysis/risk-of-bias/v2")
 def analysis_rob_v2(task_id: str, user: dict = Depends(require_user)) -> dict:
     from contextlib import closing

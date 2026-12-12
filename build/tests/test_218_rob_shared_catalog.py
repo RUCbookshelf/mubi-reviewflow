@@ -389,11 +389,11 @@ class SharedRobCatalogTests(unittest.TestCase):
                          (report_id,))
 
     def test_06_mappings_equal_the_public_mapping_catalog(self):
-        # 共享目录暴露的映射必须与公共映射目录同源（/api/analysis/risk-of-bias/
-        # mappings 已随无人调用的接口清理移除，直接对照库内 mapping_catalog）。
-        from coscreen.risk_of_bias_contract import mapping_catalog
         body = self._catalog(self.coder_a)
-        self.assertEqual(body["mappings"], mapping_catalog())
+        public = self.client.get("/api/analysis/risk-of-bias/mappings",
+                                 headers=self.coder_a["headers"])
+        self.assertEqual(public.status_code, 200, public.text)
+        self.assertEqual(body["mappings"], public.json()["mappings"])
         self.assertEqual(len(body["mappings"]), 4)
         self.assertEqual(set(body), {"me", "required_assessors", "assessor_count",
                                     "assessors", "mappings", "studies", "strata"})

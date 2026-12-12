@@ -31,7 +31,6 @@ REMOVED_ROUTES: list[tuple[str, str]] = [
     ("GET", "/api/tasks/{task_id}/analysis/effects/moderators"),
     ("PUT", "/api/tasks/{task_id}/analysis/effects/{result_id}/moderators"),
     ("GET", "/api/tasks/{task_id}/analysis/effects/designs"),
-    ("GET", "/api/analysis/risk-of-bias/mappings"),
     ("GET", "/api/prisma/form"),
     ("POST", "/api/tasks/{task_id}/living-review/import-update"),
 ]
@@ -42,6 +41,7 @@ ADJACENT_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/tasks/{task_id}/analysis/calculate"),
     ("PUT", "/api/tasks/{task_id}/analysis/effects/{result_id}/design"),
     ("GET", "/api/tasks/{task_id}/analysis/risk-of-bias"),
+    ("GET", "/api/analysis/risk-of-bias/mappings"),
     ("GET", "/api/tasks/{task_id}/analysis/risk-of-bias/v2"),
     ("POST", "/api/prisma/generate"),
     ("GET", "/api/tasks/{task_id}/report-evidence"),

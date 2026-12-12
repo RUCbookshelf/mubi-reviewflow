@@ -10274,6 +10274,54 @@
         "summary": "Analysis Measure Registry"
       }
     },
+    "/api/analysis/risk-of-bias/mappings": {
+      "get": {
+        "operationId": "analysis_rob_mappings_api_analysis_risk_of_bias_mappings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Analysis Rob Mappings Api Analysis Risk Of Bias Mappings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Analysis Rob Mappings"
+      }
+    },
     "/api/app-update/check": {
       "get": {
         "description": "Check the public stable GitHub Release; server deployments cannot self-update.",
