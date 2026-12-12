@@ -7595,8 +7595,10 @@ def screening_arbitration_readiness(
 
     回答四件是非题和一句「差什么」（``missing``，稳定代码，句子归页面）：
     流程登记了没有（``registered``）；必需筛选成员够不够两人
-    （``required_screeners``）；哪些阶段还没暂停（``screening``）；现在有几条
-    冲突等着裁（``conflicts``，没有时 ``missing`` 里是 ``no_conflicts``）。
+    （``required_screeners``）；哪些阶段还没暂停（``screening``）；还有几条
+    冲突等着裁（``conflicts``：``count`` 是还没生效的，``vote_conflicts`` 是
+    冲突总数，``in_effect`` 是其中裁决已生效的条数；一条不剩时 ``missing``
+    里是 ``no_conflicts``，和本来就没有冲突时同一句）。
     """
     if not runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
         raise HTTPException(404, {
@@ -7626,7 +7628,7 @@ def screening_arbitration_readiness(
     if not_paused:
         missing.append("arbitration_screening_not_paused")
     try:
-        conflicts = len(conflict_keys(info.db_files, stage))
+        conflict_set = conflict_keys(info.db_files, stage)
     except ScreenerLibraryUnavailableError as exc:
         # 成员库被持锁/暂时不可读：503 重试语义（与同族读取一个口径）。
         raise _bad(SCREENER_LIBRARY_UNAVAILABLE_MESSAGE, 503) from exc
@@ -7635,8 +7637,15 @@ def screening_arbitration_readiness(
     except ValueError:
         # 连两份有票的决策包都凑不齐（正是这个接口要报告的那件事）：冲突按
         # 没有计，缺什么照常列出，不把「人不够」当成请求错误回给页面。
-        conflicts = 0
-    if conflicts <= 0:
+        conflict_set = set()
+    vote_conflicts = len(conflict_set)
+    # 已生效的裁决不算「等着裁的」：读合并表标「已生效」的同一份数据（键同为
+    # 合并表的 zotero_key），只在冲突里数已生效——别的阶段的生效记录不相干，
+    # 已生效的条目后来不再冲突也不会把数减成负的。
+    sealed = _merge_finalized_rows(store, stage) or {}
+    in_effect = sum(1 for key in conflict_set if key in sealed)
+    waiting = vote_conflicts - in_effect
+    if waiting <= 0:
         missing.append("no_conflicts")
     return {
         "stage": stage,
@@ -7646,7 +7655,8 @@ def screening_arbitration_readiness(
                                "count": int(flow["required_ok"])},
         "screening": {"paused": not not_paused, "not_paused_stages": list(not_paused),
                       "who_can_pause": "owner", "can_pause": bool(can_pause)},
-        "conflicts": {"count": int(conflicts)},
+        "conflicts": {"count": int(waiting), "vote_conflicts": int(vote_conflicts),
+                      "in_effect": int(in_effect)},
         "missing": missing,
     }
 

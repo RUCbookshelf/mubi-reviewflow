@@ -18,7 +18,12 @@ otherwise:
    every stage paused, conflicts waiting; a stranger is refused, a personal
    task and desktop mode answer the way the family does, and with the switch
    off the endpoint answers unavailable (404);
-4. with the switch off the merge answers are what they were: the same request
+4. arbitrations already in effect do not count as waiting: the readiness
+   answer carries the conflicts as three numbers (`count` still waiting,
+   `vote_conflicts` in total, `in_effect` settled), says `no_conflicts` when
+   nothing waits anymore, and a seal outside the conflict keys never drags
+   the count under zero;
+5. with the switch off the merge answers are what they were: the same request
    under both settings differs by the new keys and nothing else (byte for
    byte).
 
@@ -624,3 +629,90 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
             self.assertEqual(off.status_code, 404, off.text[:300])
             self.assertEqual(off.json()["detail"]["error_code"],
                              "arbitration_readiness_off")
+
+    # ------------------------------------------------------------------
+    # 4. arbitrations already in effect do not count as waiting
+    # ------------------------------------------------------------------
+
+    def test_09_readiness_does_not_count_arbitrations_in_effect(self):
+        label = "allsealed"
+        self._conflict_team(label, KEYS[:4], arbitrators=(R2,))
+        self._server_save(label, [{"zotero_key": key, "decision": "include"}
+                                  for key in self.keys[label]])
+        with self._switch(True):
+            data = self.client.get(f"{self._api(label)}{READY}",
+                                   headers=self._auth(OWNER)).json()
+        # Every conflict is settled and in effect: nothing is waiting, and the
+        # answer says so in the same words as a team without any conflicts.
+        self.assertFalse(data["ready"])
+        self.assertIn("no_conflicts", data["missing"])
+        self.assertEqual(data["conflicts"],
+                         {"count": 0, "vote_conflicts": 4, "in_effect": 4})
+        # The arbitrator reads the same numbers.
+        other = self.client.get(f"{self._api(label)}{READY}", headers=self._auth(R2))
+        self.assertEqual(other.status_code, 200, other.text[:300])
+        self.assertEqual(other.json()["conflicts"],
+                         {"count": 0, "vote_conflicts": 4, "in_effect": 4})
+
+    def test_10_readiness_counts_only_the_conflicts_still_waiting(self):
+        label = "halfway"
+        self._conflict_team(label, KEYS[:4], arbitrators=(R2,))
+        self._server_save(label, [{"zotero_key": KEYS[0], "decision": "include"},
+                                  {"zotero_key": KEYS[1], "decision": "exclude",
+                                   "rationale": "why-m02"}])
+        with self._switch(True):
+            data = self.client.get(f"{self._api(label)}{READY}",
+                                   headers=self._auth(OWNER)).json()
+        # Two of the four conflicts are settled: only the other two wait.
+        self.assertEqual(data["conflicts"],
+                         {"count": 2, "vote_conflicts": 4, "in_effect": 2})
+        self.assertNotIn("no_conflicts", data["missing"])
+        self.assertTrue(data["ready"])
+
+    def test_11_readiness_with_nothing_arbitrated_is_as_it_was(self):
+        label = "fresh"
+        self._conflict_team(label, KEYS[:3])
+        with self._switch(True):
+            data = self.client.get(f"{self._api(label)}{READY}",
+                                   headers=self._auth(OWNER)).json()
+        self.assertEqual(data["conflicts"],
+                         {"count": 3, "vote_conflicts": 3, "in_effect": 0})
+        self.assertNotIn("no_conflicts", data["missing"])
+        self.assertTrue(data["ready"])
+
+    def test_12_a_seal_outside_the_conflicts_does_not_overcount(self):
+        label = "drift"
+        self._conflict_team(label, KEYS[:4], arbitrators=(R2,))
+        self._server_save(label, [{"zotero_key": key, "decision": "include"}
+                                  for key in self.keys[label]])
+        # A seal whose item stopped being a conflict (or never was one) must
+        # not make the waiting count go under: the effective count follows the
+        # conflict keys, it is not the size of the seal table. Here one extra
+        # adjudicated seal for a key no library holds is injected with the same
+        # writer the product uses.
+        from coscreen.team_terminal_facts import append_seal_on
+        conn = sqlite3.connect(str(self.collab_path[label]), timeout=15)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT payload_json FROM team_terminal_seals"
+                " WHERE stage='stage1' LIMIT 1").fetchone()
+            payload = json.loads(row["payload_json"])
+            original_key = payload["item_key"]
+            payload["item_key"] = "ZZ"
+            # The seal payload has to stay valid for the new key: the proof is
+            # keyed by the item, and sealed_at must equal attested_at.
+            payload["arbitration"]["input_proof"] = {
+                "ZZ": payload["arbitration"]["input_proof"][original_key]}
+            payload["sealed_at"] = payload["arbitration"]["attested_at"]
+            conn.execute("BEGIN IMMEDIATE")
+            append_seal_on(conn, payload, origin="collab")
+            conn.commit()
+        finally:
+            conn.close()
+        with self._switch(True):
+            data = self.client.get(f"{self._api(label)}{READY}",
+                                   headers=self._auth(OWNER)).json()
+        self.assertEqual(data["conflicts"],
+                         {"count": 0, "vote_conflicts": 4, "in_effect": 4})
+        self.assertIn("no_conflicts", data["missing"])
