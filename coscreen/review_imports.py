@@ -340,6 +340,16 @@ def active_rows(conn: sqlite3.Connection) -> list[dict]:
     return [dict(row) for row in conn.execute('SELECT * FROM articles ORDER BY import_order,zotero_key')]
 
 
+def title_dedup_rows(conn: sqlite3.Connection) -> list[dict]:
+    """库里的文献行，只带模糊查重要看的三列（键、题名、DOI），顺序和 active_rows 相同。
+
+    记「库里哪些题名相似」（coscreen.import_title_pairs）只看这三样；这一步在写库的事务里
+    读行，不必把摘要、原始 JSON 这些大列也读出来。
+    """
+    return [dict(row) for row in conn.execute(
+        'SELECT zotero_key,title,doi FROM articles ORDER BY import_order,zotero_key')]
+
+
 def canonical(conn: sqlite3.Connection, key: str) -> str:
     seen = set()
     while key not in seen:

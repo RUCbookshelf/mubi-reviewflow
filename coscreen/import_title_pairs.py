@@ -26,7 +26,7 @@ from collections.abc import Sequence
 from coscreen import config
 from coscreen.dedup import TitleComparisons, _identity_doi, _norm_title
 from coscreen.models import Article
-from coscreen.review_imports import active_rows
+from coscreen.review_imports import title_dedup_rows
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,9 @@ def keep(conn: sqlite3.Connection, shared: TitleComparisons, *article_lists: Seq
 
 
 def _keep(conn: sqlite3.Connection, shared: TitleComparisons, article_lists) -> None:
-    rows = active_rows(conn)
+    # 指纹和相似对只看键、题名、DOI 三列（见 rows_digest）：写库事务里不必把
+    # 摘要、原始 JSON 这些大列也读出来。
+    rows = title_dedup_rows(conn)
     digest = rows_digest(rows)
     state = _read(conn)
     if state is not None and _current(state, digest):
