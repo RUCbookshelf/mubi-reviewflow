@@ -949,9 +949,13 @@ def _correction_flow(runtime, info, user, zotero_key: str) -> dict:
 
     和页面的逐条工作项接口是同一个后端（``keyed_work_items``），只带
     这条文献在各阶段的状态（``status``：待筛 / 待裁决 / 最终纳入 / 最终
-    排除），不带任何票面。上游已排除时下游阶段回 ``blocked`` 和原因。
-    读不出来时如实给 None：更正已经提交，不因为这一步读失败而让页面
-    以为没更正。
+    排除），不带任何票面。读不出来时如实给 None：更正已经提交，不因为
+    这一步读失败而让页面以为没更正。
+
+    初筛现在不是「最终纳入」时，复筛一栏回 ``status: None`` 和
+    ``blocked``：按仓库的链规矩（``team_screening_eligibility`` 模块说明的
+    「跨阶段链」），复筛要求初筛当前是最终纳入——复筛那里已有的票和结论
+    原样留着，但这篇不再在复筛的队列里。
     """
     out: dict = {}
     for name in ("screen", "fulltext"):
@@ -971,6 +975,12 @@ def _correction_flow(runtime, info, user, zotero_key: str) -> dict:
             out[name] = {"status": None, "blocked": error.get("reason")}
         else:
             out[name] = None
+    screen, fulltext = out.get("screen"), out.get("fulltext")
+    if (isinstance(screen, Mapping) and isinstance(fulltext, Mapping)
+            and screen.get("status") is not None
+            and screen.get("status") != "final_include"
+            and fulltext.get("status") is not None):
+        out["fulltext"] = {"status": None, "blocked": "upstream_not_included"}
     return out
 
 

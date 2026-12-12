@@ -501,7 +501,9 @@ def correction_history_on(conn: sqlite3.Connection, *, task_instance_id: str,
             continue
         if correction.get("stage") != stage or correction.get("item_key") != item_key:
             continue
-        out.append(dict(correction))
+        # 更正记录的编号＝那张回执的编号（正文里不存自己的编号）。
+        out.append(dict(correction,
+                        correction_id=(record or {}).get("receipt_id")))
     return out
 
 
