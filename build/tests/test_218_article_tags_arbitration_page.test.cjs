@@ -468,7 +468,7 @@ test('the switch off, or a task without a group in use: nothing of the tags on t
   assert.equal(under(off.body, '.rf-reading-tag-manage').length, 0, 'no way to the page that manages the groups');
   const none = await openPage({groups: []});
   assert.equal(none.block(), null, 'a task that never had a group has no block');
-  same(none.tagCalls(), ['GET definitions', 'POST marks/keyed (readOnly)'], 'the groups, the tags of the rows, and nothing about the report on show');
+  same(none.tagCalls(), ['GET definitions'], 'a task that never had a group asks for the groups only: nothing about the rows, nothing about the report on show');
 });
 
 /* ---------- the rows, the filter panel and the search ---------- */

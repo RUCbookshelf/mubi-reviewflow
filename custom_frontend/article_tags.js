@@ -470,6 +470,8 @@
     const pending = articles.filter(article => article.zotero_key && !Array.isArray(article.articleTags));
     if (!pending.length) return;
     if (!await definitionsFor()) return;
+    /* A task that never had a tag group has nothing to read, as with the tags of the card. */
+    if (!(definitions?.groups || []).length) return;
     for (let at = 0; at < pending.length; at += 200) {
       const part = pending.slice(at, at + 200);
       try {
@@ -575,10 +577,12 @@
       const fresh = await definitionsFor();
       if (!fresh) return false;
       follow();
-      /* The rows of a list kept in memory keep what they were described as: say them again. */
+      /* The rows of a list kept in memory keep what they were described as: say them again; a list
+         whose task had no group until now reads the tags of its rows. */
       for (const articles of listed.values()) {
         for (const article of articles) if (Array.isArray(article.articleTags)) article.articleTags = describe(article.articleTags);
       }
+      for (const [page, articles] of listed) listTags(page, articles);
       for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
       return true;
     },
