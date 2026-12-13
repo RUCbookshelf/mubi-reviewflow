@@ -5797,6 +5797,8 @@ function toast(msg, kind, holdMs) {
   const hold = holdMs || 2600;
   setTimeout(() => box.classList.add('hide'), hold);
   setTimeout(() => box.remove(), hold + 360);
+  /* 交回这条提示的节点：调用的地方要把它收回时用（先切后存的那一笔被服务器拒绝时）。 */
+  return box;
 }
 function refreshToasts() {
   for (let i = LIVE_TOASTS.length - 1; i >= 0; i--) {
@@ -8410,6 +8412,16 @@ function decisionSaveRevert(job) {
     S.ftUndoSaved = job.undoSaved;
   }
 }
+/* 服务器以 stage_completed_read_only 拒绝的这一篇：页面上记成「已定下来、只读」，和队列里带回来的
+   一样（completed、不可写、原因）。之后 nextUndecided() 自然跳过它，列表里它那一行也变成已完成。
+   页面自己的队列里找不到这一篇（换了队列）就什么都不动。 */
+function markSettledInPlace(stage, key) {
+  const queue = stage === 'screen' ? S.articles : S.ftQueue;
+  const article = Array.isArray(queue) ? queue.find(item => item.zotero_key === key) : null;
+  if (!article) return;
+  Object.assign(article, {completed: true, writable: false, reason: 'stage_completed_read_only'});
+  window.RFReadingWorkspace?.sync(stage);
+}
 /* 回话失败。一时的错（断网、服务器 5xx）先重试 3 次，还不行才走到这里；服务器明确拒绝的（4xx）直接走到这里。
    - 用户还停在原来这一条上（卡片还在飞）：取消切换，留在这一条，表单原样留着，照旧报错。
    - 已经切到别的文献上了：把本地决定撤掉（重新变回未判；重判过的退回原来的决定），然后自动跳回这一篇、
@@ -8429,7 +8441,34 @@ async function decisionSaveFailed(job, error) {
     job.unverified = has === null;
   }
   const kept = decisionSaves.indexOf(job);     // 问服务器的那一会儿队里可能变过：现在再找
-  if (screen && !job.advanced && here()) {
+  if (error.code === 'stage_completed_read_only' && decisionSaveScopeCurrent(job)) {
+    /* 这一篇已经定下来了（别人意见一致，或者裁决过）：服务器拒绝。页面上把它记成「已定下来、只读」，
+       和队列里带回来的一样；本地那笔决定撤掉，「正在编辑这一篇」清掉，换到下一篇没定的。
+       不跳回来画一张能点的卡——点了也是被拒。这一笔也不算「没存上」：它本来就存不上。 */
+    decisionSaveRevert(job);
+    markSettledInPlace(job.stage, job.key);
+    if (onPage()) {
+      if (screen) {
+        if (!job.advanced && here()) clearScreenAnimation();     // 这一笔的卡片还在往外飞：停下
+        if (S.screenEditingKey === job.key) S.screenEditingKey = null;
+        const showing = S.articles[S.scrIdx];
+        /* 画面上还是这一篇、或者已经不是一篇没定的：换到下一篇没定的；已经在别的没定的文献上就留在那里。 */
+        if (!showing || showing.zotero_key === job.key || showing.completed || S.decisions[showing.zotero_key]) {
+          S.scrIdx = nextUndecided();
+          await renderScreen();
+        }
+      } else {
+        const showing = curFt();
+        if (!showing || showing.zotero_key === job.key || showing.completed || S.ftDec[showing.zotero_key]) {
+          S.ftIdx = S.ftQueue.findIndex(article => !article.completed && !S.ftDec[article.zotero_key]);
+          await renderFtDoc();
+          if (onPage() && curFt()) await openFtPdf();
+        }
+      }
+      /* 「范围：已完成 x / y」那一行跟着改（和存上一条以后一样，只读计数）。 */
+      refreshQueueAfterSave(job.stage);
+    }
+  } else if (screen && !job.advanced && here()) {
     /* 还停在这一条上（卡片还在飞，还没切走）：取消切换，留在这一条，表单原样留着，照旧报错 */
     clearScreenAnimation();
     decisionSaveRevert(job);
@@ -8464,6 +8503,9 @@ async function decisionSaveFailed(job, error) {
     decisionSaveRevert(job);
   }
   if (kept >= 0 && job.state !== 'failed') decisionSaves.splice(kept, 1);
+  /* 服务器明确拒绝了（4xx）：先切后存时刚才那句「已纳入 / 已排除」收掉，只留拒绝的这一句。
+     存上了的不变；断网、5xx 那一类的失败也不动（回话丢了其实已经存上时，那句成功还要再说一遍）。 */
+  if (refusedByServer(error) && job.toast) job.toast.remove();
   if (!window.PilotScreening?.intercept(error)) WorkflowControls.error(error);
   renderDecisionSaveNotice();
 }
@@ -8543,7 +8585,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
   if (S.al.mode === 'ai') recordALDecision(key, decision);
   WorkflowControls.markDecisionClean('screen');
   S.screenEditingKey = null;
-  toast(message, DEC_KEY[decision], 4500);
+  job.toast = toast(message, DEC_KEY[decision], 4500);
   renderScreenHist();
   screenGoNext(job);
   queueDecisionSave(job, true);
@@ -9485,7 +9527,7 @@ async function fullDecide(decision) {
     option.value === reason && !option.hasAttribute('data-library'));
   const reasonText = reasonPresetFt ? T(reason) : reason;
   job.message = { include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision];
-  toast(job.message, DEC_KEY[decision], 4500);
+  job.toast = toast(job.message, DEC_KEY[decision], 4500);
   /* 立刻显示下一篇（先问下一条，再发保存：两个请求在服务器上用同一把任务锁）；
      保存回话以后再刷新队列。换卡这一步出错也不影响保存。 */
   try {

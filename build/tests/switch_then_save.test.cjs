@@ -158,7 +158,8 @@ function harness(keys = ['A', 'B', 'C', 'D'], { on = true } = {}) {
     },
     WorkflowControls: controls, document, el, $,
     T: (template, ...args) => template.replace(/\{(\d+)\}/g, (_, index) => args[index] ?? ''),
-    toast: (message, kind) => toasts.push([kind, message]), DEC_KEY: { include: 'inc', exclude: 'exc' },
+    /* The real toast() hands back its box (or nothing); this one hands back nothing. */
+    toast: (message, kind) => { toasts.push([kind, message]); }, DEC_KEY: { include: 'inc', exclude: 'exc' },
     taskApi: () => '/api/tasks/task', scrQ: () => '?screener=u',
     api: (route, options) => new Promise((resolve, reject) => {
       sent.push({ route, options, resolve, reject });
