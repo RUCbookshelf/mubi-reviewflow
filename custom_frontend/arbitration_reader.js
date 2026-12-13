@@ -349,14 +349,22 @@
   }
 
   function renderItem(session, item) {
+    /* 和初筛页同一张卡：撤稿警示槽、作者行、研究设计徽章都来自文献本身；
+       关键词高亮、摘要批注、个人笔记按用户+任务+条目记在本机。 */
     const meta = [
+      item.authors ? literal('span', item.authors, {class:'scr-authors', title:item.authors}) : null,
       item.journal ? literal('span', item.journal, {class:'chip scr-journal',title:item.journal}) : null,
       item.year ? literal('span', item.year, {class:'chip scr-year'}) : null,
+      item.item_type ? literal('span', item.item_type, {class:'chip scr-type', title:item.item_type}) : null,
       item.doi ? literal('span', T('DOI {0}', item.doi), {class:'chip',title:item.doi}) : null
     ].filter(Boolean);
-    const card = el('article', {class:'card rf-reader-card', id:'rf-arbitration-card'},
+    const head = [
       screenTitle(item, undefined, 'rf-arbitration-full-title'),
-      meta.length ? el('div', {class:'hint scr-meta rf-reader-meta'}, meta) : null);
+      window.RFRetraction?.badgeSlot(item.zotero_key) || null,
+      meta.length ? el('div', {class:'hint scr-meta rf-reader-meta'}, meta) : null,
+      window.StudyDesignBadge ? StudyDesignBadge.badge(item) : null
+    ].filter(part => part !== null && part !== undefined);
+    const card = el('article', {class:'card rf-reader-card', id:'rf-arbitration-card'}, ...head);
     if (item.abstract) {
       const abstract = literal('p', item.abstract, {
         id:'rf-arbitration-abstract',
@@ -375,6 +383,8 @@
     } else {
       card.append(node('p', '（无摘要）', {class:'hint'}));
     }
+    const noteButton = button('个人笔记', () => window.RFReadingWorkspace?.openNote('arbitration', noteButton));
+    card.append(el('div', {class:'row rf-arbitration-card-actions'}, noteButton));
     if (session.stage === 'stage2') {
       const showPdf = button('打开裁决全文', () => run(session, async () => {
         const blob = await api(session.taskPath + '/fulltext/' + encodeURIComponent(item.zotero_key),
@@ -390,6 +400,10 @@
     }
     if (session.data.status === 'open' && (item.status === 'pending' || session.editing)) renderDecisions(session, card);
     renderReveal(session, item, card);
+    window.RFKeywordHighlight?.show(item, {
+      title: card.querySelector('.scr-title-text'),
+      abstract: card.querySelector('#rf-arbitration-abstract')});
+    window.RFAbstractAnnotations?.show(item, card.querySelector('#rf-arbitration-abstract'));
     return card;
   }
 

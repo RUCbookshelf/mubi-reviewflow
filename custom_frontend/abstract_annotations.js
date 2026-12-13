@@ -11,7 +11,10 @@
     return S.user?.user_id && S.task?.task_id && article?.zotero_key
       ? 'rf.abstract-marks.v1:' + JSON.stringify([S.user.user_id, S.user.username, S.task.task_id, article.zotero_key]) : '';
   }
-  function valid(c) { return c && current === c && c.box.isConnected && S.page === 'screen' && key(c.article) === c.key; }
+  /* Marks live per user + task + article on this machine; they work wherever
+     the same article card is read (screening and the conflict page). */
+  function valid(c) { return c && current === c && c.box.isConnected
+    && (S.page === 'screen' || S.page === 'arbitration') && key(c.article) === c.key; }
   function read(c) {
     try {
       const data = JSON.parse(localStorage.getItem(c.key) || 'null');
