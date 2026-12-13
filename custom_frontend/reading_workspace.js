@@ -277,6 +277,7 @@
       const meta = [article.year,T(labels[state] ?? state),
         article.writable === false ? T('workspace.read_only') : ''].filter(Boolean).join(' · ');
       item.append(el('small',{class:'rf-reading-record-meta',text:meta}));
+      window.RFArticleTags?.rowTags(item,article,view.stage);
       return el('li', {}, item);
     });
     view.list.replaceChildren(...rows);
@@ -344,6 +345,7 @@
       }
       if (!current() || !wantsQuery(view)) return;
       view.conditions.setFacets(result.facets);
+      view.conditions.setTagFacets?.(window.RFArticleTags?.isOn?.() ? result.tag_facets : null);
       if (!facetOnly || !view.result) view.result = result;
     } catch (error) {
       if (!current()) return;
@@ -936,6 +938,29 @@
       return true;
     },
     openNote(stage,opener){const view=views.get(stage);if(view)openNote(view,opener);},
+    /* The filter panel of a page, opened (the picked tags of a card's title line lead here). */
+    openFilters(stage){
+      const view=views.get(stage);
+      if(!view?.ready)return false;
+      setOpen(view,true);
+      view.conditions.open?.();
+      return true;
+    },
+    /* The tags of one report changed on the reading card. Its row shows them now; a list narrowed
+       by tags asks the server again, so a report whose tags no longer match leaves the list. */
+    tagsChanged(stage,key,tags){
+      const view=views.get(stage);
+      if(!view)return;
+      for (const {article} of view.rows) if (article.zotero_key===key) article.articleTags=tags;
+      if (!view.ready || !view.source.showing()) return;
+      if (!wantsQuery(view)) { drawList(view); return; }
+      if (!view.result) return;
+      if (view.conditions.tagsActive?.()) queryList(view,{anchor:key});
+      else {
+        for (const row of view.result.items) if (row.key===key) row.tags=tags;
+        drawList(view);
+      }
+    },
     /* 画下一篇卡片的那一会儿，页面把卡片上的按钮全置灰（renderScreen）。笔记按钮是同一个元素每张卡接着用的，
        新卡片画好了要把它恢复成能点的：不然从第二张卡起它一直是灰的。 */
     mountScreenNote(row){

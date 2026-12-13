@@ -772,6 +772,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
 <link rel="stylesheet" href="./workflow-layout.css?v=reason-search-padding">
 <link rel="stylesheet" href="./reading_workspace.css?v=20261207-not-retrieved-rows">
+<link rel="stylesheet" href="./article_tags.css?v=20261213-tags-page">
 <link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
 <link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
 <link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
@@ -7994,6 +7995,7 @@ async function renderScreen() {
   window.RFAbstractAnnotations?.show(r, body.querySelector('.absbox'));
   WorkflowControls.decorateStage('screen');
   window.RFReadingWorkspace?.mountScreenNote(body.querySelector('.scr-decisions'));
+  window.RFArticleTags?.showCard('screen', r);
   const saved = WorkflowControls.activeItem('screen')?.saved;
   if (saved && S.screenEditingKey === r.zotero_key) window.WorkspaceUndo?.restoreReason(reason, customReason, saved.exclusion_reason || saved.reason || '');
   window.RFCriteriaPanel?.showSaved(reason, S.decisions[r.zotero_key]);
@@ -8831,6 +8833,7 @@ async function renderFtDoc() {
   }
   $('#ftDocLabel').textContent = T('Full-text report {0} / {1}', S.ftQueue.length ? S.ftIdx + 1 : 0, S.ftQueue.length);
   $('#ftDocTitle').textContent = cur ? (cur.title || cur.zotero_key) : fulltextEmptyTitle();
+  window.RFArticleTags?.showCard('fulltext', cur);
   window.RFRetraction?.mountBadge($('#ftDocTitle'), cur?.zotero_key);
   const chip = $('#ftDocChip');
   const st = cur ? S.ftDec[cur.zotero_key] : null;
@@ -12083,6 +12086,8 @@ async function enterApp() {
     saveInBackground = runtime.decision_save_in_background === true;
     /* 批量判定能不能一次提交：也是只在这里读一次，老服务器的回话里没有这一项时当作不能。 */
     decisionBatchSubmit = runtime.decision_batch_submit === true;
+    /* 文献标签的开关也是只在这里读一次：关着、读不到、或者服务器还是老的，页面上就不出现标签。 */
+    globalThis.RFArticleTags?.setSwitch(runtime.article_tags === true);
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
@@ -12390,8 +12395,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=arabic-controls"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261212-arbws2-groups"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261212-arbws2-facets"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261212-arbws2-asks-facets"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261213-tags-filter-groups"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261213-tags-rows-and-card"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261213-tags-page"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./personal_catalog_ui.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
