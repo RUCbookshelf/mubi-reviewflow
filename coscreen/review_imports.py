@@ -1163,7 +1163,7 @@ def activate(conn: sqlite3.Connection, db: Path, batch_id: str) -> dict:
             'through the replacement correction.',
             params={'reason': 'records_held'})
     records = conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id
-                             WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,r.row_index''', (batch_id,)).fetchall()
+                             WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,m.file_index,r.row_index''', (batch_id,)).fetchall()
     if not records:
         return {'activated_new': 0, 'activated_source_records': 0}
     batch_ids = {r['id'] for r in records}

@@ -728,7 +728,7 @@ class ImportRuntime:
         summary = db_mod.upsert_articles(db, legacy['articles'], legacy['pairs'], legacy['groups'], conn=conn, preserve_existing=True)
         linked = 0
         for row in conn.execute('''SELECT DISTINCT r.* FROM workflow_source_records r JOIN workflow_import_members m ON m.record_id=r.id
-                WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,r.row_index''', (bid,)).fetchall():
+                WHERE m.batch_id=? AND r.state='staged' ORDER BY r.created_at,m.file_index,r.row_index''', (bid,)).fetchall():
             if row['id'] not in legacy['eligible_record_ids']:
                 continue
             # Resolve the reviewed root before considering any physical key.

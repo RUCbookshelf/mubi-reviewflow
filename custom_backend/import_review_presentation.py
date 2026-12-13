@@ -12,7 +12,7 @@ def review_projection(conn, batch_id: str) -> dict:
         """SELECT DISTINCT r.* FROM workflow_source_records r
         JOIN workflow_import_members m ON m.record_id=r.id
         WHERE m.batch_id=? AND r.state!='withdrawn'
-        ORDER BY r.created_at,r.row_index,r.id""", (batch_id,))]
+        ORDER BY r.created_at,m.file_index,r.row_index,r.id""", (batch_id,))]
     related = {r['id']: dict(r) for r in conn.execute(
         """WITH RECURSIVE related(id) AS (
           SELECT record_id FROM workflow_import_members WHERE batch_id=?
